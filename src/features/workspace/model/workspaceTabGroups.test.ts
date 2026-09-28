@@ -274,9 +274,9 @@ describe("filterTabsForProject", () => {
 
 describe("planWorkspaceTabClose", () => {
   const sessions = [
-    session("m1", "/projects/monocode"),
+    session("m1", "/projects/watchman"),
     session("r1", "/projects/ruler"),
-    session("m2", "/projects/monocode"),
+    session("m2", "/projects/watchman"),
   ];
   const tabs = [tab("tm1", "m1"), tab("tr1", "r1"), tab("tm2", "m2")];
 
@@ -381,8 +381,8 @@ describe("planWorkspaceTabClose", () => {
 
 describe("applyPlaceSessionOnPane", () => {
   const sessions = [
-    session("m1", "/projects/monocode"),
-    session("m2", "/projects/monocode"),
+    session("m1", "/projects/watchman"),
+    session("m2", "/projects/watchman"),
     session("r1", "/projects/ruler"),
   ];
 
@@ -407,7 +407,7 @@ describe("applyPlaceSessionOnPane", () => {
   });
 
   it("replaces a blank target instead of splitting it", () => {
-    const blank = session("blank", "/projects/monocode");
+    const blank = session("blank", "/projects/watchman");
     const next = applyPlaceSessionOnPane({
       tabs: [tab("tm1", "blank")],
       sessions: [...sessions, blank],
@@ -460,9 +460,9 @@ describe("applyPlaceSessionOnPane", () => {
 
 describe("applyPlaceTabOnPane", () => {
   const sessions = [
-    session("target", "/projects/monocode"),
-    session("source", "/projects/monocode"),
-    session("other", "/projects/monocode"),
+    session("target", "/projects/watchman"),
+    session("source", "/projects/watchman"),
+    session("other", "/projects/watchman"),
   ];
 
   it("turns a separate tab into a split beside the target pane", () => {
@@ -483,8 +483,8 @@ describe("applyPlaceTabOnPane", () => {
 
   it("keeps every pane and the nested layout of the dragged tab", () => {
     const file = newFileTab(
-      "/projects/monocode/readme.md",
-      "/projects/monocode",
+      "/projects/watchman/readme.md",
+      "/projects/watchman",
     );
     const pane = { id: "editor", files: [file], activeFileId: file.id };
     const source: WorkspaceTab = {
@@ -520,7 +520,7 @@ describe("applyPlaceTabOnPane", () => {
   });
 
   it("replaces a blank target without leaving its session mounted", () => {
-    const blank = session("blank", "/projects/monocode");
+    const blank = session("blank", "/projects/watchman");
     const next = applyPlaceTabOnPane({
       tabs: [tab("target-tab", "blank"), tab("source-tab", "source")],
       sessions: [...sessions, blank],
@@ -567,8 +567,8 @@ describe("applyDetachPaneToTab", () => {
     (kind) => {
       const file =
         kind === "editor"
-          ? newFileTab("/projects/monocode/readme.md", "/projects/monocode")
-          : newTerminalFile("/projects/monocode");
+          ? newFileTab("/projects/watchman/readme.md", "/projects/watchman")
+          : newTerminalFile("/projects/watchman");
       const pane = { id: `${kind}-pane`, files: [file], activeFileId: file.id };
       const source: WorkspaceTab = {
         ...tab("source-tab", "chat"),

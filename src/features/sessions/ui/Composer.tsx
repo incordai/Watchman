@@ -671,7 +671,7 @@ export function Composer({
       ...(supportsBtwHarness(harness) ? [BTW_COMMAND] : []),
       ...skills.filter(
         (skill) =>
-          ![OPERATOR_COMMAND.name, "mono", "monocode"].includes(skill.name) &&
+          ![OPERATOR_COMMAND.name, "mono", "watchman"].includes(skill.name) &&
           (skill.kind === "native" ||
             (skill.name !== PLAN_COMMAND.name &&
               skill.name !== COMPACT_COMMAND.name &&
@@ -2200,7 +2200,7 @@ export function Composer({
                     <span className="min-w-0 flex-1">
                       <span className="block text-[13px]">Operator</span>
                       <span className="block truncate whitespace-nowrap text-[11px] leading-4 text-content/45">
-                        Give this thread access to MonoCode
+                        Give this thread access to Watchman
                       </span>
                     </span>
                     {operatorSelected ? (

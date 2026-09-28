@@ -588,7 +588,7 @@ function sanitizeBlock(
   const turnModel = sanitizeTurnModel(block.turnModel);
   if (block.role === "user" && turnModel) next.turnModel = turnModel;
   if (block.role === "user" && block.draft) next.draft = true;
-  if (block.role === "user" && block.monocode) next.monocode = true;
+  if (block.role === "user" && block.watchman) next.watchman = true;
   if (
     block.role === "user" &&
     (block.intent === "plan" || block.intent === "orchestrate")

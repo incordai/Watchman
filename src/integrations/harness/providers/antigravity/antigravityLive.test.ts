@@ -259,15 +259,15 @@ describe.each(providers)("$id offline ACP transport", (provider) => {
     await first;
     expect(modelsFor(provider.id).map((model) => model.nativeId)).toEqual(["m1", "m2"]);
     expect(mock.spawn).toHaveBeenCalledWith(
-      `monocode-${provider.id}-probe`,
+      `watchman-${provider.id}-probe`,
       provider.path,
       provider.args,
       provider.id === "antigravity" ? "/fake/" : "/home/test",
       undefined,
       provider.id,
     );
-    expect(mock.kill).toHaveBeenCalledWith(`monocode-${provider.id}-probe`);
-    expect(mock.listeners.has(`monocode-${provider.id}-probe`)).toBe(false);
+    expect(mock.kill).toHaveBeenCalledWith(`watchman-${provider.id}-probe`);
+    expect(mock.listeners.has(`watchman-${provider.id}-probe`)).toBe(false);
     mock.fail.add("session/new");
     await provider.refresh();
     expect(modelsFor(provider.id).map((model) => model.nativeId)).toEqual(["m1", "m2"]);

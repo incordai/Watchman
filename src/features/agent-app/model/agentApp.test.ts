@@ -215,7 +215,7 @@ describe("agent app commands", () => {
       for (const prompt of [
         "/operator list notes",
         "/mono list notes",
-        "  /MONOCODE list notes",
+        "  /WATCHMAN list notes",
       ]) {
         await expect(
           handleAgentApp(

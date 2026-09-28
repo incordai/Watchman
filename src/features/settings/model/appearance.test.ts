@@ -32,16 +32,16 @@ import {
   NEW_THREAD_BACKGROUND_EFFECT_DEFAULT,
 } from "./appearance";
 
-const KEY = "monocode.transcriptLayout";
-const ACCENT_COLOR_KEY = "monocode.accentColor";
-const SCHEME_KEY = "monocode.colorScheme";
-const ANCHOR_KEY = "monocode.transcriptAnchor";
-const SHOW_EXCLUDED_FILES_KEY = "monocode.showExcludedFiles";
-const CHAT_BACKGROUND_PATH_KEY = "monocode.chatBackgroundPath";
-const CHAT_BACKGROUND_OPACITY_KEY = "monocode.chatBackgroundOpacity";
-const CHAT_BACKGROUND_SCOPE_KEY = "monocode.chatBackgroundScope";
-const NEW_THREAD_BACKGROUND_EFFECT_KEY = "monocode.newThreadBackgroundEffect";
-const THEME_DARK_LIGHTNESS_KEY = "monocode.themeDarkLightness";
+const KEY = "watchman.transcriptLayout";
+const ACCENT_COLOR_KEY = "watchman.accentColor";
+const SCHEME_KEY = "watchman.colorScheme";
+const ANCHOR_KEY = "watchman.transcriptAnchor";
+const SHOW_EXCLUDED_FILES_KEY = "watchman.showExcludedFiles";
+const CHAT_BACKGROUND_PATH_KEY = "watchman.chatBackgroundPath";
+const CHAT_BACKGROUND_OPACITY_KEY = "watchman.chatBackgroundOpacity";
+const CHAT_BACKGROUND_SCOPE_KEY = "watchman.chatBackgroundScope";
+const NEW_THREAD_BACKGROUND_EFFECT_KEY = "watchman.newThreadBackgroundEffect";
+const THEME_DARK_LIGHTNESS_KEY = "watchman.themeDarkLightness";
 
 function mockLocalStorage() {
   const data = new Map<string, string>();

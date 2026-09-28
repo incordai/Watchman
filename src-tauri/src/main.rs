@@ -2,16 +2,16 @@
 
 fn main() {
     if std::env::args().nth(1).as_deref() == Some("control") {
-        std::process::exit(monocode_lib::control_cli::run(
+        std::process::exit(watchman_lib::control_cli::run(
             std::env::args().skip(2).collect(),
         ));
     }
     if std::env::args().nth(1).as_deref() == Some("app") {
-        std::process::exit(monocode_lib::control_cli::run_app(
+        std::process::exit(watchman_lib::control_cli::run_app(
             std::env::args().skip(2).collect(),
         ));
     }
     #[cfg(all(debug_assertions, target_os = "macos"))]
-    monocode_lib::ensure_macos_dev_bundle();
-    monocode_lib::run()
+    watchman_lib::ensure_macos_dev_bundle();
+    watchman_lib::run()
 }

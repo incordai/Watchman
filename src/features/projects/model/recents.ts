@@ -1,11 +1,11 @@
 import { pathKey, prettyCwd, slash } from "../../../shared/lib/paths";
 
-const KEY = "monocode.recentProjects";
-const RAIL_ORDER_KEY = "monocode.projectRailOrder";
-const RAIL_PINNED_KEY = "monocode.projectRailPinned";
-const ARCHIVED_KEY = "monocode.archivedProjects";
-const ARCHIVED_CHANGED = "monocode:archived-projects-changed";
-const PROJECT_PATHS_CHANGED = "monocode:project-paths-changed";
+const KEY = "watchman.recentProjects";
+const RAIL_ORDER_KEY = "watchman.projectRailOrder";
+const RAIL_PINNED_KEY = "watchman.projectRailPinned";
+const ARCHIVED_KEY = "watchman.archivedProjects";
+const ARCHIVED_CHANGED = "watchman:archived-projects-changed";
+const PROJECT_PATHS_CHANGED = "watchman:project-paths-changed";
 const MAX = 20;
 
 export type RecentProject = {

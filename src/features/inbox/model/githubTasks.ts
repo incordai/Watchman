@@ -261,14 +261,14 @@ export function githubStatus(): Promise<GithubStatus> {
   return invoke<GithubStatus>("git_github_status");
 }
 
-/** Whether the active GitHub CLI account has starred MonoCode. */
-export function githubMonocodeStarStatus(): Promise<GithubStarStatus> {
-  return invoke<GithubStarStatus>("github_monocode_star_status");
+/** Whether the active GitHub CLI account has starred Watchman. */
+export function githubWatchmanStarStatus(): Promise<GithubStarStatus> {
+  return invoke<GithubStarStatus>("github_watchman_star_status");
 }
 
-/** Star MonoCode for the active GitHub CLI account. */
-export function starMonocodeOnGithub(): Promise<void> {
-  return invoke<void>("github_star_monocode");
+/** Star Watchman for the active GitHub CLI account. */
+export function starWatchmanOnGithub(): Promise<void> {
+  return invoke<void>("github_star_watchman");
 }
 
 export async function githubRepo(cwd: string): Promise<string> {

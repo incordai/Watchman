@@ -11,7 +11,7 @@ import {
   seedInboxSeenIfNeeded,
 } from "./inboxSeen";
 
-const KEY = "monocode.inboxSeen";
+const KEY = "watchman.inboxSeen";
 
 function mockLocalStorage() {
   const data = new Map<string, string>();

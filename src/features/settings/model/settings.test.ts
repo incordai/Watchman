@@ -47,20 +47,20 @@ import {
 } from "./settings";
 import { IS_MAC, MOD, SHIFT } from "../../../platform/tauri/platform";
 
-const KEY = "monocode.composerRunner";
-const MODEL_CONTROLS_KEY = "monocode.modelControls";
-const LEGACY_EFFORT_VISIBLE_KEY = "monocode.composerEffortVisible";
-const NOTES_KEY = "monocode.notesEnabled";
-const KEYBINDING_OVERRIDES_KEY = "monocode.keybindingOverrides";
-const QUICK_COMPOSER_SHORTCUT_KEY = "monocode.quickComposerShortcut";
-const LIVE_AGENTS_KEY = "monocode.liveAgentsEnabled";
-const GRID_ARCADE_KEY = "monocode.gridArcadeEnabled";
-const DIFF_VIEWER_KEY = "monocode.diffViewer";
-const FORMAT_ON_SAVE_KEY = "monocode.formatOnSave";
-const FILE_TAB_MODE_KEY = "monocode.fileTabMode";
-const FOLLOW_UP_BEHAVIOR_KEY = "monocode.followUpBehavior";
-const TAB_ANIMATIONS_KEY = "monocode.tabAnimationsEnabled";
-const COLLAPSED_PROJECT_RAIL_MODE_KEY = "monocode.collapsedProjectRailMode";
+const KEY = "watchman.composerRunner";
+const MODEL_CONTROLS_KEY = "watchman.modelControls";
+const LEGACY_EFFORT_VISIBLE_KEY = "watchman.composerEffortVisible";
+const NOTES_KEY = "watchman.notesEnabled";
+const KEYBINDING_OVERRIDES_KEY = "watchman.keybindingOverrides";
+const QUICK_COMPOSER_SHORTCUT_KEY = "watchman.quickComposerShortcut";
+const LIVE_AGENTS_KEY = "watchman.liveAgentsEnabled";
+const GRID_ARCADE_KEY = "watchman.gridArcadeEnabled";
+const DIFF_VIEWER_KEY = "watchman.diffViewer";
+const FORMAT_ON_SAVE_KEY = "watchman.formatOnSave";
+const FILE_TAB_MODE_KEY = "watchman.fileTabMode";
+const FOLLOW_UP_BEHAVIOR_KEY = "watchman.followUpBehavior";
+const TAB_ANIMATIONS_KEY = "watchman.tabAnimationsEnabled";
+const COLLAPSED_PROJECT_RAIL_MODE_KEY = "watchman.collapsedProjectRailMode";
 
 describe("follow-up behavior setting", () => {
   beforeEach(mockLocalStorage);

@@ -1,4 +1,7 @@
-MonoCode is not affiliated with, endorsed by, or sponsored by the makers of the
+Watchman by Incord AI is based on MonoCode (https://github.com/hardbeat920/monocode),
+used under the MIT License; the original copyright notice is kept in LICENSE.
+
+Watchman is not affiliated with, endorsed by, or sponsored by the makers of the
 agent harnesses it can drive.
 
 Provider marks that appear in the UI (including Claude, Codex, Cursor, GitHub, GitLab, Linear, Grok, OpenCode, Pi, omp, fx, Hermes, and Nous Research) are trademarks of their respective owners and are used only to identify those products.
