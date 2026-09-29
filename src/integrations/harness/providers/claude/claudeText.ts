@@ -187,6 +187,7 @@ async function promptOnLive(input: {
   signal?: AbortSignal;
   onEvent?: (event: HarnessEvent) => void;
 }): Promise<string> {
+  input.signal?.throwIfAborted();
   const model = pickTextModel(input.model);
   const settings = textSettings(
     model,
@@ -201,6 +202,7 @@ async function promptOnLive(input: {
     model,
     settings,
   );
+  input.signal?.throwIfAborted();
   session.output = "";
   session.collecting = true;
   session.onEvent = input.onEvent;
