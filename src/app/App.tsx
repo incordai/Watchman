@@ -552,6 +552,7 @@ import { MemoryView } from "../features/memory/ui/MemoryView";
 import { NetworkView } from "../features/network/ui/NetworkView";
 import { ChatView } from "../features/chat/ui/ChatView";
 import { canResearch, researchForTurn } from "../features/chat/model/research";
+import { projectMemoryForPlan } from "../features/orchestration/model/orchestrationMemory";
 import { SpacesView } from "../features/spaces/ui/SpacesView";
 import type { SpaceSelection } from "../features/spaces/model/spaces";
 import {
@@ -6646,6 +6647,22 @@ export default function App({
                   sessionId,
                   cwd: workCwd,
                 });
+          // The lead plans from the project's memory: its last saved session,
+          // what memory holds on the request, the owner's brief, the
+          // auditor's open findings. A part that can't be read is named.
+          let leadMemory = "";
+          if (proposalDraft && !options?.orchestrationRetry?.response) {
+            const found = await projectMemoryForPlan(prompt, current.cwd);
+            if (turnGen.current.get(sessionId) !== gen) return;
+            leadMemory = found.text;
+            if (found.problems.length) {
+              enqueueHarnessEvent(sessionId, {
+                type: "status",
+                text: `Planning without part of the project's memory — couldn't read ${found.problems.join("; ")}`,
+              });
+              flushHarnessEvents();
+            }
+          }
           const turnPrompt = proposalDraft
             ? options?.orchestrationRetry?.response
               ? orchestrationRepairPrompt({
@@ -6657,6 +6674,7 @@ export default function App({
                   prompt,
                   proposalDraft.settings,
                   proposalDraft.checkoutCwd ?? proposalDraft.cwd,
+                  leadMemory,
                 )
             : intent === "plan" && !rawCommand
               ? planTurnPrompt(prompt)

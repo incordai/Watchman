@@ -60,6 +60,8 @@ export const ENGINE_API = {
     restamp: "/v1/memory/restamp",
     /** ← { kind, text, subject?, cwd? } — one durable fact, filed by `cwd`'s project. */
     remember: "/v1/memory/remember",
+    /** → { handoff: { at, text } | null } — the project's last saved session, as Incord recorded it. */
+    handoff: (cwd: string) => `/v1/memory/handoff?cwd=${enc(cwd)}`,
     /** A text's topics in the project `cwd` belongs to. */
     topicsFor: (cwd: string, text: string) =>
       `/v1/memory/topics_for?cwd=${enc(cwd)}&text=${enc(text)}`,
