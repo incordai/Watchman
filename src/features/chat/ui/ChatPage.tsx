@@ -288,9 +288,12 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
               .map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.text.trim()}`)
               .join("\n"),
             cwd,
+            // The user's chat memory: read before searching, every finding saved.
+            memory: { kind: "chat" },
             signal: controller.signal,
             timeoutMs: REPLY_TIMEOUT_MS,
             onProgress: setResearchProgress,
+            onMemoryError: setNotice,
           });
           if (found.findings.length) findings = findingsBlock(found.findings);
           setResearchProgress({ stage: "answering" });

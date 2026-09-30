@@ -58,6 +58,14 @@ export const ENGINE_API = {
     search: "/v1/memory/search",
     messagesBatch: "/v1/memory/messages/batch",
     restamp: "/v1/memory/restamp",
+    /** ← { kind, text, subject?, cwd? } — one durable fact, filed by `cwd`'s project. */
+    remember: "/v1/memory/remember",
+    /** A text's topics in the project `cwd` belongs to. */
+    topicsFor: (cwd: string, text: string) =>
+      `/v1/memory/topics_for?cwd=${enc(cwd)}&text=${enc(text)}`,
+    /** Everything linked to one topic, across memory, beliefs, sessions, watchman and code. */
+    topic: (id: string, cwd: string, limit: number) =>
+      `/v1/memory/topics/${enc(id)}?cwd=${enc(cwd)}&limit=${limit}`,
   },
 
   /* Stored conversations, by their conversation id (without the graph's `conv-` prefix). */

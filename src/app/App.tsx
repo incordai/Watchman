@@ -6762,6 +6762,7 @@ export default function App({
               harness: current.harness,
               pickedModel: current.model,
               question: harnessText,
+              projectCwd: current.cwd,
               onStatus: (text) => {
                 if (turnGen.current.get(sessionId) !== gen) return;
                 enqueueHarnessEvent(sessionId, { type: "status", text });

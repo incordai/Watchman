@@ -13,6 +13,16 @@ vi.mock("../../sessions/model/models", () => ({
     model.settings?.find((s) => s.id === "effort" && s.kind === "select"),
 }));
 
+const recallKnown = vi.fn();
+const topicContext = vi.fn();
+const saveFinding = vi.fn();
+vi.mock("./researchMemory", () => ({
+  recallKnown: (...args: unknown[]) => recallKnown(...args),
+  topicContext: (...args: unknown[]) => topicContext(...args),
+  saveFinding: (...args: unknown[]) => saveFinding(...args),
+}));
+vi.mock("./chatWorkspace", () => ({ chatWorkspaceDir: async () => "C:/data/chat-workspace" }));
+
 import { findingsBlock, parseTasks, research, workerModel, MAX_RESEARCH_TASKS } from "./research";
 
 const effort = (values: string[]) => ({
@@ -25,6 +35,9 @@ const effort = (values: string[]) => ({
 
 beforeEach(() => {
   run.mockReset();
+  recallKnown.mockReset().mockResolvedValue([]);
+  topicContext.mockReset().mockResolvedValue([]);
+  saveFinding.mockReset().mockResolvedValue(undefined);
   catalog.claude = [
     { id: "claude:opus-5", name: "Claude Opus 5", harness: "claude" },
     { id: "claude:haiku-4.5", name: "Claude Haiku 4.5", harness: "claude", settings: [effort(["high", "low"])] },
@@ -72,8 +85,59 @@ describe("research", () => {
     question: "Plan a 3-day trip to Kyoto",
     context: "",
     cwd: "C:/data/chat-workspace",
+    memory: { kind: "chat" as const },
     timeoutMs: 1000,
+    onMemoryError: () => {},
   };
+
+  it("hands the planner what memory already knows, and saves every finding as it arrives", async () => {
+    recallKnown.mockResolvedValue(["- Kyoto trip budget is mid-range (saved earlier)"]);
+    run
+      .mockResolvedValueOnce('{"tasks": ["hotels", "sights"]}')
+      .mockResolvedValueOnce("hotel facts")
+      .mockRejectedValueOnce(new Error("timed out"));
+    const out = await research({ ...base, signal: new AbortController().signal, onProgress: () => {} });
+
+    expect(run.mock.calls[0]![0].prompt).toContain("Already known from memory");
+    expect(run.mock.calls[0]![0].prompt).toContain("Kyoto trip budget is mid-range");
+    expect(out.known).toEqual(["- Kyoto trip budget is mid-range (saved earlier)"]);
+    // Only the task that came back is saved, and under the chat's memory.
+    expect(saveFinding).toHaveBeenCalledTimes(1);
+    expect(saveFinding).toHaveBeenCalledWith({ task: "hotels", text: "hotel facts" }, base.question, { kind: "chat" });
+    // A chat has no project, so no topics are read.
+    expect(topicContext).not.toHaveBeenCalled();
+  });
+
+  it("reads the project's topics for a coding turn", async () => {
+    topicContext.mockResolvedValue(["Topic t_042: {...}"]);
+    run.mockResolvedValueOnce('{"tasks": []}');
+    const out = await research({
+      ...base,
+      memory: { kind: "project", cwd: "D:/proj" },
+      signal: new AbortController().signal,
+      onProgress: () => {},
+    });
+    expect(topicContext).toHaveBeenCalledWith(base.question, "D:/proj", expect.anything());
+    expect(out.known).toEqual(["Topic t_042: {...}"]);
+  });
+
+  it("says when memory can't be read or saved, and keeps researching", async () => {
+    recallKnown.mockRejectedValue(new Error("engine down"));
+    saveFinding.mockRejectedValue(new Error("remember requires 'kind' and 'text'"));
+    run.mockResolvedValueOnce('{"tasks": ["a"]}').mockResolvedValueOnce("facts");
+    const problems: string[] = [];
+    const out = await research({
+      ...base,
+      signal: new AbortController().signal,
+      onProgress: () => {},
+      onMemoryError: (m) => problems.push(m),
+    });
+    expect(out.findings).toEqual([{ task: "a", text: "facts" }]);
+    expect(problems).toEqual([
+      "Couldn't read memory before researching: engine down",
+      `Couldn't save a finding to memory ("a"): remember requires 'kind' and 'text'`,
+    ]);
+  });
 
   it("plans with the small model, researches each task with web tools, and reports progress", async () => {
     run.mockImplementation(async (input: { research?: boolean; prompt: string }) =>
@@ -91,7 +155,9 @@ describe("research", () => {
     }
     // The planner has no web tools; only the workers do.
     expect(run.mock.calls.map(([input]) => input.research)).toEqual([false, true, true]);
-    expect(progress[0]).toEqual({ stage: "planning", worker: "Claude Haiku 4.5" });
+    // Memory is read before anything is planned.
+    expect(progress[0]).toEqual({ stage: "remembering" });
+    expect(progress[1]).toEqual({ stage: "planning", worker: "Claude Haiku 4.5" });
     expect(progress.at(-1)).toMatchObject({ stage: "researching", done: 2 });
   });
 
