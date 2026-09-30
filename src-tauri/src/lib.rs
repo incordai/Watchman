@@ -46,6 +46,7 @@ mod window_transfer;
 #[cfg(windows)]
 mod windows;
 mod worktree_lifecycle;
+mod worktree_include;
 mod worktrees;
 
 // Phase 1 seam: spawn / kill harness children per Watchman thread.

@@ -20,6 +20,12 @@ pub struct Worktree {
     pub dirty: Option<bool>,
     pub unpushed: Option<u64>,
     pub session_ids: Vec<String>,
+    /// Git-ignored files copied in from `.worktreeinclude` when it was created.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub included: Vec<String>,
+    /// Why `.worktreeinclude` files were not copied; the worktree itself was made.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub include_error: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -237,7 +243,14 @@ pub async fn git_worktree_create(
     existing: bool,
 ) -> Result<Worktree, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        create(&expand_home(&cwd), &branch, &base, existing)
+        let root = expand_home(&cwd);
+        let mut tree = create(&root, &branch, &base, existing)?;
+        // The worktree stands either way; a copy that failed is reported.
+        match crate::worktree_include::copy_included(&root, Path::new(&tree.path)) {
+            Ok(files) => tree.included = files,
+            Err(error) => tree.include_error = Some(error),
+        }
+        Ok(tree)
     })
     .await
     .map_err(|error| error.to_string())?
@@ -361,6 +374,11 @@ fn create_seeded(root: &Path, branch: &str) -> Result<Worktree, String> {
                 "The recovered orchestration worktree for {branch} is incomplete or has unexpected changes. It was kept for manual review."
             ));
         }
+        // A crash may have come before the ignored files were copied; the
+        // copy never overwrites, so finishing it here is safe.
+        let mut tree = tree;
+        tree.included = crate::worktree_include::copy_included(root, Path::new(&tree.path))
+            .map_err(|error| format!("The recovered orchestration worktree for {branch} was kept, but {error}"))?;
         return Ok(tree);
     }
     let branch_ref = format!("refs/heads/{branch}");
@@ -374,13 +392,20 @@ fn create_seeded(root: &Path, branch: &str) -> Result<Worktree, String> {
             ));
         }
     }
-    let tree = create(root, branch, "HEAD", branch_exists)?;
-    if let Err(error) = copy_checkout_state(root, Path::new(&tree.path)) {
-        let _ = remove(root, Path::new(&tree.path), true);
-        if !branch_exists {
-            let _ = git(root, &["branch", "-D", branch]);
+    let mut tree = create(root, branch, "HEAD", branch_exists)?;
+    // A worker needs the lead's uncommitted changes and its ignored local
+    // files (`.worktreeinclude`) to start from the same place.
+    let seeded = copy_checkout_state(root, Path::new(&tree.path))
+        .and_then(|()| crate::worktree_include::copy_included(root, Path::new(&tree.path)));
+    match seeded {
+        Ok(included) => tree.included = included,
+        Err(error) => {
+            let _ = remove(root, Path::new(&tree.path), true);
+            if !branch_exists {
+                let _ = git(root, &["branch", "-D", branch]);
+            }
+            return Err(error);
         }
-        return Err(error);
     }
     Ok(tree)
 }
@@ -910,6 +935,33 @@ mod tests {
             "lead dirty\n"
         );
         remove(&root, worker, true).unwrap();
+    }
+
+    #[test]
+    fn new_worktrees_get_the_ignored_files_worktreeinclude_lists() {
+        let repo = repo();
+        let root = repo.0.join("repo");
+        std::fs::write(root.join(".gitignore"), ".env\n").unwrap();
+        std::fs::write(root.join(".worktreeinclude"), ".env\n").unwrap();
+        git_checked(&root, &["add", "."]).unwrap();
+        git_checked(
+            &root,
+            &["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "include"],
+        )
+        .unwrap();
+        std::fs::write(root.join(".env"), "SECRET=local\n").unwrap();
+
+        // An orchestration worker starts with the lead's local .env.
+        let worker = create_seeded(&root, "mc/orch-includeworker").unwrap();
+        assert_eq!(worker.included, [".env"]);
+        assert_eq!(
+            std::fs::read_to_string(Path::new(&worker.path).join(".env")).unwrap(),
+            "SECRET=local\n"
+        );
+        // Recovering the same worker copies nothing twice and changes nothing.
+        let again = create_seeded(&root, "mc/orch-includeworker").unwrap();
+        assert!(again.included.is_empty());
+        remove(&root, Path::new(&worker.path), true).unwrap();
     }
 
     #[test]

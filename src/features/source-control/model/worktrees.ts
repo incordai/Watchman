@@ -5,6 +5,7 @@ import { isFilesystemTab, type FilePaneTab } from "../../workspace/model/layout"
 import { isEqualOrInside, pathKey } from "../../../shared/lib/paths";
 import { isBlankSession } from "../../projects/model/projectReturn";
 import { newSession, sessionWorkCwd, type Session } from "../../sessions/model/session";
+import { reportError } from "../../notifications/model/errorNotices";
 
 export type Worktree = {
   path: string;
@@ -17,6 +18,10 @@ export type Worktree = {
   dirty: boolean | null;
   unpushed: number | null;
   sessionIds: string[];
+  /** Git-ignored files copied in from `.worktreeinclude` when it was created. */
+  included?: string[];
+  /** Why `.worktreeinclude` files were not copied; the worktree was still made. */
+  includeError?: string;
 };
 export type Worktrees = { worktrees: Worktree[]; defaultRoot: string };
 
@@ -36,6 +41,13 @@ export async function createWorktree(
     existing,
   });
   notifyGitChanged();
+  if (tree.includeError) {
+    reportError(
+      `worktree:include:${tree.path}`,
+      "Worktree created without its local files",
+      `${tree.includeError}. Files listed in .worktreeinclude (like .env) were not copied into ${tree.path}.`,
+    );
+  }
   return tree;
 }
 
