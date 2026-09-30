@@ -112,6 +112,7 @@ pub fn dispatch(app: &AppHandle, id: &str) {
         | "zoom_reset"
         | "reload"
         | "open_command_palette"
+        | "open_browser"
         | "close_all_tabs" => emit_to_focused(app, id),
         _ => {}
     }
@@ -392,8 +393,10 @@ fn build(
         overrides,
     )?;
 
+    let open_browser = MenuItemBuilder::with_id("open_browser", "Open Browser…").build(app)?;
     let file = SubmenuBuilder::new(app, "File")
         .item(&new_window)
+        .item(&open_browser)
         .item(&open_project)
         .item(&open_search)
         .item(&go_to_file)

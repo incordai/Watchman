@@ -166,7 +166,9 @@ pub fn destroy_window(window: WebviewWindow) -> Result<(), String> {
 }
 
 pub fn is_workspace_window(label: &str) -> bool {
-    label != QUICK_COMPOSER_LABEL && label != QUICK_COMPOSER_GIT_LABEL
+    // Watchman Browser shows a web page: it can't answer a quit poll, show a
+    // dialog or take a menu command.
+    label != QUICK_COMPOSER_LABEL && label != QUICK_COMPOSER_GIT_LABEL && label != crate::browser::LABEL
 }
 
 /// Every workspace window, sorted by label.

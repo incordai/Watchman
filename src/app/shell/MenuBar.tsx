@@ -17,6 +17,7 @@ type MenuKey = "file" | "view" | "terminal";
 type Props = {
   onNew: () => void;
   onNewTerminal?: () => void;
+  onOpenBrowser?: () => void;
   onToggleTerminal?: () => void;
   onGoToFile?: () => void;
   onToggleSidebar: () => void;
@@ -38,6 +39,7 @@ type Props = {
 export function MenuBar({
   onNew,
   onNewTerminal,
+  onOpenBrowser,
   onToggleTerminal,
   onGoToFile,
   onToggleSidebar,
@@ -141,6 +143,9 @@ export function MenuBar({
         case "new_window":
           void invoke("open_new_window").catch(() => {});
           break;
+        case "open_browser":
+          onOpenBrowser?.();
+          break;
         case "open_project":
           onPickProject?.();
           break;
@@ -203,6 +208,7 @@ export function MenuBar({
       onGoToFile,
       onNew,
       onNewTerminal,
+      onOpenBrowser,
       onToggleTerminal,
       onPickProject,
       onSearch,
@@ -238,6 +244,11 @@ export function MenuBar({
             id: "new_window",
             label: "New Window",
             shortcut: shortcut("App: New Window", `${MOD}${SHIFT}N`),
+          },
+          {
+            kind: "item",
+            id: "open_browser",
+            label: "Open Browser…",
           },
           { kind: "sep" },
           {

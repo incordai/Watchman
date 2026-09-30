@@ -1,0 +1,428 @@
+// Watchman Browser: the page bar and design mode.
+//
+// Runs before the page's own scripts in every top-level document of the
+// browser window. The page gets no IPC: Watchman reads a picked element back
+// by evaluating `window.__watchmanDesign.take()` from Rust. Everything here is
+// built with DOM calls (no innerHTML) inside a closed shadow root, so a strict
+// CSP or Trusted Types page still shows the bar, and page code can't reach it.
+(function (test) {
+  "use strict";
+  if (window.top !== window || window.__watchmanDesign) return;
+
+  var MAX = {
+    text: 400,
+    html: 6000,
+    selector: 700,
+    path: 900,
+    classes: 20,
+    attr: 300,
+    components: 6,
+  };
+  var STYLES = [
+    "display", "position", "width", "height", "margin", "padding", "color",
+    "background-color", "border", "border-radius", "font-family", "font-size",
+    "font-weight", "line-height", "text-align", "z-index",
+  ];
+  var ATTRIBUTES = [
+    "id", "role", "aria-label", "name", "type", "href", "src", "alt",
+    "placeholder", "title", "for", "data-testid",
+  ];
+  var SECRET_ATTRIBUTE = /token|secret|passw|auth|session|csrf|api[-_]?key|credential/i;
+
+  // Captured before the page runs, so page code can't swap them out.
+  var doc = document;
+  var elementFromPoint = doc.elementFromPoint.bind(doc);
+  var computed = window.getComputedStyle.bind(window);
+  var cssEscape = window.CSS && CSS.escape ? CSS.escape.bind(CSS) : function (s) { return s; };
+  var stringify = JSON.stringify;
+  var round = Math.round;
+  var isFiniteNumber = Number.isFinite;
+
+  function whole(value) {
+    var n = round(value);
+    return isFiniteNumber(n) ? n : 0;
+  }
+
+  // The latest pick, as JSON, until Rust takes it. One variable, written only
+  // by a trusted click: nothing the page patches (Array.prototype.push, say)
+  // can add to it.
+  var pending = null;
+
+  function clamp(value, max) {
+    var text = String(value == null ? "" : value);
+    return text.length > max ? text.slice(0, max) + "…" : text;
+  }
+
+  function withoutQuery(raw) {
+    try {
+      var url = new URL(raw, location.href);
+      return url.origin + url.pathname;
+    } catch (e) {
+      return "";
+    }
+  }
+
+  function selectorFor(el) {
+    if (el.id && doc.querySelectorAll("#" + cssEscape(el.id)).length === 1) {
+      return "#" + cssEscape(el.id);
+    }
+    var parts = [];
+    var node = el;
+    for (var depth = 0; node && node.nodeType === 1 && depth < 8; depth++) {
+      var tag = node.tagName.toLowerCase();
+      if (node.id && doc.querySelectorAll("#" + cssEscape(node.id)).length === 1) {
+        parts.unshift("#" + cssEscape(node.id));
+        break;
+      }
+      if (tag === "html" || tag === "body") {
+        parts.unshift(tag);
+        break;
+      }
+      var index = 1;
+      for (var sib = node.previousElementSibling; sib; sib = sib.previousElementSibling) {
+        if (sib.tagName === node.tagName) index++;
+      }
+      parts.unshift(tag + ":nth-of-type(" + index + ")");
+      node = node.parentElement;
+    }
+    return clamp(parts.join(" > "), MAX.selector);
+  }
+
+  function describe(node) {
+    var name = node.tagName.toLowerCase();
+    if (node.id) return name + "#" + node.id;
+    var cls = typeof node.className === "string" ? node.className.trim().split(/\s+/)[0] : "";
+    return cls ? name + "." + cls : name;
+  }
+
+  function ancestorPath(el) {
+    var parts = [];
+    for (var node = el; node && node.nodeType === 1 && parts.length < 10; node = node.parentElement) {
+      parts.unshift(describe(node));
+    }
+    return clamp(parts.join(" > "), MAX.path);
+  }
+
+  function safeHtml(el) {
+    var copy = el.cloneNode(true);
+    var drop = copy.querySelectorAll("script, noscript, template");
+    for (var i = 0; i < drop.length; i++) drop[i].remove();
+    var all = [copy].concat(Array.prototype.slice.call(copy.querySelectorAll("*")));
+    for (var j = 0; j < all.length; j++) {
+      var node = all[j];
+      var names = [];
+      for (var k = 0; k < node.attributes.length; k++) names.push(node.attributes[k].name);
+      for (var n = 0; n < names.length; n++) {
+        var attr = names[n];
+        var lower = attr.toLowerCase();
+        if (
+          lower.indexOf("on") === 0 ||
+          SECRET_ATTRIBUTE.test(attr) ||
+          (lower === "value" && /^(input|textarea)$/i.test(node.tagName))
+        ) {
+          node.removeAttribute(attr);
+        } else if (lower === "href" || lower === "src" || lower === "action") {
+          node.setAttribute(attr, withoutQuery(node.getAttribute(attr)));
+        }
+      }
+    }
+    return clamp(copy.outerHTML, MAX.html);
+  }
+
+  function attributes(el) {
+    var out = [];
+    for (var i = 0; i < ATTRIBUTES.length; i++) {
+      var name = ATTRIBUTES[i];
+      if (!el.hasAttribute(name)) continue;
+      var value = el.getAttribute(name);
+      if (name === "href" || name === "src") value = withoutQuery(value);
+      out.push({ name: name, value: clamp(value, MAX.attr) });
+    }
+    return out;
+  }
+
+  function styles(el) {
+    var style = computed(el);
+    var out = [];
+    for (var i = 0; i < STYLES.length; i++) {
+      var value = style.getPropertyValue(STYLES[i]);
+      if (value) out.push({ name: STYLES[i], value: clamp(value, 200) });
+    }
+    return out;
+  }
+
+  function componentName(type) {
+    if (!type || typeof type === "string") return null;
+    if (typeof type === "function") return type.displayName || type.name || null;
+    if (typeof type === "object") {
+      return (
+        type.displayName ||
+        (type.render && (type.render.displayName || type.render.name)) ||
+        (type.type && componentName(type.type)) ||
+        null
+      );
+    }
+    return null;
+  }
+
+  // React keeps its fiber on a `__reactFiber$…` key of each DOM node (React 17+).
+  function react(el) {
+    var key = null;
+    for (var name in el) {
+      if (name.indexOf("__reactFiber$") === 0 || name.indexOf("__reactInternalInstance$") === 0) {
+        key = name;
+        break;
+      }
+    }
+    if (!key) return null;
+    var components = [];
+    var source = null;
+    var fiber = el[key];
+    for (var steps = 0; fiber && steps < 40 && components.length < MAX.components; steps++) {
+      var label = componentName(fiber.type);
+      if (label && components.indexOf(label) === -1) components.push(clamp(label, 100));
+      if (!source && fiber._debugSource && fiber._debugSource.fileName) {
+        var s = fiber._debugSource;
+        source = clamp(
+          s.fileName + ":" + (s.lineNumber || 0) + ":" + (s.columnNumber || 0),
+          500,
+        );
+      }
+      fiber = fiber.return;
+    }
+    if (components.length === 0 && !source) return null;
+    return { components: components, source: source };
+  }
+
+  function capture(el) {
+    var rect = el.getBoundingClientRect();
+    var classes = typeof el.className === "string" ? el.className.trim().split(/\s+/).filter(Boolean) : [];
+    return {
+      url: withoutQuery(location.href),
+      title: clamp(doc.title, 300),
+      viewport: { width: whole(window.innerWidth), height: whole(window.innerHeight) },
+      element: {
+        tag: el.tagName.toLowerCase(),
+        selector: selectorFor(el),
+        path: ancestorPath(el),
+        text: clamp((el.innerText || el.textContent || "").replace(/\s+/g, " ").trim(), MAX.text),
+        html: safeHtml(el),
+        classes: classes.slice(0, MAX.classes).map(function (c) { return clamp(c, 100); }),
+        attributes: attributes(el),
+        rect: {
+          x: whole(rect.left),
+          y: whole(rect.top),
+          width: whole(rect.width),
+          height: whole(rect.height),
+        },
+        styles: styles(el),
+        react: react(el),
+      },
+    };
+  }
+
+  Object.defineProperty(window, "__watchmanDesign", {
+    value: Object.freeze({
+      // A string or null, never an object: Rust reads this through the
+      // webview's own serializer, which a NaN or a getter could break.
+      take: function () {
+        var json = pending;
+        pending = null;
+        return json;
+      },
+    }),
+    writable: false,
+    configurable: false,
+    enumerable: false,
+  });
+
+  function mount() {
+    if (!doc.documentElement) return;
+    var host = doc.createElement("watchman-browser-bar");
+    var root = host.attachShadow({ mode: "closed" });
+    var sheet = new CSSStyleSheet();
+    sheet.replaceSync(
+      ":host{all:initial}" +
+        ".bar{position:fixed;right:12px;bottom:12px;z-index:2147483647;display:flex;align-items:center;gap:4px;" +
+        "padding:4px;border-radius:10px;background:rgba(24,24,27,.92);box-shadow:0 4px 18px rgba(0,0,0,.35);" +
+        "font:12px/1.2 system-ui,-apple-system,Segoe UI,sans-serif;color:#e4e4e7}" +
+        "button{all:unset;cursor:pointer;padding:5px 8px;border-radius:6px;color:#e4e4e7}" +
+        "button:hover{background:rgba(255,255,255,.12)}" +
+        "button.on{background:#3b82f6;color:#fff}" +
+        "input{all:unset;width:260px;padding:5px 8px;border-radius:6px;background:rgba(255,255,255,.08);color:#f4f4f5}" +
+        ".status{padding:0 6px;color:#a1a1aa;white-space:nowrap}" +
+        ".hidden{display:none}" +
+        ".overlay{position:fixed;inset:0;z-index:2147483646;cursor:crosshair}" +
+        ".box{position:fixed;pointer-events:none;z-index:2147483646;border:2px solid #3b82f6;" +
+        "background:rgba(59,130,246,.12);border-radius:2px}" +
+        ".label{position:fixed;pointer-events:none;z-index:2147483647;padding:2px 6px;border-radius:4px;" +
+        "background:#3b82f6;color:#fff;font:11px/1.4 ui-monospace,monospace;white-space:nowrap}",
+    );
+    root.adoptedStyleSheets = [sheet];
+
+    function button(text, title, onClick) {
+      var b = doc.createElement("button");
+      b.textContent = text;
+      b.title = title;
+      b.addEventListener("click", function (event) {
+        if (!event.isTrusted) return;
+        onClick(event);
+      });
+      return b;
+    }
+
+    var bar = doc.createElement("div");
+    bar.className = "bar";
+    var address = doc.createElement("input");
+    address.value = location.href;
+    address.spellcheck = false;
+    address.addEventListener("keydown", function (event) {
+      if (!event.isTrusted || event.key !== "Enter") return;
+      var target = normalize(address.value);
+      if (target) location.href = target;
+    });
+    var status = doc.createElement("span");
+    status.className = "status hidden";
+    var pick = button("Pick element", "Click an element to send it to Watchman's chat (Esc cancels)", function () {
+      picking ? stop() : start();
+    });
+    var hide = button("–", "Hide the bar (reload the page to bring it back)", function () {
+      host.remove();
+      stop();
+    });
+    bar.append(
+      button("←", "Back", function () { history.back(); }),
+      button("→", "Forward", function () { history.forward(); }),
+      button("⟳", "Reload", function () { location.reload(); }),
+      address,
+      pick,
+      status,
+      hide,
+    );
+
+    var overlay = doc.createElement("div");
+    overlay.className = "overlay hidden";
+    var box = doc.createElement("div");
+    box.className = "box hidden";
+    var label = doc.createElement("div");
+    label.className = "label hidden";
+    root.append(overlay, box, label, bar);
+
+    var picking = false;
+    var hovered = null;
+    var statusTimer = 0;
+
+    function say(text) {
+      clearTimeout(statusTimer);
+      status.textContent = text;
+      status.classList.remove("hidden");
+      statusTimer = setTimeout(function () { status.classList.add("hidden"); }, 2500);
+    }
+
+    function target(x, y) {
+      overlay.style.pointerEvents = "none";
+      var el = elementFromPoint(x, y);
+      overlay.style.pointerEvents = "";
+      return el && el !== host && el.nodeType === 1 ? el : null;
+    }
+
+    function outline(el) {
+      hovered = el;
+      if (!el) {
+        box.classList.add("hidden");
+        label.classList.add("hidden");
+        return;
+      }
+      var r = el.getBoundingClientRect();
+      box.style.left = r.left + "px";
+      box.style.top = r.top + "px";
+      box.style.width = r.width + "px";
+      box.style.height = r.height + "px";
+      box.classList.remove("hidden");
+      label.textContent = describe(el) + "  " + Math.round(r.width) + "×" + Math.round(r.height);
+      label.style.left = Math.max(0, r.left) + "px";
+      label.style.top = (r.top > 22 ? r.top - 22 : r.bottom + 4) + "px";
+      label.classList.remove("hidden");
+    }
+
+    function onMove(event) {
+      outline(target(event.clientX, event.clientY));
+    }
+
+    function onClick(event) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.isTrusted) return;
+      var el = target(event.clientX, event.clientY) || hovered;
+      stop();
+      if (!el) return;
+      var json = stringify(capture(el));
+      if (typeof json !== "string") return;
+      pending = json;
+      say("Sent to Watchman");
+    }
+
+    function onKey(event) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        stop();
+      }
+    }
+
+    function start() {
+      picking = true;
+      pick.classList.add("on");
+      overlay.classList.remove("hidden");
+      overlay.addEventListener("mousemove", onMove);
+      overlay.addEventListener("click", onClick, true);
+      window.addEventListener("keydown", onKey, true);
+      say("Click an element · Esc cancels");
+    }
+
+    function stop() {
+      picking = false;
+      pick.classList.remove("on");
+      overlay.classList.add("hidden");
+      overlay.removeEventListener("mousemove", onMove);
+      overlay.removeEventListener("click", onClick, true);
+      window.removeEventListener("keydown", onKey, true);
+      outline(null);
+    }
+
+    doc.documentElement.appendChild(host);
+    window.addEventListener("popstate", function () { address.value = location.href; });
+    window.addEventListener("hashchange", function () { address.value = location.href; });
+  }
+
+  // The same rules as `normalize_url` in browser.rs: localhost, a dotless
+  // name:port or an IPv4:port go to http; other scheme-less text to https.
+  function normalize(input) {
+    var text = String(input || "").trim();
+    if (!text) return null;
+    if (/^https?:\/\//i.test(text)) return text;
+    var local =
+      /^(localhost|127\.|0\.0\.0\.0|\[::1\])/i.test(text) ||
+      /^[^\/.:]+:\d+(\/|$)/.test(text) ||
+      /^\d{1,3}(\.\d{1,3}){3}:\d+(\/|$)/.test(text);
+    if (local) return "http://" + text;
+    var withPort = /^[^\/:]+:\d+(\/|$)/.test(text);
+    if (!withPort && /^[a-z][a-z0-9+.-]*:/i.test(text)) return null;
+    return "https://" + text;
+  }
+
+  // The tests read the capture and the address rules directly: a pick needs a
+  // trusted click, which a test can't make.
+  if (test) {
+    test.capture = capture;
+    test.normalize = normalize;
+  }
+
+  if (doc.readyState === "loading") {
+    doc.addEventListener("DOMContentLoaded", mount, { once: true });
+  } else {
+    mount();
+  }
+  // Only a test passes this in (as a Function parameter). In the browser the
+  // script runs before any page script, so no page can define it first.
+})(typeof __WATCHMAN_DESIGN_TEST__ === "object" ? __WATCHMAN_DESIGN_TEST__ : null);

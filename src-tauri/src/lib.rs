@@ -3,6 +3,7 @@ use tauri::Manager;
 mod account_identity;
 mod automations;
 mod azure_devops;
+mod browser;
 mod chat_background;
 mod chat_workspace;
 mod checkpoint;
@@ -371,6 +372,7 @@ pub fn run() {
             jira::jira_issue_comment,
             link_preview::fetch_link_preview,
             social_login::social_login_open,
+            browser::browser_open,
             social_login::social_login_status,
             social_login::social_login_close,
             social_login::social_login_forget,

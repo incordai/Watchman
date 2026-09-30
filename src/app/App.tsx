@@ -378,8 +378,16 @@ import {
 import { applyAddToChatRequest } from "../features/sessions/model/addChatToWorkspace";
 import {
   ADD_TO_CHAT_EVENT,
+  requestAddToChat,
   type AddToChatRequest,
 } from "../features/sessions/model/quoteDraft";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
+import {
+  DESIGN_CAPTURE_EVENT,
+  formatDesignCapture,
+  type DesignCapture,
+} from "../features/browser/model/designCapture";
+import { OpenBrowserDialog } from "../features/browser/ui/OpenBrowserDialog";
 import { createSessionRemover } from "../features/sessions/model/sessionRemoval";
 import { shouldGenerateSessionTitle } from "../features/sessions/model/sessionTitle";
 import {
@@ -1064,6 +1072,7 @@ export default function App({
     useState<EditorNavigationTarget | null>(null);
   const editorNavigationToken = useRef(0);
   const [filePickerOpen, setFilePickerOpen] = useState(false);
+  const [browserDialogOpen, setBrowserDialogOpen] = useState(false);
   const [filePickerInitialQuery, setFilePickerInitialQuery] = useState("");
   const [filePickerResetToken, setFilePickerResetToken] = useState(0);
   const [dirtyFiles, setDirtyFiles] = useState<Set<string>>(
@@ -1424,6 +1433,31 @@ export default function App({
   }, [tabs]);
 
   const sessionDefaults = active ?? sessions[0];
+
+  // An element picked in Watchman Browser goes to this window's chat, the way
+  // "Add to chat" does; the macOS menu's Open Browser… opens the dialog here.
+  // Scoped to this window: a global `listen` hears events sent to every
+  // window (see main.tsx).
+  useEffect(() => {
+    let disposed = false;
+    const stops: Array<() => void> = [];
+    const webview = getCurrentWebviewWindow();
+    const keep = (pending: Promise<() => void>) =>
+      void pending.then((unlisten) => {
+        if (disposed) unlisten();
+        else stops.push(unlisten);
+      });
+    keep(
+      webview.listen<DesignCapture>(DESIGN_CAPTURE_EVENT, (event) => {
+        requestAddToChat(formatDesignCapture(event.payload), "plain");
+      }),
+    );
+    keep(webview.listen("open_browser", () => setBrowserDialogOpen(true)));
+    return () => {
+      disposed = true;
+      stops.forEach((stop) => stop());
+    };
+  }, []);
 
   useEffect(() => {
     const openSessionForAddToChat = (event: Event) => {
@@ -10740,6 +10774,7 @@ export default function App({
                   <MenuBar
                     onNew={onNew}
                     onNewTerminal={onNewTerminal}
+                    onOpenBrowser={() => setBrowserDialogOpen(true)}
                     onToggleTerminal={onToggleProjectTerminal}
                     onGoToFile={onGoToFile}
                     onToggleSidebar={onToggleSidebar}
@@ -11103,9 +11138,14 @@ export default function App({
               onOpenFile={onOpenFile}
               onRunAction={(id) => {
                 if (id === "reload") actions.current.onReload();
+                else if (id === "open_browser") setBrowserDialogOpen(true);
               }}
               onClose={() => setFilePickerOpen(false)}
             />
+          ) : null}
+
+          {browserDialogOpen ? (
+            <OpenBrowserDialog onClose={() => setBrowserDialogOpen(false)} />
           ) : null}
 
           {sessionDeleteDialog && (
