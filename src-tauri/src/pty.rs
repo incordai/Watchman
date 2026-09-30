@@ -60,6 +60,16 @@ impl PtyHost {
             .any(|live| crate::worktrees::contains_working_dir(path, &live.cwd))
     }
 
+    /// Ids of the terminals with a running shell, in every window.
+    pub(crate) fn live_ids(&self) -> Vec<String> {
+        self.sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .keys()
+            .cloned()
+            .collect()
+    }
+
     pub fn new() -> Self {
         Self {
             sessions: Mutex::new(HashMap::new()),

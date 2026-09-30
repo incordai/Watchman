@@ -19,6 +19,11 @@ import {
 import { leafIds, type WorkspaceTab } from "../../features/workspace/model/layout";
 import { killPty } from "../../platform/tauri/pty";
 import {
+  flushTerminalHistories,
+  retainTerminalHistory,
+} from "../../features/terminal/model/terminalHistory";
+import { clearError, reasonText, reportError } from "../../features/notifications/model/errorNotices";
+import {
   projectTerminalFileIds,
   type DockSide,
   type ProjectTerminalDock,
@@ -385,6 +390,10 @@ export async function persistQuitState(
   const write = <T,>(pending: Promise<T>): Promise<T | null> =>
     mode === "quit" ? pending : pending.catch(() => null);
 
+  // Terminal output since the last save, alongside the rest rather than ahead
+  // of it: a reload tears the page down without waiting. Losing it is not
+  // worth calling off a quit over; a failure is on its error card.
+  const terminals = flushTerminalHistories();
   await Promise.all(
     sessions.map(async (session) => {
       if (!shouldPersistSession(session)) return;
@@ -412,6 +421,7 @@ export async function persistQuitState(
   if (mode === "quit" || refs.length > 0) {
     await write(replaceInFlightSessions(refs));
   }
+  await terminals;
 }
 
 async function persistBootingResume(workspace: ResumedWorkspace): Promise<void> {
@@ -506,6 +516,31 @@ export async function reapWindowRuntime(
   // Catalog probes, title generators, and usage scrapers are not session
   // children. Drop them so an unused Pi/Codex probe cannot outlive the window.
   if (includeAllChildren) await killAllChildren().catch(() => undefined);
+}
+
+const RETAIN_ERROR_KEY = "terminal-history:retain";
+
+/**
+ * Deletes the saved history of every terminal a just-saved workspace snapshot
+ * no longer has, so a closed terminal's output does not stay on disk.
+ */
+export async function keepSavedTerminalHistory(
+  tabs: WorkspaceTab[],
+  projectTerminals: ProjectTerminalDock[],
+): Promise<void> {
+  try {
+    await retainTerminalHistory([
+      ...terminalFileIds(tabs),
+      ...projectTerminalFileIds(projectTerminals),
+    ]);
+    clearError(RETAIN_ERROR_KEY);
+  } catch (error) {
+    reportError(
+      RETAIN_ERROR_KEY,
+      "Closed terminals' history not removed",
+      `${reasonText(error)}. What closed terminals showed is still saved in Watchman's app data.`,
+    );
+  }
 }
 
 function terminalFileIds(tabs: WorkspaceTab[]): string[] {

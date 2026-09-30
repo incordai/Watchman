@@ -641,6 +641,7 @@ import {
   hideCurrentWindow,
   isAppQuitting,
   persistLiveTranscripts,
+  keepSavedTerminalHistory,
   persistQuitState,
   reapWindowRuntime,
   setQuitWorkspace,
@@ -1959,7 +1960,12 @@ export default function App({
     if (workspaceSyncKey.current === key) return;
     workspaceSyncKey.current = key;
     const timer = window.setTimeout(() => {
-      void saveWorkspaceSnapshot(snapshot).catch(() => undefined);
+      // Only a snapshot that was written says which terminals come back.
+      void saveWorkspaceSnapshot(snapshot)
+        .then(
+          () => keepSavedTerminalHistory(snapshot.tabs, snapshot.projectTerminals),
+          () => undefined,
+        );
     }, 250);
     return () => window.clearTimeout(timer);
   }, [

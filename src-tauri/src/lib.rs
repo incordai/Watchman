@@ -39,6 +39,7 @@ mod search;
 mod session_store;
 mod skills;
 mod social_login;
+mod terminal_history;
 #[cfg(target_os = "windows")]
 mod tray;
 mod window;
@@ -536,6 +537,9 @@ pub fn run() {
             chat_background::save_project_chat_background,
             chat_background::remove_project_chat_background,
             chat_workspace::chat_workspace_dir,
+            terminal_history::terminal_history_load,
+            terminal_history::terminal_history_save,
+            terminal_history::terminal_history_retain,
             project_logo::save_project_logo,
             project_logo::remove_project_logo,
             project_logo::forget_logo_file,

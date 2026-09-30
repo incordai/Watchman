@@ -1,3 +1,4 @@
+import { SerializeAddon } from "@xterm/addon-serialize";
 import { Terminal } from "@xterm/xterm";
 import { useEffect, useRef } from "react";
 import {
@@ -18,6 +19,12 @@ import {
   scanOscCwd,
   type TerminalMetaPatch,
 } from "../model/terminalTab";
+import {
+  loadTerminalHistory,
+  restoredHistory,
+  serializeHistory,
+  trackTerminalHistory,
+} from "../model/terminalHistory";
 import { isLightScheme, SCHEME_CHANGE_EVENT } from "../../settings/model/appearance";
 import {
   applyTerminalChrome,
@@ -166,9 +173,22 @@ export function TerminalView({ id, cwd, active, onMetaChange }: Props) {
       theme: terminalTheme(isLightScheme()),
       macOptionIsMeta: IS_MAC,
     });
+    const serializer = new SerializeAddon();
+    term.loadAddon(serializer);
     term.open(host);
     termRef.current = term;
     let closed = false;
+    // The normal screen only: a full-screen program's frame is its own, and
+    // its modes (mouse, bracketed paste) belong to a process that is gone.
+    const history = trackTerminalHistory(id, () =>
+      serializeHistory((rows) =>
+        serializer.serialize({
+          scrollback: rows,
+          excludeAltBuffer: true,
+          excludeModes: true,
+        }),
+      ),
+    );
 
     const onCopy = (event: ClipboardEvent) => {
       const text = term.getSelection();
@@ -235,6 +255,7 @@ export function TerminalView({ id, cwd, active, onMetaChange }: Props) {
           }
         }
         term.write(data);
+        history.touched();
       },
       (code) => {
         if (closed) return;
@@ -243,8 +264,24 @@ export function TerminalView({ id, cwd, active, onMetaChange }: Props) {
       },
     );
 
-    const starting = spawnPty(id, cwd, term.cols, term.rows)
+    // What this tab showed before a restart goes in first, so the new shell's
+    // prompt lands under it. A history that can't be read is only a loss of
+    // old output: the shell still starts.
+    let spawnSent = false;
+    let spawnDone = false;
+    const starting = loadTerminalHistory(id)
+      .then((saved) => {
+        const restored = closed ? null : restoredHistory(saved);
+        if (restored) term.write(restored);
+      })
+      .catch(() => undefined)
       .then(() => {
+        if (closed) throw new Error("Terminal closed before it started");
+        spawnSent = true;
+        return spawnPty(id, cwd, term.cols, term.rows);
+      })
+      .then(() => {
+        spawnDone = true;
         if (!closed) spawned.current = true;
       })
       .catch((error) => {
@@ -363,7 +400,16 @@ export function TerminalView({ id, cwd, active, onMetaChange }: Props) {
       renderSub.dispose();
       bufferSub.dispose();
       unsubscribe();
-      void starting.catch(() => undefined).then(() => killPty(id));
+      history.close();
+      // A mount closed before its shell started owns no shell: its kill would
+      // land on the one the next mount of this id starts. A started shell is
+      // killed now, before a remount (a pane moved to another tab) subscribes
+      // to this id and starts its own.
+      if (spawnDone) void killPty(id);
+      else
+        void starting
+          .catch(() => undefined)
+          .then(() => (spawnSent ? killPty(id) : undefined));
       term.dispose();
       termRef.current = null;
       spawned.current = false;
