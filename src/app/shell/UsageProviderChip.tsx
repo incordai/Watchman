@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import {
+  API_KEY_BILLING_NOTE,
   clampUsedPercent,
   formatRateLimitWindowChipLabel,
   formatResetCountdown,
@@ -1078,11 +1079,17 @@ function EmptyUsageState({
       <p className="text-[11px] font-medium text-content/65">
         {loading
           ? "Loading usage…"
-          : limits.status === "unavailable"
-            ? "Not connected"
-            : "Usage unavailable"}
+          : limits.billing === "apiKey"
+            ? "API key account"
+            : limits.status === "unavailable"
+              ? "Not connected"
+              : "Usage unavailable"}
       </p>
-      {limits.error ? (
+      {limits.billing === "apiKey" ? (
+        <p className="mx-auto mt-1 max-w-[15rem] text-[10px] leading-4 text-content/40">
+          {API_KEY_BILLING_NOTE}
+        </p>
+      ) : limits.error ? (
         <p className="mx-auto mt-1 max-w-[15rem] text-[10px] leading-4 text-content/40">
           {limits.error}
         </p>
@@ -1134,6 +1141,7 @@ function isResetOutcome(
 }
 
 function emptyUsageLabel(limits: ProviderRateLimits): string {
+  if (limits.billing === "apiKey") return "API key";
   if (limits.status !== "error") return "—";
   const text = limits.error?.toLowerCase() ?? "";
   if (text.includes("expired") || text.includes("sign-in")) return "expired";

@@ -2,7 +2,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_PROVIDER_ACCOUNT_ID,
+  isApiKeyAccount,
   newProviderAccount,
+  providerAccountAuth,
   providerAccountLabel,
   providerAccountExists,
   providerAccounts,
@@ -199,5 +201,82 @@ describe("provider accounts", () => {
     removeProviderAccount("claude", "account-work");
 
     expect(providerAccounts("claude")[0]?.label).toBe("Primary");
+  });
+});
+
+describe("provider account sign-in kind", () => {
+  it("persists an API-key account and keeps its kind through a rename", () => {
+    const account = newProviderAccount("codex", "Team", "apiKey");
+    expect(account.auth).toBe("apiKey");
+    saveProviderAccount(account);
+
+    expect(providerAccounts("codex")[1]).toEqual({
+      id: account.id,
+      provider: "codex",
+      label: "Team",
+      auth: "apiKey",
+    });
+    expect(providerAccountAuth("codex", account.id)).toBe("apiKey");
+
+    renameProviderAccount("codex", account.id, "Team keys");
+    expect(providerAccounts("codex")[1]).toMatchObject({
+      label: "Team keys",
+      auth: "apiKey",
+    });
+    const stored = JSON.parse(
+      localStorage.getItem("watchman.providerAccounts.v1") ?? "{}",
+    );
+    expect(stored.codex).toEqual([
+      { id: account.id, provider: "codex", label: "Team keys", auth: "apiKey" },
+    ]);
+  });
+
+  it("reads accounts saved without a kind as subscription, unchanged", () => {
+    localStorage.setItem(
+      "watchman.providerAccounts.v1",
+      JSON.stringify({
+        claude: [{ id: "account-old", provider: "claude", label: "Old" }],
+      }),
+    );
+
+    expect(providerAccounts("claude")[1]).toEqual({
+      id: "account-old",
+      provider: "claude",
+      label: "Old",
+    });
+    expect(providerAccountAuth("claude", "account-old")).toBe("subscription");
+    expect(isApiKeyAccount(providerAccounts("claude")[1])).toBe(false);
+    expect(newProviderAccount("claude", "New")).not.toHaveProperty("auth");
+  });
+
+  it("normalizes unknown kinds to subscription and never marks the default", () => {
+    localStorage.setItem(
+      "watchman.providerAccounts.v1",
+      JSON.stringify({
+        claude: [
+          { id: "default", label: "Mine", auth: "apiKey" },
+          { id: "account-a", label: "A", auth: "password" },
+          { id: "account-b", label: "B", auth: 1 },
+        ],
+      }),
+    );
+
+    const accounts = providerAccounts("claude");
+    expect(accounts.map((account) => account.auth)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    expect(providerAccountAuth("claude", undefined)).toBe("subscription");
+    expect(providerAccountAuth("claude", "account-missing")).toBe(
+      "subscription",
+    );
+
+    // Saving another account rewrites storage without the bogus kinds.
+    saveProviderAccount(newProviderAccount("claude", "C"));
+    const stored = JSON.parse(
+      localStorage.getItem("watchman.providerAccounts.v1") ?? "{}",
+    );
+    for (const entry of stored.claude) expect(entry).not.toHaveProperty("auth");
   });
 });

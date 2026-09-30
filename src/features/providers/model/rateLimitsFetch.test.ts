@@ -7,6 +7,10 @@ const child = vi.hoisted(() => ({
 }));
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("./providerAccounts", () => ({
+  providerAccountAuth: (_provider: string, accountId: string) =>
+    accountId === "account-key" ? "apiKey" : "subscription",
+}));
 vi.mock("../../../platform/tauri/fs", () => ({
   homeDir: async () => "/home/test",
 }));
@@ -51,7 +55,39 @@ vi.mock("../../../integrations/harness/core/jsonRpc", () => ({
   },
 }));
 
-import { fetchCodexRateLimits } from "./rateLimitsFetch";
+import { invoke } from "@tauri-apps/api/core";
+import {
+  fetchClaudeRateLimits,
+  fetchCodexRateLimits,
+} from "./rateLimitsFetch";
+
+describe("API-key accounts", () => {
+  beforeEach(() => {
+    child.spawned = [];
+    vi.mocked(invoke).mockClear();
+  });
+
+  it("have no subscription windows to fetch or sign in to", async () => {
+    const claude = await fetchClaudeRateLimits("account-key");
+    const codex = await fetchCodexRateLimits("account-key");
+
+    for (const [provider, result] of [
+      ["claude", claude],
+      ["codex", codex],
+    ] as const) {
+      expect(result).toMatchObject({
+        provider,
+        status: "ok",
+        billing: "apiKey",
+        session: null,
+        weekly: null,
+        error: null,
+      });
+    }
+    expect(invoke).not.toHaveBeenCalled();
+    expect(child.spawned).toEqual([]);
+  });
+});
 
 describe("fetchCodexRateLimits", () => {
   beforeEach(() => {

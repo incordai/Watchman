@@ -40,7 +40,32 @@ export type ProviderRateLimits = {
   updatedAt: number;
   error: string | null;
   status: RateLimitStatus;
+  /**
+   * Set for an account that runs on an API key: it is billed per token and
+   * has no subscription windows, so there is nothing to fetch or sign in to.
+   */
+  billing?: "apiKey";
 };
+
+/** What an API-key account shows where a subscription shows its windows. */
+export const API_KEY_BILLING_NOTE =
+  "Billed per token to your API account, not your subscription";
+
+export function apiKeyRateLimits(
+  provider: RateLimitProvider,
+): ProviderRateLimits {
+  return {
+    provider,
+    session: null,
+    weekly: null,
+    monthly: null,
+    resetCredits: null,
+    updatedAt: Date.now(),
+    error: null,
+    status: "ok",
+    billing: "apiKey",
+  };
+}
 
 export const SESSION_WINDOW_MINUTES = 300;
 export const WEEKLY_WINDOW_MINUTES = 10_080;

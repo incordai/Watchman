@@ -1,6 +1,9 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { homeDir } from "../../../platform/tauri/fs";
-import { supportsProviderAccounts } from "../../../features/providers/model/providerAccounts";
+import {
+  providerAccountAuth,
+  supportsProviderAccounts,
+} from "../../../features/providers/model/providerAccounts";
 import { HARNESS_TITLE, type HarnessId } from "../../../features/sessions/model/session";
 import * as child from "./child";
 import { harnessLoginArgs } from "./authSupport";
@@ -68,6 +71,16 @@ async function runHarnessLogin(
   harness: HarnessId,
   accountId?: string,
 ): Promise<void> {
+  if (
+    accountId &&
+    supportsProviderAccounts(harness) &&
+    providerAccountAuth(harness, accountId) === "apiKey"
+  ) {
+    // A browser sign-in would put a subscription in an API-key profile.
+    throw new Error(
+      `This ${HARNESS_TITLE[harness]} account uses an API key, not a sign-in. To use a different key, remove the account and add it again in Settings › Providers › Accounts.`,
+    );
+  }
   const args = harnessLoginArgs(harness);
   const resolve = LOGIN_RESOLVERS[harness];
   if (!args || !resolve) {

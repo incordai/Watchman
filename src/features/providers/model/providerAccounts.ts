@@ -34,12 +34,37 @@ export function supportsProviderAccounts(
   return PROVIDER_ACCOUNT_PROVIDERS.some((candidate) => candidate === provider);
 }
 
+/**
+ * How an account signs in: the provider's own subscription sign-in, or an
+ * API key billed per token. Absent means subscription, so accounts saved
+ * before API keys existed keep behaving exactly as they did.
+ */
+export type ProviderAccountAuth = "subscription" | "apiKey";
+
 export type ProviderAccount = {
   id: string;
   provider: ProviderAccountProvider;
   label: string;
   isDefault?: boolean;
+  auth?: ProviderAccountAuth;
 };
+
+export function isApiKeyAccount(
+  account: Pick<ProviderAccount, "auth"> | undefined,
+): boolean {
+  return account?.auth === "apiKey";
+}
+
+/** The sign-in kind of a stored account; unknown ids read as subscription. */
+export function providerAccountAuth(
+  provider: ProviderAccountProvider,
+  accountId: string | undefined,
+): ProviderAccountAuth {
+  const account = providerAccounts(provider).find(
+    (entry) => entry.id === (accountId ?? DEFAULT_PROVIDER_ACCOUNT_ID),
+  );
+  return isApiKeyAccount(account) ? "apiKey" : "subscription";
+}
 
 type StoredAccounts = Partial<
   Record<ProviderAccountProvider, ProviderAccount[]>
@@ -71,7 +96,7 @@ export function providerAccounts(
       return [];
     }
     seen.add(id);
-    return [{ id, provider, label }];
+    return [withAuth({ id, provider, label }, account?.auth)];
   });
   return [
     {
@@ -87,13 +112,17 @@ export function providerAccounts(
 export function newProviderAccount(
   provider: ProviderAccountProvider,
   label: string,
+  auth: ProviderAccountAuth = "subscription",
 ): ProviderAccount {
-  return {
-    id: `account-${crypto.randomUUID()}`,
-    provider,
-    label:
-      cleanLabel(label) || `Account ${providerAccounts(provider).length + 1}`,
-  };
+  return withAuth(
+    {
+      id: `account-${crypto.randomUUID()}`,
+      provider,
+      label:
+        cleanLabel(label) || `Account ${providerAccounts(provider).length + 1}`,
+    },
+    auth,
+  );
 }
 
 export function saveProviderAccount(account: ProviderAccount): void {
@@ -111,7 +140,10 @@ export function saveProviderAccount(account: ProviderAccount): void {
   );
   stored[account.provider] = serializeProviderAccounts([
     ...next,
-    { id: account.id, provider: account.provider, label },
+    withAuth(
+      { id: account.id, provider: account.provider, label },
+      account.auth,
+    ),
   ]);
   writeJson(ACCOUNTS_KEY, stored);
   announceChange();
@@ -179,8 +211,18 @@ function serializeProviderAccounts(
     ) {
       return [];
     }
-    return [{ id: account.id, provider: account.provider, label }];
+    return [
+      withAuth(
+        { id: account.id, provider: account.provider, label },
+        account.isDefault ? undefined : account.auth,
+      ),
+    ];
   });
+}
+
+/** Only an API-key account records its kind; anything else is subscription. */
+function withAuth(account: ProviderAccount, auth: unknown): ProviderAccount {
+  return auth === "apiKey" ? { ...account, auth: "apiKey" } : account;
 }
 
 export function providerAccountExists(

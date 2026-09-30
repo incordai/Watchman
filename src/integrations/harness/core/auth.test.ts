@@ -13,6 +13,16 @@ const child = vi.hoisted(() => ({
 }));
 
 vi.mock("./child", () => child);
+vi.mock(
+  "../../../features/providers/model/providerAccounts",
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import("../../../features/providers/model/providerAccounts")
+    >()),
+    providerAccountAuth: (_provider: string, accountId?: string) =>
+      accountId === "account-key" ? "apiKey" : "subscription",
+  }),
+);
 vi.mock("../../../platform/tauri/fs", () => ({ homeDir: vi.fn(async () => "/home/alice") }));
 vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: () => ({ label: "test-window" }),
@@ -123,6 +133,15 @@ describe("harness login", () => {
     await expect(loginHarness("opencode")).rejects.toThrow(
       "does not offer a single browser sign-in flow",
     );
+    expect(child.spawnChild).not.toHaveBeenCalled();
+  });
+
+  it("never runs a browser sign-in for an API-key account", async () => {
+    for (const harness of ["claude", "codex"] as const) {
+      await expect(loginHarness(harness, "account-key")).rejects.toThrow(
+        "uses an API key, not a sign-in",
+      );
+    }
     expect(child.spawnChild).not.toHaveBeenCalled();
   });
 });

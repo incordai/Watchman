@@ -75,6 +75,12 @@ describe("accountHeadroom", () => {
 });
 
 describe("accountStatus", () => {
+  it("labels an API-key account instead of reading windows it has none of", () => {
+    expect(
+      accountStatus(limits(null, null, { billing: "apiKey" }), now),
+    ).toEqual({ tone: "ready", label: "API key", detail: "billed per token" });
+  });
+
   it("reads Ready with comfortable headroom", () => {
     expect(accountStatus(limits(window(10), window(50)), now)).toEqual({
       tone: "ready",

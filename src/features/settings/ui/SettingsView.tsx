@@ -155,6 +155,7 @@ import {
   saveProviderBinaryPath,
   type ConfigurableBinaryProvider,
 } from "../../providers/model/providerBinaryPaths";
+import { ProviderKeysSettings } from "../../providers/ui/ProviderKeysSettings";
 import {
   compareSemver,
   MINIMUM_OPENCODE_VERSION,
@@ -206,6 +207,7 @@ import {
   subscribeProjectProviders,
 } from "../../sessions/model/projectProviders";
 import {
+  isApiKeyAccount,
   newProviderAccount,
   providerAccounts,
   PROVIDER_ACCOUNT_PROVIDERS,
@@ -214,9 +216,15 @@ import {
   saveProviderAccount,
   subscribeProviderAccounts,
   type ProviderAccount,
+  type ProviderAccountAuth,
   type ProviderAccountProvider,
 } from "../../providers/model/providerAccounts";
-import { removeProviderAccountCredentials } from "../../providers/model/providerAccountCredentials";
+import {
+  removeProviderAccountCredentials,
+  signInProviderAccountWithApiKey,
+  useMissingProviderAccountKeys,
+} from "../../providers/model/providerAccountCredentials";
+import { API_KEY_BILLING_NOTE } from "../../providers/model/rateLimits";
 import {
   identityKey,
   identityOrganizationTag,
@@ -3249,6 +3257,10 @@ function ProvidersPage({
         })}
       </Group>
 
+      <div className="pt-8">
+        <ProviderKeysSettings />
+      </div>
+
       <Group title="Advanced">
         <Row
           id="claude-hooks"
@@ -3270,6 +3282,10 @@ type AccountEditor = {
   provider: ProviderAccountProvider;
   accountId?: string;
   label: string;
+  /** How a new account signs in; renames keep the account's own. */
+  auth: ProviderAccountAuth;
+  /** Held only until submit; never persisted or logged. */
+  apiKey: string;
 };
 
 function ProviderAccountsSettings() {
@@ -3285,7 +3301,7 @@ function ProviderAccountsSettings() {
 
   const startAdd = (provider: ProviderAccountProvider) => {
     setError(null);
-    setEditor({ provider, label: "" });
+    setEditor({ provider, label: "", auth: "subscription", apiKey: "" });
   };
 
   const startRename = (account: ProviderAccount) => {
@@ -3294,12 +3310,16 @@ function ProviderAccountsSettings() {
       provider: account.provider,
       accountId: account.id,
       label: account.label,
+      auth: isApiKeyAccount(account) ? "apiKey" : "subscription",
+      apiKey: "",
     });
   };
 
   const submitEditor = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!editor || !editor.label.trim() || working) return;
+    const withApiKey = !editor.accountId && editor.auth === "apiKey";
+    if (withApiKey && !editor.apiKey.trim()) return;
     const key = editor.accountId
       ? `rename:${editor.provider}:${editor.accountId}`
       : `add:${editor.provider}`;
@@ -3308,6 +3328,27 @@ function ProviderAccountsSettings() {
     try {
       if (editor.accountId) {
         renameProviderAccount(editor.provider, editor.accountId, editor.label);
+      } else if (withApiKey) {
+        const account = newProviderAccount(
+          editor.provider,
+          editor.label,
+          "apiKey",
+        );
+        try {
+          await signInProviderAccountWithApiKey(
+            editor.provider,
+            account.id,
+            editor.apiKey,
+          );
+        } catch (caught) {
+          // Leave nothing behind for an account that was never added.
+          await removeProviderAccountCredentials(
+            editor.provider,
+            account.id,
+          ).catch(() => undefined);
+          throw caught;
+        }
+        saveProviderAccount(account);
       } else {
         const account = newProviderAccount(editor.provider, editor.label);
         await loginHarness(editor.provider, account.id);
@@ -3318,7 +3359,9 @@ function ProviderAccountsSettings() {
       setError(
         caught instanceof Error
           ? caught.message
-          : "Could not save this account",
+          : typeof caught === "string" && caught
+            ? caught
+            : "Could not save this account",
       );
     } finally {
       setWorking(null);
@@ -3366,6 +3409,21 @@ function ProviderAccountsSettings() {
     version,
   );
   const usage = useProviderAccountUsage(version);
+  const missingKeys = useMissingProviderAccountKeys(
+    PROVIDER_ACCOUNT_PROVIDERS.flatMap(providerAccounts),
+    version,
+  );
+  const editorHandlers = {
+    onLabel: (label: string) =>
+      setEditor((current) => (current ? { ...current, label } : current)),
+    onAuth: (auth: ProviderAccountAuth) =>
+      setEditor((current) =>
+        current ? { ...current, auth, apiKey: "" } : current,
+      ),
+    onApiKey: (apiKey: string) =>
+      setEditor((current) => (current ? { ...current, apiKey } : current)),
+    onCancel: () => setEditor(null),
+  };
 
   return (
     <Group
@@ -3416,17 +3474,14 @@ function ProviderAccountsSettings() {
                 const identity = identities[identityKey(account)];
                 const orgTag = identityOrganizationTag(identity);
                 const limits = usage.usage[accountUsageKey(account)];
+                const apiKey = isApiKeyAccount(account);
+                const keyMissing = apiKey && missingKeys.has(account.id);
                 return editing ? (
                   <ProviderAccountEditor
                     key={account.id}
                     editor={editor}
                     working={Boolean(working)}
-                    onLabel={(label) =>
-                      setEditor((current) =>
-                        current ? { ...current, label } : current,
-                      )
-                    }
-                    onCancel={() => setEditor(null)}
+                    {...editorHandlers}
                     onSubmit={submitEditor}
                   />
                 ) : (
@@ -3439,24 +3494,40 @@ function ProviderAccountsSettings() {
                         <span className="truncate text-[12px] text-content/85">
                           {account.label}
                         </span>
+                        {!account.isDefault ? (
+                          <span className="shrink-0 rounded bg-content/[0.07] px-1 text-[9px] leading-4 text-content/50">
+                            {apiKey ? "API key" : "Subscription"}
+                          </span>
+                        ) : null}
                         {orgTag ? (
                           <span className="max-w-[8rem] shrink-0 truncate rounded bg-content/[0.07] px-1 text-[9px] leading-4 text-content/50">
                             {orgTag}
                           </span>
                         ) : null}
                       </div>
-                      <div className="mt-0.5 flex min-w-0 items-center gap-2.5 text-[10px]">
-                        <AccountStatusLabel
-                          status={accountStatus(limits, usage.now)}
-                          className="shrink-0"
-                        />
-                        <span className="min-w-0 truncate text-content/30">
-                          {identitySubtitle(identity) ??
-                            (account.isDefault
-                              ? "Provider CLI profile"
-                              : "Isolated profile")}
-                        </span>
-                      </div>
+                      {apiKey ? (
+                        <div
+                          className={`mt-0.5 truncate text-[10px] ${keyMissing ? "text-red-400" : "text-content/30"}`}
+                          title={API_KEY_BILLING_NOTE}
+                        >
+                          {keyMissing
+                            ? "Saved key not found. Remove this account and add it again."
+                            : API_KEY_BILLING_NOTE}
+                        </div>
+                      ) : (
+                        <div className="mt-0.5 flex min-w-0 items-center gap-2.5 text-[10px]">
+                          <AccountStatusLabel
+                            status={accountStatus(limits, usage.now)}
+                            className="shrink-0"
+                          />
+                          <span className="min-w-0 truncate text-content/30">
+                            {identitySubtitle(identity) ??
+                              (account.isDefault
+                                ? "Provider CLI profile"
+                                : "Isolated profile")}
+                          </span>
+                        </div>
+                      )}
                     </div>
                     <AccountUsageMeters limits={limits} now={usage.now} />
                     <div className="flex w-24 shrink-0 items-center justify-end gap-1">
@@ -3499,12 +3570,7 @@ function ProviderAccountsSettings() {
                 <ProviderAccountEditor
                   editor={editor}
                   working={Boolean(working)}
-                  onLabel={(label) =>
-                    setEditor((current) =>
-                      current ? { ...current, label } : current,
-                    )
-                  }
-                  onCancel={() => setEditor(null)}
+                  {...editorHandlers}
                   onSubmit={submitEditor}
                 />
               ) : null}
@@ -3524,25 +3590,66 @@ function ProviderAccountsSettings() {
   );
 }
 
+const ACCOUNT_AUTH_CHOICES: { auth: ProviderAccountAuth; label: string }[] = [
+  { auth: "subscription", label: "Subscription" },
+  { auth: "apiKey", label: "API key" },
+];
+
 function ProviderAccountEditor({
   editor,
   working,
   onLabel,
+  onAuth,
+  onApiKey,
   onCancel,
   onSubmit,
 }: {
   editor: AccountEditor;
   working: boolean;
   onLabel: (label: string) => void;
+  onAuth: (auth: ProviderAccountAuth) => void;
+  onApiKey: (apiKey: string) => void;
   onCancel: () => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
 }) {
   const adding = !editor.accountId;
+  const withApiKey = adding && editor.auth === "apiKey";
   return (
     <form
-      className="flex h-12 items-center border-b border-content/5 px-4 py-2 last:border-b-0"
+      className={`border-b border-content/5 px-4 py-2 last:border-b-0 ${adding ? "" : "flex h-12 items-center"}`}
       onSubmit={onSubmit}
     >
+      {adding ? (
+        <div className="mb-2 flex min-w-0 items-center gap-1">
+          <div
+            role="radiogroup"
+            aria-label={`${HARNESS_TITLE[editor.provider]} sign-in method`}
+            className="flex shrink-0 items-center gap-1"
+          >
+            {ACCOUNT_AUTH_CHOICES.map((choice) => {
+              const checked = editor.auth === choice.auth;
+              return (
+                <button
+                  key={choice.auth}
+                  type="button"
+                  role="radio"
+                  aria-checked={checked}
+                  disabled={working}
+                  onClick={() => onAuth(choice.auth)}
+                  className={`flex h-6 shrink-0 items-center rounded-[4.5px] px-2.5 text-[11px] transition-transform duration-150 active:scale-[0.97] disabled:opacity-40 ${checked ? "bg-content/10 text-content" : "text-content/45 hover:bg-content/[0.05] hover:text-content"}`}
+                >
+                  {choice.label}
+                </button>
+              );
+            })}
+          </div>
+          <span className="ml-1.5 min-w-0 truncate text-[10px] text-content/35">
+            {withApiKey
+              ? API_KEY_BILLING_NOTE
+              : `Signs in through ${HARNESS_TITLE[editor.provider]} in your browser`}
+          </span>
+        </div>
+      ) : null}
       <div
         data-provider-account-editor-field
         className="flex items-center pr-1 h-8 min-w-0 flex-1 overflow-hidden rounded-md border border-content/10 bg-content/[0.04] focus-within:border-accent/45"
@@ -3561,6 +3668,26 @@ function ProviderAccountEditor({
             className="h-full w-full bg-transparent px-2.5 text-[12px] text-content outline-none placeholder:text-content/25 disabled:opacity-50"
           />
         </label>
+        {withApiKey ? (
+          <label className="h-full min-w-0 flex-1 border-l border-content/10">
+            <span className="sr-only">API key</span>
+            <input
+              type="password"
+              autoComplete="off"
+              spellCheck={false}
+              value={editor.apiKey}
+              disabled={working}
+              placeholder={
+                editor.provider === "codex"
+                  ? "OpenAI API key"
+                  : "Anthropic API key"
+              }
+              aria-label={`${HARNESS_TITLE[editor.provider]} API key`}
+              onChange={(event) => onApiKey(event.target.value)}
+              className="h-full w-full bg-transparent px-2.5 text-[12px] text-content outline-none placeholder:text-content/25 disabled:opacity-50"
+            />
+          </label>
+        ) : null}
         <button
           type="button"
           disabled={working}
@@ -3571,15 +3698,23 @@ function ProviderAccountEditor({
         </button>
         <button
           type="submit"
-          disabled={working || !editor.label.trim()}
+          disabled={
+            working ||
+            !editor.label.trim() ||
+            (withApiKey && !editor.apiKey.trim())
+          }
           className="ml-1 flex h-6 shrink-0 items-center gap-1.5 rounded-[4.5px] bg-content px-2.5 text-[11px] font-medium text-background-base transition-transform duration-150 hover:bg-content/85 active:scale-[0.97] disabled:cursor-default disabled:opacity-40"
         >
           {working ? <Loader className="size-3 animate-spin" /> : null}
-          {adding
+          {withApiKey
             ? working
-              ? "Waiting for browser…"
-              : "Sign in and add"
-            : "Save"}
+              ? "Saving key…"
+              : "Add with key"
+            : adding
+              ? working
+                ? "Waiting for browser…"
+                : "Sign in and add"
+              : "Save"}
         </button>
       </div>
     </form>

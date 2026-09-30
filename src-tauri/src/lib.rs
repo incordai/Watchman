@@ -5,6 +5,7 @@ mod automations;
 mod azure_devops;
 mod chat_background;
 mod checkpoint;
+mod codex_api_login;
 mod control;
 pub mod control_cli;
 mod cursor_store;
@@ -27,6 +28,7 @@ mod oauth_loopback;
 mod pasteboard;
 mod pi_usage;
 mod project_logo;
+mod provider_keys;
 mod pty;
 #[cfg(target_os = "macos")]
 mod quick_composer;
@@ -370,6 +372,9 @@ pub fn run() {
             social_login::social_login_forget,
             oauth_loopback::cloud_oauth_listen,
             oauth_loopback::cloud_oauth_cancel,
+            provider_keys::provider_keys_status,
+            provider_keys::provider_key_set,
+            provider_keys::provider_key_delete,
             fs::git_branches,
             fs::git_checkout,
             fs::git_create_branch,
@@ -434,6 +439,10 @@ pub fn run() {
             harness::harness_sse_close,
             harness::harness_exec,
             harness::provider_account_remove,
+            provider_keys::provider_account_key_set,
+            provider_keys::provider_account_key_status,
+            provider_keys::provider_account_key_delete,
+            codex_api_login::provider_account_codex_api_login,
             account_identity::provider_account_identity,
             pi_usage::fetch_pi_usage,
             rate_limits::fetch_claude_usage,

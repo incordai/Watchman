@@ -61,6 +61,10 @@ export function accountStatus(
   limits: ProviderRateLimits | undefined,
   now: number,
 ): AccountStatus {
+  // No subscription windows to run out of: usage is billed per token.
+  if (limits?.billing === "apiKey") {
+    return { tone: "ready", label: "API key", detail: "billed per token" };
+  }
   const headroom = accountHeadroom(limits, now);
   if (!limits || headroom == null) {
     if (!limits || limits.status === "idle" || limits.status === "fetching") {

@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { homeDir } from "../../../platform/tauri/fs";
 import {
+  apiKeyRateLimits,
   errorRateLimits,
   parseClaudeOAuthUsage,
   parseCodexRateLimits,
@@ -17,6 +18,7 @@ import {
 } from "../../../integrations/harness/core/child";
 import { asRecord } from "../../../integrations/harness/providers/codex/codexProtocol";
 import { JsonRpcClient } from "../../../integrations/harness/core/jsonRpc";
+import { providerAccountAuth } from "./providerAccounts";
 
 const USAGE_CHILD_ID = "watchman-codex-usage";
 const DISCOVERY_TIMEOUT_MS = 15_000;
@@ -84,6 +86,11 @@ type ClaudeUsageFetch = {
 export async function fetchClaudeRateLimits(
   accountId = "default",
 ): Promise<ProviderRateLimits> {
+  // Subscription windows only: an API-key account has none, and asking
+  // would report it as signed out.
+  if (providerAccountAuth("claude", accountId) === "apiKey") {
+    return apiKeyRateLimits("claude");
+  }
   try {
     const result = await invoke<ClaudeUsageFetch>("fetch_claude_usage", {
       accountId,
@@ -117,6 +124,9 @@ export async function fetchClaudeRateLimits(
 export async function fetchCodexRateLimits(
   accountId = "default",
 ): Promise<ProviderRateLimits> {
+  if (providerAccountAuth("codex", accountId) === "apiKey") {
+    return apiKeyRateLimits("codex");
+  }
   let path: string;
   try {
     path = (await resolveCodexBinary()).path;
