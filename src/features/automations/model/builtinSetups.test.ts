@@ -1,0 +1,105 @@
+// @vitest-environment happy-dom
+import { beforeEach, describe, expect, it } from "vitest";
+import {
+  engineAgent,
+  findBuiltinSetup,
+  forgetBuiltinSetup,
+  harnessForAgent,
+  loadBuiltinSetups,
+  mergeEngineSetups,
+  recordBuiltinSetup,
+  updateBuiltinKind,
+  type BuiltinSetup,
+} from "./builtinSetups";
+
+const proxy = (project: string): BuiltinSetup => ({
+  kind: "proxy",
+  project,
+  harness: "claude",
+  model: "claude:sonnet-5",
+  modelSettings: {},
+  enabled: true,
+  trigger: "Recommends on decisions",
+});
+
+describe("builtin setups", () => {
+  beforeEach(() => localStorage.clear());
+
+  it("holds nothing until a setup is created", () => {
+    expect(loadBuiltinSetups()).toEqual([]);
+  });
+
+  it("records one entry per kind and project, replacing an earlier one", () => {
+    recordBuiltinSetup(proxy("D:/a"));
+    recordBuiltinSetup(proxy("D:/b"));
+    recordBuiltinSetup({ ...proxy("D:/a"), model: "claude:opus-5-5" });
+    expect(loadBuiltinSetups().map((s) => s.project)).toEqual(["D:/b", "D:/a"]);
+    expect(findBuiltinSetup("proxy", "D:/a")?.model).toBe("claude:opus-5-5");
+  });
+
+  it("updates every setup of a kind for a setting the engine shares", () => {
+    recordBuiltinSetup(proxy("D:/a"));
+    recordBuiltinSetup(proxy("D:/b"));
+    recordBuiltinSetup({ ...proxy("D:/c"), kind: "auditor" });
+    updateBuiltinKind("proxy", { enabled: false });
+    expect(loadBuiltinSetups().map((s) => s.enabled)).toEqual([false, false, true]);
+  });
+
+  it("forgets a removed setup", () => {
+    recordBuiltinSetup(proxy("D:/a"));
+    forgetBuiltinSetup("proxy", "D:/a");
+    expect(loadBuiltinSetups()).toEqual([]);
+  });
+
+  it("ignores unreadable or malformed storage", () => {
+    localStorage.setItem("watchman.automations.builtins.v1", "{not json");
+    expect(loadBuiltinSetups()).toEqual([]);
+    localStorage.setItem("watchman.automations.builtins.v1", JSON.stringify([{ kind: "x" }]));
+    expect(loadBuiltinSetups()).toEqual([]);
+  });
+
+  it("names the engine's CLI for each harness", () => {
+    expect(engineAgent("claude")).toBe("claude");
+    expect(engineAgent("codex")).toBe("codex");
+    expect(engineAgent("antigravity")).toBe("agy");
+  });
+
+  it("reads an engine agent back as the harness that runs it", () => {
+    expect(harnessForAgent("agy")).toBe("antigravity");
+    expect(harnessForAgent("codex")).toBe("codex");
+    expect(harnessForAgent("something-else")).toBe("claude");
+  });
+});
+
+describe("the list from the engine", () => {
+  const engineProxy = { on: true, trigger: "Recommends on decisions", agent: "codex", model: "gpt-5" };
+  const engineAuditor = { on: false, trigger: "Hourly audit", agent: "claude", model: "opus" };
+
+  it("lists every project the engine has a proxy or auditor for, with its switch", () => {
+    const rows = mergeEngineSetups([], {
+      proxy: { ...engineProxy, projects: ["C:\\Projects\\a", "C:\\Projects\\b"] },
+      auditor: { ...engineAuditor, folders: ["C:\\Projects\\a"] },
+    });
+    expect(rows.map((r) => `${r.kind}:${r.project}:${r.enabled}`)).toEqual([
+      "proxy:C:\\Projects\\a:true",
+      "proxy:C:\\Projects\\b:true",
+      "auditor:C:\\Projects\\a:false",
+    ]);
+    expect(rows[0]).toMatchObject({ harness: "codex", model: "gpt-5", trigger: "Recommends on decisions" });
+  });
+
+  it("keeps this machine's model for a project it recorded, and drops a local proxy the engine no longer has", () => {
+    const rows = mergeEngineSetups([proxy("C:/Projects/a"), proxy("C:/Projects/gone")], {
+      proxy: { ...engineProxy, projects: ["C:\\Projects\\a"] },
+      auditor: { ...engineAuditor, folders: [] },
+    });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ project: "C:\\Projects\\a", harness: "claude", model: "claude:sonnet-5" });
+  });
+
+  it("falls back to this machine's records for a kind the engine could not be asked about", () => {
+    const jobs: BuiltinSetup = { ...proxy(""), kind: "jobs" };
+    const rows = mergeEngineSetups([proxy("D:/a"), jobs], { proxy: null, auditor: null });
+    expect(rows.map((r) => `${r.kind}:${r.project}`)).toEqual(["proxy:D:/a", "jobs:"]);
+  });
+});

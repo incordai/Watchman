@@ -10,5 +10,7 @@
 	<string>Watchman opens project folders you choose, including Documents.</string>
 	<key>NSDownloadsFolderUsageDescription</key>
 	<string>Watchman opens project folders you choose, including Downloads.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Watchman listens only while you hold the microphone on, to type what you say into the chat.</string>
 </dict>
 </plist>

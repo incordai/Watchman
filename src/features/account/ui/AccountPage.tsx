@@ -1,0 +1,472 @@
+import { useCallback, useEffect, useState } from "react";
+import { CLOUD_ORIGIN } from "../../../config/engineApi";
+import { MEMORY_ENGINE_ORIGIN } from "../../memory/model/memoryEngine";
+import { clearError, reportError } from "../../notifications/model/errorNotices";
+import { errorText, fetchBindings } from "../../team/model/teamEngine";
+import {
+  Block,
+  Card,
+  ConfirmDialog,
+  DANGER_BUTTON,
+  INPUT,
+  Notice,
+  PRIMARY_BUTTON,
+  Row,
+  SECONDARY_BUTTON,
+  SecretBox,
+  Spinner,
+  type PendingConfirm,
+} from "../../team/ui/parts";
+import {
+  fetchEmbedSettings,
+  fetchEngineHealth,
+  fetchSyncStatus,
+  MAX_EMBED_PACE,
+  MCP_URL,
+  parsePace,
+  saveEmbedMode,
+  saveEmbedPace,
+  startCloudSync,
+  stopCloudSync,
+  stopSyncSummary,
+  stopSyncWarning,
+  type EmbedMode,
+  type EmbedSettings,
+  type EngineHealth,
+  type SyncStatus,
+} from "../model/accountEngine";
+import { validAccessToken } from "../model/cloudAuth";
+import { ApiKeysCard, CloudSignInRow, useCloudSignedIn } from "./CloudAccount";
+
+type Loaded<T> = { value: T; error: null } | { value: null; error: string } | null;
+
+/** Reads one thing from the engine; a failure goes to a card under `key`, titled `title`. */
+const load = <T,>(read: () => Promise<T>, set: (next: Loaded<T>) => void, key: string, title: string) =>
+  read().then(
+    (value) => {
+      clearError(key);
+      set({ value, error: null });
+    },
+    (reason: unknown) => {
+      const error = errorText(reason);
+      reportError(key, title, `From the memory engine at ${MEMORY_ENGINE_ORIGIN}: ${error}`);
+      set({ value: null, error });
+    },
+  );
+
+/**
+ * Settings › Account: this machine's standing with Incord — whether its memory
+ * syncs to an account, the connector other apps use to reach it, the engine it
+ * talks to, and which model embeds. Ported from the Incord dashboard's
+ * `Account.tsx`, backed by the local engine only.
+ */
+export function AccountPage() {
+  const [sync, setSync] = useState<Loaded<SyncStatus>>(null);
+  const [engine, setEngine] = useState<Loaded<EngineHealth>>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<PendingConfirm | null>(null);
+  const [stopping, setStopping] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const signedIn = useCloudSignedIn();
+
+  const refresh = useCallback(() => {
+    void load(
+      fetchSyncStatus,
+      (next) => {
+        setSync(next);
+        const health = next?.value?.health;
+        if (health?.state === "failing")
+          reportError("account:cloud-sync", "Cloud sync is failing", health.lastError || "Sync rounds are not completing.");
+        else if (next?.value) clearError("account:cloud-sync");
+      },
+      "account:sync-status",
+      "Couldn't read the sync status",
+    );
+    void load(fetchEngineHealth, setEngine, "account:engine", "Couldn't reach the memory engine");
+  }, []);
+  useEffect(refresh, [refresh]);
+
+  const stop = async () => {
+    setStopping(true);
+    setNote(null);
+    try {
+      const result = await stopCloudSync();
+      const summary = stopSyncSummary(result);
+      if (summary.ok) {
+        clearError("account:stop-sync");
+        setNote(summary.text);
+      } else {
+        reportError(
+          "account:stop-sync",
+          result.stopped ? "Couldn't revoke access tokens" : "Couldn't stop cloud sync",
+          summary.text,
+        );
+      }
+    } catch (reason) {
+      reportError(
+        "account:stop-sync",
+        "Couldn't stop cloud sync",
+        `The engine didn't answer, so this device may still be syncing. (${errorText(reason)})`,
+      );
+    } finally {
+      setStopping(false);
+      refresh();
+    }
+  };
+
+  const start = async () => {
+    setStarting(true);
+    setNote(null);
+    try {
+      const token = await validAccessToken();
+      if (!token) {
+        reportError("account:start-sync", "Couldn't turn on cloud sync", "Sign in to your Incord account first.");
+        return;
+      }
+      const result = await startCloudSync(token, CLOUD_ORIGIN);
+      if (result.linked) {
+        clearError("account:start-sync");
+        setNote(result.note || "Cloud sync is on.");
+      } else {
+        reportError("account:start-sync", "Couldn't turn on cloud sync", result.error);
+      }
+    } catch (reason) {
+      reportError("account:start-sync", "Couldn't turn on cloud sync", `From the memory engine at ${MEMORY_ENGINE_ORIGIN}: ${errorText(reason)}`);
+    } finally {
+      setStarting(false);
+      refresh();
+    }
+  };
+
+  // Stopping sync also unbinds every team and deletes their keys, so the
+  // count is read first and said before anything is destroyed.
+  const askStop = async () => {
+    let teams: number | null = null;
+    try {
+      teams = (await fetchBindings()).bindings.filter((b) => !b.removed).length;
+    } catch {
+      // Device sync unreachable: warn without a count, never claim zero.
+    }
+    const warning = stopSyncWarning(teams);
+    if (!warning) {
+      void stop();
+      return;
+    }
+    setConfirm({
+      title: "Stop cloud sync?",
+      body: warning,
+      confirmLabel: "Stop sync anyway",
+      danger: true,
+      run: () => void stop(),
+    });
+  };
+
+  const status = sync?.value ?? null;
+  const failing = status?.health?.state === "failing";
+
+  return (
+    <div className="space-y-8">
+      {note ? <Notice tone="ok">{note}</Notice> : null}
+
+      <Card
+        title="Incord account"
+        description="Cloud sync puts this machine's memory under your Incord account id, so every device reads the same memory. Until it is on, everything stays on this machine."
+      >
+        <CloudSignInRow syncOn={status?.linked === true} />
+        {sync === null ? (
+          <Spinner label="Reading sync status…" />
+        ) : sync.error !== null ? (
+          <Block>
+            <span className="text-[12px] text-content/45">Not available</span>
+          </Block>
+        ) : status?.linked ? (
+          <>
+            <Row
+              label={
+                <span className="inline-flex items-center gap-2">
+                  <Dot tone={failing ? "warn" : "ok"} />
+                  {failing ? "Cloud sync failing" : "Cloud sync on"}
+                </span>
+              }
+              description={
+                failing
+                  ? "Sync rounds are not completing."
+                  : status.account
+                    ? `Syncing under account ${status.account}. Rotating the sync key doesn't move your data.`
+                    : "This machine's memory syncs to your account."
+              }
+            >
+              <button
+                type="button"
+                className={DANGER_BUTTON}
+                disabled={stopping}
+                onClick={() => void askStop()}
+              >
+                {stopping ? "Stopping…" : "Stop cloud sync"}
+              </button>
+            </Row>
+          </>
+        ) : (
+          <Row
+            label={
+              <span className="inline-flex items-center gap-2">
+                <Dot tone="off" />
+                Cloud sync off
+              </span>
+            }
+            description={
+              signedIn
+                ? "This machine's memory stays local until you turn sync on."
+                : "This machine's memory stays local. Sign in above to turn sync on."
+            }
+          >
+            {signedIn ? (
+              <button type="button" className={PRIMARY_BUTTON} disabled={starting} onClick={() => void start()}>
+                {starting ? "Turning on…" : "Turn on cloud sync"}
+              </button>
+            ) : null}
+          </Row>
+        )}
+      </Card>
+
+      <ApiKeysCard />
+
+      <Card
+        title="Connect other AI apps"
+        description="Add your memory to another app as an MCP connector. It signs in over OAuth, so any app that supports it can read and write your memory — no key to paste."
+      >
+        <Block>
+          <SecretBox label="Connector URL" value={MCP_URL} />
+        </Block>
+        <Block>
+          <p className="text-[12px] leading-relaxed text-content/55">
+            This address only resolves on <b className="font-medium text-content/75">this machine</b>, so apps
+            running here (the CLI, a desktop client) can use it. A hosted app, like a browser-based assistant, cannot
+            reach 127.0.0.1.
+          </p>
+          <ol className="mt-2 list-decimal space-y-0.5 pl-4 text-[12px] leading-relaxed text-content/55">
+            <li>In the other app, open its connector settings and add a custom connector.</li>
+            <li>Paste the URL above and continue.</li>
+            <li>Approve on the Incord consent screen.</li>
+          </ol>
+        </Block>
+      </Card>
+
+      <Card title="Memory engine" description="The Incord engine on this computer that Watchman reads and writes.">
+        <Row
+          label={
+            <span className="inline-flex items-center gap-2">
+              <Dot tone={engine === null ? "off" : engine.value?.ok ? "ok" : "bad"} />
+              {engine === null ? "Checking…" : engine.value?.ok ? "Connected" : "Unreachable"}
+            </span>
+          }
+          description={`${MEMORY_ENGINE_ORIGIN}${engine?.value?.version ? ` · version ${engine.value.version}` : ""}`}
+        >
+          <button type="button" className={SECONDARY_BUTTON} onClick={refresh}>
+            Check again
+          </button>
+        </Row>
+      </Card>
+
+      <EmbeddingModel />
+
+      {confirm ? (
+        <ConfirmDialog
+          title={confirm.title}
+          body={confirm.body}
+          confirmLabel={confirm.confirmLabel}
+          danger={confirm.danger}
+          onCancel={() => setConfirm(null)}
+          onConfirm={() => {
+            setConfirm(null);
+            confirm.run();
+          }}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * Which model turns memories into search vectors. The local model is the
+ * default; the metered API is only ever used when picked here. Applies to the
+ * next embed, no restart.
+ */
+function EmbeddingModel() {
+  const [settings, setSettings] = useState<Loaded<EmbedSettings>>(null);
+  const [paceDraft, setPaceDraft] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+
+  useEffect(() => {
+    void load(
+      fetchEmbedSettings,
+      (next) => {
+        setSettings(next);
+        if (next?.value && next.value.pace !== null) setPaceDraft(String(next.value.pace));
+      },
+      "account:embed-settings",
+      "Couldn't read the embedding settings",
+    );
+  }, []);
+
+  const current = settings?.value ?? null;
+
+  const pick = async (mode: EmbedMode) => {
+    if (!current || current.modeLocked || mode === current.mode) return;
+    setSaving(true);
+    setNote(null);
+    try {
+      await saveEmbedMode(mode);
+      setSettings({ value: { ...current, mode }, error: null });
+      clearError("account:embed");
+      setNote(
+        mode === "local"
+          ? "Local model — free and private. Applies to the next embed."
+          : "Embeddings API — metered. Applies to the next embed.",
+      );
+    } catch (reason) {
+      reportError("account:embed", "Couldn't save the embedding setting", errorText(reason));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const pace = parsePace(paceDraft);
+  const savePace = async () => {
+    if (!current || pace === null) return;
+    setSaving(true);
+    setNote(null);
+    try {
+      await saveEmbedPace(pace);
+      setSettings({ value: { ...current, pace }, error: null });
+      clearError("account:embed");
+      setNote(
+        pace === 0
+          ? "No limit — the backlog drains as fast as the machine allows."
+          : `Background embedding paced to ${pace} rows a minute.`,
+      );
+    } catch (reason) {
+      reportError("account:embed", "Couldn't save the embedding setting", errorText(reason));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Card
+      title="Embedding model"
+      description={`Which model turns your memories into search vectors. Your choice applies on this machine immediately — the API is never used unless you pick it here.${
+        current?.modeLocked ? " Pinned by the operator through MEMORY_EMBED_MODE, so it can't be changed here." : ""
+      }`}
+    >
+      {settings === null ? (
+        <Spinner label="Reading…" />
+      ) : settings.error !== null ? (
+        <Block>
+          <span className="text-[12px] text-content/45">Not available</span>
+        </Block>
+      ) : (
+        <>
+          <Block>
+            <div role="radiogroup" aria-label="Embedding model" className="flex gap-2.5">
+              <ModeOption
+                label="Local model"
+                hint={
+                  settings.value.localAvailable
+                    ? "On this machine · free · private"
+                    : "No local model loaded — ingest stores raw text"
+                }
+                selected={settings.value.mode === "local"}
+                disabled={settings.value.modeLocked || saving}
+                onSelect={() => void pick("local")}
+              />
+              <ModeOption
+                label="Embeddings API"
+                hint={settings.value.apiAvailable ? "Configured · metered" : "Not configured on this machine"}
+                selected={settings.value.mode === "api"}
+                disabled={settings.value.modeLocked || saving}
+                onSelect={() => void pick("api")}
+              />
+            </div>
+          </Block>
+          {settings.value.pace !== null ? (
+            <Row
+              label="Background embedding pace"
+              description="How many backlog rows a minute may be embedded in the background, so the backlog drains without taking over the machine. Search never waits on it. 0 = no limit."
+            >
+              <input
+                className={`${INPUT} w-24`}
+                inputMode="numeric"
+                aria-label="Background embedding rows per minute"
+                value={paceDraft}
+                onChange={(e) => setPaceDraft(e.target.value)}
+              />
+              <span className="text-[12px] text-content/45">rows / minute</span>
+              <button
+                type="button"
+                className={SECONDARY_BUTTON}
+                disabled={saving || pace === null || pace === settings.value.pace}
+                onClick={() => void savePace()}
+              >
+                Save
+              </button>
+            </Row>
+          ) : null}
+          {settings.value.pace !== null && paceDraft.trim() && pace === null ? (
+            <Block>
+              <span className="text-[12px] text-amber-400">
+                Pace must be a whole number from 0 (no limit) to {MAX_EMBED_PACE}.
+              </span>
+            </Block>
+          ) : null}
+          {note ? (
+            <Block>
+              <span className="text-[12px] text-emerald-400">{note}</span>
+            </Block>
+          ) : null}
+        </>
+      )}
+    </Card>
+  );
+}
+
+function ModeOption({
+  label,
+  hint,
+  selected,
+  disabled,
+  onSelect,
+}: {
+  label: string;
+  hint: string;
+  selected: boolean;
+  disabled: boolean;
+  onSelect: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={selected}
+      disabled={disabled}
+      onClick={onSelect}
+      className={`min-w-0 flex-1 rounded-lg border px-3 py-2.5 text-left transition-colors disabled:cursor-default ${
+        selected ? "border-accent/60 bg-accent/10" : "border-content/10 hover:border-content/25 disabled:hover:border-content/10"
+      }`}
+    >
+      <div className="text-[13px] font-medium text-content">{label}</div>
+      <div className="mt-0.5 text-[11.5px] text-content/50">{hint}</div>
+    </button>
+  );
+}
+
+function Dot({ tone }: { tone: "ok" | "warn" | "bad" | "off" }) {
+  const color = {
+    ok: "bg-emerald-500",
+    warn: "bg-amber-500",
+    bad: "bg-red-400",
+    off: "bg-content/30",
+  }[tone];
+  return <span aria-hidden className={`size-2 shrink-0 rounded-full ${color}`} />;
+}

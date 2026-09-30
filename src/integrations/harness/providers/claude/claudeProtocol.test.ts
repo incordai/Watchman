@@ -45,7 +45,8 @@ describe("runtimeModeToPermission", () => {
   it("maps runtime modes onto Claude permission flags", () => {
     expect(runtimeModeToPermission("supervised")).toBe("default");
     expect(runtimeModeToPermission("auto-accept-edits")).toBe("acceptEdits");
-    expect(runtimeModeToPermission("auto")).toBe("auto");
+    // Auto asks, so the Incord proxy (not Claude's classifier) decides.
+    expect(runtimeModeToPermission("auto")).toBe("default");
     expect(runtimeModeToPermission("full-access")).toBe("bypassPermissions");
   });
 

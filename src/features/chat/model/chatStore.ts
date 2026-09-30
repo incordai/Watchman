@@ -1,0 +1,261 @@
+import { CHAT_ID_PREFIX } from "./chatMemory";
+
+/*
+ * The Chat window's local index: workspaces, the chats in each, and their
+ * messages, kept on this machine for an instant sidebar. Memory holds the
+ * durable copy of every turn (see chatMemory.ts); a chat missing here can be
+ * reopened from memory.
+ *
+ * Ids are the keys, never names: a workspace or chat can be renamed freely.
+ */
+
+/** The Chat window's own index; each agent and company part keeps one of its own under another key. */
+export const CHAT_STORE_KEY = "watchman.chat.v1";
+/** The most chats kept locally; older ones remain in memory and reopen from there. */
+export const MAX_LOCAL_CHATS = 300;
+
+export type ChatRole = "user" | "assistant";
+
+export type ChatMessage = {
+  id: string;
+  role: ChatRole;
+  text: string;
+  /** Epoch ms. */
+  at: number;
+  /** In the engine's chat memory. */
+  saved?: boolean;
+};
+
+export type ChatThread = {
+  /** Also the conversation id in memory. */
+  id: string;
+  workspaceId: string;
+  title: string;
+  createdAt: number;
+  updatedAt: number;
+  messages: ChatMessage[];
+};
+
+export type Workspace = { id: string; name: string; createdAt: number };
+
+/**
+ * The model providers a chat can answer with, each run one-shot (`-p`-style),
+ * apart from any coding session. Claude first: it is the default. Coding
+ * harnesses built on these (Incord Code) belong to projects, not to chat.
+ */
+export const CHAT_HARNESSES = ["claude", "codex", "antigravity"] as const;
+export type ChatHarness = (typeof CHAT_HARNESSES)[number];
+
+export const isChatHarness = (value: unknown): value is ChatHarness =>
+  typeof value === "string" && (CHAT_HARNESSES as readonly string[]).includes(value);
+
+export type ChatState = {
+  workspaces: Workspace[];
+  chats: ChatThread[];
+  activeWorkspaceId: string;
+  /** Which CLI answers; `model` is one of its models. */
+  harness: ChatHarness;
+  model: string;
+  modelSettings: Record<string, string>;
+};
+
+const uid = () =>
+  typeof crypto !== "undefined" && "randomUUID" in crypto
+    ? crypto.randomUUID()
+    : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+
+/** A new conversation id; `prefix` marks whose chats it belongs to (the Chat window's by default). */
+export const newChatId = (prefix = CHAT_ID_PREFIX) => `${prefix}${uid()}`;
+export const newWorkspaceId = () => `ws-${uid()}`;
+
+/** The workspace every install starts with. */
+export function initialState(now = Date.now()): ChatState {
+  const id = newWorkspaceId();
+  return {
+    workspaces: [{ id, name: "Personal", createdAt: now }],
+    chats: [],
+    activeWorkspaceId: id,
+    harness: "claude",
+    model: "",
+    modelSettings: {},
+  };
+}
+
+/** Repairs anything malformed rather than failing: a bad row is dropped, never the whole history. */
+export function normalizeState(raw: unknown, now = Date.now()): ChatState {
+  const base = initialState(now);
+  if (!raw || typeof raw !== "object") return base;
+  const r = raw as Partial<ChatState>;
+  const workspaces = Array.isArray(r.workspaces)
+    ? r.workspaces.filter((w): w is Workspace => !!w && typeof w.id === "string" && typeof w.name === "string")
+    : [];
+  if (!workspaces.length) workspaces.push(base.workspaces[0]!);
+  const known = new Set(workspaces.map((w) => w.id));
+  const fallback = workspaces[0]!.id;
+  const chats = Array.isArray(r.chats)
+    ? r.chats
+        .filter((c): c is ChatThread => !!c && typeof c.id === "string" && Array.isArray(c.messages))
+        .map((c) => ({ ...c, workspaceId: known.has(c.workspaceId) ? c.workspaceId : fallback }))
+    : [];
+  return {
+    workspaces,
+    chats,
+    activeWorkspaceId: known.has(r.activeWorkspaceId ?? "") ? r.activeWorkspaceId! : fallback,
+    // Stored before a chat could pick its CLI: that was always Claude.
+    harness: isChatHarness(r.harness) ? r.harness : "claude",
+    model: typeof r.model === "string" ? r.model : "",
+    modelSettings: r.modelSettings && typeof r.modelSettings === "object" ? r.modelSettings : {},
+  };
+}
+
+/* ── Pure updates ─────────────────────────────────────────────────────────── */
+
+export function addWorkspace(state: ChatState, name: string, now = Date.now()): ChatState {
+  const workspace = { id: newWorkspaceId(), name: name.trim() || "Workspace", createdAt: now };
+  return { ...state, workspaces: [...state.workspaces, workspace], activeWorkspaceId: workspace.id };
+}
+
+export function renameWorkspace(state: ChatState, id: string, name: string): ChatState {
+  const next = name.trim();
+  if (!next) return state;
+  return { ...state, workspaces: state.workspaces.map((w) => (w.id === id ? { ...w, name: next } : w)) };
+}
+
+/** Removes a workspace; its chats move to the first remaining one, so no history is lost. The last one stays. */
+export function removeWorkspace(state: ChatState, id: string): ChatState {
+  const remaining = state.workspaces.filter((w) => w.id !== id);
+  if (!remaining.length) return state;
+  const home = remaining[0]!.id;
+  return {
+    ...state,
+    workspaces: remaining,
+    chats: state.chats.map((c) => (c.workspaceId === id ? { ...c, workspaceId: home } : c)),
+    activeWorkspaceId: state.activeWorkspaceId === id ? home : state.activeWorkspaceId,
+  };
+}
+
+/** A chat's title from its first message: the first line, trimmed to a sidebar's width. */
+export function titleFrom(text: string): string {
+  const line = text.trim().split(/\r?\n/)[0] ?? "";
+  return line.length > 60 ? `${line.slice(0, 57).trimEnd()}…` : line || "New chat";
+}
+
+export function startChat(
+  state: ChatState,
+  firstMessage: string,
+  now = Date.now(),
+  idPrefix = CHAT_ID_PREFIX,
+): [ChatState, ChatThread] {
+  const chat: ChatThread = {
+    id: newChatId(idPrefix),
+    workspaceId: state.activeWorkspaceId,
+    title: titleFrom(firstMessage),
+    createdAt: now,
+    updatedAt: now,
+    messages: [],
+  };
+  const chats = [chat, ...state.chats].slice(0, MAX_LOCAL_CHATS);
+  return [{ ...state, chats }, chat];
+}
+
+export function updateChat(state: ChatState, id: string, change: (chat: ChatThread) => ChatThread): ChatState {
+  return { ...state, chats: state.chats.map((c) => (c.id === id ? change(c) : c)) };
+}
+
+export function upsertChat(state: ChatState, chat: ChatThread): ChatState {
+  const exists = state.chats.some((c) => c.id === chat.id);
+  return {
+    ...state,
+    chats: exists ? state.chats.map((c) => (c.id === chat.id ? chat : c)) : [chat, ...state.chats].slice(0, MAX_LOCAL_CHATS),
+  };
+}
+
+export function removeChat(state: ChatState, id: string): ChatState {
+  return { ...state, chats: state.chats.filter((c) => c.id !== id) };
+}
+
+/* ── Persistence ──────────────────────────────────────────────────────────── */
+
+/** One index on this machine, under its own storage key. */
+export interface ChatStore {
+  readonly key: string;
+  load(): ChatState;
+  /**
+   * Stores the index. Returns the reason when the browser refuses (full or
+   * blocked) — the chat is still in memory, but the caller should say so.
+   */
+  save(state: ChatState): string | null;
+  subscribe(listener: () => void): () => void;
+  /** Tests only: forget the in-memory copy. */
+  reset(): void;
+}
+
+function createChatStore(key: string): ChatStore {
+  const changeEvent = `watchman:chat-store:${key}`;
+  let cache: ChatState | null = null;
+  const store: ChatStore = {
+    key,
+    load() {
+      if (cache) return cache;
+      let raw: unknown = null;
+      try {
+        const text = localStorage.getItem(key);
+        raw = text ? JSON.parse(text) : null;
+      } catch {
+        raw = null;
+      }
+      cache = normalizeState(raw);
+      if (!raw) store.save(cache);
+      return cache;
+    },
+    save(state) {
+      cache = state;
+      let failure: string | null = null;
+      try {
+        localStorage.setItem(key, JSON.stringify(state));
+      } catch (reason) {
+        failure = reason instanceof Error ? reason.message : String(reason);
+      }
+      if (typeof window !== "undefined") window.dispatchEvent(new Event(changeEvent));
+      return failure;
+    },
+    subscribe(listener) {
+      window.addEventListener(changeEvent, listener);
+      return () => window.removeEventListener(changeEvent, listener);
+    },
+    reset() {
+      cache = null;
+    },
+  };
+  return store;
+}
+
+const stores = new Map<string, ChatStore>();
+
+/** The index kept under `key`, one instance per key so every reader shares its cache. */
+export function chatStore(key: string = CHAT_STORE_KEY): ChatStore {
+  let store = stores.get(key);
+  if (!store) {
+    store = createChatStore(key);
+    stores.set(key, store);
+  }
+  return store;
+}
+
+/** Drops the index kept under `key`, for an agent or company part that was removed. */
+export function forgetChatStore(key: string): void {
+  stores.get(key)?.reset();
+  stores.delete(key);
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    // Storage unavailable: nothing was kept to remove.
+  }
+}
+
+/* The Chat window's own index, as it has always been read. */
+export const loadChatState = () => chatStore().load();
+export const saveChatState = (state: ChatState) => chatStore().save(state);
+export const subscribeChatState = (listener: () => void) => chatStore().subscribe(listener);
+/** Tests only: forget the in-memory copy. */
+export const resetChatStateCache = () => chatStore().reset();

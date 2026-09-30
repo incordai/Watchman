@@ -24,6 +24,8 @@ type Props = {
   onChange: (mode: RuntimeMode) => void;
   onClose?: () => void;
   busy?: boolean;
+  /** Pins the picker to `value`: the other modes show but cannot be chosen, and this says why. */
+  lockedNote?: string;
 };
 
 const MENU_WIDTH = 288;
@@ -40,6 +42,7 @@ export function AccessPicker({
   onChange,
   onClose,
   busy = false,
+  lockedNote,
 }: Props) {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(() =>
@@ -61,6 +64,7 @@ export function AccessPicker({
   }, [open, value]);
 
   const pick = (mode: RuntimeMode) => {
+    if (lockedNote && mode !== value) return;
     onChange(mode);
     dismiss(true);
   };
@@ -136,19 +140,23 @@ export function AccessPicker({
             const ModeIcon = ICONS[mode];
             const selected = mode === value;
             const highlighted = index === active;
+            const unavailable = Boolean(lockedNote) && !selected;
             return (
               <button
                 key={mode}
                 type="button"
                 role="option"
                 aria-selected={selected}
+                aria-disabled={unavailable || undefined}
                 onMouseDown={(e) => e.preventDefault()}
                 onMouseEnter={() => setActive(index)}
                 onClick={() => pick(mode)}
                 className={`flex w-full items-start gap-2.5 rounded-lg px-2 py-2 text-left ${
-                  highlighted || selected
-                    ? "bg-selection text-content"
-                    : "text-content hover:bg-content/5"
+                  unavailable
+                    ? "cursor-default text-content opacity-40"
+                    : highlighted || selected
+                      ? "bg-selection text-content"
+                      : "text-content hover:bg-content/5"
                 }`}
               >
                 <ModeIcon
@@ -166,6 +174,9 @@ export function AccessPicker({
               </button>
             );
           })}
+          {lockedNote ? (
+            <p className="px-2 py-1.5 text-[11px] leading-4 text-content/50">{lockedNote}</p>
+          ) : null}
           {busy ? (
             <p className="px-2 py-1.5 text-[11px] leading-4 text-content/50">
               Access changes apply to the next turn. Stop and resend to apply

@@ -75,6 +75,7 @@ describe("harness registry", () => {
       "fx",
       "hermes",
       "antigravity",
+      "incode",
     ];
 
     expect(
@@ -89,7 +90,10 @@ describe("harness registry", () => {
       omp: true,
       fx: false,
       hermes: false,
-      antigravity: false,
+      // Through the `agy` CLI's stream-json mode (antigravityText.ts).
+      antigravity: true,
+      // One read-only `incode --acp` child per prompt (incodeText.ts).
+      incode: true,
     });
   });
 
@@ -105,6 +109,7 @@ describe("harness registry", () => {
       "omp",
       "fx",
       "antigravity",
+      "incode",
     ];
 
     expect(
@@ -119,6 +124,7 @@ describe("harness registry", () => {
       omp: true,
       fx: false,
       antigravity: false,
+      incode: false,
     });
   });
   it("advertises and dispatches compaction only when an adapter supports it", async () => {
@@ -233,6 +239,17 @@ describe("harness registry", () => {
     expect(adapter.refreshCatalog).toBeTypeOf("function");
     expect(adapter.generateTitle).toBeUndefined();
     expect(adapter.generateCommitMessage).toBeUndefined();
+  });
+
+  it("registers Incord Code as a live ACP harness that cannot steer", () => {
+    registerBuiltinHarnesses();
+    expect(isLiveHarness("incode")).toBe(true);
+    const adapter = listHarnesses().find((adapter) => adapter.id === "incode")!;
+    expect(adapter.canSteer).toBe(false);
+    expect(adapter.bindSession).toBeTypeOf("function");
+    expect(adapter.refreshCatalog).toBeTypeOf("function");
+    expect(adapter.compactContext).toBeUndefined();
+    expect(adapter.rewindLastTurn).toBeUndefined();
   });
 
   it("refreshes only the requested catalogs", async () => {

@@ -168,7 +168,7 @@ describe("pac-man arcade", () => {
     throw new Error("no logo stayed up long enough to finish fading in");
   });
 
-  it("runs the maze off every edge of the pane", () => {
+  it("keeps the whole maze, border wall included, inside the pane", () => {
     for (const control of [false, true]) {
       const arcade = createPacmanArcade();
       if (control) arcade.takeControl();
@@ -178,25 +178,48 @@ describe("pac-man arcade", () => {
       const stamp = new Float32Array(COLS * ROWS);
       arcade.stamp(stamp, COLS, ROWS);
       const lit = (x: number, y: number) => (stamp[y * COLS + x] ?? 0) > 0;
+      const litXs = [];
+      const litYs = [];
+      for (let y = 0; y < ROWS; y++) {
+        for (let x = 0; x < COLS; x++) {
+          if (lit(x, y)) {
+            litXs.push(x);
+            litYs.push(y);
+          }
+        }
+      }
+      const left = Math.min(...litXs);
+      const right = Math.max(...litXs);
+      const top = Math.min(...litYs);
+      const bottom = Math.max(...litYs);
 
-      const column = (x: number) =>
-        Array.from({ length: ROWS }, (_, y) => y).some((y) => lit(x, y));
-      const row = (y: number) =>
-        Array.from({ length: COLS }, (_, x) => x).some((x) => lit(x, y));
+      // The border wall is drawn on all four sides, within a tile of the edge
+      // rather than hanging off it.
+      const margin = 5;
+      expect(left).toBeLessThan(margin);
+      expect(COLS - 1 - right).toBeLessThan(margin);
+      expect(ROWS - 1 - bottom).toBeLessThan(margin);
+      // Playing, the maze starts below the score bar; idle, at the top.
+      if (control) expect(top).toBeGreaterThanOrEqual(5);
+      else expect(top).toBeLessThan(margin);
+      // The border is a solid wall: its whole top row is lit from edge to edge.
+      for (let x = left; x <= right; x++) expect(lit(x, top)).toBe(true);
+    }
+  });
 
-      // The border ring hangs off the pane, so the edge lands mid-maze — a
-      // tile's worth of corridor is as much dead margin as there should be.
-      const margin = 4;
-      expect(Array.from({ length: margin }, (_, x) => column(x))).toContain(
-        true,
-      );
-      expect(
-        Array.from({ length: margin }, (_, x) => column(COLS - 1 - x)),
-      ).toContain(true);
-      expect(Array.from({ length: margin }, (_, y) => row(y))).toContain(true);
-      expect(
-        Array.from({ length: margin }, (_, y) => row(ROWS - 1 - y)),
-      ).toContain(true);
+  it("never draws pac-man or a ghost past the frame", () => {
+    const arcade = createPacmanArcade();
+    arcade.resize(COLS, ROWS);
+    for (let t = 0; t < 20_000; t += 33) {
+      arcade.step(33);
+      for (const sprite of arcade.sprites()) {
+        if (sprite.alpha <= 0.02) continue;
+        const half = sprite.size / 2;
+        expect(sprite.cx - half).toBeGreaterThanOrEqual(-1);
+        expect(sprite.cx + half).toBeLessThanOrEqual(COLS + 1);
+        expect(sprite.cy - half).toBeGreaterThanOrEqual(-1);
+        expect(sprite.cy + half).toBeLessThanOrEqual(ROWS + 1);
+      }
     }
   });
 

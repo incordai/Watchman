@@ -1,0 +1,484 @@
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { isHarnessAvailable } from "../../../integrations/harness/core/availability";
+import { resolveAgyCliBinary } from "../../../integrations/harness/core/child";
+import {
+  canRunHarnessTextPrompt,
+  refreshHarnessCatalogs,
+  runHarnessTextPrompt,
+} from "../../../integrations/harness/core/registry";
+import type { HarnessEvent } from "../../../integrations/harness/core/types";
+import { nativeModelId, preferredModelId } from "../../sessions/model/models";
+import { DEFAULT_RUNTIME_MODE, HARNESS_TITLE, type Block, type HarnessId } from "../../sessions/model/session";
+import { AgentTranscript } from "../../sessions/ui/AgentTranscript";
+import { Composer } from "../../sessions/ui/Composer";
+import { ConfirmDialog, type PendingConfirm } from "../../team/ui/parts";
+import {
+  deleteMemoryChat,
+  fetchMemoryChat,
+  listMemoryChats,
+  recallAcross,
+  recallChatMemory,
+  saveTurns,
+  type MemoryChat,
+} from "../model/chatMemory";
+import { buildChatPrompt, memoryContext } from "../model/chatPrompt";
+import { CHAT_WINDOW_SCOPE, type ChatScope } from "../model/chatScope";
+import {
+  addWorkspace,
+  CHAT_HARNESSES,
+  chatStore,
+  isChatHarness,
+  removeChat,
+  removeWorkspace,
+  renameWorkspace,
+  startChat,
+  titleFrom,
+  updateChat,
+  upsertChat,
+  type ChatMessage,
+  type ChatState,
+  type ChatThread,
+} from "../model/chatStore";
+import { ProxyChat } from "../../automations/ui/builtin/ConsoleChat";
+import { clearError, reasonText, reportError } from "../../notifications/model/errorNotices";
+import type { ChatTarget } from "../model/chatTarget";
+import { ChatSidebar, type SidebarChat } from "./ChatSidebar";
+import { ChatTargetChip, ChatTargetMenu } from "./ChatTarget";
+
+/*
+ * Chat answers come from a model provider's CLI run one-shot and isolated —
+ * Claude, Codex or Antigravity (`agy`), whichever the chat picked: no coding
+ * session of its own, so nothing is captured anywhere but the chat memory.
+ */
+const REPLY_TIMEOUT_MS = 180_000;
+/** Recall is a nicety: a slow memory engine must not hold up the answer. */
+const RECALL_TIMEOUT_MS = 2_500;
+
+const messageId = () => `m${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+
+// Who the window talks to survives closing and reopening Chat within one run.
+let rememberedTarget: ChatTarget = null;
+
+/**
+ * A chat, apart from any project. By default the Chat window, whose turns go to
+ * the local user's chat memory; given another `scope` — an agent, a company or
+ * one of its departments — the same page keeps its chats and its memory
+ * entirely apart. Nothing here ever touches a project.
+ */
+export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
+  const store = chatStore(scope.storeKey);
+  const state = useSyncExternalStore(store.subscribe, store.load, store.load);
+  /** Applies an update to the stored state; returns the storage failure, if any. */
+  const commit = (change: (current: ChatState) => ChatState): string | null => store.save(change(store.load()));
+  const errorKey = (thing: string) => `${scope.errorKey}:${thing}`;
+  const [activeChatId, setActiveChatId] = useState<string | null>(null);
+  const [memoryChats, setMemoryChats] = useState<MemoryChat[]>([]);
+  const [busy, setBusy] = useState(false);
+  /** The last save to memory failed: the turns it left unsaved can be saved again. */
+  const [saveFailed, setSaveFailed] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<PendingConfirm | null>(null);
+  /** The reply as it streams in; stored once it is finished, not on every token. */
+  const [live, setLive] = useState<{ id: string; text: string } | null>(null);
+  const abort = useRef<AbortController | null>(null);
+  const [target, setTargetState] = useState<ChatTarget>(rememberedTarget);
+  const setTarget = (next: ChatTarget) => {
+    rememberedTarget = next;
+    setTargetState(next);
+  };
+  const plusMenu = (close: () => void) => <ChatTargetMenu target={target} onChange={setTarget} close={close} />;
+  const plusChip = <ChatTargetChip target={target} onClear={() => setTarget(null)} />;
+
+  const harness = state.harness;
+  const model = state.model || preferredModelId(harness);
+
+  // Chat runs Antigravity through the `agy` CLI, not the ACP server coding
+  // sessions need (which Windows lacks), so it is offered when the CLI is there.
+  const [agyFound, setAgyFound] = useState(false);
+  useEffect(() => {
+    let live = true;
+    resolveAgyCliBinary().then(
+      () => {
+        if (!live) return;
+        setAgyFound(true);
+        void refreshHarnessCatalogs(["antigravity"]);
+      },
+      () => {
+        if (live) setAgyFound(false);
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+  const harnessAvailable = useCallback(
+    (id: HarnessId) => (id === "antigravity" ? agyFound : isHarnessAvailable(id)),
+    [agyFound],
+  );
+  const pickModel = (next: HarnessId, nextModel: string) => {
+    if (!isChatHarness(next)) return;
+    reportStorage(commit((s) => ({ ...s, harness: next, model: nextModel })));
+  };
+
+  // Chats memory holds that this machine does not — after a reinstall, or trimmed from the local list.
+  useEffect(() => {
+    listMemoryChats(scope.idPrefix).then(setMemoryChats, () => setMemoryChats([]));
+  }, [scope.idPrefix]);
+
+  useEffect(() => () => abort.current?.abort(), []);
+
+  const activeChat = state.chats.find((c) => c.id === activeChatId) ?? null;
+  const homeWorkspaceId = state.workspaces[0]?.id;
+
+  const sidebarChats: SidebarChat[] = useMemo(() => {
+    const local = state.chats.filter((c) => c.workspaceId === state.activeWorkspaceId);
+    const known = new Set(state.chats.map((c) => c.id));
+    // Memory-only chats have no workspace of their own; they show in the first one.
+    const fromMemory =
+      state.activeWorkspaceId === homeWorkspaceId
+        ? memoryChats
+            .filter((c) => !known.has(c.id))
+            .map((c) => ({ id: c.id, title: c.title || "Earlier chat", updatedAt: c.updatedAt, inMemoryOnly: true }))
+        : [];
+    return [...local.map((c) => ({ id: c.id, title: c.title, updatedAt: c.updatedAt })), ...fromMemory];
+  }, [state.chats, state.activeWorkspaceId, homeWorkspaceId, memoryChats]);
+
+  const blocks: Block[] = useMemo(
+    () =>
+      (activeChat?.messages ?? []).map((m) =>
+        m.id === live?.id
+          ? { id: m.id, role: m.role, text: live.text, streaming: true }
+          : { id: m.id, role: m.role, text: m.text },
+      ),
+    [activeChat, live],
+  );
+
+  const reportStorage = (failure: string | null) => {
+    if (failure) {
+      reportError(
+        errorKey("local-copy"),
+        "Couldn't keep a local copy of the chat",
+        `${failure}. The chat is still saved in memory.`,
+      );
+    } else {
+      clearError(errorKey("local-copy"));
+    }
+  };
+
+  /** Saves every unsaved turn of a chat to memory, marking what landed. */
+  const saveToMemory = async (chat: ChatThread) => {
+    const pending = chat.messages.filter((m) => !m.saved && m.text.trim());
+    if (!pending.length) return;
+    try {
+      await saveTurns(chat.id, pending, scope.save);
+      const savedIds = new Set(pending.map((m) => m.id));
+      reportStorage(
+        commit((s) =>
+          updateChat(s, chat.id, (c) => ({
+            ...c,
+            messages: c.messages.map((m) => (savedIds.has(m.id) ? { ...m, saved: true } : m)),
+          })),
+        ),
+      );
+      setSaveFailed(false);
+      clearError(errorKey("save-memory"));
+    } catch (reason) {
+      setSaveFailed(true);
+      reportError(errorKey("save-memory"), "Couldn't save the chat to memory", reasonText(reason));
+    }
+  };
+
+  const send = (raw: string): boolean => {
+    const text = raw.trim();
+    if (!text || busy) return false;
+    if (!canRunHarnessTextPrompt(harness)) {
+      reportError(
+        errorKey("reply"),
+        `${HARNESS_TITLE[harness]} isn't connected yet`,
+        "Sign in under Settings › Providers, then try again.",
+      );
+      return false;
+    }
+
+    let chat = activeChat;
+    if (!chat) {
+      const [next, created] = startChat(store.load(), text, Date.now(), scope.idPrefix);
+      reportStorage(store.save(next));
+      chat = created;
+      setActiveChatId(created.id);
+    }
+    const chatId = chat.id;
+    const history = chat.messages;
+    const now = Date.now();
+    const user: ChatMessage = { id: messageId(), role: "user", text, at: now };
+    const reply: ChatMessage = { id: messageId(), role: "assistant", text: "", at: now };
+    reportStorage(
+      commit((s) =>
+        updateChat(s, chatId, (c) => ({ ...c, updatedAt: now, messages: [...c.messages, user, reply] })),
+      ),
+    );
+
+    const controller = new AbortController();
+    abort.current = controller;
+    setBusy(true);
+    setLive({ id: reply.id, text: "" });
+
+    const setReply = (next: string) =>
+      commit((s) =>
+        updateChat(s, chatId, (c) => ({
+          ...c,
+          messages: c.messages.map((m) => (m.id === reply.id ? { ...m, text: next } : m)),
+        })),
+      );
+
+    void (async () => {
+      // What past chats remember, if the engine answers quickly; otherwise answer without it.
+      let memory: string[] = [];
+      const recallTimer = new AbortController();
+      const timer = window.setTimeout(() => recallTimer.abort(), RECALL_TIMEOUT_MS);
+      try {
+        const hits =
+          scope.recall.length === 1
+            ? await recallChatMemory(text, recallTimer.signal, scope.recall[0])
+            : await recallAcross(text, scope.recall, recallTimer.signal);
+        memory = memoryContext(hits, chatId);
+      } catch {
+        setNotice("Memory recall didn't answer in time, so this reply doesn't draw on past chats.");
+      } finally {
+        window.clearTimeout(timer);
+      }
+
+      let streamed = "";
+      try {
+        const answer = await runHarnessTextPrompt({
+          harness,
+          cwd: "~",
+          model: nativeModelId(model) || undefined,
+          modelSettings: state.modelSettings,
+          intent: "plan",
+          prompt: buildChatPrompt({ history, message: text, memory, instructions: scope.instructions }),
+          timeoutMs: REPLY_TIMEOUT_MS,
+          signal: controller.signal,
+          onEvent: (event: HarnessEvent) => {
+            if (event.type === "message.delta") {
+              streamed += event.text;
+              setLive({ id: reply.id, text: streamed });
+            }
+          },
+        });
+        setReply(answer.trim() ? answer : streamed);
+        clearError(errorKey("reply"));
+      } catch (reason) {
+        if (controller.signal.aborted) {
+          setReply(streamed ? `${streamed}\n\n_(stopped)_` : "_(stopped)_");
+        } else {
+          setReply(streamed);
+          reportError(errorKey("reply"), "No reply", reasonText(reason));
+        }
+      } finally {
+        abort.current = null;
+        setLive(null);
+        setBusy(false);
+        const latest = store.load().chats.find((c) => c.id === chatId);
+        if (latest) {
+          // An empty reply (a failure before any text) is not a turn worth keeping.
+          const cleaned = { ...latest, messages: latest.messages.filter((m) => m.role === "user" || m.text.trim()) };
+          reportStorage(commit((s) => updateChat(s, chatId, () => cleaned)));
+          void saveToMemory(cleaned);
+        }
+      }
+    })();
+    return true;
+  };
+
+  const openChat = async (id: string) => {
+    if (busy) return;
+    if (state.chats.some((c) => c.id === id)) {
+      setActiveChatId(id);
+      return;
+    }
+    // Only in memory: bring it back into this machine's list, then open it.
+    try {
+      const turns = await fetchMemoryChat(id);
+      const meta = memoryChats.find((c) => c.id === id);
+      const chat: ChatThread = {
+        id,
+        workspaceId: homeWorkspaceId ?? state.activeWorkspaceId,
+        title: meta?.title || titleFrom(turns.find((t) => t.role === "user")?.text ?? ""),
+        createdAt: meta?.createdAt || turns[0]?.at || Date.now(),
+        updatedAt: meta?.updatedAt || turns[turns.length - 1]?.at || Date.now(),
+        messages: turns.map((t) => ({ ...t, saved: true })),
+      };
+      reportStorage(commit((s) => upsertChat(s, chat)));
+      setActiveChatId(id);
+      clearError(errorKey("open"));
+    } catch (reason) {
+      reportError(errorKey("open"), "Couldn't open that chat from memory", reasonText(reason));
+    }
+  };
+
+  const deleteChat = (id: string) => {
+    const title = sidebarChats.find((c) => c.id === id)?.title ?? "this chat";
+    setConfirm({
+      title: `Delete "${title}"?`,
+      body: "It is removed from this list and forgotten from your chat memory. This cannot be undone.",
+      confirmLabel: "Delete chat",
+      danger: true,
+      run: () => {
+        reportStorage(commit((s) => removeChat(s, id)));
+        setMemoryChats((list) => list.filter((c) => c.id !== id));
+        if (activeChatId === id) setActiveChatId(null);
+        deleteMemoryChat(id).then(
+          () => clearError(errorKey("delete")),
+          (reason: unknown) =>
+            reportError(errorKey("delete"), "Removed here, but memory still has it", reasonText(reason)),
+        );
+      },
+    });
+  };
+
+  const removeWorkspaceConfirmed = (id: string) => {
+    const name = state.workspaces.find((w) => w.id === id)?.name ?? "this workspace";
+    setConfirm({
+      title: `Remove "${name}"?`,
+      body: "Its chats move to your first workspace — nothing is deleted.",
+      confirmLabel: "Remove workspace",
+      run: () => reportStorage(commit((s) => removeWorkspace(s, id))),
+    });
+  };
+
+  const unsaved = activeChat?.messages.some((m) => !m.saved && m.text.trim()) && !busy;
+
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1">
+      <ChatSidebar
+        showWorkspaces={scope.chatWindow}
+        workspaces={state.workspaces}
+        activeWorkspaceId={state.activeWorkspaceId}
+        chats={sidebarChats}
+        activeChatId={activeChatId}
+        onSelectWorkspace={(id) => {
+          reportStorage(commit((s) => ({ ...s, activeWorkspaceId: id })));
+          setActiveChatId(null);
+        }}
+        onAddWorkspace={(name) => {
+          reportStorage(commit((s) => addWorkspace(s, name)));
+          setActiveChatId(null);
+        }}
+        onRenameWorkspace={(id, name) => reportStorage(commit((s) => renameWorkspace(s, id, name)))}
+        onRemoveWorkspace={removeWorkspaceConfirmed}
+        onNewChat={() => {
+          if (!busy) setActiveChatId(null);
+        }}
+        onOpenChat={(id) => void openChat(id)}
+        onRenameChat={(id, title) => reportStorage(commit((s) => updateChat(s, id, (c) => ({ ...c, title }))))}
+        onDeleteChat={deleteChat}
+      />
+
+      {scope.chatWindow && target?.kind === "proxy" ? (
+        <section className="flex min-h-0 min-w-0 flex-1 flex-col" aria-label="Conversation with the proxy">
+          <ProxyChat
+            key={target.project}
+            project={target.project}
+            harness={harness}
+            model={model}
+            modelSettings={state.modelSettings}
+            onModelChange={pickModel}
+            onModelSettingsChange={(settings) => reportStorage(commit((s) => ({ ...s, modelSettings: settings })))}
+            plusMenu={plusMenu}
+            plusChip={plusChip}
+          />
+        </section>
+      ) : null}
+
+      {/* Hidden, not unmounted, while the proxy is shown: a reply still streaming keeps going, and the chat is where it was on the way back. */}
+      <section
+        className={`min-h-0 min-w-0 flex-1 flex-col ${scope.chatWindow && target?.kind === "proxy" ? "hidden" : "flex"}`}
+        aria-label="Conversation"
+      >
+        <div className="min-h-0 flex-1">
+          {activeChat ? (
+            <AgentTranscript
+              blocks={blocks}
+              busy={busy}
+              cwd="~"
+              harness={harness}
+              model={model}
+              modelSettings={state.modelSettings}
+            />
+          ) : (
+            <div className="grid h-full place-items-center px-6">
+              <div className="max-w-md text-center">
+                <h1 className="text-[20px] font-semibold text-content">{scope.heading}</h1>
+                <p className="mt-2 text-[12.5px] leading-relaxed text-content/45">{scope.blurb}</p>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {saveFailed && unsaved && activeChat ? (
+          <p className="flex shrink-0 items-center gap-3 px-5 pb-2 text-[11.5px] text-content/45">
+            <span className="min-w-0 flex-1">Not saved to memory</span>
+            <button
+              type="button"
+              onClick={() => void saveToMemory(activeChat)}
+              className="h-6 shrink-0 rounded-md border border-content/15 px-2 hover:bg-content/10 hover:text-content"
+            >
+              Save again
+            </button>
+          </p>
+        ) : null}
+        {notice ? (
+          <p className="flex shrink-0 items-center gap-3 px-5 pb-2 text-[11.5px] text-content/45">
+            <span className="min-w-0 flex-1">{notice}</span>
+            <button type="button" onClick={() => setNotice(null)} className="shrink-0 hover:text-content">
+              Dismiss
+            </button>
+          </p>
+        ) : null}
+
+        <div className="shrink-0 p-1.5 pt-0">
+          <Composer
+            compact
+            focused={false}
+            harness={harness}
+            model={model}
+            modelSettings={state.modelSettings}
+            runtimeMode={DEFAULT_RUNTIME_MODE}
+            cwd="~"
+            executionCwd="~"
+            hideProjectPicker
+            hideBranchPicker
+            hideTopBar
+            placeholder={activeChat ? "Reply…" : scope.placeholder}
+            inputAriaLabel={scope.placeholder.replace(/…$/, "")}
+            allowedModelHarnesses={CHAT_HARNESSES}
+            modelHarnessAvailable={harnessAvailable}
+            busy={busy}
+            allowBusySubmit={false}
+            onStop={() => abort.current?.abort()}
+            onFocus={() => undefined}
+            onCwdChange={() => undefined}
+            onModelChange={pickModel}
+            onModelSettingsChange={(settings) => reportStorage(commit((s) => ({ ...s, modelSettings: settings })))}
+            onRuntimeModeChange={() => undefined}
+            onSubmit={(text) => send(text)}
+            plusMenu={scope.chatWindow ? plusMenu : undefined}
+            plusChip={scope.chatWindow ? plusChip : undefined}
+          />
+        </div>
+      </section>
+
+      {confirm ? (
+        <ConfirmDialog
+          {...confirm}
+          onCancel={() => setConfirm(null)}
+          onConfirm={() => {
+            setConfirm(null);
+            confirm.run();
+          }}
+        />
+      ) : null}
+    </div>
+  );
+}

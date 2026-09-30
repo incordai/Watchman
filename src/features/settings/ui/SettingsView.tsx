@@ -329,6 +329,13 @@ import {
   type SettingsSectionId,
 } from "../model/settings";
 import { loadSoundsEnabled, playCue, saveSoundsEnabled } from "../model/sounds";
+import { GuardsPage } from "../../memory/ui/GuardsPage";
+import { RulesPage } from "../../memory/ui/RulesPage";
+import { VoicePage } from "../../voice/ui/VoicePage";
+import { TeamSettingsPage } from "../../team/ui/TeamSettingsPage";
+import { AccountPage } from "../../account/ui/AccountPage";
+import { CompaniesPage } from "../../spaces/ui/CompaniesPage";
+import { ConnectorsPage } from "../../spaces/ui/ConnectorsPage";
 import { setQuickComposerShortcut } from "../../quick-composer/model/quickComposer";
 import {
   isGlobalShortcut,
@@ -524,6 +531,20 @@ export function SettingsView({
             />
           }
         />
+      ) : section === "guards" || section === "rules" ? (
+        (() => {
+          const header = (
+            <PageHeader
+              title={settingsSectionLabel(section)}
+              description={settingsSectionDescription(section)}
+            />
+          );
+          return section === "guards" ? (
+            <GuardsPage header={header} />
+          ) : (
+            <RulesPage header={header} />
+          );
+        })()
       ) : (
         <RevealedSetting.Provider value={revealed}>
           <div
@@ -542,6 +563,13 @@ export function SettingsView({
                 <AppearancePage appearance={appearance} />
               ) : null}
               {section === "chat" ? <ChatPage /> : null}
+              {section === "voice" ? <VoicePage /> : null}
+              {section === "account" ? <AccountPage /> : null}
+              {section === "connectors" ? <ConnectorsPage /> : null}
+              {section === "companies" ? (
+                <CompaniesPage onOpenConnectors={() => onSelectSection?.("connectors")} />
+              ) : null}
+              {section === "team" ? <TeamSettingsPage /> : null}
               {section === "keybindings" ? <KeybindingsPage /> : null}
               {section === "providers" ? (
                 <ProvidersPage cwd={cwd} recents={recents} />

@@ -1,0 +1,185 @@
+import { useState, type ReactNode } from "react";
+import { copyText } from "../../../platform/tauri/clipboard";
+import { Check, Copy, LoaderCircle } from "../../../shared/ui/icons";
+import { Modal } from "../../../shared/ui/Modal";
+import { clearError, reportError } from "../../notifications/model/errorNotices";
+
+/* Settings › Team's small building blocks, in the Settings pages' visual family. */
+
+export const INPUT =
+  "h-8 w-full min-w-0 rounded-md border border-content/10 bg-transparent px-2.5 text-[12.5px] text-content placeholder:text-content/35 focus:border-accent/60 focus:outline-none";
+
+export const SECONDARY_BUTTON =
+  "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-content/15 px-3 text-[12px] text-content/80 hover:border-content/30 hover:bg-content/10 hover:text-content disabled:pointer-events-none disabled:opacity-40";
+
+export const PRIMARY_BUTTON =
+  "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md bg-content px-3 text-[12px] font-medium text-background-base hover:bg-content/80 disabled:pointer-events-none disabled:opacity-40";
+
+export const DANGER_BUTTON =
+  "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-red-400/30 px-3 text-[12px] text-red-400 hover:bg-red-400/10 disabled:pointer-events-none disabled:opacity-40";
+
+/** A titled group: a heading, a sentence, then its rows in one bordered card. */
+export function Card({
+  title,
+  description,
+  action,
+  children,
+}: {
+  title: string;
+  description?: ReactNode;
+  action?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <section>
+      <div className="flex items-end gap-3 pb-2.5">
+        <div className="min-w-0 flex-1">
+          <h2 className="text-[13px] font-semibold text-content">{title}</h2>
+          {description ? (
+            <p className="mt-1 text-[12px] leading-relaxed text-content/45">{description}</p>
+          ) : null}
+        </div>
+        {action}
+      </div>
+      <div className="overflow-hidden rounded-xl border border-content/10 bg-content/3">{children}</div>
+    </section>
+  );
+}
+
+/** One row: what it is on the left, its control on the right. */
+export function Row({
+  label,
+  description,
+  children,
+}: {
+  label: ReactNode;
+  description?: ReactNode;
+  children?: ReactNode;
+}) {
+  return (
+    <div className="flex items-start gap-6 border-b border-content/5 px-4 py-3.5 last:border-b-0">
+      <div className="min-w-0 flex-1">
+        <div className="text-[13px] font-medium text-content">{label}</div>
+        {description ? (
+          <div className="mt-1 text-[12px] leading-relaxed text-content/45">{description}</div>
+        ) : null}
+      </div>
+      {children ? <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">{children}</div> : null}
+    </div>
+  );
+}
+
+/** A block inside a card, for content that is not a label/control pair. */
+export function Block({ children }: { children: ReactNode }) {
+  return <div className="border-b border-content/5 px-4 py-3.5 last:border-b-0">{children}</div>;
+}
+
+export function Notice({ tone = "neutral", children }: { tone?: "neutral" | "warn" | "danger" | "ok"; children: ReactNode }) {
+  const colors = {
+    neutral: "border-content/10 bg-content/3 text-content/65",
+    warn: "border-amber-500/25 bg-amber-500/8 text-amber-400",
+    danger: "border-red-400/25 bg-red-400/8 text-red-400",
+    ok: "border-emerald-500/25 bg-emerald-500/8 text-emerald-400",
+  }[tone];
+  return <div className={`rounded-lg border px-3 py-2 text-[12px] leading-relaxed ${colors}`}>{children}</div>;
+}
+
+/** A secret or code shown in full, selectable, with a copy button. */
+export function SecretBox({ label, value, warning }: { label?: string; value: string; warning?: string }) {
+  const [copied, setCopied] = useState<"yes" | null>(null);
+  const copy = () =>
+    copyText(value).then(
+      () => {
+        clearError("team:copy");
+        setCopied("yes");
+        window.setTimeout(() => setCopied(null), 1600);
+      },
+      () => reportError("team:copy", "Couldn't copy", "Select the text instead."),
+    );
+  return (
+    <div className="space-y-1.5">
+      {label ? <div className="text-[10.5px] font-medium uppercase tracking-[0.06em] text-content/45">{label}</div> : null}
+      <div className="flex items-start gap-2">
+        <code className="min-w-0 flex-1 select-all break-all rounded-md border border-content/10 bg-background-base/60 px-2.5 py-1.5 font-mono text-[11.5px] text-content/90">
+          {value}
+        </code>
+        <button type="button" className={SECONDARY_BUTTON} onClick={() => void copy()}>
+          {copied === "yes" ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+          {copied === "yes" ? "Copied" : "Copy"}
+        </button>
+      </div>
+      {warning ? <div className="text-[11.5px] text-amber-400">{warning}</div> : null}
+    </div>
+  );
+}
+
+export function Spinner({ label }: { label: string }) {
+  return (
+    <div className="flex items-center gap-2 px-4 py-3.5 text-[12px] text-content/50">
+      <LoaderCircle className="size-3.5 animate-spin" />
+      {label}
+    </div>
+  );
+}
+
+/**
+ * Asks before a step that cannot be taken back. With `requireText`, the button
+ * stays off until that exact text is typed — for deleting a whole team.
+ */
+export function ConfirmDialog({
+  title,
+  body,
+  confirmLabel,
+  danger = false,
+  requireText,
+  onConfirm,
+  onCancel,
+}: {
+  title: string;
+  body: string;
+  confirmLabel: string;
+  danger?: boolean;
+  requireText?: string;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const [typed, setTyped] = useState("");
+  const ready = !requireText || typed.trim() === requireText;
+  return (
+    <Modal title={title} size="sm" onClose={onCancel}>
+      <div className="space-y-3 px-5 pb-5">
+        <p className="text-[12.5px] leading-relaxed text-content/65">{body}</p>
+        {requireText ? (
+          <label className="block space-y-1.5">
+            <span className="text-[11.5px] text-content/50">
+              Type <span className="font-medium text-content">{requireText}</span> to confirm
+            </span>
+            <input className={INPUT} autoFocus value={typed} onChange={(e) => setTyped(e.target.value)} />
+          </label>
+        ) : null}
+        <div className="flex justify-end gap-2 pt-1">
+          <button type="button" className={SECONDARY_BUTTON} onClick={onCancel}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className={danger ? DANGER_BUTTON : PRIMARY_BUTTON}
+            disabled={!ready}
+            onClick={onConfirm}
+          >
+            {confirmLabel}
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+export interface PendingConfirm {
+  title: string;
+  body: string;
+  confirmLabel: string;
+  danger?: boolean;
+  requireText?: string;
+  run: () => void;
+}

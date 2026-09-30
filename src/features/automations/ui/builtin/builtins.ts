@@ -1,0 +1,66 @@
+import type {
+  AutomationTemplateCategoryId,
+  AutomationTemplateIcon,
+} from "../../model/automationTemplates";
+
+/** The Incord engine's own agents, offered beside the user's automations. */
+export type BuiltinId = "proxy" | "auditor" | "jobs";
+
+/**
+ * What the Automations view has open: the proxy or the auditor set up for one
+ * project (null while a new one is being made), or background jobs — which the
+ * engine runs install-wide, with no per-project setting to offer.
+ */
+export type BuiltinSelection =
+  | { kind: "proxy"; project: string | null }
+  | { kind: "auditor"; folder: string | null }
+  | { kind: "jobs" };
+
+export interface BuiltinAutomation {
+  id: BuiltinId;
+  name: string;
+  /** One line for the list row. */
+  summary: string;
+  /** The picker card's description. */
+  description: string;
+  category: Exclude<AutomationTemplateCategoryId, "popular">;
+  icon: AutomationTemplateIcon;
+}
+
+export const BUILTIN_AUTOMATIONS: readonly BuiltinAutomation[] = [
+  {
+    id: "proxy",
+    name: "Proxy",
+    summary: "Decides for you in one project",
+    description:
+      "Your stand-in for one project: it reviews the decisions agents escalate there, answers the routine ones within your limits, and brings the rest to you.",
+    category: "security",
+    icon: "lock",
+  },
+  {
+    id: "auditor",
+    name: "Auditor",
+    summary: "Reviews one project's changed code",
+    description:
+      "Reads recently changed files, argues each problem out between an auditor and a fixer, and hands you the fixes worth making.",
+    category: "review",
+    icon: "search",
+  },
+  {
+    id: "jobs",
+    name: "Background jobs",
+    summary: "Titles and rolls up memory",
+    description:
+      "The dreamer: between sessions it titles and rolls up your conversations so memory stays searchable.",
+    category: "environment",
+    icon: "gauge",
+  },
+];
+
+export const builtinById = (id: BuiltinId) =>
+  BUILTIN_AUTOMATIONS.find((b) => b.id === id) ?? BUILTIN_AUTOMATIONS[0];
+
+export const builtinsForCategory = (category: AutomationTemplateCategoryId) =>
+  category === "popular"
+    ? []
+    : BUILTIN_AUTOMATIONS.filter((b) => b.category === category);

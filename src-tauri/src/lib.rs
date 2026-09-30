@@ -23,6 +23,7 @@ mod macos_background;
 mod menu;
 mod notes;
 mod notifications;
+mod oauth_loopback;
 mod pasteboard;
 mod pi_usage;
 mod project_logo;
@@ -34,6 +35,7 @@ mod reminders;
 mod search;
 mod session_store;
 mod skills;
+mod social_login;
 #[cfg(target_os = "windows")]
 mod tray;
 mod window;
@@ -362,6 +364,12 @@ pub fn run() {
             jira::jira_issue_thread,
             jira::jira_issue_comment,
             link_preview::fetch_link_preview,
+            social_login::social_login_open,
+            social_login::social_login_status,
+            social_login::social_login_close,
+            social_login::social_login_forget,
+            oauth_loopback::cloud_oauth_listen,
+            oauth_loopback::cloud_oauth_cancel,
             fs::git_branches,
             fs::git_checkout,
             fs::git_create_branch,
@@ -413,7 +421,9 @@ pub fn run() {
             harness::harness_resolve_fx,
             harness::harness_resolve_grok,
             harness::harness_resolve_hermes,
+            harness::harness_resolve_incode,
             harness::harness_resolve_antigravity,
+            harness::harness_resolve_agy,
             harness::harness_free_port,
             harness::harness_spawn,
             harness::harness_write,

@@ -108,6 +108,37 @@ import {
   resolveTabGroupLogo,
   resolveTabGroupMascot,
 } from "../../workspace/model/tabGroups";
+import { BackgroundJobsPanel } from "./builtin/BackgroundJobsPanel";
+import { ProxyEditor, projectLabel } from "./builtin/ProxyEditor";
+import {
+  builtinById,
+  builtinsForCategory,
+  type BuiltinId,
+  type BuiltinSelection,
+} from "./builtin/builtins";
+import { fetchProxyConfig, saveProxyConfig } from "../../memory/model/proxy";
+import {
+  fetchAudit,
+  fetchJobs,
+  saveAudit,
+  saveJobs,
+} from "../../memory/model/backgroundAgents";
+import { AuditorEditor, auditTriggerLabel } from "./builtin/AuditorEditor";
+import { proxyTriggerLabel, type BuiltinDefaults } from "./builtin/ProxyEditor";
+import {
+  ENGINE_HARNESSES,
+  loadBuiltinSetups,
+  mergeEngineSetups,
+  setupKey,
+  subscribeBuiltinSetups,
+  updateBuiltinKind,
+  type BuiltinSetup,
+  type EngineBuiltins,
+} from "../model/builtinSetups";
+import { proxyProjects } from "../../chat/model/chatTarget";
+import { clearError, reasonText, reportError } from "../../notifications/model/errorNotices";
+import { ToggleSwitch } from "./ToggleSwitch";
+import type { HarnessId } from "../../sessions/model/session";
 
 type Props = {
   besideRail?: boolean;
@@ -129,6 +160,56 @@ const ACTION_FILLED = `${ACTION} h-6.5 bg-content font-medium text-background-ba
 const ACTION_OUTLINE = `${ACTION} h-7 border border-content/15 text-content/80 hover:border-content/30 hover:bg-content/10 hover:text-content`;
 
 let rememberedAutomationId: string | null = null;
+let rememberedBuiltin: BuiltinSelection | null = null;
+
+/** A built-in in the list, as an automation card shows it. */
+interface BuiltinRow {
+  key: string;
+  selection: BuiltinSelection;
+  id: BuiltinId;
+  title: string;
+  /** The project's folder or name; empty for an install-wide agent. */
+  project: string;
+  trigger: string;
+  enabled: boolean;
+  /** Names what the switch turns on and off. */
+  scope: string;
+  model: string;
+  harness: HarnessId;
+}
+
+const BUILTIN_SCOPE: Record<BuiltinId, string> = {
+  proxy: "the proxy for every project",
+  auditor: "the auditor for every project",
+  jobs: "background jobs",
+};
+
+/** The list's rows for the built-ins created from Watchman, read locally. */
+function builtinRows(setups: readonly BuiltinSetup[]): BuiltinRow[] {
+  return setups.map((setup) => ({
+    key: setupKey(setup),
+    selection:
+      setup.kind === "proxy"
+        ? { kind: "proxy", project: setup.project }
+        : setup.kind === "auditor"
+          ? { kind: "auditor", folder: setup.project }
+          : { kind: "jobs" },
+    id: setup.kind,
+    title: builtinById(setup.kind).name,
+    project: setup.project,
+    trigger: setup.trigger,
+    enabled: setup.enabled,
+    scope: BUILTIN_SCOPE[setup.kind],
+    model: resolveModel(setup.harness, setup.model).name,
+    harness: setup.harness,
+  }));
+}
+
+const selectionKey = (s: BuiltinSelection) =>
+  s.kind === "proxy" ? `proxy:${s.project}` : s.kind === "auditor" ? `auditor:${s.folder}` : "jobs";
+
+const sameSelection = (a: BuiltinSelection | null, b: BuiltinSelection) =>
+  a !== null && selectionKey(a) === selectionKey(b);
 
 export function AutomationsView({
   besideRail = false,
@@ -188,11 +269,97 @@ function AutomationsContent({
   );
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  // Failures are said in notification cards, not on this page.
+  const fail = (key: string, title: string, reason: unknown) => reportError(key, title, reasonText(reason));
   const [draft, setDraft] = useState<AutomationDraft | null>(null);
   const [pickerOpen, setPickerOpen] = useState(true);
   const [saving, setSaving] = useState(false);
   const [running, setRunning] = useState<string | null>(null);
+  const [builtin, setBuiltinState] = useState<BuiltinSelection | null>(rememberedBuiltin);
+  const setBuiltin = (next: BuiltinSelection | null) => {
+    rememberedBuiltin = next;
+    setBuiltinState(next);
+  };
+  // The built-ins come from the engine: every project it has a proxy brief
+  // or an auditor folder for, whether set up here, from the dashboard or on
+  // another device. This machine's records add the model it chose, and stand
+  // in for a kind the engine could not be asked about. Creating one still
+  // asks the engine nothing until Create.
+  const [setups, setSetups] = useState(loadBuiltinSetups);
+  const [engineBuiltins, setEngineBuiltins] = useState<EngineBuiltins>({ proxy: null, auditor: null });
+  const loadEngineBuiltins = useCallback(() => {
+    fetchProxyConfig().then(
+      (config) => {
+        clearError("automations:proxy-list");
+        setEngineBuiltins((e) => ({
+          ...e,
+          proxy: {
+            on: config.mode !== "off",
+            trigger: proxyTriggerLabel(config.mode, config.autoMaxSeverity),
+            agent: config.agent,
+            model: config.model,
+            projects: proxyProjects(config),
+          },
+        }));
+      },
+      (reason: unknown) => fail("automations:proxy-list", "Couldn't read the proxy's projects", reason),
+    );
+    fetchAudit().then(
+      ({ settings }) => {
+        clearError("automations:auditor-list");
+        setEngineBuiltins((e) => ({
+          ...e,
+          auditor: {
+            on: settings.enabled,
+            trigger: auditTriggerLabel(settings.cadence),
+            agent: settings.agent,
+            model: settings.audit_model,
+            folders: settings.folders,
+          },
+        }));
+      },
+      (reason: unknown) => fail("automations:auditor-list", "Couldn't read the auditor's projects", reason),
+    );
+  }, []);
+  useEffect(() => {
+    loadEngineBuiltins();
+    return subscribeBuiltinSetups(() => {
+      setSetups(loadBuiltinSetups());
+      // A create, save or remove here changes what the engine holds.
+      loadEngineBuiltins();
+    });
+  }, [loadEngineBuiltins]);
+  const [builtinEpoch, setBuiltinEpoch] = useState(0);
+  // The switch on a created built-in's card. The engine keeps one on/off for
+  // each of them, shared by every project, so the card's switch is that one.
+  const toggleBuiltin = async (row: BuiltinRow, enabled: boolean) => {
+    try {
+      if (row.id === "proxy") {
+        const fresh = await fetchProxyConfig();
+        const mode = enabled ? "recommend" : "off";
+        await saveProxyConfig(fresh, { ...fresh, mode });
+        updateBuiltinKind("proxy", {
+          enabled,
+          trigger: proxyTriggerLabel(mode, fresh.autoMaxSeverity),
+        });
+      } else if (row.id === "auditor") {
+        const fresh = (await fetchAudit()).settings;
+        await saveAudit({ ...fresh, enabled });
+        updateBuiltinKind("auditor", { enabled });
+      } else {
+        const fresh = (await fetchJobs()).settings;
+        await saveJobs({ ...fresh, mode: enabled ? "local" : "off" });
+        updateBuiltinKind("jobs", { enabled });
+      }
+      clearError("automations:builtin-switch");
+    } catch (reason: unknown) {
+      fail("automations:builtin-switch", `Couldn't switch ${enabled ? "on" : "off"} ${row.scope}`, reason);
+    } finally {
+      // An open editor of the same kind reloads, so it shows the new state.
+      if (rememberedBuiltin?.kind === row.id) setBuiltinEpoch((n) => n + 1);
+      loadEngineBuiltins();
+    }
+  };
   const logos = useTabGroupLogos();
   const [groupLabels] = useState(loadTabGroupLabels);
   const [groupMascots] = useState(loadTabGroupMascots);
@@ -209,9 +376,9 @@ function AutomationsContent({
           ? preferred
           : (next[0]?.id ?? null);
       });
-      setError(null);
+      clearError("automations:list");
     } catch (reason: unknown) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      fail("automations:list", "Couldn't read your automations", reason);
     } finally {
       setLoading(false);
     }
@@ -241,6 +408,18 @@ function AutomationsContent({
     };
   }, [automations, selectedId]);
 
+  const visibleBuiltins = useMemo(() => {
+    const rows = builtinRows(mergeEngineSetups(setups, engineBuiltins));
+    const needle = query.trim().toLocaleLowerCase();
+    return needle
+      ? rows.filter((row) =>
+          `${row.title}\n${row.trigger}\n${row.project}\n${projectLabel(row.project)}`
+            .toLocaleLowerCase()
+            .includes(needle),
+        )
+      : rows;
+  }, [query, setups, engineBuiltins]);
+
   const visible = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase();
     return automations.filter((automation) => {
@@ -256,6 +435,20 @@ function AutomationsContent({
     });
   }, [automations, groupLabels, query]);
   const selected = automations.find((entry) => entry.id === selectedId) ?? null;
+
+  // A new built-in starts where a new automation would, on a CLI the engine runs.
+  const builtinDefaults = (): BuiltinDefaults => {
+    const target = defaultDraftTarget();
+    if (ENGINE_HARNESSES.includes(target.harness)) {
+      return { project: target.project, harness: target.harness, model: target.model };
+    }
+    const harness = ENGINE_HARNESSES[0]!;
+    return {
+      project: target.project,
+      harness,
+      model: modelsFor(harness)[0]?.id ?? preferredModelId(harness),
+    };
+  };
 
   const defaultDraftTarget = () => {
     const project =
@@ -274,6 +467,7 @@ function AutomationsContent({
   };
 
   const beginCreate = () => {
+    setBuiltin(null);
     setPickerOpen(true);
     setDraft(null);
   };
@@ -299,9 +493,10 @@ function AutomationsContent({
       setPickerOpen(false);
       setDraft(null);
       setSelectedId(saved.id);
+      clearError("automations:save");
       await refresh();
     } catch (reason: unknown) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      fail("automations:save", "Couldn't save the automation", reason);
     } finally {
       setSaving(false);
     }
@@ -313,8 +508,9 @@ function AutomationsContent({
     try {
       const run = await createManualAutomationRun(automation.id);
       await onLaunch(automation, run);
+      clearError("automations:run");
     } catch (reason: unknown) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      fail("automations:run", `Couldn't run “${automation.name}”`, reason);
     } finally {
       setRunning(null);
     }
@@ -326,18 +522,20 @@ function AutomationsContent({
     try {
       await deleteAutomation(automation.id);
       setSelectedId(null);
+      clearError("automations:delete");
       await refresh();
     } catch (reason: unknown) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      fail("automations:delete", `Couldn't delete “${automation.name}”`, reason);
     }
   };
 
   const onToggle = async (automation: Automation, enabled: boolean) => {
     try {
       await setAutomationEnabled(automation, enabled);
+      clearError("automations:toggle");
       await refresh();
     } catch (reason: unknown) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      fail("automations:toggle", `Couldn't switch “${automation.name}” ${enabled ? "on" : "off"}`, reason);
     }
   };
 
@@ -376,17 +574,37 @@ function AutomationsContent({
           ref={listLock}
           className="min-h-0 flex-1 overflow-y-auto overscroll-none p-1.5"
         >
-          {loading ? (
+          {loading && visibleBuiltins.length === 0 ? (
             <div className="grid place-items-center py-12 text-content/35">
               <LoaderCircle className="size-4 animate-spin" />
             </div>
-          ) : visible.length > 0 ? (
+          ) : visibleBuiltins.length > 0 || visible.length > 0 ? (
             <ul className="space-y-0.5">
+              {visibleBuiltins.map((row) => (
+                <li key={row.key}>
+                  <BuiltinCard
+                    row={row}
+                    active={sameSelection(builtin, row.selection)}
+                    logos={logos}
+                    labels={groupLabels}
+                    mascots={groupMascots}
+                    colors={groupColors}
+                    customColors={groupCustomColors}
+                    onSelect={() => {
+                      setDraft(null);
+                      setPickerOpen(false);
+                      setBuiltin(row.selection);
+                    }}
+                    onToggle={(enabled) => void toggleBuiltin(row, enabled)}
+                  />
+                </li>
+              ))}
               {visible.map((automation) => (
                 <li key={automation.id}>
                   <AutomationCard
                     automation={automation}
                     active={
+                      !builtin &&
                       !pickerOpen &&
                       automation.id === selected?.id &&
                       (!draft || draft.id === automation.id)
@@ -397,6 +615,7 @@ function AutomationsContent({
                     colors={groupColors}
                     customColors={groupCustomColors}
                     onSelect={() => {
+                      setBuiltin(null);
                       setPickerOpen(false);
                       setDraft(null);
                       setSelectedId(automation.id);
@@ -415,12 +634,54 @@ function AutomationsContent({
       </aside>
 
       <main className="flex min-h-0 min-w-0 flex-1 flex-col">
-        {error ? (
-          <div className="m-4 flex shrink-0 items-start gap-2 rounded-lg border border-red-400/20 bg-red-400/8 px-3 py-2 text-[12px] text-red-300">
-            <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
-            <span>{error}</span>
-          </div>
-        ) : null}
+        {builtin ? (
+          builtin.kind === "proxy" ? (
+            <ProxyEditor
+              key={`${builtin.project ?? "new"}:${builtinEpoch}`}
+              project={builtin.project}
+              defaults={builtinDefaults()}
+              cwd={cwd ?? ""}
+              recents={recents}
+              onSaved={(project) => setBuiltin({ kind: "proxy", project })}
+              onRemoved={() => {
+                setBuiltin(null);
+                setPickerOpen(true);
+              }}
+              onCancel={() => {
+                setBuiltin(null);
+                setPickerOpen(true);
+              }}
+            />
+          ) : builtin.kind === "auditor" ? (
+            <AuditorEditor
+              key={`${builtin.folder ?? "new"}:${builtinEpoch}`}
+              folder={builtin.folder}
+              defaults={builtinDefaults()}
+              cwd={cwd ?? ""}
+              recents={recents}
+              onSaved={(folder) => setBuiltin({ kind: "auditor", folder })}
+              onRemoved={() => {
+                setBuiltin(null);
+                setPickerOpen(true);
+              }}
+              onCancel={() => {
+                setBuiltin(null);
+                setPickerOpen(true);
+              }}
+            />
+          ) : (
+            <BackgroundJobsPanel
+              key={builtinEpoch}
+              isNew={!setups.some((s) => s.kind === "jobs")}
+              defaults={builtinDefaults()}
+              onCancel={() => {
+                setBuiltin(null);
+                setPickerOpen(true);
+              }}
+            />
+          )
+        ) : (
+          <>
         {loading && !editorDraft ? (
           <div className="grid min-h-0 flex-1 place-items-center text-content/35">
             <LoaderCircle className="size-4 animate-spin" />
@@ -453,15 +714,31 @@ function AutomationsContent({
             onOpenSession={async (sessionId) => {
               try {
                 await onOpenSession(sessionId);
+                clearError("automations:open-session");
               } catch (reason: unknown) {
-                setError(
-                  reason instanceof Error ? reason.message : String(reason),
-                );
+                fail("automations:open-session", "Couldn't open that session", reason);
               }
             }}
           />
         ) : (
-          <AutomationPicker onBlank={beginBlank} onPick={beginFromTemplate} />
+          <AutomationPicker
+            onBlank={beginBlank}
+            onPick={beginFromTemplate}
+            onPickBuiltin={(id) => {
+              setPickerOpen(false);
+              // The proxy and the auditor are set up per project, so picking one
+              // starts a new setup; background jobs is the one install-wide config.
+              setBuiltin(
+                id === "proxy"
+                  ? { kind: "proxy", project: null }
+                  : id === "auditor"
+                    ? { kind: "auditor", folder: null }
+                    : { kind: "jobs" },
+              );
+            }}
+          />
+        )}
+          </>
         )}
       </main>
     </div>
@@ -575,17 +852,107 @@ function AutomationCard({
   );
 }
 
+/** A built-in set up for a project, as an automation card. */
+function BuiltinCard({
+  row,
+  active,
+  logos,
+  labels,
+  mascots,
+  colors,
+  customColors,
+  onSelect,
+  onToggle,
+}: {
+  row: BuiltinRow;
+  active: boolean;
+  logos: Record<string, string>;
+  labels: Record<string, string>;
+  mascots: Record<string, string>;
+  colors: Record<string, number>;
+  customColors: Record<string, string>;
+  onSelect: () => void;
+  onToggle: (enabled: boolean) => void;
+}) {
+  const Icon = TEMPLATE_ICONS[builtinById(row.id).icon];
+  const seed = row.project ? projectName(row.project) : "";
+  const key = row.project ? projectKey(row.project) : "";
+  const project = row.project ? resolveTabGroupLabel(key, labels, seed) : "All projects";
+  const logoPath = row.project ? resolveTabGroupLogo(key, logos) : undefined;
+  return (
+    <div
+      className={`group rounded-md border px-2.5 py-2 ${
+        active
+          ? "border-transparent bg-selection"
+          : "border-transparent hover:bg-content/5"
+      }`}
+    >
+      <div className="flex items-center gap-1.5">
+        <button
+          type="button"
+          aria-current={active ? "true" : undefined}
+          onClick={onSelect}
+          className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-[10px] text-content/45"
+        >
+          <Icon className="size-3 shrink-0" strokeWidth={1.75} />
+          <span className="min-w-0 truncate">{row.trigger}</span>
+        </button>
+        <ToggleSwitch
+          label={`${row.enabled ? "Turn off" : "Turn on"} ${row.scope}`}
+          on={row.enabled}
+          onChange={onToggle}
+          compact
+        />
+      </div>
+      <button type="button" onClick={onSelect} className="mt-1 w-full text-left">
+        <span className="block truncate text-[13px] font-semibold text-content">
+          {row.title}
+        </span>
+        <span className="mt-1 flex min-w-0 items-center gap-1.5 text-[11px] text-content/45">
+          {logoPath ? (
+            <ProjectLogoIcon
+              path={logoPath}
+              className="size-3.5 shrink-0 rounded-sm"
+              imageClassName="size-3.5"
+            />
+          ) : row.project ? (
+            <ProjectMascot
+              project={seed}
+              color={resolveTabGroupColor(key, colors, customColors, seed)}
+              name={resolveTabGroupMascot(key, mascots)}
+              className="size-3 shrink-0"
+            />
+          ) : null}
+          <span className="min-w-0 truncate" title={row.project || undefined}>
+            {project}
+          </span>
+          <span
+            title={row.model}
+            className="ml-auto flex min-w-0 max-w-28 items-center gap-1 text-content/50"
+          >
+            <HarnessIcon harness={row.harness} className="size-3.5 shrink-0" />
+            <span className="min-w-0 truncate">{row.model}</span>
+          </span>
+        </span>
+      </button>
+    </div>
+  );
+}
+
 function AutomationPicker({
   onBlank,
   onPick,
+  onPickBuiltin,
 }: {
   onBlank: () => void;
   onPick: (template: AutomationTemplate) => void;
+  onPickBuiltin: (id: BuiltinId) => void;
 }) {
   const [category, setCategory] =
     useState<AutomationTemplateCategoryId>("popular");
   const lockOverscroll = useLockOverscroll<HTMLDivElement>();
   const templates = templatesForCategory(category);
+  const builtins = builtinsForCategory(category);
 
   return (
     <div
@@ -638,6 +1005,36 @@ function AutomationPicker({
               </span>
             </div>
           </button>
+          {builtins.map((entry) => {
+            const Icon = TEMPLATE_ICONS[entry.icon];
+            return (
+              <button
+                key={entry.id}
+                type="button"
+                onClick={() => onPickBuiltin(entry.id)}
+                className="flex min-h-37 flex-col rounded-xl border border-content/10 p-4 text-left hover:border-content/16 hover:bg-content/5"
+              >
+                <div className="flex gap-3">
+                  <span className="grid size-9 shrink-0 place-items-center rounded-full bg-accent/15 text-accent">
+                    <Icon className="size-4" strokeWidth={1.75} />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block text-[13px] font-medium text-content">
+                      {entry.name}
+                    </span>
+                    <span className="mt-1 block text-[12px] leading-snug text-content/50">
+                      {entry.description}
+                    </span>
+                  </span>
+                </div>
+                <span className="mt-auto pt-3 text-[11px] text-content/45">
+                  {entry.id === "jobs"
+                    ? "One setup for every project"
+                    : "Set up per project"}
+                </span>
+              </button>
+            );
+          })}
           {templates.map((template) => {
             const Icon = TEMPLATE_ICONS[template.icon];
             return (
@@ -1591,39 +1988,6 @@ function PageTab({
       {selected ? (
         <span className="absolute inset-x-0 bottom-0 h-0.5 bg-content" />
       ) : null}
-    </button>
-  );
-}
-
-function ToggleSwitch({
-  label,
-  on,
-  onChange,
-  compact = false,
-}: {
-  label: string;
-  on: boolean;
-  onChange: (on: boolean) => void;
-  compact?: boolean;
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-label={label}
-      aria-checked={on}
-      onClick={() => onChange(!on)}
-      className={`relative shrink-0 rounded-full transition-colors duration-150 ease-out active:scale-[0.96] ${
-        compact ? "h-4 w-7" : "h-5 w-9"
-      } ${on ? "bg-accent" : "bg-content/20"}`}
-    >
-      <span
-        className={`absolute top-0.5 left-0.5 rounded-full bg-white transition-transform duration-150 ease-out ${
-          compact
-            ? `size-3 ${on ? "translate-x-3" : "translate-x-0"}`
-            : `size-4 ${on ? "translate-x-4" : "translate-x-0"}`
-        }`}
-      />
     </button>
   );
 }

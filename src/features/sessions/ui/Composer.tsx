@@ -39,6 +39,7 @@ import {
   revokeAttachment,
 } from "../model/attachments";
 import { resizeComposer } from "../model/composerResize";
+import { VoiceButton } from "../../voice/ui/VoiceButton";
 import {
   isFileReferenceText,
   messageFilesFromClipboard,
@@ -190,6 +191,8 @@ type Props = {
   inputAriaLabel?: string;
   disabled?: boolean;
   allowedModelHarnesses?: readonly HarnessId[];
+  /** Whether the model picker may offer a harness; see `ModelPicker`. */
+  modelHarnessAvailable?: (id: HarnessId) => boolean;
   harness: HarnessId;
   model: string;
   modelSettings?: Record<string, string>;
@@ -202,6 +205,13 @@ type Props = {
   hideProjectPicker?: boolean;
   hideBranchPicker?: boolean;
   hideTopBar?: boolean;
+  /**
+   * Replaces the + menu's contents, and shows the + even in a compact
+   * composer. Given `close` so a choice can dismiss the menu.
+   */
+  plusMenu?: (close: () => void) => ReactNode;
+  /** Shown beside the +: what the + menu has chosen for this box. */
+  plusChip?: ReactNode;
   context?: ContextUsage;
   compactSupported?: boolean;
   quoteRequest?: QuoteRequest;
@@ -481,6 +491,7 @@ export function Composer({
   harness,
   model,
   allowedModelHarnesses,
+  modelHarnessAvailable,
   modelSettings = {},
   runtimeMode,
   cwd = "~",
@@ -491,6 +502,8 @@ export function Composer({
   hideProjectPicker = false,
   hideBranchPicker = false,
   hideTopBar = false,
+  plusMenu,
+  plusChip,
   context,
   compactSupported = false,
   quoteRequest,
@@ -1379,6 +1392,26 @@ export function Composer({
       submitLockRef.current = false;
     });
   };
+  /** Writes dictated words in at the cursor, as typing them would. */
+  const insertDictation = (text: string) => {
+    const el = ref.current;
+    if (!el || !text) return;
+    const start = el.selectionStart ?? el.value.length;
+    const end = el.selectionEnd ?? start;
+    const before = el.value.slice(0, start);
+    const after = el.value.slice(end);
+    const lead = before && !/\s$/.test(before) ? " " : "";
+    const trail = after && !/^\s/.test(after) ? " " : "";
+    const next = `${before}${lead}${text}${trail}${after}`;
+    el.value = next;
+    resizeComposer(el);
+    const cursor = before.length + lead.length + text.length;
+    el.setSelectionRange(cursor, cursor);
+    draftRevisionRef.current += 1;
+    setDraft(next);
+    syncHasValue(next, attachmentsRef.current);
+    syncTokensFromTextarea(el);
+  };
   const completeSubmit = async (submittedValue: string) => {
     let pending = pasteFlightRef.current;
     const generation = pasteGenerationRef.current;
@@ -2115,16 +2148,30 @@ export function Composer({
           <div className="flex items-center gap-1 px-2 pb-2">
             <div
               ref={plusRef}
-              className={compact ? "hidden" : "relative shrink-0"}
+              className={compact && !plusMenu ? "hidden" : "relative shrink-0"}
             >
               <ToolButton
-                label="Add files or choose a mode"
+                label={plusMenu ? "Choose who to talk to" : "Add files or choose a mode"}
                 active={plusOpen}
                 onClick={() => setPlusOpen((open) => !open)}
               >
                 <Plus className="size-3.5" strokeWidth={1.5} />
               </ToolButton>
-              {plusOpen ? (
+              {plusOpen && plusMenu ? (
+                <Popover
+                  anchor={plusRef}
+                  side="top"
+                  align="start"
+                  width={250}
+                  onDismiss={() => setPlusOpen(false)}
+                  // A flyout from this menu is its own popover; a click in it is not outside.
+                  ignore="[data-composer-plus]"
+                  data-composer-plus
+                  className="p-1.5"
+                >
+                  {plusMenu(() => setPlusOpen(false))}
+                </Popover>
+              ) : plusOpen ? (
                 <Popover
                   anchor={plusRef}
                   side="top"
@@ -2269,6 +2316,7 @@ export function Composer({
                 </Popover>
               ) : null}
             </div>
+            {plusChip}
             {!compact && operatorSelected ? (
               <button
                 type="button"
@@ -2357,6 +2405,7 @@ export function Composer({
                   model={model}
                   values={modelSettings}
                   allowedHarnesses={allowedModelHarnesses}
+                  harnessAvailable={modelHarnessAvailable}
                   project={cwd}
                   hideSettings={controlsBeside}
                   hotkeys={hotkeys && enabled}
@@ -2402,6 +2451,11 @@ export function Composer({
               </button>
             ) : null}
             <div className="flex shrink-0 items-center gap-1">
+              <VoiceButton
+                disabled={disabled || worktreeRemoved}
+                onText={insertDictation}
+                onSend={() => submit(ref.current?.value ?? "")}
+              />
               <ComposerAction
                 busy={busy}
                 disabled={disabled}

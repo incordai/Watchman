@@ -18,6 +18,7 @@ import { loadProjectProviderSettings } from "./projectProviders";
 export type HarnessId =
   | "claude"
   | "codex"
+  | "incode"
   | "cursor"
   | "grok"
   | "opencode"
@@ -30,6 +31,7 @@ export type HarnessId =
 export const HARNESSES: HarnessId[] = [
   "claude",
   "codex",
+  "incode",
   "cursor",
   "grok",
   "opencode",
@@ -381,7 +383,7 @@ export const RUNTIME_MODE_LABEL: Record<RuntimeMode, string> = {
 export const RUNTIME_MODE_HINT: Record<RuntimeMode, string> = {
   supervised: "Ask before commands and file changes.",
   "auto-accept-edits": "Auto-approve edits, ask before other actions.",
-  auto: "An AI reviewer can approve or deny actions.",
+  auto: "An AI reviewer approves or denies actions: the Incord Proxy on Claude, Codex and Antigravity.",
   "full-access":
     "Allow commands, edits, and supported MCP confirmations in non-plan turns without prompts.",
 };
@@ -474,6 +476,7 @@ export type PendingHarnessSwitch = {
 export const HARNESS_LABEL: Record<HarnessId, string> = {
   claude: "claude",
   codex: "codex",
+  incode: "incode",
   cursor: "cursor",
   grok: "grok",
   opencode: "opencode",
@@ -487,6 +490,7 @@ export const HARNESS_LABEL: Record<HarnessId, string> = {
 export const HARNESS_TITLE: Record<HarnessId, string> = {
   claude: "Claude Code",
   codex: "Codex",
+  incode: "Incord Code",
   cursor: "Cursor",
   grok: "Grok Build",
   opencode: "OpenCode",

@@ -1,0 +1,244 @@
+import {
+  killChild,
+  resolveAgyCliBinary,
+  spawnChild,
+  unwatchChild,
+  watchChild,
+  writeChild,
+} from "../../core/child";
+import type { HarnessEvent, SendTurnInput } from "../../core/types";
+import {
+  AgyCliTranslator,
+  agyCliArgs,
+  agyCliConfig,
+  agyCliPromptText,
+  agyCliRefusal,
+  isAgyConversationId,
+  sameAgyCliConfig,
+  type AgyCliConfig,
+  type AgyCliOutcome,
+} from "./antigravityCliProtocol";
+import { agyUserLine } from "./antigravityText";
+
+/*
+ * Project sessions through the `agy` CLI, for machines without the ACP server
+ * (see antigravityCliProtocol.ts for what agy can and cannot do). One
+ * long-lived process per Watchman session runs one turn at a time; its
+ * conversation id is the provider session id, so a respawn — after a config
+ * change, a cancel, an idle park or a restart — continues the conversation
+ * with `--conversation`.
+ */
+
+type TurnEnd = AgyCliOutcome | { kind: "exited" } | { kind: "aborted" } | { kind: "timeout" };
+
+type Turn = { settle: (end: TurnEnd) => void };
+
+type CliLive = {
+  threadId: string;
+  /** Generation-scoped child id: a replaced process never feeds its successor. */
+  childKey: string;
+  config: AgyCliConfig;
+  translator: AgyCliTranslator;
+  onEvent: (event: HarnessEvent) => void;
+  /** Spawned with `--conversation` this id; confirmed once agy names it. */
+  resumedFrom?: string;
+  conversationId?: string;
+  turn: Turn | null;
+  /** Gone or being torn down: nothing more is written, read or reported. */
+  closed: boolean;
+  stderr: string[];
+};
+
+// A turn has no natural bound (a long tool run is legitimate), but it must
+// never hang forever: past this the process is killed and the turn failed.
+const TURN_TIMEOUT_MS = 30 * 60_000;
+const STDERR_TAIL = 20;
+
+const liveByThread = new Map<string, CliLive>();
+/** The conversation each thread continues, kept across respawns and restarts. */
+const resumeByThread = new Map<string, string>();
+// Bumped by every cancel/stop/forget: work captured before it retires quietly.
+const cancelEpoch = new Map<string, number>();
+let childSeq = 0;
+
+export async function sendAgyCliTurn(input: SendTurnInput): Promise<void> {
+  const epoch = cancelEpoch.get(input.sessionId) ?? 0;
+  const cancelled = () => (cancelEpoch.get(input.sessionId) ?? 0) !== epoch;
+  // Before anything starts: agy would edit without asking in these modes.
+  const refusal = agyCliRefusal(input.runtimeMode, input.intent === "plan");
+  if (refusal) throw new Error(refusal);
+  const text = agyCliPromptText(input.text, input.attachments);
+  if (!text.trim()) return;
+
+  const live = await ensureLive(input, cancelled);
+  if (!live || cancelled()) return;
+  if (live.turn) throw new Error("Antigravity is still running the previous turn.");
+
+  live.onEvent = input.onEvent;
+  live.translator.startTurn();
+  let resolveEnd: (end: TurnEnd) => void = () => undefined;
+  const ended = new Promise<TurnEnd>((resolve) => {
+    resolveEnd = resolve;
+  });
+  const turn: Turn = {
+    settle: (end) => {
+      if (live.turn !== turn) return;
+      live.turn = null;
+      resolveEnd(end);
+    },
+  };
+  live.turn = turn;
+  const timer = setTimeout(() => turn.settle({ kind: "timeout" }), TURN_TIMEOUT_MS);
+  try {
+    try {
+      await writeChild(live.childKey, agyUserLine(text));
+    } catch (error) {
+      turn.settle({ kind: "aborted" });
+      if (cancelled() || live.closed) return;
+      await retire(live);
+      throw error;
+    }
+    const end = await ended;
+    if (end.kind === "timeout") {
+      await retire(live);
+      live.onEvent({
+        type: "session.error",
+        message: "Antigravity did not finish the turn within 30 minutes, so it was stopped.",
+      });
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function cancelAgyCliTurn(sessionId: string): Promise<void> {
+  // agy has no cancel message: ending the process is the only way to stop a
+  // turn. The next send respawns it on the same conversation.
+  await stopAgyCliSession(sessionId);
+}
+
+export async function stopAgyCliSession(sessionId: string): Promise<void> {
+  cancelEpoch.set(sessionId, (cancelEpoch.get(sessionId) ?? 0) + 1);
+  const live = liveByThread.get(sessionId);
+  if (live) await retire(live);
+}
+
+export async function forgetAgyCliSession(sessionId: string): Promise<void> {
+  resumeByThread.delete(sessionId);
+  await stopAgyCliSession(sessionId);
+}
+
+export function bindAgyCliSession(threadId: string, conversationId: string): void {
+  const id = conversationId.trim();
+  if (!threadId || !isAgyConversationId(id)) return;
+  resumeByThread.set(threadId, id);
+}
+
+/** Tear down exactly this generation, quietly: its exit is not reported. */
+async function retire(live: CliLive): Promise<void> {
+  live.closed = true;
+  if (liveByThread.get(live.threadId) === live) liveByThread.delete(live.threadId);
+  live.turn?.settle({ kind: "aborted" });
+  unwatchChild(live.childKey);
+  await killChild(live.childKey).catch(() => undefined);
+}
+
+async function ensureLive(
+  input: SendTurnInput,
+  cancelled: () => boolean,
+): Promise<CliLive | null> {
+  const config = agyCliConfig(input);
+  const existing = liveByThread.get(input.sessionId);
+  if (existing && !existing.closed && sameAgyCliConfig(existing.config, config)) {
+    return existing;
+  }
+  // Model, mode and folder are fixed at launch: a change respawns the
+  // process, which continues the conversation from `resumeByThread`.
+  if (existing) await retire(existing);
+  const { path } = await resolveAgyCliBinary();
+  if (cancelled()) return null;
+  return startLive(input, config, path, cancelled);
+}
+
+async function startLive(
+  input: SendTurnInput,
+  config: AgyCliConfig,
+  path: string,
+  cancelled: () => boolean,
+): Promise<CliLive | null> {
+  const resumedFrom = resumeByThread.get(input.sessionId);
+  const live: CliLive = {
+    threadId: input.sessionId,
+    childKey: `${input.sessionId}#agy${childSeq++}`,
+    config,
+    translator: new AgyCliTranslator(),
+    onEvent: input.onEvent,
+    ...(resumedFrom ? { resumedFrom } : {}),
+    turn: null,
+    closed: false,
+    stderr: [],
+  };
+
+  watchChild(
+    live.childKey,
+    (line) => {
+      if (live.closed) return;
+      const read = live.translator.read(line);
+      if (read.conversationId && read.conversationId !== live.conversationId) {
+        const first = live.conversationId == null;
+        live.conversationId = read.conversationId;
+        resumeByThread.set(live.threadId, read.conversationId);
+        live.onEvent({ type: "session.providerBound", providerSessionId: read.conversationId });
+        // An unknown `--conversation` is not an error to agy: it warns on
+        // stderr and starts a new one (live, agy 1.2.13), so say so here.
+        if (first && live.resumedFrom && live.resumedFrom !== read.conversationId) {
+          live.onEvent({
+            type: "status",
+            text: "Antigravity could not restore the previous conversation — starting a new session.",
+          });
+        }
+      }
+      if (!live.turn) return;
+      for (const event of read.events) live.onEvent(event);
+      if (read.outcome) live.turn?.settle(read.outcome);
+    },
+    (code) => {
+      unwatchChild(live.childKey);
+      if (live.closed) return;
+      live.closed = true;
+      if (liveByThread.get(live.threadId) === live) liveByThread.delete(live.threadId);
+      if (live.turn) {
+        const said = live.stderr.slice(-3).join(" ").trim();
+        live.onEvent({
+          type: "session.error",
+          message: `Antigravity exited (${code ?? "no code"}) before finishing the turn${said ? `: ${said}` : "."}`,
+        });
+        live.turn.settle({ kind: "exited" });
+      }
+      live.onEvent({ type: "session.ended", code });
+    },
+    (line) => {
+      console.debug("[watchman] agy stderr", line);
+      if (!line.trim()) return;
+      live.stderr.push(line.trim());
+      if (live.stderr.length > STDERR_TAIL) live.stderr.shift();
+    },
+  );
+  // Published before the spawn resolves, so a cancel mid-launch can kill it.
+  liveByThread.set(input.sessionId, live);
+  try {
+    await spawnChild(live.childKey, path, agyCliArgs(config, resumedFrom), input.cwd, undefined, "agy");
+  } catch (error) {
+    const retiredByUser = live.closed || cancelled();
+    await retire(live);
+    if (retiredByUser) return null;
+    throw error;
+  }
+  if (live.closed || cancelled()) {
+    await retire(live);
+    return null;
+  }
+  // The provider session id is bound once agy names its conversation (`init`).
+  live.onEvent({ type: "session.started" });
+  return live;
+}

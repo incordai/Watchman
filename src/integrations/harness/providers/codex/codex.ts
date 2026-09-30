@@ -1283,7 +1283,8 @@ async function handleServerRequest(
       });
       return;
     }
-    if (live.runtimeMode === "supervised") {
+    // Auto asks too, so the Incord proxy reviews the grant rather than it being given silently.
+    if (live.runtimeMode === "supervised" || live.runtimeMode === "auto") {
       const pending = waitApproval(live, uiId, id, mapped.kind, threadId);
       live.onEvent(mapped.event);
       const decision = await pending;
@@ -1304,7 +1305,7 @@ async function handleServerRequest(
       }
       return;
     }
-    // auto / auto-accept: grant requested permissions for the turn.
+    // auto-accept: grant requested permissions for the turn.
     const rec = asRecord(params);
     await live.rpc.respond(id, {
       scope: "turn",
@@ -1356,7 +1357,7 @@ function autoApproval(
   if (runtimeMode === "supervised") return null;
   if (runtimeMode === "full-access") return "allow";
   if (runtimeMode === "auto") {
-    // auto_review is set on the server; still prompt if Codex asks.
+    // The Incord proxy answers it (features/sessions/model/proxyReviewer).
     return null;
   }
   // auto-accept-edits: auto file changes, ask for commands.

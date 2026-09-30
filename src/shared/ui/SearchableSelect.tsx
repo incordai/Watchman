@@ -7,7 +7,7 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
-import { Check, ChevronDown, Search } from "./icons";
+import { Check, ChevronDown, Search, type IconComponent } from "./icons";
 import { LAYER } from "../lib/layers";
 import type { PopoverAlign } from "../lib/popover";
 import { Popover } from "./Popover";
@@ -16,6 +16,12 @@ export type SearchableSelectOption = {
   value: string;
   label: string;
   keywords?: string;
+  /** Shown but not choosable (e.g. something not set up yet). */
+  disabled?: boolean;
+  /** A short muted note after the label, e.g. why it is disabled. */
+  note?: string;
+  /** An icon before the label, in the list and on the chosen value. */
+  icon?: IconComponent;
 };
 
 export function SearchableSelect({
@@ -135,6 +141,7 @@ export function SearchableSelect({
   }, [disabled]);
 
   const pick = (next: string) => {
+    if (options.find((option) => option.value === next)?.disabled) return;
     onChange(next);
     close(true);
   };
@@ -210,6 +217,9 @@ export function SearchableSelect({
                   : "flex h-9 w-full items-center justify-between gap-2 rounded-md border border-content/10 bg-background-base px-2.5 text-left text-[13px] outline-none hover:border-content/20 focus:border-content/25 disabled:opacity-50 active:scale-[0.99]"
         }
       >
+        {selected?.icon ? (
+          <selected.icon className="size-3.5 shrink-0 text-content/60" strokeWidth={1.75} />
+        ) : null}
         <span
           className={`min-w-0 truncate ${variant === "panel" ? "flex-1 text-right" : variant === "pill" || variant === "row" ? "" : "flex-1"} ${selected ? "text-content" : "text-content/40"}`}
         >
@@ -284,6 +294,8 @@ export function SearchableSelect({
                     role="option"
                     tabIndex={-1}
                     aria-selected={isSelected}
+                    aria-disabled={option.disabled || undefined}
+                    disabled={option.disabled}
                     onMouseDown={(event) => event.preventDefault()}
                     onMouseEnter={() => setActive(index)}
                     onClick={() => pick(option.value)}
@@ -293,16 +305,27 @@ export function SearchableSelect({
                       highlighted
                         ? "bg-selection text-content"
                         : "text-content/75 hover:bg-content/5 hover:text-content"
-                    }`}
+                    } disabled:opacity-50`}
                   >
                     <span className="grid size-3.5 shrink-0 place-items-center">
                       {isSelected ? (
                         <Check className="size-3" strokeWidth={2} />
                       ) : null}
                     </span>
+                    {option.icon ? (
+                      <option.icon
+                        className="size-3.5 shrink-0 text-content/60"
+                        strokeWidth={1.75}
+                      />
+                    ) : null}
                     <span className="min-w-0 flex-1 truncate">
                       {option.label}
                     </span>
+                    {option.note ? (
+                      <span className="shrink-0 text-[11px] text-content/45">
+                        {option.note}
+                      </span>
+                    ) : null}
                   </button>
                 );
               })

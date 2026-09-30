@@ -61,13 +61,16 @@
     transparent
   );
   --color-accent: hsl(211 92% 62%);
+  /* Radius roles. Tailwind's own --radius-* scale is left untouched. */
+  --radius-chip: 6px;
+  --radius-card: 12px;
   --color-skill: #e8c547;
   --color-mention: #38bdf8;
   --font-mono:
-    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono",
+    "Geist Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono",
     "Courier New", monospace;
   --font-sans:
-    system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen,
+    "Inter Variable", "InterVariable", "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen,
     Ubuntu, Cantarell, "Fira Sans", "Droid Sans", "Helvetica Neue", sans-serif;
 }
 
@@ -77,9 +80,9 @@
   --motion-feedback-duration: 120ms;
   --motion-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --motion-tab-ease-out: cubic-bezier(0.3333, 0.6667, 0.6667, 1);
-  --theme-hue: 240;
-  --theme-saturation: 0%;
-  --theme-dark-lightness: 9%;
+  --theme-hue: 250;
+  --theme-saturation: 8%;
+  --theme-dark-lightness: 8%;
   --sidebar-opacity: 0.85;
   --chat-background-empty-opacity: 0.24;
   --chat-background-session-opacity: 0.24;
@@ -93,11 +96,37 @@
   --link-color: #7dd3fc;
   --color-skill: #e8c547;
   --color-mention: #38bdf8;
-  --color-markdown-heading: #f9a8c9;
+  --color-markdown-heading: var(--color-content);
+  /* Resting elevation: a faint top highlight plus a soft layered shadow. */
+  --shadow-surface:
+    inset 0 1px 0 0 rgb(255 255 255 / 0.05),
+    0 1px 2px rgb(0 0 0 / 0.2),
+    0 4px 12px -2px rgb(0 0 0 / 0.25);
+  --shadow-overlay:
+    inset 0 1px 0 0 rgb(255 255 255 / 0.07),
+    0 8px 24px -4px rgb(0 0 0 / 0.4),
+    0 24px 64px -12px rgb(0 0 0 / 0.45);
 }
 
 html {
   color-scheme: dark;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--color-accent) 35%, transparent);
+}
+
+:where(
+  :focus-visible:not(
+    textarea,
+    input:not([type="checkbox"], [type="radio"], [type="range"]),
+    [contenteditable=""],
+    [contenteditable="true"],
+    [role="textbox"]
+  )
+) {
+  outline: 2px solid color-mix(in srgb, var(--color-accent) 70%, transparent);
+  outline-offset: 2px;
 }
 
 html.theme-light {
@@ -106,12 +135,18 @@ html.theme-light {
   --link-color: hsl(211 92% 40%);
   --color-skill: #a07c10;
   --color-mention: #0284c7;
-  --color-markdown-heading: #be185d;
+  --color-markdown-heading: var(--color-content);
   --selection-subtle-strength: 5%;
   --selection-strength: 6%;
   --selection-strong-strength: 7%;
   --selection-hover-strength: 10%;
   --selection-emphasis-strength: 14%;
+  --shadow-surface:
+    0 1px 2px rgb(0 0 0 / 0.06),
+    0 2px 8px rgb(0 0 0 / 0.04);
+  --shadow-overlay:
+    0 8px 24px -4px rgb(0 0 0 / 0.1),
+    0 24px 48px -12px rgb(0 0 0 / 0.12);
   color-scheme: light;
 }
 
@@ -139,6 +174,8 @@ html:not(.is-mac) #root {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
+  /* Inter: open digits, single-storey a off, straight-sided alternates. */
+  font-feature-settings: "cv11", "ss01", "ss03";
 }
 
 html:not(.is-mac) ::-webkit-scrollbar {
@@ -838,7 +875,7 @@ html.theme-light .plan-steps {
   border: 1.5px solid var(--mode-color);
   border-radius: 9999px;
   color: var(--mode-color);
-  font-size: 8.5px;
+  font-size: 9.5px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   line-height: 1;
@@ -1319,7 +1356,7 @@ html.is-explorer-file-dragging * {
   overflow: hidden;
   pointer-events: none !important;
   border: 1px solid color-mix(in srgb, var(--color-content) 12%, transparent);
-  border-radius: 5px;
+  border-radius: var(--radius-chip);
   background: color-mix(
     in srgb,
     var(--color-background-base) 96%,
@@ -1512,8 +1549,9 @@ header[data-tauri-drag-region] button {
   gap: 0;
   padding: 0;
   border-color: color-mix(in srgb, var(--color-content) 10%, transparent);
-  border-radius: 10px;
+  border-radius: var(--radius-card);
   background: color-mix(in srgb, var(--color-content) 6%, transparent);
+  box-shadow: var(--shadow-surface);
 }
 
 .agent-markdown [data-streamdown="code-block"] {
@@ -1555,7 +1593,7 @@ header[data-tauri-drag-region] button {
   place-items: center;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-chip);
   outline: none;
   background: transparent;
   box-shadow: none;
@@ -1683,10 +1721,12 @@ header[data-tauri-drag-region] button {
 
 .agent-markdown [data-streamdown="heading-1"] {
   font-size: 22px;
+  letter-spacing: -0.02em;
 }
 
 .agent-markdown [data-streamdown="heading-2"] {
   font-size: 18px;
+  letter-spacing: -0.015em;
 }
 
 .whats-new-md.agent-markdown [data-streamdown="heading-3"] {
@@ -1780,7 +1820,7 @@ header[data-tauri-drag-region] button {
   width: 24px;
   margin-right: 8px;
   color: color-mix(in srgb, var(--color-content) 35%, transparent);
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .agent-markdown [data-streamdown="table-wrapper"] > div {
@@ -1893,6 +1933,34 @@ header[data-tauri-drag-region] button {
 
 .approval-toast {
   animation: approval-toast-in 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Voice hands-free mark: the bars rise and fall on hover, and while Auto listens. */
+@keyframes voice-wave-bar {
+  0%,
+  100% {
+    transform: scaleY(1);
+  }
+  50% {
+    transform: scaleY(0.4);
+  }
+}
+
+.voice-waves line {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.group:hover .voice-waves line,
+.voice-waves-moving line {
+  animation: voice-wave-bar 900ms ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .group:hover .voice-waves line,
+  .voice-waves-moving line {
+    animation: none;
+  }
 }
 
 @keyframes linked-activity-notice-in {
@@ -2765,9 +2833,7 @@ html.theme-light .btw-burst {
   border: 1px solid color-mix(in srgb, var(--color-content) 10%, transparent);
   border-bottom: 0;
   border-radius: var(--radius-lg, 0.5rem) var(--radius-lg, 0.5rem) 0 0;
-  box-shadow:
-    0 20px 25px -5px rgb(0 0 0 / 0.1),
-    0 8px 10px -6px rgb(0 0 0 / 0.1);
+  box-shadow: var(--shadow-overlay);
 }
 
 /* Tabs and messages arrive once the panel has mostly opened; the composer
@@ -2822,7 +2888,7 @@ html.theme-light .btw-burst {
   gap: 12px;
   padding: 10px 11px;
   border: 1px solid color-mix(in srgb, #f87171 24%, transparent);
-  border-radius: 10px;
+  border-radius: var(--radius-card);
   background: color-mix(in srgb, #f87171 7%, transparent);
 }
 

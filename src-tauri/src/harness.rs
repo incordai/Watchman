@@ -424,6 +424,19 @@ pub fn harness_resolve_hermes() -> Result<CursorBinary, String> {
         })
 }
 
+/// Resolve Incord Code (`incode`), which speaks ACP under `--acp`.
+#[tauri::command(async)]
+pub fn harness_resolve_incode() -> Result<CursorBinary, String> {
+    resolve_incode()
+        .map(|path| CursorBinary {
+            path: path.to_string_lossy().into_owned(),
+        })
+        .ok_or_else(|| {
+            "Incord Code CLI (`incode`) not found. Install it so `incode --version` runs, then retry."
+                .into()
+        })
+}
+
 /// Antigravity's ACP server is separate from the interactive agy CLI.
 #[tauri::command(async)]
 pub fn harness_resolve_antigravity() -> Result<AntigravityBinary, String> {
@@ -434,6 +447,20 @@ pub fn harness_resolve_antigravity() -> Result<AntigravityBinary, String> {
         })
         .ok_or_else(|| {
             "Antigravity ACP server (agy_acp_server.par) not found. Install Antigravity and run `agy` once in Terminal.".into()
+        })
+}
+
+/// The interactive `agy` CLI, used for one-shot chat replies (its stream-json
+/// print mode). Separate from the ACP server above, which Antigravity does not
+/// ship for Windows; the CLI it does.
+#[tauri::command(async)]
+pub fn harness_resolve_agy() -> Result<CursorBinary, String> {
+    resolve_agy_cli()
+        .map(|path| CursorBinary {
+            path: path.to_string_lossy().into_owned(),
+        })
+        .ok_or_else(|| {
+            "Antigravity CLI (agy) not found. Install Antigravity, run `agy` once to sign in, then retry.".into()
         })
 }
 
@@ -1296,6 +1323,7 @@ fn is_harness_argv_token(part: &str) -> bool {
             | "omp"
             | "fx"
             | "hermes"
+            | "incode"
             | "agy_acp_server.par"
             | "pi"
             | "worker-server"
@@ -1535,7 +1563,9 @@ fn resolve_harness_binary_default(provider: &str) -> Option<PathBuf> {
         "omp" => resolve_omp(),
         "fx" => resolve_fx(),
         "hermes" => resolve_hermes(),
+        "incode" => resolve_incode(),
         "antigravity" => resolve_antigravity(),
+        "agy" => resolve_agy_cli(),
         _ => None,
     }
 }
@@ -1580,6 +1610,7 @@ fn resolve_harness_binary_override(provider: &str, binary_path: &str) -> Result<
         "omp" => &["omp"],
         "fx" => &["fx"],
         "hermes" => &["hermes"],
+        "incode" => &["incode"],
         "antigravity" => &["agy_acp_server.par"],
         _ => {
             return Err(format!(
@@ -1653,6 +1684,7 @@ fn validate_harness_binary_version(provider: &str, path: &Path) -> Result<(), St
         "claude" => lower.contains("claude"),
         "codex" => lower.contains("codex"),
         "hermes" => lower.contains("hermes"),
+        "incode" => lower.contains("incode"),
         _ => true,
     };
     if has_version && provider_marker {
@@ -1731,6 +1763,14 @@ fn resolve_codex() -> Option<PathBuf> {
     candidates.push(PathBuf::from("/usr/local/bin/codex"));
     candidates.push(PathBuf::from("/usr/bin/codex"));
     candidates.push(PathBuf::from("/snap/bin/codex"));
+    // Windows: the native codex.exe from OpenAI's installer, ahead of PATH.
+    // PATH usually finds npm's `codex.cmd` first, a wrapper that needs `node`
+    // on the child's PATH and exits at once without it ("'node' is not
+    // recognized"), so the model list and every turn fail.
+    #[cfg(windows)]
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        candidates.push(PathBuf::from(local).join(r"Programs\OpenAI\Codex\bin\codex.exe"));
+    }
     if let Some(from_shell) = which_via_login_shell("codex") {
         candidates.push(from_shell);
     }
@@ -1945,6 +1985,27 @@ fn resolve_hermes() -> Option<PathBuf> {
     first_binary(candidates)
 }
 
+fn resolve_incode() -> Option<PathBuf> {
+    let home = dirs_home().map(PathBuf::from);
+    let mut candidates: Vec<PathBuf> = Vec::new();
+
+    if let Some(from_shell) = which_via_login_shell("incode") {
+        candidates.push(from_shell);
+    }
+    if let Some(home) = &home {
+        // `cargo install` first: that is how incode is built and installed.
+        candidates.push(home.join(".cargo/bin/incode"));
+        candidates.push(home.join(".local/bin/incode"));
+        candidates.push(home.join(".incode/bin/incode"));
+        candidates.push(home.join(".incord-code/bin/incode"));
+    }
+    #[cfg(target_os = "macos")]
+    candidates.push(PathBuf::from("/opt/homebrew/bin/incode"));
+    candidates.push(PathBuf::from("/usr/local/bin/incode"));
+
+    first_binary(candidates)
+}
+
 fn resolve_antigravity() -> Option<PathBuf> {
     // The .par wrapper is a POSIX self-extracting archive — Antigravity ships
     // no Windows ACP binary, so report the provider unavailable there instead
@@ -1961,6 +2022,25 @@ fn resolve_antigravity() -> Option<PathBuf> {
     if let Some(from_shell) = which_via_login_shell("agy_acp_server.par") {
         candidates.push(from_shell);
     }
+    first_binary(candidates)
+}
+
+/// The `agy` CLI: on PATH, or where its installer puts it
+/// (`%LOCALAPPDATA%\agy\bin` on Windows, `~/.local/bin` elsewhere).
+fn resolve_agy_cli() -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(from_shell) = which_via_login_shell("agy") {
+        candidates.push(from_shell);
+    }
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        candidates.push(PathBuf::from(local).join("agy").join("bin").join("agy"));
+    }
+    if let Some(home) = dirs_home().map(PathBuf::from) {
+        candidates.push(home.join("AppData/Local/agy/bin/agy"));
+        candidates.push(home.join(".local/bin/agy"));
+    }
+    candidates.push(PathBuf::from("/opt/homebrew/bin/agy"));
+    candidates.push(PathBuf::from("/usr/local/bin/agy"));
     first_binary(candidates)
 }
 

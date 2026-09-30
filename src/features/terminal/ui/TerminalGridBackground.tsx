@@ -467,6 +467,13 @@ export function TerminalGridBackground() {
         releaseControl();
         return;
       }
+      const arcade = boardsRef.current?.[indexRef.current]?.arcade;
+      if ((event.key === "Enter" || event.key === " ") && arcade?.press) {
+        event.preventDefault();
+        event.stopPropagation();
+        arcade.press();
+        return;
+      }
       const heading = HEADING[event.key] ?? HEADING[event.key.toLowerCase()];
       if (!heading) return;
       event.preventDefault();
@@ -487,8 +494,17 @@ export function TerminalGridBackground() {
       tabIndex={playing ? 0 : -1}
       onPointerEnter={() => setHovered(true)}
       onPointerLeave={() => setHovered(false)}
-      onMouseDown={() => {
-        if (playing) rootRef.current?.focus();
+      onMouseDown={(event) => {
+        if (!playing) return;
+        rootRef.current?.focus();
+        // A game with a pointer (chess) takes the click as the grid cell under it.
+        const arcade = boardsRef.current?.[indexRef.current]?.arcade;
+        const rect = rootRef.current?.getBoundingClientRect();
+        if (!arcade?.pointAt || !rect || event.button !== 0) return;
+        arcade.pointAt(
+          Math.floor((event.clientX - rect.left) / PITCH),
+          Math.floor((event.clientY - rect.top) / PITCH),
+        );
       }}
       aria-label={playing ? game.playLabel : undefined}
       className={

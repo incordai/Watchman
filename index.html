@@ -93,11 +93,26 @@
         opacity: 0;
       }
 
+      /* The wheel turns while the app starts, at the Incord dashboard's own
+         loader speed (its `spin 1.5s linear infinite`). */
       #boot-splash img {
         width: 72px;
         height: 72px;
         object-fit: contain;
         display: block;
+        animation: boot-splash-spin 1.5s linear infinite;
+      }
+
+      @keyframes boot-splash-spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        #boot-splash img {
+          animation: none;
+        }
       }
     </style>
   </head>

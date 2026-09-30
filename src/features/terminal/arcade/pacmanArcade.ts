@@ -23,6 +23,9 @@ const BOOT_FADE_MS = 420;
 const IDLE_TILE = 3;
 const PLAYER_TILE = 4;
 
+/** Rows the score/mode bar covers at the top while playing. */
+const HUD_ROWS = 5;
+
 /** Smallest maze worth running; below this the surface stays a plain grid. */
 const MIN_TILE_COLS = 7;
 const MIN_TILE_ROWS = 5;
@@ -248,7 +251,9 @@ function buildMaze(tileCols: number, tileRows: number): Maze {
     }
   }
 
-  // The wrap-around tunnel, straight across the middle corridor row.
+  // A long open corridor straight across the middle row. It stops at the
+  // border wall: carved through it, it was a wrap-around tunnel, and anything
+  // using it slid out past the edge of the pane before coming back.
   const tunnel = clamp(
     Math.floor(rows / 2) % 2 === 1
       ? Math.floor(rows / 2)
@@ -256,7 +261,7 @@ function buildMaze(tileCols: number, tileRows: number): Maze {
     1,
     rows - 2,
   );
-  for (let x = 0; x < cols; x++) carve(x, tunnel);
+  for (let x = 1; x < cols - 1; x++) carve(x, tunnel);
 
   return { cols, rows, wall };
 }
@@ -468,12 +473,14 @@ export function createPacmanArcade(): GridArcade {
 
   const rebuild = () => {
     tile = player ? PLAYER_TILE : IDLE_TILE;
-    // Sized so the maze's own border wall falls just outside the pane on all
-    // four sides: the outer corridor ring lands flush with the edge, and the
-    // maze reads as running past the surface instead of sitting in a margin.
-    const oddUp = (count: number) => (count % 2 ? count : count + 1);
-    const tileCols = oddUp(Math.ceil(cols / tile) + 2);
-    const tileRows = oddUp(Math.ceil(rows / tile) + 2);
+    // The whole maze fits inside the pane, its border wall included, so the
+    // outer corridor — and anything running along it — is never cut by the
+    // frame. While playing it also starts below the score bar.
+    const top = player ? HUD_ROWS : 0;
+    const availRows = Math.max(0, rows - top - (player ? 1 : 0));
+    // `buildMaze` rounds each side down to odd, so these never overshoot.
+    const tileCols = Math.floor(cols / tile);
+    const tileRows = Math.floor(availRows / tile);
     if (tileCols < MIN_TILE_COLS || tileRows < MIN_TILE_ROWS) {
       maze = null;
       ghosts = [];
@@ -485,9 +492,9 @@ export function createPacmanArcade(): GridArcade {
     }
 
     maze = buildMaze(tileCols, tileRows);
-    // One tile out on each side for the border ring, then the slack split.
-    originX = -tile - Math.floor((maze.cols * tile - 2 * tile - cols) / 2);
-    originY = -tile - Math.floor((maze.rows * tile - 2 * tile - rows) / 2);
+    // Centred in the space it has, with the slack split either side.
+    originX = Math.floor((cols - maze.cols * tile) / 2);
+    originY = top + Math.floor((availRows - maze.rows * tile) / 2);
 
     pen = nearestOpen(Math.floor(maze.cols / 2), Math.floor(maze.rows / 2));
     pacHome = nearestOpen(

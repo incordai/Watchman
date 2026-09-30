@@ -203,6 +203,9 @@ export const MODELS: AgentModel[] = [
 export const DEFAULT_MODEL_ID: Record<HarnessId, string> = {
   claude: "claude:sonnet-5",
   codex: "",
+  // No fixed list: the agents come from incode itself (incodeCatalog.ts), its
+  // current agent first, so that becomes the default.
+  incode: "",
   cursor: "cursor:composer-2.5",
   grok: "grok:grok-4.6",
   opencode: "opencode:glm-5",
@@ -232,6 +235,7 @@ export type LastModelChoice = {
 const HARNESS_ORDER: HarnessId[] = [
   "claude",
   "codex",
+  "incode",
   "cursor",
   "grok",
   "opencode",

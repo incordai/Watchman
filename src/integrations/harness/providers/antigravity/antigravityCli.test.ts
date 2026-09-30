@@ -1,0 +1,262 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { HarnessEvent, SendTurnInput } from "../../core/types";
+
+const child = vi.hoisted(() => ({
+  spawns: [] as { id: string; command: string; args: string[]; cwd: string; provider?: string }[],
+  writes: [] as { id: string; line: string }[],
+  kills: [] as string[],
+  lines: new Map<string, (line: string) => void>(),
+  exits: new Map<string, (code: number | null) => void>(),
+}));
+
+vi.mock("../../core/child", () => ({
+  resolveAgyCliBinary: async () => ({ path: "C:\\agy\\agy.exe" }),
+  spawnChild: async (
+    id: string,
+    command: string,
+    args: string[],
+    cwd: string,
+    _account: unknown,
+    provider?: string,
+  ) => {
+    child.spawns.push({ id, command, args, cwd, provider });
+  },
+  writeChild: async (id: string, line: string) => {
+    child.writes.push({ id, line });
+  },
+  killChild: async (id: string) => {
+    child.kills.push(id);
+  },
+  watchChild: (id: string, onLine: (line: string) => void, onExit: (code: number | null) => void) => {
+    child.lines.set(id, onLine);
+    child.exits.set(id, onExit);
+  },
+  unwatchChild: (id: string) => {
+    child.lines.delete(id);
+    child.exits.delete(id);
+  },
+}));
+
+const { bindAgyCliSession, cancelAgyCliTurn, forgetAgyCliSession, sendAgyCliTurn } =
+  await import("./antigravityCli");
+
+const CONV = "a75f353c-901a-49bc-86f6-2b6e9f52eeb0";
+const INIT = (id = CONV) =>
+  JSON.stringify({ event: "init", conversation_id: id, init: { cwd: "D:\\proj", permission_mode: "request-review" } });
+const DELTA = (text: string, id = CONV) =>
+  JSON.stringify({ event: "step_update", step_update: { conversation_id: id, step_index: 2, state: "ACTIVE", step_type: "agent_response", text_delta: text } });
+const RESULT = (id = CONV) =>
+  JSON.stringify({ event: "result", result: { conversation_id: id, status: "SUCCESS", response: "pong\n" } });
+
+let seq = 0;
+function session() {
+  const events: HarnessEvent[] = [];
+  const sessionId = `thread-${++seq}`;
+  const input = (over: Partial<SendTurnInput> = {}): SendTurnInput => ({
+    sessionId,
+    cwd: "D:\\proj",
+    model: "antigravity:gemini-3.8-flash-high",
+    // The quietest mode the CLI backend runs in (see agyCliRefusal).
+    runtimeMode: "auto-accept-edits",
+    text: "ping",
+    onEvent: (event) => events.push(event),
+    ...over,
+  });
+  return { sessionId, events, input };
+}
+
+const lastSpawn = () => child.spawns[child.spawns.length - 1];
+const feed = (...lines: string[]) => {
+  const onLine = child.lines.get(lastSpawn().id);
+  if (!onLine) throw new Error("no watched child");
+  lines.forEach(onLine);
+};
+/** Lets the send reach its stdin write. */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+beforeEach(() => {
+  child.spawns.length = 0;
+  child.writes.length = 0;
+  child.kills.length = 0;
+});
+
+describe("Antigravity through the agy CLI", () => {
+  it("runs a turn on one long-lived agy process and binds its conversation", async () => {
+    const { events, input } = session();
+    const turn = sendAgyCliTurn(input());
+    await settle();
+
+    expect(lastSpawn()).toMatchObject({
+      command: "C:\\agy\\agy.exe",
+      cwd: "D:\\proj",
+      provider: "agy",
+      args: [
+        "--input-format=stream-json",
+        "--output-format=stream-json",
+        "--add-dir",
+        "D:\\proj",
+        "--model",
+        "gemini-3.8-flash-high",
+        "--mode",
+        "accept-edits",
+      ],
+    });
+    expect(child.writes.map((write) => JSON.parse(write.line))).toEqual([
+      { event: "user", message: { content: "ping" } },
+    ]);
+    feed(INIT(), DELTA("pong"), DELTA("\n"), RESULT());
+    await turn;
+
+    expect(events).toEqual([
+      { type: "session.started" },
+      { type: "session.providerBound", providerSessionId: CONV },
+      { type: "message.delta", text: "pong" },
+      { type: "message.delta", text: "\n" },
+      { type: "message.completed" },
+      { type: "reasoning.completed" },
+    ]);
+
+    // The same config keeps the same process.
+    const second = sendAgyCliTurn(input({ text: "again" }));
+    await settle();
+    feed(RESULT());
+    await second;
+    expect(child.spawns).toHaveLength(1);
+    expect(child.writes).toHaveLength(2);
+  });
+
+  it("respawns on a config change and continues the conversation", async () => {
+    const { input } = session();
+    const first = sendAgyCliTurn(input());
+    await settle();
+    feed(INIT(), RESULT());
+    await first;
+    const firstChild = lastSpawn().id;
+
+    const second = sendAgyCliTurn(input({ model: "antigravity:gemini-3.8-flash-low", runtimeMode: "full-access" }));
+    await settle();
+    expect(child.kills).toContain(firstChild);
+    expect(child.spawns).toHaveLength(2);
+    expect(lastSpawn().args).toEqual([
+      "--input-format=stream-json",
+      "--output-format=stream-json",
+      "--add-dir",
+      "D:\\proj",
+      "--model",
+      "gemini-3.8-flash-low",
+      "--dangerously-skip-permissions",
+      "--conversation",
+      CONV,
+    ]);
+    feed(INIT(), RESULT());
+    await second;
+
+  });
+
+  it("refuses plan, supervised and auto before anything starts: agy would edit without asking", async () => {
+    const { input } = session();
+    await expect(
+      sendAgyCliTurn(input({ runtimeMode: "full-access", intent: "plan" })),
+    ).rejects.toThrow("edits files even when asked only to plan");
+    for (const runtimeMode of ["supervised", "auto"] as const) {
+      await expect(sendAgyCliTurn(input({ runtimeMode }))).rejects.toThrow(
+        "cannot ask before it edits",
+      );
+    }
+    expect(child.spawns).toHaveLength(0);
+    expect(child.writes).toHaveLength(0);
+  });
+
+  it("resumes a restored session from its bound conversation id", async () => {
+    const { sessionId, events, input } = session();
+    bindAgyCliSession(sessionId, CONV);
+    const turn = sendAgyCliTurn(input());
+    await settle();
+    expect(lastSpawn().args.slice(-2)).toEqual(["--conversation", CONV]);
+    feed(INIT(), RESULT());
+    await turn;
+    expect(events.filter((event) => event.type === "status")).toEqual([]);
+  });
+
+  it("says so when agy starts a new conversation instead of the bound one", async () => {
+    const { sessionId, events, input } = session();
+    bindAgyCliSession(sessionId, "00000000-0000-0000-0000-000000000000");
+    const turn = sendAgyCliTurn(input());
+    await settle();
+    feed(INIT("cca10479-df7e-4834-a4f0-53c7eaaf6ffb"), RESULT("cca10479-df7e-4834-a4f0-53c7eaaf6ffb"));
+    await turn;
+    expect(events).toContainEqual({
+      type: "session.providerBound",
+      providerSessionId: "cca10479-df7e-4834-a4f0-53c7eaaf6ffb",
+    });
+    expect(events).toContainEqual(expect.objectContaining({ type: "status" }));
+  });
+
+  it("ignores a flag-shaped bound id", async () => {
+    const { sessionId, input } = session();
+    bindAgyCliSession(sessionId, "--dangerously-skip-permissions");
+    const turn = sendAgyCliTurn(input());
+    await settle();
+    expect(lastSpawn().args).not.toContain("--conversation");
+    expect(lastSpawn().args).not.toContain("--dangerously-skip-permissions");
+    feed(RESULT());
+    await turn;
+  });
+
+  it("cancels by killing the process; the next turn resumes on a new one", async () => {
+    const { sessionId, events, input } = session();
+    const first = sendAgyCliTurn(input());
+    await settle();
+    feed(INIT(), DELTA("par"));
+    const killed = lastSpawn().id;
+    await cancelAgyCliTurn(sessionId);
+    await first;
+    expect(child.kills).toContain(killed);
+    expect(events.some((event) => event.type === "session.ended" || event.type === "session.error")).toBe(false);
+
+    const next = sendAgyCliTurn(input({ text: "go on" }));
+    await settle();
+    expect(lastSpawn().id).not.toBe(killed);
+    expect(lastSpawn().args.slice(-2)).toEqual(["--conversation", CONV]);
+    feed(RESULT());
+    await next;
+  });
+
+  it("settles a turn whose process exits, with agy's last words", async () => {
+    const { events, input } = session();
+    const turn = sendAgyCliTurn(input());
+    await settle();
+    child.exits.get(lastSpawn().id)?.(1);
+    await turn;
+    expect(events.slice(-2)).toEqual([
+      { type: "session.error", message: "Antigravity exited (1) before finishing the turn." },
+      { type: "session.ended", code: 1 },
+    ]);
+  });
+
+  it("reports agy's own turn error without hanging", async () => {
+    const { events, input } = session();
+    const turn = sendAgyCliTurn(input());
+    await settle();
+    feed(JSON.stringify({ event: "result", result: { conversation_id: "", status: "ERROR", error: "model x is not recognized\nAvailable models:" } }));
+    await turn;
+    expect(events).toContainEqual({ type: "session.error", message: "Antigravity: model x is not recognized" });
+  });
+
+  it("refuses a slash command before starting anything", async () => {
+    const { input } = session();
+    await expect(sendAgyCliTurn(input({ text: "/model" }))).rejects.toThrow(/slash commands/);
+    expect(child.spawns).toHaveLength(0);
+  });
+
+  it("forgets the conversation with the session", async () => {
+    const { sessionId, input } = session();
+    bindAgyCliSession(sessionId, CONV);
+    await forgetAgyCliSession(sessionId);
+    const turn = sendAgyCliTurn(input());
+    await settle();
+    expect(lastSpawn().args).not.toContain("--conversation");
+    feed(RESULT());
+    await turn;
+  });
+});

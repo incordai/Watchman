@@ -1,0 +1,426 @@
+import { useRef, useState, type ReactNode } from "react";
+import {
+  ArrowLeft,
+  Check,
+  Database,
+  Facebook,
+  Github,
+  Instagram,
+  Linkedin,
+  LogIn,
+  Mail,
+  Reddit,
+  Tiktok,
+  XLogo,
+  Youtube,
+} from "../../../shared/ui/icons";
+import { Modal } from "../../../shared/ui/Modal";
+import { SearchableSelect } from "../../../shared/ui/SearchableSelect";
+import { clearError, reasonText, reportError } from "../../notifications/model/errorNotices";
+import { INPUT, PRIMARY_BUTTON, SECONDARY_BUTTON } from "../../team/ui/parts";
+import {
+  CONNECTOR_KINDS,
+  DEFAULT_PORTS,
+  EMAIL_PROVIDERS,
+  blankDraft,
+  connectorKind,
+  createConnector,
+  draftProblem,
+  isSocialSite,
+  type ConnectorDraft,
+  type ConnectorKind,
+  type DatabaseDraft,
+  type DbType,
+  type EmailDraft,
+  type EmailProvider,
+  type GithubDraft,
+  type SessionDraft,
+} from "../model/connectors";
+import {
+  closeSocialLogin,
+  forgetSocialLogin,
+  openSocialLogin,
+  socialLoginSignedIn,
+  socialProfileId,
+  type SocialSite,
+} from "../model/socialLogin";
+
+export const CONNECTOR_ICONS: Record<ConnectorKind, typeof Mail> = {
+  database: Database,
+  email: Mail,
+  github: Github,
+  x: XLogo,
+  linkedin: Linkedin,
+  youtube: Youtube,
+  instagram: Instagram,
+  facebook: Facebook,
+  tiktok: Tiktok,
+  reddit: Reddit,
+};
+
+const ERROR_KEY = "connectors:add";
+
+/**
+ * Adds a connector: first what it is, then how to sign in to it. Which
+ * companies and agents use it is chosen where they are set up.
+ */
+export function ConnectorDialog({ onClose, onAdded }: { onClose: () => void; onAdded: () => void }) {
+  const [draft, setDraft] = useState<ConnectorDraft | null>(null);
+  const [busy, setBusy] = useState(false);
+  // A login profile made in this dialog and not saved is removed on close.
+  const unsavedProfile = useRef<{ site: SocialSite; profile: string } | null>(null);
+
+  const problem = draft ? draftProblem(draft) : "Choose a source.";
+
+  const pick = (kind: ConnectorKind) => {
+    const next = blankDraft(kind);
+    if (isSocialSite(next.kind)) {
+      const profile = socialProfileId("conn", next.kind, Math.random().toString(36).slice(2, 10));
+      next.value = { ...next.value, profile };
+      unsavedProfile.current = { site: next.kind, profile };
+    }
+    setDraft(next);
+  };
+
+  const close = () => {
+    const leftover = unsavedProfile.current;
+    if (leftover) void forgetSocialLogin(leftover.site, leftover.profile).catch(() => undefined);
+    onClose();
+  };
+
+  const save = async () => {
+    if (!draft || problem) return;
+    setBusy(true);
+    try {
+      await createConnector(draft);
+      clearError(ERROR_KEY);
+      unsavedProfile.current = null;
+      onAdded();
+      onClose();
+    } catch (reason) {
+      reportError(ERROR_KEY, "Couldn't add the data source", reasonText(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal
+      title={draft ? `Connect ${connectorKind(draft.kind).label}` : "Add a connector"}
+      description="Sign in once here; companies and agents then choose to use it. Everything stays on this machine."
+      size="md"
+      fitViewport
+      onClose={close}
+    >
+      <div className="space-y-4 px-5 pb-5">
+        {!draft ? (
+          <div className="grid grid-cols-2 gap-2">
+            {CONNECTOR_KINDS.map((kind) => {
+              const Icon = CONNECTOR_ICONS[kind.id];
+              return (
+                <button
+                  key={kind.id}
+                  type="button"
+                  onClick={() => pick(kind.id)}
+                  className="flex items-start gap-2.5 rounded-lg border border-content/10 px-3 py-2.5 text-left hover:border-content/25 hover:bg-content/5"
+                >
+                  <Icon className="mt-0.5 size-4 shrink-0 text-content/70" strokeWidth={1.75} />
+                  <span className="min-w-0">
+                    <span className="block text-[12.5px] font-medium text-content">{kind.label}</span>
+                    <span className="block text-[11.5px] leading-snug text-content/55">{kind.description}</span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <form
+            className="space-y-4"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void save();
+            }}
+          >
+            {draft.kind === "database" ? (
+              <DatabaseForm value={draft.value} onChange={(value) => setDraft({ kind: "database", value })} />
+            ) : draft.kind === "email" ? (
+              <EmailForm value={draft.value} onChange={(value) => setDraft({ kind: "email", value })} />
+            ) : draft.kind === "github" ? (
+              <GithubForm value={draft.value} onChange={(value) => setDraft({ kind: "github", value })} />
+            ) : (
+              <SessionForm
+                site={draft.kind}
+                value={draft.value}
+                onChange={(value) => setDraft({ kind: draft.kind as SocialSite, value })}
+              />
+            )}
+
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                className={SECONDARY_BUTTON}
+                onClick={() => {
+                  const leftover = unsavedProfile.current;
+                  if (leftover) void forgetSocialLogin(leftover.site, leftover.profile).catch(() => undefined);
+                  unsavedProfile.current = null;
+                  setDraft(null);
+                }}
+              >
+                <ArrowLeft className="size-3.5" />
+                Back
+              </button>
+              <div className="flex items-center gap-2">
+                {problem ? <span className="text-[11.5px] text-content/45">{problem}</span> : null}
+                <button type="submit" className={PRIMARY_BUTTON} disabled={busy || !!problem}>
+                  {busy ? "Connecting…" : "Connect"}
+                </button>
+              </div>
+            </div>
+          </form>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
+function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
+  return (
+    <label className="block min-w-0">
+      <span className="block pb-1.5 text-[12px] font-medium text-content/70">
+        {label} {hint ? <span className="font-normal text-content/40">{hint}</span> : null}
+      </span>
+      {children}
+    </label>
+  );
+}
+
+const DB_OPTIONS = [
+  { value: "sqlite", label: "SQLite" },
+  { value: "postgres", label: "Postgres" },
+  { value: "mysql", label: "MySQL" },
+] as const;
+
+function DatabaseForm({ value, onChange }: { value: DatabaseDraft; onChange: (value: DatabaseDraft) => void }) {
+  const set = <K extends keyof DatabaseDraft>(key: K, next: DatabaseDraft[K]) => onChange({ ...value, [key]: next });
+  return (
+    <div className="space-y-3">
+      <div className="grid grid-cols-[140px_1fr] gap-3">
+        <Field label="Database">
+          <SearchableSelect
+            label="Database"
+            searchable={false}
+            value={value.dbType}
+            options={DB_OPTIONS}
+            onChange={(next) => set("dbType", next as DbType)}
+          />
+        </Field>
+        {value.dbType === "sqlite" ? (
+          <Field label="File">
+            <input value={value.path} onChange={(e) => set("path", e.target.value)} placeholder="Path to a .db file" className={INPUT} />
+          </Field>
+        ) : (
+          <Field label="Host">
+            <input value={value.host} onChange={(e) => set("host", e.target.value)} placeholder="db.example.com" className={INPUT} />
+          </Field>
+        )}
+      </div>
+      {value.dbType !== "sqlite" ? (
+        <>
+          <div className="grid grid-cols-[1fr_100px] gap-3">
+            <Field label="Database name">
+              <input value={value.database} onChange={(e) => set("database", e.target.value)} className={INPUT} />
+            </Field>
+            <Field label="Port">
+              <input value={value.port} onChange={(e) => set("port", e.target.value)} placeholder={DEFAULT_PORTS[value.dbType]} className={INPUT} />
+            </Field>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Username">
+              <input value={value.username} onChange={(e) => set("username", e.target.value)} autoComplete="off" className={INPUT} />
+            </Field>
+            <Field label="Password">
+              <input
+                type="password"
+                value={value.password}
+                onChange={(e) => set("password", e.target.value)}
+                autoComplete="new-password"
+                className={INPUT}
+              />
+            </Field>
+          </div>
+        </>
+      ) : null}
+      <details className="text-[12px] text-content/60">
+        <summary className="cursor-pointer select-none">What to read (optional — every table by default)</summary>
+        <div className="mt-3 space-y-3">
+          <div className="grid grid-cols-2 gap-3">
+            <input value={value.table} onChange={(e) => set("table", e.target.value)} placeholder="Table — blank = every table" className={INPUT} />
+            <input value={value.pkColumn} onChange={(e) => set("pkColumn", e.target.value)} placeholder="Primary key — blank = detected" className={INPUT} />
+          </div>
+          <input value={value.query} onChange={(e) => set("query", e.target.value)} placeholder="…or a SELECT query (overrides the table)" className={INPUT} />
+          <div className="grid grid-cols-2 gap-3">
+            <input
+              value={value.cursorColumn}
+              onChange={(e) => set("cursorColumn", e.target.value)}
+              placeholder="Cursor column (new rows only)"
+              className={INPUT}
+            />
+            <input value={value.titleColumn} onChange={(e) => set("titleColumn", e.target.value)} placeholder="Title column" className={INPUT} />
+          </div>
+        </div>
+      </details>
+    </div>
+  );
+}
+
+function EmailForm({ value, onChange }: { value: EmailDraft; onChange: (value: EmailDraft) => void }) {
+  const set = <K extends keyof EmailDraft>(key: K, next: EmailDraft[K]) => onChange({ ...value, [key]: next });
+  const provider = EMAIL_PROVIDERS.find((p) => p.id === value.provider)!;
+  return (
+    <div className="space-y-3">
+      <Field label="Provider">
+        <SearchableSelect
+          label="Provider"
+          searchable={false}
+          value={value.provider}
+          options={EMAIL_PROVIDERS.map((p) => ({ value: p.id, label: p.label }))}
+          onChange={(next) => set("provider", next as EmailProvider)}
+        />
+      </Field>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="Email address">
+          <input value={value.address} onChange={(e) => set("address", e.target.value)} placeholder="you@example.com" autoComplete="off" className={INPUT} />
+        </Field>
+        <Field label="App password">
+          <input
+            type="password"
+            value={value.appPassword}
+            onChange={(e) => set("appPassword", e.target.value)}
+            autoComplete="new-password"
+            className={INPUT}
+          />
+        </Field>
+      </div>
+      {value.provider === "other" ? (
+        <div className="grid grid-cols-[1fr_100px] gap-3">
+          <Field label="IMAP server">
+            <input value={value.host} onChange={(e) => set("host", e.target.value)} placeholder="imap.example.com" className={INPUT} />
+          </Field>
+          <Field label="Port">
+            <input value={value.port} onChange={(e) => set("port", e.target.value)} className={INPUT} />
+          </Field>
+        </div>
+      ) : null}
+      <Field label="Folder" hint="(optional — the inbox by default)">
+        <input value={value.folder} onChange={(e) => set("folder", e.target.value)} placeholder="INBOX" className={INPUT} />
+      </Field>
+      <p className="text-[11.5px] leading-relaxed text-content/50">
+        Use an app password, not your normal one. {provider.appPasswordHelp} Outlook and Microsoft 365 need a Microsoft
+        sign-in, which isn't here yet.
+      </p>
+    </div>
+  );
+}
+
+function GithubForm({ value, onChange }: { value: GithubDraft; onChange: (value: GithubDraft) => void }) {
+  return (
+    <div className="space-y-3">
+      <Field label="Personal access token">
+        <input
+          type="password"
+          value={value.token}
+          onChange={(e) => onChange({ ...value, token: e.target.value })}
+          placeholder="github_pat_…"
+          autoComplete="new-password"
+          className={INPUT}
+        />
+      </Field>
+      <Field label="Repositories" hint="(optional, owner/name, comma separated)">
+        <input
+          value={value.repos}
+          onChange={(e) => onChange({ ...value, repos: e.target.value })}
+          placeholder="Blank = every repository the token can read"
+          className={INPUT}
+        />
+      </Field>
+      <p className="text-[11.5px] leading-relaxed text-content/50">
+        GitHub › Settings › Developer settings › Fine-grained tokens. Read-only access to issues, pull requests and
+        contents is enough.
+      </p>
+    </div>
+  );
+}
+
+function SessionForm({
+  site,
+  value,
+  onChange,
+}: {
+  site: SocialSite;
+  value: SessionDraft;
+  onChange: (value: SessionDraft) => void;
+}) {
+  const [checking, setChecking] = useState(false);
+  const label = connectorKind(site).label;
+  const errorKey = `connectors:login:${site}`;
+
+  const open = async () => {
+    try {
+      await openSocialLogin(site, value.profile);
+      clearError(errorKey);
+    } catch (reason) {
+      reportError(errorKey, `Couldn't open the ${label} log-in window`, reasonText(reason));
+    }
+  };
+
+  const check = async () => {
+    setChecking(true);
+    try {
+      const signedIn = await socialLoginSignedIn(site, value.profile);
+      if (signedIn) {
+        clearError(errorKey);
+        onChange({ ...value, signedIn: true });
+        await closeSocialLogin(site, value.profile);
+      } else {
+        reportError(errorKey, `Not logged in to ${label} yet`, `Finish logging in in the ${label} window, then check again.`);
+      }
+    } catch (reason) {
+      reportError(errorKey, `Couldn't check the ${label} log-in`, reasonText(reason));
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  return (
+    <div className="space-y-3">
+      <p className="text-[12px] leading-relaxed text-content/60">
+        Log in to {label} in a Watchman window. The session stays in that window on this machine; when it runs out you
+        are asked to log in again.
+      </p>
+      {value.signedIn ? (
+        <div className="flex items-center gap-2 text-[12.5px] text-emerald-400">
+          <Check className="size-4" />
+          Logged in to {label}
+        </div>
+      ) : (
+        <div className="flex gap-2">
+          <button type="button" className={SECONDARY_BUTTON} onClick={() => void open()}>
+            <LogIn className="size-3.5" />
+            Open {label} log-in
+          </button>
+          <button type="button" className={SECONDARY_BUTTON} disabled={checking} onClick={() => void check()}>
+            {checking ? "Checking…" : "I've logged in"}
+          </button>
+        </div>
+      )}
+      <Field label="Account" hint="(optional, to tell accounts apart)">
+        <input
+          value={value.account}
+          onChange={(e) => onChange({ ...value, account: e.target.value })}
+          placeholder="Your handle or name"
+          className={INPUT}
+        />
+      </Field>
+    </div>
+  );
+}

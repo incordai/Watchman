@@ -1,0 +1,400 @@
+import { useEffect, useState } from "react";
+import { Clock, LoaderCircle, Search } from "../../../../shared/ui/icons";
+import { IS_WIN } from "../../../../platform/tauri/platform";
+import type { RecentProject } from "../../../projects/model/recents";
+import type { HarnessId } from "../../../sessions/model/session";
+import { Switch } from "../../../memory/ui/Switch";
+import {
+  AUDIT_CADENCES,
+  fetchAudit,
+  parseAudit,
+  saveAudit,
+  type AuditSettings,
+} from "../../../memory/model/backgroundAgents";
+import { sameProject } from "../../../memory/model/proxy";
+import {
+  engineAgent,
+  engineModel,
+  findBuiltinSetup,
+  forgetBuiltinSetup,
+  recordBuiltinSetup,
+  updateBuiltinKind,
+} from "../../model/builtinSetups";
+import { AUDIT_GUIDELINES } from "../../model/engineGuidelines";
+import {
+  ACTION_FILLED,
+  ACTION_OUTLINE,
+  EditorFrame,
+  GuidelineBlock,
+  NumberField,
+  PanelLoading,
+  PanelShell,
+  PanelUnavailable,
+  PickerBar,
+  Pill,
+  reportUnavailable,
+  Row,
+  SaveNote,
+  SectionTitle,
+  TriggerLine,
+} from "./panelParts";
+import { projectLabel, type BuiltinDefaults } from "./ProxyEditor";
+import { AuditorChat } from "./ConsoleChat";
+import { clearError, reasonText, reportError } from "../../../notifications/model/errorNotices";
+
+/** Stored in the engine's own spelling, so one folder is never listed twice. */
+const nativePath = (path: string) => (IS_WIN ? path.replace(/\//g, "\\") : path);
+
+export const auditTriggerLabel = (cadence: string) =>
+  `${AUDIT_CADENCES.find((c) => c.value === cadence)?.label ?? cadence} audit`;
+
+interface Draft {
+  project: string;
+  settings: AuditSettings;
+  harness: HarnessId;
+  model: string;
+  fixerModel: string;
+  modelSettings: Record<string, string>;
+}
+
+/** A new auditor, filled from the automation defaults: nothing is read from the engine. */
+function newDraft(defaults: BuiltinDefaults): Draft {
+  return {
+    project: defaults.project,
+    settings: { ...parseAudit({}).settings, enabled: true },
+    harness: defaults.harness,
+    model: defaults.model,
+    fixerModel: defaults.model,
+    modelSettings: {},
+  };
+}
+
+/**
+ * The auditor set up for one project, in the automation editor's layout. A new
+ * one (`folder` null) is edited entirely in Watchman and reaches the engine only
+ * when Create is pressed. Schedule, models and the test command are one config in
+ * the engine, shared by every audited project, and say so.
+ */
+export function AuditorEditor({
+  folder,
+  defaults,
+  cwd,
+  recents,
+  onSaved,
+  onRemoved,
+  onCancel,
+}: {
+  folder: string | null;
+  defaults: BuiltinDefaults;
+  cwd: string;
+  recents: RecentProject[];
+  onSaved: (folder: string) => void;
+  onRemoved: () => void;
+  onCancel: () => void;
+}) {
+  const isNew = folder === null;
+  const [initial, setInitial] = useState<Draft | null>(() => (isNew ? newDraft(defaults) : null));
+  const [draft, setDraft] = useState<Draft | null>(initial);
+  const [suggestedTest, setSuggestedTest] = useState<string | null>(null);
+  const [unavailable, setUnavailable] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (folder === null) return;
+    let alive = true;
+    fetchAudit()
+      .then((state) => {
+        if (!alive) return;
+        const local = findBuiltinSetup("auditor", folder);
+        const start: Draft = {
+          ...newDraft(defaults),
+          project: folder,
+          settings: state.settings,
+          ...(local
+            ? {
+                harness: local.harness,
+                model: local.model,
+                fixerModel: local.fixerModel ?? local.model,
+                modelSettings: local.modelSettings,
+              }
+            : {}),
+        };
+        setSuggestedTest(state.suggestedTestCommand);
+        setInitial(start);
+        setDraft(start);
+        clearError("auditor:load");
+      })
+      .catch((reason: unknown) => {
+        if (!alive) return;
+        setUnavailable(true);
+        reportUnavailable("auditor:load", "the auditor", reason);
+      });
+    return () => {
+      alive = false;
+    };
+    // `defaults` only seeds fields the engine does not keep; a new folder reloads.
+  }, [folder]);
+
+  if (unavailable && !draft) {
+    return (
+      <PanelShell title="Auditor">
+        <PanelUnavailable what="the auditor" />
+      </PanelShell>
+    );
+  }
+  if (!draft || !initial) return <PanelLoading label="Loading the auditor…" />;
+
+  const settings = draft.settings;
+  const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
+  const canSave = draft.project !== "" && draft.model !== "" && (isNew || dirty);
+  const canApply = settings.test_command.trim() !== "";
+  const patch = (next: Partial<Draft>) => {
+    setMessage(null);
+    setDraft({ ...draft, ...next });
+  };
+  const patchSettings = (next: Partial<AuditSettings>) =>
+    patch({ settings: { ...settings, ...next } });
+
+  const save = async () => {
+    setSaving(true);
+    setMessage(null);
+    try {
+      // The engine's current copy, so another project's setup saved since is kept.
+      const fresh = (await fetchAudit()).settings;
+      if (isNew && fresh.folders.some((f) => sameProject(f, draft.project))) {
+        throw new Error("The auditor already reviews this project.");
+      }
+      const stored = isNew ? nativePath(draft.project) : draft.project;
+      const folders = fresh.folders.some((f) => f === stored) ? fresh.folders : [...fresh.folders, stored];
+      const next = await saveAudit({
+        ...settings,
+        folders,
+        extra: fresh.extra,
+        source: "cli",
+        agent: engineAgent(draft.harness),
+        audit_model: engineModel(draft.model),
+        coder_model: engineModel(draft.fixerModel),
+        effort: draft.modelSettings.effort ?? "",
+      });
+      recordBuiltinSetup({
+        kind: "auditor",
+        project: stored,
+        harness: draft.harness,
+        model: draft.model,
+        fixerModel: draft.fixerModel,
+        modelSettings: draft.modelSettings,
+        enabled: next.settings.enabled,
+        trigger: auditTriggerLabel(next.settings.cadence),
+      });
+      // Schedule and on/off are one setting for every project the auditor reviews.
+      updateBuiltinKind("auditor", {
+        enabled: next.settings.enabled,
+        trigger: auditTriggerLabel(next.settings.cadence),
+      });
+      const saved = { ...draft, project: stored, settings: next.settings };
+      setInitial(saved);
+      setDraft(saved);
+      setMessage(isNew ? "Auditor created." : "Saved.");
+      clearError("auditor:save");
+      onSaved(stored);
+    } catch (reason) {
+      reportError("auditor:save", isNew ? "Couldn't create the auditor" : "Couldn't save the auditor", reasonText(reason));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const remove = async () => {
+    if (!folder) return;
+    if (!window.confirm(`Stop auditing “${projectLabel(folder)}”?`)) return;
+    setSaving(true);
+    setMessage(null);
+    try {
+      const fresh = (await fetchAudit()).settings;
+      const folders = fresh.folders.filter((f) => f !== folder);
+      await saveAudit({ ...fresh, folders, enabled: folders.length > 0 && fresh.enabled });
+      forgetBuiltinSetup("auditor", folder);
+      clearError("auditor:remove");
+      onRemoved();
+    } catch (reason) {
+      reportError("auditor:remove", "Couldn't stop auditing this project", reasonText(reason));
+      setSaving(false);
+    }
+  };
+
+  return (
+    <EditorFrame
+      title="Auditor"
+      enabled={settings.enabled}
+      enabledLabel="the auditor for every project"
+      onEnabledChange={(enabled) => patchSettings({ enabled })}
+      project={draft.project}
+      isNew={isNew}
+      cwd={cwd}
+      recents={recents}
+      onPickProject={(path) => patch({ project: path })}
+      removeLabel="Stop auditing this project"
+      onRemove={isNew ? undefined : () => void remove()}
+      chatLabel="Findings: the auditor and the fixer"
+      chat={
+        isNew ? undefined : (
+          <AuditorChat folder={draft.project} harness={draft.harness} model={draft.model} />
+        )
+      }
+      actions={
+        <>
+          <SaveNote message={message} />
+          {isNew ? (
+            <button type="button" className={ACTION_OUTLINE} onClick={onCancel}>
+              Cancel
+            </button>
+          ) : dirty ? (
+            <button type="button" className={ACTION_OUTLINE} onClick={() => setDraft(initial)}>
+              Reset
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className={ACTION_FILLED}
+            disabled={!canSave || saving}
+            onClick={() => void save()}
+          >
+            {saving ? <LoaderCircle className="size-3.5 animate-spin" /> : null}
+            {isNew ? "Create" : "Save"}
+          </button>
+        </>
+      }
+    >
+      <section>
+        <SectionTitle>Triggers</SectionTitle>
+        <div className="mt-3 rounded-md border border-content/10">
+          <ul className="px-3 py-1.5">
+            <li>
+              <TriggerLine icon={<Clock className="size-3.5" strokeWidth={1.75} />}>
+                <span>Audits changed files</span>
+                <Pill
+                  label="Cadence"
+                  value={settings.cadence}
+                  options={AUDIT_CADENCES}
+                  onChange={(cadence) => patchSettings({ cadence })}
+                />
+                <span>up to</span>
+                <NumberField
+                  label="Files per run"
+                  value={settings.budget}
+                  min={1}
+                  max={200}
+                  onChange={(budget) => patchSettings({ budget })}
+                />
+                <span>files per run</span>
+              </TriggerLine>
+            </li>
+            <li>
+              <TriggerLine icon={<Search className="size-3.5" strokeWidth={1.75} />}>
+                <span>A file is audited once it has been left alone for</span>
+                <NumberField
+                  label="Settle in minutes"
+                  value={settings.settle_minutes}
+                  min={0}
+                  max={1440}
+                  onChange={(settle_minutes) => patchSettings({ settle_minutes })}
+                />
+                <span>minutes</span>
+              </TriggerLine>
+            </li>
+          </ul>
+        </div>
+        <p className="mt-2 px-1 text-[11px] text-content/35">
+          The schedule is shared by every project the auditor reviews.
+        </p>
+      </section>
+
+      <section>
+        <SectionTitle>Instructions</SectionTitle>
+        <div className="mt-3 divide-y divide-content/8 rounded-md border border-content/10">
+          {AUDIT_GUIDELINES.map((guideline) => (
+            <GuidelineBlock key={guideline.source} guideline={guideline} />
+          ))}
+        </div>
+      </section>
+
+      <section>
+        <SectionTitle>Model</SectionTitle>
+        <div className="mt-3 rounded-md border border-content/10 pt-2">
+          <PickerBar
+            harness={draft.harness}
+            model={draft.model}
+            modelSettings={draft.modelSettings}
+            project={draft.project}
+            label="Auditor"
+            fixer={{ model: draft.fixerModel, onChange: (fixerModel) => patch({ fixerModel }) }}
+            onChange={(harness, model) =>
+              patch({
+                harness,
+                model,
+                // The fixer runs on the same CLI, so a new CLI resets it.
+                ...(harness !== draft.harness ? { fixerModel: model } : {}),
+              })
+            }
+            onSettingsChange={(modelSettings) => patch({ modelSettings })}
+          />
+        </div>
+        <p className="mt-2 px-1 text-[11px] text-content/35">
+          The models are shared by every project the auditor reviews.
+        </p>
+      </section>
+
+      <section>
+        <SectionTitle>Fixes</SectionTitle>
+        <div className="mt-3 divide-y divide-content/7 rounded-md border border-content/10">
+          <div className="px-4 py-2.5">
+            <label className="block text-[12px] text-content/75" htmlFor="audit-test-command">
+              Test command
+            </label>
+            <p className="mt-0.5 text-[11px] leading-snug text-content/40">
+              Runs after every applied fix; if it fails, the fix is reverted and left for you. It must
+              run the tests: a build alone only proves the code compiles, and a wrong fix compiles fine.
+              {suggestedTest ? ` This project looks like “${suggestedTest}”.` : ""}
+            </p>
+            <input
+              id="audit-test-command"
+              value={settings.test_command}
+              placeholder={suggestedTest ?? "e.g. cargo test"}
+              spellCheck={false}
+              onChange={(event) => patchSettings({ test_command: event.target.value })}
+              className="mt-2 h-7 w-full max-w-md rounded-md border border-content/10 bg-transparent px-2 font-mono text-[12px] text-content outline-none select-text placeholder:text-content/35 focus:border-content/25"
+            />
+          </div>
+          <Row
+            label="Auto-apply fixes"
+            hint={
+              canApply
+                ? "The fixer applies approved findings itself; reverted if the tests fail."
+                : "Set a test command to enable."
+            }
+          >
+            <Switch
+              label="Auto-apply fixes"
+              on={settings.auto_apply && canApply}
+              disabled={!canApply}
+              onChange={(auto_apply) => patchSettings({ auto_apply })}
+            />
+          </Row>
+          <Row label="Max rounds" hint="Auditor and fixer exchanges before a finding comes to you.">
+            <NumberField
+              label="Max rounds"
+              value={settings.max_rounds}
+              min={1}
+              max={20}
+              onChange={(max_rounds) => patchSettings({ max_rounds })}
+            />
+          </Row>
+        </div>
+        <p className="mt-2 px-1 text-[11px] text-content/35">
+          Shared by every project the auditor reviews.
+        </p>
+      </section>
+    </EditorFrame>
+  );
+}

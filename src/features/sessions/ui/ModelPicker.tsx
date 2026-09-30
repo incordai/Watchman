@@ -68,6 +68,12 @@ type Props = {
   hideSettings?: boolean;
   /** Limit provider tabs for surfaces that only support one harness. */
   allowedHarnesses?: readonly HarnessId[];
+  /**
+   * Whether a harness can be picked here. Defaults to whether its agent binary
+   * is installed; a surface that runs a harness another way (Chat runs
+   * Antigravity through the `agy` CLI) says so itself.
+   */
+  harnessAvailable?: (id: HarnessId) => boolean;
   hotkeys?: boolean;
   onChange: (harness: HarnessId, model: string) => void;
   onSettingsChange: (settings: Record<string, string>) => void;
@@ -159,8 +165,9 @@ function pillSettings(model: AgentModel): ModelSetting[] {
   });
 }
 
+/** Every provider's effort select reads the same, whatever its id (Codex: `reasoningEffort`). */
 function settingLabel(setting: ModelSetting): string {
-  return setting.id === "effort" || setting.id === "reasoning"
+  return setting.kind === "select" && isEffortSetting(setting)
     ? "Effort"
     : setting.label;
 }
@@ -221,6 +228,7 @@ export function ModelPicker({
   project,
   hideSettings = false,
   allowedHarnesses,
+  harnessAvailable = isHarnessAvailable,
   hotkeys = false,
   onChange,
   onSettingsChange,
@@ -312,12 +320,13 @@ export function ModelPicker({
         !isProviderHidden(project, id) &&
         showProviderInModelPicker(
           id,
-          isHarnessAvailable(id),
+          harnessAvailable(id),
           hasProbedHarnessAvailability(),
         ),
     );
   }, [
     allowedHarnesses,
+    harnessAvailable,
     availabilityVersion,
     visibilityVersion,
     projectVersion,
@@ -493,7 +502,7 @@ export function ModelPicker({
   };
 
   const pickModel = (item: AgentModel) => {
-    if (!isHarnessAvailable(item.harness)) return;
+    if (!harnessAvailable(item.harness)) return;
     onChange(item.harness, item.id);
     dismiss(true);
   };
@@ -676,6 +685,7 @@ export function ModelPicker({
           autoFocusSearch
           onDismiss={(reason) => dismiss(reason === "escape")}
           harnesses={pickerHarnesses}
+          harnessAvailable={harnessAvailable}
           tab={visibleTab}
           models={visibleModels}
           currentId={current.id}
@@ -868,6 +878,7 @@ export function ModelPicker({
             <ModelFlyout
               anchor={activeRow}
               harnesses={pickerHarnesses}
+              harnessAvailable={harnessAvailable}
               tab={visibleTab}
               models={visibleModels}
               currentId={current.id}
@@ -903,7 +914,7 @@ export function ModelPicker({
           {recentMenu.models.map((item, index) => {
             const selected = item.id === current.id;
             const highlighted = index === recentActive;
-            const disabled = !isHarnessAvailable(item.harness);
+            const disabled = !harnessAvailable(item.harness);
             return (
               <button
                 key={item.id}
@@ -1213,6 +1224,7 @@ function ModelFlyout({
   autoFocusSearch = false,
   onDismiss,
   harnesses,
+  harnessAvailable,
   tab,
   models,
   currentId,
@@ -1231,6 +1243,7 @@ function ModelFlyout({
   autoFocusSearch?: boolean;
   onDismiss?: (reason: "outside" | "escape") => void;
   harnesses: HarnessId[];
+  harnessAvailable: (id: HarnessId) => boolean;
   tab: ModelPickerTab;
   models: AgentModel[];
   currentId: string;
@@ -1382,11 +1395,13 @@ function ModelFlyout({
             <div className="px-2 py-3 text-[12px] text-content/50">
               {tab === "favorites" && !query.trim()
                 ? "No favorite models"
-                : tab !== "favorites" && !isHarnessAvailable(tab)
+                : tab !== "favorites" && !harnessAvailable(tab)
                   ? harnessUnavailableHint(tab)
                   : tab === "codex" && !query.trim()
                     ? "Loading Codex models…"
-                    : "No matching models"}
+                    : tab === "incode" && !query.trim()
+                      ? "Asking Incord Code for its agents…"
+                      : "No matching models"}
             </div>
           ) : (
             groups.map((group) => (
@@ -1404,7 +1419,7 @@ function ModelFlyout({
                   const selected = item.id === currentId;
                   const highlighted = index === active;
                   const favorited = favorites.includes(item.id);
-                  const disabled = !isHarnessAvailable(item.harness);
+                  const disabled = !harnessAvailable(item.harness);
                   // Favorites mix harnesses, so every row names its source.
                   // Provider first (OpenCode Go vs OpenCode), else harness.
                   const provenance =

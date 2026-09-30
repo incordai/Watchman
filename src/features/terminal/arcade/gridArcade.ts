@@ -62,6 +62,10 @@ export type GridArcade = {
   takeControl(): void;
   releaseControl(): void;
   steer(x: number, y: number): void;
+  /** Enter / Space: act on the cursor (pick up or drop a piece). Games that only steer leave it out. */
+  press?(): void;
+  /** A click on grid cell (col, row). Games without a pointer leave it out. */
+  pointAt?(col: number, row: number): void;
   setMode(next: ArcadeMode): void;
   mode(): ArcadeMode;
   controlled(): boolean;

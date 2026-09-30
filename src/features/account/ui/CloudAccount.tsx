@@ -1,0 +1,311 @@
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { CLOUD_ORIGIN } from "../../../config/engineApi";
+import { SearchableSelect } from "../../../shared/ui/SearchableSelect";
+import { clearError, reportError } from "../../notifications/model/errorNotices";
+import { errorText } from "../../team/model/teamEngine";
+import {
+  Block,
+  Card,
+  ConfirmDialog,
+  DANGER_BUTTON,
+  INPUT,
+  PRIMARY_BUTTON,
+  Row,
+  SECONDARY_BUTTON,
+  SecretBox,
+  Spinner,
+  type PendingConfirm,
+} from "../../team/ui/parts";
+import {
+  cloudSession,
+  createCloudKey,
+  fetchCloudKeys,
+  fetchCloudOverview,
+  KEY_SERVICES,
+  keyNameProblem,
+  MAX_KEY_NAME,
+  onCloudSessionChange,
+  revokeCloudKey,
+  signInCloud,
+  signOutCloud,
+  type CloudKeyList,
+  type CloudOverview,
+  type KeyService,
+} from "../model/cloudAuth";
+
+/** Whether this machine is signed in to the Incord cloud account; re-renders on sign-in and sign-out. */
+export function useCloudSignedIn(): boolean {
+  return useSyncExternalStore(onCloudSessionChange, () => cloudSession() !== null);
+}
+
+const date = (seconds: number | null) => (seconds ? new Date(seconds * 1000).toLocaleDateString() : null);
+
+/**
+ * The account row of Settings › Account: sign in to the Incord cloud in the
+ * system browser, or who is signed in and on which plan.
+ */
+export function CloudSignInRow({ syncOn }: { syncOn: boolean }) {
+  const signedIn = useCloudSignedIn();
+  const [waiting, setWaiting] = useState(false);
+  const [overview, setOverview] = useState<CloudOverview | null>(null);
+  const attempt = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    if (!signedIn) {
+      setOverview(null);
+      return;
+    }
+    let live = true;
+    fetchCloudOverview().then(
+      (next) => {
+        if (!live) return;
+        clearError("account:cloud-overview");
+        setOverview(next);
+      },
+      (reason: unknown) => {
+        if (live) reportError("account:cloud-overview", "Couldn't read your Incord account", errorText(reason));
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [signedIn]);
+
+  useEffect(() => () => attempt.current?.abort(), []);
+
+  const signIn = async () => {
+    const controller = new AbortController();
+    attempt.current = controller;
+    setWaiting(true);
+    try {
+      await signInCloud(controller.signal);
+      clearError("account:cloud-sign-in");
+    } catch (reason) {
+      if (!controller.signal.aborted) reportError("account:cloud-sign-in", "Couldn't sign in to Incord", errorText(reason));
+    } finally {
+      if (attempt.current === controller) attempt.current = null;
+      setWaiting(false);
+    }
+  };
+
+  if (waiting) {
+    return (
+      <Row label="Waiting for the browser…" description="Approve Watchman on the Incord page that opened in your browser, then come back here.">
+        <button type="button" className={SECONDARY_BUTTON} onClick={() => attempt.current?.abort()}>
+          Cancel
+        </button>
+      </Row>
+    );
+  }
+
+  if (!signedIn) {
+    return (
+      <Row
+        label={
+          <span className="inline-flex items-center gap-2">
+            <Dot on={false} />
+            Not signed in
+          </span>
+        }
+        description={`Sign in to your Incord account (${CLOUD_ORIGIN}) to sync memory across devices and make API keys. It opens in your browser.`}
+      >
+        <button type="button" className={PRIMARY_BUTTON} onClick={() => void signIn()}>
+          Sign in
+        </button>
+      </Row>
+    );
+  }
+
+  const plan = overview?.tier ? `${overview.tier} plan` : "";
+  return (
+    <Row
+      label={
+        <span className="inline-flex items-center gap-2">
+          <Dot on />
+          {overview?.email ? `Signed in as ${overview.email}` : "Signed in"}
+        </span>
+      }
+      description={[
+        plan,
+        syncOn ? "Signing out here leaves cloud sync running; stop it below." : "",
+      ]
+        .filter(Boolean)
+        .join(" · ") || "Signed in to your Incord account."}
+    >
+      <button type="button" className={SECONDARY_BUTTON} onClick={signOutCloud}>
+        Sign out
+      </button>
+    </Row>
+  );
+}
+
+/** Settings › Account › API keys: the account's keys for Incord cloud services. */
+export function ApiKeysCard() {
+  const signedIn = useCloudSignedIn();
+  const [list, setList] = useState<CloudKeyList | null>(null);
+  const [name, setName] = useState("");
+  const [service, setService] = useState<KeyService>("memory");
+  const [busy, setBusy] = useState(false);
+  const [created, setCreated] = useState<{ name: string; secret: string } | null>(null);
+  const [confirm, setConfirm] = useState<PendingConfirm | null>(null);
+
+  const refresh = useCallback(() => {
+    fetchCloudKeys().then(
+      (next) => {
+        clearError("account:cloud-keys");
+        setList(next);
+      },
+      (reason: unknown) => reportError("account:cloud-keys", "Couldn't read your API keys", errorText(reason)),
+    );
+  }, []);
+
+  useEffect(() => {
+    setList(null);
+    setCreated(null);
+    if (signedIn) refresh();
+  }, [signedIn, refresh]);
+
+  const problem = name ? keyNameProblem(name) : null;
+
+  const create = async () => {
+    if (keyNameProblem(name)) return;
+    setBusy(true);
+    try {
+      const key = await createCloudKey(name, service);
+      clearError("account:cloud-key-create");
+      setCreated({ name: key.name, secret: key.secret });
+      setName("");
+      refresh();
+    } catch (reason) {
+      reportError("account:cloud-key-create", "Couldn't create the key", errorText(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const revoke = async (id: string) => {
+    try {
+      await revokeCloudKey(id);
+      clearError("account:cloud-key-revoke");
+    } catch (reason) {
+      reportError("account:cloud-key-revoke", "Couldn't revoke the key", errorText(reason));
+    } finally {
+      refresh();
+    }
+  };
+
+  const active = list?.keys.filter((k) => k.active) ?? [];
+
+  return (
+    <Card
+      title="API keys"
+      description={`Keys let your own code and tools call Incord cloud services as your account. Each key is for one service.${
+        list?.max ? ` ${list.activeCount} of ${list.max} in use.` : ""
+      }`}
+    >
+      {!signedIn ? (
+        <Block>
+          <span className="text-[12px] text-content/45">Sign in to your Incord account above to make API keys.</span>
+        </Block>
+      ) : (
+        <>
+          {created ? (
+            <Block>
+              <SecretBox
+                label={`New key “${created.name}”`}
+                value={created.secret}
+                warning="Copy it now — it is shown only this once."
+              />
+              <div className="mt-2 flex justify-end">
+                <button type="button" className={SECONDARY_BUTTON} onClick={() => setCreated(null)}>
+                  Done
+                </button>
+              </div>
+            </Block>
+          ) : null}
+          <Block>
+            <form
+              className="flex gap-2"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void create();
+              }}
+            >
+              <input
+                aria-label="Key name"
+                value={name}
+                maxLength={MAX_KEY_NAME}
+                onChange={(event) => setName(event.target.value)}
+                placeholder="Key name, e.g. Build server"
+                className={INPUT}
+              />
+              <div className="w-36 shrink-0">
+                <SearchableSelect
+                  label="Service"
+                  value={service}
+                  options={KEY_SERVICES}
+                  onChange={(next) => setService(next as KeyService)}
+                  searchable={false}
+                />
+              </div>
+              <button type="submit" className={PRIMARY_BUTTON} disabled={busy || !name.trim() || problem !== null}>
+                {busy ? "Creating…" : "Create key"}
+              </button>
+            </form>
+            {problem ? <span className="mt-1 block text-[11.5px] text-red-400">{problem}</span> : null}
+          </Block>
+          {list === null ? (
+            <Spinner label="Reading your keys…" />
+          ) : active.length ? (
+            active.map((key) => (
+              <Row
+                key={key.id}
+                label={key.name || key.id}
+                description={[
+                  date(key.createdAt) ? `Created ${date(key.createdAt)}` : "",
+                  date(key.lastUsedAt) ? `last used ${date(key.lastUsedAt)}` : "never used",
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              >
+                <button
+                  type="button"
+                  className={DANGER_BUTTON}
+                  onClick={() =>
+                    setConfirm({
+                      title: `Revoke “${key.name || key.id}”?`,
+                      body: "Anything using this key stops working at once. This can't be undone.",
+                      confirmLabel: "Revoke key",
+                      danger: true,
+                      run: () => void revoke(key.id),
+                    })
+                  }
+                >
+                  Revoke
+                </button>
+              </Row>
+            ))
+          ) : (
+            <Block>
+              <span className="text-[12px] text-content/45">No API keys yet.</span>
+            </Block>
+          )}
+        </>
+      )}
+      {confirm ? (
+        <ConfirmDialog
+          {...confirm}
+          onCancel={() => setConfirm(null)}
+          onConfirm={() => {
+            setConfirm(null);
+            confirm.run();
+          }}
+        />
+      ) : null}
+    </Card>
+  );
+}
+
+function Dot({ on }: { on: boolean }) {
+  return <span aria-hidden className={`size-2 shrink-0 rounded-full ${on ? "bg-emerald-500" : "bg-content/30"}`} />;
+}

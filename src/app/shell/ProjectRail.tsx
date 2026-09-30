@@ -12,6 +12,9 @@ import {
   Search,
   Settings,
   Zap,
+  Brain,
+  Globe,
+  MessageSquare,
 } from "../../shared/ui/icons";
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { useDragResize } from "../../shared/hooks/useDragResize";
@@ -81,6 +84,8 @@ import { useProjectNotificationPreferences } from "../../features/notifications/
 import { useNotificationProjects } from "../../features/notifications/hooks/useNotificationProjects";
 import { GithubStarPrompt } from "./GithubStarPrompt";
 import { useProjectMenu } from "./useProjectMenu";
+import type { SpaceSelection } from "../../features/spaces/model/spaces";
+import { SpacesRailSections } from "../../features/spaces/ui/SpacesRailSections";
 
 type Props = {
   visible?: boolean;
@@ -101,6 +106,17 @@ type Props = {
   notesActive?: boolean;
   onOpenAutomations?: () => void;
   automationsActive?: boolean;
+  onOpenMemory?: () => void;
+  memoryActive?: boolean;
+  onOpenNetwork?: () => void;
+  networkActive?: boolean;
+  onOpenChat?: () => void;
+  chatActive?: boolean;
+  /** The agent, company or department whose chat is open, if any. */
+  spaceSelection?: SpaceSelection | null;
+  onOpenSpace?: (selection: SpaceSelection) => void;
+  onManageCompanies?: () => void;
+  onOpenConnectors?: () => void;
   onTogglePanel?: () => void;
   onSelectProject: (path: string) => void;
   onOpenProject: () => void;
@@ -138,6 +154,16 @@ export function ProjectRail({
   notesActive = false,
   onOpenAutomations,
   automationsActive = false,
+  onOpenMemory,
+  memoryActive = false,
+  onOpenNetwork,
+  networkActive = false,
+  onOpenChat,
+  chatActive = false,
+  spaceSelection = null,
+  onOpenSpace,
+  onManageCompanies,
+  onOpenConnectors,
   onTogglePanel,
   onSelectProject,
   onOpenProject,
@@ -393,6 +419,33 @@ export function ProjectRail({
               active={automationsActive}
               ariaLabel="Automations"
             />
+            {onOpenMemory ? (
+              <RailAction
+                label="Memory"
+                icon={Brain}
+                onClick={onOpenMemory}
+                active={memoryActive}
+                ariaLabel="Memory"
+              />
+            ) : null}
+            {onOpenNetwork ? (
+              <RailAction
+                label="Network"
+                icon={Globe}
+                onClick={onOpenNetwork}
+                active={networkActive}
+                ariaLabel="Network"
+              />
+            ) : null}
+            {onOpenChat ? (
+              <RailAction
+                label="Chat"
+                icon={MessageSquare}
+                onClick={onOpenChat}
+                active={chatActive}
+                ariaLabel="Chat"
+              />
+            ) : null}
           </div>
 
           <div
@@ -416,7 +469,11 @@ export function ProjectRail({
                   searchActive ||
                   inboxActive ||
                   notesActive ||
-                  automationsActive
+                  automationsActive ||
+                  memoryActive ||
+                  networkActive ||
+                  chatActive ||
+                  spaceSelection !== null
                 }
                 onSelect={onSelectProject}
                 onTogglePin={toggleProjectPin}
@@ -450,7 +507,11 @@ export function ProjectRail({
                         searchActive ||
                         inboxActive ||
                         notesActive ||
-                        automationsActive
+                        automationsActive ||
+                        memoryActive ||
+                        networkActive ||
+                        chatActive ||
+                        spaceSelection !== null
                       }
                       onSelect={onSelectProject}
                       onTogglePin={toggleProjectPin}
@@ -493,7 +554,14 @@ export function ProjectRail({
               sortable={projectSortable}
               pinned={false}
               searchActive={
-                searchActive || inboxActive || notesActive || automationsActive
+                searchActive ||
+                inboxActive ||
+                notesActive ||
+                automationsActive ||
+                memoryActive ||
+                networkActive ||
+                chatActive ||
+                spaceSelection !== null
               }
               onSelect={onSelectProject}
               onTogglePin={toggleProjectPin}
@@ -505,6 +573,14 @@ export function ProjectRail({
               groupLogos={groupLogos}
               groupMascots={groupMascots}
             />
+            {onOpenSpace ? (
+              <SpacesRailSections
+                selection={spaceSelection}
+                onOpen={onOpenSpace}
+                onManageCompanies={onManageCompanies}
+                onOpenConnectors={onOpenConnectors}
+              />
+            ) : null}
           </div>
           <LiveAgentsPreview
             agents={liveAgents}

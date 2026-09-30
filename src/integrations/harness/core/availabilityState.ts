@@ -10,6 +10,7 @@ export type HarnessAvailability = Record<HarnessId, boolean>;
 let availability: HarnessAvailability = {
   claude: false,
   codex: false,
+  incode: false,
   cursor: false,
   grok: false,
   opencode: false,

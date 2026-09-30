@@ -1,0 +1,253 @@
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { AgentTranscript } from "../../../sessions/ui/AgentTranscript";
+import { Composer } from "../../../sessions/ui/Composer";
+import { DEFAULT_RUNTIME_MODE, type HarnessId } from "../../../sessions/model/session";
+import { ENGINE_API } from "../../../../config/engineApi";
+import { MEMORY_ENGINE_ORIGIN } from "../../../memory/model/memoryEngine";
+import {
+  applyFinding,
+  decideCard,
+  dismissFinding,
+  fetchFindings,
+  fetchPendingCards,
+  fetchProjectFeed,
+  postToProxy,
+  projectMatches,
+  type FeedPost,
+  type Finding,
+  type OwnerCard,
+} from "../../../memory/model/ownerConsole";
+import { ENGINE_HARNESSES } from "../../model/builtinSetups";
+import { auditTranscript, openQuestion, proxyTranscript } from "../../model/consoleBlocks";
+import { clearError, reasonText, reportError } from "../../../notifications/model/errorNotices";
+
+/** How often the chat re-reads while the engine's live stream is quiet or down. */
+const BACKSTOP_MS = 30_000;
+const STREAM_EVENTS = ["post", "pending", "decided"] as const;
+
+/** Re-reads on every engine event that can change the conversation, with a slow backstop. */
+function useConsoleRefresh(load: () => void) {
+  useEffect(() => {
+    load();
+    const stream =
+      typeof EventSource === "undefined"
+        ? null
+        : new EventSource(`${MEMORY_ENGINE_ORIGIN}${ENGINE_API.owner.stream}`);
+    for (const name of STREAM_EVENTS) stream?.addEventListener(name, load);
+    const timer = window.setInterval(load, BACKSTOP_MS);
+    return () => {
+      stream?.close();
+      window.clearInterval(timer);
+    };
+  }, [load]);
+}
+
+/**
+ * The owner's conversation with the proxy for one project: the belief chat
+ * (the PRD, roadmap and the proxy's own questions), questions about what it did,
+ * and the project's cards waiting on the owner, answered in place.
+ */
+export function ProxyChat({
+  project,
+  harness,
+  model,
+  modelSettings,
+  onModelChange,
+  onModelSettingsChange,
+  plusMenu,
+  plusChip,
+}: {
+  project: string;
+  harness: HarnessId;
+  model: string;
+  modelSettings: Record<string, string>;
+  onModelChange: (harness: HarnessId, model: string) => void;
+  onModelSettingsChange: (settings: Record<string, string>) => void;
+  /** The host's + menu and its chip, when the chat can be switched from its own box. */
+  plusMenu?: (close: () => void) => ReactNode;
+  plusChip?: ReactNode;
+}) {
+  const [posts, setPosts] = useState<FeedPost[]>([]);
+  const [cards, setCards] = useState<OwnerCard[]>([]);
+  const [sending, setSending] = useState(false);
+  const [mode, setMode] = useState<"prd" | "ask">("prd");
+
+  const load = useCallback(() => {
+    Promise.all([fetchProjectFeed(project), fetchPendingCards()])
+      .then(([feed, pending]) => {
+        setPosts(feed);
+        setCards(pending.filter((card) => projectMatches(project, card.project)));
+        clearError(`proxy:chat:${project}`);
+      })
+      .catch((reason: unknown) =>
+        reportError(`proxy:chat:${project}`, "Couldn't read the proxy conversation", reasonText(reason)),
+      );
+  }, [project]);
+  useConsoleRefresh(load);
+
+  const transcript = useMemo(() => proxyTranscript(posts, cards), [posts, cards]);
+  const question = openQuestion(posts);
+  const working = posts.length > 0 && posts[posts.length - 1].kind === "processing";
+
+  const send = (text: string) => {
+    const message = text.trim();
+    if (!message || sending) return false;
+    setSending(true);
+    // An open question from the proxy is answered in the belief conversation.
+    const kind = question ? "prd" : mode;
+    postToProxy(message, project, kind, question?.id ?? "")
+      .then(() => {
+        clearError(`proxy:send:${project}`);
+        load();
+      })
+      .catch((reason: unknown) =>
+        reportError(`proxy:send:${project}`, "Couldn't send that to the proxy", reasonText(reason)),
+      )
+      .finally(() => setSending(false));
+    return true;
+  };
+
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div className="min-h-0 flex-1">
+        <AgentTranscript
+          blocks={transcript.blocks}
+          busy={working}
+          cwd={project}
+          harness={harness}
+          model={model}
+          modelSettings={modelSettings}
+          onApproval={(requestId, decision) => {
+            const token = transcript.actions.get(requestId);
+            if (!token) return;
+            decideCard(token, decision === "allow" ? "approve" : "dismiss")
+              .then(() => {
+                clearError(`proxy:decide:${project}`);
+                load();
+              })
+              .catch((reason: unknown) =>
+                reportError(`proxy:decide:${project}`, "Couldn't answer the proxy's card", reasonText(reason)),
+              );
+          }}
+        />
+      </div>
+      <div className="flex shrink-0 items-center gap-1 px-5 pb-1 text-[11px] text-content/45">
+        {question ? (
+          <span>Answering the proxy's question</span>
+        ) : (
+          (["prd", "ask"] as const).map((option) => (
+            <button
+              key={option}
+              type="button"
+              onClick={() => setMode(option)}
+              className={`h-6 rounded-md px-2 ${
+                mode === option ? "bg-selection text-content" : "hover:bg-content/5 hover:text-content"
+              }`}
+            >
+              {option === "prd" ? "Belief: the plan and PRD" : "Ask about a decision"}
+            </button>
+          ))
+        )}
+      </div>
+      <div className="shrink-0 p-1.5 pt-0">
+        <Composer
+          compact
+          focused={false}
+          harness={harness}
+          model={model}
+          modelSettings={modelSettings}
+          runtimeMode={DEFAULT_RUNTIME_MODE}
+          cwd={project}
+          executionCwd={project}
+          hideProjectPicker
+          hideBranchPicker
+          hideTopBar
+          placeholder={
+            question
+              ? "Answer the proxy's question…"
+              : mode === "prd"
+                ? "Tell the proxy about the plan, the PRD or the roadmap…"
+                : "Ask the proxy why it decided something…"
+          }
+          inputAriaLabel="Message the proxy"
+          plusMenu={plusMenu}
+          plusChip={plusChip}
+          allowedModelHarnesses={ENGINE_HARNESSES}
+          busy={sending}
+          allowBusySubmit={false}
+          onFocus={() => undefined}
+          onCwdChange={() => undefined}
+          onModelChange={onModelChange}
+          onModelSettingsChange={onModelSettingsChange}
+          onRuntimeModeChange={() => undefined}
+          onSubmit={(text) => send(text)}
+        />
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The auditor's findings for one project, each with the auditor ↔ fixer
+ * argument, and an open one answered in place: Allow applies the fix (the test
+ * command decides whether it stays), Deny dismisses it. The engine takes no
+ * written reply on a finding, so there is nothing to type here.
+ */
+export function AuditorChat({ folder, harness, model }: { folder: string; harness: HarnessId; model: string }) {
+  const [findings, setFindings] = useState<Finding[]>([]);
+  /** The last read failed: an empty list is then unknown, not "no findings". */
+  const [unread, setUnread] = useState(false);
+
+  const load = useCallback(() => {
+    fetchFindings(folder)
+      .then((next) => {
+        setFindings(next);
+        setUnread(false);
+        clearError("auditor:findings");
+      })
+      .catch((reason: unknown) => {
+        setUnread(true);
+        reportError("auditor:findings", "Couldn't read the auditor's findings", reasonText(reason));
+      });
+  }, [folder]);
+  useConsoleRefresh(load);
+
+  const transcript = useMemo(() => auditTranscript(findings), [findings]);
+
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div className="min-h-0 flex-1">
+        {findings.length === 0 ? (
+          <p className="px-8 py-10 text-center text-[12px] text-content/45">
+            {unread
+              ? "Findings aren't available right now."
+              : "No findings for this project yet. They appear here as the auditor raises them."}
+          </p>
+        ) : (
+          <AgentTranscript
+            blocks={transcript.blocks}
+            cwd={folder}
+            harness={harness}
+            model={model}
+            onApproval={(requestId, decision) => {
+              const id = transcript.actions.get(requestId);
+              if (!id) return;
+              (decision === "allow" ? applyFinding(id) : dismissFinding(id))
+                .then(() => {
+                  clearError("auditor:decide");
+                  load();
+                })
+                .catch((reason: unknown) =>
+                  reportError(
+                    "auditor:decide",
+                    decision === "allow" ? "Couldn't apply that finding" : "Couldn't dismiss that finding",
+                    reasonText(reason),
+                  ),
+                );
+            }}
+          />
+        )}
+      </div>
+    </div>
+  );
+}

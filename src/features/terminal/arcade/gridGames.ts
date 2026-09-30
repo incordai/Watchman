@@ -1,3 +1,5 @@
+import { createBlocksArcade } from "./blocksArcade";
+import { createChessArcade } from "./chessArcade";
 import type { GridArcade } from "./gridArcade";
 import { createPacmanArcade } from "./pacmanArcade";
 import { createSnakeArcade } from "./snakeArcade";
@@ -39,6 +41,24 @@ export const GRID_GAMES: readonly GridGame[] = [
     idleDim: 0.65,
     lives: false,
     create: createSnakeArcade,
+  },
+  {
+    id: "chess",
+    label: "chess",
+    playLabel:
+      "Chess, as White. Arrow keys move the cursor, Enter or Space picks up and drops a piece, or click a square. Escape to release.",
+    idleDim: 0.55,
+    lives: false,
+    create: () => createChessArcade(),
+  },
+  {
+    id: "blocks",
+    label: "blocks",
+    playLabel:
+      "Falling blocks. Left and right move, Up turns, Down drops a row, Enter or Space drops the piece. Escape to release.",
+    idleDim: 0.5,
+    lives: false,
+    create: () => createBlocksArcade(),
   },
 ];
 

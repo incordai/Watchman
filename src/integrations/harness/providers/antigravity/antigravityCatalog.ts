@@ -1,5 +1,6 @@
 import { homeDir } from "../../../../platform/tauri/fs";
 import { setHarnessModels } from "../../../../features/sessions/model/models";
+import { clearError, reasonText, reportError } from "../../../../features/notifications/model/errorNotices";
 import { AcpClient } from "../../core/acp";
 import {
   killChild,
@@ -9,8 +10,10 @@ import {
   watchChild,
 } from "../../core/child";
 import { antigravitySpawnCwd, modelsFromSessionNew } from "./antigravityProtocol";
+import { agyCliModels } from "./antigravityText";
 
 const PROBE_ID = "watchman-antigravity-probe";
+const CATALOG_ERROR = "antigravity:catalog";
 const REQUEST_TIMEOUT_MS = 12_000;
 let inflight: Promise<void> | null = null;
 
@@ -19,10 +22,11 @@ export function refreshAntigravityCatalog(): Promise<void> {
   inflight = discoverModels()
     .then((models) => {
       if (models.length > 0) setHarnessModels("antigravity", models);
+      clearError(CATALOG_ERROR);
     })
     .catch((error: unknown) => {
-      // Preserve the last live catalog (or startup seeds) when offline/logged out.
-      console.debug("[watchman] antigravity catalog", error);
+      // The last live catalog stays in place; the card says why it didn't refresh.
+      reportError(CATALOG_ERROR, "Couldn't load Antigravity models", reasonText(error));
     })
     .finally(() => {
       inflight = null;
@@ -31,7 +35,10 @@ export function refreshAntigravityCatalog(): Promise<void> {
 }
 
 async function discoverModels() {
-  const { path, args } = await resolveAntigravityBinary();
+  // No ACP server (always so on Windows): the `agy` CLI can still list them.
+  const server = await resolveAntigravityBinary().catch(() => null);
+  if (!server) return agyCliModels();
+  const { path, args } = server;
   const cwd = await homeDir();
   const acp = new AcpClient(PROBE_ID, {
     onRequest: (id, method) => {

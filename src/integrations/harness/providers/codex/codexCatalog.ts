@@ -5,6 +5,7 @@ import {
   type ModelSetting,
   type ModelSettingChoice,
 } from "../../../../features/sessions/model/models";
+import { clearError, reasonText, reportError } from "../../../../features/notifications/model/errorNotices";
 import {
   killChild,
   resolveCodexBinary,
@@ -16,6 +17,7 @@ import { asRecord, stringField } from "./codexProtocol";
 import { JsonRpcClient } from "../../core/jsonRpc";
 
 const PROBE_ID = "watchman-codex-probe";
+const CATALOG_ERROR = "codex:catalog";
 const DISCOVERY_TIMEOUT_MS = 15_000;
 const REQUEST_TIMEOUT_MS = 12_000;
 
@@ -37,9 +39,12 @@ export function refreshCodexCatalog(): Promise<void> {
   inflight = discoverCodexModels()
     .then((models) => {
       if (models.length > 0) setHarnessModels("codex", models);
+      clearError(CATALOG_ERROR);
     })
     .catch((error: unknown) => {
-      console.debug("[watchman] codex catalog", error);
+      // Codex has no built-in list: without this card its picker (and every
+      // model's Effort control) would just stay empty with no reason given.
+      reportError(CATALOG_ERROR, "Couldn't load Codex models", reasonText(error));
     })
     .finally(() => {
       inflight = null;

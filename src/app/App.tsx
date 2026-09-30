@@ -254,6 +254,9 @@ import {
   type UserQuestionReply,
 } from "../integrations/harness";
 import { supportsHarnessLogin } from "../integrations/harness/core/authSupport";
+import { createProxyReviewer } from "../features/sessions/model/proxyReviewer";
+import { IncordCardToasts } from "../features/notifications/ui/IncordCardToasts";
+import { ErrorToasts } from "../features/notifications/ui/ErrorToasts";
 import {
   appendPreparingHandoff,
   buildDeterministicHandoff,
@@ -345,6 +348,7 @@ import {
   archiveProject,
   forgetProject,
   lastProjectPath,
+  loadArchivedProjects,
   loadRecents,
   looksLikeProject,
   normalizeProjectPath,
@@ -352,7 +356,14 @@ import {
   rememberProject,
   replaceProjectPath,
   sameProjectPath,
+  subscribeArchivedProjects,
 } from "../features/projects/model/recents";
+import {
+  fetchEngineProjectFolders,
+  loadCachedEngineFolders,
+  mergeEngineProjects,
+} from "../features/projects/model/engineProjects";
+import { clearError, reasonText, reportError } from "../features/notifications/model/errorNotices";
 import {
   applyDetachPaneToTab,
   applyPlaceTabOnPane,
@@ -537,6 +548,11 @@ import type { InboxSessionPortal } from "../features/inbox/ui/InboxDiscussionPan
 import { inboxAskKey, inboxAskPrompt } from "../features/inbox/model/inboxAsk";
 import { NotesView } from "../features/notes/ui";
 import { AutomationsView } from "../features/automations/ui/AutomationsView";
+import { MemoryView } from "../features/memory/ui/MemoryView";
+import { NetworkView } from "../features/network/ui/NetworkView";
+import { ChatView } from "../features/chat/ui/ChatView";
+import { SpacesView } from "../features/spaces/ui/SpacesView";
+import type { SpaceSelection } from "../features/spaces/model/spaces";
 import {
   githubWorkItemThread,
   inboxComposerCard,
@@ -863,6 +879,37 @@ export default function App({
       ? rememberProject(resumed.projectCwd)
       : loadRecents(),
   );
+  // The sidebar lists every project the engine knows, not only those opened
+  // here (engineProjects.ts). The last list is cached so it is whole at start.
+  const [engineFolders, setEngineFolders] = useState(loadCachedEngineFolders);
+  const [archivedPaths, setArchivedPaths] = useState(() =>
+    loadArchivedProjects().map((item) => item.path),
+  );
+  useEffect(
+    () =>
+      subscribeArchivedProjects(() =>
+        setArchivedPaths(loadArchivedProjects().map((item) => item.path)),
+      ),
+    [],
+  );
+  useEffect(() => {
+    fetchEngineProjectFolders().then(
+      (folders) => {
+        setEngineFolders(folders);
+        clearError("projects:engine-list");
+      },
+      (reason: unknown) =>
+        reportError(
+          "projects:engine-list",
+          "Couldn't read the engine's projects",
+          `The sidebar shows only projects opened here. (${reasonText(reason)})`,
+        ),
+    );
+  }, []);
+  const sidebarProjects = useMemo(
+    () => mergeEngineProjects(recents, engineFolders, archivedPaths),
+    [recents, engineFolders, archivedPaths],
+  );
   const [seed] = useState(() => {
     const cwd = lastProjectPath() ?? "~";
     const session = newDefaultSession(cwd);
@@ -943,6 +990,14 @@ export default function App({
   const openingInboxSessions = useRef(new Map<string, Promise<string>>());
   const [notesViewOpen, setNotesViewOpen] = useState(false);
   const [automationsViewOpen, setAutomationsViewOpen] = useState(false);
+  const [memoryViewOpen, setMemoryViewOpen] = useState(false);
+  const [networkViewOpen, setNetworkViewOpen] = useState(false);
+  const [chatViewOpen, setChatViewOpen] = useState(false);
+  // The agent, company or department whose chat fills the main pane, if any.
+  const [spaceSelection, setSpaceSelection] = useState<SpaceSelection | null>(
+    null,
+  );
+  const spaceViewOpen = spaceSelection !== null;
   const [inspectedWorkerId, setInspectedWorkerId] = useState<string | null>(
     null,
   );
@@ -1067,6 +1122,14 @@ export default function App({
   notesViewOpenRef.current = notesViewOpen;
   const automationsViewOpenRef = useRef(automationsViewOpen);
   automationsViewOpenRef.current = automationsViewOpen;
+  const memoryViewOpenRef = useRef(memoryViewOpen);
+  memoryViewOpenRef.current = memoryViewOpen;
+  const networkViewOpenRef = useRef(networkViewOpen);
+  networkViewOpenRef.current = networkViewOpen;
+  const chatViewOpenRef = useRef(chatViewOpen);
+  chatViewOpenRef.current = chatViewOpen;
+  const spaceViewOpenRef = useRef(spaceSelection !== null);
+  spaceViewOpenRef.current = spaceSelection !== null;
   const settingsOpenRef = useRef(settingsOpen);
   settingsOpenRef.current = settingsOpen;
   const sessionNavigationIdsRef = useRef<readonly string[]>([]);
@@ -1227,6 +1290,22 @@ export default function App({
     [],
   );
 
+  // Auto on Claude, Codex and Antigravity: the Incord proxy answers permission
+  // requests; the owner's prompt stays up for anything it escalates.
+  const proxyReviewer = useMemo(
+    () =>
+      createProxyReviewer({
+        getSession: (sessionId) =>
+          sessionsRef.current.find((s) => s.id === sessionId && !s.worktreeRemoved) ?? null,
+        respond: (sessionId, requestId, decision) => {
+          const session = sessionsRef.current.find((s) => s.id === sessionId);
+          if (!session || session.worktreeRemoved) return;
+          respondHarnessApproval(session.harness, sessionId, requestId, decision);
+        },
+      }),
+    [],
+  );
+
   const enqueueHarnessEvent = useCallback(
     (sessionId: string, event: HarnessEvent) => {
       if (
@@ -1236,6 +1315,8 @@ export default function App({
         event.type === "question.resolved"
       ) {
         applyApprovalEvent(sessionId, event);
+        if (event.type === "approval.requested") proxyReviewer.onRequested(sessionId, event);
+        if (event.type === "approval.resolved") proxyReviewer.onResolved(sessionId, event);
         return;
       }
       const queued = harnessQueued.current;
@@ -1246,7 +1327,7 @@ export default function App({
         harnessFlush.current = scheduleHarnessFlush(flushHarnessEvents);
       }
     },
-    [applyApprovalEvent, flushHarnessEvents],
+    [applyApprovalEvent, flushHarnessEvents, proxyReviewer],
   );
 
   useEffect(() => {
@@ -1616,6 +1697,10 @@ export default function App({
             !inboxViewOpenRef.current &&
             !notesViewOpenRef.current &&
             !automationsViewOpenRef.current &&
+            !memoryViewOpenRef.current &&
+            !networkViewOpenRef.current &&
+            !chatViewOpenRef.current &&
+            !spaceViewOpenRef.current &&
             !settingsOpenRef.current
           ) {
             setComposerFocused(true);
@@ -2143,6 +2228,10 @@ export default function App({
     setInboxViewOpen(false);
     setNotesViewOpen(false);
     setAutomationsViewOpen(false);
+    setMemoryViewOpen(false);
+    setNetworkViewOpen(false);
+    setChatViewOpen(false);
+    setSpaceSelection(null);
     const cwd = active?.cwd ?? sessionDefaults?.cwd ?? projectCwd;
     const session = newDefaultSession(cwd, sessionDefaults?.runtimeMode);
     const tab = newTab(session.id);
@@ -2165,6 +2254,10 @@ export default function App({
         setInboxViewOpen(false);
         setNotesViewOpen(false);
         setAutomationsViewOpen(false);
+        setMemoryViewOpen(false);
+        setNetworkViewOpen(false);
+        setChatViewOpen(false);
+        setSpaceSelection(null);
         const cwd =
           item.projectPath || active?.cwd || sessionDefaults?.cwd || projectCwd;
         setSidebarTab("sessions", cwd);
@@ -2204,6 +2297,10 @@ export default function App({
       setInboxViewOpen(false);
       setNotesViewOpen(false);
       setAutomationsViewOpen(false);
+      setMemoryViewOpen(false);
+      setNetworkViewOpen(false);
+      setChatViewOpen(false);
+      setSpaceSelection(null);
       const cwd =
         (card.sourceCwd && looksLikeProject(card.sourceCwd)
           ? card.sourceCwd
@@ -3929,6 +4026,10 @@ export default function App({
       setInboxViewOpen(false);
       setNotesViewOpen(false);
       setAutomationsViewOpen(false);
+      setMemoryViewOpen(false);
+      setNetworkViewOpen(false);
+      setChatViewOpen(false);
+      setSpaceSelection(null);
       setSettingsOpen(false);
       setFilePickerOpen(false);
       setSidebarTab("sessions", session.cwd);
@@ -4525,6 +4626,10 @@ export default function App({
             inboxViewOpenRef.current ||
             notesViewOpenRef.current ||
             automationsViewOpenRef.current ||
+            memoryViewOpenRef.current ||
+            networkViewOpenRef.current ||
+            chatViewOpenRef.current ||
+            spaceViewOpenRef.current ||
             settingsOpenRef.current ||
             filePickerOpenRef.current ||
             whatsNewVersionRef.current,
@@ -5027,6 +5132,10 @@ export default function App({
       setInboxViewOpen(false);
       setNotesViewOpen(false);
       setAutomationsViewOpen(false);
+      setMemoryViewOpen(false);
+      setNetworkViewOpen(false);
+      setChatViewOpen(false);
+      setSpaceSelection(null);
 
       // At most one folder can take the blank session, and it keeps the
       // retargeting rules `onCwdChange` already owns.
@@ -6948,6 +7057,10 @@ export default function App({
           setInboxViewOpen(false);
           setNotesViewOpen(false);
           setAutomationsViewOpen(false);
+          setMemoryViewOpen(false);
+          setNetworkViewOpen(false);
+          setChatViewOpen(false);
+          setSpaceSelection(null);
           setSidebarTab("sessions", session.cwd);
         }
 
@@ -7039,6 +7152,10 @@ export default function App({
           setInboxViewOpen(false);
           setNotesViewOpen(false);
           setAutomationsViewOpen(false);
+          setMemoryViewOpen(false);
+          setNetworkViewOpen(false);
+          setChatViewOpen(false);
+          setSpaceSelection(null);
           setSidebarTab("sessions", cwd);
         },
         submit: submitSession,
@@ -9216,6 +9333,10 @@ export default function App({
       setInboxViewOpen(false);
       setNotesViewOpen(false);
       setAutomationsViewOpen(false);
+      setMemoryViewOpen(false);
+      setNetworkViewOpen(false);
+      setChatViewOpen(false);
+      setSpaceSelection(null);
       onOpenApprovalSession(sessionId);
     },
     [onOpenApprovalSession],
@@ -9350,6 +9471,10 @@ export default function App({
     setInboxViewOpen(false);
     setNotesViewOpen(false);
     setAutomationsViewOpen(false);
+    setMemoryViewOpen(false);
+    setNetworkViewOpen(false);
+    setChatViewOpen(false);
+    setSpaceSelection(null);
     setFilePickerInitialQuery("");
     setFilePickerResetToken((token) => token + 1);
     setFilePickerOpen(true);
@@ -9359,6 +9484,10 @@ export default function App({
     setInboxViewOpen(false);
     setNotesViewOpen(false);
     setAutomationsViewOpen(false);
+    setMemoryViewOpen(false);
+    setNetworkViewOpen(false);
+    setChatViewOpen(false);
+    setSpaceSelection(null);
     setFilePickerInitialQuery(">");
     setFilePickerResetToken((token) => token + 1);
     setFilePickerOpen(true);
@@ -9375,6 +9504,10 @@ export default function App({
     setInboxViewOpen(false);
     setNotesViewOpen(false);
     setAutomationsViewOpen(false);
+    setMemoryViewOpen(false);
+    setNetworkViewOpen(false);
+    setChatViewOpen(false);
+    setSpaceSelection(null);
     setSidebarTab("files");
     setFilesSearchOpen(true);
     setSearchFocusToken((token) => token + 1);
@@ -9386,6 +9519,10 @@ export default function App({
     setInboxViewOpen(false);
     setNotesViewOpen(false);
     setAutomationsViewOpen(false);
+    setMemoryViewOpen(false);
+    setNetworkViewOpen(false);
+    setChatViewOpen(false);
+    setSpaceSelection(null);
     setSearchViewOpen(true);
     setSearchViewFocusToken((token) => token + 1);
   }, []);
@@ -9400,6 +9537,10 @@ export default function App({
     setSearchViewOpen(false);
     setNotesViewOpen(false);
     setAutomationsViewOpen(false);
+    setMemoryViewOpen(false);
+    setNetworkViewOpen(false);
+    setChatViewOpen(false);
+    setSpaceSelection(null);
     setInboxViewOpen(true);
   }, []);
 
@@ -9412,6 +9553,10 @@ export default function App({
       setSearchViewOpen(false);
       setNotesViewOpen(false);
       setAutomationsViewOpen(false);
+      setMemoryViewOpen(false);
+      setNetworkViewOpen(false);
+      setChatViewOpen(false);
+      setSpaceSelection(null);
       setInboxViewOpen(false);
       const cwd =
         sessionsRef.current.find((session) => session.id === sessionId)?.cwd ??
@@ -9517,6 +9662,10 @@ export default function App({
     setSearchViewOpen(false);
     setInboxViewOpen(false);
     setAutomationsViewOpen(false);
+    setMemoryViewOpen(false);
+    setNetworkViewOpen(false);
+    setChatViewOpen(false);
+    setSpaceSelection(null);
     setNotesViewOpen(true);
   }, []);
 
@@ -9530,11 +9679,83 @@ export default function App({
     setSearchViewOpen(false);
     setInboxViewOpen(false);
     setNotesViewOpen(false);
+    setMemoryViewOpen(false);
+    setNetworkViewOpen(false);
+    setChatViewOpen(false);
+    setSpaceSelection(null);
     setAutomationsViewOpen(true);
   }, []);
 
   const onLeaveAutomations = useCallback(() => {
     setAutomationsViewOpen(false);
+  }, []);
+
+  const onOpenMemory = useCallback(() => {
+    setFilePickerOpen(false);
+    setSettingsOpen(false);
+    setSearchViewOpen(false);
+    setInboxViewOpen(false);
+    setNotesViewOpen(false);
+    setAutomationsViewOpen(false);
+    setNetworkViewOpen(false);
+    setChatViewOpen(false);
+    setSpaceSelection(null);
+    setMemoryViewOpen(true);
+  }, []);
+
+  const onLeaveMemory = useCallback(() => {
+    setMemoryViewOpen(false);
+  }, []);
+
+  const onOpenNetwork = useCallback(() => {
+    setFilePickerOpen(false);
+    setSettingsOpen(false);
+    setSearchViewOpen(false);
+    setInboxViewOpen(false);
+    setNotesViewOpen(false);
+    setAutomationsViewOpen(false);
+    setMemoryViewOpen(false);
+    setChatViewOpen(false);
+    setSpaceSelection(null);
+    setNetworkViewOpen(true);
+  }, []);
+
+  const onLeaveNetwork = useCallback(() => {
+    setNetworkViewOpen(false);
+  }, []);
+
+  const onOpenChat = useCallback(() => {
+    setFilePickerOpen(false);
+    setSettingsOpen(false);
+    setSearchViewOpen(false);
+    setInboxViewOpen(false);
+    setNotesViewOpen(false);
+    setAutomationsViewOpen(false);
+    setMemoryViewOpen(false);
+    setNetworkViewOpen(false);
+    setSpaceSelection(null);
+    setChatViewOpen(true);
+  }, []);
+
+  const onLeaveChat = useCallback(() => {
+    setChatViewOpen(false);
+  }, []);
+
+  const onOpenSpace = useCallback((selection: SpaceSelection) => {
+    setFilePickerOpen(false);
+    setSettingsOpen(false);
+    setSearchViewOpen(false);
+    setInboxViewOpen(false);
+    setNotesViewOpen(false);
+    setAutomationsViewOpen(false);
+    setMemoryViewOpen(false);
+    setNetworkViewOpen(false);
+    setChatViewOpen(false);
+    setSpaceSelection(selection);
+  }, []);
+
+  const onLeaveSpace = useCallback(() => {
+    setSpaceSelection(null);
   }, []);
 
   const onOpenAutomationSession = useCallback(
@@ -9543,6 +9764,10 @@ export default function App({
       if (!session)
         throw new Error("This conversation is no longer available.");
       setAutomationsViewOpen(false);
+      setMemoryViewOpen(false);
+      setNetworkViewOpen(false);
+      setChatViewOpen(false);
+      setSpaceSelection(null);
       setSearchViewOpen(false);
       setInboxViewOpen(false);
       setNotesViewOpen(false);
@@ -9563,6 +9788,10 @@ export default function App({
       setInboxViewOpen(false);
       setNotesViewOpen(false);
       setAutomationsViewOpen(false);
+      setMemoryViewOpen(false);
+      setNetworkViewOpen(false);
+      setChatViewOpen(false);
+      setSpaceSelection(null);
       if (section) {
         setSettingsSection(section);
         saveSettingsSection(section);
@@ -9575,6 +9804,14 @@ export default function App({
   );
 
   const onOpenSettings = useCallback(() => openSettings(), [openSettings]);
+  const onManageCompanies = useCallback(
+    () => openSettings("companies"),
+    [openSettings],
+  );
+  const onOpenConnectors = useCallback(
+    () => openSettings("connectors"),
+    [openSettings],
+  );
 
   const onOpenNotificationSettings = useCallback(
     (path?: string) => {
@@ -9628,6 +9865,22 @@ export default function App({
       setAutomationsViewOpen(false);
       return;
     }
+    if (memoryViewOpen) {
+      setMemoryViewOpen(false);
+      return;
+    }
+    if (networkViewOpen) {
+      setNetworkViewOpen(false);
+      return;
+    }
+    if (chatViewOpen) {
+      setChatViewOpen(false);
+      return;
+    }
+    if (spaceSelection) {
+      setSpaceSelection(null);
+      return;
+    }
     onVisitBack();
   }, [
     onVisitBack,
@@ -9636,6 +9889,10 @@ export default function App({
     inboxViewOpen,
     notesViewOpen,
     automationsViewOpen,
+    memoryViewOpen,
+    networkViewOpen,
+    chatViewOpen,
+    spaceSelection,
   ]);
 
   const onRailForward = useCallback(() => {
@@ -9644,6 +9901,10 @@ export default function App({
     setInboxViewOpen(false);
     setNotesViewOpen(false);
     setAutomationsViewOpen(false);
+    setMemoryViewOpen(false);
+    setNetworkViewOpen(false);
+    setChatViewOpen(false);
+    setSpaceSelection(null);
     onVisitForward();
   }, [onVisitForward]);
 
@@ -9889,6 +10150,10 @@ export default function App({
             inboxViewOpenRef.current ||
             notesViewOpenRef.current ||
             automationsViewOpenRef.current ||
+            memoryViewOpenRef.current ||
+            networkViewOpenRef.current ||
+            chatViewOpenRef.current ||
+            spaceViewOpenRef.current ||
             settingsOpenRef.current ||
             filePickerOpenRef.current ||
             Boolean(whatsNewVersionRef.current);
@@ -9972,6 +10237,10 @@ export default function App({
         !inboxViewOpenRef.current &&
         !notesViewOpenRef.current &&
         !automationsViewOpenRef.current &&
+        !memoryViewOpenRef.current &&
+        !networkViewOpenRef.current &&
+        !chatViewOpenRef.current &&
+        !spaceViewOpenRef.current &&
         !(
           e.target instanceof Element &&
           e.target.closest("[data-session-drop], [data-agent-tab]")
@@ -10213,7 +10482,11 @@ export default function App({
     settingsOpen ||
     inboxViewOpen ||
     notesViewOpen ||
-    automationsViewOpen;
+    automationsViewOpen ||
+    memoryViewOpen ||
+    networkViewOpen ||
+    chatViewOpen ||
+    spaceViewOpen;
   const compactProjectRail = collapsedProjectRailMode === "compact";
   const compactRailActive = compactProjectRail && !projectRailOpen;
   const compactTitleBar = IS_MAC && compactRailActive && !chromeSurfaceOpen;
@@ -10302,7 +10575,11 @@ export default function App({
                 settingsOpen ||
                 inboxViewOpen ||
                 notesViewOpen ||
-                automationsViewOpen
+                automationsViewOpen ||
+                memoryViewOpen ||
+                networkViewOpen ||
+                chatViewOpen ||
+                spaceViewOpen
               }
               canGoForward={tabVisitNav.canForward}
               onGoBack={onRailBack}
@@ -10320,7 +10597,7 @@ export default function App({
                 activeTab ? selectedCommitSha(activeTab) : undefined
               }
               textHarness={pickTextHarness(active?.harness)}
-              recents={recents}
+              recents={sidebarProjects}
               busyProjectPaths={sessions.flatMap((session) =>
                 session.busy && session.cwd ? [session.cwd] : [],
               )}
@@ -10337,11 +10614,21 @@ export default function App({
               onOpenInboxItem={onOpenLinkedWorkItem}
               onOpenNotes={notesEnabled ? onOpenNotes : undefined}
               onOpenAutomations={onOpenAutomations}
+              onOpenMemory={onOpenMemory}
+              onOpenNetwork={onOpenNetwork}
+              onOpenChat={onOpenChat}
               onGoToFile={onGoToFile}
               searchActive={searchViewOpen}
               inboxActive={inboxViewOpen}
               notesActive={notesViewOpen}
               automationsActive={automationsViewOpen}
+              memoryActive={memoryViewOpen}
+              networkActive={networkViewOpen}
+              chatActive={chatViewOpen}
+              spaceSelection={spaceSelection}
+              onOpenSpace={onOpenSpace}
+              onManageCompanies={onManageCompanies}
+              onOpenConnectors={onOpenConnectors}
               notesEnabled={notesEnabled}
               projectRailOpen={projectRailOpen}
               compactProjectRail={compactProjectRail}
@@ -10368,7 +10655,11 @@ export default function App({
                   settingsOpen ||
                   inboxViewOpen ||
                   notesViewOpen ||
-                  automationsViewOpen
+                  automationsViewOpen ||
+                  memoryViewOpen ||
+                  networkViewOpen ||
+                  chatViewOpen ||
+                  spaceViewOpen
                     ? "hidden"
                     : "flex min-h-0 min-w-0 flex-1 flex-col"
                 }
@@ -10377,7 +10668,11 @@ export default function App({
                   settingsOpen ||
                   inboxViewOpen ||
                   notesViewOpen ||
-                  automationsViewOpen
+                  automationsViewOpen ||
+                  memoryViewOpen ||
+                  networkViewOpen ||
+                  chatViewOpen ||
+                  spaceViewOpen
                 }
                 inert={
                   searchViewOpen ||
@@ -10385,6 +10680,10 @@ export default function App({
                   inboxViewOpen ||
                   notesViewOpen ||
                   automationsViewOpen ||
+                  memoryViewOpen ||
+                  networkViewOpen ||
+                  chatViewOpen ||
+                  spaceViewOpen ||
                   undefined
                 }
               >
@@ -10548,6 +10847,10 @@ export default function App({
                         !inboxViewOpen &&
                         !notesViewOpen &&
                         !automationsViewOpen &&
+                        !memoryViewOpen &&
+                        !networkViewOpen &&
+                        !chatViewOpen &&
+                        !spaceViewOpen &&
                         activeLinkedWorkItemPanel?.sessionId === panel.sessionId
                       }
                       onClose={() => closeLinkedWorkItemPanel(panel.sessionId)}
@@ -10642,6 +10945,40 @@ export default function App({
                   onOpenSession={onOpenAutomationSession}
                 />
               ) : null}
+              {memoryViewOpen ? (
+                <MemoryView
+                  besideRail={projectRailOpen || compactProjectRail}
+                  compactRail={compactRailActive}
+                  onClose={onLeaveMemory}
+                  onToggleSidebar={onToggleSidebar}
+                />
+              ) : null}
+              {networkViewOpen ? (
+                <NetworkView
+                  besideRail={projectRailOpen || compactProjectRail}
+                  compactRail={compactRailActive}
+                  onClose={onLeaveNetwork}
+                  onToggleSidebar={onToggleSidebar}
+                />
+              ) : null}
+              {chatViewOpen ? (
+                <ChatView
+                  besideRail={projectRailOpen || compactProjectRail}
+                  compactRail={compactRailActive}
+                  onClose={onLeaveChat}
+                  onToggleSidebar={onToggleSidebar}
+                />
+              ) : null}
+              {spaceSelection ? (
+                <SpacesView
+                  selection={spaceSelection}
+                  besideRail={projectRailOpen || compactProjectRail}
+                  compactRail={compactRailActive}
+                  onClose={onLeaveSpace}
+                  onToggleSidebar={onToggleSidebar}
+                  onOpenConnectors={onOpenConnectors}
+                />
+              ) : null}
               {settingsOpen ? (
                 <SettingsView
                   section={settingsSection}
@@ -10674,6 +11011,10 @@ export default function App({
               inboxViewOpen ||
               notesViewOpen ||
               automationsViewOpen ||
+              memoryViewOpen ||
+              networkViewOpen ||
+              chatViewOpen ||
+              spaceViewOpen ||
               settingsOpen ? null : (
                 <UsageFooter
                   providers={usageProviders}
@@ -10736,6 +11077,8 @@ export default function App({
             onFocusSession={onOpenApprovalSession}
             onApproval={onApproval}
           />
+          <IncordCardToasts />
+          <ErrorToasts />
           <ReminderNotices
             reminders={sessionReminders.due}
             error={sessionReminders.error}

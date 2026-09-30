@@ -75,11 +75,13 @@ function baseCodexConfig(mode: RuntimeMode): CodexThreadConfig {
         approvalsReviewer: "user",
         sandboxPolicy: { type: "workspaceWrite" },
       };
+    // Auto is reviewed by the Incord proxy, not Codex's `auto_review`: requests
+    // come to Watchman as they do for the user, and the proxy answers them.
     case "auto":
       return {
         approvalPolicy: "on-request",
         sandbox: "workspace-write",
-        approvalsReviewer: "auto_review",
+        approvalsReviewer: "user",
         sandboxPolicy: { type: "workspaceWrite" },
       };
     case "full-access":

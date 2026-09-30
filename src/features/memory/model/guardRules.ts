@@ -1,0 +1,167 @@
+import { ENGINE_API } from "../../../config/engineApi";
+import { engineJson, list, record } from "./memoryEngine";
+
+/* ── Guard: per-check enforcement of risky agent actions ─────────────────── */
+
+export interface GuardCheck {
+  key: string;
+  title: string;
+  desc: string;
+  /** True = the terminal won't ask (allow-always); false = strict. */
+  always: boolean;
+}
+
+export interface GuardState {
+  checks: GuardCheck[];
+  onceArmed: boolean;
+  autopilot: boolean;
+  /** Where the guard keeps its flag files, when the engine reports it. */
+  dir: string | null;
+}
+
+export async function fetchGuardState(): Promise<GuardState> {
+  const body = record(await engineJson(ENGINE_API.guard.enforcement));
+  const checks = list(body.rules).flatMap((raw) => {
+    const r = record(raw);
+    return typeof r.key === "string"
+      ? [
+          {
+            key: r.key,
+            title: typeof r.title === "string" ? r.title : r.key,
+            desc: typeof r.desc === "string" ? r.desc : "",
+            always: r.always === true,
+          },
+        ]
+      : [];
+  });
+  return {
+    checks,
+    onceArmed: body.once_armed === true,
+    autopilot: body.autopilot === true,
+    dir: typeof body.dir === "string" ? body.dir : null,
+  };
+}
+
+const setEnforcement = (json: Record<string, unknown>) =>
+  engineJson(ENGINE_API.guard.enforcement, { json });
+
+export const setGuardCheck = (key: string, always: boolean) =>
+  setEnforcement({ key, always });
+export const setAllGuardChecks = (always: boolean) => setEnforcement({ all: always });
+export const armGuardOnce = () => setEnforcement({ once: true });
+export const setAutopilot = (on: boolean) => setEnforcement({ autopilot: on });
+
+/* ── Rules: the working rules delivered to every agent ───────────────────── */
+
+export interface RuleItem {
+  /** The engine's own id for the rule; not a position in the list. */
+  idx: number;
+  text: string;
+}
+
+export interface RuleTestResult {
+  rules: string[];
+  /** True when the engine could not rank and would send the complete set. */
+  complete: boolean;
+}
+
+export async function fetchRules(): Promise<RuleItem[]> {
+  return list(record(await engineJson(ENGINE_API.rules.list)).rules).flatMap(
+    (raw) => {
+      const r = record(raw);
+      return typeof r.idx === "number" && typeof r.text === "string"
+        ? [{ idx: r.idx, text: r.text }]
+        : [];
+    },
+  );
+}
+
+export const addRule = (text: string) => engineJson(ENGINE_API.rules.edit, { json: { text } });
+export const editRule = (idx: number, text: string) =>
+  engineJson(ENGINE_API.rules.edit, { method: "PATCH", json: { idx, text } });
+export const deleteRule = (idx: number) =>
+  engineJson(ENGINE_API.rules.edit, { method: "DELETE", json: { idx } });
+
+/** Which rules would fire for a task or an action: the selection the hooks use. */
+export async function testRules(
+  query: string,
+  action: string,
+  topK = 3,
+): Promise<RuleTestResult> {
+  const body = record(
+    await engineJson(ENGINE_API.rules.select(topK, action, query)),
+  );
+  return {
+    rules: list(body.rules).filter((r): r is string => typeof r === "string"),
+    complete: body.complete === true,
+  };
+}
+
+/**
+ * The guard's action catalog, in its own words. A rule pinned to one of these
+ * arrives the moment that action is attempted, off the same classification that
+ * gates the command.
+ */
+export const RULE_ACTIONS: { key: string; label: string }[] = [
+  { key: "git_commit", label: "Git commit" },
+  { key: "git_push", label: "Git push" },
+  { key: "git_destructive", label: "Destructive git" },
+  { key: "file_delete", label: "Delete files" },
+  { key: "db_destructive", label: "Destructive database" },
+  { key: "deploy", label: "Deploy / publish" },
+  { key: "remote_transfer", label: "Remote transfer" },
+  { key: "ssh_mutation", label: "Remote server (SSH)" },
+  { key: "sudo", label: "Privileged (sudo)" },
+  { key: "chmod", label: "World-writable chmod" },
+  { key: "stage_data", label: "Stage data files" },
+  { key: "shell_source_edit", label: "Edit source via the shell" },
+  { key: "own_config_write", label: "Overwrite the owner's own settings" },
+  { key: "package_install", label: "Install a dependency" },
+  { key: "test_run", label: "Run the tests" },
+  { key: "build_release", label: "Release build" },
+];
+
+const ALWAYS_TAG = "[always]";
+const TAG_PATTERN = /\[always\]|\[on:[^\]]*\]/gi;
+
+/** The delivery tags written into a rule's text. */
+export function parseRuleTags(text: string): { always: boolean; actions: string[] } {
+  const lower = text.toLowerCase();
+  const on = lower.match(/\[on:([^\]]*)\]/);
+  return {
+    always: lower.includes(ALWAYS_TAG),
+    actions: on
+      ? on[1]
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : [],
+  };
+}
+
+/** A rule's text with its delivery tags removed, for editing. */
+export function ruleBody(text: string): string {
+  return text.replace(TAG_PATTERN, "").trim();
+}
+
+/**
+ * Write the tags back onto the rule, replacing any it had. They live in the
+ * text itself so a rule stays one thing through sync, export and every agent.
+ */
+export function withRuleTags(text: string, always: boolean, actions: string[]): string {
+  const body = ruleBody(text);
+  const tags = [always ? ALWAYS_TAG : "", actions.length ? `[on: ${actions.join(", ")}]` : ""]
+    .filter(Boolean)
+    .join(" ");
+  return tags ? `${body}\n${tags}` : body;
+}
+
+/** A short badge and heading for a rule card: its number and its title. */
+export function ruleHeading(text: string): { badge: string; title: string } {
+  const global = text.match(/GLOBAL RULE\s+(\d+)\s*[—:-]\s*(.+)/i);
+  if (global) return { badge: global[1], title: global[2].split(/[:.]/)[0].trim() };
+  const master = text.match(/MASTER RULE\s*[—:-]?\s*(.+)/i);
+  if (master) return { badge: "★", title: master[1].split(/[:.]/)[0].trim() };
+  const plain = text.replace(/^[a-z][a-z -]*:\s*/i, "").trim();
+  return { badge: "•", title: plain.split(/[:.]/)[0].trim().slice(0, 48) };
+}

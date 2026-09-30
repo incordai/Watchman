@@ -1,0 +1,242 @@
+/*
+ * Every route Watchman calls on the local Incord memory engine, in one place.
+ *
+ * Nothing outside this file spells an engine path or address: a call site
+ * takes its route from `ENGINE_API` and its origin from `ENGINE_ORIGIN`, so a
+ * route the engine moves is changed here once. Routes that take an id or a
+ * query are functions, which also do the encoding.
+ */
+
+const enc = encodeURIComponent;
+
+/** The engine's address. Set `VITE_ENGINE_ORIGIN` to point Watchman at another one. */
+export const ENGINE_ORIGIN: string = import.meta.env.VITE_ENGINE_ORIGIN || "http://127.0.0.1:9180";
+
+/** What a data source belongs to: a company (or one of its departments) or an agent — each kept apart by its id. */
+export type ConnectorOwnerKind = "company" | "agent";
+
+export const ENGINE_API = {
+  /*
+   * Connectors: the signed-in accounts and sources (database, email, GitHub,
+   * X, LinkedIn), kept on their own, and shared — a company uses one to fill
+   * its memory, an agent to reach the account. Their credentials stay in the
+   * local engine. The engine side is being built; this is the contract:
+   *   GET    list          → { connectors: [{ id, kind, label, status, error, profile, created_at (s) }] }
+   *                           status: ok | error | expired (log in again)
+   *   POST   create        ← { kind, label, config } → { id }
+   *   POST   test(id)      → { ok, message? }
+   *   DELETE remove(id)    → {}   (also removes every use of it)
+   */
+  connectors: {
+    list: "/v1/memory/connectors",
+    create: "/v1/memory/connectors",
+    test: (id: string) => `/v1/memory/connectors/${enc(id)}/test`,
+    remove: (id: string) => `/v1/memory/connectors/${enc(id)}`,
+  },
+
+  /*
+   * Who uses a connector, and for what:
+   *   use "memory" — fill a company's (or one department's) or an agent's memory, live or once;
+   *   use "access" — let an agent act through the account.
+   *   GET    list(owner)   → { uses: [{ id, connector_id, use, mode, status, owner: { department_id? },
+   *                            last_sync_at (s), items_synced, error }] }
+   *                           status: ok | syncing | error | never
+   *   POST   create        ← { connector_id, owner: { kind, id, department_id? }, use, mode } → { id }
+   *   POST   sync(id)      → { items_synced? }
+   *   DELETE remove(id)    → {}
+   */
+  connectorUses: {
+    list: (ownerKind: ConnectorOwnerKind, ownerId: string) =>
+      `/v1/memory/connector-uses?owner_kind=${enc(ownerKind)}&owner_id=${enc(ownerId)}`,
+    create: "/v1/memory/connector-uses",
+    sync: (id: string) => `/v1/memory/connector-uses/${enc(id)}/sync`,
+    remove: (id: string) => `/v1/memory/connector-uses/${enc(id)}`,
+  },
+
+  /* Memory: recall, saving turns, and re-filing a conversation. */
+  memory: {
+    search: "/v1/memory/search",
+    messagesBatch: "/v1/memory/messages/batch",
+    restamp: "/v1/memory/restamp",
+  },
+
+  /* Stored conversations, by their conversation id (without the graph's `conv-` prefix). */
+  conversations: {
+    list: "/v1/memory/conversations",
+    /** Every turn up to `limit`, in one answer. */
+    messages: (convId: string, limit: number) =>
+      `/v1/memory/conversations/${enc(convId)}/messages?limit=${limit}`,
+    /** One page of turns from `offset`, for the local user. */
+    messagesPage: (convId: string, offset: number) =>
+      `/v1/memory/conversations/${enc(convId)}/messages?user_id=&offset=${offset}`,
+    remove: (convId: string) => `/v1/memory/conversations/${enc(convId)}`,
+  },
+
+  /* The memory graph. */
+  graph: {
+    export: "/v1/memory/graph/export",
+  },
+
+  /* Engine settings pages: GET reads, POST saves. */
+  settings: {
+    projects: "/v1/memory/settings/projects",
+    jobs: "/v1/memory/settings/jobs",
+    audit: "/v1/memory/settings/audit",
+    embed: "/v1/memory/settings/embed",
+  },
+
+  /* The guard's per-check enforcement, autopilot and approve-everything flags. */
+  guard: {
+    enforcement: "/v1/memory/enforcement",
+  },
+
+  /* The working rules delivered to every agent. */
+  rules: {
+    /** The rules with their ids, for managing them. */
+    list: "/v1/memory/rules/manage",
+    /** POST adds, PATCH edits, DELETE removes. */
+    edit: "/v1/memory/rules",
+    /** Which rules would fire for a task or an action. */
+    select: (topK: number, action: string, query: string) =>
+      `/v1/memory/rules/for?top_k=${topK}&action=${enc(action)}&query=${enc(query)}`,
+  },
+
+  /* The code auditor's findings. */
+  audit: {
+    findings: (cwd: string) => `/v1/memory/audit/findings?cwd=${enc(cwd)}`,
+    findingAction: (id: string, action: "apply" | "dismiss") =>
+      `/v1/memory/audit/findings/${enc(id)}/${action}`,
+  },
+
+  /* The owner console: feed, decision cards, the live stream, the proxy, and the owner's key. */
+  owner: {
+    feed: "/v1/owner/feed",
+    post: "/v1/owner/post",
+    pending: "/v1/owner/pending",
+    enqueue: "/v1/owner/enqueue",
+    decide: "/v1/owner/decide",
+    /** Long-poll for a card's verdict. */
+    wait: (token: string, timeoutSecs: number) =>
+      `/v1/owner/wait?token=${enc(token)}&timeout_secs=${timeoutSecs}`,
+    /** Server-sent events; an open stream counts as a watching console. */
+    stream: "/v1/owner/stream",
+    proxy: "/v1/owner/proxy",
+    /** Saving the proxy config, naming each brief (or "rules") deliberately removed. */
+    proxySave: (removing: readonly string[]) =>
+      removing.length
+        ? `/v1/owner/proxy?${removing.map((p) => `removing=${enc(p)}`).join("&")}`
+        : "/v1/owner/proxy",
+    key: "/v1/owner/key",
+    channel: "/v1/owner/channel",
+  },
+
+  /* Teams and their members: the Incord cloud, forwarded by the engine. */
+  teams: {
+    /** GET lists, POST creates. */
+    list: "/v1/memory/teams",
+    join: "/v1/memory/teams/join",
+    team: (id: string) => `/v1/memory/teams/${enc(id)}`,
+    members: (id: string) => `/v1/memory/teams/${enc(id)}/members`,
+    member: (id: string, userId: string) => `/v1/memory/teams/${enc(id)}/members/${enc(userId)}`,
+    memberRole: (id: string, userId: string) =>
+      `/v1/memory/teams/${enc(id)}/members/${enc(userId)}/role`,
+    mergePolicy: (id: string) => `/v1/memory/teams/${enc(id)}/merge-policy`,
+    invites: (id: string) => `/v1/memory/teams/${enc(id)}/invites`,
+    ownerInvites: (id: string) => `/v1/memory/teams/${enc(id)}/owner-invites`,
+    syncPause: (id: string) => `/v1/memory/teams/${enc(id)}/sync-pause`,
+  },
+
+  /* Peer-to-peer team sync, answered by this machine's engine. */
+  p2p: {
+    bindings: "/v1/memory/p2p/bindings",
+    bind: "/v1/memory/p2p/bind",
+    unbind: "/v1/memory/p2p/unbind",
+    teamKey: (teamId: string) => `/v1/memory/p2p/bindings/${enc(teamId)}/key`,
+    rotateKey: (teamId: string) => `/v1/memory/p2p/bindings/${enc(teamId)}/rotate`,
+    grants: (teamId: string) => `/v1/memory/p2p/bindings/${enc(teamId)}/grants`,
+    /** "" lists the drives. */
+    browse: (path: string) => `/v1/memory/p2p/browse?path=${enc(path)}`,
+    peers: (teamId: string) => `/v1/memory/p2p/teams/${enc(teamId)}/peers`,
+    candidates: (teamId: string) => `/v1/memory/p2p/teams/${enc(teamId)}/candidates`,
+    versions: (teamId: string, convId: string) =>
+      `/v1/memory/p2p/teams/${enc(teamId)}/versions?conv_id=${enc(convId)}`,
+    merges: (teamId: string) => `/v1/memory/p2p/teams/${enc(teamId)}/merges`,
+    proposeMerge: (teamId: string) => `/v1/memory/p2p/teams/${enc(teamId)}/merge/propose`,
+    approveMerge: (teamId: string) => `/v1/memory/p2p/teams/${enc(teamId)}/merge/approve`,
+  },
+
+  /* Speech to text (planned engine contract; see features/voice/model/voiceEngine.ts). */
+  voice: {
+    status: "/v1/memory/voice/status",
+    /** POST downloads; DELETE removes. */
+    model: "/v1/memory/voice/model",
+    modelDownload: "/v1/memory/voice/model/download",
+    transcribe: (language: string) => `/v1/memory/voice/transcribe?language=${enc(language)}`,
+  },
+
+  /* The Watchman recorder: how past tool calls ran, per project (`task`). */
+  watchman: {
+    tasks: "/v1/memory/watchman/tasks",
+    report: (task: string, limit: number) => `/v1/memory/watchman/report?task=${enc(task)}&limit=${limit}`,
+    recent: (task: string, limit: number) => `/v1/memory/watchman/recent?task=${enc(task)}&limit=${limit}`,
+    handoff: (task: string, limit: number) => `/v1/memory/watchman/handoff?task=${enc(task)}&limit=${limit}`,
+  },
+
+  /* This machine's engine and its link to an Incord account. */
+  account: {
+    health: "/v1/memory/health",
+    syncStatus: "/v1/memory/sync-status",
+    unlink: "/v1/memory/unlink-account",
+    /**
+     * POST ← { access_token, gateway_url } → { linked, account, email, note } or
+     * { error } (answered 200): the engine reads the account with the cloud
+     * sign-in and starts syncing this machine's memory under it.
+     */
+    link: "/v1/memory/link-account",
+    /** The MCP endpoint other apps add as a connector (joined to `ENGINE_ORIGIN`). */
+    mcp: "/v1/memory/mcp",
+  },
+} as const;
+
+/** The Incord cloud gateway: the account, its plan and its API keys. Set `VITE_CLOUD_ORIGIN` to use another. */
+export const CLOUD_ORIGIN: string = (import.meta.env.VITE_CLOUD_ORIGIN || "https://api.incord.ai").replace(/\/$/, "");
+
+/** The Incord website, where the browser lands after signing in. Set `VITE_CLOUD_WEB_ORIGIN` to use another. */
+export const CLOUD_WEB_ORIGIN: string = (import.meta.env.VITE_CLOUD_WEB_ORIGIN || "https://incord.ai").replace(/\/$/, "");
+
+/*
+ * Every route Watchman calls on the cloud gateway (joined to `CLOUD_ORIGIN`).
+ * Signed-in calls carry the OAuth access token as `Authorization: Bearer`.
+ */
+export const CLOUD_API = {
+  /* Signing in: OAuth 2.1 with PKCE, a public client registered on the fly. */
+  oauth: {
+    /** → { authorization_endpoint, registration_endpoint?, resource? } */
+    metadata: "/.well-known/oauth-authorization-server",
+    /** POST ← { redirect_uris, client_name } → { client_id }; used when the metadata names none. */
+    register: "/oauth/register",
+    /** POST (form) grant_type=authorization_code | refresh_token → { access_token, refresh_token?, expires_in? } */
+    token: "/oauth/token",
+    /** The resource the token is for, when the metadata names none. */
+    resource: "/mcp",
+  },
+
+  /* The signed-in account. */
+  me: {
+    /** → { user: { id, email, tier }, limits, subscriptions: [{ service, tier, status }], keys_by_service, usage_30d } */
+    overview: "/v1/me/overview",
+  },
+
+  /*
+   * The account's API keys:
+   *   GET    list        → { data: [{ id, name, created_at (s), last_used_at, is_active }], tier,
+   *                           key_count_active, key_count_max }
+   *   POST   create      ← { name (≤ 80), service? } → { id, raw_key (shown once), name, created_at, service }
+   *   DELETE revoke(id)  → { id, revoked }
+   */
+  keys: {
+    list: "/v1/keys",
+    create: "/v1/keys",
+    revoke: (id: string) => `/v1/keys/${enc(id)}`,
+  },
+} as const;

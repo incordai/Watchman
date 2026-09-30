@@ -1,0 +1,181 @@
+import { ENGINE_API } from "../../../config/engineApi";
+import { engineJson, list, record } from "./memoryEngine";
+
+/*
+ * The engine's own background agents: the memory "dreamer" (background jobs)
+ * and the code auditor. Settings objects round-trip whole: the engine may send
+ * fields this app does not model yet, and a save must hand them back untouched
+ * rather than erase them.
+ */
+
+const str = (value: unknown, fallback = ""): string =>
+  typeof value === "string" ? value : fallback;
+const num = (value: unknown, fallback = 0): number =>
+  typeof value === "number" && Number.isFinite(value) ? value : fallback;
+
+/* ── Background jobs (the dreamer) ────────────────────────────────────────── */
+
+export interface JobsSettings {
+  /** "local" runs on an agent CLI, "service" on the Incord API, "off" stops it. */
+  mode: string;
+  agent: string;
+  local_model: string;
+  effort: string;
+  service_model: string;
+  max_calls: number;
+  /** Seconds between cycles; 0 lets the engine pace itself. */
+  interval_secs: number;
+  rollup_line_chars: number;
+  rollup_max_turns: number;
+  rollup_max_chars: number;
+  /** Every other field the engine sent, returned untouched on save. */
+  extra: Record<string, unknown>;
+}
+
+export interface JobsState {
+  settings: JobsSettings;
+  /** Fields pinned by an environment variable, which the UI must not edit. */
+  locks: Record<string, boolean>;
+}
+
+const JOB_FIELDS = [
+  "mode",
+  "agent",
+  "local_model",
+  "effort",
+  "service_model",
+  "max_calls",
+  "interval_secs",
+  "rollup_line_chars",
+  "rollup_max_turns",
+  "rollup_max_chars",
+] as const;
+
+function without(source: Record<string, unknown>, keys: readonly string[]) {
+  const rest: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(source)) {
+    if (!keys.includes(key)) rest[key] = value;
+  }
+  return rest;
+}
+
+export function parseJobs(body: unknown): JobsState {
+  const root = record(body);
+  const s = record(root.settings);
+  const locks: Record<string, boolean> = {};
+  for (const [key, value] of Object.entries(record(root.env_locks))) {
+    locks[key] = value === true;
+  }
+  return {
+    settings: {
+      mode: str(s.mode, "off"),
+      agent: str(s.agent),
+      local_model: str(s.local_model),
+      effort: str(s.effort),
+      service_model: str(s.service_model),
+      max_calls: num(s.max_calls, 5),
+      interval_secs: num(s.interval_secs, 0),
+      rollup_line_chars: num(s.rollup_line_chars, 300),
+      rollup_max_turns: num(s.rollup_max_turns, 100),
+      rollup_max_chars: num(s.rollup_max_chars, 30000),
+      extra: without(s, JOB_FIELDS),
+    },
+    locks,
+  };
+}
+
+export function jobsBody(settings: JobsSettings): Record<string, unknown> {
+  const { extra, ...known } = settings;
+  return {
+    ...extra,
+    ...known,
+    // The engine stores an absent hosted model as null, not "".
+    service_model: known.service_model || null,
+  };
+}
+
+export const fetchJobs = async () => parseJobs(await engineJson(ENGINE_API.settings.jobs));
+export const saveJobs = async (settings: JobsSettings) =>
+  parseJobs(await engineJson(ENGINE_API.settings.jobs, { json: jobsBody(settings) }));
+
+/* ── Code auditor ─────────────────────────────────────────────────────────── */
+
+export interface AuditSettings {
+  enabled: boolean;
+  folders: string[];
+  /** "cli" runs on an agent CLI, "service" on the Incord API. */
+  source: string;
+  agent: string;
+  audit_model: string;
+  coder_model: string;
+  effort: string;
+  cadence: string;
+  budget: number;
+  settle_minutes: number;
+  max_rounds: number;
+  test_command: string;
+  auto_apply: boolean;
+  extra: Record<string, unknown>;
+}
+
+export interface AuditState {
+  settings: AuditSettings;
+  suggestedTestCommand: string | null;
+}
+
+const AUDIT_FIELDS = [
+  "enabled",
+  "folders",
+  "source",
+  "agent",
+  "audit_model",
+  "coder_model",
+  "effort",
+  "cadence",
+  "budget",
+  "settle_minutes",
+  "max_rounds",
+  "test_command",
+  "auto_apply",
+] as const;
+
+export const AUDIT_CADENCES = [
+  { value: "hourly", label: "Hourly" },
+  { value: "every_6h", label: "Every 6 hours" },
+  { value: "daily", label: "Daily" },
+  { value: "end_of_day", label: "End of day" },
+];
+
+export function parseAudit(body: unknown): AuditState {
+  const root = record(body);
+  const s = record(root.settings);
+  return {
+    settings: {
+      enabled: s.enabled === true,
+      folders: list(s.folders).filter((f): f is string => typeof f === "string"),
+      source: str(s.source, "cli"),
+      agent: str(s.agent),
+      audit_model: str(s.audit_model),
+      coder_model: str(s.coder_model),
+      effort: str(s.effort),
+      cadence: str(s.cadence, "hourly"),
+      budget: num(s.budget, 10),
+      settle_minutes: num(s.settle_minutes, 2),
+      max_rounds: num(s.max_rounds, 6),
+      test_command: str(s.test_command),
+      auto_apply: s.auto_apply === true,
+      extra: without(s, AUDIT_FIELDS),
+    },
+    suggestedTestCommand:
+      typeof root.suggested_test_command === "string" ? root.suggested_test_command : null,
+  };
+}
+
+export function auditBody(settings: AuditSettings): Record<string, unknown> {
+  const { extra, ...known } = settings;
+  return { ...extra, ...known };
+}
+
+export const fetchAudit = async () => parseAudit(await engineJson(ENGINE_API.settings.audit));
+export const saveAudit = async (settings: AuditSettings) =>
+  parseAudit(await engineJson(ENGINE_API.settings.audit, { json: auditBody(settings) }));

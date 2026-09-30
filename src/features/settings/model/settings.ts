@@ -22,8 +22,15 @@ export type SettingsSectionId =
   | "appearance"
   | "keybindings"
   | "chat"
+  | "voice"
   | "providers"
   | "skills"
+  | "guards"
+  | "rules"
+  | "account"
+  | "connectors"
+  | "companies"
+  | "team"
   | "inbox"
   | "worktrees"
   | "archive";
@@ -82,6 +89,14 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
       "transcript composer prompt message diff review layout format save editor",
   },
   {
+    id: "voice",
+    group: "agents",
+    label: "Voice",
+    description:
+      "The speech model the Incord engine uses for the chat box's microphone, and how dictation behaves.",
+    keywords: "voice microphone mic dictation speech talk transcribe model download language",
+  },
+  {
     id: "providers",
     group: "agents",
     label: "Providers",
@@ -97,6 +112,59 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     description:
       "Discover and manage file skills from project, personal, and harness folders.",
     keywords: "skill instructions prompt",
+  },
+  {
+    id: "guards",
+    group: "agents",
+    label: "Guards",
+    description:
+      "Checks every risky action an agent attempts before it runs: strict, or allowed without asking.",
+    keywords:
+      "guard enforcement autopilot strict allow block git push delete deploy sudo safety",
+  },
+  {
+    id: "rules",
+    group: "agents",
+    label: "Rules",
+    description:
+      "The working rules Incord delivers to every agent, and when each one is sent.",
+    keywords: "rule global directive instruction always pinned action incord memory",
+  },
+  {
+    id: "account",
+    group: "workspace",
+    label: "Account",
+    description:
+      "Cloud sync to your Incord account, the MCP connector other apps use, the memory engine, and the embedding model.",
+    keywords:
+      "account incord cloud sync link unlink sign out connector mcp url engine status health embedding embed model pace backlog",
+  },
+  {
+    id: "connectors",
+    group: "workspace",
+    label: "Connectors",
+    description:
+      "Sign in once to a database, mailbox, GitHub, X or LinkedIn. Companies use connectors to fill their memory; agents to reach the account.",
+    keywords:
+      "connector connectors data source ingest ingestion database sqlite postgres mysql email gmail imap github x twitter linkedin login sign in live sync",
+  },
+  {
+    id: "companies",
+    group: "workspace",
+    label: "Companies",
+    description:
+      "Create companies and their departments, each with its own memory, and choose the connectors that fill it.",
+    keywords:
+      "company companies department departments organisation organization business memory connectors used",
+  },
+  {
+    id: "team",
+    group: "workspace",
+    label: "Team",
+    description:
+      "Create and join teams, manage members, keys and folder sync, and this device's owner key.",
+    keywords:
+      "team create join invite member role owner key device node sync pair share folder p2p peer crew merge",
   },
   {
     id: "inbox",
@@ -333,13 +401,13 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     id: "empty-session-games",
     section: "chat",
     label: "Empty session games",
-    keywords: "pacman snake arcade grid fun",
+    keywords: "pacman snake chess blocks falling arcade grid fun",
   },
   {
     id: "agent-clis",
     section: "providers",
     label: "Agent CLIs",
-    keywords: "codex opencode cursor grok pi omp fx hermes antigravity binary path",
+    keywords: "codex incode incord opencode cursor grok pi omp fx hermes antigravity binary path",
   },
   {
     id: "provider-accounts",

@@ -1,0 +1,81 @@
+/*
+ * The owner's voice choices, kept on this machine: which language to expect,
+ * and whether a last spoken "send" sends the message.
+ */
+
+const LANGUAGE_KEY = "watchman.voice.language";
+const SPOKEN_SEND_KEY = "watchman.voice.spokenSend";
+const AUTO_SEND_KEY = "watchman.voice.autoSendMs";
+
+/** Hands-free sends the message once the speaker has been quiet this long. */
+export const AUTO_SEND_CHOICES = [
+  { value: "1500", label: "1.5 seconds" },
+  { value: "2000", label: "2 seconds" },
+  { value: "3000", label: "3 seconds" },
+] as const;
+const CHANGE_EVENT = "watchman:voice-preferences";
+
+export interface VoicePreferences {
+  /** A BCP-47 tag, or "" for the system's language. */
+  language: string;
+  spokenSend: boolean;
+  /** Hands-free: how long a pause sends the message. */
+  autoSendMs: number;
+}
+
+function read(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function write(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Storage unavailable: the choice lasts for this run only.
+  }
+  window.dispatchEvent(new Event(CHANGE_EVENT));
+}
+
+export function loadVoicePreferences(): VoicePreferences {
+  return {
+    language: read(LANGUAGE_KEY) ?? "",
+    spokenSend: read(SPOKEN_SEND_KEY) !== "false",
+    autoSendMs: AUTO_SEND_CHOICES.some((c) => c.value === read(AUTO_SEND_KEY))
+      ? Number(read(AUTO_SEND_KEY))
+      : 2000,
+  };
+}
+
+export const saveVoiceLanguage = (language: string) => write(LANGUAGE_KEY, language);
+export const saveSpokenSend = (on: boolean) => write(SPOKEN_SEND_KEY, String(on));
+export const saveAutoSendMs = (ms: string) => write(AUTO_SEND_KEY, ms);
+
+/** The language the model is told: the owner's choice, else the system's. */
+export const dictationLanguage = () =>
+  loadVoicePreferences().language || (typeof navigator !== "undefined" ? navigator.language : "") || "en";
+
+export function subscribeVoicePreferences(listener: () => void) {
+  window.addEventListener(CHANGE_EVENT, listener);
+  return () => window.removeEventListener(CHANGE_EVENT, listener);
+}
+
+/** Languages offered in Settings; any other system language still works through "System". */
+export const VOICE_LANGUAGES = [
+  { value: "", label: "System language" },
+  { value: "en", label: "English" },
+  { value: "hi", label: "Hindi" },
+  { value: "es", label: "Spanish" },
+  { value: "fr", label: "French" },
+  { value: "de", label: "German" },
+  { value: "pt", label: "Portuguese" },
+  { value: "it", label: "Italian" },
+  { value: "ja", label: "Japanese" },
+  { value: "zh", label: "Chinese" },
+  { value: "ko", label: "Korean" },
+  { value: "ar", label: "Arabic" },
+  { value: "ru", label: "Russian" },
+] as const;

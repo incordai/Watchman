@@ -166,9 +166,9 @@ describe("model picker", () => {
     const modelFlyout = container.querySelector<HTMLElement>(
       '[role="dialog"][aria-label="Models"]',
     )!;
-    expect(modelFlyout.style.height).toBe("404px");
-    expect(modelFlyout.dataset.minHeight).toBe("406");
-    expect(modelFlyout.dataset.maxHeight).toBe("406");
+    expect(modelFlyout.style.height).toBe("440px");
+    expect(modelFlyout.dataset.minHeight).toBe("442");
+    expect(modelFlyout.dataset.maxHeight).toBe("442");
     expect(
       container.querySelector('[role="tablist"][aria-orientation="vertical"]'),
     ).not.toBeNull();
@@ -557,12 +557,12 @@ describe("model picker", () => {
     );
 
     const variantPill = container.querySelector<HTMLButtonElement>(
-      'button[aria-label="Variant: High"]',
+      'button[aria-label="Effort: High"]',
     )!;
     expect(variantPill.textContent).toBe("High");
     act(() => variantPill.click());
     expect(
-      container.querySelector('[role="menu"][aria-label="Variant"]'),
+      container.querySelector('[role="menu"][aria-label="Effort"]'),
     ).not.toBeNull();
   });
 
@@ -603,7 +603,7 @@ describe("model picker", () => {
       );
 
       const effortPill = container.querySelector<HTMLButtonElement>(
-        'button[aria-label="Thinking: Extra High"]',
+        'button[aria-label="Effort: Extra High"]',
       )!;
       expect(effortPill.textContent).toBe("Extra High");
       expect(effortPill.querySelectorAll("svg")).toHaveLength(2);
@@ -698,16 +698,16 @@ describe("model picker", () => {
       container.querySelector('button[aria-label="Service Tier: Standard"]'),
     ).toBeNull();
     const effortPill = container.querySelector<HTMLButtonElement>(
-      'button[aria-label="Reasoning: High"]',
+      'button[aria-label="Effort: High"]',
     )!;
     act(() => effortPill.click());
 
     const menu = container.querySelector<HTMLElement>(
-      '[role="menu"][aria-label="Reasoning and Service Tier"]',
+      '[role="menu"][aria-label="Effort and Service Tier"]',
     )!;
     expect(menu.querySelector('[role="separator"]')).not.toBeNull();
     expect(
-      menu.querySelector('[role="group"][aria-label="Reasoning"]'),
+      menu.querySelector('[role="group"][aria-label="Effort"]'),
     ).not.toBeNull();
     const serviceTierGroup = menu.querySelector<HTMLElement>(
       '[role="group"][aria-label="Service Tier"]',

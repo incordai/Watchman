@@ -5,6 +5,16 @@ import {
   type ConfigurableBinaryProvider,
 } from "../../../features/providers/model/providerBinaryPaths";
 
+/**
+ * What `harness_spawn`/`harness_exec` may launch: a provider's configured
+ * binary, or the `agy` CLI (Antigravity's chat print mode, `harness.rs`
+ * `resolve_agy_cli`), which has no path override of its own.
+ */
+type SpawnBinaryProvider = ConfigurableBinaryProvider | "agy";
+
+const binaryPathFor = (provider: SpawnBinaryProvider) =>
+  provider === "agy" ? undefined : runtimeProviderBinaryPath(provider);
+
 type LinePayload = { sessionId: string; line: string };
 type ExitPayload = { sessionId: string; code: number | null; pid?: number };
 type SsePayload = { sessionId: string; data: string };
@@ -243,13 +253,11 @@ export async function spawnChild(
   args: string[],
   cwd: string,
   account?: { provider: "claude" | "codex"; id: string },
-  binaryProvider?: ConfigurableBinaryProvider,
+  binaryProvider?: SpawnBinaryProvider,
 ): Promise<void> {
   livePid.delete(sessionId);
   pendingExit.delete(sessionId);
-  const binaryPath = binaryProvider
-    ? runtimeProviderBinaryPath(binaryProvider)
-    : undefined;
+  const binaryPath = binaryProvider ? binaryPathFor(binaryProvider) : undefined;
   const pid = await invoke<number>("harness_spawn", {
     sessionId,
     command,
@@ -312,6 +320,7 @@ async function resolveHarnessBinary(
   const command: Record<ConfigurableBinaryProvider, string> = {
     claude: "harness_resolve_claude",
     codex: "harness_resolve_codex",
+    incode: "harness_resolve_incode",
     cursor: "harness_resolve_cursor",
     grok: "harness_resolve_grok",
     opencode: "harness_resolve_opencode",
@@ -378,6 +387,12 @@ export function resolveHermesBinary(
   return resolveHarnessBinary("hermes", binaryPath);
 }
 
+export function resolveIncodeBinary(
+  binaryPath?: string | null,
+): Promise<{ path: string }> {
+  return resolveHarnessBinary("incode", binaryPath);
+}
+
 export function resolveAntigravityBinary(
   binaryPath?: string | null,
 ): Promise<{ path: string; args: string[] }> {
@@ -385,6 +400,11 @@ export function resolveAntigravityBinary(
     path: string;
     args: string[];
   }>;
+}
+
+/** The `agy` CLI, for one-shot chat replies; see `harness_resolve_agy`. */
+export function resolveAgyCliBinary(): Promise<{ path: string }> {
+  return invoke("harness_resolve_agy");
 }
 
 export function freeHarnessPort(): Promise<number> {
@@ -424,6 +444,23 @@ export function inspectHarnessBinary(
   provider: ConfigurableBinaryProvider,
   binaryPath?: string | null,
 ): Promise<HarnessBinaryInspection> {
+  const configured =
+    binaryPath === undefined ? runtimeProviderBinaryPath(provider) : binaryPath?.trim();
+  if (provider === "antigravity" && !configured) {
+    // Without the ACP server (always so on Windows) sessions run on the `agy`
+    // CLI, so that is the binary to show.
+    return resolveHarnessBinary(provider, binaryPath).then(
+      (resolved) => ({ path: resolved.path, version: "ACP server" }),
+      (acpError: unknown) =>
+        resolveAgyCliBinary().then(
+          async ({ path }) => {
+            const version = (await execChild(path, ["--version"], undefined, "agy")).trim();
+            return { path, version: `agy CLI ${version}` };
+          },
+          () => Promise.reject(acpError),
+        ),
+    );
+  }
   return resolveHarnessBinary(provider, binaryPath).then(async (resolved) => {
     if (provider === "antigravity") {
       return { path: resolved.path, version: "ACP server" };
@@ -454,12 +491,12 @@ export function execChild(
   command: string,
   args: string[],
   cwd?: string,
-  binaryProvider?: ConfigurableBinaryProvider,
+  binaryProvider?: SpawnBinaryProvider,
   binaryPathOverride?: string | null,
 ): Promise<string> {
   const binaryPath =
     binaryPathOverride === undefined && binaryProvider
-      ? runtimeProviderBinaryPath(binaryProvider)
+      ? binaryPathFor(binaryProvider)
       : binaryPathOverride;
   return invoke("harness_exec", {
     command,

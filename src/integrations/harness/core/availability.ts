@@ -1,6 +1,7 @@
 import type { HarnessId } from "../../../features/sessions/model/session";
 import { HARNESSES } from "../../../features/sessions/model/session";
 import {
+  resolveAgyCliBinary,
   resolveAntigravityBinary,
   resolveClaudeBinary,
   resolveCodexBinary,
@@ -8,6 +9,7 @@ import {
   resolveFxBinary,
   resolveGrokBinary,
   resolveHermesBinary,
+  resolveIncodeBinary,
   resolveOmpBinary,
   resolveOpenCodeBinary,
   resolvePiBinary,
@@ -36,6 +38,7 @@ export {
 const CLI: Record<HarnessId, { name: string; install?: string }> = {
   claude: { name: "Claude Code CLI" },
   codex: { name: "Codex CLI" },
+  incode: { name: "Incord Code CLI (incode)" },
   cursor: { name: "Cursor CLI" },
   grok: {
     name: "Grok Build CLI",
@@ -50,7 +53,7 @@ const CLI: Record<HarnessId, { name: string; install?: string }> = {
     install:
       "Install from hermes-agent.nousresearch.com, then run hermes model",
   },
-  antigravity: { name: "Antigravity ACP server (agy_acp_server.par)" },
+  antigravity: { name: "Antigravity CLI (agy) or ACP server (agy_acp_server.par)" },
 };
 
 let inflight: Promise<void> | null = null;
@@ -99,6 +102,14 @@ export function probeHarnessAvailability(
       if (id === "codex") {
         try {
           await resolveCodexBinary();
+          return [id, true] as const;
+        } catch {
+          return [id, false] as const;
+        }
+      }
+      if (id === "incode") {
+        try {
+          await resolveIncodeBinary();
           return [id, true] as const;
         } catch {
           return [id, false] as const;
@@ -153,11 +164,17 @@ export function probeHarnessAvailability(
         }
       }
       if (id === "antigravity") {
+        // The ACP server where it exists, else the `agy` CLI (Windows has only that).
         try {
           await resolveAntigravityBinary();
           return [id, true] as const;
         } catch {
-          return [id, false] as const;
+          try {
+            await resolveAgyCliBinary();
+            return [id, true] as const;
+          } catch {
+            return [id, false] as const;
+          }
         }
       }
       return [id, false] as const;

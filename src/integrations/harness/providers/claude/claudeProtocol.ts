@@ -114,8 +114,9 @@ export function runtimeModeToPermission(
   switch (mode) {
     case "auto-accept-edits":
       return "acceptEdits";
-    case "auto":
-      return "auto";
+    // AUTO IS DECIDED BY THE INCORD PROXY, not Claude's own classifier: the CLI
+    // asks as it does in `default`, and Watchman hands every request to the
+    // proxy (see features/sessions/model/proxyReviewer).
     case "full-access":
       return "bypassPermissions";
     default:

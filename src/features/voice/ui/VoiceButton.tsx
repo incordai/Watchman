@@ -1,0 +1,261 @@
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { ChevronDown, LoaderCircle, Mic } from "../../../shared/ui/icons";
+import { Popover } from "../../../shared/ui/Popover";
+import { Switch } from "../../memory/ui/Switch";
+import { Dictation, spokenSend, type DictationState } from "../model/dictation";
+import { languageCode } from "../model/voiceEngine";
+import {
+  AUTO_SEND_CHOICES,
+  dictationLanguage,
+  loadVoicePreferences,
+  saveAutoSendMs,
+  saveSpokenSend,
+  subscribeVoicePreferences,
+} from "../model/voicePreferences";
+import { clearError, reportError } from "../../notifications/model/errorNotices";
+import { useVoiceStatus } from "./useVoiceStatus";
+import { VoiceWaves } from "./VoiceWaves";
+
+const prefsSnapshot = () => JSON.stringify(loadVoicePreferences());
+
+/**
+ * Voice in the chat box, in two parts, as Claude's web composer has them:
+ *
+ * - the MICROPHONE dictates — what you say is written into the message, and a
+ *   last spoken "send" sends it;
+ * - the WAVES are hands-free Auto — it keeps listening, writes as you speak,
+ *   and sends by itself once you have been quiet for a moment. The chevron
+ *   beside it holds the Auto options.
+ *
+ * The Incord engine does the listening, so both wait until it has a voice
+ * model, and say what is missing when it has not.
+ */
+export function VoiceButton({
+  onText,
+  onSend,
+  disabled = false,
+}: {
+  onText: (text: string) => void;
+  onSend?: () => void;
+  disabled?: boolean;
+}) {
+  const status = useVoiceStatus();
+  const prefs = JSON.parse(
+    useSyncExternalStore(subscribeVoicePreferences, prefsSnapshot, prefsSnapshot),
+  ) as ReturnType<typeof loadVoicePreferences>;
+  const [state, setState] = useState<DictationState>("idle");
+  const [auto, setAuto] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuAnchor = useRef<HTMLSpanElement>(null);
+
+  const handlers = useRef({ onText, onSend });
+  handlers.current = { onText, onSend };
+  const autoRef = useRef(false);
+  autoRef.current = auto;
+
+  // Hands-free: send once the speaker has been quiet for the chosen pause, and
+  // never while they are still talking.
+  const sendTimer = useRef<number | null>(null);
+  const unsent = useRef(false);
+  const speaking = useRef(false);
+  const cancelSend = () => {
+    if (sendTimer.current !== null) window.clearTimeout(sendTimer.current);
+    sendTimer.current = null;
+  };
+  const armSend = () => {
+    cancelSend();
+    if (!autoRef.current || !unsent.current || speaking.current) return;
+    sendTimer.current = window.setTimeout(() => {
+      sendTimer.current = null;
+      unsent.current = false;
+      handlers.current.onSend?.();
+    }, loadVoicePreferences().autoSendMs);
+  };
+
+  const dictation = useRef<Dictation | null>(null);
+  if (!dictation.current) {
+    dictation.current = new Dictation(
+      {
+        onText: (text) => {
+          clearError("voice:dictation");
+          const spoken = loadVoicePreferences().spokenSend ? spokenSend(text) : { text, send: false };
+          if (spoken.text) {
+            handlers.current.onText(spoken.text);
+            unsent.current = true;
+          }
+          if (spoken.send) {
+            cancelSend();
+            unsent.current = false;
+            if (!autoRef.current) dictation.current?.stop();
+            handlers.current.onSend?.();
+            return;
+          }
+          armSend();
+        },
+        onState: setState,
+        onError: (message) => {
+          cancelSend();
+          setAuto(false);
+          reportError("voice:dictation", "Dictation stopped", message);
+        },
+        onSpeaking: (now) => {
+          speaking.current = now;
+          if (now) cancelSend();
+          else armSend();
+        },
+      },
+      () => languageCode(dictationLanguage()),
+    );
+  }
+
+  useEffect(
+    () => () => {
+      cancelSend();
+      dictation.current?.abort();
+    },
+    [],
+  );
+
+  const ready = status?.available === true && status.installed;
+  const unavailable = !status
+    ? "Checking voice…"
+    : !status.available
+      ? "Voice needs the Incord engine's voice support, which isn't installed yet."
+      : !status.installed
+        ? "Get the voice model in Settings › Voice to talk to the chat."
+        : null;
+  const listening = state !== "idle";
+  // Without a model the buttons still look and move like themselves; a press
+  // says what is missing, in a notification card, instead of doing nothing.
+  const explained = () => {
+    if (ready) return false;
+    reportError("voice:unavailable", "Voice isn't available", unavailable ?? "");
+    return true;
+  };
+  useEffect(() => {
+    if (ready) clearError("voice:unavailable");
+  }, [ready]);
+
+  const startDictation = () => {
+    setAuto(false);
+    unsent.current = false;
+    dictation.current?.start();
+  };
+  const toggleMic = () => {
+    if (listening && !auto) {
+      cancelSend();
+      dictation.current?.stop();
+    } else if (!explained()) startDictation();
+  };
+  const toggleAuto = () => {
+    if (auto) {
+      cancelSend();
+      setAuto(false);
+      dictation.current?.stop();
+      return;
+    }
+    if (explained()) return;
+    unsent.current = false;
+    setAuto(true);
+    dictation.current?.start();
+  };
+
+  const micLabel = listening && !auto ? "Stop dictating" : (unavailable ?? "Dictate (say “send” to send)");
+  const autoLabel = auto ? "Stop hands-free" : (unavailable ?? "Hands-free: talk, and it sends when you pause");
+
+  return (
+    <span className="relative flex items-center gap-0.5">
+      {state === "transcribing" ? (
+        <span
+          role="status"
+          className="pointer-events-none absolute right-full mr-2 max-w-[40vw] truncate whitespace-nowrap text-[11px] text-content/45"
+        >
+          Writing what you said…
+        </span>
+      ) : null}
+
+      <button
+        type="button"
+        aria-label={micLabel}
+        title={micLabel}
+        aria-pressed={listening && !auto}
+        disabled={disabled}
+        onClick={toggleMic}
+        className={`grid size-7 shrink-0 place-items-center rounded-md transition-colors disabled:cursor-default disabled:opacity-50 ${
+          listening && !auto ? "text-amber-400" : "text-content hover:bg-content/10"
+        }`}
+      >
+        {state === "transcribing" && !auto ? (
+          <LoaderCircle className="size-4 animate-spin" />
+        ) : (
+          <Mic className={`size-[18px]${listening && !auto ? "animate-pulse" : ""}`} strokeWidth={2} />
+        )}
+      </button>
+
+      <span ref={menuAnchor} className="flex shrink-0 items-center">
+        <button
+          type="button"
+          aria-label={autoLabel}
+          title={autoLabel}
+          aria-pressed={auto}
+          disabled={disabled && !auto}
+          onClick={toggleAuto}
+          className={`group grid h-7 w-7 place-items-center rounded-l-md transition-colors disabled:cursor-default disabled:opacity-50 ${
+            auto ? "text-accent" : "text-content hover:bg-content/10"
+          }`}
+        >
+          <VoiceWaves moving={auto} className="size-[18px]" />
+        </button>
+        <button
+          type="button"
+          aria-label="Hands-free options"
+          title="Hands-free options"
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
+          onClick={() => setMenuOpen((open) => !open)}
+          className="grid h-6.5 w-4 place-items-center rounded-r-md text-content/70 transition-colors hover:bg-content/10 hover:text-content"
+        >
+          <ChevronDown className="size-3" strokeWidth={2} />
+        </button>
+      </span>
+
+      {menuOpen ? (
+        <Popover
+          anchor={menuAnchor}
+          side="top"
+          align="end"
+          gap={6}
+          width={260}
+          role="menu"
+          aria-label="Hands-free options"
+          onDismiss={() => setMenuOpen(false)}
+          className="p-1"
+        >
+          <div className="px-2 pt-1.5 pb-1 text-[11px] font-medium text-content/45">Auto sends after a pause of</div>
+          {AUTO_SEND_CHOICES.map((choice) => {
+            const selected = Number(choice.value) === prefs.autoSendMs;
+            return (
+              <button
+                key={choice.value}
+                type="button"
+                role="menuitemradio"
+                aria-checked={selected}
+                onClick={() => saveAutoSendMs(choice.value)}
+                className={`flex h-8 w-full items-center rounded-lg px-2 text-left text-[12.5px] ${
+                  selected ? "bg-selection text-content" : "text-content/75 hover:bg-content/5 hover:text-content"
+                }`}
+              >
+                {choice.label}
+              </button>
+            );
+          })}
+          <div className="my-1 border-t border-stroke" />
+          <div className="flex items-center gap-3 px-2 py-1.5">
+            <span className="min-w-0 flex-1 text-[12.5px] text-content/75">Say “send” to send</span>
+            <Switch label="Say send to send" on={prefs.spokenSend} onChange={saveSpokenSend} />
+          </div>
+        </Popover>
+      ) : null}
+    </span>
+  );
+}

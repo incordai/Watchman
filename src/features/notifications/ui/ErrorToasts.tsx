@@ -1,0 +1,71 @@
+import { useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
+import { LAYER } from "../../../shared/lib/layers";
+import { AlertCircle, X } from "../../../shared/ui/icons";
+import {
+  dismissError,
+  loadErrorNotices,
+  subscribeErrorNotices,
+  type ErrorNotice,
+} from "../model/errorNotices";
+
+/** More than this is noise; the rest wait until one is closed or clears. */
+const MAX_SHOWN = 4;
+
+/**
+ * Every error the app's pages hit, as notification cards in the bottom-left
+ * corner — the approvals and reminders hold the top-right, Incord's decision
+ * cards the bottom-right. A card goes by itself once the failing thing works.
+ */
+export function ErrorToasts() {
+  const notices = useSyncExternalStore(subscribeErrorNotices, loadErrorNotices, loadErrorNotices);
+  if (notices.length === 0) return null;
+
+  return createPortal(
+    <div
+      aria-live="polite"
+      style={{ zIndex: LAYER.toast }}
+      className="pointer-events-none fixed bottom-3 left-3 flex w-[min(360px,calc(100vw-24px))] flex-col-reverse gap-2"
+    >
+      {notices.slice(0, MAX_SHOWN).map((notice) => (
+        <ErrorToast key={notice.key} notice={notice} />
+      ))}
+    </div>,
+    document.body,
+  );
+}
+
+function ErrorToast({ notice }: { notice: ErrorNotice }) {
+  return (
+    <article
+      role="alert"
+      className="approval-toast pointer-events-auto overflow-hidden rounded-xl border border-red-400/25 bg-background-base/95 shadow-xl backdrop-blur-xl"
+    >
+      <div className="flex items-start gap-2.5 px-3.5 py-3">
+        <AlertCircle className="mt-0.5 size-4 shrink-0 text-red-400" strokeWidth={1.75} />
+        <div className="min-w-0 flex-1">
+          <p className="text-[13px] font-semibold leading-snug text-content">
+            {notice.title}
+            {notice.count > 1 ? (
+              <span className="ml-1.5 text-[11px] font-normal tabular-nums text-content/40">×{notice.count}</span>
+            ) : null}
+          </p>
+          {notice.detail ? (
+            <p className="mt-1 line-clamp-3 break-words text-[12px] leading-relaxed text-content/60 select-text">
+              {notice.detail}
+            </p>
+          ) : null}
+        </div>
+        <button
+          type="button"
+          aria-label="Close"
+          title="Close"
+          onClick={() => dismissError(notice.key)}
+          className="grid size-5 shrink-0 place-items-center rounded text-content/45 hover:bg-content/10 hover:text-content"
+        >
+          <X className="size-3.5" />
+        </button>
+      </div>
+    </article>
+  );
+}

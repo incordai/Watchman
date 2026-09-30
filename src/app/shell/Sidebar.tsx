@@ -3,6 +3,8 @@ import { OrchestrationSidebarAgents } from "../../features/orchestration/ui/Orch
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   Archive,
+  Brain,
+  Globe,
   Chatting,
   Check,
   ChevronDown,
@@ -17,6 +19,7 @@ import {
   GitPullRequest,
   Inbox,
   ListFilter,
+  MessageSquare,
   PanelLeft,
   Pin,
   Plus,
@@ -151,6 +154,7 @@ import { SessionsEmpty } from "../../features/sessions/ui/SessionsEmpty";
 import { SidebarUpdateFooter } from "./SidebarUpdate";
 import { SourceControl } from "../../features/source-control/ui/SourceControl";
 import { GithubStarPrompt } from "./GithubStarPrompt";
+import type { SpaceSelection } from "../../features/spaces/model/spaces";
 
 const MIN_WIDTH = 260;
 const MAX_WIDTH = 560;
@@ -262,11 +266,22 @@ type Props = {
   onOpenInboxItem?: (item: LinkedWorkItem, sessionId: string) => void;
   onOpenNotes?: () => void;
   onOpenAutomations?: () => void;
+  onOpenMemory?: () => void;
+  onOpenNetwork?: () => void;
+  onOpenChat?: () => void;
   onGoToFile?: () => void;
   searchActive?: boolean;
   inboxActive?: boolean;
   notesActive?: boolean;
   automationsActive?: boolean;
+  memoryActive?: boolean;
+  networkActive?: boolean;
+  chatActive?: boolean;
+  /** The agent, company or department whose chat is open, if any. */
+  spaceSelection?: SpaceSelection | null;
+  onOpenSpace?: (selection: SpaceSelection) => void;
+  onManageCompanies?: () => void;
+  onOpenConnectors?: () => void;
   notesEnabled?: boolean;
   onToggleProjectRail?: () => void;
   projectRailOpen?: boolean;
@@ -348,11 +363,21 @@ function SidebarComponent({
   onOpenInboxItem,
   onOpenNotes,
   onOpenAutomations,
+  onOpenMemory,
+  onOpenNetwork,
+  onOpenChat,
   onGoToFile,
   searchActive = false,
   inboxActive = false,
   notesActive = false,
   automationsActive = false,
+  memoryActive = false,
+  networkActive = false,
+  chatActive = false,
+  spaceSelection = null,
+  onOpenSpace,
+  onManageCompanies,
+  onOpenConnectors,
   notesEnabled = true,
   onToggleProjectRail,
   projectRailOpen = true,
@@ -589,6 +614,10 @@ function SidebarComponent({
     !inboxActive &&
     !notesActive &&
     !automationsActive &&
+    !memoryActive &&
+    !networkActive &&
+    !chatActive &&
+    !spaceSelection &&
     !settingsOpen &&
     inProject;
   const sidebarVisible = open && sidebarAvailable;
@@ -1431,10 +1460,16 @@ function SidebarComponent({
               onOpenNotificationSettings={onOpenNotificationSettings}
               onOpenNotes={notesEnabled ? onOpenNotes : undefined}
               onOpenAutomations={onOpenAutomations}
+              onOpenMemory={onOpenMemory}
+              onOpenNetwork={onOpenNetwork}
+              onOpenChat={onOpenChat}
               searchActive={searchActive}
               inboxActive={inboxActive}
               notesActive={notesActive}
               automationsActive={automationsActive}
+              memoryActive={memoryActive}
+              networkActive={networkActive}
+              chatActive={chatActive}
               inboxUnseen={inboxUnseen}
             />
           ) : null}
@@ -1933,6 +1968,13 @@ function SidebarComponent({
           notesActive={notesActive}
           onOpenAutomations={onOpenAutomations}
           automationsActive={automationsActive}
+          onOpenMemory={onOpenMemory}
+          memoryActive={memoryActive}
+          onOpenNetwork={onOpenNetwork}
+          networkActive={networkActive}
+          onOpenChat={onOpenChat}
+          chatActive={chatActive}
+          spaceActive={spaceSelection !== null}
           onOpenSettings={onOpenSettings}
           onTogglePanel={onToggleProjectRail}
           onLeaveActive={onGoBack}
@@ -1962,6 +2004,16 @@ function SidebarComponent({
           notesActive={notesActive}
           onOpenAutomations={onOpenAutomations}
           automationsActive={automationsActive}
+          onOpenMemory={onOpenMemory}
+          memoryActive={memoryActive}
+          onOpenNetwork={onOpenNetwork}
+          networkActive={networkActive}
+          onOpenChat={onOpenChat}
+          chatActive={chatActive}
+          spaceSelection={spaceSelection}
+          onOpenSpace={onOpenSpace}
+          onManageCompanies={onManageCompanies}
+          onOpenConnectors={onOpenConnectors}
           onTogglePanel={onToggleProjectRail}
           onSelectProject={onSelectProject}
           onOpenProject={onOpenProject}
@@ -2038,10 +2090,16 @@ function SidebarProjectPicker({
   onOpenNotificationSettings,
   onOpenNotes,
   onOpenAutomations,
+  onOpenMemory,
+  onOpenNetwork,
+  onOpenChat,
   searchActive = false,
   inboxActive = false,
   notesActive = false,
   automationsActive = false,
+  memoryActive = false,
+  networkActive = false,
+  chatActive = false,
   inboxUnseen = false,
 }: {
   cwd: string;
@@ -2056,10 +2114,16 @@ function SidebarProjectPicker({
   onOpenNotificationSettings?: (projectPath?: string) => void;
   onOpenNotes?: () => void;
   onOpenAutomations?: () => void;
+  onOpenMemory?: () => void;
+  onOpenNetwork?: () => void;
+  onOpenChat?: () => void;
   searchActive?: boolean;
   inboxActive?: boolean;
   notesActive?: boolean;
   automationsActive?: boolean;
+  memoryActive?: boolean;
+  networkActive?: boolean;
+  chatActive?: boolean;
   inboxUnseen?: boolean;
 }) {
   const [inboxMenu, setInboxMenu] = useState<{ x: number; y: number } | null>(
@@ -2134,6 +2198,25 @@ function SidebarProjectPicker({
             <Zap className="size-3.5" strokeWidth={1.75} />
           </IconButton>
         ) : null}
+        {onOpenMemory ? (
+          <IconButton
+            label="Memory"
+            active={memoryActive}
+            onClick={onOpenMemory}
+          >
+            <Brain className="size-3.5" strokeWidth={1.75} />
+          </IconButton>
+        ) : null}
+        {onOpenNetwork ? (
+          <IconButton label="Network" active={networkActive} onClick={onOpenNetwork}>
+            <Globe className="size-3.5" strokeWidth={1.75} />
+          </IconButton>
+        ) : null}
+        {onOpenChat ? (
+          <IconButton label="Chat" active={chatActive} onClick={onOpenChat}>
+            <MessageSquare className="size-3.5" strokeWidth={1.75} />
+          </IconButton>
+        ) : null}
       </div>
       {inboxMenu ? (
         <InboxNotificationMenu
@@ -2173,6 +2256,13 @@ function CompactProjectRail({
   notesActive,
   onOpenAutomations,
   automationsActive,
+  onOpenMemory,
+  memoryActive,
+  onOpenNetwork,
+  onOpenChat,
+  networkActive,
+  chatActive,
+  spaceActive = false,
   onOpenSettings,
   onTogglePanel,
   onLeaveActive,
@@ -2200,6 +2290,13 @@ function CompactProjectRail({
   notesActive: boolean;
   onOpenAutomations?: () => void;
   automationsActive: boolean;
+  onOpenMemory?: () => void;
+  memoryActive: boolean;
+  onOpenNetwork?: () => void;
+  onOpenChat?: () => void;
+  networkActive: boolean;
+  chatActive: boolean;
+  spaceActive?: boolean;
   onOpenSettings?: () => void;
   onTogglePanel?: () => void;
   onLeaveActive?: () => void;
@@ -2212,7 +2309,14 @@ function CompactProjectRail({
   const action = (active: boolean, open?: () => void) =>
     active && onLeaveActive ? onLeaveActive : open;
   const workspaceActive =
-    !searchActive && !inboxActive && !notesActive && !automationsActive;
+    !searchActive &&
+    !inboxActive &&
+    !notesActive &&
+    !automationsActive &&
+    !memoryActive &&
+    !networkActive &&
+    !chatActive &&
+    !spaceActive;
   const openWorkspaceTab = (nextTab: SidebarTab) => {
     if (!workspaceActive) onLeaveActive?.();
     onTabChange(nextTab);
@@ -2311,6 +2415,30 @@ function CompactProjectRail({
           active={automationsActive}
           onClick={action(automationsActive, onOpenAutomations)}
         />
+        {onOpenMemory ? (
+          <CompactRailAction
+            label="Memory"
+            icon={Brain}
+            active={memoryActive}
+            onClick={action(memoryActive, onOpenMemory)}
+          />
+        ) : null}
+        {onOpenNetwork ? (
+          <CompactRailAction
+            label="Network"
+            icon={Globe}
+            active={networkActive}
+            onClick={action(networkActive, onOpenNetwork)}
+          />
+        ) : null}
+        {onOpenChat ? (
+          <CompactRailAction
+            label="Chat"
+            icon={MessageSquare}
+            active={chatActive}
+            onClick={action(chatActive, onOpenChat)}
+          />
+        ) : null}
       </div>
       <div className="min-h-2 flex-1" />
       <div className="flex w-full flex-col items-center gap-1 py-1.5">

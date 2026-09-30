@@ -45,10 +45,10 @@ describe("runtimeModeToCodexConfig", () => {
     });
   });
 
-  it("maps auto to workspace-write with auto_review", () => {
+  it("maps auto to workspace-write with requests coming to Watchman for the proxy", () => {
     expect(runtimeModeToCodexConfig("auto")).toMatchObject({
       approvalPolicy: "on-request",
-      approvalsReviewer: "auto_review",
+      approvalsReviewer: "user",
       sandboxPolicy: { type: "workspaceWrite" },
     });
   });
@@ -186,7 +186,8 @@ describe("buildThreadStartParams / buildTurnStartParams", () => {
         }),
       ).toMatchObject({
         approvalPolicy: "never",
-        approvalsReviewer: runtimeMode === "auto" ? "auto_review" : "user",
+        // Every mode's requests come to Watchman; Auto's are answered by the Incord proxy.
+        approvalsReviewer: "user",
         sandboxPolicy: { type: "readOnly" },
       });
     },
