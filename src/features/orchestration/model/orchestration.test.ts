@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   Orchestrator,
+  orchestrationAgentId,
   orchestrationPathKey,
   scopesOverlap,
   visibleUserPrompt,
@@ -128,6 +129,22 @@ describe("worker assignment prompts", () => {
       "Git finalization remains the lead's responsibility",
     );
     expect(visibleUserPrompt(sent)).toBe("Review the branch.");
+  });
+
+  it("tells each worker how to sign what it saves to memory, as a sub-agent of its run", () => {
+    const agentId = orchestrationAgentId("lead-1", "task-7");
+    expect(agentId).toBe("watchman/orch-lead-1/task-7");
+    expect(orchestrationAgentId("lead-1")).toBe("watchman/orch-lead-1");
+    const sent = workerTurnPrompt("Fix the parser.", ["src/parse.ts"], undefined, {
+      agentId,
+      sessionId: "worker-session-3",
+      taskId: "plan-2",
+    });
+    expect(sent).toContain('agent_id "watchman/orch-lead-1/task-7"');
+    expect(sent).toContain('session_id "worker-session-3"');
+    expect(sent).toContain('task_id "plan-2"');
+    // It rides in the hidden envelope, not in what the transcript shows.
+    expect(visibleUserPrompt(sent)).toBe("Fix the parser.");
   });
 });
 

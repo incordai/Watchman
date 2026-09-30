@@ -240,7 +240,7 @@ export function validateProposedTasks(
  * so a plan is checked against it before any work is assigned.
  */
 export const LEAD_MEMORY_RULES =
-  "Memory is the project's source of truth. Before you split the work, check the request against the project memory below: the last saved session, earlier decisions, the owner's brief and roadmap, and the auditor's open findings. If the request conflicts with them or is already done, say so in the summary instead of planning around it. Give each worker the memory it needs in its task prompt. For more, use the memory tools (search, topics, the saved sessions); when a decision is genuinely the owner's, ask through the owner channel (owner_ask), where the owner's proxy may answer; and save every decision and finding with remember as you go, since a session can end at any time.";
+  "Memory is the project's source of truth. Before you split the work, check the request against the project memory below: the last saved session, earlier decisions, the owner's brief and roadmap, and the auditor's open findings. If the request conflicts with them or is already done, say so in the summary instead of planning around it. Give each worker the memory it needs in its task prompt. For more, use the memory tools (search, topics, the saved sessions); when a decision is genuinely the owner's, ask through the owner channel (owner_ask), where the owner's proxy may answer; and save every decision and finding with lesson_write as you go, since a session can end at any time.";
 
 export function orchestrationPlanningPrompt(
   request: string,

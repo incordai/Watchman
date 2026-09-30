@@ -53,6 +53,18 @@ export const ENGINE_API = {
     remove: (id: string) => `/v1/memory/connector-uses/${enc(id)}`,
   },
 
+  /*
+   * Companies, departments and agents: each a project of its own, with an id
+   * the engine mints and its own store (engine `api/projects_api.rs`).
+   *   GET  → { spaces: [{ id, name, kind, parent_id?, created_at_ms, retired_at_ms? }] }  (live ones)
+   *   POST ← { name, kind: "company" | "department" | "agent", parent?: id } → 201 { space: { id, … } }
+   *        A department's parent is its company; an agent's is a company, a department or none.
+   *        Names are unique among live siblings.
+   */
+  registry: {
+    spaces: "/v1/memory/registry/spaces",
+  },
+
   /* Memory: recall, saving turns, and re-filing a conversation. */
   memory: {
     search: "/v1/memory/search",
@@ -60,6 +72,13 @@ export const ENGINE_API = {
     restamp: "/v1/memory/restamp",
     /** ← { kind, text, subject?, cwd? } — one durable fact, filed by `cwd`'s project. */
     remember: "/v1/memory/remember",
+    /**
+     * ← { kind: issue|finding|decision|convention|fact|preference|todo, record: {…the kind's fields},
+     *     agent_id?, session_id?, task_id? (≤128 chars each: who wrote it), cwd? | project? (id or name) }
+     * → { stored, project, … } — one memory item, attributed to the agent or sub-agent that wrote it
+     * (engine `project_stores/tools.rs` `lesson_write`).
+     */
+    lessonWrite: "/v1/memory/lesson_write",
     /** → { handoff: { at, text } | null } — the project's last saved session, as Incord recorded it. */
     handoff: (cwd: string) => `/v1/memory/handoff?cwd=${enc(cwd)}`,
     /** A text's topics in the project `cwd` belongs to. */

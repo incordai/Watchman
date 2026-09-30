@@ -17,24 +17,51 @@ import {
   type SpacesState,
 } from "./spaces";
 import { CONNECTOR_KINDS } from "./connectors";
+import { withMintedIds } from "./spaceRegistry";
 
 const empty: SpacesState = { agents: [], companies: [] };
 
+/** Everything given an engine id, as spaceRegistry does on first use: `m-<Watchman id>`. */
+function registered(state: SpacesState): SpacesState {
+  const ids = new Map<string, string>();
+  const mint = (id: string) => ids.set(id, `m-${id.replace(/[^a-z0-9-]/g, "").slice(0, 40)}`);
+  state.agents.forEach((a) => mint(a.id));
+  state.companies.forEach((c) => {
+    mint(c.id);
+    c.departments.forEach((d) => mint(d.id));
+  });
+  return withMintedIds(state, ids);
+}
+
 describe("agents", () => {
-  it("gives every agent its own memory, keyed by id so a rename keeps it", () => {
+  it("gives every agent its own memory, the engine project its id names, so a rename keeps it", () => {
     const [s1, a] = addAgent(empty, { name: "  Research   bot ", base: "email", instructions: " Be brief. " })!;
     const [s2, b] = addAgent(s1, { name: "Writer", base: "x" })!;
     expect(a.name).toBe("Research bot");
     expect(a.base).toBe("email");
     expect(a.instructions).toBe("Be brief.");
-    const memA = selectionMemory(s2, { kind: "agent", agentId: a.id })!;
-    const memB = selectionMemory(s2, { kind: "agent", agentId: b.id })!;
-    expect(memA.save).toEqual({ space_kind: "agent", space: a.id });
+    const state = registered(s2);
+    const memoryId = state.agents[0]!.memoryId!;
+    const memA = selectionMemory(state, { kind: "agent", agentId: a.id })!;
+    const memB = selectionMemory(state, { kind: "agent", agentId: b.id })!;
+    expect(memA.save).toEqual({ space: memoryId });
     expect(memA.recall).toEqual([memA.save]);
     expect(memA.save).not.toEqual(memB.save);
 
-    const renamed = updateAgent(s2, a.id, { name: "Scout" });
+    const renamed = updateAgent(state, a.id, { name: "Scout" });
     expect(selectionMemory(renamed, { kind: "agent", agentId: a.id })!.save).toEqual(memA.save);
+  });
+
+  it("has no memory to save to until the engine has registered it", () => {
+    const [s, a] = addAgent(empty, { name: "New", base: "email" })!;
+    expect(selectionMemory(s, { kind: "agent", agentId: a.id })).toEqual({ save: null, recall: [] });
+  });
+
+  it("keeps the engine's id across a restart, and drops one that isn't an engine id", () => {
+    const kept = normalizeSpaces({ agents: [{ id: "agent-1", name: "A", base: "email", memoryId: "a-x7k2p9" }] });
+    expect(kept.agents[0]!.memoryId).toBe("a-x7k2p9");
+    const bad = normalizeSpaces({ agents: [{ id: "agent-1", name: "A", base: "email", memoryId: "../Personal" }] });
+    expect(bad.agents[0]!.memoryId).toBeUndefined();
   });
 
   it("ignores a blank rename", () => {
@@ -69,25 +96,34 @@ describe("companies and departments", () => {
     const [s1, co] = addCompany(empty, "Acme")!;
     const [s2, eng] = addDepartment(s1, co.id, "Engineering")!;
     const [s3, ops] = addDepartment(s2, co.id, "Ops")!;
-    return { state: s3, co, eng, ops };
+    return { state: registered(s3), co, eng, ops };
   };
 
-  it("keeps each department's memory apart", () => {
+  it("keeps each department's memory apart, a project of its own", () => {
     const { state, co, eng, ops } = setup();
     const e = selectionMemory(state, { kind: "company", companyId: co.id, departmentId: eng.id })!;
     const o = selectionMemory(state, { kind: "company", companyId: co.id, departmentId: ops.id })!;
-    expect(e.save.space_kind).toBe("company");
-    expect(e.save.space).not.toBe(o.save.space);
+    expect(e.save).toEqual({ space: state.companies[0]!.departments[0]!.memoryId });
+    expect(e.save!.space).not.toBe(o.save!.space);
     expect(e.recall).toEqual([e.save]);
   });
 
   it("lets the company as a whole read itself and every department, while saving to its own part", () => {
     const { state, co } = setup();
     const all = selectionMemory(state, { kind: "company", companyId: co.id, departmentId: null })!;
-    // Keyed by the company's id, like a project, never by its name.
-    expect(all.save).toEqual({ space_kind: "company", space: co.id });
+    // Keyed by the engine's id for the company, never by its name.
+    expect(all.save).toEqual({ space: state.companies[0]!.memoryId });
     expect(all.recall).toHaveLength(3);
     expect(all.recall[0]).toEqual(all.save);
+  });
+
+  it("reads nothing for the company as a whole while any department has no engine id", () => {
+    const [s1, co] = addCompany(registered(empty), "Acme")!;
+    const [s2] = addDepartment(registered(s1), co.id, "New")!;
+    expect(selectionMemory(s2, { kind: "company", companyId: co.id, departmentId: null })).toEqual({
+      save: null,
+      recall: [],
+    });
   });
 
   it("keys a department by id, so renaming it keeps its memory", () => {

@@ -1,6 +1,6 @@
 import { ENGINE_API } from "../../../config/engineApi";
 import { MEMORY_ENGINE_ORIGIN, list, record } from "../../memory/model/memoryEngine";
-import { CHAT_SPACE } from "./chatMemory";
+import { CHAT_SPACE, saveTurns } from "./chatMemory";
 import type { Finding } from "./research";
 
 /*
@@ -16,8 +16,21 @@ import type { Finding } from "./research";
  * research goes on without them.
  */
 
-/** Where research reads from and saves to. */
+/** Where research reads from and saves to: the user's chat memory, or a coding project by its folder. */
 export type ResearchMemory = { kind: "chat" } | { kind: "project"; cwd: string };
+
+/**
+ * Which sub-agent found it, as the engine keeps with a memory item (engine
+ * `lesson_write` `agent_id` / `session_id` / `task_id`, at most 128 characters
+ * each): a research worker is `watchman/research/<n>` of the run `taskId`
+ * names, in the chat or session `sessionId` names.
+ */
+export type FindingAuthor = { agentId: string; sessionId: string; taskId: string };
+
+/** Research findings saved to chat memory go under this, apart from the chats themselves. */
+export const RESEARCH_ID_PREFIX = "wresearch-";
+
+const AUTHOR_CHARS = 128;
 
 const RECALL_HITS = 6;
 const HIT_CHARS = 500;
@@ -87,20 +100,49 @@ export async function topicContext(question: string, cwd: string, signal?: Abort
   return views.filter(Boolean);
 }
 
-/** The saved form of one finding. */
-export function findingMemory(finding: Finding, question: string, target: ResearchMemory) {
+/** A finding's text, as memory keeps it. */
+export function findingText(finding: Finding, question: string): string {
+  return `Web research for "${question.trim().slice(0, 300)}" — ${finding.task}\n${finding.text.trim().slice(0, SAVED_FINDING_CHARS)}`;
+}
+
+/**
+ * One finding as a memory item of kind `finding` (its `issue` field) in the
+ * project `cwd` belongs to, with the sub-agent that found it.
+ */
+export function findingLesson(finding: Finding, question: string, cwd: string, author: FindingAuthor) {
   return {
-    kind: "fact",
-    subject: `Research: ${finding.task}`.slice(0, 200),
-    text: `Web research for "${question.trim().slice(0, 300)}" — ${finding.task}\n${finding.text.trim().slice(0, SAVED_FINDING_CHARS)}`,
-    ...(target.kind === "project" ? { cwd: target.cwd } : {}),
+    kind: "finding",
+    record: { issue: findingText(finding, question) },
+    agent_id: author.agentId.slice(0, AUTHOR_CHARS),
+    session_id: author.sessionId.slice(0, AUTHOR_CHARS),
+    task_id: author.taskId.slice(0, AUTHOR_CHARS),
+    cwd,
   };
 }
 
-/** Save one finding now; a failed task is not a finding and is never saved. */
-export async function saveFinding(finding: Finding, question: string, target: ResearchMemory): Promise<void> {
+/**
+ * Save one finding now; a failed task is not a finding and is never saved.
+ * A project's or agent's finding is a memory item of its own, attributed to
+ * its research worker. The Chat window's memory is the user's chat, not a
+ * project, so there the finding is a turn of its own research conversation.
+ */
+export async function saveFinding(
+  finding: Finding,
+  question: string,
+  target: ResearchMemory,
+  author: FindingAuthor,
+): Promise<void> {
   if (finding.failed || !finding.text.trim()) return;
-  const response = await engine(ENGINE_API.memory.remember, { json: findingMemory(finding, question, target) });
+  if (target.kind === "chat") {
+    const text = `${findingText(finding, question)}\n(found by ${author.agentId})`;
+    await saveTurns(`${RESEARCH_ID_PREFIX}${author.taskId}`, [
+      { id: author.agentId, role: "assistant", text, at: Date.now() },
+    ]);
+    return;
+  }
+  const response = await engine(ENGINE_API.memory.lessonWrite, {
+    json: findingLesson(finding, question, target.cwd, author),
+  });
   if (!response.ok) {
     const said = record(await response.json().catch(() => null)).error;
     throw new Error(typeof said === "string" && said ? said : `memory engine answered ${response.status}`);

@@ -2,7 +2,13 @@ import { runHarnessTextPrompt } from "../../../integrations/harness/core/registr
 import { modelEffortSetting, modelsFor, nativeModelId } from "../../sessions/model/models";
 import type { HarnessId } from "../../sessions/model/session";
 import { chatWorkspaceDir } from "./chatWorkspace";
-import { recallKnown, saveFinding, topicContext, type ResearchMemory } from "./researchMemory";
+import {
+  recallKnown,
+  saveFinding,
+  topicContext,
+  type FindingAuthor,
+  type ResearchMemory,
+} from "./researchMemory";
 
 /*
  * Chat's Research mode. The model the user picked does not browse: a small,
@@ -145,6 +151,8 @@ export async function research(opts: {
   context: string;
   cwd: string;
   memory: ResearchMemory;
+  /** The chat or session the research is for: what memory files its findings under. */
+  sessionId: string;
   signal: AbortSignal;
   timeoutMs: number;
   onProgress: (progress: ResearchProgress) => void;
@@ -188,12 +196,15 @@ export async function research(opts: {
 
   let done = 0;
   opts.onProgress({ stage: "researching", worker: worker.name, tasks, done });
+  // Each worker is a sub-agent of its own in memory: which one found what.
+  const runId = crypto.randomUUID();
   const findings = await Promise.all(
-    tasks.map(async (task): Promise<Finding> => {
+    tasks.map(async (task, index): Promise<Finding> => {
+      const author = researchAuthor(runId, index, opts.sessionId);
       try {
         const finding: Finding = { task, text: await run(workerPrompt(task, opts.question), true) };
         // Saved now, not at the end: the session may not live to the end.
-        await saveFinding(finding, opts.question, opts.memory).catch((e: unknown) =>
+        await saveFinding(finding, opts.question, opts.memory, author).catch((e: unknown) =>
           opts.onMemoryError(`Couldn't save a finding to memory ("${task}"): ${reason(e)}`),
         );
         return finding;
@@ -210,6 +221,12 @@ export async function research(opts: {
     throw new Error(`Research failed: ${findings[0]!.text}`);
   }
   return { worker, findings, known };
+}
+
+/** The research worker `index` of run `runId`, as memory names the sub-agent that saved a finding. */
+export function researchAuthor(runId: string, index: number, sessionId: string): FindingAuthor {
+  const n = index + 1;
+  return { agentId: `watchman/research/${n}`, sessionId, taskId: `${runId}/${n}` };
 }
 
 /** One line on what the research is doing. */
@@ -240,6 +257,8 @@ export async function researchForTurn(opts: {
   question: string;
   /** The session's project folder: memory is read and saved under its project. */
   projectCwd: string;
+  /** The coding session's id: its findings are filed under it. */
+  sessionId: string;
   onStatus: (text: string) => void;
 }): Promise<string> {
   try {
@@ -250,6 +269,7 @@ export async function researchForTurn(opts: {
       context: "",
       cwd: await chatWorkspaceDir(),
       memory: { kind: "project", cwd: opts.projectCwd },
+      sessionId: opts.sessionId,
       signal: new AbortController().signal,
       timeoutMs: TURN_RESEARCH_TIMEOUT_MS,
       onProgress: (progress) => opts.onStatus(researchStatus(progress, "")),

@@ -18,12 +18,12 @@ import { MEMORY_ENGINE_ORIGIN, list, record } from "../../memory/model/memoryEng
 export const CHAT_ID_PREFIX = "wchat-";
 
 /**
- * One separate part of memory: the engine files a turn under `(space_kind,
- * space)` and a scoped search reads only that part (`space.rs`
- * `space_node_id`), so two scopes never mix. The Chat window uses one; each
- * agent and each company department has its own.
+ * One separate part of memory, which a scoped search reads alone. The Chat
+ * window's is the `chat` kind; an agent, a company or a department is a
+ * project of its own, named by the id the engine minted for it (spaces
+ * `spaceScope`), with no kind.
  */
-export type MemoryScope = { space: string; space_kind: "chat" | "agent" | "company" };
+export type MemoryScope = { space: string; space_kind?: "chat" };
 
 /** The chat memory space: kind `chat`, the engine's own default chat space name. */
 export const CHAT_SPACE: MemoryScope = { space: "chat", space_kind: "chat" };
@@ -77,7 +77,7 @@ export function saveRequest(convId: string, turns: SavedTurn[], scope: MemorySco
   return {
     conv_id: convId,
     space: scope.space,
-    space_kind: scope.space_kind,
+    ...(scope.space_kind ? { space_kind: scope.space_kind } : {}),
     messages: turns
       .filter((t) => t.text.trim())
       .map((t) => ({
@@ -114,7 +114,7 @@ export async function recallChatMemory(
       query,
       top_k: 6,
       space: scope.space,
-      space_kind: scope.space_kind,
+      ...(scope.space_kind ? { space_kind: scope.space_kind } : {}),
       include_recent: false,
       include_timeline: false,
       include_neighbors: false,

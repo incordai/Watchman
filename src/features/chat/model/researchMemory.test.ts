@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { findingMemory, recallKnown, saveFinding, topicContext } from "./researchMemory";
+import {
+  findingLesson,
+  recallKnown,
+  RESEARCH_ID_PREFIX,
+  saveFinding,
+  topicContext,
+  type FindingAuthor,
+} from "./researchMemory";
 
 const fetchMock = vi.fn();
 vi.stubGlobal("fetch", fetchMock);
@@ -9,32 +16,53 @@ const json = (body: unknown, status = 200) =>
 
 afterEach(() => fetchMock.mockReset());
 
-describe("findingMemory", () => {
+const author: FindingAuthor = { agentId: "watchman/research/2", sessionId: "s-9", taskId: "run-1/2" };
+
+describe("findingLesson", () => {
   const finding = { task: "hotels in Kyoto", text: "Ryokan X, ~$120/night (https://example.com)" };
 
-  it("files a coding turn's finding under its project, and a chat's as the user", () => {
-    expect(findingMemory(finding, "Plan a trip", { kind: "project", cwd: "D:/proj" })).toMatchObject({
-      kind: "fact",
-      subject: "Research: hotels in Kyoto",
+  it("is a finding in the project, signed by the research worker that found it", () => {
+    const lesson = findingLesson(finding, "Plan a trip", "D:/proj", author);
+    expect(lesson).toMatchObject({
+      kind: "finding",
+      agent_id: "watchman/research/2",
+      session_id: "s-9",
+      task_id: "run-1/2",
       cwd: "D:/proj",
     });
-    expect(findingMemory(finding, "Plan a trip", { kind: "chat" })).not.toHaveProperty("cwd");
-    expect(findingMemory(finding, "Plan a trip", { kind: "chat" }).text).toContain("Ryokan X");
+    expect(lesson.record.issue).toContain("Ryokan X");
+    expect(lesson.record.issue).toContain("hotels in Kyoto");
+  });
+
+  it("keeps each author field within what the engine takes", () => {
+    const long = { agentId: "a".repeat(300), sessionId: "s".repeat(300), taskId: "t".repeat(300) };
+    const lesson = findingLesson(finding, "q", "D:/proj", long);
+    expect([lesson.agent_id, lesson.session_id, lesson.task_id].every((v) => v.length === 128)).toBe(true);
   });
 });
 
 describe("saveFinding", () => {
   it("never saves a failed task", async () => {
-    await saveFinding({ task: "a", text: "timed out", failed: true }, "q", { kind: "chat" });
+    await saveFinding({ task: "a", text: "timed out", failed: true }, "q", { kind: "chat" }, author);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("posts to remember and surfaces the engine's own error", async () => {
-    fetchMock.mockResolvedValueOnce(json({ error: "remember requires 'kind' and 'text'" }, 400));
-    await expect(saveFinding({ task: "a", text: "facts" }, "q", { kind: "chat" })).rejects.toThrow(
-      "remember requires 'kind' and 'text'",
-    );
-    expect(String(fetchMock.mock.calls[0]![0])).toMatch(/\/v1\/memory\/remember$/);
+  it("writes a coding turn's finding with lesson_write and surfaces the engine's own error", async () => {
+    fetchMock.mockResolvedValueOnce(json({ error: "lesson_write requires `record`" }, 400));
+    await expect(
+      saveFinding({ task: "a", text: "facts" }, "q", { kind: "project", cwd: "D:/proj" }, author),
+    ).rejects.toThrow("lesson_write requires `record`");
+    expect(String(fetchMock.mock.calls[0]![0])).toMatch(/\/v1\/memory\/lesson_write$/);
+    expect(JSON.parse(fetchMock.mock.calls[0]![1].body)).toMatchObject({ agent_id: "watchman/research/2", cwd: "D:/proj" });
+  });
+
+  it("puts a chat's finding in the user's chat memory, in a research conversation of its own", async () => {
+    fetchMock.mockImplementation(async () => json({ stored: 1 }));
+    await saveFinding({ task: "a", text: "facts" }, "q", { kind: "chat" }, author);
+    expect(String(fetchMock.mock.calls[0]![0])).toMatch(/\/v1\/memory\/messages\/batch$/);
+    const body = JSON.parse(fetchMock.mock.calls[0]![1].body);
+    expect(body).toMatchObject({ conv_id: `${RESEARCH_ID_PREFIX}run-1/2`, space: "chat", space_kind: "chat" });
+    expect(body.messages[0].content).toContain("found by watchman/research/2");
   });
 });
 

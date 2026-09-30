@@ -86,6 +86,7 @@ describe("research", () => {
     context: "",
     cwd: "C:/data/chat-workspace",
     memory: { kind: "chat" as const },
+    sessionId: "wchat-1",
     timeoutMs: 1000,
     onMemoryError: () => {},
   };
@@ -101,9 +102,17 @@ describe("research", () => {
     expect(run.mock.calls[0]![0].prompt).toContain("Already known from memory");
     expect(run.mock.calls[0]![0].prompt).toContain("Kyoto trip budget is mid-range");
     expect(out.known).toEqual(["- Kyoto trip budget is mid-range (saved earlier)"]);
-    // Only the task that came back is saved, and under the chat's memory.
+    // Only the task that came back is saved, under the chat's memory, signed
+    // by the worker that found it: the first of this run, in this chat.
     expect(saveFinding).toHaveBeenCalledTimes(1);
-    expect(saveFinding).toHaveBeenCalledWith({ task: "hotels", text: "hotel facts" }, base.question, { kind: "chat" });
+    expect(saveFinding).toHaveBeenCalledWith(
+      { task: "hotels", text: "hotel facts" },
+      base.question,
+      { kind: "chat" },
+      expect.objectContaining({ agentId: "watchman/research/1", sessionId: "wchat-1" }),
+    );
+    const author = saveFinding.mock.calls[0]![3] as { taskId: string };
+    expect(author.taskId).toMatch(/^[0-9a-f-]{36}\/1$/);
     // A chat has no project, so no topics are read.
     expect(topicContext).not.toHaveBeenCalled();
   });

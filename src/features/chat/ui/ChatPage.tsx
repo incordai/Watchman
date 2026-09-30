@@ -193,6 +193,12 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
   const saveToMemory = async (chat: ChatThread) => {
     const pending = chat.messages.filter((m) => !m.saved && m.text.trim());
     if (!pending.length) return;
+    // No engine id for this agent or company yet: its turns stay unsaved, and
+    // go in once it is registered (the view says why in an error card).
+    if (!scope.save) {
+      setSaveFailed(true);
+      return;
+    }
     try {
       await saveTurns(chat.id, pending, scope.save);
       const savedIds = new Set(pending.map((m) => m.id));
@@ -290,6 +296,7 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
             cwd,
             // The user's chat memory: read before searching, every finding saved.
             memory: { kind: "chat" },
+            sessionId: chatId,
             signal: controller.signal,
             timeoutMs: REPLY_TIMEOUT_MS,
             onProgress: setResearchProgress,

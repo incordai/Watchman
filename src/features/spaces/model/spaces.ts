@@ -4,24 +4,24 @@ import { CONNECTOR_KINDS, type ConnectorKind } from "./connectors";
 /*
  * Agents and companies, as the sidebar lists them under the projects.
  *
- * Each agent, and each company department, is its own part of memory: turns
- * are saved under one `(space_kind, space)` and a scoped search reads only
- * that part (`space.rs` `space_node_id`), so nothing mixes. A company-level
- * chat reads the company AND every department; the engine's search takes one
- * space per call, so that recall asks each part (chatMemory `recallAcross`).
+ * In memory, a company, each of its departments and each agent is a project
+ * of its own: the engine registers it (`POST /v1/memory/registry/spaces`),
+ * mints its id and gives it its own store, and a turn saved or a search made
+ * with `space: <that id>` reaches that store alone, so nothing mixes. A
+ * department's parent is its company. A company-level chat reads the company
+ * AND every department; the engine's search takes one space per call, so that
+ * recall asks each part (chatMemory `recallAcross`).
  *
- * The engine has no department yet: a department's space is named
- * `<company> / <department>` under kind `company`. That naming lives ONLY in
- * `departmentScope` below, so it changes in one place when the engine learns
- * departments.
+ * That id is the item's `memoryId`, kept here once the engine has minted it
+ * (spaceRegistry `ensureSelectionIds`). Until then the item has no memory to
+ * save to: a turn is not saved rather than filed where its reads never look.
  *
  * Agents are made from the sidebar, each on a base (`AGENT_BASES`). Companies
  * and their departments are made in Settings › Companies; the sidebar only
  * lists them.
  *
- * Ids are the keys; names are labels. Like a project, every agent, company and
- * department is kept apart in memory by its id (`agent-…`, `co-…`, `dep-…`),
- * so renaming any of them keeps its memory.
+ * Watchman's own ids (`agent-…`, `co-…`, `dep-…`) key its lists and chats;
+ * names are labels. Memory is keyed by the engine's id, so renaming keeps it.
  */
 
 /**
@@ -60,6 +60,8 @@ export interface Agent {
   /** Who the agent is and how it should answer; put ahead of every reply. */
   instructions: string;
   createdAt: number;
+  /** The engine's id for the agent's memory, once registered. */
+  memoryId?: string;
 }
 
 /** Everything an agent's replies are told: its base's role, then its own instructions. */
@@ -71,14 +73,17 @@ export interface Department {
   id: string;
   name: string;
   createdAt: number;
+  /** The engine's id for the department's memory, once registered. */
+  memoryId?: string;
 }
 
 export interface Company {
-  /** The company's key in memory, like a project id. */
   id: string;
   name: string;
   departments: Department[];
   createdAt: number;
+  /** The engine's id for the company's memory, once registered. */
+  memoryId?: string;
 }
 
 export interface SpacesState {
@@ -102,27 +107,16 @@ export const newDepartmentId = () => `dep-${uid()}`;
 
 /* ── Memory parts ─────────────────────────────────────────────────────────── */
 
-/** An agent's own memory: kind `agent`, named by its id. */
-export const agentScope = (agent: Pick<Agent, "id">): MemoryScope => ({ space_kind: "agent", space: agent.id });
-
-/** A company's shared memory: kind `company`, keyed by the company's id, as a project is by its id. */
-export const companyScope = (company: Pick<Company, "id">): MemoryScope => ({
-  space_kind: "company",
-  space: company.id,
-});
+/** An item's memory: the engine project its id names. `null` until registered. */
+export const spaceScope = (item: { memoryId?: string }): MemoryScope | null =>
+  item.memoryId ? { space: item.memoryId } : null;
 
 /**
- * One department's memory: its own part inside its company, keyed by both ids.
- * The ONLY place the department key is decided.
+ * Where a chat is saved and what it reads, for a selection. `save` is null,
+ * and `recall` empty, while any part of it has no engine id yet.
  */
-export const departmentScope = (company: Pick<Company, "id">, department: Pick<Department, "id">): MemoryScope => ({
-  space_kind: "company",
-  space: `${company.id}/${department.id}`,
-});
-
-/** Where a chat is saved and what it reads, for a selection. */
 export interface SelectionMemory {
-  save: MemoryScope;
+  save: MemoryScope | null;
   /** A department reads itself; the company as a whole reads the company and every department. */
   recall: MemoryScope[];
 }
@@ -131,21 +125,23 @@ export function selectionMemory(state: SpacesState, selection: SpaceSelection): 
   if (selection.kind === "agent") {
     const agent = state.agents.find((a) => a.id === selection.agentId);
     if (!agent) return null;
-    const scope = agentScope(agent);
-    return { save: scope, recall: [scope] };
+    return whole([spaceScope(agent)]);
   }
   const company = state.companies.find((c) => c.id === selection.companyId);
   if (!company) return null;
   if (selection.departmentId) {
     const department = company.departments.find((d) => d.id === selection.departmentId);
     if (!department) return null;
-    const scope = departmentScope(company, department);
-    return { save: scope, recall: [scope] };
+    return whole([spaceScope(department)]);
   }
-  return {
-    save: companyScope(company),
-    recall: [companyScope(company), ...company.departments.map((d) => departmentScope(company, d))],
-  };
+  return whole([spaceScope(company), ...company.departments.map(spaceScope)]);
+}
+
+/** The first scope saves, all of them are read; none, while any is missing. */
+function whole(scopes: (MemoryScope | null)[]): SelectionMemory {
+  if (scopes.some((scope) => scope === null)) return { save: null, recall: [] };
+  const ready = scopes as MemoryScope[];
+  return { save: ready[0], recall: ready };
 }
 
 /** The local chat index a selection keeps its chats in, one per agent / company / department. */
@@ -288,6 +284,7 @@ export function normalizeSpaces(raw: unknown): SpacesState {
   const str = (v: unknown) => (typeof v === "string" ? v : "");
   const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
   const rows = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is Record<string, unknown> => !!x && typeof x === "object") : []);
+  const memory = (v: unknown) => (isMemoryId(v) ? { memoryId: v } : {});
   return {
     agents: rows(r.agents)
       .filter((a) => str(a.id) && str(a.name))
@@ -297,6 +294,7 @@ export function normalizeSpaces(raw: unknown): SpacesState {
         base: isAgentBaseId(a.base) ? a.base : null,
         instructions: str(a.instructions),
         createdAt: num(a.createdAt),
+        ...memory(a.memoryId),
       })),
     companies: rows(r.companies)
       .filter((c) => str(c.id) && str(c.name))
@@ -304,12 +302,17 @@ export function normalizeSpaces(raw: unknown): SpacesState {
         id: str(c.id),
         name: str(c.name),
         createdAt: num(c.createdAt),
+        ...memory(c.memoryId),
         departments: rows(c.departments)
           .filter((d) => str(d.id) && str(d.name))
-          .map((d) => ({ id: str(d.id), name: str(d.name), createdAt: num(d.createdAt) })),
+          .map((d) => ({ id: str(d.id), name: str(d.name), createdAt: num(d.createdAt), ...memory(d.memoryId) })),
       })),
   };
 }
+
+/** An id the engine mints: `[a-z0-9-]`, at most 64 characters (engine `layout/project_id.rs`). */
+export const isMemoryId = (value: unknown): value is string =>
+  typeof value === "string" && /^[a-z0-9-]{1,64}$/.test(value);
 
 /* ── Persistence ──────────────────────────────────────────────────────────── */
 

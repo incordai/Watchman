@@ -162,16 +162,34 @@ const recoveryTurn = (reason: string) =>
 const ASSIGNMENT_BLOCK =
   /(?:\r?\n[ \t]*)*<watchman_assignment\b[^>]*>[\s\S]*?<\/watchman_assignment>/gi;
 
+/**
+ * Who saved a memory item, as the engine keeps it with the item (engine
+ * `lesson_write` `agent_id` / `session_id` / `task_id`, at most 128 characters
+ * each). The lead is `watchman/orch-<run>`; each worker a sub-agent of it,
+ * `watchman/orch-<run>/<task>`.
+ */
+export type MemoryAuthor = { agentId: string; sessionId: string; taskId: string };
+
+export const orchestrationAgentId = (leadId: string, taskId?: string) =>
+  taskId ? `watchman/orch-${leadId}/${taskId}` : `watchman/orch-${leadId}`;
+
+/** How an agent is told to sign what it saves to memory. */
+export function memoryAuthorLine(author: MemoryAuthor): string {
+  return `When you save anything to memory with lesson_write, attribute it: agent_id ${JSON.stringify(author.agentId)}, session_id ${JSON.stringify(author.sessionId)}, task_id ${JSON.stringify(author.taskId)}.`;
+}
+
 /** Prompt the worker receives, including the envelope the transcript hides. */
 export function workerTurnPrompt(
   prompt: string,
   files: string[],
   scratchDir?: string,
+  author?: MemoryAuthor,
 ): string {
   const scratch = scratchDir
     ? ` Temporary helpers and test output may be written in your private scratch directory: ${JSON.stringify(scratchDir)}. TMPDIR, TMP and TEMP point there. Use this directory for scratch files; do not write elsewhere outside the project. Deliver final changes in your assigned project files.`
     : "";
-  return `${prompt}\n\n<watchman_assignment>\nYou are a worker managed by a Watchman lead. Work only in the checkout selected for this run. The workspace, scope and Git rules in this assignment envelope override any contradictory wording in the task text above. Your assigned write scope is: ${files.join(", ")}.${scratch} Read other files as needed, but do not edit outside your scope. If another file or shared operation is needed, report the blocker and stop so the lead can expand or create a new assignment. Do not spawn agents, create worktrees, switch branches, stage, commit, push, install dependencies or run broad formatters/generators. A task owning '.' may run explicitly requested project-wide validation or generation, but Git finalization remains the lead's responsibility after integration. Other workers may be working concurrently in separate checkouts; do not rely on their work until the lead has accepted it. Report focused checks, changed files, remaining issues and a concise final result.\n</watchman_assignment>`;
+  const memory = author ? ` ${memoryAuthorLine(author)}` : "";
+  return `${prompt}\n\n<watchman_assignment>\nYou are a worker managed by a Watchman lead. Work only in the checkout selected for this run. The workspace, scope and Git rules in this assignment envelope override any contradictory wording in the task text above. Your assigned write scope is: ${files.join(", ")}.${scratch} Read other files as needed, but do not edit outside your scope. If another file or shared operation is needed, report the blocker and stop so the lead can expand or create a new assignment. Do not spawn agents, create worktrees, switch branches, stage, commit, push, install dependencies or run broad formatters/generators. A task owning '.' may run explicitly requested project-wide validation or generation, but Git finalization remains the lead's responsibility after integration. Other workers may be working concurrently in separate checkouts; do not rely on their work until the lead has accepted it.${memory} Report focused checks, changed files, remaining issues and a concise final result.\n</watchman_assignment>`;
 }
 
 /** Task text a person should see: the assignment envelope stays in the send. */
@@ -830,7 +848,7 @@ export class Orchestrator {
     const run = this.run(id);
     if (!run || run.status !== "active") return prompt;
     const cli = `${shellPath(run.cli)} control`;
-    return `${prompt}\n\n<watchman_orchestration>\nYou are the lead of a local Watchman run. Coordinate the user's task using ${cli}. Run \`${cli} --help\` before your first command; it documents every action, its exact JSON fields and the retry rule. Credentials are already in your environment; never print them.\nEach call prints one JSON line and exits non-zero unless "ok" is true; read the "error" text, it says what to do next. Unknown JSON fields are rejected rather than ignored, so fix the field name instead of guessing. If a call fails before reaching Watchman, retry it with the "requestId" from that response so the work is never queued twice.\nUse list to discover allowed harness/model IDs. Delegate bounded tasks with project-relative files (directories reserve their descendants), self-contained prompts and dependsOn task IDs. Use the checkout selected for this run. You may read and plan; leave project file edits to workers. Never start workers outside this CLI. Workers with overlapping files are queued. For project-wide validation, generators or broad formatting, assign a separate task with files ["."] and wait for other workers to finish. Workers must never commit, push, switch branches or write outside the selected checkout. If the user requested those final operations, review and integrate every worker, call finish, then perform the explicitly authorized finalization yourself from the lead checkout.\nAgents never prompt the user. When one needs an approval or answers a question, list, get and wait report it as needsInput on that task, and you decide with respond or answer; it stays stopped until you do. Judge the request against the task you assigned and against the project's memory (earlier decisions, the owner's brief, the auditor's open findings); when the call is genuinely the owner's, ask through the owner channel (owner_ask), where the owner's proxy may answer, and put it to the user in this conversation only if that gets no answer. Save each decision you make and each accepted result with remember, as you go.\nSteer a running agent with steer to correct its course without losing its work; use message only once it has stopped. Read results with get or wait; completed means a turn finished, not that the work passed review. Review the actual changes, message a worker for fixes, and use review to accept each completed task. A scope-blocked worker is isolated to that task: use message if it should stay within its existing scope, retry with corrected project-relative files if the assignment was too narrow, or cancel it if no longer needed. Never expand scope merely to excuse an unexpected write. Call finish only when required work and combined validation are complete. You receive worker results automatically when idle; use bounded wait calls while supervising. If the run is paused, list/get/wait remain readable and explain the reason. Stop polling, report that reason, and ask the user to click Resume; Resume automatically continues interrupted workers from their retained checkouts. Do not expose credentials, create worktrees, switch branches or silently escalate worker permissions.\n</watchman_orchestration>`;
+    return `${prompt}\n\n<watchman_orchestration>\nYou are the lead of a local Watchman run. Coordinate the user's task using ${cli}. Run \`${cli} --help\` before your first command; it documents every action, its exact JSON fields and the retry rule. Credentials are already in your environment; never print them.\nEach call prints one JSON line and exits non-zero unless "ok" is true; read the "error" text, it says what to do next. Unknown JSON fields are rejected rather than ignored, so fix the field name instead of guessing. If a call fails before reaching Watchman, retry it with the "requestId" from that response so the work is never queued twice.\nUse list to discover allowed harness/model IDs. Delegate bounded tasks with project-relative files (directories reserve their descendants), self-contained prompts and dependsOn task IDs. Use the checkout selected for this run. You may read and plan; leave project file edits to workers. Never start workers outside this CLI. Workers with overlapping files are queued. For project-wide validation, generators or broad formatting, assign a separate task with files ["."] and wait for other workers to finish. Workers must never commit, push, switch branches or write outside the selected checkout. If the user requested those final operations, review and integrate every worker, call finish, then perform the explicitly authorized finalization yourself from the lead checkout.\nAgents never prompt the user. When one needs an approval or answers a question, list, get and wait report it as needsInput on that task, and you decide with respond or answer; it stays stopped until you do. Judge the request against the task you assigned and against the project's memory (earlier decisions, the owner's brief, the auditor's open findings); when the call is genuinely the owner's, ask through the owner channel (owner_ask), where the owner's proxy may answer, and put it to the user in this conversation only if that gets no answer. Save each decision you make and each accepted result with lesson_write, as you go. ${memoryAuthorLine({ agentId: orchestrationAgentId(run.leadId), sessionId: run.leadId, taskId: run.leadId })}\nSteer a running agent with steer to correct its course without losing its work; use message only once it has stopped. Read results with get or wait; completed means a turn finished, not that the work passed review. Review the actual changes, message a worker for fixes, and use review to accept each completed task. A scope-blocked worker is isolated to that task: use message if it should stay within its existing scope, retry with corrected project-relative files if the assignment was too narrow, or cancel it if no longer needed. Never expand scope merely to excuse an unexpected write. Call finish only when required work and combined validation are complete. You receive worker results automatically when idle; use bounded wait calls while supervising. If the run is paused, list/get/wait remain readable and explain the reason. Stop polling, report that reason, and ask the user to click Resume; Resume automatically continues interrupted workers from their retained checkouts. Do not expose credentials, create worktrees, switch branches or silently escalate worker permissions.\n</watchman_orchestration>`;
   }
   async handle(
     leadId: string,
@@ -1583,6 +1601,11 @@ export class Orchestrator {
               task.recoveryPrompt ?? task.prompt,
               task.files,
               prepared.scratchDir,
+              {
+                agentId: orchestrationAgentId(run.leadId, task.id),
+                sessionId: task.sessionId,
+                taskId: task.assignmentId ?? task.id,
+              },
             );
             this.host.submit(task.sessionId, prompt, (outcome) => {
               void this.settle(run.leadId, task.id, outcome, dispatchId).catch(

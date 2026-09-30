@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { OverlayNav } from "../../../app/shell/TitleBar";
 import { WindowControls } from "../../../app/shell/WindowControls";
 import { IS_MAC } from "../../../platform/tauri/platform";
@@ -18,7 +18,7 @@ import {
 import { AgentDialog } from "./AgentDialog";
 import { CONNECTOR_ICONS } from "./ConnectorDialog";
 import { applyConnectorPicks } from "./ConnectorToggles";
-import { commitSpaces, useSpaces } from "./spacesStore";
+import { commitSpaces, ensureSelectionMemory, useSpaces } from "./spacesStore";
 
 type Props = {
   selection: SpaceSelection;
@@ -91,6 +91,16 @@ export function SpacesView({
   const view = describe(spaces, selection);
   const agent = selection.kind === "agent" ? spaces.agents.find((a) => a.id === selection.agentId) : undefined;
   const [editing, setEditing] = useState(false);
+
+  // Memory needs the engine's id for this agent or company: registered the
+  // first time it is opened (spacesStore `ensureSelectionMemory`).
+  const unregistered = !!view && view.scope.save === null;
+  const selectionKey = selectionStoreKey(selection);
+  useEffect(() => {
+    if (unregistered) void ensureSelectionMemory(selection);
+    // The key names the selection; the object is new on every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectionKey, unregistered]);
 
   return (
     <div role="region" aria-label={view?.trail.join(" › ") ?? "Agents and companies"} className="flex min-h-0 min-w-0 flex-1 flex-col text-content">

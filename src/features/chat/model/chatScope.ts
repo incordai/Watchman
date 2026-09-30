@@ -12,8 +12,11 @@ export interface ChatScope {
   storeKey: string;
   /** Every conversation id in this scope starts with it, so memory's chats can be told apart. */
   idPrefix: string;
-  /** Where turns are saved. */
-  save: MemoryScope;
+  /**
+   * Where turns are saved. Null while an agent or company has no engine id
+   * yet: its turns wait, unsaved, rather than land where its reads never look.
+   */
+  save: MemoryScope | null;
   /** What a reply recalls; several parts are searched and merged. */
   recall: readonly MemoryScope[];
   /** Put ahead of every reply: who is answering and how. */
