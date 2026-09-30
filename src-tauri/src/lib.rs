@@ -47,6 +47,7 @@ mod window_transfer;
 mod windows;
 mod worktree_lifecycle;
 mod worktree_include;
+mod worktree_setup;
 mod worktrees;
 
 // Phase 1 seam: spawn / kill harness children per Watchman thread.
@@ -384,6 +385,9 @@ pub fn run() {
             worktrees::git_worktrees,
             worktrees::git_worktree_create,
             worktrees::git_orchestration_worktree_create,
+            worktree_setup::worktree_setup_config,
+            worktree_setup::worktree_setup_approve,
+            worktree_setup::worktree_setup_run,
             worktrees::git_worktree_rename_branch,
             worktrees::git_worktree_check_remove,
             worktrees::git_worktree_remove,

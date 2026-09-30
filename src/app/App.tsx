@@ -553,6 +553,7 @@ import { NetworkView } from "../features/network/ui/NetworkView";
 import { ChatView } from "../features/chat/ui/ChatView";
 import { canResearch, researchForTurn } from "../features/chat/model/research";
 import { projectMemoryForPlan } from "../features/orchestration/model/orchestrationMemory";
+import { setUpApprovedWorktree } from "../features/source-control/model/worktreeSetup";
 import { SpacesView } from "../features/spaces/ui/SpacesView";
 import type { SpaceSelection } from "../features/spaces/model/spaces";
 import {
@@ -8620,13 +8621,20 @@ export default function App({
               : await createOrchestrationWorktree(
                   leadCheckoutCwd,
                   orchestrationWorktreeBranchName(task.id),
-                ).then((tree) =>
-                  workspaceIdentity(
+                ).then(async (tree) => {
+                  // The repo's approved setup (dependencies, shared folders)
+                  // before the worker starts; unapproved, the lead is told.
+                  const skipped = await setUpApprovedWorktree(leadCheckoutCwd, tree.path);
+                  if (skipped) {
+                    enqueueHarnessEvent(run.leadId, { type: "status", text: skipped });
+                    flushHarnessEvents();
+                  }
+                  return workspaceIdentity(
                     projectCwd,
                     tree.path,
                     tree.branch ?? undefined,
-                  ),
-                );
+                  );
+                });
         const checkoutCwd = workspace.checkoutCwd;
         const scratchDir = await invoke<string>("control_attach_worker", {
           leadId: run.leadId,

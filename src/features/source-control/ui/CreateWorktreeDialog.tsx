@@ -2,6 +2,14 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useProjectBranchesState } from "../hooks/useProjectBranches";
 import { LAYER } from "../../../shared/lib/layers";
 import { createWorktree, type Worktree } from "../model/worktrees";
+import {
+  approveWorktreeSetup,
+  runWorktreeSetup,
+  setupFailure,
+  worktreeSetupConfig,
+  type WorktreeSetupConfig,
+} from "../model/worktreeSetup";
+import { reasonText, reportError } from "../../notifications/model/errorNotices";
 import { prettyCwd } from "../../../shared/lib/paths";
 import { Modal } from "../../../shared/ui/Modal";
 import { SearchableSelect } from "../../../shared/ui/SearchableSelect";
@@ -26,6 +34,27 @@ export function CreateWorktreeDialog({
   const [existing, setExisting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  // The repo's `.watchman/worktree.json`: shown, and run only once approved.
+  const [setup, setSetup] = useState<WorktreeSetupConfig | null>(null);
+  const [setupProblem, setSetupProblem] = useState<string>();
+  const [runSetup, setRunSetup] = useState(false);
+  const [phase, setPhase] = useState<string>();
+  useEffect(() => {
+    let live = true;
+    worktreeSetupConfig(baseCwd).then(
+      (config) => {
+        if (!live) return;
+        setSetup(config);
+        setRunSetup(config?.approved === true);
+      },
+      (reason: unknown) => {
+        if (live) setSetupProblem(reasonText(reason));
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [baseCwd]);
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (existing) return;
@@ -61,12 +90,25 @@ export function CreateWorktreeDialog({
     setBusy(true);
     setError(undefined);
     try {
+      setPhase("Creating worktree…");
       const tree = await createWorktree(baseCwd, name.trim(), base, existing);
+      if (setup && runSetup) {
+        // The worktree stands either way; a setup that fails is reported.
+        try {
+          if (!setup.approved) await approveWorktreeSetup(baseCwd, setup.hash);
+          setPhase("Running setup…");
+          const failure = setupFailure(await runWorktreeSetup(baseCwd, tree.path));
+          if (failure) throw new Error(failure);
+        } catch (reason) {
+          reportError(`worktree:setup:${tree.path}`, "Worktree created, but its setup failed", reasonText(reason));
+        }
+      }
       await onCreated(tree);
     } catch (err) {
       setError(String(err));
     } finally {
       setBusy(false);
+      setPhase(undefined);
     }
   };
   const field =
@@ -152,6 +194,38 @@ export function CreateWorktreeDialog({
             Created in {prettyCwd(defaultRoot)}
           </p>
         )}
+        {setup && (setup.setup || setup.sharedDirectories.length > 0) && (
+          <label className="flex items-start gap-2 text-[12px] text-content/70">
+            <input
+              type="checkbox"
+              className="mt-0.5"
+              checked={runSetup}
+              disabled={busy}
+              onChange={(e) => setRunSetup(e.target.checked)}
+            />
+            <span className="min-w-0">
+              <span className="block">Set up the new worktree</span>
+              {setup.setup && (
+                <code className="mt-1 block break-all rounded bg-content/5 px-1.5 py-1 text-[11px]">{setup.setup}</code>
+              )}
+              {setup.sharedDirectories.length > 0 && (
+                <span className="mt-1 block text-[11px] text-content/50">
+                  Links {setup.sharedDirectories.join(", ")} from the main checkout
+                </span>
+              )}
+              <span className="mt-1 block text-[11px] text-content/40">
+                {setup.approved
+                  ? "Approved for this repository."
+                  : "From .watchman/worktree.json in this repository. Ticking this approves it; any change to the file needs approving again."}
+              </span>
+            </span>
+          </label>
+        )}
+        {setupProblem && (
+          <p className="text-[11px] text-amber-300/80">
+            The repository's setup can't be used: {setupProblem}
+          </p>
+        )}
         {error && (
           <p role="alert" className="text-[12px] text-red-400">
             {error}
@@ -171,8 +245,8 @@ export function CreateWorktreeDialog({
             disabled={busy || !name.trim()}
             className="inline-flex items-center gap-1.5 rounded-md bg-content px-3 py-1.5 text-[12px] font-medium text-background-base disabled:opacity-40 active:scale-[0.97]"
           >
-            {busy && <Loader className="size-3.5 animate-spin" />}Create
-            worktree
+            {busy && <Loader className="size-3.5 animate-spin" />}
+            {busy && phase ? phase : "Create worktree"}
           </button>
         </div>
       </form>
