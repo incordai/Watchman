@@ -17,6 +17,7 @@ mod external_editor;
 mod fs;
 mod gitlab;
 mod harness;
+mod harness_updates;
 mod inbox_media;
 mod jira;
 mod linear;
@@ -496,6 +497,9 @@ pub fn run() {
             harness::harness_sse_open,
             harness::harness_sse_close,
             harness::harness_exec,
+            harness_updates::harness_latest_version,
+            harness_updates::harness_update_check_claim,
+            harness_updates::harness_update,
             harness::provider_account_remove,
             provider_keys::provider_account_key_set,
             provider_keys::provider_account_key_status,
