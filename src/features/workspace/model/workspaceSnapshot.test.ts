@@ -361,6 +361,28 @@ describe("collectWorkspaceSnapshot", () => {
     expect(snapshot.projectTerminals[0]?.pane.files[0]?.id).toBe(term.id);
   });
 
+  it("keeps which agent a terminal tab runs, and drops an id that isn't one", () => {
+    const agentTerm = newTerminalFile("/tmp/a", undefined, undefined, { id: "aider", label: "Aider" });
+    const forged = { ...newTerminalFile("/tmp/a", "zsh"), terminalAgent: "aider; calc" };
+    const dock = {
+      ...createProjectTerminal("/tmp/a", agentTerm),
+    };
+    dock.pane = { ...dock.pane, files: [agentTerm, forged] };
+    const snapshot = collectWorkspaceSnapshot(
+      [{ ...newTab("s1"), id: "t1" }],
+      [],
+      "t1",
+      "/tmp/a",
+      new Map(),
+      [dock],
+    );
+    const files = parseWorkspaceSnapshot(JSON.parse(JSON.stringify(snapshot)))?.projectTerminals[0]
+      ?.pane.files;
+    expect(files?.[0]).toMatchObject({ terminalAgent: "aider", path: "Aider", terminal: true });
+    expect(files?.[1]?.terminalAgent).toBeUndefined();
+    expect(files?.[1]?.terminal).toBe(true);
+  });
+
   it("stores the last dock side for new projects", () => {
     const term = newTerminalFile("/tmp/a", "zsh");
     const dock = createProjectTerminal("/tmp/a", term);

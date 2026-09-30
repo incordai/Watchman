@@ -18,6 +18,7 @@ type Props = {
   onNew: () => void;
   onNewTerminal?: () => void;
   onOpenBrowser?: () => void;
+  onNewAgentTerminal?: () => void;
   onToggleTerminal?: () => void;
   onGoToFile?: () => void;
   onToggleSidebar: () => void;
@@ -40,6 +41,7 @@ export function MenuBar({
   onNew,
   onNewTerminal,
   onOpenBrowser,
+  onNewAgentTerminal,
   onToggleTerminal,
   onGoToFile,
   onToggleSidebar,
@@ -146,6 +148,9 @@ export function MenuBar({
         case "open_browser":
           onOpenBrowser?.();
           break;
+        case "new_agent_terminal":
+          onNewAgentTerminal?.();
+          break;
         case "open_project":
           onPickProject?.();
           break;
@@ -209,6 +214,7 @@ export function MenuBar({
       onNew,
       onNewTerminal,
       onOpenBrowser,
+      onNewAgentTerminal,
       onToggleTerminal,
       onPickProject,
       onSearch,
@@ -362,6 +368,11 @@ export function MenuBar({
             id: "new_terminal",
             label: "New Terminal",
             shortcut: shortcut("Terminal: New", `${MOD}\``),
+          },
+          {
+            kind: "item",
+            id: "new_agent_terminal",
+            label: "New Agent Terminal…",
           },
           {
             kind: "item",

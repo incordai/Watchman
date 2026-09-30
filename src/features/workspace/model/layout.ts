@@ -75,6 +75,8 @@ export type FilePaneTab = {
   /** Read-only transcript of an orchestration worker. Live only — not persisted. */
   agent?: AgentTabSource;
   terminal?: boolean;
+  /** A terminal agent's catalog id (terminal_agents.rs): the tab runs that CLI. */
+  terminalAgent?: string;
   /** Foreground command when it isn't the shell. Live only — not persisted. */
   foreground?: string;
   /** Temporary tab: the next preview open in its pane replaces it. */
@@ -311,14 +313,26 @@ export function newTerminalFile(
   cwd: string,
   title?: string,
   projectCwd?: string,
+  agent?: TerminalAgentChoice,
 ): FilePaneTab {
   return {
     id: crypto.randomUUID(),
-    path: title ?? defaultTerminalTitle(cwd),
+    path: agent?.label ?? title ?? defaultTerminalTitle(cwd),
     cwd,
     ...(projectCwd && projectCwd !== cwd ? { projectCwd } : {}),
     terminal: true,
+    ...(agent ? { terminalAgent: agent.id } : {}),
   };
+}
+
+/** A terminal agent picked to run in a new terminal tab. */
+export type TerminalAgentChoice = { id: string; label: string };
+
+/** The agent a terminal tab runs, named by its tab title. */
+export function terminalAgentOf(file: FilePaneTab): TerminalAgentChoice | undefined {
+  return file.terminal && file.terminalAgent
+    ? { id: file.terminalAgent, label: file.path }
+    : undefined;
 }
 
 export function newTerminalWorkspaceTab(file: FilePaneTab): WorkspaceTab {

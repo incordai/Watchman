@@ -13,6 +13,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::dirs_home;
 use crate::fs::expand_home;
+use crate::terminal_agents::Program;
 
 const DATA_EVENT: &str = "pty-data";
 const EXIT_EVENT: &str = "pty-exit";
@@ -45,6 +46,8 @@ struct LivePty {
     #[cfg(windows)]
     master: Mutex<Box<dyn portable_pty::MasterPty + Send>>,
     pid: u32,
+    /// A terminal agent's name: its running process, whatever the lookup finds.
+    agent_label: Option<&'static str>,
 }
 
 pub struct PtyHost {
@@ -142,7 +145,14 @@ pub fn pty_spawn(
     cwd: String,
     cols: u16,
     rows: u16,
+    agent: Option<String>,
 ) -> Result<(), String> {
+    // A terminal agent tab runs that CLI in place of the shell; the id picks
+    // a catalog entry, never a command line (see terminal_agents.rs).
+    let program = match agent.as_deref() {
+        Some(agent) => crate::terminal_agents::launch(agent, default_shell())?,
+        None => Program::shell(default_shell()),
+    };
     let workdir = working_dir(&cwd);
     let _reservation = crate::worktree_lifecycle::reserve_spawn(&workdir)?;
     if let Some(prev) = host.remove(&id) {
@@ -153,17 +163,17 @@ pub fn pty_spawn(
 
     #[cfg(unix)]
     {
-        spawn_unix(app, host, id, workdir, cols.max(2), rows.max(2))
+        spawn_unix(app, host, id, workdir, program, cols.max(2), rows.max(2))
     }
 
     #[cfg(windows)]
     {
-        spawn_windows(app, host, id, workdir, cols.max(2), rows.max(2))
+        spawn_windows(app, host, id, workdir, program, cols.max(2), rows.max(2))
     }
 
     #[cfg(not(any(unix, windows)))]
     {
-        let _ = (app, cwd, cols, rows);
+        let _ = (app, cwd, cols, rows, program);
         Err("Terminals are not supported on this platform.".into())
     }
 }
@@ -221,15 +231,17 @@ pub fn pty_status(host: State<'_, PtyHost>, id: String) -> Result<PtyStatus, Str
     let live = host
         .get(&id)
         .ok_or_else(|| "Terminal is not running".to_string())?;
+    // An agent tab's agent is its own process, which the lookup skips as the
+    // shell; it is still what closing the tab would stop.
+    let agent = live.agent_label.map(str::to_string);
     #[cfg(unix)]
     {
-        let foreground = foreground_label(live.master_fd, live.pid);
+        let foreground = foreground_label(live.master_fd, live.pid).or(agent);
         Ok(PtyStatus { foreground })
     }
     #[cfg(not(unix))]
     {
-        let _ = live;
-        Ok(PtyStatus { foreground: None })
+        Ok(PtyStatus { foreground: agent })
     }
 }
 
@@ -257,6 +269,7 @@ fn spawn_unix(
     host: State<PtyHost>,
     id: String,
     workdir: std::path::PathBuf,
+    program: Program,
     cols: u16,
     rows: u16,
 ) -> Result<(), String> {
@@ -265,11 +278,11 @@ fn spawn_unix(
     use std::os::unix::process::CommandExt;
     use std::process::Command;
 
-    let (shell, args) = default_shell();
     let (master, slave) = open_pty(cols, rows)?;
+    let shell = &program.program;
 
-    let mut cmd = Command::new(&shell);
-    cmd.args(&args)
+    let mut cmd = Command::new(shell);
+    cmd.args(&program.args)
         .current_dir(&workdir)
         .stdin(dup_stdio(slave)?)
         .stdout(dup_stdio(slave)?)
@@ -283,6 +296,7 @@ fn spawn_unix(
         cmd.env("HOME", &home);
     }
     cmd.env("PWD", &workdir);
+    cmd.envs(program.env.iter().copied());
 
     // setsid() already creates a new session and process group. Calling
     // process_group(0) first makes the child a group leader, so setsid()
@@ -317,6 +331,7 @@ fn spawn_unix(
         writer: Mutex::new(Box::new(writer)),
         master_fd: master,
         pid,
+        agent_label: program.label,
     });
     host.insert(id.clone(), live);
 
@@ -386,12 +401,13 @@ fn spawn_windows(
     host: State<PtyHost>,
     id: String,
     workdir: std::path::PathBuf,
+    program: Program,
     cols: u16,
     rows: u16,
 ) -> Result<(), String> {
     use portable_pty::{native_pty_system, CommandBuilder, PtySize};
 
-    let (shell, args) = default_shell();
+    let shell = &program.program;
     let pty_system = native_pty_system();
     let pair = pty_system
         .openpty(PtySize {
@@ -402,8 +418,11 @@ fn spawn_windows(
         })
         .map_err(|err| format!("Failed to open terminal: {err}"))?;
 
-    let mut cmd = CommandBuilder::new(&shell);
-    cmd.args(&args);
+    let mut cmd = CommandBuilder::new(shell);
+    match &program.raw_args {
+        Some(line) => cmd.raw_args(line),
+        None => cmd.args(&program.args),
+    }
     cmd.cwd(&workdir);
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
@@ -415,6 +434,9 @@ fn spawn_windows(
         cmd.env("USERPROFILE", &home);
     }
     cmd.env("PWD", workdir.to_string_lossy().as_ref());
+    for (key, value) in &program.env {
+        cmd.env(key, value);
+    }
 
     let mut child = crate::windows::spawn_pty(pair.slave.as_ref(), cmd)
         .map_err(|err| format!("Failed to start {shell}: {err}"))?;
@@ -433,6 +455,7 @@ fn spawn_windows(
         writer: Mutex::new(Box::new(writer)),
         master: Mutex::new(pair.master),
         pid,
+        agent_label: program.label,
     });
     host.insert(id.clone(), live);
 
@@ -834,6 +857,7 @@ mod tests {
                 writer: Mutex::new(Box::new(std::io::sink())),
                 master_fd: -1,
                 pid: 42,
+                agent_label: None,
             }),
         );
         assert!(host.remove_if_pid("term", 7).is_none());

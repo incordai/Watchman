@@ -574,6 +574,11 @@ function sanitizeFile(raw: unknown): FilePaneTab | null {
       ? { changeKind: value.changeKind }
       : {}),
     ...(value.terminal === true ? { terminal: true } : {}),
+    ...(value.terminal === true &&
+    typeof value.terminalAgent === "string" &&
+    /^[a-z][a-z-]{0,31}$/.test(value.terminalAgent)
+      ? { terminalAgent: value.terminalAgent }
+      : {}),
     ...(value.preview === true ? { preview: true } : {}),
   };
 }

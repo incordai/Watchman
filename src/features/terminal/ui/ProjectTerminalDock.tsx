@@ -27,6 +27,7 @@ import {
 } from "../../projects/model/projectTerminal";
 import { MOD } from "../../../platform/tauri/platform";
 import type { TerminalMetaPatch } from "../model/terminalTab";
+import { terminalAgentOf } from "../../workspace/model/layout";
 import { TerminalView } from "./TerminalView";
 
 type Props = {
@@ -254,6 +255,7 @@ export function ProjectTerminalDock({
               id={file.id}
               cwd={file.cwd}
               active={focused && file.id === dock.pane.activeFileId}
+              agent={terminalAgentOf(file)}
               onMetaChange={(patch) => onTerminalMetaChange?.(file.id, patch)}
             />
           </div>

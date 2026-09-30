@@ -132,8 +132,10 @@ export async function spawnPty(
   cwd: string,
   cols: number,
   rows: number,
+  /** A terminal agent's catalog id: that CLI runs in place of the shell. */
+  agent?: string,
 ): Promise<void> {
-  await invoke("pty_spawn", { id, cwd, cols, rows });
+  await invoke("pty_spawn", { id, cwd, cols, rows, agent: agent ?? null });
 }
 
 export async function writePty(id: string, data: string): Promise<void> {

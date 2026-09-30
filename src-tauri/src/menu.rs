@@ -113,6 +113,7 @@ pub fn dispatch(app: &AppHandle, id: &str) {
         | "reload"
         | "open_command_palette"
         | "open_browser"
+        | "new_agent_terminal"
         | "close_all_tabs" => emit_to_focused(app, id),
         _ => {}
     }
@@ -394,6 +395,8 @@ fn build(
     )?;
 
     let open_browser = MenuItemBuilder::with_id("open_browser", "Open Browser…").build(app)?;
+    let new_agent_terminal =
+        MenuItemBuilder::with_id("new_agent_terminal", "New Agent Terminal…").build(app)?;
     let file = SubmenuBuilder::new(app, "File")
         .item(&new_window)
         .item(&open_browser)
@@ -406,6 +409,7 @@ fn build(
         .item(&new_tab)
         .item(&new_terminal)
         .item(&new_terminal_tab)
+        .item(&new_agent_terminal)
         .item(&split_right)
         .item(&split_down)
         .item(&close_tab)

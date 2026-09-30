@@ -14,6 +14,7 @@ import {
   isReviewTab,
   isSessionChangesTab,
   isTerminalTab,
+  terminalAgentOf,
   type EditorPane,
   type FilePaneTab,
 } from "../../workspace/model/layout";
@@ -184,6 +185,7 @@ function FilePaneComponent({
                   id={file.id}
                   cwd={file.cwd}
                   active={focused && file.id === pane.activeFileId}
+                  agent={terminalAgentOf(file)}
                   onMetaChange={(patch) =>
                     onTerminalMetaChange?.(file.id, patch)
                   }

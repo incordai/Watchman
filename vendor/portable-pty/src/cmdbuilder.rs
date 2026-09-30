@@ -207,6 +207,11 @@ pub struct CommandBuilder {
     #[cfg(unix)]
     pub(crate) umask: Option<libc::mode_t>,
     controlling_tty: bool,
+    /// Windows: arguments written into the command line as they are, in
+    /// place of `args[1..]` quoted by C-runtime rules — for a program that
+    /// parses its own command line, like `cmd.exe /s /c`. (Watchman patch.)
+    #[cfg(windows)]
+    raw_args: Option<OsString>,
 }
 
 impl CommandBuilder {
@@ -220,6 +225,8 @@ impl CommandBuilder {
             #[cfg(unix)]
             umask: None,
             controlling_tty: true,
+            #[cfg(windows)]
+            raw_args: None,
         }
     }
 
@@ -232,7 +239,18 @@ impl CommandBuilder {
             #[cfg(unix)]
             umask: None,
             controlling_tty: true,
+            #[cfg(windows)]
+            raw_args: None,
         }
+    }
+
+    /// Windows: write `line` after the program into the command line exactly
+    /// as given; any `arg`s are then ignored. For a program that parses its
+    /// own command line, like `cmd.exe /s /c`, whose quoting rules are not the
+    /// C runtime's. (Watchman patch.)
+    #[cfg(windows)]
+    pub fn raw_args<S: AsRef<OsStr>>(&mut self, line: S) {
+        self.raw_args = Some(line.as_ref().to_owned());
     }
 
     /// Set whether we should set the pty as the controlling terminal.
@@ -259,6 +277,8 @@ impl CommandBuilder {
             #[cfg(unix)]
             umask: None,
             controlling_tty: true,
+            #[cfg(windows)]
+            raw_args: None,
         }
     }
 
@@ -682,6 +702,18 @@ impl CommandBuilder {
         // ask CreateProcessW to start something random!
         let mut exe: Vec<u16> = exe.encode_wide().collect();
         exe.push(0);
+
+        if let Some(raw) = &self.raw_args {
+            anyhow::ensure!(
+                !raw.encode_wide().any(|c| c == 0),
+                "invalid encoding for command line {:?}",
+                raw
+            );
+            cmdline.push(' ' as u16);
+            cmdline.extend(raw.encode_wide());
+            cmdline.push(0);
+            return Ok((exe, cmdline));
+        }
 
         for arg in self.args.iter().skip(1) {
             cmdline.push(' ' as u16);

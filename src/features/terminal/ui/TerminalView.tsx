@@ -33,12 +33,15 @@ import {
   type TerminalFitMode,
 } from "../model/terminalLayout";
 import { IS_MAC } from "../../../platform/tauri/platform";
+import type { TerminalAgentChoice } from "../../workspace/model/layout";
 import "@xterm/xterm/css/xterm.css";
 
 type Props = {
   id: string;
   cwd: string;
   active: boolean;
+  /** A terminal agent tab: that CLI runs in place of the shell. */
+  agent?: TerminalAgentChoice;
   onMetaChange?: (patch: TerminalMetaPatch) => void;
 };
 
@@ -145,7 +148,7 @@ function oscColors() {
   };
 }
 
-export function TerminalView({ id, cwd, active, onMetaChange }: Props) {
+export function TerminalView({ id, cwd, active, agent, onMetaChange }: Props) {
   const outerRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
@@ -154,8 +157,13 @@ export function TerminalView({ id, cwd, active, onMetaChange }: Props) {
   const onMetaChangeRef = useRef(onMetaChange);
   onMetaChangeRef.current = onMetaChange;
   const runningProcessRef = useRef<string | null>(null);
+  // A tab keeps the agent it was made with: read once per spawn, like its id.
+  const agentRef = useRef(agent);
+  agentRef.current = agent;
+  const agentId = agent?.id;
 
   useEffect(() => {
+    const tabAgent = agentRef.current;
     const outer = outerRef.current;
     const host = hostRef.current;
     if (!outer || !host) return;
@@ -248,7 +256,8 @@ export function TerminalView({ id, cwd, active, onMetaChange }: Props) {
           oscBuffer = scanned.rest;
           if (scanned.cwd) {
             const patch: TerminalMetaPatch = { cwd: scanned.cwd };
-            if (!runningProcessRef.current) {
+            // An agent tab keeps the agent's name, wherever it cds.
+            if (!runningProcessRef.current && !tabAgent) {
               patch.title = defaultTerminalTitle(scanned.cwd);
             }
             onMeta(patch);
@@ -261,6 +270,7 @@ export function TerminalView({ id, cwd, active, onMetaChange }: Props) {
         if (closed) return;
         const status = code == null ? "" : ` (${code})`;
         term.writeln(`\r\n[process exited${status}]`);
+        if (tabAgent) onMetaChangeRef.current?.({ foreground: null });
       },
     );
 
@@ -278,11 +288,17 @@ export function TerminalView({ id, cwd, active, onMetaChange }: Props) {
       .then(() => {
         if (closed) throw new Error("Terminal closed before it started");
         spawnSent = true;
-        return spawnPty(id, cwd, term.cols, term.rows);
+        return spawnPty(id, cwd, term.cols, term.rows, tabAgent?.id);
       })
       .then(() => {
         spawnDone = true;
-        if (!closed) spawned.current = true;
+        if (closed) return;
+        spawned.current = true;
+        // The agent is the tab's running process, on every platform: Windows
+        // has no foreground-process lookup to find it.
+        if (tabAgent) {
+          onMetaChangeRef.current?.({ title: tabAgent.label, foreground: tabAgent.label });
+        }
       })
       .catch((error) => {
         spawned.current = false;
@@ -422,7 +438,8 @@ export function TerminalView({ id, cwd, active, onMetaChange }: Props) {
   const wantsMeta = !!onMetaChange;
 
   useEffect(() => {
-    if (!wantsMeta) return;
+    // An agent tab's running process is the agent, set when it starts.
+    if (!wantsMeta || agentId) return;
     let lastForeground: string | null = null;
     let inFlight = false;
     const refresh = () => {
@@ -455,7 +472,7 @@ export function TerminalView({ id, cwd, active, onMetaChange }: Props) {
       clearInterval(interval);
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, [id, cwd, wantsMeta]);
+  }, [id, cwd, wantsMeta, agentId]);
 
   useEffect(() => {
     if (!active) return;

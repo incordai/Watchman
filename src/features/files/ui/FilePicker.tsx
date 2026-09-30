@@ -37,6 +37,7 @@ export function reloadActionHint(mod = MOD, shift = SHIFT) {
 const ACTIONS: Action[] = [
   { id: "reload", label: "Reload Watchman", hint: reloadActionHint() },
   { id: "open_browser", label: "Open Browser…" },
+  { id: "new_agent_terminal", label: "New Agent Terminal…" },
 ];
 
 type Props = {

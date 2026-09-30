@@ -388,6 +388,8 @@ import {
   type DesignCapture,
 } from "../features/browser/model/designCapture";
 import { OpenBrowserDialog } from "../features/browser/ui/OpenBrowserDialog";
+import { TerminalAgentDialog } from "../features/terminal/ui/TerminalAgentDialog";
+import type { TerminalAgentChoice } from "../features/workspace/model/layout";
 import { createSessionRemover } from "../features/sessions/model/sessionRemoval";
 import { shouldGenerateSessionTitle } from "../features/sessions/model/sessionTitle";
 import {
@@ -1073,6 +1075,7 @@ export default function App({
   const editorNavigationToken = useRef(0);
   const [filePickerOpen, setFilePickerOpen] = useState(false);
   const [browserDialogOpen, setBrowserDialogOpen] = useState(false);
+  const [terminalAgentDialogOpen, setTerminalAgentDialogOpen] = useState(false);
   const [filePickerInitialQuery, setFilePickerInitialQuery] = useState("");
   const [filePickerResetToken, setFilePickerResetToken] = useState(0);
   const [dirtyFiles, setDirtyFiles] = useState<Set<string>>(
@@ -1453,6 +1456,7 @@ export default function App({
       }),
     );
     keep(webview.listen("open_browser", () => setBrowserDialogOpen(true)));
+    keep(webview.listen("new_agent_terminal", () => setTerminalAgentDialogOpen(true)));
     return () => {
       disposed = true;
       stops.forEach((stop) => stop());
@@ -2471,7 +2475,7 @@ export default function App({
   }, []);
 
   const openProjectTerminal = useCallback(
-    (cwd: string) => {
+    (cwd: string, agent?: TerminalAgentChoice) => {
       const workdir = cwd || projectCwdRef.current;
       const projectPath = projectCwdRef.current;
       if (!looksLikeProject(projectPath)) return false;
@@ -2481,6 +2485,7 @@ export default function App({
           workdir,
           existing ? nextDockTerminalTitle(existing, workdir) : undefined,
           projectPath,
+          agent,
         );
         if (!existing) {
           return [
@@ -2503,12 +2508,17 @@ export default function App({
   );
 
   const onOpenTerminal = useCallback(
-    (cwd: string, asWorkspaceTab = false, occupySessionId?: string) => {
+    (
+      cwd: string,
+      asWorkspaceTab = false,
+      occupySessionId?: string,
+      agent?: TerminalAgentChoice,
+    ) => {
       const workdir = cwd || gitCwd;
-      if (openProjectTerminal(workdir)) return;
+      if (openProjectTerminal(workdir, agent)) return;
 
       if (asWorkspaceTab || !activeTab) {
-        const file = newTerminalFile(workdir, undefined, sidebarCwd);
+        const file = newTerminalFile(workdir, undefined, sidebarCwd, agent);
         const tab = newTerminalWorkspaceTab(file);
         appendTab(tab, sidebarCwd);
         setActiveTabId(tab.id);
@@ -2533,6 +2543,7 @@ export default function App({
         workdir,
         nextTerminalTitle(activeTab, workdir),
         sidebarCwd,
+        agent,
       );
       setTabs((prev) =>
         prev.map((tab) =>
@@ -2549,6 +2560,14 @@ export default function App({
   const onNewTerminal = useCallback(() => {
     onOpenTerminal(gitCwd);
   }, [gitCwd, onOpenTerminal]);
+
+  const onNewAgentTerminal = useCallback(
+    (agent: TerminalAgentChoice) => {
+      setTerminalAgentDialogOpen(false);
+      onOpenTerminal(gitCwd, false, undefined, agent);
+    },
+    [gitCwd, onOpenTerminal],
+  );
 
   const onShowProjectTerminal = useCallback(() => {
     const dock = findProjectTerminal(projectTerminalsRef.current, projectCwd);
@@ -10775,6 +10794,7 @@ export default function App({
                     onNew={onNew}
                     onNewTerminal={onNewTerminal}
                     onOpenBrowser={() => setBrowserDialogOpen(true)}
+                    onNewAgentTerminal={() => setTerminalAgentDialogOpen(true)}
                     onToggleTerminal={onToggleProjectTerminal}
                     onGoToFile={onGoToFile}
                     onToggleSidebar={onToggleSidebar}
@@ -11139,6 +11159,7 @@ export default function App({
               onRunAction={(id) => {
                 if (id === "reload") actions.current.onReload();
                 else if (id === "open_browser") setBrowserDialogOpen(true);
+                else if (id === "new_agent_terminal") setTerminalAgentDialogOpen(true);
               }}
               onClose={() => setFilePickerOpen(false)}
             />
@@ -11146,6 +11167,13 @@ export default function App({
 
           {browserDialogOpen ? (
             <OpenBrowserDialog onClose={() => setBrowserDialogOpen(false)} />
+          ) : null}
+
+          {terminalAgentDialogOpen ? (
+            <TerminalAgentDialog
+              onPick={onNewAgentTerminal}
+              onClose={() => setTerminalAgentDialogOpen(false)}
+            />
           ) : null}
 
           {sessionDeleteDialog && (

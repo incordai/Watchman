@@ -40,6 +40,7 @@ mod search;
 mod session_store;
 mod skills;
 mod social_login;
+mod terminal_agents;
 mod terminal_history;
 #[cfg(target_os = "windows")]
 mod tray;
@@ -539,6 +540,7 @@ pub fn run() {
             chat_background::save_project_chat_background,
             chat_background::remove_project_chat_background,
             chat_workspace::chat_workspace_dir,
+            terminal_agents::terminal_agents_list,
             terminal_history::terminal_history_load,
             terminal_history::terminal_history_save,
             terminal_history::terminal_history_retain,
