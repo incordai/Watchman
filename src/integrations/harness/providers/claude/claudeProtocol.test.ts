@@ -831,6 +831,32 @@ describe("contextFromResult", () => {
   });
 });
 
+describe("turnMetricsFromResult cost", () => {
+  it("carries Claude's running cost total and its session, as a live result reports them", () => {
+    // Shape of a real `result` from claude 2.1.285 (Haiku, one short turn).
+    const metrics = turnMetricsFromResult({
+      type: "result",
+      session_id: "4cc1c38b-0000-0000-0000-000000000000",
+      total_cost_usd: 0.0182655,
+      usage: { input_tokens: 10, output_tokens: 45, cache_read_input_tokens: 19125 },
+    });
+    expect(metrics).toMatchObject({
+      costTotalUsd: 0.0182655,
+      costSessionId: "4cc1c38b-0000-0000-0000-000000000000",
+    });
+  });
+
+  it("keeps the cost even when a result reports no tokens, and ignores a nonsense total", () => {
+    expect(turnMetricsFromResult({ session_id: "s", total_cost_usd: 0.5, usage: {} })).toEqual({
+      costTotalUsd: 0.5,
+      costSessionId: "s",
+    });
+    expect(
+      turnMetricsFromResult({ session_id: "s", total_cost_usd: -1, usage: { output_tokens: 3 } }),
+    ).not.toHaveProperty("costTotalUsd");
+  });
+});
+
 describe("turnMetricsFromResult", () => {
   it("normalizes aggregate input, output, and cache usage", () => {
     expect(

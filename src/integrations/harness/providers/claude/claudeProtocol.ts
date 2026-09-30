@@ -1086,7 +1086,16 @@ export function turnMetricsFromResult(
     "cache_read_input_tokens" in usage ||
     "cache_creation_input_tokens" in usage;
   const cacheableInput = inputTokens + cacheReadTokens + cacheWriteTokens;
-  if (!inputTokens && !outputTokens && !cacheableInput) return undefined;
+  // Claude's running total for its session, which a resume carries over.
+  const costTotalUsd =
+    typeof rec.total_cost_usd === "number" && Number.isFinite(rec.total_cost_usd) && rec.total_cost_usd >= 0
+      ? rec.total_cost_usd
+      : undefined;
+  const costSessionId = typeof rec.session_id === "string" && rec.session_id ? rec.session_id : undefined;
+  const cost = costTotalUsd != null && costSessionId ? { costTotalUsd, costSessionId } : {};
+  if (!inputTokens && !outputTokens && !cacheableInput) {
+    return costTotalUsd != null && costSessionId ? cost : undefined;
+  }
   return {
     ...(inputTokens ? { inputTokens } : {}),
     ...(outputTokens ? { outputTokens } : {}),
@@ -1095,6 +1104,7 @@ export function turnMetricsFromResult(
     ...(cacheReported && cacheableInput
       ? { cacheHitPercent: (cacheReadTokens / cacheableInput) * 100 }
       : {}),
+    ...cost,
   };
 }
 

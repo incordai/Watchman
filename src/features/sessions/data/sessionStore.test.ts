@@ -281,6 +281,26 @@ describe("sanitizeSessionForPersist", () => {
       }).blocks[0],
     ).toEqual(saved.blocks[0]);
   });
+  it("keeps a turn's cost and the provider's running total across a save", () => {
+    const session = newSession("claude", "/repo");
+    session.blocks = [
+      {
+        id: "u",
+        role: "user",
+        text: "q",
+        turnMetrics: { outputTokens: 45, costUsd: 0.0031, costTotalUsd: 0.0213719, costSessionId: "4cc1c38b" },
+      },
+    ];
+    expect(sanitizeSessionForPersist(session).blocks[0].turnMetrics).toEqual({
+      outputTokens: 45,
+      costUsd: 0.0031,
+      costTotalUsd: 0.0213719,
+      costSessionId: "4cc1c38b",
+    });
+    // A total without the session it belongs to can't anchor the next turn.
+    session.blocks[0].turnMetrics = { costTotalUsd: 0.5 };
+    expect(sanitizeSessionForPersist(session).blocks[0].turnMetrics).toBeUndefined();
+  });
   it("persists model provenance recorded on a user turn", () => {
     const session = newSession("claude", "/tmp/project", "claude:opus-5");
     session.blocks = [

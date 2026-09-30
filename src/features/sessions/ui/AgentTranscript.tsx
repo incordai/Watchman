@@ -60,6 +60,7 @@ import {
 } from "../../../integrations/harness/core/preview";
 import { copyMessage } from "../../../platform/tauri/clipboard";
 import type { Attachment } from "../model/session";
+import { sessionCostUsd } from "../model/session";
 import { visibleUserPrompt } from "../../orchestration/model/orchestration";
 import { playCue } from "../../settings/model/sounds";
 import { legacyTaskListFromText } from "../model/taskList";
@@ -236,6 +237,8 @@ function AgentTranscriptComponent({
   onScrollerChange,
   managed = false,
 }: Props) {
+  // What the session's turns cost, where the provider reports it.
+  const sessionCost = useMemo(() => sessionCostUsd(sourceBlocks), [sourceBlocks]);
   const blocks = useMemo(() => {
     if (!harness || !supportsHarnessLogin(harness)) return sourceBlocks;
     const visibleBlocks = sourceBlocks.filter(
@@ -940,6 +943,7 @@ function AgentTranscriptComponent({
                 <TurnDuration
                   elapsedMs={durationMs}
                   metrics={userBlock?.turnMetrics}
+                  sessionCostUsd={sessionCost}
                   labelHidden={showFoldLine}
                   modelName={turnModelName}
                   completedAt={
@@ -1064,9 +1068,12 @@ function TurnDuration({
   fromModel,
   onSecondOpinion,
   onHandoff,
+  sessionCostUsd,
 }: {
   elapsedMs: number | null;
   metrics?: TurnMetrics;
+  /** The whole session's cost so far, where the provider reports it. */
+  sessionCostUsd?: number;
   /** True when the fold line above already keeps the time for this turn. */
   labelHidden?: boolean;
   modelName?: string;
@@ -1115,7 +1122,7 @@ function TurnDuration({
             excludeFromModel
           />
         ) : null}
-        <TurnMetricsBadge metrics={metrics} elapsedMs={elapsedMs} />
+        <TurnMetricsBadge metrics={metrics} elapsedMs={elapsedMs} sessionCostUsd={sessionCostUsd} />
       </span>
       {labelHidden ? null : (
         <span className="flex min-w-0 items-center gap-2.5">
@@ -1145,9 +1152,11 @@ function TurnDuration({
 function TurnMetricsBadge({
   metrics,
   elapsedMs,
+  sessionCostUsd,
 }: {
   metrics?: TurnMetrics;
   elapsedMs: number | null;
+  sessionCostUsd?: number;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const [hovered, setHovered] = useState(false);
@@ -1181,7 +1190,14 @@ function TurnMetricsBadge({
   ]
     .filter(Boolean)
     .join(" · ");
-  const label = [headline, detail].filter(Boolean).join(". ");
+  // API list price, as the provider reports it; a subscription is billed apart.
+  const cost = [
+    metrics.costUsd != null ? `This turn ≈ ${formatUsd(metrics.costUsd)}` : null,
+    sessionCostUsd != null ? `session ≈ ${formatUsd(sessionCostUsd)}` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const label = [headline, detail, cost].filter(Boolean).join(". ");
 
   return (
     <div
@@ -1214,6 +1230,11 @@ function TurnMetricsBadge({
               {detail}
             </div>
           ) : null}
+          {cost ? (
+            <div className="text-[11px] leading-4 text-content/50" title="At the provider's API list price">
+              {cost} (API price)
+            </div>
+          ) : null}
         </Popover>
       ) : null}
     </div>
@@ -1226,8 +1247,15 @@ function hasTurnMetrics(metrics: TurnMetrics): boolean {
     (metrics.inputTokens ?? 0) > 0 ||
     (metrics.outputTokens ?? 0) > 0 ||
     (metrics.cacheReadTokens ?? 0) > 0 ||
-    (metrics.cacheWriteTokens ?? 0) > 0
+    (metrics.cacheWriteTokens ?? 0) > 0 ||
+    metrics.costUsd != null
   );
+}
+
+/** Dollars at the precision a small turn needs: $0.0031, $1.24. */
+export function formatUsd(value: number): string {
+  const digits = value > 0 && value < 0.01 ? 4 : 2;
+  return `$${value.toFixed(digits)}`;
 }
 
 function formatMetricCount(value: number): string {

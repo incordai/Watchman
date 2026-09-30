@@ -285,7 +285,29 @@ export type TurnMetrics = {
   cacheWriteTokens?: number;
   /** Provider-normalized share of input served from cache, as a percentage. */
   cacheHitPercent?: number;
+  /**
+   * What this turn cost at the provider's API list price, as the provider
+   * reports it (a subscription is billed differently; this is the equivalent).
+   */
+  costUsd?: number;
+  /**
+   * The provider's running cost total for its own session after this turn.
+   * Claude reports a total that carries over a resume, so a turn's cost is
+   * this minus the previous turn's total for the same `costSessionId`.
+   */
+  costTotalUsd?: number;
+  costSessionId?: string;
 };
+
+/** Everything a session's turns cost, where the provider reports it. */
+export function sessionCostUsd(blocks: readonly { turnMetrics?: TurnMetrics }[]): number | undefined {
+  let total: number | undefined;
+  for (const block of blocks) {
+    const cost = block.turnMetrics?.costUsd;
+    if (cost != null) total = (total ?? 0) + cost;
+  }
+  return total;
+}
 
 export type Block = {
   id: string;

@@ -6,6 +6,7 @@ import type {
   Session,
   TaskListItem,
   ToolPreview,
+  TurnMetrics,
 } from "../../../features/sessions/model/session";
 import { mergeContextUsage } from "../../../features/sessions/model/contextUsage";
 import { displayPath } from "../../../shared/lib/paths";
@@ -207,10 +208,39 @@ function mergeTurnMetrics(
     ...(event.cacheHitPercent != null
       ? { cacheHitPercent: event.cacheHitPercent }
       : {}),
+    ...turnCost(session, userIndex, event),
   };
   const blocks = session.blocks.slice();
   blocks[userIndex] = { ...current, turnMetrics: metrics };
   return { ...session, blocks };
+}
+
+/**
+ * A turn's cost from the provider's running total: the total minus the last
+ * total an earlier turn saw for the same provider session. Measured against
+ * earlier turns, not this one, so a turn with several results still counts
+ * once. A new provider session (or a total that went down) starts over.
+ */
+export function turnCost(
+  session: Session,
+  userIndex: number,
+  event: Pick<TurnMetrics, "costUsd" | "costTotalUsd" | "costSessionId">,
+): Pick<TurnMetrics, "costUsd" | "costTotalUsd" | "costSessionId"> {
+  if (event.costUsd != null && event.costTotalUsd == null) return { costUsd: event.costUsd };
+  if (event.costTotalUsd == null || !event.costSessionId) return {};
+  let previous: number | undefined;
+  for (let index = userIndex - 1; index >= 0; index -= 1) {
+    const metrics = session.blocks[index].turnMetrics;
+    if (metrics?.costSessionId === event.costSessionId && metrics.costTotalUsd != null) {
+      previous = metrics.costTotalUsd;
+      break;
+    }
+  }
+  const costUsd =
+    previous != null && event.costTotalUsd >= previous
+      ? event.costTotalUsd - previous
+      : event.costTotalUsd;
+  return { costUsd, costTotalUsd: event.costTotalUsd, costSessionId: event.costSessionId };
 }
 
 function upsertPlan(

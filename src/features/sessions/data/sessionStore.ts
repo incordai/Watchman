@@ -859,6 +859,14 @@ function sanitizeTurnMetrics(value: unknown): TurnMetrics | undefined {
     ...(number("cacheHitPercent") != null
       ? { cacheHitPercent: number("cacheHitPercent") }
       : {}),
+    ...(number("costUsd") != null ? { costUsd: number("costUsd") } : {}),
+    // The running total and its provider session must survive a restart:
+    // the next turn's cost is measured from them.
+    ...(number("costTotalUsd") != null &&
+    typeof rec.costSessionId === "string" &&
+    rec.costSessionId
+      ? { costTotalUsd: number("costTotalUsd"), costSessionId: rec.costSessionId.slice(0, 200) }
+      : {}),
   };
   return Object.keys(metrics).length > 0 ? metrics : undefined;
 }
