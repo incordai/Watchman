@@ -7,7 +7,7 @@ import {
   runHarnessTextPrompt,
 } from "../../../integrations/harness/core/registry";
 import type { HarnessEvent } from "../../../integrations/harness/core/types";
-import { nativeModelId, preferredModelId } from "../../sessions/model/models";
+import { findModel, nativeModelId, preferredModelId } from "../../sessions/model/models";
 import { DEFAULT_RUNTIME_MODE, HARNESS_TITLE, type Block, type HarnessId } from "../../sessions/model/session";
 import { AgentTranscript } from "../../sessions/ui/AgentTranscript";
 import { Composer } from "../../sessions/ui/Composer";
@@ -21,7 +21,10 @@ import {
   saveTurns,
   type MemoryChat,
 } from "../model/chatMemory";
-import { buildChatPrompt, memoryContext } from "../model/chatPrompt";
+import { buildChatPrompt, memoryContext, recentHistory } from "../model/chatPrompt";
+import { chatWorkspaceDir } from "../model/chatWorkspace";
+import { findingsBlock, research, researchStatus, type ResearchProgress } from "../model/research";
+import { ResearchChip, ResearchMenuItem, ResearchStatus } from "./ChatResearch";
 import { CHAT_WINDOW_SCOPE, type ChatScope } from "../model/chatScope";
 import {
   addWorkspace,
@@ -51,6 +54,8 @@ import { ChatTargetChip, ChatTargetMenu } from "./ChatTarget";
  * session of its own, so nothing is captured anywhere but the chat memory.
  */
 const REPLY_TIMEOUT_MS = 180_000;
+/** How much of the conversation the research planner sees. */
+const RESEARCH_CONTEXT_CHARS = 4_000;
 /** Recall is a nicety: a slow memory engine must not hold up the answer. */
 const RECALL_TIMEOUT_MS = 2_500;
 
@@ -86,8 +91,27 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
     rememberedTarget = next;
     setTargetState(next);
   };
-  const plusMenu = (close: () => void) => <ChatTargetMenu target={target} onChange={setTarget} close={close} />;
-  const plusChip = <ChatTargetChip target={target} onClear={() => setTarget(null)} />;
+  // Research mode: small models of the chat's provider search the web first.
+  const [researchOn, setResearchOn] = useState(false);
+  const [researchProgress, setResearchProgress] = useState<ResearchProgress | null>(null);
+  const plusMenu = (close: () => void) => (
+    <>
+      <ChatTargetMenu target={target} onChange={setTarget} close={close} />
+      <ResearchMenuItem
+        on={researchOn}
+        onToggle={() => {
+          setResearchOn((on) => !on);
+          close();
+        }}
+      />
+    </>
+  );
+  const plusChip = (
+    <>
+      <ChatTargetChip target={target} onClear={() => setTarget(null)} />
+      <ResearchChip on={researchOn} onClear={() => setResearchOn(false)} />
+    </>
+  );
 
   const harness = state.harness;
   const model = state.model || preferredModelId(harness);
@@ -219,6 +243,8 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
     );
 
     const controller = new AbortController();
+    // Only the Chat window offers Research (its + menu); fixed for this reply.
+    const withResearch = researchOn && scope.chatWindow;
     abort.current = controller;
     setBusy(true);
     setLive({ id: reply.id, text: "" });
@@ -250,13 +276,33 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
 
       let streamed = "";
       try {
+        // Its own empty folder: chat never runs an AI in a project or in home.
+        const cwd = await chatWorkspaceDir();
+        let findings: string | undefined;
+        if (withResearch) {
+          const found = await research({
+            harness,
+            pickedModel: model,
+            question: text,
+            context: recentHistory(history, RESEARCH_CONTEXT_CHARS)
+              .map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.text.trim()}`)
+              .join("\n"),
+            cwd,
+            signal: controller.signal,
+            timeoutMs: REPLY_TIMEOUT_MS,
+            onProgress: setResearchProgress,
+          });
+          if (found.findings.length) findings = findingsBlock(found.findings);
+          setResearchProgress({ stage: "answering" });
+        }
+        // The picked model only writes the answer; the web is the workers' job.
         const answer = await runHarnessTextPrompt({
           harness,
-          cwd: "~",
+          cwd,
           model: nativeModelId(model) || undefined,
           modelSettings: state.modelSettings,
           intent: "plan",
-          prompt: buildChatPrompt({ history, message: text, memory, instructions: scope.instructions }),
+          prompt: buildChatPrompt({ history, message: text, memory, instructions: scope.instructions, findings }),
           timeoutMs: REPLY_TIMEOUT_MS,
           signal: controller.signal,
           onEvent: (event: HarnessEvent) => {
@@ -279,6 +325,7 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
         abort.current = null;
         setLive(null);
         setBusy(false);
+        setResearchProgress(null);
         const latest = store.load().chats.find((c) => c.id === chatId);
         if (latest) {
           // An empty reply (a failure before any text) is not a turn worth keeping.
@@ -427,6 +474,9 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
               Save again
             </button>
           </p>
+        ) : null}
+        {busy && researchProgress ? (
+          <ResearchStatus text={researchStatus(researchProgress, findModel(model)?.name ?? model)} />
         ) : null}
         {notice ? (
           <p className="flex shrink-0 items-center gap-3 px-5 pb-2 text-[11.5px] text-content/45">

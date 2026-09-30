@@ -1,0 +1,130 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const run = vi.fn();
+vi.mock("../../../integrations/harness/core/registry", () => ({
+  runHarnessTextPrompt: (input: unknown) => run(input),
+}));
+
+const catalog: Record<string, unknown[]> = {};
+vi.mock("../../sessions/model/models", () => ({
+  modelsFor: (harness: string) => catalog[harness] ?? [],
+  nativeModelId: (id: string) => id.replace(/^[a-z]+:/, ""),
+  modelEffortSetting: (model: { settings?: { id: string; kind: string }[] }) =>
+    model.settings?.find((s) => s.id === "effort" && s.kind === "select"),
+}));
+
+import { findingsBlock, parseTasks, research, workerModel, MAX_RESEARCH_TASKS } from "./research";
+
+const effort = (values: string[]) => ({
+  id: "effort",
+  label: "Effort",
+  kind: "select",
+  value: values[0],
+  options: values.map((value) => ({ value, label: value })),
+});
+
+beforeEach(() => {
+  run.mockReset();
+  catalog.claude = [
+    { id: "claude:opus-5", name: "Claude Opus 5", harness: "claude" },
+    { id: "claude:haiku-4.5", name: "Claude Haiku 4.5", harness: "claude", settings: [effort(["high", "low"])] },
+  ];
+  catalog.antigravity = [
+    { id: "antigravity:gemini-3.8-flash", name: "Gemini 3.8 Flash", harness: "antigravity", settings: [effort(["high", "medium", "low"])] },
+  ];
+  catalog.codex = [{ id: "codex:gpt-5.5", name: "GPT-5.5", harness: "codex" }];
+});
+
+describe("workerModel", () => {
+  it("picks the provider's small model at its lowest effort", () => {
+    expect(workerModel("claude", "claude:opus-5")).toEqual({
+      model: "claude:haiku-4.5",
+      name: "Claude Haiku 4.5",
+      modelSettings: { effort: "low" },
+      small: true,
+    });
+    expect(workerModel("antigravity", "antigravity:gemini-3.8-flash").modelSettings).toEqual({ effort: "low" });
+  });
+
+  it("uses the picked model, and says so, when the provider lists no small one", () => {
+    expect(workerModel("codex", "codex:gpt-5.5")).toMatchObject({ model: "codex:gpt-5.5", small: false });
+  });
+});
+
+describe("parseTasks", () => {
+  it("reads the plan, trims and de-duplicates it, and keeps at most the cap", () => {
+    const tasks = Array.from({ length: 6 }, (_, i) => `task ${i}`);
+    expect(parseTasks(`Here: {"tasks": ${JSON.stringify(["  a  ", "A", "b", ...tasks])}}`)).toHaveLength(MAX_RESEARCH_TASKS);
+    expect(parseTasks('{"tasks": ["  flights  ", "Flights", "hotels", 3]}')).toEqual(["flights", "hotels"]);
+  });
+
+  it("tells an empty plan (nothing to look up) from an unreadable one", () => {
+    expect(parseTasks('{"tasks": []}')).toEqual([]);
+    expect(parseTasks("no json here")).toBeNull();
+    expect(parseTasks('{"tasks": "flights"}')).toBeNull();
+  });
+});
+
+describe("research", () => {
+  const base = {
+    harness: "claude" as const,
+    pickedModel: "claude:opus-5",
+    question: "Plan a 3-day trip to Kyoto",
+    context: "",
+    cwd: "C:/data/chat-workspace",
+    timeoutMs: 1000,
+  };
+
+  it("plans with the small model, researches each task with web tools, and reports progress", async () => {
+    run.mockImplementation(async (input: { research?: boolean; prompt: string }) =>
+      input.research ? `found for: ${input.prompt.match(/Research task: (.*)/)![1]}` : '{"tasks": ["hotels", "sights"]}',
+    );
+    const progress: unknown[] = [];
+    const out = await research({ ...base, signal: new AbortController().signal, onProgress: (p) => progress.push(p) });
+
+    expect(out.findings).toEqual([
+      { task: "hotels", text: "found for: hotels" },
+      { task: "sights", text: "found for: sights" },
+    ]);
+    for (const [input] of run.mock.calls) {
+      expect(input).toMatchObject({ harness: "claude", model: "haiku-4.5", intent: "plan", cwd: base.cwd });
+    }
+    // The planner has no web tools; only the workers do.
+    expect(run.mock.calls.map(([input]) => input.research)).toEqual([false, true, true]);
+    expect(progress[0]).toEqual({ stage: "planning", worker: "Claude Haiku 4.5" });
+    expect(progress.at(-1)).toMatchObject({ stage: "researching", done: 2 });
+  });
+
+  it("skips the workers when the plan says nothing needs looking up", async () => {
+    run.mockResolvedValueOnce('{"tasks": []}');
+    const out = await research({ ...base, signal: new AbortController().signal, onProgress: () => {} });
+    expect(out.findings).toEqual([]);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it("researches the question as asked when the plan is unreadable", async () => {
+    run.mockResolvedValueOnce("sorry, no plan").mockResolvedValueOnce("facts");
+    const out = await research({ ...base, signal: new AbortController().signal, onProgress: () => {} });
+    expect(out.findings).toEqual([{ task: base.question, text: "facts" }]);
+  });
+
+  it("keeps the findings that came back and names the task that failed", async () => {
+    run
+      .mockResolvedValueOnce('{"tasks": ["a", "b"]}')
+      .mockResolvedValueOnce("facts for a")
+      .mockRejectedValueOnce(new Error("timed out"));
+    const out = await research({ ...base, signal: new AbortController().signal, onProgress: () => {} });
+    expect(out.findings).toEqual([
+      { task: "a", text: "facts for a" },
+      { task: "b", text: "timed out", failed: true },
+    ]);
+    expect(findingsBlock(out.findings)).toContain("could not be researched: timed out");
+  });
+
+  it("fails the reply when every task failed", async () => {
+    run.mockResolvedValueOnce('{"tasks": ["a"]}').mockRejectedValueOnce(new Error("no web"));
+    await expect(
+      research({ ...base, signal: new AbortController().signal, onProgress: () => {} }),
+    ).rejects.toThrow("Research failed: no web");
+  });
+});

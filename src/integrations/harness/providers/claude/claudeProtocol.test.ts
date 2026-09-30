@@ -163,6 +163,22 @@ describe("buildClaudeSpawnArgs", () => {
     expect(args).toEqual(
       expect.arrayContaining(["--permission-mode", "plan", "--max-turns", "1"]),
     );
+    expect(args).not.toContain("--allowedTools");
+  });
+
+  it("limits and pre-allows the tools it is given, last so each name is its own value", () => {
+    const args = buildClaudeSpawnArgs({
+      isolated: true,
+      maxTurns: 8,
+      tools: ["WebSearch", "WebFetch"],
+      allowedTools: ["WebSearch", "WebFetch"],
+    });
+    expect(args.slice(-6)).toEqual([
+      "--tools", "WebSearch", "WebFetch",
+      "--allowedTools", "WebSearch", "WebFetch",
+    ]);
+    expect(args).toEqual(expect.arrayContaining(["--max-turns", "8"]));
+    expect(args).not.toContain("--permission-mode");
   });
 
   it("adds bypass flag for full-access", () => {

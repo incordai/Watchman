@@ -102,6 +102,12 @@ export function buildThreadStartParams(input: {
   controlsAgents?: boolean;
   model?: string;
   serviceTier?: string;
+  /**
+   * Live web search for this thread. Codex 0.145 takes it as a config
+   * override on `thread/start` (`disabled|cached|indexed|live`; anything else
+   * is refused). The search runs on OpenAI's side, so the sandbox stays as is.
+   */
+  webSearch?: boolean;
 }): Record<string, unknown> {
   const config = runtimeModeToCodexConfig(
     input.runtimeMode,
@@ -117,6 +123,7 @@ export function buildThreadStartParams(input: {
     ...(input.serviceTier && input.serviceTier !== "default"
       ? { serviceTier: input.serviceTier }
       : {}),
+    ...(input.webSearch ? { config: { web_search: "live" } } : {}),
   };
 }
 

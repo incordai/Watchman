@@ -79,6 +79,8 @@ export type EditedResendRejection = {
 };
 export type ComposerTurnOptions = {
   intent?: TurnIntent;
+  /** Small models research the web first; their findings ride along with the prompt. */
+  research?: boolean;
   resendEdited?: boolean;
   /** Restore an edited prompt when the resend rejects asynchronously. */
   onResendRejected?: (recovery: EditedResendRejection) => void;

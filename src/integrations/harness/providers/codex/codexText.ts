@@ -35,6 +35,8 @@ type LiveText = {
   model: string;
   effort: string;
   serviceTier?: string;
+  /** The thread was opened with live web search. */
+  research: boolean;
   collecting: boolean;
   output: string;
   closed: boolean;
@@ -111,6 +113,7 @@ export async function runCodexTextPrompt(input: {
   threadId?: string;
   onThreadId?: (threadId: string) => void;
   intent?: TurnIntent;
+  research?: boolean;
   prompt: string;
   timeoutMs?: number;
   signal?: AbortSignal;
@@ -135,6 +138,7 @@ async function promptOnLive(input: {
   threadId?: string;
   onThreadId?: (threadId: string) => void;
   intent?: TurnIntent;
+  research?: boolean;
   prompt: string;
   timeoutMs?: number;
   signal?: AbortSignal;
@@ -215,10 +219,12 @@ async function ensureLive(input: {
   modelSettings?: Record<string, string>;
   threadId?: string;
   onThreadId?: (threadId: string) => void;
+  research?: boolean;
 }): Promise<LiveText> {
   const model = pickTextModel(input.model);
   const effort = pickTextEffort(model, input.modelSettings);
   const serviceTier = pickTextServiceTier(input.modelSettings);
+  const research = input.research === true;
   const requestedThreadId = input.threadId?.trim() || undefined;
   if (live && !live.closed) {
     if (
@@ -226,6 +232,7 @@ async function ensureLive(input: {
       live.model === model &&
       live.effort === effort &&
       live.serviceTier === serviceTier &&
+      live.research === research &&
       live.providerAccountId === input.providerAccountId &&
       (!requestedThreadId || live.threadId === requestedThreadId)
     ) {
@@ -241,6 +248,7 @@ async function ensureLive(input: {
         effort,
         serviceTier,
         requestedThreadId,
+        research,
       );
       input.onThreadId?.(started.threadId);
       return started;
@@ -249,6 +257,7 @@ async function ensureLive(input: {
       live.model = model;
       live.effort = effort;
       live.serviceTier = serviceTier;
+      live.research = research;
       await openThread(live, input.cwd, requestedThreadId);
       input.onThreadId?.(live.threadId);
       return live;
@@ -264,6 +273,7 @@ async function ensureLive(input: {
     effort,
     serviceTier,
     requestedThreadId,
+    research,
   );
   input.onThreadId?.(started.threadId);
   return started;
@@ -276,6 +286,7 @@ async function startLive(
   effort = pickTextEffort(model),
   serviceTier?: string,
   requestedThreadId?: string,
+  research = false,
 ): Promise<LiveText> {
   await dropLive();
   const { path } = await resolveCodexBinary();
@@ -301,6 +312,7 @@ async function startLive(
     model,
     effort,
     serviceTier,
+    research,
     collecting: false,
     output: "",
     closed: false,
@@ -377,6 +389,7 @@ async function openThread(
             runtimeMode: TEXT_RUNTIME_MODE,
             model: session.model || undefined,
             serviceTier: session.serviceTier,
+            webSearch: session.research,
           }),
         },
         INIT_TIMEOUT_MS,
@@ -395,6 +408,7 @@ async function openThread(
         runtimeMode: TEXT_RUNTIME_MODE,
         model: session.model || undefined,
         serviceTier: session.serviceTier,
+        webSearch: session.research,
       }),
       INIT_TIMEOUT_MS,
     );

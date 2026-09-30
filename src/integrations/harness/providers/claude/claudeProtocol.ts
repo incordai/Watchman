@@ -247,6 +247,10 @@ export function buildClaudeSpawnArgs(input: {
   includePartialMessages?: boolean;
   maxTurns?: number;
   isolated?: boolean;
+  /** The only built-in tools that exist in the session (`--tools`). */
+  tools?: readonly string[];
+  /** Tools that run without a permission prompt (an isolated spawn has none to answer). */
+  allowedTools?: readonly string[];
 }): string[] {
   const args = [
     "--output-format",
@@ -288,6 +292,13 @@ export function buildClaudeSpawnArgs(input: {
   if (input.resume) args.push("--resume", input.resume);
   if (input.sessionId) args.push("--session-id", input.sessionId);
   if (input.maxTurns) args.push("--max-turns", String(input.maxTurns));
+  // Both take a list, so they come last: each ends where the next flag starts.
+  if (input.tools?.length) {
+    args.push("--tools", ...input.tools);
+  }
+  if (input.allowedTools?.length) {
+    args.push("--allowedTools", ...input.allowedTools);
+  }
   return args;
 }
 

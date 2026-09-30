@@ -4,6 +4,7 @@ mod account_identity;
 mod automations;
 mod azure_devops;
 mod chat_background;
+mod chat_workspace;
 mod checkpoint;
 mod codex_api_login;
 mod control;
@@ -529,6 +530,7 @@ pub fn run() {
             chat_background::remove_chat_background,
             chat_background::save_project_chat_background,
             chat_background::remove_project_chat_background,
+            chat_workspace::chat_workspace_dir,
             project_logo::save_project_logo,
             project_logo::remove_project_logo,
             project_logo::forget_logo_file,

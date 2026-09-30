@@ -34,6 +34,11 @@ export type TextPromptInput = {
   threadId?: string;
   onThreadId?: (threadId: string) => void;
   intent?: TurnIntent;
+  /**
+   * The reply may look things up on the web (Chat). Read-only either way: a
+   * harness that honours it allows only its web tools, never edits.
+   */
+  research?: boolean;
   prompt: string;
   timeoutMs?: number;
   signal?: AbortSignal;

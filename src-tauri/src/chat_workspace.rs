@@ -1,0 +1,106 @@
+//! The folder chat runs its AI CLIs in.
+//!
+//! Chat asks Claude, Codex or agy for a plain reply, but each of them is a
+//! coding agent that works on the folder it is started in, and agy edits files
+//! when asked even in plan mode. So chat never starts one in a project or in
+//! the home folder: it gets its own empty folder under Watchman's app data,
+//! apart from anything the user codes in.
+
+use std::path::{Path, PathBuf};
+
+use tauri::{AppHandle, Manager};
+
+const DIR_NAME: &str = "chat-workspace";
+
+/// `<base>/chat-workspace`, created if missing. A link or a file in its place
+/// is refused rather than followed: a link could send chat into real code.
+fn prepare(base: &Path) -> Result<PathBuf, String> {
+    let dir = base.join(DIR_NAME);
+    match std::fs::symlink_metadata(&dir) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            return Err(format!(
+                "{} is a link, so chat won't run in it. Remove it and try again.",
+                dir.display()
+            ));
+        }
+        Ok(meta) if !meta.is_dir() => {
+            return Err(format!(
+                "{} is a file, so chat has no folder of its own. Remove it and try again.",
+                dir.display()
+            ));
+        }
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            std::fs::create_dir_all(&dir)
+                .map_err(|e| format!("Couldn't create {}: {e}", dir.display()))?;
+        }
+        Err(e) => return Err(format!("Couldn't check {}: {e}", dir.display())),
+    }
+    Ok(dir)
+}
+
+#[tauri::command(async)]
+pub fn chat_workspace_dir(app: AppHandle) -> Result<String, String> {
+    let base = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    prepare(&base).map(|dir| dir.to_string_lossy().into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("watchman-chat-ws-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn creates_the_folder_once_and_reuses_it() {
+        let base = scratch("create");
+        let first = prepare(&base).unwrap();
+        assert!(first.is_dir());
+        assert_eq!(first, base.join(DIR_NAME));
+        assert_eq!(prepare(&base).unwrap(), first);
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn a_file_in_its_place_is_refused() {
+        let base = scratch("file");
+        std::fs::write(base.join(DIR_NAME), "").unwrap();
+        assert!(prepare(&base).unwrap_err().contains("is a file"));
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_its_place_is_refused() {
+        let base = scratch("link");
+        let target = base.join("code");
+        std::fs::create_dir_all(&target).unwrap();
+        std::os::unix::fs::symlink(&target, base.join(DIR_NAME)).unwrap();
+        assert!(prepare(&base).unwrap_err().contains("is a link"));
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_junction_in_its_place_is_refused() {
+        // Junctions need no admin rights, unlike directory symlinks.
+        let base = scratch("link");
+        let target = base.join("code");
+        std::fs::create_dir_all(&target).unwrap();
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(base.join(DIR_NAME))
+            .arg(&target)
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+        assert!(prepare(&base).unwrap_err().contains("is a link"));
+        std::fs::remove_dir(base.join(DIR_NAME)).unwrap();
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+}

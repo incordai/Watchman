@@ -35,6 +35,19 @@ const TEXT_CHILD_ID = "watchman-claude-text";
 const INIT_TIMEOUT_MS = 8_000;
 const REQUEST_TIMEOUT_MS = 45_000;
 const TEXT_MODEL = "claude-haiku-4-5";
+/**
+ * A research reply looks up, then reads, then answers: each step is a turn.
+ * One turn (a plain reply) ended at `error_max_turns` with no text as soon as
+ * Claude reached for a web tool; eight took a search-and-read reply to the end.
+ */
+const RESEARCH_MAX_TURNS = 8;
+/**
+ * The only tools a research reply has, pre-approved because an isolated spawn
+ * can't answer a permission prompt. Read-only by construction: no edit, write
+ * or shell tool exists in the session. Plan mode is not used here — its
+ * instructions made Claude refuse to search at all ("I can only read and plan").
+ */
+const RESEARCH_TOOLS = ["WebSearch", "WebFetch"] as const;
 
 type TextSettings = {
   key: string;
@@ -44,6 +57,8 @@ type TextSettings = {
   settings: Record<string, boolean>;
   permissionMode?: "plan";
   maxTurns?: number;
+  tools?: readonly string[];
+  allowedTools?: readonly string[];
 };
 
 type InFlightTool = {
@@ -74,10 +89,11 @@ type LiveText = {
 let live: LiveText | null = null;
 let turns: Promise<void> = Promise.resolve();
 
-function textSettings(
+export function textSettings(
   model: string,
   modelSettings?: Record<string, string>,
   intent?: TurnIntent,
+  research = false,
 ): TextSettings {
   const effort = modelSettings?.effort?.trim() || undefined;
   const context = modelSettings?.context?.trim() || undefined;
@@ -89,12 +105,16 @@ function textSettings(
   if (fast) settings.fastMode = true;
   if (isClaudeUltracodeEffort(effort)) settings.ultracode = true;
   return {
-    key: JSON.stringify({ effort, context, thinking, fast, readOnly }),
+    key: JSON.stringify({ effort, context, thinking, fast, readOnly, research }),
     launchModel: resolveClaudeApiModelId(model, context),
     effort: normalizeClaudeCliEffort(effort, model),
     promptEffort: effort,
     settings,
-    ...(readOnly ? { permissionMode: "plan" as const, maxTurns: 1 } : {}),
+    ...(research
+      ? { maxTurns: RESEARCH_MAX_TURNS, tools: RESEARCH_TOOLS, allowedTools: RESEARCH_TOOLS }
+      : readOnly
+        ? { permissionMode: "plan" as const, maxTurns: 1 }
+        : {}),
   };
 }
 
@@ -132,6 +152,7 @@ export async function runClaudeTextPrompt(input: {
   model?: string;
   modelSettings?: Record<string, string>;
   intent?: TurnIntent;
+  research?: boolean;
   prompt: string;
   timeoutMs?: number;
   signal?: AbortSignal;
@@ -151,13 +172,14 @@ async function promptOnLive(input: {
   model?: string;
   modelSettings?: Record<string, string>;
   intent?: TurnIntent;
+  research?: boolean;
   prompt: string;
   timeoutMs?: number;
   signal?: AbortSignal;
   onEvent?: (event: HarnessEvent) => void;
 }): Promise<string> {
   const model = pickTextModel(input.model);
-  const settings = textSettings(model, input.modelSettings, input.intent);
+  const settings = textSettings(model, input.modelSettings, input.intent, input.research);
   const session = await ensureLive(
     input.cwd,
     input.providerAccountId,
@@ -297,6 +319,8 @@ async function startLive(
         settings: settings.settings,
         permissionMode: settings.permissionMode,
         maxTurns: settings.maxTurns,
+        tools: settings.tools,
+        allowedTools: settings.allowedTools,
       }),
       cwd,
       { provider: "claude", id: providerAccountId ?? "default" },

@@ -116,6 +116,17 @@ describe("buildThreadStartParams / buildTurnStartParams", () => {
       approvalPolicy: "untrusted",
     });
     expect(thread.serviceTier).toBeUndefined();
+    expect(thread.config).toBeUndefined();
+  });
+
+  it("turns on live web search only when asked, without widening the sandbox", () => {
+    const thread = buildThreadStartParams({
+      cwd: "/tmp/chat",
+      runtimeMode: "supervised",
+      webSearch: true,
+    });
+    expect(thread.config).toEqual({ web_search: "live" });
+    expect(thread.approvalPolicy).toBe("untrusted");
   });
 
   it("builds turn input with text and image attachments", () => {

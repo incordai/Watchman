@@ -6,6 +6,7 @@ import {
   CornerDownRight,
   CursorMagicSelection,
   FilePlus,
+  Globe,
   ListEnd,
   Pause,
   Pencil,
@@ -87,6 +88,7 @@ import type {
   ComposerTurnOptions,
 } from "../model/session";
 import { HARNESS_TITLE, harnessSupportsAttachments } from "../model/session";
+import { canResearch } from "../../chat/model/research";
 import type {
   UserQuestionPrompt,
   UserQuestionReply,
@@ -620,6 +622,9 @@ export function Composer({
   const [operatorSelected, setOperatorSelected] = useState(false);
   const [orchestrationSelected, setOrchestrationSelected] = useState(false);
   const [draftSelected, setDraftSelected] = useState(false);
+  // Research combines with the modes above: it runs before the turn is sent.
+  const [researchSelected, setResearchSelected] = useState(false);
+  const researchAvailable = canResearch(harness);
   const [slash, setSlash] = useState<SlashToken | null>(null);
   const [skillActive, setSkillActive] = useState(0);
   const [creatingSkill, setCreatingSkill] = useState(false);
@@ -1522,6 +1527,7 @@ export function Composer({
           : orchestrationSelected
             ? "orchestrate"
             : "default",
+      ...(researchSelected && researchAvailable ? { research: true } : {}),
       ...(resendEdited
         ? {
             resendEdited: true,
@@ -1556,6 +1562,7 @@ export function Composer({
     setPlanSelected(false);
     setOperatorSelected(false);
     setOrchestrationSelected(false);
+    setResearchSelected(false);
     setSessionFolderSelected(false);
     setSessionFolderOpen(false);
     setPlusOpen(false);
@@ -2313,6 +2320,31 @@ export function Composer({
                       ) : null}
                     </button>
                   ) : null}
+                  {researchAvailable ? (
+                    <button
+                      type="button"
+                      aria-pressed={researchSelected}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => {
+                        setResearchSelected((selected) => !selected);
+                        setDraftSelected(false);
+                        setPlusOpen(false);
+                        ref.current?.focus();
+                      }}
+                      className="flex w-full items-start gap-2.5 rounded-lg px-2 py-2 text-left text-content hover:bg-content/10"
+                    >
+                      <Globe className="mt-0.5 size-4 shrink-0 text-sky-300/80" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-[13px]">Research</span>
+                        <span className="block truncate whitespace-nowrap text-[11px] leading-4 text-content/45">
+                          Small models search the web before the turn
+                        </span>
+                      </span>
+                      {researchSelected ? (
+                        <Check className="mt-0.5 size-3.5 shrink-0 text-sky-300/80" />
+                      ) : null}
+                    </button>
+                  ) : null}
                 </Popover>
               ) : null}
             </div>
@@ -2380,6 +2412,23 @@ export function Composer({
               >
                 <CircleDashed className="size-3.5" />
                 Draft
+                <X className="size-3" />
+              </button>
+            ) : null}
+            {!compact && researchSelected && researchAvailable ? (
+              <button
+                type="button"
+                title="Turn off Research"
+                aria-label="Turn off Research"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => {
+                  setResearchSelected(false);
+                  ref.current?.focus();
+                }}
+                className="flex h-6.5 shrink-0 items-center gap-1 rounded-md bg-sky-500/15 px-1.5 text-[11px] font-medium text-sky-700 hover:bg-sky-500/20 dark:bg-sky-400/10 dark:text-sky-200/90 dark:hover:bg-sky-400/15"
+              >
+                <Globe className="size-3.5" />
+                Research
                 <X className="size-3" />
               </button>
             ) : null}
