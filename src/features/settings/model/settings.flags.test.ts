@@ -91,7 +91,7 @@ describe.each([
     "watchman.bodyGlass",
     appearance.loadBodyGlass,
     appearance.saveBodyGlass,
-    true,
+    appearance.BODY_GLASS_DEFAULT,
     undefined,
   ],
   [
