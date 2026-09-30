@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   COMPOSER_RUNNER_DEFAULT,
+  AUTOSAVE_DEFAULT,
   COLLAPSED_PROJECT_RAIL_MODE_DEFAULT,
   searchSettings,
   SETTINGS_INDEX,
@@ -18,6 +19,7 @@ import {
   saveAutoWorktree,
   TAB_ANIMATIONS_ENABLED_DEFAULT,
   loadComposerRunner,
+  loadAutosave,
   loadCollapsedProjectRailMode,
   loadModelControls,
   loadDiffViewer,
@@ -34,6 +36,7 @@ import {
   loadTabAnimationsEnabled,
   NOTES_ENABLED_DEFAULT,
   saveComposerRunner,
+  saveAutosave,
   saveCollapsedProjectRailMode,
   saveModelControls,
   saveDiffViewer,
@@ -60,6 +63,7 @@ const LIVE_AGENTS_KEY = "watchman.liveAgentsEnabled";
 const GRID_ARCADE_KEY = "watchman.gridArcadeEnabled";
 const DIFF_VIEWER_KEY = "watchman.diffViewer";
 const FORMAT_ON_SAVE_KEY = "watchman.formatOnSave";
+const AUTOSAVE_KEY = "watchman.autosave";
 const FILE_TAB_MODE_KEY = "watchman.fileTabMode";
 const FOLLOW_UP_BEHAVIOR_KEY = "watchman.followUpBehavior";
 const TAB_ANIMATIONS_KEY = "watchman.tabAnimationsEnabled";
@@ -504,6 +508,21 @@ describe("format on save setting", () => {
     expect(loadFormatOnSave()).toBe(false);
     saveFormatOnSave(true);
     expect(loadFormatOnSave()).toBe(true);
+  });
+});
+
+describe("autosave setting", () => {
+  beforeEach(mockLocalStorage);
+  afterEach(() => {
+    localStorage.removeItem(AUTOSAVE_KEY);
+  });
+
+  it("defaults to off and persists changes", () => {
+    expect(AUTOSAVE_DEFAULT).toBe(false);
+    expect(loadAutosave()).toBe(false);
+    saveAutosave(true);
+    expect(localStorage.getItem(AUTOSAVE_KEY)).toBe("1");
+    expect(loadAutosave()).toBe(true);
   });
 });
 

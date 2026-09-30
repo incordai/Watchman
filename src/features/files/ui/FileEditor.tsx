@@ -42,7 +42,7 @@ import {
 import { useColorScheme } from "../../../shared/hooks/useColorScheme";
 import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll";
 import { isLightScheme } from "../../settings/model/appearance";
-import { loadFormatOnSave } from "../../settings/model/settings";
+import { loadAutosave, loadFormatOnSave } from "../../settings/model/settings";
 import { formatText } from "../../../shared/lib/format";
 import {
   basename,
@@ -97,6 +97,8 @@ import { editorScrollbar } from "../editor/editorScrollbar";
 import { FilePreviewSearch } from "./FilePreviewSearch";
 
 type EditorNavigationRequest = EditorNavigation & { token: number };
+
+export const FILE_EDITOR_AUTOSAVE_DELAY_MS = 1_000;
 
 const editorScheme = new Compartment();
 const editorGitConfig = new Compartment();
@@ -491,6 +493,7 @@ export function FileEditor({
                 onDirtyChange={dirtyChange}
                 onErrorCountChange={errorCountChange}
                 onSave={save}
+                canAutosave={() => !pendingDiskRef.current}
                 onStageGit={
                   showDiff && gitDiff?.kind === "unstaged"
                     ? stageGit
@@ -514,6 +517,7 @@ export function FileEditor({
           onDirtyChange={dirtyChange}
           onErrorCountChange={errorCountChange}
           onSave={save}
+          canAutosave={() => !pendingDiskRef.current}
           onStageGit={
             showDiff && gitDiff?.kind === "unstaged" ? stageGit : undefined
           }
@@ -551,6 +555,7 @@ function CodeMirrorEditor({
   onDirtyChange,
   onErrorCountChange,
   onSave,
+  canAutosave,
   onStageGit,
   onDocChange,
 }: {
@@ -564,6 +569,7 @@ function CodeMirrorEditor({
   onDirtyChange: (dirty: boolean) => void;
   onErrorCountChange: (count: number) => void;
   onSave: (content: string) => Promise<void>;
+  canAutosave: () => boolean;
   onStageGit?: (contents: string) => Promise<void>;
   onDocChange?: (content: string) => void;
 }) {
@@ -575,6 +581,7 @@ function CodeMirrorEditor({
   const onDirtyChangeRef = useRef(onDirtyChange);
   const onErrorCountChangeRef = useRef(onErrorCountChange);
   const onSaveRef = useRef(onSave);
+  const canAutosaveRef = useRef(canAutosave);
   const onStageGitRef = useRef(onStageGit);
   const canStage = onStageGit !== undefined;
   const onDocChangeRef = useRef(onDocChange);
@@ -605,6 +612,7 @@ function CodeMirrorEditor({
   onDirtyChangeRef.current = onDirtyChange;
   onErrorCountChangeRef.current = onErrorCountChange;
   onSaveRef.current = onSave;
+  canAutosaveRef.current = canAutosave;
   onStageGitRef.current = onStageGit;
   onDocChangeRef.current = onDocChange;
   valueRef.current = value;
@@ -686,6 +694,7 @@ function CodeMirrorEditor({
     const language = new Compartment();
     let disposed = false;
     let saveGeneration = 0;
+    let autosaveTimer = 0;
     let view: EditorView;
 
     const markDirty = () => {
@@ -693,7 +702,9 @@ function CodeMirrorEditor({
       setDirty(saved ? !view.state.doc.eq(saved) : false);
     };
 
-    const save = () => {
+    const save = (automatic = false) => {
+      const retryPendingAutosave = autosaveTimer !== 0 && loadAutosave();
+      window.clearTimeout(autosaveTimer);
       const generation = ++saveGeneration;
       void (async () => {
         const before = view.state.doc.toString();
@@ -722,9 +733,18 @@ function CodeMirrorEditor({
         }
 
         const document = view.state.doc;
+        if (automatic && !canAutosaveRef.current()) return;
         try {
           await onSaveRef.current(document.toString());
         } catch {
+          if (
+            retryPendingAutosave &&
+            !disposed &&
+            generation === saveGeneration &&
+            dirtyRef.current
+          ) {
+            scheduleAutosave();
+          }
           return;
         }
         if (disposed || generation !== saveGeneration) return;
@@ -733,6 +753,21 @@ function CodeMirrorEditor({
       })();
       return true;
     };
+
+    function scheduleAutosave() {
+      window.clearTimeout(autosaveTimer);
+      if (!loadAutosave()) return;
+      autosaveTimer = window.setTimeout(() => {
+        autosaveTimer = 0;
+        if (
+          dirtyRef.current &&
+          loadAutosave() &&
+          canAutosaveRef.current()
+        ) {
+          save(true);
+        }
+      }, FILE_EDITOR_AUTOSAVE_DELAY_MS);
+    }
 
     view = new EditorView({
       doc: valueRef.current,
@@ -757,7 +792,7 @@ function CodeMirrorEditor({
         Prec.high(
           keymap.of([
             ...foldKeymap,
-            { key: "Mod-s", run: save, preventDefault: true },
+            { key: "Mod-s", run: () => save(), preventDefault: true },
             {
               key: "Tab",
               run: (view) => {
@@ -796,6 +831,7 @@ function CodeMirrorEditor({
             return;
           }
           markDirty();
+          scheduleAutosave();
         }),
         EditorView.domEventHandlers({
           blur: () => {
@@ -838,6 +874,7 @@ function CodeMirrorEditor({
 
     return () => {
       disposed = true;
+      window.clearTimeout(autosaveTimer);
       onErrorCountChangeRef.current(0);
       lockOverscroll(null);
       viewRef.current = null;
