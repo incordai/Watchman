@@ -415,6 +415,45 @@ mod tests {
         assert!(web_page(&Url::parse("http://myapp.localhost:3000/").unwrap()));
     }
 
+    /// Every webview, this browser's too, can ask the asset protocol for files,
+    /// so its scope is only the image folders the UI shows (chat_background.rs,
+    /// project_logo.rs, notes.rs), never app data as a whole: that holds the
+    /// database and the Linear token.
+    #[test]
+    fn the_asset_protocol_serves_only_the_image_folders() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let scope = config["app"]["security"]["assetProtocol"]["scope"]
+            .as_array()
+            .expect("an asset scope list");
+        let allowed = [
+            "$APPDATA/backgrounds/**",
+            "$APPDATA/project-logos/**",
+            "$APPDATA/note-assets/**",
+        ];
+        assert!(!scope.is_empty());
+        for entry in scope {
+            let entry = entry.as_str().unwrap();
+            assert!(allowed.contains(&entry), "asset scope reaches {entry}");
+        }
+
+        // And Tauri's own matcher, on this platform's real paths, agrees.
+        let data = std::env::temp_dir().join(format!("watchman-asset-scope-{}", std::process::id()));
+        let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+        context.config_mut().identifier = data.to_string_lossy().into_owned();
+        context.config_mut().app.security.asset_protocol.scope =
+            serde_json::from_value(serde_json::Value::Array(scope.clone())).unwrap();
+        let app = tauri::test::mock_builder().build(context).unwrap();
+        let assets = app.asset_protocol_scope();
+        let base = app.path().app_data_dir().unwrap();
+        for shown in ["backgrounds/b.png", "project-logos/p.svg", "note-assets/n1/i.png"] {
+            assert!(assets.is_allowed(base.join(shown)), "{shown} is not served");
+        }
+        for private in ["linear-token", "watchman.db", "terminal-history/t.txt", "chat-workspace/x"] {
+            assert!(!assets.is_allowed(base.join(private)), "{private} is served");
+        }
+    }
+
     #[test]
     fn the_browser_is_not_a_workspace_window() {
         // It shows a web page: it can't answer a quit poll or show a dialog.

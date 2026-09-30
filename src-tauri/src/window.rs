@@ -18,6 +18,11 @@ static WINDOW_COUNTER: AtomicU32 = AtomicU32::new(1);
 /// paths that bring workspace windows back.
 pub const QUICK_COMPOSER_LABEL: &str = "quick-composer";
 pub const QUICK_COMPOSER_GIT_LABEL: &str = "quick-composer-git";
+/// The labels a workspace window has: the first window (tauri.conf.json),
+/// `open_session_window`'s visible ones, and its hidden quick sessions.
+const MAIN_LABEL: &str = "main";
+const WINDOW_PREFIX: &str = "window-";
+const QUICK_SESSION_PREFIX: &str = "quick-session-";
 static ALLOW_EXIT: AtomicBool = AtomicBool::new(false);
 
 const QUIT_POLL: &str = "quit_poll";
@@ -82,16 +87,16 @@ pub fn open_session_window(app: &AppHandle, reveal: bool) -> Result<WebviewWindo
         .app
         .windows
         .iter()
-        .find(|window| window.label == "main")
+        .find(|window| window.label == MAIN_LABEL)
         .ok_or("missing main window config")?
         .clone();
 
     configure_session_window(&mut config, reveal);
     let id = WINDOW_COUNTER.fetch_add(1, Ordering::Relaxed);
     config.label = if reveal {
-        format!("window-{id}")
+        format!("{WINDOW_PREFIX}{id}")
     } else {
-        format!("quick-session-{}", uuid::Uuid::new_v4())
+        format!("{QUICK_SESSION_PREFIX}{}", uuid::Uuid::new_v4())
     };
 
     let build = || {
@@ -165,10 +170,14 @@ pub fn destroy_window(window: WebviewWindow) -> Result<(), String> {
     window.destroy().map_err(|err| err.to_string())
 }
 
+/// Only Watchman's own workspace windows, named here rather than excluded one
+/// by one: any other window (the quick composer, its git popup, a social log-in
+/// or Watchman Browser page) can't answer a quit poll, show the quit dialog or
+/// take a menu command, and a quit would wait on its silence.
 pub fn is_workspace_window(label: &str) -> bool {
-    // Watchman Browser shows a web page: it can't answer a quit poll, show a
-    // dialog or take a menu command.
-    label != QUICK_COMPOSER_LABEL && label != QUICK_COMPOSER_GIT_LABEL && label != crate::browser::LABEL
+    label == MAIN_LABEL
+        || label.starts_with(WINDOW_PREFIX)
+        || label.starts_with(QUICK_SESSION_PREFIX)
 }
 
 /// Every workspace window, sorted by label.
@@ -603,6 +612,23 @@ mod tests {
         configure_session_window(&mut config, true);
         assert!(config.visible);
         assert!(config.focus);
+    }
+
+    #[test]
+    fn only_watchmans_own_windows_are_workspaces() {
+        for label in ["main", "window-3", "quick-session-0f0e0d0c"] {
+            assert!(is_workspace_window(label), "{label}");
+        }
+        // Neither can answer a quit poll: a quit would wait on their silence.
+        for label in [
+            QUICK_COMPOSER_LABEL,
+            QUICK_COMPOSER_GIT_LABEL,
+            "social-login-x-p1",
+            crate::browser::LABEL,
+            "mainframe",
+        ] {
+            assert!(!is_workspace_window(label), "{label}");
+        }
     }
 
     fn polling(labels: &[&str]) -> Option<QuitRun> {

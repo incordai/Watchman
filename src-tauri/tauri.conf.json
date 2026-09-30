@@ -34,7 +34,9 @@
       "assetProtocol": {
         "enable": true,
         "scope": [
-          "$APPDATA/**"
+          "$APPDATA/backgrounds/**",
+          "$APPDATA/project-logos/**",
+          "$APPDATA/note-assets/**"
         ]
       }
     }
