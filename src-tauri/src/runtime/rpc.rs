@@ -48,9 +48,12 @@ pub enum Caller {
 /// Methods only the owner may call: a device can't add or revoke devices.
 pub const OWNER_ONLY: &[&str] = &["devices.add", "devices.list", "devices.revoke"];
 
-/// The caller a token belongs to, if any.
-pub fn identify(token: &str, owner_token: &str, host: &dyn Host) -> Option<Caller> {
-    if same_token(token, owner_token) {
+/// The caller a token belongs to, if any. `owner_token` is `None` where the
+/// owner token isn't accepted: a connection from another machine, which must
+/// use a device token (so `runtime.json`, readable on the server, is never a
+/// remote login).
+pub fn identify(token: &str, owner_token: Option<&str>, host: &dyn Host) -> Option<Caller> {
+    if owner_token.is_some_and(|owner| same_token(token, owner)) {
         return Some(Caller::Owner);
     }
     host.devices().identify(token).map(Caller::Device)
@@ -224,7 +227,12 @@ pub fn same_token(given: &str, expected: &str) -> bool {
 }
 
 /// One request line in, one response out. Never panics on input.
-pub fn dispatch(line: &str, token: &str, registry: &Registry, host: &dyn Host) -> Value {
+pub fn dispatch(
+    line: &str,
+    owner_token: Option<&str>,
+    registry: &Registry,
+    host: &dyn Host,
+) -> Value {
     let runtime_id = host.runtime().runtime_id.clone();
     if line.len() > MAX_REQUEST_BYTES {
         let error = RpcError::new(
@@ -256,7 +264,7 @@ pub fn dispatch(line: &str, token: &str, registry: &Registry, host: &dyn Host) -
         );
         return response("", &runtime_id, Err(error));
     }
-    let Some(caller) = identify(&request.token, token, host) else {
+    let Some(caller) = identify(&request.token, owner_token, host) else {
         let error = RpcError::new(ErrorCode::Unauthorized, "unknown or missing token");
         return response(&request.id, &runtime_id, Err(error));
     };
@@ -328,7 +336,7 @@ pub(crate) mod tests {
     }
 
     fn call(line: &str) -> Value {
-        dispatch(line, "secret", &registry(), &TestHost::new())
+        dispatch(line, Some("secret"), &registry(), &TestHost::new())
     }
 
     #[test]
@@ -364,7 +372,7 @@ pub(crate) mod tests {
         let ask = |token: &str, method: &str, params: Value| {
             let line =
                 json!({"id": "1", "token": token, "method": method, "params": params}).to_string();
-            dispatch(&line, "secret", &registry, &host)
+            dispatch(&line, Some("secret"), &registry, &host)
         };
         let reply = ask(&device_token, "test.echo", json!({"text": "hi"}));
         assert_eq!(reply["result"], "hi");

@@ -238,6 +238,14 @@ pub fn run() {
         .setup(|app| {
             // First, so a panic anywhere after this is kept for the next launch.
             crash_log::install(app.path().app_data_dir()?);
+            // A second Watchman on the same app data would share its database
+            // and its runtime.json; a server refuses before touching either.
+            if runtime::serve::options().is_some() {
+                if let Err(e) = runtime::serve::check_single_instance(&app.path().app_data_dir()?) {
+                    eprintln!("watchman serve: {e}");
+                    std::process::exit(runtime::serve::EXIT_ALREADY_RUNNING);
+                }
+            }
             harness::reap_orphaned_harness_processes();
             session_store::init(app.handle())?;
             control::init(app.handle())?;
@@ -246,6 +254,11 @@ pub fn run() {
             // The CLI's way in. Watchman works without it, so a failure to
             // listen is reported, not fatal.
             if let Err(e) = runtime::start(app.handle()) {
+                // A server with no API serves nothing.
+                if runtime::serve::options().is_some() {
+                    eprintln!("watchman serve: {e}");
+                    std::process::exit(1);
+                }
                 eprintln!("[runtime] the CLI can't reach this Watchman: {e}");
             }
             menu::install(app.handle())?;
@@ -264,6 +277,12 @@ pub fn run() {
                 if let Some(window) = app.get_webview_window("main") {
                     let _ = window.set_decorations(false);
                     let _ = window.set_shadow(true);
+                }
+            }
+            // The window still runs the engine; a server just doesn't show it.
+            if runtime::serve::options().is_some() {
+                for window in app.webview_windows().values() {
+                    let _ = window.hide();
                 }
             }
             Ok(())
@@ -578,7 +597,9 @@ pub fn run() {
                 #[cfg(debug_assertions)]
                 macos::prefer_bundle_dock_icon();
             }
-            window::ensure_launch_window_visible(handle);
+            if runtime::serve::options().is_none() {
+                window::ensure_launch_window_visible(handle);
+            }
         }
         tauri::RunEvent::WindowEvent {
             label,

@@ -9,10 +9,12 @@ pub mod discovery;
 pub mod events;
 mod methods;
 pub mod rpc;
+pub mod serve;
 mod server;
 mod ws;
 
-use std::net::TcpListener;
+use std::io::Write;
+use std::net::{Ipv4Addr, SocketAddr, TcpListener};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -84,10 +86,21 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
     };
     let hub = Arc::new(events::Hub::default());
     forward_app_events(app, hub.clone());
-    launch(&data_dir, Box::new(host), hub)?;
+    let serving = serve::options();
+    let ws_listen = serving.map_or(ANY_LOOPBACK_PORT, |options| options.listen);
+    let ws_endpoint = launch(&data_dir, Box::new(host), hub, ws_listen)?;
+    if let Some(options) = serving {
+        let line = serve::ready_line(&info, options.listen, &ws_endpoint.to_string());
+        // A supervisor that closed stdout has no one to tell.
+        let mut out = std::io::stdout();
+        let _ = writeln!(out, "{line}");
+        let _ = out.flush();
+    }
     app.manage(Runtime { info, data_dir });
     Ok(())
 }
+
+const ANY_LOOPBACK_PORT: SocketAddr = SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
 
 /// Passes what the app emits to its window (terminal output, automation and
 /// reminder changes) on to WebSocket subscribers, unchanged.
@@ -105,17 +118,21 @@ fn forward_app_events<R: tauri::Runtime>(app: &AppHandle<R>, hub: Arc<events::Hu
     }
 }
 
-/// Serves `host` over both transports on fresh loopback ports, and publishes
-/// them in `data_dir`. Both share one registry, one token and one event hub.
+/// Serves `host` over both transports, and publishes them in `data_dir`. The
+/// line transport is always on a fresh loopback port; the WebSocket on
+/// `ws_listen` (`watchman serve --listen`). Both share one registry, one token
+/// and one event hub. Returns the WebSocket's address.
 fn launch(
     data_dir: &std::path::Path,
     host: Box<dyn Host>,
     hub: Arc<events::Hub>,
-) -> Result<(), String> {
+    ws_listen: SocketAddr,
+) -> Result<SocketAddr, String> {
     let info = host.runtime().clone();
     let token = new_token();
-    let line = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
-    let websocket = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
+    let line = TcpListener::bind(ANY_LOOPBACK_PORT).map_err(|e| e.to_string())?;
+    let websocket =
+        TcpListener::bind(ws_listen).map_err(|e| format!("couldn't listen on {ws_listen}: {e}"))?;
     let shared = Arc::new(server::Shared {
         registry: Registry::new(methods::all())?,
         host,
@@ -136,7 +153,8 @@ fn launch(
             version: info.version,
             ws_endpoint: Some(ws_endpoint.to_string()),
         },
-    )
+    )?;
+    Ok(ws_endpoint)
 }
 
 /// Removes `runtime.json` on exit, if it is still this runtime's.
@@ -175,8 +193,35 @@ mod tests {
         let mut host = TestHost::new();
         host.info.pid = std::process::id();
         let hub = Arc::new(events::Hub::default());
-        launch(&dir, Box::new(host), hub.clone()).unwrap();
+        launch(&dir, Box::new(host), hub.clone(), ANY_LOOPBACK_PORT).unwrap();
         (dir, hub)
+    }
+
+    #[test]
+    fn a_server_listens_where_it_was_told_and_says_when_it_cannot() {
+        let dir =
+            std::env::temp_dir().join(format!("watchman-runtime-listen-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let port = TcpListener::bind(ANY_LOOPBACK_PORT)
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let listen = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+        let ws = launch(&dir, Box::new(TestHost::new()), Arc::default(), listen).unwrap();
+        assert_eq!(ws, listen);
+        let found = discovery::read(&dir).unwrap().unwrap();
+        assert_eq!(
+            found.ws_endpoint.as_deref(),
+            Some(listen.to_string().as_str())
+        );
+        // The CLI's line transport stays on its own loopback port.
+        assert_ne!(found.endpoint, listen.to_string());
+        // The port is now taken: a second server is told so, by address.
+        let error = launch(&dir, Box::new(TestHost::new()), Arc::default(), listen).unwrap_err();
+        assert!(error.contains(&listen.to_string()), "{error}");
+        // And it left the first server's runtime.json alone.
+        assert_eq!(discovery::read(&dir).unwrap().unwrap(), found);
     }
 
     #[test]
@@ -235,7 +280,7 @@ mod tests {
         let dir = PathBuf::from(dir);
         let mut host = TestHost::new();
         host.info.pid = std::process::id();
-        launch(&dir, Box::new(host), Arc::default()).unwrap();
+        launch(&dir, Box::new(host), Arc::default(), ANY_LOOPBACK_PORT).unwrap();
         println!("RUNTIME_READY");
         std::thread::sleep(std::time::Duration::from_secs(20));
     }

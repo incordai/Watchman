@@ -102,9 +102,10 @@ fn handle(stream: TcpStream, shared: &Shared) {
             );
             response("", &shared.host.runtime().runtime_id, Err(error))
         }
+        // Bound to loopback only, so the owner token is always accepted here.
         Ok(_) => dispatch(
             line.trim_end_matches(['\r', '\n']),
-            &shared.token,
+            Some(&shared.token),
             &shared.registry,
             shared.host.as_ref(),
         ),

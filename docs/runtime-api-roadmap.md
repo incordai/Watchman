@@ -1,7 +1,8 @@
 # Watchman runtime API: CLI, WebSocket and cloud server
 
-Status: **steps 1, 2 and 3a–3c built and tested** (2026-10-01); step 4
-(`watchman serve`) next.
+Status: **steps 1, 2 and 3a–3c built and tested; step 4 (`watchman serve`)
+built and unit-tested** (2026-10-01). Next: run `serve` for real under Xvfb
+in WSL, then step 5.
 
 Agent output is not a topic yet: the app emits it raw (`harness-stdout`,
 the agent's own protocol lines) and the window turns it into turns and
@@ -119,10 +120,24 @@ Packaging it next to the app in the installers is still to do.
 - The same binary started with no visible window; the hidden window still
   runs the TypeScript engine, so every feature works on day one. On a Linux
   server it runs under Xvfb (Orca's server needs a display too).
+- `watchman serve [--listen HOST:PORT]`; the WebSocket listens there, default
+  `127.0.0.1:6768`. The CLI's line transport stays on a loopback port.
 - Prints one `{"event":"watchman_server_ready", "schemaVersion":1, …}` line
-  when it is listening.
-- systemd notes: exit code for "another instance owns this profile",
-  `KillMode=mixed`.
+  on stdout when it is listening: runtime id, pid, version, listen address,
+  whether it is reachable off this machine. Never a token.
+- The owner token (in `runtime.json`) is accepted only from this machine:
+  a connection from another address, or one carrying `X-Forwarded-For`,
+  `Forwarded` or `X-Real-IP`, must use a device token. A reverse proxy on
+  the same machine must therefore add one of those headers (Caddy does by
+  default; nginx needs `proxy_set_header X-Forwarded-For …`), or every
+  connection through it counts as the owner's.
+- Exit codes: 0 stopped, 1 the API couldn't start (port taken, damaged
+  `devices.json`), 2 bad usage, 3 another Watchman already runs with this
+  app data.
+- systemd: `KillMode=mixed`. A killed server leaves `runtime.json` behind;
+  the CLI reports it as stale and the next `serve` starts normally.
+- The window is created from the app config and then hidden, so on a
+  desktop it may appear for a moment. Step 6 removes the window.
 
 ### Web client (step 5)
 
@@ -168,7 +183,7 @@ Packaging it next to the app in the installers is still to do.
 | 3b | Subscriptions: `events.subscribe` / `events.unsubscribe` over the WebSocket, topics `terminal` (pty-data, pty-exit), `automations`, `reminders`, forwarded from what the app already emits | App event reaches a subscriber end to end; only subscribed topics; requests answered between events; wrong token / bad topic / extra field refused; 8 subscriptions per connection; a client that falls 1024 events behind is told its subscription ended; closing the connection releases them | **done** — `src-tauri/src/runtime/events.rs` |
 | 3c | Per-device tokens: `devices.add` (token shown once, only its SHA-256 kept in `devices.json`, owner-only file), `devices.list`, `devices.revoke`; device tokens reach every method except device management (`forbidden`) | Owner adds a device from the CLI, the device uses it over the WebSocket, revocation refuses its next request and closes its open connection (close code 4001) while the owner's stays open; damaged file is an error, never an empty list; names and the 32-device cap checked | **done** — `src-tauri/src/runtime/devices.rs` |
 | 3d | Agent events, once the engine leaves the window (step 6) | Turns and messages as a topic | planned |
-| 4 | `watchman serve` | Ready line; Linux under Xvfb in WSL; refuses a second instance | planned |
+| 4 | `watchman serve [--listen HOST:PORT]`: hidden window, WebSocket on a fixed address, ready line, owner token local-only | Option parsing (default, IPv6, no host names, no port 0, no repeats); listens where told and names a taken port without touching the running server's file; refuses a second instance, ignores a stale file; ready line carries no token; owner token refused through each forwarding header while a device token works; real binary's usage exits | **built** — `src-tauri/src/runtime/serve.rs`. Not yet run as a real server: that needs its own app data, so it waits for Linux under Xvfb in WSL |
 | 5 | Web client + platform interface | Each area's calls through the interface; no-fallback check | planned |
 | 6 | Engine out of the window | Settings store; scheduler and Orchestrator outside React | planned |
 | 7 | Mobile, computer use on Linux | Allowlist; Xvfb desktop tools | planned |

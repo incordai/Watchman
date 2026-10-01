@@ -44,6 +44,8 @@ const EVENTS_PER_POLL: usize = 256;
 /// Close code (application range 4000-4999) for a connection whose device
 /// was revoked.
 pub const CLOSE_REVOKED: u16 = 4001;
+/// Headers a reverse proxy adds; their presence marks a connection remote.
+const FORWARDING_HEADERS: &[&str] = &["x-forwarded-for", "forwarded", "x-real-ip"];
 
 /// Counts a connection while it lives.
 struct Slot(Arc<AtomicUsize>);
@@ -87,7 +89,19 @@ pub fn serve(listener: TcpListener, shared: Arc<Shared>) -> std::io::Result<Sock
 fn connection(stream: TcpStream, shared: Arc<Shared>, over_capacity: bool, _slot: Slot) {
     let _ = stream.set_read_timeout(Some(HANDSHAKE_TIMEOUT));
     let _ = stream.set_write_timeout(Some(HANDSHAKE_TIMEOUT));
+    let mut remote = !stream
+        .peer_addr()
+        .map(|peer| peer.ip().is_loopback())
+        .unwrap_or(false);
     let check = |request: &Request, reply: Response| -> Result<Response, ErrorResponse> {
+        // Through a reverse proxy every connection comes from loopback; the
+        // proxy's forwarding header is what says it came from elsewhere.
+        if FORWARDING_HEADERS
+            .iter()
+            .any(|name| request.headers().contains_key(*name))
+        {
+            remote = true;
+        }
         if request.headers().contains_key("origin") {
             return Err(refuse(
                 StatusCode::FORBIDDEN,
@@ -108,6 +122,9 @@ fn connection(stream: TcpStream, shared: Arc<Shared>, over_capacity: bool, _slot
     let Ok(mut socket) = accept_hdr_with_config(stream, check, Some(config)) else {
         return;
     };
+    // The owner token is accepted only from this machine; a remote caller
+    // uses a device token.
+    let owner_token = (!remote).then_some(shared.token.as_str());
     // Short reads, so one thread both answers requests and passes on events.
     let _ = socket.get_ref().set_read_timeout(Some(POLL));
     let _ = socket.get_ref().set_write_timeout(Some(WRITE_TIMEOUT));
@@ -123,6 +140,7 @@ fn connection(stream: TcpStream, shared: Arc<Shared>, over_capacity: bool, _slot
                 Some(handle_text(
                     text.as_str(),
                     &shared,
+                    owner_token,
                     &mut subscriptions,
                     &mut devices_seen,
                 ))
@@ -216,6 +234,7 @@ fn deliver(
 fn handle_text(
     text: &str,
     shared: &Shared,
+    owner_token: Option<&str>,
     subscriptions: &mut Vec<(String, Receiver<Value>)>,
     devices_seen: &mut Vec<String>,
 ) -> Value {
@@ -226,7 +245,7 @@ fn handle_text(
             .and_then(|v| v.get(name).and_then(Value::as_str).map(str::to_string))
     };
     if let Some(Caller::Device(device)) =
-        field("token").and_then(|token| identify(&token, &shared.token, shared.host.as_ref()))
+        field("token").and_then(|token| identify(&token, owner_token, shared.host.as_ref()))
     {
         if !devices_seen.contains(&device) {
             devices_seen.push(device);
@@ -235,10 +254,10 @@ fn handle_text(
     match field("method").as_deref() {
         Some(name @ ("events.subscribe" | "events.unsubscribe")) => {
             let runtime_id = &shared.host.runtime().runtime_id;
-            let (id, outcome) = subscription(name, text, shared, subscriptions);
+            let (id, outcome) = subscription(name, text, shared, owner_token, subscriptions);
             response(&id, runtime_id, outcome)
         }
-        _ => dispatch(text, &shared.token, &shared.registry, shared.host.as_ref()),
+        _ => dispatch(text, owner_token, &shared.registry, shared.host.as_ref()),
     }
 }
 
@@ -269,6 +288,7 @@ fn subscription(
     name: &str,
     text: &str,
     shared: &Shared,
+    owner_token: Option<&str>,
     subscriptions: &mut Vec<(String, Receiver<Value>)>,
 ) -> (String, Result<Value, RpcError>) {
     let invalid = |e: String| RpcError::new(ErrorCode::InvalidRequest, e);
@@ -281,7 +301,7 @@ fn subscription(
         return (String::new(), Err(error));
     }
     let id = request.id;
-    if identify(&request.token, &shared.token, shared.host.as_ref()).is_none() {
+    if identify(&request.token, owner_token, shared.host.as_ref()).is_none() {
         return (
             id,
             Err(RpcError::new(
@@ -411,6 +431,37 @@ mod tests {
             "closed promptly"
         );
         wait_until("its subscription released", || hub.subscriber_count() == 0);
+    }
+
+    #[test]
+    fn a_connection_through_a_proxy_must_use_a_device_token() {
+        let (addr, hub, devices) = start_full();
+        let (_, device_token) = devices.add("phone").unwrap();
+        for header in FORWARDING_HEADERS {
+            let mut request = format!("ws://{addr}/").into_client_request().unwrap();
+            request
+                .headers_mut()
+                .insert(*header, "203.0.113.7".parse().unwrap());
+            let (mut client, _) = tungstenite::connect(request).unwrap();
+            // The owner token, readable in runtime.json on the server, is no
+            // remote login.
+            let reply = ask(
+                &mut client,
+                json!({"id": "o", "token": "secret", "method": "runtime.status"}),
+            );
+            assert_eq!(reply["error"]["code"], "unauthorized", "{header}");
+            let reply = ask(
+                &mut client,
+                json!({"id": "s", "token": "secret", "method": "events.subscribe", "params": {"topics": ["terminal"]}}),
+            );
+            assert_eq!(reply["error"]["code"], "unauthorized", "{header}");
+            let reply = ask(
+                &mut client,
+                json!({"id": "d", "token": device_token, "method": "runtime.status"}),
+            );
+            assert_eq!(reply["ok"], true, "{header}");
+        }
+        assert_eq!(hub.subscriber_count(), 0);
     }
 
     #[test]
