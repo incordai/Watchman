@@ -13,6 +13,9 @@ import {
   GRID_ARCADE_ENABLED_DEFAULT,
   KEYBINDINGS,
   LIVE_AGENTS_ENABLED_DEFAULT,
+  AUTO_WORKTREE_DEFAULT,
+  loadAutoWorktree,
+  saveAutoWorktree,
   TAB_ANIMATIONS_ENABLED_DEFAULT,
   loadComposerRunner,
   loadCollapsedProjectRailMode,
@@ -362,6 +365,27 @@ describe("live agents enabled setting", () => {
     expect(loadLiveAgentsEnabled()).toBe(false);
     saveLiveAgentsEnabled(true);
     expect(loadLiveAgentsEnabled()).toBe(true);
+  });
+});
+
+describe("automatic worktree setting", () => {
+  const KEY = "watchman.autoWorktree";
+  beforeEach(mockLocalStorage);
+  afterEach(() => {
+    localStorage.removeItem(KEY);
+  });
+
+  it("defaults to on, so every new agent gets its own worktree", () => {
+    expect(AUTO_WORKTREE_DEFAULT).toBe(true);
+    expect(loadAutoWorktree()).toBe(true);
+  });
+
+  it("persists an off switch", () => {
+    saveAutoWorktree(false);
+    expect(localStorage.getItem(KEY)).toBe("0");
+    expect(loadAutoWorktree()).toBe(false);
+    saveAutoWorktree(true);
+    expect(loadAutoWorktree()).toBe(true);
   });
 });
 

@@ -241,6 +241,8 @@ type Props = {
   worktreeBase?: string;
   onWorkspaceModeChange?: (mode: WorkspaceMode, base?: string) => void;
   onWorktreeBaseChange?: (base: string) => void;
+  /** Start this draft in a new worktree once its project is known to be a Git repository. */
+  autoWorktree?: boolean;
   worktreeRemoved?: boolean;
   onManageWorktrees?: () => void;
   onNewTerminal?: () => void;
@@ -531,6 +533,7 @@ export function Composer({
   worktreeBase,
   onWorkspaceModeChange,
   onWorktreeBaseChange,
+  autoWorktree = false,
   worktreeRemoved = false,
   onManageWorktrees,
   onNewTerminal,
@@ -606,6 +609,25 @@ export function Composer({
     onWorktreeBaseChange,
     workspaceMode,
     worktreeBase,
+  ]);
+  // A new agent starts in a worktree of its own (Settings → Worktrees). The
+  // current branch is known only in a Git repository, so any other folder
+  // keeps the current checkout.
+  useEffect(() => {
+    if (
+      autoWorktree &&
+      draftWorkspace &&
+      !workspaceMode &&
+      draftBranches?.current
+    ) {
+      onWorkspaceModeChange?.("worktree", draftBranches.current);
+    }
+  }, [
+    autoWorktree,
+    draftBranches?.current,
+    draftWorkspace,
+    onWorkspaceModeChange,
+    workspaceMode,
   ]);
   const [hasValue, setHasValue] = useState(
     () =>

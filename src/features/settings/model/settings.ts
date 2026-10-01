@@ -215,6 +215,12 @@ export type SettingsEntry = {
 
 export const SETTINGS_INDEX: SettingsEntry[] = [
   {
+    id: "auto-worktree",
+    section: "worktrees",
+    label: "New agents get their own worktree",
+    keywords: "git worktree automatic isolate parallel agents same code current checkout",
+  },
+  {
     id: "project-worktrees",
     section: "worktrees",
     label: "Project worktrees",
@@ -839,6 +845,33 @@ export function subscribeLiveAgentsEnabled(onStoreChange: () => void) {
   window.addEventListener(LIVE_AGENTS_ENABLED_CHANGE_EVENT, onStoreChange);
   return () =>
     window.removeEventListener(LIVE_AGENTS_ENABLED_CHANGE_EVENT, onStoreChange);
+}
+
+const AUTO_WORKTREE_KEY = "watchman.autoWorktree";
+
+/** A new agent in a Git project starts in a worktree of its own unless the user picks the current checkout. */
+export const AUTO_WORKTREE_DEFAULT = true;
+
+/** Fired on `window` when the automatic-worktree setting flips. */
+export const AUTO_WORKTREE_CHANGE_EVENT = "watchman:auto-worktree-change";
+
+export function loadAutoWorktree(): boolean {
+  return readFlag(AUTO_WORKTREE_KEY) ?? AUTO_WORKTREE_DEFAULT;
+}
+
+export function saveAutoWorktree(value: boolean) {
+  writeFlag(AUTO_WORKTREE_KEY, value);
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(
+    new CustomEvent<boolean>(AUTO_WORKTREE_CHANGE_EVENT, { detail: value }),
+  );
+}
+
+export function subscribeAutoWorktree(onStoreChange: () => void) {
+  if (typeof window === "undefined") return () => {};
+  window.addEventListener(AUTO_WORKTREE_CHANGE_EVENT, onStoreChange);
+  return () =>
+    window.removeEventListener(AUTO_WORKTREE_CHANGE_EVENT, onStoreChange);
 }
 
 const CLOSE_TO_TRAY_KEY = "watchman.closeToTray";

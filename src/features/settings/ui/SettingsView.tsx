@@ -299,6 +299,9 @@ import {
   loadFormatOnSave,
   loadGridArcadeEnabled,
   loadLiveAgentsEnabled,
+  loadAutoWorktree,
+  saveAutoWorktree,
+  subscribeAutoWorktree,
   loadModelControls,
   loadNotesEnabled,
   loadKeybindingOverrides,
@@ -582,6 +585,7 @@ export function SettingsView({
               {section === "providers" ? (
                 <ProvidersPage cwd={cwd} recents={recents} />
               ) : null}
+              {section === "worktrees" ? <AutoWorktreeSetting /> : null}
               {section === "worktrees" ? (
                 <WorktreesPage
                   cwd={cwd}
@@ -4079,6 +4083,25 @@ function Group({
         {children}
       </div>
     </section>
+  );
+}
+
+/** Whether a new agent in a Git project starts in a worktree of its own. */
+function AutoWorktreeSetting() {
+  const on = useSyncExternalStore(subscribeAutoWorktree, loadAutoWorktree);
+  return (
+    <Group
+      title="New agents"
+      description="Several agents can work on the same code at once without touching each other's files."
+    >
+      <Row
+        id="auto-worktree"
+        label="New agents get their own worktree"
+        description="An agent you start in a Git project works in a worktree and branch of its own, made when you send its first message. Pick Current checkout in the composer to work in the project folder instead. Automations and the Orchestrator keep their own choice."
+      >
+        <Toggle label="New agents get their own worktree" on={on} onChange={saveAutoWorktree} />
+      </Row>
+    </Group>
   );
 }
 

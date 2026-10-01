@@ -73,6 +73,8 @@ import { invalidateWatchedFiles } from "../../files/model/fileWatch";
 import { MOD } from "../../../platform/tauri/platform";
 import { applyProjectDiffStats } from "../hooks/useProjectDiffStats";
 import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll";
+import { WorktreesSection } from "./WorktreesSection";
+import type { WorktreeActivity, WorktreeAgent } from "../model/worktreeActivity";
 
 const GIT_POLL_MS = 2000;
 
@@ -87,6 +89,7 @@ function confirmNative(message: string, okLabel?: string): Promise<boolean> {
 let stagedOpen = true;
 let changesOpen = true;
 let graphOpen = true;
+const NO_AGENTS: readonly WorktreeAgent[] = [];
 let changesView: ChangesView = loadChangesView();
 /** Folders the user collapsed in tree view, keyed `<kind>:<dir>`. */
 const collapsedDirs = new Set<string>();
@@ -105,6 +108,8 @@ type Props = {
   onOpenFile: (path: string, kind: GitFileDiffKind, pin?: boolean) => void;
   onOpenAllChanges: () => void;
   onOpenCommit: (commit: GitHistoryCommit, pin?: boolean) => void;
+  /** The agents at work, for the Worktrees section. */
+  worktreeActivity?: WorktreeActivity;
 };
 
 export function GitChangesPanel({
@@ -117,6 +122,7 @@ export function GitChangesPanel({
   onOpenFile,
   onOpenAllChanges,
   onOpenCommit,
+  worktreeActivity,
 }: Props) {
   const { index, reload } = useDiffIndex(cwd, enabled);
   const files = index?.files ?? [];
@@ -280,6 +286,13 @@ export function GitChangesPanel({
           invalidateWatchedFiles(paths);
           window.setTimeout(() => invalidateWatchedFiles(paths), 150);
         }}
+      />
+      <WorktreesSection
+        cwd={cwd}
+        enabled={enabled}
+        agents={worktreeActivity?.agents ?? NO_AGENTS}
+        activeSessionId={worktreeActivity?.activeSessionId}
+        onSelectAgent={worktreeActivity?.onSelectAgent}
       />
       {graphExpanded ? (
       <GraphResizeSash

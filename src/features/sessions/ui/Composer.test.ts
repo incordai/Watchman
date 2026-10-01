@@ -801,6 +801,49 @@ describe("Composer question focus", () => {
     ).not.toBeNull();
   });
 
+  it("starts a new agent's draft in a worktree of its own when the setting asks", async () => {
+    const onWorkspaceModeChange = vi.fn();
+    const props = {
+      focused: true,
+      harness: "claude" as const,
+      model: "claude-sonnet",
+      runtimeMode: "supervised" as const,
+      cwd: "/repo",
+      executionCwd: "/repo",
+      hideProjectPicker: true,
+      onFocus: vi.fn(),
+      onCwdChange: vi.fn(),
+      onBranchChange: vi.fn(async () => {}),
+      onWorktreeChange: vi.fn(async () => {}),
+      onWorkspaceModeChange,
+      onWorktreeBaseChange: vi.fn(),
+      onModelChange: vi.fn(),
+      onRuntimeModeChange: vi.fn(),
+      onSubmit: vi.fn(),
+    };
+
+    // Off, or not a draft (the conversation has started): nothing moves.
+    await act(async () =>
+      root.render(createElement(Composer, { ...props, draftWorkspace: true, autoWorktree: false })),
+    );
+    await act(async () =>
+      root.render(createElement(Composer, { ...props, draftWorkspace: false, autoWorktree: true })),
+    );
+    // A checkout already chosen is kept.
+    await act(async () =>
+      root.render(
+        createElement(Composer, { ...props, draftWorkspace: true, autoWorktree: true, workspaceMode: "worktree" }),
+      ),
+    );
+    expect(onWorkspaceModeChange).not.toHaveBeenCalled();
+
+    // A fresh draft in a Git project starts from its current branch.
+    await act(async () =>
+      root.render(createElement(Composer, { ...props, draftWorkspace: true, autoWorktree: true })),
+    );
+    expect(onWorkspaceModeChange).toHaveBeenLastCalledWith("worktree", "mc/greeting");
+  });
+
   it("toggles a draft between the current checkout and a new worktree", async () => {
     const onWorkspaceModeChange = vi.fn();
     const onWorktreeBaseChange = vi.fn();

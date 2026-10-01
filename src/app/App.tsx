@@ -471,6 +471,7 @@ import {
 } from "../features/sessions/ui/TranscriptPool";
 import { syncDockBadge } from "../features/notifications/model/dockBadge";
 import { liveAgentsFromSessions } from "../features/sessions/model/liveAgents";
+import { worktreeAgentsFromSessions } from "../features/source-control/model/worktreeActivity";
 import { hiddenApprovalNotices } from "../features/notifications/model/approvalToast";
 import { useSessionReminders } from "../features/notifications/hooks/useSessionReminders";
 import { ReminderNotices } from "../features/sessions/ui/ReminderNotices";
@@ -596,6 +597,7 @@ import {
   loadCollapsedProjectRailMode,
   loadFileTabMode,
   loadLiveAgentsEnabled,
+  loadAutoWorktree,
   loadNotesEnabled,
   loadDiffViewer,
   loadFollowUpBehavior,
@@ -605,6 +607,7 @@ import {
   matchCustomKeybinding,
   saveSettingsSection,
   subscribeLiveAgentsEnabled,
+  subscribeAutoWorktree,
   subscribeNotesEnabled,
   type CollapsedProjectRailMode,
   type SettingsSectionId,
@@ -1040,6 +1043,13 @@ export default function App({
     loadLiveAgentsEnabled,
     () => true,
   );
+  const autoWorktree = useSyncExternalStore(
+    subscribeAutoWorktree,
+    loadAutoWorktree,
+    () => true,
+  );
+  /** Drafts whose user picked the current checkout: the automatic worktree stays off for them. */
+  const currentCheckoutChosen = useRef(new Set<string>());
   const [collapsedProjectRailMode, setCollapsedProjectRailMode] =
     useState<CollapsedProjectRailMode>(loadCollapsedProjectRailMode);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -1716,6 +1726,10 @@ export default function App({
         ? liveAgentsFromSessions(sessions, unseenFinishedIds)
         : [],
     [liveAgentsEnabled, sessions, unseenFinishedIds],
+  );
+  const worktreeAgents = useMemo(
+    () => worktreeAgentsFromSessions(sessions),
+    [sessions],
   );
 
   const hiddenApprovalToasts = useMemo(
@@ -5016,6 +5030,8 @@ export default function App({
 
   const onWorkspaceModeChange = useCallback(
     (sessionId: string, mode: WorkspaceMode, base?: string) => {
+      if (mode === "worktree") currentCheckoutChosen.current.delete(sessionId);
+      else currentCheckoutChosen.current.add(sessionId);
       setSessions((prev) =>
         prev.map((session) => {
           if (
@@ -10542,6 +10558,11 @@ export default function App({
     onWorktreeChange,
     onWorkspaceModeChange,
     onWorktreeBaseChange,
+    // Agents the user starts; automations bring their own checkout choice.
+    autoWorktreeFor: (session: Session) =>
+      autoWorktree &&
+      !session.automationId &&
+      !currentCheckoutChosen.current.has(session.id),
     onManageWorktrees: () => openSettings("worktrees"),
     onModelChange,
     onModelSettingsChange,
@@ -10709,6 +10730,7 @@ export default function App({
                 session.busy && session.cwd ? [session.cwd] : [],
               )}
               liveAgents={liveAgents}
+              worktreeAgents={worktreeAgents}
               onSelectAgent={onSelectLiveAgent}
               onSelectProject={onSelectProject}
               onOpenProject={pickProject}

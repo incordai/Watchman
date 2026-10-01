@@ -111,6 +111,7 @@ import {
 } from "../../features/sessions/model/sessionFilters";
 import type { HarnessId, LinkedWorkItem } from "../../features/sessions/model/session";
 import type { LiveAgent } from "../../features/sessions/model/liveAgents";
+import type { WorktreeAgent } from "../../features/source-control/model/worktreeActivity";
 import type { SessionSummary } from "../../features/sessions/data/sessionStore";
 import type { SettingsSectionId } from "../../features/settings/model/settings";
 import type { InstalledUpdate } from "../model/updateNotice";
@@ -255,6 +256,8 @@ type Props = {
   recents?: RecentProject[];
   busyProjectPaths?: Iterable<string>;
   liveAgents?: LiveAgent[];
+  /** Every started agent with the working copy it edits, for the Changes panel's Worktrees section. */
+  worktreeAgents?: readonly WorktreeAgent[];
   onSelectAgent?: (sessionId: string) => void;
   onSelectProject?: (path: string) => void;
   onOpenProject?: () => void;
@@ -353,6 +356,7 @@ function SidebarComponent({
   recents = [],
   busyProjectPaths,
   liveAgents = [],
+  worktreeAgents,
   onSelectAgent,
   onSelectProject,
   onOpenProject,
@@ -1834,6 +1838,11 @@ function SidebarComponent({
               }
               onOpenAllChanges={onOpenAllChanges ?? (() => {})}
               onOpenCommit={onOpenCommit ?? (() => {})}
+              worktreeActivity={
+                worktreeAgents
+                  ? { agents: worktreeAgents, activeSessionId, onSelectAgent }
+                  : undefined
+              }
             />
           </div>
         ) : null}
