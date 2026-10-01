@@ -244,7 +244,7 @@ fn handle_text(
             .as_ref()
             .and_then(|v| v.get(name).and_then(Value::as_str).map(str::to_string))
     };
-    if let Some(Caller::Device(device)) =
+    if let Some(Caller::Device { id: device, .. }) =
         field("token").and_then(|token| identify(&token, owner_token, shared.host.as_ref()))
     {
         if !devices_seen.contains(&device) {
@@ -354,6 +354,7 @@ fn subscription(
 
 #[cfg(test)]
 mod tests {
+    use super::super::devices::Access;
     use super::super::rpc::tests::TestHost;
     use super::super::rpc::Registry;
     use super::*;
@@ -394,7 +395,7 @@ mod tests {
     #[test]
     fn revoking_a_device_closes_its_open_connection() {
         let (addr, hub, devices) = start_full();
-        let (phone, token) = devices.add("phone").unwrap();
+        let (phone, token) = devices.add("phone", Access::Full).unwrap();
         let mut client = open(addr);
         let reply = ask(
             &mut client,
@@ -436,7 +437,7 @@ mod tests {
     #[test]
     fn a_connection_through_a_proxy_must_use_a_device_token() {
         let (addr, hub, devices) = start_full();
-        let (_, device_token) = devices.add("phone").unwrap();
+        let (_, device_token) = devices.add("phone", Access::Full).unwrap();
         for header in FORWARDING_HEADERS {
             let mut request = format!("ws://{addr}/").into_client_request().unwrap();
             request
@@ -467,7 +468,7 @@ mod tests {
     #[test]
     fn the_owner_connection_stays_open_when_a_device_is_revoked() {
         let (addr, _, devices) = start_full();
-        let (phone, _) = devices.add("phone").unwrap();
+        let (phone, _) = devices.add("phone", Access::Full).unwrap();
         let mut owner = open(addr);
         assert_eq!(
             ask(
@@ -587,12 +588,20 @@ mod tests {
             .as_str()
             .unwrap()
             .to_string();
-        // Faster than the connection drains: the queue fills and the
-        // subscription is ended.
-        for n in 0..super::super::events::QUEUE + 10 {
-            hub.publish("pty-data", json!({"n": n}));
+        // Faster than the connection drains, until the queue is full and the
+        // hub ends the subscription. The connection drains meanwhile, so how
+        // many that takes varies with the machine's load.
+        let queue = super::super::events::QUEUE;
+        let mut published = 0;
+        while hub.subscriber_count() > 0 {
+            assert!(published < 100 * queue, "the queue never filled");
+            hub.publish("pty-data", json!({"n": published}));
+            published += 1;
         }
-        assert_eq!(hub.subscriber_count(), 0);
+        // The publish that found the queue full ended it, undelivered; every
+        // one before it still arrives, in order, before the notice.
+        let accepted = published - 1;
+        assert!(accepted >= queue);
         let mut seen = 0;
         loop {
             let message = next_text(&mut client);
@@ -600,13 +609,10 @@ mod tests {
                 assert_eq!(message["subscription"], id.as_str());
                 break;
             }
+            assert_eq!(message["payload"]["n"], seen, "in order");
             seen += 1;
         }
-        assert_eq!(
-            seen,
-            super::super::events::QUEUE,
-            "what was queued still arrives first"
-        );
+        assert_eq!(seen, accepted, "what was queued still arrives first");
     }
 
     #[test]

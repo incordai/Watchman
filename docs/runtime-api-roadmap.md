@@ -205,8 +205,23 @@ Read-only to start, each backed by the Rust stores the app already uses:
 - `notes.list`, `notes.get`
 - `sessions.list` (by project folder), `sessions.get`
 
-Writes, terminals, worktrees and the Orchestrator follow once the transport
-is proven.
+Then (2026-10-01, `runtime/actions.rs`), each calling the code the window's
+own command calls:
+
+- `notes.upsert`, `notes.delete`
+- `terminals.list`, `terminals.open`, `terminals.write`, `terminals.resize`,
+  `terminals.close`; output arrives as `pty-data` events on the `terminal`
+  topic. `terminals.open` never reopens an id that is running, so a device
+  can't replace a terminal someone else has open.
+- `worktrees.list`, `worktrees.create`, `worktrees.remove`
+
+Access (owner decision 2026-10-01): each device is added `read` or `full`
+(`devices.add {name, access}`, required). Methods that change something are
+marked `writes` in `runtime.methods`; a `read` device is refused them
+(`forbidden`). A device saved before access levels existed reads only.
+
+The Orchestrator still lives in the window's React code; it becomes methods
+once step 6 moves it out.
 
 ## Open items found while building steps 1–2
 

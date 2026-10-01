@@ -11,7 +11,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::devices::DeviceStore;
+use super::devices::{Access, DeviceStore};
 use crate::session_store::SessionStore;
 
 /// Largest request line accepted, in bytes.
@@ -41,8 +41,8 @@ pub enum ErrorCode {
 pub enum Caller {
     /// The local owner token in `runtime.json`.
     Owner,
-    /// A device added with `devices.add`, by its id.
-    Device(String),
+    /// A device added with `devices.add`, by its id, with what it may do.
+    Device { id: String, access: Access },
 }
 
 /// Methods only the owner may call: a device can't add or revoke devices.
@@ -56,7 +56,9 @@ pub fn identify(token: &str, owner_token: Option<&str>, host: &dyn Host) -> Opti
     if owner_token.is_some_and(|owner| same_token(token, owner)) {
         return Some(Caller::Owner);
     }
-    host.devices().identify(token).map(Caller::Device)
+    host.devices()
+        .identify(token)
+        .map(|(id, access)| Caller::Device { id, access })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,6 +92,11 @@ pub trait Host: Send + Sync {
     fn runtime(&self) -> &RuntimeInfo;
     fn session_store(&self) -> Result<&SessionStore, RpcError>;
     fn devices(&self) -> &DeviceStore;
+    /// The running app, for methods that drive it (terminals, worktrees);
+    /// `None` where there is none, as in most tests.
+    fn app(&self) -> Option<&tauri::AppHandle> {
+        None
+    }
 }
 
 type Handler = Box<dyn Fn(&dyn Host, Value) -> Result<Value, RpcError> + Send + Sync>;
@@ -97,11 +104,14 @@ type Handler = Box<dyn Fn(&dyn Host, Value) -> Result<Value, RpcError> + Send + 
 pub struct Method {
     pub name: &'static str,
     pub summary: &'static str,
+    /// Changes something: a device needs `full` access to call it.
+    pub writes: bool,
     handler: Handler,
 }
 
-/// A method taking params `P` and returning `R`. Params are decoded strictly:
-/// a missing field, a wrong type or an unknown field is `invalid_params`.
+/// A method that changes nothing, taking params `P` and returning `R`. Params
+/// are decoded strictly: a missing field, a wrong type or an unknown field is
+/// `invalid_params`.
 pub fn method<P, R>(
     name: &'static str,
     summary: &'static str,
@@ -111,9 +121,37 @@ where
     P: DeserializeOwned + 'static,
     R: Serialize + 'static,
 {
+    build(name, summary, false, run)
+}
+
+/// As `method`, for one that changes something: a device with `read` access
+/// is refused it.
+pub fn write_method<P, R>(
+    name: &'static str,
+    summary: &'static str,
+    run: fn(&dyn Host, P) -> Result<R, RpcError>,
+) -> Method
+where
+    P: DeserializeOwned + 'static,
+    R: Serialize + 'static,
+{
+    build(name, summary, true, run)
+}
+
+fn build<P, R>(
+    name: &'static str,
+    summary: &'static str,
+    writes: bool,
+    run: fn(&dyn Host, P) -> Result<R, RpcError>,
+) -> Method
+where
+    P: DeserializeOwned + 'static,
+    R: Serialize + 'static,
+{
     Method {
         name,
         summary,
+        writes,
         handler: Box::new(move |host, params| {
             let params: P = serde_json::from_value(params)
                 .map_err(|e| RpcError::new(ErrorCode::InvalidParams, e.to_string()))?;
@@ -133,6 +171,9 @@ pub struct NoParams {}
 pub struct MethodInfo {
     pub name: String,
     pub summary: String,
+    /// Changes something: a device needs `full` access to call it.
+    #[serde(default)]
+    pub writes: bool,
 }
 
 const METHODS_LIST: &str = "runtime.methods";
@@ -165,11 +206,13 @@ impl Registry {
             .map(|m| MethodInfo {
                 name: m.name.to_string(),
                 summary: m.summary.to_string(),
+                writes: m.writes,
             })
             .collect();
         all.push(MethodInfo {
             name: METHODS_LIST.to_string(),
             summary: "Every method this Watchman serves, with a one-line summary.".to_string(),
+            writes: false,
         });
         all.sort_by(|a, b| a.name.cmp(&b.name));
         all
@@ -187,6 +230,11 @@ impl Registry {
             .get(name)
             .ok_or_else(|| RpcError::new(ErrorCode::MethodNotFound, format!("no method {name}")))?;
         (method.handler)(host, params)
+    }
+
+    /// Whether `name` changes something (an unknown name doesn't).
+    pub fn writes(&self, name: &str) -> bool {
+        self.methods.get(name).is_some_and(|m| m.writes)
     }
 }
 
@@ -278,6 +326,23 @@ pub fn dispatch(
         );
         return response(&request.id, &runtime_id, Err(error));
     }
+    let read_only = matches!(
+        caller,
+        Caller::Device {
+            access: Access::Read,
+            ..
+        }
+    );
+    if read_only && registry.writes(&request.method) {
+        let error = RpcError::new(
+            ErrorCode::Forbidden,
+            format!(
+                "{} changes something; this device was added with read access",
+                request.method
+            ),
+        );
+        return response(&request.id, &runtime_id, Err(error));
+    }
     let params = request.params.unwrap_or_else(|| json!({}));
     let outcome = registry.call(host, &request.method, params);
     response(&request.id, &runtime_id, outcome)
@@ -361,11 +426,13 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_device_token_reaches_methods_but_not_device_management() {
+    fn a_device_reaches_what_its_access_allows_and_never_device_management() {
         let host = TestHost::new();
-        let (_, device_token) = host.devices.add("phone").unwrap();
+        let (_, device_token) = host.devices.add("phone", Access::Full).unwrap();
+        let (_, viewer) = host.devices.add("tablet", Access::Read).unwrap();
         let registry = Registry::new(vec![
             method("test.echo", "", |_, p: Echo| Ok(p.text)),
+            write_method("test.change", "", |_, _: NoParams| Ok("changed")),
             method("devices.list", "", |_, _: NoParams| Ok(())),
         ])
         .unwrap();
@@ -379,6 +446,26 @@ pub(crate) mod tests {
         let reply = ask(&device_token, "devices.list", json!({}));
         assert_eq!(reply["error"]["code"], "forbidden");
         assert_eq!(ask("secret", "devices.list", json!({}))["ok"], true);
+        // Writing takes full access: the owner and the phone, not the tablet,
+        // which still reads.
+        assert_eq!(ask("secret", "test.change", json!({}))["result"], "changed");
+        assert_eq!(
+            ask(&device_token, "test.change", json!({}))["result"],
+            "changed"
+        );
+        let reply = ask(&viewer, "test.change", json!({}));
+        assert_eq!(reply["error"]["code"], "forbidden", "{reply}");
+        assert!(reply["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("read access"));
+        assert_eq!(
+            ask(&viewer, "test.echo", json!({"text": "hi"}))["result"],
+            "hi"
+        );
+        let listed = registry.list();
+        assert!(listed.iter().any(|m| m.name == "test.change" && m.writes));
+        assert!(listed.iter().any(|m| m.name == "test.echo" && !m.writes));
         // Revoked: refused like any unknown token.
         let id = host.devices.list()[0].id.clone();
         host.devices.revoke(&id).unwrap();

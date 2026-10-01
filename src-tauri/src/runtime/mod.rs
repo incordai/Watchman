@@ -2,6 +2,7 @@
 //! and from a WebSocket and the cloud server later. The plan is in
 //! `docs/runtime-api-roadmap.md`.
 
+mod actions;
 pub mod cli;
 pub mod client;
 pub mod devices;
@@ -49,6 +50,16 @@ impl Host for AppHost {
     fn devices(&self) -> &devices::DeviceStore {
         &self.devices
     }
+    fn app(&self) -> Option<&AppHandle> {
+        Some(&self.app)
+    }
+}
+
+/// Every method this Watchman serves: the reads, then what changes things.
+fn all_methods() -> Vec<rpc::Method> {
+    let mut all = methods::all();
+    all.extend(actions::all());
+    all
 }
 
 fn now_millis() -> u64 {
@@ -134,7 +145,7 @@ fn launch(
     let websocket =
         TcpListener::bind(ws_listen).map_err(|e| format!("couldn't listen on {ws_listen}: {e}"))?;
     let shared = Arc::new(server::Shared {
-        registry: Registry::new(methods::all())?,
+        registry: Registry::new(all_methods())?,
         host,
         token: token.clone(),
         events: hub,
@@ -350,11 +361,24 @@ mod tests {
     fn the_owner_adds_a_device_from_the_cli_and_revokes_it() {
         use tungstenite::Message;
         let dir = live("devices-e2e");
-        let (code, added) = run_cli(
+        // What a device may do is always chosen: no access, no device.
+        let (code, refused) = run_cli(
             &["call", "devices.add", "--params", r#"{"name":"phone"}"#],
             &dir,
         );
+        assert_eq!(code, cli::EXIT_FAILED);
+        assert_eq!(refused["error"]["code"], "invalid_params");
+        let (code, added) = run_cli(
+            &[
+                "call",
+                "devices.add",
+                "--params",
+                r#"{"name":"phone","access":"read"}"#,
+            ],
+            &dir,
+        );
         assert_eq!(code, cli::EXIT_OK, "{added}");
+        assert_eq!(added["result"]["access"], "read");
         let token = added["result"]["token"].as_str().unwrap().to_string();
         let id = added["result"]["id"].as_str().unwrap().to_string();
 

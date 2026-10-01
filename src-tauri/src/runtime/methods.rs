@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::devices::DeviceInfo;
+use super::devices::{Access, DeviceInfo};
 use super::rpc::{method, ErrorCode, Host, Method, NoParams, RpcError, RuntimeInfo};
 use crate::notes::{self, Note};
 use crate::session_store::{self, validate_id, SessionRecord, SessionSummary};
@@ -29,7 +29,7 @@ pub fn all() -> Vec<Method> {
         ),
         method(
             "devices.add",
-            "Owner only: add a device {name}; its token is shown once, here.",
+            "Owner only: add a device {name, access: read|full}; its token is shown once, here.",
             devices_add,
         ),
         method(
@@ -59,6 +59,8 @@ pub fn all() -> Vec<Method> {
 #[serde(deny_unknown_fields)]
 struct DeviceName {
     name: String,
+    /// Required: what a new device may do is always chosen, never assumed.
+    access: Access,
 }
 
 #[derive(Serialize)]
@@ -73,7 +75,7 @@ struct AddedDevice {
 fn devices_add(host: &dyn Host, params: DeviceName) -> Result<AddedDevice, RpcError> {
     let (device, token) = host
         .devices()
-        .add(&params.name)
+        .add(&params.name, params.access)
         .map_err(|e| RpcError::new(ErrorCode::InvalidParams, e))?;
     Ok(AddedDevice { device, token })
 }

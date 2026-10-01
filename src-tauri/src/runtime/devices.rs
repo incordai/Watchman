@@ -4,8 +4,10 @@
 //! Revoking a device refuses its next request and closes its open WebSocket
 //! connections.
 //!
-//! The local owner token (`runtime.json`) can manage devices; a device token
-//! reaches every other method.
+//! The local owner token (`runtime.json`) can manage devices. A device reaches
+//! the other methods by its `Access`, chosen when it is added: `read` for
+//! those that change nothing, `full` for the rest too (notes, terminals,
+//! worktrees).
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -22,6 +24,18 @@ const MAX_NAME_CHARS: usize = 64;
 /// Marks a device token apart from the owner token in logs and support.
 const TOKEN_PREFIX: &str = "wmd_";
 
+/// What a device may do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Access {
+    /// The methods that change nothing.
+    #[default]
+    Read,
+    /// Also the methods that change things: write notes, drive terminals,
+    /// create and remove worktrees.
+    Full,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Stored {
@@ -29,6 +43,9 @@ struct Stored {
     name: String,
     token_sha256: String,
     created_at: u64,
+    /// A device added before access levels existed reads only.
+    #[serde(default)]
+    access: Access,
 }
 
 /// What a device looks like from outside: never its token or hash.
@@ -38,6 +55,18 @@ pub struct DeviceInfo {
     pub id: String,
     pub name: String,
     pub created_at: u64,
+    pub access: Access,
+}
+
+impl From<&Stored> for DeviceInfo {
+    fn from(d: &Stored) -> Self {
+        DeviceInfo {
+            id: d.id.clone(),
+            name: d.name.clone(),
+            created_at: d.created_at,
+            access: d.access,
+        }
+    }
 }
 
 pub struct DeviceStore {
@@ -106,7 +135,7 @@ impl DeviceStore {
 
     /// Adds a device and returns it with its token: the only time the token
     /// exists outside the device itself.
-    pub fn add(&self, name: &str) -> Result<(DeviceInfo, String), String> {
+    pub fn add(&self, name: &str, access: Access) -> Result<(DeviceInfo, String), String> {
         let name = name.trim();
         if name.is_empty()
             || name.chars().count() > MAX_NAME_CHARS
@@ -130,29 +159,18 @@ impl DeviceStore {
             name: name.to_string(),
             token_sha256: hash(&token),
             created_at: now_millis(),
+            access,
         };
         let mut next = devices.clone();
         next.push(stored.clone());
         // Saved before it counts, so a device that works was also kept.
         self.save(&next)?;
         *devices = next;
-        let info = DeviceInfo {
-            id: stored.id,
-            name: stored.name,
-            created_at: stored.created_at,
-        };
-        Ok((info, token))
+        Ok((DeviceInfo::from(&stored), token))
     }
 
     pub fn list(&self) -> Vec<DeviceInfo> {
-        self.lock()
-            .iter()
-            .map(|d| DeviceInfo {
-                id: d.id.clone(),
-                name: d.name.clone(),
-                created_at: d.created_at,
-            })
-            .collect()
+        self.lock().iter().map(DeviceInfo::from).collect()
     }
 
     /// `false` when there was no such device.
@@ -167,8 +185,8 @@ impl DeviceStore {
         Ok(true)
     }
 
-    /// The device this token belongs to.
-    pub fn identify(&self, token: &str) -> Option<String> {
+    /// The device this token belongs to, and what it may do.
+    pub fn identify(&self, token: &str) -> Option<(String, Access)> {
         if !token.starts_with(TOKEN_PREFIX) {
             return None;
         }
@@ -176,7 +194,7 @@ impl DeviceStore {
         self.lock()
             .iter()
             .find(|d| same_token(&given, &d.token_sha256))
-            .map(|d| d.id.clone())
+            .map(|d| (d.id.clone(), d.access))
     }
 
     pub fn exists(&self, id: &str) -> bool {
@@ -199,10 +217,14 @@ mod tests {
     #[test]
     fn a_device_token_identifies_its_device_until_revoked() {
         let store = DeviceStore::in_memory();
-        let (phone, token) = store.add("  Field phone ").unwrap();
+        let (phone, token) = store.add("  Field phone ", Access::Full).unwrap();
         assert_eq!(phone.name, "Field phone");
+        assert_eq!(phone.access, Access::Full);
         assert!(token.starts_with(TOKEN_PREFIX));
-        assert_eq!(store.identify(&token), Some(phone.id.clone()));
+        assert_eq!(
+            store.identify(&token),
+            Some((phone.id.clone(), Access::Full))
+        );
         assert_eq!(store.identify("wmd_guess"), None);
         assert_eq!(store.identify(&token[..token.len() - 1]), None);
         assert!(store.revoke(&phone.id).unwrap());
@@ -215,12 +237,12 @@ mod tests {
     fn keeps_only_a_hash_on_disk_and_reads_it_back() {
         let (_dir, path) = scratch("disk");
         let store = DeviceStore::open(path.clone()).unwrap();
-        let (laptop, token) = store.add("laptop").unwrap();
+        let (laptop, token) = store.add("laptop", Access::Read).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(!text.contains(&token), "the token itself is never written");
         assert!(text.contains(&hash(&token)));
         let reopened = DeviceStore::open(path.clone()).unwrap();
-        assert_eq!(reopened.identify(&token), Some(laptop.id));
+        assert_eq!(reopened.identify(&token), Some((laptop.id, Access::Read)));
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -244,22 +266,45 @@ mod tests {
     fn refuses_bad_names_and_too_many_devices() {
         let store = DeviceStore::in_memory();
         for bad in ["", "   ", "line\nbreak", &"x".repeat(MAX_NAME_CHARS + 1)] {
-            assert!(store.add(bad).is_err(), "{bad:?}");
+            assert!(store.add(bad, Access::Read).is_err(), "{bad:?}");
         }
         for n in 0..MAX_DEVICES {
-            store.add(&format!("d{n}")).unwrap();
+            store.add(&format!("d{n}"), Access::Read).unwrap();
         }
-        assert!(store.add("one more").unwrap_err().contains("revoke one"));
+        assert!(store
+            .add("one more", Access::Read)
+            .unwrap_err()
+            .contains("revoke one"));
         assert!(store.list().iter().all(|d| !d.id.is_empty()));
     }
 
     #[test]
     fn the_listing_never_carries_a_token_or_hash() {
         let store = DeviceStore::in_memory();
-        let (_, token) = store.add("tablet").unwrap();
+        let (_, token) = store.add("tablet", Access::Full).unwrap();
         let listed = serde_json::to_string(&store.list()).unwrap();
         assert!(!listed.contains(&token));
         assert!(!listed.contains(&hash(&token)));
         assert!(!listed.contains("sha256"));
+        assert!(listed.contains(r#""access":"full""#), "{listed}");
+    }
+
+    #[test]
+    fn a_device_saved_before_access_levels_reads_only() {
+        let (_dir, path) = scratch("old-file");
+        let token = "wmd_old";
+        let old = serde_json::json!([{
+            "id": "dev-old",
+            "name": "old phone",
+            "tokenSha256": hash(token),
+            "createdAt": 1
+        }]);
+        std::fs::write(&path, old.to_string()).unwrap();
+        let store = DeviceStore::open(path).unwrap();
+        assert_eq!(
+            store.identify(token),
+            Some(("dev-old".to_string(), Access::Read))
+        );
+        assert_eq!(store.list()[0].access, Access::Read);
     }
 }

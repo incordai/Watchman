@@ -98,6 +98,13 @@ pub fn notes_get(store: State<'_, SessionStore>, id: String) -> Result<Option<No
 
 #[tauri::command(async)]
 pub fn notes_upsert(store: State<'_, SessionStore>, note: NoteUpsert) -> Result<Note, String> {
+    check_upsert(&note)?;
+    let conn = store.lock_conn()?;
+    upsert_note(&conn, &note).map_err(|e| e.to_string())
+}
+
+/// What a note must be before it is saved, from the window or the runtime API.
+pub(crate) fn check_upsert(note: &NoteUpsert) -> Result<(), String> {
     validate_id(&note.id, "note")?;
     if let Some(session_id) = note.source_session_id.as_deref() {
         if !session_id.is_empty() {
@@ -107,8 +114,7 @@ pub fn notes_upsert(store: State<'_, SessionStore>, note: NoteUpsert) -> Result<
     if note.body.len() > BODY_MAX {
         return Err("Note is too large".into());
     }
-    let conn = store.lock_conn()?;
-    upsert_note(&conn, &note).map_err(|e| e.to_string())
+    Ok(())
 }
 
 #[tauri::command(async)]
@@ -117,14 +123,20 @@ pub fn notes_delete(
     store: State<'_, SessionStore>,
     id: String,
 ) -> Result<(), String> {
-    validate_id(&id, "note")?;
     let conn = store.lock_conn()?;
-    delete_note(&conn, &id).map_err(|e| e.to_string())?;
+    delete_checked(&conn, &id)?;
     drop(conn);
     // The note deletion is authoritative. A cleanup failure should not leave a
     // successfully deleted note visible in the UI.
     let _ = remove_note_assets(&app, &id);
     Ok(())
+}
+
+/// Deletes note `id`, from the window or the runtime API; its images are the
+/// caller's to remove (`remove_note_assets`).
+pub(crate) fn delete_checked(conn: &Connection, id: &str) -> Result<(), String> {
+    validate_id(id, "note")?;
+    delete_note(conn, id).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -259,7 +271,7 @@ fn validate_note_asset_path(asset: &str) -> Result<PathBuf, String> {
     Ok(path.to_path_buf())
 }
 
-fn remove_note_assets(app: &AppHandle, note_id: &str) -> Result<(), String> {
+pub(crate) fn remove_note_assets(app: &AppHandle, note_id: &str) -> Result<(), String> {
     let dir = note_assets_dir(app, note_id)?;
     match std::fs::remove_dir_all(dir) {
         Ok(()) => Ok(()),
