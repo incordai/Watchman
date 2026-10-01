@@ -224,13 +224,13 @@ pub fn crash_log_unseen(app: AppHandle) -> Result<Vec<CrashRecord>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_dir::TestDir;
 
-    fn scratch(name: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("watchman-crash-log-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir.join(FILE)
+    /// The log file in a fresh folder, which lives as long as the guard.
+    fn scratch(name: &str) -> (TestDir, PathBuf) {
+        let dir = TestDir::new(&format!("crash-log-{name}"));
+        let file = dir.join(FILE);
+        (dir, file)
     }
 
     fn crash(message: &str) -> CrashRecord {
@@ -247,7 +247,7 @@ mod tests {
 
     #[test]
     fn keeps_only_the_newest_few() {
-        let file = scratch("keep");
+        let (_dir, file) = scratch("keep");
         for i in 0..KEEP + 2 {
             append(&file, crash(&format!("crash {i}"))).unwrap();
         }
@@ -259,7 +259,7 @@ mod tests {
 
     #[test]
     fn says_each_crash_once() {
-        let file = scratch("once");
+        let (_dir, file) = scratch("once");
         append(&file, crash("first")).unwrap();
         let shown = take_unseen(&file).unwrap();
         assert_eq!(
@@ -279,7 +279,7 @@ mod tests {
 
     #[test]
     fn the_backtrace_lands_on_its_own_crash() {
-        let file = scratch("backtrace");
+        let (_dir, file) = scratch("backtrace");
         let mut first = crash("same");
         first.backtrace.clear();
         let mut other = first.clone();
@@ -306,7 +306,7 @@ mod tests {
 
     #[test]
     fn a_second_watchman_waits_for_the_first() {
-        let file = scratch("two-processes");
+        let (_dir, file) = scratch("two-processes");
         append(&file, crash("first")).unwrap();
         let held = hold(&file);
         let mut other = std::process::Command::new(std::env::current_exe().unwrap())
@@ -345,7 +345,7 @@ mod tests {
 
     #[test]
     fn a_damaged_log_does_not_lose_the_next_crash() {
-        let file = scratch("damaged");
+        let (_dir, file) = scratch("damaged");
         std::fs::write(&file, b"{ half a recor").unwrap();
         assert!(take_unseen(&file).unwrap().is_empty());
         append(&file, crash("after")).unwrap();
@@ -362,8 +362,20 @@ mod tests {
 
     #[test]
     fn the_hook_records_a_panic_on_any_thread() {
-        let file = scratch("hook");
-        install(file.parent().unwrap().to_path_buf());
+        // The hook is process-wide and would outlive this test, writing every
+        // later test's panic into a folder that is gone: taken out at the end
+        // (not while unwinding, when changing the hook aborts).
+        struct Uninstall;
+        impl Drop for Uninstall {
+            fn drop(&mut self) {
+                if !std::thread::panicking() {
+                    let _ = std::panic::take_hook();
+                }
+            }
+        }
+        let (dir, file) = scratch("hook");
+        install(dir.to_path_buf());
+        let _uninstall = Uninstall;
         let joined = std::thread::Builder::new()
             .name("crash-log-test".into())
             .spawn(|| panic!("crash-log hook test"))

@@ -171,12 +171,10 @@ pub fn pid_alive(pid: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_dir::TestDir;
 
-    fn scratch(name: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("watchman-discovery-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        dir
+    fn scratch(name: &str) -> TestDir {
+        TestDir::new(&format!("discovery-{name}"))
     }
 
     fn sample(runtime_id: &str) -> Discovery {
@@ -287,7 +285,7 @@ mod tests {
                 "--ignored",
                 "--nocapture",
             ])
-            .env(DATA_DIR_ENV, &dir)
+            .env(DATA_DIR_ENV, dir.path())
             .output()
             .unwrap();
         let stdout = String::from_utf8_lossy(&out.stdout);

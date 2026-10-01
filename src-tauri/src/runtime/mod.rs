@@ -170,6 +170,7 @@ pub fn stop(app: &AppHandle) {
 mod tests {
     use super::rpc::tests::TestHost;
     use super::*;
+    use crate::test_dir::TestDir;
     use serde_json::Value;
 
     fn run_cli(args: &[&str], dir: &std::path::Path) -> (i32, Value) {
@@ -181,15 +182,13 @@ mod tests {
 
     /// A runtime serving a test store, published in a fresh folder. Its pid is
     /// this test process, so the CLI sees it as running.
-    fn live(name: &str) -> PathBuf {
+    fn live(name: &str) -> TestDir {
         live_with_events(name).0
     }
 
     /// As `live`, with the hub its subscribers listen on.
-    fn live_with_events(name: &str) -> (PathBuf, Arc<events::Hub>) {
-        let dir =
-            std::env::temp_dir().join(format!("watchman-runtime-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+    fn live_with_events(name: &str) -> (TestDir, Arc<events::Hub>) {
+        let dir = TestDir::new(&format!("runtime-{name}"));
         let mut host = TestHost::new();
         host.info.pid = std::process::id();
         let hub = Arc::new(events::Hub::default());
@@ -199,9 +198,7 @@ mod tests {
 
     #[test]
     fn a_server_listens_where_it_was_told_and_says_when_it_cannot() {
-        let dir =
-            std::env::temp_dir().join(format!("watchman-runtime-listen-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = TestDir::new("runtime-listen");
         let port = TcpListener::bind(ANY_LOOPBACK_PORT)
             .unwrap()
             .local_addr()

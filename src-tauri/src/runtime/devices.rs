@@ -187,12 +187,13 @@ impl DeviceStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_dir::TestDir;
 
-    fn scratch(name: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("watchman-devices-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        dir.join(FILE)
+    /// The devices file in a fresh folder, which lives as long as the guard.
+    fn scratch(name: &str) -> (TestDir, PathBuf) {
+        let dir = TestDir::new(&format!("devices-{name}"));
+        let path = dir.join(FILE);
+        (dir, path)
     }
 
     #[test]
@@ -212,7 +213,7 @@ mod tests {
 
     #[test]
     fn keeps_only_a_hash_on_disk_and_reads_it_back() {
-        let path = scratch("disk");
+        let (_dir, path) = scratch("disk");
         let store = DeviceStore::open(path.clone()).unwrap();
         let (laptop, token) = store.add("laptop").unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
@@ -230,8 +231,7 @@ mod tests {
 
     #[test]
     fn a_damaged_file_is_an_error_not_an_empty_list() {
-        let path = scratch("damaged");
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let (_dir, path) = scratch("damaged");
         std::fs::write(&path, b"[{ half").unwrap();
         assert!(DeviceStore::open(path.clone())
             .err()

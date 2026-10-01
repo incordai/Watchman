@@ -130,8 +130,7 @@ mod tests {
 
     #[test]
     fn serves_only_where_no_other_watchman_runs() {
-        let dir = std::env::temp_dir().join(format!("watchman-serve-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::test_dir::TestDir::new("serve");
         assert!(check_single_instance(&dir).is_ok(), "nothing there");
         let mut found = super::super::discovery::Discovery {
             schema: super::super::discovery::SCHEMA,

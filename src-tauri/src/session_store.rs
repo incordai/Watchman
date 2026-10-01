@@ -65,6 +65,19 @@ impl SessionStore {
         })
     }
 
+    /// Closes the database file while the store stays in place: tests hand
+    /// the store to a mock app that never frees its state, and Windows won't
+    /// delete a file that is still open.
+    #[cfg(test)]
+    pub(crate) fn release_file(&self) {
+        if let Ok(mut conn) = self.conn.lock() {
+            *conn = Connection::open_in_memory().expect("an in-memory database");
+        }
+        if let Ok(mut read) = self.read_conn.lock() {
+            *read = None;
+        }
+    }
+
     pub(crate) fn lock_conn(&self) -> Result<std::sync::MutexGuard<'_, Connection>, String> {
         self.conn
             .lock()
@@ -1987,14 +2000,7 @@ mod tests {
 
     #[test]
     fn startup_does_not_read_saved_transcripts() {
-        let data_dir = std::env::temp_dir().join(format!(
-            "watchman-startup-transcripts-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
+        let data_dir = crate::test_dir::TestDir::new("startup-transcripts");
         let path = data_dir.join("watchman.db");
         {
             let store = SessionStore::open(path.clone()).unwrap();
@@ -2038,8 +2044,8 @@ mod tests {
         })
         .unwrap();
         assert_eq!(transcript_reads.load(Ordering::Relaxed), 0);
+        app.state::<SessionStore>().release_file();
         drop(app);
-        let _ = std::fs::remove_dir_all(data_dir);
     }
 
     fn sample(id: &str, cwd: &str, title: &str) -> SessionUpsert {

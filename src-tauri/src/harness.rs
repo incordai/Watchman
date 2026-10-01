@@ -520,8 +520,9 @@ pub fn harness_spawn(
     let mut child =
         spawn_managed(&mut cmd).map_err(|e| format!("Failed to start {command}: {e}"))?;
     let pid = child.id();
-    // Its own group (`isolate_child`); stopped with Watchman if Watchman dies.
-    let watched = crate::reaper::watch(pid);
+    // Its own group (`isolate_child`); stopped with Watchman if Watchman dies,
+    // and so is whatever it leaves running.
+    let watched = crate::reaper::watch_agent(pid);
 
     let stdin = child
         .stdin
@@ -1616,6 +1617,24 @@ type ConfiguredBinaryValidationCache = HashMap<(String, String), ConfiguredBinar
 static CONFIGURED_BINARY_VALIDATIONS: OnceLock<Mutex<ConfiguredBinaryValidationCache>> =
     OnceLock::new();
 
+/// A modification time is only as fine as the filesystem's clock (a few
+/// milliseconds on Linux, two seconds on FAT), so a binary rewritten within
+/// that tick of its check keeps its fingerprint. As git does for its index, a
+/// check is cached only once the binary is this much older than the check.
+const CONFIGURED_BINARY_SETTLED: Duration = Duration::from_secs(2);
+
+/// Whether `path` last changed at least `CONFIGURED_BINARY_SETTLED` before
+/// `checked_at`, so any later change moves its modification time.
+fn configured_binary_settled(path: &Path, checked_at: std::time::SystemTime) -> bool {
+    std::fs::metadata(path)
+        .and_then(|metadata| metadata.modified())
+        .is_ok_and(|modified| {
+            modified
+                .checked_add(CONFIGURED_BINARY_SETTLED)
+                .is_some_and(|settled| settled <= checked_at)
+        })
+}
+
 fn configured_binary_fingerprint(path: &Path) -> Option<String> {
     let metadata = std::fs::metadata(path).ok()?;
     #[cfg(unix)]
@@ -1658,6 +1677,7 @@ fn resolve_harness_binary_override(provider: &str, binary_path: &str) -> Result<
         }
     };
     let path = resolve_configured_harness_binary(binary_path, provider, names)?;
+    let checked_at = std::time::SystemTime::now();
     let fingerprint = configured_binary_fingerprint(&path);
     let key = (provider.to_string(), binary_path.to_string());
     let cache = CONFIGURED_BINARY_VALIDATIONS.get_or_init(|| Mutex::new(HashMap::new()));
@@ -1673,7 +1693,8 @@ fn resolve_harness_binary_override(provider: &str, binary_path: &str) -> Result<
     }
     validate_configured_harness_binary_identity(provider, &path, binary_path)?;
     validate_harness_binary_version(provider, &path)?;
-    if let Some(fingerprint) = fingerprint {
+    if let Some(fingerprint) = fingerprint.filter(|_| configured_binary_settled(&path, checked_at))
+    {
         if let Ok(mut cache) = cache.lock() {
             if cache.len() >= MAX_CONFIGURED_BINARY_VALIDATIONS {
                 if let Some(oldest) = cache.keys().next().cloned() {
@@ -3060,6 +3081,13 @@ mod tests {
         )
         .unwrap();
         std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // Installed a while ago, as a real binary is: its check is kept.
+        std::fs::File::options()
+            .write(true)
+            .open(&codex)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - Duration::from_secs(3600))
+            .unwrap();
 
         assert_eq!(
             resolve_harness_binary_override("codex", &codex_path),
@@ -3080,6 +3108,14 @@ mod tests {
         )
         .unwrap();
         std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(
+            resolve_harness_binary_override("codex", &codex_path),
+            Ok(codex.clone())
+        );
+        assert!(version_log.exists());
+        // Just written, it could change again within the same clock tick and
+        // keep its fingerprint, so it is checked again each time until then.
+        std::fs::remove_file(&version_log).unwrap();
         assert_eq!(
             resolve_harness_binary_override("codex", &codex_path),
             Ok(codex.clone())

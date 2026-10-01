@@ -6136,7 +6136,7 @@ mod tests {
     struct Tmp(PathBuf);
     impl Drop for Tmp {
         fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
+            crate::test_dir::remove(&self.0);
         }
     }
 
@@ -8410,9 +8410,12 @@ mod tests {
         });
         let started = Instant::now();
 
+        // Cancelling stops git, not the shell it started (see `stop`), so the
+        // slow command leaves the folder first: still running, it would keep
+        // the folder in use and Windows couldn't remove it after the test.
         let result = git_output_capped(
             &dir.0,
-            &["-c", "alias.slow=!sleep 5", "slow"],
+            &["-c", "alias.slow=!cd / && sleep 5", "slow"],
             1024,
             Some(&cancel),
         );

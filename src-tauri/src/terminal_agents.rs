@@ -127,6 +127,7 @@ pub struct Program {
     pub args: Vec<String>,
     /// Windows: the command line after the program, written as is. `cmd.exe`
     /// parses its own command line, not by the C-runtime rules `args` follow.
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub raw_args: Option<String>,
     pub env: Vec<(&'static str, &'static str)>,
     /// The agent's name, reported as the tab's running process: the agent is

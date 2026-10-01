@@ -28,6 +28,7 @@ mod menu;
 mod notes;
 mod notifications;
 mod oauth_loopback;
+mod open_files;
 mod pasteboard;
 mod pi_usage;
 mod project_logo;
@@ -45,6 +46,8 @@ mod skills;
 mod social_login;
 mod terminal_agents;
 mod terminal_history;
+#[cfg(test)]
+mod test_dir;
 #[cfg(target_os = "windows")]
 mod tray;
 mod window;
@@ -219,6 +222,11 @@ fn should_request_quit(code: Option<i32>) -> bool {
 pub fn run() {
     #[cfg(windows)]
     windows::initialize().expect("Failed to initialize Windows process safety");
+    // Before anything opens files: macOS gives an app only 256.
+    #[cfg(unix)]
+    if let Err(e) = open_files::raise() {
+        eprintln!("[open-files] {e}");
+    }
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())

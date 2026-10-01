@@ -142,8 +142,9 @@ Packaging it next to the app in the installers is still to do.
   a zombie still counts as running, so the reaper's checks and the stale
   check both see it alive (measured: 312 zombies after one test run).
 - macOS gives a process 256 open files by default (`ulimit -n`, and launchd's
-  limit for apps). The test suite exhausts it (`os error 24`); at 4096 it
-  passes. Whether the app should raise its own soft limit is open.
+  limit for apps). The app raises its own soft limit at startup
+  (`open_files.rs`); the test suite, which doesn't start the app, still
+  needs `ulimit -Sn 4096` on macOS.
 - The window is created from the app config and then hidden, so on a
   desktop it may appear for a moment. Step 6 removes the window.
 
@@ -209,8 +210,11 @@ is proven.
 
 ## Open items found while building steps 1–2
 
-- `watchman-cli` is not yet bundled into the installers (Tauri
-  `externalBin`); until it is, it exists only in a build tree.
+- `watchman-cli` is in the installers already: `tauri build` compiles with
+  `--bins` and bundles every `src/bin/` binary (tauri-cli 2.11.4
+  `get_binaries`). Checked in a local NSIS build: `installer.nsi` copies
+  `watchman-cli.exe` beside `watchman.exe` and removes it on uninstall, and
+  the setup archive lists both. Not done: putting it on `PATH`.
 - The app-data folder the CLI works out matches the app's on Windows
   (`%APPDATA%\ai.incord.watchman`, checked against the real `watchman.db`),
   macOS (`~/Library/Application Support/ai.incord.watchman`) and Linux
@@ -221,18 +225,30 @@ is proven.
 
 - Fixed: `discovery::pid_alive` (Unix only) did not compile; Windows never
   builds it. Now covered by the macOS and Linux runs.
-- Open: on macOS, `ps -E` shows no environment for Apple's own binaries
+- Fixed: on macOS, `ps -E` shows no environment for Apple's own binaries
   (`/bin/sleep`, `/bin/sh`, `/usr/bin/tail`), so the reaper's marker sweep
-  (`reaper.rs`) misses an agent's detached tool started through one of them;
-  it still finds non-Apple binaries (checked with `rustc`). The test
-  `stops_marked_agent_processes_no_group_list_reaches` fails on macOS for
-  this reason.
-- Open: `harness::tests::configured_binary_paths_fail_closed_and_stay_exact`
-  is flaky on Linux: the binary fingerprint (size, inode, mtime) can't tell
-  two same-size writes within one clock tick apart (180 of 200 back-to-back
-  writes kept their mtime).
-- Open: `terminal_agents.rs:130` `raw_args` is read only on Windows
-  (`pty.rs:401`), so macOS and Linux builds warn and clippy with
-  `-D warnings` fails there.
+  missed an agent's detached tool started through one of them. Now, on
+  macOS, agents are watched with `reaper::watch_agent` and their descendants
+  followed by pid (`reaper.rs` `follow`): the process table is read every 2 s
+  while an agent runs (pid, parent and start time only, no environments),
+  and the reaper stops each one only if its start time still matches, so a
+  reused pid is never signalled. Something started and detached within one
+  interval, its parent already gone, is still missed. The marker sweep's
+  test now uses a non-Apple binary, as an agent's own tools are.
+- Fixed: the harness binary-check cache (`harness.rs`
+  `configured_binary_settled`) could keep the result for a binary rewritten
+  within one filesystem clock tick (180 of 200 back-to-back writes on Linux
+  kept their mtime). As git does, a result is cached only once the binary is
+  2 s older than its check.
+- Fixed: `terminal_agents.rs` `raw_args` warned on macOS and Linux, where
+  only Windows reads it (`pty.rs:401`).
+- Fixed: macOS starts an app with 256 open files. Watchman now raises its
+  soft limit to 10 240 (or the hard limit) at startup (`open_files.rs`).
+- Fixed: tests left `watchman-*` folders in the temp folder (291 after one
+  day on the Mac). They use `test_dir::TestDir`, removed on drop; the
+  session-store test closes its database first (the mock app never frees
+  its state, and Windows won't delete an open file); the git-cancel test's
+  slow command leaves the folder before sleeping. A full Windows run now
+  leaves none.
 - `sessions.list` returns only sessions with a user message, as the sidebar
   does (`session_store.rs` `list_by_project`); `sessions.get` reaches any.
