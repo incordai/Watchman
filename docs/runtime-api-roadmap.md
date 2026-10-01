@@ -240,6 +240,13 @@ either, through one address.
     the latest work and a handover is the other side fetching the branch.
   - Pushes go to the session's own branch (its worktree branch), never to
     the default branch; work reaches `main` only through a pull request.
+  - Pull requests are created freely (owner, 2026-10-01): a session's
+    branch gets its pull request with its first push, and later pushes
+    update it. Every agent, on the desktop or the server, can read all the
+    open pull requests, so each sees what is in flight.
+  - Merging is the gated step: a pull request goes into `main` only once it
+    is confirmed correct (approved by the owner, checks passing). Watchman
+    never merges an unconfirmed pull request.
   - Never a force-push; a rejected push stops and is reported.
   - Checked before pushing: no secrets, `.gitignore` respected; a push that
     fails the check is held and shown to the owner.
@@ -268,7 +275,9 @@ either, through one address.
    the product rule below.)
 4. (2026-10-01) Cloud projects need GitHub attached, and Watchman pushes
    after every successful change, to the session's branch, never `main`
-   (see "Cloud mode").
+   (see "Cloud mode"). Pull requests are opened freely and every agent can
+   read them; merging into `main` happens only after a pull request is
+   confirmed (owner approval, checks passing).
 
 ## Steps and tests
 
@@ -285,7 +294,7 @@ either, through one address.
 | 6 | Engine out of the window | Settings store; scheduler and Orchestrator outside React | planned |
 | 7 | Mobile, computer use on Linux | Allowlist; Xvfb desktop tools | planned |
 | 8 | Leader lease and the desktop–server link | One leader under heartbeat loss, reconnects, both sides starting at once; handover waits for running turns and unpushed work | planned |
-| 9 | Sync of Watchman's data; push after every successful change for GitHub-attached projects | Changes stream to the standby; push goes to the session branch, never the default branch, never forced; secrets and `.gitignore` checked; offline queue | planned |
+| 9 | Sync of Watchman's data; push after every successful change for GitHub-attached projects, with a pull request per session | Changes stream to the standby; push goes to the session branch, never the default branch, never forced; secrets and `.gitignore` checked; offline queue; the pull request opened on first push and updated after; agents list and read open pull requests; no merge without approval and passing checks | planned |
 | 10 | Server package: one command, agents, memory engine, computer use | Fresh server to working Watchman in one command; no secret in the image | planned |
 
 ## First methods (step 1)
