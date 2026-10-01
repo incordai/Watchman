@@ -249,7 +249,10 @@ once step 6 moves it out.
   and the reaper stops each one only if its start time still matches, so a
   reused pid is never signalled. Something started and detached within one
   interval, its parent already gone, is still missed. The marker sweep's
-  test now uses a non-Apple binary, as an agent's own tools are.
+  test now uses a non-Apple binary, as an agent's own tools are. Verified
+  on macOS 26.6: an agent's detached `/bin/sleep` was followed and dropped
+  once it exited, 5 runs of 5; full suite 642 passed twice; strict clippy
+  clean; `serve` 22/22 and the write methods 21/21 against the real app.
 - Fixed: the harness binary-check cache (`harness.rs`
   `configured_binary_settled`) could keep the result for a binary rewritten
   within one filesystem clock tick (180 of 200 back-to-back writes on Linux
