@@ -86,6 +86,7 @@ import {
   removeWorktree,
   renameWorktreeBranch,
   sessionInWorktree,
+  finishedAgentWorktrees,
   temporaryWorktreeBranchName,
   worktreeSessionIds,
   type Worktree,
@@ -598,6 +599,7 @@ import {
   loadFileTabMode,
   loadLiveAgentsEnabled,
   loadAutoWorktree,
+  loadCleanFinishedWorktrees,
   loadNotesEnabled,
   loadDiffViewer,
   loadFollowUpBehavior,
@@ -608,6 +610,7 @@ import {
   saveSettingsSection,
   subscribeLiveAgentsEnabled,
   subscribeAutoWorktree,
+  subscribeCleanFinishedWorktrees,
   subscribeNotesEnabled,
   type CollapsedProjectRailMode,
   type SettingsSectionId,
@@ -664,6 +667,11 @@ import {
 
 /** How long a hidden idle session stays attached after it leaves every tab. */
 const SESSION_DETACH_DELAY_MS = 250;
+/** Finished-worktree cleanup: first sweep after launch, then periodically, at most this often, over this many recent projects. */
+const WORKTREE_SWEEP_FIRST_MS = 30_000;
+const WORKTREE_SWEEP_EVERY_MS = 10 * 60_000;
+const WORKTREE_SWEEP_MIN_GAP_MS = 2 * 60_000;
+const WORKTREE_SWEEP_PROJECTS = 12;
 
 type LinkedWorkItemPanelState = {
   item: LinkedWorkItem;
@@ -4437,6 +4445,66 @@ export default function App({
       stopSessionForRemoval,
     ],
   );
+
+  // Finished agent worktrees go on their own (Settings → Worktrees): merged,
+  // clean, and no open conversation working there. Recent projects are swept
+  // shortly after launch, every ten minutes, and when the window regains
+  // focus; one sweep at a time, and a worktree that cannot go yet (a file or
+  // terminal still open in it) is simply tried again next time.
+  const cleanFinishedWorktrees = useSyncExternalStore(
+    subscribeCleanFinishedWorktrees,
+    loadCleanFinishedWorktrees,
+    () => true,
+  );
+  const worktreeCleanup = useRef({ recents, onRemoveWorktree });
+  worktreeCleanup.current = { recents, onRemoveWorktree };
+  useEffect(() => {
+    if (!cleanFinishedWorktrees) return;
+    let stopped = false;
+    let running = false;
+    let lastSweep = 0;
+    const sweep = async () => {
+      if (stopped || running || Date.now() - lastSweep < WORKTREE_SWEEP_MIN_GAP_MS) return;
+      running = true;
+      lastSweep = Date.now();
+      try {
+        const { recents, onRemoveWorktree } = worktreeCleanup.current;
+        const projects = recents
+          .map((project) => project.path)
+          .filter((path) => path && path !== "~")
+          .slice(0, WORKTREE_SWEEP_PROJECTS);
+        for (const project of projects) {
+          if (stopped) return;
+          let trees: Worktree[];
+          try {
+            trees = (await listWorktrees(project)).worktrees;
+          } catch {
+            continue; // Not a Git repository, or gone.
+          }
+          for (const tree of finishedAgentWorktrees(trees, sessionsRef.current)) {
+            if (stopped) return;
+            try {
+              await onRemoveWorktree(project, tree.path, false, true);
+            } catch (error) {
+              console.warn(`Kept finished worktree ${tree.path}:`, error);
+            }
+          }
+        }
+      } finally {
+        running = false;
+      }
+    };
+    const first = window.setTimeout(() => void sweep(), WORKTREE_SWEEP_FIRST_MS);
+    const every = window.setInterval(() => void sweep(), WORKTREE_SWEEP_EVERY_MS);
+    const onFocus = () => void sweep();
+    window.addEventListener("focus", onFocus);
+    return () => {
+      stopped = true;
+      window.clearTimeout(first);
+      window.clearInterval(every);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [cleanFinishedWorktrees]);
 
   const onRemoveHistorySession = useCallback(
     async (

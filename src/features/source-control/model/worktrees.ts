@@ -17,6 +17,8 @@ export type Worktree = {
   missing: boolean;
   dirty: boolean | null;
   unpushed: number | null;
+  /** Its commit is already in the main checkout's branch. Absent for the main checkout or when Git could not tell. */
+  merged?: boolean;
   sessionIds: string[];
   /** Git-ignored files copied in from `.worktreeinclude` when it was created. */
   included?: string[];
@@ -98,6 +100,35 @@ export function namedWorktreeBranch(fragment: string): string | null {
     .replace(/^(?:mc|watchman)\/+/, "")
     .replace(/^\/+|\/+$/g, "");
   return clean ? `mc/${clean}` : null;
+}
+
+/**
+ * The worktrees Watchman made for an agent that can go with nothing lost: no
+ * uncommitted change, its commit already in the main checkout's branch, and
+ * no conversation open in the app still working there. Worktrees the user
+ * made by hand and the Orchestrator's own (it removes those itself) are never
+ * picked, nor any Git could not vouch for.
+ */
+export function finishedAgentWorktrees(
+  trees: readonly Worktree[],
+  sessions: readonly Pick<Session, "cwd" | "worktreeCwd" | "worktreeRemoved">[],
+): Worktree[] {
+  return trees.filter(
+    (tree) =>
+      !tree.isMain &&
+      !tree.locked &&
+      !tree.missing &&
+      !tree.prunable &&
+      !!tree.branch?.startsWith("mc/") &&
+      !tree.branch.startsWith("mc/orch-") &&
+      tree.dirty === false &&
+      tree.merged === true &&
+      !sessions.some(
+        (session) =>
+          !session.worktreeRemoved &&
+          isEqualOrInside(sessionWorkCwd(session), tree.path),
+      ),
+  );
 }
 
 export async function removeWorktree(

@@ -302,6 +302,9 @@ import {
   loadAutoWorktree,
   saveAutoWorktree,
   subscribeAutoWorktree,
+  loadCleanFinishedWorktrees,
+  saveCleanFinishedWorktrees,
+  subscribeCleanFinishedWorktrees,
   loadModelControls,
   loadNotesEnabled,
   loadKeybindingOverrides,
@@ -4089,6 +4092,10 @@ function Group({
 /** Whether a new agent in a Git project starts in a worktree of its own. */
 function AutoWorktreeSetting() {
   const on = useSyncExternalStore(subscribeAutoWorktree, loadAutoWorktree);
+  const clean = useSyncExternalStore(
+    subscribeCleanFinishedWorktrees,
+    loadCleanFinishedWorktrees,
+  );
   return (
     <Group
       title="New agents"
@@ -4100,6 +4107,17 @@ function AutoWorktreeSetting() {
         description="An agent you start in a Git project works in a worktree and branch of its own, made when you send its first message. Pick Current checkout in the composer to work in the project folder instead. Automations and the Orchestrator keep their own choice."
       >
         <Toggle label="New agents get their own worktree" on={on} onChange={saveAutoWorktree} />
+      </Row>
+      <Row
+        id="clean-finished-worktrees"
+        label="Remove finished worktrees"
+        description="An agent's worktree is removed once its branch is merged into the project's checked-out branch, it has no uncommitted changes, and no conversation open here works in it. Worktrees you made yourself are never removed."
+      >
+        <Toggle
+          label="Remove finished worktrees"
+          on={clean}
+          onChange={saveCleanFinishedWorktrees}
+        />
       </Row>
     </Group>
   );

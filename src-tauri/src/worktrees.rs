@@ -19,6 +19,11 @@ pub struct Worktree {
     pub missing: bool,
     pub dirty: Option<bool>,
     pub unpushed: Option<u64>,
+    /// A linked worktree whose commit is already in the main checkout's
+    /// branch: nothing on it would be lost by removing it. `None` for the
+    /// main checkout, or when Git could not tell.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub merged: Option<bool>,
     pub session_ids: Vec<String>,
     /// Git-ignored files copied in from `.worktreeinclude` when it was created.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -50,6 +55,27 @@ fn git(root: &Path, args: &[&str]) -> Result<String, String> {
         return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
     }
     String::from_utf8(output.stdout).map_err(|_| "Git returned a non-UTF-8 path".into())
+}
+
+/// Whether `commit` is reachable from `target`: `None` when Git could not
+/// answer (not a commit, no repository), never a guess.
+fn is_ancestor(root: &Path, commit: &str, target: &str) -> Option<bool> {
+    let mut command = Command::new("git");
+    crate::hide_window_console(&mut command);
+    let status = command
+        .arg("-C")
+        .arg(root)
+        .args(["merge-base", "--is-ancestor", commit, target])
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .output()
+        .ok()?
+        .status;
+    match status.code() {
+        Some(0) => Some(true),
+        Some(1) => Some(false),
+        _ => None,
+    }
 }
 
 fn parse_worktrees(text: &str) -> Vec<Worktree> {
@@ -136,6 +162,7 @@ pub fn git_worktrees(cwd: String, store: State<'_, SessionStore>) -> Result<Work
     let mut worktrees = list(&expand_home(&cwd))?;
     let main = worktrees.first().ok_or("No working copies found")?;
     let default_root = path_to_js(&default_root(Path::new(&main.path)));
+    let (main_path, main_head) = (PathBuf::from(&main.path), main.head.clone());
     {
         let conn = store.lock_conn()?;
         for tree in &mut worktrees {
@@ -152,6 +179,9 @@ pub fn git_worktrees(cwd: String, store: State<'_, SessionStore>) -> Result<Work
             tree.unpushed = git(path, &["rev-list", "--count", "HEAD", "--not", "--remotes"])
                 .ok()
                 .and_then(|count| count.trim().parse().ok());
+        }
+        if !tree.is_main && !tree.head.is_empty() && !main_head.is_empty() {
+            tree.merged = is_ancestor(&main_path, &tree.head, &main_head);
         }
     }
     Ok(Worktrees {
@@ -831,6 +861,31 @@ mod tests {
         )
         .unwrap();
         Repo(dir)
+    }
+
+    #[test]
+    fn a_worktree_is_merged_once_its_commit_is_in_the_main_branch() {
+        let repo = repo();
+        let root = repo.0.join("repo");
+        let tree = create(&root, "mc/test", "main", false).unwrap();
+        let path = Path::new(&tree.path);
+        let head = |dir: &Path| git(dir, &["rev-parse", "HEAD"]).unwrap().trim().to_string();
+        // Nothing new on the branch yet: removing it loses nothing.
+        assert_eq!(is_ancestor(&root, &head(path), &head(&root)), Some(true));
+
+        std::fs::write(path.join("work"), "agent change").unwrap();
+        git_checked(path, &["add", "work"]).unwrap();
+        git_checked(
+            path,
+            &["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "work"],
+        )
+        .unwrap();
+        assert_eq!(is_ancestor(&root, &head(path), &head(&root)), Some(false));
+
+        git_checked(&root, &["merge", "--ff-only", "mc/test"]).unwrap();
+        assert_eq!(is_ancestor(&root, &head(path), &head(&root)), Some(true));
+        // Git cannot vouch for a commit it does not have.
+        assert_eq!(is_ancestor(&root, "0123456789012345678901234567890123456789", &head(&root)), None);
     }
 
     #[test]

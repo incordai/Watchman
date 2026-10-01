@@ -221,6 +221,12 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     keywords: "git worktree automatic isolate parallel agents same code current checkout",
   },
   {
+    id: "clean-finished-worktrees",
+    section: "worktrees",
+    label: "Remove finished worktrees",
+    keywords: "git worktree cleanup delete merged automatic tidy",
+  },
+  {
     id: "project-worktrees",
     section: "worktrees",
     label: "Project worktrees",
@@ -872,6 +878,41 @@ export function subscribeAutoWorktree(onStoreChange: () => void) {
   window.addEventListener(AUTO_WORKTREE_CHANGE_EVENT, onStoreChange);
   return () =>
     window.removeEventListener(AUTO_WORKTREE_CHANGE_EVENT, onStoreChange);
+}
+
+const CLEAN_FINISHED_WORKTREES_KEY = "watchman.cleanFinishedWorktrees";
+
+/** An agent's worktree goes once its work is merged, clean and no conversation is open in it. */
+export const CLEAN_FINISHED_WORKTREES_DEFAULT = true;
+
+/** Fired on `window` when the finished-worktree cleanup setting flips. */
+export const CLEAN_FINISHED_WORKTREES_CHANGE_EVENT =
+  "watchman:clean-finished-worktrees-change";
+
+export function loadCleanFinishedWorktrees(): boolean {
+  return (
+    readFlag(CLEAN_FINISHED_WORKTREES_KEY) ?? CLEAN_FINISHED_WORKTREES_DEFAULT
+  );
+}
+
+export function saveCleanFinishedWorktrees(value: boolean) {
+  writeFlag(CLEAN_FINISHED_WORKTREES_KEY, value);
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(
+    new CustomEvent<boolean>(CLEAN_FINISHED_WORKTREES_CHANGE_EVENT, {
+      detail: value,
+    }),
+  );
+}
+
+export function subscribeCleanFinishedWorktrees(onStoreChange: () => void) {
+  if (typeof window === "undefined") return () => {};
+  window.addEventListener(CLEAN_FINISHED_WORKTREES_CHANGE_EVENT, onStoreChange);
+  return () =>
+    window.removeEventListener(
+      CLEAN_FINISHED_WORKTREES_CHANGE_EVENT,
+      onStoreChange,
+    );
 }
 
 const CLOSE_TO_TRAY_KEY = "watchman.closeToTray";

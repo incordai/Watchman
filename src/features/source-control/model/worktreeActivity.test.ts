@@ -1,6 +1,50 @@
 import { describe, expect, it } from "vitest";
 import { newSession, type Session } from "../../sessions/model/session";
 import { agentsByWorktree, worktreeAgentsFromSessions, type WorktreeAgent } from "./worktreeActivity";
+import { finishedAgentWorktrees, type Worktree } from "./worktrees";
+
+const tree = (path: string, extra: Partial<Worktree> = {}): Worktree => ({
+  path,
+  branch: "mc/login",
+  head: "abc",
+  isMain: false,
+  locked: false,
+  prunable: false,
+  missing: false,
+  dirty: false,
+  unpushed: 0,
+  merged: true,
+  sessionIds: [],
+  ...extra,
+});
+
+describe("finishedAgentWorktrees", () => {
+  it("picks an agent's worktree that is merged, clean and has no open conversation", () => {
+    expect(finishedAgentWorktrees([tree("D:/w/done")], []).map((t) => t.path)).toEqual(["D:/w/done"]);
+  });
+
+  it("keeps anything that could lose work or is still in use", () => {
+    const keep = [
+      tree("D:/w/main", { isMain: true }),
+      tree("D:/w/dirty", { dirty: true }),
+      tree("D:/w/unknown-status", { dirty: null }),
+      tree("D:/w/unmerged", { merged: false }),
+      tree("D:/w/merge-unknown", { merged: undefined }),
+      tree("D:/w/locked", { locked: true }),
+      tree("D:/w/by-hand", { branch: "feature/x" }),
+      tree("D:/w/orchestrator", { branch: "mc/orch-abc" }),
+      tree("D:/w/detached", { branch: null }),
+      tree("D:/w/in-use"),
+    ];
+    const open = { cwd: "D:/repo", worktreeCwd: "D:/w/in-use/src", worktreeRemoved: undefined };
+    expect(finishedAgentWorktrees(keep, [open])).toEqual([]);
+  });
+
+  it("does not count a conversation whose worktree was already removed", () => {
+    const detached = { cwd: "D:/repo", worktreeCwd: "D:/w/done", worktreeRemoved: true };
+    expect(finishedAgentWorktrees([tree("D:/w/done")], [detached])).toHaveLength(1);
+  });
+});
 
 const started = (cwd: string, extra: Partial<Session> = {}): Session => ({
   ...newSession("claude", cwd),
