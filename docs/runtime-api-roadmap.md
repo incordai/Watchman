@@ -1,8 +1,9 @@
 # Watchman runtime API: CLI, WebSocket and cloud server
 
-Status: **steps 1, 2 and 3a–3c built and tested; step 4 (`watchman serve`)
-built and unit-tested** (2026-10-01). Next: run `serve` for real under Xvfb
-in WSL, then step 5.
+Status: **steps 1–4 built and tested** (2026-10-01). `watchman serve` ran
+as a real server on macOS and Linux (Xvfb); on Windows only its unit tests
+and usage handling ran, since a real server there would share the owner's
+app data. Next: step 5.
 
 Agent output is not a topic yet: the app emits it raw (`harness-stdout`,
 the agent's own protocol lines) and the window turns it into turns and
@@ -136,6 +137,13 @@ Packaging it next to the app in the installers is still to do.
   app data.
 - systemd: `KillMode=mixed`. A killed server leaves `runtime.json` behind;
   the CLI reports it as stale and the next `serve` starts normally.
+- In a container, run with an init (`docker run --init`, `init: true`).
+  Without one, PID 1 never reaps, every agent that exits stays a zombie, and
+  a zombie still counts as running, so the reaper's checks and the stale
+  check both see it alive (measured: 312 zombies after one test run).
+- macOS gives a process 256 open files by default (`ulimit -n`, and launchd's
+  limit for apps). The test suite exhausts it (`os error 24`); at 4096 it
+  passes. Whether the app should raise its own soft limit is open.
 - The window is created from the app config and then hidden, so on a
   desktop it may appear for a moment. Step 6 removes the window.
 
@@ -183,7 +191,7 @@ Packaging it next to the app in the installers is still to do.
 | 3b | Subscriptions: `events.subscribe` / `events.unsubscribe` over the WebSocket, topics `terminal` (pty-data, pty-exit), `automations`, `reminders`, forwarded from what the app already emits | App event reaches a subscriber end to end; only subscribed topics; requests answered between events; wrong token / bad topic / extra field refused; 8 subscriptions per connection; a client that falls 1024 events behind is told its subscription ended; closing the connection releases them | **done** — `src-tauri/src/runtime/events.rs` |
 | 3c | Per-device tokens: `devices.add` (token shown once, only its SHA-256 kept in `devices.json`, owner-only file), `devices.list`, `devices.revoke`; device tokens reach every method except device management (`forbidden`) | Owner adds a device from the CLI, the device uses it over the WebSocket, revocation refuses its next request and closes its open connection (close code 4001) while the owner's stays open; damaged file is an error, never an empty list; names and the 32-device cap checked | **done** — `src-tauri/src/runtime/devices.rs` |
 | 3d | Agent events, once the engine leaves the window (step 6) | Turns and messages as a topic | planned |
-| 4 | `watchman serve [--listen HOST:PORT]`: hidden window, WebSocket on a fixed address, ready line, owner token local-only | Option parsing (default, IPv6, no host names, no port 0, no repeats); listens where told and names a taken port without touching the running server's file; refuses a second instance, ignores a stale file; ready line carries no token; owner token refused through each forwarding header while a device token works; real binary's usage exits | **built** — `src-tauri/src/runtime/serve.rs`. Not yet run as a real server: that needs its own app data, so it waits for Linux under Xvfb in WSL |
+| 4 | `watchman serve [--listen HOST:PORT]`: hidden window, WebSocket on a fixed address, ready line, owner token local-only | Option parsing (default, IPv6, no host names, no port 0, no repeats); listens where told and names a taken port without touching the running server's file; refuses a second instance, ignores a stale file; ready line carries no token; owner token refused through each forwarding header while a device token works; real binary's usage exits | **done** — `src-tauri/src/runtime/serve.rs`. Run as a real server on macOS 26.6 (arm64) and on Debian 13 under Xvfb, each with fresh app data: ready line, CLI, second instance (exit 3), owner token local-only, device token through a proxy, revocation, Origin 403, hidden window (macOS: 5 windows, none on screen; X11: 2, none visible), SIGTERM, restart over a stale file. From another machine on the LAN the owner token was refused and a device token served |
 | 5 | Web client + platform interface | Each area's calls through the interface; no-fallback check | planned |
 | 6 | Engine out of the window | Settings store; scheduler and Orchestrator outside React | planned |
 | 7 | Mobile, computer use on Linux | Allowlist; Xvfb desktop tools | planned |
@@ -204,8 +212,27 @@ is proven.
 - `watchman-cli` is not yet bundled into the installers (Tauri
   `externalBin`); until it is, it exists only in a build tree.
 - The app-data folder the CLI works out matches the app's on Windows
-  (`%APPDATA%\ai.incord.watchman`, checked against the real `watchman.db`).
-  The macOS and Linux paths follow Tauri's rules but have not been run on
-  those systems; CI covers them.
+  (`%APPDATA%\ai.incord.watchman`, checked against the real `watchman.db`),
+  macOS (`~/Library/Application Support/ai.incord.watchman`) and Linux
+  (`~/.local/share/ai.incord.watchman`), each checked by running the real app
+  and the real CLI (2026-10-01).
+
+## Found by the macOS and Linux runs (2026-10-01)
+
+- Fixed: `discovery::pid_alive` (Unix only) did not compile; Windows never
+  builds it. Now covered by the macOS and Linux runs.
+- Open: on macOS, `ps -E` shows no environment for Apple's own binaries
+  (`/bin/sleep`, `/bin/sh`, `/usr/bin/tail`), so the reaper's marker sweep
+  (`reaper.rs`) misses an agent's detached tool started through one of them;
+  it still finds non-Apple binaries (checked with `rustc`). The test
+  `stops_marked_agent_processes_no_group_list_reaches` fails on macOS for
+  this reason.
+- Open: `harness::tests::configured_binary_paths_fail_closed_and_stay_exact`
+  is flaky on Linux: the binary fingerprint (size, inode, mtime) can't tell
+  two same-size writes within one clock tick apart (180 of 200 back-to-back
+  writes kept their mtime).
+- Open: `terminal_agents.rs:130` `raw_args` is read only on Windows
+  (`pty.rs:401`), so macOS and Linux builds warn and clippy with
+  `-D warnings` fails there.
 - `sessions.list` returns only sessions with a user message, as the sidebar
   does (`session_store.rs` `list_by_project`); `sessions.get` reaches any.
