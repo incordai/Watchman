@@ -210,6 +210,53 @@ Packaging it next to the app in the installers is still to do.
 - Incode's computer use (`incode --desktop-mcp`) gets its Linux/Xvfb backend
   (incord-code roadmap B1 phase D), so agents on the server get a screen.
 
+### Cloud mode: desktop when open, cloud when closed (steps 8–10)
+
+The goal (owner, 2026-10-01): one command deploys Watchman to a server with
+the memory engine, the agent CLIs (Claude, Cursor, Incode, Antigravity) and
+computer use. While the desktop is open it does the work and the server sits
+idle; when the desktop closes the server takes over; the phone works against
+either, through one address.
+
+- **One leader at a time (step 8).** The desktop holds a lease while open,
+  renewed by heartbeat over an outgoing connection to the server (works
+  behind any home router). With no heartbeat for about a minute the server
+  takes the lease and starts work; a reopened desktop asks for it back and
+  gets it once the server's running turns finish. Only the leader runs
+  agents or writes, so the two never edit the same work at once. The phone
+  always talks to the server, which answers itself or forwards to the
+  desktop, whichever leads.
+- **Sync (step 9).** Memory: the memory engine's own cloud sync (owned by
+  that engine; Watchman uses it). Watchman's data (sessions, notes,
+  automations, settings): the leader streams its changes to the other side;
+  with a single writer, conflicts are rare. Needs step 6 first (settings out
+  of `localStorage`). A running agent turn can't move between machines; a
+  session continues on the other side from Watchman's saved conversation.
+- **Code goes through GitHub (decided, owner 2026-10-01).**
+  - A project can run in the cloud only if a GitHub repository is attached
+    to it in the desktop app. Others stay desktop-only.
+  - Watchman pushes after every successful change: when an agent's turn
+    succeeds, its changes are committed and pushed, so GitHub always holds
+    the latest work and a handover is the other side fetching the branch.
+  - Pushes go to the session's own branch (its worktree branch), never to
+    the default branch; work reaches `main` only through a pull request.
+  - Never a force-push; a rejected push stops and is reported.
+  - Checked before pushing: no secrets, `.gitignore` respected; a push that
+    fails the check is held and shown to the owner.
+  - Offline pushes queue and retry; the server does not take over a project
+    that still has unpushed work.
+  - Only the agent's changes in its worktree are committed, never edits the
+    owner is making by hand.
+  - On the server, work starts from GitHub: clone, branch, agent, push, pull
+    request, deploy. The same flow on the desktop for cloud projects.
+- **The server package (step 10).** One container image: `watchman serve`,
+  Xvfb, the memory engine, the agent CLIs, `git`/`gh`, computer use. One
+  command (`docker compose up` or an install script). Secrets (API keys, a
+  GitHub token scoped to the chosen repositories, device tokens) are given
+  at start, never built into the image. Agent sign-in on a headless server
+  (subscription logins, device codes) and each provider's terms for server
+  use are still to check.
+
 ## Decisions (owner, 2026-09-30)
 
 1. The cloud server starts as the hidden-window `serve` (step 4) while step 6
@@ -217,7 +264,11 @@ Packaging it next to the app in the installers is still to do.
 2. Remote access: TLS at a reverse proxy plus per-device tokens. Orca-style
    end-to-end encryption with QR pairing waits until a relay exists.
 3. Everything is built and committed locally; nothing goes to GitHub unless
-   the owner says so.
+   the owner says so. (This is how Watchman itself is developed; it is not
+   the product rule below.)
+4. (2026-10-01) Cloud projects need GitHub attached, and Watchman pushes
+   after every successful change, to the session's branch, never `main`
+   (see "Cloud mode").
 
 ## Steps and tests
 
@@ -233,6 +284,9 @@ Packaging it next to the app in the installers is still to do.
 | 5 | Web client: `serve` hands out the app; a browser bridge carries Tauri commands over the WebSocket | Server: files, `..` refused, rebinding hosts refused (421), only its own page may open the socket, CSP script hashes as the browser computes them (CRLF). Bridge: mapping, queued until connected, null for missing, refusal and card, events by topic, token refused, connection closed. Real browser: 12/12 | **started** — notes, sessions, terminals, worktrees carried; more areas as the API gains methods |
 | 6 | Engine out of the window | Settings store; scheduler and Orchestrator outside React | planned |
 | 7 | Mobile, computer use on Linux | Allowlist; Xvfb desktop tools | planned |
+| 8 | Leader lease and the desktop–server link | One leader under heartbeat loss, reconnects, both sides starting at once; handover waits for running turns and unpushed work | planned |
+| 9 | Sync of Watchman's data; push after every successful change for GitHub-attached projects | Changes stream to the standby; push goes to the session branch, never the default branch, never forced; secrets and `.gitignore` checked; offline queue | planned |
+| 10 | Server package: one command, agents, memory engine, computer use | Fresh server to working Watchman in one command; no secret in the image | planned |
 
 ## First methods (step 1)
 
