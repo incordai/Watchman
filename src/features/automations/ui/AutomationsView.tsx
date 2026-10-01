@@ -63,6 +63,7 @@ import {
   newAutomationDraft,
   nextAutomationRunAt,
   nextRunPreview,
+  peekAutomations,
   saveAutomation,
   setAutomationEnabled,
   subscribeAutomations,
@@ -262,13 +263,15 @@ function AutomationsContent({
   onLaunch,
   onOpenSession,
 }: Pick<Props, "cwd" | "recents" | "onLaunch" | "onOpenSession">) {
-  const [automations, setAutomations] = useState<Automation[]>([]);
+  const [automations, setAutomations] = useState<Automation[]>(
+    () => peekAutomations() ?? [],
+  );
   const [runs, setRuns] = useState<AutomationRun[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(
     rememberedAutomationId,
   );
   const [query, setQuery] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => peekAutomations() === null);
   // Failures are said in notification cards, not on this page.
   const fail = (key: string, title: string, reason: unknown) => reportError(key, title, reasonText(reason));
   const [draft, setDraft] = useState<AutomationDraft | null>(null);
