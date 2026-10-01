@@ -3,7 +3,7 @@
 //! is told `busy` rather than having its connection dropped without a word.
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::mpsc::{self, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -15,7 +15,12 @@ use super::rpc::{dispatch, response, ErrorCode, Host, Registry, RpcError, MAX_RE
 
 const WORKERS: usize = 8;
 const QUEUE: usize = 32;
+/// Connections waiting to be told `busy`; past this a flood is closed unanswered.
+const REFUSE_QUEUE: usize = 32;
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long, and how much, the server keeps reading after its reply.
+const LINGER: Duration = Duration::from_millis(250);
+const LINGER_BYTES: u64 = 4 * 1024 * 1024;
 
 pub struct Shared {
     pub registry: Registry,
@@ -37,21 +42,45 @@ pub fn serve(listener: TcpListener, shared: Arc<Shared>) -> std::io::Result<Sock
             handle(stream, &shared);
         });
     }
+    // One thread tells overflow connections `busy`, so the acceptor never
+    // waits on a client and a flood can't pile threads up.
+    let (refuse_tx, refuse_rx) = mpsc::sync_channel::<TcpStream>(REFUSE_QUEUE);
     let runtime_id = shared.host.runtime().runtime_id.clone();
+    thread::spawn(move || {
+        for stream in refuse_rx {
+            refuse_busy(stream, &runtime_id);
+        }
+    });
     thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(stream) = stream else { continue };
             match tx.try_send(stream) {
                 Ok(()) => {}
                 Err(TrySendError::Full(stream)) => {
-                    let busy = RpcError::new(ErrorCode::Busy, "Watchman is busy; retry shortly");
-                    reply(stream, &response("", &runtime_id, Err(busy)));
+                    // Beyond the refusal queue too: closed unanswered.
+                    let _ = refuse_tx.try_send(stream);
                 }
                 Err(TrySendError::Disconnected(_)) => return,
             }
         }
     });
     Ok(addr)
+}
+
+/// Reads the request briefly so the refusal carries its id, then says busy.
+fn refuse_busy(stream: TcpStream, runtime_id: &str) {
+    let _ = stream.set_read_timeout(Some(LINGER));
+    let mut line = String::new();
+    if let Ok(read_half) = stream.try_clone() {
+        let _ = BufReader::new(read_half.take(MAX_REQUEST_BYTES as u64)).read_line(&mut line);
+    }
+    let id = serde_json::from_str::<Value>(&line)
+        .ok()
+        .and_then(|v| v.get("id").and_then(Value::as_str).map(str::to_string))
+        .filter(|id| id.chars().count() <= super::rpc::MAX_ID_CHARS)
+        .unwrap_or_default();
+    let busy = RpcError::new(ErrorCode::Busy, "Watchman is busy; retry shortly");
+    reply(stream, &response(&id, runtime_id, Err(busy)));
 }
 
 fn handle(stream: TcpStream, shared: &Shared) {
@@ -89,10 +118,19 @@ fn handle(stream: TcpStream, shared: &Shared) {
 }
 
 /// Best effort by nature: a client that hung up has no one left to tell.
+///
+/// Closing a socket that still holds unread input resets the connection
+/// (Windows does so at once), and a reset can discard the reply before the
+/// client reads it, as when a request is refused before it was read. So the
+/// write side is shut first, and what the client still sends is read and
+/// dropped, for a moment and up to a limit.
 fn reply(mut stream: TcpStream, value: &Value) {
     let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
     let _ = writeln!(stream, "{value}");
     let _ = stream.flush();
+    let _ = stream.shutdown(Shutdown::Write);
+    let _ = stream.set_read_timeout(Some(LINGER));
+    let _ = std::io::copy(&mut (&stream).take(LINGER_BYTES), &mut std::io::sink());
 }
 
 #[cfg(test)]
@@ -204,8 +242,14 @@ mod tests {
         }
         // The acceptor works through the backlog in order; give it a moment.
         thread::sleep(Duration::from_millis(300));
-        let reply = send(addr, line);
-        assert_eq!(reply["error"]["code"], "busy");
+        // Several refused in a row: each reads its busy reply, with its id,
+        // never a reset.
+        for n in 0..5 {
+            let request = json!({"id": format!("b{n}"), "token": "secret", "method": "test.hold"});
+            let reply = send(addr, &request.to_string());
+            assert_eq!(reply["error"]["code"], "busy");
+            assert_eq!(reply["id"], format!("b{n}"));
+        }
         gate.wait();
         drop(queued);
         for s in held {
@@ -214,6 +258,5 @@ mod tests {
             BufReader::new(s).read_line(&mut reply).unwrap();
             assert!(reply.contains(r#""ok":true"#), "{reply}");
         }
-        let _ = json!({});
     }
 }

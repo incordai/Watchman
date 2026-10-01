@@ -27,6 +27,10 @@ pub struct Discovery {
     pub token: String,
     pub started_at: u64,
     pub version: String,
+    /// The WebSocket transport (`ws.rs`), same token; absent in a file
+    /// written before it existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ws_endpoint: Option<String>,
 }
 
 /// The app-data folder Tauri gives this app (`app.path().app_data_dir()`),
@@ -184,7 +188,18 @@ mod tests {
             token: "t0k3n".into(),
             started_at: 1,
             version: "1.0.0".into(),
+            ws_endpoint: Some("127.0.0.1:5001".into()),
         }
+    }
+
+    #[test]
+    fn reads_a_file_written_before_the_websocket_existed() {
+        let dir = scratch("no-ws");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut old = serde_json::to_value(sample("rt-1")).unwrap();
+        old.as_object_mut().unwrap().remove("wsEndpoint");
+        std::fs::write(dir.join(FILE), old.to_string()).unwrap();
+        assert_eq!(read(&dir).unwrap().unwrap().ws_endpoint, None);
     }
 
     #[test]

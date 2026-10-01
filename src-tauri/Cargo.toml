@@ -35,6 +35,9 @@ time = { version = "0.3", features = ["parsing"] }
 tauri-plugin-process = "2"
 arboard = { version = "3.6", features = ["wayland-data-control"] }
 png = "0.18"
+# The runtime API's WebSocket transport (runtime/ws.rs). Sync, to match the
+# thread-based server; handshake only, no TLS (remote access is TLS at a proxy).
+tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"] }
 # Provider API keys in the OS credential store (provider_keys.rs); one store per OS below.
 keyring-core = "1.0.0"
 

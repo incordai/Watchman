@@ -263,6 +263,7 @@ mod tests {
                 token: "never-printed".into(),
                 started_at: 1,
                 version: "1".into(),
+                ws_endpoint: None,
             },
         )
         .unwrap();

@@ -8,6 +8,7 @@ pub mod discovery;
 mod methods;
 pub mod rpc;
 mod server;
+mod ws;
 
 use std::net::TcpListener;
 use std::path::PathBuf;
@@ -76,31 +77,33 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// Serves `host` on a fresh loopback port and publishes it in `data_dir`.
-fn launch(data_dir: &std::path::Path, host: Box<dyn Host>) -> Result<String, String> {
+/// Serves `host` over both transports on fresh loopback ports, and publishes
+/// them in `data_dir`. Both share one registry and one token.
+fn launch(data_dir: &std::path::Path, host: Box<dyn Host>) -> Result<(), String> {
     let info = host.runtime().clone();
     let token = new_token();
-    let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
+    let line = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
+    let websocket = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
     let shared = Arc::new(server::Shared {
         registry: Registry::new(methods::all())?,
         host,
         token: token.clone(),
     });
-    let addr = server::serve(listener, shared).map_err(|e| e.to_string())?;
-    let endpoint = addr.to_string();
+    let endpoint = server::serve(line, shared.clone()).map_err(|e| e.to_string())?;
+    let ws_endpoint = ws::serve(websocket, shared).map_err(|e| e.to_string())?;
     discovery::write(
         data_dir,
         &discovery::Discovery {
             schema: discovery::SCHEMA,
             runtime_id: info.runtime_id,
             pid: info.pid,
-            endpoint: endpoint.clone(),
+            endpoint: endpoint.to_string(),
             token,
             started_at: info.started_at,
             version: info.version,
+            ws_endpoint: Some(ws_endpoint.to_string()),
         },
-    )?;
-    Ok(endpoint)
+    )
 }
 
 /// Removes `runtime.json` on exit, if it is still this runtime's.
@@ -196,6 +199,32 @@ mod tests {
         launch(&dir, Box::new(host)).unwrap();
         println!("RUNTIME_READY");
         std::thread::sleep(std::time::Duration::from_secs(20));
+    }
+
+    #[test]
+    fn the_websocket_serves_the_same_methods_with_the_same_token() {
+        use tungstenite::Message;
+        let dir = live("ws-e2e");
+        let found = discovery::read(&dir).unwrap().unwrap();
+        let ws = found
+            .ws_endpoint
+            .clone()
+            .expect("the runtime file names the WebSocket");
+        assert_ne!(ws, found.endpoint);
+        let (mut socket, _) = tungstenite::connect(format!("ws://{ws}/")).unwrap();
+        let request =
+            serde_json::json!({"id": "w1", "token": found.token, "method": "runtime.methods"});
+        socket
+            .send(Message::Text(request.to_string().into()))
+            .unwrap();
+        let Message::Text(text) = socket.read().unwrap() else {
+            panic!("expected text")
+        };
+        let reply: Value = serde_json::from_str(text.as_str()).unwrap();
+        assert_eq!(reply["ok"], true);
+        // The same answer the line transport gives.
+        let line = client::call(&found, "w1", "runtime.methods", serde_json::json!({})).unwrap();
+        assert_eq!(reply["result"], line["result"]);
     }
 
     #[test]
