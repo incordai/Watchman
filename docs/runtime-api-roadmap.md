@@ -180,6 +180,12 @@ Packaging it next to the app in the installers is still to do.
   wrong token refused and asked again, the right one kept, notes listed and
   saved over the WebSocket, a missing note null as in the window, an
   unmapped command refused and carded, the app rendered, no script blocked.
+  Then on Linux (Debian 13 under Xvfb) against the real `watchman serve`, its
+  own data in the container, with headless Chromium 154: 14/14, adding a
+  shell opened from the browser that ran a typed command and sent its output
+  back as events, and an agent tab refused rather than half-opened; the
+  earlier 22 `serve` checks still pass; Rust 618 twice, strict clippy clean.
+  macOS not yet run for this step.
   At startup the app calls 37 commands the bridge doesn't carry yet (window
   effects, `home_dir`, workspace snapshot, in-flight sessions, …); those are
   the next areas.
