@@ -9,8 +9,8 @@ mod chat_workspace;
 mod checkpoint;
 mod codex_api_login;
 mod control;
-mod crash_log;
 pub mod control_cli;
+mod crash_log;
 mod cursor_store;
 mod external_editor;
 mod fs;
@@ -50,8 +50,8 @@ mod window;
 mod window_transfer;
 #[cfg(windows)]
 mod windows;
-mod worktree_lifecycle;
 mod worktree_include;
+mod worktree_lifecycle;
 mod worktree_setup;
 mod worktrees;
 

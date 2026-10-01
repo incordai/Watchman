@@ -492,7 +492,8 @@ async function prompt(live: Live, input: SendTurnInput): Promise<void> {
   }
 }
 
-function handleNotification(live: Live, method: string, params: unknown) {
+function handleNotification(live: Live, rawMethod: string, params: unknown) {
+  const method = cursorMethod(rawMethod);
   if (method === "session/update") {
     handleSessionUpdate(live, params);
     return;
@@ -506,9 +507,10 @@ function handleNotification(live: Live, method: string, params: unknown) {
 async function handleRequest(
   live: Live,
   id: number,
-  method: string,
+  rawMethod: string,
   params: unknown,
 ) {
+  const method = cursorMethod(rawMethod);
   if (method === "session/request_permission") {
     await handlePermission(live, id, params);
     return;
@@ -543,8 +545,18 @@ async function handleRequest(
     .catch(() => undefined);
 }
 
+/**
+ * Cursor's extension methods by one name. ACP marks extensions with a leading
+ * underscore, and Cursor has sent `_cursor/update_todos` as well as
+ * `cursor/update_todos`; either spelling of any of them is handled alike, so
+ * a build that switches spelling isn't refused.
+ */
+export function cursorMethod(method: string): string {
+  return method.startsWith("_cursor/") ? method.slice(1) : method;
+}
+
 function isCursorTodoUpdate(method: string): boolean {
-  return method === "cursor/update_todos" || method === "_cursor/update_todos";
+  return method === "cursor/update_todos";
 }
 
 function emitCursorTodoUpdate(live: Live, params: unknown): void {

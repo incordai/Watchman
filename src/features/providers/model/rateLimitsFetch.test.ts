@@ -33,11 +33,32 @@ vi.mock("../../../integrations/harness/core/child", () => ({
   },
   killChild: async () => undefined,
 }));
+type FakeRpc = {
+  handlers: {
+    onRequest?: (id: number | string, method: string, params: unknown) => void;
+  };
+  responses: Array<{ id: number | string; result: unknown }>;
+  errors: Array<{ id: number | string; error: unknown }>;
+};
+const rpcs = vi.hoisted(() => [] as FakeRpc[]);
+
 vi.mock("../../../integrations/harness/core/jsonRpc", () => ({
   JsonRpcClient: class {
+    handlers: FakeRpc["handlers"];
+    responses: FakeRpc["responses"] = [];
+    errors: FakeRpc["errors"] = [];
+    constructor(_id: string, handlers: FakeRpc["handlers"]) {
+      this.handlers = handlers;
+      rpcs.push(this);
+    }
     close() {}
     pushLine() {}
-    respond() {
+    respond(id: number | string, result: unknown) {
+      this.responses.push({ id, result });
+      return Promise.resolve();
+    }
+    respondError(id: number | string, error: unknown) {
+      this.errors.push({ id, error });
       return Promise.resolve();
     }
     notify() {
@@ -112,5 +133,36 @@ describe("fetchCodexRateLimits", () => {
     expect(results.map((result) => result.session?.usedPercent)).toEqual([
       10, 10, 10,
     ]);
+  });
+
+  it("refuses every request the usage probe is sent", async () => {
+    rpcs.length = 0;
+    const fetched = fetchCodexRateLimits("default");
+    for (let index = 0; index < 200 && rpcs.length === 0; index += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    const rpc = rpcs[0];
+    expect(rpc?.handlers.onRequest).toBeTypeOf("function");
+
+    rpc.handlers.onRequest!(7, "item/commandExecution/requestApproval", {
+      command: "rm -rf /",
+    });
+    rpc.handlers.onRequest!(8, "currentTime/read", undefined);
+
+    expect(rpc.errors).toEqual([
+      {
+        id: 7,
+        error: {
+          code: -32601,
+          message: "Unsupported method: item/commandExecution/requestApproval",
+        },
+      },
+      {
+        id: 8,
+        error: { code: -32601, message: "Unsupported method: currentTime/read" },
+      },
+    ]);
+    expect(rpc.responses).toEqual([]);
+    expect((await fetched).session?.usedPercent).toBe(10);
   });
 });

@@ -79,10 +79,17 @@ fn git(root: &Path, args: &[&str]) -> Result<String, String> {
 
 /// One key per repository, the same from every worktree of it.
 fn repo_key(checkout: &Path) -> Result<String, String> {
-    let common = git(checkout, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
+    let common = git(
+        checkout,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )?;
     let path = std::fs::canonicalize(&common).map_err(|e| format!("{common}: {e}"))?;
     let key = path.to_string_lossy().replace('\\', "/");
-    Ok(if cfg!(windows) { key.to_lowercase() } else { key })
+    Ok(if cfg!(windows) {
+        key.to_lowercase()
+    } else {
+        key
+    })
 }
 
 fn read_config(checkout: &Path) -> Result<Option<(Config, String)>, String> {
@@ -96,7 +103,10 @@ fn read_config(checkout: &Path) -> Result<Option<(Config, String)>, String> {
         return Err(format!("{CONFIG_FILE} must be a regular file"));
     }
     if meta.len() > MAX_CONFIG_BYTES {
-        return Err(format!("{CONFIG_FILE} is larger than {} KB", MAX_CONFIG_BYTES / 1024));
+        return Err(format!(
+            "{CONFIG_FILE} is larger than {} KB",
+            MAX_CONFIG_BYTES / 1024
+        ));
     }
     let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
     let config: Config =
@@ -107,14 +117,20 @@ fn read_config(checkout: &Path) -> Result<Option<(Config, String)>, String> {
         }
     }
     for dir in &config.shared_directories {
-        resolve_repo_path(checkout, dir).map_err(|_| format!("{CONFIG_FILE}: \"{dir}\" is not a folder inside the repository"))?;
+        resolve_repo_path(checkout, dir).map_err(|_| {
+            format!("{CONFIG_FILE}: \"{dir}\" is not a folder inside the repository")
+        })?;
     }
     let hash = format!("{:x}", Sha256::digest(&bytes));
     Ok(Some((config, hash)))
 }
 
 fn approvals_path(app: &AppHandle) -> Result<PathBuf, String> {
-    Ok(app.path().app_data_dir().map_err(|e| e.to_string())?.join(APPROVALS_FILE))
+    Ok(app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join(APPROVALS_FILE))
 }
 
 fn load_approvals(path: &Path) -> Result<BTreeMap<String, String>, String> {
@@ -154,7 +170,9 @@ fn approve(checkout: &Path, approvals: &Path, hash: &str) -> Result<(), String> 
         return Err(format!("{CONFIG_FILE} no longer exists"));
     };
     if current != hash {
-        return Err(format!("{CONFIG_FILE} changed since it was shown; review it again"));
+        return Err(format!(
+            "{CONFIG_FILE} changed since it was shown; review it again"
+        ));
     }
     let mut all = load_approvals(approvals)?;
     all.insert(repo_key(checkout)?, current);
@@ -226,11 +244,18 @@ fn link_shared(root: &Path, worktree: &Path, dirs: &[String]) -> Result<Vec<Stri
 
 fn tail(text: &str) -> String {
     let start = text.len().saturating_sub(OUTPUT_TAIL);
-    let start = (start..text.len()).find(|i| text.is_char_boundary(*i)).unwrap_or(text.len());
+    let start = (start..text.len())
+        .find(|i| text.is_char_boundary(*i))
+        .unwrap_or(text.len());
     text[start..].to_string()
 }
 
-fn run_command(setup: &str, root: &Path, worktree: &Path, timeout: Duration) -> Result<(i32, String), String> {
+fn run_command(
+    setup: &str,
+    root: &Path,
+    worktree: &Path,
+    timeout: Duration,
+) -> Result<(i32, String), String> {
     #[cfg(windows)]
     let mut command = {
         let mut c = Command::new("cmd");
@@ -286,7 +311,11 @@ fn run_command(setup: &str, root: &Path, worktree: &Path, timeout: Duration) -> 
             None => std::thread::sleep(Duration::from_millis(100)),
         }
     };
-    let output = format!("{}{}", out.join().unwrap_or_default(), err.join().unwrap_or_default());
+    let output = format!(
+        "{}{}",
+        out.join().unwrap_or_default(),
+        err.join().unwrap_or_default()
+    );
     match status {
         Some(status) => Ok((status.code().unwrap_or(-1), tail(&output))),
         None => Err(format!(
@@ -297,20 +326,34 @@ fn run_command(setup: &str, root: &Path, worktree: &Path, timeout: Duration) -> 
     }
 }
 
-fn run(root: &Path, worktree: &Path, approvals: &Path, timeout: Duration) -> Result<SetupRun, String> {
+fn run(
+    root: &Path,
+    worktree: &Path,
+    approvals: &Path,
+    timeout: Duration,
+) -> Result<SetupRun, String> {
     check_worktree(root, worktree)?;
     let Some(config) = config_for(worktree, approvals)? else {
         return Ok(SetupRun::default());
     };
     if !config.approved {
-        return Err(format!("{CONFIG_FILE} in this worktree is not approved; review and approve it first"));
+        return Err(format!(
+            "{CONFIG_FILE} in this worktree is not approved; review and approve it first"
+        ));
     }
     let linked = link_shared(root, worktree, &config.shared_directories)?;
     let Some(setup) = config.setup else {
-        return Ok(SetupRun { linked, ..Default::default() });
+        return Ok(SetupRun {
+            linked,
+            ..Default::default()
+        });
     };
     let (exit_code, output_tail) = run_command(&setup, root, worktree, timeout)?;
-    Ok(SetupRun { linked, exit_code: Some(exit_code), output_tail })
+    Ok(SetupRun {
+        linked,
+        exit_code: Some(exit_code),
+        output_tail,
+    })
 }
 
 #[tauri::command(async)]
@@ -324,8 +367,17 @@ pub fn worktree_setup_approve(app: AppHandle, cwd: String, hash: String) -> Resu
 }
 
 #[tauri::command(async)]
-pub fn worktree_setup_run(app: AppHandle, cwd: String, worktree: String) -> Result<SetupRun, String> {
-    run(&expand_home(&cwd), &expand_home(&worktree), &approvals_path(&app)?, SETUP_TIMEOUT)
+pub fn worktree_setup_run(
+    app: AppHandle,
+    cwd: String,
+    worktree: String,
+) -> Result<SetupRun, String> {
+    run(
+        &expand_home(&cwd),
+        &expand_home(&worktree),
+        &approvals_path(&app)?,
+        SETUP_TIMEOUT,
+    )
 }
 
 #[cfg(test)]
@@ -343,7 +395,8 @@ mod tests {
     }
 
     fn repo(name: &str, config: &str) -> Repo {
-        let base = std::env::temp_dir().join(format!("watchman-wtsetup-{name}-{}", std::process::id()));
+        let base =
+            std::env::temp_dir().join(format!("watchman-wtsetup-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let root = base.join("main");
         std::fs::create_dir_all(root.join(".watchman")).unwrap();
@@ -351,13 +404,38 @@ mod tests {
         std::fs::write(root.join(CONFIG_FILE), config).unwrap();
         std::fs::write(root.join(".gitignore"), "deps/\n").unwrap();
         git(&root, &["add", "."]).unwrap();
-        git(&root, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init"]).unwrap();
+        git(
+            &root,
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-qm",
+                "init",
+            ],
+        )
+        .unwrap();
         Repo { base, root }
     }
 
     fn worktree(repo: &Repo, name: &str) -> PathBuf {
         let path = repo.base.join(name);
-        git(&repo.root, &["worktree", "add", "-q", "-b", name, "--", &path.to_string_lossy(), "HEAD"]).unwrap();
+        git(
+            &repo.root,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                name,
+                "--",
+                &path.to_string_lossy(),
+                "HEAD",
+            ],
+        )
+        .unwrap();
         path
     }
 
@@ -365,15 +443,24 @@ mod tests {
     fn nothing_to_do_without_a_config() {
         let repo = repo("none", "{}");
         std::fs::remove_file(repo.root.join(CONFIG_FILE)).unwrap();
-        assert_eq!(config_for(&repo.root, &repo.base.join("a.json")).unwrap(), None);
+        assert_eq!(
+            config_for(&repo.root, &repo.base.join("a.json")).unwrap(),
+            None
+        );
     }
 
     #[test]
     fn rejects_unknown_fields_and_paths_outside_the_repo() {
         let repo = repo("bad", r#"{"setupp": "x"}"#);
         assert!(read_config(&repo.root).is_err());
-        std::fs::write(repo.root.join(CONFIG_FILE), r#"{"sharedDirectories": ["../outside"]}"#).unwrap();
-        assert!(read_config(&repo.root).unwrap_err().contains("not a folder inside"));
+        std::fs::write(
+            repo.root.join(CONFIG_FILE),
+            r#"{"sharedDirectories": ["../outside"]}"#,
+        )
+        .unwrap();
+        assert!(read_config(&repo.root)
+            .unwrap_err()
+            .contains("not a folder inside"));
     }
 
     #[test]
@@ -382,7 +469,9 @@ mod tests {
         let approvals = repo.base.join("approvals.json");
         let tree = worktree(&repo, "one");
 
-        assert!(run(&repo.root, &tree, &approvals, SETUP_TIMEOUT).unwrap_err().contains("not approved"));
+        assert!(run(&repo.root, &tree, &approvals, SETUP_TIMEOUT)
+            .unwrap_err()
+            .contains("not approved"));
         assert!(!tree.join("setup-ran.txt").exists());
 
         let shown = config_for(&tree, &approvals).unwrap().unwrap();
@@ -393,12 +482,19 @@ mod tests {
         assert!(tree.join("setup-ran.txt").exists());
 
         // The same file in another worktree of the repo is already approved.
-        assert!(config_for(&worktree(&repo, "two"), &approvals).unwrap().unwrap().approved);
+        assert!(
+            config_for(&worktree(&repo, "two"), &approvals)
+                .unwrap()
+                .unwrap()
+                .approved
+        );
 
         // An edit is a new file to approve; a stale hash can't approve it.
         std::fs::write(tree.join(CONFIG_FILE), r#"{"setup": "echo changed"}"#).unwrap();
         assert!(!config_for(&tree, &approvals).unwrap().unwrap().approved);
-        assert!(approve(&tree, &approvals, &shown.hash).unwrap_err().contains("changed"));
+        assert!(approve(&tree, &approvals, &shown.hash)
+            .unwrap_err()
+            .contains("changed"));
     }
 
     #[test]
@@ -410,12 +506,20 @@ mod tests {
         approve(&tree, &approvals, &shown.hash).unwrap();
         let done = run(&repo.root, &tree, &approvals, SETUP_TIMEOUT).unwrap();
         assert_eq!(done.exit_code, Some(3));
-        assert!(done.output_tail.contains("broke-here"), "{}", done.output_tail);
+        assert!(
+            done.output_tail.contains("broke-here"),
+            "{}",
+            done.output_tail
+        );
     }
 
     #[test]
     fn stops_a_command_that_runs_too_long() {
-        let slow = if cfg!(windows) { "ping -n 30 127.0.0.1 > nul" } else { "sleep 30" };
+        let slow = if cfg!(windows) {
+            "ping -n 30 127.0.0.1 > nul"
+        } else {
+            "sleep 30"
+        };
         let repo = repo("slow", &format!(r#"{{"setup": "{slow}"}}"#));
         let approvals = repo.base.join("approvals.json");
         let tree = worktree(&repo, "slow");
@@ -438,7 +542,10 @@ mod tests {
         approve(&tree, &approvals, &shown.hash).unwrap();
         let done = run(&repo.root, &tree, &approvals, SETUP_TIMEOUT).unwrap();
         assert_eq!(done.linked, ["deps"]);
-        assert_eq!(std::fs::read_to_string(tree.join("deps/pkg/index.js")).unwrap(), "x");
+        assert_eq!(
+            std::fs::read_to_string(tree.join("deps/pkg/index.js")).unwrap(),
+            "x"
+        );
         assert_eq!(done.exit_code, None);
     }
 
@@ -446,7 +553,16 @@ mod tests {
     fn will_not_run_in_a_folder_that_is_not_a_worktree_of_the_repo() {
         let a = repo("repo-a", r#"{"setup": "echo a"}"#);
         let b = repo("repo-b", r#"{"setup": "echo b"}"#);
-        let error = run(&a.root, &b.root, &a.base.join("approvals.json"), SETUP_TIMEOUT).unwrap_err();
-        assert!(error.contains("not a worktree of this repository"), "{error}");
+        let error = run(
+            &a.root,
+            &b.root,
+            &a.base.join("approvals.json"),
+            SETUP_TIMEOUT,
+        )
+        .unwrap_err();
+        assert!(
+            error.contains("not a worktree of this repository"),
+            "{error}"
+        );
     }
 }

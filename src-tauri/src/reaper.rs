@@ -61,7 +61,10 @@ struct Registry<W> {
 #[cfg_attr(not(unix), allow(dead_code))]
 impl<W: std::io::Write> Registry<W> {
     const fn new() -> Self {
-        Self { pipe: None, live: std::collections::BTreeMap::new() }
+        Self {
+            pipe: None,
+            live: std::collections::BTreeMap::new(),
+        }
     }
 
     /// Records the change, then tells the reaper, starting one if there is none.
@@ -89,11 +92,10 @@ impl<W: std::io::Write> Registry<W> {
             }
             self.pipe = None;
         }
-        if self.live.is_empty() {
-            return Ok(());
-        }
         // No reaper yet, or it just died: a new one, told every live group
-        // (this change included, since `live` already has it).
+        // (this change included, since `live` already has it). Started even
+        // with none listed: it also stops marked agent processes whose group
+        // has already ended.
         let mut pipe = start().map_err(|e| format!("couldn't start: {e}"))?;
         let mut all = String::new();
         for (group, count) in &self.live {
@@ -120,9 +122,20 @@ mod unix {
     /// Reads `+N` / `-N` lines until the pipe closes, then stops every group
     /// still listed. `N` is digits only and above 1, so nothing on a line can
     /// become a signal to the wrong group, and every list entry is ` N `.
-    /// HUP and INT are ignored: a closed terminal or a Ctrl-C meant for
-    /// Watchman must not stop the one process that cleans up after it.
+    ///
+    /// It also stops every process carrying the marker Watchman gives each
+    /// agent (`WATCHMAN_HARNESS_PARENT=<Watchman's pid>`, `isolate_child`),
+    /// which its children inherit: an agent's tool that left the group
+    /// (`setsid`, a detached server), or one still running after the agent
+    /// itself exited and its group was taken off the list. Terminals carry
+    /// no marker, so as in any terminal app only their own group is stopped.
+    ///
+    /// `$1` is Watchman's pid. HUP and INT are ignored: a closed terminal or
+    /// a Ctrl-C meant for Watchman must not stop the one process that cleans
+    /// up after it.
     pub(super) const SCRIPT: &str = r#"trap '' HUP INT
+owner=$1
+case $owner in ''|*[!0-9]*) owner= ;; esac
 groups=' '
 while IFS= read -r line; do
   n=${line#?}
@@ -133,10 +146,26 @@ while IFS= read -r line; do
     -*) case $groups in *" $n "*) groups="${groups%% $n *} ${groups#* $n }" ;; esac ;;
   esac
 done
-[ "$groups" = ' ' ] && exit 0
-for g in $groups; do kill -s TERM -- "-$g" 2>/dev/null; done
+marked() {
+  [ -n "$owner" ] || return 0
+  if [ -r /proc/self/environ ]; then
+    for d in /proc/[0-9]*; do
+      tr '\0' '\n' < "$d/environ" 2>/dev/null | grep -qx "WATCHMAN_HARNESS_PARENT=$owner" && echo "${d#/proc/}"
+    done
+  else
+    if [ "$(uname)" = Darwin ]; then env_flag=-E; else env_flag=-e; fi
+    ps "$env_flag"ww -ax -o pid= -o command= 2>/dev/null |
+      awk -v m="WATCHMAN_HARNESS_PARENT=$owner" '{ for (i = 2; i <= NF; i++) if ($i == m) { print $1; next } }'
+  fi
+}
+stop() {
+  for g in $groups; do kill -s "$1" -- "-$g" 2>/dev/null; done
+  for p in $(marked); do [ "$p" = "$$" ] || kill -s "$1" "$p" 2>/dev/null; done
+}
+[ "$groups" = ' ' ] && [ -z "$(marked)" ] && exit 0
+stop TERM
 sleep 1
-for g in $groups; do kill -s KILL -- "-$g" 2>/dev/null; done
+stop KILL
 exit 0
 "#;
 
@@ -155,7 +184,8 @@ exit 0
 
     pub(super) fn start() -> io::Result<ChildStdin> {
         let mut cmd = Command::new("/bin/sh");
-        cmd.args(["-c", SCRIPT])
+        let owner = std::process::id().to_string();
+        cmd.args(["-c", SCRIPT, "watchman-reaper", &owner])
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -193,7 +223,9 @@ mod registry_tests {
             if *self.broken.borrow() {
                 return Err(io::Error::new(io::ErrorKind::BrokenPipe, "reaper gone"));
             }
-            self.said.borrow_mut().push_str(std::str::from_utf8(bytes).unwrap());
+            self.said
+                .borrow_mut()
+                .push_str(std::str::from_utf8(bytes).unwrap());
             Ok(bytes.len())
         }
         fn flush(&mut self) -> io::Result<()> {
@@ -206,8 +238,12 @@ mod registry_tests {
         let pipe = Pipe::default();
         let mut registry = Registry::new();
         registry.change(true, 10, || Ok(pipe.clone())).unwrap();
-        registry.change(true, 11, || panic!("one reaper is enough")).unwrap();
-        registry.change(false, 10, || panic!("one reaper is enough")).unwrap();
+        registry
+            .change(true, 11, || panic!("one reaper is enough"))
+            .unwrap();
+        registry
+            .change(false, 10, || panic!("one reaper is enough"))
+            .unwrap();
         assert_eq!(*pipe.said.borrow(), "+10\n+11\n-10\n");
     }
 
@@ -238,13 +274,23 @@ mod registry_tests {
     }
 
     #[test]
-    fn starts_nothing_when_no_group_is_live() {
-        let mut registry: Registry<Pipe> = Registry::new();
-        registry.change(false, 10, || panic!("nothing to watch")).unwrap();
-        let pipe = Pipe::default();
-        registry.change(true, 10, || Ok(pipe.clone())).unwrap();
-        *pipe.broken.borrow_mut() = true;
-        registry.change(false, 10, || panic!("nothing left to watch")).unwrap();
+    fn replaces_a_dead_reaper_even_when_no_group_is_left() {
+        // Marked agent processes can outlive every listed group, so a
+        // reaper is kept running with an empty list too.
+        let old = Pipe::default();
+        let mut registry = Registry::new();
+        registry.change(true, 10, || Ok(old.clone())).unwrap();
+        *old.broken.borrow_mut() = true;
+        let new = Pipe::default();
+        let mut started = false;
+        registry
+            .change(false, 10, || {
+                started = true;
+                Ok(new.clone())
+            })
+            .unwrap();
+        assert!(started);
+        assert_eq!(*new.said.borrow(), "");
     }
 }
 
@@ -261,7 +307,8 @@ mod tests {
     /// a dev server would be.
     fn group() -> Child {
         let mut cmd = Command::new("/bin/sh");
-        cmd.args(["-c", "sleep 30 & sleep 30; wait"]).process_group(0);
+        cmd.args(["-c", "sleep 30 & sleep 30; wait"])
+            .process_group(0);
         cmd.spawn().unwrap()
     }
 
@@ -272,6 +319,89 @@ mod tests {
             .process_group(0)
             .spawn()
             .unwrap()
+    }
+
+    /// A reaper for a Watchman whose pid is `owner`.
+    fn reaper_for(owner: &str) -> Child {
+        Command::new("/bin/sh")
+            .args(["-c", SCRIPT, "watchman-reaper", owner])
+            .stdin(Stdio::piped())
+            .process_group(0)
+            .spawn()
+            .unwrap()
+    }
+
+    /// A process in a group of its own that no one listed, as an agent's tool
+    /// that called `setsid` would be, carrying `marker` if given.
+    fn loose(marker: Option<&str>) -> Child {
+        let mut cmd = Command::new("sleep");
+        cmd.arg("30").process_group(0);
+        if let Some(owner) = marker {
+            cmd.env("WATCHMAN_HARNESS_PARENT", owner);
+        }
+        cmd.spawn().unwrap()
+    }
+
+    /// Whether `child` is still running, waiting up to a few seconds for it to go.
+    fn still_running(child: &mut Child) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(4);
+        while Instant::now() < deadline {
+            if child.try_wait().unwrap().is_some() {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        true
+    }
+
+    /// An owner pid no real Watchman in this test run has.
+    fn owner(tag: u32) -> String {
+        (4_000_000 + std::process::id() % 100_000 * 10 + tag).to_string()
+    }
+
+    #[test]
+    fn stops_marked_agent_processes_no_group_list_reaches() {
+        let me = owner(1);
+        // One left its group; the other's group was taken off the list when
+        // its leader exited.
+        let mut escaped = loose(Some(&me));
+        let mut survivor = loose(Some(&me));
+        let mut r = reaper_for(&me);
+        let mut pipe = r.stdin.take().unwrap();
+        writeln!(pipe, "+{}\n-{}", survivor.id(), survivor.id()).unwrap();
+        drop(pipe);
+        wait_exit(&mut r);
+        assert!(
+            !still_running(&mut escaped),
+            "an agent's escaped process is stopped"
+        );
+        assert!(
+            !still_running(&mut survivor),
+            "an agent's leftover process is stopped"
+        );
+    }
+
+    #[test]
+    fn leaves_processes_that_are_not_this_watchmans_agents() {
+        let me = owner(2);
+        let mut terminal_job = loose(None);
+        let mut other_watchman = loose(Some(&owner(3)));
+        let mut prefix = loose(Some(&format!("{me}0")));
+        let mut r = reaper_for(&me);
+        drop(r.stdin.take());
+        wait_exit(&mut r);
+        for (what, child) in [
+            ("an unmarked process", &mut terminal_job),
+            ("another Watchman's agent", &mut other_watchman),
+            ("a marker that only starts with this pid", &mut prefix),
+        ] {
+            assert!(
+                child.try_wait().unwrap().is_none(),
+                "{what} is left running"
+            );
+            child.kill().unwrap();
+            child.wait().unwrap();
+        }
     }
 
     fn group_alive(pgid: u32) -> bool {
@@ -317,7 +447,12 @@ mod tests {
         let mut pipe = r.stdin.take().unwrap();
         let k = kept.id();
         // Removed again; then lines that must never become a kill.
-        write!(pipe, "+{k}\n-{k}\n+{k}x\n+-{k}\n+0\n+1\n+ {k}\n+{}\n", gone.id()).unwrap();
+        write!(
+            pipe,
+            "+{k}\n-{k}\n+{k}x\n+-{k}\n+0\n+1\n+ {k}\n+{}\n",
+            gone.id()
+        )
+        .unwrap();
         drop(pipe);
         wait_exit(&mut r);
         settle(&mut gone);
@@ -359,7 +494,10 @@ mod tests {
             libc::kill(r.id() as i32, libc::SIGINT);
         }
         thread::sleep(Duration::from_millis(200));
-        assert!(r.try_wait().unwrap().is_none(), "the reaper is still listening");
+        assert!(
+            r.try_wait().unwrap().is_none(),
+            "the reaper is still listening"
+        );
         drop(pipe);
         wait_exit(&mut r);
         settle(&mut a);
@@ -372,6 +510,9 @@ mod tests {
         drop(r.stdin.take());
         let started = Instant::now();
         wait_exit(&mut r);
-        assert!(started.elapsed() < Duration::from_millis(900), "no grace sleep when nothing is listed");
+        assert!(
+            started.elapsed() < Duration::from_millis(900),
+            "no grace sleep when nothing is listed"
+        );
     }
 }

@@ -10,7 +10,7 @@
 use std::backtrace::Backtrace;
 use std::panic::PanicHookInfo;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -23,6 +23,45 @@ const MAX_MESSAGE: usize = 2_000;
 const MAX_BACKTRACE: usize = 16 * 1024;
 
 static LOCK: Mutex<()> = Mutex::new(());
+
+/// Held while the log is read and rewritten. The mutex orders this process's
+/// threads; the file lock orders two Watchman processes sharing app data
+/// (nothing makes Watchman single-instance), so neither loses the other's
+/// crash or shows it a second time. Dropping it releases both.
+struct Held {
+    _file: Option<std::fs::File>,
+    _guard: MutexGuard<'static, ()>,
+}
+
+fn hold(file: &Path) -> Held {
+    let guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let path = file.with_extension("lock");
+    let locked = (|| {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let handle = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&path)?;
+        handle.lock()?;
+        Ok::<_, std::io::Error>(handle)
+    })();
+    let file = match locked {
+        Ok(handle) => Some(handle),
+        // Still ordered within this process; only a second Watchman racing
+        // this exact moment could interleave.
+        Err(e) => {
+            say(&format!("couldn't lock {}: {e}", path.display()));
+            None
+        }
+    };
+    Held {
+        _file: file,
+        _guard: guard,
+    }
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -81,9 +120,14 @@ fn record(info: &PanicHookInfo<'_>) -> CrashRecord {
             .map(|d| d.as_millis() as u64)
             .unwrap_or(0),
         version: env!("CARGO_PKG_VERSION").to_string(),
-        thread: std::thread::current().name().unwrap_or("unnamed").to_string(),
+        thread: std::thread::current()
+            .name()
+            .unwrap_or("unnamed")
+            .to_string(),
         message: clip(&message, MAX_MESSAGE),
-        location: info.location().map(|l| format!("{}:{}", l.file(), l.line())),
+        location: info
+            .location()
+            .map(|l| format!("{}:{}", l.file(), l.line())),
         backtrace: String::new(),
         seen: false,
     }
@@ -125,7 +169,7 @@ fn write(file: &Path, records: &[CrashRecord]) -> Result<(), String> {
 }
 
 fn append(file: &Path, crash: CrashRecord) -> Result<(), String> {
-    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _held = hold(file);
     let mut records = read(file);
     records.push(crash);
     let drop = records.len().saturating_sub(KEEP);
@@ -135,7 +179,7 @@ fn append(file: &Path, crash: CrashRecord) -> Result<(), String> {
 
 /// Fills in the backtrace of `crash`, already in the log without one.
 fn add_backtrace(file: &Path, crash: &CrashRecord, backtrace: String) -> Result<(), String> {
-    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _held = hold(file);
     let mut records = read(file);
     let Some(kept) = records.iter_mut().rev().find(|r| {
         r.backtrace.is_empty()
@@ -152,7 +196,7 @@ fn add_backtrace(file: &Path, crash: &CrashRecord, backtrace: String) -> Result<
 
 /// The crashes not yet shown, oldest first; they are marked shown.
 fn take_unseen(file: &Path) -> Result<Vec<CrashRecord>, String> {
-    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _held = hold(file);
     let mut records = read(file);
     let unseen: Vec<CrashRecord> = records.iter().filter(|r| !r.seen).cloned().collect();
     if unseen.is_empty() {
@@ -182,10 +226,8 @@ mod tests {
     use super::*;
 
     fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "watchman-crash-log-{name}-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("watchman-crash-log-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir.join(FILE)
@@ -220,11 +262,17 @@ mod tests {
         let file = scratch("once");
         append(&file, crash("first")).unwrap();
         let shown = take_unseen(&file).unwrap();
-        assert_eq!(shown.iter().map(|r| r.message.as_str()).collect::<Vec<_>>(), ["first"]);
+        assert_eq!(
+            shown.iter().map(|r| r.message.as_str()).collect::<Vec<_>>(),
+            ["first"]
+        );
         assert!(take_unseen(&file).unwrap().is_empty());
         append(&file, crash("second")).unwrap();
         let shown = take_unseen(&file).unwrap();
-        assert_eq!(shown.iter().map(|r| r.message.as_str()).collect::<Vec<_>>(), ["second"]);
+        assert_eq!(
+            shown.iter().map(|r| r.message.as_str()).collect::<Vec<_>>(),
+            ["second"]
+        );
         // Shown crashes stay in the file for whoever looks into them.
         assert_eq!(read(&file).len(), 2);
     }
@@ -241,7 +289,58 @@ mod tests {
         add_backtrace(&file, &first, "frames".into()).unwrap();
         let kept = read(&file);
         assert_eq!(kept[0].backtrace, "frames");
-        assert_eq!(kept[1].backtrace, "", "a crash on another thread keeps its own");
+        assert_eq!(
+            kept[1].backtrace, "",
+            "a crash on another thread keeps its own"
+        );
+    }
+
+    /// Run by `a_second_watchman_waits_for_the_first`, as another process.
+    #[test]
+    #[ignore = "a helper the cross-process test runs in a child process"]
+    fn child_process_appends() {
+        if let Ok(file) = std::env::var("WATCHMAN_CRASH_LOG_TEST_FILE") {
+            append(Path::new(&file), crash("from the other process")).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_second_watchman_waits_for_the_first() {
+        let file = scratch("two-processes");
+        append(&file, crash("first")).unwrap();
+        let held = hold(&file);
+        let mut other = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "crash_log::tests::child_process_appends",
+                "--exact",
+                "--ignored",
+                "--test-threads=1",
+            ])
+            .env("WATCHMAN_CRASH_LOG_TEST_FILE", &file)
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        // While this process holds the log, the other one cannot write it.
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        assert!(
+            other.try_wait().unwrap().is_none(),
+            "the other process waits"
+        );
+        assert_eq!(read(&file).len(), 1);
+        // Read-modify-write under the lock, as take_unseen does: the other
+        // process's crash must land after it, not be overwritten by it.
+        let mut records = read(&file);
+        records[0].seen = true;
+        write(&file, &records).unwrap();
+        drop(held);
+        assert!(other.wait().unwrap().success());
+        let kept = read(&file);
+        assert_eq!(
+            kept.iter()
+                .map(|r| (r.message.as_str(), r.seen))
+                .collect::<Vec<_>>(),
+            [("first", true), ("from the other process", false)]
+        );
     }
 
     #[test]
@@ -279,7 +378,10 @@ mod tests {
         assert_eq!(mine.thread, "crash-log-test");
         assert!(mine.location.unwrap().contains("crash_log.rs"));
         assert_eq!(mine.version, env!("CARGO_PKG_VERSION"));
-        assert!(!mine.backtrace.is_empty(), "the backtrace is filled in after");
+        assert!(
+            !mine.backtrace.is_empty(),
+            "the backtrace is filled in after"
+        );
         assert!(!mine.seen);
     }
 }

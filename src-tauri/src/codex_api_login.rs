@@ -93,7 +93,13 @@ pub(crate) fn codex_api_login(codex: &Path, home: &Path, key: &str) -> Result<()
     if status.success() && written.is_ok() {
         return Ok(());
     }
-    Err(failure_message(&stderr, &stdout, key, status.code(), written.err()))
+    Err(failure_message(
+        &stderr,
+        &stdout,
+        key,
+        status.code(),
+        written.err(),
+    ))
 }
 
 fn drain<R: Read + Send + 'static>(pipe: Option<R>) -> JoinHandle<String> {
@@ -193,7 +199,9 @@ mod tests {
         );
         let long = "x".repeat(MAX_ERROR_LEN * 2);
         assert_eq!(
-            failure_message(&long, "", &key, Some(1), None).chars().count(),
+            failure_message(&long, "", &key, Some(1), None)
+                .chars()
+                .count(),
             MAX_ERROR_LEN
         );
     }
@@ -219,7 +227,9 @@ mod tests {
             }
         });
         let send = |stdin: &mut std::process::ChildStdin, value: serde_json::Value| {
-            writeln!(stdin, "{value}").and_then(|_| stdin.flush()).expect("write");
+            writeln!(stdin, "{value}")
+                .and_then(|_| stdin.flush())
+                .expect("write");
         };
         let wait_for = |id: u64| -> serde_json::Value {
             let deadline = Instant::now() + Duration::from_secs(20);
@@ -241,7 +251,10 @@ mod tests {
         );
         wait_for(1);
         send(&mut stdin, serde_json::json!({"method": "initialized"}));
-        send(&mut stdin, serde_json::json!({"id": 2, "method": "account/read", "params": {}}));
+        send(
+            &mut stdin,
+            serde_json::json!({"id": 2, "method": "account/read", "params": {}}),
+        );
         let answer = wait_for(2);
         drop(stdin);
         let _ = child.kill();
@@ -256,21 +269,34 @@ mod tests {
     #[ignore]
     fn a_placeholder_key_signs_a_throwaway_profile_in() {
         let codex = crate::harness::resolve_codex().expect("codex installed");
-        let home = std::env::temp_dir().join(format!("watchman-codex-apikey-{}", std::process::id()));
+        let home =
+            std::env::temp_dir().join(format!("watchman-codex-apikey-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(&home).unwrap();
         let key = placeholder_key();
 
         let login = codex_api_login(&codex, &home, &key);
-        let account = login.as_ref().ok().map(|_| codex_account_read(&codex, &home));
+        let account = login
+            .as_ref()
+            .ok()
+            .map(|_| codex_account_read(&codex, &home));
         let kept_in_profile = home.join("auth.json").is_file();
         std::fs::remove_dir_all(&home).unwrap();
 
         login.expect("codex login --with-api-key");
         let account = account.unwrap();
-        println!("account/read -> {}", account.get("result").unwrap_or(&account));
+        println!(
+            "account/read -> {}",
+            account.get("result").unwrap_or(&account)
+        );
         assert_eq!(account["result"]["account"]["type"], "apiKey");
-        assert!(kept_in_profile, "Codex keeps the key in the profile's auth.json");
-        assert!(!home.exists(), "removing the profile removes the key with it");
+        assert!(
+            kept_in_profile,
+            "Codex keeps the key in the profile's auth.json"
+        );
+        assert!(
+            !home.exists(),
+            "removing the profile removes the key with it"
+        );
     }
 }

@@ -29,6 +29,16 @@ function Harness() {
   api = useQuickAttachments(supported, onError);
   return null;
 }
+/** Lets the hook's async work run, flushing renders, until `done` holds (5 s at most). */
+async function waitForAct(done: () => boolean): Promise<void> {
+  const deadline = Date.now() + 5_000;
+  while (!done()) {
+    if (Date.now() > deadline) throw new Error("timed out waiting for the hook");
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+  }
+}
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:preview");
@@ -89,8 +99,10 @@ it("pastes an image into a portable file while retaining its thumbnail", async (
       },
       preventDefault,
     } as never);
-    await new Promise((resolve) => setTimeout(resolve, 30));
   });
+  // Until the paste has been saved, not for a fixed time: a busy test run
+  // takes longer than any fixed wait.
+  await waitForAct(() => api.files.length > 0);
   expect(preventDefault).toHaveBeenCalled();
   expect(api.files[0]).toMatchObject({
     path: "/tmp/pasted.png",
@@ -111,8 +123,8 @@ it("attaches a copied file instead of leaving its URI in the prompt", async () =
       },
       preventDefault,
     } as never);
-    await new Promise((resolve) => setTimeout(resolve, 30));
   });
+  await waitForAct(() => api.files.length > 0);
   // The chip stands in for the URI, so the prompt is not given both.
   expect(preventDefault).toHaveBeenCalled();
   expect(api.files[0]).toMatchObject({ path: "/tmp/image.png" });
@@ -151,8 +163,8 @@ it("takes a file URI back out when the webview inserted it and the file attached
 
   await act(async () => {
     release?.();
-    await new Promise((resolve) => setTimeout(resolve, 30));
   });
+  await waitForAct(() => api.files.length > 0);
 
   expect(preventDefault).toHaveBeenCalled();
   expect(api.files[0]).toMatchObject({ path: "/tmp/image.png" });
@@ -204,8 +216,10 @@ it("captures a screenshot pasted while a collection is still running", async () 
   await act(async () => {
     release?.();
     await pending!;
-    await new Promise((resolve) => setTimeout(resolve, 30));
   });
+  await waitForAct(() =>
+    api.files.some((file) => file.name === "clipboard-image.png"),
+  );
 
   expect(api.files.map((file) => file.name)).toContain("clipboard-image.png");
   expect(invoke).toHaveBeenCalledWith("write_attachment", {
@@ -333,8 +347,8 @@ it("shows a recoverable error when persisting a pasted image fails", async () =>
       },
       preventDefault: vi.fn(),
     } as never);
-    await new Promise((resolve) => setTimeout(resolve, 30));
   });
+  await waitForAct(() => onError.mock.calls.length > 0 && !api.loading);
   expect(api.files).toEqual([]);
   expect(onError).toHaveBeenLastCalledWith("Disk full");
   expect(api.loading).toBe(false);

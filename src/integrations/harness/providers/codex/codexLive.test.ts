@@ -162,6 +162,41 @@ describe("codex live turn sequence", () => {
     await turn;
   });
 
+  it("refuses requests that arrive before the thread is bound, except the clock", async () => {
+    const answer = (id: number) =>
+      parse().find((m) => m.id === id && m.method === undefined);
+    const { turn } = await startTurn("codex-live", {
+      // thread/start has not returned, so no live session is bound yet.
+      beforeThreadReply: async () => {
+        onLine!(
+          JSON.stringify({
+            id: 60,
+            method: "item/commandExecution/requestApproval",
+            params: { command: "rm -rf /" },
+          }),
+        );
+        onLine!(JSON.stringify({ id: 61, method: "currentTime/read" }));
+        await waitFor(
+          () => !!answer(60) && !!answer(61),
+          "early request replies",
+        );
+      },
+    });
+
+    expect(answer(60)?.error).toEqual({
+      code: -32601,
+      message: "Unsupported method: item/commandExecution/requestApproval",
+    });
+    expect(answer(60)).not.toHaveProperty("result");
+    expect(answer(61)).not.toHaveProperty("error");
+    expect(
+      (answer(61)?.result as { currentTimeAt?: unknown }).currentTimeAt,
+    ).toEqual(expect.any(Number));
+
+    notify("turn/completed", { turn: { id: "turn_1", status: "completed" } });
+    await turn;
+  });
+
   it("reopens a thread when app access changes its network policy", async () => {
     const first = await startTurn("codex-live", { runtimeMode: "auto" });
     notify("turn/completed", { turn: { id: "turn_1", status: "completed" } });

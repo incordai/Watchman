@@ -534,6 +534,67 @@ describe("cursor background subagents", () => {
     expect(agentEvents(events).at(-1)).toMatchObject({ status: "completed" });
   });
 
+  it("handles the underscore spelling of Cursor's task request alike", async () => {
+    const { events, promptId, turn } = await startTurn("cursor-live");
+    emitAgentStart();
+    request(98, "_cursor/task", {
+      toolCallId: "call_agent",
+      description: "Explore auth",
+      subagentType: "explore",
+      agentId: "child_1",
+    });
+    expect(agentEvents(events).at(-1)).toMatchObject({
+      title: "Explore auth",
+      detail: "explore subagent",
+    });
+    await waitFor(
+      () => parse().some((message) => message.id === 98 && "result" in message),
+      "_cursor/task response",
+    );
+    reply(promptId, { stopReason: "end_turn" });
+    await turn;
+  });
+
+  it("refuses a request it does not know instead of approving it", async () => {
+    const { promptId, turn } = await startTurn("cursor-live");
+    request(97, "cursor/unknown_extension", { anything: true });
+    await waitFor(
+      () => parse().some((message) => message.id === 97),
+      "unknown request response",
+    );
+    const response = parse().find((message) => message.id === 97)!;
+    expect(response).not.toHaveProperty("result");
+    expect(response.error).toEqual({
+      code: -32601,
+      message: "Method not found: cursor/unknown_extension",
+    });
+    reply(promptId, { stopReason: "end_turn" });
+    await turn;
+  });
+
+  it("answers a request that arrives before the session is ready, so Cursor never waits", async () => {
+    const turn = sendCursorTurn({
+      sessionId: "cursor-live",
+      cwd: "/repo",
+      model: "cursor:composer-2.5",
+      modelSettings: {},
+      runtimeMode: "supervised",
+      text: "hi",
+      attachments: [],
+      onEvent: () => {},
+    });
+    void turn.catch(() => undefined);
+    await waitFor(() => !!outboundRequest("initialize"), "initialize");
+    request(96, "session/request_permission", { toolCall: { title: "rm -rf" } });
+    await waitFor(
+      () => parse().some((message) => message.id === 96),
+      "early request response",
+    );
+    const response = parse().find((message) => message.id === 96)!;
+    expect(response).not.toHaveProperty("result");
+    expect(response.error).toMatchObject({ code: -32601 });
+  });
+
   it("does not reopen a foreground task after Cursor reports its duration", async () => {
     const { events, promptId, turn } = await startTurn("cursor-live");
     emitAgentStart();

@@ -308,7 +308,8 @@ async function handleTextRequest(
       .catch(() => undefined);
     return;
   }
-  if (method === "cursor/ask_question") {
+  // Either spelling: ACP marks extensions with a leading underscore.
+  if (method === "cursor/ask_question" || method === "_cursor/ask_question") {
     await acp
       .respond(id, {
         outcome: {
