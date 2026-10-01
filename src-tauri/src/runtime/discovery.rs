@@ -84,7 +84,7 @@ pub fn write(dir: &Path, discovery: &Discovery) -> Result<(), String> {
 
 /// Created owner-only from the first byte, so the token is never readable by
 /// another user even for a moment.
-fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(super) fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);

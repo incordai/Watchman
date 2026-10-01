@@ -4,6 +4,7 @@
 
 pub mod cli;
 pub mod client;
+pub mod devices;
 pub mod discovery;
 pub mod events;
 mod methods;
@@ -30,6 +31,7 @@ pub struct Runtime {
 struct AppHost {
     app: AppHandle,
     info: RuntimeInfo,
+    devices: devices::DeviceStore,
 }
 
 impl Host for AppHost {
@@ -41,6 +43,9 @@ impl Host for AppHost {
             .try_state::<SessionStore>()
             .map(|state| state.inner())
             .ok_or_else(|| RpcError::new(ErrorCode::Unavailable, "the session store is not open"))
+    }
+    fn devices(&self) -> &devices::DeviceStore {
+        &self.devices
     }
 }
 
@@ -69,9 +74,13 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
         version: app.package_info().version.to_string(),
         started_at: now_millis(),
     };
+    // A damaged devices.json stops the runtime with its own error rather
+    // than starting with no devices and overwriting it on the next change.
+    let devices = devices::DeviceStore::open(data_dir.join(devices::FILE))?;
     let host = AppHost {
         app: app.clone(),
         info: info.clone(),
+        devices,
     };
     let hub = Arc::new(events::Hub::default());
     forward_app_events(app, hub.clone());
@@ -293,6 +302,66 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("WebSocket"));
+    }
+
+    #[test]
+    fn the_owner_adds_a_device_from_the_cli_and_revokes_it() {
+        use tungstenite::Message;
+        let dir = live("devices-e2e");
+        let (code, added) = run_cli(
+            &["call", "devices.add", "--params", r#"{"name":"phone"}"#],
+            &dir,
+        );
+        assert_eq!(code, cli::EXIT_OK, "{added}");
+        let token = added["result"]["token"].as_str().unwrap().to_string();
+        let id = added["result"]["id"].as_str().unwrap().to_string();
+
+        let (_, listed) = run_cli(&["call", "devices.list"], &dir);
+        assert_eq!(listed["result"][0]["name"], "phone");
+        assert!(
+            !listed.to_string().contains(&token),
+            "the list never carries a token"
+        );
+
+        // The device's token works on the WebSocket, as a phone would use it.
+        let found = discovery::read(&dir).unwrap().unwrap();
+        let ws = found.ws_endpoint.clone().unwrap();
+        let ask = |token: &str| -> Value {
+            let (mut socket, _) = tungstenite::connect(format!("ws://{ws}/")).unwrap();
+            let request =
+                serde_json::json!({"id": "d", "token": token, "method": "runtime.status"});
+            socket
+                .send(Message::Text(request.to_string().into()))
+                .unwrap();
+            let Message::Text(text) = socket.read().unwrap() else {
+                panic!("expected text")
+            };
+            serde_json::from_str(text.as_str()).unwrap()
+        };
+        assert_eq!(ask(&token)["ok"], true);
+
+        let (code, _) = run_cli(
+            &[
+                "call",
+                "devices.revoke",
+                "--params",
+                &serde_json::json!({"id": id}).to_string(),
+            ],
+            &dir,
+        );
+        assert_eq!(code, cli::EXIT_OK);
+        assert_eq!(ask(&token)["error"]["code"], "unauthorized");
+        let (code, again) = run_cli(
+            &[
+                "call",
+                "devices.revoke",
+                "--params",
+                &serde_json::json!({"id": id}).to_string(),
+            ],
+            &dir,
+        );
+        assert_eq!(code, cli::EXIT_FAILED);
+        assert_eq!(again["error"]["code"], "not_found");
     }
 
     #[test]

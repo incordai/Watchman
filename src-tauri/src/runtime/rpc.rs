@@ -11,6 +11,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use super::devices::DeviceStore;
 use crate::session_store::SessionStore;
 
 /// Largest request line accepted, in bytes.
@@ -31,6 +32,28 @@ pub enum ErrorCode {
     Unavailable,
     NotFound,
     Internal,
+    /// A known caller asking for something only the owner may do.
+    Forbidden,
+}
+
+/// Who a request comes from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Caller {
+    /// The local owner token in `runtime.json`.
+    Owner,
+    /// A device added with `devices.add`, by its id.
+    Device(String),
+}
+
+/// Methods only the owner may call: a device can't add or revoke devices.
+pub const OWNER_ONLY: &[&str] = &["devices.add", "devices.list", "devices.revoke"];
+
+/// The caller a token belongs to, if any.
+pub fn identify(token: &str, owner_token: &str, host: &dyn Host) -> Option<Caller> {
+    if same_token(token, owner_token) {
+        return Some(Caller::Owner);
+    }
+    host.devices().identify(token).map(Caller::Device)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,6 +86,7 @@ pub struct RuntimeInfo {
 pub trait Host: Send + Sync {
     fn runtime(&self) -> &RuntimeInfo;
     fn session_store(&self) -> Result<&SessionStore, RpcError>;
+    fn devices(&self) -> &DeviceStore;
 }
 
 type Handler = Box<dyn Fn(&dyn Host, Value) -> Result<Value, RpcError> + Send + Sync>;
@@ -232,8 +256,18 @@ pub fn dispatch(line: &str, token: &str, registry: &Registry, host: &dyn Host) -
         );
         return response("", &runtime_id, Err(error));
     }
-    if !same_token(&request.token, token) {
+    let Some(caller) = identify(&request.token, token, host) else {
         let error = RpcError::new(ErrorCode::Unauthorized, "unknown or missing token");
+        return response(&request.id, &runtime_id, Err(error));
+    };
+    if caller != Caller::Owner && OWNER_ONLY.contains(&request.method.as_str()) {
+        let error = RpcError::new(
+            ErrorCode::Forbidden,
+            format!(
+                "{} is for the owner of this Watchman, not a device",
+                request.method
+            ),
+        );
         return response(&request.id, &runtime_id, Err(error));
     }
     let params = request.params.unwrap_or_else(|| json!({}));
@@ -248,6 +282,7 @@ pub(crate) mod tests {
     pub(crate) struct TestHost {
         pub info: RuntimeInfo,
         pub store: Option<SessionStore>,
+        pub devices: std::sync::Arc<DeviceStore>,
     }
 
     impl TestHost {
@@ -260,6 +295,7 @@ pub(crate) mod tests {
                     started_at: 1,
                 },
                 store: Some(SessionStore::open_in_memory().unwrap()),
+                devices: std::sync::Arc::new(DeviceStore::in_memory()),
             }
         }
     }
@@ -272,6 +308,9 @@ pub(crate) mod tests {
             self.store
                 .as_ref()
                 .ok_or_else(|| RpcError::new(ErrorCode::Unavailable, "no session store"))
+        }
+        fn devices(&self) -> &DeviceStore {
+            &self.devices
         }
     }
 
@@ -311,6 +350,32 @@ pub(crate) mod tests {
             reply,
             json!({"id":"1","ok":true,"result":"hi","meta":{"runtimeId":"rt-test"}})
         );
+    }
+
+    #[test]
+    fn a_device_token_reaches_methods_but_not_device_management() {
+        let host = TestHost::new();
+        let (_, device_token) = host.devices.add("phone").unwrap();
+        let registry = Registry::new(vec![
+            method("test.echo", "", |_, p: Echo| Ok(p.text)),
+            method("devices.list", "", |_, _: NoParams| Ok(())),
+        ])
+        .unwrap();
+        let ask = |token: &str, method: &str, params: Value| {
+            let line =
+                json!({"id": "1", "token": token, "method": method, "params": params}).to_string();
+            dispatch(&line, "secret", &registry, &host)
+        };
+        let reply = ask(&device_token, "test.echo", json!({"text": "hi"}));
+        assert_eq!(reply["result"], "hi");
+        let reply = ask(&device_token, "devices.list", json!({}));
+        assert_eq!(reply["error"]["code"], "forbidden");
+        assert_eq!(ask("secret", "devices.list", json!({}))["ok"], true);
+        // Revoked: refused like any unknown token.
+        let id = host.devices.list()[0].id.clone();
+        host.devices.revoke(&id).unwrap();
+        let reply = ask(&device_token, "test.echo", json!({"text": "hi"}));
+        assert_eq!(reply["error"]["code"], "unauthorized");
     }
 
     #[test]

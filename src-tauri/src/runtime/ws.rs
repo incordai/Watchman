@@ -19,11 +19,12 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tungstenite::http::StatusCode;
-use tungstenite::protocol::WebSocketConfig;
+use tungstenite::protocol::frame::coding::CloseCode;
+use tungstenite::protocol::{CloseFrame, WebSocketConfig};
 use tungstenite::{accept_hdr_with_config, Message};
 
 use super::rpc::{
-    dispatch, response, same_token, ErrorCode, RpcError, MAX_ID_CHARS, MAX_REQUEST_BYTES,
+    dispatch, identify, response, Caller, ErrorCode, RpcError, MAX_ID_CHARS, MAX_REQUEST_BYTES,
 };
 use super::server::Shared;
 
@@ -40,6 +41,9 @@ const POLL: Duration = Duration::from_millis(50);
 /// Events sent per subscription per poll, so one busy terminal can't starve
 /// the requests on the same connection.
 const EVENTS_PER_POLL: usize = 256;
+/// Close code (application range 4000-4999) for a connection whose device
+/// was revoked.
+pub const CLOSE_REVOKED: u16 = 4001;
 
 /// Counts a connection while it lives.
 struct Slot(Arc<AtomicUsize>);
@@ -109,12 +113,19 @@ fn connection(stream: TcpStream, shared: Arc<Shared>, over_capacity: bool, _slot
     let _ = socket.get_ref().set_write_timeout(Some(WRITE_TIMEOUT));
     let runtime_id = shared.host.runtime().runtime_id.clone();
     let mut subscriptions: Vec<(String, Receiver<Value>)> = Vec::new();
+    // Devices that have used this connection; revoking any one closes it.
+    let mut devices_seen: Vec<String> = Vec::new();
     let mut last_heard = Instant::now();
     loop {
         let reply = match socket.read() {
             Ok(Message::Text(text)) => {
                 last_heard = Instant::now();
-                Some(handle_text(text.as_str(), &shared, &mut subscriptions))
+                Some(handle_text(
+                    text.as_str(),
+                    &shared,
+                    &mut subscriptions,
+                    &mut devices_seen,
+                ))
             }
             Ok(Message::Binary(_)) => Some(response(
                 "",
@@ -146,6 +157,18 @@ fn connection(stream: TcpStream, shared: Arc<Shared>, over_capacity: bool, _slot
         }
         // A client that can't be written to is gone.
         if deliver(&mut socket, &mut subscriptions).is_err() {
+            break;
+        }
+        if devices_seen
+            .iter()
+            .any(|device| !shared.host.devices().exists(device))
+        {
+            let frame = CloseFrame {
+                code: CloseCode::Library(CLOSE_REVOKED),
+                reason: "device revoked".into(),
+            };
+            let _ = socket.close(Some(frame));
+            let _ = socket.flush();
             break;
         }
         if subscriptions.is_empty() && last_heard.elapsed() > IDLE_TIMEOUT {
@@ -194,11 +217,22 @@ fn handle_text(
     text: &str,
     shared: &Shared,
     subscriptions: &mut Vec<(String, Receiver<Value>)>,
+    devices_seen: &mut Vec<String>,
 ) -> Value {
-    let method = serde_json::from_str::<Value>(text)
-        .ok()
-        .and_then(|v| v.get("method").and_then(Value::as_str).map(str::to_string));
-    match method.as_deref() {
+    let parsed = serde_json::from_str::<Value>(text).ok();
+    let field = |name: &str| {
+        parsed
+            .as_ref()
+            .and_then(|v| v.get(name).and_then(Value::as_str).map(str::to_string))
+    };
+    if let Some(Caller::Device(device)) =
+        field("token").and_then(|token| identify(&token, &shared.token, shared.host.as_ref()))
+    {
+        if !devices_seen.contains(&device) {
+            devices_seen.push(device);
+        }
+    }
+    match field("method").as_deref() {
         Some(name @ ("events.subscribe" | "events.unsubscribe")) => {
             let runtime_id = &shared.host.runtime().runtime_id;
             let (id, outcome) = subscription(name, text, shared, subscriptions);
@@ -247,7 +281,7 @@ fn subscription(
         return (String::new(), Err(error));
     }
     let id = request.id;
-    if !same_token(&request.token, &shared.token) {
+    if identify(&request.token, &shared.token, shared.host.as_ref()).is_none() {
         return (
             id,
             Err(RpcError::new(
@@ -315,15 +349,89 @@ mod tests {
     }
 
     fn start_with_events() -> (SocketAddr, Arc<super::super::events::Hub>) {
+        let (addr, hub, _) = start_full();
+        (addr, hub)
+    }
+
+    fn start_full() -> (
+        SocketAddr,
+        Arc<super::super::events::Hub>,
+        Arc<super::super::devices::DeviceStore>,
+    ) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let hub = Arc::new(super::super::events::Hub::default());
+        let host = TestHost::new();
+        let devices = host.devices.clone();
         let shared = Arc::new(Shared {
             registry: Registry::new(super::super::methods::all()).unwrap(),
-            host: Box::new(TestHost::new()),
+            host: Box::new(host),
             token: "secret".into(),
             events: hub.clone(),
         });
-        (serve(listener, shared).unwrap(), hub)
+        (serve(listener, shared).unwrap(), hub, devices)
+    }
+
+    #[test]
+    fn revoking_a_device_closes_its_open_connection() {
+        let (addr, hub, devices) = start_full();
+        let (phone, token) = devices.add("phone").unwrap();
+        let mut client = open(addr);
+        let reply = ask(
+            &mut client,
+            json!({"id": "1", "token": token, "method": "runtime.status"}),
+        );
+        assert_eq!(reply["ok"], true, "{reply}");
+        let reply = ask(
+            &mut client,
+            json!({"id": "2", "token": token, "method": "events.subscribe", "params": {"topics": ["terminal"]}}),
+        );
+        assert_eq!(reply["ok"], true, "a device may subscribe: {reply}");
+        let reply = ask(
+            &mut client,
+            json!({"id": "3", "token": token, "method": "devices.list"}),
+        );
+        assert_eq!(reply["error"]["code"], "forbidden");
+
+        devices.revoke(&phone.id).unwrap();
+        if let MaybeTlsStream::Plain(stream) = client.get_ref() {
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+        }
+        let started = std::time::Instant::now();
+        match client.read() {
+            Ok(Message::Close(Some(frame))) => {
+                assert_eq!(u16::from(frame.code), CLOSE_REVOKED);
+                assert_eq!(frame.reason.as_str(), "device revoked");
+            }
+            other => panic!("expected a close for the revoked device, got {other:?}"),
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "closed promptly"
+        );
+        wait_until("its subscription released", || hub.subscriber_count() == 0);
+    }
+
+    #[test]
+    fn the_owner_connection_stays_open_when_a_device_is_revoked() {
+        let (addr, _, devices) = start_full();
+        let (phone, _) = devices.add("phone").unwrap();
+        let mut owner = open(addr);
+        assert_eq!(
+            ask(
+                &mut owner,
+                json!({"id": "1", "token": "secret", "method": "runtime.status"})
+            )["ok"],
+            true
+        );
+        devices.revoke(&phone.id).unwrap();
+        thread::sleep(POLL * 4);
+        let reply = ask(
+            &mut owner,
+            json!({"id": "2", "token": "secret", "method": "runtime.status"}),
+        );
+        assert_eq!(reply["ok"], true);
     }
 
     fn subscribe(client: &mut Client, topics: &[&str]) -> Value {

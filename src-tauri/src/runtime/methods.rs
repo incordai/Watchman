@@ -1,8 +1,9 @@
 //! The methods this Watchman serves. Read-only to start, each backed by the
 //! store the desktop app already uses, so the CLI sees what the window sees.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
+use super::devices::DeviceInfo;
 use super::rpc::{method, ErrorCode, Host, Method, NoParams, RpcError, RuntimeInfo};
 use crate::notes::{self, Note};
 use crate::session_store::{self, validate_id, SessionRecord, SessionSummary};
@@ -27,6 +28,21 @@ pub fn all() -> Vec<Method> {
             sessions_get,
         ),
         method(
+            "devices.add",
+            "Owner only: add a device {name}; its token is shown once, here.",
+            devices_add,
+        ),
+        method(
+            "devices.list",
+            "Owner only: the devices allowed in.",
+            devices_list,
+        ),
+        method(
+            "devices.revoke",
+            "Owner only: revoke a device {id}; its open connections close.",
+            devices_revoke,
+        ),
+        method(
             "events.subscribe",
             "WebSocket only: live events for {topics} (terminal, automations, reminders).",
             websocket_only,
@@ -37,6 +53,50 @@ pub fn all() -> Vec<Method> {
             websocket_only,
         ),
     ]
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeviceName {
+    name: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AddedDevice {
+    #[serde(flatten)]
+    device: DeviceInfo,
+    /// Shown this once; only its hash is kept.
+    token: String,
+}
+
+fn devices_add(host: &dyn Host, params: DeviceName) -> Result<AddedDevice, RpcError> {
+    let (device, token) = host
+        .devices()
+        .add(&params.name)
+        .map_err(|e| RpcError::new(ErrorCode::InvalidParams, e))?;
+    Ok(AddedDevice { device, token })
+}
+
+fn devices_list(host: &dyn Host, _: NoParams) -> Result<Vec<DeviceInfo>, RpcError> {
+    Ok(host.devices().list())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeviceId {
+    id: String,
+}
+
+fn devices_revoke(host: &dyn Host, params: DeviceId) -> Result<serde_json::Value, RpcError> {
+    match host.devices().revoke(&params.id) {
+        Ok(true) => Ok(serde_json::json!({"id": params.id, "revoked": true})),
+        Ok(false) => Err(RpcError::new(
+            ErrorCode::NotFound,
+            format!("no device {}", params.id),
+        )),
+        Err(e) => Err(RpcError::new(ErrorCode::Internal, e)),
+    }
 }
 
 /// Listed so clients find them; the WebSocket answers them itself (`ws.rs`),

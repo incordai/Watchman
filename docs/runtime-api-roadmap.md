@@ -1,7 +1,7 @@
 # Watchman runtime API: CLI, WebSocket and cloud server
 
-Status: **steps 1, 2, 3a and 3b built and tested** (2026-10-01); 3c
-(per-device tokens) next.
+Status: **steps 1, 2 and 3a–3c built and tested** (2026-10-01); step 4
+(`watchman serve`) next.
 
 Agent output is not a topic yet: the app emits it raw (`harness-stdout`,
 the agent's own protocol lines) and the window turns it into turns and
@@ -166,7 +166,8 @@ Packaging it next to the app in the installers is still to do.
 | 2 | `watchman-cli status / methods / call` | Not running, stale, running, runtime id change, wrong token, non-loopback refusal, exit codes, end-to-end against a live server, and the real binary run as a process | **done** — `src-tauri/src/bin/watchman-cli.rs` |
 | 3a | WebSocket transport (request/response) | Same methods over WS, many requests per connection, refused requests leave it usable, Origin refused (403), oversize dropped, connection cap (503) and flood closed without a thread | **done** — `src-tauri/src/runtime/ws.rs`, `tungstenite` 0.30.0 |
 | 3b | Subscriptions: `events.subscribe` / `events.unsubscribe` over the WebSocket, topics `terminal` (pty-data, pty-exit), `automations`, `reminders`, forwarded from what the app already emits | App event reaches a subscriber end to end; only subscribed topics; requests answered between events; wrong token / bad topic / extra field refused; 8 subscriptions per connection; a client that falls 1024 events behind is told its subscription ended; closing the connection releases them | **done** — `src-tauri/src/runtime/events.rs` |
-| 3c | Per-device tokens and revocation; agent events once the engine leaves the window (step 6) | Revocation closes live sockets | planned |
+| 3c | Per-device tokens: `devices.add` (token shown once, only its SHA-256 kept in `devices.json`, owner-only file), `devices.list`, `devices.revoke`; device tokens reach every method except device management (`forbidden`) | Owner adds a device from the CLI, the device uses it over the WebSocket, revocation refuses its next request and closes its open connection (close code 4001) while the owner's stays open; damaged file is an error, never an empty list; names and the 32-device cap checked | **done** — `src-tauri/src/runtime/devices.rs` |
+| 3d | Agent events, once the engine leaves the window (step 6) | Turns and messages as a topic | planned |
 | 4 | `watchman serve` | Ready line; Linux under Xvfb in WSL; refuses a second instance | planned |
 | 5 | Web client + platform interface | Each area's calls through the interface; no-fallback check | planned |
 | 6 | Engine out of the window | Settings store; scheduler and Orchestrator outside React | planned |
