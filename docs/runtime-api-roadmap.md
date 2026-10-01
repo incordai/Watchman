@@ -264,6 +264,69 @@ either, through one address.
   (subscription logins, device codes) and each provider's terms for server
   use are still to check.
 
+### Matching the memory engine (checked against its code, 2026-10-01)
+
+Watchman's cloud mode has to fit what the memory engine already does, so
+the two work as one product. What the engine does today, and what that
+means for steps 8–10:
+
+- **Memory sync is driven from the desktop.** The local engine runs
+  pull-then-push against the cloud every `MEMORY_SYNC_INTERVAL_SECS`
+  (default 60) once the store is linked to an account (`sync.rs`, push at
+  591–658); the cloud engine is passive (`/v1/memory/sync`, `/sync/push`).
+  It is a full mirror per account and per project, idempotent, with no
+  notion of a leader. Watchman's lease (step 8) therefore governs only
+  Watchman's own work (agents, writes to its data); memory needs no
+  handover, and server agents simply write to the cloud engine, which the
+  desktop pulls on reopening.
+- **Projects travel by registry path, not by id or folder**
+  (`cloud_sync.rs:7-10`): a page names each project by its path of names,
+  and the receiving engine files rows under its own project at that path.
+  A cloud project's checkout lives at a different folder on the server
+  than on the desktop. A write with a `cwd` lands in the project that
+  folder was added to, else in `personal`, and a write never creates a
+  project (`api/project_memory.rs:31-49`). So on the server Watchman must
+  either add the checkout folder to the mirrored project or name the
+  project (`space`: its id, name or a folder in it); with neither, server
+  agents' memory lands in `personal`.
+- **The cloud deploy already exists**: systemd units under `/opt/incord`
+  (`incord-memory.service`, and `incord-server.service`, the gateway on
+  :8080), behind Caddy (`.deploy/Caddyfile`). `api.incord.ai` goes to
+  the gateway; `watchman.incord.ai` is already taken by the owner console
+  (the phone PWA) with `/v1/owner/*` sent to the gateway. Step 10 should
+  therefore install Watchman beside that engine, as its own service and
+  its own Caddy site or path, and not bundle a second memory engine in a
+  container. A container stays possible for servers without the engine.
+- **One sign-in.** The engine's accounts (OAuth bearer, then API key;
+  keyless only on loopback) and the gateway's injected keys are how the
+  phone already reaches memory. Watchman's device tokens (step 3c) work
+  for a self-hosted server; on the shared deploy the gateway should carry
+  Watchman's WebSocket too, so the phone signs in once. Not decided.
+- **Approvals go through the owner console.** The memory guard asks the
+  owner through `/v1/owner/enqueue`, `/decide`, `/wait`, `/stream` and
+  Web Push (`/v1/owner/subscribe`), shown in the PWA. Watchman already
+  keeps `/v1/owner/stream` open so the engine counts it as a console
+  (`src/features/memory/model/proxyReview.ts`). Merging a pull request
+  into `main` (step 9) should be asked through the same queue, so the
+  owner has one place to approve from. The payload `enqueue` accepts for
+  a non-memory request is to check.
+- **The desktop engine.** The old desktop app ships the engine as a
+  sidecar (`incord-dashboard/src-tauri/tauri.conf.json` `externalBin`,
+  started by `lib.rs`): it runs `setup`, `install` when there is no admin
+  token, then `serve`, reuses an engine already on 127.0.0.1:9180, and
+  leaves it to the OS supervisor (Task Scheduler, a systemd user unit, a
+  LaunchAgent). Watchman ships no engine and expects one on :9180
+  (`src/config/engineApi.ts:13`). Whether Watchman bundles the sidecar the
+  same way is to decide before step 10.
+
+Watchman's calls that no longer match the engine (fix in Watchman):
+
+| Watchman | Engine today | Effect |
+|---|---|---|
+| `moveConversation` posts `/v1/memory/restamp` (`memoryEngine.ts:156`) | no `restamp` or `refile` route | moving a conversation to a project fails |
+| research recall sends `cwd` to `/v1/memory/search` (`researchMemory.ts:54`) | search reads `space` and `folder`, not `cwd` (`search_api.rs:306-319`) | recall searches every project, not the session's |
+| chat turns go to `messages/batch` with `space: "chat"` (`chatMemory.ts:29`) | a person's own chat is `user_chat: true` with no `cwd`/`space` (`ingest.rs:113-117`, `/v1/memory/user_chat*`) | unless some project is named "chat", chat turns land in `personal` project memory instead of the user's chat (`project_memory.rs:44-48`) |
+
 ## Decisions (owner, 2026-09-30)
 
 1. The cloud server starts as the hidden-window `serve` (step 4) while step 6
