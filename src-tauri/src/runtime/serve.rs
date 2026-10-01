@@ -21,16 +21,36 @@ pub const DEFAULT_LISTEN: &str = "127.0.0.1:6768";
 pub const EXIT_ALREADY_RUNNING: i32 = 3;
 pub const EXIT_USAGE: i32 = 2;
 
-pub const USAGE: &str = "Usage: watchman serve [--listen HOST:PORT]
+pub const USAGE: &str = "Usage: watchman serve [--listen HOST:PORT] [--allow-host NAME]...
 
 Runs Watchman with no visible window, its WebSocket on HOST:PORT
-(default 127.0.0.1:6768). Prints one JSON line on stdout when ready.
-Remote clients connect with a device token:
-  watchman-cli call devices.add --params '{\"name\":\"phone\"}'";
+(default 127.0.0.1:6768), and the web client at http://HOST:PORT/.
+Prints one JSON line on stdout when ready. A browser may use an IP
+address or localhost; --allow-host adds a name, such as the domain a
+reverse proxy serves it under. Remote clients connect with a device token:
+  watchman-cli call devices.add --params '{\"name\":\"phone\",\"access\":\"read\"}'";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServeOptions {
     pub listen: SocketAddr,
+    /// Host names a browser may reach the web client by (`--allow-host`).
+    pub allow_hosts: Vec<String>,
+}
+
+/// A host name as `--allow-host` takes it: labels of letters, digits and
+/// hyphens, no port, no scheme.
+fn valid_host_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 253
+        && name.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
 }
 
 static SERVE: OnceLock<ServeOptions> = OnceLock::new();
@@ -46,6 +66,7 @@ pub fn options() -> Option<&'static ServeOptions> {
 
 pub fn parse(args: &[String]) -> Result<ServeOptions, String> {
     let mut listen: Option<SocketAddr> = None;
+    let mut allow_hosts: Vec<String> = Vec::new();
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
         match arg.as_str() {
@@ -60,11 +81,21 @@ pub fn parse(args: &[String]) -> Result<ServeOptions, String> {
                 listen = Some(addr);
             }
             "--listen" => return Err("give --listen once".into()),
+            "--allow-host" => {
+                let name = iter.next().ok_or("--allow-host needs a host name")?;
+                if !valid_host_name(name) {
+                    return Err(format!(
+                        "--allow-host {name:?} is not a host name (no scheme or port)"
+                    ));
+                }
+                allow_hosts.push(name.to_ascii_lowercase());
+            }
             other => return Err(format!("unknown option {other:?}")),
         }
     }
     Ok(ServeOptions {
         listen: listen.unwrap_or_else(|| DEFAULT_LISTEN.parse().expect("valid default")),
+        allow_hosts,
     })
 }
 
@@ -112,6 +143,15 @@ mod tests {
         assert_eq!(wide.listen.port(), 7000);
         let v6 = parse(&args(&["--listen", "[::1]:7000"])).unwrap();
         assert!(v6.listen.ip().is_loopback());
+        assert!(options.allow_hosts.is_empty());
+        let named = parse(&args(&[
+            "--allow-host",
+            "Watchman.Example.com",
+            "--allow-host",
+            "box-2",
+        ]))
+        .unwrap();
+        assert_eq!(named.allow_hosts, ["watchman.example.com", "box-2"]);
     }
 
     #[test]
@@ -123,6 +163,12 @@ mod tests {
             &["--listen", "127.0.0.1:0"],
             &["--listen", "127.0.0.1:1", "--listen", "127.0.0.1:2"],
             &["--port", "80"],
+            &["--allow-host"],
+            &["--allow-host", "https://x.example.com"],
+            &["--allow-host", "x.example.com:443"],
+            &["--allow-host", "-bad.example"],
+            &["--allow-host", "a..b"],
+            &["--allow-host", "*.example.com"],
         ] {
             assert!(parse(&args(bad)).is_err(), "{bad:?}");
         }

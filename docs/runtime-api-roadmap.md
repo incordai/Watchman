@@ -3,7 +3,8 @@
 Status: **steps 1–4 built and tested** (2026-10-01). `watchman serve` ran
 as a real server on macOS and Linux (Xvfb); on Windows only its unit tests
 and usage handling ran, since a real server there would share the owner's
-app data. Next: step 5.
+app data. Step 5 (web client) started: the app runs in a browser against
+`watchman serve`, area by area.
 
 Agent output is not a topic yet: the app emits it raw (`harness-stdout`,
 the agent's own protocol lines) and the window turns it into turns and
@@ -150,12 +151,42 @@ Packaging it next to the app in the installers is still to do.
 
 ### Web client (step 5)
 
-- The same React app built for the browser; it serves phones too.
-- `src/platform/` becomes an interface with two implementations, Tauri and
-  WebSocket. The 286 direct calls move behind it area by area.
-- A feature the WebSocket build lacks shows an error card. No silent
-  fallback that returns empty data (Orca's web client has one; its own notes
-  call it a pitfall).
+- The same React app, one build for both: `watchman serve` hands out the
+  app's own bundled files at `http://HOST:PORT/` (`runtime/web.rs`), beside
+  its WebSocket on the same port.
+- How (built 2026-10-01): `@tauri-apps/api` sends every command and event
+  listener through `window.__TAURI_INTERNALS__` (api 2.11.1, `core.js:201`,
+  `event.js:76`). In the window Tauri sets that up; in a browser
+  `src/platform/web/install.ts`, imported first by `main.tsx`, puts the
+  WebSocket bridge there (`bridge.ts`). So the 243 commands in 85 files need
+  no change: each area becomes available by adding its command to the
+  bridge's table (`ROUTES`) once the API has a method for it. Events map to
+  `events.subscribe` topics.
+- A command the bridge can't carry fails with "isn't available in the web
+  client yet" and is listed on a card. No silent fallback that returns empty
+  data (Orca's web client has one; its own notes call it a pitfall).
+- Sign-in: the page asks for a device token once and keeps it in that
+  browser (`localStorage`); a refused token is forgotten and asked again.
+- Browser checks on the server: a WebSocket with an `Origin` is let in only
+  from the page this port served, and only by an IP, `localhost` or an
+  `--allow-host` name (DNS rebinding uses names nobody allowed). Files: GET
+  and HEAD only, paths of plain characters with no `..`, a strict CSP that
+  lets the page's own inline script run only by its hash, `X-Frame-Options:
+  DENY`. Every request still needs a token.
+- Mapped so far: notes, sessions (list by project, get), terminals (not agent
+  tabs), worktrees (list, create, remove).
+- Checked in a real browser (headless Edge over the DevTools protocol)
+  against a throwaway runtime serving the built app: the connect form, a
+  wrong token refused and asked again, the right one kept, notes listed and
+  saved over the WebSocket, a missing note null as in the window, an
+  unmapped command refused and carded, the app rendered, no script blocked.
+  At startup the app calls 37 commands the bridge doesn't carry yet (window
+  effects, `home_dir`, workspace snapshot, in-flight sessions, …); those are
+  the next areas.
+- Not yet: reconnecting after the connection drops (the page says to
+  reload); the app's own calls to the memory engine at `127.0.0.1:9180`,
+  which the page's policy refuses (from another device that would be the
+  viewer's own machine).
 
 ### Engine out of the window (step 6)
 
@@ -193,7 +224,7 @@ Packaging it next to the app in the installers is still to do.
 | 3c | Per-device tokens: `devices.add` (token shown once, only its SHA-256 kept in `devices.json`, owner-only file), `devices.list`, `devices.revoke`; device tokens reach every method except device management (`forbidden`) | Owner adds a device from the CLI, the device uses it over the WebSocket, revocation refuses its next request and closes its open connection (close code 4001) while the owner's stays open; damaged file is an error, never an empty list; names and the 32-device cap checked | **done** — `src-tauri/src/runtime/devices.rs` |
 | 3d | Agent events, once the engine leaves the window (step 6) | Turns and messages as a topic | planned |
 | 4 | `watchman serve [--listen HOST:PORT]`: hidden window, WebSocket on a fixed address, ready line, owner token local-only | Option parsing (default, IPv6, no host names, no port 0, no repeats); listens where told and names a taken port without touching the running server's file; refuses a second instance, ignores a stale file; ready line carries no token; owner token refused through each forwarding header while a device token works; real binary's usage exits | **done** — `src-tauri/src/runtime/serve.rs`. Run as a real server on macOS 26.6 (arm64) and on Debian 13 under Xvfb, each with fresh app data: ready line, CLI, second instance (exit 3), owner token local-only, device token through a proxy, revocation, Origin 403, hidden window (macOS: 5 windows, none on screen; X11: 2, none visible), SIGTERM, restart over a stale file. From another machine on the LAN the owner token was refused and a device token served |
-| 5 | Web client + platform interface | Each area's calls through the interface; no-fallback check | planned |
+| 5 | Web client: `serve` hands out the app; a browser bridge carries Tauri commands over the WebSocket | Server: files, `..` refused, rebinding hosts refused (421), only its own page may open the socket, CSP script hashes as the browser computes them (CRLF). Bridge: mapping, queued until connected, null for missing, refusal and card, events by topic, token refused, connection closed. Real browser: 12/12 | **started** — notes, sessions, terminals, worktrees carried; more areas as the API gains methods |
 | 6 | Engine out of the window | Settings store; scheduler and Orchestrator outside React | planned |
 | 7 | Mobile, computer use on Linux | Allowlist; Xvfb desktop tools | planned |
 

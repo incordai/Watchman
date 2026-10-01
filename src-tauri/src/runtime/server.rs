@@ -28,6 +28,8 @@ pub struct Shared {
     pub token: String,
     /// Live events; only the WebSocket can subscribe.
     pub events: Arc<super::events::Hub>,
+    /// The web client, served on the WebSocket's port (`watchman serve`).
+    pub web: Option<super::web::Web>,
 }
 
 /// Serves `listener` on background threads and returns its address.
@@ -152,6 +154,7 @@ mod tests {
             host: Box::new(TestHost::new()),
             token: "secret".into(),
             events: Arc::default(),
+            web: None,
         });
         serve(listener, shared).unwrap()
     }

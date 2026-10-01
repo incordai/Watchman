@@ -3,9 +3,10 @@
 //! connection, for the web client and remote clients.
 //!
 //! A browser always sends an `Origin` header and is not held back by CORS
-//! here, so any web page could open this socket; a connection that carries an
-//! Origin is refused at the handshake. (Every request still needs the token.)
-//! The web client, when it comes, will be served from an allowed origin.
+//! here, so any web page could open this socket. A connection that carries an
+//! Origin is refused at the handshake unless it is the web client this port
+//! serves (`web.rs`). (Every request still needs the token.) A plain HTTP
+//! request on the port gets a file of that web client.
 
 use std::io::ErrorKind;
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -27,6 +28,7 @@ use super::rpc::{
     dispatch, identify, response, Caller, ErrorCode, RpcError, MAX_ID_CHARS, MAX_REQUEST_BYTES,
 };
 use super::server::Shared;
+use super::web;
 
 /// Open connections at once; more are refused at the handshake.
 pub const MAX_CONNECTIONS: usize = 32;
@@ -89,6 +91,17 @@ pub fn serve(listener: TcpListener, shared: Arc<Shared>) -> std::io::Result<Sock
 fn connection(stream: TcpStream, shared: Arc<Shared>, over_capacity: bool, _slot: Slot) {
     let _ = stream.set_read_timeout(Some(HANDSHAKE_TIMEOUT));
     let _ = stream.set_write_timeout(Some(HANDSHAKE_TIMEOUT));
+    // Looked at, not read, so the WebSocket handshake still reads it all.
+    let Some(head) = web::peek_head(&stream, HANDSHAKE_TIMEOUT) else {
+        return;
+    };
+    if !head.is_websocket() {
+        if let Some(web) = shared.web.as_ref() {
+            web::serve_file(stream, &head, web, over_capacity);
+        }
+        return;
+    }
+    let browser_refused = web::check_browser(&head, shared.web.as_ref());
     let mut remote = !stream
         .peer_addr()
         .map(|peer| peer.ip().is_loopback())
@@ -102,11 +115,8 @@ fn connection(stream: TcpStream, shared: Arc<Shared>, over_capacity: bool, _slot
         {
             remote = true;
         }
-        if request.headers().contains_key("origin") {
-            return Err(refuse(
-                StatusCode::FORBIDDEN,
-                "browser origins are not accepted",
-            ));
+        if let Some(why) = browser_refused {
+            return Err(refuse(StatusCode::FORBIDDEN, why));
         }
         if over_capacity {
             return Err(refuse(
@@ -379,6 +389,16 @@ mod tests {
         Arc<super::super::events::Hub>,
         Arc<super::super::devices::DeviceStore>,
     ) {
+        start_serving(None)
+    }
+
+    fn start_serving(
+        web: Option<web::Web>,
+    ) -> (
+        SocketAddr,
+        Arc<super::super::events::Hub>,
+        Arc<super::super::devices::DeviceStore>,
+    ) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let hub = Arc::new(super::super::events::Hub::default());
         let host = TestHost::new();
@@ -388,8 +408,119 @@ mod tests {
             host: Box::new(host),
             token: "secret".into(),
             events: hub.clone(),
+            web,
         });
         (serve(listener, shared).unwrap(), hub, devices)
+    }
+
+    /// A web client of two files: the page and one script.
+    fn web_client() -> web::Web {
+        web::Web {
+            assets: Box::new(|path| match path {
+                "index.html" => Some(web::WebFile {
+                    bytes: b"<html>app</html>".to_vec(),
+                    mime_type: "text/html".into(),
+                }),
+                "assets/app.js" => Some(web::WebFile {
+                    bytes: b"console.log(1)".to_vec(),
+                    mime_type: "text/javascript".into(),
+                }),
+                _ => None,
+            }),
+            allowed_hosts: vec![],
+        }
+    }
+
+    /// One raw HTTP request; the whole reply.
+    fn http(addr: SocketAddr, request: &str) -> String {
+        use std::io::{Read, Write};
+        let mut stream = TcpStream::connect(addr).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        stream.write_all(request.as_bytes()).unwrap();
+        let mut reply = String::new();
+        let _ = stream.read_to_string(&mut reply);
+        reply
+    }
+
+    #[test]
+    fn serves_the_web_client_on_the_same_port() {
+        let (addr, _, _) = start_serving(Some(web_client()));
+        let get = |target: &str, host: &str| {
+            http(
+                addr,
+                &format!("GET {target} HTTP/1.1\r\nHost: {host}\r\n\r\n"),
+            )
+        };
+        let page = get("/", &addr.to_string());
+        assert!(page.starts_with("HTTP/1.1 200 OK"), "{page}");
+        assert!(page.contains("Content-Type: text/html"));
+        assert!(page.contains("Content-Security-Policy: default-src 'self'"));
+        assert!(page.contains("X-Frame-Options: DENY"));
+        assert!(page.ends_with("<html>app</html>"));
+        let script = get("/assets/app.js", &addr.to_string());
+        assert!(
+            script.contains("200 OK") && script.contains("immutable"),
+            "{script}"
+        );
+        assert!(!script.contains("Content-Security-Policy"));
+        for (target, status) in [
+            ("/../Cargo.toml", "404"),
+            ("/assets/../../secret", "404"),
+            ("/missing.js", "404"),
+        ] {
+            let reply = get(target, &addr.to_string());
+            assert!(
+                reply.starts_with(&format!("HTTP/1.1 {status}")),
+                "{target}: {reply}"
+            );
+        }
+        let rebound = get("/", "rebind.attacker.test:6768");
+        assert!(rebound.starts_with("HTTP/1.1 421"), "{rebound}");
+        let post = http(
+            addr,
+            &format!("POST / HTTP/1.1\r\nHost: {addr}\r\nContent-Length: 0\r\n\r\n"),
+        );
+        assert!(post.starts_with("HTTP/1.1 405"), "{post}");
+        let head = http(addr, &format!("HEAD / HTTP/1.1\r\nHost: {addr}\r\n\r\n"));
+        assert!(
+            head.starts_with("HTTP/1.1 200") && !head.contains("<html>"),
+            "{head}"
+        );
+    }
+
+    #[test]
+    fn the_page_it_serves_may_open_the_websocket_and_no_other() {
+        let (addr, _, _) = start_serving(Some(web_client()));
+        let connect = |origin: &str| {
+            let mut request = format!("ws://{addr}/").into_client_request().unwrap();
+            request
+                .headers_mut()
+                .insert("origin", origin.parse().unwrap());
+            tungstenite::connect(request)
+        };
+        let (mut client, _) = connect(&format!("http://{addr}")).expect("its own page");
+        let reply = ask(
+            &mut client,
+            json!({"id": "1", "token": "secret", "method": "runtime.status"}),
+        );
+        assert_eq!(reply["ok"], true, "{reply}");
+        for origin in ["https://evil.example.com", "http://127.0.0.1:1", "null"] {
+            match connect(origin) {
+                Err(tungstenite::Error::Http(response)) => {
+                    assert_eq!(response.status(), StatusCode::FORBIDDEN, "{origin}")
+                }
+                other => panic!("{origin}: expected 403, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn without_a_web_client_plain_http_gets_nothing() {
+        let addr = start();
+        let reply = http(addr, &format!("GET / HTTP/1.1\r\nHost: {addr}\r\n\r\n"));
+        assert_eq!(reply, "", "closed unanswered");
     }
 
     #[test]

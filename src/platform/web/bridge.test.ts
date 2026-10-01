@@ -1,0 +1,152 @@
+import { expect, it, vi } from "vitest";
+import { createBridge, type SocketLike } from "./bridge";
+
+/** A socket that records what was sent and lets a test answer. */
+function fakeSocket() {
+  const sent: Record<string, unknown>[] = [];
+  const socket: SocketLike & {
+    sent: typeof sent;
+    open(): void;
+    reply(message: unknown): void;
+  } = {
+    readyState: 0,
+    sent,
+    send: (data) => sent.push(JSON.parse(data)),
+    close: () => socket.onclose?.({ code: 1000, reason: "" }),
+    onopen: null,
+    onmessage: null,
+    onclose: null,
+    onerror: null,
+    open() {
+      socket.readyState = 1;
+      socket.onopen?.({});
+    },
+    reply(message) {
+      socket.onmessage?.({ data: JSON.stringify(message) });
+    },
+  };
+  return socket;
+}
+
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+it("carries a mapped command as its API method, with the token, once open", async () => {
+  const socket = fakeSocket();
+  const bridge = createBridge({ connect: () => socket, token: "wmd_t" });
+  const notes = bridge.internals.invoke("notes_list");
+  await flush();
+  expect(socket.sent).toEqual([], "nothing goes before the socket is open");
+  socket.open();
+  expect(socket.sent).toEqual([
+    { id: "w1", method: "notes.list", params: {}, token: "wmd_t" },
+  ]);
+  socket.reply({ id: "w1", ok: true, result: [{ id: "n1" }] });
+  await expect(notes).resolves.toEqual([{ id: "n1" }]);
+});
+
+it("passes each command's arguments as its method's params", async () => {
+  const socket = fakeSocket();
+  const { internals } = createBridge({ connect: () => socket, token: "t" });
+  await flush();
+  socket.open();
+  void internals.invoke("pty_spawn", { id: "t1", cwd: "/w", cols: 80, rows: 24, agent: null });
+  void internals.invoke("notes_upsert", { note: { id: "n", title: "x", body: "y" } });
+  void internals.invoke("git_worktree_remove", { cwd: "/r", path: "/r-wt", force: false });
+  void internals.invoke("session_get", { sessionId: "s1" });
+  expect(socket.sent.map(({ method, params }) => [method, params])).toEqual([
+    ["terminals.open", { id: "t1", cwd: "/w", cols: 80, rows: 24 }],
+    ["notes.upsert", { id: "n", title: "x", body: "y" }],
+    ["worktrees.remove", { cwd: "/r", path: "/r-wt", force: false, keepSessions: null }],
+    ["sessions.get", { sessionId: "s1" }],
+  ]);
+});
+
+it("answers null where the window would, and rejects with the message otherwise", async () => {
+  const socket = fakeSocket();
+  const { internals } = createBridge({ connect: () => socket, token: "t" });
+  await flush();
+  socket.open();
+  const missing = internals.invoke("notes_get", { id: "gone" });
+  const failed = internals.invoke("notes_delete", { id: "../x" });
+  socket.reply({ id: "w1", ok: false, error: { code: "not_found", message: "no note gone" } });
+  socket.reply({ id: "w2", ok: false, error: { code: "invalid_params", message: "Invalid note id" } });
+  await expect(missing).resolves.toBeNull();
+  await expect(failed).rejects.toBe("Invalid note id");
+});
+
+it("refuses a command it can't carry, and says so", async () => {
+  const socket = fakeSocket();
+  const onUnsupported = vi.fn();
+  const { internals } = createBridge({ connect: () => socket, token: "t", onUnsupported });
+  await flush();
+  socket.open();
+  await expect(internals.invoke("git_commit", {})).rejects.toMatch(
+    /"git_commit" isn't available in the web client yet/,
+  );
+  await expect(
+    internals.invoke("pty_spawn", { id: "a", cwd: "/", cols: 80, rows: 24, agent: "aider" }),
+  ).rejects.toMatch(/agent in a terminal tab/);
+  expect(onUnsupported.mock.calls).toEqual([["git_commit"], ["pty_spawn"]]);
+  expect(socket.sent).toEqual([], "nothing was sent for either");
+});
+
+it("delivers subscribed events to listeners, subscribing once per topic", async () => {
+  const socket = fakeSocket();
+  const { internals, eventInternals } = createBridge({ connect: () => socket, token: "t" });
+  await flush();
+  socket.open();
+  const data = vi.fn();
+  const exit = vi.fn();
+  const onData = internals.transformCallback(data);
+  const onExit = internals.transformCallback(exit);
+  const listening = Promise.all([
+    internals.invoke("plugin:event|listen", { event: "pty-data", handler: onData }),
+    internals.invoke("plugin:event|listen", { event: "pty-exit", handler: onExit }),
+  ]);
+  expect(socket.sent).toEqual([
+    { id: "w1", method: "events.subscribe", params: { topics: ["terminal"] }, token: "t" },
+  ]);
+  socket.reply({ id: "w1", ok: true, result: { subscription: "s1" } });
+  await expect(listening).resolves.toEqual([onData, onExit]);
+  socket.reply({ subscription: "s1", seq: 1, topic: "terminal", event: "pty-data", payload: { id: "t1", data: "aGk=" } });
+  expect(data).toHaveBeenCalledWith({ event: "pty-data", id: onData, payload: { id: "t1", data: "aGk=" } });
+  expect(exit).not.toHaveBeenCalled();
+  eventInternals.unregisterListener("pty-data", onData);
+  socket.reply({ subscription: "s1", seq: 2, topic: "terminal", event: "pty-data", payload: {} });
+  expect(data).toHaveBeenCalledTimes(1);
+});
+
+it("waits for the token before connecting, and reports a refused one", async () => {
+  let give!: (token: string) => void;
+  const socket = fakeSocket();
+  const connect = vi.fn(() => socket);
+  const onUnauthorized = vi.fn();
+  const { internals } = createBridge({
+    connect,
+    token: new Promise((resolve) => (give = resolve)),
+    onUnauthorized,
+  });
+  const status = internals.invoke("notes_list");
+  await flush();
+  expect(connect).not.toHaveBeenCalled();
+  give("wmd_late");
+  await flush();
+  socket.open();
+  expect(socket.sent[0].token).toBe("wmd_late");
+  socket.reply({ id: "w1", ok: false, error: { code: "unauthorized", message: "unknown or missing token" } });
+  await expect(status).rejects.toBe("unknown or missing token");
+  expect(onUnauthorized).toHaveBeenCalledOnce();
+});
+
+it("fails what is pending when the connection closes, and everything after", async () => {
+  const socket = fakeSocket();
+  const onClosed = vi.fn();
+  const { internals } = createBridge({ connect: () => socket, token: "t", onClosed });
+  await flush();
+  socket.open();
+  const pending = internals.invoke("notes_list");
+  socket.onclose?.({ code: 4001, reason: "device revoked" });
+  await expect(pending).rejects.toBe("device revoked");
+  await expect(internals.invoke("notes_list")).rejects.toBe("device revoked");
+  expect(onClosed).toHaveBeenCalledWith("device revoked");
+});

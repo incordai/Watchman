@@ -1,3 +1,5 @@
+// First: in a browser this stands in for Tauri before anything calls it.
+import "./platform/web/install";
 import React, { useLayoutEffect } from "react";
 import ReactDOM from "react-dom/client";
 import { listen } from "@tauri-apps/api/event";

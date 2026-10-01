@@ -12,6 +12,7 @@ mod methods;
 pub mod rpc;
 pub mod serve;
 mod server;
+mod web;
 mod ws;
 
 use std::io::Write;
@@ -99,7 +100,12 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
     forward_app_events(app, hub.clone());
     let serving = serve::options();
     let ws_listen = serving.map_or(ANY_LOOPBACK_PORT, |options| options.listen);
-    let ws_endpoint = launch(&data_dir, Box::new(host), hub, ws_listen)?;
+    // A server hands out the web client on its WebSocket's port.
+    let web = serving.map(|options| web::Web {
+        assets: web_assets(app.clone()),
+        allowed_hosts: options.allow_hosts.clone(),
+    });
+    let ws_endpoint = launch(&data_dir, Box::new(host), hub, ws_listen, web)?;
     if let Some(options) = serving {
         let line = serve::ready_line(&info, options.listen, &ws_endpoint.to_string());
         // A supervisor that closed stdout has no one to tell.
@@ -112,6 +118,22 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
 }
 
 const ANY_LOOPBACK_PORT: SocketAddr = SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
+
+/// The web client's files: the app's own, as bundled into this binary (a dev
+/// build reads them from `dist`). Paths reach here already sanitized
+/// (`web::asset_path`); an HTML fallback for a missing file is not a file.
+fn web_assets(app: AppHandle) -> web::Assets {
+    Box::new(move |path: &str| {
+        let asset = app.asset_resolver().get(path.to_string())?;
+        if asset.mime_type.starts_with("text/html") && !path.ends_with(".html") {
+            return None;
+        }
+        Some(web::WebFile {
+            bytes: asset.bytes,
+            mime_type: asset.mime_type,
+        })
+    })
+}
 
 /// Passes what the app emits to its window (terminal output, automation and
 /// reminder changes) on to WebSocket subscribers, unchanged.
@@ -138,6 +160,7 @@ fn launch(
     host: Box<dyn Host>,
     hub: Arc<events::Hub>,
     ws_listen: SocketAddr,
+    web: Option<web::Web>,
 ) -> Result<SocketAddr, String> {
     let info = host.runtime().clone();
     let token = new_token();
@@ -149,6 +172,7 @@ fn launch(
         host,
         token: token.clone(),
         events: hub,
+        web,
     });
     let endpoint = server::serve(line, shared.clone()).map_err(|e| e.to_string())?;
     let ws_endpoint = ws::serve(websocket, shared).map_err(|e| e.to_string())?;
@@ -203,7 +227,7 @@ mod tests {
         let mut host = TestHost::new();
         host.info.pid = std::process::id();
         let hub = Arc::new(events::Hub::default());
-        launch(&dir, Box::new(host), hub.clone(), ANY_LOOPBACK_PORT).unwrap();
+        launch(&dir, Box::new(host), hub.clone(), ANY_LOOPBACK_PORT, None).unwrap();
         (dir, hub)
     }
 
@@ -216,7 +240,14 @@ mod tests {
             .unwrap()
             .port();
         let listen = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-        let ws = launch(&dir, Box::new(TestHost::new()), Arc::default(), listen).unwrap();
+        let ws = launch(
+            &dir,
+            Box::new(TestHost::new()),
+            Arc::default(),
+            listen,
+            None,
+        )
+        .unwrap();
         assert_eq!(ws, listen);
         let found = discovery::read(&dir).unwrap().unwrap();
         assert_eq!(
@@ -226,7 +257,14 @@ mod tests {
         // The CLI's line transport stays on its own loopback port.
         assert_ne!(found.endpoint, listen.to_string());
         // The port is now taken: a second server is told so, by address.
-        let error = launch(&dir, Box::new(TestHost::new()), Arc::default(), listen).unwrap_err();
+        let error = launch(
+            &dir,
+            Box::new(TestHost::new()),
+            Arc::default(),
+            listen,
+            None,
+        )
+        .unwrap_err();
         assert!(error.contains(&listen.to_string()), "{error}");
         // And it left the first server's runtime.json alone.
         assert_eq!(discovery::read(&dir).unwrap().unwrap(), found);
@@ -288,9 +326,84 @@ mod tests {
         let dir = PathBuf::from(dir);
         let mut host = TestHost::new();
         host.info.pid = std::process::id();
-        launch(&dir, Box::new(host), Arc::default(), ANY_LOOPBACK_PORT).unwrap();
+        launch(
+            &dir,
+            Box::new(host),
+            Arc::default(),
+            ANY_LOOPBACK_PORT,
+            None,
+        )
+        .unwrap();
         println!("RUNTIME_READY");
         std::thread::sleep(std::time::Duration::from_secs(20));
+    }
+
+    /// Serves the built web client (`../dist`) from a throwaway runtime, with
+    /// an in-memory store holding one note, on 127.0.0.1:WATCHMAN_WEB_CHECK_PORT
+    /// for WATCHMAN_WEB_CHECK_SECONDS, so a real browser can be pointed at it.
+    /// A `full` device token is written to WATCHMAN_WEB_CHECK_TOKEN_FILE.
+    #[test]
+    #[ignore = "a helper for checking the web client in a real browser"]
+    fn serve_the_web_client_for_a_browser() {
+        let (Some(port), Some(token_file)) = (
+            std::env::var("WATCHMAN_WEB_CHECK_PORT").ok(),
+            std::env::var_os("WATCHMAN_WEB_CHECK_TOKEN_FILE"),
+        ) else {
+            return;
+        };
+        let seconds: u64 = std::env::var("WATCHMAN_WEB_CHECK_SECONDS")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(60);
+        let dist = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../dist");
+        let mut host = TestHost::new();
+        host.info.pid = std::process::id();
+        {
+            let conn = host.store.as_ref().unwrap().lock_conn().unwrap();
+            crate::notes::upsert_note(
+                &conn,
+                &crate::notes::NoteUpsert {
+                    id: "web-check".into(),
+                    title: "Seen from the browser".into(),
+                    body: "Served over the WebSocket.".into(),
+                    tags: vec!["web".into()],
+                    source_session_id: None,
+                    source_cwd: None,
+                },
+            )
+            .unwrap();
+        }
+        let (_, token) = host
+            .devices
+            .add("browser check", devices::Access::Full)
+            .unwrap();
+        std::fs::write(token_file, token).unwrap();
+        let web = web::Web {
+            assets: Box::new(move |path: &str| {
+                let bytes = std::fs::read(dist.join(path)).ok()?;
+                let mime_type = match path.rsplit('.').next() {
+                    Some("html") => "text/html",
+                    Some("js") => "text/javascript",
+                    Some("css") => "text/css",
+                    Some("svg") => "image/svg+xml",
+                    Some("png") => "image/png",
+                    Some("woff2") => "font/woff2",
+                    Some("json") => "application/json",
+                    Some("wasm") => "application/wasm",
+                    _ => "application/octet-stream",
+                };
+                Some(web::WebFile {
+                    bytes,
+                    mime_type: mime_type.into(),
+                })
+            }),
+            allowed_hosts: vec![],
+        };
+        let dir = TestDir::new("web-check");
+        let listen: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
+        launch(&dir, Box::new(host), Arc::default(), listen, Some(web)).unwrap();
+        println!("WEB_CHECK_READY");
+        std::thread::sleep(std::time::Duration::from_secs(seconds));
     }
 
     #[test]

@@ -1,0 +1,278 @@
+// The web client's stand-in for the Tauri IPC. `@tauri-apps/api` sends every
+// command and event listener through `window.__TAURI_INTERNALS__`; in a browser
+// that object is this bridge, which carries each command to the runtime API
+// over the WebSocket of the `watchman serve` that served the page.
+//
+// Only commands with an API method are mapped. Any other fails with a clear
+// "not available in the web client" error and is reported, never answered
+// with empty data.
+
+/** What the bridge needs of a WebSocket: the browser's, or a test's. */
+export type SocketLike = {
+  readyState: number;
+  send(data: string): void;
+  close(): void;
+  onopen: ((event: unknown) => void) | null;
+  onmessage: ((event: { data: unknown }) => void) | null;
+  onclose: ((event: { code: number; reason: string }) => void) | null;
+  onerror: ((event: unknown) => void) | null;
+};
+
+type Args = Record<string, unknown>;
+
+/** A Tauri command carried by an API method. */
+type Route = {
+  method: string;
+  params?: (args: Args) => unknown;
+  /** Tauri answers `null` where the API says `not_found`. */
+  missingIsNull?: boolean;
+};
+
+export class WebUnsupported extends Error {}
+
+const unsupported = (what: string) =>
+  new WebUnsupported(`${what} isn't available in the web client yet.`);
+
+const pick =
+  (...keys: string[]) =>
+  (args: Args) =>
+    Object.fromEntries(keys.map((key) => [key, args[key]]));
+
+export const ROUTES: Record<string, Route> = {
+  notes_list: { method: "notes.list" },
+  notes_get: { method: "notes.get", params: pick("id"), missingIsNull: true },
+  notes_upsert: { method: "notes.upsert", params: (args) => args.note },
+  notes_delete: { method: "notes.delete", params: pick("id") },
+  session_list_by_project: { method: "sessions.list", params: pick("cwd") },
+  session_get: {
+    method: "sessions.get",
+    params: pick("sessionId"),
+    missingIsNull: true,
+  },
+  pty_spawn: {
+    method: "terminals.open",
+    params: (args) => {
+      if (args.agent) throw unsupported("Starting an agent in a terminal tab");
+      return pick("id", "cwd", "cols", "rows")(args);
+    },
+  },
+  pty_write: { method: "terminals.write", params: pick("id", "data") },
+  pty_resize: { method: "terminals.resize", params: pick("id", "cols", "rows") },
+  pty_kill: { method: "terminals.close", params: pick("id") },
+  git_worktrees: { method: "worktrees.list", params: pick("cwd") },
+  git_worktree_create: {
+    method: "worktrees.create",
+    params: pick("cwd", "branch", "base", "existing"),
+  },
+  git_worktree_remove: {
+    method: "worktrees.remove",
+    params: (args) => ({
+      cwd: args.cwd,
+      path: args.path,
+      force: args.force,
+      keepSessions: args.keepSessions ?? null,
+    }),
+  },
+};
+
+/** Which runtime topic carries a Tauri event, as `events.rs` groups them. */
+export const EVENT_TOPICS: Record<string, string> = {
+  "pty-data": "terminal",
+  "pty-exit": "terminal",
+  "watchman:automations-changed": "automations",
+  "watchman:reminders-changed": "reminders",
+};
+
+type Pending = {
+  resolve: (value: unknown) => void;
+  reject: (reason: unknown) => void;
+  missingIsNull: boolean;
+};
+
+export type BridgeOptions = {
+  connect: () => SocketLike;
+  /** The device token; the socket opens once it is known. */
+  token: string | Promise<string>;
+  /** A command the web client can't carry was called. */
+  onUnsupported?: (command: string) => void;
+  /** The token was refused: forget it and ask again. */
+  onUnauthorized?: () => void;
+  /** The connection closed; its subscriptions are gone. */
+  onClosed?: (reason: string) => void;
+};
+
+const OPEN = 1;
+
+export function createBridge(options: BridgeOptions) {
+  let socket: SocketLike | null = null;
+  let token = "";
+  // Requests made before the socket is open, sent in order once it is.
+  const queued: { id: string; method: string; params: unknown }[] = [];
+  const pending = new Map<string, Pending>();
+  const callbacks = new Map<number, (data: unknown) => void>();
+  // Event name -> listener ids (callback ids).
+  const listeners = new Map<string, Set<number>>();
+  const subscribedTopics = new Set<string>();
+  let nextRequest = 0;
+  let nextCallback = 1;
+  let closed: string | null = null;
+
+  const wire = (request: { id: string; method: string; params: unknown }) =>
+    JSON.stringify({ ...request, token });
+
+  const send = (request: { id: string; method: string; params: unknown }) => {
+    if (socket?.readyState === OPEN) socket.send(wire(request));
+    else queued.push(request);
+  };
+
+  const onClose = (event: { code: number; reason: string }) => {
+    closed = event.reason || `connection closed (${event.code})`;
+    for (const call of pending.values()) call.reject(closed);
+    pending.clear();
+    options.onClosed?.(closed);
+  };
+
+  const onMessage = (event: { data: unknown }) => {
+    let message: Record<string, unknown>;
+    try {
+      message = JSON.parse(String(event.data));
+    } catch {
+      return;
+    }
+    if (typeof message.subscription === "string" && "event" in message) {
+      const name = String(message.event);
+      for (const id of listeners.get(name) ?? []) {
+        callbacks.get(id)?.({ event: name, id, payload: message.payload });
+      }
+      return;
+    }
+    const call = pending.get(String(message.id));
+    if (!call) return;
+    pending.delete(String(message.id));
+    if (message.ok) {
+      call.resolve(message.result ?? null);
+      return;
+    }
+    const error = (message.error ?? {}) as { code?: string; message?: string };
+    if (error.code === "not_found" && call.missingIsNull) {
+      call.resolve(null);
+      return;
+    }
+    if (error.code === "unauthorized") options.onUnauthorized?.();
+    // Tauri rejects a failed command with its message, a string.
+    call.reject(error.message ?? error.code ?? "request failed");
+  };
+
+  void Promise.resolve(options.token).then(
+    (known) => {
+      token = known;
+      const opened = options.connect();
+      socket = opened;
+      opened.onopen = () => {
+        for (const request of queued.splice(0)) opened.send(wire(request));
+      };
+      opened.onmessage = onMessage;
+      opened.onclose = onClose;
+      opened.onerror = () => {};
+    },
+    () => onClose({ code: 0, reason: "no device token" }),
+  );
+
+  /** One API call: the response's result, or its error message. */
+  const call = (method: string, params: unknown, missingIsNull = false) =>
+    new Promise<unknown>((resolve, reject) => {
+      if (closed) return reject(closed);
+      const id = `w${++nextRequest}`;
+      pending.set(id, { resolve, reject, missingIsNull });
+      send({ id, method, params: params ?? {} });
+    });
+
+  const subscribe = async (topic: string) => {
+    if (subscribedTopics.has(topic)) return;
+    subscribedTopics.add(topic);
+    try {
+      await call("events.subscribe", { topics: [topic] });
+    } catch (error) {
+      subscribedTopics.delete(topic);
+      throw error;
+    }
+  };
+
+  const listen = async (args: Args) => {
+    const event = String(args.event);
+    const handler = Number(args.handler);
+    if (!listeners.has(event)) listeners.set(event, new Set());
+    listeners.get(event)!.add(handler);
+    // An event with no topic never happens here (a window's own events, say);
+    // listening for it is harmless, as it is for any event never emitted.
+    const topic = EVENT_TOPICS[event];
+    if (topic) await subscribe(topic);
+    return handler;
+  };
+
+  const invoke = async (command: string, args: Args = {}): Promise<unknown> => {
+    switch (command) {
+      case "plugin:event|listen":
+        return listen(args);
+      case "plugin:event|unlisten":
+        listeners.get(String(args.event))?.delete(Number(args.eventId));
+        return null;
+      case "plugin:event|emit":
+      case "plugin:event|emit_to": {
+        // The page's own events go to its own listeners, as in the window.
+        const name = String(args.event);
+        for (const id of listeners.get(name) ?? []) {
+          callbacks.get(id)?.({ event: name, id, payload: args.payload });
+        }
+        return null;
+      }
+    }
+    const route = ROUTES[command];
+    if (!route) {
+      options.onUnsupported?.(command);
+      throw unsupported(`"${command}"`).message;
+    }
+    let params: unknown;
+    try {
+      params = route.params ? route.params(args) : {};
+    } catch (error) {
+      options.onUnsupported?.(command);
+      throw error instanceof Error ? error.message : error;
+    }
+    return call(route.method, params, route.missingIsNull);
+  };
+
+  const internals = {
+    invoke,
+    transformCallback(callback?: (data: unknown) => void, once = false) {
+      const id = nextCallback++;
+      callbacks.set(id, (data) => {
+        if (once) callbacks.delete(id);
+        callback?.(data);
+      });
+      return id;
+    },
+    unregisterCallback(id: number) {
+      callbacks.delete(id);
+    },
+    runCallback(id: number, data: unknown) {
+      callbacks.get(id)?.(data);
+    },
+    convertFileSrc(path: string) {
+      return path;
+    },
+    metadata: {
+      currentWindow: { label: "main" },
+      currentWebview: { windowLabel: "main", label: "main" },
+    },
+  };
+
+  const eventInternals = {
+    unregisterListener(event: string, id: number) {
+      listeners.get(event)?.delete(id);
+      callbacks.delete(id);
+    },
+  };
+
+  return { internals, eventInternals, call, close: () => socket?.close() };
+}
