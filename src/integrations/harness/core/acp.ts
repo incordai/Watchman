@@ -30,7 +30,16 @@ export class AcpClient {
       onRequest: (id, method, params) => {
         const numeric =
           typeof id === "number" ? id : Number(id);
-        void this.handlers.onRequest?.(numeric, method, params);
+        if (this.handlers.onRequest) {
+          void this.handlers.onRequest(numeric, method, params);
+          return;
+        }
+        void this.rpc
+          .respondError(id, {
+            code: -32601,
+            message: `Method not found: ${method}`,
+          })
+          .catch(() => undefined);
       },
     };
     this.rpc = new JsonRpcClient(sessionId, rpcHandlers, {

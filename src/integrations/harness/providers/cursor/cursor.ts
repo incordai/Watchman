@@ -277,7 +277,16 @@ async function ensureLive(input: SendTurnInput): Promise<Live> {
   };
   handlers.onRequest = (id, method, params) => {
     const live = liveRef.current;
-    if (!live) return;
+    if (!live) {
+      // Unanswered, the agent would wait on this request forever.
+      void acp
+        .respondError(id, {
+          code: -32601,
+          message: `Method not found: ${method}`,
+        })
+        .catch(() => undefined);
+      return;
+    }
     void handleRequest(live, id, method, params);
   };
 
@@ -525,7 +534,13 @@ async function handleRequest(
     await live.acp.respond(id, {}).catch(() => undefined);
     return;
   }
-  await live.acp.respond(id, {}).catch(() => undefined);
+  // An empty success would approve a request Watchman never read.
+  await live.acp
+    .respondError(id, {
+      code: -32601,
+      message: `Method not found: ${method}`,
+    })
+    .catch(() => undefined);
 }
 
 function isCursorTodoUpdate(method: string): boolean {

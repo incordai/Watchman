@@ -364,6 +364,7 @@ import {
   mergeEngineProjects,
 } from "../features/projects/model/engineProjects";
 import { clearError, reasonText, reportError } from "../features/notifications/model/errorNotices";
+import { reportPastCrashes } from "../features/notifications/model/crashLog";
 import {
   applyDetachPaneToTab,
   applyPlaceTabOnPane,
@@ -919,6 +920,9 @@ export default function App({
           `The sidebar shows only projects opened here. (${reasonText(reason)})`,
         ),
     );
+  }, []);
+  useEffect(() => {
+    void reportPastCrashes();
   }, []);
   const sidebarProjects = useMemo(
     () => mergeEngineProjects(recents, engineFolders, archivedPaths),

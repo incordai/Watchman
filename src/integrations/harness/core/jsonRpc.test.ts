@@ -35,6 +35,25 @@ describe("JsonRpcClient", () => {
     });
   });
 
+  it("refuses a request from the child when nothing handles requests", async () => {
+    const written: Record<string, unknown>[] = [];
+    transport.onWrite = async (_sessionId, line) => {
+      written.push(JSON.parse(line) as Record<string, unknown>);
+    };
+    const client = new JsonRpcClient("no-handler", {});
+
+    client.pushLine(
+      JSON.stringify({ jsonrpc: "2.0", id: 7, method: "fs/write_text_file" }),
+    );
+
+    await vi.waitFor(() => expect(written).toHaveLength(1));
+    expect(written[0]).toMatchObject({
+      id: 7,
+      error: { code: -32601, message: "Method not found: fs/write_text_file" },
+    });
+    expect(written[0]).not.toHaveProperty("result");
+  });
+
   it("rejects and removes a request when writing fails", async () => {
     transport.onWrite = async () => {
       throw new Error("pipe closed");

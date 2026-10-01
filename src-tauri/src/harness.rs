@@ -520,6 +520,8 @@ pub fn harness_spawn(
     let mut child =
         spawn_managed(&mut cmd).map_err(|e| format!("Failed to start {command}: {e}"))?;
     let pid = child.id();
+    // Its own group (`isolate_child`); stopped with Watchman if Watchman dies.
+    let watched = crate::reaper::watch(pid);
 
     let stdin = child
         .stdin
@@ -548,6 +550,7 @@ pub fn harness_spawn(
         terminate(rejected.pid);
         thread::spawn(move || {
             let _ = child.wait();
+            drop(watched);
         });
         return Err(SPAWN_CANCELLED.to_string());
     }
@@ -587,6 +590,7 @@ pub fn harness_spawn(
     let wait_pid = pid;
     thread::spawn(move || {
         let code = child.wait().ok().and_then(|status| status.code());
+        drop(watched);
         if let Some(host) = wait_app.try_state::<HarnessHost>() {
             if host.remove_if_pid(&wait_id, wait_pid).is_some() {
                 host.stop_sse(&wait_id);
@@ -1096,7 +1100,7 @@ fn isolate_child(cmd: &mut Command) {
     }
 }
 
-fn spawn_managed(cmd: &mut Command) -> std::io::Result<std::process::Child> {
+pub(crate) fn spawn_managed(cmd: &mut Command) -> std::io::Result<std::process::Child> {
     #[cfg(windows)]
     {
         crate::windows::spawn_managed(cmd)

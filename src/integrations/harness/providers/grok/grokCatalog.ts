@@ -62,8 +62,12 @@ async function discoverViaAcp() {
   const { path } = await resolveGrokBinary();
   const cwd = await homeDir();
   const acp = new AcpClient(PROBE_ID, {
-    onRequest: (id) => {
-      void acp.respond(id, {}).catch(() => undefined);
+    // A model-list probe runs no turn, so it approves nothing it is asked.
+    onRequest: (id, method) => {
+      const response = method === "session/request_permission"
+        ? acp.respond(id, { outcome: { outcome: "cancelled" } })
+        : acp.respondError(id, { code: -32601, message: `Method not found: ${method}` });
+      void response.catch(() => undefined);
     },
   });
 

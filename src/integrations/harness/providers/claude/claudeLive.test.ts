@@ -1103,6 +1103,32 @@ describe("claude background tasks", () => {
 });
 
 describe("claude plan permissions", () => {
+  it("refuses a control request it does not know instead of approving it", async () => {
+    const { turn } = await startTurn("s1", { runtimeMode: "auto" });
+
+    emit({
+      type: "control_request",
+      request_id: "hook_1",
+      request: { subtype: "hook_callback", callback_id: "c1" },
+    });
+
+    await waitFor(
+      () => parse().some((message) => message.type === "control_response"),
+      "unknown control response",
+    );
+    const response = parse().find(
+      (message) => message.type === "control_response",
+    )?.response as Record<string, unknown>;
+    expect(response).toMatchObject({
+      subtype: "error",
+      request_id: "hook_1",
+      error: "Unsupported control request: hook_callback",
+    });
+
+    emit({ type: "result", subtype: "success", session_id: "sess_1" });
+    await turn;
+  });
+
   it("answers residual plan-mode permissions without prompting the user", async () => {
     const { events, turn } = await startTurn("s1", {
       runtimeMode: "auto",

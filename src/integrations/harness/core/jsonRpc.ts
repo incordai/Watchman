@@ -210,7 +210,16 @@ export class JsonRpcClient {
     }
 
     if (msg.method && msg.id != null) {
-      void this.handlers.onRequest?.(msg.id, msg.method, msg.params);
+      if (this.handlers.onRequest) {
+        void this.handlers.onRequest(msg.id, msg.method, msg.params);
+        return;
+      }
+      // An unanswered request leaves the agent waiting forever, and an empty
+      // success would approve whatever it asked; refuse it instead.
+      void this.respondError(msg.id, {
+        code: -32601,
+        message: `Method not found: ${msg.method}`,
+      }).catch(() => undefined);
       return;
     }
 

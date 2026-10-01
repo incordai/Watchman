@@ -305,7 +305,9 @@ async function handleTextRequest(
     await acp.respond(id, { outcome: "skip_interview" }).catch(() => undefined);
     return;
   }
-  await acp.respond(id, {}).catch(() => undefined);
+  await acp
+    .respondError(id, { code: -32601, message: `Method not found: ${method}` })
+    .catch(() => undefined);
 }
 
 function permissionOptionIds(params: unknown): string[] {

@@ -1,0 +1,285 @@
+//! Watchman's own crashes, kept so the next launch can say what happened.
+//!
+//! A panic hook writes each panic to `crash-log.json` in app data: when, which
+//! version, which thread, the message, where, and a backtrace. Only the last
+//! few are kept. The next window to start reads the ones not yet shown
+//! (`crash_log_unseen`) and says so in a notification card; the file itself
+//! stays, with the backtraces, for whoever looks into it. Nothing leaves the
+//! machine.
+
+use std::backtrace::Backtrace;
+use std::panic::PanicHookInfo;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager};
+
+const FILE: &str = "crash-log.json";
+/// Crashes kept; older ones are dropped as new ones arrive.
+const KEEP: usize = 5;
+const MAX_MESSAGE: usize = 2_000;
+const MAX_BACKTRACE: usize = 16 * 1024;
+
+static LOCK: Mutex<()> = Mutex::new(());
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CrashRecord {
+    pub at_ms: u64,
+    pub version: String,
+    pub thread: String,
+    pub message: String,
+    pub location: Option<String>,
+    #[serde(default)]
+    pub backtrace: String,
+    /// Already said in a card; never said twice.
+    #[serde(default)]
+    pub seen: bool,
+}
+
+/// Record every panic from now on, then let the previous hook (the default
+/// one prints to stderr) run as before.
+pub(crate) fn install(dir: PathBuf) {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let file = dir.join(FILE);
+        let crash = record(info);
+        // Kept before the backtrace is worked out: resolving its symbols can
+        // take many seconds, and a process ending meanwhile must not lose it.
+        match append(&file, crash.clone()) {
+            Ok(()) => {
+                let backtrace = clip(&Backtrace::force_capture().to_string(), MAX_BACKTRACE);
+                if let Err(e) = add_backtrace(&file, &crash, backtrace) {
+                    say(&format!("couldn't add this panic's backtrace: {e}"));
+                }
+            }
+            Err(e) => say(&format!("couldn't record this panic: {e}")),
+        }
+        previous(info);
+    }));
+}
+
+/// `eprintln!` panics when stderr is gone (a closed terminal), and a panic
+/// inside the panic hook aborts the process.
+fn say(text: &str) {
+    use std::io::Write;
+    let _ = writeln!(std::io::stderr(), "[crash-log] {text}");
+}
+
+fn record(info: &PanicHookInfo<'_>) -> CrashRecord {
+    let payload = info.payload();
+    let message = payload
+        .downcast_ref::<&str>()
+        .map(|s| s.to_string())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "a panic with no message".to_string());
+    CrashRecord {
+        at_ms: SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0),
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        thread: std::thread::current().name().unwrap_or("unnamed").to_string(),
+        message: clip(&message, MAX_MESSAGE),
+        location: info.location().map(|l| format!("{}:{}", l.file(), l.line())),
+        backtrace: String::new(),
+        seen: false,
+    }
+}
+
+fn clip(text: &str, max: usize) -> String {
+    if text.len() <= max {
+        return text.to_string();
+    }
+    let mut end = max;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}…", &text[..end])
+}
+
+/// A missing or unreadable log is an empty one: a crash must still be kept
+/// when the last write was cut short.
+fn read(file: &Path) -> Vec<CrashRecord> {
+    std::fs::read(file)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+fn write(file: &Path, records: &[CrashRecord]) -> Result<(), String> {
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let bytes = serde_json::to_vec_pretty(records).map_err(|e| e.to_string())?;
+    // Written beside the file and renamed over it, so a crash mid-write leaves
+    // the previous log rather than half of the new one.
+    let temp = file.with_extension("json.tmp");
+    std::fs::write(&temp, bytes).map_err(|e| e.to_string())?;
+    std::fs::rename(&temp, file).map_err(|e| {
+        let _ = std::fs::remove_file(&temp);
+        e.to_string()
+    })
+}
+
+fn append(file: &Path, crash: CrashRecord) -> Result<(), String> {
+    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut records = read(file);
+    records.push(crash);
+    let drop = records.len().saturating_sub(KEEP);
+    records.drain(..drop);
+    write(file, &records)
+}
+
+/// Fills in the backtrace of `crash`, already in the log without one.
+fn add_backtrace(file: &Path, crash: &CrashRecord, backtrace: String) -> Result<(), String> {
+    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut records = read(file);
+    let Some(kept) = records.iter_mut().rev().find(|r| {
+        r.backtrace.is_empty()
+            && r.at_ms == crash.at_ms
+            && r.thread == crash.thread
+            && r.message == crash.message
+            && r.location == crash.location
+    }) else {
+        return Ok(());
+    };
+    kept.backtrace = backtrace;
+    write(file, &records)
+}
+
+/// The crashes not yet shown, oldest first; they are marked shown.
+fn take_unseen(file: &Path) -> Result<Vec<CrashRecord>, String> {
+    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut records = read(file);
+    let unseen: Vec<CrashRecord> = records.iter().filter(|r| !r.seen).cloned().collect();
+    if unseen.is_empty() {
+        return Ok(unseen);
+    }
+    for record in &mut records {
+        record.seen = true;
+    }
+    write(file, &records)?;
+    Ok(unseen)
+}
+
+/// Crashes since the last time a window asked, without their backtraces.
+#[tauri::command(async)]
+pub fn crash_log_unseen(app: AppHandle) -> Result<Vec<CrashRecord>, String> {
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let mut unseen = take_unseen(&dir.join(FILE))
+        .map_err(|e| format!("Couldn't read Watchman's crash log: {e}"))?;
+    for record in &mut unseen {
+        record.backtrace.clear();
+    }
+    Ok(unseen)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "watchman-crash-log-{name}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join(FILE)
+    }
+
+    fn crash(message: &str) -> CrashRecord {
+        CrashRecord {
+            at_ms: 1,
+            version: "0.0.0".into(),
+            thread: "main".into(),
+            message: message.into(),
+            location: Some("src/x.rs:1".into()),
+            backtrace: "bt".into(),
+            seen: false,
+        }
+    }
+
+    #[test]
+    fn keeps_only_the_newest_few() {
+        let file = scratch("keep");
+        for i in 0..KEEP + 2 {
+            append(&file, crash(&format!("crash {i}"))).unwrap();
+        }
+        let kept: Vec<String> = read(&file).into_iter().map(|r| r.message).collect();
+        assert_eq!(kept.len(), KEEP);
+        assert_eq!(kept.first().unwrap(), "crash 2");
+        assert_eq!(kept.last().unwrap(), &format!("crash {}", KEEP + 1));
+    }
+
+    #[test]
+    fn says_each_crash_once() {
+        let file = scratch("once");
+        append(&file, crash("first")).unwrap();
+        let shown = take_unseen(&file).unwrap();
+        assert_eq!(shown.iter().map(|r| r.message.as_str()).collect::<Vec<_>>(), ["first"]);
+        assert!(take_unseen(&file).unwrap().is_empty());
+        append(&file, crash("second")).unwrap();
+        let shown = take_unseen(&file).unwrap();
+        assert_eq!(shown.iter().map(|r| r.message.as_str()).collect::<Vec<_>>(), ["second"]);
+        // Shown crashes stay in the file for whoever looks into them.
+        assert_eq!(read(&file).len(), 2);
+    }
+
+    #[test]
+    fn the_backtrace_lands_on_its_own_crash() {
+        let file = scratch("backtrace");
+        let mut first = crash("same");
+        first.backtrace.clear();
+        let mut other = first.clone();
+        other.thread = "worker".into();
+        append(&file, first.clone()).unwrap();
+        append(&file, other).unwrap();
+        add_backtrace(&file, &first, "frames".into()).unwrap();
+        let kept = read(&file);
+        assert_eq!(kept[0].backtrace, "frames");
+        assert_eq!(kept[1].backtrace, "", "a crash on another thread keeps its own");
+    }
+
+    #[test]
+    fn a_damaged_log_does_not_lose_the_next_crash() {
+        let file = scratch("damaged");
+        std::fs::write(&file, b"{ half a recor").unwrap();
+        assert!(take_unseen(&file).unwrap().is_empty());
+        append(&file, crash("after")).unwrap();
+        assert_eq!(read(&file).len(), 1);
+    }
+
+    #[test]
+    fn clips_long_text_on_a_character_boundary() {
+        let text = "é".repeat(10);
+        let clipped = clip(&text, 5);
+        assert_eq!(clipped, "éé…");
+        assert_eq!(clip("short", 5), "short");
+    }
+
+    #[test]
+    fn the_hook_records_a_panic_on_any_thread() {
+        let file = scratch("hook");
+        install(file.parent().unwrap().to_path_buf());
+        let joined = std::thread::Builder::new()
+            .name("crash-log-test".into())
+            .spawn(|| panic!("crash-log hook test"))
+            .unwrap()
+            .join();
+        assert!(joined.is_err());
+        // The hook is process-wide: other tests' panics may land here too.
+        let mine = read(&file)
+            .into_iter()
+            .find(|r| r.message == "crash-log hook test")
+            .expect("the panic was recorded");
+        assert_eq!(mine.thread, "crash-log-test");
+        assert!(mine.location.unwrap().contains("crash_log.rs"));
+        assert_eq!(mine.version, env!("CARGO_PKG_VERSION"));
+        assert!(!mine.backtrace.is_empty(), "the backtrace is filled in after");
+        assert!(!mine.seen);
+    }
+}

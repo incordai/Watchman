@@ -247,15 +247,17 @@ fn run_command(setup: &str, root: &Path, worktree: &Path, timeout: Duration) -> 
         c.process_group(0);
         c
     };
-    let mut child = command
+    command
         .current_dir(worktree)
         .env("WATCHMAN_ROOT_PATH", root)
         .env("WATCHMAN_WORKTREE_PATH", worktree)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+        .stderr(Stdio::piped());
+    // Managed like an agent: if Watchman dies mid-install, so does the install.
+    let mut child = crate::harness::spawn_managed(&mut command)
         .map_err(|e| format!("Couldn't start the setup command: {e}"))?;
+    let _watched = crate::reaper::watch(child.id());
     // Drain both pipes on their own threads so a chatty command can't block.
     let mut stdout = child.stdout.take().ok_or("setup has no stdout")?;
     let mut stderr = child.stderr.take().ok_or("setup has no stderr")?;

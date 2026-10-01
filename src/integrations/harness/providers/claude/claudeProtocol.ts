@@ -327,6 +327,20 @@ export function buildControlResponse(
   };
 }
 
+export function buildControlError(
+  requestId: string,
+  error: string,
+): Record<string, unknown> {
+  return {
+    type: "control_response",
+    response: {
+      subtype: "error",
+      request_id: requestId,
+      error,
+    },
+  };
+}
+
 export type ClaudeControlResponse = {
   requestId: string;
   ok: boolean;

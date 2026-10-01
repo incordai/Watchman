@@ -22,6 +22,7 @@ import {
   turnMetricsFromResult,
   buildClaudeSpawnArgs,
   buildClaudeUserMessage,
+  buildControlError,
   buildControlRequest,
   buildControlResponse,
   claudeSettingsKey,
@@ -924,9 +925,13 @@ async function handleControlRequest(
   control: ClaudeControlRequest,
 ): Promise<void> {
   if (control.subtype !== "can_use_tool" && control.subtype !== "permission") {
+    // An empty success would approve a request Watchman never read.
     await writeJson(
       sessionId,
-      buildControlResponse(control.requestId, {}),
+      buildControlError(
+        control.requestId,
+        `Unsupported control request: ${control.subtype}`,
+      ),
     );
     return;
   }

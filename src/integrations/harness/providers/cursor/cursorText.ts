@@ -319,7 +319,9 @@ async function handleTextRequest(
       .catch(() => undefined);
     return;
   }
-  await acp.respond(id, {}).catch(() => undefined);
+  await acp
+    .respondError(id, { code: -32601, message: `Method not found: ${method}` })
+    .catch(() => undefined);
 }
 function modelSettingsKey(settings?: Record<string, string>): string {
   return JSON.stringify(settings ?? {});

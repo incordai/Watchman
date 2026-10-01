@@ -475,6 +475,13 @@ async function handleServerRequest(
   method: string,
   _params: unknown,
 ): Promise<void> {
+  // app-server asks for the clock while a thread starts, as in `codex.ts`.
+  if (method === "currentTime/read") {
+    await rpc
+      .respond(id, { currentTimeAt: Math.floor(Date.now() / 1000) })
+      .catch(() => undefined);
+    return;
+  }
   if (
     method === "item/commandExecution/requestApproval" ||
     method === "item/fileChange/requestApproval"
@@ -486,5 +493,8 @@ async function handleServerRequest(
     await rpc.respond(id, { permissions: {} }).catch(() => undefined);
     return;
   }
-  await rpc.respond(id, {}).catch(() => undefined);
+  // An empty success would approve a request this text call never read.
+  await rpc
+    .respondError(id, { code: -32601, message: `Method not found: ${method}` })
+    .catch(() => undefined);
 }

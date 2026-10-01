@@ -54,9 +54,10 @@ pub(crate) fn codex_api_login(codex: &Path, home: &Path, key: &str) -> Result<()
         .env_remove("CODEX_API_KEY")
         .env_remove("CODEX_ACCESS_TOKEN");
 
-    let mut child = cmd
-        .spawn()
+    // Managed like an agent: if Watchman dies mid-sign-in, so does Codex.
+    let mut child = crate::harness::spawn_managed(&mut cmd)
         .map_err(|e| format!("Couldn't start Codex: {e}"))?;
+    let _watched = crate::reaper::watch(child.id());
     let stdout = drain(child.stdout.take());
     let stderr = drain(child.stderr.take());
     let written = match child.stdin.take() {
@@ -74,7 +75,9 @@ pub(crate) fn codex_api_login(codex: &Path, home: &Path, key: &str) -> Result<()
             Ok(Some(status)) => break status,
             Ok(None) if Instant::now() < deadline => thread::sleep(POLL),
             Ok(None) => {
-                let _ = child.kill();
+                // The whole tree: an npm-installed `codex` is a Node wrapper
+                // whose native binary would outlive the wrapper alone.
+                crate::harness::terminate_all(&[child.id()]);
                 let _ = child.wait();
                 return Err("Codex sign-in timed out. Please try again.".into());
             }

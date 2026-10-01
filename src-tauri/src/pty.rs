@@ -321,6 +321,8 @@ fn spawn_unix(
         .map_err(|e| format!("Failed to start {shell}: {e}"))?;
     close_fd(slave);
     let pid = child.id();
+    // A session leader (`setsid`), so its pid is its group's id.
+    let watched = crate::reaper::watch(pid);
 
     set_cloexec(master);
     let reader = unsafe { File::from_raw_fd(dup_fd(master)?) };
@@ -374,6 +376,7 @@ fn spawn_unix(
     let wait_id = id;
     thread::spawn(move || {
         let code = child.wait().ok().and_then(|status| status.code());
+        drop(watched);
         // Only announce this child. A remount/respawn reuses the id, and the
         // previous wait thread must not paint "[process exited]" on the new PTY
         // or yank the replacement out of the host map.

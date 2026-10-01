@@ -9,6 +9,7 @@ mod chat_workspace;
 mod checkpoint;
 mod codex_api_login;
 mod control;
+mod crash_log;
 pub mod control_cli;
 mod cursor_store;
 mod external_editor;
@@ -35,6 +36,7 @@ mod pty;
 #[cfg(target_os = "macos")]
 mod quick_composer;
 mod rate_limits;
+mod reaper;
 mod reminders;
 mod search;
 mod session_store;
@@ -233,6 +235,8 @@ pub fn run() {
         .manage(pty::PtyHost::new())
         .manage(window_transfer::WindowTransferState::new())
         .setup(|app| {
+            // First, so a panic anywhere after this is kept for the next launch.
+            crash_log::install(app.path().app_data_dir()?);
             harness::reap_orphaned_harness_processes();
             session_store::init(app.handle())?;
             control::init(app.handle())?;
@@ -544,6 +548,7 @@ pub fn run() {
             terminal_history::terminal_history_load,
             terminal_history::terminal_history_save,
             terminal_history::terminal_history_retain,
+            crash_log::crash_log_unseen,
             project_logo::save_project_logo,
             project_logo::remove_project_logo,
             project_logo::forget_logo_file,

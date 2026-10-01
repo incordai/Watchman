@@ -476,7 +476,11 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
             ? rpc.respond(id, { currentTimeAt: Math.floor(Date.now() / 1000) })
             : live
               ? handleServerRequest(live, id, method, params)
-              : undefined;
+              : // Unanswered, app-server would wait on this request forever.
+                rpc.respondError(id, {
+                  code: -32601,
+                  message: `Unsupported method: ${method}`,
+                });
         void response?.catch((error: unknown) => {
           if (live?.muteUpdates || (live && live.turnDone !== turn)) return;
           const failure =

@@ -225,8 +225,11 @@ async function runCodexAccountRequest<T>(
   const rpc = new JsonRpcClient(
     USAGE_CHILD_ID,
     {
-      onRequest: (id) => {
-        void rpc.respond(id, {}).catch(() => undefined);
+      // A usage read runs no turn, so it approves nothing it is asked.
+      onRequest: (id, method) => {
+        void rpc
+          .respondError(id, { code: -32601, message: `Unsupported method: ${method}` })
+          .catch(() => undefined);
       },
     },
     { includeJsonrpc: false, label: "codex-usage" },
