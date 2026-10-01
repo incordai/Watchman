@@ -16,15 +16,15 @@ import {
 const msg = (id: string, role: "user" | "assistant", text: string, at = 1_000): ChatMessage => ({ id, role, text, at });
 
 describe("chat memory requests", () => {
-  it("always saves to the local user's chat memory — never a project", () => {
+  it("always saves to the local user's own chat — never a project", () => {
     const body = saveRequest("wchat-1", [msg("a", "user", "hi"), msg("b", "assistant", "hello", 5_000)]);
-    expect(body.space_kind).toBe("chat");
-    expect(body.space).toBe("chat");
-    expect(body.conv_id).toBe("wchat-1");
-    // No folder and no user: the engine would route a cwd to a project, and resolves the local user itself.
+    expect(body).toMatchObject({ user_chat: true, conv_id: "wchat-1" });
+    // Nothing that names a project (the engine refuses `user_chat` with any of
+    // them), and no user: the engine resolves the local user itself.
+    expect(body).not.toHaveProperty("space");
     expect(body).not.toHaveProperty("cwd");
-    expect(body).not.toHaveProperty("user_id");
     expect(body).not.toHaveProperty("assign_name");
+    expect(body).not.toHaveProperty("user_id");
     expect(body.messages).toEqual([
       { role: "user", content: "hi", client_msg_id: "wchat-1:a", timestamp: 1 },
       { role: "assistant", content: "hello", client_msg_id: "wchat-1:b", timestamp: 5 },
@@ -36,6 +36,12 @@ describe("chat memory requests", () => {
     const again = saveRequest("wchat-1", [msg("a", "user", "hi")]);
     expect(first.messages).toHaveLength(1);
     expect(first.messages[0]!.client_msg_id).toBe(again.messages[0]!.client_msg_id);
+  });
+
+  it("saves an agent's or company's chat into its own project, never the user's chat", () => {
+    const body = saveRequest("wagent-a-1", [msg("a", "user", "hi")], { space: "p_agent" });
+    expect(body).toMatchObject({ space: "p_agent", conv_id: "wagent-a-1" });
+    expect(body).not.toHaveProperty("user_chat");
   });
 });
 

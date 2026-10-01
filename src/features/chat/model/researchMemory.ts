@@ -1,6 +1,6 @@
 import { ENGINE_API } from "../../../config/engineApi";
 import { MEMORY_ENGINE_ORIGIN, list, record } from "../../memory/model/memoryEngine";
-import { CHAT_SPACE, saveTurns } from "./chatMemory";
+import { recallChatMemory, saveTurns } from "./chatMemory";
 import type { Finding } from "./research";
 
 /*
@@ -51,24 +51,25 @@ async function engine(path: string, init?: { json?: unknown; signal?: AbortSigna
 
 /** What memory already says about the question: short lines, best first. */
 export async function recallKnown(question: string, target: ResearchMemory, signal?: AbortSignal): Promise<string[]> {
-  const scope = target.kind === "chat" ? CHAT_SPACE : { cwd: target.cwd };
+  const line = (content: string) => {
+    const text = content.replace(/\s+/g, " ").trim();
+    return text ? `- ${text.slice(0, HIT_CHARS)}` : "";
+  };
+  if (target.kind === "chat") {
+    return (await recallChatMemory(question, signal)).map((hit) => line(hit.content)).filter(Boolean);
+  }
+  // `folder` scopes the search to the project the folder lies in; the engine
+  // reads no `cwd` here (`search_api.rs` `memory_bundle`), and a folder in no
+  // project finds nothing rather than every project.
   const response = await engine(ENGINE_API.memory.search, {
-    json: {
-      query: question,
-      top_k: RECALL_HITS,
-      ...scope,
-      include_recent: false,
-      include_timeline: false,
-      include_neighbors: false,
-    },
+    json: { query: question, top_k: RECALL_HITS, folder: target.cwd, include_recent: false },
     signal,
   });
   if (!response.ok) throw new Error(`memory engine answered ${response.status}`);
   return list(record(await response.json()).matches)
     .map((raw) => {
       const hit = record(raw);
-      const text = typeof hit.content === "string" ? hit.content.replace(/\s+/g, " ").trim() : "";
-      return text ? `- ${text.slice(0, HIT_CHARS)}` : "";
+      return typeof hit.content === "string" ? line(hit.content) : "";
     })
     .filter(Boolean);
 }

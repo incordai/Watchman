@@ -61,19 +61,27 @@ describe("saveFinding", () => {
     await saveFinding({ task: "a", text: "facts" }, "q", { kind: "chat" }, author);
     expect(String(fetchMock.mock.calls[0]![0])).toMatch(/\/v1\/memory\/messages\/batch$/);
     const body = JSON.parse(fetchMock.mock.calls[0]![1].body);
-    expect(body).toMatchObject({ conv_id: `${RESEARCH_ID_PREFIX}run-1/2`, space: "chat", space_kind: "chat" });
+    expect(body).toMatchObject({ conv_id: `${RESEARCH_ID_PREFIX}run-1/2`, user_chat: true });
+    expect(body).not.toHaveProperty("space");
     expect(body.messages[0].content).toContain("found by watchman/research/2");
   });
 });
 
 describe("recallKnown", () => {
-  it("searches the chat space for a chat and the project for a coding turn", async () => {
-    // A Response body reads once: a fresh one per call.
-    fetchMock.mockImplementation(async () => json({ matches: [{ content: "  known   fact " }, { content: "" }] }));
-    expect(await recallKnown("q", { kind: "chat" })).toEqual(["- known fact"]);
-    expect(JSON.parse(fetchMock.mock.calls[0]![1].body)).toMatchObject({ space: "chat", space_kind: "chat" });
-    await recallKnown("q", { kind: "project", cwd: "D:/proj" });
-    expect(JSON.parse(fetchMock.mock.calls[1]![1].body)).toMatchObject({ cwd: "D:/proj" });
+  it("searches the user's own chat for a chat", async () => {
+    fetchMock.mockResolvedValueOnce(json({ hits: [{ conv_id: "wchat-1", text: "  known   fact ", score: 1 }, { text: "" }] }));
+    expect(await recallKnown("why x", { kind: "chat" })).toEqual(["- known fact"]);
+    const url = String(fetchMock.mock.calls[0]![0]);
+    expect(url).toMatch(/\/v1\/memory\/user_chat\/search\?q=why%20x&limit=6$/);
+  });
+
+  it("scopes a coding turn's search to the project its folder lies in", async () => {
+    fetchMock.mockResolvedValueOnce(json({ matches: [{ content: "  known   fact " }, { content: "" }] }));
+    expect(await recallKnown("q", { kind: "project", cwd: "D:/proj" })).toEqual(["- known fact"]);
+    const body = JSON.parse(fetchMock.mock.calls[0]![1].body);
+    // The engine's search reads `folder`, never `cwd`: a `cwd` would search every project.
+    expect(body).toMatchObject({ folder: "D:/proj" });
+    expect(body).not.toHaveProperty("cwd");
   });
 });
 

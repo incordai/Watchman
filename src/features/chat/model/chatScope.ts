@@ -1,4 +1,4 @@
-import { CHAT_ID_PREFIX, CHAT_SPACE, type MemoryScope } from "./chatMemory";
+import { CHAT_ID_PREFIX, USER_CHAT, type MemoryScope } from "./chatMemory";
 import { CHAT_STORE_KEY } from "./chatStore";
 
 /**
@@ -33,8 +33,8 @@ export interface ChatScope {
 export const CHAT_WINDOW_SCOPE: ChatScope = {
   storeKey: CHAT_STORE_KEY,
   idPrefix: CHAT_ID_PREFIX,
-  save: CHAT_SPACE,
-  recall: [CHAT_SPACE],
+  save: USER_CHAT,
+  recall: [USER_CHAT],
   errorKey: "chat",
   heading: "What can I help with?",
   blurb:

@@ -4,29 +4,31 @@ import { MEMORY_ENGINE_ORIGIN, list, record } from "../../memory/model/memoryEng
 /*
  * The Chat window's memory, in the Incord engine.
  *
- * Every chat saves under ONE key: this install's local user, in the `chat`
- * kind of memory — never a project. The engine resolves the local user when
- * no `user_id` is sent (`api/ctx.rs` `resolve_user_local`), and `space` +
- * `space_kind: "chat"` file the turn in the user's chat memory
- * (`api/ingest.rs` `route_space`). Two things are deliberately never sent:
+ * The Chat window saves to the local user's own chat (engine `user_chat`),
+ * which is kept apart from every project: no project read ever reaches it
+ * (`api/user_chat_api.rs`). A turn goes there with `user_chat: true` and
+ * nothing that names a project — the engine refuses `user_chat` together
+ * with `cwd`, `space` or `assign_name` (`api/ingest.rs` `ingest_batch`). The
+ * engine resolves the local user when no `user_id` is sent.
  *
- *   - `cwd`, which would route the turn to a project by folder, and
- *   - a missing `space_kind`, which the engine defaults to `project`.
+ * An agent, a company or a department is a project of its own, named by the
+ * id the engine minted for it, and saves and searches with `space`.
  */
 
 /** Every chat conversation id starts with this, so the chat history can be told apart in memory. */
 export const CHAT_ID_PREFIX = "wchat-";
 
 /**
- * One separate part of memory, which a scoped search reads alone. The Chat
- * window's is the `chat` kind; an agent, a company or a department is a
- * project of its own, named by the id the engine minted for it (spaces
- * `spaceScope`), with no kind.
+ * One separate part of memory, which a scoped search reads alone: the local
+ * user's own chat, or a project (an agent, company or department) by the id
+ * the engine minted for it (spaces `spaceScope`).
  */
-export type MemoryScope = { space: string; space_kind?: "chat" };
+export type MemoryScope = { userChat: true } | { space: string };
 
-/** The chat memory space: kind `chat`, the engine's own default chat space name. */
-export const CHAT_SPACE: MemoryScope = { space: "chat", space_kind: "chat" };
+/** The local user's own chat with the AI — never a project. */
+export const USER_CHAT: MemoryScope = { userChat: true };
+
+const isUserChat = (scope: MemoryScope): scope is { userChat: true } => "userChat" in scope;
 
 export class ChatMemoryError extends Error {
   constructor(
@@ -73,11 +75,10 @@ export type SavedTurn = { id: string; role: "user" | "assistant"; text: string; 
  * The engine request that saves turns of one chat. Pure, so the "never a
  * project" rule is tested on the exact body that is sent.
  */
-export function saveRequest(convId: string, turns: SavedTurn[], scope: MemoryScope = CHAT_SPACE) {
+export function saveRequest(convId: string, turns: SavedTurn[], scope: MemoryScope = USER_CHAT) {
   return {
     conv_id: convId,
-    space: scope.space,
-    ...(scope.space_kind ? { space_kind: scope.space_kind } : {}),
+    ...(isUserChat(scope) ? { user_chat: true } : { space: scope.space }),
     messages: turns
       .filter((t) => t.text.trim())
       .map((t) => ({
@@ -91,7 +92,7 @@ export function saveRequest(convId: string, turns: SavedTurn[], scope: MemorySco
 }
 
 /** `POST /v1/memory/messages/batch` — the turns, into the local user's memory under `scope`. */
-export async function saveTurns(convId: string, turns: SavedTurn[], scope: MemoryScope = CHAT_SPACE): Promise<void> {
+export async function saveTurns(convId: string, turns: SavedTurn[], scope: MemoryScope = USER_CHAT): Promise<void> {
   const body = saveRequest(convId, turns, scope);
   if (!body.messages.length) return;
   await chatCall(ENGINE_API.memory.messagesBatch, { json: body });
@@ -99,26 +100,36 @@ export async function saveTurns(convId: string, turns: SavedTurn[], scope: Memor
 
 export type MemoryHit = { convId: string; role: string; content: string; score: number };
 
+const RECALL_HITS = 6;
+
+const score = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : 0);
+
 /**
- * `POST /v1/memory/search` scoped to one part of memory — what was said there
- * that bears on this message. `space_kind` is sent explicitly: omitted, the
- * engine would scope to a project and find nothing.
+ * What was said in one part of memory that bears on this message: the user's
+ * chat through its own search, a project through `/v1/memory/search` scoped
+ * by `space`.
  */
 export async function recallChatMemory(
   query: string,
   signal?: AbortSignal,
-  scope: MemoryScope = CHAT_SPACE,
+  scope: MemoryScope = USER_CHAT,
 ): Promise<MemoryHit[]> {
+  if (isUserChat(scope)) {
+    const body = await chatCall(ENGINE_API.userChat.search(query, RECALL_HITS), { signal });
+    return list(body.hits)
+      .map((raw) => {
+        const h = record(raw);
+        return {
+          convId: typeof h.conv_id === "string" ? h.conv_id : "",
+          role: "",
+          content: typeof h.text === "string" ? h.text : "",
+          score: score(h.score),
+        };
+      })
+      .filter((m) => m.content);
+  }
   const body = await chatCall(ENGINE_API.memory.search, {
-    json: {
-      query,
-      top_k: 6,
-      space: scope.space,
-      ...(scope.space_kind ? { space_kind: scope.space_kind } : {}),
-      include_recent: false,
-      include_timeline: false,
-      include_neighbors: false,
-    },
+    json: { query, top_k: RECALL_HITS, space: scope.space, include_recent: false },
     signal,
   });
   return list(body.matches)
@@ -128,7 +139,7 @@ export async function recallChatMemory(
         convId: typeof m.conv_id === "string" ? m.conv_id : "",
         role: typeof m.role === "string" ? m.role : "",
         content: typeof m.content === "string" ? m.content : "",
-        score: typeof m.score === "number" && Number.isFinite(m.score) ? m.score : 0,
+        score: score(m.score),
       };
     })
     .filter((m) => m.content);
@@ -158,12 +169,33 @@ export async function recallAcross(
 
 export type MemoryChat = { id: string; title: string; createdAt: number; updatedAt: number; messageCount: number };
 
+/** The most conversations the engine lists from a user chat in one answer (`user_chat_api.rs`). */
+const USER_CHAT_LIST_MAX = 500;
+/** The most turns of one user-chat conversation the engine returns per page (`user_chat_api.rs`). */
+const USER_CHAT_TURNS_MAX = 1000;
+
 /**
- * The chats memory holds, for history this machine no longer has locally.
- * The engine lists every conversation of the user, so chat ones are picked
- * out by their id prefix.
+ * The chats memory holds, for history this machine no longer has locally,
+ * picked out by their id prefix. The user's chat lists its own conversations
+ * (without titles: the page titles them from the first turn); a project's
+ * chats come from the engine's list of every project conversation.
  */
-export async function listMemoryChats(idPrefix = CHAT_ID_PREFIX): Promise<MemoryChat[]> {
+export async function listMemoryChats(idPrefix = CHAT_ID_PREFIX, scope: MemoryScope = USER_CHAT): Promise<MemoryChat[]> {
+  if (isUserChat(scope)) {
+    const body = await chatCall(ENGINE_API.userChat.list(USER_CHAT_LIST_MAX));
+    return list(body.conversations)
+      .map((raw) => {
+        const c = record(raw);
+        return {
+          id: typeof c.session_id === "string" ? c.session_id : "",
+          title: "",
+          createdAt: 0,
+          updatedAt: typeof c.last_at_ms === "number" ? c.last_at_ms : 0,
+          messageCount: typeof c.turns === "number" ? c.turns : 0,
+        };
+      })
+      .filter((c) => c.id.startsWith(idPrefix));
+  }
   const body = await chatCall(ENGINE_API.conversations.list);
   return list(body.conversations)
     .map((raw) => {
@@ -181,16 +213,41 @@ export async function listMemoryChats(idPrefix = CHAT_ID_PREFIX): Promise<Memory
     .filter((c) => c.id.startsWith(idPrefix));
 }
 
-/** `GET /v1/memory/conversations/{id}/messages` — one chat's turns, in order. */
-export async function fetchMemoryChat(convId: string): Promise<SavedTurn[]> {
+const savedRole = (role: unknown): "user" | "assistant" => (role === "assistant" ? "assistant" : "user");
+
+/** One chat's turns, in order: from the user's chat page by page, or a project conversation in one answer. */
+export async function fetchMemoryChat(convId: string, scope: MemoryScope = USER_CHAT): Promise<SavedTurn[]> {
+  if (isUserChat(scope)) {
+    const turns: SavedTurn[] = [];
+    let after: number | undefined;
+    for (;;) {
+      const body = await chatCall(ENGINE_API.userChat.conversation(convId, USER_CHAT_TURNS_MAX, after));
+      const page = list(body.turns).map(record);
+      for (const t of page) {
+        const text = typeof t.text === "string" ? t.text : "";
+        if (!text) continue;
+        turns.push({
+          id: `m${typeof t.idx === "number" ? t.idx : turns.length}`,
+          role: savedRole(t.role),
+          text,
+          at: typeof t.at_ms === "number" ? t.at_ms : 0,
+        });
+      }
+      const last = page[page.length - 1]?.idx;
+      // A short page is the last one; an index that doesn't move on would loop.
+      if (page.length < USER_CHAT_TURNS_MAX || typeof last !== "number" || (after !== undefined && last <= after)) {
+        return turns;
+      }
+      after = last;
+    }
+  }
   const body = await chatCall(ENGINE_API.conversations.messages(convId, 2000));
   return list(body.messages)
     .map((raw, i) => {
       const m = record(raw);
-      const role: "user" | "assistant" = m.role === "assistant" ? "assistant" : "user";
       return {
         id: `m${typeof m.idx === "number" ? m.idx : i}`,
-        role,
+        role: savedRole(m.role),
         text: typeof m.content === "string" ? m.content : "",
         at: typeof m.timestamp === "number" ? m.timestamp * 1000 : 0,
       };
@@ -198,7 +255,10 @@ export async function fetchMemoryChat(convId: string): Promise<SavedTurn[]> {
     .filter((m) => m.text);
 }
 
-/** `DELETE /v1/memory/conversations/{id}` — forget a chat from memory. */
-export async function deleteMemoryChat(convId: string): Promise<void> {
-  await chatCall(ENGINE_API.conversations.remove(convId), { method: "DELETE" });
+/** Forget a chat from memory: from the user's chat, or a project's conversation. */
+export async function deleteMemoryChat(convId: string, scope: MemoryScope = USER_CHAT): Promise<void> {
+  const path = isUserChat(scope)
+    ? ENGINE_API.userChat.conversation(convId)
+    : ENGINE_API.conversations.remove(convId);
+  await chatCall(path, { method: "DELETE" });
 }

@@ -69,9 +69,11 @@ export const ENGINE_API = {
   memory: {
     search: "/v1/memory/search",
     messagesBatch: "/v1/memory/messages/batch",
+    /**
+     * Gone from the engine, with no replacement yet: moving a conversation to
+     * another project answers 404 until the engine serves a re-file route.
+     */
     restamp: "/v1/memory/restamp",
-    /** ← { kind, text, subject?, cwd? } — one durable fact, filed by `cwd`'s project. */
-    remember: "/v1/memory/remember",
     /**
      * ← { kind: issue|finding|decision|convention|fact|preference|todo, record: {…the kind's fields},
      *     agent_id?, session_id?, task_id? (≤128 chars each: who wrote it), cwd? | project? (id or name) }
@@ -87,6 +89,27 @@ export const ENGINE_API = {
     /** Everything linked to one topic, across memory, beliefs, sessions, watchman and code. */
     topic: (id: string, cwd: string, limit: number) =>
       `/v1/memory/topics/${enc(id)}?cwd=${enc(cwd)}&limit=${limit}`,
+  },
+
+  /*
+   * The local user's own chat with the AI, kept apart from every project
+   * (engine `api/user_chat_api.rs`). Turns are written with `messages/batch`
+   * and `user_chat: true`.
+   *   GET    list           → { chat_id, conversations: [{ session_id, turns, last_idx, last_at_ms }] }, latest first
+   *   GET    search         → { chat_id, hits: [{ conv_id, idx, kind, text, score, similarity, at_ms }] }
+   *   GET    conversation   → { chat_id, conv_id, turns: [{ idx, role, text, at_ms, … }] }, after `after`
+   *   DELETE conversation   → { chat_id, conv_id, forgotten }
+   */
+  userChat: {
+    list: (limit: number) => `/v1/memory/user_chat?limit=${limit}`,
+    search: (query: string, limit: number) => `/v1/memory/user_chat/search?q=${enc(query)}&limit=${limit}`,
+    conversation: (convId: string, limit?: number, after?: number) => {
+      const query = [
+        ...(limit === undefined ? [] : [`limit=${limit}`]),
+        ...(after === undefined ? [] : [`after=${after}`]),
+      ].join("&");
+      return `/v1/memory/user_chat/conversations/${enc(convId)}${query ? `?${query}` : ""}`;
+    },
   },
 
   /* Stored conversations, by their conversation id (without the graph's `conv-` prefix). */

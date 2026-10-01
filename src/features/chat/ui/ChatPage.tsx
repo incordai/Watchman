@@ -145,9 +145,16 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
   };
 
   // Chats memory holds that this machine does not — after a reinstall, or trimmed from the local list.
+  // Keyed by text: an agent's or company's scope is rebuilt on every render.
+  const saveKey = scope.save ? ("space" in scope.save ? `space:${scope.save.space}` : "user-chat") : "";
   useEffect(() => {
-    listMemoryChats(scope.idPrefix).then(setMemoryChats, () => setMemoryChats([]));
-  }, [scope.idPrefix]);
+    if (!scope.save) {
+      setMemoryChats([]);
+      return;
+    }
+    listMemoryChats(scope.idPrefix, scope.save).then(setMemoryChats, () => setMemoryChats([]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `saveKey` stands for `scope.save`
+  }, [scope.idPrefix, saveKey]);
 
   useEffect(() => () => abort.current?.abort(), []);
 
@@ -355,8 +362,9 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
       return;
     }
     // Only in memory: bring it back into this machine's list, then open it.
+    if (!scope.save) return;
     try {
-      const turns = await fetchMemoryChat(id);
+      const turns = await fetchMemoryChat(id, scope.save);
       const meta = memoryChats.find((c) => c.id === id);
       const chat: ChatThread = {
         id,
@@ -385,7 +393,8 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
         reportStorage(commit((s) => removeChat(s, id)));
         setMemoryChats((list) => list.filter((c) => c.id !== id));
         if (activeChatId === id) setActiveChatId(null);
-        deleteMemoryChat(id).then(
+        if (!scope.save) return;
+        deleteMemoryChat(id, scope.save).then(
           () => clearError(errorKey("delete")),
           (reason: unknown) =>
             reportError(errorKey("delete"), "Removed here, but memory still has it", reasonText(reason)),

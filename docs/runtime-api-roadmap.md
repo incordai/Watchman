@@ -319,13 +319,41 @@ means for steps 8–10:
   (`src/config/engineApi.ts:13`). Whether Watchman bundles the sidecar the
   same way is to decide before step 10.
 
-Watchman's calls that no longer match the engine (fix in Watchman):
+Watchman's calls checked against the engine's source (2026-10-01). Fixed in
+Watchman:
 
-| Watchman | Engine today | Effect |
+- **Chat window → the user's own chat.** Turns go to `messages/batch` with
+  `user_chat: true` and nothing naming a project; recall, listing, opening
+  and forgetting use `/v1/memory/user_chat*` (`chatMemory.ts`). It sent
+  `space: "chat"`, which the engine now files in `personal` project memory
+  (`project_memory.rs:44-48`) and refuses as a search scope. Owner rule
+  (2026-09-30): user chat is never project memory. Agents, companies and
+  departments still save and search with `space` (their project id).
+- **Research and Orchestrator recall → the session's project.** Search sends
+  `folder: <cwd>` (`researchMemory.ts` `recallKnown`); the engine reads no
+  `cwd` there (`search_api.rs:306-319`), so it searched every project.
+
+The installed engine (2026-10-01) is older than its source: it has no
+`user_chat` routes (404) and still answers `space: "chat"`. These fixes need
+the new engine, and Watchman must ship with it.
+
+Still missing in the engine (Watchman calls them; nothing serves them):
+
+| Watchman | Route | Engine |
 |---|---|---|
-| `moveConversation` posts `/v1/memory/restamp` (`memoryEngine.ts:156`) | no `restamp` or `refile` route | moving a conversation to a project fails |
-| research recall sends `cwd` to `/v1/memory/search` (`researchMemory.ts:54`) | search reads `space` and `folder`, not `cwd` (`search_api.rs:306-319`) | recall searches every project, not the session's |
-| chat turns go to `messages/batch` with `space: "chat"` (`chatMemory.ts:29`) | a person's own chat is `user_chat: true` with no `cwd`/`space` (`ingest.rs:113-117`, `/v1/memory/user_chat*`) | unless some project is named "chat", chat turns land in `personal` project memory instead of the user's chat (`project_memory.rs:44-48`) |
+| Graph → move a conversation to a project (`memoryEngine.ts` `moveConversation`) | `/v1/memory/restamp` | removed; a re-file route (planned name `projects/refile`) is not built |
+| Old Chat window history | — | nothing moves chats saved under the `chat` space into the user chat |
+| Orchestrator runs (`orchestration.ts:93`, `control_save` → local SQLite) | — | no per-project store, so runs never reach memory or the cloud mirror |
+| Background agents page (`backgroundAgents.ts`) | `/v1/memory/settings/jobs` | removed |
+| Team sync merges (`teamEngine.ts:466-516`) | `/v1/memory/p2p/teams/{team}/candidates`, `versions`, `merges`, `merge/propose`, `merge/approve` | retired (engine C12a); the team is now a roster (`roster`, `roster/remove`, `roster/admit`) |
+| Connectors (`connectors.ts`) | `/v1/memory/connectors*`, `/v1/memory/connector-uses*` | contract written in Watchman; not built |
+| Voice (`voiceEngine.ts`) | `/v1/memory/voice/*` | contract written in Watchman; not built |
+
+Everything else Watchman calls is served: search, `messages/batch`,
+`lesson_write`, `handoff`, topics, conversations, graph export, settings
+(projects, audit, embed), enforcement, rules, audit findings, owner console,
+teams (forwarded to the cloud), p2p bindings and peers, the Watchman
+recorder, health, sync status and the account link.
 
 ## Decisions (owner, 2026-09-30)
 
