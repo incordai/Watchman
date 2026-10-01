@@ -1091,6 +1091,16 @@ export default function App({
   const [collapsedProjectRailMode, setCollapsedProjectRailMode] =
     useState<CollapsedProjectRailMode>(loadCollapsedProjectRailMode);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const settingsReturnViewRef = useRef({
+    search: false,
+    inbox: false,
+    notes: false,
+    automations: false,
+    memory: false,
+    network: false,
+    chat: false,
+    space: null as SpaceSelection | null,
+  });
   const [updateNotice, setUpdateNotice] = useState(installedUpdate);
   const [whatsNewVersion, setWhatsNewVersion] = useState<string | null>(null);
   const [providerSignInRequest, setProviderSignInRequest] = useState<{
@@ -1211,6 +1221,8 @@ export default function App({
   chatViewOpenRef.current = chatViewOpen;
   const spaceViewOpenRef = useRef(spaceSelection !== null);
   spaceViewOpenRef.current = spaceSelection !== null;
+  const spaceSelectionRef = useRef(spaceSelection);
+  spaceSelectionRef.current = spaceSelection;
   const settingsOpenRef = useRef(settingsOpen);
   settingsOpenRef.current = settingsOpen;
   const sessionNavigationIdsRef = useRef<readonly string[]>([]);
@@ -10226,6 +10238,18 @@ export default function App({
 
   const openSettings = useCallback(
     (section?: SettingsSectionId, anchor?: SettingsAnchor) => {
+      if (!settingsOpenRef.current) {
+        settingsReturnViewRef.current = {
+          search: searchViewOpenRef.current,
+          inbox: inboxViewOpenRef.current,
+          notes: notesViewOpenRef.current,
+          automations: automationsViewOpenRef.current,
+          memory: memoryViewOpenRef.current,
+          network: networkViewOpenRef.current,
+          chat: chatViewOpenRef.current,
+          space: spaceSelectionRef.current,
+        };
+      }
       setFilePickerOpen(false);
       setSearchViewOpen(false);
       setInboxViewOpen(false);
@@ -10271,6 +10295,15 @@ export default function App({
   );
 
   const onCloseSettings = useCallback(() => {
+    const returnView = settingsReturnViewRef.current;
+    setSearchViewOpen(returnView.search);
+    setInboxViewOpen(returnView.inbox);
+    setNotesViewOpen(returnView.notes && loadNotesEnabled());
+    setAutomationsViewOpen(returnView.automations);
+    setMemoryViewOpen(returnView.memory);
+    setNetworkViewOpen(returnView.network);
+    setChatViewOpen(returnView.chat);
+    setSpaceSelection(returnView.space);
     setSettingsOpen(false);
   }, []);
 
@@ -10289,7 +10322,7 @@ export default function App({
 
   const onRailBack = useCallback(() => {
     if (settingsOpen) {
-      setSettingsOpen(false);
+      onCloseSettings();
       return;
     }
     if (searchViewOpen) {
@@ -10326,6 +10359,7 @@ export default function App({
     }
     onVisitBack();
   }, [
+    onCloseSettings,
     onVisitBack,
     searchViewOpen,
     settingsOpen,
