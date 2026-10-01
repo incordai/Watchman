@@ -1,0 +1,392 @@
+//! One method registry and one dispatcher for every way into Watchman.
+//!
+//! The CLI's loopback socket today, and the WebSocket and the desktop window
+//! later, all hand a request line to [`dispatch`]; a method is registered once
+//! and is reachable from each of them. A method has a dotted name, a one-line
+//! summary, and typed params whose unknown fields are refused, never ignored.
+
+use std::collections::BTreeMap;
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::session_store::SessionStore;
+
+/// Largest request line accepted, in bytes.
+pub const MAX_REQUEST_BYTES: usize = 1024 * 1024;
+/// Longest request id accepted.
+pub const MAX_ID_CHARS: usize = 128;
+
+/// A closed list a client can branch on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorCode {
+    Unauthorized,
+    InvalidRequest,
+    MethodNotFound,
+    InvalidParams,
+    TooLarge,
+    Busy,
+    Unavailable,
+    NotFound,
+    Internal,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RpcError {
+    pub code: ErrorCode,
+    pub message: String,
+}
+
+impl RpcError {
+    pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+}
+
+/// What a running Watchman says about itself in `runtime.status`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeInfo {
+    pub runtime_id: String,
+    pub pid: u32,
+    pub version: String,
+    pub started_at: u64,
+}
+
+/// What methods may reach. The desktop app backs it with its managed state;
+/// a test, or later a server without a window, backs it with its own.
+pub trait Host: Send + Sync {
+    fn runtime(&self) -> &RuntimeInfo;
+    fn session_store(&self) -> Result<&SessionStore, RpcError>;
+}
+
+type Handler = Box<dyn Fn(&dyn Host, Value) -> Result<Value, RpcError> + Send + Sync>;
+
+pub struct Method {
+    pub name: &'static str,
+    pub summary: &'static str,
+    handler: Handler,
+}
+
+/// A method taking params `P` and returning `R`. Params are decoded strictly:
+/// a missing field, a wrong type or an unknown field is `invalid_params`.
+pub fn method<P, R>(
+    name: &'static str,
+    summary: &'static str,
+    run: fn(&dyn Host, P) -> Result<R, RpcError>,
+) -> Method
+where
+    P: DeserializeOwned + 'static,
+    R: Serialize + 'static,
+{
+    Method {
+        name,
+        summary,
+        handler: Box::new(move |host, params| {
+            let params: P = serde_json::from_value(params)
+                .map_err(|e| RpcError::new(ErrorCode::InvalidParams, e.to_string()))?;
+            let result = run(host, params)?;
+            serde_json::to_value(result)
+                .map_err(|e| RpcError::new(ErrorCode::Internal, e.to_string()))
+        }),
+    }
+}
+
+/// Params of a method that takes none: `{}` or absent, nothing else.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NoParams {}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MethodInfo {
+    pub name: String,
+    pub summary: String,
+}
+
+const METHODS_LIST: &str = "runtime.methods";
+
+pub struct Registry {
+    methods: BTreeMap<&'static str, Method>,
+}
+
+impl Registry {
+    /// Refuses a duplicate name, and the name `runtime.methods`, which the
+    /// registry answers itself.
+    pub fn new(methods: Vec<Method>) -> Result<Self, String> {
+        let mut map = BTreeMap::new();
+        for method in methods {
+            if method.name == METHODS_LIST {
+                return Err(format!("{METHODS_LIST} is answered by the registry itself"));
+            }
+            let name = method.name;
+            if map.insert(name, method).is_some() {
+                return Err(format!("duplicate method: {name}"));
+            }
+        }
+        Ok(Self { methods: map })
+    }
+
+    pub fn list(&self) -> Vec<MethodInfo> {
+        let mut all: Vec<MethodInfo> = self
+            .methods
+            .values()
+            .map(|m| MethodInfo {
+                name: m.name.to_string(),
+                summary: m.summary.to_string(),
+            })
+            .collect();
+        all.push(MethodInfo {
+            name: METHODS_LIST.to_string(),
+            summary: "Every method this Watchman serves, with a one-line summary.".to_string(),
+        });
+        all.sort_by(|a, b| a.name.cmp(&b.name));
+        all
+    }
+
+    pub fn call(&self, host: &dyn Host, name: &str, params: Value) -> Result<Value, RpcError> {
+        if name == METHODS_LIST {
+            let _: NoParams = serde_json::from_value(params)
+                .map_err(|e| RpcError::new(ErrorCode::InvalidParams, e.to_string()))?;
+            return serde_json::to_value(self.list())
+                .map_err(|e| RpcError::new(ErrorCode::Internal, e.to_string()));
+        }
+        let method = self
+            .methods
+            .get(name)
+            .ok_or_else(|| RpcError::new(ErrorCode::MethodNotFound, format!("no method {name}")))?;
+        (method.handler)(host, params)
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Request {
+    id: String,
+    token: String,
+    method: String,
+    #[serde(default)]
+    params: Option<Value>,
+}
+
+/// The response for request `id`, carrying the runtime id so a client can tell
+/// it is still talking to the Watchman it found.
+pub fn response(id: &str, runtime_id: &str, outcome: Result<Value, RpcError>) -> Value {
+    match outcome {
+        Ok(result) => {
+            json!({"id": id, "ok": true, "result": result, "meta": {"runtimeId": runtime_id}})
+        }
+        Err(error) => json!({
+            "id": id,
+            "ok": false,
+            "error": {"code": error.code, "message": error.message},
+            "meta": {"runtimeId": runtime_id},
+        }),
+    }
+}
+
+/// Compares in time that depends only on the lengths, so a caller can't find
+/// the token a byte at a time.
+pub fn same_token(given: &str, expected: &str) -> bool {
+    let (a, b) = (given.as_bytes(), expected.as_bytes());
+    if a.len() != b.len() || b.is_empty() {
+        return false;
+    }
+    a.iter().zip(b).fold(0u8, |diff, (x, y)| diff | (x ^ y)) == 0
+}
+
+/// One request line in, one response out. Never panics on input.
+pub fn dispatch(line: &str, token: &str, registry: &Registry, host: &dyn Host) -> Value {
+    let runtime_id = host.runtime().runtime_id.clone();
+    if line.len() > MAX_REQUEST_BYTES {
+        let error = RpcError::new(
+            ErrorCode::TooLarge,
+            format!("a request is at most {MAX_REQUEST_BYTES} bytes"),
+        );
+        return response("", &runtime_id, Err(error));
+    }
+    let request: Request = match serde_json::from_str(line) {
+        Ok(request) => request,
+        Err(e) => {
+            // The id, when the line has one, so the client can match the reply.
+            let id = serde_json::from_str::<Value>(line)
+                .ok()
+                .and_then(|v| v.get("id").and_then(Value::as_str).map(str::to_string))
+                .filter(|id| id.chars().count() <= MAX_ID_CHARS)
+                .unwrap_or_default();
+            return response(
+                &id,
+                &runtime_id,
+                Err(RpcError::new(ErrorCode::InvalidRequest, e.to_string())),
+            );
+        }
+    };
+    if request.id.is_empty() || request.id.chars().count() > MAX_ID_CHARS {
+        let error = RpcError::new(
+            ErrorCode::InvalidRequest,
+            format!("id must be 1 to {MAX_ID_CHARS} characters"),
+        );
+        return response("", &runtime_id, Err(error));
+    }
+    if !same_token(&request.token, token) {
+        let error = RpcError::new(ErrorCode::Unauthorized, "unknown or missing token");
+        return response(&request.id, &runtime_id, Err(error));
+    }
+    let params = request.params.unwrap_or_else(|| json!({}));
+    let outcome = registry.call(host, &request.method, params);
+    response(&request.id, &runtime_id, outcome)
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    pub(crate) struct TestHost {
+        pub info: RuntimeInfo,
+        pub store: Option<SessionStore>,
+    }
+
+    impl TestHost {
+        pub(crate) fn new() -> Self {
+            Self {
+                info: RuntimeInfo {
+                    runtime_id: "rt-test".into(),
+                    pid: 1234,
+                    version: "0.0.0-test".into(),
+                    started_at: 1,
+                },
+                store: Some(SessionStore::open_in_memory().unwrap()),
+            }
+        }
+    }
+
+    impl Host for TestHost {
+        fn runtime(&self) -> &RuntimeInfo {
+            &self.info
+        }
+        fn session_store(&self) -> Result<&SessionStore, RpcError> {
+            self.store
+                .as_ref()
+                .ok_or_else(|| RpcError::new(ErrorCode::Unavailable, "no session store"))
+        }
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Echo {
+        text: String,
+    }
+
+    fn registry() -> Registry {
+        Registry::new(vec![method("test.echo", "Echoes text.", |_, p: Echo| {
+            Ok(p.text)
+        })])
+        .unwrap()
+    }
+
+    fn call(line: &str) -> Value {
+        dispatch(line, "secret", &registry(), &TestHost::new())
+    }
+
+    #[test]
+    fn refuses_a_duplicate_method_name() {
+        let twice = vec![
+            method("a.b", "", |_, _: NoParams| Ok(())),
+            method("a.b", "", |_, _: NoParams| Ok(())),
+        ];
+        assert_eq!(Registry::new(twice).err().unwrap(), "duplicate method: a.b");
+        let reserved = vec![method(METHODS_LIST, "", |_, _: NoParams| Ok(()))];
+        assert!(Registry::new(reserved).is_err());
+    }
+
+    #[test]
+    fn answers_with_the_result_and_the_runtime_id() {
+        let reply =
+            call(r#"{"id":"1","token":"secret","method":"test.echo","params":{"text":"hi"}}"#);
+        assert_eq!(
+            reply,
+            json!({"id":"1","ok":true,"result":"hi","meta":{"runtimeId":"rt-test"}})
+        );
+    }
+
+    #[test]
+    fn refuses_a_wrong_token_without_running_the_method() {
+        for token in ["", "secre", "secreT", "secret!"] {
+            let line = json!({"id":"1","token":token,"method":"test.echo","params":{"text":"hi"}})
+                .to_string();
+            let reply = call(&line);
+            assert_eq!(reply["ok"], false);
+            assert_eq!(reply["error"]["code"], "unauthorized");
+            assert!(reply.get("result").is_none());
+        }
+        assert!(!same_token("", ""), "an empty expected token admits no one");
+    }
+
+    #[test]
+    fn says_which_part_of_the_request_is_wrong() {
+        let cases = [
+            ("not json", "invalid_request"),
+            (r#"{"id":"1","token":"secret"}"#, "invalid_request"),
+            (
+                r#"{"id":"","token":"secret","method":"test.echo"}"#,
+                "invalid_request",
+            ),
+            (
+                r#"{"id":"1","token":"secret","method":"test.echo","extra":1}"#,
+                "invalid_request",
+            ),
+            (
+                r#"{"id":"1","token":"secret","method":"nope.nope"}"#,
+                "method_not_found",
+            ),
+            (
+                r#"{"id":"1","token":"secret","method":"test.echo"}"#,
+                "invalid_params",
+            ),
+            (
+                r#"{"id":"1","token":"secret","method":"test.echo","params":{"text":"a","more":1}}"#,
+                "invalid_params",
+            ),
+            (
+                r#"{"id":"1","token":"secret","method":"test.echo","params":{"text":5}}"#,
+                "invalid_params",
+            ),
+        ];
+        for (line, code) in cases {
+            let reply = call(line);
+            assert_eq!(reply["ok"], false, "{line}");
+            assert_eq!(reply["error"]["code"], code, "{line}");
+        }
+        let long_id = "x".repeat(MAX_ID_CHARS + 1);
+        let reply = call(&json!({"id":long_id,"token":"secret","method":"test.echo"}).to_string());
+        assert_eq!(reply["error"]["code"], "invalid_request");
+        // A malformed request still carries its id back when it had one.
+        let reply = call(r#"{"id":"7","token":"secret","method":"test.echo","bad":true}"#);
+        assert_eq!(reply["id"], "7");
+    }
+
+    #[test]
+    fn refuses_an_oversized_request() {
+        let line = "x".repeat(MAX_REQUEST_BYTES + 1);
+        assert_eq!(call(&line)["error"]["code"], "too_large");
+    }
+
+    #[test]
+    fn lists_every_method_including_itself() {
+        let reply = call(r#"{"id":"1","token":"secret","method":"runtime.methods"}"#);
+        let names: Vec<&str> = reply["result"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["runtime.methods", "test.echo"]);
+        let reply =
+            call(r#"{"id":"1","token":"secret","method":"runtime.methods","params":{"x":1}}"#);
+        assert_eq!(reply["error"]["code"], "invalid_params");
+    }
+}

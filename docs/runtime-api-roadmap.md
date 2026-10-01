@@ -1,0 +1,187 @@
+# Watchman runtime API: CLI, WebSocket and cloud server
+
+Status: **steps 1 and 2 built and tested** (2026-09-30); step 3 next. Owner
+decisions were taken on 2026-09-30 (see "Decisions").
+
+## Goal
+
+One API that the desktop app, a command-line client and a cloud server all
+speak, so Watchman can run on a server and be driven from a terminal, a
+browser or a phone, with the same code as the desktop app.
+
+## Where we start (measured 2026-09-30)
+
+- The React front end calls Tauri directly in **286** places across 60 files;
+  only about 22% go through `src/platform/tauri/`. There is no transport
+  interface yet.
+- The Rust side registers **272** commands (`lib.rs` `invoke_handler`). Most
+  are logic behind `State<…>`; the process hosts (`pty.rs`, `harness.rs`)
+  push output to the window with `app.emit`.
+- The agent engine (agent drivers in `src/integrations/harness`, the
+  Orchestrator, Research, the automation scheduler) is TypeScript running in
+  the window, reading its settings from `localStorage`.
+- `watchman control` / `watchman app` already exist (`control_cli.rs`) but
+  only reach a running window: the request is executed by the webview
+  (`control.rs` → `watchman-control-request` → `App.tsx`).
+- There is no headless or server mode.
+
+## Design (copied from Orca where it is sound)
+
+Orca (an Electron app with the same goals) keeps **one method registry, one
+dispatcher and thin transports**: in-app IPC, a local socket for its CLI and
+a WebSocket for remote clients all call the same methods. A method is added
+once and is reachable everywhere. Watchman does the same, in Rust.
+
+### Methods
+
+- A method has a dotted name (`notes.list`, `sessions.get`), a one-line
+  summary, and typed params; unknown fields are refused, never ignored.
+- Registry construction refuses a duplicate name.
+- `runtime.methods` lists every method, so clients discover rather than
+  guess.
+
+### Envelope
+
+Request (one JSON object):
+
+```json
+{"id": "…", "token": "…", "method": "notes.list", "params": {}}
+```
+
+Response:
+
+```json
+{"id": "…", "ok": true, "result": …, "meta": {"runtimeId": "…"}}
+{"id": "…", "ok": false, "error": {"code": "invalid_params", "message": "…"}, "meta": {"runtimeId": "…"}}
+```
+
+Error codes are a closed list a client can branch on: `unauthorized`,
+`invalid_request`, `method_not_found`, `invalid_params`, `too_large`,
+`busy`, `unavailable`, `not_found`, `internal`.
+
+Every response carries the runtime id. The CLI aborts if it changes between
+discovery and reply, so it never talks to a restarted or different Watchman
+without knowing.
+
+### Local transport and discovery (step 1)
+
+- The app listens on loopback only, on a random port.
+- It writes `runtime.json` in its app-data folder:
+  `{schema, runtimeId, pid, endpoint, token, startedAt, version}`. The file
+  is written to a temp file and renamed, readable by the owner only
+  (`0600` on Unix; on Windows the per-user app-data folder's ACL).
+- On exit it removes the file only if the file is still its own (same
+  `runtimeId`), so a second instance's file is never deleted.
+- The token is checked in constant time. (Orca compares with `!==`.)
+- Limits: 1 MiB per request, socket timeouts, a bounded worker pool. When
+  the pool is full the client gets `busy` — the connection is never dropped
+  silently. (Watchman's `control.rs` drops on a full queue today.)
+
+### CLI (step 2)
+
+`watchman-cli <command>` — a second, console binary built from the same
+crate. The app is a windowed program on Windows, so a terminal would neither
+wait for it nor show its output or exit code; a console binary does both.
+Packaging it next to the app in the installers is still to do.
+
+- `watchman status` — `running` / `not_running` / `stale` (file left by a
+  process that is gone). Exit code: 0 running, 3 not running or stale, 1 error.
+  The code is the same with or without `--json`. (Orca's `status --json`
+  exits 0 when the app is not running.)
+- `watchman methods` — what this Watchman serves.
+- `watchman call <method> [--params JSON | --params-file FILE | --params-file -]`.
+- Output is one JSON line (the envelope). Exit code 0 only when `ok`.
+- The CLI never starts the app. A later `watchman open` will.
+- The existing `watchman control …` and `watchman app …` stay as they are
+  until their actions are methods here.
+
+### WebSocket (step 3)
+
+- The same dispatcher behind a WebSocket, so remote clients, the web UI and
+  later the phone call the same methods.
+- Streaming methods (subscriptions) for terminal output, agent output and
+  run state; a client re-subscribes after reconnecting and gets a fresh
+  snapshot.
+- Loopback by default; reachable from the network only through
+  `watchman serve`.
+- Each device gets its own revocable token. Remote access goes through TLS
+  at a reverse proxy (Caddy or similar).
+- A pairing credential is never written to stdout or a log.
+
+### `watchman serve` (step 4)
+
+- The same binary started with no visible window; the hidden window still
+  runs the TypeScript engine, so every feature works on day one. On a Linux
+  server it runs under Xvfb (Orca's server needs a display too).
+- Prints one `{"event":"watchman_server_ready", "schemaVersion":1, …}` line
+  when it is listening.
+- systemd notes: exit code for "another instance owns this profile",
+  `KillMode=mixed`.
+
+### Web client (step 5)
+
+- The same React app built for the browser; it serves phones too.
+- `src/platform/` becomes an interface with two implementations, Tauri and
+  WebSocket. The 286 direct calls move behind it area by area.
+- A feature the WebSocket build lacks shows an error card. No silent
+  fallback that returns empty data (Orca's web client has one; its own notes
+  call it a pitfall).
+
+### Engine out of the window (step 6)
+
+- Settings move from `localStorage` to the backend.
+- The automation scheduler (`App.tsx` effect) and the Orchestrator host
+  (React closures) move out of `App.tsx`.
+- The TypeScript engine then runs in Node on the server, and `serve` no
+  longer needs a hidden window or Xvfb.
+
+### Mobile and computer use (step 7)
+
+- The phone uses the web client with a method allowlist (`forbidden` for the
+  rest).
+- A relay only if the phone must reach a server it cannot connect to.
+- Incode's computer use (`incode --desktop-mcp`) gets its Linux/Xvfb backend
+  (incord-code roadmap B1 phase D), so agents on the server get a screen.
+
+## Decisions (owner, 2026-09-30)
+
+1. The cloud server starts as the hidden-window `serve` (step 4) while step 6
+   moves the engine out underneath it.
+2. Remote access: TLS at a reverse proxy plus per-device tokens. Orca-style
+   end-to-end encryption with QR pairing waits until a relay exists.
+3. Everything is built and committed locally; nothing goes to GitHub unless
+   the owner says so.
+
+## Steps and tests
+
+| Step | What | Tests | Status |
+|---|---|---|---|
+| 1 | Method registry, dispatcher, loopback server, discovery file | Registry (duplicates, unknown method, unknown fields), dispatcher envelopes, server (bad token, oversize, busy, silent client, runtime id), discovery (atomic write, owner-only removal, stale pid) | **done** — `src-tauri/src/runtime/` |
+| 2 | `watchman-cli status / methods / call` | Not running, stale, running, runtime id change, wrong token, non-loopback refusal, exit codes, end-to-end against a live server, and the real binary run as a process | **done** — `src-tauri/src/bin/watchman-cli.rs` |
+| 3 | WebSocket transport + subscriptions | Same methods over WS; reconnect resubscribe; token revocation closes sockets | planned |
+| 4 | `watchman serve` | Ready line; Linux under Xvfb in WSL; refuses a second instance | planned |
+| 5 | Web client + platform interface | Each area's calls through the interface; no-fallback check | planned |
+| 6 | Engine out of the window | Settings store; scheduler and Orchestrator outside React | planned |
+| 7 | Mobile, computer use on Linux | Allowlist; Xvfb desktop tools | planned |
+
+## First methods (step 1)
+
+Read-only to start, each backed by the Rust stores the app already uses:
+
+- `runtime.status`, `runtime.methods`
+- `notes.list`, `notes.get`
+- `sessions.list` (by project folder), `sessions.get`
+
+Writes, terminals, worktrees and the Orchestrator follow once the transport
+is proven.
+
+## Open items found while building steps 1–2
+
+- `watchman-cli` is not yet bundled into the installers (Tauri
+  `externalBin`); until it is, it exists only in a build tree.
+- The app-data folder the CLI works out matches the app's on Windows
+  (`%APPDATA%\ai.incord.watchman`, checked against the real `watchman.db`).
+  The macOS and Linux paths follow Tauri's rules but have not been run on
+  those systems; CI covers them.
+- `sessions.list` returns only sessions with a user message, as the sidebar
+  does (`session_store.rs` `list_by_project`); `sessions.get` reaches any.

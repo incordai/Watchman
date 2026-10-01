@@ -1,0 +1,229 @@
+//! Watchman's runtime API: one method registry, reachable from the CLI today
+//! and from a WebSocket and the cloud server later. The plan is in
+//! `docs/runtime-api-roadmap.md`.
+
+pub mod cli;
+pub mod client;
+pub mod discovery;
+mod methods;
+pub mod rpc;
+mod server;
+
+use std::net::TcpListener;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use tauri::{AppHandle, Manager};
+
+use crate::session_store::SessionStore;
+use rpc::{ErrorCode, Host, Registry, RpcError, RuntimeInfo};
+
+/// What the app keeps to clean up after itself on exit.
+pub struct Runtime {
+    pub info: RuntimeInfo,
+    data_dir: PathBuf,
+}
+
+struct AppHost {
+    app: AppHandle,
+    info: RuntimeInfo,
+}
+
+impl Host for AppHost {
+    fn runtime(&self) -> &RuntimeInfo {
+        &self.info
+    }
+    fn session_store(&self) -> Result<&SessionStore, RpcError> {
+        self.app
+            .try_state::<SessionStore>()
+            .map(|state| state.inner())
+            .ok_or_else(|| RpcError::new(ErrorCode::Unavailable, "the session store is not open"))
+    }
+}
+
+fn now_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// 244 random bits, as `control.rs` makes its tokens.
+fn new_token() -> String {
+    format!(
+        "{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    )
+}
+
+/// Starts listening on loopback and publishes `runtime.json` in app data.
+pub fn start(app: &AppHandle) -> Result<(), String> {
+    let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let info = RuntimeInfo {
+        runtime_id: uuid::Uuid::new_v4().to_string(),
+        pid: std::process::id(),
+        version: app.package_info().version.to_string(),
+        started_at: now_millis(),
+    };
+    let host = AppHost {
+        app: app.clone(),
+        info: info.clone(),
+    };
+    launch(&data_dir, Box::new(host))?;
+    app.manage(Runtime { info, data_dir });
+    Ok(())
+}
+
+/// Serves `host` on a fresh loopback port and publishes it in `data_dir`.
+fn launch(data_dir: &std::path::Path, host: Box<dyn Host>) -> Result<String, String> {
+    let info = host.runtime().clone();
+    let token = new_token();
+    let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
+    let shared = Arc::new(server::Shared {
+        registry: Registry::new(methods::all())?,
+        host,
+        token: token.clone(),
+    });
+    let addr = server::serve(listener, shared).map_err(|e| e.to_string())?;
+    let endpoint = addr.to_string();
+    discovery::write(
+        data_dir,
+        &discovery::Discovery {
+            schema: discovery::SCHEMA,
+            runtime_id: info.runtime_id,
+            pid: info.pid,
+            endpoint: endpoint.clone(),
+            token,
+            started_at: info.started_at,
+            version: info.version,
+        },
+    )?;
+    Ok(endpoint)
+}
+
+/// Removes `runtime.json` on exit, if it is still this runtime's.
+pub fn stop(app: &AppHandle) {
+    if let Some(runtime) = app.try_state::<Runtime>() {
+        if let Err(e) = discovery::remove_if_owned(&runtime.data_dir, &runtime.info.runtime_id) {
+            eprintln!("[runtime] couldn't remove the runtime file: {e}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rpc::tests::TestHost;
+    use super::*;
+    use serde_json::Value;
+
+    fn run_cli(args: &[&str], dir: &std::path::Path) -> (i32, Value) {
+        let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+        let mut out = Vec::new();
+        let code = cli::run(&args, Some(dir), &mut out);
+        (code, serde_json::from_slice(&out).unwrap())
+    }
+
+    /// A runtime serving a test store, published in a fresh folder. Its pid is
+    /// this test process, so the CLI sees it as running.
+    fn live(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("watchman-runtime-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut host = TestHost::new();
+        host.info.pid = std::process::id();
+        launch(&dir, Box::new(host)).unwrap();
+        dir
+    }
+
+    #[test]
+    fn the_cli_reaches_a_live_runtime_end_to_end() {
+        let dir = live("e2e");
+        let (code, out) = run_cli(&["status"], &dir);
+        assert_eq!(code, cli::EXIT_OK, "{out}");
+        assert_eq!(out["result"]["status"], "running");
+        assert!(!out
+            .to_string()
+            .contains(&discovery::read(&dir).unwrap().unwrap().token));
+
+        let (code, out) = run_cli(&["methods"], &dir);
+        assert_eq!(code, cli::EXIT_OK, "{out}");
+        let names: Vec<&str> = out["result"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["name"].as_str().unwrap())
+            .collect();
+        assert!(
+            names.contains(&"notes.list") && names.contains(&"runtime.methods"),
+            "{names:?}"
+        );
+
+        let (code, out) = run_cli(&["call", "runtime.status"], &dir);
+        assert_eq!(code, cli::EXIT_OK);
+        assert_eq!(out["result"]["runtimeId"], "rt-test");
+
+        let (code, out) = run_cli(&["call", "notes.list", "--request-id", "req-1"], &dir);
+        assert_eq!(code, cli::EXIT_OK, "{out}");
+        assert_eq!(out["id"], "req-1");
+        assert_eq!(out["result"], serde_json::json!([]));
+
+        let (code, out) = run_cli(
+            &["call", "notes.get", "--params", r#"{"id":"missing"}"#],
+            &dir,
+        );
+        assert_eq!(code, cli::EXIT_FAILED);
+        assert_eq!(out["error"]["code"], "not_found");
+
+        let (code, out) = run_cli(&["call", "no.such"], &dir);
+        assert_eq!(code, cli::EXIT_FAILED);
+        assert_eq!(out["error"]["code"], "method_not_found");
+    }
+
+    /// Holds a live runtime for 20 s in the folder named by
+    /// WATCHMAN_RUNTIME_CHECK_DIR, so the real `watchman-cli` binary can be
+    /// run against it from a shell.
+    #[test]
+    #[ignore = "a helper for checking the real CLI binary by hand"]
+    fn hold_a_live_runtime() {
+        let Some(dir) = std::env::var_os("WATCHMAN_RUNTIME_CHECK_DIR") else {
+            return;
+        };
+        let dir = PathBuf::from(dir);
+        let mut host = TestHost::new();
+        host.info.pid = std::process::id();
+        launch(&dir, Box::new(host)).unwrap();
+        println!("RUNTIME_READY");
+        std::thread::sleep(std::time::Duration::from_secs(20));
+    }
+
+    #[test]
+    fn the_cli_notices_a_different_runtime_answering() {
+        let dir = live("restarted");
+        // A runtime file that names another runtime id at the same endpoint,
+        // as after a restart that reused the port.
+        let mut found = discovery::read(&dir).unwrap().unwrap();
+        found.runtime_id = "rt-before-restart".into();
+        let error = client::call(&found, "x", "runtime.status", serde_json::json!({})).unwrap_err();
+        assert!(error.contains("different Watchman"), "{error}");
+    }
+
+    #[test]
+    fn a_wrong_token_in_the_file_is_refused_by_the_runtime() {
+        let dir = live("bad-token");
+        let mut found = discovery::read(&dir).unwrap().unwrap();
+        found.token = "guessed".into();
+        let reply = client::call(&found, "x", "runtime.status", serde_json::json!({})).unwrap();
+        assert_eq!(reply["error"]["code"], "unauthorized");
+    }
+
+    #[test]
+    fn the_client_never_sends_the_token_off_this_machine() {
+        let dir = live("loopback-only");
+        let mut found = discovery::read(&dir).unwrap().unwrap();
+        found.endpoint = "192.0.2.1:80".into();
+        let error = client::call(&found, "x", "runtime.status", serde_json::json!({})).unwrap_err();
+        assert!(error.contains("non-loopback"), "{error}");
+    }
+}

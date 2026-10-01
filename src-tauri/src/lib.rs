@@ -38,6 +38,7 @@ mod quick_composer;
 mod rate_limits;
 mod reaper;
 mod reminders;
+pub mod runtime;
 mod search;
 mod session_store;
 mod skills;
@@ -242,6 +243,11 @@ pub fn run() {
             control::init(app.handle())?;
             reminders::init(app.handle());
             checkpoint::init(app.handle())?;
+            // The CLI's way in. Watchman works without it, so a failure to
+            // listen is reported, not fatal.
+            if let Err(e) = runtime::start(app.handle()) {
+                eprintln!("[runtime] the CLI can't reach this Watchman: {e}");
+            }
             menu::install(app.handle())?;
             #[cfg(target_os = "windows")]
             tray::install(app.handle())?;
@@ -603,6 +609,7 @@ pub fn run() {
         }
         tauri::RunEvent::Exit => {
             reap_harness_children(handle);
+            runtime::stop(handle);
         }
         _ => {}
     });

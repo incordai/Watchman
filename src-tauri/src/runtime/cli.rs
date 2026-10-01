@@ -1,0 +1,302 @@
+//! `watchman-cli`: talk to the running Watchman from a terminal or a script.
+//!
+//! Output is one JSON line. Exit codes are the same with or without anything
+//! else on the line: 0 ok, 1 the call failed, 2 a usage mistake, 3 Watchman
+//! is not running (or left a stale runtime file).
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use serde_json::{json, Value};
+
+use super::client::{self, Status};
+use super::discovery;
+use super::rpc::MAX_ID_CHARS;
+
+pub const EXIT_OK: i32 = 0;
+pub const EXIT_FAILED: i32 = 1;
+pub const EXIT_USAGE: i32 = 2;
+pub const EXIT_NOT_RUNNING: i32 = 3;
+
+const USAGE: &str = "Watchman CLI: talk to the running Watchman.
+
+Usage:
+  watchman-cli status
+      Whether Watchman is running: \"running\", \"not_running\" or \"stale\".
+  watchman-cli methods
+      Every method this Watchman serves.
+  watchman-cli call METHOD [--params JSON | --params-file FILE|-] [--request-id ID]
+      Call one method. Params are a JSON object; --params-file - reads stdin.
+
+Output is one JSON line. Exit codes: 0 ok, 1 the call failed, 2 usage,
+3 Watchman is not running.
+
+Watchman is found through runtime.json in its app-data folder; set
+WATCHMAN_DATA_DIR to look elsewhere.";
+
+/// The CLI with its output going to `out`; `dir` overrides the app-data
+/// folder (tests), otherwise it is worked out as the app does.
+pub fn run(args: &[String], dir: Option<&Path>, out: &mut dyn Write) -> i32 {
+    let dir: PathBuf = match dir
+        .map(Path::to_path_buf)
+        .or_else(discovery::default_data_dir)
+    {
+        Some(dir) => dir,
+        None => {
+            return emit(
+                out,
+                EXIT_FAILED,
+                failure("couldn't work out Watchman's app-data folder; set WATCHMAN_DATA_DIR"),
+            )
+        }
+    };
+    match args.first().map(String::as_str) {
+        None | Some("help" | "--help" | "-h") => {
+            let _ = writeln!(out, "{USAGE}");
+            if args.is_empty() {
+                EXIT_USAGE
+            } else {
+                EXIT_OK
+            }
+        }
+        Some("status") if args.len() == 1 => status(&dir, out),
+        Some("methods") if args.len() == 1 => call(&dir, "runtime.methods", json!({}), None, out),
+        Some("call") => match parse_call(&args[1..]) {
+            Ok((method, params, id)) => call(&dir, &method, params, id, out),
+            Err(e) => emit(out, EXIT_USAGE, failure(&e)),
+        },
+        Some(other) => emit(
+            out,
+            EXIT_USAGE,
+            failure(&format!("unknown command {other:?}; run watchman-cli help")),
+        ),
+    }
+}
+
+fn failure(message: &str) -> Value {
+    json!({"ok": false, "error": {"code": "cli", "message": message}})
+}
+
+fn emit(out: &mut dyn Write, code: i32, value: Value) -> i32 {
+    let _ = writeln!(out, "{value}");
+    code
+}
+
+fn running(dir: &Path, out: &mut dyn Write) -> Result<discovery::Discovery, i32> {
+    match client::status(dir) {
+        Ok(Status::Running(found)) => Ok(found),
+        Ok(Status::NotRunning) => Err(emit(
+            out,
+            EXIT_NOT_RUNNING,
+            failure("Watchman is not running"),
+        )),
+        Ok(Status::Stale(found)) => Err(emit(
+            out,
+            EXIT_NOT_RUNNING,
+            failure(&format!(
+                "Watchman is not running (process {} is gone)",
+                found.pid
+            )),
+        )),
+        Err(e) => Err(emit(out, EXIT_FAILED, failure(&e))),
+    }
+}
+
+fn status(dir: &Path, out: &mut dyn Write) -> i32 {
+    // Never the token: status output ends up in logs and transcripts.
+    match client::status(dir) {
+        Ok(Status::Running(d)) => emit(
+            out,
+            EXIT_OK,
+            json!({
+                "ok": true,
+                "result": {"status": "running", "runtimeId": d.runtime_id, "pid": d.pid,
+                           "version": d.version, "startedAt": d.started_at, "endpoint": d.endpoint},
+            }),
+        ),
+        Ok(Status::NotRunning) => emit(
+            out,
+            EXIT_NOT_RUNNING,
+            json!({"ok": true, "result": {"status": "not_running"}}),
+        ),
+        Ok(Status::Stale(d)) => emit(
+            out,
+            EXIT_NOT_RUNNING,
+            json!({
+                "ok": true,
+                "result": {"status": "stale", "runtimeId": d.runtime_id, "pid": d.pid},
+            }),
+        ),
+        Err(e) => emit(out, EXIT_FAILED, failure(&e)),
+    }
+}
+
+fn call(dir: &Path, method: &str, params: Value, id: Option<String>, out: &mut dyn Write) -> i32 {
+    let found = match running(dir, out) {
+        Ok(found) => found,
+        Err(code) => return code,
+    };
+    let id = id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    match client::call(&found, &id, method, params) {
+        Ok(reply) => {
+            let code = if reply["ok"] == true {
+                EXIT_OK
+            } else {
+                EXIT_FAILED
+            };
+            emit(out, code, reply)
+        }
+        // The outcome is unknown, so say which id to retry with.
+        Err(e) => emit(
+            out,
+            EXIT_FAILED,
+            json!({
+                "ok": false,
+                "error": {"code": "cli", "message": e},
+                "requestId": id,
+            }),
+        ),
+    }
+}
+
+fn parse_call(args: &[String]) -> Result<(String, Value, Option<String>), String> {
+    let mut iter = args.iter();
+    let method = iter.next().ok_or("call needs a METHOD")?.clone();
+    if method.starts_with('-') {
+        return Err("call needs a METHOD before its options".into());
+    }
+    let mut params: Option<Value> = None;
+    let mut id = None;
+    while let Some(arg) = iter.next() {
+        let mut value = || iter.next().cloned().ok_or(format!("{arg} needs a value"));
+        match arg.as_str() {
+            "--params" if params.is_none() => params = Some(parse_params(&value()?)?),
+            "--params-file" if params.is_none() => {
+                let source = value()?;
+                let text = if source == "-" {
+                    let mut text = String::new();
+                    std::io::Read::read_to_string(&mut std::io::stdin(), &mut text)
+                        .map_err(|e| format!("couldn't read stdin: {e}"))?;
+                    text
+                } else {
+                    std::fs::read_to_string(&source)
+                        .map_err(|e| format!("couldn't read {source}: {e}"))?
+                };
+                params = Some(parse_params(&text)?);
+            }
+            "--params" | "--params-file" => return Err("give params once".into()),
+            "--request-id" if id.is_none() => {
+                let given = value()?;
+                if given.is_empty() || given.chars().count() > MAX_ID_CHARS {
+                    return Err(format!(
+                        "--request-id must be 1 to {MAX_ID_CHARS} characters"
+                    ));
+                }
+                id = Some(given);
+            }
+            other => return Err(format!("unknown option {other:?}")),
+        }
+    }
+    Ok((method, params.unwrap_or_else(|| json!({})), id))
+}
+
+fn parse_params(text: &str) -> Result<Value, String> {
+    let value: Value =
+        serde_json::from_str(text).map_err(|e| format!("params are not JSON: {e}"))?;
+    if !value.is_object() {
+        return Err("params must be a JSON object".into());
+    }
+    Ok(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run_cli(args: &[&str], dir: &Path) -> (i32, Value) {
+        let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+        let mut out = Vec::new();
+        let code = run(&args, Some(dir), &mut out);
+        let text = String::from_utf8(out).unwrap();
+        let value = serde_json::from_str(text.trim()).unwrap_or(Value::String(text));
+        (code, value)
+    }
+
+    fn empty_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("watchman-cli-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn says_not_running_with_its_own_exit_code() {
+        let dir = empty_dir("not-running");
+        let (code, out) = run_cli(&["status"], &dir);
+        assert_eq!(code, EXIT_NOT_RUNNING);
+        assert_eq!(out["result"]["status"], "not_running");
+        let (code, out) = run_cli(&["call", "notes.list"], &dir);
+        assert_eq!(code, EXIT_NOT_RUNNING);
+        assert_eq!(out["ok"], false);
+    }
+
+    #[test]
+    fn calls_a_runtime_file_left_by_a_gone_process_stale() {
+        let dir = empty_dir("stale");
+        let mut child = std::process::Command::new(if cfg!(windows) { "cmd" } else { "true" })
+            .args(if cfg!(windows) {
+                &["/C", "exit"][..]
+            } else {
+                &[][..]
+            })
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        child.wait().unwrap();
+        discovery::write(
+            &dir,
+            &discovery::Discovery {
+                schema: discovery::SCHEMA,
+                runtime_id: "rt-gone".into(),
+                pid,
+                endpoint: "127.0.0.1:9".into(),
+                token: "never-printed".into(),
+                started_at: 1,
+                version: "1".into(),
+            },
+        )
+        .unwrap();
+        let (code, out) = run_cli(&["status"], &dir);
+        assert_eq!(code, EXIT_NOT_RUNNING);
+        assert_eq!(out["result"]["status"], "stale");
+        assert!(
+            !out.to_string().contains("never-printed"),
+            "status never prints the token"
+        );
+    }
+
+    #[test]
+    fn refuses_bad_usage_before_contacting_anything() {
+        let dir = empty_dir("usage");
+        for args in [
+            &["frobnicate"][..],
+            &["call"],
+            &["call", "--params", "{}"],
+            &["call", "a.b", "--params"],
+            &["call", "a.b", "--params", "[1]"],
+            &["call", "a.b", "--params", "not json"],
+            &["call", "a.b", "--params", "{}", "--params", "{}"],
+            &["call", "a.b", "--wat"],
+            &["status", "extra"],
+        ] {
+            let (code, out) = run_cli(args, &dir);
+            assert_eq!(code, EXIT_USAGE, "{args:?}");
+            assert_eq!(out["ok"], false, "{args:?}");
+        }
+        let long = "x".repeat(MAX_ID_CHARS + 1);
+        let (code, _) = run_cli(&["call", "a.b", "--request-id", &long], &dir);
+        assert_eq!(code, EXIT_USAGE);
+        assert_eq!(run_cli(&[], &dir).0, EXIT_USAGE);
+        assert_eq!(run_cli(&["help"], &dir).0, EXIT_OK);
+    }
+}

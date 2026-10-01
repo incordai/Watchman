@@ -268,7 +268,7 @@ fn remove_note_assets(app: &AppHandle, note_id: &str) -> Result<(), String> {
     }
 }
 
-fn list_notes(conn: &Connection) -> rusqlite::Result<Vec<Note>> {
+pub(crate) fn list_notes(conn: &Connection) -> rusqlite::Result<Vec<Note>> {
     let mut stmt = conn.prepare(
         "SELECT id, slug, title, body, source_session_id, source_cwd, tags_json,
                 created_at, updated_at
@@ -279,7 +279,7 @@ fn list_notes(conn: &Connection) -> rusqlite::Result<Vec<Note>> {
     rows.collect()
 }
 
-fn get_note(conn: &Connection, id: &str) -> rusqlite::Result<Option<Note>> {
+pub(crate) fn get_note(conn: &Connection, id: &str) -> rusqlite::Result<Option<Note>> {
     conn.query_row(
         "SELECT id, slug, title, body, source_session_id, source_cwd, tags_json,
                 created_at, updated_at
@@ -291,7 +291,7 @@ fn get_note(conn: &Connection, id: &str) -> rusqlite::Result<Option<Note>> {
     .optional()
 }
 
-fn upsert_note(conn: &Connection, note: &NoteUpsert) -> rusqlite::Result<Note> {
+pub(crate) fn upsert_note(conn: &Connection, note: &NoteUpsert) -> rusqlite::Result<Note> {
     let title = normalize_title(&note.title);
     let body = note.body.replace("\r\n", "\n").replace('\r', "\n");
     let tags = normalize_tags(&note.tags);
