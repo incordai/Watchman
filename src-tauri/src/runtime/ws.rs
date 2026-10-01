@@ -7,25 +7,39 @@
 //! Origin is refused at the handshake. (Every request still needs the token.)
 //! The web client, when it comes, will be served from an allowed origin.
 
+use std::io::ErrorKind;
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use serde::Deserialize;
+use serde_json::{json, Value};
 use tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tungstenite::http::StatusCode;
 use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{accept_hdr_with_config, Message};
 
-use super::rpc::{dispatch, response, ErrorCode, RpcError, MAX_REQUEST_BYTES};
+use super::rpc::{
+    dispatch, response, same_token, ErrorCode, RpcError, MAX_ID_CHARS, MAX_REQUEST_BYTES,
+};
 use super::server::Shared;
 
 /// Open connections at once; more are refused at the handshake.
 pub const MAX_CONNECTIONS: usize = 32;
+/// Subscriptions one connection may hold.
+pub const MAX_SUBSCRIPTIONS: usize = 8;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
-/// A connection that sends nothing for this long is closed.
+const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
+/// A connection with no subscription that sends nothing for this long is closed.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(600);
+/// How often a connection checks for events between reads.
+const POLL: Duration = Duration::from_millis(50);
+/// Events sent per subscription per poll, so one busy terminal can't starve
+/// the requests on the same connection.
+const EVENTS_PER_POLL: usize = 256;
 
 /// Counts a connection while it lives.
 struct Slot(Arc<AtomicUsize>);
@@ -90,35 +104,198 @@ fn connection(stream: TcpStream, shared: Arc<Shared>, over_capacity: bool, _slot
     let Ok(mut socket) = accept_hdr_with_config(stream, check, Some(config)) else {
         return;
     };
-    let _ = socket.get_ref().set_read_timeout(Some(IDLE_TIMEOUT));
+    // Short reads, so one thread both answers requests and passes on events.
+    let _ = socket.get_ref().set_read_timeout(Some(POLL));
+    let _ = socket.get_ref().set_write_timeout(Some(WRITE_TIMEOUT));
     let runtime_id = shared.host.runtime().runtime_id.clone();
+    let mut subscriptions: Vec<(String, Receiver<Value>)> = Vec::new();
+    let mut last_heard = Instant::now();
     loop {
         let reply = match socket.read() {
-            Ok(Message::Text(text)) => dispatch(
-                text.as_str(),
-                &shared.token,
-                &shared.registry,
-                shared.host.as_ref(),
-            ),
-            Ok(Message::Binary(_)) => response(
+            Ok(Message::Text(text)) => {
+                last_heard = Instant::now();
+                Some(handle_text(text.as_str(), &shared, &mut subscriptions))
+            }
+            Ok(Message::Binary(_)) => Some(response(
                 "",
                 &runtime_id,
                 Err(RpcError::new(
                     ErrorCode::InvalidRequest,
                     "send each request as a JSON text message",
                 )),
-            ),
+            )),
             // Pings are answered by the library as they are read.
-            Ok(Message::Ping(_) | Message::Pong(_) | Message::Frame(_)) => continue,
-            Ok(Message::Close(_)) | Err(_) => return,
+            Ok(Message::Ping(_) | Message::Pong(_) | Message::Frame(_)) => {
+                last_heard = Instant::now();
+                None
+            }
+            Err(tungstenite::Error::Io(e))
+                if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
+            {
+                None
+            }
+            Ok(Message::Close(_)) | Err(_) => break,
         };
-        if socket
-            .send(Message::Text(reply.to_string().into()))
-            .is_err()
-        {
-            return;
+        if let Some(reply) = reply {
+            if socket
+                .send(Message::Text(reply.to_string().into()))
+                .is_err()
+            {
+                break;
+            }
+        }
+        // A client that can't be written to is gone.
+        if deliver(&mut socket, &mut subscriptions).is_err() {
+            break;
+        }
+        if subscriptions.is_empty() && last_heard.elapsed() > IDLE_TIMEOUT {
+            break;
         }
     }
+    for (id, _) in &subscriptions {
+        shared.events.unsubscribe(id);
+    }
+}
+
+type Socket = tungstenite::WebSocket<TcpStream>;
+
+/// Passes queued events on; tells the client of a subscription the hub ended.
+fn deliver(
+    socket: &mut Socket,
+    subscriptions: &mut Vec<(String, Receiver<Value>)>,
+) -> Result<(), tungstenite::Error> {
+    let mut ended = Vec::new();
+    for (index, (id, rx)) in subscriptions.iter().enumerate() {
+        for _ in 0..EVENTS_PER_POLL {
+            match rx.try_recv() {
+                Ok(event) => socket.send(Message::Text(event.to_string().into()))?,
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    let notice = json!({
+                        "subscription": id, "event": "ended",
+                        "payload": {"reason": "too many events were queued; subscribe again"},
+                    });
+                    socket.send(Message::Text(notice.to_string().into()))?;
+                    ended.push(index);
+                    break;
+                }
+            }
+        }
+    }
+    for index in ended.into_iter().rev() {
+        subscriptions.remove(index);
+    }
+    Ok(())
+}
+
+/// A request: subscriptions are this connection's own business; every other
+/// method goes to the shared dispatcher.
+fn handle_text(
+    text: &str,
+    shared: &Shared,
+    subscriptions: &mut Vec<(String, Receiver<Value>)>,
+) -> Value {
+    let method = serde_json::from_str::<Value>(text)
+        .ok()
+        .and_then(|v| v.get("method").and_then(Value::as_str).map(str::to_string));
+    match method.as_deref() {
+        Some(name @ ("events.subscribe" | "events.unsubscribe")) => {
+            let runtime_id = &shared.host.runtime().runtime_id;
+            let (id, outcome) = subscription(name, text, shared, subscriptions);
+            response(&id, runtime_id, outcome)
+        }
+        _ => dispatch(text, &shared.token, &shared.registry, shared.host.as_ref()),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SubscriptionRequest {
+    id: String,
+    token: String,
+    #[allow(dead_code)]
+    method: String,
+    #[serde(default)]
+    params: Option<Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Subscribe {
+    topics: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Unsubscribe {
+    subscription: String,
+}
+
+fn subscription(
+    name: &str,
+    text: &str,
+    shared: &Shared,
+    subscriptions: &mut Vec<(String, Receiver<Value>)>,
+) -> (String, Result<Value, RpcError>) {
+    let invalid = |e: String| RpcError::new(ErrorCode::InvalidRequest, e);
+    let request: SubscriptionRequest = match serde_json::from_str(text) {
+        Ok(request) => request,
+        Err(e) => return (String::new(), Err(invalid(e.to_string()))),
+    };
+    if request.id.is_empty() || request.id.chars().count() > MAX_ID_CHARS {
+        let error = invalid(format!("id must be 1 to {MAX_ID_CHARS} characters"));
+        return (String::new(), Err(error));
+    }
+    let id = request.id;
+    if !same_token(&request.token, &shared.token) {
+        return (
+            id,
+            Err(RpcError::new(
+                ErrorCode::Unauthorized,
+                "unknown or missing token",
+            )),
+        );
+    }
+    let params = request.params.unwrap_or_else(|| json!({}));
+    let bad_params = |e: serde_json::Error| RpcError::new(ErrorCode::InvalidParams, e.to_string());
+    let outcome = if name == "events.subscribe" {
+        match serde_json::from_value::<Subscribe>(params) {
+            Err(e) => Err(bad_params(e)),
+            Ok(_) if subscriptions.len() >= MAX_SUBSCRIPTIONS => Err(RpcError::new(
+                ErrorCode::Busy,
+                format!("a connection holds at most {MAX_SUBSCRIPTIONS} subscriptions"),
+            )),
+            Ok(Subscribe { topics }) => match shared.events.subscribe(topics.clone()) {
+                Ok((subscription, rx)) => {
+                    subscriptions.push((subscription.clone(), rx));
+                    Ok(json!({"subscription": subscription, "topics": topics}))
+                }
+                Err(e) => Err(RpcError::new(ErrorCode::InvalidParams, e)),
+            },
+        }
+    } else {
+        match serde_json::from_value::<Unsubscribe>(params) {
+            Err(e) => Err(bad_params(e)),
+            Ok(Unsubscribe { subscription }) => {
+                // Only this connection's own subscriptions.
+                match subscriptions
+                    .iter()
+                    .position(|(own, _)| *own == subscription)
+                {
+                    Some(index) => {
+                        subscriptions.remove(index);
+                        shared.events.unsubscribe(&subscription);
+                        Ok(json!({"subscription": subscription}))
+                    }
+                    None => Err(RpcError::new(
+                        ErrorCode::NotFound,
+                        format!("no subscription {subscription} on this connection"),
+                    )),
+                }
+            }
+        }
+    };
+    (id, outcome)
 }
 
 #[cfg(test)]
@@ -134,13 +311,156 @@ mod tests {
     type Client = WebSocket<MaybeTlsStream<TcpStream>>;
 
     fn start() -> SocketAddr {
+        start_with_events().0
+    }
+
+    fn start_with_events() -> (SocketAddr, Arc<super::super::events::Hub>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let hub = Arc::new(super::super::events::Hub::default());
         let shared = Arc::new(Shared {
             registry: Registry::new(super::super::methods::all()).unwrap(),
             host: Box::new(TestHost::new()),
             token: "secret".into(),
+            events: hub.clone(),
         });
-        serve(listener, shared).unwrap()
+        (serve(listener, shared).unwrap(), hub)
+    }
+
+    fn subscribe(client: &mut Client, topics: &[&str]) -> Value {
+        ask(
+            client,
+            json!({"id": "s", "token": "secret", "method": "events.subscribe", "params": {"topics": topics}}),
+        )
+    }
+
+    fn next_text(client: &mut Client) -> Value {
+        match client.read().unwrap() {
+            Message::Text(text) => serde_json::from_str(text.as_str()).unwrap(),
+            other => panic!("expected text, got {other:?}"),
+        }
+    }
+
+    fn wait_until(what: &str, done: impl Fn() -> bool) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !done() {
+            assert!(std::time::Instant::now() < deadline, "timed out: {what}");
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn pushes_subscribed_events_between_answers() {
+        let (addr, hub) = start_with_events();
+        let mut client = open(addr);
+        let reply = subscribe(&mut client, &["terminal", "automations"]);
+        assert_eq!(reply["ok"], true, "{reply}");
+        let id = reply["result"]["subscription"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        hub.publish("pty-data", json!({"id": "t1", "data": "eA=="}));
+        hub.publish("watchman:reminders-changed", json!(null)); // not subscribed
+        hub.publish("watchman:automations-changed", json!(null));
+        let first = next_text(&mut client);
+        assert_eq!(
+            (first["event"].as_str(), first["seq"].as_u64()),
+            (Some("pty-data"), Some(1))
+        );
+        assert_eq!(first["subscription"], id.as_str());
+        let second = next_text(&mut client);
+        assert_eq!(second["event"], "watchman:automations-changed");
+        // Requests still answer while subscribed.
+        let reply = ask(
+            &mut client,
+            json!({"id": "q", "token": "secret", "method": "runtime.status"}),
+        );
+        assert_eq!(reply["id"], "q");
+        // Unsubscribed: nothing more arrives, and the hub forgets it.
+        let reply = ask(
+            &mut client,
+            json!({"id": "u", "token": "secret", "method": "events.unsubscribe", "params": {"subscription": id}}),
+        );
+        assert_eq!(reply["ok"], true, "{reply}");
+        assert_eq!(hub.subscriber_count(), 0);
+        let again = ask(
+            &mut client,
+            json!({"id": "u2", "token": "secret", "method": "events.unsubscribe", "params": {"subscription": id}}),
+        );
+        assert_eq!(again["error"]["code"], "not_found");
+    }
+
+    #[test]
+    fn refuses_a_subscription_without_the_token_or_with_a_bad_topic() {
+        let (addr, hub) = start_with_events();
+        let mut client = open(addr);
+        let reply = ask(
+            &mut client,
+            json!({"id": "a", "token": "wrong", "method": "events.subscribe", "params": {"topics": ["terminal"]}}),
+        );
+        assert_eq!(reply["error"]["code"], "unauthorized");
+        let reply = subscribe(&mut client, &["secrets"]);
+        assert_eq!(reply["error"]["code"], "invalid_params");
+        let reply = ask(
+            &mut client,
+            json!({"id": "b", "token": "secret", "method": "events.subscribe", "params": {"topics": ["terminal"], "x": 1}}),
+        );
+        assert_eq!(reply["error"]["code"], "invalid_params");
+        assert_eq!(hub.subscriber_count(), 0, "nothing was subscribed");
+    }
+
+    #[test]
+    fn a_connection_holds_a_bounded_number_of_subscriptions() {
+        let (addr, hub) = start_with_events();
+        let mut client = open(addr);
+        for _ in 0..MAX_SUBSCRIPTIONS {
+            assert_eq!(subscribe(&mut client, &["terminal"])["ok"], true);
+        }
+        let reply = subscribe(&mut client, &["terminal"]);
+        assert_eq!(reply["error"]["code"], "busy");
+        assert_eq!(hub.subscriber_count(), MAX_SUBSCRIPTIONS);
+    }
+
+    #[test]
+    fn tells_a_client_that_fell_behind_its_subscription_ended() {
+        let (addr, hub) = start_with_events();
+        let mut client = open(addr);
+        let id = subscribe(&mut client, &["terminal"])["result"]["subscription"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        // Faster than the connection drains: the queue fills and the
+        // subscription is ended.
+        for n in 0..super::super::events::QUEUE + 10 {
+            hub.publish("pty-data", json!({"n": n}));
+        }
+        assert_eq!(hub.subscriber_count(), 0);
+        let mut seen = 0;
+        loop {
+            let message = next_text(&mut client);
+            if message["event"] == "ended" {
+                assert_eq!(message["subscription"], id.as_str());
+                break;
+            }
+            seen += 1;
+        }
+        assert_eq!(
+            seen,
+            super::super::events::QUEUE,
+            "what was queued still arrives first"
+        );
+    }
+
+    #[test]
+    fn closing_the_connection_ends_its_subscriptions() {
+        let (addr, hub) = start_with_events();
+        let mut client = open(addr);
+        subscribe(&mut client, &["terminal"]);
+        subscribe(&mut client, &["reminders"]);
+        assert_eq!(hub.subscriber_count(), 2);
+        client.close(None).unwrap();
+        let _ = client.read();
+        drop(client);
+        wait_until("subscriptions released", || hub.subscriber_count() == 0);
     }
 
     fn open(addr: SocketAddr) -> Client {

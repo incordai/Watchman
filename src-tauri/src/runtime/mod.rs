@@ -5,6 +5,7 @@
 pub mod cli;
 pub mod client;
 pub mod discovery;
+pub mod events;
 mod methods;
 pub mod rpc;
 mod server;
@@ -72,14 +73,36 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
         app: app.clone(),
         info: info.clone(),
     };
-    launch(&data_dir, Box::new(host))?;
+    let hub = Arc::new(events::Hub::default());
+    forward_app_events(app, hub.clone());
+    launch(&data_dir, Box::new(host), hub)?;
     app.manage(Runtime { info, data_dir });
     Ok(())
 }
 
+/// Passes what the app emits to its window (terminal output, automation and
+/// reminder changes) on to WebSocket subscribers, unchanged.
+fn forward_app_events<R: tauri::Runtime>(app: &AppHandle<R>, hub: Arc<events::Hub>) {
+    use tauri::Listener;
+    for (_, names) in events::TOPICS {
+        for name in *names {
+            let hub = hub.clone();
+            app.listen_any(*name, move |event| {
+                let payload = serde_json::from_str(event.payload())
+                    .unwrap_or_else(|_| serde_json::Value::String(event.payload().to_string()));
+                hub.publish(name, payload);
+            });
+        }
+    }
+}
+
 /// Serves `host` over both transports on fresh loopback ports, and publishes
-/// them in `data_dir`. Both share one registry and one token.
-fn launch(data_dir: &std::path::Path, host: Box<dyn Host>) -> Result<(), String> {
+/// them in `data_dir`. Both share one registry, one token and one event hub.
+fn launch(
+    data_dir: &std::path::Path,
+    host: Box<dyn Host>,
+    hub: Arc<events::Hub>,
+) -> Result<(), String> {
     let info = host.runtime().clone();
     let token = new_token();
     let line = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
@@ -88,6 +111,7 @@ fn launch(data_dir: &std::path::Path, host: Box<dyn Host>) -> Result<(), String>
         registry: Registry::new(methods::all())?,
         host,
         token: token.clone(),
+        events: hub,
     });
     let endpoint = server::serve(line, shared.clone()).map_err(|e| e.to_string())?;
     let ws_endpoint = ws::serve(websocket, shared).map_err(|e| e.to_string())?;
@@ -131,13 +155,19 @@ mod tests {
     /// A runtime serving a test store, published in a fresh folder. Its pid is
     /// this test process, so the CLI sees it as running.
     fn live(name: &str) -> PathBuf {
+        live_with_events(name).0
+    }
+
+    /// As `live`, with the hub its subscribers listen on.
+    fn live_with_events(name: &str) -> (PathBuf, Arc<events::Hub>) {
         let dir =
             std::env::temp_dir().join(format!("watchman-runtime-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut host = TestHost::new();
         host.info.pid = std::process::id();
-        launch(&dir, Box::new(host)).unwrap();
-        dir
+        let hub = Arc::new(events::Hub::default());
+        launch(&dir, Box::new(host), hub.clone()).unwrap();
+        (dir, hub)
     }
 
     #[test]
@@ -196,9 +226,73 @@ mod tests {
         let dir = PathBuf::from(dir);
         let mut host = TestHost::new();
         host.info.pid = std::process::id();
-        launch(&dir, Box::new(host)).unwrap();
+        launch(&dir, Box::new(host), Arc::default()).unwrap();
         println!("RUNTIME_READY");
         std::thread::sleep(std::time::Duration::from_secs(20));
+    }
+
+    #[test]
+    fn what_the_app_emits_reaches_a_websocket_subscriber() {
+        use tauri::Emitter;
+        use tungstenite::Message;
+        let (dir, hub) = live_with_events("events-e2e");
+        let app = tauri::test::mock_app();
+        forward_app_events(app.handle(), hub);
+        let found = discovery::read(&dir).unwrap().unwrap();
+        let ws = found.ws_endpoint.clone().unwrap();
+        let (mut socket, _) = tungstenite::connect(format!("ws://{ws}/")).unwrap();
+        let mut ask = |request: Value| -> Value {
+            socket
+                .send(Message::Text(request.to_string().into()))
+                .unwrap();
+            let Message::Text(text) = socket.read().unwrap() else {
+                panic!("expected text")
+            };
+            serde_json::from_str(text.as_str()).unwrap()
+        };
+        let reply = ask(serde_json::json!({
+            "id": "s1", "token": found.token, "method": "events.subscribe",
+            "params": {"topics": ["terminal"]},
+        }));
+        assert_eq!(reply["ok"], true, "{reply}");
+        let subscription = reply["result"]["subscription"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        // Exactly as pty.rs emits a terminal's output to its window.
+        app.handle()
+            .emit(
+                "pty-data",
+                serde_json::json!({"id": "t1", "data": "aGVsbG8="}),
+            )
+            .unwrap();
+        app.handle().emit("watchman:reminders-changed", ()).unwrap();
+        let Message::Text(text) = socket.read().unwrap() else {
+            panic!("expected the event")
+        };
+        let event: Value = serde_json::from_str(text.as_str()).unwrap();
+        assert_eq!(event["subscription"], subscription.as_str());
+        assert_eq!(event["topic"], "terminal");
+        assert_eq!(event["event"], "pty-data");
+        assert_eq!(
+            event["payload"],
+            serde_json::json!({"id": "t1", "data": "aGVsbG8="})
+        );
+
+        // The line transport points at the WebSocket instead.
+        let line = client::call(
+            &found,
+            "x",
+            "events.subscribe",
+            serde_json::json!({"topics": ["terminal"]}),
+        )
+        .unwrap();
+        assert_eq!(line["error"]["code"], "invalid_request");
+        assert!(line["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("WebSocket"));
     }
 
     #[test]

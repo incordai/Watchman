@@ -26,7 +26,26 @@ pub fn all() -> Vec<Method> {
             "One session with its conversation: {sessionId}.",
             sessions_get,
         ),
+        method(
+            "events.subscribe",
+            "WebSocket only: live events for {topics} (terminal, automations, reminders).",
+            websocket_only,
+        ),
+        method(
+            "events.unsubscribe",
+            "WebSocket only: stop one subscription: {subscription}.",
+            websocket_only,
+        ),
     ]
+}
+
+/// Listed so clients find them; the WebSocket answers them itself (`ws.rs`),
+/// because a subscription belongs to a connection that can be pushed to.
+fn websocket_only(_: &dyn Host, _: serde_json::Value) -> Result<(), RpcError> {
+    Err(RpcError::new(
+        ErrorCode::InvalidRequest,
+        "subscriptions need the WebSocket (wsEndpoint in runtime.json)",
+    ))
 }
 
 fn status(host: &dyn Host, _: NoParams) -> Result<RuntimeInfo, RpcError> {

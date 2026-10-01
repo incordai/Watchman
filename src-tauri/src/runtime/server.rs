@@ -26,6 +26,8 @@ pub struct Shared {
     pub registry: Registry,
     pub host: Box<dyn Host>,
     pub token: String,
+    /// Live events; only the WebSocket can subscribe.
+    pub events: Arc<super::events::Hub>,
 }
 
 /// Serves `listener` on background threads and returns its address.
@@ -148,6 +150,7 @@ mod tests {
             registry: Registry::new(methods).unwrap(),
             host: Box::new(TestHost::new()),
             token: "secret".into(),
+            events: Arc::default(),
         });
         serve(listener, shared).unwrap()
     }
