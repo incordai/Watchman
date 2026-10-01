@@ -39,7 +39,9 @@ static STORE_LOCK: Mutex<()> = Mutex::new(());
 
 fn locked<T>(op: impl FnOnce() -> T) -> T {
     // The guard protects no data, so a panic under it leaves nothing torn.
-    let _guard = STORE_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _guard = STORE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     op()
 }
 
@@ -52,9 +54,10 @@ fn save(entry: &Entry, value: &str) -> Result<(), String> {
             .map_err(|e| format!("Couldn't save the key: {e}"))?;
         match entry.get_password() {
             Ok(read) if read == value => Ok(()),
-            Ok(_) | Err(Error::NoEntry) => {
-                Err("Couldn't save the key: the system credential store did not keep it. Try again.".into())
-            }
+            Ok(_) | Err(Error::NoEntry) => Err(
+                "Couldn't save the key: the system credential store did not keep it. Try again."
+                    .into(),
+            ),
             Err(e) => Err(format!("Couldn't confirm the key was saved: {e}")),
         }
     })
@@ -71,7 +74,8 @@ fn init_store() -> Result<(), String> {
     let store = zbus_secret_service_keyring_store::Store::new();
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     {
-        let store = store.map_err(|e| format!("The system credential store is unavailable: {e}"))?;
+        let store =
+            store.map_err(|e| format!("The system credential store is unavailable: {e}"))?;
         keyring_core::set_default_store(store);
         Ok(())
     }
@@ -180,7 +184,9 @@ pub(crate) fn clean_key(value: &str) -> Result<&str, String> {
         return Err("The key is empty.".into());
     }
     if value.len() > MAX_VALUE_LEN || value.contains(['\r', '\n', '\0']) {
-        return Err("That doesn't look like an API key: it is too long or spans several lines.".into());
+        return Err(
+            "That doesn't look like an API key: it is too long or spans several lines.".into(),
+        );
     }
     Ok(value)
 }
@@ -207,7 +213,9 @@ pub fn provider_key_delete(provider: String, name: String) -> Result<(), String>
 fn account_entry(provider: &str, account_id: &str) -> Result<Entry, String> {
     crate::harness::validate_provider_account(provider, account_id)?;
     if provider != "claude" {
-        return Err(format!("{provider} keeps an account's API key in its own profile."));
+        return Err(format!(
+            "{provider} keeps an account's API key in its own profile."
+        ));
     }
     STORE.as_ref().map_err(Clone::clone)?;
     Entry::new(SERVICE, &format!("account:{provider}:{account_id}")).map_err(|e| e.to_string())
@@ -287,7 +295,15 @@ mod tests {
         for ok in ["ANTHROPIC_API_KEY", "ZAI_API_KEY", "X1", "INCORD_KEY"] {
             assert!(is_env_name(ok), "{ok}");
         }
-        for bad in ["", "lower_key", "1ABC", "A B", "A-B", "PATH=x", &"A".repeat(65)] {
+        for bad in [
+            "",
+            "lower_key",
+            "1ABC",
+            "A B",
+            "A-B",
+            "PATH=x",
+            &"A".repeat(65),
+        ] {
             assert!(!is_env_name(bad), "{bad:?}");
         }
     }
@@ -336,7 +352,10 @@ mod tests {
             .unwrap()
             .iter()
             .all(|s| !s.set));
-        println!("incode key names from admin.json: {:?}", key_names("incode"));
+        println!(
+            "incode key names from admin.json: {:?}",
+            key_names("incode")
+        );
     }
 
     /// A per-run value that is plainly not a real key.
@@ -366,7 +385,10 @@ mod tests {
                 "{provider}:{id:?}"
             );
             if provider != "codex" {
-                assert!(delete_account_key(provider, id).is_err(), "{provider}:{id:?}");
+                assert!(
+                    delete_account_key(provider, id).is_err(),
+                    "{provider}:{id:?}"
+                );
             }
         }
         // Keys that can't be API keys never reach the store.
@@ -411,8 +433,11 @@ mod tests {
                     let mut lost = 0;
                     for i in 0..20 {
                         let id = format!("account-concurrent-{pid}-{thread}-{i}");
-                        let saved =
-                            provider_account_key_set("claude".into(), id.clone(), placeholder_key());
+                        let saved = provider_account_key_set(
+                            "claude".into(),
+                            id.clone(),
+                            placeholder_key(),
+                        );
                         if saved.is_err() || account_key("claude", &id).expect("read").is_none() {
                             lost += 1;
                         }

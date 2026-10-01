@@ -102,7 +102,10 @@ fn has_scheme(lower: &str) -> bool {
     match lower.split_once(':') {
         Some((scheme, _)) => {
             !scheme.is_empty()
-                && scheme.bytes().next().is_some_and(|b| b.is_ascii_alphabetic())
+                && scheme
+                    .bytes()
+                    .next()
+                    .is_some_and(|b| b.is_ascii_alphabetic())
                 && scheme
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'.' || b == b'-')
@@ -313,7 +316,11 @@ fn bring_forward(window: &WebviewWindow) -> Result<(), String> {
 
 /// Opens `url` in the browser window, or in a new one; picks go to `caller`.
 #[tauri::command]
-pub async fn browser_open(app: AppHandle, caller: WebviewWindow, url: String) -> Result<(), String> {
+pub async fn browser_open(
+    app: AppHandle,
+    caller: WebviewWindow,
+    url: String,
+) -> Result<(), String> {
     let url = normalize_url(&url)?;
     *TARGET.lock().unwrap_or_else(|e| e.into_inner()) = Some(caller.label().to_string());
     if let Some(window) = app.get_webview_window(LABEL) {
@@ -325,7 +332,8 @@ pub async fn browser_open(app: AppHandle, caller: WebviewWindow, url: String) ->
         .app_local_data_dir()
         .map_err(|e| format!("no app data folder: {e}"))?
         .join("browser-profile");
-    std::fs::create_dir_all(&dir).map_err(|e| format!("could not create the browser's storage: {e}"))?;
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("could not create the browser's storage: {e}"))?;
     let popup_app = app.clone();
     // First Watchman's own blank page, then the address: see the module note.
     let window = WebviewWindowBuilder::new(&app, LABEL, WebviewUrl::App(START_PAGE.into()))
@@ -361,7 +369,9 @@ pub async fn browser_open(app: AppHandle, caller: WebviewWindow, url: String) ->
         .map_err(|e| format!("could not open the browser: {e}"))?;
     let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     poll(app, generation);
-    window.navigate(url).map_err(|e| format!("could not open the page: {e}"))
+    window
+        .navigate(url)
+        .map_err(|e| format!("could not open the page: {e}"))
 }
 
 #[cfg(test)]
@@ -370,23 +380,58 @@ mod tests {
 
     #[test]
     fn local_addresses_open_over_http_and_the_rest_over_https() {
-        assert_eq!(normalize_url("localhost:5173").unwrap().as_str(), "http://localhost:5173/");
-        assert_eq!(normalize_url("127.0.0.1:3000/app").unwrap().as_str(), "http://127.0.0.1:3000/app");
-        assert_eq!(normalize_url("devbox:8080").unwrap().as_str(), "http://devbox:8080/");
-        assert_eq!(normalize_url("192.168.1.5:3000").unwrap().as_str(), "http://192.168.1.5:3000/");
-        assert_eq!(normalize_url("example.com").unwrap().as_str(), "https://example.com/");
-        assert_eq!(normalize_url("example.com:8443").unwrap().as_str(), "https://example.com:8443/");
-        assert_eq!(normalize_url(" https://a.dev/x?y=1 ").unwrap().as_str(), "https://a.dev/x?y=1");
-        assert_eq!(normalize_url("HTTP://Example.com").unwrap().as_str(), "http://example.com/");
+        assert_eq!(
+            normalize_url("localhost:5173").unwrap().as_str(),
+            "http://localhost:5173/"
+        );
+        assert_eq!(
+            normalize_url("127.0.0.1:3000/app").unwrap().as_str(),
+            "http://127.0.0.1:3000/app"
+        );
+        assert_eq!(
+            normalize_url("devbox:8080").unwrap().as_str(),
+            "http://devbox:8080/"
+        );
+        assert_eq!(
+            normalize_url("192.168.1.5:3000").unwrap().as_str(),
+            "http://192.168.1.5:3000/"
+        );
+        assert_eq!(
+            normalize_url("example.com").unwrap().as_str(),
+            "https://example.com/"
+        );
+        assert_eq!(
+            normalize_url("example.com:8443").unwrap().as_str(),
+            "https://example.com:8443/"
+        );
+        assert_eq!(
+            normalize_url(" https://a.dev/x?y=1 ").unwrap().as_str(),
+            "https://a.dev/x?y=1"
+        );
+        assert_eq!(
+            normalize_url("HTTP://Example.com").unwrap().as_str(),
+            "http://example.com/"
+        );
     }
 
     #[test]
     fn anything_but_a_web_page_is_refused() {
-        for input in ["", "   ", "file:///C:/Windows", "javascript:alert(1)", "data:text/html,x", "about:config", "chrome://settings", "http://"] {
+        for input in [
+            "",
+            "   ",
+            "file:///C:/Windows",
+            "javascript:alert(1)",
+            "data:text/html,x",
+            "about:config",
+            "chrome://settings",
+            "http://",
+        ] {
             assert!(normalize_url(input).is_err(), "{input:?} was accepted");
         }
         assert!(allowed_navigation(&Url::parse("about:blank").unwrap()));
-        assert!(!allowed_navigation(&Url::parse("file:///etc/passwd").unwrap()));
+        assert!(!allowed_navigation(
+            &Url::parse("file:///etc/passwd").unwrap()
+        ));
         assert!(!allowed_navigation(&Url::parse("watchman://x").unwrap()));
     }
 
@@ -410,9 +455,13 @@ mod tests {
         let start = Url::parse("http://tauri.localhost/browser-start.html").unwrap();
         assert!(allowed_navigation(&start));
         assert!(!web_page(&start));
-        assert!(allowed_navigation(&Url::parse("tauri://localhost/browser-start.html").unwrap()));
+        assert!(allowed_navigation(
+            &Url::parse("tauri://localhost/browser-start.html").unwrap()
+        ));
         // A dev server on a *.localhost name is still a web page.
-        assert!(web_page(&Url::parse("http://myapp.localhost:3000/").unwrap()));
+        assert!(web_page(
+            &Url::parse("http://myapp.localhost:3000/").unwrap()
+        ));
     }
 
     /// Every webview, this browser's too, can ask the asset protocol for files,
@@ -438,7 +487,8 @@ mod tests {
         }
 
         // And Tauri's own matcher, on this platform's real paths, agrees.
-        let data = std::env::temp_dir().join(format!("watchman-asset-scope-{}", std::process::id()));
+        let data =
+            std::env::temp_dir().join(format!("watchman-asset-scope-{}", std::process::id()));
         let mut context = tauri::test::mock_context(tauri::test::noop_assets());
         context.config_mut().identifier = data.to_string_lossy().into_owned();
         context.config_mut().app.security.asset_protocol.scope =
@@ -446,11 +496,23 @@ mod tests {
         let app = tauri::test::mock_builder().build(context).unwrap();
         let assets = app.asset_protocol_scope();
         let base = app.path().app_data_dir().unwrap();
-        for shown in ["backgrounds/b.png", "project-logos/p.svg", "note-assets/n1/i.png"] {
+        for shown in [
+            "backgrounds/b.png",
+            "project-logos/p.svg",
+            "note-assets/n1/i.png",
+        ] {
             assert!(assets.is_allowed(base.join(shown)), "{shown} is not served");
         }
-        for private in ["linear-token", "watchman.db", "terminal-history/t.txt", "chat-workspace/x"] {
-            assert!(!assets.is_allowed(base.join(private)), "{private} is served");
+        for private in [
+            "linear-token",
+            "watchman.db",
+            "terminal-history/t.txt",
+            "chat-workspace/x",
+        ] {
+            assert!(
+                !assets.is_allowed(base.join(private)),
+                "{private} is served"
+            );
         }
     }
 
@@ -494,7 +556,10 @@ mod tests {
     fn a_pick_is_read_and_its_fields_bounded() {
         let capture = sanitize_capture(&pick("<button id=\"save\">Save</button>")).unwrap();
         assert_eq!(capture.element.tag, "button");
-        assert_eq!(capture.element.react.as_ref().unwrap().components, ["SaveButton", "Form"]);
+        assert_eq!(
+            capture.element.react.as_ref().unwrap().components,
+            ["SaveButton", "Form"]
+        );
 
         let huge = sanitize_capture(&pick(&"x".repeat(50_000))).unwrap();
         assert_eq!(huge.element.html.chars().count(), 6001);

@@ -378,7 +378,9 @@ fn create_seeded(root: &Path, branch: &str) -> Result<Worktree, String> {
         // copy never overwrites, so finishing it here is safe.
         let mut tree = tree;
         tree.included = crate::worktree_include::copy_included(root, Path::new(&tree.path))
-            .map_err(|error| format!("The recovered orchestration worktree for {branch} was kept, but {error}"))?;
+            .map_err(|error| {
+                format!("The recovered orchestration worktree for {branch} was kept, but {error}")
+            })?;
         return Ok(tree);
     }
     let branch_ref = format!("refs/heads/{branch}");
@@ -946,7 +948,15 @@ mod tests {
         git_checked(&root, &["add", "."]).unwrap();
         git_checked(
             &root,
-            &["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "include"],
+            &[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.com",
+                "commit",
+                "-m",
+                "include",
+            ],
         )
         .unwrap();
         std::fs::write(root.join(".env"), "SECRET=local\n").unwrap();

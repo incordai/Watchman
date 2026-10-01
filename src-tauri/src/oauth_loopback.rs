@@ -56,7 +56,9 @@ const DONE_PAGE: &str = concat!(
 static ACTIVE: Mutex<Vec<u16>> = Mutex::new(Vec::new());
 
 fn set_active(port: u16, active: bool) {
-    let mut ports = ACTIVE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut ports = ACTIVE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     ports.retain(|p| *p != port);
     if active {
         ports.push(port);
@@ -134,7 +136,11 @@ pub fn cloud_oauth_listen(app: tauri::AppHandle, return_to: Option<String>) -> R
     set_active(port, true);
     std::thread::spawn(move || {
         let deadline = Instant::now() + CONSENT_TIMEOUT;
-        let failed = |error: String| Callback { port, query: None, error: Some(error) };
+        let failed = |error: String| Callback {
+            port,
+            query: None,
+            error: Some(error),
+        };
         let outcome = loop {
             if !is_active(port) {
                 // Cancelled: the app stopped listening, so there is no one to tell.
@@ -143,7 +149,11 @@ pub fn cloud_oauth_listen(app: tauri::AppHandle, return_to: Option<String>) -> R
             match listener.accept() {
                 Ok((stream, _)) => {
                     break match capture(stream, return_to.as_deref()) {
-                        Some(query) => Callback { port, query: Some(query), error: None },
+                        Some(query) => Callback {
+                            port,
+                            query: Some(query),
+                            error: None,
+                        },
                         None => failed("the sign-in redirect carried no query string".into()),
                     };
                 }
@@ -239,11 +249,17 @@ mod tests {
 
     #[test]
     fn a_redirect_query_is_captured_and_the_browser_gets_a_page() {
-        let (query, res) = round_trip(b"GET /?code=abc123&state=xyz HTTP/1.1\r\nHost: localhost\r\n\r\n", None);
+        let (query, res) = round_trip(
+            b"GET /?code=abc123&state=xyz HTTP/1.1\r\nHost: localhost\r\n\r\n",
+            None,
+        );
         assert_eq!(query.as_deref(), Some("code=abc123&state=xyz"));
         assert!(res.starts_with("HTTP/1.1 200"));
         assert!(res.contains("You can close this tab"));
-        assert!(!res.contains("abc123"), "the code leaked into the page: {res}");
+        assert!(
+            !res.contains("abc123"),
+            "the code leaked into the page: {res}"
+        );
     }
 
     #[test]
@@ -258,10 +274,16 @@ mod tests {
             b"GET /?code=abc123&state=xyz HTTP/1.1\r\nHost: localhost\r\n\r\n",
             Some("https://incord.ai/dashboard/"),
         );
-        assert!(res.starts_with("HTTP/1.1 303"), "expected a redirect, got: {res}");
+        assert!(
+            res.starts_with("HTTP/1.1 303"),
+            "expected a redirect, got: {res}"
+        );
         assert!(res.contains("Location: https://incord.ai/dashboard/"));
         assert!(res.contains("Referrer-Policy: no-referrer"));
-        assert!(!res.contains("abc123"), "the code leaked into the response: {res}");
+        assert!(
+            !res.contains("abc123"),
+            "the code leaked into the response: {res}"
+        );
     }
 
     #[test]
@@ -282,7 +304,11 @@ mod tests {
             "",
             "   ",
         ] {
-            assert_eq!(safe_return_to(Some(bad.into())), None, "must refuse {bad:?}");
+            assert_eq!(
+                safe_return_to(Some(bad.into())),
+                None,
+                "must refuse {bad:?}"
+            );
         }
         assert_eq!(safe_return_to(None), None);
     }

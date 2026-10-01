@@ -24,9 +24,7 @@ static STORE_LOCK: Mutex<()> = Mutex::new(());
 
 /// Terminal tab ids are UUIDs. Anything else could name a path.
 fn valid_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 64
-        && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
 fn history_file(dir: &Path, id: &str) -> Result<PathBuf, String> {
@@ -159,7 +157,10 @@ mod tests {
         let dir = scratch("roundtrip");
         assert_eq!(load(&dir, ID).unwrap(), None);
         save(&dir, ID, "\x1b[31mred\x1b[0m\r\n$ ").unwrap();
-        assert_eq!(load(&dir, ID).unwrap().as_deref(), Some("\x1b[31mred\x1b[0m\r\n$ "));
+        assert_eq!(
+            load(&dir, ID).unwrap().as_deref(),
+            Some("\x1b[31mred\x1b[0m\r\n$ ")
+        );
         save(&dir, ID, "newer").unwrap();
         assert_eq!(load(&dir, ID).unwrap().as_deref(), Some("newer"));
         assert!(!dir.join(format!("{ID}.tmp")).exists());
@@ -169,7 +170,15 @@ mod tests {
     #[test]
     fn an_id_that_could_name_a_path_is_refused() {
         let dir = scratch("ids");
-        for id in ["", "../escape", "a/b", "a\\b", "C:", "x.txt", &"a".repeat(65)] {
+        for id in [
+            "",
+            "../escape",
+            "a/b",
+            "a\\b",
+            "C:",
+            "x.txt",
+            &"a".repeat(65),
+        ] {
             assert!(save(&dir, id, "x").is_err(), "{id:?} was accepted");
             assert!(load(&dir, id).is_err(), "{id:?} was accepted");
         }
@@ -205,7 +214,8 @@ mod tests {
 
     #[test]
     fn a_file_in_the_folder_s_place_is_refused() {
-        let base = std::env::temp_dir().join(format!("watchman-term-history-file-{}", std::process::id()));
+        let base =
+            std::env::temp_dir().join(format!("watchman-term-history-file-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(&base).unwrap();
         std::fs::write(base.join(DIR_NAME), "").unwrap();

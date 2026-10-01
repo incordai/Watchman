@@ -22,22 +22,92 @@ pub struct TerminalAgent {
 /// Launch commands follow each CLI's own documentation for its interactive
 /// mode (the same set Orca ships, `shared/tui-agent-config.ts`).
 pub const CATALOG: &[TerminalAgent] = &[
-    TerminalAgent { id: "aider", label: "Aider", binaries: &["aider"], args: &[] },
-    TerminalAgent { id: "amp", label: "Amp", binaries: &["amp"], args: &[] },
-    TerminalAgent { id: "auggie", label: "Auggie", binaries: &["auggie"], args: &[] },
-    TerminalAgent { id: "cline", label: "Cline", binaries: &["cline"], args: &[] },
+    TerminalAgent {
+        id: "aider",
+        label: "Aider",
+        binaries: &["aider"],
+        args: &[],
+    },
+    TerminalAgent {
+        id: "amp",
+        label: "Amp",
+        binaries: &["amp"],
+        args: &[],
+    },
+    TerminalAgent {
+        id: "auggie",
+        label: "Auggie",
+        binaries: &["auggie"],
+        args: &[],
+    },
+    TerminalAgent {
+        id: "cline",
+        label: "Cline",
+        binaries: &["cline"],
+        args: &[],
+    },
     // `continue` is a shell keyword; Continue's CLI is `cn`.
-    TerminalAgent { id: "continue", label: "Continue", binaries: &["cn"], args: &[] },
-    TerminalAgent { id: "copilot", label: "GitHub Copilot", binaries: &["copilot"], args: &[] },
-    TerminalAgent { id: "crush", label: "Crush", binaries: &["crush"], args: &[] },
-    TerminalAgent { id: "droid", label: "Droid", binaries: &["droid"], args: &[] },
-    TerminalAgent { id: "gemini", label: "Gemini CLI", binaries: &["gemini"], args: &[] },
-    TerminalAgent { id: "goose", label: "Goose", binaries: &["goose"], args: &[] },
-    TerminalAgent { id: "kimi", label: "Kimi", binaries: &["kimi", "kimi-code"], args: &[] },
+    TerminalAgent {
+        id: "continue",
+        label: "Continue",
+        binaries: &["cn"],
+        args: &[],
+    },
+    TerminalAgent {
+        id: "copilot",
+        label: "GitHub Copilot",
+        binaries: &["copilot"],
+        args: &[],
+    },
+    TerminalAgent {
+        id: "crush",
+        label: "Crush",
+        binaries: &["crush"],
+        args: &[],
+    },
+    TerminalAgent {
+        id: "droid",
+        label: "Droid",
+        binaries: &["droid"],
+        args: &[],
+    },
+    TerminalAgent {
+        id: "gemini",
+        label: "Gemini CLI",
+        binaries: &["gemini"],
+        args: &[],
+    },
+    TerminalAgent {
+        id: "goose",
+        label: "Goose",
+        binaries: &["goose"],
+        args: &[],
+    },
+    TerminalAgent {
+        id: "kimi",
+        label: "Kimi",
+        binaries: &["kimi", "kimi-code"],
+        args: &[],
+    },
     // The installer ships `kiro-cli`; its interactive agent is the `chat` TUI.
-    TerminalAgent { id: "kiro", label: "Kiro", binaries: &["kiro-cli"], args: &["chat", "--tui"] },
-    TerminalAgent { id: "mistral-vibe", label: "Mistral Vibe", binaries: &["vibe", "mistral-vibe"], args: &[] },
-    TerminalAgent { id: "qwen", label: "Qwen Code", binaries: &["qwen"], args: &[] },
+    TerminalAgent {
+        id: "kiro",
+        label: "Kiro",
+        binaries: &["kiro-cli"],
+        args: &["chat", "--tui"],
+    },
+    TerminalAgent {
+        id: "mistral-vibe",
+        label: "Mistral Vibe",
+        binaries: &["vibe", "mistral-vibe"],
+        args: &[],
+    },
+    TerminalAgent {
+        id: "qwen",
+        label: "Qwen Code",
+        binaries: &["qwen"],
+        args: &[],
+    },
 ];
 
 pub fn find(id: &str) -> Option<&'static TerminalAgent> {
@@ -66,7 +136,13 @@ pub struct Program {
 
 impl Program {
     pub fn shell((program, args): (String, Vec<String>)) -> Self {
-        Program { program, args, raw_args: None, env: Vec::new(), label: None }
+        Program {
+            program,
+            args,
+            raw_args: None,
+            env: Vec::new(),
+            label: None,
+        }
     }
 }
 
@@ -95,7 +171,10 @@ pub fn launch(id: &str, shell: (String, Vec<String>)) -> Result<Program, String>
 /// parameters, never parsed as script. A shell this doesn't know runs nothing
 /// extra: the agent starts directly.
 fn unix_program(shell: &str, binary: &Path, args: &[&str]) -> Program {
-    let name = Path::new(shell).file_stem().and_then(|s| s.to_str()).unwrap_or("");
+    let name = Path::new(shell)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("");
     let script = match name {
         "sh" | "bash" | "zsh" | "dash" | "ksh" => "exec \"$0\" \"$@\"",
         "fish" => "exec $argv",
@@ -109,10 +188,21 @@ fn unix_program(shell: &str, binary: &Path, args: &[&str]) -> Program {
             }
         }
     };
-    let mut argv = vec!["-l".to_string(), "-i".to_string(), "-c".to_string(), script.to_string()];
+    let mut argv = vec![
+        "-l".to_string(),
+        "-i".to_string(),
+        "-c".to_string(),
+        script.to_string(),
+    ];
     argv.push(binary.to_string_lossy().into_owned());
     argv.extend(args.iter().map(|arg| (*arg).to_string()));
-    Program { program: shell.to_string(), args: argv, raw_args: None, env: Vec::new(), label: None }
+    Program {
+        program: shell.to_string(),
+        args: argv,
+        raw_args: None,
+        env: Vec::new(),
+        label: None,
+    }
 }
 
 fn windows_program(binary: &Path, args: &[&str]) -> Result<Program, String> {
@@ -201,7 +291,10 @@ mod tests {
         for agent in CATALOG {
             assert!(ids.insert(agent.id), "{} twice", agent.id);
             assert!(
-                agent.id.bytes().all(|b| b.is_ascii_lowercase() || b == b'-'),
+                agent
+                    .id
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b == b'-'),
                 "{}",
                 agent.id
             );
@@ -231,7 +324,15 @@ mod tests {
         assert_eq!(zsh.program, "/bin/zsh");
         assert_eq!(
             zsh.args,
-            ["-l", "-i", "-c", "exec \"$0\" \"$@\"", "/opt/my tools/$(evil)/kiro-cli", "chat", "--tui"]
+            [
+                "-l",
+                "-i",
+                "-c",
+                "exec \"$0\" \"$@\"",
+                "/opt/my tools/$(evil)/kiro-cli",
+                "chat",
+                "--tui"
+            ]
         );
         let fish = unix_program("/usr/local/bin/fish", bin, &[]);
         assert_eq!(fish.args[3], "exec $argv");
@@ -243,10 +344,18 @@ mod tests {
 
     #[test]
     fn a_batch_shim_gets_a_command_line_cmd_reads_literally() {
-        let line = batch_command_line(Path::new(r"C:\Users\John (Dev)\R&D\npm\gemini.cmd"), &[]).unwrap();
-        assert_eq!(line, r#"/d /v:off /s /c ""C:\Users\John (Dev)\R&D\npm\gemini.cmd"""#);
-        let with_args = batch_command_line(Path::new(r"C:\npm\kiro-cli.cmd"), &["chat", "--tui"]).unwrap();
-        assert_eq!(with_args, r#"/d /v:off /s /c ""C:\npm\kiro-cli.cmd" chat --tui""#);
+        let line =
+            batch_command_line(Path::new(r"C:\Users\John (Dev)\R&D\npm\gemini.cmd"), &[]).unwrap();
+        assert_eq!(
+            line,
+            r#"/d /v:off /s /c ""C:\Users\John (Dev)\R&D\npm\gemini.cmd"""#
+        );
+        let with_args =
+            batch_command_line(Path::new(r"C:\npm\kiro-cli.cmd"), &["chat", "--tui"]).unwrap();
+        assert_eq!(
+            with_args,
+            r#"/d /v:off /s /c ""C:\npm\kiro-cli.cmd" chat --tui""#
+        );
         assert!(batch_command_line(Path::new(r"C:\100%\npm\x.cmd"), &[]).is_err());
     }
 
@@ -256,7 +365,8 @@ mod tests {
     #[test]
     fn cmd_runs_a_shim_from_a_path_full_of_its_syntax() {
         use std::os::windows::process::CommandExt;
-        let dir = std::env::temp_dir().join(format!("watchman agent (a&b) ^x {}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("watchman agent (a&b) ^x {}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let shim = dir.join("probe.cmd");
         std::fs::write(&shim, "@echo shim-ran %*\r\n").unwrap();

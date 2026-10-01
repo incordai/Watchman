@@ -39,7 +39,8 @@ fn split_z(bytes: &[u8]) -> Result<Vec<String>, String> {
         .split(|b| *b == 0)
         .filter(|part| !part.is_empty())
         .map(|part| {
-            String::from_utf8(part.to_vec()).map_err(|_| "Git returned a non-UTF-8 path".to_string())
+            String::from_utf8(part.to_vec())
+                .map_err(|_| "Git returned a non-UTF-8 path".to_string())
         })
         .collect()
 }
@@ -72,7 +73,9 @@ fn ignored(root: &Path, paths: &[String]) -> Result<Vec<String>, String> {
     {
         let mut stdin = child.stdin.take().ok_or("git check-ignore has no stdin")?;
         for path in paths {
-            stdin.write_all(path.as_bytes()).map_err(|e| e.to_string())?;
+            stdin
+                .write_all(path.as_bytes())
+                .map_err(|e| e.to_string())?;
             stdin.write_all(&[0]).map_err(|e| e.to_string())?;
         }
     }
@@ -116,7 +119,9 @@ pub(crate) fn copy_included(source: &Path, target: &Path) -> Result<Vec<String>,
     for file in files {
         let relative = resolve_repo_path(source, &file)?;
         if has_symlink(source, &relative) || has_symlink(target, &relative) {
-            return Err(format!("{relative} is reached through a symbolic link, so it was not copied"));
+            return Err(format!(
+                "{relative} is reached through a symbolic link, so it was not copied"
+            ));
         }
         let meta = std::fs::symlink_metadata(source.join(&relative)).map_err(|e| e.to_string())?;
         if !meta.is_file() {
@@ -144,7 +149,8 @@ pub(crate) fn copy_included(source: &Path, target: &Path) -> Result<Vec<String>,
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
         std::fs::copy(source.join(&relative), &to).map_err(|e| format!("{relative}: {e}"))?;
-        std::fs::set_permissions(&to, meta.permissions()).map_err(|e| format!("{relative}: {e}"))?;
+        std::fs::set_permissions(&to, meta.permissions())
+            .map_err(|e| format!("{relative}: {e}"))?;
         copied.push(relative);
     }
     Ok(copied)
@@ -162,7 +168,8 @@ mod tests {
     /// A repo with an ignored `.env` and local config, an untracked but not
     /// ignored file, and an ignored dependency folder.
     fn repo(name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
-        let base = std::env::temp_dir().join(format!("watchman-wtinc-{name}-{}", std::process::id()));
+        let base =
+            std::env::temp_dir().join(format!("watchman-wtinc-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let source = base.join("main");
         let target = base.join("tree");
@@ -170,7 +177,11 @@ mod tests {
         std::fs::create_dir_all(source.join("node_modules/x")).unwrap();
         std::fs::create_dir_all(&target).unwrap();
         run(&source, &["init", "-q"]);
-        std::fs::write(source.join(".gitignore"), ".env\nnode_modules/\nconfig/*.local.json\n").unwrap();
+        std::fs::write(
+            source.join(".gitignore"),
+            ".env\nnode_modules/\nconfig/*.local.json\n",
+        )
+        .unwrap();
         std::fs::write(source.join(".env"), "A=1\n").unwrap();
         std::fs::write(source.join("config/dev.local.json"), "{}").unwrap();
         std::fs::write(source.join("node_modules/x/a.js"), "js").unwrap();
@@ -181,19 +192,28 @@ mod tests {
     #[test]
     fn nothing_without_an_include_file() {
         let (base, source) = repo("none");
-        assert!(copy_included(&source, &base.join("tree")).unwrap().is_empty());
+        assert!(copy_included(&source, &base.join("tree"))
+            .unwrap()
+            .is_empty());
         std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]
     fn copies_only_ignored_files_that_match() {
         let (base, source) = repo("match");
-        std::fs::write(source.join(INCLUDE_FILE), ".env\nsecret.txt\nconfig/\n# comment\n").unwrap();
+        std::fs::write(
+            source.join(INCLUDE_FILE),
+            ".env\nsecret.txt\nconfig/\n# comment\n",
+        )
+        .unwrap();
         let target = base.join("tree");
         let mut copied = copy_included(&source, &target).unwrap();
         copied.sort();
         assert_eq!(copied, [".env", "config/dev.local.json"]);
-        assert_eq!(std::fs::read_to_string(target.join(".env")).unwrap(), "A=1\n");
+        assert_eq!(
+            std::fs::read_to_string(target.join(".env")).unwrap(),
+            "A=1\n"
+        );
         // Untracked but not ignored, and ignored but not listed: both left alone.
         assert!(!target.join("secret.txt").exists());
         assert!(!target.join("node_modules").exists());
@@ -207,7 +227,10 @@ mod tests {
         let target = base.join("tree");
         std::fs::write(target.join(".env"), "MINE=1\n").unwrap();
         assert!(copy_included(&source, &target).unwrap().is_empty());
-        assert_eq!(std::fs::read_to_string(target.join(".env")).unwrap(), "MINE=1\n");
+        assert_eq!(
+            std::fs::read_to_string(target.join(".env")).unwrap(),
+            "MINE=1\n"
+        );
         std::fs::remove_dir_all(&base).unwrap();
     }
 

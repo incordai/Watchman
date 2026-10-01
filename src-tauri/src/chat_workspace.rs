@@ -50,7 +50,8 @@ mod tests {
     use super::*;
 
     fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("watchman-chat-ws-{name}-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("watchman-chat-ws-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -98,7 +99,11 @@ mod tests {
             .arg(&target)
             .output()
             .unwrap();
-        assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+        assert!(
+            made.status.success(),
+            "{}",
+            String::from_utf8_lossy(&made.stderr)
+        );
         assert!(prepare(&base).unwrap_err().contains("is a link"));
         std::fs::remove_dir(base.join(DIR_NAME)).unwrap();
         std::fs::remove_dir_all(&base).unwrap();

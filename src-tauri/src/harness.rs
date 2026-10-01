@@ -2546,9 +2546,8 @@ pub(crate) fn prepare_child(cmd: &mut Command, command: &str) {
     }
     // Keys saved in Settings › Providers, after the shell's so a saved one wins.
     // Only these CLIs: Claude/Codex must never get an API key (billing).
-    match command_basename(command) {
-        name @ ("incode" | "fx" | "grok") => crate::provider_keys::apply(cmd, name),
-        _ => {}
+    if let name @ ("incode" | "fx" | "grok") = command_basename(command) {
+        crate::provider_keys::apply(cmd, name);
     }
     isolate_child(cmd);
 }
@@ -3639,7 +3638,12 @@ mod provider_account_env_tests {
     #[test]
     fn codex_accounts_never_get_a_key_from_the_environment() {
         let mut cmd = Command::new("codex");
-        apply_account_env(&mut cmd, "codex", Path::new("profile"), Some(&placeholder_key()));
+        apply_account_env(
+            &mut cmd,
+            "codex",
+            Path::new("profile"),
+            Some(&placeholder_key()),
+        );
         assert_eq!(env_of(&cmd, "OPENAI_API_KEY"), Some(None));
         assert_eq!(env_of(&cmd, "CODEX_API_KEY"), Some(None));
         assert_eq!(env_of(&cmd, "ANTHROPIC_API_KEY"), None);
@@ -3658,7 +3662,10 @@ mod provider_account_env_tests {
             ("claude", "a.b"),
             ("grok", "account-1"),
         ] {
-            assert!(validate_provider_account(provider, id).is_err(), "{provider}:{id:?}");
+            assert!(
+                validate_provider_account(provider, id).is_err(),
+                "{provider}:{id:?}"
+            );
         }
         assert!(validate_provider_account("claude", &"a".repeat(81)).is_err());
     }
@@ -3672,10 +3679,15 @@ mod provider_account_env_tests {
     fn a_stored_account_key_reaches_claude() {
         let claude = resolve_claude().expect("claude installed");
         let id = format!("account-probe-{}", std::process::id());
-        let dir = std::env::temp_dir().join(format!("watchman-claude-apikey-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("watchman-claude-apikey-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        crate::provider_keys::provider_account_key_set("claude".into(), id.clone(), placeholder_key())
-            .expect("save");
+        crate::provider_keys::provider_account_key_set(
+            "claude".into(),
+            id.clone(),
+            placeholder_key(),
+        )
+        .expect("save");
 
         let mut cmd = Command::new(&claude);
         cmd.args(["-p", "hi", "--output-format", "json"])
@@ -3700,7 +3712,10 @@ mod provider_account_env_tests {
             reply["is_error"], reply["result"]
         );
         assert_eq!(reply["is_error"], true);
-        assert!(reply["result"].as_str().unwrap_or("").contains("Invalid API key"));
+        assert!(reply["result"]
+            .as_str()
+            .unwrap_or("")
+            .contains("Invalid API key"));
         assert!(!crate::provider_keys::provider_account_key_status("claude".into(), id).unwrap());
     }
 }

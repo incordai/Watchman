@@ -118,7 +118,11 @@ fn profile_dir(app: &AppHandle, site: Site, profile: &str) -> Result<PathBuf, St
 
 /// Opens (or brings forward) the log-in window for one connection.
 #[tauri::command]
-pub async fn social_login_open(app: AppHandle, site: String, profile: String) -> Result<(), String> {
+pub async fn social_login_open(
+    app: AppHandle,
+    site: String,
+    profile: String,
+) -> Result<(), String> {
     let site = Site::parse(&site)?;
     let profile = clean_profile(&profile)?;
     let label = label(site, &profile);
@@ -129,7 +133,8 @@ pub async fn social_login_open(app: AppHandle, site: String, profile: String) ->
         return Ok(());
     }
     let dir = profile_dir(&app, site, &profile)?;
-    std::fs::create_dir_all(&dir).map_err(|e| format!("could not create the session folder: {e}"))?;
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("could not create the session folder: {e}"))?;
     let url = Url::parse(site.login_url).map_err(|e| e.to_string())?;
     WebviewWindowBuilder::new(&app, &label, WebviewUrl::External(url))
         .title(site.title)
@@ -145,7 +150,11 @@ pub async fn social_login_open(app: AppHandle, site: String, profile: String) ->
 /// Whether the member is signed in in that window. Async: on Windows, reading
 /// cookies from a synchronous command deadlocks WebView2 (tauri `cookies` docs).
 #[tauri::command]
-pub async fn social_login_status(app: AppHandle, site: String, profile: String) -> Result<bool, String> {
+pub async fn social_login_status(
+    app: AppHandle,
+    site: String,
+    profile: String,
+) -> Result<bool, String> {
     let site = Site::parse(&site)?;
     let profile = clean_profile(&profile)?;
     let window = app
@@ -162,7 +171,11 @@ pub async fn social_login_status(app: AppHandle, site: String, profile: String) 
 
 /// Closes the log-in window; the session stays in its profile.
 #[tauri::command]
-pub async fn social_login_close(app: AppHandle, site: String, profile: String) -> Result<(), String> {
+pub async fn social_login_close(
+    app: AppHandle,
+    site: String,
+    profile: String,
+) -> Result<(), String> {
     let site = Site::parse(&site)?;
     let profile = clean_profile(&profile)?;
     if let Some(window) = app.get_webview_window(&label(site, &profile)) {
@@ -173,7 +186,11 @@ pub async fn social_login_close(app: AppHandle, site: String, profile: String) -
 
 /// Forgets a connection's session: closes its window and deletes its profile.
 #[tauri::command]
-pub async fn social_login_forget(app: AppHandle, site: String, profile: String) -> Result<(), String> {
+pub async fn social_login_forget(
+    app: AppHandle,
+    site: String,
+    profile: String,
+) -> Result<(), String> {
     let site = Site::parse(&site)?;
     let profile = clean_profile(&profile)?;
     if let Some(window) = app.get_webview_window(&label(site, &profile)) {
@@ -212,11 +229,19 @@ mod tests {
         let mut ids = std::collections::HashSet::new();
         for site in SITES {
             assert!(ids.insert(site.id), "{} listed twice", site.id);
-            assert!(clean_profile(site.id).is_ok(), "{} must be a safe label part", site.id);
+            assert!(
+                clean_profile(site.id).is_ok(),
+                "{} must be a safe label part",
+                site.id
+            );
             for url in [site.login_url, site.home_url] {
                 assert_eq!(Url::parse(url).unwrap().scheme(), "https", "{url}");
             }
-            assert!(!site.session_cookies.is_empty(), "{} has no session cookie", site.id);
+            assert!(
+                !site.session_cookies.is_empty(),
+                "{} has no session cookie",
+                site.id
+            );
         }
     }
 }
