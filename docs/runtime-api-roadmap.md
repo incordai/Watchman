@@ -207,8 +207,41 @@ Packaging it next to the app in the installers is still to do.
 - The phone uses the web client with a method allowlist (`forbidden` for the
   rest).
 - A relay only if the phone must reach a server it cannot connect to.
-- Incode's computer use (`incode --desktop-mcp`) gets its Linux/Xvfb backend
-  (incord-code roadmap B1 phase D), so agents on the server get a screen.
+- Computer use is incord-code's, built and tested there; Watchman writes none
+  of it and only hands it to the agents it starts (owner, 2026-10-02). What
+  Watchman calls (checked against incord-code `6f1ecdf`, 2026-10-02):
+  - An MCP server over stdio: `incode --desktop-mcp [--desktop-journal <path>]
+    -p <mode>`. Sixteen tools: five that look (`screen_info`, `list_windows`,
+    `screenshot`, `ui_tree`, `cursor_position`) and eleven that act (`click`,
+    `type_text`, `key`, `scroll`, `drag`, …). `-p read-only` allows only the
+    five; `workspace-write` all sixteen. Always pass `-p`: the server cannot
+    see the session's own mode (`src/desktop/mcp.rs` `client_config`).
+  - Claude: `--mcp-config '{"mcpServers":{"desktop":{"command":"<incode>",
+    "args":["--desktop-mcp","-p","<mode>"]}}}'` and
+    `--allowedTools mcp__desktop`, merged into any `mcpServers` Watchman
+    already passes. Codex: `-c mcp_servers.desktop.command="<incode>"` and
+    `-c mcp_servers.desktop.args=[...]` as TOML, Windows backslashes doubled,
+    on both the exec and the resume paths (`codex_config_overrides`).
+    Antigravity: no MCP registration exists.
+  - Stop: `incode --desktop-stop -w <workspace>` (or close the server's stdin).
+    The journal (`--desktop-journal`) records each action, typed text by
+    length only.
+  - Displays: Windows and macOS drive the signed-in user's own screen (macOS
+    needs Accessibility and Screen Recording granted to the `incode` binary).
+    Linux is X11 only and needs `desktop_display` in `~/.incode/admin.json`:
+    `":N"` for a running X server, or `"xvfb"` / `"xvfb:WxH"` for a private
+    screen the server starts and stops. Without it the server refuses to
+    start. A screen nobody sits at exists only on Linux; on Windows and macOS
+    that needs a VM.
+  - Before relying on it: the installed `incode` (Sep 29) is older than the
+    source (`list_windows`, `focus_window`, `set_value`, `element_action` and
+    Linux/macOS landed Oct 1), so it must be rebuilt; macOS input is not yet
+    confirmed live; the screenshot's MCP image block is not yet confirmed
+    against a live client (`mcp.rs` notes it).
+  - Watchman's part: a per-session "Computer use" choice (off by default,
+    read-only or full, following the session's permission mode), the path
+    to `incode`, the registration above for Claude and Codex, the journal
+    shown in the session, and Stop wired to `--desktop-stop`.
 
 ### Cloud mode: desktop when open, cloud when closed (steps 8–10)
 
@@ -383,7 +416,7 @@ recorder, health, sync status and the account link.
 | 4 | `watchman serve [--listen HOST:PORT]`: hidden window, WebSocket on a fixed address, ready line, owner token local-only | Option parsing (default, IPv6, no host names, no port 0, no repeats); listens where told and names a taken port without touching the running server's file; refuses a second instance, ignores a stale file; ready line carries no token; owner token refused through each forwarding header while a device token works; real binary's usage exits | **done** — `src-tauri/src/runtime/serve.rs`. Run as a real server on macOS 26.6 (arm64) and on Debian 13 under Xvfb, each with fresh app data: ready line, CLI, second instance (exit 3), owner token local-only, device token through a proxy, revocation, Origin 403, hidden window (macOS: 5 windows, none on screen; X11: 2, none visible), SIGTERM, restart over a stale file. From another machine on the LAN the owner token was refused and a device token served |
 | 5 | Web client: `serve` hands out the app; a browser bridge carries Tauri commands over the WebSocket | Server: files, `..` refused, rebinding hosts refused (421), only its own page may open the socket, CSP script hashes as the browser computes them (CRLF). Bridge: mapping, queued until connected, null for missing, refusal and card, events by topic, token refused, connection closed. Real browser: 12/12 | **started** — notes, sessions, terminals, worktrees carried; more areas as the API gains methods |
 | 6 | Engine out of the window | Settings store; scheduler and Orchestrator outside React | planned |
-| 7 | Mobile, computer use on Linux | Allowlist; Xvfb desktop tools | planned |
+| 7 | Mobile; agents get incode's computer use (incode's code, called as an MCP server) | Allowlist; Claude and Codex launched with the desktop registered and `-p` matching the session; read-only sessions see only the five looking tools; Stop halts it; Antigravity is offered none | planned |
 | 8 | Leader lease and the desktop–server link | One leader under heartbeat loss, reconnects, both sides starting at once; handover waits for running turns and unpushed work | planned |
 | 9 | Sync of Watchman's data; push after every successful change for GitHub-attached projects, with a pull request per session | Changes stream to the standby; push goes to the session branch, never the default branch, never forced; secrets and `.gitignore` checked; offline queue; the pull request opened on first push and updated after; agents list and read open pull requests; no merge without approval and passing checks | planned |
 | 10 | Server package: one command, agents, memory engine, computer use | Fresh server to working Watchman in one command; no secret in the image | planned |
