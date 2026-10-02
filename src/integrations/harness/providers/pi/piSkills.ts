@@ -11,10 +11,8 @@ import { PI_FLAVOR, OMP_FLAVOR, type PiFlavor } from "./piFlavor";
 import { nativeCommandInvocation, type NativeCommand } from "../../core/nativeCommands";
 import {
   asRecord,
+  autoDenyExtensionUi,
   buildPiSpawnArgs,
-  extensionUiResponse,
-  needsExtensionUiReply,
-  parseExtensionUiRequest,
 } from "./piProtocol";
 
 const REQUEST_TIMEOUT_MS = 45_000;
@@ -48,14 +46,9 @@ async function discoverCommands(
   const { path } = await flavor.resolveBinary();
   const releaseBridge = await acquireHarnessBridge();
   const childId = `watchman-${flavor.id}-skills-${crypto.randomUUID()}`;
-  const replyToUi = (record: Record<string, unknown>) => {
-    const request = parseExtensionUiRequest(record);
-    if (!request || !needsExtensionUiReply(request)) return;
-    void writeChild(
-      childId,
-      JSON.stringify(extensionUiResponse(request, "deny")),
-    ).catch(() => undefined);
-  };
+  const replyToUi = autoDenyExtensionUi((line) => {
+    void writeChild(childId, line).catch(() => undefined);
+  });
   const rpc = new PiRpc(childId, replyToUi, flavor.label);
 
   try {

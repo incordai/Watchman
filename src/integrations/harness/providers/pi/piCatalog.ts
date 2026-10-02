@@ -5,10 +5,15 @@ import {
   spawnChild,
   unwatchChild,
   watchChild,
+  writeChild,
 } from "../../core/child";
 import { PiRpc } from "./piClient";
 import { OMP_FLAVOR, PI_FLAVOR, type PiFlavor } from "./piFlavor";
-import { buildPiSpawnArgs, modelsFromRpcData } from "./piProtocol";
+import {
+  autoDenyExtensionUi,
+  buildPiSpawnArgs,
+  modelsFromRpcData,
+} from "./piProtocol";
 
 const DISCOVERY_TIMEOUT_MS = 45_000;
 
@@ -35,7 +40,12 @@ async function discoverModels(flavor: PiFlavor) {
   const { path } = await flavor.resolveBinary();
   const cwd = await homeDir();
   const probeId = flavor.probeChildId;
-  const rpc = new PiRpc(probeId, () => undefined, flavor.label);
+  // Extensions load, as in a live session: they are what register custom
+  // providers, so without them those models never reach the picker.
+  const replyToUi = autoDenyExtensionUi((line) => {
+    void writeChild(probeId, line).catch(() => undefined);
+  });
+  const rpc = new PiRpc(probeId, replyToUi, flavor.label);
 
   const stop = async () => {
     rpc.close();
@@ -53,7 +63,7 @@ async function discoverModels(flavor: PiFlavor) {
     await spawnChild(
       probeId,
       path,
-      buildPiSpawnArgs(flavor, { noSession: true, noExtensions: true }),
+      buildPiSpawnArgs(flavor, { noSession: true }),
       cwd,
       undefined,
       flavor.id,

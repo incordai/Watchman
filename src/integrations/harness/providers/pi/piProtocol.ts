@@ -355,6 +355,21 @@ export function needsExtensionUiReply(request: PiExtensionUiRequest): boolean {
   );
 }
 
+/**
+ * A frame handler for a short-lived probe that loads extensions: any
+ * extension dialog that waits on an answer is denied, so it cannot hold the
+ * probe until its timeout.
+ */
+export function autoDenyExtensionUi(
+  send: (line: string) => void,
+): (record: Record<string, unknown>) => void {
+  return (record) => {
+    const request = parseExtensionUiRequest(record);
+    if (!request || !needsExtensionUiReply(request)) return;
+    send(JSON.stringify(extensionUiResponse(request, "deny")));
+  };
+}
+
 export function sessionFromState(data: unknown): {
   sessionId?: string;
   sessionFile?: string;
