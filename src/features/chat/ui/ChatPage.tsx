@@ -293,23 +293,30 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
         const cwd = await chatWorkspaceDir();
         let findings: string | undefined;
         if (withResearch) {
-          const found = await research({
-            harness,
-            pickedModel: model,
-            question: text,
-            context: recentHistory(history, RESEARCH_CONTEXT_CHARS)
-              .map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.text.trim()}`)
-              .join("\n"),
-            cwd,
-            // The user's chat memory: read before searching, every finding saved.
-            memory: { kind: "chat" },
-            sessionId: chatId,
-            signal: controller.signal,
-            timeoutMs: REPLY_TIMEOUT_MS,
-            onProgress: setResearchProgress,
-            onMemoryError: setNotice,
-          });
-          if (found.findings.length) findings = findingsBlock(found.findings);
+          // A failed search costs the findings, not the reply: answer without
+          // them, as a coding turn does (research `researchForTurn`).
+          try {
+            const found = await research({
+              harness,
+              pickedModel: model,
+              question: text,
+              context: recentHistory(history, RESEARCH_CONTEXT_CHARS)
+                .map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.text.trim()}`)
+                .join("\n"),
+              cwd,
+              // The user's chat memory: read before searching, every finding saved.
+              memory: { kind: "chat" },
+              sessionId: chatId,
+              signal: controller.signal,
+              timeoutMs: REPLY_TIMEOUT_MS,
+              onProgress: setResearchProgress,
+              onMemoryError: setNotice,
+            });
+            if (found.findings.length) findings = findingsBlock(found.findings);
+          } catch (reason) {
+            if (controller.signal.aborted) throw reason;
+            setNotice(`Research failed, answering without it: ${reasonText(reason)}`);
+          }
           setResearchProgress({ stage: "answering" });
         }
         // The picked model only writes the answer; the web is the workers' job.
