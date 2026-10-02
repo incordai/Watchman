@@ -15,6 +15,7 @@ const tree = (path: string, extra: Partial<Worktree> = {}): Worktree => ({
   unpushed: 0,
   merged: true,
   sessionIds: [],
+  unarchivedSessionIds: [],
   ...extra,
 });
 
@@ -52,9 +53,17 @@ describe("finishedAgentWorktrees", () => {
       tree("D:/w/orchestrator", { branch: "mc/orch-abc" }),
       tree("D:/w/detached", { branch: null }),
       tree("D:/w/in-use"),
+      // A saved conversation, not open in a tab and not archived, may come back.
+      tree("D:/w/saved-chat", { sessionIds: ["s1"], unarchivedSessionIds: ["s1"] }),
+      // An older engine that does not say: counted as in use.
+      tree("D:/w/not-said", { unarchivedSessionIds: undefined }),
     ];
     const open = { cwd: "D:/repo", worktreeCwd: "D:/w/in-use/src", worktreeRemoved: undefined };
     expect(finishedAgentWorktrees(keep, [open])).toEqual([]);
+  });
+
+  it("lets an archived conversation go with its worktree", () => {
+    expect(finishedAgentWorktrees([tree("D:/w/done", { sessionIds: ["old"], unarchivedSessionIds: [] })], [])).toHaveLength(1);
   });
 
   it("does not count a conversation whose worktree was already removed", () => {

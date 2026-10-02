@@ -3,6 +3,7 @@ import { isInFlightSession } from "./inFlight";
 import { displayPath } from "../../../shared/lib/paths";
 import {
   sessionDisplayTitle,
+  sessionWorkCwd,
   type Block,
   type HarnessId,
   type Session,
@@ -69,7 +70,8 @@ function toLiveAgent(session: Session, unseenFinished: boolean): LiveAgent {
         ? pendingQuestion.title ||
           pendingQuestion.questions[0]?.prompt ||
           "Question"
-        : activityLabel(activityBlock, session.cwd),
+        : // Paths read relative to where it works, its worktree when it has one.
+          activityLabel(activityBlock, sessionWorkCwd(session)),
     startedAt: turnStartedAt(session.blocks),
     durationMs: done ? turnDurationMs(session.blocks) : undefined,
     needsApproval: Boolean(pending) || Boolean(pendingQuestion),

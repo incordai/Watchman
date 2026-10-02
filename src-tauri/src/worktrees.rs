@@ -25,6 +25,9 @@ pub struct Worktree {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub merged: Option<bool>,
     pub session_ids: Vec<String>,
+    /// The saved conversations here that are not archived: someone may come
+    /// back to them, open in a tab or not, so the worktree is still in use.
+    pub unarchived_session_ids: Vec<String>,
     /// Git-ignored files copied in from `.worktreeinclude` when it was created.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub included: Vec<String>,
@@ -133,23 +136,28 @@ pub(crate) fn contains_working_dir(root: &Path, cwd: &Path) -> bool {
 }
 
 fn session_ids(conn: &rusqlite::Connection, path: &Path) -> Result<Vec<String>, String> {
+    Ok(sessions_in(conn, path)?.into_iter().map(|(id, _)| id).collect())
+}
+
+/// Every saved conversation working in `path`, with whether it is archived.
+fn sessions_in(conn: &rusqlite::Connection, path: &Path) -> Result<Vec<(String, bool)>, String> {
     let mut query = conn
-        .prepare("SELECT id, COALESCE(NULLIF(worktree_cwd, ''), cwd) FROM sessions WHERE worktree_removed = 0")
+        .prepare("SELECT id, COALESCE(NULLIF(worktree_cwd, ''), cwd), archived FROM sessions WHERE worktree_removed = 0")
         .map_err(|e| e.to_string())?;
     let rows = query
         .query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, bool>(2)?))
         })
         .map_err(|e| e.to_string())?;
-    let mut ids = Vec::new();
+    let mut found = Vec::new();
     for row in rows {
-        let (id, cwd) = row.map_err(|e| e.to_string())?;
+        let (id, cwd, archived) = row.map_err(|e| e.to_string())?;
         let cwd = expand_home(&cwd);
         if contains_working_dir(path, &cwd) {
-            ids.push(id);
+            found.push((id, archived));
         }
     }
-    Ok(ids)
+    Ok(found)
 }
 
 fn default_root(main: &Path) -> PathBuf {
@@ -166,7 +174,13 @@ pub fn git_worktrees(cwd: String, store: State<'_, SessionStore>) -> Result<Work
     {
         let conn = store.lock_conn()?;
         for tree in &mut worktrees {
-            tree.session_ids = session_ids(&conn, Path::new(&tree.path))?;
+            let found = sessions_in(&conn, Path::new(&tree.path))?;
+            tree.unarchived_session_ids = found
+                .iter()
+                .filter(|(_, archived)| !archived)
+                .map(|(id, _)| id.clone())
+                .collect();
+            tree.session_ids = found.into_iter().map(|(id, _)| id).collect();
         }
     }
     for tree in &mut worktrees {
@@ -1132,6 +1146,14 @@ mod tests {
                 rusqlite::params![id, cwd, blocks, worktree, archived],
             ).unwrap();
         }
+        // Archived conversations still reference the worktree, but only the
+        // others keep it in use.
+        let mut found = sessions_in(&conn, path).unwrap();
+        found.sort();
+        assert_eq!(
+            found,
+            [("archived".into(), true), ("direct".into(), false), ("shared".into(), false)]
+        );
         assert!(remove_with_sessions(&conn, &root, path, true, false).is_err());
         // An actual Git removal failure must roll back the database changes.
         std::fs::write(path.join("dirty"), "uncommitted").unwrap();

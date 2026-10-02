@@ -20,6 +20,8 @@ export type Worktree = {
   /** Its commit is already in the main checkout's branch. Absent for the main checkout or when Git could not tell. */
   merged?: boolean;
   sessionIds: string[];
+  /** Saved conversations here that are not archived, open in a tab or not: the worktree is still in use. */
+  unarchivedSessionIds?: string[];
   /** Git-ignored files copied in from `.worktreeinclude` when it was created. */
   included?: string[];
   /** Why `.worktreeinclude` files were not copied; the worktree was still made. */
@@ -105,9 +107,10 @@ export function namedWorktreeBranch(fragment: string): string | null {
 /**
  * The worktrees Watchman made for an agent that can go with nothing lost: no
  * uncommitted change, its commit already in the main checkout's branch, and
- * no conversation open in the app still working there. Worktrees the user
- * made by hand and the Orchestrator's own (it removes those itself) are never
- * picked, nor any Git could not vouch for.
+ * no conversation working there except archived ones — counting saved
+ * conversations that are not open in a tab, which can be reopened at any
+ * time. Worktrees the user made by hand and the Orchestrator's own (it
+ * removes those itself) are never picked, nor any Git could not vouch for.
  */
 export function finishedAgentWorktrees(
   trees: readonly Worktree[],
@@ -123,6 +126,8 @@ export function finishedAgentWorktrees(
       !tree.branch.startsWith("mc/orch-") &&
       tree.dirty === false &&
       tree.merged === true &&
+      // Unknown (an older engine of this app) counts as in use.
+      tree.unarchivedSessionIds?.length === 0 &&
       !sessions.some(
         (session) =>
           !session.worktreeRemoved &&
