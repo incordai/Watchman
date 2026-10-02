@@ -41,6 +41,21 @@ Windows (x86_64): download the NSIS installer from [GitHub Releases](https://git
 
 This is very early and you should expect bugs.
 
+### Worktrees
+
+Several agents can work on the same project at once without touching each other's files. Each new agent in a Git project gets its own worktree when you send its first message: a separate checkout in `<project>-worktrees/` on its own `mc/…` branch. Your main checkout stays as it was. To work in the main checkout instead, pick "Current checkout" in the composer before sending, or turn off **Settings → Worktrees → New agents get their own worktree**.
+
+You can watch the work as it happens. While an agent is working or waiting on you, its worktree appears as a card under the project in the left rail. Every worktree also has a card in the Worktrees section of the Sessions tab and the Changes panel. A card shows the branch, the lines changed, and each agent working there: its provider, what it is doing, how long it has been at it, and the files it has edited. A pulsing cursor marks the file it is writing now. Click an agent to open its conversation.
+
+When an agent is done, finish its worktree from its card:
+
+- **Merge** commits any uncommitted work, titled after the conversations that did it. It then merges the branch into the branch your main checkout has out and removes the worktree. If both sides changed the same file, nothing is merged, and Watchman names the files so you can resolve them in the worktree first.
+- **Discard** removes the worktree and its uncommitted changes. Work already committed stays on its branch.
+
+Both ask first, keep the branch and the conversations, and are off while an agent there is still working. Git needs your name and email (`git config --global user.name` and `user.email`) before Merge can commit.
+
+Finished worktrees also clean themselves up: Watchman removes an agent's worktree once its work is merged, nothing is uncommitted, and no conversation that isn't archived still uses it. It checks your recent projects shortly after launch, every ten minutes, and when the window regains focus. Turn this off with **Settings → Worktrees → Remove finished worktrees**.
+
 ### Agent access to Watchman
 
 Type `/operator` at the start of a composer message to enable Watchman access in that thread. For example, `/operator start two Codex sessions: one to inspect the API and one to review the UI`, or `/operator list my notes`. The slash picker also offers this command. The transcript shows only the request text in a translucent amber bubble; Watchman removes the command from the request sent to the agent and supplies the local `app` CLI path and instructions on that turn. Later turns in the same thread can use the CLI without repeating `/operator`; other threads receive no CLI instructions or app access. The CLI can act only during an active agent turn. The agent can run the shown `app --help` command for the exact JSON input fields.
