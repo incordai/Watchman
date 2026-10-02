@@ -419,6 +419,10 @@ export function parseKeys(body: unknown): CloudKeyList {
 
 export const fetchCloudKeys = async () => parseKeys(await cloudCall(CLOUD_API.keys.list));
 
+/** The account already has as many active keys as its plan allows; the gateway refuses another. */
+export const keyLimitReached = (list: CloudKeyList | null) =>
+  list?.max != null && list.activeCount >= list.max;
+
 /** A key name the gateway will take, or why not. */
 export function keyNameProblem(name: string): string | null {
   const trimmed = name.trim();

@@ -22,6 +22,7 @@ import {
   fetchCloudKeys,
   fetchCloudOverview,
   KEY_SERVICES,
+  keyLimitReached,
   keyNameProblem,
   MAX_KEY_NAME,
   onCloudSessionChange,
@@ -204,6 +205,7 @@ export function ApiKeysCard() {
   };
 
   const active = list?.keys.filter((k) => k.active) ?? [];
+  const full = keyLimitReached(list);
 
   return (
     <Card
@@ -257,11 +259,16 @@ export function ApiKeysCard() {
                   searchable={false}
                 />
               </div>
-              <button type="submit" className={PRIMARY_BUTTON} disabled={busy || !name.trim() || problem !== null}>
+              <button type="submit" className={PRIMARY_BUTTON} disabled={busy || full || !name.trim() || problem !== null}>
                 {busy ? "Creating…" : "Create key"}
               </button>
             </form>
             {problem ? <span className="mt-1 block text-[11.5px] text-red-400">{problem}</span> : null}
+            {full ? (
+              <span className="mt-1 block text-[11.5px] text-content/55">
+                Your plan allows {list?.max} active keys and all are in use. Revoke one below to make another.
+              </span>
+            ) : null}
           </Block>
           {list === null ? (
             <Spinner label="Reading your keys…" />

@@ -30,6 +30,7 @@ import {
   createCloudKey,
   isCloudSignedIn,
   isSafeEndpoint,
+  keyLimitReached,
   keyNameProblem,
   moveLegacySession,
   onCloudSessionChange,
@@ -335,6 +336,13 @@ describe("the account and its keys", () => {
       activeCount: 1,
       max: 5,
     });
+  });
+
+  it("knows when the plan's key limit is reached, and never guesses one the gateway did not name", () => {
+    expect(keyLimitReached({ keys: [], activeCount: 10, max: 10 })).toBe(true);
+    expect(keyLimitReached({ keys: [], activeCount: 9, max: 10 })).toBe(false);
+    expect(keyLimitReached({ keys: [], activeCount: 50, max: null })).toBe(false);
+    expect(keyLimitReached(null)).toBe(false);
   });
 
   it("checks a key name against the gateway's limit", () => {
