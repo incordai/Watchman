@@ -46,6 +46,11 @@ export function formatLiveElapsed(startedAt: number, now: number): string {
   return minRest ? `${hours}h ${minRest}m` : `${hours}h`;
 }
 
+/** One session as a live agent: what it is doing now and since when. */
+export function liveAgentFromSession(session: Session, unseenFinished = false): LiveAgent {
+  return toLiveAgent(session, unseenFinished);
+}
+
 function toLiveAgent(session: Session, unseenFinished: boolean): LiveAgent {
   const pending = session.blocks.find(
     (block) => block.approval && !block.approval.decided,

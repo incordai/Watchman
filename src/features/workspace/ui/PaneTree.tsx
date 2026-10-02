@@ -84,6 +84,8 @@ type Shared = {
     base?: string,
   ) => void;
   onWorktreeBaseChange: (sessionId: string, base: string) => void;
+  /** Whether a session's draft starts in a worktree of its own (Settings → Worktrees). */
+  autoWorktreeFor: (session: Session) => boolean;
   onManageWorktrees?: () => void;
   onModelChange: (sessionId: string, harness: HarnessId, model: string) => void;
   onModelSettingsChange: (
@@ -226,6 +228,7 @@ function PaneTreeComponent({
   onWorktreeChange,
   onWorkspaceModeChange,
   onWorktreeBaseChange,
+  autoWorktreeFor,
   onManageWorktrees,
   onModelChange,
   onModelSettingsChange,
@@ -482,6 +485,7 @@ function PaneTreeComponent({
                 onWorktreeChange={onWorktreeChange}
                 onWorkspaceModeChange={onWorkspaceModeChange}
                 onWorktreeBaseChange={onWorktreeBaseChange}
+                autoWorktreeFor={autoWorktreeFor}
                 onManageWorktrees={onManageWorktrees}
                 onModelChange={onModelChange}
                 onModelSettingsChange={onModelSettingsChange}

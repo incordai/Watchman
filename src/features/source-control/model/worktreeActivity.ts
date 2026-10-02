@@ -1,8 +1,10 @@
 import { isBlankSession } from "../../projects/model/projectReturn";
+import { liveAgentFromSession } from "../../sessions/model/liveAgents";
 import {
   sessionDisplayTitle,
   sessionNeedsInput,
   sessionWorkCwd,
+  type Block,
   type HarnessId,
   type Session,
 } from "../../sessions/model/session";
@@ -18,7 +20,55 @@ export type WorktreeAgent = {
   title: string;
   harness: HarnessId;
   state: WorktreeAgentState;
+  /** What it is doing right now, e.g. "Editing game.js" (empty when idle). */
+  activity?: string;
+  /** When its current turn began (ms), for the elapsed time. */
+  startedAt?: number;
+  /** The project the conversation belongs to (its main checkout's folder). */
+  projectCwd: string;
+  /** The branch it works on, when known. */
+  branch?: string;
+  /** Files it has written in its current or last turn, oldest first. */
+  files: string[];
+  /** The file it is writing right now, while it works. */
+  editing?: string;
 };
+
+/** At most this many files are listed per agent; the newest are kept. */
+const FILES_PER_AGENT = 8;
+
+/**
+ * The files an agent wrote in its latest turn, from its own edit steps, and
+ * the one it is on now: while it works, the file of its latest write step.
+ */
+export function agentFiles(
+  blocks: readonly Pick<Block, "role" | "tool">[],
+  working: boolean,
+): { files: string[]; editing?: string } {
+  let start = 0;
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    if (blocks[i]!.role === "user") {
+      start = i + 1;
+      break;
+    }
+  }
+  const files: string[] = [];
+  let lastTool: Pick<Block, "role" | "tool"> | undefined;
+  for (const block of blocks.slice(start)) {
+    if (block.role !== "tool") continue;
+    lastTool = block;
+    const preview = block.tool?.preview;
+    if (preview?.kind !== "write" || !preview.path) continue;
+    const at = files.indexOf(preview.path);
+    if (at >= 0) files.splice(at, 1);
+    files.push(preview.path);
+  }
+  const current = lastTool?.tool?.preview;
+  return {
+    files: files.slice(-FILES_PER_AGENT),
+    ...(working && current?.kind === "write" && current.path ? { editing: current.path } : {}),
+  };
+}
 
 /** What the Changes panel needs to show the agents in each worktree and jump to one. */
 export type WorktreeActivity = {
@@ -37,13 +87,21 @@ const STATE_ORDER: Record<WorktreeAgentState, number> = { waiting: 0, running: 1
 export function worktreeAgentsFromSessions(sessions: readonly Session[]): WorktreeAgent[] {
   return sessions
     .filter((s) => !s.worktreeRemoved && !s.inboxAsk && !isBlankSession(s))
-    .map((s) => ({
-      sessionId: s.id,
-      workCwd: sessionWorkCwd(s),
-      title: sessionDisplayTitle(s.title, s.harness),
-      harness: s.harness,
-      state: sessionNeedsInput(s) ? "waiting" : s.busy ? "running" : "idle",
-    }));
+    .map((s) => {
+      const state: WorktreeAgentState = sessionNeedsInput(s) ? "waiting" : s.busy ? "running" : "idle";
+      const live = state === "idle" ? undefined : liveAgentFromSession(s);
+      return {
+        sessionId: s.id,
+        workCwd: sessionWorkCwd(s),
+        projectCwd: s.cwd,
+        ...(s.branch ? { branch: s.branch } : {}),
+        title: sessionDisplayTitle(s.title, s.harness),
+        harness: s.harness,
+        state,
+        ...(live ? { activity: live.activity, startedAt: live.startedAt } : {}),
+        ...agentFiles(s.blocks, state === "running"),
+      };
+    });
 }
 
 /**

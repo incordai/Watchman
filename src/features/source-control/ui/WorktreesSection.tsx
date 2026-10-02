@@ -1,28 +1,31 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
+  Check,
   ChevronDown,
   ChevronRight,
   CircleAlert,
   GitBranch,
 } from "../../../shared/ui/icons";
-import { pathKey } from "../../../shared/lib/paths";
+import { displayPath, pathKey, projectName } from "../../../shared/lib/paths";
 import { HarnessIcon } from "../../sessions/ui/HarnessIcon";
 import { TerminalSpinner } from "../../sessions/ui/TerminalSpinner";
+import { formatLiveElapsed } from "../../sessions/model/liveAgents";
 import { useProjectDiffStats } from "../hooks/useProjectDiffStats";
 import { useProjectWorktrees } from "../hooks/useProjectWorktrees";
 import {
   agentsByWorktree,
   type WorktreeAgent,
 } from "../model/worktreeActivity";
-import type { Worktree } from "../model/worktrees";
 
-// Survives the panel remounting on a project switch, as the other sections do.
+// Survive the panel remounting on a project switch, as the other sections do.
 let worktreesOpen = true;
+const collapsedTrees = new Set<string>();
 
 /**
- * The project's working copies and the agents in each, live: who is working,
- * who is waiting on you, and how much each worktree has changed. Shown once a
- * project has a worktree beside its main checkout.
+ * The project's working copies and the agents in each, live: a card per
+ * worktree with its branch and changed lines, and inside it every agent at
+ * work there — what it is doing, for how long, and whether it needs you.
+ * Shown for every Git project, starting with its main checkout.
  */
 export function WorktreesSection({
   cwd,
@@ -30,12 +33,15 @@ export function WorktreesSection({
   agents,
   activeSessionId,
   onSelectAgent,
+  className = "border-t border-content/5",
 }: {
   cwd: string;
   enabled: boolean;
   agents: readonly WorktreeAgent[];
   activeSessionId?: string;
   onSelectAgent?: (sessionId: string) => void;
+  /** Where it sits: a top border under the changed files, a bottom one above the sessions list. */
+  className?: string;
 }) {
   const [open, setOpen] = useState(worktreesOpen);
   const { data } = useProjectWorktrees(cwd, enabled);
@@ -48,11 +54,24 @@ export function WorktreesSection({
     [data],
   );
   const byTree = useMemo(() => agentsByWorktree(trees, agents), [trees, agents]);
-  if (trees.length < 2) return null;
-  const working = agents.filter((agent) => agent.state !== "idle").length;
+  const inProject = useMemo(() => [...byTree.values()].flat(), [byTree]);
+  const working = inProject.filter((agent) => agent.state !== "idle").length;
+  const ticking = inProject.some((agent) => agent.state !== "idle" && agent.startedAt != null);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!ticking) return;
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [ticking]);
+
+  // Not a Git repository (or not listed yet): there are no working copies to show.
+  if (!trees.length) return null;
 
   return (
-    <div className="flex max-h-[45%] shrink-0 flex-col border-t border-content/5">
+    <section
+      aria-label="Worktrees"
+      className={`flex max-h-[45%] shrink-0 flex-col ${className}`}
+    >
       <div className="flex h-7 shrink-0 items-center gap-1 px-1.5">
         <button
           type="button"
@@ -75,19 +94,27 @@ export function WorktreesSection({
             {trees.length}
           </span>
           {working ? (
-            <span className="ml-auto shrink-0 pr-1 text-[10px] text-content/45">
+            <span className="ml-auto flex shrink-0 items-center gap-1 pr-1 text-[10px] text-content/50">
+              <span
+                aria-hidden
+                className="size-1.5 rounded-full bg-accent shadow-[0_0_8px_var(--color-accent)] motion-safe:animate-pulse"
+              />
               {working} working
             </span>
           ) : null}
         </button>
       </div>
       {open ? (
-        <ul className="min-h-0 overflow-y-auto pb-1">
+        <ul className="flex min-h-0 flex-col gap-1.5 overflow-y-auto px-1.5 pb-2">
           {trees.map((tree) => (
-            <WorktreeRow
+            <WorktreeCard
               key={tree.path}
-              tree={tree}
+              path={tree.path}
+              branch={tree.branch ?? `Detached ${tree.head.slice(0, 7)}`}
+              isMain={tree.isMain}
+              dirty={tree.dirty}
               enabled={enabled}
+              now={now}
               agents={byTree.get(pathKey(tree.path)) ?? []}
               activeSessionId={activeSessionId}
               onSelectAgent={onSelectAgent}
@@ -95,58 +122,102 @@ export function WorktreesSection({
           ))}
         </ul>
       ) : null}
-    </div>
+    </section>
   );
 }
 
-function WorktreeRow({
-  tree,
+/** One working copy: its name, branch and changed lines, and the agents at work in it. */
+export function WorktreeCard({
+  path,
+  branch,
+  isMain,
+  dirty,
   enabled,
+  now,
   agents,
   activeSessionId,
   onSelectAgent,
 }: {
-  tree: Worktree;
+  path: string;
+  branch: string;
+  isMain: boolean;
+  dirty?: boolean | null;
   enabled: boolean;
+  now: number;
   agents: readonly WorktreeAgent[];
   activeSessionId?: string;
   onSelectAgent?: (sessionId: string) => void;
 }) {
-  const stats = useProjectDiffStats(tree.path, enabled);
-  const branch = tree.branch ?? `Detached ${tree.head.slice(0, 7)}`;
+  const key = pathKey(path);
+  const [agentsOpen, setAgentsOpen] = useState(() => !collapsedTrees.has(key));
+  const stats = useProjectDiffStats(path, enabled);
+  const state: WorktreeAgent["state"] | undefined = agents.some((a) => a.state === "waiting")
+    ? "waiting"
+    : agents.some((a) => a.state === "running")
+      ? "running"
+      : undefined;
   return (
-    <li className="px-1.5 py-0.5" data-worktree-row={tree.path}>
-      <div className="flex h-6 min-w-0 items-center gap-1.5 px-1" title={tree.path}>
-        <GitBranch className="size-3.5 shrink-0 text-content/50" strokeWidth={1.75} />
-        <span className="min-w-0 flex-1 truncate text-[12px] text-content/85">
-          {branch}
-          {tree.isMain ? <span className="ml-1.5 text-content/40">main checkout</span> : null}
+    <li
+      data-worktree-row={path}
+      className="rounded-lg bg-content/5 px-2 py-1.5"
+      title={path}
+    >
+      <div className="flex min-w-0 items-center gap-1.5">
+        {state ? (
+          <AgentStateIcon state={state} />
+        ) : (
+          <GitBranch className="size-3.5 shrink-0 text-content/45" strokeWidth={1.75} />
+        )}
+        <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-content/90">
+          {projectName(path)}
         </span>
         {stats && (stats.additions || stats.deletions) ? (
           <span className="shrink-0 text-[11px] tabular-nums">
             <span className="text-emerald-400">+{stats.additions}</span>{" "}
             <span className="text-red-400">−{stats.deletions}</span>
           </span>
-        ) : tree.dirty ? (
+        ) : dirty ? (
           <span className="shrink-0 text-[11px] text-content/45">changed</span>
         ) : null}
       </div>
-      {agents.map((agent) => (
-        <button
-          key={agent.sessionId}
-          type="button"
-          aria-current={agent.sessionId === activeSessionId ? "true" : undefined}
-          onClick={() => onSelectAgent?.(agent.sessionId)}
-          title={`${agent.title} — ${STATE_LABEL[agent.state]}`}
-          className={`flex h-6 w-full min-w-0 items-center gap-1.5 rounded-md pr-1 pl-6 text-left text-[11px] ${
-            agent.sessionId === activeSessionId ? "bg-selection" : "hover:bg-content/8"
-          }`}
-        >
-          <HarnessIcon harness={agent.harness} className="size-3 shrink-0" />
-          <span className="min-w-0 flex-1 truncate text-content/75">{agent.title}</span>
-          <AgentState state={agent.state} />
-        </button>
-      ))}
+      <div className="truncate pl-5 text-[11px] text-content/45">
+        {branch}
+        {isMain ? " · main checkout" : ""}
+      </div>
+      {agents.length ? (
+        <>
+          <button
+            type="button"
+            aria-expanded={agentsOpen}
+            onClick={() => {
+              if (agentsOpen) collapsedTrees.add(key);
+              else collapsedTrees.delete(key);
+              setAgentsOpen(!agentsOpen);
+            }}
+            className="mt-1 flex w-full items-center justify-between rounded-md pr-1 pl-5 text-left text-[11px] text-content/55 hover:text-content"
+          >
+            <span>
+              {agents.length} {agents.length === 1 ? "agent" : "agents"}
+            </span>
+            {agentsOpen ? (
+              <ChevronDown className="size-3 shrink-0" strokeWidth={1.75} />
+            ) : (
+              <ChevronRight className="size-3 shrink-0" strokeWidth={1.75} />
+            )}
+          </button>
+          {agentsOpen
+            ? agents.map((agent) => (
+                <AgentRow
+                  key={agent.sessionId}
+                  agent={agent}
+                  now={now}
+                  selected={agent.sessionId === activeSessionId}
+                  onSelect={onSelectAgent}
+                />
+              ))
+            : null}
+        </>
+      ) : null}
     </li>
   );
 }
@@ -154,25 +225,80 @@ function WorktreeRow({
 const STATE_LABEL: Record<WorktreeAgent["state"], string> = {
   waiting: "Needs you",
   running: "Working",
-  idle: "Idle",
+  idle: "Done",
 };
 
-function AgentState({ state }: { state: WorktreeAgent["state"] }) {
-  if (state === "waiting") {
+function AgentRow({
+  agent,
+  now,
+  selected,
+  onSelect,
+}: {
+  agent: WorktreeAgent;
+  now: number;
+  selected: boolean;
+  onSelect?: (sessionId: string) => void;
+}) {
+  const doing = agent.state === "idle" ? agent.title : agent.activity || agent.title;
+  const elapsed =
+    agent.state !== "idle" && agent.startedAt != null ? formatLiveElapsed(agent.startedAt, now) : "";
+  return (
+    <>
+    <button
+      type="button"
+      aria-current={selected ? "true" : undefined}
+      data-worktree-agent={agent.sessionId}
+      onClick={() => onSelect?.(agent.sessionId)}
+      title={[agent.title, STATE_LABEL[agent.state], agent.activity, elapsed].filter(Boolean).join("\n")}
+      className={`mt-0.5 flex h-6 w-full min-w-0 items-center gap-1.5 rounded-md pr-1 pl-1 text-left text-[12px] ${
+        selected ? "bg-selection" : "hover:bg-content/8"
+      }`}
+    >
+      <AgentStateIcon state={agent.state} />
+      <HarnessIcon harness={agent.harness} className="size-3.5 shrink-0" />
+      <span
+        className={`min-w-0 flex-1 truncate ${agent.state === "waiting" ? "text-amber-400" : "text-content/80"}`}
+      >
+        {agent.state === "waiting" ? `${STATE_LABEL.waiting}: ${doing}` : doing}
+      </span>
+      {elapsed ? <span className="shrink-0 text-[11px] tabular-nums text-content/40">{elapsed}</span> : null}
+    </button>
+    {agent.files.length ? (
+      <ul aria-label={`Files ${agent.title} edited`} className="pl-7">
+        {agent.files.map((file) => {
+          const editing = file === agent.editing;
+          return (
+            <li
+              key={file}
+              data-agent-file={file}
+              data-editing={editing || undefined}
+              title={file}
+              className={`flex h-5 min-w-0 items-center gap-1 text-[11px] ${editing ? "text-content" : "text-content/50"}`}
+            >
+              <span className="min-w-0 truncate">{displayPath(file, agent.workCwd)}</span>
+              {editing ? (
+                <span
+                  aria-label="Editing now"
+                  className="h-3 w-[2px] shrink-0 rounded-full bg-accent motion-safe:animate-pulse"
+                />
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+    ) : null}
+    </>
+  );
+}
+
+function AgentStateIcon({ state }: { state: WorktreeAgent["state"] }) {
+  if (state === "waiting")
+    return <CircleAlert aria-label="Needs you" className="size-3.5 shrink-0 text-amber-400" strokeWidth={1.75} />;
+  if (state === "running")
     return (
-      <span className="flex shrink-0 items-center gap-1 text-amber-400">
-        <CircleAlert className="size-3" strokeWidth={1.75} />
-        {STATE_LABEL.waiting}
+      <span aria-label="Working" className="grid w-3.5 shrink-0 place-items-center">
+        <TerminalSpinner className="inline-block select-none text-center text-[11px] leading-none text-accent" />
       </span>
     );
-  }
-  if (state === "running") {
-    return (
-      <span className="flex shrink-0 items-center gap-1 text-content/50">
-        <TerminalSpinner className="inline-block w-3 select-none text-center text-[11px] leading-none" />
-        {STATE_LABEL.running}
-      </span>
-    );
-  }
-  return <span className="shrink-0 text-content/35">{STATE_LABEL.idle}</span>;
+  return <Check aria-label="Done" className="size-3.5 shrink-0 text-emerald-400" strokeWidth={2.25} />;
 }

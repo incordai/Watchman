@@ -68,6 +68,11 @@ import {
   type ProjectGroup,
 } from "../../features/projects/model/projectGroups";
 import type { LiveAgent } from "../../features/sessions/model/liveAgents";
+import type { WorktreeAgent } from "../../features/source-control/model/worktreeActivity";
+import {
+  RailProjectWorktrees,
+  RailWorktreeContext,
+} from "../../features/source-control/ui/RailWorktrees";
 import { LiveAgentsPreview } from "../../features/sessions/ui/LiveAgentsPreview";
 import { ProjectLogoIcon } from "../../features/projects/ui/ProjectLogoIcon";
 import { ProjectMascot } from "../../features/projects/ui/ProjectMascot";
@@ -122,6 +127,8 @@ type Props = {
   onOpenProject: () => void;
   onRemoveProject?: (path: string, options: { purgeData: boolean }) => void;
   liveAgents?: LiveAgent[];
+  /** Every started agent with its working copy: shown as worktree cards under its project. */
+  worktreeAgents?: readonly WorktreeAgent[];
   activeSessionId?: string;
   onSelectAgent?: (sessionId: string) => void;
   settingsOpen?: boolean;
@@ -169,6 +176,7 @@ export function ProjectRail({
   onOpenProject,
   onRemoveProject,
   liveAgents = [],
+  worktreeAgents,
   activeSessionId,
   onSelectAgent,
   settingsOpen = false,
@@ -347,7 +355,12 @@ export function ProjectRail({
   const projectIds = groupedProjectSections.ungrouped.map((item) => item.path);
   const pinnedSortable = useAnimatedReorder(pinnedIds, onReorderPinned, "y");
   const projectSortable = useAnimatedReorder(projectIds, onReorderProjects, "y");
+  const worktreeActivity = useMemo(
+    () => (worktreeAgents ? { agents: worktreeAgents, activeSessionId, onSelectAgent } : null),
+    [worktreeAgents, activeSessionId, onSelectAgent],
+  );
   return (
+    <RailWorktreeContext.Provider value={worktreeActivity}>
     <nav
       ref={resize.setPaneRef}
       aria-label="Projects"
@@ -634,6 +647,7 @@ export function ProjectRail({
         onDoubleClick={resize.onDoubleClick}
       />
     </nav>
+    </RailWorktreeContext.Provider>
   );
 }
 
@@ -967,6 +981,7 @@ function ProjectCard({
   const cardAriaLabel = projectCardAriaLabel(name, stats, busy);
 
   return (
+    <>
     <div
       ref={(el) => sortable.setItemRef(item.path, el)}
       data-selected={selected || undefined}
@@ -1087,6 +1102,8 @@ function ProjectCard({
         )}
       </button>
     </div>
+    <RailProjectWorktrees projectPath={item.path} enabled={diffEnabled} />
+    </>
   );
 }
 

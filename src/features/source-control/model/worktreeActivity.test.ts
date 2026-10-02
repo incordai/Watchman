@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { newSession, type Session } from "../../sessions/model/session";
-import { agentsByWorktree, worktreeAgentsFromSessions, type WorktreeAgent } from "./worktreeActivity";
+import { agentFiles, agentsByWorktree, worktreeAgentsFromSessions, type WorktreeAgent } from "./worktreeActivity";
 import { finishedAgentWorktrees, type Worktree } from "./worktrees";
 
 const tree = (path: string, extra: Partial<Worktree> = {}): Worktree => ({
@@ -16,6 +16,23 @@ const tree = (path: string, extra: Partial<Worktree> = {}): Worktree => ({
   merged: true,
   sessionIds: [],
   ...extra,
+});
+
+describe("agentFiles", () => {
+  const user = { role: "user" as const };
+  const write = (path: string) => ({ role: "tool" as const, tool: { preview: { kind: "write" as const, path } } });
+  const read = (path: string) => ({ role: "tool" as const, tool: { preview: { kind: "read" as const, path } } });
+
+  it("lists the files written in the latest turn, once each, newest last", () => {
+    const blocks = [user, write("old.js"), user, write("a.js"), read("b.js"), write("c.js"), write("a.js")];
+    expect(agentFiles(blocks, false)).toEqual({ files: ["c.js", "a.js"] });
+  });
+
+  it("marks the file being written now only while the agent works and its latest step is that write", () => {
+    expect(agentFiles([user, write("a.js")], true)).toEqual({ files: ["a.js"], editing: "a.js" });
+    expect(agentFiles([user, write("a.js"), read("b.js")], true)).toEqual({ files: ["a.js"] });
+    expect(agentFiles([user, write("a.js")], false)).toEqual({ files: ["a.js"] });
+  });
 });
 
 describe("finishedAgentWorktrees", () => {
@@ -55,9 +72,11 @@ const started = (cwd: string, extra: Partial<Session> = {}): Session => ({
 const agent = (sessionId: string, workCwd: string, state: WorktreeAgent["state"] = "idle"): WorktreeAgent => ({
   sessionId,
   workCwd,
+  projectCwd: "D:/repo",
   title: sessionId,
   harness: "claude",
   state,
+  files: [],
 });
 
 describe("worktreeAgentsFromSessions", () => {

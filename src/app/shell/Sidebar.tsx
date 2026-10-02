@@ -112,6 +112,7 @@ import {
 import type { HarnessId, LinkedWorkItem } from "../../features/sessions/model/session";
 import type { LiveAgent } from "../../features/sessions/model/liveAgents";
 import type { WorktreeAgent } from "../../features/source-control/model/worktreeActivity";
+import { WorktreesSection } from "../../features/source-control/ui/WorktreesSection";
 import type { SessionSummary } from "../../features/sessions/data/sessionStore";
 import type { SettingsSectionId } from "../../features/settings/model/settings";
 import type { InstalledUpdate } from "../model/updateNotice";
@@ -1538,6 +1539,16 @@ function SidebarComponent({
             </SessionsHeaderButton>
           </div>
         ) : null}
+        {tab === "sessions" && worktreeAgents && gitRoot && gitRoot !== "~" ? (
+          <WorktreesSection
+            cwd={gitRoot}
+            enabled={panelOpen}
+            agents={worktreeAgents}
+            activeSessionId={activeSessionId}
+            onSelectAgent={onSelectAgent}
+            className="border-b border-stroke pt-1"
+          />
+        ) : null}
         <div
           ref={(el) => {
             sessionsLock(el);
@@ -1998,6 +2009,7 @@ function SidebarComponent({
           inboxUnseen={inboxUnseen}
           busyPaths={busyProjectPaths}
           liveAgents={liveAgents}
+          worktreeAgents={worktreeAgents}
           activeSessionId={activeSessionId}
           onSelectAgent={onSelectAgent}
           canGoBack={canGoBack}

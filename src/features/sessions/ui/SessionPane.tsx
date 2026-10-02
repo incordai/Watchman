@@ -115,7 +115,8 @@ type Props = {
   ) => void;
   onWorktreeBaseChange: (sessionId: string, base: string) => void;
   /** Whether this session's draft should start in a worktree of its own (Settings → Worktrees). */
-  autoWorktreeFor?: (session: Session) => boolean;
+  // Required so a wrapper that forwards props one by one cannot drop it unseen.
+  autoWorktreeFor: (session: Session) => boolean;
   onManageWorktrees?: () => void;
   onModelChange: (sessionId: string, harness: HarnessId, model: string) => void;
   onModelSettingsChange: (
@@ -571,7 +572,7 @@ export const SessionPane = memo(function SessionPane({
         onWorkspaceModeChange(session.id, mode, base)
       }
       onWorktreeBaseChange={(base) => onWorktreeBaseChange(session.id, base)}
-      autoWorktree={autoWorktreeFor?.(session) ?? false}
+      autoWorktree={autoWorktreeFor(session)}
       worktreeRemoved={session.worktreeRemoved}
       onManageWorktrees={onManageWorktrees}
       onNewTerminal={() => onNewTerminal(session.id)}
