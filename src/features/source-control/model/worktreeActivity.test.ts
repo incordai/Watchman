@@ -99,6 +99,16 @@ describe("worktreeAgentsFromSessions", () => {
     ]);
   });
 
+  it("lists only files inside the agent's worktree, not its own scratch files elsewhere", () => {
+    const write = (path: string) => ({ id: path, role: "tool", text: "", tool: { preview: { kind: "write", path } } }) as Session["blocks"][number];
+    const s = started("D:/repo", { worktreeCwd: "D:/repo-worktrees/a", busy: true });
+    s.blocks = [...s.blocks, write("D:\\repo-worktrees\\a\\index.html"), write("C:\\Users\\me\\.agent\\scratch\\check.js")];
+    const [agent] = worktreeAgentsFromSessions([s]);
+    expect(agent!.files).toEqual(["D:\\repo-worktrees\\a\\index.html"]);
+    // Its latest write was outside the project: nothing is shown as being edited.
+    expect(agent!.editing).toBeUndefined();
+  });
+
   it("leaves out drafts nobody has sent and sessions whose worktree was deleted", () => {
     const draft = newSession("claude", "D:/repo");
     const orphan = started("D:/repo", { worktreeCwd: "D:/repo-worktrees/gone", worktreeRemoved: true });

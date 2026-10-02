@@ -90,16 +90,22 @@ export function worktreeAgentsFromSessions(sessions: readonly Session[]): Worktr
     .map((s) => {
       const state: WorktreeAgentState = sessionNeedsInput(s) ? "waiting" : s.busy ? "running" : "idle";
       const live = state === "idle" ? undefined : liveAgentFromSession(s);
+      const workCwd = sessionWorkCwd(s);
+      // Only the project's files: an agent's own scratch files elsewhere
+      // (its home folder, a temp dir) are not the work, nor anyone's business here.
+      const written = agentFiles(s.blocks, state === "running");
+      const inside = (file: string) => isEqualOrInside(file, workCwd);
       return {
         sessionId: s.id,
-        workCwd: sessionWorkCwd(s),
+        workCwd,
         projectCwd: s.cwd,
         ...(s.branch ? { branch: s.branch } : {}),
         title: sessionDisplayTitle(s.title, s.harness),
         harness: s.harness,
         state,
         ...(live ? { activity: live.activity, startedAt: live.startedAt } : {}),
-        ...agentFiles(s.blocks, state === "running"),
+        files: written.files.filter(inside),
+        ...(written.editing && inside(written.editing) ? { editing: written.editing } : {}),
       };
     });
 }
