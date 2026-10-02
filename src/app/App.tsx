@@ -475,7 +475,10 @@ import {
   TranscriptPoolOutlet,
 } from "../features/sessions/ui/TranscriptPool";
 import { syncDockBadge } from "../features/notifications/model/dockBadge";
-import { liveAgentsFromSessions } from "../features/sessions/model/liveAgents";
+import {
+  isLiveAgentSession,
+  liveAgentsFromSessions,
+} from "../features/sessions/model/liveAgents";
 import {
   worktreeAgentsFromSessions,
   worktreeCommitMessage,
@@ -1731,6 +1734,11 @@ export default function App({
       busyIds: busySessionIds,
       previousUnseenIds: unseenFinishedRef.current,
       focusedSessionId: activeSessionId,
+      untrackedIds: new Set(
+        sessions
+          .filter((session) => !isLiveAgentSession(session))
+          .map((session) => session.id),
+      ),
     });
     busyForDoneRef.current = busySessionIds;
     focusedForDoneRef.current = activeSessionId;
