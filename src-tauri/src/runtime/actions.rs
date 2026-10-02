@@ -287,7 +287,8 @@ struct MergeWorktree {
 }
 
 fn worktrees_merge(_host: &dyn Host, params: MergeWorktree) -> Result<String, RpcError> {
-    crate::worktrees::git_worktree_merge(params.cwd, params.path, params.expected_head).map_err(failed)
+    crate::worktrees::git_worktree_merge(params.cwd, params.path, params.expected_head)
+        .map_err(failed)
 }
 
 #[cfg(test)]
@@ -350,7 +351,12 @@ mod tests {
 
     #[test]
     fn every_method_that_changes_something_is_marked_so() {
-        let reads = ["terminals.list", "worktrees.list", "worktrees.stamp", "worktrees.mergeReview"];
+        let reads = [
+            "terminals.list",
+            "worktrees.list",
+            "worktrees.stamp",
+            "worktrees.mergeReview",
+        ];
         for method in all() {
             assert_eq!(
                 method.writes,
@@ -382,7 +388,12 @@ mod tests {
 
         let stamp = call(&host, "worktrees.stamp", json!({"cwd": root_str})).unwrap();
         assert!(stamp.as_u64().unwrap() > 0);
-        let review = call(&host, "worktrees.mergeReview", json!({"cwd": root_str, "path": tree_str})).unwrap();
+        let review = call(
+            &host,
+            "worktrees.mergeReview",
+            json!({"cwd": root_str, "path": tree_str}),
+        )
+        .unwrap();
         assert_eq!(review["changed"], json!(["work"]));
         assert_eq!(review["conflicts"], json!([]));
         // A review of another commit is refused; the reviewed one goes in.
@@ -392,7 +403,11 @@ mod tests {
             json!({"cwd": root_str, "path": tree_str, "expectedHead": "0000000000000000000000000000000000000000"}),
         )
         .unwrap_err();
-        assert!(stale.message.contains("changed after it was reviewed"), "{}", stale.message);
+        assert!(
+            stale.message.contains("changed after it was reviewed"),
+            "{}",
+            stale.message
+        );
         let merged = call(
             &host,
             "worktrees.merge",

@@ -36,7 +36,10 @@ pub fn path_without(path: &str, dir: &str) -> Option<String> {
     if !entries(path).any(|entry| same_dir(entry, dir)) {
         return None;
     }
-    let kept: Vec<&str> = path.split(';').filter(|entry| !same_dir(entry, dir)).collect();
+    let kept: Vec<&str> = path
+        .split(';')
+        .filter(|entry| !same_dir(entry, dir))
+        .collect();
     Some(kept.join(";"))
 }
 
@@ -47,7 +50,12 @@ fn entries(path: &str) -> impl Iterator<Item = &str> {
 /// Windows compares folder names without case, with or without a trailing
 /// separator, and with either slash.
 fn same_dir(entry: &str, dir: &str) -> bool {
-    let norm = |s: &str| s.trim().trim_end_matches(['\\', '/']).replace('/', "\\").to_lowercase();
+    let norm = |s: &str| {
+        s.trim()
+            .trim_end_matches(['\\', '/'])
+            .replace('/', "\\")
+            .to_lowercase()
+    };
     !entry.trim().is_empty() && norm(entry) == norm(dir)
 }
 
@@ -74,7 +82,9 @@ pub fn apply(change: Change, dir: &Path) -> Result<String, String> {
             None => Ok(format!("{dir} is already on your PATH")),
             Some(next) => {
                 windows::write(&next, kind)?;
-                Ok(format!("Added {dir} to your PATH; new terminals will find watchman-cli"))
+                Ok(format!(
+                    "Added {dir} to your PATH; new terminals will find watchman-cli"
+                ))
             }
         },
         Change::Remove => match path_without(&value, &dir) {
@@ -100,8 +110,8 @@ mod windows {
     use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
     use windows_sys::Win32::System::Registry::{
         RegCloseKey, RegGetValueW, RegOpenKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
-        KEY_READ, KEY_SET_VALUE, REG_EXPAND_SZ, REG_VALUE_TYPE, RRF_NOEXPAND,
-        RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ,
+        KEY_READ, KEY_SET_VALUE, REG_EXPAND_SZ, REG_VALUE_TYPE, RRF_NOEXPAND, RRF_RT_REG_EXPAND_SZ,
+        RRF_RT_REG_SZ,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         SendMessageTimeoutW, HWND_BROADCAST, SMTO_ABORTIFHUNG, WM_SETTINGCHANGE,
@@ -125,10 +135,18 @@ mod windows {
         let mut key: HKEY = std::ptr::null_mut();
         let subkey = wide("Environment");
         let status = unsafe {
-            RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, KEY_READ | KEY_SET_VALUE, &mut key)
+            RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                subkey.as_ptr(),
+                0,
+                KEY_READ | KEY_SET_VALUE,
+                &mut key,
+            )
         };
         if status != ERROR_SUCCESS {
-            return Err(format!("Couldn't open your environment settings (error {status})"));
+            return Err(format!(
+                "Couldn't open your environment settings (error {status})"
+            ));
         }
         Ok(Key(key))
     }
@@ -143,7 +161,15 @@ mod windows {
             let mut bytes: u32 = 0;
             let mut kind: REG_VALUE_TYPE = 0;
             let status = unsafe {
-                RegGetValueW(key.0, std::ptr::null(), name.as_ptr(), flags, &mut kind, std::ptr::null_mut(), &mut bytes)
+                RegGetValueW(
+                    key.0,
+                    std::ptr::null(),
+                    name.as_ptr(),
+                    flags,
+                    &mut kind,
+                    std::ptr::null_mut(),
+                    &mut bytes,
+                )
             };
             if status == ERROR_FILE_NOT_FOUND {
                 return Ok(None);
@@ -154,7 +180,15 @@ mod windows {
             let mut buf = vec![0u16; (bytes as usize).div_ceil(2) + 1];
             let mut size = (buf.len() * 2) as u32;
             let status = unsafe {
-                RegGetValueW(key.0, std::ptr::null(), name.as_ptr(), flags, &mut kind, buf.as_mut_ptr().cast(), &mut size)
+                RegGetValueW(
+                    key.0,
+                    std::ptr::null(),
+                    name.as_ptr(),
+                    flags,
+                    &mut kind,
+                    buf.as_mut_ptr().cast(),
+                    &mut size,
+                )
             };
             if status == ERROR_SUCCESS {
                 let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
@@ -174,7 +208,14 @@ mod windows {
         let name = wide("Path");
         let data = wide(value);
         let status = unsafe {
-            RegSetValueExW(key.0, name.as_ptr(), 0, kind, data.as_ptr().cast(), (data.len() * 2) as u32)
+            RegSetValueExW(
+                key.0,
+                name.as_ptr(),
+                0,
+                kind,
+                data.as_ptr().cast(),
+                (data.len() * 2) as u32,
+            )
         };
         if status != ERROR_SUCCESS {
             return Err(format!("Couldn't save your PATH (error {status})"));
@@ -183,7 +224,15 @@ mod windows {
         let mut result = 0usize;
         // A window that does not answer within 5 s is skipped; the PATH is saved either way.
         unsafe {
-            SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, area.as_ptr() as isize, SMTO_ABORTIFHUNG, 5000, &mut result)
+            SendMessageTimeoutW(
+                HWND_BROADCAST,
+                WM_SETTINGCHANGE,
+                0,
+                area.as_ptr() as isize,
+                SMTO_ABORTIFHUNG,
+                5000,
+                &mut result,
+            )
         };
         Ok(())
     }
@@ -199,22 +248,41 @@ mod tests {
             path_with(r"%USERPROFILE%\bin;C:\Tools", r"C:\Apps\Watchman").as_deref(),
             Some(r"%USERPROFILE%\bin;C:\Tools;C:\Apps\Watchman")
         );
-        assert_eq!(path_with("C:\\Tools;", "C:\\W").as_deref(), Some("C:\\Tools;C:\\W"));
+        assert_eq!(
+            path_with("C:\\Tools;", "C:\\W").as_deref(),
+            Some("C:\\Tools;C:\\W")
+        );
         assert_eq!(path_with("", "C:\\W").as_deref(), Some("C:\\W"));
         // Already there, however it is spelled.
-        assert_eq!(path_with(r"C:\Tools;c:\apps\watchman\", r"C:\Apps\Watchman"), None);
-        assert_eq!(path_with("C:/Apps/Watchman;C:\\Tools", r"C:\Apps\Watchman"), None);
+        assert_eq!(
+            path_with(r"C:\Tools;c:\apps\watchman\", r"C:\Apps\Watchman"),
+            None
+        );
+        assert_eq!(
+            path_with("C:/Apps/Watchman;C:\\Tools", r"C:\Apps\Watchman"),
+            None
+        );
     }
 
     #[test]
     fn removes_only_the_folder_and_leaves_the_rest_as_it_was() {
         assert_eq!(
-            path_without(r"%USERPROFILE%\bin;C:\Apps\Watchman;;C:\Tools", r"c:\apps\watchman\").as_deref(),
+            path_without(
+                r"%USERPROFILE%\bin;C:\Apps\Watchman;;C:\Tools",
+                r"c:\apps\watchman\"
+            )
+            .as_deref(),
             Some(r"%USERPROFILE%\bin;;C:\Tools")
         );
-        assert_eq!(path_without(r"C:\Apps\Watchman", r"C:\Apps\Watchman").as_deref(), Some(""));
+        assert_eq!(
+            path_without(r"C:\Apps\Watchman", r"C:\Apps\Watchman").as_deref(),
+            Some("")
+        );
         assert_eq!(path_without(r"C:\Tools", r"C:\Apps\Watchman"), None);
         // A folder whose name only starts the same is someone else's.
-        assert_eq!(path_without(r"C:\Apps\Watchman2", r"C:\Apps\Watchman"), None);
+        assert_eq!(
+            path_without(r"C:\Apps\Watchman2", r"C:\Apps\Watchman"),
+            None
+        );
     }
 }

@@ -88,14 +88,32 @@ fn path(args: &[String], out: &mut dyn Write) -> i32 {
         [one] if one == "add" => Change::Add,
         [one] if one == "remove" => Change::Remove,
         [one] if one == "status" => Change::Status,
-        _ => return emit(out, EXIT_USAGE, failure("usage: watchman-cli path add|remove|status")),
+        _ => {
+            return emit(
+                out,
+                EXIT_USAGE,
+                failure("usage: watchman-cli path add|remove|status"),
+            )
+        }
     };
     let folder = match std::env::current_exe() {
         Ok(exe) => match exe.parent() {
             Some(folder) => folder.to_path_buf(),
-            None => return emit(out, EXIT_FAILED, failure("couldn't tell which folder watchman-cli is in")),
+            None => {
+                return emit(
+                    out,
+                    EXIT_FAILED,
+                    failure("couldn't tell which folder watchman-cli is in"),
+                )
+            }
         },
-        Err(e) => return emit(out, EXIT_FAILED, failure(&format!("couldn't tell where watchman-cli is: {e}"))),
+        Err(e) => {
+            return emit(
+                out,
+                EXIT_FAILED,
+                failure(&format!("couldn't tell where watchman-cli is: {e}")),
+            )
+        }
     };
     match apply(change, &folder) {
         Ok(message) => emit(out, EXIT_OK, json!({"ok": true, "result": message})),

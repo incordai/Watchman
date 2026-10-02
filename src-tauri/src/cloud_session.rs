@@ -93,7 +93,11 @@ fn engine_origin(url: &str) -> Result<String, String> {
 
 /// A route on the gateway: an absolute path, never another host (`//host`).
 fn route(path: &str) -> Result<&str, String> {
-    if path.starts_with('/') && !path.starts_with("//") && !path.contains('\\') && !path.contains('#') {
+    if path.starts_with('/')
+        && !path.starts_with("//")
+        && !path.contains('\\')
+        && !path.contains('#')
+    {
         Ok(path)
     } else {
         Err(format!("{path} is not a gateway route"))
@@ -110,7 +114,10 @@ fn session_from_token(
     now: u64,
     previous_refresh: Option<&str>,
 ) -> Option<Session> {
-    let access = body.get("access_token")?.as_str().filter(|s| !s.is_empty())?;
+    let access = body
+        .get("access_token")?
+        .as_str()
+        .filter(|s| !s.is_empty())?;
     let refresh = body
         .get("refresh_token")
         .and_then(Value::as_str)
@@ -132,7 +139,11 @@ fn session_from_token(
 /// The gateway's own reason, from `{error_description}`, `{error}`,
 /// `{error: {message}}` or `{message}`.
 fn gateway_reason(body: &Value, status: u16) -> String {
-    let text = |v: Option<&Value>| v.and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
+    let text = |v: Option<&Value>| {
+        v.and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
     text(body.get("error_description"))
         .or_else(|| text(body.get("error")))
         .or_else(|| text(body.get("error").and_then(|e| e.get("message"))))
@@ -207,8 +218,12 @@ fn token_request(base: &str, form: &[(&str, &str)]) -> Result<(u16, Value), Stri
 /// it has aged out. `None` when signed out — or offline mid-renewal, which
 /// keeps the session for when the network returns.
 fn valid_session(app: &AppHandle, base: &str) -> Result<Option<Session>, String> {
-    let _one = RENEWAL.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let Some(session) = load()? else { return Ok(None) };
+    let _one = RENEWAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let Some(session) = load()? else {
+        return Ok(None);
+    };
     if session.base != base {
         return Ok(None);
     }
@@ -231,7 +246,13 @@ fn valid_session(app: &AppHandle, base: &str) -> Result<Option<Session>, String>
         return Ok(None);
     };
     let next = if (200..300).contains(&status) {
-        session_from_token(&body, &session.client_id, &session.base, now_ms(), Some(&refresh))
+        session_from_token(
+            &body,
+            &session.client_id,
+            &session.base,
+            now_ms(),
+            Some(&refresh),
+        )
     } else {
         None
     };
@@ -283,7 +304,8 @@ pub fn cloud_sign_in_finish(
     } else {
         None
     };
-    let session = session.ok_or_else(|| format!("The sign-in was refused: {}", gateway_reason(&body, status)))?;
+    let session = session
+        .ok_or_else(|| format!("The sign-in was refused: {}", gateway_reason(&body, status)))?;
     store(Some(&app), Some(&session))
 }
 
@@ -323,7 +345,12 @@ pub fn cloud_call(
         return Err(format!("{method} is not a method Watchman sends."));
     }
     let Some(session) = valid_session(&app, &base)? else {
-        return Ok(CloudReply { status: 401, body: Value::Null, signed_out: true, was_signed_in: false });
+        return Ok(CloudReply {
+            status: 401,
+            body: Value::Null,
+            signed_out: true,
+            was_signed_in: false,
+        });
     };
     let request = agent()
         .request(&method, &format!("{base}{path}"))
@@ -338,7 +365,12 @@ pub fn cloud_call(
     if signed_out {
         store(Some(&app), None)?;
     }
-    Ok(CloudReply { status, body: reply, signed_out, was_signed_in: true })
+    Ok(CloudReply {
+        status,
+        body: reply,
+        signed_out,
+        was_signed_in: true,
+    })
 }
 
 /// Turns cloud sync on: hands the session's access token to the memory engine
@@ -378,7 +410,9 @@ pub fn cloud_session_import(app: AppHandle, raw: String) -> Result<bool, String>
     if load()?.is_some() {
         return Ok(true);
     }
-    let Some(session) = imported_session(&raw) else { return Ok(false) };
+    let Some(session) = imported_session(&raw) else {
+        return Ok(false);
+    };
     store(Some(&app), Some(&session))?;
     Ok(true)
 }
@@ -419,15 +453,26 @@ mod tests {
         .unwrap();
         assert_eq!(rotated.refresh_token.as_deref(), Some("r-new"));
         assert_eq!(rotated.exp, 3_600_000);
-        assert!(session_from_token(&json!({ "error": "invalid_grant" }), "c1", base, 0, None).is_none());
+        assert!(
+            session_from_token(&json!({ "error": "invalid_grant" }), "c1", base, 0, None).is_none()
+        );
         assert!(session_from_token(&json!({ "access_token": "" }), "c1", base, 0, None).is_none());
     }
 
     #[test]
     fn the_session_is_bound_only_to_an_https_or_loopback_gateway() {
-        assert_eq!(gateway_origin("https://api.incord.ai").unwrap(), "https://api.incord.ai");
-        assert_eq!(gateway_origin("https://api.incord.ai/").unwrap(), "https://api.incord.ai");
-        assert_eq!(gateway_origin("http://localhost:8080").unwrap(), "http://localhost:8080");
+        assert_eq!(
+            gateway_origin("https://api.incord.ai").unwrap(),
+            "https://api.incord.ai"
+        );
+        assert_eq!(
+            gateway_origin("https://api.incord.ai/").unwrap(),
+            "https://api.incord.ai"
+        );
+        assert_eq!(
+            gateway_origin("http://localhost:8080").unwrap(),
+            "http://localhost:8080"
+        );
         for bad in [
             "http://api.incord.ai",
             "https://api.incord.ai/v1",
@@ -443,8 +488,14 @@ mod tests {
 
     #[test]
     fn the_token_is_handed_only_to_an_engine_on_this_machine() {
-        assert_eq!(engine_origin("http://127.0.0.1:9180").unwrap(), "http://127.0.0.1:9180");
-        assert_eq!(engine_origin("http://localhost:9180/").unwrap(), "http://localhost:9180");
+        assert_eq!(
+            engine_origin("http://127.0.0.1:9180").unwrap(),
+            "http://127.0.0.1:9180"
+        );
+        assert_eq!(
+            engine_origin("http://localhost:9180/").unwrap(),
+            "http://localhost:9180"
+        );
         for bad in [
             "https://127.0.0.1:9180",
             "http://evil.example.test:9180",
@@ -458,18 +509,36 @@ mod tests {
     #[test]
     fn a_route_cannot_point_at_another_host() {
         assert_eq!(route("/v1/keys").unwrap(), "/v1/keys");
-        for bad in ["//evil.example.test/x", "v1/keys", "https://evil.example.test/", "/\\evil", "/a#b"] {
+        for bad in [
+            "//evil.example.test/x",
+            "v1/keys",
+            "https://evil.example.test/",
+            "/\\evil",
+            "/a#b",
+        ] {
             assert!(route(bad).is_err(), "{bad} was accepted");
         }
     }
 
     #[test]
     fn the_gateways_own_reason_is_said() {
-        assert_eq!(gateway_reason(&json!({ "error_description": "bad code" }), 400), "bad code");
-        assert_eq!(gateway_reason(&json!({ "error": "name too long" }), 400), "name too long");
-        assert_eq!(gateway_reason(&json!({ "error": { "message": "nested" } }), 500), "nested");
+        assert_eq!(
+            gateway_reason(&json!({ "error_description": "bad code" }), 400),
+            "bad code"
+        );
+        assert_eq!(
+            gateway_reason(&json!({ "error": "name too long" }), 400),
+            "name too long"
+        );
+        assert_eq!(
+            gateway_reason(&json!({ "error": { "message": "nested" } }), 500),
+            "nested"
+        );
         assert_eq!(gateway_reason(&json!({ "message": "plain" }), 500), "plain");
-        assert_eq!(gateway_reason(&Value::Null, 502), "Incord cloud answered 502");
+        assert_eq!(
+            gateway_reason(&Value::Null, 502),
+            "Incord cloud answered 502"
+        );
     }
 
     #[test]

@@ -136,7 +136,10 @@ pub(crate) fn contains_working_dir(root: &Path, cwd: &Path) -> bool {
 }
 
 fn session_ids(conn: &rusqlite::Connection, path: &Path) -> Result<Vec<String>, String> {
-    Ok(sessions_in(conn, path)?.into_iter().map(|(id, _)| id).collect())
+    Ok(sessions_in(conn, path)?
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect())
 }
 
 /// Every saved conversation working in `path`, with whether it is archived.
@@ -146,7 +149,11 @@ fn sessions_in(conn: &rusqlite::Connection, path: &Path) -> Result<Vec<(String, 
         .map_err(|e| e.to_string())?;
     let rows = query
         .query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, bool>(2)?))
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, bool>(2)?,
+            ))
         })
         .map_err(|e| e.to_string())?;
     let mut found = Vec::new();
@@ -205,8 +212,9 @@ pub fn git_worktrees(cwd: String, store: State<'_, SessionStore>) -> Result<Work
 }
 
 /// Each repository's shared git folder, found once: the stamp below is polled.
-static COMMON_DIRS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<PathBuf, PathBuf>>> =
-    std::sync::LazyLock::new(Default::default);
+static COMMON_DIRS: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<PathBuf, PathBuf>>,
+> = std::sync::LazyLock::new(Default::default);
 
 /// When the repository's set of linked worktrees last changed, as the modified
 /// time (ms) of `<common git dir>/worktrees`, where Git keeps one folder per
@@ -224,7 +232,11 @@ fn worktrees_stamp(root: &Path) -> Result<u64, String> {
             Some(dir) => dir,
             None => {
                 let dir = PathBuf::from(
-                    git(root, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?.trim(),
+                    git(
+                        root,
+                        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+                    )?
+                    .trim(),
                 );
                 COMMON_DIRS
                     .lock()
@@ -616,10 +628,21 @@ fn merge_parties(root: &Path, path: &Path) -> Result<MergeParties, String> {
         .branch
         .clone()
         .ok_or("The project's main checkout has no branch checked out to merge into")?;
-    if !git(Path::new(&trees[tree].path), &["status", "--porcelain", "--untracked-files=normal"])?.is_empty() {
+    if !git(
+        Path::new(&trees[tree].path),
+        &["status", "--porcelain", "--untracked-files=normal"],
+    )?
+    .is_empty()
+    {
         return Err("Commit or discard this worktree's changes before merging it.".into());
     }
-    Ok(MergeParties { trees, main, tree, branch, target })
+    Ok(MergeParties {
+        trees,
+        main,
+        tree,
+        branch,
+        target,
+    })
 }
 
 /// The longest diff a review carries; the reviewer gets the rest as a stat.
@@ -661,7 +684,14 @@ fn conflicting_files(root: &Path, target: &str, branch: &str) -> Result<Vec<Stri
     let output = command
         .arg("-C")
         .arg(root)
-        .args(["merge-tree", "--write-tree", "--name-only", "--no-messages", target, branch])
+        .args([
+            "merge-tree",
+            "--write-tree",
+            "--name-only",
+            "--no-messages",
+            target,
+            branch,
+        ])
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_OPTIONAL_LOCKS", "0")
         .output()
@@ -683,7 +713,10 @@ fn conflicting_files(root: &Path, target: &str, branch: &str) -> Result<Vec<Stri
 }
 
 fn lines(text: &str) -> Vec<String> {
-    text.lines().filter(|line| !line.is_empty()).map(str::to_string).collect()
+    text.lines()
+        .filter(|line| !line.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 fn merge_review(root: &Path, path: &Path) -> Result<MergeReview, String> {
@@ -701,11 +734,22 @@ fn merge_review(root: &Path, path: &Path) -> Result<MergeReview, String> {
             continue;
         }
         let other_path = Path::new(&other.path);
-        let Ok(base) = git(other_path, &["merge-base", target, "HEAD"]) else { continue };
-        let Ok(theirs) = git(other_path, &["diff", "--name-only", base.trim()]) else { continue };
-        let files: Vec<String> = lines(&theirs).into_iter().filter(|file| changed.contains(file)).collect();
+        let Ok(base) = git(other_path, &["merge-base", target, "HEAD"]) else {
+            continue;
+        };
+        let Ok(theirs) = git(other_path, &["diff", "--name-only", base.trim()]) else {
+            continue;
+        };
+        let files: Vec<String> = lines(&theirs)
+            .into_iter()
+            .filter(|file| changed.contains(file))
+            .collect();
         if !files.is_empty() {
-            overlaps.push(MergeOverlap { path: other.path.clone(), branch: other.branch.clone(), files });
+            overlaps.push(MergeOverlap {
+                path: other.path.clone(),
+                branch: other.branch.clone(),
+                files,
+            });
         }
     }
     let stat = git(main_path, &["diff", "--stat", &range])?;
@@ -760,7 +804,8 @@ fn merge(root: &Path, path: &Path, expected_head: Option<&str>) -> Result<String
         // undo it. When Git refused before starting there is nothing to undo.
         let mut reason = error;
         if git(main_path, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_ok() {
-            let conflicts = git(main_path, &["diff", "--name-only", "--diff-filter=U"]).unwrap_or_default();
+            let conflicts =
+                git(main_path, &["diff", "--name-only", "--diff-filter=U"]).unwrap_or_default();
             let files: Vec<&str> = conflicts.lines().filter(|line| !line.is_empty()).collect();
             if !files.is_empty() {
                 reason = format!(
@@ -768,8 +813,9 @@ fn merge(root: &Path, path: &Path, expected_head: Option<&str>) -> Result<String
                     files.join(", ")
                 );
             }
-            git(main_path, &["merge", "--abort"])
-                .map_err(|abort| format!("{reason}\nThe merge could not be undone either: {abort}"))?;
+            git(main_path, &["merge", "--abort"]).map_err(|abort| {
+                format!("{reason}\nThe merge could not be undone either: {abort}")
+            })?;
         }
         return Err(format!("Could not merge {branch} into {target}: {reason}"));
     }
@@ -782,7 +828,11 @@ pub fn git_worktree_merge(
     path: String,
     expected_head: Option<String>,
 ) -> Result<String, String> {
-    merge(&expand_home(&cwd), &expand_home(&path), expected_head.as_deref())
+    merge(
+        &expand_home(&cwd),
+        &expand_home(&path),
+        expected_head.as_deref(),
+    )
 }
 
 fn check_removal(root: &Path, path: &Path, force: bool, has_terminals: bool) -> Result<(), String> {
@@ -1133,7 +1183,15 @@ mod tests {
         git_checked(path, &["add", "work"]).unwrap();
         git_checked(
             path,
-            &["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "work"],
+            &[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.com",
+                "commit",
+                "-m",
+                "work",
+            ],
         )
         .unwrap();
         assert_eq!(is_ancestor(&root, &head(path), &head(&root)), Some(false));
@@ -1141,7 +1199,14 @@ mod tests {
         git_checked(&root, &["merge", "--ff-only", "mc/test"]).unwrap();
         assert_eq!(is_ancestor(&root, &head(path), &head(&root)), Some(true));
         // Git cannot vouch for a commit it does not have.
-        assert_eq!(is_ancestor(&root, "0123456789012345678901234567890123456789", &head(&root)), None);
+        assert_eq!(
+            is_ancestor(
+                &root,
+                "0123456789012345678901234567890123456789",
+                &head(&root)
+            ),
+            None
+        );
     }
 
     #[test]
@@ -1161,13 +1226,18 @@ mod tests {
         // Uncommitted work is refused; nothing in the main checkout moves.
         std::fs::write(path.join("work"), "agent change").unwrap();
         let before = git(&root, &["rev-parse", "HEAD"]).unwrap();
-        assert!(merge(&root, path, None).unwrap_err().contains("Commit or discard"));
+        assert!(merge(&root, path, None)
+            .unwrap_err()
+            .contains("Commit or discard"));
         assert_eq!(git(&root, &["rev-parse", "HEAD"]).unwrap(), before);
 
         git_checked(path, &["add", "work"]).unwrap();
         git_checked(path, &["commit", "-m", "work"]).unwrap();
         assert_eq!(merge(&root, path, None).unwrap(), "main");
-        assert_eq!(std::fs::read_to_string(root.join("work")).unwrap(), "agent change");
+        assert_eq!(
+            std::fs::read_to_string(root.join("work")).unwrap(),
+            "agent change"
+        );
 
         // Both sides change one file: the merge is undone, not left half done.
         let other = create(&root, "mc/conflict", "main", false).unwrap();
@@ -1176,11 +1246,17 @@ mod tests {
         commit(&root, "shared", "from main");
         let before = git(&root, &["rev-parse", "HEAD"]).unwrap();
         let error = merge(&root, other_path, None).unwrap_err();
-        assert!(error.contains("Could not merge mc/conflict into main: both changed shared."), "{error}");
+        assert!(
+            error.contains("Could not merge mc/conflict into main: both changed shared."),
+            "{error}"
+        );
         assert_eq!(git(&root, &["rev-parse", "HEAD"]).unwrap(), before);
         assert!(git(&root, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_err());
         assert!(git(&root, &["status", "--porcelain"]).unwrap().is_empty());
-        assert_eq!(std::fs::read_to_string(root.join("shared")).unwrap(), "from main");
+        assert_eq!(
+            std::fs::read_to_string(root.join("shared")).unwrap(),
+            "from main"
+        );
 
         // The main checkout is not a worktree to merge.
         assert!(merge(&root, &root, None).is_err());
@@ -1208,7 +1284,10 @@ mod tests {
 
         let main_head = git(&root, &["rev-parse", "HEAD"]).unwrap();
         let review = merge_review(&root, a_path).unwrap();
-        assert_eq!((review.branch.as_str(), review.target.as_str()), ("mc/a", "main"));
+        assert_eq!(
+            (review.branch.as_str(), review.target.as_str()),
+            ("mc/a", "main")
+        );
         assert!(review.conflicts.is_empty());
         assert_eq!(review.changed, vec!["only-a", "shared"]);
         assert_eq!(review.overlaps.len(), 1);
@@ -1244,13 +1323,28 @@ mod tests {
         assert_eq!(worktrees_stamp(&root).unwrap(), 0, "no linked worktree yet");
         // Made with plain git, as a terminal or an agent would.
         let path = repo.0.join("outside");
-        git_checked(&root, &["worktree", "add", "-q", "-b", "mc/outside", &path.to_string_lossy()]).unwrap();
+        git_checked(
+            &root,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "mc/outside",
+                &path.to_string_lossy(),
+            ],
+        )
+        .unwrap();
         let added = worktrees_stamp(&root).unwrap();
         assert!(added > 0);
         // Asked from inside the worktree, the stamp is the same repository's.
         assert_eq!(worktrees_stamp(&path).unwrap(), added);
         std::thread::sleep(std::time::Duration::from_millis(50));
-        git_checked(&root, &["worktree", "remove", "--force", &path.to_string_lossy()]).unwrap();
+        git_checked(
+            &root,
+            &["worktree", "remove", "--force", &path.to_string_lossy()],
+        )
+        .unwrap();
         assert_ne!(worktrees_stamp(&root).unwrap(), added);
     }
 
@@ -1504,7 +1598,11 @@ mod tests {
         found.sort();
         assert_eq!(
             found,
-            [("archived".into(), true), ("direct".into(), false), ("shared".into(), false)]
+            [
+                ("archived".into(), true),
+                ("direct".into(), false),
+                ("shared".into(), false)
+            ]
         );
         assert!(remove_with_sessions(&conn, &root, path, true, false).is_err());
         // An actual Git removal failure must roll back the database changes.
