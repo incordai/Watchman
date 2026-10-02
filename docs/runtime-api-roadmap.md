@@ -201,6 +201,17 @@ Packaging it next to the app in the installers is still to do.
   (React closures) move out of `App.tsx`.
 - The TypeScript engine then runs in Node on the server, and `serve` no
   longer needs a hidden window or Xvfb.
+- Deferred (owner, 2026-10-02) until the memory engine's per-project
+  database and topic alignment land (another session is building them).
+  The direction agreed then: the Orchestrator's judgement (plan approval,
+  accepting a worker, merging) is the proxy's, as Merge already is; its runs
+  are stored per project in the engine; running the agents stays in
+  Watchman, moving from TypeScript to Rust rather than Node. Measured
+  2026-10-02: the turn engine is TypeScript in the window (`submitSession`
+  about 1,190 lines of `App.tsx`; provider parsers about 31,000 lines; Rust
+  only pipes raw lines, `harness.rs`); the Orchestrator host has 11 methods
+  bound in `App.tsx`; 104 settings live in `localStorage`, about 10 of them
+  read by engine logic.
 
 ### Mobile and computer use (step 7)
 
