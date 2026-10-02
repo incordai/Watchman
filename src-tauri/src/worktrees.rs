@@ -543,6 +543,56 @@ pub fn git_worktree_check_remove(
     )
 }
 
+/// Merge a linked worktree's branch into the branch the project's main
+/// checkout has out, in the main checkout. Its changes must be committed
+/// first. A merge that stops on a conflict is aborted, leaving both as they
+/// were. Returns the branch merged into.
+fn merge(root: &Path, path: &Path) -> Result<String, String> {
+    let trees = list(root)?;
+    let main = trees.first().ok_or("No working copies found")?;
+    let tree = trees
+        .iter()
+        .find(|tree| !tree.is_main && same_path(Path::new(&tree.path), path))
+        .ok_or("This path is not a registered worktree of this repository")?;
+    let branch = tree
+        .branch
+        .as_deref()
+        .ok_or("This worktree has no branch to merge")?;
+    let target = main
+        .branch
+        .clone()
+        .ok_or("The project's main checkout has no branch checked out to merge into")?;
+    if !git(Path::new(&tree.path), &["status", "--porcelain", "--untracked-files=normal"])?.is_empty() {
+        return Err("Commit or discard this worktree's changes before merging it.".into());
+    }
+    let main_path = Path::new(&main.path);
+    if let Err(error) = git(main_path, &["merge", "--no-edit", "--", branch]) {
+        // A conflict leaves the merge half done in the main checkout; name
+        // the files (Git reports them on stdout, which `error` lacks), then
+        // undo it. When Git refused before starting there is nothing to undo.
+        let mut reason = error;
+        if git(main_path, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_ok() {
+            let conflicts = git(main_path, &["diff", "--name-only", "--diff-filter=U"]).unwrap_or_default();
+            let files: Vec<&str> = conflicts.lines().filter(|line| !line.is_empty()).collect();
+            if !files.is_empty() {
+                reason = format!(
+                    "both changed {}. Nothing was merged; bring {target} into the worktree and resolve it there first.",
+                    files.join(", ")
+                );
+            }
+            git(main_path, &["merge", "--abort"])
+                .map_err(|abort| format!("{reason}\nThe merge could not be undone either: {abort}"))?;
+        }
+        return Err(format!("Could not merge {branch} into {target}: {reason}"));
+    }
+    Ok(target)
+}
+
+#[tauri::command(async)]
+pub fn git_worktree_merge(cwd: String, path: String) -> Result<String, String> {
+    merge(&expand_home(&cwd), &expand_home(&path))
+}
+
 fn check_removal(root: &Path, path: &Path, force: bool, has_terminals: bool) -> Result<(), String> {
     let tree = removal_target(root, path)?;
     if has_terminals {
@@ -900,6 +950,48 @@ mod tests {
         assert_eq!(is_ancestor(&root, &head(path), &head(&root)), Some(true));
         // Git cannot vouch for a commit it does not have.
         assert_eq!(is_ancestor(&root, "0123456789012345678901234567890123456789", &head(&root)), None);
+    }
+
+    #[test]
+    fn merges_a_worktree_branch_into_the_main_checkout_or_leaves_both_alone() {
+        let repo = repo();
+        let root = repo.0.join("repo");
+        git_checked(&root, &["config", "user.name", "Test"]).unwrap();
+        git_checked(&root, &["config", "user.email", "test@example.com"]).unwrap();
+        let commit = |dir: &Path, file: &str, text: &str| {
+            std::fs::write(dir.join(file), text).unwrap();
+            git_checked(dir, &["add", file]).unwrap();
+            git_checked(dir, &["commit", "-m", file]).unwrap();
+        };
+        let tree = create(&root, "mc/merge", "main", false).unwrap();
+        let path = Path::new(&tree.path);
+
+        // Uncommitted work is refused; nothing in the main checkout moves.
+        std::fs::write(path.join("work"), "agent change").unwrap();
+        let before = git(&root, &["rev-parse", "HEAD"]).unwrap();
+        assert!(merge(&root, path).unwrap_err().contains("Commit or discard"));
+        assert_eq!(git(&root, &["rev-parse", "HEAD"]).unwrap(), before);
+
+        git_checked(path, &["add", "work"]).unwrap();
+        git_checked(path, &["commit", "-m", "work"]).unwrap();
+        assert_eq!(merge(&root, path).unwrap(), "main");
+        assert_eq!(std::fs::read_to_string(root.join("work")).unwrap(), "agent change");
+
+        // Both sides change one file: the merge is undone, not left half done.
+        let other = create(&root, "mc/conflict", "main", false).unwrap();
+        let other_path = Path::new(&other.path);
+        commit(other_path, "shared", "from the agent");
+        commit(&root, "shared", "from main");
+        let before = git(&root, &["rev-parse", "HEAD"]).unwrap();
+        let error = merge(&root, other_path).unwrap_err();
+        assert!(error.contains("Could not merge mc/conflict into main: both changed shared."), "{error}");
+        assert_eq!(git(&root, &["rev-parse", "HEAD"]).unwrap(), before);
+        assert!(git(&root, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_err());
+        assert!(git(&root, &["status", "--porcelain"]).unwrap().is_empty());
+        assert_eq!(std::fs::read_to_string(root.join("shared")).unwrap(), "from main");
+
+        // The main checkout is not a worktree to merge.
+        assert!(merge(&root, &root).is_err());
     }
 
     #[test]

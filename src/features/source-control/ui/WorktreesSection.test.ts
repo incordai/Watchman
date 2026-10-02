@@ -103,4 +103,51 @@ describe("WorktreesSection", () => {
     );
     expect(onSelectAgent).toHaveBeenCalledWith("s1");
   });
+
+  it("merges or discards a worktree from its card, never the main checkout or one an agent is at work in", async () => {
+    worktrees = [
+      tree("/repo", "main", true),
+      tree("/repo-worktrees/login", "mc/login"),
+      tree("/repo-worktrees/busy", "mc/busy"),
+    ];
+    const actions = { merge: vi.fn(async () => {}), discard: vi.fn(async () => {}) };
+    await act(async () =>
+      root.render(
+        createElement(WorktreesSection, {
+          cwd: "/repo",
+          enabled: true,
+          actions,
+          agents: [
+            { sessionId: "s1", workCwd: "/repo-worktrees/busy", projectCwd: "/repo", title: "Busy", harness: "claude", state: "running", files: [] },
+          ],
+        }),
+      ),
+    );
+    const row = (path: string) => container.querySelector(`[data-worktree-row="${path}"]`)!;
+    const button = (path: string, label: RegExp) =>
+      [...row(path).querySelectorAll<HTMLButtonElement>("button[aria-label]")].find((b) => label.test(b.getAttribute("aria-label")!));
+
+    expect(button("/repo", /^Merge|^Discard/)).toBeUndefined();
+    expect(button("/repo-worktrees/busy", /^Merge/)!.disabled).toBe(true);
+    expect(button("/repo-worktrees/busy", /^Discard/)!.disabled).toBe(true);
+
+    // Each asks in the app first; Cancel does nothing.
+    const dialogButton = (text: string) =>
+      [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === text);
+    await act(async () => button("/repo-worktrees/login", /^Merge mc\/login/)!.click());
+    expect(document.body.textContent).toContain("Merge mc/login into main?");
+    expect(actions.merge).not.toHaveBeenCalled();
+    await act(async () => dialogButton("Cancel")!.click());
+    expect(document.body.textContent).not.toContain("Merge mc/login into main?");
+    expect(actions.merge).not.toHaveBeenCalled();
+
+    await act(async () => button("/repo-worktrees/login", /^Merge mc\/login/)!.click());
+    await act(async () => dialogButton("Merge")!.click());
+    expect(actions.merge).toHaveBeenCalledWith("/repo", "/repo-worktrees/login");
+
+    await act(async () => button("/repo-worktrees/login", /^Discard/)!.click());
+    expect(document.body.textContent).toContain("Discard the worktree login?");
+    await act(async () => dialogButton("Discard")!.click());
+    expect(actions.discard).toHaveBeenCalledWith("/repo", "/repo-worktrees/login");
+  });
 });

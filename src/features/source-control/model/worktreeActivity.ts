@@ -70,12 +70,36 @@ export function agentFiles(
   };
 }
 
+/**
+ * Finishing a worktree from its card, given the project and the worktree's
+ * path: merge its work into the main checkout's branch, or throw it away.
+ * Either removes the worktree; its branch and conversations are kept.
+ */
+export type WorktreeActions = {
+  merge: (cwd: string, path: string) => Promise<void>;
+  discard: (cwd: string, path: string) => Promise<void>;
+};
+
 /** What the Changes panel needs to show the agents in each worktree and jump to one. */
 export type WorktreeActivity = {
   agents: readonly WorktreeAgent[];
   activeSessionId?: string;
   onSelectAgent?: (sessionId: string) => void;
+  actions?: WorktreeActions;
 };
+
+/**
+ * The commit message for a worktree's uncommitted work when it is merged:
+ * the titles of the conversations that worked there, else its branch.
+ */
+export function worktreeCommitMessage(
+  branch: string,
+  sessions: readonly Pick<Session, "title" | "harness">[],
+): string {
+  const titles = [...new Set(sessions.map((s) => sessionDisplayTitle(s.title, s.harness)))];
+  if (!titles.length) return `Work from ${branch}`;
+  return titles.length === 1 ? titles[0]! : `${titles[0]}\n\n${titles.map((t) => `- ${t}`).join("\n")}`;
+}
 
 const STATE_ORDER: Record<WorktreeAgentState, number> = { waiting: 0, running: 1, idle: 2 };
 

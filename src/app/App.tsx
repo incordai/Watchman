@@ -87,6 +87,7 @@ import {
   renameWorktreeBranch,
   sessionInWorktree,
   finishedAgentWorktrees,
+  mergeWorktree,
   temporaryWorktreeBranchName,
   worktreeSessionIds,
   type Worktree,
@@ -123,6 +124,8 @@ import {
 } from "../features/sessions/model/attachments";
 import {
   basename,
+  gitCommit,
+  gitStageAll,
   notifyGitChanged,
   pickFolders,
   type GitFileDiffKind,
@@ -472,7 +475,11 @@ import {
 } from "../features/sessions/ui/TranscriptPool";
 import { syncDockBadge } from "../features/notifications/model/dockBadge";
 import { liveAgentsFromSessions } from "../features/sessions/model/liveAgents";
-import { worktreeAgentsFromSessions } from "../features/source-control/model/worktreeActivity";
+import {
+  worktreeAgentsFromSessions,
+  worktreeCommitMessage,
+  type WorktreeActions,
+} from "../features/source-control/model/worktreeActivity";
 import { hiddenApprovalNotices } from "../features/notifications/model/approvalToast";
 import { useSessionReminders } from "../features/notifications/hooks/useSessionReminders";
 import { ReminderNotices } from "../features/sessions/ui/ReminderNotices";
@@ -4445,6 +4452,74 @@ export default function App({
       stopSessionForRemoval,
     ],
   );
+
+  // Finishing a worktree from its card, once the card has asked. Both refuse
+  // while an agent there is working or waiting on you, and keep the branch
+  // and the conversations; a failure is reported and leaves the worktree.
+  const worktreeActions = useMemo<WorktreeActions>(() => {
+    const sessionsIn = (path: string) =>
+      sessionsRef.current.filter(
+        (session) =>
+          !session.worktreeRemoved &&
+          isEqualOrInside(sessionWorkCwd(session), path),
+      );
+    const assertIdle = (path: string) => {
+      if (sessionsIn(path).some((s) => s.busy || sessionNeedsInput(s)))
+        throw new Error("An agent is still working in this worktree. Wait for it to finish.");
+    };
+    // The card's folder may be any working copy of the repository (the open
+    // conversation's worktree); act from the main checkout, where the
+    // project's conversations are filed.
+    const locate = async (cwd: string, path: string) => {
+      const trees = (await listWorktrees(cwd)).worktrees;
+      const tree = trees.find((entry) => pathKey(entry.path) === pathKey(path));
+      if (!tree) throw new Error("This worktree is no longer available.");
+      const main = trees.find((entry) => entry.isMain);
+      return { tree, project: main?.path ?? cwd };
+    };
+    const run = async (
+      path: string,
+      title: string,
+      action: () => Promise<void>,
+    ) => {
+      const key = `worktree:finish:${pathKey(path)}`;
+      try {
+        await action();
+        clearError(key);
+      } catch (error) {
+        reportError(key, title, reasonText(error));
+      }
+    };
+    return {
+      merge: (cwd, path) =>
+        run(path, "Could not merge the worktree", async () => {
+          assertIdle(path);
+          const { tree, project } = await locate(cwd, path);
+          if (!tree.branch) throw new Error("This worktree has no branch to merge.");
+          if (tree.dirty) {
+            // Named after the conversations that worked there, open or saved
+            // (the store has every one; the sidebar's list is one project's).
+            const open = sessionsIn(path);
+            const saved = (await listSessionsByProject(project)).filter(
+              (entry) =>
+                !open.some((session) => session.id === entry.id) &&
+                !!entry.worktreeCwd &&
+                isEqualOrInside(entry.worktreeCwd, path),
+            );
+            await gitStageAll(path);
+            await gitCommit(path, worktreeCommitMessage(tree.branch, [...open, ...saved]));
+          }
+          await mergeWorktree(project, path);
+          await onRemoveWorktree(project, path, false, true);
+        }),
+      discard: (cwd, path) =>
+        run(path, "Could not discard the worktree", async () => {
+          assertIdle(path);
+          const { project } = await locate(cwd, path);
+          await onRemoveWorktree(project, path, true, true);
+        }),
+    };
+  }, [onRemoveWorktree]);
 
   // Finished agent worktrees go on their own (Settings → Worktrees): merged,
   // clean, and no open conversation working there. Recent projects are swept
@@ -10801,6 +10876,7 @@ export default function App({
               )}
               liveAgents={liveAgents}
               worktreeAgents={worktreeAgents}
+              worktreeActions={worktreeActions}
               onSelectAgent={onSelectLiveAgent}
               onSelectProject={onSelectProject}
               onOpenProject={pickProject}

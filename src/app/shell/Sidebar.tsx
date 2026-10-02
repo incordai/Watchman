@@ -111,7 +111,10 @@ import {
 } from "../../features/sessions/model/sessionFilters";
 import type { HarnessId, LinkedWorkItem } from "../../features/sessions/model/session";
 import type { LiveAgent } from "../../features/sessions/model/liveAgents";
-import type { WorktreeAgent } from "../../features/source-control/model/worktreeActivity";
+import type {
+  WorktreeActions,
+  WorktreeAgent,
+} from "../../features/source-control/model/worktreeActivity";
 import { WorktreesSection } from "../../features/source-control/ui/WorktreesSection";
 import type { SessionSummary } from "../../features/sessions/data/sessionStore";
 import type { SettingsSectionId } from "../../features/settings/model/settings";
@@ -259,6 +262,8 @@ type Props = {
   liveAgents?: LiveAgent[];
   /** Every started agent with the working copy it edits, for the Changes panel's Worktrees section. */
   worktreeAgents?: readonly WorktreeAgent[];
+  /** Merge or discard a worktree from its card. */
+  worktreeActions?: WorktreeActions;
   onSelectAgent?: (sessionId: string) => void;
   onSelectProject?: (path: string) => void;
   onOpenProject?: () => void;
@@ -358,6 +363,7 @@ function SidebarComponent({
   busyProjectPaths,
   liveAgents = [],
   worktreeAgents,
+  worktreeActions,
   onSelectAgent,
   onSelectProject,
   onOpenProject,
@@ -1546,6 +1552,7 @@ function SidebarComponent({
             agents={worktreeAgents}
             activeSessionId={activeSessionId}
             onSelectAgent={onSelectAgent}
+            actions={worktreeActions}
             className="border-b border-stroke pt-1"
           />
         ) : null}
@@ -1851,7 +1858,7 @@ function SidebarComponent({
               onOpenCommit={onOpenCommit ?? (() => {})}
               worktreeActivity={
                 worktreeAgents
-                  ? { agents: worktreeAgents, activeSessionId, onSelectAgent }
+                  ? { agents: worktreeAgents, activeSessionId, onSelectAgent, actions: worktreeActions }
                   : undefined
               }
             />

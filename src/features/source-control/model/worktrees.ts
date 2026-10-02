@@ -150,6 +150,17 @@ export async function removeWorktree(
   return result;
 }
 
+/**
+ * Merge a worktree's branch into the branch the project's main checkout has
+ * out. Its changes must be committed first; a conflicting merge is undone.
+ * Resolves to the branch merged into.
+ */
+export async function mergeWorktree(cwd: string, path: string) {
+  const target = await invoke<string>("git_worktree_merge", { cwd, path });
+  notifyGitChanged();
+  return target;
+}
+
 export async function removeOrchestrationWorktree(
   cwd: string,
   path: string,

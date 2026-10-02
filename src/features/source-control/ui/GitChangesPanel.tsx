@@ -293,6 +293,7 @@ export function GitChangesPanel({
         agents={worktreeActivity?.agents ?? NO_AGENTS}
         activeSessionId={worktreeActivity?.activeSessionId}
         onSelectAgent={worktreeActivity?.onSelectAgent}
+        actions={worktreeActivity?.actions}
       />
       {graphExpanded ? (
       <GraphResizeSash

@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { newSession, type Session } from "../../sessions/model/session";
-import { agentFiles, agentsByWorktree, worktreeAgentsFromSessions, type WorktreeAgent } from "./worktreeActivity";
+import {
+  agentFiles,
+  agentsByWorktree,
+  worktreeAgentsFromSessions,
+  worktreeCommitMessage,
+  type WorktreeAgent,
+} from "./worktreeActivity";
 import { finishedAgentWorktrees, type Worktree } from "./worktrees";
 
 const tree = (path: string, extra: Partial<Worktree> = {}): Worktree => ({
@@ -139,5 +145,19 @@ describe("agentsByWorktree", () => {
       agent("waiting", "D:/repo", "waiting"),
     ]);
     expect(byTree.get("d:/repo")?.map((a) => a.sessionId)).toEqual(["waiting", "running", "idle"]);
+  });
+});
+
+describe("worktreeCommitMessage", () => {
+  it("names the work after the conversations that did it, else the branch", () => {
+    expect(worktreeCommitMessage("mc/abc", [{ title: "Fix login", harness: "claude" }])).toBe("Fix login");
+    expect(
+      worktreeCommitMessage("mc/abc", [
+        { title: "Fix login", harness: "claude" },
+        { title: "Add tests", harness: "agy" },
+        { title: "Fix login", harness: "claude" },
+      ]),
+    ).toBe("Fix login\n\n- Fix login\n- Add tests");
+    expect(worktreeCommitMessage("mc/abc", [])).toBe("Work from mc/abc");
   });
 });

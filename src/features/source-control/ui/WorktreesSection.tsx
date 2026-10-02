@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   Check,
   ChevronDown,
   ChevronRight,
   CircleAlert,
   GitBranch,
+  GitMerge,
+  Trash2,
 } from "../../../shared/ui/icons";
 import { displayPath, pathKey, projectName } from "../../../shared/lib/paths";
 import { HarnessIcon } from "../../sessions/ui/HarnessIcon";
@@ -12,8 +14,10 @@ import { TerminalSpinner } from "../../sessions/ui/TerminalSpinner";
 import { formatLiveElapsed } from "../../sessions/model/liveAgents";
 import { useProjectDiffStats } from "../hooks/useProjectDiffStats";
 import { useProjectWorktrees } from "../hooks/useProjectWorktrees";
+import { ConfirmDialog } from "../../team/ui/parts";
 import {
   agentsByWorktree,
+  type WorktreeActions,
   type WorktreeAgent,
 } from "../model/worktreeActivity";
 
@@ -33,6 +37,7 @@ export function WorktreesSection({
   agents,
   activeSessionId,
   onSelectAgent,
+  actions,
   className = "border-t border-content/5",
 }: {
   cwd: string;
@@ -40,6 +45,8 @@ export function WorktreesSection({
   agents: readonly WorktreeAgent[];
   activeSessionId?: string;
   onSelectAgent?: (sessionId: string) => void;
+  /** Merge or discard a worktree from its card; the main checkout has neither. */
+  actions?: WorktreeActions;
   /** Where it sits: a top border under the changed files, a bottom one above the sessions list. */
   className?: string;
 }) {
@@ -54,6 +61,7 @@ export function WorktreesSection({
     [data],
   );
   const byTree = useMemo(() => agentsByWorktree(trees, agents), [trees, agents]);
+  const mainBranch = trees.find((tree) => tree.isMain)?.branch ?? undefined;
   const inProject = useMemo(() => [...byTree.values()].flat(), [byTree]);
   const working = inProject.filter((agent) => agent.state !== "idle").length;
   const ticking = inProject.some((agent) => agent.state !== "idle" && agent.startedAt != null);
@@ -118,6 +126,9 @@ export function WorktreesSection({
               agents={byTree.get(pathKey(tree.path)) ?? []}
               activeSessionId={activeSessionId}
               onSelectAgent={onSelectAgent}
+              mainBranch={mainBranch}
+              onMerge={actions && !tree.isMain && tree.branch ? () => actions.merge(cwd, tree.path) : undefined}
+              onDiscard={actions && !tree.isMain && tree.branch ? () => actions.discard(cwd, tree.path) : undefined}
             />
           ))}
         </ul>
@@ -137,19 +148,37 @@ export function WorktreeCard({
   agents,
   activeSessionId,
   onSelectAgent,
+  mainBranch,
+  onMerge,
+  onDiscard,
 }: {
   path: string;
   branch: string;
   isMain: boolean;
   dirty?: boolean | null;
+  /** The branch the main checkout has out: what Merge merges into. */
+  mainBranch?: string;
   enabled: boolean;
   now: number;
   agents: readonly WorktreeAgent[];
   activeSessionId?: string;
   onSelectAgent?: (sessionId: string) => void;
+  /** Merge its branch into the main checkout's, then remove it. */
+  onMerge?: () => Promise<void>;
+  /** Remove it and its uncommitted changes; the branch stays. */
+  onDiscard?: () => Promise<void>;
 }) {
   const key = pathKey(path);
   const [agentsOpen, setAgentsOpen] = useState(() => !collapsedTrees.has(key));
+  const [finishing, setFinishing] = useState(false);
+  const [confirming, setConfirming] = useState<"merge" | "discard" | null>(null);
+  const finish = (action: () => Promise<void>) => {
+    setConfirming(null);
+    setFinishing(true);
+    // The card goes away once the worktree is removed; the caller reports failures.
+    void action().finally(() => setFinishing(false));
+  };
+  const target = mainBranch ?? "the main checkout";
   const stats = useProjectDiffStats(path, enabled);
   const state: WorktreeAgent["state"] | undefined = agents.some((a) => a.state === "waiting")
     ? "waiting"
@@ -180,10 +209,49 @@ export function WorktreeCard({
           <span className="shrink-0 text-[11px] text-content/45">changed</span>
         ) : null}
       </div>
-      <div className="truncate pl-5 text-[11px] text-content/45">
-        {branch}
-        {isMain ? " · main checkout" : ""}
+      <div className="flex min-w-0 items-center gap-0.5 pl-5 text-[11px] text-content/45">
+        <span className="min-w-0 flex-1 truncate">
+          {branch}
+          {isMain ? " · main checkout" : ""}
+        </span>
+        {onMerge ? (
+          <CardAction
+            label={`Merge ${branch} into the main checkout`}
+            disabled={finishing || !!state}
+            onClick={() => setConfirming("merge")}
+          >
+            <GitMerge className="size-3" strokeWidth={1.75} />
+          </CardAction>
+        ) : null}
+        {onDiscard ? (
+          <CardAction
+            label="Discard this worktree"
+            disabled={finishing || !!state}
+            onClick={() => setConfirming("discard")}
+          >
+            <Trash2 className="size-3" strokeWidth={1.75} />
+          </CardAction>
+        ) : null}
       </div>
+      {confirming === "merge" && onMerge ? (
+        <ConfirmDialog
+          title={`Merge ${branch} into ${target}?`}
+          body={`${dirty ? "Its uncommitted changes are committed first. " : ""}The worktree ${projectName(path)} is then removed; its branch and conversations are kept. If the merge conflicts, nothing changes.`}
+          confirmLabel="Merge"
+          onConfirm={() => finish(onMerge)}
+          onCancel={() => setConfirming(null)}
+        />
+      ) : null}
+      {confirming === "discard" && onDiscard ? (
+        <ConfirmDialog
+          title={`Discard the worktree ${projectName(path)}?`}
+          body={`${dirty ? "Its uncommitted changes are deleted. " : ""}Work already committed stays on ${branch}, and its conversations are kept.`}
+          confirmLabel="Discard"
+          danger
+          onConfirm={() => finish(onDiscard)}
+          onCancel={() => setConfirming(null)}
+        />
+      ) : null}
       {agents.length ? (
         <>
           <button
@@ -219,6 +287,32 @@ export function WorktreeCard({
         </>
       ) : null}
     </li>
+  );
+}
+
+/** A small icon button on a worktree card; off while an agent there is at work. */
+function CardAction({
+  label,
+  disabled,
+  onClick,
+  children,
+}: {
+  label: string;
+  disabled: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={disabled ? `${label} (wait for its agents to finish)` : label}
+      disabled={disabled}
+      onClick={onClick}
+      className="grid size-5 shrink-0 place-items-center rounded text-content/50 hover:bg-content/10 hover:text-content disabled:pointer-events-none disabled:opacity-35"
+    >
+      {children}
+    </button>
   );
 }
 
