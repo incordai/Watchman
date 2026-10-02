@@ -425,7 +425,7 @@ recorder, health, sync status and the account link.
 | 3c | Per-device tokens: `devices.add` (token shown once, only its SHA-256 kept in `devices.json`, owner-only file), `devices.list`, `devices.revoke`; device tokens reach every method except device management (`forbidden`) | Owner adds a device from the CLI, the device uses it over the WebSocket, revocation refuses its next request and closes its open connection (close code 4001) while the owner's stays open; damaged file is an error, never an empty list; names and the 32-device cap checked | **done** — `src-tauri/src/runtime/devices.rs` |
 | 3d | Agent events, once the engine leaves the window (step 6) | Turns and messages as a topic | planned |
 | 4 | `watchman serve [--listen HOST:PORT]`: hidden window, WebSocket on a fixed address, ready line, owner token local-only | Option parsing (default, IPv6, no host names, no port 0, no repeats); listens where told and names a taken port without touching the running server's file; refuses a second instance, ignores a stale file; ready line carries no token; owner token refused through each forwarding header while a device token works; real binary's usage exits | **done** — `src-tauri/src/runtime/serve.rs`. Run as a real server on macOS 26.6 (arm64) and on Debian 13 under Xvfb, each with fresh app data: ready line, CLI, second instance (exit 3), owner token local-only, device token through a proxy, revocation, Origin 403, hidden window (macOS: 5 windows, none on screen; X11: 2, none visible), SIGTERM, restart over a stale file. From another machine on the LAN the owner token was refused and a device token served |
-| 5 | Web client: `serve` hands out the app; a browser bridge carries Tauri commands over the WebSocket | Server: files, `..` refused, rebinding hosts refused (421), only its own page may open the socket, CSP script hashes as the browser computes them (CRLF). Bridge: mapping, queued until connected, null for missing, refusal and card, events by topic, token refused, connection closed. Real browser: 12/12 | **started** — notes, sessions, terminals, worktrees carried; more areas as the API gains methods |
+| 5 | Web client: `serve` hands out the app; a browser bridge carries Tauri commands over the WebSocket | Server: files, `..` refused, rebinding hosts refused (421), only its own page may open the socket, CSP script hashes as the browser computes them (CRLF). Bridge: mapping, queued until connected, null for missing, refusal and card, events by topic, token refused, connection closed. Real browser: 12/12 | **started** — notes, sessions, terminals, worktrees carried (2026-10-02: plus `worktrees.stamp`, `worktrees.mergeReview` and `worktrees.merge`, so the live worktree list and a review-bound merge work in a browser); more areas as the API gains methods |
 | 6 | Engine out of the window | Settings store; scheduler and Orchestrator outside React | planned |
 | 7 | Mobile; agents get incode's computer use (incode's code, called as an MCP server) | Allowlist; Claude and Codex launched with the desktop registered and `-p` matching the session; read-only sessions see only the five looking tools; Stop halts it; Antigravity is offered none | planned |
 | 8 | Leader lease and the desktop–server link | One leader under heartbeat loss, reconnects, both sides starting at once; handover waits for running turns and unpushed work | planned |
@@ -464,7 +464,13 @@ once step 6 moves it out.
   `--bins` and bundles every `src/bin/` binary (tauri-cli 2.11.4
   `get_binaries`). Checked in a local NSIS build: `installer.nsi` copies
   `watchman-cli.exe` beside `watchman.exe` and removes it on uninstall, and
-  the setup archive lists both. Not done: putting it on `PATH`.
+  the setup archive lists both. On `PATH` (2026-10-02): the NSIS installer's
+  hooks (`src-tauri/windows/hooks.nsh`) run `watchman-cli path add` after
+  installing and `path remove` before uninstalling. The CLI edits the user's
+  own PATH through the registry API (`runtime/user_path.rs`), keeping the
+  value's type and every other entry, and broadcasts the change; `setx` and
+  NSIS string handling would cut a long PATH off. Not yet checked in a built
+  installer. macOS and Linux: not done (the command says where the binary is).
 - The app-data folder the CLI works out matches the app's on Windows
   (`%APPDATA%\ai.incord.watchman`, checked against the real `watchman.db`),
   macOS (`~/Library/Application Support/ai.incord.watchman`) and Linux

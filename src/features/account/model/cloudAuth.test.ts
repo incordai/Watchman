@@ -27,21 +27,20 @@ import {
   authorizeUrl,
   cloudCall,
   cloudErrorText,
-  cloudSession,
   createCloudKey,
+  isCloudSignedIn,
   isSafeEndpoint,
   keyNameProblem,
+  moveLegacySession,
   onCloudSessionChange,
   parseKeys,
   parseOverview,
   readCallback,
+  refreshCloudSignedIn,
   RETURN_GRACE_MS,
-  sessionFromToken,
   signInCloud,
   signOutCloud,
-  validAccessToken,
   watchForReturn,
-  type CloudSession,
 } from "./cloudAuth";
 
 const KEY = "watchman.cloud.session";
@@ -63,15 +62,18 @@ function memoryStorage(): Storage {
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
-function store(session: Partial<CloudSession>) {
-  localStorage.setItem(
-    KEY,
-    JSON.stringify({ access_token: "qat_a", client_id: "c1", base: CLOUD_ORIGIN, exp: Date.now() + 3_600_000, ...session }),
-  );
-}
+/** What the shell's `cloud_call` answers, as `cloud_session.rs` writes it. */
+const reply = (body: unknown, status = 200, extra: Record<string, unknown> = {}) => ({
+  status,
+  body,
+  signedOut: false,
+  wasSignedIn: true,
+  ...extra,
+});
 
 beforeEach(() => {
   vi.stubGlobal("localStorage", memoryStorage());
+  vi.mocked(invoke).mockReset();
 });
 
 afterEach(() => {
@@ -79,115 +81,81 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("the stored session", () => {
-  it("is read back only for the gateway that issued it", () => {
-    store({});
-    expect(cloudSession()?.access_token).toBe("qat_a");
-    store({ base: "https://other.example.test" });
-    expect(cloudSession()).toBeNull();
+describe("the sign-in on this machine", () => {
+  it("is what the shell says, for the gateway Watchman points at", async () => {
+    vi.mocked(invoke).mockResolvedValueOnce({ signedIn: true });
+    expect(await refreshCloudSignedIn()).toBe(true);
+    expect(invoke).toHaveBeenCalledWith("cloud_session_status", { base: CLOUD_ORIGIN });
+    expect(isCloudSignedIn()).toBe(true);
   });
 
-  it("is not a session without a client id to renew with", () => {
-    store({ client_id: "" });
-    expect(cloudSession()).toBeNull();
-  });
-
-  it("tells listeners when this machine signs out", () => {
-    store({});
+  it("tells listeners when this machine signs out", async () => {
+    vi.mocked(invoke).mockResolvedValueOnce({ signedIn: true });
+    await refreshCloudSignedIn();
+    vi.mocked(listen).mockResolvedValue(() => {});
+    vi.mocked(invoke).mockResolvedValue(undefined);
     const heard = vi.fn();
     const stop = onCloudSessionChange(heard);
-    signOutCloud();
+    await signOutCloud();
     stop();
-    expect(heard).toHaveBeenCalledTimes(1);
+    expect(invoke).toHaveBeenCalledWith("cloud_sign_out");
+    expect(heard).toHaveBeenCalled();
+    expect(isCloudSignedIn()).toBe(false);
+  });
+
+  it("moves a session an older Watchman kept in the window's storage to the shell, then deletes it", async () => {
+    localStorage.setItem(KEY, '{"access_token":"qat_a"}');
+    vi.mocked(invoke).mockResolvedValueOnce(true);
+    await moveLegacySession(localStorage);
+    expect(invoke).toHaveBeenCalledWith("cloud_session_import", { raw: '{"access_token":"qat_a"}' });
     expect(localStorage.getItem(KEY)).toBeNull();
   });
 
-  it("keeps the old refresh token when a renewal returns none", () => {
-    expect(sessionFromToken({ access_token: "qat_b", expires_in: 60 }, "c1", 1000, "r-old")).toEqual({
-      access_token: "qat_b",
-      refresh_token: "r-old",
-      client_id: "c1",
-      base: CLOUD_ORIGIN,
-      exp: 61_000,
-    });
-    expect(sessionFromToken({ error: "invalid_grant" }, "c1", 0)).toBeNull();
-  });
-});
+  it("keeps the old copy when the shell cannot take it, and asks nothing when there is none", async () => {
+    localStorage.setItem(KEY, "{}");
+    vi.mocked(invoke).mockRejectedValueOnce("The system credential store is unavailable");
+    await expect(moveLegacySession(localStorage)).rejects.toBe("The system credential store is unavailable");
+    expect(localStorage.getItem(KEY)).toBe("{}");
 
-describe("renewing the access token", () => {
-  it("hands back a fresh token without asking the gateway", async () => {
-    store({});
-    const fetch = vi.fn();
-    vi.stubGlobal("fetch", fetch);
-    expect(await validAccessToken()).toBe("qat_a");
-    expect(fetch).not.toHaveBeenCalled();
-  });
-
-  it("renews once for callers that ask together, and keeps the rotated refresh token", async () => {
-    store({ exp: Date.now() - 1, refresh_token: "r1" });
-    const fetch = vi.fn(async () => json({ access_token: "qat_new", refresh_token: "r2", expires_in: 3600 }));
-    vi.stubGlobal("fetch", fetch);
-    const [a, b] = await Promise.all([validAccessToken(), validAccessToken()]);
-    expect([a, b]).toEqual(["qat_new", "qat_new"]);
-    expect(fetch).toHaveBeenCalledTimes(1);
-    const body = String((fetch.mock.calls[0] as unknown as [string, RequestInit])[1].body);
-    expect(body).toContain("grant_type=refresh_token");
-    expect(body).toContain("refresh_token=r1");
-    expect(cloudSession()?.refresh_token).toBe("r2");
-  });
-
-  it("signs out when the gateway refuses the renewal", async () => {
-    store({ exp: Date.now() - 1, refresh_token: "r1" });
-    vi.stubGlobal("fetch", vi.fn(async () => json({ error: "invalid_grant" }, 400)));
-    expect(await validAccessToken()).toBeNull();
-    expect(cloudSession()).toBeNull();
-  });
-
-  it("stays signed in when the network is down", async () => {
-    store({ exp: Date.now() - 1, refresh_token: "r1" });
-    vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("offline"))));
-    expect(await validAccessToken()).toBeNull();
-    expect(cloudSession()).not.toBeNull();
-  });
-
-  it("drops an expired session it cannot renew", async () => {
-    store({ exp: Date.now() - 1 });
-    expect(await validAccessToken()).toBeNull();
-    expect(cloudSession()).toBeNull();
+    localStorage.removeItem(KEY);
+    vi.mocked(invoke).mockClear();
+    await moveLegacySession(localStorage);
+    expect(invoke).not.toHaveBeenCalled();
   });
 });
 
 describe("signed-in calls", () => {
-  it("carry the bearer token", async () => {
-    store({});
-    const fetch = vi.fn(async () => json({ ok: true }));
+  it("are made by the shell, never with a token in this window", async () => {
+    vi.mocked(invoke).mockResolvedValueOnce(reply({ ok: true }));
+    const fetch = vi.fn();
     vi.stubGlobal("fetch", fetch);
-    await cloudCall("/v1/keys");
-    const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe(`${CLOUD_ORIGIN}/v1/keys`);
-    expect((init.headers as Record<string, string>).authorization).toBe("Bearer qat_a");
+    expect(await cloudCall("/v1/keys")).toEqual({ ok: true });
+    expect(invoke).toHaveBeenCalledWith("cloud_call", { base: CLOUD_ORIGIN, path: "/v1/keys", method: null, body: null });
+    expect(fetch).not.toHaveBeenCalled();
+
+    vi.mocked(invoke).mockResolvedValueOnce(reply({}));
+    await cloudCall("/v1/keys/k1", { method: "DELETE" });
+    expect(invoke).toHaveBeenLastCalledWith("cloud_call", {
+      base: CLOUD_ORIGIN,
+      path: "/v1/keys/k1",
+      method: "DELETE",
+      body: null,
+    });
   });
 
-  it("end the session on a 401", async () => {
-    store({});
-    vi.stubGlobal("fetch", vi.fn(async () => json({}, 401)));
+  it("end the session on a 401, and say whether it ended or never began", async () => {
+    vi.mocked(invoke).mockResolvedValueOnce(reply(null, 401, { signedOut: true, wasSignedIn: true }));
     await expect(cloudCall("/v1/keys")).rejects.toThrow("Sign in again");
-    expect(cloudSession()).toBeNull();
+    expect(isCloudSignedIn()).toBe(false);
+    vi.mocked(invoke).mockResolvedValueOnce(reply(null, 401, { signedOut: true, wasSignedIn: false }));
+    await expect(cloudCall("/v1/keys")).rejects.toThrow("Sign in to your Incord account first.");
   });
 
   it("say the gateway's own reason", async () => {
-    store({});
-    vi.stubGlobal("fetch", vi.fn(async () => json({ error: "name too long (max 80 chars)" }, 400)));
+    vi.mocked(invoke).mockResolvedValueOnce(reply({ error: "name too long (max 80 chars)" }, 400));
     await expect(cloudCall("/v1/keys", { json: {} })).rejects.toThrow("name too long (max 80 chars)");
     expect(cloudErrorText({ error: { message: "nested" } }, 500)).toBe("nested");
     expect(cloudErrorText(null, 502)).toBe("Incord cloud answered 502");
-  });
-
-  it("are refused before the network when signed out", async () => {
-    const fetch = vi.fn();
-    vi.stubGlobal("fetch", fetch);
-    await expect(cloudCall("/v1/keys")).rejects.toThrow("Sign in");
-    expect(fetch).not.toHaveBeenCalled();
   });
 });
 
@@ -229,6 +197,41 @@ describe("the sign-in redirect", () => {
     expect(isSafeEndpoint("http://evil.example.test/")).toBe(false);
     expect(isSafeEndpoint("javascript:alert(1)")).toBe(false);
     expect(isSafeEndpoint("not a url")).toBe(false);
+  });
+});
+
+describe("finishing a sign-in", () => {
+  it("hands the code to the shell, which keeps the session, and is signed in", async () => {
+    vi.mocked(invoke).mockImplementation(async (cmd) => (cmd === "cloud_oauth_listen" ? 5555 : undefined));
+    let deliver: ((event: { payload: unknown }) => void) | undefined;
+    vi.mocked(listen).mockImplementation(async (_event, handler) => {
+      deliver = handler as (event: { payload: unknown }) => void;
+      return () => {};
+    });
+    vi.mocked(openUrl).mockResolvedValue(undefined);
+    const fetch = vi.fn(async (url: string) =>
+      url.endsWith("/.well-known/oauth-authorization-server")
+        ? json({ authorization_endpoint: `${CLOUD_ORIGIN}/oauth/authorize` })
+        : json({ client_id: "c1" }),
+    );
+    vi.stubGlobal("fetch", fetch);
+
+    const attempt = signInCloud();
+    await vi.waitFor(() => expect(openUrl).toHaveBeenCalled());
+    const state = new URL(String(vi.mocked(openUrl).mock.calls[0]![0])).searchParams.get("state");
+    deliver!({ payload: { port: 5555, query: `code=abc&state=${state}`, error: null } });
+    await attempt;
+
+    expect(invoke).toHaveBeenCalledWith("cloud_sign_in_finish", {
+      base: CLOUD_ORIGIN,
+      code: "abc",
+      redirectUri: "http://localhost:5555/",
+      clientId: "c1",
+      codeVerifier: expect.any(String),
+    });
+    // The window never asked the gateway for a token itself.
+    expect(fetch.mock.calls.map(([url]) => url).some((url) => url.includes("/oauth/token"))).toBe(false);
+    expect(isCloudSignedIn()).toBe(true);
   });
 });
 
@@ -292,9 +295,9 @@ describe("coming back from the browser", () => {
     await failure;
 
     expect(invoke).toHaveBeenCalledWith("cloud_oauth_cancel", { port: 5555 });
+    expect(invoke).not.toHaveBeenCalledWith("cloud_sign_in_finish", expect.anything());
     expect(stopListening).toHaveBeenCalled();
     expect(focus.handler).toBeNull();
-    expect(cloudSession()).toBeNull();
   });
 });
 
@@ -341,15 +344,10 @@ describe("the account and its keys", () => {
   });
 
   it("returns a new key's secret, and fails loudly without one", async () => {
-    store({});
-    const fetch = vi.fn(async () => json({ id: "k9", raw_key: "incord_secret", name: "CI", service: "memory" }));
-    vi.stubGlobal("fetch", fetch);
+    vi.mocked(invoke).mockResolvedValueOnce(reply({ id: "k9", raw_key: "incord_secret", name: "CI", service: "memory" }));
     expect(await createCloudKey(" CI ", "memory")).toEqual({ id: "k9", name: "CI", secret: "incord_secret" });
-    expect(JSON.parse(String((fetch.mock.calls[0] as unknown as [string, RequestInit])[1].body))).toEqual({
-      name: "CI",
-      service: "memory",
-    });
-    vi.stubGlobal("fetch", vi.fn(async () => json({ id: "k9" })));
+    expect(vi.mocked(invoke).mock.calls[0]![1]).toMatchObject({ body: { name: "CI", service: "memory" } });
+    vi.mocked(invoke).mockResolvedValueOnce(reply({ id: "k9" }));
     await expect(createCloudKey("CI", "memory")).rejects.toThrow("secret was not returned");
   });
 });

@@ -17,7 +17,7 @@ import {
   type PendingConfirm,
 } from "../../team/ui/parts";
 import {
-  cloudSession,
+  isCloudSignedIn,
   createCloudKey,
   fetchCloudKeys,
   fetchCloudOverview,
@@ -35,7 +35,7 @@ import {
 
 /** Whether this machine is signed in to the Incord cloud account; re-renders on sign-in and sign-out. */
 export function useCloudSignedIn(): boolean {
-  return useSyncExternalStore(onCloudSessionChange, () => cloudSession() !== null);
+  return useSyncExternalStore(onCloudSessionChange, isCloudSignedIn);
 }
 
 const date = (seconds: number | null) => (seconds ? new Date(seconds * 1000).toLocaleDateString() : null);
@@ -132,7 +132,16 @@ export function CloudSignInRow({ syncOn }: { syncOn: boolean }) {
         .filter(Boolean)
         .join(" · ") || "Signed in to your Incord account."}
     >
-      <button type="button" className={SECONDARY_BUTTON} onClick={signOutCloud}>
+      <button
+        type="button"
+        className={SECONDARY_BUTTON}
+        onClick={() =>
+          void signOutCloud().then(
+            () => clearError("account:cloud-sign-out"),
+            (reason: unknown) => reportError("account:cloud-sign-out", "Couldn't sign out of Incord", errorText(reason)),
+          )
+        }
+      >
         Sign out
       </button>
     </Row>

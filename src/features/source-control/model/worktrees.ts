@@ -32,6 +32,10 @@ export type Worktrees = { worktrees: Worktree[]; defaultRoot: string };
 export const listWorktrees = (cwd: string) =>
   invoke<Worktrees>("git_worktrees", { cwd });
 
+/** When the repository's set of worktrees last changed (ms; 0 for none): cheap to poll. */
+export const worktreesStamp = (cwd: string) =>
+  invoke<number>("git_worktrees_stamp", { cwd });
+
 export async function createWorktree(
   cwd: string,
   branch: string,

@@ -1,7 +1,7 @@
 import { useCallback, useSyncExternalStore } from "react";
 import { subscribeGitChanged } from "../../../platform/tauri/fs";
 import { pathKey } from "../../../shared/lib/paths";
-import { listWorktrees, type Worktrees } from "../model/worktrees";
+import { listWorktrees, worktreesStamp, type Worktrees } from "../model/worktrees";
 
 type Snapshot = { data?: Worktrees; error?: string };
 type Entry = {
@@ -74,12 +74,36 @@ function start(entry: Entry) {
   });
   window.addEventListener("focus", resume);
   document.addEventListener("visibilitychange", resume);
+  // A worktree added or removed without Watchman knowing (its own terminal,
+  // an agent running git) changes the repository's stamp; checking it is one
+  // file read, so it is polled and the list reloaded only when it moves.
+  let stamp: number | null = null;
+  let checking = false;
+  const check = async () => {
+    if (document.hidden || checking) return;
+    checking = true;
+    try {
+      const next = await worktreesStamp(entry.cwd);
+      if (stamp !== null && next !== stamp) void load(entry, true);
+      stamp = next;
+    } catch {
+      // Not a repository (yet), or gone: the list's own load says so.
+    } finally {
+      checking = false;
+    }
+  };
+  void check();
+  const timer = window.setInterval(() => void check(), STAMP_POLL_MS);
   entry.stop = () => {
     unsubscribe();
+    window.clearInterval(timer);
     window.removeEventListener("focus", resume);
     document.removeEventListener("visibilitychange", resume);
   };
 }
+
+/** How often the worktree stamp is checked while the window is visible. */
+export const STAMP_POLL_MS = 5_000;
 
 /** Share cached working copies between settings and composers. Revalidation
  * never clears the last successful result, including across unmounts. */

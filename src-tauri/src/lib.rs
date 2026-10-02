@@ -7,6 +7,7 @@ mod browser;
 mod chat_background;
 mod chat_workspace;
 mod checkpoint;
+mod cloud_session;
 mod codex_api_login;
 mod control;
 pub mod control_cli;
@@ -416,6 +417,12 @@ pub fn run() {
             social_login::social_login_forget,
             oauth_loopback::cloud_oauth_listen,
             oauth_loopback::cloud_oauth_cancel,
+            cloud_session::cloud_session_status,
+            cloud_session::cloud_sign_in_finish,
+            cloud_session::cloud_sign_out,
+            cloud_session::cloud_call,
+            cloud_session::cloud_link_engine,
+            cloud_session::cloud_session_import,
             provider_keys::provider_keys_status,
             provider_keys::provider_key_set,
             provider_keys::provider_key_delete,
@@ -434,6 +441,7 @@ pub fn run() {
             worktrees::git_worktree_remove,
             worktrees::git_worktree_merge,
             worktrees::git_worktree_merge_review,
+            worktrees::git_worktrees_stamp,
             worktrees::git_orchestration_worktree_remove,
             worktrees::git_orchestration_branch_remove,
             fs::create_path,

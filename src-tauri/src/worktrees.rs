@@ -204,6 +204,51 @@ pub fn git_worktrees(cwd: String, store: State<'_, SessionStore>) -> Result<Work
     })
 }
 
+/// Each repository's shared git folder, found once: the stamp below is polled.
+static COMMON_DIRS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<PathBuf, PathBuf>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// When the repository's set of linked worktrees last changed, as the modified
+/// time (ms) of `<common git dir>/worktrees`, where Git keeps one folder per
+/// linked worktree; 0 when there is none. Adding or removing a worktree from
+/// anywhere (a terminal, an agent) changes it, and reading it is one file
+/// check, so the window can poll it and reload the list only on a change.
+fn worktrees_stamp(root: &Path) -> Result<u64, String> {
+    let common = {
+        let cached = COMMON_DIRS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(root)
+            .cloned();
+        match cached {
+            Some(dir) => dir,
+            None => {
+                let dir = PathBuf::from(
+                    git(root, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?.trim(),
+                );
+                COMMON_DIRS
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .insert(root.to_path_buf(), dir.clone());
+                dir
+            }
+        }
+    };
+    match std::fs::metadata(common.join("worktrees")).and_then(|meta| meta.modified()) {
+        Ok(time) => Ok(time
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(0),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+#[tauri::command(async)]
+pub fn git_worktrees_stamp(cwd: String) -> Result<u64, String> {
+    worktrees_stamp(&expand_home(&cwd))
+}
+
 fn create(root: &Path, branch: &str, base: &str, existing: bool) -> Result<Worktree, String> {
     let branch = branch.trim();
     if branch.starts_with('-') || branch.starts_with('@') || branch.is_empty() {
@@ -1190,6 +1235,23 @@ mod tests {
         let current = merge_review(&root, a_path).unwrap().head;
         assert_eq!(merge(&root, a_path, Some(&current)).unwrap(), "main");
         assert!(root.join("later").exists());
+    }
+
+    #[test]
+    fn the_stamp_moves_when_a_worktree_is_added_or_removed_from_outside() {
+        let repo = repo();
+        let root = repo.0.join("repo");
+        assert_eq!(worktrees_stamp(&root).unwrap(), 0, "no linked worktree yet");
+        // Made with plain git, as a terminal or an agent would.
+        let path = repo.0.join("outside");
+        git_checked(&root, &["worktree", "add", "-q", "-b", "mc/outside", &path.to_string_lossy()]).unwrap();
+        let added = worktrees_stamp(&root).unwrap();
+        assert!(added > 0);
+        // Asked from inside the worktree, the stamp is the same repository's.
+        assert_eq!(worktrees_stamp(&path).unwrap(), added);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        git_checked(&root, &["worktree", "remove", "--force", &path.to_string_lossy()]).unwrap();
+        assert_ne!(worktrees_stamp(&root).unwrap(), added);
     }
 
     #[test]

@@ -73,6 +73,12 @@ export const ROUTES: Record<string, Route> = {
       keepSessions: args.keepSessions ?? null,
     }),
   },
+  git_worktrees_stamp: { method: "worktrees.stamp", params: pick("cwd") },
+  git_worktree_merge_review: { method: "worktrees.mergeReview", params: pick("cwd", "path") },
+  git_worktree_merge: {
+    method: "worktrees.merge",
+    params: (args) => ({ cwd: args.cwd, path: args.path, expectedHead: args.expectedHead ?? null }),
+  },
 };
 
 /** Which runtime topic carries a Tauri event, as `events.rs` groups them. */

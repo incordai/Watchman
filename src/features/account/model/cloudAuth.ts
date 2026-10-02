@@ -12,31 +12,24 @@ import { record } from "../../memory/model/memoryEngine";
  * the shell (`src-tauri/src/oauth_loopback.rs`) because the webview's own
  * origin is not a redirect the authorization server accepts.
  *
- * The session is kept on this machine and bound to the gateway that issued
- * it: pointing Watchman at another gateway reads as signed out rather than
- * presenting a token that gateway never issued.
+ * The session itself never enters this window: the shell keeps it in the OS
+ * credential store, exchanges the sign-in code, renews it and makes every
+ * signed-in call (`src-tauri/src/cloud_session.rs`), so a script running here
+ * can neither read the token nor send it anywhere. The session is bound to
+ * the gateway that issued it: pointing Watchman at another gateway reads as
+ * signed out rather than presenting a token that gateway never issued.
  */
 
-const SESSION_KEY = "watchman.cloud.session";
+/** Where an older Watchman kept the session; moved to the shell once, then deleted. */
+const LEGACY_SESSION_KEY = "watchman.cloud.session";
+
+/** The shell says so whenever this machine signs in or out, in any window. */
+const CHANGED_EVENT = "cloud-session-changed";
 
 /** The redirect is waited on for at most this long; the shell gives up at the same bound. */
 const SIGN_IN_TIMEOUT_MS = 300_000;
 
-/** Renew slightly early, so a request never leaves with a token that expires in flight. */
-const RENEW_SKEW_MS = 60_000;
-
 const SCOPE = "memory.read memory.write";
-
-export interface CloudSession {
-  access_token: string;
-  refresh_token?: string;
-  /** Kept: a refresh needs it, and without it a sign-in lasts only as long as its first token. */
-  client_id: string;
-  /** The gateway that issued it. */
-  base: string;
-  /** When the access token expires, in ms. */
-  exp: number;
-}
 
 export class CloudError extends Error {
   constructor(
@@ -51,17 +44,39 @@ export class CloudError extends Error {
 const str = (value: unknown) => (typeof value === "string" ? value : "");
 const num = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : null);
 
-/* ── The stored session ──────────────────────────────────────────────────── */
+/* ── The sign-in on this machine ─────────────────────────────────────────── */
 
 const listeners = new Set<() => void>();
+/** What the shell last said; false until it has answered. */
+let signedIn = false;
+let watching: Promise<void> | null = null;
 
-/** Called whenever this machine signs in or out. Returns the unsubscribe. */
-export function onCloudSessionChange(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
+function setSignedIn(next: boolean) {
+  if (next === signedIn) return;
+  signedIn = next;
+  for (const listener of listeners) listener();
 }
 
-function storage(): Storage | null {
+/** Asks the shell again whether this machine is signed in to the gateway Watchman points at. */
+export async function refreshCloudSignedIn(): Promise<boolean> {
+  const status = record(await invoke("cloud_session_status", { base: CLOUD_ORIGIN }));
+  setSignedIn(status.signedIn === true);
+  return signedIn;
+}
+
+/**
+ * Hands a session an older Watchman kept in this window's storage to the
+ * shell, then deletes it here. If the shell cannot take it (no credential
+ * store), the copy stays until it can.
+ */
+export async function moveLegacySession(store: Storage | null = localStorageOrNull()): Promise<void> {
+  const raw = store?.getItem(LEGACY_SESSION_KEY);
+  if (!raw) return;
+  await invoke("cloud_session_import", { raw });
+  store?.removeItem(LEGACY_SESSION_KEY);
+}
+
+function localStorageOrNull(): Storage | null {
   try {
     return typeof localStorage === "undefined" ? null : localStorage;
   } catch {
@@ -69,52 +84,30 @@ function storage(): Storage | null {
   }
 }
 
-/** The stored session, if it was issued by the gateway Watchman now points at. */
-export function cloudSession(): CloudSession | null {
-  try {
-    const s = record(JSON.parse(storage()?.getItem(SESSION_KEY) ?? "null"));
-    if (!str(s.access_token) || !str(s.client_id) || s.base !== CLOUD_ORIGIN) return null;
-    return {
-      access_token: str(s.access_token),
-      refresh_token: str(s.refresh_token) || undefined,
-      client_id: str(s.client_id),
-      base: CLOUD_ORIGIN,
-      exp: num(s.exp) ?? 0,
-    };
-  } catch {
-    return null;
-  }
+/** Starts following the sign-in, once: the old copy moved, then every change the shell announces. */
+function follow(): Promise<void> {
+  watching ??= (async () => {
+    await moveLegacySession().catch(() => undefined);
+    await listen(CHANGED_EVENT, () => void refreshCloudSignedIn().catch(() => undefined)).catch(() => undefined);
+    await refreshCloudSignedIn().catch(() => undefined);
+  })();
+  return watching;
 }
 
-function saveSession(session: CloudSession | null) {
-  const store = storage();
-  if (session) store?.setItem(SESSION_KEY, JSON.stringify(session));
-  else store?.removeItem(SESSION_KEY);
-  for (const listener of listeners) listener();
+/** Called whenever this machine signs in or out. Returns the unsubscribe. */
+export function onCloudSessionChange(listener: () => void): () => void {
+  listeners.add(listener);
+  void follow();
+  return () => listeners.delete(listener);
 }
+
+/** Whether this machine is signed in, as the shell last said. */
+export const isCloudSignedIn = () => signedIn;
 
 /** Forgets the sign-in on this machine. */
-export const signOutCloud = () => saveSession(null);
-
-/** A token response as a session, or null when it carries no access token. */
-export function sessionFromToken(
-  body: unknown,
-  clientId: string,
-  now: number,
-  previousRefresh?: string,
-): CloudSession | null {
-  const b = record(body);
-  const access = str(b.access_token);
-  if (!access) return null;
-  return {
-    access_token: access,
-    // The server rotates the refresh token on use: keep the new one, or the
-    // next renewal presents one already spent.
-    refresh_token: str(b.refresh_token) || previousRefresh,
-    client_id: clientId,
-    base: CLOUD_ORIGIN,
-    exp: now + (num(b.expires_in) ?? 3600) * 1000,
-  };
+export async function signOutCloud(): Promise<void> {
+  await invoke("cloud_sign_out");
+  setSignedIn(false);
 }
 
 /* ── Talking to the gateway ──────────────────────────────────────────────── */
@@ -135,74 +128,35 @@ async function readJson(response: Response): Promise<unknown> {
   }
 }
 
-async function tokenRequest(form: Record<string, string>): Promise<{ ok: boolean; status: number; body: unknown }> {
-  const response = await fetch(`${CLOUD_ORIGIN}${CLOUD_API.oauth.token}`, {
-    method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams(form),
-  });
-  return { ok: response.ok, status: response.status, body: await readJson(response) };
-}
-
-/** One renewal at a time: the refresh token rotates on use, so a second concurrent one would be refused. */
-let renewing: Promise<CloudSession | null> | null = null;
-
-async function renew(session: CloudSession): Promise<CloudSession | null> {
-  let answer: Awaited<ReturnType<typeof tokenRequest>>;
-  try {
-    answer = await tokenRequest({
-      grant_type: "refresh_token",
-      refresh_token: session.refresh_token!,
-      client_id: session.client_id,
-    });
-  } catch {
-    // Offline is not signed out: keep the session for when the network returns.
-    return null;
-  }
-  const next = answer.ok ? sessionFromToken(answer.body, session.client_id, Date.now(), session.refresh_token) : null;
-  saveSession(next);
-  return next;
-}
-
-/** A usable access token, renewed first if it has aged out; null when signed out. */
-export async function validAccessToken(): Promise<string | null> {
-  const session = cloudSession();
-  if (!session) return null;
-  if (Date.now() < session.exp - RENEW_SKEW_MS) return session.access_token;
-  if (!session.refresh_token) {
-    // Nothing to renew with: a token the server refuses is worse than none.
-    saveSession(null);
-    return null;
-  }
-  renewing ??= renew(session).finally(() => {
-    renewing = null;
-  });
-  return (await renewing)?.access_token ?? null;
-}
-
-/** A signed-in call to the gateway. A refused sign-in ends the session here. */
+/**
+ * A signed-in call to the gateway, made by the shell with the token this
+ * window never sees. A refused sign-in ends the session.
+ */
 export async function cloudCall(
   path: string,
   init?: { method?: string; json?: unknown },
 ): Promise<Record<string, unknown>> {
-  const token = await validAccessToken();
-  if (!token) throw new CloudError("Sign in to your Incord account first.", 401);
   const { json, method } = init ?? {};
-  const response = await fetch(`${CLOUD_ORIGIN}${path}`, {
-    method: method ?? (json === undefined ? "GET" : "POST"),
-    headers: {
-      authorization: `Bearer ${token}`,
-      ...(json === undefined ? {} : { "content-type": "application/json" }),
-    },
-    ...(json === undefined ? {} : { body: JSON.stringify(json) }),
-  });
-  const body = await readJson(response);
-  if (response.status === 401) {
-    saveSession(null);
-    throw new CloudError("Your Incord sign-in has ended. Sign in again.", 401);
+  const reply = record(
+    await invoke("cloud_call", {
+      base: CLOUD_ORIGIN,
+      path,
+      method: method ?? null,
+      body: json === undefined ? null : json,
+    }),
+  );
+  const status = num(reply.status) ?? 0;
+  if (reply.signedOut === true) {
+    setSignedIn(false);
+    throw new CloudError(
+      reply.wasSignedIn === true
+        ? "Your Incord sign-in has ended. Sign in again."
+        : "Sign in to your Incord account first.",
+      401,
+    );
   }
-  if (!response.ok) throw new CloudError(cloudErrorText(body, response.status), response.status);
-  return record(body);
+  if (status < 200 || status >= 300) throw new CloudError(cloudErrorText(reply.body, status), status);
+  return record(reply.body);
 }
 
 /* ── Signing in ──────────────────────────────────────────────────────────── */
@@ -336,16 +290,19 @@ export async function signInCloud(signal?: AbortSignal): Promise<void> {
     const read = readCallback(outcome.query, state);
     if ("error" in read) throw new CloudError(read.error);
 
-    const answer = await tokenRequest({
-      grant_type: "authorization_code",
-      code: read.code,
-      redirect_uri: redirectUri,
-      client_id: clientId,
-      code_verifier: verifier,
-    });
-    const session = answer.ok ? sessionFromToken(answer.body, clientId, Date.now()) : null;
-    if (!session) throw new CloudError(`The sign-in was refused: ${cloudErrorText(answer.body, answer.status)}`);
-    saveSession(session);
+    // The shell exchanges the code and keeps the session; the tokens never come back here.
+    try {
+      await invoke("cloud_sign_in_finish", {
+        base: CLOUD_ORIGIN,
+        code: read.code,
+        redirectUri,
+        clientId,
+        codeVerifier: verifier,
+      });
+    } catch (reason) {
+      throw new CloudError(typeof reason === "string" ? reason : String(reason));
+    }
+    setSignedIn(true);
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", cancel);

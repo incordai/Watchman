@@ -27,6 +27,9 @@ Usage:
       Every method this Watchman serves.
   watchman-cli call METHOD [--params JSON | --params-file FILE|-] [--request-id ID]
       Call one method. Params are a JSON object; --params-file - reads stdin.
+  watchman-cli path add|remove|status
+      Put the folder holding watchman-cli on your PATH (Windows; the installer
+      does this), take it off, or say whether it is there.
 
 Output is one JSON line. Exit codes: 0 ok, 1 the call failed, 2 usage,
 3 Watchman is not running.
@@ -37,6 +40,10 @@ WATCHMAN_DATA_DIR to look elsewhere.";
 /// The CLI with its output going to `out`; `dir` overrides the app-data
 /// folder (tests), otherwise it is worked out as the app does.
 pub fn run(args: &[String], dir: Option<&Path>, out: &mut dyn Write) -> i32 {
+    // Needs no running Watchman and no app-data folder: the installer runs it.
+    if args.first().map(String::as_str) == Some("path") {
+        return path(&args[1..], out);
+    }
     let dir: PathBuf = match dir
         .map(Path::to_path_buf)
         .or_else(discovery::default_data_dir)
@@ -70,6 +77,29 @@ pub fn run(args: &[String], dir: Option<&Path>, out: &mut dyn Write) -> i32 {
             EXIT_USAGE,
             failure(&format!("unknown command {other:?}; run watchman-cli help")),
         ),
+    }
+}
+
+/// `watchman-cli path add|remove|status`: the folder holding this binary on the
+/// user's PATH (`user_path.rs`).
+fn path(args: &[String], out: &mut dyn Write) -> i32 {
+    use super::user_path::{apply, Change};
+    let change = match args {
+        [one] if one == "add" => Change::Add,
+        [one] if one == "remove" => Change::Remove,
+        [one] if one == "status" => Change::Status,
+        _ => return emit(out, EXIT_USAGE, failure("usage: watchman-cli path add|remove|status")),
+    };
+    let folder = match std::env::current_exe() {
+        Ok(exe) => match exe.parent() {
+            Some(folder) => folder.to_path_buf(),
+            None => return emit(out, EXIT_FAILED, failure("couldn't tell which folder watchman-cli is in")),
+        },
+        Err(e) => return emit(out, EXIT_FAILED, failure(&format!("couldn't tell where watchman-cli is: {e}"))),
+    };
+    match apply(change, &folder) {
+        Ok(message) => emit(out, EXIT_OK, json!({"ok": true, "result": message})),
+        Err(message) => emit(out, EXIT_FAILED, failure(&message)),
     }
 }
 

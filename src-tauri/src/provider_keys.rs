@@ -37,7 +37,7 @@ static STORE: LazyLock<Result<(), String>> = LazyLock::new(init_store);
 /// without this two key saves, or a save beside a spawn's read, can overlap.
 static STORE_LOCK: Mutex<()> = Mutex::new(());
 
-fn locked<T>(op: impl FnOnce() -> T) -> T {
+pub(crate) fn locked<T>(op: impl FnOnce() -> T) -> T {
     // The guard protects no data, so a panic under it leaves nothing torn.
     let _guard = STORE_LOCK
         .lock()
@@ -47,7 +47,7 @@ fn locked<T>(op: impl FnOnce() -> T) -> T {
 
 /// Save `value` and confirm the store kept it, so a lost write is reported
 /// rather than shown as saved.
-fn save(entry: &Entry, value: &str) -> Result<(), String> {
+pub(crate) fn save(entry: &Entry, value: &str) -> Result<(), String> {
     locked(|| {
         entry
             .set_password(value)
@@ -137,8 +137,15 @@ fn is_env_name(name: &str) -> bool {
 }
 
 fn entry(provider: &str, name: &str) -> Result<Entry, String> {
+    credential(SERVICE, &format!("{provider}:{name}"))
+}
+
+/// An entry in the OS credential store, for any secret Watchman keeps there
+/// (the cloud sign-in uses it too, `cloud_session.rs`). Read, write and
+/// delete it through [`locked`].
+pub(crate) fn credential(service: &str, user: &str) -> Result<Entry, String> {
     STORE.as_ref().map_err(Clone::clone)?;
-    Entry::new(SERVICE, &format!("{provider}:{name}")).map_err(|e| e.to_string())
+    Entry::new(service, user).map_err(|e| e.to_string())
 }
 
 /// `name` if `provider` reads it, else why not.

@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from "react";
-import { CLOUD_ORIGIN } from "../../../config/engineApi";
 import { MEMORY_ENGINE_ORIGIN } from "../../memory/model/memoryEngine";
 import { clearError, reportError } from "../../notifications/model/errorNotices";
 import { errorText, fetchBindings } from "../../team/model/teamEngine";
@@ -35,7 +34,6 @@ import {
   type EngineHealth,
   type SyncStatus,
 } from "../model/accountEngine";
-import { validAccessToken } from "../model/cloudAuth";
 import { ApiKeysCard, CloudSignInRow, useCloudSignedIn } from "./CloudAccount";
 
 type Loaded<T> = { value: T; error: null } | { value: null; error: string } | null;
@@ -118,12 +116,7 @@ export function AccountPage() {
     setStarting(true);
     setNote(null);
     try {
-      const token = await validAccessToken();
-      if (!token) {
-        reportError("account:start-sync", "Couldn't turn on cloud sync", "Sign in to your Incord account first.");
-        return;
-      }
-      const result = await startCloudSync(token, CLOUD_ORIGIN);
+      const result = await startCloudSync();
       if (result.linked) {
         clearError("account:start-sync");
         setNote(result.note || "Cloud sync is on.");

@@ -12,6 +12,7 @@ mod methods;
 pub mod rpc;
 pub mod serve;
 mod server;
+pub mod user_path;
 mod web;
 mod ws;
 

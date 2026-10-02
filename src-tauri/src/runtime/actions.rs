@@ -58,6 +58,21 @@ pub fn all() -> Vec<Method> {
             "Remove worktree {path} of the repository at {cwd}; {force} drops changes, {keepSessions?} keeps its sessions.",
             worktrees_remove,
         ),
+        method(
+            "worktrees.stamp",
+            "When the repository at {cwd} last gained or lost a worktree (ms; 0 for none). Cheap to poll.",
+            worktrees_stamp,
+        ),
+        method(
+            "worktrees.mergeReview",
+            "Dry-run merge of worktree {path} of the repository at {cwd} into its main checkout's branch: conflicts, changed files, overlaps with other worktrees, the diff. Changes nothing.",
+            worktrees_merge_review,
+        ),
+        write_method(
+            "worktrees.merge",
+            "Merge worktree {path} of the repository at {cwd} into its main checkout's branch; {expectedHead?} refuses a worktree that moved on since its review.",
+            worktrees_merge,
+        ),
     ]
 }
 
@@ -244,6 +259,37 @@ fn worktrees_remove(host: &dyn Host, params: RemoveWorktree) -> Result<WorktreeR
     .map_err(failed)
 }
 
+fn worktrees_stamp(_host: &dyn Host, params: Repository) -> Result<u64, RpcError> {
+    crate::worktrees::git_worktrees_stamp(params.cwd).map_err(failed)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorktreeAt {
+    cwd: String,
+    path: String,
+}
+
+fn worktrees_merge_review(
+    _host: &dyn Host,
+    params: WorktreeAt,
+) -> Result<crate::worktrees::MergeReview, RpcError> {
+    crate::worktrees::git_worktree_merge_review(params.cwd, params.path).map_err(failed)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct MergeWorktree {
+    cwd: String,
+    path: String,
+    #[serde(default)]
+    expected_head: Option<String>,
+}
+
+fn worktrees_merge(_host: &dyn Host, params: MergeWorktree) -> Result<String, RpcError> {
+    crate::worktrees::git_worktree_merge(params.cwd, params.path, params.expected_head).map_err(failed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::rpc::tests::TestHost;
@@ -304,7 +350,7 @@ mod tests {
 
     #[test]
     fn every_method_that_changes_something_is_marked_so() {
-        let reads = ["terminals.list", "worktrees.list"];
+        let reads = ["terminals.list", "worktrees.list", "worktrees.stamp", "worktrees.mergeReview"];
         for method in all() {
             assert_eq!(
                 method.writes,
@@ -313,5 +359,48 @@ mod tests {
                 method.name
             );
         }
+    }
+
+    #[test]
+    fn merges_a_worktree_only_as_reviewed_and_reads_its_stamp() {
+        let host = TestHost::new();
+        let dir = std::env::temp_dir().join(format!("watchman-api-merge-{}", uuid::Uuid::new_v4()));
+        let root = dir.join("repo");
+        std::fs::create_dir_all(&root).unwrap();
+        let git = |cwd: &std::path::Path, args: &[&str]| crate::fs::git_checked(cwd, args).unwrap();
+        git(&root, &["init", "-q", "-b", "main"]);
+        git(&root, &["config", "user.name", "Test"]);
+        git(&root, &["config", "user.email", "test@example.com"]);
+        git(&root, &["commit", "-q", "--allow-empty", "-m", "initial"]);
+        let tree = dir.join("tree");
+        let root_str = root.to_string_lossy().to_string();
+        let tree_str = tree.to_string_lossy().to_string();
+        git(&root, &["worktree", "add", "-q", "-b", "mc/api", &tree_str]);
+        std::fs::write(tree.join("work"), "x").unwrap();
+        git(&tree, &["add", "work"]);
+        git(&tree, &["commit", "-q", "-m", "work"]);
+
+        let stamp = call(&host, "worktrees.stamp", json!({"cwd": root_str})).unwrap();
+        assert!(stamp.as_u64().unwrap() > 0);
+        let review = call(&host, "worktrees.mergeReview", json!({"cwd": root_str, "path": tree_str})).unwrap();
+        assert_eq!(review["changed"], json!(["work"]));
+        assert_eq!(review["conflicts"], json!([]));
+        // A review of another commit is refused; the reviewed one goes in.
+        let stale = call(
+            &host,
+            "worktrees.merge",
+            json!({"cwd": root_str, "path": tree_str, "expectedHead": "0000000000000000000000000000000000000000"}),
+        )
+        .unwrap_err();
+        assert!(stale.message.contains("changed after it was reviewed"), "{}", stale.message);
+        let merged = call(
+            &host,
+            "worktrees.merge",
+            json!({"cwd": root_str, "path": tree_str, "expectedHead": review["head"]}),
+        )
+        .unwrap();
+        assert_eq!(merged, json!("main"));
+        assert!(root.join("work").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -53,11 +53,19 @@ it("passes each command's arguments as its method's params", async () => {
   void internals.invoke("notes_upsert", { note: { id: "n", title: "x", body: "y" } });
   void internals.invoke("git_worktree_remove", { cwd: "/r", path: "/r-wt", force: false });
   void internals.invoke("session_get", { sessionId: "s1" });
+  void internals.invoke("git_worktrees_stamp", { cwd: "/r" });
+  void internals.invoke("git_worktree_merge_review", { cwd: "/r", path: "/r-wt" });
+  void internals.invoke("git_worktree_merge", { cwd: "/r", path: "/r-wt", expectedHead: "abc" });
+  void internals.invoke("git_worktree_merge", { cwd: "/r", path: "/r-wt" });
   expect(socket.sent.map(({ method, params }) => [method, params])).toEqual([
     ["terminals.open", { id: "t1", cwd: "/w", cols: 80, rows: 24 }],
     ["notes.upsert", { id: "n", title: "x", body: "y" }],
     ["worktrees.remove", { cwd: "/r", path: "/r-wt", force: false, keepSessions: null }],
     ["sessions.get", { sessionId: "s1" }],
+    ["worktrees.stamp", { cwd: "/r" }],
+    ["worktrees.mergeReview", { cwd: "/r", path: "/r-wt" }],
+    ["worktrees.merge", { cwd: "/r", path: "/r-wt", expectedHead: "abc" }],
+    ["worktrees.merge", { cwd: "/r", path: "/r-wt", expectedHead: null }],
   ]);
 });
 

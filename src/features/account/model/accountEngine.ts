@@ -1,4 +1,5 @@
-import { ENGINE_API } from "../../../config/engineApi";
+import { invoke } from "@tauri-apps/api/core";
+import { CLOUD_ORIGIN, ENGINE_API } from "../../../config/engineApi";
 import { MEMORY_ENGINE_ORIGIN, record } from "../../memory/model/memoryEngine";
 import { teamCall } from "../../team/model/teamEngine";
 
@@ -133,9 +134,17 @@ export function parseLink(body: unknown): LinkResult {
 /**
  * Turns cloud sync on: the engine reads the account with the cloud sign-in's
  * access token, gets its own sync credential, and syncs under the account id.
+ * The shell hands the token over (`cloud_session.rs` `cloud_link_engine`), so
+ * it never passes through this window.
  */
-export const startCloudSync = async (accessToken: string, gatewayUrl: string) =>
-  parseLink(await teamCall(ENGINE_API.account.link, { json: { access_token: accessToken, gateway_url: gatewayUrl } }));
+export const startCloudSync = async () =>
+  parseLink(
+    await invoke("cloud_link_engine", {
+      base: CLOUD_ORIGIN,
+      engine: MEMORY_ENGINE_ORIGIN,
+      linkPath: ENGINE_API.account.link,
+    }),
+  );
 
 /**
  * What to say before stopping sync. It also unbinds every team and deletes
