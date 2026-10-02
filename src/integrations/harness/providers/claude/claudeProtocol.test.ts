@@ -181,6 +181,13 @@ describe("buildClaudeSpawnArgs", () => {
     expect(args).not.toContain("--permission-mode");
   });
 
+  it("starts with no built-in tools at all for an empty tool list", () => {
+    const args = buildClaudeSpawnArgs({ isolated: true, tools: [] });
+    expect(args.slice(-2)).toEqual(["--tools", ""]);
+    // No list at all means Claude's own default set.
+    expect(buildClaudeSpawnArgs({ isolated: true })).not.toContain("--tools");
+  });
+
   it("adds bypass flag for full-access", () => {
     const args = buildClaudeSpawnArgs({
       permissionMode: "bypassPermissions",

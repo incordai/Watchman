@@ -94,6 +94,8 @@ export function textSettings(
   modelSettings?: Record<string, string>,
   intent?: TurnIntent,
   research = false,
+  /** Watchman's own helpers (titles, commit messages): text only, no tool can touch the project. */
+  noTools = false,
 ): TextSettings {
   const effort = modelSettings?.effort?.trim() || undefined;
   const context = modelSettings?.context?.trim() || undefined;
@@ -105,16 +107,20 @@ export function textSettings(
   if (fast) settings.fastMode = true;
   if (isClaudeUltracodeEffort(effort)) settings.ultracode = true;
   return {
-    key: JSON.stringify({ effort, context, thinking, fast, readOnly, research }),
+    key: JSON.stringify({ effort, context, thinking, fast, readOnly, research, noTools }),
     launchModel: resolveClaudeApiModelId(model, context),
     effort: normalizeClaudeCliEffort(effort, model),
     promptEffort: effort,
     settings,
+    // A read-only side question may read files and search to answer, so it
+    // gets no turn limit: one turn ended it before any tool's answer came back.
     ...(research
       ? { maxTurns: RESEARCH_MAX_TURNS, tools: RESEARCH_TOOLS, allowedTools: RESEARCH_TOOLS }
       : readOnly
-        ? { permissionMode: "plan" as const, maxTurns: 1 }
-        : {}),
+        ? { permissionMode: "plan" as const }
+        : noTools
+          ? { tools: [] }
+          : {}),
   };
 }
 
@@ -153,6 +159,8 @@ export async function runClaudeTextPrompt(input: {
   modelSettings?: Record<string, string>;
   intent?: TurnIntent;
   research?: boolean;
+  /** Text only: no built-in tools (Watchman's own titles and git helpers). */
+  noTools?: boolean;
   prompt: string;
   timeoutMs?: number;
   signal?: AbortSignal;
@@ -173,13 +181,20 @@ async function promptOnLive(input: {
   modelSettings?: Record<string, string>;
   intent?: TurnIntent;
   research?: boolean;
+  noTools?: boolean;
   prompt: string;
   timeoutMs?: number;
   signal?: AbortSignal;
   onEvent?: (event: HarnessEvent) => void;
 }): Promise<string> {
   const model = pickTextModel(input.model);
-  const settings = textSettings(model, input.modelSettings, input.intent, input.research);
+  const settings = textSettings(
+    model,
+    input.modelSettings,
+    input.intent,
+    input.research,
+    input.noTools,
+  );
   const session = await ensureLive(
     input.cwd,
     input.providerAccountId,

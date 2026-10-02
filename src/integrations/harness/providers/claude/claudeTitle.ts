@@ -19,6 +19,7 @@ export async function generateClaudeSessionTitle(input: {
       providerAccountId: input.providerAccountId,
       prompt: buildThreadTitlePrompt(input.message),
       timeoutMs: TITLE_TIMEOUT_MS,
+      noTools: true,
     });
     return parseGeneratedSessionTitle(output, input.message);
   } catch (error) {

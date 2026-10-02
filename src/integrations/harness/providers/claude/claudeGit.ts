@@ -17,6 +17,7 @@ export async function generateClaudeCommitMessage(cwd: string): Promise<string> 
   const context = await gitStagedContext(cwd);
   const output = await runClaudeTextPrompt({
     cwd,
+    noTools: true,
     prompt: buildCommitMessagePrompt({
       branch: context.branch,
       stagedSummary: context.summary,
@@ -42,6 +43,7 @@ export async function generateClaudePrContent(
   try {
     const output = await runClaudeTextPrompt({
       cwd,
+      noTools: true,
       prompt: buildPrContentPrompt({
         baseBranch: range.base,
         headBranch: range.head,
@@ -74,6 +76,7 @@ export async function generateClaudeBranchName(
   try {
     const output = await runClaudeTextPrompt({
       cwd,
+      noTools: true,
       prompt: buildBranchNamePrompt(message),
       timeoutMs: GIT_TIMEOUT_MS,
     });

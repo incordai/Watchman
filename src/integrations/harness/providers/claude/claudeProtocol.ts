@@ -247,7 +247,7 @@ export function buildClaudeSpawnArgs(input: {
   includePartialMessages?: boolean;
   maxTurns?: number;
   isolated?: boolean;
-  /** The only built-in tools that exist in the session (`--tools`). */
+  /** The only built-in tools that exist in the session (`--tools`); empty means none. */
   tools?: readonly string[];
   /** Tools that run without a permission prompt (an isolated spawn has none to answer). */
   allowedTools?: readonly string[];
@@ -293,8 +293,9 @@ export function buildClaudeSpawnArgs(input: {
   if (input.sessionId) args.push("--session-id", input.sessionId);
   if (input.maxTurns) args.push("--max-turns", String(input.maxTurns));
   // Both take a list, so they come last: each ends where the next flag starts.
-  if (input.tools?.length) {
-    args.push("--tools", ...input.tools);
+  // An empty tool list is `--tools ""`: no built-in tools at all.
+  if (input.tools) {
+    args.push("--tools", ...(input.tools.length ? input.tools : [""]));
   }
   if (input.allowedTools?.length) {
     args.push("--allowedTools", ...input.allowedTools);
