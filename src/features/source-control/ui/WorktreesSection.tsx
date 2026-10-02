@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Check,
   ChevronDown,
@@ -17,9 +17,13 @@ import { useProjectWorktrees } from "../hooks/useProjectWorktrees";
 import { ConfirmDialog } from "../../team/ui/parts";
 import {
   agentsByWorktree,
+  type MergeProgress,
+  type MergeUi,
   type WorktreeActions,
   type WorktreeAgent,
 } from "../model/worktreeActivity";
+import { mergeSummary } from "../model/mergeJudge";
+import type { MergeReview } from "../model/worktrees";
 
 // Survive the panel remounting on a project switch, as the other sections do.
 let worktreesOpen = true;
@@ -61,7 +65,6 @@ export function WorktreesSection({
     [data],
   );
   const byTree = useMemo(() => agentsByWorktree(trees, agents), [trees, agents]);
-  const mainBranch = trees.find((tree) => tree.isMain)?.branch ?? undefined;
   const inProject = useMemo(() => [...byTree.values()].flat(), [byTree]);
   const working = inProject.filter((agent) => agent.state !== "idle").length;
   const ticking = inProject.some((agent) => agent.state !== "idle" && agent.startedAt != null);
@@ -126,8 +129,7 @@ export function WorktreesSection({
               agents={byTree.get(pathKey(tree.path)) ?? []}
               activeSessionId={activeSessionId}
               onSelectAgent={onSelectAgent}
-              mainBranch={mainBranch}
-              onMerge={actions && !tree.isMain && tree.branch ? () => actions.merge(cwd, tree.path) : undefined}
+              onMerge={actions && !tree.isMain && tree.branch ? (ui) => actions.merge(cwd, tree.path, ui) : undefined}
               onDiscard={actions && !tree.isMain && tree.branch ? () => actions.discard(cwd, tree.path) : undefined}
             />
           ))}
@@ -148,7 +150,6 @@ export function WorktreeCard({
   agents,
   activeSessionId,
   onSelectAgent,
-  mainBranch,
   onMerge,
   onDiscard,
 }: {
@@ -156,29 +157,63 @@ export function WorktreeCard({
   branch: string;
   isMain: boolean;
   dirty?: boolean | null;
-  /** The branch the main checkout has out: what Merge merges into. */
-  mainBranch?: string;
   enabled: boolean;
   now: number;
   agents: readonly WorktreeAgent[];
   activeSessionId?: string;
   onSelectAgent?: (sessionId: string) => void;
-  /** Merge its branch into the main checkout's, then remove it. */
-  onMerge?: () => Promise<void>;
+  /** Merge its branch into the main checkout's once the proxy (or the owner) agrees, then remove it. */
+  onMerge?: (ui: MergeUi) => Promise<void>;
   /** Remove it and its uncommitted changes; the branch stays. */
   onDiscard?: () => Promise<void>;
 }) {
   const key = pathKey(path);
   const [agentsOpen, setAgentsOpen] = useState(() => !collapsedTrees.has(key));
   const [finishing, setFinishing] = useState(false);
-  const [confirming, setConfirming] = useState<"merge" | "discard" | null>(null);
+  const [confirming, setConfirming] = useState<"discard" | null>(null);
+  const [progress, setProgress] = useState<MergeProgress | null>(null);
+  // The owner's own say on a merge: no proxy answered, or overruling its no.
+  const [asking, setAsking] = useState<{
+    review: MergeReview;
+    overrule: boolean;
+    /** Why no proxy answered, when that is why the owner is asked. */
+    why?: string;
+    answer: (ok: boolean) => void;
+  } | null>(null);
+  const cancelMerge = useRef<AbortController | null>(null);
   const finish = (action: () => Promise<void>) => {
     setConfirming(null);
     setFinishing(true);
     // The card goes away once the worktree is removed; the caller reports failures.
     void action().finally(() => setFinishing(false));
   };
-  const target = mainBranch ?? "the main checkout";
+  const merge = (overrule: boolean) => {
+    if (!onMerge) return;
+    const controller = new AbortController();
+    cancelMerge.current = controller;
+    setProgress(null);
+    finish(() =>
+      onMerge({
+        onProgress: setProgress,
+        confirm: (review, why) =>
+          new Promise<boolean>((resolve) =>
+            setAsking({
+              review,
+              overrule,
+              why,
+              answer: (ok) => {
+                setAsking(null);
+                resolve(ok);
+              },
+            }),
+          ),
+        overrule,
+        signal: controller.signal,
+      }).finally(() => {
+        if (cancelMerge.current === controller) cancelMerge.current = null;
+      }),
+    );
+  };
   const stats = useProjectDiffStats(path, enabled);
   const state: WorktreeAgent["state"] | undefined = agents.some((a) => a.state === "waiting")
     ? "waiting"
@@ -218,7 +253,7 @@ export function WorktreeCard({
           <CardAction
             label={`Merge ${branch} into the main checkout`}
             disabled={finishing || !!state}
-            onClick={() => setConfirming("merge")}
+            onClick={() => merge(false)}
           >
             <GitMerge className="size-3" strokeWidth={1.75} />
           </CardAction>
@@ -233,13 +268,25 @@ export function WorktreeCard({
           </CardAction>
         ) : null}
       </div>
-      {confirming === "merge" && onMerge ? (
+      {progress ? (
+        <MergeStatus
+          progress={progress}
+          onCancel={() => cancelMerge.current?.abort()}
+          onMergeAnyway={() => merge(true)}
+          onClose={() => setProgress(null)}
+        />
+      ) : null}
+      {asking ? (
         <ConfirmDialog
-          title={`Merge ${branch} into ${target}?`}
-          body={`${dirty ? "Its uncommitted changes are committed first. " : ""}The worktree ${projectName(path)} is then removed; its branch and conversations are kept. If the merge conflicts, nothing changes.`}
-          confirmLabel="Merge"
-          onConfirm={() => finish(onMerge)}
-          onCancel={() => setConfirming(null)}
+          title={
+            asking.overrule
+              ? `Merge ${asking.review.branch} into ${asking.review.target} anyway?`
+              : `No proxy answered. Merge ${asking.review.branch} into ${asking.review.target}?`
+          }
+          body={`${asking.why ? `The proxy did not decide: ${asking.why}. ` : ""}${mergeSummary(asking.review)} The worktree ${projectName(path)} is then removed; its branch and conversations are kept.`}
+          confirmLabel={asking.overrule ? "Merge anyway" : "Merge"}
+          onConfirm={() => asking.answer(true)}
+          onCancel={() => asking.answer(false)}
         />
       ) : null}
       {confirming === "discard" && onDiscard ? (
@@ -287,6 +334,58 @@ export function WorktreeCard({
         </>
       ) : null}
     </li>
+  );
+}
+
+/** Where a card's merge stands: with the proxy, with you, refused, or under way. */
+function MergeStatus({
+  progress,
+  onCancel,
+  onMergeAnyway,
+  onClose,
+}: {
+  progress: MergeProgress;
+  onCancel: () => void;
+  onMergeAnyway: () => void;
+  onClose: () => void;
+}) {
+  const link = "rounded px-1 text-content/70 hover:bg-content/10 hover:text-content";
+  return (
+    <div
+      role="status"
+      data-merge-status={progress.kind}
+      className="mt-1 ml-5 rounded-md bg-content/5 px-1.5 py-1 text-[11px] leading-snug text-content/60"
+    >
+      {progress.kind === "reviewing" ? (
+        <div className="flex items-center gap-1">
+          <span className="min-w-0 flex-1">The proxy is reviewing this merge…</span>
+          <button type="button" className={link} onClick={onCancel}>Cancel</button>
+        </div>
+      ) : progress.kind === "waiting" ? (
+        <>
+          <div className="text-amber-400">The proxy passed this merge to you; answer it on its decision card.</div>
+          {progress.note ? <div className="mt-0.5">{progress.note}</div> : null}
+          <div className="mt-0.5 flex justify-end">
+            <button type="button" className={link} onClick={onCancel}>Cancel</button>
+          </div>
+        </>
+      ) : progress.kind === "declined" ? (
+        <>
+          <div>
+            <span className="text-amber-400">
+              {progress.by === "proxy" ? "The proxy said not yet:" : "Not merged:"}
+            </span>{" "}
+            {progress.reason}
+          </div>
+          <div className="mt-0.5 flex justify-end gap-1">
+            <button type="button" className={link} onClick={onClose}>OK</button>
+            <button type="button" className={link} onClick={onMergeAnyway}>Merge anyway</button>
+          </div>
+        </>
+      ) : (
+        <div>Merging…</div>
+      )}
+    </div>
   );
 }
 

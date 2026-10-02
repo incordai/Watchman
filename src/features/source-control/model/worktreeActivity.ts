@@ -9,6 +9,8 @@ import {
   type Session,
 } from "../../sessions/model/session";
 import { isEqualOrInside, pathKey } from "../../../shared/lib/paths";
+import type { MergeJudgeStatus } from "./mergeJudge";
+import type { MergeReview } from "./worktrees";
 
 /** What an agent in a worktree is doing: waiting on the user, working, or done with its turn. */
 export type WorktreeAgentState = "waiting" | "running" | "idle";
@@ -70,13 +72,30 @@ export function agentFiles(
   };
 }
 
+/** Where a merge stands while it is being judged and done. */
+export type MergeProgress =
+  | MergeJudgeStatus
+  | { kind: "declined"; by: string; reason: string }
+  | { kind: "merging" };
+
+/** What a card gives a merge: its progress to show, and the owner to ask. */
+export type MergeUi = {
+  onProgress: (progress: MergeProgress | null) => void;
+  /** Asks the owner in the app: when no proxy answered (and `why`), or to overrule its no. */
+  confirm: (review: MergeReview, why?: string) => Promise<boolean>;
+  /** The owner merges although the proxy said no. */
+  overrule?: boolean;
+  signal?: AbortSignal;
+};
+
 /**
  * Finishing a worktree from its card, given the project and the worktree's
- * path: merge its work into the main checkout's branch, or throw it away.
- * Either removes the worktree; its branch and conversations are kept.
+ * path: merge its work into the main checkout's branch once the owner's
+ * proxy (or the owner) agrees, or throw it away. Either removes the
+ * worktree; its branch and conversations are kept.
  */
 export type WorktreeActions = {
-  merge: (cwd: string, path: string) => Promise<void>;
+  merge: (cwd: string, path: string, ui: MergeUi) => Promise<void>;
   discard: (cwd: string, path: string) => Promise<void>;
 };
 

@@ -49,10 +49,21 @@ You can watch the work as it happens. While an agent is working or waiting on yo
 
 When an agent is done, finish its worktree from its card:
 
-- **Merge** commits any uncommitted work, titled after the conversations that did it. It then merges the branch into the branch your main checkout has out and removes the worktree. If both sides changed the same file, nothing is merged, and Watchman names the files so you can resolve them in the worktree first.
-- **Discard** removes the worktree and its uncommitted changes. Work already committed stays on its branch.
+- **Merge** commits any uncommitted work, titled after the conversations that did it. Your Incord proxy then decides whether it should go in, the same way it answers permission requests in Auto mode. It judges from this project's brief, your standing rules, and how you decided before. Watchman hands it the evidence:
+  - what the conversations asked for;
+  - a dry-run merge that touches nothing;
+  - the files changed;
+  - which of those files other agents are changing right now;
+  - the diff.
+- **When the proxy decides:**
+  - If it approves, the branch is merged into the branch your main checkout has out and the worktree is removed. Only the exact commit it reviewed is merged.
+  - If it says not yet, its reason shows on the card, and **Merge anyway** lets you overrule it.
+  - If it isn't sure, it passes the decision to you with its explanation.
+  - If no proxy can answer (the memory engine isn't running), Watchman asks you in the app. Nothing merges on its own.
+  - If the dry run finds both sides changed the same file, nothing is merged and Watchman names the files so you can resolve them in the worktree first.
+- **Discard** asks first, then removes the worktree and its uncommitted changes. Work already committed stays on its branch.
 
-Both ask first, keep the branch and the conversations, and are off while an agent there is still working. Git needs your name and email (`git config --global user.name` and `user.email`) before Merge can commit.
+Both keep the branch and the conversations, and are off while an agent there is still working. Git needs your name and email (`git config --global user.name` and `user.email`) before Merge can commit.
 
 Finished worktrees also clean themselves up: Watchman removes an agent's worktree once its work is merged, nothing is uncommitted, and no conversation that isn't archived still uses it. It checks your recent projects shortly after launch, every ten minutes, and when the window regains focus. Turn this off with **Settings → Worktrees → Remove finished worktrees**.
 

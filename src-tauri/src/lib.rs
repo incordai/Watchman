@@ -433,6 +433,7 @@ pub fn run() {
             worktrees::git_worktree_check_remove,
             worktrees::git_worktree_remove,
             worktrees::git_worktree_merge,
+            worktrees::git_worktree_merge_review,
             worktrees::git_orchestration_worktree_remove,
             worktrees::git_orchestration_branch_remove,
             fs::create_path,

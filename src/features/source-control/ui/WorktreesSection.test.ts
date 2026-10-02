@@ -3,6 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Worktree } from "../model/worktrees";
+import type { MergeUi } from "../model/worktreeActivity";
 
 const tree = (path: string, branch: string, isMain = false): Worktree => ({
   path,
@@ -110,7 +111,10 @@ describe("WorktreesSection", () => {
       tree("/repo-worktrees/login", "mc/login"),
       tree("/repo-worktrees/busy", "mc/busy"),
     ];
-    const actions = { merge: vi.fn(async () => {}), discard: vi.fn(async () => {}) };
+    const actions = {
+      merge: vi.fn(async (_cwd: string, _path: string, _ui: MergeUi) => {}),
+      discard: vi.fn(async () => {}),
+    };
     await act(async () =>
       root.render(
         createElement(WorktreesSection, {
@@ -131,20 +135,44 @@ describe("WorktreesSection", () => {
     expect(button("/repo-worktrees/busy", /^Merge/)!.disabled).toBe(true);
     expect(button("/repo-worktrees/busy", /^Discard/)!.disabled).toBe(true);
 
-    // Each asks in the app first; Cancel does nothing.
     const dialogButton = (text: string) =>
       [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === text);
-    await act(async () => button("/repo-worktrees/login", /^Merge mc\/login/)!.click());
-    expect(document.body.textContent).toContain("Merge mc/login into main?");
-    expect(actions.merge).not.toHaveBeenCalled();
-    await act(async () => dialogButton("Cancel")!.click());
-    expect(document.body.textContent).not.toContain("Merge mc/login into main?");
-    expect(actions.merge).not.toHaveBeenCalled();
 
+    // Merge goes to the proxy; its no comes back with the reason, and the owner may overrule it.
+    const reviewed = {
+      branch: "mc/login",
+      target: "main",
+      head: "abc",
+      conflicts: [],
+      changed: ["src/login.ts"],
+      overlaps: [],
+      stat: "",
+      diff: "",
+      diffTruncated: false,
+    };
+    let answer: Promise<boolean> | undefined;
+    actions.merge.mockImplementation(async (_cwd: string, _path: string, ui: MergeUi) => {
+      if (!ui.overrule) {
+        ui.onProgress({ kind: "reviewing" });
+        ui.onProgress({ kind: "declined", by: "proxy", reason: "Nothing shows the login still works." });
+        return;
+      }
+      answer = ui.confirm(reviewed);
+      await answer;
+    });
     await act(async () => button("/repo-worktrees/login", /^Merge mc\/login/)!.click());
-    await act(async () => dialogButton("Merge")!.click());
-    expect(actions.merge).toHaveBeenCalledWith("/repo", "/repo-worktrees/login");
+    expect(actions.merge).toHaveBeenCalledWith("/repo", "/repo-worktrees/login", expect.objectContaining({ overrule: false }));
+    const status = row("/repo-worktrees/login").querySelector('[data-merge-status="declined"]')!;
+    expect(status.textContent).toContain("The proxy said not yet: Nothing shows the login still works.");
 
+    await act(async () => dialogButton("Merge anyway")!.click());
+    expect(actions.merge).toHaveBeenLastCalledWith("/repo", "/repo-worktrees/login", expect.objectContaining({ overrule: true }));
+    expect(document.body.textContent).toContain("Merge mc/login into main anyway?");
+    expect(document.body.textContent).toContain("It changes 1 file and merges cleanly into main.");
+    await act(async () => dialogButton("Merge anyway")!.click());
+    await expect(answer).resolves.toBe(true);
+
+    // Discard asks in the app first.
     await act(async () => button("/repo-worktrees/login", /^Discard/)!.click());
     expect(document.body.textContent).toContain("Discard the worktree login?");
     await act(async () => dialogButton("Discard")!.click());

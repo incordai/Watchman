@@ -153,13 +153,36 @@ export async function removeWorktree(
 /**
  * Merge a worktree's branch into the branch the project's main checkout has
  * out. Its changes must be committed first; a conflicting merge is undone.
+ * With `expectedHead`, a worktree that moved on since that commit is refused.
  * Resolves to the branch merged into.
  */
-export async function mergeWorktree(cwd: string, path: string) {
-  const target = await invoke<string>("git_worktree_merge", { cwd, path });
+export async function mergeWorktree(cwd: string, path: string, expectedHead?: string) {
+  const target = await invoke<string>("git_worktree_merge", { cwd, path, expectedHead });
   notifyGitChanged();
   return target;
 }
+
+/** Another worktree changing some of the same files right now. */
+export type MergeOverlap = { path: string; branch: string | null; files: string[] };
+
+/** The evidence for a merge, gathered without changing anything. */
+export type MergeReview = {
+  branch: string;
+  target: string;
+  /** The worktree's commit under review; the merge refuses any other. */
+  head: string;
+  /** Files a merge would stop on; empty when it merges cleanly. */
+  conflicts: string[];
+  changed: string[];
+  overlaps: MergeOverlap[];
+  stat: string;
+  diff: string;
+  diffTruncated: boolean;
+};
+
+/** A dry-run merge of a committed worktree, with what it changes and who else is changing it. */
+export const reviewWorktreeMerge = (cwd: string, path: string) =>
+  invoke<MergeReview>("git_worktree_merge_review", { cwd, path });
 
 export async function removeOrchestrationWorktree(
   cwd: string,

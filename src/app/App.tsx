@@ -88,6 +88,7 @@ import {
   sessionInWorktree,
   finishedAgentWorktrees,
   mergeWorktree,
+  reviewWorktreeMerge,
   temporaryWorktreeBranchName,
   worktreeSessionIds,
   type Worktree,
@@ -480,6 +481,7 @@ import {
   worktreeCommitMessage,
   type WorktreeActions,
 } from "../features/source-control/model/worktreeActivity";
+import { judgeMerge } from "../features/source-control/model/mergeJudge";
 import { hiddenApprovalNotices } from "../features/notifications/model/approvalToast";
 import { useSessionReminders } from "../features/notifications/hooks/useSessionReminders";
 import { ReminderNotices } from "../features/sessions/ui/ReminderNotices";
@@ -4453,9 +4455,10 @@ export default function App({
     ],
   );
 
-  // Finishing a worktree from its card, once the card has asked. Both refuse
-  // while an agent there is working or waiting on you, and keep the branch
-  // and the conversations; a failure is reported and leaves the worktree.
+  // Finishing a worktree from its card. Both refuse while an agent there is
+  // working or waiting on you, and keep the branch and the conversations; a
+  // failure is reported and leaves the worktree. A merge is judged first by
+  // the owner's Incord proxy (features/source-control/model/mergeJudge).
   const worktreeActions = useMemo<WorktreeActions>(() => {
     const sessionsIn = (path: string) =>
       sessionsRef.current.filter(
@@ -4487,30 +4490,73 @@ export default function App({
         await action();
         clearError(key);
       } catch (error) {
+        // Cancelled by the owner: nothing went wrong.
+        if (error instanceof DOMException && error.name === "AbortError") return;
         reportError(key, title, reasonText(error));
       }
     };
+    // The conversations that worked in a worktree, open or saved (the store
+    // has every one; the sidebar's list is one project's).
+    const conversationsIn = async (project: string, path: string) => {
+      const open = sessionsIn(path);
+      const saved = (await listSessionsByProject(project)).filter(
+        (entry) =>
+          !open.some((session) => session.id === entry.id) &&
+          !!entry.worktreeCwd &&
+          isEqualOrInside(entry.worktreeCwd, path),
+      );
+      return [...open, ...saved];
+    };
     return {
-      merge: (cwd, path) =>
+      merge: (cwd, path, ui) =>
         run(path, "Could not merge the worktree", async () => {
-          assertIdle(path);
-          const { tree, project } = await locate(cwd, path);
-          if (!tree.branch) throw new Error("This worktree has no branch to merge.");
-          if (tree.dirty) {
-            // Named after the conversations that worked there, open or saved
-            // (the store has every one; the sidebar's list is one project's).
-            const open = sessionsIn(path);
-            const saved = (await listSessionsByProject(project)).filter(
-              (entry) =>
-                !open.some((session) => session.id === entry.id) &&
-                !!entry.worktreeCwd &&
-                isEqualOrInside(entry.worktreeCwd, path),
-            );
-            await gitStageAll(path);
-            await gitCommit(path, worktreeCommitMessage(tree.branch, [...open, ...saved]));
+          try {
+            assertIdle(path);
+            const { tree, project } = await locate(cwd, path);
+            if (!tree.branch) throw new Error("This worktree has no branch to merge.");
+            const conversations = await conversationsIn(project, path);
+            // The work is judged as a commit, so the exact commit judged is the one merged.
+            if (tree.dirty) {
+              await gitStageAll(path);
+              await gitCommit(path, worktreeCommitMessage(tree.branch, conversations));
+            }
+            const review = await reviewWorktreeMerge(project, path);
+            if (review.conflicts.length) {
+              throw new Error(
+                `${review.branch} and ${review.target} both changed ${review.conflicts.join(", ")}. Nothing was merged; bring ${review.target} into the worktree and resolve it there first.`,
+              );
+            }
+            let agreed: boolean;
+            if (ui.overrule) {
+              agreed = await ui.confirm(review);
+            } else {
+              const asked = [
+                ...new Set(conversations.map((c) => sessionDisplayTitle(c.title, c.harness))),
+              ];
+              const judgement = await judgeMerge({
+                review,
+                project,
+                asked,
+                onStatus: ui.onProgress,
+                signal: ui.signal,
+              });
+              if (judgement.kind === "declined") {
+                ui.onProgress({ kind: "declined", by: judgement.by, reason: judgement.reason });
+                return;
+              }
+              agreed =
+                judgement.kind === "approved" || (await ui.confirm(review, judgement.why));
+            }
+            if (!agreed) return;
+            assertIdle(path);
+            ui.onProgress({ kind: "merging" });
+            await mergeWorktree(project, path, review.head);
+            await onRemoveWorktree(project, path, false, true);
+            ui.onProgress(null);
+          } catch (error) {
+            ui.onProgress(null);
+            throw error;
           }
-          await mergeWorktree(project, path);
-          await onRemoveWorktree(project, path, false, true);
         }),
       discard: (cwd, path) =>
         run(path, "Could not discard the worktree", async () => {

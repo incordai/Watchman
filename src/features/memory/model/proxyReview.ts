@@ -76,13 +76,26 @@ export function watchOwnerConsole() {
 /**
  * Raises the card. Returns its token, or null when the engine declines it —
  * it does so when no owner console is watching, and then the owner is asked
- * directly, never allowed by default.
+ * directly, never allowed by default. A card whose question Watchman shows
+ * elsewhere (a session's permission prompt) is `own`: kept out of the toasts.
  */
 export async function raiseProxyCard(input: {
   title: string;
   detail: string;
   project: string;
+  own?: boolean;
 }): Promise<string | null> {
+  const raised = await raiseCard(input);
+  return "token" in raised ? raised.token : null;
+}
+
+/** As `raiseProxyCard`, but a card the engine declines comes back with the engine's reason. */
+export async function raiseCard(input: {
+  title: string;
+  detail: string;
+  project: string;
+  own?: boolean;
+}): Promise<{ token: string } | { declined: string }> {
   const body = record(
     await engineJson(ENGINE_API.owner.enqueue, {
       json: {
@@ -94,9 +107,12 @@ export async function raiseProxyCard(input: {
       },
     }),
   );
-  if (body.ok !== true || typeof body.token !== "string") return null;
-  ownCards.add(body.token);
-  return body.token;
+  if (body.ok !== true || typeof body.token !== "string") {
+    const said = [body.reason, body.result, body.error].find((v) => typeof v === "string" && v);
+    return { declined: typeof said === "string" ? said : JSON.stringify(body).slice(0, 200) };
+  }
+  if (input.own !== false) ownCards.add(body.token);
+  return { token: body.token };
 }
 
 /** Cards Watchman raised for its own sessions, whose prompt already shows in that session. */

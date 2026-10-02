@@ -543,29 +543,172 @@ pub fn git_worktree_check_remove(
     )
 }
 
-/// Merge a linked worktree's branch into the branch the project's main
-/// checkout has out, in the main checkout. Its changes must be committed
-/// first. A merge that stops on a conflict is aborted, leaving both as they
-/// were. Returns the branch merged into.
-fn merge(root: &Path, path: &Path) -> Result<String, String> {
+/// What a merge involves: every working copy, the main checkout, the linked
+/// worktree, its branch and the branch the main checkout has out.
+struct MergeParties {
+    trees: Vec<Worktree>,
+    main: usize,
+    tree: usize,
+    branch: String,
+    target: String,
+}
+
+fn merge_parties(root: &Path, path: &Path) -> Result<MergeParties, String> {
     let trees = list(root)?;
-    let main = trees.first().ok_or("No working copies found")?;
+    let main = trees
+        .iter()
+        .position(|tree| tree.is_main)
+        .ok_or("No working copies found")?;
     let tree = trees
         .iter()
-        .find(|tree| !tree.is_main && same_path(Path::new(&tree.path), path))
+        .position(|tree| !tree.is_main && same_path(Path::new(&tree.path), path))
         .ok_or("This path is not a registered worktree of this repository")?;
-    let branch = tree
+    let branch = trees[tree]
         .branch
-        .as_deref()
+        .clone()
         .ok_or("This worktree has no branch to merge")?;
-    let target = main
+    let target = trees[main]
         .branch
         .clone()
         .ok_or("The project's main checkout has no branch checked out to merge into")?;
-    if !git(Path::new(&tree.path), &["status", "--porcelain", "--untracked-files=normal"])?.is_empty() {
+    if !git(Path::new(&trees[tree].path), &["status", "--porcelain", "--untracked-files=normal"])?.is_empty() {
         return Err("Commit or discard this worktree's changes before merging it.".into());
     }
-    let main_path = Path::new(&main.path);
+    Ok(MergeParties { trees, main, tree, branch, target })
+}
+
+/// The longest diff a review carries; the reviewer gets the rest as a stat.
+const REVIEW_DIFF_LIMIT: usize = 6_000;
+
+/// Another worktree changing some of the same files right now.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MergeOverlap {
+    pub path: String,
+    pub branch: Option<String>,
+    pub files: Vec<String>,
+}
+
+/// The evidence for deciding whether to merge a worktree, gathered without
+/// changing anything: a dry-run merge, what the branch changes, where other
+/// worktrees touch the same files, and the diff itself.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MergeReview {
+    pub branch: String,
+    pub target: String,
+    /// The worktree's commit the review is about; the merge refuses any other.
+    pub head: String,
+    /// Files a merge would stop on; empty when it merges cleanly.
+    pub conflicts: Vec<String>,
+    pub changed: Vec<String>,
+    pub overlaps: Vec<MergeOverlap>,
+    pub stat: String,
+    pub diff: String,
+    pub diff_truncated: bool,
+}
+
+/// Git's dry-run merge (`merge-tree`, Git 2.38+): the files that would
+/// conflict, touching no working copy or branch.
+fn conflicting_files(root: &Path, target: &str, branch: &str) -> Result<Vec<String>, String> {
+    let mut command = Command::new("git");
+    crate::hide_window_console(&mut command);
+    let output = command
+        .arg("-C")
+        .arg(root)
+        .args(["merge-tree", "--write-tree", "--name-only", "--no-messages", target, branch])
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .output()
+        .map_err(|e| e.to_string())?;
+    match output.status.code() {
+        Some(0) => Ok(Vec::new()),
+        // Conflicts: the tree it wrote, then one conflicted file per line.
+        Some(1) => Ok(String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .skip(1)
+            .take_while(|line| !line.is_empty())
+            .map(str::to_string)
+            .collect()),
+        _ => Err(format!(
+            "Git could not check the merge: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        )),
+    }
+}
+
+fn lines(text: &str) -> Vec<String> {
+    text.lines().filter(|line| !line.is_empty()).map(str::to_string).collect()
+}
+
+fn merge_review(root: &Path, path: &Path) -> Result<MergeReview, String> {
+    let parties = merge_parties(root, path)?;
+    let (branch, target) = (parties.branch.as_str(), parties.target.as_str());
+    let main_path = Path::new(&parties.trees[parties.main].path);
+    let range = format!("{target}...{branch}");
+    let changed = lines(&git(main_path, &["diff", "--name-only", &range])?);
+    let conflicts = conflicting_files(main_path, target, branch)?;
+    // What the other agents are changing now, committed or not, measured from
+    // where each one left the main branch.
+    let mut overlaps = Vec::new();
+    for (index, other) in parties.trees.iter().enumerate() {
+        if index == parties.main || index == parties.tree || other.missing || other.prunable {
+            continue;
+        }
+        let other_path = Path::new(&other.path);
+        let Ok(base) = git(other_path, &["merge-base", target, "HEAD"]) else { continue };
+        let Ok(theirs) = git(other_path, &["diff", "--name-only", base.trim()]) else { continue };
+        let files: Vec<String> = lines(&theirs).into_iter().filter(|file| changed.contains(file)).collect();
+        if !files.is_empty() {
+            overlaps.push(MergeOverlap { path: other.path.clone(), branch: other.branch.clone(), files });
+        }
+    }
+    let stat = git(main_path, &["diff", "--stat", &range])?;
+    let full = git(main_path, &["diff", &range])?;
+    let diff_truncated = full.len() > REVIEW_DIFF_LIMIT;
+    let diff = if diff_truncated {
+        let mut end = REVIEW_DIFF_LIMIT;
+        while !full.is_char_boundary(end) {
+            end -= 1;
+        }
+        full[..end].to_string()
+    } else {
+        full
+    };
+    Ok(MergeReview {
+        head: parties.trees[parties.tree].head.clone(),
+        branch: parties.branch.clone(),
+        target: parties.target.clone(),
+        conflicts,
+        changed,
+        overlaps,
+        stat: stat.trim_end().to_string(),
+        diff,
+        diff_truncated,
+    })
+}
+
+#[tauri::command(async)]
+pub fn git_worktree_merge_review(cwd: String, path: String) -> Result<MergeReview, String> {
+    merge_review(&expand_home(&cwd), &expand_home(&path))
+}
+
+/// Merge a linked worktree's branch into the branch the project's main
+/// checkout has out, in the main checkout. Its changes must be committed
+/// first, and with `expected_head` it must still be at the commit that was
+/// reviewed. A merge that stops on a conflict is aborted, leaving both as
+/// they were. Returns the branch merged into.
+fn merge(root: &Path, path: &Path, expected_head: Option<&str>) -> Result<String, String> {
+    let parties = merge_parties(root, path)?;
+    let (branch, target) = (parties.branch.as_str(), parties.target.clone());
+    if let Some(expected) = expected_head {
+        if parties.trees[parties.tree].head != expected {
+            return Err(format!(
+                "{branch} changed after it was reviewed. Nothing was merged; merge it again to review the new work."
+            ));
+        }
+    }
+    let main_path = Path::new(&parties.trees[parties.main].path);
     if let Err(error) = git(main_path, &["merge", "--no-edit", "--", branch]) {
         // A conflict leaves the merge half done in the main checkout; name
         // the files (Git reports them on stdout, which `error` lacks), then
@@ -589,8 +732,12 @@ fn merge(root: &Path, path: &Path) -> Result<String, String> {
 }
 
 #[tauri::command(async)]
-pub fn git_worktree_merge(cwd: String, path: String) -> Result<String, String> {
-    merge(&expand_home(&cwd), &expand_home(&path))
+pub fn git_worktree_merge(
+    cwd: String,
+    path: String,
+    expected_head: Option<String>,
+) -> Result<String, String> {
+    merge(&expand_home(&cwd), &expand_home(&path), expected_head.as_deref())
 }
 
 fn check_removal(root: &Path, path: &Path, force: bool, has_terminals: bool) -> Result<(), String> {
@@ -969,12 +1116,12 @@ mod tests {
         // Uncommitted work is refused; nothing in the main checkout moves.
         std::fs::write(path.join("work"), "agent change").unwrap();
         let before = git(&root, &["rev-parse", "HEAD"]).unwrap();
-        assert!(merge(&root, path).unwrap_err().contains("Commit or discard"));
+        assert!(merge(&root, path, None).unwrap_err().contains("Commit or discard"));
         assert_eq!(git(&root, &["rev-parse", "HEAD"]).unwrap(), before);
 
         git_checked(path, &["add", "work"]).unwrap();
         git_checked(path, &["commit", "-m", "work"]).unwrap();
-        assert_eq!(merge(&root, path).unwrap(), "main");
+        assert_eq!(merge(&root, path, None).unwrap(), "main");
         assert_eq!(std::fs::read_to_string(root.join("work")).unwrap(), "agent change");
 
         // Both sides change one file: the merge is undone, not left half done.
@@ -983,7 +1130,7 @@ mod tests {
         commit(other_path, "shared", "from the agent");
         commit(&root, "shared", "from main");
         let before = git(&root, &["rev-parse", "HEAD"]).unwrap();
-        let error = merge(&root, other_path).unwrap_err();
+        let error = merge(&root, other_path, None).unwrap_err();
         assert!(error.contains("Could not merge mc/conflict into main: both changed shared."), "{error}");
         assert_eq!(git(&root, &["rev-parse", "HEAD"]).unwrap(), before);
         assert!(git(&root, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_err());
@@ -991,7 +1138,58 @@ mod tests {
         assert_eq!(std::fs::read_to_string(root.join("shared")).unwrap(), "from main");
 
         // The main checkout is not a worktree to merge.
-        assert!(merge(&root, &root).is_err());
+        assert!(merge(&root, &root, None).is_err());
+    }
+
+    #[test]
+    fn reviews_a_merge_without_changing_anything_and_merges_only_what_was_reviewed() {
+        let repo = repo();
+        let root = repo.0.join("repo");
+        git_checked(&root, &["config", "user.name", "Test"]).unwrap();
+        git_checked(&root, &["config", "user.email", "test@example.com"]).unwrap();
+        let commit = |dir: &Path, file: &str, text: &str| {
+            std::fs::write(dir.join(file), text).unwrap();
+            git_checked(dir, &["add", file]).unwrap();
+            git_checked(dir, &["commit", "-m", file]).unwrap();
+        };
+        commit(&root, "shared", "base");
+        let a = create(&root, "mc/a", "main", false).unwrap();
+        let b = create(&root, "mc/b", "main", false).unwrap();
+        let (a_path, b_path) = (Path::new(&a.path), Path::new(&b.path));
+        commit(a_path, "shared", "from a");
+        commit(a_path, "only-a", "a");
+        // The other agent is still at work on the same file, uncommitted.
+        std::fs::write(b_path.join("shared"), "from b").unwrap();
+
+        let main_head = git(&root, &["rev-parse", "HEAD"]).unwrap();
+        let review = merge_review(&root, a_path).unwrap();
+        assert_eq!((review.branch.as_str(), review.target.as_str()), ("mc/a", "main"));
+        assert!(review.conflicts.is_empty());
+        assert_eq!(review.changed, vec!["only-a", "shared"]);
+        assert_eq!(review.overlaps.len(), 1);
+        assert_eq!(review.overlaps[0].branch.as_deref(), Some("mc/b"));
+        assert_eq!(review.overlaps[0].files, vec!["shared"]);
+        assert!(review.diff.contains("+from a") && !review.diff_truncated);
+        // A review changes nothing.
+        assert_eq!(git(&root, &["rev-parse", "HEAD"]).unwrap(), main_head);
+        assert!(git(&root, &["status", "--porcelain"]).unwrap().is_empty());
+
+        // Main moves on the same file: the dry run names it, still touching nothing.
+        commit(&root, "shared", "from main");
+        let review = merge_review(&root, a_path).unwrap();
+        assert_eq!(review.conflicts, vec!["shared"]);
+        assert!(git(&root, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_err());
+
+        // Work added after the review is not merged on that review.
+        git_checked(&root, &["reset", "--hard", "HEAD~1"]).unwrap();
+        let reviewed = merge_review(&root, a_path).unwrap().head;
+        commit(a_path, "later", "unreviewed");
+        let error = merge(&root, a_path, Some(&reviewed)).unwrap_err();
+        assert!(error.contains("changed after it was reviewed"), "{error}");
+        assert!(!root.join("only-a").exists());
+        let current = merge_review(&root, a_path).unwrap().head;
+        assert_eq!(merge(&root, a_path, Some(&current)).unwrap(), "main");
+        assert!(root.join("later").exists());
     }
 
     #[test]
