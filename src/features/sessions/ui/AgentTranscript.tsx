@@ -1211,7 +1211,7 @@ function TurnMetricsBadge({
   return (
     <div
       ref={root}
-      className="relative shrink-0"
+      className="relative shrink-0 ml-[3px]"
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
       onFocus={() => setHovered(true)}
@@ -3119,11 +3119,7 @@ function ActivityToolRow({
   const appCall = watchmanToolCall(block);
   if (appCall) {
     return (
-      <WatchmanCallRow
-        block={block}
-        call={appCall}
-        onApproval={onApproval}
-      />
+      <WatchmanCallRow block={block} call={appCall} onApproval={onApproval} />
     );
   }
   const label = toolCallLabel(block, cwd);
@@ -3211,7 +3207,8 @@ function WatchmanCallRow({
   onApproval?: (requestId: number, decision: ApprovalDecision) => void;
 }) {
   const state = toolCallState(block);
-  const output = block.tool?.detail?.trim() || block.tool?.preview?.output?.trim();
+  const output =
+    block.tool?.detail?.trim() || block.tool?.preview?.output?.trim();
   const [errorOpen, setErrorOpen] = useState(false);
   const hasError = state === "rejected" && !!output;
   const pendingApproval = needsApproval(block);
@@ -3257,9 +3254,7 @@ function WatchmanCallRow({
           {summary}
         </button>
       ) : (
-        <div className="flex min-w-0 items-center gap-1.5 py-1">
-          {summary}
-        </div>
+        <div className="flex min-w-0 items-center gap-1.5 py-1">{summary}</div>
       )}
       {errorOpen && hasError ? (
         <pre className="min-w-0 whitespace-pre-wrap break-words py-1 pl-5 font-mono text-[12px] leading-5 text-red-400/80">
@@ -3413,11 +3408,7 @@ function ToolCall({
   if (appCall) {
     return (
       <div className={frame}>
-        <WatchmanCallRow
-          block={block}
-          call={appCall}
-          onApproval={onApproval}
-        />
+        <WatchmanCallRow block={block} call={appCall} onApproval={onApproval} />
       </div>
     );
   }
