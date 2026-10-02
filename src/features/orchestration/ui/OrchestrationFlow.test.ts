@@ -660,6 +660,7 @@ describe("orchestration composer and card", () => {
             onModelChange: noop,
             onModelSettingsChange: noop,
             onRuntimeModeChange: noop,
+            autoWorktreeFor: () => false,
             onSubmit: submit,
             onStop: noop,
             onCompactContext: () => false,
