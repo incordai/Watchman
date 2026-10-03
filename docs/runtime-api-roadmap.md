@@ -286,6 +286,12 @@ engine rather than in two copies. Engine paths are under
   - **Chat** is already in memory. Watchman's `watchman.chat.*` local cache
     goes once the installed engine has the `user_chat` routes (see
     "Matching the memory engine" below).
+  - **Voice is chat.** Dictation turns speech into text in the composer
+    (`voice/model/dictation.ts:76`), so a spoken message is stored as the
+    chat or session message it becomes: no separate voice store is needed.
+    Watchman keeps no audio; only three device preferences
+    (`voicePreferences.ts:28-36`), which stay local. The engine still has to
+    serve the transcription routes (`/v1/memory/voice/*`, table below).
 
 The engine's own saving is already clean: `capture_session` keeps only text,
 and drops thinking, tool calls and tool results (`hooks.rs:56-87`).
