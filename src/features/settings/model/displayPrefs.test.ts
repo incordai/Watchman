@@ -12,14 +12,14 @@ import {
 const prefs = [
   {
     name: "show remaining usage",
-    key: "monocode.showRemainingUsage",
+    key: "watchman.showRemainingUsage",
     load: loadShowRemainingUsage,
     save: saveShowRemainingUsage,
     subscribe: subscribeShowRemainingUsage,
   },
   {
     name: "mask emails",
-    key: "monocode.maskEmails",
+    key: "watchman.maskEmails",
     load: loadMaskEmails,
     save: saveMaskEmails,
     subscribe: subscribeMaskEmails,
