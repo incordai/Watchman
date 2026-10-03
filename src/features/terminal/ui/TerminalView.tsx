@@ -148,6 +148,14 @@ function oscColors() {
   };
 }
 
+/**
+ * A view's teardown of its shell, by terminal id. A view that mounts with the
+ * same id (StrictMode's remount, a pane moved between the dock and a file
+ * pane) waits for it: a kill that lands after the new view subscribed would
+ * drop its output listener and end the shell it just started.
+ */
+const stoppingPtys = new Map<string, Promise<void>>();
+
 export function TerminalView({ id, cwd, active, agent, onMetaChange }: Props) {
   const outerRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
@@ -246,45 +254,54 @@ export function TerminalView({ id, cwd, active, agent, onMetaChange }: Props) {
 
     let oscBuffer = "";
 
-    const unsubscribe = subscribePty(
-      id,
-      (data) => {
-        const onMeta = onMetaChangeRef.current;
-        if (onMeta) {
-          const text = new TextDecoder().decode(data);
-          const scanned = scanOscCwd(text, oscBuffer);
-          oscBuffer = scanned.rest;
-          if (scanned.cwd) {
-            const patch: TerminalMetaPatch = { cwd: scanned.cwd };
-            // An agent tab keeps the agent's name, wherever it cds.
-            if (!runningProcessRef.current && !tabAgent) {
-              patch.title = defaultTerminalTitle(scanned.cwd);
+    // Subscribed only once the previous view of this id has finished its
+    // teardown (see `stoppingPtys`), so its kill cannot drop this listener.
+    let unsubscribe = () => {};
+    const subscribe = () =>
+      subscribePty(
+        id,
+        (data) => {
+          const onMeta = onMetaChangeRef.current;
+          if (onMeta) {
+            const text = new TextDecoder().decode(data);
+            const scanned = scanOscCwd(text, oscBuffer);
+            oscBuffer = scanned.rest;
+            if (scanned.cwd) {
+              const patch: TerminalMetaPatch = { cwd: scanned.cwd };
+              // An agent tab keeps the agent's name, wherever it cds.
+              if (!runningProcessRef.current && !tabAgent) {
+                patch.title = defaultTerminalTitle(scanned.cwd);
+              }
+              onMeta(patch);
             }
-            onMeta(patch);
           }
-        }
-        term.write(data);
-        history.touched();
-      },
-      (code) => {
-        if (closed) return;
-        const status = code == null ? "" : ` (${code})`;
-        term.writeln(`\r\n[process exited${status}]`);
-        if (tabAgent) onMetaChangeRef.current?.({ foreground: null });
-      },
-    );
+          term.write(data);
+          history.touched();
+        },
+        (code) => {
+          if (closed) return;
+          const status = code == null ? "" : ` (${code})`;
+          term.writeln(`\r\n[process exited${status}]`);
+          if (tabAgent) onMetaChangeRef.current?.({ foreground: null });
+        },
+      );
 
     // What this tab showed before a restart goes in first, so the new shell's
     // prompt lands under it. A history that can't be read is only a loss of
     // old output: the shell still starts.
     let spawnSent = false;
     let spawnDone = false;
-    const starting = loadTerminalHistory(id)
-      .then((saved) => {
-        const restored = closed ? null : restoredHistory(saved);
-        if (restored) term.write(restored);
+    const starting = (stoppingPtys.get(id) ?? Promise.resolve())
+      .then(() => {
+        if (closed) throw new Error("Terminal closed before it started");
+        unsubscribe = subscribe();
+        return loadTerminalHistory(id)
+          .then((saved) => {
+            const restored = closed ? null : restoredHistory(saved);
+            if (restored) term.write(restored);
+          })
+          .catch(() => undefined);
       })
-      .catch(() => undefined)
       .then(() => {
         if (closed) throw new Error("Terminal closed before it started");
         spawnSent = true;
@@ -420,12 +437,16 @@ export function TerminalView({ id, cwd, active, agent, onMetaChange }: Props) {
       // A mount closed before its shell started owns no shell: its kill would
       // land on the one the next mount of this id starts. A started shell is
       // killed now, before a remount (a pane moved to another tab) subscribes
-      // to this id and starts its own.
-      if (spawnDone) void killPty(id);
-      else
-        void starting
-          .catch(() => undefined)
-          .then(() => (spawnSent ? killPty(id) : undefined));
+      // to this id and starts its own — and that remount waits for this.
+      const teardown: Promise<void> = spawnDone
+        ? killPty(id)
+        : starting
+            .catch(() => undefined)
+            .then(() => (spawnSent ? killPty(id) : undefined));
+      const stopping = teardown.finally(() => {
+        if (stoppingPtys.get(id) === stopping) stoppingPtys.delete(id);
+      });
+      stoppingPtys.set(id, stopping);
       term.dispose();
       termRef.current = null;
       spawned.current = false;
