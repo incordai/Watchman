@@ -77,6 +77,8 @@ import {
   createOrchestrationWorktree,
   createWorktree,
   detachSessionWorktree,
+  worktreeGoneMessage,
+  worktreePresent,
   checkWorktreeRemoval,
   listWorktrees,
   namedWorktreeBranch,
@@ -6707,6 +6709,21 @@ export default function App({
       let completedProposal: OrchestrationProposal | undefined;
       void (async () => {
         let workCwd = initialWorkCwd;
+        // A worktree removed outside Watchman (`git worktree remove` in a
+        // terminal) otherwise fails every turn with a bare "No such file or
+        // directory". Name it, and detach the session so the working-copy
+        // picker can move this conversation somewhere that exists.
+        const boundTree = current.worktreeCwd;
+        if (boundTree && !(await worktreePresent(boundTree))) {
+          setSessions((prev) =>
+            prev.map((session) =>
+              session.id === sessionId
+                ? detachSessionWorktree(session, session.cwd, boundTree)
+                : session,
+            ),
+          );
+          throw new Error(worktreeGoneMessage(boundTree));
+        }
         if (createDraftWorktree) {
           const tree = await createWorktree(
             current.cwd,

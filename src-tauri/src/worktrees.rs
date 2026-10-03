@@ -261,6 +261,14 @@ pub fn git_worktrees_stamp(cwd: String) -> Result<u64, String> {
     worktrees_stamp(&expand_home(&cwd))
 }
 
+/// Whether a session's worktree folder is still on disk, checked before each
+/// turn. `git_worktrees` would answer too, but it also works out every
+/// tree's status, which is far too much to pay per message.
+#[tauri::command(async)]
+pub fn worktree_present(path: String) -> bool {
+    expand_home(&path).is_dir()
+}
+
 fn create(root: &Path, branch: &str, base: &str, existing: bool) -> Result<Worktree, String> {
     let branch = branch.trim();
     if branch.starts_with('-') || branch.starts_with('@') || branch.is_empty() {
@@ -1346,6 +1354,22 @@ mod tests {
         )
         .unwrap();
         assert_ne!(worktrees_stamp(&root).unwrap(), added);
+    }
+
+    #[test]
+    fn a_worktree_removed_with_plain_git_is_no_longer_present() {
+        let repo = repo();
+        let root = repo.0.join("repo");
+        let path = repo.0.join("gone");
+        let path_str = path.to_string_lossy().into_owned();
+        git_checked(
+            &root,
+            &["worktree", "add", "-q", "-b", "mc/gone", &path_str],
+        )
+        .unwrap();
+        assert!(worktree_present(path_str.clone()));
+        git_checked(&root, &["worktree", "remove", "--force", &path_str]).unwrap();
+        assert!(!worktree_present(path_str));
     }
 
     #[test]

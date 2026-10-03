@@ -32,6 +32,18 @@ export type Worktrees = { worktrees: Worktree[]; defaultRoot: string };
 export const listWorktrees = (cwd: string) =>
   invoke<Worktrees>("git_worktrees", { cwd });
 
+/**
+ * Whether a session's worktree folder is still on disk. A failed check
+ * answers true: the turn then runs as before and reports its own error.
+ */
+export const worktreePresent = (path: string) =>
+  invoke<boolean>("worktree_present", { path }).catch(() => true);
+
+/** The message for a turn sent into a worktree that was removed outside Watchman. */
+export const worktreeGoneMessage = (path: string) =>
+  `The working copy ${path} no longer exists; it was removed outside Watchman. ` +
+  "Choose another working copy below to continue this conversation there.";
+
 /** When the repository's set of worktrees last changed (ms; 0 for none): cheap to poll. */
 export const worktreesStamp = (cwd: string) =>
   invoke<number>("git_worktrees_stamp", { cwd });
