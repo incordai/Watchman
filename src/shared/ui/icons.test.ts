@@ -25,6 +25,7 @@ function sourceFiles(dir: string): string[] {
 }
 
 describe("hugeicons imports", () => {
+  // Reads every source file from disk; cold reads on Windows can pass 5s.
   it("only deep-imports glyphs through chrome/icons.tsx", () => {
     const violations: string[] = [];
 
@@ -42,7 +43,7 @@ describe("hugeicons imports", () => {
     }
 
     expect(violations).toEqual([]);
-  });
+  }, 30_000);
 
   it("draws fold/unfold as strokes, not filled chevrons", () => {
     for (const Icon of [FoldVertical, UnfoldVertical, FilePlus]) {
