@@ -255,13 +255,20 @@ engine rather than in two copies. Engine paths are under
   (`watchman.rs:133-156`, `watchman.redb`). Owner decision (2026-10-02):
   one store, in memory; what memory lacks gets added there. Checked against
   both sources, memory needs:
-  - **A display transcript per session.** It must keep every block exactly
-    and in order (text, thinking, tool calls with input and output, plans,
-    task lists, approvals, attachments), not embedded and not redacted, kept
-    apart from the searchable turns. Memory's turns are right for recall and
-    wrong for redrawing: tool use, thinking and attachments are dropped
-    (`hooks.rs:73-91`), and long code becomes `[code omitted]`
-    (`memory.rs:892`).
+  - **A session's order, not a second copy.** Memory already keeps every
+    part of a session, separated by kind and joined by topic id:
+    - text turns in `memory.redb`, embedded;
+    - code as AST chunks in `checkouts/<id>/code.redb`, not embedded and
+      rebuildable (`code_index/store.rs:1-6`), with each chunk's edit
+      history in `edits.redb` (`code_index/edit_store.rs:1-4`). That is why a
+      turn shows `[code omitted]`: the code lives in its own store;
+    - tool calls with their input and output as spans in `watchman.redb`;
+    - beliefs and topics.
+
+    To redraw a session, Watchman needs only an ordered index per session
+    that points at those pieces (turn idx, span id, chunk slot id), plus the
+    few block kinds stored nowhere today: thinking, plans, task lists,
+    approvals and attachments.
   - **Session details.** The record needs agent, model, model settings, run
     mode, provider account and session id, and created time. It also needs
     pinned, archived and draft flags, and the branch, worktree folder and
