@@ -44,6 +44,7 @@ import {
 } from "../model/chatStore";
 import { ProxyChat } from "../../automations/ui/builtin/ConsoleChat";
 import { clearError, reasonText, reportError } from "../../notifications/model/errorNotices";
+import { readReplyAloud } from "../../voice/model/readAloud";
 import type { ChatTarget } from "../model/chatTarget";
 import { ChatSidebar, type SidebarChat } from "./ChatSidebar";
 import { ChatTargetChip, ChatTargetMenu } from "./ChatTarget";
@@ -336,8 +337,12 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
             }
           },
         });
-        setReply(answer.trim() ? answer : streamed);
+        const said = answer.trim() ? answer : streamed;
+        setReply(said);
         clearError(errorKey("reply"));
+        // Chat answers through its own call, not a session turn, so it is
+        // read aloud here (when the owner turned that on).
+        void readReplyAloud({ reply: said, harness, cwd }).catch(() => undefined);
       } catch (reason) {
         if (controller.signal.aborted) {
           setReply(streamed ? `${streamed}\n\n_(stopped)_` : "_(stopped)_");
