@@ -213,6 +213,45 @@ Packaging it next to the app in the installers is still to do.
   bound in `App.tsx`; 104 settings live in `localStorage`, about 10 of them
   read by engine logic.
 
+#### Pending in the memory engine (owner, 2026-10-02)
+
+Waiting on the same work as the Orchestrator and Research above. Once the
+memory engine ships with Watchman they are linked, so these belong in the
+engine rather than in two copies. Engine paths are under
+`D:\Projects\Chat\incord-memory-service\src`.
+
+- **Compaction rules move to the engine.** What a compaction keeps (the
+  user's intent, decisions and why, files changed, state, what was and was
+  not verified, what is left) and drops (tool calls and their output, files
+  already read, logs, superseded attempts) lives in Watchman today:
+  `src/integrations/harness/core/compactPrompt.ts`. Claude gets it as
+  `/compact <instructions>`; Codex as `compact_prompt` on `thread/start`,
+  which replaces its built-in prompt outright. Measured on Claude
+  (2026-10-02): 49.4k → 6.6k tokens plain, 49.1k → 6.5k instructed. Its own
+  summary already sheds most tool output; the instructed run still knew the
+  task. The engine should own the text and Watchman read it from there.
+- **The post-compaction handoff can take the place of an answer.** The
+  pre-compact hook arms `HANDOFF_DUE` (`cli/hook_precompact.rs`); the next
+  SessionStart, prompt or Stop delivers "CONTEXT WAS JUST COMPACTED — WRITE
+  THE HANDOFF NOW … WRITE IT, THEN STOP" (`hooks_session.rs:2256-2289`,
+  delivered at :271 and :896, and `hook_capture.rs:494`). Cause: "then stop"
+  arrives with the user's next message. Seen once in two test runs: the agent
+  saved the handoff and never answered the question it was sent. Fix: save
+  the handoff, then answer in the same turn.
+- **Optional: the handoff before Watchman's own compactions.** The handoff is
+  written after the compaction, from the summary. When Watchman starts a
+  compaction it could ask for the handoff first, while the agent still has
+  the whole conversation.
+- **Rule text repeated on every tool call.** The PreToolUse hook injects the
+  full text of its rules before each call, the largest repeated item in a
+  long session. UserPromptSubmit already sends titles once the full text has
+  gone out; PreToolUse should do the same.
+- **Grok, OpenCode and Pi compaction.** Not yet checked for a way to steer
+  what their compaction keeps.
+
+The engine's own saving is already clean: `capture_session` keeps only text,
+and drops thinking, tool calls and tool results (`hooks.rs:56-87`).
+
 ### Mobile and computer use (step 7)
 
 - The phone uses the web client with a method allowlist (`forbidden` for the
