@@ -10,11 +10,14 @@ import {
 } from "../model/voiceEngine";
 import {
   loadVoicePreferences,
+  saveReadAloud,
+  saveSpeechVoice,
   saveSpokenSend,
   saveVoiceLanguage,
   subscribeVoicePreferences,
   VOICE_LANGUAGES,
 } from "../model/voicePreferences";
+import { speak, speechAvailable, speechVoices } from "../model/speech";
 import { clearError, reasonText, reportError } from "../../notifications/model/errorNotices";
 import { announceVoiceStatus } from "./useVoiceStatus";
 
@@ -36,6 +39,7 @@ export function VoicePage() {
   const prefs = JSON.parse(
     useSyncExternalStore(subscribeVoicePreferences, preferencesSnapshot, preferencesSnapshot),
   ) as ReturnType<typeof loadVoicePreferences>;
+  const voices = useSpeechVoices();
 
   const load = () =>
     fetchVoiceStatus()
@@ -151,8 +155,64 @@ export function VoicePage() {
           <Switch label="Say send to send" on={prefs.spokenSend} onChange={saveSpokenSend} />
         </SettingRow>
       </Card>
+
+      <Card
+        title="Replies"
+        description="Hear the open conversation's replies and approval requests, with this computer's own voices. Long replies are summarized; code and paths are left on screen."
+      >
+        <SettingRow
+          label="Read replies aloud"
+          description={
+            speechAvailable()
+              ? "Hands-free stops listening while a reply is read, then listens again. Press the microphone to interrupt."
+              : "This computer offers no voices to Watchman."
+          }
+        >
+          <Switch label="Read replies aloud" on={prefs.readAloud} onChange={saveReadAloud} />
+        </SettingRow>
+        <SettingRow label="Voice" description="Which of this computer's voices reads replies.">
+          <span className="flex items-center gap-2">
+            <SearchableSelect
+              variant="pill"
+              align="end"
+              label="Reply voice"
+              value={prefs.speechVoice}
+              options={[
+                { value: "", label: "System voice" },
+                ...voices.map((name) => ({ value: name, label: name })),
+              ]}
+              onChange={saveSpeechVoice}
+            />
+            <button
+              type="button"
+              disabled={!speechAvailable()}
+              onClick={() =>
+                void speak("This is how replies will sound.", {
+                  voiceName: prefs.speechVoice || undefined,
+                })
+              }
+              className="h-7 rounded-md border border-content/15 px-3 text-[12px] text-content/80 hover:border-content/30 hover:bg-content/10 hover:text-content disabled:opacity-40"
+            >
+              Try
+            </button>
+          </span>
+        </SettingRow>
+      </Card>
     </div>
   );
+}
+
+/** The system's voices, which some systems only list after a moment. */
+function useSpeechVoices(): string[] {
+  const [voices, setVoices] = useState<string[]>(speechVoices);
+  useEffect(() => {
+    if (!speechAvailable()) return;
+    const update = () => setVoices(speechVoices());
+    window.speechSynthesis.addEventListener("voiceschanged", update);
+    update();
+    return () => window.speechSynthesis.removeEventListener("voiceschanged", update);
+  }, []);
+  return voices;
 }
 
 function modelDescription(status: VoiceStatus | null, unreachable: boolean): string {

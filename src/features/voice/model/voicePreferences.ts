@@ -1,11 +1,14 @@
 /*
  * The owner's voice choices, kept on this machine: which language to expect,
- * and whether a last spoken "send" sends the message.
+ * whether a last spoken "send" sends the message, and whether replies are
+ * read aloud, in which voice.
  */
 
 const LANGUAGE_KEY = "watchman.voice.language";
 const SPOKEN_SEND_KEY = "watchman.voice.spokenSend";
 const AUTO_SEND_KEY = "watchman.voice.autoSendMs";
+const READ_ALOUD_KEY = "watchman.voice.readAloud";
+const SPEECH_VOICE_KEY = "watchman.voice.speechVoice";
 
 /** Hands-free sends the message once the speaker has been quiet this long. */
 export const AUTO_SEND_CHOICES = [
@@ -21,6 +24,10 @@ export interface VoicePreferences {
   spokenSend: boolean;
   /** Hands-free: how long a pause sends the message. */
   autoSendMs: number;
+  /** Speak the open session's replies and approval requests. Off by default. */
+  readAloud: boolean;
+  /** A system voice by name, or "" for the system's default. */
+  speechVoice: string;
 }
 
 function read(key: string): string | null {
@@ -47,12 +54,16 @@ export function loadVoicePreferences(): VoicePreferences {
     autoSendMs: AUTO_SEND_CHOICES.some((c) => c.value === read(AUTO_SEND_KEY))
       ? Number(read(AUTO_SEND_KEY))
       : 2000,
+    readAloud: read(READ_ALOUD_KEY) === "true",
+    speechVoice: read(SPEECH_VOICE_KEY) ?? "",
   };
 }
 
 export const saveVoiceLanguage = (language: string) => write(LANGUAGE_KEY, language);
 export const saveSpokenSend = (on: boolean) => write(SPOKEN_SEND_KEY, String(on));
 export const saveAutoSendMs = (ms: string) => write(AUTO_SEND_KEY, ms);
+export const saveReadAloud = (on: boolean) => write(READ_ALOUD_KEY, String(on));
+export const saveSpeechVoice = (name: string) => write(SPEECH_VOICE_KEY, name);
 
 /** The language the model is told: the owner's choice, else the system's. */
 export const dictationLanguage = () =>

@@ -4,6 +4,10 @@ import { Popover } from "../../../shared/ui/Popover";
 import { Switch } from "../../memory/ui/Switch";
 import { Dictation, spokenSend, type DictationState } from "../model/dictation";
 import { languageCode } from "../model/voiceEngine";
+import { stopSpeaking, subscribeSpeaking } from "../model/speech";
+
+/** How long after a spoken reply ends before hands-free listens again. */
+const SPEECH_TAIL_MS = 400;
 import {
   AUTO_SEND_CHOICES,
   dictationLanguage,
@@ -116,6 +120,36 @@ export function VoiceButton({
     [],
   );
 
+  // Hands-free hears the room, and a spoken reply is in the room: it would be
+  // typed and sent back as the owner's message. Listening pauses while a reply
+  // is spoken (dropping anything half-heard) and resumes once it is said.
+  const pausedForSpeech = useRef(false);
+  useEffect(() => {
+    let resume: number | null = null;
+    const off = subscribeSpeaking((now) => {
+      if (resume !== null) window.clearTimeout(resume);
+      resume = null;
+      if (now) {
+        if (!autoRef.current) return;
+        cancelSend();
+        unsent.current = false;
+        pausedForSpeech.current = true;
+        dictation.current?.abort();
+      } else if (pausedForSpeech.current) {
+        // A moment for the speaker to fall silent before the microphone opens.
+        resume = window.setTimeout(() => {
+          resume = null;
+          pausedForSpeech.current = false;
+          if (autoRef.current) dictation.current?.start();
+        }, SPEECH_TAIL_MS);
+      }
+    });
+    return () => {
+      if (resume !== null) window.clearTimeout(resume);
+      off();
+    };
+  }, []);
+
   const ready = status?.available === true && status.installed;
   const unavailable = !status
     ? "Checking voice…"
@@ -142,12 +176,17 @@ export function VoiceButton({
     dictation.current?.start();
   };
   const toggleMic = () => {
+    // Pressing to talk interrupts a reply being read out.
+    stopSpeaking();
+    pausedForSpeech.current = false;
     if (listening && !auto) {
       cancelSend();
       dictation.current?.stop();
     } else if (!explained()) startDictation();
   };
   const toggleAuto = () => {
+    stopSpeaking();
+    pausedForSpeech.current = false;
     if (auto) {
       cancelSend();
       setAuto(false);

@@ -262,6 +262,8 @@ import {
 } from "../integrations/harness";
 import { supportsHarnessLogin } from "../integrations/harness/core/authSupport";
 import { createProxyReviewer } from "../features/sessions/model/proxyReviewer";
+import { usesProxyReview } from "../features/memory/model/proxyReview";
+import { readApprovalAloud, readReplyAloud } from "../features/voice/model/readAloud";
 import { IncordCardToasts } from "../features/notifications/ui/IncordCardToasts";
 import { ErrorToasts } from "../features/notifications/ui/ErrorToasts";
 import {
@@ -1368,7 +1370,19 @@ export default function App({
         event.type === "question.resolved"
       ) {
         applyApprovalEvent(sessionId, event);
-        if (event.type === "approval.requested") proxyReviewer.onRequested(sessionId, event);
+        if (event.type === "approval.requested") {
+          proxyReviewer.onRequested(sessionId, event);
+          // Said only when the owner is the one deciding: the proxy may have
+          // answered before the sentence ends.
+          const asking = sessionsRef.current.find((s) => s.id === sessionId);
+          if (
+            asking &&
+            sessionId === activeSessionIdRef.current &&
+            !usesProxyReview(asking.harness, asking.runtimeMode)
+          ) {
+            void readApprovalAloud(asking.harness, event).catch(() => undefined);
+          }
+        }
         if (event.type === "approval.resolved") proxyReviewer.onResolved(sessionId, event);
         return;
       }
@@ -7209,6 +7223,15 @@ export default function App({
             );
             const visible = sessionId === activeSessionIdRef.current;
             if (finished) void announceSessionFinished(finished, visible);
+            // Only the conversation on screen speaks: a background session
+            // talking over it would be noise.
+            if (finished && visible) {
+              void readReplyAloud({
+                reply: lastAssistantTextInTurn(finished),
+                harness: finished.harness,
+                cwd: sessionWorkCwd(finished),
+              }).catch(() => undefined);
+            }
           }, 0);
           notifyReviewChanged(sessionId);
           notifyGitChanged();
