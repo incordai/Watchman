@@ -1,4 +1,4 @@
-import { appendUser, applyHarnessEvents } from "../../../integrations/harness/core/apply";
+import { appendUser, applyHarnessEvent } from "../../../integrations/harness/core/apply";
 import { describe, expect, it } from "vitest";
 import { mapCodexNotification } from "../../../integrations/harness/providers/codex/codexProtocol";
 import { toolCallLabel } from "../model/transcriptActivity";
@@ -166,7 +166,10 @@ describe("Codex Shell row recovery", () => {
       ],
     };
     let live = newSession("codex", "/home/me/proj");
-    live = applyHarnessEvents(live, mapCodexNotification("item/started", { item }).events);
+    live = mapCodexNotification("item/started", { item }).events.reduce(
+      applyHarnessEvent,
+      live,
+    );
     const liveRow = live.blocks[0];
 
     // The same row as the buggy build saved it. No recovered map: the command
