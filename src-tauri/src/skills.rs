@@ -6,7 +6,9 @@ use serde::Serialize;
 use crate::dirs_home;
 use crate::fs::expand_home;
 
-const MAX_SKILLS: usize = 300;
+/// A bound, not a budget: 300 hid most of a 1400-skill personal catalog
+/// (upstream #168). It also caps how many SKILL.md files one root reads.
+const MAX_SKILLS: usize = 5000;
 const MAX_FRONTMATTER_BYTES: usize = 16 * 1024;
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
@@ -112,7 +114,7 @@ pub(crate) fn list_skills_from(
         if !seen_roots.insert(key) {
             return;
         }
-        for skill in scan_root(&root, scope, source) {
+        for skill in scan_root(&root, scope, source, MAX_SKILLS) {
             if disabled_filter
                 .as_ref()
                 .is_some_and(|f| f.is_disabled(&skill.path))
@@ -185,7 +187,7 @@ fn add_namespaced_root(
     if by_name.len() >= MAX_SKILLS {
         return;
     }
-    for mut skill in scan_root(&root, scope, source) {
+    for mut skill in scan_root(&root, scope, source, MAX_SKILLS) {
         if disabled_filter.is_some_and(|f| f.is_disabled(&skill.path)) {
             continue;
         }
@@ -363,12 +365,15 @@ fn path_is_within(path: &Path, root: &Path) -> bool {
     path == root || path.starts_with(root)
 }
 
-fn scan_root(root: &Path, scope: &str, source: &str) -> Vec<DiscoveredSkill> {
+fn scan_root(root: &Path, scope: &str, source: &str, limit: usize) -> Vec<DiscoveredSkill> {
     let Ok(reader) = std::fs::read_dir(root) else {
         return Vec::new();
     };
     let mut out = Vec::new();
     for ent in reader.flatten() {
+        if out.len() >= limit {
+            break;
+        }
         let dir = ent.path();
         if !dir.is_dir() {
             continue;
@@ -999,6 +1004,29 @@ mod tests {
         let skills = list_skills_from(&project.0, None, None);
         assert!(skills.is_empty());
     }
+
+    #[test]
+    fn lists_a_catalog_larger_than_the_old_300_cap() {
+        let home = tmp("home-large");
+        let root = home.0.join(".agents/skills");
+        for i in 0..301 {
+            write_skill(&root, &format!("skill-{i:03}"), "# skill\n");
+        }
+        let project = tmp("proj-large");
+        let skills = list_skills_from(&project.0, Some(&home.0), None);
+        assert_eq!(skills.len(), 301);
+    }
+
+    #[test]
+    fn scan_stops_reading_a_root_at_its_limit() {
+        let root = tmp("limit");
+        for i in 0..5 {
+            write_skill(&root.0, &format!("s{i}"), "# skill\n");
+        }
+        assert_eq!(scan_root(&root.0, "user", "agents", 2).len(), 2);
+        assert_eq!(scan_root(&root.0, "user", "agents", 10).len(), 5);
+    }
+
     #[test]
     fn disabled_project_skill_falls_back_to_same_name_personal_skill() {
         let project = tmp("proj-fallback");
