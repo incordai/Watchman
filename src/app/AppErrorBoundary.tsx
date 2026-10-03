@@ -1,5 +1,9 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { SecondaryButton } from "../shared/ui/SecondaryButton";
+import { reapWindow } from "./model/windowReap";
+
+/** App's own unload listeners went with it, so the error screen reaps. */
+const reapOnUnload = () => void reapWindow();
 
 type Props = { children: ReactNode };
 type State = { error: Error | null; componentStack: string };
@@ -19,7 +23,30 @@ export class AppErrorBoundary extends Component<Props, State> {
   componentDidCatch(error: unknown, info: ErrorInfo) {
     this.setState({ componentStack: info.componentStack ?? "" });
     console.error("[watchman] render error", error, info.componentStack);
+    this.listen(true);
   }
+
+  componentWillUnmount() {
+    this.listen(false);
+  }
+
+  private listen(on: boolean) {
+    for (const type of ["pagehide", "beforeunload"] as const) {
+      if (on) window.addEventListener(type, reapOnUnload);
+      else window.removeEventListener(type, reapOnUnload);
+    }
+  }
+
+  private retry = () => {
+    this.listen(false);
+    this.setState({ error: null, componentStack: "" });
+  };
+
+  private reload = () => {
+    // Save the window and stop its agents first, as a normal reload does.
+    this.listen(false);
+    void reapWindow().finally(() => window.location.reload());
+  };
 
   private details() {
     const { error, componentStack } = this.state;
@@ -45,14 +72,8 @@ export class AppErrorBoundary extends Component<Props, State> {
             {error.message || String(error)}
           </pre>
           <div className="flex gap-2">
-            <SecondaryButton onClick={() => window.location.reload()}>
-              Reload window
-            </SecondaryButton>
-            <SecondaryButton
-              onClick={() => this.setState({ error: null, componentStack: "" })}
-            >
-              Try again
-            </SecondaryButton>
+            <SecondaryButton onClick={this.reload}>Reload window</SecondaryButton>
+            <SecondaryButton onClick={this.retry}>Try again</SecondaryButton>
             <SecondaryButton
               onClick={() =>
                 void navigator.clipboard?.writeText(this.details()).catch(() => undefined)

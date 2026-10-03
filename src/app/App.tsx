@@ -678,6 +678,7 @@ import {
   setQuitWorkspace,
   type ResumedWorkspace,
 } from "./model/appLifecycle";
+import { reapWindow, setWindowReap } from "./model/windowReap";
 
 /** How long a hidden idle session stays attached after it leaves every tab. */
 const SESSION_DETACH_DELAY_MS = 250;
@@ -1385,9 +1386,9 @@ export default function App({
   useEffect(() => {
     if (resumed?.sessions.length) bindResumedSessions(resumed.sessions);
     const stopBridge = startHarnessBridge();
-    const reap = () => {
+    const runReap = async () => {
       if (isAppQuitting()) return;
-      void persistQuitState(
+      await persistQuitState(
         sessionsRef.current,
         tabsRef.current,
         activeTabIdRef.current,
@@ -1396,14 +1397,17 @@ export default function App({
         "unload",
         projectTerminalsRef.current,
         lastDockSideRef.current ?? undefined,
-      ).finally(() => {
-        void reapWindowRuntime(
+      ).finally(() =>
+        reapWindowRuntime(
           sessionsRef.current,
           tabsRef.current,
           projectTerminalsRef.current,
-        );
-      });
+        ),
+      );
     };
+    // Kept after this unmounts, so the error screen can still reap the window.
+    setWindowReap(runReap);
+    const reap = () => void reapWindow();
     window.addEventListener("pagehide", reap);
     window.addEventListener("beforeunload", reap);
     return () => {
