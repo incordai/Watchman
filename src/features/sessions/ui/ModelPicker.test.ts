@@ -691,7 +691,7 @@ describe("model picker", () => {
     );
     const effortRow = [
       ...container.querySelectorAll<HTMLButtonElement>("button"),
-    ].find((button) => button.textContent?.startsWith("Reasoning"))!;
+    ].find((button) => button.textContent?.startsWith("Effort"))!;
     hover(effortRow);
 
     expect(container.querySelectorAll('[data-effort-tone="max"]')).toHaveLength(
