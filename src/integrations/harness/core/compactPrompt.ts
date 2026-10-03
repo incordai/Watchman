@@ -9,7 +9,8 @@
  */
 export const COMPACT_KEEP_DROP =
   "Keep: what the user asked for and their constraints and preferences, decisions made and why, " +
-  "files changed, the current state, what is still to do, and exact details the next step needs " +
+  "files changed, the current state, what was verified and what was not, what is still to do, " +
+  "and exact details the next step needs " +
   "(paths, ids, error messages). Drop: tool calls and their raw output, file contents already read, " +
   "command and test logs, search results, and attempts that were superseded — keep only the " +
   "conclusions they led to.";
