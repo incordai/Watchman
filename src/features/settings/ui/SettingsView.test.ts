@@ -578,7 +578,7 @@ describe("settings pages", () => {
     expect(option).toBeTruthy();
     await act(async () => option!.click());
 
-    expect(localStorage.getItem("monocode.uiScale")).toBe("1.5");
+    expect(localStorage.getItem("watchman.uiScale")).toBe("1.5");
     expect(trigger.getAttribute("aria-label")).toBe("Interface scale: 150%");
     document.documentElement.style.removeProperty("zoom");
   });
