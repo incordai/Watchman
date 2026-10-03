@@ -14,6 +14,7 @@ import {
   promptText,
 } from "../../../../features/sessions/model/attachments";
 import { displayPath } from "../../../../shared/lib/paths";
+import { CODEX_COMPACT_PROMPT } from "../../core/compactPrompt";
 import { normalizeTaskListStatus } from "../../../../features/sessions/model/taskList";
 import {
   composeToolTitle,
@@ -123,7 +124,11 @@ export function buildThreadStartParams(input: {
     ...(input.serviceTier && input.serviceTier !== "default"
       ? { serviceTier: input.serviceTier }
       : {}),
-    ...(input.webSearch ? { config: { web_search: "live" } } : {}),
+    // A per-thread override, so the user's own config.toml is left alone.
+    config: {
+      compact_prompt: CODEX_COMPACT_PROMPT,
+      ...(input.webSearch ? { web_search: "live" } : {}),
+    },
   };
 }
 

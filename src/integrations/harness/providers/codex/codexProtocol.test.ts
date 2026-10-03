@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { CODEX_COMPACT_PROMPT } from "../../core/compactPrompt";
 import {
   buildThreadStartParams,
   buildTurnStartParams,
@@ -118,7 +119,16 @@ describe("buildThreadStartParams / buildTurnStartParams", () => {
       approvalPolicy: "untrusted",
     });
     expect(thread.serviceTier).toBeUndefined();
-    expect(thread.config).toBeUndefined();
+    // Only the compaction prompt: no web search unless asked.
+    expect(thread.config).toEqual({ compact_prompt: CODEX_COMPACT_PROMPT });
+  });
+
+  it("gives every thread a compaction prompt that keeps the work and drops tool output", () => {
+    const thread = buildThreadStartParams({ cwd: "/r", runtimeMode: "supervised" });
+    const prompt = (thread.config as { compact_prompt: string }).compact_prompt;
+    // It replaces Codex's own prompt outright, so its frame has to survive.
+    expect(prompt).toMatch(/^You are performing a CONTEXT CHECKPOINT COMPACTION/);
+    expect(prompt).toContain("Drop: tool calls and their raw output");
   });
 
   it("turns on live web search only when asked, without widening the sandbox", () => {
@@ -127,7 +137,10 @@ describe("buildThreadStartParams / buildTurnStartParams", () => {
       runtimeMode: "supervised",
       webSearch: true,
     });
-    expect(thread.config).toEqual({ web_search: "live" });
+    expect(thread.config).toEqual({
+      compact_prompt: CODEX_COMPACT_PROMPT,
+      web_search: "live",
+    });
     expect(thread.approvalPolicy).toBe("untrusted");
   });
 

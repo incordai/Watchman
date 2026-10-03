@@ -71,6 +71,7 @@ const {
   __claudeTestReset,
 } = await import("./claude");
 import type { HarnessEvent } from "../../core/types";
+import { COMPACT_KEEP_DROP } from "../../core/compactPrompt";
 import type {
   RuntimeMode,
   TurnIntent,
@@ -2581,7 +2582,9 @@ describe("claude manual compaction", () => {
       "compact command",
     );
     expect(parse().find((message) => message.type === "user")).toMatchObject({
-      message: { content: [{ type: "text", text: "/compact" }] },
+      message: {
+        content: [{ type: "text", text: `/compact ${COMPACT_KEEP_DROP}` }],
+      },
     });
 
     emit({

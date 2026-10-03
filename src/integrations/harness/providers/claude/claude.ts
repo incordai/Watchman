@@ -76,6 +76,7 @@ import {
   type ClaudeControlRequest,
 } from "./claudeProtocol";
 import { isAgentToolName } from "../../core/preview";
+import { COMPACT_KEEP_DROP } from "../../core/compactPrompt";
 import { joinStreamText, snapshotRemainder } from "../../core/streamText";
 import {
   questionPromptTitle,
@@ -332,7 +333,10 @@ export async function compactClaudeContext(
         await runTurn(live, {
           ...input,
           modelSettings: undefined,
-          text: "/compact",
+          // Claude's own summary already sheds most raw tool output; this says
+          // what must survive it (measured: same size, and the task was
+          // remembered afterwards where a plain /compact lost it).
+          text: `/compact ${COMPACT_KEEP_DROP}`,
           attachments: [],
         });
         if (!live.compactionConfirmed) {
