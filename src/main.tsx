@@ -5,6 +5,7 @@ import ReactDOM from "react-dom/client";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import App from "./app/App";
+import { AppErrorBoundary } from "./app/AppErrorBoundary";
 import { activateWindowAppearance, initAppearance } from "./features/settings/model/appearance";
 import { initSounds } from "./features/settings/model/sounds";
 import {
@@ -80,13 +81,16 @@ void Promise.all([homeDirPrimed, providerBinaryPathsPrimed, loadBootWorkspace()]
     ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
       <React.StrictMode>
         <BootGate>
-          <App
-            windowTransfer={windowTransfer}
-            resumed={resumed}
-            installedUpdate={installedUpdate}
-            history={history}
-            historyCwd={historyCwd}
-          />
+          {/* Inside BootGate, so a first-render error still dismisses the splash. */}
+          <AppErrorBoundary>
+            <App
+              windowTransfer={windowTransfer}
+              resumed={resumed}
+              installedUpdate={installedUpdate}
+              history={history}
+              historyCwd={historyCwd}
+            />
+          </AppErrorBoundary>
         </BootGate>
       </React.StrictMode>,
     );

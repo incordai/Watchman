@@ -1,0 +1,68 @@
+import { Component, type ErrorInfo, type ReactNode } from "react";
+import { SecondaryButton } from "../shared/ui/SecondaryButton";
+
+type Props = { children: ReactNode };
+type State = { error: Error | null; componentStack: string };
+
+/**
+ * The last line of defence for a render error. Without it React unmounts the
+ * whole tree and the window goes blank, with no message and no way back but
+ * restarting the app.
+ */
+export class AppErrorBoundary extends Component<Props, State> {
+  state: State = { error: null, componentStack: "" };
+
+  static getDerivedStateFromError(error: unknown): Partial<State> {
+    return { error: error instanceof Error ? error : new Error(String(error)) };
+  }
+
+  componentDidCatch(error: unknown, info: ErrorInfo) {
+    this.setState({ componentStack: info.componentStack ?? "" });
+    console.error("[watchman] render error", error, info.componentStack);
+  }
+
+  private details() {
+    const { error, componentStack } = this.state;
+    return [error?.stack ?? String(error), componentStack.trim()]
+      .filter(Boolean)
+      .join("\n\n");
+  }
+
+  render() {
+    const { error } = this.state;
+    if (!error) return this.props.children;
+    return (
+      <div
+        role="alert"
+        className="flex h-screen w-screen items-center justify-center bg-background-base p-6 text-content"
+      >
+        <div className="flex max-w-[560px] flex-col gap-3">
+          <h1 className="text-[15px] font-medium">Watchman hit an error</h1>
+          <p className="text-[13px] text-content/70">
+            Part of the window failed to draw. Try again, or reload the window.
+          </p>
+          <pre className="max-h-[240px] overflow-auto rounded-md border border-content/10 p-3 text-[12px] whitespace-pre-wrap text-content/80">
+            {error.message || String(error)}
+          </pre>
+          <div className="flex gap-2">
+            <SecondaryButton onClick={() => window.location.reload()}>
+              Reload window
+            </SecondaryButton>
+            <SecondaryButton
+              onClick={() => this.setState({ error: null, componentStack: "" })}
+            >
+              Try again
+            </SecondaryButton>
+            <SecondaryButton
+              onClick={() =>
+                void navigator.clipboard?.writeText(this.details()).catch(() => undefined)
+              }
+            >
+              Copy details
+            </SecondaryButton>
+          </div>
+        </div>
+      </div>
+    );
+  }
+}
