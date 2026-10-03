@@ -18,7 +18,7 @@ vi.mock("@tauri-apps/api/core", async (importOriginal) => ({
   invoke,
 }));
 
-const BODY_GLASS_KEY = "monocode.bodyGlass";
+const BODY_GLASS_KEY = "watchman.bodyGlass";
 
 function hasGlass() {
   return document.documentElement.classList.contains("has-native-glass");
