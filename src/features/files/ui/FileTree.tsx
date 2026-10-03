@@ -41,9 +41,12 @@ import {
   notifyDirsChanged,
   peekDir,
   refreshDir,
+  registerExplorer,
   saveExpanded,
   saveSelected,
   subscribeDirsChanged,
+  unregisterExplorer,
+  withoutSubtree,
 } from "../model/fileTree";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { dragPointToClient } from "../../../shared/lib/dragPoint";
@@ -285,6 +288,8 @@ export const FileTree = memo(function FileTree({
 
   const toggle = (path: string) => {
     setExpanded((prev) => {
+      // Collapsing keeps the open state of folders below, so reopening shows
+      // them as they were. The cache ignores them while an ancestor is shut.
       const next = new Set(prev);
       if (next.has(path)) next.delete(path);
       else next.add(path);
@@ -564,6 +569,15 @@ export const FileTree = memo(function FileTree({
         ? null
         : cur,
     );
+    // Unconditional: isDirAt reads the dir cache, which a collapsed folder may
+    // already have evicted, and skipping the prune then is what leaks the
+    // subtree. Filtering is a no-op for a file path anyway.
+    setExpanded((prev) => {
+      const next = withoutSubtree(prev, path);
+      if (next === prev) return prev;
+      saveExpanded(cwd, next);
+      return next;
+    });
     onFileDeleted?.(path);
   };
 
@@ -805,6 +819,11 @@ export const FileTree = memo(function FileTree({
       cancelled = true;
       unlisten?.();
     };
+  }, [cwd]);
+
+  useEffect(() => {
+    registerExplorer(cwd);
+    return () => unregisterExplorer(cwd);
   }, [cwd]);
 
   useEffect(() => {
