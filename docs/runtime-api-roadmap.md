@@ -248,6 +248,37 @@ engine rather than in two copies. Engine paths are under
   gone out; PreToolUse should do the same.
 - **Grok, OpenCode and Pi compaction.** Not yet checked for a way to steer
   what their compaction keeps.
+- **One session store, in memory.** Watchman keeps its own `sessions` table
+  in `watchman.db` (`src-tauri/src/session_store.rs`); the engine keeps text
+  turns (`project_stores/memory.rs:156-176`, `memory.redb`), a session record
+  (`session_store.rs:279-294`, `sessions.redb`) and tool calls as spans
+  (`watchman.rs:133-156`, `watchman.redb`). Owner decision (2026-10-02):
+  one store, in memory; what memory lacks gets added there. Checked against
+  both sources, memory needs:
+  - **A display transcript per session.** It must keep every block exactly
+    and in order (text, thinking, tool calls with input and output, plans,
+    task lists, approvals, attachments), not embedded and not redacted, kept
+    apart from the searchable turns. Memory's turns are right for recall and
+    wrong for redrawing: tool use, thinking and attachments are dropped
+    (`hooks.rs:73-91`), and long code becomes `[code omitted]`
+    (`memory.rs:892`).
+  - **Session details.** The record needs agent, model, model settings, run
+    mode, provider account and session id, and created time. It also needs
+    pinned, archived and draft flags, and the branch, worktree folder and
+    worktree-removed flag. Plus the linked work item, automation and
+    orchestration lead, and context used and window. Today the conversation
+    list returns title as always null (`project_memory.rs:455`).
+  - **Resume after restart** (Watchman's `in_flight_sessions`). The engine's
+    `inflight` table is a different thing: background-task heartbeats with a
+    15-minute stale time (`session_store.rs:337`).
+  - **Session reminders** (`session_reminders`): not in the engine.
+  - **Temporary storage for terminal history.** There is no expiring store
+    in the engine. Terminal scrollback can hold secrets typed into it, so
+    this store must stay on the device: never synced, never embedded, and
+    deleted after a set time.
+  - **Chat** is already in memory. Watchman's `watchman.chat.*` local cache
+    goes once the installed engine has the `user_chat` routes (see
+    "Matching the memory engine" below).
 
 The engine's own saving is already clean: `capture_session` keeps only text,
 and drops thinking, tool calls and tool results (`hooks.rs:56-87`).
