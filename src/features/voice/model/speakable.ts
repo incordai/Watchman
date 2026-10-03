@@ -46,15 +46,26 @@ export function wordCount(text: string): number {
   return words[0] ? words.length : 0;
 }
 
+/**
+ * Sentences end at `.`, `!` or `?` followed by a space: the dot in `app.ts`
+ * or `Node.js` is part of a word, not the end of a sentence.
+ */
+export function sentences(text: string): string[] {
+  return text
+    .split(/(?<=[.!?])\s+/)
+    .map((sentence) => sentence.trim())
+    .filter(Boolean);
+}
+
 /** Whole sentences from the start, up to about `maxWords` words. */
 export function firstSentences(text: string, maxWords: number): string {
-  const sentences = text.match(/[^.!?]+[.!?]+(?=\s|$)|[^.!?]+$/g) ?? [text];
+  const all = sentences(text);
   const kept: string[] = [];
   let words = 0;
-  for (const sentence of sentences) {
+  for (const sentence of all) {
     const count = wordCount(sentence);
     if (kept.length > 0 && words + count > maxWords) break;
-    kept.push(sentence.trim());
+    kept.push(sentence);
     words += count;
   }
   return kept.join(" ");

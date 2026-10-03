@@ -10,6 +10,7 @@ import {
   type OwnerCard,
 } from "../../memory/model/ownerConsole";
 import { raisedByWatchman } from "../../memory/model/proxyReview";
+import { readCardAloud } from "../../voice/model/readAloud";
 import {
   loadBuiltinSetups,
   subscribeBuiltinSetups,
@@ -67,6 +68,11 @@ export function IncordCardToasts() {
       !raisedByWatchman(card.token) &&
       !hidden.has(card.token),
   );
+  // A card that reaches the owner is said once, when replies are read aloud.
+  const shownTokens = visible.slice(0, 3).map((card) => card.token).join(",");
+  useEffect(() => {
+    for (const card of visible.slice(0, 3)) void readCardAloud(card).catch(() => undefined);
+  }, [shownTokens]);
   if (!active || visible.length === 0) return null;
 
   return createPortal(

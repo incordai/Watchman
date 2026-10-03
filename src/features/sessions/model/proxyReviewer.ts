@@ -33,6 +33,11 @@ export interface ProxyReviewerDeps {
   wait?: typeof awaitProxyVerdict;
   settle?: typeof settleProxyCard;
   watch?: () => void;
+  /**
+   * The request is the owner's after all: the proxy escalated it (`why` is its
+   * reason), or the engine declined the card or could not be reached.
+   */
+  onOwnerDecides?: (sessionId: string, event: Requested, why?: string) => void;
 }
 
 /**
@@ -51,26 +56,31 @@ export function createProxyReviewer(deps: ProxyReviewerDeps) {
   const key = (sessionId: string, requestId: number) => `${sessionId}:${requestId}`;
 
   const review = async (sessionId: string, event: Requested, entry: Review, session: ReviewedSession) => {
+    const toOwner = (why?: string) => {
+      if (!entry.closed) deps.onOwnerDecides?.(sessionId, event, why);
+    };
     try {
       const token = await raise({
         title: event.title,
         detail: requestDetail(event.title, event.kind, event.preview),
         project: session.cwd,
       });
-      if (!token || entry.closed) return;
+      if (!token) return toOwner();
+      if (entry.closed) return;
       entry.token = token;
       while (!entry.closed) {
         const verdict = await wait(token);
         if (entry.closed) return;
         if (!verdict) continue;
         const decision = verdictDecision(verdict.verb);
-        if (!decision) return;
+        if (!decision) return toOwner(verdict.reason || verdict.note || undefined);
         entry.answeredByProxy = true;
         deps.respond(sessionId, event.requestId, decision);
         return;
       }
     } catch {
       // The engine could not be reached or the card expired: the owner's prompt answers it.
+      toOwner();
     }
   };
 

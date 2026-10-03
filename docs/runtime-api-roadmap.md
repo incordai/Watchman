@@ -296,6 +296,33 @@ engine rather than in two copies. Engine paths are under
 The engine's own saving is already clean: `capture_session` keeps only text,
 and drops thinking, tool calls and tool results (`hooks.rs:56-87`).
 
+#### Voice: replies spoken now, spoken answers next (owner, 2026-10-02)
+
+Built: Settings › Voice › Replies reads the open session's finished reply
+(summarized past 60 words), its approval requests, the requests the memory
+proxy hands back (with the proxy's reason), and Incord's decision cards,
+with the system's voices (`src/features/voice/model/`). The voices can be
+replaced by a TTS model behind `speak`/`stopSpeaking` (`speech.ts`) if they
+are not good enough.
+
+Next, answering by voice. The calls already exist:
+
+- An agent's approval request: `respondHarnessApproval(harness, sessionId,
+  requestId, decision)` (`integrations/harness/core/registry.ts:323`).
+- An Incord card, including the proxy's escalations: `decideCard(token,
+  "approve" | "dismiss")` (`features/memory/model/ownerConsole.ts:116`).
+- A card the session raised itself, answered by the owner first:
+  `settleProxyCard` (`features/memory/model/proxyReview.ts:133`).
+
+Rules for when it is built:
+
+- The words ("approve", "deny") act only on the one request just read
+  aloud, and Watchman repeats what it did.
+- A PIN card is never answered by voice.
+- In hands-free, the word must not also be typed and sent as a message;
+  today `spokenSend` (`voice/model/dictation.ts:166`) is the only spoken
+  command.
+
 ### Mobile and computer use (step 7)
 
 - The phone uses the web client with a method allowlist (`forbidden` for the

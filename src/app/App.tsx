@@ -1357,6 +1357,12 @@ export default function App({
           if (!session || session.worktreeRemoved) return;
           respondHarnessApproval(session.harness, sessionId, requestId, decision);
         },
+        // The proxy handed the request back: now it is the owner's to hear.
+        onOwnerDecides: (sessionId, event, why) => {
+          const session = sessionsRef.current.find((s) => s.id === sessionId);
+          if (!session || sessionId !== activeSessionIdRef.current) return;
+          void readApprovalAloud(session.harness, event, { why }).catch(() => undefined);
+        },
       }),
     [],
   );

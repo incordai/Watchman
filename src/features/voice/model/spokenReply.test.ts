@@ -1,6 +1,27 @@
 import { describe, expect, it, vi } from "vitest";
 import { firstSentences, speakableText } from "./speakable";
-import { SPOKEN_WORD_LIMIT, spokenApproval, spokenReply } from "./spokenReply";
+import { SPOKEN_WORD_LIMIT, spokenApproval, spokenCard, spokenReply } from "./spokenReply";
+
+describe("spokenCard", () => {
+  it("says the card's title and the proxy's note, and where to answer", () => {
+    expect(
+      spokenCard({
+        title: "Merge `mc/fix` into main",
+        detail: "3 files changed",
+        proxyNote: "Both worktrees touched `src/app.ts`.",
+        pinRequired: false,
+      }),
+    ).toBe(
+      "Incord needs your decision: Merge mc/fix into main. Both worktrees touched src/app.ts. Approve or dismiss it on screen.",
+    );
+  });
+
+  it("says a PIN card is answered in the console", () => {
+    expect(
+      spokenCard({ title: "Delete memory", detail: "", proxyNote: "", pinRequired: true }),
+    ).toBe("Incord needs your decision: Delete memory. It needs your PIN: answer it in the Incord console.");
+  });
+});
 
 describe("speakableText", () => {
   it("drops code, tables and links' addresses, and keeps the words", () => {
@@ -34,6 +55,12 @@ describe("speakableText", () => {
 
   it("speaks whole sentences up to a word budget", () => {
     expect(firstSentences("One two. Three four five. Six.", 4)).toBe("One two.");
+  });
+
+  it("does not end a sentence at a dot inside a word", () => {
+    expect(firstSentences("Fixed app.ts in Node.js today. Then more.", 5)).toBe(
+      "Fixed app.ts in Node.js today.",
+    );
   });
 });
 
@@ -69,6 +96,14 @@ describe("spokenApproval", () => {
   it("says exactly what is asked, path and all, and where to answer", () => {
     expect(spokenApproval("Claude", { title: "Run `rm -rf /tmp/build/out.log`" })).toBe(
       "Claude is asking to: Run rm -rf /tmp/build/out.log. Approve or deny it on screen.",
+    );
+  });
+
+  it("says when the proxy passed the request back, and why", () => {
+    expect(
+      spokenApproval("Claude", { title: "Run `npm publish`" }, { why: "**Publishing** is outside its rules." }),
+    ).toBe(
+      "The proxy passed this one to you. Publishing is outside its rules. Claude is asking to: Run npm publish. Approve or deny it on screen.",
     );
   });
 

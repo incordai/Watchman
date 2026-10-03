@@ -51,9 +51,33 @@ export async function spokenReply(
 export function spokenApproval(
   agent: string,
   request: { title: string; preview?: ToolPreview },
+  /** Set when the memory proxy handed the request back: its reason, if it gave one. */
+  proxy?: { why?: string },
 ): string {
   const what = speakableText(request.title, { keepPaths: true }).replace(/[.!?]$/, "");
   const file = request.preview?.path ?? request.preview?.fileName;
   const on = file && !what.includes(file) ? `, on ${file}` : "";
-  return `${agent} is asking to: ${what}${on}. Approve or deny it on screen.`;
+  const ask = `${agent} is asking to: ${what}${on}. Approve or deny it on screen.`;
+  if (!proxy) return ask;
+  const why = proxy.why ? firstSentences(speakableText(proxy.why, { keepPaths: true }), 30) : "";
+  return `The proxy passed this one to you.${why ? ` ${why}` : ""} ${ask}`;
+}
+
+/**
+ * A decision card from Incord (the proxy's escalation, a guard confirmation,
+ * an auditor finding). Said from the card itself, never summarized by a model:
+ * the proxy's note says why it is the owner's, the detail says what it is.
+ */
+export function spokenCard(card: {
+  title: string;
+  detail: string;
+  proxyNote: string;
+  pinRequired: boolean;
+}): string {
+  const title = speakableText(card.title, { keepPaths: true }).replace(/[.!?]$/, "");
+  const body = firstSentences(speakableText(card.proxyNote || card.detail, { keepPaths: true }), 40);
+  const answer = card.pinRequired
+    ? "It needs your PIN: answer it in the Incord console."
+    : "Approve or dismiss it on screen.";
+  return [`Incord needs your decision: ${title}.`, body, answer].filter(Boolean).join(" ");
 }

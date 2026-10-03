@@ -66,6 +66,25 @@ describe("proxy review", () => {
     expect(down.respond).not.toHaveBeenCalled();
   });
 
+  it("tells the app when the request is the owner's after all, with the proxy's reason", async () => {
+    const onOwnerDecides = vi.fn();
+    const held = setup({
+      onOwnerDecides,
+      wait: vi.fn(() => Promise.resolve({ verb: "hold", note: "", reason: "touches prod config", by: "proxy" })),
+    });
+    held.reviewer.onRequested("s1", requested(1));
+    const declined = setup({ onOwnerDecides, raise: vi.fn(() => Promise.resolve(null)) });
+    declined.reviewer.onRequested("s2", requested(2));
+    await flush();
+    expect(onOwnerDecides).toHaveBeenCalledWith("s1", expect.objectContaining({ requestId: 1 }), "touches prod config");
+    expect(onOwnerDecides).toHaveBeenCalledWith("s2", expect.objectContaining({ requestId: 2 }), undefined);
+    // The proxy deciding is not the owner's turn.
+    const decided = setup({ onOwnerDecides: vi.fn() });
+    decided.reviewer.onRequested("s3", requested(3));
+    await flush();
+    expect(onOwnerDecides).toHaveBeenCalledTimes(2);
+  });
+
   it("leaves other sessions alone", async () => {
     const raise = vi.fn(() => Promise.resolve("tok"));
     const { reviewer, respond } = setup({

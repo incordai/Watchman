@@ -4,6 +4,8 @@
  * behind the same `speak`/`stopSpeaking` if these voices are not good enough.
  */
 
+import { sentences } from "./speakable";
+
 const listeners = new Set<(speaking: boolean) => void>();
 let run = 0;
 let speaking = false;
@@ -31,12 +33,9 @@ export function speechVoices(): string[] {
  * `stopSpeaking`.
  */
 export function speechChunks(text: string, maxChars = 200): string[] {
-  const sentences = text.match(/[^.!?]+[.!?]+(?=\s|$)|[^.!?]+$/g) ?? [text];
   const chunks: string[] = [];
   let current = "";
-  for (const raw of sentences) {
-    const sentence = raw.trim();
-    if (!sentence) continue;
+  for (const sentence of sentences(text)) {
     if (current && current.length + sentence.length + 1 > maxChars) {
       chunks.push(current);
       current = sentence;
