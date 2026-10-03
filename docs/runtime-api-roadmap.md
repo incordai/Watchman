@@ -305,6 +305,23 @@ with the system's voices (`src/features/voice/model/`). The voices can be
 replaced by a TTS model behind `speak`/`stopSpeaking` (`speech.ts`) if they
 are not good enough.
 
+**Better voices: TTS in the engine (owner, 2026-10-02).** The owner is
+building a pure-Rust TTS into the memory engine, in the same binary as its
+pure-Rust STT. Watchman only calls it; the system voices stay as the
+fallback. What Watchman will expect, next to the STT routes
+(`voice/model/voiceEngine.ts:13-18`):
+
+- `GET /v1/memory/voice/status` also reports TTS: available, installed, and
+  the voices by name, so Settings › Voice › Replies can list them.
+- `POST /v1/memory/voice/speak {text, voice?, language?}` returns the audio
+  for one chunk (WAV, or 16-bit mono PCM with its sample rate).
+- Watchman already splits a reply into sentence chunks (`speech.ts`
+  `speechChunks`). It asks for the first, plays it, and fetches the next
+  while it plays, so speech starts after one chunk rather than the whole
+  reply. Stopping drops the queue.
+- Only `speech.ts` changes: `speak`/`stopSpeaking` use the engine when it
+  has TTS, else the system voices.
+
 Next, answering by voice. The calls already exist:
 
 - An agent's approval request: `respondHarnessApproval(harness, sessionId,
