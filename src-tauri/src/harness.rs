@@ -2528,7 +2528,9 @@ fn apply_gui_path(cmd: &mut Command) {
 }
 
 pub(crate) fn apply_gui_env(cmd: &mut Command) {
+    // First: it loads the login-shell snapshot the forwarded keys come from.
     apply_gui_path(cmd);
+    apply_forwarded_shell_env(cmd);
     crate::hide_window_console(cmd);
     if let Some(id) = passwd_identity() {
         if std::env::var_os("HOME").is_none() {
@@ -2617,6 +2619,68 @@ const LOGIN_SHELL_KEYS: [&str; 6] = [
     "GROK_CODE_XAI_API_KEY",
 ];
 
+/// Cloud-routing, proxy and certificate settings a terminal-launched app
+/// inherits but a desktop launch never sees: Codex on Bedrock fails with
+/// "AWS SDK config did not resolve a region" without them (upstream #468).
+/// An allow-list, not the whole shell: a stray `ANTHROPIC_API_KEY` from a
+/// shell profile would switch Claude from the subscription to API billing.
+const FORWARDED_SHELL_KEYS: [&str; 17] = [
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+    "ANTHROPIC_VERTEX_PROJECT_ID",
+    "CLOUD_ML_REGION",
+    "GOOGLE_APPLICATION_CREDENTIALS",
+    "GOOGLE_CLOUD_PROJECT",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+    "ALL_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "no_proxy",
+    "all_proxy",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "NODE_EXTRA_CA_CERTS",
+];
+const FORWARDED_SHELL_PREFIXES: [&str; 1] = ["AWS_"];
+
+fn forwarded_shell_key(key: &str) -> bool {
+    FORWARDED_SHELL_KEYS.contains(&key)
+        || FORWARDED_SHELL_PREFIXES
+            .iter()
+            .any(|prefix| key.starts_with(prefix))
+}
+
+#[cfg(not(windows))]
+fn kept_shell_key(key: &str) -> bool {
+    LOGIN_SHELL_KEYS.contains(&key) || forwarded_shell_key(key)
+}
+
+/// The forwarded keys the login shell has and this process lacks. A key the
+/// process already has reaches the child by inheritance, and it wins.
+fn forwarded_shell_env(
+    shell: &HashMap<String, String>,
+    inherited: impl Fn(&str) -> bool,
+) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = shell
+        .iter()
+        .filter(|(key, _)| forwarded_shell_key(key) && !inherited(key))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    out.sort();
+    out
+}
+
+fn apply_forwarded_shell_env(cmd: &mut Command) {
+    let Some(shell) = LOGIN_SHELL_ENV.lock().ok().and_then(|cache| cache.clone()) else {
+        return;
+    };
+    for (key, value) in forwarded_shell_env(&shell, |key| std::env::var_os(key).is_some()) {
+        cmd.env(key, value);
+    }
+}
+
 fn login_shell_path() -> Option<String> {
     login_shell_env("PATH")
 }
@@ -2688,7 +2752,7 @@ fn load_unix_login_shell_env() -> HashMap<String, String> {
         let Some((key, value)) = line.split_once('=') else {
             continue;
         };
-        if LOGIN_SHELL_KEYS.contains(&key) && !value.is_empty() {
+        if kept_shell_key(key) && !value.is_empty() {
             map.insert(key.to_string(), value.to_string());
         }
     }
@@ -3753,5 +3817,60 @@ mod provider_account_env_tests {
             .unwrap_or("")
             .contains("Invalid API key"));
         assert!(!crate::provider_keys::provider_account_key_status("claude".into(), id).unwrap());
+    }
+}
+
+#[cfg(test)]
+mod forwarded_shell_env_tests {
+    use super::*;
+
+    fn shell(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn a_desktop_launch_gets_the_shells_aws_and_proxy_settings() {
+        let env = shell(&[
+            ("AWS_REGION", "eu-west-1"),
+            ("AWS_PROFILE", "work"),
+            ("HTTPS_PROXY", "http://proxy:3128"),
+            ("CLAUDE_CODE_USE_BEDROCK", "1"),
+        ]);
+        let names: Vec<String> = forwarded_shell_env(&env, |_| false)
+            .into_iter()
+            .map(|(k, _)| k)
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "AWS_PROFILE",
+                "AWS_REGION",
+                "CLAUDE_CODE_USE_BEDROCK",
+                "HTTPS_PROXY"
+            ]
+        );
+    }
+
+    #[test]
+    fn billing_credentials_and_unlisted_keys_stay_in_the_shell() {
+        let env = shell(&[
+            ("ANTHROPIC_API_KEY", "x"),
+            ("ANTHROPIC_AUTH_TOKEN", "x"),
+            ("OPENAI_API_KEY", "x"),
+            ("CODEX_API_KEY", "x"),
+            ("EDITOR", "vim"),
+            ("PATH", "/usr/bin"),
+        ]);
+        assert!(forwarded_shell_env(&env, |_| false).is_empty());
+    }
+
+    #[test]
+    fn a_key_the_app_already_has_is_left_to_inheritance() {
+        let env = shell(&[("AWS_REGION", "from-shell"), ("AWS_PROFILE", "work")]);
+        let out = forwarded_shell_env(&env, |key| key == "AWS_REGION");
+        assert_eq!(out, [("AWS_PROFILE".to_string(), "work".to_string())]);
     }
 }
