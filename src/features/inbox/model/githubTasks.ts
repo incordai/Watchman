@@ -718,13 +718,15 @@ async function fetchInboxItems(
   const errors: InboxProviderErrors = {};
   if (github.error && unique.length > 0) errors.github = github.error;
 
+  // Each source's own failure, its connection check included, stays its own:
+  // one that can't be read must not take the other sources' items with it.
   let linearItems: InboxItem[] = [];
-  if ((await linearConnected()).connected) {
-    try {
+  try {
+    if ((await linearConnected()).connected) {
       linearItems = await fetchLinearInboxItems(query);
-    } catch (error) {
-      errors.linear = inboxErrorMessage(error);
     }
+  } catch (error) {
+    errors.linear = inboxErrorMessage(error);
   }
 
   let jiraItems: InboxItem[] = [];
@@ -737,27 +739,35 @@ async function fetchInboxItems(
   }
 
   let gitlabItems: InboxItem[] = [];
-  if ((await gitlabConnected()).connected) {
-    const gitlab = await fetchRepositoryInboxItems(
-      "gitlab",
-      unique,
-      query,
-      preferredPaths,
-    );
-    gitlabItems = gitlab.items;
-    if (gitlab.error) errors.gitlab = gitlab.error;
+  try {
+    if ((await gitlabConnected()).connected) {
+      const gitlab = await fetchRepositoryInboxItems(
+        "gitlab",
+        unique,
+        query,
+        preferredPaths,
+      );
+      gitlabItems = gitlab.items;
+      if (gitlab.error) errors.gitlab = gitlab.error;
+    }
+  } catch (error) {
+    errors.gitlab = inboxErrorMessage(error);
   }
 
   let azureDevOpsItems: InboxItem[] = [];
-  if ((await azureDevOpsConnected()).connected) {
-    const azuredevops = await fetchRepositoryInboxItems(
-      "azuredevops",
-      unique,
-      query,
-      preferredPaths,
-    );
-    azureDevOpsItems = azuredevops.items;
-    if (azuredevops.error) errors.azuredevops = azuredevops.error;
+  try {
+    if ((await azureDevOpsConnected()).connected) {
+      const azuredevops = await fetchRepositoryInboxItems(
+        "azuredevops",
+        unique,
+        query,
+        preferredPaths,
+      );
+      azureDevOpsItems = azuredevops.items;
+      if (azuredevops.error) errors.azuredevops = azuredevops.error;
+    }
+  } catch (error) {
+    errors.azuredevops = inboxErrorMessage(error);
   }
 
   return {

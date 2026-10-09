@@ -1,4 +1,3 @@
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -6,6 +5,8 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::{AppHandle, Manager};
+
+use crate::integration_tokens;
 
 const DEFAULT_GITLAB_URL: &str = "https://gitlab.com";
 const DEFAULT_LIMIT: u32 = 40;
@@ -23,8 +24,22 @@ pub struct GitlabStatus {
 #[derive(Serialize, Deserialize, Clone)]
 struct GitlabConfig {
     url: String,
+    /// Kept in the credential store (`integration_tokens`), never in the file.
+    #[serde(default, skip_serializing)]
     token: String,
 }
+
+impl integration_tokens::TokenSettings for GitlabConfig {
+    fn token(&self) -> &str {
+        &self.token
+    }
+    fn set_token(&mut self, token: String) {
+        self.token = token;
+    }
+}
+
+/// This integration's name in the credential store.
+const TOKEN: &str = "gitlab";
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -1043,20 +1058,17 @@ fn config_path(app: &AppHandle) -> Result<PathBuf, String> {
 
 fn read_config(app: &AppHandle) -> Result<Option<GitlabConfig>, String> {
     let path = config_path(app)?;
-    match fs::read_to_string(path) {
-        Ok(raw) => {
-            let mut config: GitlabConfig = serde_json::from_str(&raw)
-                .map_err(|_| "GitLab settings are invalid".to_string())?;
-            config.url = normalize_gitlab_url(&config.url)?;
-            config.token = config.token.trim().to_string();
-            if config.token.is_empty() {
-                Ok(None)
-            } else {
-                Ok(Some(config))
-            }
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error.to_string()),
+    let Some(mut config) =
+        integration_tokens::load::<GitlabConfig>(&path, TOKEN, "GitLab settings are invalid")?
+    else {
+        return Ok(None);
+    };
+    config.url = normalize_gitlab_url(&config.url)?;
+    config.token = config.token.trim().to_string();
+    if config.token.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(config))
     }
 }
 
@@ -1065,43 +1077,11 @@ fn require_config(app: &AppHandle) -> Result<GitlabConfig, String> {
 }
 
 fn write_config(app: &AppHandle, config: &GitlabConfig) -> Result<(), String> {
-    let path = config_path(app)?;
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-    }
-    let value = serde_json::to_string(config).map_err(|error| error.to_string())?;
-    write_secret_file(&path, &value)
+    integration_tokens::store(&config_path(app)?, TOKEN, config)
 }
 
 fn delete_config(app: &AppHandle) -> Result<(), String> {
-    let path = config_path(app)?;
-    match fs::remove_file(path) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error.to_string()),
-    }
-}
-
-fn write_secret_file(path: &Path, value: &str) -> Result<(), String> {
-    #[cfg(unix)]
-    {
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut file = fs::OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(path)
-            .map_err(|error| error.to_string())?;
-        file.write_all(value.as_bytes())
-            .map_err(|error| error.to_string())?;
-        Ok(())
-    }
-    #[cfg(not(unix))]
-    {
-        fs::write(path, value).map_err(|error| error.to_string())
-    }
+    integration_tokens::remove(&config_path(app)?, TOKEN)
 }
 
 fn expand_home(input: &str) -> PathBuf {

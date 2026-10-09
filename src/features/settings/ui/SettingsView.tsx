@@ -1400,7 +1400,7 @@ function GitlabSettings() {
     <>
       <Row
         label="Connection"
-        description="Connect GitLab.com or a self-managed GitLab instance. Use a personal access token with API access; the token is stored locally and Disconnect deletes it."
+        description="Connect GitLab.com or a self-managed GitLab instance. Use a personal access token with API access; the token is kept in your system's credential store and Disconnect deletes it."
       >
         {connected ? (
           <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
@@ -1523,7 +1523,7 @@ function AzureDevOpsSettings() {
     <>
       <Row
         label="Connection"
-        description="Connect your ADO organization with a personal access token (Boards + Repos read & write for comments). The token is stored locally and Disconnect deletes it."
+        description="Connect your ADO organization with a personal access token (Boards + Repos read & write for comments). The token is kept in your system's credential store and Disconnect deletes it."
       >
         {connected ? (
           <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">

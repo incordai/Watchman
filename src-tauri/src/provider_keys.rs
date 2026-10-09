@@ -140,6 +140,12 @@ fn entry(provider: &str, name: &str) -> Result<Entry, String> {
     credential(SERVICE, &format!("{provider}:{name}"))
 }
 
+/// Whether the platform's credential store could be set up at all. When it
+/// can't, nothing can have been saved in it during this run or any other.
+pub(crate) fn store_available() -> bool {
+    STORE.is_ok()
+}
+
 /// An entry in the OS credential store, for any secret Watchman keeps there
 /// (the cloud sign-in uses it too, `cloud_session.rs`). Read, write and
 /// delete it through [`locked`].

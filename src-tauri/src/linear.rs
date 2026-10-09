@@ -1,11 +1,15 @@
 use std::collections::{HashMap, HashSet};
-use std::fs;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager};
+
+use crate::integration_tokens;
+
+/// This integration's name in the credential store.
+const TOKEN: &str = "linear";
 
 const LINEAR_API: &str = "https://api.linear.app/graphql";
 const HTTP_TIMEOUT: Duration = Duration::from_secs(20);
@@ -665,6 +669,7 @@ fn string_field(value: &Value, key: &str) -> Option<String> {
         .map(|text| text.trim().to_string())
 }
 
+/// Where an earlier version kept the token; read once and moved to the store.
 fn token_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(app
         .path()
@@ -674,19 +679,7 @@ fn token_path(app: &AppHandle) -> Result<PathBuf, String> {
 }
 
 fn read_token(app: &AppHandle) -> Result<Option<String>, String> {
-    let path = token_path(app)?;
-    match fs::read_to_string(&path) {
-        Ok(raw) => {
-            let token = raw.trim().to_string();
-            if token.is_empty() {
-                Ok(None)
-            } else {
-                Ok(Some(token))
-            }
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error.to_string()),
-    }
+    integration_tokens::load_token(&token_path(app)?, TOKEN)
 }
 
 fn require_token(app: &AppHandle) -> Result<String, String> {
@@ -694,42 +687,11 @@ fn require_token(app: &AppHandle) -> Result<String, String> {
 }
 
 fn write_token(app: &AppHandle, token: &str) -> Result<(), String> {
-    let path = token_path(app)?;
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-    }
-    write_secret_file(&path, token)
+    integration_tokens::save_token(&token_path(app)?, TOKEN, token)
 }
 
 fn delete_token(app: &AppHandle) -> Result<(), String> {
-    let path = token_path(app)?;
-    match fs::remove_file(&path) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error.to_string()),
-    }
-}
-
-fn write_secret_file(path: &std::path::Path, token: &str) -> Result<(), String> {
-    #[cfg(unix)]
-    {
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut file = fs::OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(path)
-            .map_err(|error| error.to_string())?;
-        file.write_all(token.as_bytes())
-            .map_err(|error| error.to_string())?;
-        Ok(())
-    }
-    #[cfg(not(unix))]
-    {
-        fs::write(path, token).map_err(|error| error.to_string())
-    }
+    integration_tokens::remove_token(&token_path(app)?, TOKEN)
 }
 
 #[cfg(test)]

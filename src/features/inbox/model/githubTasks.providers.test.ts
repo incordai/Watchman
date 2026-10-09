@@ -248,3 +248,39 @@ describe.each([
     );
   });
 });
+
+describe("a source whose connection can't be checked", () => {
+  const query = { assignedToMe: false, state: "open", search: "" } as const;
+
+  beforeEach(() => {
+    clearInboxCache();
+    vi.mocked(invoke).mockReset();
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === "git_github_repositories") return ["github/repo"];
+      if (command === "git_github_work_items") {
+        return [workItem("github/repo", "issue")];
+      }
+      if (command === "jira_status") return { connected: false };
+      // A credential store that can't be read fails these checks outright.
+      if (
+        command === "linear_status" ||
+        command === "gitlab_status" ||
+        command === "azure_devops_status"
+      ) {
+        throw new Error(`${command}: credential store locked`);
+      }
+      throw new Error(`Unexpected command: ${command}`);
+    });
+  });
+
+  it("reports its own error and keeps every other source's items", async () => {
+    const result = await listInboxItems([{ path: "/tmp/first" }], query);
+
+    expect(result.items.some((item) => item.provider === "github")).toBe(true);
+    expect(result.errors).toEqual({
+      linear: expect.stringContaining("linear_status"),
+      gitlab: expect.stringContaining("gitlab_status"),
+      azuredevops: expect.stringContaining("azure_devops_status"),
+    });
+  });
+});

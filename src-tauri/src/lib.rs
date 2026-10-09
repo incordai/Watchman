@@ -19,6 +19,7 @@ mod gitlab;
 mod harness;
 mod harness_updates;
 mod inbox_media;
+mod integration_tokens;
 mod jira;
 mod linear;
 mod link_preview;
