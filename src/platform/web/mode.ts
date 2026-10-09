@@ -11,6 +11,7 @@ type SignIn = {
 
 let webClient = false;
 let pendingSignIn: SignIn | null = null;
+let signedIn: Promise<void> = Promise.resolve();
 
 /** Called once by `install.ts` when it puts the bridge in place. */
 export function markWebClient() {
@@ -27,15 +28,26 @@ export function isWebClient(): boolean {
  * promise resolves with the token the sign-in page hands to `provide`.
  */
 export function requestSignIn(message?: string): Promise<string> {
-  return new Promise((resolve) => {
+  const token = new Promise<string>((resolve) => {
     pendingSignIn = {
       message,
-      provide: (token) => {
+      provide: (value) => {
         pendingSignIn = null;
-        resolve(token);
+        resolve(value);
       },
     };
   });
+  signedIn = token.then(() => undefined);
+  return token;
+}
+
+/**
+ * Settles once the page has a token to connect with: at once when it already
+ * had one, else when the sign-in page provides it. The phone app renders
+ * after this (`main.tsx`), so it never replaces the sign-in page early.
+ */
+export function whenSignedIn(): Promise<void> {
+  return signedIn;
 }
 
 /** The sign-in waiting for a token, if any. */
@@ -47,4 +59,5 @@ export function signInRequest(): SignIn | null {
 export function resetWebMode() {
   webClient = false;
   pendingSignIn = null;
+  signedIn = Promise.resolve();
 }

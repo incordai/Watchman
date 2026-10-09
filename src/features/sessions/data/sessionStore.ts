@@ -361,12 +361,22 @@ export function cancelSessionSearch(searchOwner: string): Promise<void> {
   return invoke<void>("cancel_session_search", { searchOwner });
 }
 
-export async function getSession(sessionId: string): Promise<Session | null> {
+/**
+ * The session as saved, without the provider repairs `getSession` makes (they
+ * read the provider's own files and write the repair back). For a reader that
+ * can do neither: the phone app over the web bridge (`app/mobile`), which can
+ * only fetch the saved record.
+ */
+export async function readSession(sessionId: string): Promise<Session | null> {
   const record = await invoke<SessionRecord | null>("session_get", {
     sessionId,
   });
-  if (!record) return null;
-  const session = recordToSession(record);
+  return record ? recordToSession(record) : null;
+}
+
+export async function getSession(sessionId: string): Promise<Session | null> {
+  const session = await readSession(sessionId);
+  if (!session) return null;
   if (session.harness === "claude" && session.providerSessionId) {
     const toolIds = shellPlaceholderIds(session.blocks);
     if (toolIds.length) {

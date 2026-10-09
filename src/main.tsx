@@ -21,31 +21,22 @@ import { homeDir } from "./platform/tauri/fs";
 import { setHomeDir } from "./shared/lib/paths";
 import { consumeInstalledUpdate } from "./app/model/updateNotice";
 import { initializeProviderBinaryPaths } from "./features/providers/model/providerBinaryPaths";
-import { signInRequest } from "./platform/web/mode";
+import { isWebClient, signInRequest, whenSignedIn } from "./platform/web/mode";
+import { wantsPhoneLayout } from "./app/mobile/phoneLayout";
 import "./styles/index.css";
 
 performance.mark("watchman:bootstrap");
-// Let local boot IPC overlap loading/evaluating the workspace UI.
-const appLoaded = import("./app/App");
 
-initAppearance();
-initSounds();
-// Prime the real home directory before the first render so every `~/` file
-// reference resolves consistently. The IPC call is local and failures remain
-// best-effort, falling back to inference from a session's cwd.
-const homeDirPrimed = homeDir()
-  .then(setHomeDir)
-  .catch(() => {});
-const providerBinaryPathsPrimed = initializeProviderBinaryPaths().catch(
-  () => undefined,
-);
+/** The phone app: the web client on a narrow screen (`app/mobile`). */
+const phone = isWebClient() && wantsPhoneLayout();
 
 function dismissBootSplash() {
   const splash = document.getElementById("boot-splash");
   if (!splash || splash.dataset.dismissed === "1") return;
   splash.dataset.dismissed = "1";
   const fade = () => {
-    activateWindowAppearance();
+    // The window's native glass; a phone has none to switch on.
+    if (!phone) activateWindowAppearance();
     splash.classList.add("boot-splash-out");
     window.setTimeout(() => {
       splash.remove();
@@ -94,54 +85,95 @@ if (signIn) {
   });
 }
 
-void listen<number>("quit_poll", (event) => {
-  void reportQuitPoll(event.payload);
-});
-// Scoped to this window on purpose: a global `listen` is registered as `Any`,
-// which Tauri matches for every event regardless of the emitter's target, so
-// one dialog would become one per window.
-void getCurrentWebviewWindow().listen<{ id: number; inFlight: number }>(
-  "quit_confirm",
-  (event) => {
-    void askQuitConfirmation(event.payload.id, event.payload.inFlight);
-  },
-);
-void listen<number>("quit_commit", (event) => {
-  void commitQuit(event.payload);
-});
-void listen("quit_aborted", () => {
-  abortQuit();
-});
+if (phone) bootPhone();
+else bootDesktop();
 
-void Promise.all([
-  homeDirPrimed,
-  providerBinaryPathsPrimed,
-  loadBootWorkspace(),
-  appLoaded,
-]).then(
-  ([
-    ,
-    ,
-    { windowTransfer, resumed, history, historyCwd },
-    { default: App },
-  ]) => {
-    performance.mark("watchman:workspace-ready");
-    const installedUpdate = windowTransfer ? null : consumeInstalledUpdate();
+/**
+ * The phone app needs none of the desktop's start-up: no home directory, no
+ * provider paths, no saved workspace, no quit dialogs. Each of those is a
+ * command the web bridge doesn't carry, so asking would only fill the
+ * "not in the web client yet" card.
+ */
+function bootPhone() {
+  const appLoaded = import("./app/mobile/PhoneApp");
+  void Promise.all([whenSignedIn(), appLoaded]).then(([, { PhoneApp }]) => {
     root().render(
       <React.StrictMode>
         <BootGate>
-          {/* Inside BootGate, so a first-render error still dismisses the splash. */}
           <AppErrorBoundary>
-            <App
-              windowTransfer={windowTransfer}
-              resumed={resumed}
-              installedUpdate={installedUpdate}
-              history={history}
-              historyCwd={historyCwd}
-            />
+            <PhoneApp />
           </AppErrorBoundary>
         </BootGate>
       </React.StrictMode>,
     );
-  },
-);
+  });
+}
+
+function bootDesktop() {
+  // Let local boot IPC overlap loading/evaluating the workspace UI.
+  const appLoaded = import("./app/App");
+
+  initAppearance();
+  initSounds();
+  // Prime the real home directory before the first render so every `~/` file
+  // reference resolves consistently. The IPC call is local and failures remain
+  // best-effort, falling back to inference from a session's cwd.
+  const homeDirPrimed = homeDir()
+    .then(setHomeDir)
+    .catch(() => {});
+  const providerBinaryPathsPrimed = initializeProviderBinaryPaths().catch(
+    () => undefined,
+  );
+
+  void listen<number>("quit_poll", (event) => {
+    void reportQuitPoll(event.payload);
+  });
+  // Scoped to this window on purpose: a global `listen` is registered as `Any`,
+  // which Tauri matches for every event regardless of the emitter's target, so
+  // one dialog would become one per window.
+  void getCurrentWebviewWindow().listen<{ id: number; inFlight: number }>(
+    "quit_confirm",
+    (event) => {
+      void askQuitConfirmation(event.payload.id, event.payload.inFlight);
+    },
+  );
+  void listen<number>("quit_commit", (event) => {
+    void commitQuit(event.payload);
+  });
+  void listen("quit_aborted", () => {
+    abortQuit();
+  });
+
+  void Promise.all([
+    homeDirPrimed,
+    providerBinaryPathsPrimed,
+    loadBootWorkspace(),
+    appLoaded,
+  ]).then(
+    ([
+      ,
+      ,
+      { windowTransfer, resumed, history, historyCwd },
+      { default: App },
+    ]) => {
+      performance.mark("watchman:workspace-ready");
+      const installedUpdate = windowTransfer ? null : consumeInstalledUpdate();
+      root().render(
+        <React.StrictMode>
+          <BootGate>
+            {/* Inside BootGate, so a first-render error still dismisses the splash. */}
+            <AppErrorBoundary>
+              <App
+                windowTransfer={windowTransfer}
+                resumed={resumed}
+                installedUpdate={installedUpdate}
+                history={history}
+                historyCwd={historyCwd}
+              />
+            </AppErrorBoundary>
+          </BootGate>
+        </React.StrictMode>,
+      );
+    },
+  );
+}

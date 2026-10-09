@@ -18,6 +18,11 @@ pub fn all() -> Vec<Method> {
         method("notes.list", "Every note, newest first.", notes_list),
         method("notes.get", "One note by id: {id}.", notes_get),
         method(
+            "projects.list",
+            "Project folders that have a listed session, most recently used first.",
+            projects_list,
+        ),
+        method(
             "sessions.list",
             "Sessions of one project folder that have a message, as the sidebar lists them: {cwd}.",
             sessions_list,
@@ -135,6 +140,47 @@ fn notes_get(host: &dyn Host, params: NoteId) -> Result<Note, RpcError> {
     notes::get_note(&conn, &params.id)
         .map_err(store_error)?
         .ok_or_else(|| RpcError::new(ErrorCode::NotFound, format!("no note {}", params.id)))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ProjectSummary {
+    cwd: String,
+    /// How many sessions `sessions.list` shows for it.
+    sessions: i64,
+    updated_at: i64,
+}
+
+/// The folders a remote client can open, since it has none of the window's
+/// recent projects (those live in the window's own storage, `recents.ts`).
+/// Reached from the phone app's project picker through the bridge
+/// (`platform/web/bridge.ts`, `session_list_projects`).
+///
+/// Counts exactly the sessions `session_store::list_by_project` lists (its
+/// WHERE clause, session_store.rs:1573); the test below keeps the two in step.
+fn projects_list(host: &dyn Host, _: NoParams) -> Result<Vec<ProjectSummary>, RpcError> {
+    let conn = host.session_store()?.lock_conn().map_err(store_error)?;
+    let mut statement = conn
+        .prepare(
+            "SELECT cwd, COUNT(*), MAX(updated_at)
+             FROM sessions
+             WHERE has_user_message = 1
+               AND id NOT IN (SELECT id FROM sessions WHERE inbox_ask IS NOT NULL)
+               AND id NOT IN (SELECT session_id FROM orchestration_workers)
+             GROUP BY cwd
+             ORDER BY MAX(updated_at) DESC, cwd ASC",
+        )
+        .map_err(store_error)?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok(ProjectSummary {
+                cwd: row.get(0)?,
+                sessions: row.get(1)?,
+                updated_at: row.get(2)?,
+            })
+        })
+        .map_err(store_error)?;
+    rows.collect::<Result<_, _>>().map_err(store_error)
 }
 
 #[derive(Deserialize)]
@@ -289,6 +335,57 @@ mod tests {
             call(&host, "sessions.get", json!({"sessionId": "s-empty"})).unwrap()["id"],
             "s-empty"
         );
+    }
+
+    #[test]
+    fn lists_the_projects_whose_sessions_the_sidebar_lists() {
+        let host = TestHost::new();
+        seed(&host);
+        {
+            let conn = host.store.as_ref().unwrap().lock_conn().unwrap();
+            for (id, cwd, blocks) in [
+                (
+                    "s-2",
+                    "/work/other",
+                    json!([{"role": "user", "text": "Add a test"}]),
+                ),
+                // Never written in: neither listed nor counted.
+                ("s-empty", "/work/empty", json!([])),
+            ] {
+                let session: SessionUpsert = serde_json::from_value(json!({
+                    "id": id, "cwd": cwd, "harness": "claude", "model": "claude:opus",
+                    "modelSettings": {}, "runtimeMode": "supervised", "title": "T",
+                    "blocks": blocks,
+                }))
+                .unwrap();
+                session_store::upsert_session(&conn, &session).unwrap();
+            }
+            // Saved in the same millisecond as s-1, maybe; make s-2 plainly newer.
+            conn.execute(
+                "UPDATE sessions SET updated_at = updated_at + 1000 WHERE id = 's-2'",
+                [],
+            )
+            .unwrap();
+        }
+
+        let projects = call(&host, "projects.list", json!({})).unwrap();
+        let listed: Vec<(&str, i64)> = projects
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| (p["cwd"].as_str().unwrap(), p["sessions"].as_i64().unwrap()))
+            .collect();
+        // Newest first: s-2 was written after s-1.
+        assert_eq!(listed, [("/work/other", 1), ("/work/app", 1)]);
+        // Each count is what sessions.list shows for that folder.
+        for (cwd, count) in listed {
+            let sessions = call(&host, "sessions.list", json!({ "cwd": cwd })).unwrap();
+            assert_eq!(sessions.as_array().unwrap().len() as i64, count, "{cwd}");
+        }
+        let empty = call(&host, "sessions.list", json!({"cwd": "/work/empty"})).unwrap();
+        assert_eq!(empty, json!([]));
+        let extra = call(&host, "projects.list", json!({"all": true})).unwrap_err();
+        assert_eq!(extra.code, ErrorCode::InvalidParams);
     }
 
     #[test]

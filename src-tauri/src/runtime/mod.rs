@@ -357,10 +357,31 @@ mod tests {
             .and_then(|s| s.parse().ok())
             .unwrap_or(60);
         let dist = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../dist");
+        let dir = TestDir::new("web-check");
         let mut host = TestHost::new();
         host.info.pid = std::process::id();
         {
             let conn = host.store.as_ref().unwrap().lock_conn().unwrap();
+            // A session in a real folder: the phone app lists it as a project,
+            // shows its conversation, and opens a shell there. Its cwd is
+            // stored with forward slashes, as the app saves every cwd
+            // (sessionStore.ts `normalizeProjectPath`).
+            let session: crate::session_store::SessionUpsert =
+                serde_json::from_value(serde_json::json!({
+                    "id": "web-check-session",
+                    "cwd": dir.path().to_string_lossy().replace('\\', "/"),
+                    "harness": "claude",
+                    "model": "claude:opus",
+                    "modelSettings": {},
+                    "runtimeMode": "supervised",
+                    "title": "Checked from a phone",
+                    "blocks": [
+                        {"id": "u1", "role": "user", "text": "Does the phone show this?"},
+                        {"id": "a1", "role": "assistant", "text": "It does, **read-only**."}
+                    ],
+                }))
+                .unwrap();
+            crate::session_store::upsert_session(&conn, &session).unwrap();
             crate::notes::upsert_note(
                 &conn,
                 &crate::notes::NoteUpsert {
@@ -400,7 +421,6 @@ mod tests {
             }),
             allowed_hosts: vec![],
         };
-        let dir = TestDir::new("web-check");
         let listen: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
         launch(&dir, Box::new(host), Arc::default(), listen, Some(web)).unwrap();
         println!("WEB_CHECK_READY");

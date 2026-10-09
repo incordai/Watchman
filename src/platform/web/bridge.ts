@@ -43,6 +43,9 @@ export const ROUTES: Record<string, Route> = {
   notes_get: { method: "notes.get", params: pick("id"), missingIsNull: true },
   notes_upsert: { method: "notes.upsert", params: (args) => args.note },
   notes_delete: { method: "notes.delete", params: pick("id") },
+  // The window has no such command: its projects are its own recents. The
+  // phone app's project picker (`app/mobile`) asks the server instead.
+  session_list_projects: { method: "projects.list" },
   session_list_by_project: { method: "sessions.list", params: pick("cwd") },
   session_get: {
     method: "sessions.get",

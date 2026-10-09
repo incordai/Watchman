@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { clearError, reasonText, reportError } from "../../notifications/model/errorNotices";
+import { isWebClient } from "../../../platform/web/mode";
 
 /**
  * What a terminal showed, kept across a restart. A shell does not outlive
@@ -31,17 +32,28 @@ const ESC = "\x1b";
  */
 const lastSave = new Map<string, Promise<void>>();
 
-export const loadTerminalHistory = (id: string) =>
-  (lastSave.get(id) ?? Promise.resolve()).then(() =>
-    invoke<string | null>("terminal_history_load", { id }),
-  );
+// The web client (a browser on the bridge, the phone app among them) restores
+// no terminal tabs after a restart, and its shells' output is not the desktop's
+// to keep: it reads and writes no history. The bridge carries none of these
+// commands either (`platform/web/bridge.ts`).
 
-export const saveTerminalHistory = (id: string, data: string) =>
-  invoke<void>("terminal_history_save", { id, data });
+export const loadTerminalHistory = (id: string): Promise<string | null> =>
+  isWebClient()
+    ? Promise.resolve(null)
+    : (lastSave.get(id) ?? Promise.resolve()).then(() =>
+        invoke<string | null>("terminal_history_load", { id }),
+      );
+
+export const saveTerminalHistory = (id: string, data: string): Promise<void> =>
+  isWebClient()
+    ? Promise.resolve()
+    : invoke<void>("terminal_history_save", { id, data });
 
 /** Drops every saved history except these terminals'. */
-export const retainTerminalHistory = (ids: string[]) =>
-  invoke<void>("terminal_history_retain", { ids });
+export const retainTerminalHistory = (ids: string[]): Promise<void> =>
+  isWebClient()
+    ? Promise.resolve()
+    : invoke<void>("terminal_history_retain", { ids });
 
 /**
  * The terminal's scrollback as terminal input, losing its oldest rows when it

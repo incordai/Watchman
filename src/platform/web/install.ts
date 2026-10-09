@@ -3,11 +3,14 @@
 // WebSocket bridge there instead (bridge.ts), so the same app runs unchanged.
 
 import { createBridge, type SocketLike } from "./bridge";
+import {
+  forgetDeviceToken,
+  keepDeviceToken,
+  leaveSignInMessage,
+  storedDeviceToken,
+  takeSignInMessage,
+} from "./deviceToken";
 import { markWebClient, requestSignIn } from "./mode";
-
-const TOKEN_KEY = "watchman.web.deviceToken";
-/** Why the sign-in page is shown again after a reload; read once. */
-const SIGN_IN_MESSAGE_KEY = "watchman.web.signInMessage";
 
 /** Where `@tauri-apps/api` looks for the IPC. */
 const tauriGlobals = window as unknown as {
@@ -15,56 +18,13 @@ const tauriGlobals = window as unknown as {
   __TAURI_EVENT_PLUGIN_INTERNALS__?: unknown;
 };
 
-function storedToken(): string | null {
-  try {
-    return localStorage.getItem(TOKEN_KEY);
-  } catch {
-    return null;
-  }
-}
-
-function forgetToken() {
-  try {
-    localStorage.removeItem(TOKEN_KEY);
-  } catch {
-    // Storage blocked: there was nothing kept to forget.
-  }
-}
-
-function keepToken(token: string) {
-  try {
-    localStorage.setItem(TOKEN_KEY, token);
-  } catch {
-    // Not kept: asked again next visit.
-  }
-}
-
-/** The note left for the sign-in page by the page before a reload. */
-function takeSignInMessage(): string | undefined {
-  try {
-    const message = sessionStorage.getItem(SIGN_IN_MESSAGE_KEY);
-    sessionStorage.removeItem(SIGN_IN_MESSAGE_KEY);
-    return message ?? undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function leaveSignInMessage(message: string) {
-  try {
-    sessionStorage.setItem(SIGN_IN_MESSAGE_KEY, message);
-  } catch {
-    // The sign-in page then shows without saying why.
-  }
-}
-
 /**
  * A device token from the app's sign-in page (`WebSignIn`), which main.tsx
  * shows while this is pending.
  */
 function askForToken(): Promise<string> {
   return requestSignIn(takeSignInMessage()).then((token) => {
-    keepToken(token);
+    keepDeviceToken(token);
     return token;
   });
 }
@@ -135,7 +95,7 @@ function showDisconnected(reason: string) {
 if (!tauriGlobals.__TAURI_INTERNALS__) {
   markWebClient();
   const scheme = location.protocol === "https:" ? "wss" : "ws";
-  const known = storedToken();
+  const known = storedDeviceToken();
   let refused = false;
   const bridge = createBridge({
     connect: () => new WebSocket(`${scheme}://${location.host}/`) as unknown as SocketLike,
@@ -144,7 +104,7 @@ if (!tauriGlobals.__TAURI_INTERNALS__) {
     onUnauthorized: () => {
       if (refused) return;
       refused = true;
-      forgetToken();
+      forgetDeviceToken();
       // Start over from the sign-in page; the app's pending calls already failed.
       leaveSignInMessage("That token was refused. Enter another device token.");
       location.reload();
