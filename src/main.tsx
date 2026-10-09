@@ -21,6 +21,7 @@ import { homeDir } from "./platform/tauri/fs";
 import { setHomeDir } from "./shared/lib/paths";
 import { consumeInstalledUpdate } from "./app/model/updateNotice";
 import { initializeProviderBinaryPaths } from "./features/providers/model/providerBinaryPaths";
+import { signInRequest } from "./platform/web/mode";
 import "./styles/index.css";
 
 performance.mark("watchman:bootstrap");
@@ -69,6 +70,30 @@ function BootGate({ children }: { children: React.ReactNode }) {
   return children;
 }
 
+/** One root: the web client's sign-in page first, then the app over it. */
+let reactRoot: ReactDOM.Root | null = null;
+function root(): ReactDOM.Root {
+  reactRoot ??= ReactDOM.createRoot(
+    document.getElementById("root") as HTMLElement,
+  );
+  return reactRoot;
+}
+
+// In a browser with no device token yet, the bridge (`platform/web/install.ts`)
+// waits for one, and so does everything below that calls the app. Ask for it.
+const signIn = signInRequest();
+if (signIn) {
+  void import("./app/web/WebSignIn").then(({ WebSignIn }) => {
+    root().render(
+      <React.StrictMode>
+        <BootGate>
+          <WebSignIn message={signIn.message} onToken={signIn.provide} />
+        </BootGate>
+      </React.StrictMode>,
+    );
+  });
+}
+
 void listen<number>("quit_poll", (event) => {
   void reportQuitPoll(event.payload);
 });
@@ -102,7 +127,7 @@ void Promise.all([
   ]) => {
     performance.mark("watchman:workspace-ready");
     const installedUpdate = windowTransfer ? null : consumeInstalledUpdate();
-    ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
+    root().render(
       <React.StrictMode>
         <BootGate>
           {/* Inside BootGate, so a first-render error still dismisses the splash. */}

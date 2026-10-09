@@ -3,8 +3,11 @@
 // WebSocket bridge there instead (bridge.ts), so the same app runs unchanged.
 
 import { createBridge, type SocketLike } from "./bridge";
+import { markWebClient, requestSignIn } from "./mode";
 
 const TOKEN_KEY = "watchman.web.deviceToken";
+/** Why the sign-in page is shown again after a reload; read once. */
+const SIGN_IN_MESSAGE_KEY = "watchman.web.signInMessage";
 
 /** Where `@tauri-apps/api` looks for the IPC. */
 const tauriGlobals = window as unknown as {
@@ -28,6 +31,44 @@ function forgetToken() {
   }
 }
 
+function keepToken(token: string) {
+  try {
+    localStorage.setItem(TOKEN_KEY, token);
+  } catch {
+    // Not kept: asked again next visit.
+  }
+}
+
+/** The note left for the sign-in page by the page before a reload. */
+function takeSignInMessage(): string | undefined {
+  try {
+    const message = sessionStorage.getItem(SIGN_IN_MESSAGE_KEY);
+    sessionStorage.removeItem(SIGN_IN_MESSAGE_KEY);
+    return message ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function leaveSignInMessage(message: string) {
+  try {
+    sessionStorage.setItem(SIGN_IN_MESSAGE_KEY, message);
+  } catch {
+    // The sign-in page then shows without saying why.
+  }
+}
+
+/**
+ * A device token from the app's sign-in page (`WebSignIn`), which main.tsx
+ * shows while this is pending.
+ */
+function askForToken(): Promise<string> {
+  return requestSignIn(takeSignInMessage()).then((token) => {
+    keepToken(token);
+    return token;
+  });
+}
+
 function element<K extends keyof HTMLElementTagNameMap>(
   tag: K,
   style: string,
@@ -37,62 +78,6 @@ function element<K extends keyof HTMLElementTagNameMap>(
   node.setAttribute("style", style);
   if (text) node.textContent = text;
   return node;
-}
-
-/** Asks for a device token, once, over the app. */
-function askForToken(message?: string): Promise<string> {
-  return new Promise((resolve) => {
-    const overlay = element(
-      "div",
-      "position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;" +
-        "justify-content:center;background:rgba(10,10,12,.92);font:14px system-ui,sans-serif;color:#eee",
-    );
-    overlay.id = "watchman-connect";
-    const form = element(
-      "form",
-      "display:flex;flex-direction:column;gap:10px;width:min(360px,90vw);padding:24px;" +
-        "border-radius:12px;background:#1c1c20;border:1px solid #333",
-    );
-    form.append(
-      element("strong", "font-size:16px", "Connect to Watchman"),
-      element(
-        "span",
-        "color:#aaa;line-height:1.4",
-        message ??
-          "Enter a device token. The owner creates one with: watchman-cli call devices.add",
-      ),
-    );
-    const input = element(
-      "input",
-      "padding:8px;border-radius:6px;border:1px solid #444;background:#111;color:#eee",
-    );
-    input.type = "password";
-    input.autocomplete = "off";
-    input.placeholder = "wmd_…";
-    input.required = true;
-    const button = element(
-      "button",
-      "padding:8px;border-radius:6px;border:0;background:#4f7cff;color:#fff;cursor:pointer",
-      "Connect",
-    );
-    button.type = "submit";
-    form.append(input, button);
-    form.addEventListener("submit", (event) => {
-      event.preventDefault();
-      const token = input.value.trim();
-      if (!token) return;
-      try {
-        localStorage.setItem(TOKEN_KEY, token);
-      } catch {
-        // Not kept: asked again next visit.
-      }
-      overlay.remove();
-      resolve(token);
-    });
-    overlay.append(form);
-    document.body.append(overlay);
-    input.focus();
-  });
 }
 
 /** The card listing what this page tried that the web client can't do yet. */
@@ -106,7 +91,9 @@ function unsupportedCard() {
     if (!card || !list) {
       card = element(
         "div",
-        "position:fixed;right:12px;bottom:12px;z-index:2147483646;max-width:340px;max-height:40vh;" +
+        // Clear of a phone's home bar and footer menu, and never wider than its screen.
+        "position:fixed;right:12px;bottom:calc(76px + env(safe-area-inset-bottom));" +
+          "z-index:2147483646;max-width:min(340px,calc(100vw - 24px));max-height:40vh;" +
           "overflow:auto;padding:12px 14px;border-radius:10px;background:#2a1f12;border:1px solid #7a5a20;" +
           "color:#f3e2c0;font:12px system-ui,sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.4)",
       );
@@ -137,7 +124,8 @@ function unsupportedCard() {
 function showDisconnected(reason: string) {
   const banner = element(
     "div",
-    "position:fixed;left:0;right:0;top:0;z-index:2147483646;padding:8px 12px;text-align:center;" +
+    "position:fixed;left:0;right:0;top:0;z-index:2147483646;text-align:center;" +
+      "padding:calc(8px + env(safe-area-inset-top)) 12px 8px;" +
       "background:#5a1d1d;color:#fbe;font:13px system-ui,sans-serif",
     `Disconnected from Watchman (${reason}). Reload to reconnect.`,
   );
@@ -145,6 +133,7 @@ function showDisconnected(reason: string) {
 }
 
 if (!tauriGlobals.__TAURI_INTERNALS__) {
+  markWebClient();
   const scheme = location.protocol === "https:" ? "wss" : "ws";
   const known = storedToken();
   let refused = false;
@@ -156,10 +145,9 @@ if (!tauriGlobals.__TAURI_INTERNALS__) {
       if (refused) return;
       refused = true;
       forgetToken();
-      // Start over with the form; the app's pending calls already failed.
-      void askForToken("That token was refused. Enter another device token.").then(() =>
-        location.reload(),
-      );
+      // Start over from the sign-in page; the app's pending calls already failed.
+      leaveSignInMessage("That token was refused. Enter another device token.");
+      location.reload();
     },
     onClosed: (reason) => {
       if (!refused) showDisconnected(reason);

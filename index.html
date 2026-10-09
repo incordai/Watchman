@@ -2,7 +2,10 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
     <link rel="icon" href="/watchman.png" />
     <title>Watchman</title>
     <script>
@@ -44,9 +47,11 @@
           if (bodyGlass == null || bodyGlass === "1" || bodyGlass === "true") {
             root.classList.add("glass-body");
           }
+          // A Mac, not an iPhone or iPad (an iPad can say "MacIntel"; it has touch).
           var isMac =
             typeof navigator !== "undefined" &&
-            /Mac|iPhone|iPad/.test(navigator.platform);
+            /Mac/.test(navigator.platform) &&
+            !(navigator.maxTouchPoints > 1);
           if (isMac) {
             root.classList.add("is-mac");
           }
