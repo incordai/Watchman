@@ -146,15 +146,17 @@ pub async fn gitlab_set_config(
     token: String,
 ) -> Result<GitlabStatus, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let url = normalize_gitlab_url(&url)?;
         let token = token.trim().to_string();
         if token.is_empty() {
+            // Disconnecting doesn't need a valid address: a bad one must not
+            // keep a saved token connected.
             delete_config(&app)?;
             return Ok(GitlabStatus {
                 connected: false,
-                url,
+                url: normalize_gitlab_url(&url).unwrap_or_else(|_| DEFAULT_GITLAB_URL.into()),
             });
         }
+        let url = normalize_gitlab_url(&url)?;
         let config = GitlabConfig { url, token };
         let response = gitlab_get(&config, "/user")?;
         if response.value.get("id").and_then(Value::as_i64).is_none() {

@@ -161,10 +161,12 @@ pub async fn azure_devops_set_config(
     token: String,
 ) -> Result<AzureDevOpsStatus, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let url = normalize_azure_devops_url(&url)?;
         let token = token.trim().to_string();
         if token.is_empty() {
+            // Disconnecting doesn't need a valid address: a bad one must not
+            // keep a saved token connected.
             delete_config(&app)?;
+            let url = normalize_azure_devops_url(&url).unwrap_or_default();
             let organization = organization_from_url(&url);
             return Ok(AzureDevOpsStatus {
                 connected: false,
@@ -172,6 +174,7 @@ pub async fn azure_devops_set_config(
                 organization,
             });
         }
+        let url = normalize_azure_devops_url(&url)?;
         let config = AzureDevOpsConfig { url, token };
         // Validates the PAT and fails fast on 401/203 (non-visualstudio passthrough).
         let user_id = azure_current_user_id(&config)?;
