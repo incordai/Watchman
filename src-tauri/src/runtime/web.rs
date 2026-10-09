@@ -210,6 +210,18 @@ fn inline_script_hashes(html: &[u8]) -> Vec<String> {
     hashes
 }
 
+/// How long a browser may keep a file. The build names the files under
+/// `assets/` by their content, so those never change; the page and the files
+/// copied from `public/` (the home-screen manifest and icons) keep one name
+/// across releases, so the browser asks again each time.
+fn cache_control(path: &str, html: bool) -> &'static str {
+    if !html && path.starts_with("assets/") {
+        "public, max-age=31536000, immutable"
+    } else {
+        "no-cache"
+    }
+}
+
 /// Answers one plain HTTP request with a file of the web client, then closes.
 pub fn serve_file(mut stream: TcpStream, head: &Head, web: &Web, busy: bool) {
     let respond =
@@ -259,7 +271,9 @@ pub fn serve_file(mut stream: TcpStream, head: &Head, web: &Web, busy: bool) {
         let allow = format!("{plain}Allow: GET, HEAD\r\n");
         return respond(&mut stream, "405 Method Not Allowed", &allow, b"", false);
     }
-    let Some(file) = asset_path(&head.target).and_then(|path| (web.assets)(&path)) else {
+    let Some((path, file)) =
+        asset_path(&head.target).and_then(|path| (web.assets)(&path).map(|file| (path, file)))
+    else {
         return respond(
             &mut stream,
             "404 Not Found",
@@ -272,11 +286,7 @@ pub fn serve_file(mut stream: TcpStream, head: &Head, web: &Web, busy: bool) {
     let extra = format!(
         "Content-Type: {}\r\nCache-Control: {}\r\n{}",
         file.mime_type,
-        if html {
-            "no-cache"
-        } else {
-            "public, max-age=31536000, immutable"
-        },
+        cache_control(&path, html),
         if html {
             format!(
                 "Content-Security-Policy: {}\r\nX-Frame-Options: DENY\r\n",
@@ -292,6 +302,20 @@ pub fn serve_file(mut stream: TcpStream, head: &Head, web: &Web, busy: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keeps_only_the_builds_hashed_files_for_good() {
+        assert!(cache_control("assets/index-3f2a.js", false).contains("immutable"));
+        for unhashed in [
+            "manifest.json",
+            "icon-192.png",
+            "apple-touch-icon.png",
+            "watchman.png",
+        ] {
+            assert_eq!(cache_control(unhashed, false), "no-cache", "{unhashed}");
+        }
+        assert_eq!(cache_control("index.html", true), "no-cache");
+    }
 
     #[test]
     fn reads_a_request_head() {

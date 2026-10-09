@@ -22,6 +22,7 @@ import { setHomeDir } from "./shared/lib/paths";
 import { consumeInstalledUpdate } from "./app/model/updateNotice";
 import { initializeProviderBinaryPaths } from "./features/providers/model/providerBinaryPaths";
 import { isWebClient, signInRequest, whenSignedIn } from "./platform/web/mode";
+import { registerServiceWorker } from "./platform/web/serviceWorker";
 import { wantsPhoneLayout } from "./app/mobile/phoneLayout";
 import "./styles/index.css";
 
@@ -84,6 +85,8 @@ if (signIn) {
     );
   });
 }
+
+registerServiceWorker();
 
 if (phone) bootPhone();
 else bootDesktop();
