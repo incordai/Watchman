@@ -353,6 +353,7 @@ import { loadSoundsEnabled, playCue, saveSoundsEnabled } from "../model/sounds";
 import { GuardsPage } from "../../memory/ui/GuardsPage";
 import { RulesPage } from "../../memory/ui/RulesPage";
 import { VoicePage } from "../../voice/ui/VoicePage";
+import { PhonesPage } from "../../phones/ui/PhonesPage";
 import { TeamSettingsPage } from "../../team/ui/TeamSettingsPage";
 import { AccountPage } from "../../account/ui/AccountPage";
 import { CompaniesPage } from "../../spaces/ui/CompaniesPage";
@@ -585,6 +586,7 @@ export function SettingsView({
               ) : null}
               {section === "chat" ? <ChatPage /> : null}
               {section === "voice" ? <VoicePage /> : null}
+              {section === "phones" ? <PhonesPage /> : null}
               {section === "account" ? <AccountPage /> : null}
               {section === "connectors" ? <ConnectorsPage /> : null}
               {section === "companies" ? (

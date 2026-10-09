@@ -21,6 +21,7 @@ export type SettingsSectionId =
   | "general"
   | "appearance"
   | "keybindings"
+  | "phones"
   | "chat"
   | "voice"
   | "providers"
@@ -78,6 +79,15 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     description:
       "Every shortcut the workspace handles, from the app menu and the key handler.",
     keywords: "shortcut hotkey keyboard binding",
+  },
+  {
+    id: "phones",
+    group: "app",
+    label: "Phones & devices",
+    description:
+      "Open Watchman from a phone on the same network, and choose which phones and devices may connect.",
+    keywords:
+      "phone mobile tablet device token pair connect remote network wifi lan access revoke browser",
   },
   {
     id: "chat",

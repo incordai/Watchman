@@ -10,9 +10,9 @@
 
 use std::io::ErrorKind;
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -46,6 +46,8 @@ const EVENTS_PER_POLL: usize = 256;
 /// Close code (application range 4000-4999) for a connection whose device
 /// was revoked.
 pub const CLOSE_REVOKED: u16 = 4001;
+/// Close code for a connection whose port was closed (`ExtraPort::close`).
+pub const CLOSE_PORT_CLOSED: u16 = 4002;
 /// Headers a reverse proxy adds; their presence marks a connection remote.
 const FORWARDING_HEADERS: &[&str] = &["x-forwarded-for", "forwarded", "x-real-ip"];
 
@@ -64,12 +66,82 @@ fn refuse(status: StatusCode, why: &str) -> ErrorResponse {
     refusal
 }
 
+/// A port opened beside the runtime's own, on the same registry, token and
+/// event hub: phone access (`phone_access.rs`) opens one on the local network
+/// when the owner turns it on. It serves its own web client, and closing it
+/// also closes every connection it accepted. The runtime's own ports are
+/// opened by `launch` (`mod.rs`) through `serve` and `server::serve`.
+pub struct ExtraPort {
+    web: web::Web,
+    closed: AtomicBool,
+    /// Set once the accept loop has dropped its listener.
+    released: (Mutex<bool>, Condvar),
+}
+
+impl ExtraPort {
+    pub fn new(web: web::Web) -> Self {
+        Self {
+            web,
+            closed: AtomicBool::new(false),
+            released: (Mutex::new(false), Condvar::new()),
+        }
+    }
+
+    /// Stops accepting and closes the open connections. The accept loop sees
+    /// it on its next connection; `phone_access.rs` makes one to wake it.
+    pub fn close(&self) {
+        self.closed.store(true, Ordering::SeqCst);
+    }
+
+    fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::SeqCst)
+    }
+
+    /// Waits up to `timeout` for the listener to be dropped after `close`, so
+    /// the port can be opened again at once. `false` if it wasn't in time.
+    pub fn wait_released(&self, timeout: Duration) -> bool {
+        let (lock, changed) = &self.released;
+        let released = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let (released, _) = changed
+            .wait_timeout_while(released, timeout, |released| !*released)
+            .unwrap_or_else(|e| e.into_inner());
+        *released
+    }
+
+    fn mark_released(&self) {
+        let (lock, changed) = &self.released;
+        *lock.lock().unwrap_or_else(|e| e.into_inner()) = true;
+        changed.notify_all();
+    }
+}
+
 /// Serves `listener` on background threads and returns its address.
 pub fn serve(listener: TcpListener, shared: Arc<Shared>) -> std::io::Result<SocketAddr> {
+    accept(listener, shared, None)
+}
+
+/// Serves `listener` as `port` (`ExtraPort`) until it is closed.
+pub fn serve_extra(
+    listener: TcpListener,
+    shared: Arc<Shared>,
+    port: Arc<ExtraPort>,
+) -> std::io::Result<SocketAddr> {
+    accept(listener, shared, Some(port))
+}
+
+fn accept(
+    listener: TcpListener,
+    shared: Arc<Shared>,
+    extra: Option<Arc<ExtraPort>>,
+) -> std::io::Result<SocketAddr> {
     let addr = listener.local_addr()?;
     let open = Arc::new(AtomicUsize::new(0));
     thread::spawn(move || {
         for stream in listener.incoming() {
+            // Dropping the listener here frees the port.
+            if extra.as_ref().is_some_and(|port| port.is_closed()) {
+                break;
+            }
             let Ok(stream) = stream else { continue };
             let count = open.fetch_add(1, Ordering::SeqCst) + 1;
             let slot = Slot(open.clone());
@@ -79,7 +151,12 @@ pub fn serve(listener: TcpListener, shared: Arc<Shared>) -> std::io::Result<Sock
                 continue;
             }
             let shared = shared.clone();
-            thread::spawn(move || connection(stream, shared, count > MAX_CONNECTIONS, slot));
+            let extra = extra.clone();
+            thread::spawn(move || connection(stream, shared, extra, count > MAX_CONNECTIONS, slot));
+        }
+        drop(listener);
+        if let Some(port) = extra {
+            port.mark_released();
         }
     });
     Ok(addr)
@@ -88,20 +165,30 @@ pub fn serve(listener: TcpListener, shared: Arc<Shared>) -> std::io::Result<Sock
 // The handshake check's `Result<Response, ErrorResponse>` is fixed by
 // tungstenite's `Callback` trait; its large error can't be boxed here.
 #[allow(clippy::result_large_err)]
-fn connection(stream: TcpStream, shared: Arc<Shared>, over_capacity: bool, _slot: Slot) {
+fn connection(
+    stream: TcpStream,
+    shared: Arc<Shared>,
+    extra: Option<Arc<ExtraPort>>,
+    over_capacity: bool,
+    _slot: Slot,
+) {
     let _ = stream.set_read_timeout(Some(HANDSHAKE_TIMEOUT));
     let _ = stream.set_write_timeout(Some(HANDSHAKE_TIMEOUT));
     // Looked at, not read, so the WebSocket handshake still reads it all.
     let Some(head) = web::peek_head(&stream, HANDSHAKE_TIMEOUT) else {
         return;
     };
+    let site = match extra.as_deref() {
+        Some(port) => Some(&port.web),
+        None => shared.web.as_ref(),
+    };
     if !head.is_websocket() {
-        if let Some(web) = shared.web.as_ref() {
+        if let Some(web) = site {
             web::serve_file(stream, &head, web, over_capacity);
         }
         return;
     }
-    let browser_refused = web::check_browser(&head, shared.web.as_ref());
+    let browser_refused = web::check_browser(&head, site);
     let mut remote = !stream
         .peer_addr()
         .map(|peer| peer.ip().is_loopback())
@@ -187,13 +274,20 @@ fn connection(stream: TcpStream, shared: Arc<Shared>, over_capacity: bool, _slot
         if deliver(&mut socket, &mut subscriptions).is_err() {
             break;
         }
-        if devices_seen
+        let ended = if extra.as_ref().is_some_and(|port| port.is_closed()) {
+            Some((CLOSE_PORT_CLOSED, "this port was closed"))
+        } else if devices_seen
             .iter()
             .any(|device| !shared.host.devices().exists(device))
         {
+            Some((CLOSE_REVOKED, "device revoked"))
+        } else {
+            None
+        };
+        if let Some((code, reason)) = ended {
             let frame = CloseFrame {
-                code: CloseCode::Library(CLOSE_REVOKED),
-                reason: "device revoked".into(),
+                code: CloseCode::Library(code),
+                reason: reason.into(),
             };
             let _ = socket.close(Some(frame));
             let _ = socket.flush();

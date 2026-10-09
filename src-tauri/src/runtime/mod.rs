@@ -9,6 +9,7 @@ pub mod devices;
 pub mod discovery;
 pub mod events;
 mod methods;
+pub mod phone_access;
 pub mod rpc;
 pub mod serve;
 mod server;
@@ -27,10 +28,14 @@ use tauri::{AppHandle, Manager};
 use crate::session_store::SessionStore;
 use rpc::{ErrorCode, Host, Registry, RpcError, RuntimeInfo};
 
-/// What the app keeps to clean up after itself on exit.
+/// What the app keeps to clean up after itself on exit, and what the phone
+/// access commands (`phone_access.rs`) reach the running runtime through.
 pub struct Runtime {
     pub info: RuntimeInfo,
     data_dir: PathBuf,
+    shared: Arc<server::Shared>,
+    /// `None` under `watchman serve`, which listens where `--listen` says.
+    phone: Option<phone_access::PhoneAccess>,
 }
 
 struct AppHost {
@@ -106,7 +111,7 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
         assets: web_assets(app.clone()),
         allowed_hosts: options.allow_hosts.clone(),
     });
-    let ws_endpoint = launch(&data_dir, Box::new(host), hub, ws_listen, web)?;
+    let (ws_endpoint, shared) = launch(&data_dir, Box::new(host), hub, ws_listen, web)?;
     if let Some(options) = serving {
         let line = serve::ready_line(&info, options.listen, &ws_endpoint.to_string());
         // A supervisor that closed stdout has no one to tell.
@@ -114,7 +119,25 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
         let _ = writeln!(out, "{line}");
         let _ = out.flush();
     }
-    app.manage(Runtime { info, data_dir });
+    let phone = serving.is_none().then(|| {
+        let app = app.clone();
+        phone_access::PhoneAccess::start(
+            data_dir.join(phone_access::FILE),
+            std::net::IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+            shared.clone(),
+            Box::new(move || web::Web {
+                assets: web_assets(app.clone()),
+                // A phone reaches this computer by its IP address.
+                allowed_hosts: Vec::new(),
+            }),
+        )
+    });
+    app.manage(Runtime {
+        info,
+        data_dir,
+        shared,
+        phone,
+    });
     Ok(())
 }
 
@@ -155,14 +178,15 @@ fn forward_app_events<R: tauri::Runtime>(app: &AppHandle<R>, hub: Arc<events::Hu
 /// Serves `host` over both transports, and publishes them in `data_dir`. The
 /// line transport is always on a fresh loopback port; the WebSocket on
 /// `ws_listen` (`watchman serve --listen`). Both share one registry, one token
-/// and one event hub. Returns the WebSocket's address.
+/// and one event hub, as does phone access's port (`phone_access.rs`). Returns
+/// the WebSocket's address and that shared state.
 fn launch(
     data_dir: &std::path::Path,
     host: Box<dyn Host>,
     hub: Arc<events::Hub>,
     ws_listen: SocketAddr,
     web: Option<web::Web>,
-) -> Result<SocketAddr, String> {
+) -> Result<(SocketAddr, Arc<server::Shared>), String> {
     let info = host.runtime().clone();
     let token = new_token();
     let line = TcpListener::bind(ANY_LOOPBACK_PORT).map_err(|e| e.to_string())?;
@@ -176,7 +200,7 @@ fn launch(
         web,
     });
     let endpoint = server::serve(line, shared.clone()).map_err(|e| e.to_string())?;
-    let ws_endpoint = ws::serve(websocket, shared).map_err(|e| e.to_string())?;
+    let ws_endpoint = ws::serve(websocket, shared.clone()).map_err(|e| e.to_string())?;
     discovery::write(
         data_dir,
         &discovery::Discovery {
@@ -190,7 +214,7 @@ fn launch(
             ws_endpoint: Some(ws_endpoint.to_string()),
         },
     )?;
-    Ok(ws_endpoint)
+    Ok((ws_endpoint, shared))
 }
 
 /// Removes `runtime.json` on exit, if it is still this runtime's.
@@ -241,7 +265,7 @@ mod tests {
             .unwrap()
             .port();
         let listen = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-        let ws = launch(
+        let (ws, _) = launch(
             &dir,
             Box::new(TestHost::new()),
             Arc::default(),
@@ -265,7 +289,8 @@ mod tests {
             listen,
             None,
         )
-        .unwrap_err();
+        .err()
+        .expect("a taken port is refused");
         assert!(error.contains(&listen.to_string()), "{error}");
         // And it left the first server's runtime.json alone.
         assert_eq!(discovery::read(&dir).unwrap().unwrap(), found);
@@ -340,9 +365,13 @@ mod tests {
     }
 
     /// Serves the built web client (`../dist`) from a throwaway runtime, with
-    /// an in-memory store holding one note, on 127.0.0.1:WATCHMAN_WEB_CHECK_PORT
-    /// for WATCHMAN_WEB_CHECK_SECONDS, so a real browser can be pointed at it.
-    /// A `full` device token is written to WATCHMAN_WEB_CHECK_TOKEN_FILE.
+    /// an in-memory store holding one session and one note, on
+    /// 127.0.0.1:WATCHMAN_WEB_CHECK_PORT for WATCHMAN_WEB_CHECK_SECONDS, so a
+    /// real browser can be pointed at it. The port is opened as the desktop
+    /// app opens it: the runtime on loopback, then phone access turned on
+    /// (`phone_access.rs`), bound to loopback here so nothing reaches the
+    /// network. A `full` device token is written to
+    /// WATCHMAN_WEB_CHECK_TOKEN_FILE.
     #[test]
     #[ignore = "a helper for checking the web client in a real browser"]
     fn serve_the_web_client_for_a_browser() {
@@ -400,29 +429,51 @@ mod tests {
             .add("browser check", devices::Access::Full)
             .unwrap();
         std::fs::write(token_file, token).unwrap();
-        let web = web::Web {
-            assets: Box::new(move |path: &str| {
-                let bytes = std::fs::read(dist.join(path)).ok()?;
-                let mime_type = match path.rsplit('.').next() {
-                    Some("html") => "text/html",
-                    Some("js") => "text/javascript",
-                    Some("css") => "text/css",
-                    Some("svg") => "image/svg+xml",
-                    Some("png") => "image/png",
-                    Some("woff2") => "font/woff2",
-                    Some("json") => "application/json",
-                    Some("wasm") => "application/wasm",
-                    _ => "application/octet-stream",
-                };
-                Some(web::WebFile {
-                    bytes,
-                    mime_type: mime_type.into(),
-                })
-            }),
-            allowed_hosts: vec![],
+        let web = move || {
+            let dist = dist.clone();
+            web::Web {
+                assets: Box::new(move |path: &str| {
+                    let bytes = std::fs::read(dist.join(path)).ok()?;
+                    let mime_type = match path.rsplit('.').next() {
+                        Some("html") => "text/html",
+                        Some("js") => "text/javascript",
+                        Some("css") => "text/css",
+                        Some("svg") => "image/svg+xml",
+                        Some("png") => "image/png",
+                        Some("woff2") => "font/woff2",
+                        Some("json") => "application/json",
+                        Some("wasm") => "application/wasm",
+                        _ => "application/octet-stream",
+                    };
+                    Some(web::WebFile {
+                        bytes,
+                        mime_type: mime_type.into(),
+                    })
+                }),
+                allowed_hosts: vec![],
+            }
         };
-        let listen: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
-        launch(&dir, Box::new(host), Arc::default(), listen, Some(web)).unwrap();
+        let (_, shared) = launch(
+            &dir,
+            Box::new(host),
+            Arc::default(),
+            ANY_LOOPBACK_PORT,
+            None,
+        )
+        .unwrap();
+        let phone = phone_access::PhoneAccess::start(
+            dir.join(phone_access::FILE),
+            std::net::IpAddr::V4(Ipv4Addr::LOCALHOST),
+            shared,
+            Box::new(web),
+        );
+        let status = phone
+            .set(phone_access::Settings {
+                enabled: true,
+                port: port.parse().unwrap(),
+            })
+            .unwrap();
+        assert!(status.listening, "{status:?}");
         println!("WEB_CHECK_READY");
         std::thread::sleep(std::time::Duration::from_secs(seconds));
     }

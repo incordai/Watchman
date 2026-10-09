@@ -629,6 +629,7 @@ describe("settings navigation", () => {
       "general",
       "appearance",
       "keybindings",
+      "phones",
       "chat",
       "voice",
       "providers",
