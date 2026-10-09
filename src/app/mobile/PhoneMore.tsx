@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 import { IS_ANDROID, IS_IOS } from "../../platform/tauri/platform";
 import { forgetDeviceToken } from "../../platform/web/deviceToken";
-import { PhoneHeader } from "./PhoneParts";
 
 /**
  * Connection, home-screen install and sign-out. Sign-out forgets this phone's
@@ -16,8 +15,7 @@ export function PhoneMore() {
 
   return (
     <>
-      <PhoneHeader title="More" />
-      <div className="min-h-0 flex-1 overflow-y-auto pb-6">
+      <div className="phone-scroll min-h-0 flex-1 overflow-y-auto">
         <Section title="Connected to">
           <Row label="Computer" value={location.host} />
           <Row
@@ -73,11 +71,11 @@ export function PhoneMore() {
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="mt-5">
-      <h2 className="px-4 pb-1.5 text-[12px] font-medium uppercase tracking-wide text-content/45">
+    <section className="mt-4 px-3">
+      <h2 className="px-2 pb-2 text-[10px] tracking-[0.24em] text-content/55 uppercase">
         {title}
       </h2>
-      <div className="border-y border-stroke bg-content/[0.03]">{children}</div>
+      <div className="phone-glass-lite overflow-hidden rounded-2xl">{children}</div>
     </section>
   );
 }

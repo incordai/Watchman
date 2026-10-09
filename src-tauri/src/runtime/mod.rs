@@ -411,6 +411,13 @@ mod tests {
                 }))
                 .unwrap();
             crate::session_store::upsert_session(&conn, &session).unwrap();
+            crate::automations::insert_sample(
+                &conn,
+                "web-check-automation",
+                "Morning summary",
+                &dir.path().to_string_lossy().replace('\\', "/"),
+                now_millis() as i64,
+            );
             crate::notes::upsert_note(
                 &conn,
                 &crate::notes::NoteUpsert {

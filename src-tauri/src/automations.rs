@@ -449,7 +449,27 @@ fn valid_time(value: &str) -> bool {
         && minute.parse::<u8>().is_ok_and(|value| value < 60)
 }
 
-fn list(conn: &Connection) -> Result<Vec<Automation>, String> {
+/// Stores a daily 09:00 automation as the window would save it, for tests of
+/// readers outside this module (`runtime/methods.rs`, the browser check in
+/// `runtime/mod.rs`).
+#[cfg(test)]
+pub(crate) fn insert_sample(conn: &Connection, id: &str, name: &str, cwd: &str, updated_at: i64) {
+    let automation: Automation = serde_json::from_value(serde_json::json!({
+        "id": id, "name": name, "prompt": "Summarise yesterday's changes.",
+        "harness": "claude", "model": "claude:opus", "cwd": cwd,
+        "workspaceMode": "current", "reuseSession": false, "runtimeMode": "supervised",
+        "scheduleKind": "daily", "minute": 0, "time": "09:00", "dayOfWeek": 1,
+        "missedRunGraceMinutes": 60, "enabled": true, "nextRunAt": updated_at + 86_400_000,
+        "createdAt": updated_at, "updatedAt": updated_at,
+    }))
+    .expect("a valid automation");
+    write_automation(conn, &automation).expect("stored");
+}
+
+/// Every automation, most recently changed first. Read by the window
+/// (`automations_list` below) and by phones and the CLI (`automations.list`,
+/// `runtime/methods.rs`).
+pub(crate) fn list(conn: &Connection) -> Result<Vec<Automation>, String> {
     let mut statement = conn
         .prepare("SELECT definition_json FROM automations ORDER BY updated_at DESC, id")
         .map_err(|error| error.to_string())?;

@@ -46,6 +46,7 @@ export const ROUTES: Record<string, Route> = {
   // The window has no such command: its projects are its own recents. The
   // phone app's project picker (`app/mobile`) asks the server instead.
   session_list_projects: { method: "projects.list" },
+  automations_list: { method: "automations.list" },
   session_list_by_project: { method: "sessions.list", params: pick("cwd") },
   session_get: {
     method: "sessions.get",

@@ -80,7 +80,7 @@ export function PhoneNotes() {
             </button>
           }
         />
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3 text-[15px] leading-6">
+        <div className="phone-scroll min-h-0 flex-1 overflow-y-auto px-4 py-3 text-[15px] leading-6">
           {open.body.trim() ? (
             <MarkdownPreview text={open.body} hardBreaks />
           ) : (
@@ -105,7 +105,7 @@ export function PhoneNotes() {
           </button>
         }
       />
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="phone-scroll min-h-0 flex-1 overflow-y-auto">
         {error ? (
           <PhoneMessage tone="error">{error}</PhoneMessage>
         ) : !notes ? (
@@ -113,13 +113,13 @@ export function PhoneNotes() {
         ) : notes.length === 0 ? (
           <PhoneMessage>No notes yet. Tap + to write one.</PhoneMessage>
         ) : (
-          <ul className="divide-y divide-stroke">
+          <ul className="flex flex-col gap-2 px-3 pt-1">
             {notes.map((note) => (
               <li key={note.id}>
                 <button
                   type="button"
                   onClick={() => setOpenId(note.id)}
-                  className="flex w-full flex-col gap-0.5 px-4 py-3 text-left active:bg-content/10"
+                  className="phone-glass-lite flex w-full flex-col gap-0.5 rounded-2xl px-4 py-3 text-left active:scale-[0.99]"
                 >
                   <span className="truncate text-[15px] font-medium">
                     {note.title || "Untitled"}
@@ -186,7 +186,7 @@ function PhoneNoteEditor({
           </button>
         }
       />
-      <div className="flex min-h-0 flex-1 flex-col gap-2 px-4 py-3">
+      <div className="phone-scroll flex min-h-0 flex-1 flex-col gap-2 px-4 pt-3">
         {error ? (
           <p role="alert" className="text-[13px] text-red-400">
             Not saved: {error}
@@ -198,14 +198,14 @@ function PhoneNoteEditor({
           value={title}
           onChange={(event) => setTitle(event.target.value)}
           // 16px stops iOS zooming into the field.
-          className="h-11 rounded-lg border border-content/15 bg-content/5 px-3 text-[16px] outline-none focus:border-accent"
+          className="phone-glass-lite h-11 rounded-xl px-3 text-[16px] outline-none focus:border-accent"
         />
         <textarea
           aria-label="Note"
           placeholder="Write in Markdown…"
           value={body}
           onChange={(event) => setBody(event.target.value)}
-          className="min-h-0 flex-1 resize-none rounded-lg border border-content/15 bg-content/5 p-3 text-[16px] leading-6 outline-none focus:border-accent"
+          className="phone-glass-lite min-h-0 flex-1 resize-none rounded-xl p-3 text-[16px] leading-6 outline-none focus:border-accent"
         />
       </div>
     </>

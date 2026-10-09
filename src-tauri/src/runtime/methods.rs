@@ -33,6 +33,11 @@ pub fn all() -> Vec<Method> {
             sessions_get,
         ),
         method(
+            "automations.list",
+            "Every automation with its schedule and last run, most recently changed first.",
+            automations_list,
+        ),
+        method(
             "devices.add",
             "Owner only: add a device {name, access: read|full}; its token is shown once, here.",
             devices_add,
@@ -217,6 +222,16 @@ fn sessions_get(host: &dyn Host, params: SessionId) -> Result<SessionRecord, Rpc
         })
 }
 
+/// What the window's Automations page lists (`automations_list`,
+/// `automations.rs`), for a phone (`app/mobile`) or the CLI.
+fn automations_list(
+    host: &dyn Host,
+    _: NoParams,
+) -> Result<Vec<crate::automations::Automation>, RpcError> {
+    let conn = host.session_store()?.lock_conn().map_err(store_error)?;
+    crate::automations::list(&conn).map_err(store_error)
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::rpc::tests::TestHost;
@@ -335,6 +350,39 @@ mod tests {
             call(&host, "sessions.get", json!({"sessionId": "s-empty"})).unwrap()["id"],
             "s-empty"
         );
+    }
+
+    #[test]
+    fn lists_automations_as_the_window_does_newest_first() {
+        let host = TestHost::new();
+        assert_eq!(
+            call(&host, "automations.list", json!({})).unwrap(),
+            json!([])
+        );
+        {
+            let conn = host.store.as_ref().unwrap().lock_conn().unwrap();
+            crate::automations::insert_sample(
+                &conn,
+                "a-old",
+                "Morning summary",
+                "/work/app",
+                1_000,
+            );
+            crate::automations::insert_sample(&conn, "a-new", "Nightly tests", "/work/app", 2_000);
+        }
+        let listed = call(&host, "automations.list", json!({})).unwrap();
+        let names: Vec<&str> = listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["Nightly tests", "Morning summary"]);
+        assert_eq!(listed[0]["scheduleKind"], "daily");
+        assert_eq!(listed[0]["time"], "09:00");
+        assert_eq!(listed[0]["enabled"], true);
+        // Takes no parameters, like the other lists.
+        assert!(call(&host, "automations.list", json!({"cwd": "/work"})).is_err());
     }
 
     #[test]

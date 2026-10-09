@@ -13,18 +13,20 @@ import {
 } from "../../features/sessions/model/session";
 import { AgentMarkdown } from "../../features/sessions/ui/AgentMarkdown";
 import { projectName } from "../../shared/lib/paths";
+import { ArrowUp, Menu } from "../../shared/ui/icons";
 import {
   errorText,
   PhoneHeader,
   PhoneMessage,
   PhoneProjectList,
 } from "./PhoneParts";
+import { useBottomBar } from "./phoneNav";
 
 /**
  * Sessions on the phone: project, then its sessions, then one conversation,
  * read-only. Reading uses the commands the bridge carries (`session_list_projects`,
  * `session_list_by_project`, `session_get`). Replying needs the agents out of
- * the desktop window first (roadmap step 6), so the phone has no composer.
+ * the desktop window first (roadmap step 6), so the composer is shown but off.
  */
 export function PhoneSessions() {
   const [project, setProject] = useState<string | null>(null);
@@ -48,12 +50,9 @@ export function PhoneSessions() {
     );
   }
   return (
-    <>
-      <PhoneHeader title="Sessions" />
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <PhoneProjectList onPick={(picked) => setProject(picked.cwd)} />
-      </div>
-    </>
+    <div className="phone-scroll min-h-0 flex-1 overflow-y-auto">
+      <PhoneProjectList onPick={(picked) => setProject(picked.cwd)} />
+    </div>
   );
 }
 
@@ -86,7 +85,7 @@ function PhoneSessionList({
   return (
     <>
       <PhoneHeader title={projectName(cwd)} subtitle={cwd} onBack={onBack} />
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="phone-scroll min-h-0 flex-1 overflow-y-auto">
         {error ? (
           <PhoneMessage tone="error">Couldn't load sessions: {error}</PhoneMessage>
         ) : !sessions ? (
@@ -94,13 +93,13 @@ function PhoneSessionList({
         ) : sessions.length === 0 ? (
           <PhoneMessage>No sessions in this project.</PhoneMessage>
         ) : (
-          <ul className="divide-y divide-stroke">
+          <ul className="flex flex-col gap-2 px-3 pt-1">
             {sessions.map((session) => (
               <li key={session.id}>
                 <button
                   type="button"
                   onClick={() => onOpen(session.id)}
-                  className="flex w-full flex-col gap-0.5 px-4 py-3 text-left active:bg-content/10"
+                  className="phone-glass-lite flex w-full flex-col gap-0.5 rounded-2xl px-4 py-3 text-left active:scale-[0.99]"
                 >
                   <span className="truncate text-[15px] font-medium">
                     {sessionDisplayTitle(session.title, session.harness)}
@@ -128,6 +127,8 @@ function PhoneConversation({
 }) {
   const [session, setSession] = useState<Session | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
+  // The composer takes the dock's place while the conversation is open.
+  const chrome = useBottomBar("sessions");
 
   useEffect(() => {
     let current = true;
@@ -153,7 +154,7 @@ function PhoneConversation({
         subtitle={session ? HARNESS_TITLE[session.harness] : undefined}
         onBack={onBack}
       />
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+      <div className="phone-scroll min-h-0 flex-1 overflow-y-auto px-4 py-3">
         {error ? (
           <PhoneMessage tone="error">Couldn't open it: {error}</PhoneMessage>
         ) : session === undefined ? (
@@ -161,19 +162,49 @@ function PhoneConversation({
         ) : session === null ? (
           <PhoneMessage>This session no longer exists.</PhoneMessage>
         ) : (
-          <>
-            <ol className="flex flex-col gap-3">
-              {session.blocks.map((block) => (
-                <PhoneBlock key={block.id} block={block} cwd={session.cwd} />
-              ))}
-            </ol>
-            <p className="mt-6 text-center text-[12px] leading-4 text-content/40">
-              The phone reads sessions. To reply, use Watchman on your desktop.
-            </p>
-          </>
+          <ol className="flex flex-col gap-3">
+            {session.blocks.map((block) => (
+              <PhoneBlock key={block.id} block={block} cwd={session.cwd} />
+            ))}
+          </ol>
         )}
       </div>
+      <PhoneComposer onMenu={chrome.summonDock} />
     </>
+  );
+}
+
+/**
+ * The chat box under a conversation, where the dock was. Sending waits for
+ * the turn engine to be reachable from the phone (it runs in the desktop
+ * window, `docs/runtime-api-roadmap.md` step 6), so the box is shown but off.
+ */
+function PhoneComposer({ onMenu }: { onMenu: () => void }) {
+  return (
+    <div className="phone-composer phone-glass flex items-center gap-2 py-[7px] pr-[7px] pl-[7px]">
+      <button
+        type="button"
+        aria-label="Open menu"
+        onClick={onMenu}
+        className="phone-glass-lite flex size-10 shrink-0 items-center justify-center rounded-[13px] text-content/85 active:scale-90"
+      >
+        <Menu className="size-5" />
+      </button>
+      <input
+        aria-label="Message"
+        disabled
+        placeholder="Replies come soon"
+        className="min-w-0 flex-1 bg-transparent px-1 text-[16px] outline-none placeholder:text-content/45"
+      />
+      <button
+        type="button"
+        aria-label="Send"
+        disabled
+        className="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-accent text-white opacity-40"
+      >
+        <ArrowUp className="size-5" />
+      </button>
+    </div>
   );
 }
 

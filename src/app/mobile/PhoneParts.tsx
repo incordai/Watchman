@@ -17,18 +17,18 @@ export function PhoneHeader({
   action?: ReactNode;
 }) {
   return (
-    <header className="flex h-12 shrink-0 items-center gap-1 border-b border-stroke px-2">
+    <header className="flex h-14 shrink-0 items-center gap-2 px-3">
       {onBack ? (
         <button
           type="button"
           aria-label="Back"
           onClick={onBack}
-          className="flex size-10 shrink-0 items-center justify-center rounded-lg text-content/70 active:bg-content/10"
+          className="phone-glass-lite flex size-10 shrink-0 items-center justify-center rounded-xl text-content/80 active:scale-95"
         >
           <ChevronLeft className="size-5" />
         </button>
       ) : (
-        <span className="w-2 shrink-0" />
+        <span className="w-1 shrink-0" />
       )}
       <div className="min-w-0 flex-1">
         <h1 className="truncate text-[16px] font-semibold leading-5">{title}</h1>
@@ -110,15 +110,17 @@ export function PhoneProjectList({
     );
   }
   return (
-    <ul className="divide-y divide-stroke">
+    <ul className="flex flex-col gap-2 px-3 pt-1">
       {projects.map((project) => (
         <li key={project.cwd}>
           <button
             type="button"
             onClick={() => onPick(project)}
-            className="flex w-full items-center gap-3 px-4 py-3 text-left active:bg-content/10"
+            className="phone-glass-lite flex w-full items-center gap-3 rounded-2xl px-4 py-3 text-left active:scale-[0.99]"
           >
-            <Folder className="size-5 shrink-0 text-content/50" />
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-accent/15 text-accent">
+              <Folder className="size-[18px]" />
+            </span>
             <span className="min-w-0 flex-1">
               <span className="block truncate text-[15px] font-medium">
                 {projectName(project.cwd)}

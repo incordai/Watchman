@@ -1,0 +1,171 @@
+/*
+ * The phone app's look, after the owner app (incord-memory-service
+ * assets/owner/owner.html): frosted glass floating over a soft aura. Colours
+ * come from the app's theme tokens, so the phone's light mode works too.
+ * Used by `PhoneApp.tsx` and the pages beside it.
+ */
+
+.phone-shell {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background: var(--color-background-base);
+}
+
+/* Three blurred glows in the accent colour, for the glass to blur over. */
+.phone-aura {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+}
+.phone-aura b {
+  position: absolute;
+  display: block;
+  border-radius: 50%;
+  background: var(--color-accent);
+  filter: blur(64px);
+}
+.phone-aura .a1 { width: 300px; height: 300px; top: -110px; right: -90px; opacity: 0.3; }
+.phone-aura .a2 { width: 260px; height: 260px; bottom: 60px; left: -120px; opacity: 0.16; }
+.phone-aura .a3 { width: 220px; height: 220px; top: 40%; left: 45%; opacity: 0.08; }
+
+.phone-glass {
+  background: linear-gradient(
+    158deg,
+    color-mix(in srgb, var(--color-content) 9%, transparent),
+    color-mix(in srgb, var(--color-content) 2.5%, transparent)
+  );
+  backdrop-filter: blur(20px) saturate(140%);
+  -webkit-backdrop-filter: blur(20px) saturate(140%);
+  border: 1px solid color-mix(in srgb, var(--color-content) 11%, transparent);
+  box-shadow:
+    0 18px 40px -22px rgb(0 0 0 / 0.9),
+    inset 0 1px 0 color-mix(in srgb, var(--color-content) 14%, transparent);
+}
+
+.phone-glass-lite {
+  background: color-mix(in srgb, var(--color-content) 4.5%, transparent);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid color-mix(in srgb, var(--color-content) 9%, transparent);
+}
+
+/* Room under scrolling content for the floating dock or composer. */
+.phone-scroll {
+  padding-bottom: calc(96px + env(safe-area-inset-bottom));
+}
+/* A full-height surface (a terminal) stops above the dock instead. */
+.phone-above-dock {
+  bottom: calc(90px + env(safe-area-inset-bottom));
+}
+
+/* The floating dock and composer: inset from every edge, like the owner app. */
+.phone-dock,
+.phone-composer {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: calc(14px + env(safe-area-inset-bottom));
+  z-index: 30;
+  border-radius: 26px;
+}
+.phone-dock {
+  height: 62px;
+  display: flex;
+  align-items: center;
+  padding: 0 6px;
+}
+/* Summoned from a conversation's menu button, the dock rises over the composer. */
+.phone-dock.summoned {
+  bottom: calc(82px + env(safe-area-inset-bottom));
+  z-index: 42;
+}
+/* Installed on a home screen there is nothing below the app: the bars take the
+   bottom edge and carry the home indicator inside them, as a native bar does. */
+@media (display-mode: standalone) {
+  .phone-dock,
+  .phone-composer {
+    left: 0;
+    right: 0;
+    bottom: 0;
+    border-radius: 26px 26px 0 0;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .phone-dock {
+    height: calc(62px + env(safe-area-inset-bottom));
+  }
+}
+
+.phone-tab {
+  position: relative;
+  flex: 1;
+  height: 48px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  color: color-mix(in srgb, var(--color-content) 62%, transparent);
+  transition: color 0.25s;
+}
+.phone-tab.on {
+  color: var(--color-accent);
+}
+/* The glowing bar over the page you are on. */
+.phone-tab.on::before {
+  content: "";
+  position: absolute;
+  top: -5px;
+  width: 26px;
+  height: 2.5px;
+  border-radius: 99px;
+  background: var(--color-accent);
+  box-shadow: 0 0 14px 2px var(--color-accent);
+}
+
+.phone-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  background: rgb(4 3 6 / 0.5);
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+}
+
+/* A main tab's pages, popped up from the dock. */
+.phone-submenu {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: calc(86px + env(safe-area-inset-bottom));
+  z-index: 41;
+  border-radius: 24px;
+  padding: 8px;
+}
+.phone-dock.summoned ~ .phone-submenu {
+  bottom: calc(154px + env(safe-area-inset-bottom));
+}
+
+.phone-pop {
+  animation: phone-pop 0.28s cubic-bezier(0.2, 0.9, 0.3, 1) both;
+}
+@keyframes phone-pop {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .phone-pop {
+    animation: none;
+  }
+}
