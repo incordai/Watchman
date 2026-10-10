@@ -27,7 +27,9 @@ pub async fn fetch_inbox_media(url: String) -> Result<tauri::ipc::Response, Stri
     Ok(tauri::ipc::Response::new(bytes))
 }
 
-fn fetch_inbox_media_sync(url: &str) -> Result<Vec<u8>, String> {
+/// Also read by a device (`runtime/desk.rs` `github.media`); the host
+/// allow-list is checked on every hop, so a device can't aim it elsewhere.
+pub(crate) fn fetch_inbox_media_sync(url: &str) -> Result<Vec<u8>, String> {
     let mut current = parse_allowed_media_url(url)?;
     let token = if github_auth_host(&current.host) {
         github_auth_token()

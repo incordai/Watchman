@@ -24,7 +24,8 @@ type Args = Record<string, unknown>;
 
 /** A Tauri command carried by an API method. */
 type Route = {
-  method: string;
+  /** Or chosen from the arguments, where one command does two things. */
+  method: string | ((args: Args) => string);
   params?: (args: Args) => unknown;
   /** Tauri answers `null` where the API says `not_found`. */
   missingIsNull?: boolean;
@@ -36,6 +37,18 @@ export class WebUnsupported extends Error {}
 
 const unsupported = (what: string) =>
   new WebUnsupported(`${what} isn't available in the web client yet.`);
+
+/** `{base64}` from the desktop as the ArrayBuffer a window's command returns. */
+const bytesOf = (value: unknown) => {
+  const text = atob(String((value as { base64?: unknown } | null)?.base64 ?? ""));
+  const bytes = new Uint8Array(text.length);
+  for (let index = 0; index < text.length; index++) bytes[index] = text.charCodeAt(index);
+  return bytes.buffer;
+};
+
+/** A `cloud_call` that only reads: a GET, which is what no method and no body is. */
+const isCloudRead = (args: Args) =>
+  args.body == null && (args.method == null || String(args.method).toUpperCase() === "GET");
 
 const managedOnTheDesktop = () => {
   throw "Phones and devices are managed on the computer Watchman runs on.";
@@ -118,16 +131,7 @@ export const ROUTES: Record<string, Route> = {
   read_text_file: { method: "files.read", params: pick("path") },
   read_file_preview: { method: "files.preview", params: pick("path", "maxLines", "startLine") },
   // The window gets the bytes as an ArrayBuffer; over JSON they come as base64.
-  read_binary_file: {
-    method: "files.readBinary",
-    params: pick("path"),
-    result: (value) => {
-      const text = atob(String((value as { base64?: unknown } | null)?.base64 ?? ""));
-      const bytes = new Uint8Array(text.length);
-      for (let index = 0; index < text.length; index++) bytes[index] = text.charCodeAt(index);
-      return bytes.buffer;
-    },
-  },
+  read_binary_file: { method: "files.readBinary", params: pick("path"), result: bytesOf },
   stat_files: { method: "files.stat", params: pick("paths") },
   git_diff_stats: { method: "git.diffStats", params: pick("cwd") },
   git_diff_index: { method: "git.diffIndex", params: pick("cwd") },
@@ -174,6 +178,25 @@ export const ROUTES: Record<string, Route> = {
   },
   fetch_claude_usage: { method: "providers.claudeUsage", params: pick("accountId") },
   cloud_session_status: { method: "cloud.sessionStatus", params: pick("base") },
+  git_github_work_item_details: {
+    method: "github.workItemDetails",
+    params: pick("cwd", "repo", "kind", "number"),
+  },
+  git_github_work_item_thread: {
+    method: "github.workItemThread",
+    params: pick("cwd", "repo", "kind", "number"),
+  },
+  git_github_pr_checks: { method: "github.prChecks", params: pick("cwd", "repo", "number") },
+  fetch_inbox_media: { method: "github.media", params: pick("url"), result: bytesOf },
+  // Reading the cloud account is looking; anything else changes it and needs
+  // full access (`runtime/desk.rs` cloud.get / cloud.call).
+  cloud_call: {
+    method: (args) => (isCloudRead(args) ? "cloud.get" : "cloud.call"),
+    params: (args) =>
+      isCloudRead(args)
+        ? { base: args.base, path: args.path }
+        : { base: args.base, path: args.path, method: args.method ?? null, body: args.body ?? null },
+  },
   // The app's version is the desktop's, whose page this is.
   "plugin:app|version": {
     method: "runtime.status",
@@ -418,7 +441,8 @@ export function createBridge(options: BridgeOptions) {
       options.onUnsupported?.(command);
       throw error instanceof Error ? error.message : error;
     }
-    const answer = await call(route.method, params, route.missingIsNull);
+    const method = typeof route.method === "function" ? route.method(args) : route.method;
+    const answer = await call(method, params, route.missingIsNull);
     return route.result ? route.result(answer) : answer;
   };
 

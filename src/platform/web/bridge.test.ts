@@ -163,6 +163,24 @@ it("asks the desktop where its agents are, and never hands it the tab's paths", 
   expect(onUnsupported).not.toHaveBeenCalled();
 });
 
+it("reads the cloud account as a read, and sends a change as one", async () => {
+  const socket = fakeSocket();
+  const { internals } = createBridge({ connect: () => socket, token: "t" });
+  await flush();
+  socket.open();
+  const base = "https://gateway.example";
+  void internals.invoke("cloud_call", { base, path: "/v1/teams", method: null, body: null });
+  void internals.invoke("cloud_call", { base, path: "/v1/teams", method: "GET", body: null });
+  void internals.invoke("cloud_call", { base, path: "/v1/teams", method: null, body: { name: "x" } });
+  void internals.invoke("cloud_call", { base, path: "/v1/teams/1", method: "DELETE", body: null });
+  expect(socket.sent.map(({ method, params }) => [method, params])).toEqual([
+    ["cloud.get", { base, path: "/v1/teams" }],
+    ["cloud.get", { base, path: "/v1/teams" }],
+    ["cloud.call", { base, path: "/v1/teams", method: null, body: { name: "x" } }],
+    ["cloud.call", { base, path: "/v1/teams/1", method: "DELETE", body: null }],
+  ]);
+});
+
 it("gives the desktop's version as the app's", async () => {
   const socket = fakeSocket();
   const { internals } = createBridge({ connect: () => socket, token: "t" });

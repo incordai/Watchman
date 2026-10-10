@@ -10,7 +10,8 @@
 //! `fetch_claude_usage` and `cloud_session.rs`), so the web client
 //! (`src/platform/web/bridge.ts` ROUTES) gets the window's answers.
 //!
-//! All of them only read. The statuses say whether something is connected
+//! All of them only read, but `cloud.call`, which sends a change to the
+//! desktop's cloud account and needs full access. The statuses say whether something is connected
 //! and where, never a token or key: those stay in the credential store
 //! (`integration_tokens.rs`, `provider_keys.rs`), and Claude's usage is
 //! fetched by the desktop with its own token. The agent paths the window sets
@@ -28,7 +29,7 @@ use tauri::Manager;
 
 use super::actions::app;
 use super::code::outside_data_dir;
-use super::rpc::{method, ErrorCode, Host, Method, NoParams, RpcError};
+use super::rpc::{method, write_method, ErrorCode, Host, Method, NoParams, RpcError};
 use crate::harness::{self, HarnessHost};
 use crate::reminders::Reminder;
 use crate::skills::DiscoveredSkill;
@@ -115,6 +116,36 @@ pub fn all() -> Vec<Method> {
             "cloud.sessionStatus",
             "Whether the desktop is signed in to the gateway at {base}; never the token.",
             cloud_session_status,
+        ),
+        method(
+            "github.workItemDetails",
+            "The body of issue or pull request ({kind}) {number} of GitHub {repo}, from the checkout at {cwd}.",
+            github_work_item_details,
+        ),
+        method(
+            "github.workItemThread",
+            "The comments, reviews and review threads of {kind} {number} of GitHub {repo}, from {cwd}.",
+            github_work_item_thread,
+        ),
+        method(
+            "github.prChecks",
+            "The CI checks of pull request {number} of GitHub {repo}, from {cwd}.",
+            github_pr_checks,
+        ),
+        method(
+            "github.media",
+            "An image or video of an issue or pull request at {url}, from GitHub's own hosts only: {base64}.",
+            github_media,
+        ),
+        method(
+            "cloud.get",
+            "Read {path} from the gateway at {base} as the desktop's signed-in account; the token stays on the desktop.",
+            cloud_get,
+        ),
+        write_method(
+            "cloud.call",
+            "Send {method?} {body?} to {path} on the gateway at {base} as the desktop's signed-in account.",
+            cloud_send,
         ),
     ]
 }
@@ -317,6 +348,119 @@ fn cloud_session_status(
     crate::cloud_session::cloud_session_status(params.base).map_err(failed)
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorkItem {
+    cwd: String,
+    repo: String,
+    kind: String,
+    number: i64,
+}
+
+fn github_work_item_details(
+    _: &dyn Host,
+    params: WorkItem,
+) -> Result<crate::fs::GitHubWorkItemDetails, RpcError> {
+    tauri::async_runtime::block_on(crate::fs::git_github_work_item_details(
+        params.cwd,
+        params.repo,
+        params.kind,
+        params.number,
+    ))
+    .map_err(failed)
+}
+
+fn github_work_item_thread(
+    _: &dyn Host,
+    params: WorkItem,
+) -> Result<crate::fs::GitHubWorkItemThread, RpcError> {
+    tauri::async_runtime::block_on(crate::fs::git_github_work_item_thread(
+        params.cwd,
+        params.repo,
+        params.kind,
+        params.number,
+    ))
+    .map_err(failed)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PullRequest {
+    cwd: String,
+    repo: String,
+    number: i64,
+}
+
+fn github_pr_checks(
+    _: &dyn Host,
+    params: PullRequest,
+) -> Result<crate::fs::GitHubPrChecks, RpcError> {
+    tauri::async_runtime::block_on(crate::fs::git_github_pr_checks(
+        params.cwd,
+        params.repo,
+        params.number,
+    ))
+    .map_err(failed)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MediaUrl {
+    url: String,
+}
+
+#[derive(Serialize)]
+struct Media {
+    base64: String,
+}
+
+fn github_media(_: &dyn Host, params: MediaUrl) -> Result<Media, RpcError> {
+    use base64::Engine as _;
+    let bytes = crate::inbox_media::fetch_inbox_media_sync(&params.url).map_err(failed)?;
+    Ok(Media {
+        base64: base64::engine::general_purpose::STANDARD.encode(bytes),
+    })
+}
+
+// The window's one `cloud_call` is split by what it does: reading the
+// account is looking, as reading a session is; sending a change to it needs
+// full access (`rpc.rs` `dispatch`). Either way the token goes only to the
+// gateway that issued it (`cloud_session.rs` `valid_session`).
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CloudGet {
+    base: String,
+    path: String,
+}
+
+fn cloud_get(
+    host: &dyn Host,
+    params: CloudGet,
+) -> Result<crate::cloud_session::CloudReply, RpcError> {
+    let app = app(host)?.clone();
+    crate::cloud_session::cloud_call(app, params.base, params.path, Some("GET".into()), None)
+        .map_err(failed)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CloudSend {
+    base: String,
+    path: String,
+    method: Option<String>,
+    body: Option<Value>,
+}
+
+fn cloud_send(
+    host: &dyn Host,
+    params: CloudSend,
+) -> Result<crate::cloud_session::CloudReply, RpcError> {
+    let app = app(host)?.clone();
+    crate::cloud_session::cloud_call(app, params.base, params.path, params.method, params.body)
+        .map_err(failed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -377,6 +521,21 @@ mod tests {
         assert_eq!(unknown.unwrap_err().code, ErrorCode::Internal);
         let extra = call(&host, "github.status", json!({ "token": "x" }));
         assert_eq!(extra.unwrap_err().code, ErrorCode::InvalidParams);
+
+        // Reading the cloud account is looking; changing it needs full access,
+        // and a read is only ever a GET.
+        let writes = |name: &str| all().into_iter().find(|m| m.name == name).unwrap().writes;
+        assert!(!writes("cloud.get"));
+        assert!(writes("cloud.call"));
+        let get = json!({ "base": "https://gateway.example", "path": "/v1/teams", "method": "DELETE" });
+        assert_eq!(call(&host, "cloud.get", get).unwrap_err().code, ErrorCode::InvalidParams);
+
+        // Media comes only from GitHub's hosts: anything else is refused before
+        // a request is made, the desktop's own network included.
+        for url in ["http://127.0.0.1:9180/v1/memory", "https://example.com/a.png", "file:///etc/hosts"] {
+            let error = call(&host, "github.media", json!({ "url": url })).unwrap_err();
+            assert_eq!(error.code, ErrorCode::Internal, "{url}");
+        }
     }
 
     #[test]
