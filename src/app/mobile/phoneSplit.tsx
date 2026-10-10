@@ -1,41 +1,68 @@
-import { useState } from "react";
-import { ChevronLeft } from "../../shared/ui/icons";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { isPhoneMode } from "./phoneLayout";
 
 /**
  * A desktop page with a list beside its detail (Inbox, Notes, Automations,
- * Memory) shows one of the two on a phone: the list full width, then the
- * opened item full width with a way back. Desktop layouts are untouched:
- * both classes are empty there. The page's own selection is left alone;
- * this only tracks which half a phone shows. `startOnDetail` opens on the
- * detail instead (Chat opens on the conversation, its history one tap back).
+ * Memory, Chat) shows only the detail on a phone; its list slides in from
+ * the left, opened by the menu button in the page's top bar
+ * (`app/shell/TitleBar.tsx` `OverlayNav`, through `usePhoneListOpener`) and
+ * closed by picking an item or tapping outside it. Desktop layouts are
+ * untouched: both classes are empty there. The page's own selection is left
+ * alone; this only tracks whether the list is out.
+ *
+ * `startOpen`: the list is out on arrival, for a page that has nothing to
+ * show until something is picked.
  */
-export function usePhoneSplit(startOnDetail = false) {
+export function usePhoneSplit(startOpen = false) {
   const phone = isPhoneMode();
-  const [detail, setDetail] = useState(startOnDetail);
-  const showingDetail = phone && detail;
+  const [open, setOpen] = useState(startOpen);
+  const showDetail = () => setOpen(false);
+
+  // The top bar's menu button opens this page's list while it is mounted.
+  useEffect(() => {
+    if (!phone) return;
+    return registerListOpener(() => setOpen(true));
+  }, [phone]);
+
   return {
-    phone,
-    showingDetail,
-    showDetail: () => setDetail(true),
-    showList: () => setDetail(false),
-    /** For the list pane: full width on a phone, hidden behind the detail. */
-    listClass: phone ? (detail ? "hidden" : "phone-list") : "",
-    /** For the detail pane: hidden on a phone until an item is opened. */
-    detailClass: phone && !detail ? "hidden" : "",
+    /** Puts the list away: an item was picked, or a new one started. */
+    showDetail,
+    /** Brings the list out: the open item is gone (deleted, say). */
+    showList: () => setOpen(true),
+    /** For the list pane: a slide-in drawer on a phone, out of sight until opened. */
+    listClass: phone ? (open ? "phone-list-drawer" : "hidden") : "",
+    /** The tap-outside-to-close layer behind the open list. */
+    scrim:
+      phone && open ? (
+        <button type="button" aria-label="Close list" className="phone-drawer-scrim" onClick={showDetail} />
+      ) : null,
   };
 }
 
-/** The way back to the list, above a phone's detail pane. */
-export function PhoneBackBar({ label, onBack }: { label: string; onBack: () => void }) {
-  return (
-    <button
-      type="button"
-      onClick={onBack}
-      className="flex h-10 shrink-0 items-center gap-1 border-b border-stroke px-2 text-[13px] text-content/70 active:bg-content/10"
-    >
-      <ChevronLeft className="size-4" />
-      {label}
-    </button>
-  );
+// The mounted page's "open the list" (one page shows at a time on a phone).
+let opener: (() => void) | null = null;
+const listeners = new Set<() => void>();
+
+function registerListOpener(open: () => void) {
+  opener = open;
+  for (const listener of listeners) listener();
+  return () => {
+    if (opener !== open) return;
+    opener = null;
+    for (const listener of listeners) listener();
+  };
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+const currentOpener = () => opener;
+
+/** The current page's "open the list", or null when it has none. */
+export function usePhoneListOpener(): (() => void) | null {
+  return useSyncExternalStore(subscribe, currentOpener, currentOpener);
 }

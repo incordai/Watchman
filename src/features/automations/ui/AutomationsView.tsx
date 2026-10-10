@@ -140,7 +140,7 @@ import { proxyProjects } from "../../chat/model/chatTarget";
 import { clearError, reasonText, reportError } from "../../notifications/model/errorNotices";
 import { ToggleSwitch } from "./ToggleSwitch";
 import type { HarnessId } from "../../sessions/model/session";
-import { PhoneBackBar, usePhoneSplit } from "../../../app/mobile/phoneSplit";
+import { usePhoneSplit } from "../../../app/mobile/phoneSplit";
 import { isPhoneMode } from "../../../app/mobile/phoneLayout";
 
 type Props = {
@@ -272,8 +272,9 @@ function AutomationsContent({
   const [selectedId, setSelectedId] = useState<string | null>(
     rememberedAutomationId,
   );
-  // A phone shows the list or the opened item, not both (`app/mobile/phoneSplit.tsx`).
-  const split = usePhoneSplit();
+  // A phone shows the automation; the list slides in over it
+  // (`app/mobile/phoneSplit.tsx`), out on arrival when none is open.
+  const split = usePhoneSplit(rememberedAutomationId === null);
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(() => peekAutomations() === null);
   // Failures are said in notification cards, not on this page.
@@ -555,6 +556,7 @@ function AutomationsContent({
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 text-content">
+      {split.scrim}
       <aside className={`flex w-[280px] shrink-0 flex-col border-r border-stroke ${split.listClass}`}>
         <div className="flex h-9 shrink-0 items-center gap-1 border-b border-stroke px-2">
           <label className="relative flex h-7 min-w-0 flex-1 items-center">
@@ -644,10 +646,7 @@ function AutomationsContent({
         </div>
       </aside>
 
-      <main className={`flex min-h-0 min-w-0 flex-1 flex-col ${split.detailClass}`}>
-        {split.showingDetail ? (
-          <PhoneBackBar label="Automations" onBack={split.showList} />
-        ) : null}
+      <main className="flex min-h-0 min-w-0 flex-1 flex-col">
         {builtin ? (
           builtin.kind === "proxy" ? (
             <ProxyEditor

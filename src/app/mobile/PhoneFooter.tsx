@@ -1,5 +1,6 @@
-import { useState, type ComponentType } from "react";
+import { useEffect, useState, type ComponentType } from "react";
 import {
+  Bell,
   Bot,
   Brain,
   Folder,
@@ -17,7 +18,32 @@ import {
   Terminal,
   Zap,
 } from "../../shared/ui/icons";
+import { setNoticeTray } from "./noticeLayer";
 import "./phone.css";
+
+/**
+ * The phone's notifications: every notice that floats over the page on the
+ * desktop renders in here instead (`noticeLayer.ts`), behind the footer's
+ * bell, which counts them. The tray stays mounted while closed, so a notice
+ * is in it the moment it is raised.
+ */
+function useNoticeTray() {
+  const [element, setElement] = useState<HTMLDivElement | null>(null);
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    setNoticeTray(element);
+    if (!element) return;
+    const recount = () => setCount(element.querySelectorAll("[data-notice]").length);
+    recount();
+    const observer = new MutationObserver(recount);
+    observer.observe(element, { childList: true, subtree: true });
+    return () => {
+      observer.disconnect();
+      setNoticeTray(null);
+    };
+  }, [element]);
+  return { ref: setElement, count };
+}
 
 /** The page the app shows, as `App.tsx` decides it (`phoneSurface`). */
 export type PhoneSurface =
@@ -133,44 +159,57 @@ export function PhoneFooter(props: Props) {
 
   const current = groups.find((group) => group.items.some((item) => item.on))?.id ?? "agents";
   const shown = groups.find((group) => group.id === open) ?? null;
+  const tray = useNoticeTray();
+  const trayOpen = open === "alerts";
 
   return (
     <>
+      {shown || trayOpen ? (
+        <button
+          type="button"
+          aria-label="Close menu"
+          className="phone-scrim"
+          onClick={() => setOpen(null)}
+        />
+      ) : null}
+      <section
+        aria-label="Notifications"
+        hidden={!trayOpen}
+        className="phone-submenu phone-glass phone-pop"
+      >
+        <div className="px-3 pt-1 pb-2 text-[10px] tracking-[0.24em] text-content/50">
+          NOTIFICATIONS
+        </div>
+        <div ref={tray.ref} className="phone-tray flex max-h-[60vh] flex-col gap-2 overflow-y-auto overscroll-contain" />
+        {tray.count === 0 ? (
+          <p className="px-3 pb-2 text-[13px] text-content/50">Nothing new.</p>
+        ) : null}
+      </section>
       {shown ? (
-        <>
-          <button
-            type="button"
-            aria-label="Close menu"
-            className="phone-scrim"
-            onClick={() => setOpen(null)}
-          />
-          <div role="menu" aria-label={shown.label} className="phone-submenu phone-glass phone-pop">
-            <div className="px-3 pt-1 pb-2 text-[10px] tracking-[0.24em] text-content/50">
-              {shown.label.toUpperCase()}
-            </div>
-            <div className="grid grid-cols-2 gap-1.5">
-              {shown.items.map(({ label, icon: Icon, on, badge, run }) => (
-                <button
-                  key={label}
-                  type="button"
-                  role="menuitem"
-                  aria-current={on ? "page" : undefined}
-                  onClick={() => {
-                    setOpen(null);
-                    run();
-                  }}
-                  className={`relative flex items-center gap-2.5 rounded-2xl px-3 py-2.5 text-left text-[14px] active:scale-[0.98] ${
-                    on ? "bg-accent/15 text-accent" : "phone-glass-lite"
-                  }`}
-                >
-                  <Icon className="size-[18px] shrink-0" />
-                  <span className="truncate">{label}</span>
-                  {badge ? <span className="absolute top-2 right-2 size-2 rounded-full bg-accent" /> : null}
-                </button>
-              ))}
-            </div>
-          </div>
-        </>
+        // A tab's entries rise over the footer as round icons with their
+        // names, the footer's own look, not a panel of boxes.
+        <div role="menu" aria-label={shown.label} className="phone-orbit">
+          {shown.items.map(({ label, icon: Icon, on, badge, run }, index) => (
+            <button
+              key={label}
+              type="button"
+              role="menuitem"
+              aria-current={on ? "page" : undefined}
+              onClick={() => {
+                setOpen(null);
+                run();
+              }}
+              style={{ animationDelay: `${index * 35}ms` }}
+              className={`phone-orbit-item phone-pop ${on ? "on" : ""}`}
+            >
+              <span className="phone-orbit-icon phone-glass">
+                <Icon className="size-[22px]" />
+                {badge ? <span className="absolute top-1.5 right-1.5 size-2 rounded-full bg-accent" /> : null}
+              </span>
+              <span className="phone-orbit-label">{label}</span>
+            </button>
+          ))}
+        </div>
       ) : null}
       <nav aria-label="Watchman" className="phone-footer phone-glass">
         {groups.map(({ id, label, icon: Icon, items }) => (
@@ -190,6 +229,23 @@ export function PhoneFooter(props: Props) {
             {label.toUpperCase()}
           </button>
         ))}
+        <button
+          type="button"
+          aria-label={tray.count ? `Notifications (${tray.count})` : "Notifications"}
+          aria-expanded={trayOpen}
+          onClick={() => setOpen((was) => (was === "alerts" ? null : "alerts"))}
+          className={`phone-tab ${trayOpen ? "on" : ""}`}
+        >
+          <span className="relative">
+            <Bell className="size-[22px]" />
+            {tray.count ? (
+              <span className="absolute -top-1.5 -right-2.5 grid h-4 min-w-4 place-items-center rounded-full bg-red-500 px-1 text-[9px] font-semibold tracking-normal text-white tabular-nums">
+                {tray.count}
+              </span>
+            ) : null}
+          </span>
+          ALERTS
+        </button>
       </nav>
     </>
   );

@@ -48,7 +48,7 @@ import { readReplyAloud } from "../../voice/model/readAloud";
 import type { ChatTarget } from "../model/chatTarget";
 import { ChatSidebar, type SidebarChat } from "./ChatSidebar";
 import { ChatTargetChip, ChatTargetMenu } from "./ChatTarget";
-import { PhoneBackBar, usePhoneSplit } from "../../../app/mobile/phoneSplit";
+import { usePhoneSplit } from "../../../app/mobile/phoneSplit";
 
 /*
  * Chat answers come from a model provider's CLI run one-shot and isolated —
@@ -79,9 +79,9 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
   const commit = (change: (current: ChatState) => ChatState): string | null => store.save(change(store.load()));
   const errorKey = (thing: string) => `${scope.errorKey}:${thing}`;
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
-  // A phone shows the history or the conversation, not both; it opens on the
-  // conversation (`app/mobile/phoneSplit.tsx`).
-  const split = usePhoneSplit(true);
+  // A phone shows the conversation; the history slides in over it from the
+  // top bar's menu button (`app/mobile/phoneSplit.tsx`).
+  const split = usePhoneSplit();
   const [memoryChats, setMemoryChats] = useState<MemoryChat[]>([]);
   const [busy, setBusy] = useState(false);
   /** The last save to memory failed: the turns it left unsaved can be saved again. */
@@ -433,6 +433,7 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1">
+      {split.scrim}
       <ChatSidebar
         className={split.listClass}
         showWorkspaces={scope.chatWindow}
@@ -462,8 +463,6 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
         onDeleteChat={deleteChat}
       />
 
-      <div className={`flex min-h-0 min-w-0 flex-1 flex-col ${split.detailClass}`}>
-      {split.showingDetail ? <PhoneBackBar label="Chats" onBack={split.showList} /> : null}
       {scope.chatWindow && target?.kind === "proxy" ? (
         <section className="flex min-h-0 min-w-0 flex-1 flex-col" aria-label="Conversation with the proxy">
           <ProxyChat
@@ -560,7 +559,6 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
           />
         </div>
       </section>
-      </div>
 
       {confirm ? (
         <ConfirmDialog

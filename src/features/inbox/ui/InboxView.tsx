@@ -47,7 +47,7 @@ import { Popover } from "../../../shared/ui/Popover";
 import { IconButton, OverlayNav } from "../../../app/shell/TitleBar";
 import { WindowControls } from "../../../app/shell/WindowControls";
 import { useDragResize } from "../../../shared/hooks/useDragResize";
-import { PhoneBackBar, usePhoneSplit } from "../../../app/mobile/phoneSplit";
+import { usePhoneSplit } from "../../../app/mobile/phoneSplit";
 import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll";
 import { useTabGroupLogos } from "../../projects/hooks/useTabGroupLogos";
 import {
@@ -430,8 +430,9 @@ export function InboxView({
   );
   const [refresh, setRefresh] = useState(0);
   const targetSelectionKey = target ? linkedWorkItemInboxKey(target) : null;
-  // A phone shows the list or the opened item, not both (`app/mobile/phoneSplit.tsx`).
-  const split = usePhoneSplit();
+  // A phone shows the item; the list slides in over it (`app/mobile/phoneSplit.tsx`),
+  // out on arrival when nothing is picked yet.
+  const split = usePhoneSplit(!targetSelectionKey);
   const [selectedKey, setSelectedKey] = useState<string | null>(
     targetSelectionKey,
   );
@@ -1149,11 +1150,8 @@ export function InboxView({
       </div>
 
       <div className="flex min-h-0 min-w-0 flex-1">
+        {split.scrim}
         {list}
-        <div className={`flex min-h-0 min-w-0 flex-1 flex-col ${split.detailClass}`}>
-        {split.showingDetail ? (
-          <PhoneBackBar label="Inbox" onBack={split.showList} />
-        ) : null}
         <div className="relative flex min-h-0 min-w-0 flex-1">
           <div className="min-h-0 min-w-0 flex-1">
             <InboxDetailBody
@@ -1182,7 +1180,6 @@ export function InboxView({
               onClose={() => setDiscussionOpen(false)}
             />
           ) : null}
-        </div>
         </div>
       </div>
       {filtersPortal}

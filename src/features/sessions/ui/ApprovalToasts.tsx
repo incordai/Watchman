@@ -7,6 +7,7 @@ import { useProjectNotificationPreferences } from "../../notifications/hooks/use
 import type { ApprovalDecision } from "../../../integrations/harness";
 import type { PendingApprovalNotice } from "../../notifications/model/approvalToast";
 import { LAYER } from "../../../shared/lib/layers";
+import { useNoticeLayer } from "../../../app/mobile/noticeLayer";
 import {
   HARNESS_TITLE,
   sessionDisplayTitle,
@@ -34,7 +35,9 @@ export function ApprovalToasts({
   topOffset = 12,
 }: Props) {
   useProjectNotificationPreferences();
-  if (notices.length === 0) return null;
+  // Over the page on the desktop, in the footer's tray on a phone.
+  const layer = useNoticeLayer();
+  if (notices.length === 0 || !layer) return null;
 
   return createPortal(
     <div
@@ -51,7 +54,7 @@ export function ApprovalToasts({
         />
       ))}
     </div>,
-    document.body,
+    layer,
   );
 }
 
@@ -95,6 +98,7 @@ function ApprovalToastCard({
 
   return (
     <article
+      data-notice
       className="approval-toast pointer-events-auto overflow-hidden rounded-xl border border-content/20 border-dashed bg-content/10 shadow-xl backdrop-blur-xl"
       role="status"
     >

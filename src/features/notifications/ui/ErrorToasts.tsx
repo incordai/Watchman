@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { LAYER } from "../../../shared/lib/layers";
+import { useNoticeLayer } from "../../../app/mobile/noticeLayer";
 import { AlertCircle, X } from "../../../shared/ui/icons";
 import {
   dismissError,
@@ -16,28 +17,31 @@ const MAX_SHOWN = 4;
  * Every error the app's pages hit, as notification cards in the bottom-left
  * corner — the approvals and reminders hold the top-right, Incord's decision
  * cards the bottom-right. A card goes by itself once the failing thing works.
+ * On a phone they sit in the footer's notifications tray (`noticeLayer.ts`).
  */
 export function ErrorToasts() {
   const notices = useSyncExternalStore(subscribeErrorNotices, loadErrorNotices, loadErrorNotices);
-  if (notices.length === 0) return null;
+  const layer = useNoticeLayer();
+  if (notices.length === 0 || !layer) return null;
 
   return createPortal(
     <div
       aria-live="polite"
       style={{ zIndex: LAYER.toast }}
-      className="phone-above-footer pointer-events-none fixed bottom-3 left-3 flex w-[min(360px,calc(100vw-24px))] flex-col-reverse gap-2"
+      className="pointer-events-none fixed bottom-3 left-3 flex w-[min(360px,calc(100vw-24px))] flex-col-reverse gap-2"
     >
       {notices.slice(0, MAX_SHOWN).map((notice) => (
         <ErrorToast key={notice.key} notice={notice} />
       ))}
     </div>,
-    document.body,
+    layer,
   );
 }
 
 function ErrorToast({ notice }: { notice: ErrorNotice }) {
   return (
     <article
+      data-notice
       role="alert"
       className="approval-toast pointer-events-auto overflow-hidden rounded-xl border border-red-400/25 bg-background-base/95 shadow-xl backdrop-blur-xl"
     >

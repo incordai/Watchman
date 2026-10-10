@@ -10,7 +10,7 @@ import {
   storedDeviceToken,
   takeSignInMessage,
 } from "./deviceToken";
-import { markWebClient, requestSignIn } from "./mode";
+import { markWebClient, reportUnsupported, requestSignIn } from "./mode";
 
 /** Where `@tauri-apps/api` looks for the IPC. */
 const tauriGlobals = window as unknown as {
@@ -40,47 +40,6 @@ function element<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
-/** The card listing what this page tried that the web client can't do yet. */
-function unsupportedCard() {
-  const seen = new Set<string>();
-  let card: HTMLDivElement | null = null;
-  let list: HTMLDivElement | null = null;
-  return (command: string) => {
-    if (seen.has(command)) return;
-    seen.add(command);
-    if (!card || !list) {
-      card = element(
-        "div",
-        // Clear of a phone's home bar and footer menu, and never wider than its screen.
-        "position:fixed;right:12px;bottom:calc(76px + env(safe-area-inset-bottom));" +
-          "z-index:2147483646;max-width:min(340px,calc(100vw - 24px));max-height:40vh;" +
-          "overflow:auto;padding:12px 14px;border-radius:10px;background:#2a1f12;border:1px solid #7a5a20;" +
-          "color:#f3e2c0;font:12px system-ui,sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.4)",
-      );
-      card.id = "watchman-web-unsupported";
-      const close = element(
-        "button",
-        "float:right;border:0;background:none;color:inherit;cursor:pointer;font-size:14px",
-        "×",
-      );
-      close.addEventListener("click", () => card?.remove());
-      list = element("div", "margin-top:6px;font-family:ui-monospace,monospace;line-height:1.5");
-      card.append(
-        close,
-        element("strong", "", "Not in the web client yet"),
-        element(
-          "div",
-          "color:#cdb68a;margin-top:2px",
-          "These need the desktop app; nothing was done for them.",
-        ),
-        list,
-      );
-      document.body.append(card);
-    }
-    list.append(element("div", "", command));
-  };
-}
-
 function showDisconnected(reason: string) {
   const banner = element(
     "div",
@@ -100,7 +59,8 @@ if (!tauriGlobals.__TAURI_INTERNALS__) {
   const bridge = createBridge({
     connect: () => new WebSocket(`${scheme}://${location.host}/`) as unknown as SocketLike,
     token: known ?? askForToken(),
-    onUnsupported: unsupportedCard(),
+    // Listed by `app/web/WebUnsupportedNotice.tsx` once the app is up.
+    onUnsupported: reportUnsupported,
     onUnauthorized: () => {
       if (refused) return;
       refused = true;

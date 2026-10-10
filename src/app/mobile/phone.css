@@ -24,11 +24,6 @@ html.is-phone #root {
     inset 0 1px 0 color-mix(in srgb, var(--color-content) 14%, transparent);
 }
 
-.phone-glass-lite {
-  background: color-mix(in srgb, var(--color-content) 4.5%, transparent);
-  border: 1px solid color-mix(in srgb, var(--color-content) 9%, transparent);
-}
-
 /* The footer menu: the bottom of the app's column, home indicator inside it. */
 .phone-footer {
   position: relative;
@@ -79,7 +74,57 @@ html.is-phone #root {
   -webkit-backdrop-filter: blur(3px);
 }
 
-/* A main tab's entries, popped up from the footer. */
+/* A main tab's entries (`PhoneFooter.tsx`): round glass icons with their names,
+   risen over the footer in a row, the footer's own look. */
+.phone-orbit {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: calc(78px + env(safe-area-inset-bottom));
+  z-index: 41;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 14px 18px;
+  padding: 0 16px;
+  pointer-events: none;
+}
+.phone-orbit-item {
+  display: flex;
+  width: 76px;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  pointer-events: auto;
+  color: var(--color-content);
+}
+.phone-orbit-icon {
+  position: relative;
+  display: grid;
+  width: 58px;
+  height: 58px;
+  place-items: center;
+  border-radius: 9999px;
+  transition: transform 0.15s;
+}
+.phone-orbit-item:active .phone-orbit-icon {
+  transform: scale(0.94);
+}
+.phone-orbit-item.on {
+  color: var(--color-accent);
+}
+.phone-orbit-item.on .phone-orbit-icon {
+  border-color: var(--color-accent);
+  box-shadow: 0 0 18px -4px var(--color-accent);
+}
+.phone-orbit-label {
+  font-size: 12px;
+  line-height: 1.2;
+  text-align: center;
+  text-shadow: 0 1px 6px rgb(0 0 0 / 0.8);
+}
+
+/* The notifications tray, popped up from the footer. */
 .phone-submenu {
   position: fixed;
   left: 12px;
@@ -143,33 +188,39 @@ html.is-phone #root {
   -webkit-backdrop-filter: blur(2px);
 }
 
-/* A page's list pane on a phone (`phoneSplit.tsx`): the whole width, over
-   whatever width the desktop's drag-resize set inline. */
-.phone-list {
-  width: 100% !important;
-  max-width: 100%;
-  flex: 1 1 auto;
-  border-right-width: 0 !important;
+/* A page's list on a phone (`phoneSplit.tsx`), slid in over the page from the
+   left like the sidebar drawer, at a phone's width over whatever width the
+   desktop's drag-resize set inline. */
+.phone-list-drawer {
+  position: fixed;
+  inset: 0 auto 0 0;
+  z-index: 50;
+  width: min(86vw, 340px) !important;
+  max-width: 86vw;
+  height: auto !important;
+  padding-top: env(safe-area-inset-top);
+  background: var(--color-background-base);
+  box-shadow: 0 0 40px rgb(0 0 0 / 0.5);
+  animation: phone-drawer-in 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
-.phone-list [role="separator"][aria-orientation="vertical"] {
+.phone-list-drawer [role="separator"][aria-orientation="vertical"] {
   display: none;
 }
 
-/* Floating cards on a phone: the bottom stacks (`ErrorToasts.tsx`,
-   `IncordCardToasts.tsx`) sit above the footer menu instead of over it, as
-   the bridge's own card does (`platform/web/install.ts`); the reminders
-   panel (`ReminderNotices.tsx`) sits under the page's top bar, clear of its
-   back and menu buttons. */
-html.is-phone .phone-above-footer {
-  bottom: calc(76px + env(safe-area-inset-bottom));
-}
-html.is-phone .phone-below-topbar {
-  top: calc(48px + env(safe-area-inset-top));
+/* The notifications tray (`PhoneFooter.tsx`): the notices that float over the
+   page on the desktop (`noticeLayer.ts`) sit in it as a plain list, their
+   corner positions and fixed widths dropped. */
+.phone-tray > * {
+  position: static;
+  width: auto;
+  max-width: none;
+  pointer-events: auto;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .phone-pop,
-  .phone-drawer {
+  .phone-drawer,
+  .phone-list-drawer {
     animation: none;
   }
 }

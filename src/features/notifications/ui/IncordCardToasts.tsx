@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { Brain } from "../../../shared/ui/icons";
 import { LAYER } from "../../../shared/lib/layers";
+import { useNoticeLayer } from "../../../app/mobile/noticeLayer";
 import { ENGINE_API } from "../../../config/engineApi";
 import { MEMORY_ENGINE_ORIGIN } from "../../memory/model/memoryEngine";
 import {
@@ -73,13 +74,15 @@ export function IncordCardToasts() {
   useEffect(() => {
     for (const card of visible.slice(0, 3)) void readCardAloud(card).catch(() => undefined);
   }, [shownTokens]);
-  if (!active || visible.length === 0) return null;
+  // Over the page on the desktop, in the footer's tray on a phone.
+  const layer = useNoticeLayer();
+  if (!active || visible.length === 0 || !layer) return null;
 
   return createPortal(
     <div
       aria-live="polite"
       style={{ zIndex: LAYER.toast }}
-      className="phone-above-footer pointer-events-none fixed right-3 bottom-3 flex w-[min(360px,calc(100vw-24px))] flex-col gap-2"
+      className="pointer-events-none fixed right-3 bottom-3 flex w-[min(360px,calc(100vw-24px))] flex-col gap-2"
     >
       {visible.slice(0, 3).map((card) => (
         <CardToast
@@ -92,7 +95,7 @@ export function IncordCardToasts() {
         />
       ))}
     </div>,
-    document.body,
+    layer,
   );
 }
 
@@ -122,6 +125,7 @@ function CardToast({ card, onDone }: { card: OwnerCard; onDone: () => void }) {
 
   return (
     <article
+      data-notice
       className="approval-toast pointer-events-auto overflow-hidden rounded-xl border border-content/20 border-dashed bg-content/10 shadow-xl backdrop-blur-xl"
       role="status"
     >

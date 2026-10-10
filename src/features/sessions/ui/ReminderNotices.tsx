@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { LAYER } from "../../../shared/lib/layers";
+import { useNoticeLayer } from "../../../app/mobile/noticeLayer";
 import {
   loadNotificationsEnabled,
   NOTIFICATIONS_CHANGE_EVENT,
@@ -67,15 +68,18 @@ export function ReminderNotices({
       onHeightChange(0);
     };
   }, [visible, onHeightChange]);
-  if (!visible) return null;
+  // Over the page on the desktop, in the footer's tray on a phone.
+  const layer = useNoticeLayer();
+  if (!visible || !layer) return null;
 
   return createPortal(
     <>
       <section
+        data-notice
         ref={panelRef}
         aria-label="Due reminders"
         style={{ zIndex: LAYER.popover - 1 }}
-        className="phone-below-topbar fixed top-3 right-3 w-[min(320px,calc(100vw-24px))] overflow-hidden rounded-xl border border-content/15 bg-background-base/95 text-content shadow-xl backdrop-blur-xl"
+        className="fixed top-3 right-3 w-[min(320px,calc(100vw-24px))] overflow-hidden rounded-xl border border-content/15 bg-background-base/95 text-content shadow-xl backdrop-blur-xl"
       >
         <div className="flex items-center gap-2 border-b border-stroke px-3 py-2.5">
           <Clock className="size-3.5 text-amber-400" strokeWidth={1.75} />
@@ -173,6 +177,6 @@ export function ReminderNotices({
         />
       ) : null}
     </>,
-    document.body,
+    layer,
   );
 }

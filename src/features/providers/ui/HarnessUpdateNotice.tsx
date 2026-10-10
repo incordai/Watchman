@@ -15,6 +15,7 @@ import {
 } from "../../../integrations/harness/providers/opencode/opencodeProtocol";
 import { refreshHarnessCatalogs } from "../../../integrations/harness/core/registry";
 import { LAYER } from "../../../shared/lib/layers";
+import { useNoticeLayer } from "../../../app/mobile/noticeLayer";
 import { Check, Loader, X } from "../../../shared/ui/icons";
 import { isPickerProviderVisible } from "../../sessions/model/models";
 import {
@@ -138,7 +139,9 @@ export function HarnessUpdateNotice({
       onHeightChange(0);
     };
   }, [visible, onHeightChange]);
-  if (!visible) return null;
+  // Over the page on the desktop, in the footer's tray on a phone.
+  const layer = useNoticeLayer();
+  if (!visible || !layer) return null;
 
   const stateOf = (harness: HarnessId): RowState =>
     rows[harness] ?? { status: "idle" };
@@ -172,6 +175,7 @@ export function HarnessUpdateNotice({
 
   return createPortal(
     <section
+      data-notice
       ref={panelRef}
       aria-label="Harness updates"
       role="status"
@@ -222,7 +226,7 @@ export function HarnessUpdateNotice({
         </p>
       </div>
     </section>,
-    document.body,
+    layer,
   );
 }
 

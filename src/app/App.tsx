@@ -284,6 +284,7 @@ import { usesProxyReview } from "../features/memory/model/proxyReview";
 import { readApprovalAloud, readReplyAloud } from "../features/voice/model/readAloud";
 import { IncordCardToasts } from "../features/notifications/ui/IncordCardToasts";
 import { ErrorToasts } from "../features/notifications/ui/ErrorToasts";
+import { WebUnsupportedNotice } from "./web/WebUnsupportedNotice";
 import {
   appendPreparingHandoff,
   buildDeterministicHandoff,
@@ -11934,6 +11935,7 @@ function Workspace({
           />
           <IncordCardToasts />
           <ErrorToasts />
+          <WebUnsupportedNotice />
           <ReminderNotices
             reminders={sessionReminders.due}
             error={sessionReminders.error}

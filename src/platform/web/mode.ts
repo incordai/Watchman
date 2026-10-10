@@ -55,9 +55,33 @@ export function signInRequest(): SignIn | null {
   return pendingSignIn;
 }
 
+// Commands the page called that the web client can't carry (`install.ts`
+// reports them from the bridge), in the order first seen. Shown by
+// `app/web/WebUnsupportedNotice.tsx`.
+let unsupported: readonly string[] = [];
+const unsupportedListeners = new Set<() => void>();
+
+export function reportUnsupported(command: string) {
+  if (unsupported.includes(command)) return;
+  unsupported = [...unsupported, command];
+  for (const listener of unsupportedListeners) listener();
+}
+
+export function unsupportedCommands(): readonly string[] {
+  return unsupported;
+}
+
+export function subscribeUnsupported(listener: () => void) {
+  unsupportedListeners.add(listener);
+  return () => {
+    unsupportedListeners.delete(listener);
+  };
+}
+
 /** Tests only: back to the desktop window's state. */
 export function resetWebMode() {
   webClient = false;
   pendingSignIn = null;
   signedIn = Promise.resolve();
+  unsupported = [];
 }

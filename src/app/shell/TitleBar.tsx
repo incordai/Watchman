@@ -4,6 +4,7 @@ import {
   ChevronRight,
   DashboardSquare,
   Inbox,
+  Menu,
   PanelLeft,
   Plus,
   Search,
@@ -40,6 +41,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { TerminalSpinner } from "../../features/sessions/ui/TerminalSpinner";
 import { WindowControls } from "./WindowControls";
 import { isPhoneMode } from "../mobile/phoneLayout";
+import { usePhoneListOpener } from "../mobile/phoneSplit";
 import { IS_MAC, IS_WIN, MOD, SHIFT } from "../../platform/tauri/platform";
 import type { RecentProject } from "../../features/projects/model/recents";
 import { ExplorerMenu, type ExplorerMenuItem } from "../../features/files/ui/ExplorerMenu";
@@ -571,7 +573,11 @@ export function TabVisitNav({
   );
 }
 
-/** Back + rail toggle for overlay surfaces when the project rail is closed. */
+/**
+ * Back + rail toggle for overlay surfaces when the project rail is closed.
+ * On a phone neither: the footer menu goes between pages, and the page's own
+ * list slides in from the menu button here instead (`app/mobile/phoneSplit.tsx`).
+ */
 export function OverlayNav({
   onBack,
   onToggleSidebar,
@@ -579,9 +585,17 @@ export function OverlayNav({
   onBack?: () => void;
   onToggleSidebar?: () => void;
 }) {
-  // On a phone the footer menu opens the sidebar's contents; only Back stays.
-  const sidebarToggle = onToggleSidebar && !isPhoneMode() ? onToggleSidebar : undefined;
-  if (!onBack && !sidebarToggle) return null;
+  const openPhoneList = usePhoneListOpener();
+  if (isPhoneMode()) {
+    return openPhoneList ? (
+      <div className="flex shrink-0 items-center px-1.5">
+        <IconButton label="Show the list" onClick={openPhoneList}>
+          <Menu className="size-4" strokeWidth={1.75} />
+        </IconButton>
+      </div>
+    ) : null;
+  }
+  if (!onBack && !onToggleSidebar) return null;
   return (
     <div className="flex shrink-0 items-center px-1.5">
       {onBack ? (
@@ -589,7 +603,7 @@ export function OverlayNav({
           <ChevronLeft className="size-3.5" strokeWidth={1.75} />
         </IconButton>
       ) : null}
-      {sidebarToggle ? (
+      {onToggleSidebar ? (
         <IconButton
           label={`Toggle Sidebar (${MOD}B)`}
           onClick={onToggleSidebar}

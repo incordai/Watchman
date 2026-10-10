@@ -17,7 +17,7 @@ import { SearchableProjectPicker } from "../../projects/ui/SearchableProjectPick
 import { OverlayNav } from "../../../app/shell/TitleBar";
 import { WindowControls } from "../../../app/shell/WindowControls";
 import { useDragResize } from "../../../shared/hooks/useDragResize";
-import { PhoneBackBar, usePhoneSplit } from "../../../app/mobile/phoneSplit";
+import { usePhoneSplit } from "../../../app/mobile/phoneSplit";
 import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll";
 import { useTabGroupLogos } from "../../projects/hooks/useTabGroupLogos";
 import { formatRelativeTime } from "../../inbox/model/githubTasks";
@@ -127,8 +127,9 @@ export function NotesView({
     );
   });
   const [creating, setCreating] = useState(false);
-  // A phone shows the list or the open note, not both (`app/mobile/phoneSplit.tsx`).
-  const split = usePhoneSplit();
+  // A phone shows the note; the list slides in over it (`app/mobile/phoneSplit.tsx`),
+  // out on arrival when no note is open.
+  const split = usePhoneSplit(selectedId === null);
   const logos = useTabGroupLogos();
   const [groupMascots] = useState(loadTabGroupMascots);
   const [groupColors] = useState(loadTabGroupColors);
@@ -355,20 +356,16 @@ export function NotesView({
         {IS_MAC ? null : <WindowControls />}
       </div>
       <div className="flex min-h-0 min-w-0 flex-1">
+        {split.scrim}
         {list}
-        <div className={`flex min-h-0 min-w-0 flex-1 flex-col ${split.detailClass}`}>
-          {split.showingDetail ? (
-            <PhoneBackBar label="Notes" onBack={split.showList} />
-          ) : null}
-          <NoteDetail
-            note={selected}
-            recents={recents}
-            activeCwd={cwd}
-            onSaved={onSaved}
-            onDelete={onDelete}
-            onAddToChat={onAddToChat}
-          />
-        </div>
+        <NoteDetail
+          note={selected}
+          recents={recents}
+          activeCwd={cwd}
+          onSaved={onSaved}
+          onDelete={onDelete}
+          onAddToChat={onAddToChat}
+        />
       </div>
     </div>
   );
