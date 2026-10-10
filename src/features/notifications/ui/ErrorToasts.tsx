@@ -25,7 +25,7 @@ export function ErrorToasts() {
     <div
       aria-live="polite"
       style={{ zIndex: LAYER.toast }}
-      className="pointer-events-none fixed bottom-3 left-3 flex w-[min(360px,calc(100vw-24px))] flex-col-reverse gap-2"
+      className="phone-above-footer pointer-events-none fixed bottom-3 left-3 flex w-[min(360px,calc(100vw-24px))] flex-col-reverse gap-2"
     >
       {notices.slice(0, MAX_SHOWN).map((notice) => (
         <ErrorToast key={notice.key} notice={notice} />

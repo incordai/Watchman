@@ -155,6 +155,18 @@ html.is-phone #root {
   display: none;
 }
 
+/* Floating cards on a phone: the bottom stacks (`ErrorToasts.tsx`,
+   `IncordCardToasts.tsx`) sit above the footer menu instead of over it, as
+   the bridge's own card does (`platform/web/install.ts`); the reminders
+   panel (`ReminderNotices.tsx`) sits under the page's top bar, clear of its
+   back and menu buttons. */
+html.is-phone .phone-above-footer {
+  bottom: calc(76px + env(safe-area-inset-bottom));
+}
+html.is-phone .phone-below-topbar {
+  top: calc(48px + env(safe-area-inset-top));
+}
+
 @media (prefers-reduced-motion: reduce) {
   .phone-pop,
   .phone-drawer {

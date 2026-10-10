@@ -141,6 +141,7 @@ import { clearError, reasonText, reportError } from "../../notifications/model/e
 import { ToggleSwitch } from "./ToggleSwitch";
 import type { HarnessId } from "../../sessions/model/session";
 import { PhoneBackBar, usePhoneSplit } from "../../../app/mobile/phoneSplit";
+import { isPhoneMode } from "../../../app/mobile/phoneLayout";
 
 type Props = {
   besideRail?: boolean;
@@ -1378,14 +1379,16 @@ function AutomationEditor({
       <div className="relative w-full shrink-0 border-b border-stroke">
         <div className="mx-auto flex w-full max-w-5xl flex-col gap-2.5 px-8 pt-5">
           <header className="flex flex-col gap-2.5">
-            <div className="flex items-start gap-6">
+            {/* Wraps when narrow (a phone): the name on its own line, the actions under it. */}
+            <div className="flex flex-wrap items-start gap-x-6 gap-y-2">
               <input
-                autoFocus
+                // A phone would raise its keyboard over the page on every open.
+                autoFocus={!isPhoneMode()}
                 aria-label="Automation name"
                 value={draft.name}
                 onChange={(event) => update("name", event.target.value)}
                 placeholder="Untitled"
-                className="min-w-0 flex-1 bg-transparent text-[20px] font-semibold leading-tight text-content outline-none placeholder:text-content/35"
+                className="min-w-[min(100%,16rem)] flex-1 bg-transparent text-[20px] font-semibold leading-tight text-content outline-none placeholder:text-content/35"
               />
               <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
                 {!draft.id || dirty ? (

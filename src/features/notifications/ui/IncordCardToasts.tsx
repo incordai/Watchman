@@ -79,7 +79,7 @@ export function IncordCardToasts() {
     <div
       aria-live="polite"
       style={{ zIndex: LAYER.toast }}
-      className="pointer-events-none fixed right-3 bottom-3 flex w-[min(360px,calc(100vw-24px))] flex-col gap-2"
+      className="phone-above-footer pointer-events-none fixed right-3 bottom-3 flex w-[min(360px,calc(100vw-24px))] flex-col gap-2"
     >
       {visible.slice(0, 3).map((card) => (
         <CardToast
