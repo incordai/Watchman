@@ -1,17 +1,22 @@
 //! What a device asks about the desktop it reaches: its home folder, which
 //! agent programs are installed there, the project's skills, reminders, a
-//! saved orchestration run, and whether each integration is connected. Each
-//! method calls the code the window's own command calls (`lib.rs` `home_dir`,
-//! `harness.rs` `harness_resolve_*`, `skills.rs` `list_skills`,
-//! `reminders.rs` `reminder_list`, `control.rs` `control_load`, and the
-//! `*_status` commands of `linear.rs`, `jira.rs`, `gitlab.rs` and
-//! `azure_devops.rs`), so the web client (`src/platform/web/bridge.ts`
-//! ROUTES) gets the window's answers.
+//! saved orchestration run, whether each integration and provider account is
+//! connected, and GitHub's issues. Each method calls the code the window's
+//! own command calls (`lib.rs` `home_dir`, `harness.rs` `harness_resolve_*`,
+//! `skills.rs` `list_skills`, `reminders.rs` `reminder_list`, `control.rs`
+//! `control_load`, the `*_status` commands of `linear.rs`, `jira.rs`,
+//! `gitlab.rs` and `azure_devops.rs`, `fs.rs` `git_github_*`,
+//! `provider_keys.rs`, `account_identity.rs`, `rate_limits.rs`
+//! `fetch_claude_usage` and `cloud_session.rs`), so the web client
+//! (`src/platform/web/bridge.ts` ROUTES) gets the window's answers.
 //!
-//! All of them only read. The integration statuses say whether one is
-//! connected and where, never its token, which stays in the credential store
-//! (`integration_tokens.rs`). The agent paths the window sets at start are
-//! read here, never set: a device's own settings don't steer the desktop.
+//! All of them only read. The statuses say whether something is connected
+//! and where, never a token or key: those stay in the credential store
+//! (`integration_tokens.rs`, `provider_keys.rs`), and Claude's usage is
+//! fetched by the desktop with its own token. The agent paths the window sets
+//! at start are read here, never set: a device's own settings don't steer the
+//! desktop. Starting an agent program (`harness_spawn`, `harness_exec`) is not
+//! here: the window names the program to run, which a device must not.
 //!
 //! Registered with the others in `runtime/mod.rs` `launch`.
 
@@ -80,6 +85,36 @@ pub fn all() -> Vec<Method> {
             "azureDevops.status",
             "Whether Azure DevOps is connected, its address and organization.",
             azure_devops_status,
+        ),
+        method(
+            "github.status",
+            "Whether the desktop's GitHub CLI is installed and signed in.",
+            github_status,
+        ),
+        method(
+            "github.workItems",
+            "Issues or pull requests ({kind}) of GitHub {repo}, from the checkout at {cwd}: {assignedToMe, state, search, limit?}.",
+            github_work_items,
+        ),
+        method(
+            "providers.keysStatus",
+            "Which of {provider}'s key variables have a saved key; never the keys.",
+            providers_keys_status,
+        ),
+        method(
+            "providers.accountIdentity",
+            "Who is signed in to {provider}'s CLI for account {accountId?}, as it cached it; null when nobody.",
+            providers_account_identity,
+        ),
+        method(
+            "providers.claudeUsage",
+            "The 5-hour and weekly usage of Claude account {accountId?}; the token stays on the desktop.",
+            providers_claude_usage,
+        ),
+        method(
+            "cloud.sessionStatus",
+            "Whether the desktop is signed in to the gateway at {base}; never the token.",
+            cloud_session_status,
         ),
     ]
 }
@@ -186,6 +221,102 @@ fn azure_devops_status(
     crate::azure_devops::azure_devops_status(app(host)?.clone()).map_err(failed)
 }
 
+// The window's commands below are async; a connection runs on its own thread
+// (`ws.rs`), so each waits for its answer there, as `actions.rs` does.
+
+fn github_status(_: &dyn Host, _: NoParams) -> Result<crate::fs::GitHubStatus, RpcError> {
+    tauri::async_runtime::block_on(crate::fs::git_github_status()).map_err(failed)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct WorkItems {
+    cwd: String,
+    repo: String,
+    kind: String,
+    assigned_to_me: bool,
+    state: String,
+    search: String,
+    limit: Option<u32>,
+}
+
+fn github_work_items(
+    _: &dyn Host,
+    params: WorkItems,
+) -> Result<Vec<crate::fs::GitHubWorkItem>, RpcError> {
+    tauri::async_runtime::block_on(crate::fs::git_github_work_items(
+        params.cwd,
+        params.repo,
+        params.kind,
+        params.assigned_to_me,
+        params.state,
+        params.search,
+        params.limit,
+    ))
+    .map_err(failed)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Provider {
+    provider: String,
+}
+
+fn providers_keys_status(
+    _: &dyn Host,
+    params: Provider,
+) -> Result<Vec<crate::provider_keys::ProviderKeyStatus>, RpcError> {
+    crate::provider_keys::provider_keys_status(params.provider).map_err(failed)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct ProviderAccount {
+    provider: String,
+    account_id: Option<String>,
+}
+
+fn providers_account_identity(
+    host: &dyn Host,
+    params: ProviderAccount,
+) -> Result<Option<crate::account_identity::ProviderAccountIdentity>, RpcError> {
+    let app = app(host)?.clone();
+    tauri::async_runtime::block_on(crate::account_identity::provider_account_identity(
+        app,
+        params.provider,
+        params.account_id,
+    ))
+    .map_err(failed)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Account {
+    account_id: Option<String>,
+}
+
+fn providers_claude_usage(
+    host: &dyn Host,
+    params: Account,
+) -> Result<crate::rate_limits::ClaudeUsageFetch, RpcError> {
+    let app = app(host)?.clone();
+    tauri::async_runtime::block_on(crate::rate_limits::fetch_claude_usage(app, params.account_id))
+        .map_err(failed)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Gateway {
+    base: String,
+}
+
+fn cloud_session_status(
+    _: &dyn Host,
+    params: Gateway,
+) -> Result<crate::cloud_session::CloudStatus, RpcError> {
+    crate::cloud_session::cloud_session_status(params.base).map_err(failed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -232,6 +363,20 @@ mod tests {
         // The integrations read the app's settings, which a server has none of.
         let status = call(&host, "linear.status", json!({}));
         assert_eq!(status.unwrap_err().code, ErrorCode::Unavailable);
+        for (name, params) in [
+            ("providers.accountIdentity", json!({ "provider": "claude", "accountId": "default" })),
+            ("providers.claudeUsage", json!({ "accountId": "default" })),
+        ] {
+            let error = call(&host, name, params).unwrap_err();
+            assert_eq!(error.code, ErrorCode::Unavailable, "{name}");
+        }
+        // Only a gateway address is checked; anything else is refused.
+        let gateway = call(&host, "cloud.sessionStatus", json!({ "base": "not an address" }));
+        assert_eq!(gateway.unwrap_err().code, ErrorCode::Internal);
+        let unknown = call(&host, "providers.keysStatus", json!({ "provider": "nope" }));
+        assert_eq!(unknown.unwrap_err().code, ErrorCode::Internal);
+        let extra = call(&host, "github.status", json!({ "token": "x" }));
+        assert_eq!(extra.unwrap_err().code, ErrorCode::InvalidParams);
     }
 
     #[test]

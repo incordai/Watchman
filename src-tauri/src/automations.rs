@@ -744,7 +744,16 @@ pub fn automation_runs_list(
 ) -> Result<Vec<AutomationRun>, String> {
     validate_id(&automation_id, "automation")?;
     let conn = store.lock_conn()?;
-    let mut runs = list_runs(&conn, &automation_id)?;
+    run_history(&conn, &automation_id)
+}
+
+/// The runs of `automation_id` as the run history shows them. Read by
+/// `automation_runs_list` and by a device (`runtime/methods.rs` `automations.runs`).
+pub(crate) fn run_history(
+    conn: &Connection,
+    automation_id: &str,
+) -> Result<Vec<AutomationRun>, String> {
+    let mut runs = list_runs(conn, automation_id)?;
     // Launch prompts can be large and are only needed by restart recovery, not
     // by the run-history surface.
     for run in &mut runs {

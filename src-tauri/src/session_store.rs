@@ -1625,7 +1625,7 @@ pub(crate) fn list_by_project(
     rows.collect()
 }
 
-fn list_linked(conn: &Connection) -> rusqlite::Result<Vec<SessionSummary>> {
+pub(crate) fn list_linked(conn: &Connection) -> rusqlite::Result<Vec<SessionSummary>> {
     let mut statement = conn.prepare(
         "SELECT id, cwd, harness, model, runtime_mode, title, provider_session_id,
                 created_at, updated_at, branch, archived, pinned,

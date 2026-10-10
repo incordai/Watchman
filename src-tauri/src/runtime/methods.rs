@@ -33,9 +33,19 @@ pub fn all() -> Vec<Method> {
             sessions_get,
         ),
         method(
+            "sessions.listLinked",
+            "Sessions linked to an issue or pull request, in every project.",
+            sessions_list_linked,
+        ),
+        method(
             "automations.list",
             "Every automation with its schedule and last run, most recently changed first.",
             automations_list,
+        ),
+        method(
+            "automations.runs",
+            "The latest runs of automation {automationId}, newest first.",
+            automations_runs,
         ),
         method(
             "devices.add",
@@ -232,6 +242,27 @@ fn automations_list(
     crate::automations::list(&conn).map_err(store_error)
 }
 
+fn sessions_list_linked(host: &dyn Host, _: NoParams) -> Result<Vec<SessionSummary>, RpcError> {
+    let conn = host.session_store()?.lock_conn().map_err(store_error)?;
+    session_store::list_linked(&conn).map_err(store_error)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct AutomationId {
+    automation_id: String,
+}
+
+fn automations_runs(
+    host: &dyn Host,
+    params: AutomationId,
+) -> Result<Vec<crate::automations::AutomationRun>, RpcError> {
+    validate_id(&params.automation_id, "automation")
+        .map_err(|e| RpcError::new(ErrorCode::InvalidParams, e))?;
+    let conn = host.session_store()?.lock_conn().map_err(store_error)?;
+    crate::automations::run_history(&conn, &params.automation_id).map_err(store_error)
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::rpc::tests::TestHost;
@@ -383,6 +414,15 @@ mod tests {
         assert_eq!(listed[0]["enabled"], true);
         // Takes no parameters, like the other lists.
         assert!(call(&host, "automations.list", json!({"cwd": "/work"})).is_err());
+
+        // Run history, as the Automations page shows it: none yet here.
+        assert_eq!(
+            call(&host, "automations.runs", json!({"automationId": "a-new"})).unwrap(),
+            json!([])
+        );
+        let bad = call(&host, "automations.runs", json!({"automationId": "../a"}));
+        assert_eq!(bad.unwrap_err().code, ErrorCode::InvalidParams);
+        assert_eq!(call(&host, "sessions.listLinked", json!({})).unwrap(), json!([]));
     }
 
     #[test]

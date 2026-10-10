@@ -151,6 +151,14 @@ it("asks the desktop where its agents are, and never hands it the tab's paths", 
   ]);
   // The tab is the desktop's page: no update of its own, and nothing sent.
   await expect(internals.invoke("plugin:updater|check", {})).resolves.toBeNull();
+  await expect(internals.invoke("reminder_configure", { preferences: {} })).resolves.toBeNull();
+  // Letting phones in stays with the owner at the computer.
+  await expect(internals.invoke("phone_devices_list")).rejects.toMatch(/managed on the computer/);
+  // A phone never starts or stops a program on the desktop, and isn't told it's missing.
+  for (const command of ["harness_spawn", "harness_exec", "harness_kill"])
+    await expect(
+      internals.invoke(command, { sessionId: "s", command: "/bin/sh", args: ["-c", "x"] }),
+    ).rejects.toMatch(new RegExp(command));
   expect(socket.sent).toHaveLength(5);
   expect(onUnsupported).not.toHaveBeenCalled();
 });

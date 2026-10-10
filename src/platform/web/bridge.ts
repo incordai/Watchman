@@ -37,6 +37,10 @@ export class WebUnsupported extends Error {}
 const unsupported = (what: string) =>
   new WebUnsupported(`${what} isn't available in the web client yet.`);
 
+const managedOnTheDesktop = () => {
+  throw "Phones and devices are managed on the computer Watchman runs on.";
+};
+
 /** The agents the window locates one command each (`harness_resolve_*`). */
 const AGENTS = [
   "claude",
@@ -156,6 +160,20 @@ export const ROUTES: Record<string, Route> = {
   jira_status: { method: "jira.status" },
   gitlab_status: { method: "gitlab.status" },
   azure_devops_status: { method: "azureDevops.status" },
+  git_github_status: { method: "github.status" },
+  git_github_work_items: {
+    method: "github.workItems",
+    params: pick("cwd", "repo", "kind", "assignedToMe", "state", "search", "limit"),
+  },
+  session_list_linked: { method: "sessions.listLinked" },
+  automation_runs_list: { method: "automations.runs", params: pick("automationId") },
+  provider_keys_status: { method: "providers.keysStatus", params: pick("provider") },
+  provider_account_identity: {
+    method: "providers.accountIdentity",
+    params: pick("provider", "accountId"),
+  },
+  fetch_claude_usage: { method: "providers.claudeUsage", params: pick("accountId") },
+  cloud_session_status: { method: "cloud.sessionStatus", params: pick("base") },
   // The app's version is the desktop's, whose page this is.
   "plugin:app|version": {
     method: "runtime.status",
@@ -207,13 +225,31 @@ export const LOCAL: Record<string, (args: Args) => unknown> = {
   // The tab is the desktop's own page, so it is always the desktop's version:
   // it has no update of its own (`null` is "up to date" to `updater.ts`).
   "plugin:updater|check": () => null,
+  // How the desktop pops up a due reminder is the desktop's setting; a tab's
+  // own preferences don't change it.
+  reminder_configure: () => null,
+  // Letting phones in is the owner's, at the computer (devices.* are owner
+  // only, `runtime/rpc.rs`): the page says so instead of a missing command.
+  phone_access_status: managedOnTheDesktop,
+  phone_access_set: managedOnTheDesktop,
+  phone_devices_list: managedOnTheDesktop,
+  phone_devices_add: managedOnTheDesktop,
+  phone_devices_revoke: managedOnTheDesktop,
 };
 
 /**
- * Turned down without being reported: the caller does the browser's own
- * version when it fails (`uiScale.ts` falls back to CSS zoom).
+ * Turned down without being reported, where the caller already carries on
+ * without: `uiScale.ts` falls back to CSS zoom, and a model list the desktop
+ * can't be asked for falls back to the built-in one (`registry.ts`
+ * `refreshHarnessCatalogs`). Starting or stopping a program on the desktop
+ * is never carried: the window names the program, which a device must not.
  */
-const DECLINED = new Set(["plugin:webview|set_webview_zoom"]);
+const DECLINED = new Set([
+  "plugin:webview|set_webview_zoom",
+  "harness_spawn",
+  "harness_exec",
+  "harness_kill",
+]);
 
 /** Which runtime topic carries a Tauri event, as `events.rs` groups them. */
 export const EVENT_TOPICS: Record<string, string> = {
