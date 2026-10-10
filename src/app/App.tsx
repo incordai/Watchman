@@ -1008,6 +1008,25 @@ function Workspace({
         ),
     );
   }, []);
+  // In a browser on the bridge the desktop's projects come from its runtime
+  // (`projects.list`: the folders that have sessions): the window's own
+  // recents live in the desktop window's storage, which a browser never sees.
+  const [desktopFolders, setDesktopFolders] = useState<string[]>([]);
+  useEffect(() => {
+    if (!isWebClient()) return;
+    invoke<{ cwd: string }[]>("session_list_projects").then(
+      (projects) => {
+        setDesktopFolders(projects.map((project) => project.cwd));
+        clearError("projects:desktop-list");
+      },
+      (reason: unknown) =>
+        reportError(
+          "projects:desktop-list",
+          "Couldn't read the desktop's projects",
+          reasonText(reason),
+        ),
+    );
+  }, []);
   useEffect(() => {
     // The desktop window reports its own crashes; reading them here would
     // mark them seen before it could (`crash_log_unseen` takes them).
@@ -1015,8 +1034,8 @@ function Workspace({
     void reportPastCrashes();
   }, []);
   const sidebarProjects = useMemo(
-    () => mergeEngineProjects(recents, engineFolders, archivedPaths),
-    [recents, engineFolders, archivedPaths],
+    () => mergeEngineProjects(recents, [...engineFolders, ...desktopFolders], archivedPaths),
+    [recents, engineFolders, desktopFolders, archivedPaths],
   );
   const [seed] = useState(() => {
     const cwd = lastProjectPath() ?? "~";
@@ -11883,7 +11902,11 @@ function Workspace({
               inboxUnseen={inboxUnseen}
               notesEnabled={notesEnabled}
               onShowSessions={showWorkspace}
-              onShowProjects={showProjectsDrawer}
+              onShowProjects={() => {
+                // From any page: in Settings the same drawer holds its sections.
+                showWorkspace();
+                showProjectsDrawer();
+              }}
               onNewSession={() => {
                 showWorkspace();
                 onNew();
