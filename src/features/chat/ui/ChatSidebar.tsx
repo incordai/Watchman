@@ -40,6 +40,7 @@ function InlineName({ value, onDone }: { value: string; onDone: (next: string | 
  * the workspace's chats grouped by day, newest first.
  */
 export function ChatSidebar({
+  className = "",
   showWorkspaces = true,
   workspaces,
   activeWorkspaceId,
@@ -54,6 +55,8 @@ export function ChatSidebar({
   onRenameChat,
   onDeleteChat,
 }: {
+  /** Added to the panel's own classes: a phone's full-width list (`ChatPage.tsx`, `app/mobile/phoneSplit.tsx`). */
+  className?: string;
   /** The workspace switcher is the Chat window's; an agent or company has no workspaces of its own. */
   showWorkspaces?: boolean;
   workspaces: Workspace[];
@@ -84,7 +87,7 @@ export function ChatSidebar({
   }, [chats, filter]);
 
   return (
-    <aside className="flex w-64 shrink-0 flex-col border-r border-stroke">
+    <aside className={`flex w-64 shrink-0 flex-col border-r border-stroke ${className}`}>
       <div className="space-y-2 p-2">
         {showWorkspaces ? (
           <button

@@ -6,6 +6,7 @@ import { IS_MAC } from "../../../platform/tauri/platform";
 import { Brain, ChevronRight } from "../../../shared/ui/icons";
 import { MEMORY_PAGES, type MemoryPage, type MemoryPageId } from "./memoryPages";
 import { MemoryHeaderSlot, MemoryMenuSlot } from "./menuSlot";
+import { PhoneBackBar, usePhoneSplit } from "../../../app/mobile/phoneSplit";
 
 type Props = {
   besideRail?: boolean;
@@ -33,10 +34,13 @@ export function MemoryView({
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   // In the top bar, beside the title: where the page puts its own details.
   const [headerSlot, setHeaderSlot] = useState<HTMLElement | null>(null);
+  // A phone shows the menu or the opened page, not both (`app/mobile/phoneSplit.tsx`).
+  const split = usePhoneSplit();
 
   const select = (id: MemoryPageId) => {
     rememberedPage = id;
     setPageId(id);
+    split.showDetail();
   };
 
   return (
@@ -75,7 +79,7 @@ export function MemoryView({
         <nav
           ref={menuLock}
           aria-label="Memory pages"
-          className="flex w-[220px] shrink-0 flex-col gap-px overflow-y-auto overscroll-none border-r border-stroke p-2"
+          className={`flex w-[220px] shrink-0 flex-col gap-px overflow-y-auto overscroll-none border-r border-stroke p-2 ${split.listClass}`}
         >
           {MEMORY_PAGES.map((entry) => (
             <div key={entry.id}>
@@ -88,7 +92,10 @@ export function MemoryView({
             </div>
           ))}
         </nav>
-        <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <main className={`flex min-h-0 min-w-0 flex-1 flex-col ${split.detailClass}`}>
+          {split.showingDetail ? (
+            <PhoneBackBar label="Memory" onBack={split.showList} />
+          ) : null}
           <MemoryMenuSlot.Provider value={slot}>
             <MemoryHeaderSlot.Provider value={headerSlot}>
               <Page key={pageId} />

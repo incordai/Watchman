@@ -17,6 +17,7 @@ import { SearchableProjectPicker } from "../../projects/ui/SearchableProjectPick
 import { OverlayNav } from "../../../app/shell/TitleBar";
 import { WindowControls } from "../../../app/shell/WindowControls";
 import { useDragResize } from "../../../shared/hooks/useDragResize";
+import { PhoneBackBar, usePhoneSplit } from "../../../app/mobile/phoneSplit";
 import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll";
 import { useTabGroupLogos } from "../../projects/hooks/useTabGroupLogos";
 import { formatRelativeTime } from "../../inbox/model/githubTasks";
@@ -126,6 +127,8 @@ export function NotesView({
     );
   });
   const [creating, setCreating] = useState(false);
+  // A phone shows the list or the open note, not both (`app/mobile/phoneSplit.tsx`).
+  const split = usePhoneSplit();
   const logos = useTabGroupLogos();
   const [groupMascots] = useState(loadTabGroupMascots);
   const [groupColors] = useState(loadTabGroupColors);
@@ -202,6 +205,7 @@ export function NotesView({
       });
       setNotes(await loadNotes(true));
       setSelectedId(note.id);
+      split.showDetail();
       setQuery("");
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : String(err));
@@ -242,7 +246,7 @@ export function NotesView({
   const list = (
     <div
       ref={resize.setPaneRef}
-      className="relative flex h-full min-h-0 shrink-0 flex-col border-r border-stroke"
+      className={`relative flex h-full min-h-0 shrink-0 flex-col border-r border-stroke ${split.listClass}`}
     >
       <div className="flex h-9 shrink-0 items-center gap-1 border-b border-stroke px-2">
         <div className="relative flex h-7 min-w-0 flex-1 items-center">
@@ -302,7 +306,10 @@ export function NotesView({
                   mascots={groupMascots}
                   colors={groupColors}
                   customColors={groupCustomColors}
-                  onSelect={() => setSelectedId(note.id)}
+                  onSelect={() => {
+                    setSelectedId(note.id);
+                    split.showDetail();
+                  }}
                 />
               </li>
             ))}
@@ -349,14 +356,19 @@ export function NotesView({
       </div>
       <div className="flex min-h-0 min-w-0 flex-1">
         {list}
-        <NoteDetail
-          note={selected}
-          recents={recents}
-          activeCwd={cwd}
-          onSaved={onSaved}
-          onDelete={onDelete}
-          onAddToChat={onAddToChat}
-        />
+        <div className={`flex min-h-0 min-w-0 flex-1 flex-col ${split.detailClass}`}>
+          {split.showingDetail ? (
+            <PhoneBackBar label="Notes" onBack={split.showList} />
+          ) : null}
+          <NoteDetail
+            note={selected}
+            recents={recents}
+            activeCwd={cwd}
+            onSaved={onSaved}
+            onDelete={onDelete}
+            onAddToChat={onAddToChat}
+          />
+        </div>
       </div>
     </div>
   );

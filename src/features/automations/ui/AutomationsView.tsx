@@ -140,6 +140,7 @@ import { proxyProjects } from "../../chat/model/chatTarget";
 import { clearError, reasonText, reportError } from "../../notifications/model/errorNotices";
 import { ToggleSwitch } from "./ToggleSwitch";
 import type { HarnessId } from "../../sessions/model/session";
+import { PhoneBackBar, usePhoneSplit } from "../../../app/mobile/phoneSplit";
 
 type Props = {
   besideRail?: boolean;
@@ -270,6 +271,8 @@ function AutomationsContent({
   const [selectedId, setSelectedId] = useState<string | null>(
     rememberedAutomationId,
   );
+  // A phone shows the list or the opened item, not both (`app/mobile/phoneSplit.tsx`).
+  const split = usePhoneSplit();
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(() => peekAutomations() === null);
   // Failures are said in notification cards, not on this page.
@@ -473,6 +476,7 @@ function AutomationsContent({
     setBuiltin(null);
     setPickerOpen(true);
     setDraft(null);
+    split.showDetail();
   };
 
   const beginBlank = () => {
@@ -525,6 +529,7 @@ function AutomationsContent({
     try {
       await deleteAutomation(automation.id);
       setSelectedId(null);
+      split.showList();
       clearError("automations:delete");
       await refresh();
     } catch (reason: unknown) {
@@ -549,7 +554,7 @@ function AutomationsContent({
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 text-content">
-      <aside className="flex w-[280px] shrink-0 flex-col border-r border-stroke">
+      <aside className={`flex w-[280px] shrink-0 flex-col border-r border-stroke ${split.listClass}`}>
         <div className="flex h-9 shrink-0 items-center gap-1 border-b border-stroke px-2">
           <label className="relative flex h-7 min-w-0 flex-1 items-center">
             <Search className="pointer-events-none absolute left-2 size-3 shrink-0 text-content/40" />
@@ -597,6 +602,7 @@ function AutomationsContent({
                       setDraft(null);
                       setPickerOpen(false);
                       setBuiltin(row.selection);
+                      split.showDetail();
                     }}
                     onToggle={(enabled) => void toggleBuiltin(row, enabled)}
                   />
@@ -622,6 +628,7 @@ function AutomationsContent({
                       setPickerOpen(false);
                       setDraft(null);
                       setSelectedId(automation.id);
+                      split.showDetail();
                     }}
                     onToggle={(enabled) => void onToggle(automation, enabled)}
                   />
@@ -636,7 +643,10 @@ function AutomationsContent({
         </div>
       </aside>
 
-      <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <main className={`flex min-h-0 min-w-0 flex-1 flex-col ${split.detailClass}`}>
+        {split.showingDetail ? (
+          <PhoneBackBar label="Automations" onBack={split.showList} />
+        ) : null}
         {builtin ? (
           builtin.kind === "proxy" ? (
             <ProxyEditor

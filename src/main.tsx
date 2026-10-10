@@ -21,7 +21,7 @@ import { homeDir } from "./platform/tauri/fs";
 import { setHomeDir } from "./shared/lib/paths";
 import { consumeInstalledUpdate } from "./app/model/updateNotice";
 import { initializeProviderBinaryPaths } from "./features/providers/model/providerBinaryPaths";
-import { isWebClient, signInRequest } from "./platform/web/mode";
+import { isWebClient, signInRequest, whenSignedIn } from "./platform/web/mode";
 import { registerServiceWorker } from "./platform/web/serviceWorker";
 import { followLayoutChanges, isPhoneMode } from "./app/mobile/phoneLayout";
 import "./styles/index.css";
@@ -133,6 +133,11 @@ function bootDesktop() {
     providerBinaryPathsPrimed,
     loadBootWorkspace(),
     appLoaded,
+    // In a browser still on the sign-in page, the app waits for the token:
+    // rendering it now would take that page away before the bridge can
+    // connect, and every call would wait forever (`platform/web/install.ts`).
+    // Settled at once in the desktop window and once a token is stored.
+    whenSignedIn(),
   ]).then(
     ([
       ,

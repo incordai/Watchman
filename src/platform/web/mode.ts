@@ -43,8 +43,8 @@ export function requestSignIn(message?: string): Promise<string> {
 
 /**
  * Settles once the page has a token to connect with: at once when it already
- * had one, else when the sign-in page provides it. The phone app renders
- * after this (`main.tsx`), so it never replaces the sign-in page early.
+ * had one, else when the sign-in page provides it. The app renders after
+ * this (`main.tsx` `bootDesktop`), so it never replaces the sign-in page early.
  */
 export function whenSignedIn(): Promise<void> {
   return signedIn;

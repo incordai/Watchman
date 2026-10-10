@@ -143,6 +143,18 @@ html.is-phone #root {
   -webkit-backdrop-filter: blur(2px);
 }
 
+/* A page's list pane on a phone (`phoneSplit.tsx`): the whole width, over
+   whatever width the desktop's drag-resize set inline. */
+.phone-list {
+  width: 100% !important;
+  max-width: 100%;
+  flex: 1 1 auto;
+  border-right-width: 0 !important;
+}
+.phone-list [role="separator"][aria-orientation="vertical"] {
+  display: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .phone-pop,
   .phone-drawer {
