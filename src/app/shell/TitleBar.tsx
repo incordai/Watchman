@@ -589,7 +589,7 @@ export function OverlayNav({
   if (isPhoneMode()) {
     return openPhoneList ? (
       <div className="flex shrink-0 items-center px-1.5">
-        <IconButton label="Show the list" onClick={openPhoneList}>
+        <IconButton label="Menu" onClick={openPhoneList}>
           <Menu className="size-4" strokeWidth={1.75} />
         </IconButton>
       </div>
