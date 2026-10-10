@@ -4,6 +4,7 @@
 
 mod actions;
 pub mod cli;
+mod code;
 pub mod client;
 pub mod devices;
 pub mod discovery;
@@ -42,6 +43,7 @@ struct AppHost {
     app: AppHandle,
     info: RuntimeInfo,
     devices: devices::DeviceStore,
+    data_dir: PathBuf,
 }
 
 impl Host for AppHost {
@@ -57,6 +59,9 @@ impl Host for AppHost {
     fn devices(&self) -> &devices::DeviceStore {
         &self.devices
     }
+    fn data_dir(&self) -> &std::path::Path {
+        &self.data_dir
+    }
     fn app(&self) -> Option<&AppHandle> {
         Some(&self.app)
     }
@@ -66,6 +71,7 @@ impl Host for AppHost {
 fn all_methods() -> Vec<rpc::Method> {
     let mut all = methods::all();
     all.extend(actions::all());
+    all.extend(code::all());
     all
 }
 
@@ -101,6 +107,7 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
         app: app.clone(),
         info: info.clone(),
         devices,
+        data_dir: data_dir.clone(),
     };
     let hub = Arc::new(events::Hub::default());
     forward_app_events(app, hub.clone());
@@ -387,8 +394,34 @@ mod tests {
             .unwrap_or(60);
         let dist = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../dist");
         let dir = TestDir::new("web-check");
+        // A small repository, so Explorer has a file to open and Changes has
+        // a commit and an edit to show (`runtime/code.rs`). In a folder of its
+        // own: `dir` is the data folder, which code.rs refuses to read.
+        let project_dir = TestDir::new("web-check-project");
+        let project = project_dir.path().to_path_buf();
+        std::fs::create_dir_all(project.join("src")).unwrap();
+        std::fs::write(project.join("src/main.rs"), "fn main() {}\n").unwrap();
+        std::fs::write(project.join("README.md"), "# Web check\n").unwrap();
+        for args in [
+            &["init", "-q", "-b", "main"][..],
+            &["add", "."],
+            &["commit", "-q", "-m", "Start the web check project"],
+        ] {
+            let ok = std::process::Command::new("git")
+                .args(args)
+                .current_dir(&project)
+                .env("GIT_AUTHOR_NAME", "check")
+                .env("GIT_AUTHOR_EMAIL", "check@example.com")
+                .env("GIT_COMMITTER_NAME", "check")
+                .env("GIT_COMMITTER_EMAIL", "check@example.com")
+                .status()
+                .is_ok_and(|status| status.success());
+            assert!(ok, "git {args:?} failed in the check project");
+        }
+        std::fs::write(project.join("README.md"), "# Web check\n\nEdited from the desk.\n").unwrap();
         let mut host = TestHost::new();
         host.info.pid = std::process::id();
+        host.data_dir = dir.path().to_path_buf();
         {
             let conn = host.store.as_ref().unwrap().lock_conn().unwrap();
             // A session in a real folder: the phone app lists it as a project,
@@ -398,7 +431,7 @@ mod tests {
             let session: crate::session_store::SessionUpsert =
                 serde_json::from_value(serde_json::json!({
                     "id": "web-check-session",
-                    "cwd": dir.path().to_string_lossy().replace('\\', "/"),
+                    "cwd": project.to_string_lossy().replace('\\', "/"),
                     "harness": "claude",
                     "model": "claude:opus",
                     "modelSettings": {},
@@ -415,7 +448,7 @@ mod tests {
                 &conn,
                 "web-check-automation",
                 "Morning summary",
-                &dir.path().to_string_lossy().replace('\\', "/"),
+                &project.to_string_lossy().replace('\\', "/"),
                 now_millis() as i64,
             );
             crate::notes::upsert_note(

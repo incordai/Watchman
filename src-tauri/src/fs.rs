@@ -48,7 +48,7 @@ pub fn resolve_project_location(
     resolve_project_location_sync(&path, identity.as_deref())
 }
 
-fn resolve_project_location_sync(
+pub(crate) fn resolve_project_location_sync(
     path: &str,
     identity: Option<&str>,
 ) -> Result<Option<ProjectLocation>, String> {
@@ -1743,7 +1743,7 @@ pub async fn git_stash(cwd: String, message: Option<String>) -> Result<(), Strin
     .map_err(|e| e.to_string())?
 }
 
-fn git_diff_stats_for(root: &Path) -> GitDiffStats {
+pub(crate) fn git_diff_stats_for(root: &Path) -> GitDiffStats {
     if !git_is_work_tree(root) {
         return GitDiffStats::default();
     }
@@ -2073,7 +2073,7 @@ fn mark_cached_and_unstaged(root: &Path, files: &mut HashMap<String, FileAcc>) {
     }
 }
 
-fn git_file_diff_for(root: &Path, relative: &str, staged: bool) -> Result<GitFileDiff, String> {
+pub(crate) fn git_file_diff_for(root: &Path, relative: &str, staged: bool) -> Result<GitFileDiff, String> {
     let relative = normalize_diff_path(relative);
     if relative.is_empty()
         || relative.starts_with('/')
@@ -2159,7 +2159,7 @@ fn git_history_tips(root: &Path) -> Vec<String> {
     tips
 }
 
-fn git_history_for(root: &Path, limit: Option<u32>) -> Result<GitHistory, String> {
+pub(crate) fn git_history_for(root: &Path, limit: Option<u32>) -> Result<GitHistory, String> {
     if !git_is_work_tree(root) {
         return Ok(GitHistory::default());
     }
@@ -2312,7 +2312,7 @@ fn git_peel_commit(root: &Path, spec: &str) -> Result<String, String> {
     git_stdout(root, &["rev-parse", "--verify", &peeled]).ok_or_else(|| "Unknown commit".into())
 }
 
-fn git_commit_files_for(root: &Path, sha: &str) -> Result<Vec<GitChangedFile>, String> {
+pub(crate) fn git_commit_files_for(root: &Path, sha: &str) -> Result<Vec<GitChangedFile>, String> {
     if !git_is_work_tree(root) {
         return Err("Not a git repository".into());
     }
@@ -2380,7 +2380,7 @@ fn git_commit_files_for(root: &Path, sha: &str) -> Result<Vec<GitChangedFile>, S
     Ok(out)
 }
 
-fn git_commit_file_diff_for(root: &Path, sha: &str, relative: &str) -> Result<GitFileDiff, String> {
+pub(crate) fn git_commit_file_diff_for(root: &Path, sha: &str, relative: &str) -> Result<GitFileDiff, String> {
     let relative = resolve_repo_path(root, relative)?;
     if !git_is_work_tree(root) {
         return Err("Not a git repository".into());
@@ -2589,7 +2589,7 @@ fn with_signing_hint(error: String) -> String {
     )
 }
 
-fn git_head_message_for(root: &Path) -> Result<String, String> {
+pub(crate) fn git_head_message_for(root: &Path) -> Result<String, String> {
     git_stdout(root, &["log", "-1", "--pretty=%B"]).ok_or_else(|| "No commits yet".to_string())
 }
 
@@ -4360,7 +4360,7 @@ fn git_is_work_tree(root: &Path) -> bool {
     git_stdout(root, &["rev-parse", "--is-inside-work-tree"]).as_deref() == Some("true")
 }
 
-fn git_branches_for(root: &Path) -> GitBranches {
+pub(crate) fn git_branches_for(root: &Path) -> GitBranches {
     if !git_is_work_tree(root) {
         return GitBranches::default();
     }
@@ -5249,7 +5249,7 @@ pub async fn read_binary_file(path: String) -> Result<tauri::ipc::Response, Stri
     Ok(tauri::ipc::Response::new(bytes))
 }
 
-fn read_binary_file_sync(path: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn read_binary_file_sync(path: &str) -> Result<Vec<u8>, String> {
     let path = expand_home(path);
     let meta = std::fs::metadata(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     if !meta.is_file() {
@@ -5437,7 +5437,7 @@ pub async fn read_text_file(path: String) -> Result<String, String> {
         .map_err(|e| e.to_string())?
 }
 
-fn read_text_file_sync(path: &str) -> Result<String, String> {
+pub(crate) fn read_text_file_sync(path: &str) -> Result<String, String> {
     let path = expand_home(path);
     let meta = std::fs::metadata(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     if !meta.is_file() {

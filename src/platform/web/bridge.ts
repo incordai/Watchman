@@ -87,6 +87,37 @@ export const ROUTES: Record<string, Route> = {
     method: "worktrees.merge",
     params: (args) => ({ cwd: args.cwd, path: args.path, expectedHead: args.expectedHead ?? null }),
   },
+  // A project's files and git state, as Explorer and Changes read them
+  // (`src-tauri/src/runtime/code.rs`).
+  list_dir: { method: "files.list", params: pick("path") },
+  list_project_files: { method: "files.projectFiles", params: pick("cwd") },
+  resolve_project_location: {
+    method: "files.locateProject",
+    params: (args) => ({ path: args.path, identity: args.identity ?? null }),
+  },
+  read_text_file: { method: "files.read", params: pick("path") },
+  read_file_preview: { method: "files.preview", params: pick("path", "maxLines", "startLine") },
+  // The window gets the bytes as an ArrayBuffer; over JSON they come as base64.
+  read_binary_file: {
+    method: "files.readBinary",
+    params: pick("path"),
+    result: (value) => {
+      const text = atob(String((value as { base64?: unknown } | null)?.base64 ?? ""));
+      const bytes = new Uint8Array(text.length);
+      for (let index = 0; index < text.length; index++) bytes[index] = text.charCodeAt(index);
+      return bytes.buffer;
+    },
+  },
+  stat_files: { method: "files.stat", params: pick("paths") },
+  git_diff_stats: { method: "git.diffStats", params: pick("cwd") },
+  git_diff_index: { method: "git.diffIndex", params: pick("cwd") },
+  git_diff_files: { method: "git.diffFiles", params: pick("cwd") },
+  git_file_diff: { method: "git.fileDiff", params: pick("cwd", "relative", "staged") },
+  git_history: { method: "git.history", params: pick("cwd", "limit") },
+  git_commit_files: { method: "git.commitFiles", params: pick("cwd", "sha") },
+  git_commit_file_diff: { method: "git.commitFileDiff", params: pick("cwd", "sha", "relative") },
+  git_branches: { method: "git.branches", params: pick("cwd") },
+  git_head_message: { method: "git.headMessage", params: pick("cwd") },
   // The app's version is the desktop's, whose page this is.
   "plugin:app|version": {
     method: "runtime.status",

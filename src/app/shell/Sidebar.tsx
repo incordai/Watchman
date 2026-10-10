@@ -37,6 +37,7 @@ import {
 } from "../../shared/ui/icons";
 import {
   memo,
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -641,6 +642,24 @@ function SidebarComponent({
   // page, so it opens only when asked for (the footer's Settings, again).
   const railVisible =
     showProjectRail && (projectRailOpen || (settingsOpen && !phone));
+  // On a phone the drawer steps aside once it has opened something: a file
+  // from Explorer or search, a change from Changes. Opening a file keeps the
+  // tab, so App's tab-change close (App.tsx `closePhoneDrawers`) never fires.
+  const openFile = useCallback<OpenFileFn>(
+    (path, navigation, options) => {
+      if (phone) onDismissPhoneDrawer?.();
+      onOpenFile(path, navigation, options);
+    },
+    [onDismissPhoneDrawer, onOpenFile, phone],
+  );
+  const openChange = useCallback(
+    (path: string, kind?: GitFileDiffKind, pin?: boolean) => {
+      if (phone) onDismissPhoneDrawer?.();
+      if (onOpenDiff) onOpenDiff(path, kind, pin);
+      else onOpenFile(path, undefined, { exact: true });
+    },
+    [onDismissPhoneDrawer, onOpenDiff, onOpenFile, phone],
+  );
   // Keep the full rail mounted after its first reveal so reopening does not
   // recreate every project row and restart their Git-stat subscriptions.
   const railMounted = useRef(railVisible);
@@ -1581,7 +1600,7 @@ function SidebarComponent({
             <ProjectSearch
               cwd={gitRoot}
               focusToken={searchFocusToken}
-              onOpenFile={onOpenFile}
+              onOpenFile={openFile}
               onClose={() => onFilesSearchOpenChange(false)}
             />
           ) : cwd && cwd !== "~" ? (
@@ -1590,7 +1609,7 @@ function SidebarComponent({
                 key={gitRoot}
                 cwd={gitRoot}
                 rootLabel={explorerRootLabel}
-                onOpenFile={onOpenFile}
+                onOpenFile={openFile}
                 onOpenTerminal={onOpenTerminal}
                 onFileMoved={onFileMoved}
                 onFileDeleted={onFileDeleted}
@@ -1926,10 +1945,7 @@ function SidebarComponent({
               selectedPath={selectedDiffPath}
               selectedKind={selectedDiffKind}
               selectedSha={selectedCommitSha}
-              onOpenFile={
-                onOpenDiff ??
-                ((path) => onOpenFile(path, undefined, { exact: true }))
-              }
+              onOpenFile={openChange}
               onOpenAllChanges={onOpenAllChanges ?? (() => {})}
               onOpenCommit={onOpenCommit ?? (() => {})}
               worktreeActivity={

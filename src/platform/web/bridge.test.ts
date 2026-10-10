@@ -118,6 +118,19 @@ it("answers a desktop window's own chrome itself, sending and reporting nothing"
   expect(socket.sent).toEqual([], "none of it reached the desktop");
 });
 
+it("hands a file's bytes over as the ArrayBuffer the window gets", async () => {
+  const socket = fakeSocket();
+  const { internals } = createBridge({ connect: () => socket, token: "t" });
+  await flush();
+  socket.open();
+  const read = internals.invoke("read_binary_file", { path: "/r/logo.bin" });
+  expect(socket.sent[0]).toMatchObject({ method: "files.readBinary", params: { path: "/r/logo.bin" } });
+  socket.reply({ id: "w1", ok: true, result: { base64: "AJ+Slg==" } });
+  const buffer = (await read) as ArrayBuffer;
+  expect(buffer).toBeInstanceOf(ArrayBuffer);
+  expect([...new Uint8Array(buffer)]).toEqual([0, 159, 146, 150]);
+});
+
 it("gives the desktop's version as the app's", async () => {
   const socket = fakeSocket();
   const { internals } = createBridge({ connect: () => socket, token: "t" });

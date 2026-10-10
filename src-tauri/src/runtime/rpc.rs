@@ -92,6 +92,10 @@ pub trait Host: Send + Sync {
     fn runtime(&self) -> &RuntimeInfo;
     fn session_store(&self) -> Result<&SessionStore, RpcError>;
     fn devices(&self) -> &DeviceStore;
+    /// The runtime's own folder, holding `runtime.json` with the owner token.
+    /// Methods that read files refuse paths inside it (`code.rs`
+    /// `outside_data_dir`), or a device could read that token and be owner.
+    fn data_dir(&self) -> &std::path::Path;
     /// The running app, for methods that drive it (terminals, worktrees);
     /// `None` where there is none, as in most tests.
     fn app(&self) -> Option<&tauri::AppHandle> {
@@ -356,6 +360,7 @@ pub(crate) mod tests {
         pub info: RuntimeInfo,
         pub store: Option<SessionStore>,
         pub devices: std::sync::Arc<DeviceStore>,
+        pub data_dir: std::path::PathBuf,
     }
 
     impl TestHost {
@@ -369,6 +374,9 @@ pub(crate) mod tests {
                 },
                 store: Some(SessionStore::open_in_memory().unwrap()),
                 devices: std::sync::Arc::new(DeviceStore::in_memory()),
+                // A folder no test creates; one that launches a runtime sets
+                // the folder it launches it in.
+                data_dir: std::env::temp_dir().join("watchman-test-host-data"),
             }
         }
     }
@@ -384,6 +392,9 @@ pub(crate) mod tests {
         }
         fn devices(&self) -> &DeviceStore {
             &self.devices
+        }
+        fn data_dir(&self) -> &std::path::Path {
+            &self.data_dir
         }
     }
 
