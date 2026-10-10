@@ -62,6 +62,16 @@ function subscribe(listener: () => void) {
 
 const currentOpener = () => opener;
 
+/**
+ * A page whose list is the app's own drawer rather than part of the page
+ * (the workspace's session sidebar, Settings' sections; `App.tsx`) hands
+ * the top bar's menu button its opener here while it is showing. `open` must
+ * be stable (a useCallback), or it re-registers on every render.
+ */
+export function useRegisterPhoneList(open: (() => void) | null) {
+  useEffect(() => (open ? registerListOpener(open) : undefined), [open]);
+}
+
 /** The current page's "open the list", or null when it has none. */
 export function usePhoneListOpener(): (() => void) | null {
   return useSyncExternalStore(subscribe, currentOpener, currentOpener);

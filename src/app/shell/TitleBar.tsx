@@ -867,8 +867,10 @@ function TitleBarComponent({
   const projectless = !showCurrentProject;
   // An open project is labeled in the sidebar, above Sessions / Explorer /
   // Changes. Without a project that sidebar is gone, so the picker stays here.
+  // A phone picks its project from the footer's Projects and starts a
+  // session with +, so its bar has no project picker.
   const showProjectButton =
-    railClosed && Boolean(onSelectProject) && !showCurrentProject;
+    railClosed && Boolean(onSelectProject) && !showCurrentProject && !phone;
   const showTrailingActions =
     (projectless &&
       railClosed &&
@@ -920,6 +922,8 @@ function TitleBarComponent({
       }`}
       data-tauri-drag-region="deep"
     >
+      {/* A phone's menu button for the session sidebar (`App.tsx` opens it). */}
+      {phone ? <OverlayNav /> : null}
       {compactRail ? (
         <div
           data-compact-title-nav

@@ -79,6 +79,7 @@ import { TitleBar, type Tab as TitleTab } from "./shell/TitleBar";
 import { MenuBar } from "./shell/MenuBar";
 import { isPhoneMode } from "./mobile/phoneLayout";
 import { PhoneFooter } from "./mobile/PhoneFooter";
+import { useRegisterPhoneList } from "./mobile/phoneSplit";
 import { FilePicker } from "../features/files/ui/FilePicker";
 import {
   DeleteSessionDialog,
@@ -11288,6 +11289,22 @@ function Workspace({
       setSessionSidebarOpen(true);
     }
   }, [phone, projectRailOpen, sidebarCwd]);
+  // A phone's top-bar menu button (`TitleBar.tsx` OverlayNav) opens the
+  // showing page's list: the session sidebar on the workspace, the sections
+  // in Settings. The other pages register their own (`phoneSplit.tsx`).
+  const openPhoneSessions = useCallback(
+    () => showWorkspaceDrawer("sessions"),
+    [showWorkspaceDrawer],
+  );
+  useRegisterPhoneList(
+    !phone
+      ? null
+      : phoneSurface === "workspace"
+        ? openPhoneSessions
+        : phoneSurface === "settings"
+          ? showProjectsDrawer
+          : null,
+  );
   const compactRailActive = compactProjectRail && !projectRailOpen;
   const compactTitleBar = IS_MAC && compactRailActive && !chromeSurfaceOpen;
   const workspaceTitleBar = (
@@ -11865,7 +11882,7 @@ function Workspace({
               active={phoneSurface}
               inboxUnseen={inboxUnseen}
               notesEnabled={notesEnabled}
-              onShowSessions={() => showWorkspaceDrawer("sessions")}
+              onShowSessions={showWorkspace}
               onShowProjects={showProjectsDrawer}
               onNewSession={() => {
                 showWorkspace();
@@ -11884,7 +11901,7 @@ function Workspace({
               onOpenNotes={onOpenNotes}
               onOpenNetwork={onOpenNetwork}
               onOpenSearch={onOpenSearch}
-              onOpenSettings={settingsOpen ? showProjectsDrawer : onOpenSettings}
+              onOpenSettings={onOpenSettings}
             />
           ) : null}
 
