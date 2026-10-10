@@ -3,9 +3,11 @@
 // that object is this bridge, which carries each command to the runtime API
 // over the WebSocket of the `watchman serve` that served the page.
 //
-// Only commands with an API method are mapped. Any other fails with a clear
-// "not available in the web client" error and is reported, never answered
-// with empty data.
+// Commands with an API method are mapped (ROUTES). A few are answered here
+// because a browser tab is not a desktop window (LOCAL), and one is turned
+// down quietly because its caller already does the browser's version
+// (DECLINED). Any other fails with a clear "not available in the web client"
+// error and is reported, never answered with empty data.
 
 /** What the bridge needs of a WebSocket: the browser's, or a test's. */
 export type SocketLike = {
@@ -26,6 +28,8 @@ type Route = {
   params?: (args: Args) => unknown;
   /** Tauri answers `null` where the API says `not_found`. */
   missingIsNull?: boolean;
+  /** The command's answer, from the method's when they differ. */
+  result?: (value: unknown) => unknown;
 };
 
 export class WebUnsupported extends Error {}
@@ -83,7 +87,61 @@ export const ROUTES: Record<string, Route> = {
     method: "worktrees.merge",
     params: (args) => ({ cwd: args.cwd, path: args.path, expectedHead: args.expectedHead ?? null }),
   },
+  // The app's version is the desktop's, whose page this is.
+  "plugin:app|version": {
+    method: "runtime.status",
+    result: (status) => (status as { version?: unknown } | null)?.version ?? null,
+  },
 };
+
+/**
+ * What a browser tab answers itself: the desktop window's own chrome and
+ * cross-window bookkeeping, which has no counterpart on the desktop for a
+ * phone to reach, so the tab's own answer is the true one.
+ */
+export const LOCAL: Record<string, (args: Args) => unknown> = {
+  // Window glass and the macOS traffic lights: a tab has neither.
+  set_window_background_blur: () => null,
+  set_traffic_lights_visible: () => null,
+  // The tab's title is its window title.
+  "plugin:window|set_title": (args) => {
+    if (typeof document !== "undefined") document.title = String(args.value ?? "");
+    return null;
+  },
+  "plugin:window|is_maximized": () => false,
+  // The dock badge: an installed web app's own badge, where the browser has one.
+  set_dock_badge: (args) => {
+    const badge = typeof navigator === "undefined"
+      ? undefined
+      : (navigator as Navigator & {
+          setAppBadge?: (count: number) => Promise<void>;
+          clearAppBadge?: () => Promise<void>;
+        });
+    const count = Number(args.count) || 0;
+    void (count > 0 ? badge?.setAppBadge?.(count) : badge?.clearAppBadge?.())?.catch(() => undefined);
+    return null;
+  },
+  // A tab is never handed another window's tabs, nor one of its reminders.
+  take_window_transfer: () => null,
+  reminder_register_window: () => null,
+  reminder_take_open: () => null,
+  // One desktop window checks the agent CLIs for updates; a tab never claims it.
+  harness_update_check_claim: () => false,
+  // The desktop window's own layout and quit-time state: a tab keeps neither.
+  workspace_get_snapshot: () => null,
+  workspace_set_snapshot: () => null,
+  session_list_in_flight: () => [],
+  // Editors and the GitHub CLI are on the desktop's screen, not the phone's:
+  // nothing to open from here, and no star prompt ("unavailable" hides it).
+  list_external_editors: () => [],
+  github_watchman_star_status: () => "unavailable",
+};
+
+/**
+ * Turned down without being reported: the caller does the browser's own
+ * version when it fails (`uiScale.ts` falls back to CSS zoom).
+ */
+const DECLINED = new Set(["plugin:webview|set_webview_zoom"]);
 
 /** Which runtime topic carries a Tauri event, as `events.rs` groups them. */
 export const EVENT_TOPICS: Record<string, string> = {
@@ -237,6 +295,9 @@ export function createBridge(options: BridgeOptions) {
         return null;
       }
     }
+    const local = LOCAL[command];
+    if (local) return local(args);
+    if (DECLINED.has(command)) throw unsupported(`"${command}"`).message;
     const route = ROUTES[command];
     if (!route) {
       options.onUnsupported?.(command);
@@ -249,7 +310,8 @@ export function createBridge(options: BridgeOptions) {
       options.onUnsupported?.(command);
       throw error instanceof Error ? error.message : error;
     }
-    return call(route.method, params, route.missingIsNull);
+    const answer = await call(route.method, params, route.missingIsNull);
+    return route.result ? route.result(answer) : answer;
   };
 
   const internals = {

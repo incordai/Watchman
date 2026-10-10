@@ -285,6 +285,7 @@ import { readApprovalAloud, readReplyAloud } from "../features/voice/model/readA
 import { IncordCardToasts } from "../features/notifications/ui/IncordCardToasts";
 import { ErrorToasts } from "../features/notifications/ui/ErrorToasts";
 import { WebUnsupportedNotice } from "./web/WebUnsupportedNotice";
+import { isWebClient } from "../platform/web/mode";
 import {
   appendPreparingHandoff,
   buildDeterministicHandoff,
@@ -1007,6 +1008,9 @@ function Workspace({
     );
   }, []);
   useEffect(() => {
+    // The desktop window reports its own crashes; reading them here would
+    // mark them seen before it could (`crash_log_unseen` takes them).
+    if (isWebClient()) return;
     void reportPastCrashes();
   }, []);
   const sidebarProjects = useMemo(
@@ -7852,6 +7856,9 @@ function Workspace({
   }, [launchAutomation]);
 
   useEffect(() => {
+    // The desktop runs automations. A browser on the bridge never recovers,
+    // claims or launches runs: it would start them a second time.
+    if (isWebClient()) return;
     let disposed = false;
     let evaluating = false;
     const evaluate = async () => {
@@ -7888,6 +7895,8 @@ function Workspace({
 
   const onInboxAppeared = useCallback(
     (items: Parameters<typeof claimInboxAutomationRuns>[0]) => {
+      // Inbox-triggered runs are the desktop's to claim, as scheduled ones are.
+      if (isWebClient()) return;
       void ensureAutomationRecovery()
         .then(() => claimInboxAutomationRuns(items))
         .then((due) => {

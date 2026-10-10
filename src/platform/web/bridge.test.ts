@@ -98,6 +98,37 @@ it("refuses a command it can't carry, and says so", async () => {
   expect(socket.sent).toEqual([], "nothing was sent for either");
 });
 
+it("answers a desktop window's own chrome itself, sending and reporting nothing", async () => {
+  const socket = fakeSocket();
+  const onUnsupported = vi.fn();
+  const { internals } = createBridge({ connect: () => socket, token: "t", onUnsupported });
+  await flush();
+  socket.open();
+  await expect(internals.invoke("set_window_background_blur", { radius: 12 })).resolves.toBeNull();
+  await expect(internals.invoke("take_window_transfer")).resolves.toBeNull();
+  await expect(internals.invoke("harness_update_check_claim")).resolves.toBe(false);
+  await expect(internals.invoke("plugin:window|is_maximized", { label: "main" })).resolves.toBe(false);
+  await expect(internals.invoke("session_list_in_flight")).resolves.toEqual([]);
+  await expect(internals.invoke("github_watchman_star_status")).resolves.toBe("unavailable");
+  // Zoom is turned down so the caller zooms the page itself, but not reported.
+  await expect(internals.invoke("plugin:webview|set_webview_zoom", { value: 1.2 })).rejects.toMatch(
+    /set_webview_zoom/,
+  );
+  expect(onUnsupported).not.toHaveBeenCalled();
+  expect(socket.sent).toEqual([], "none of it reached the desktop");
+});
+
+it("gives the desktop's version as the app's", async () => {
+  const socket = fakeSocket();
+  const { internals } = createBridge({ connect: () => socket, token: "t" });
+  await flush();
+  socket.open();
+  const version = internals.invoke("plugin:app|version");
+  expect(socket.sent[0]?.method).toBe("runtime.status");
+  socket.reply({ id: "w1", ok: true, result: { runtimeId: "rt", pid: 1, version: "1.4.2", startedAt: 0 } });
+  await expect(version).resolves.toBe("1.4.2");
+});
+
 it("delivers subscribed events to listeners, subscribing once per topic", async () => {
   const socket = fakeSocket();
   const { internals, eventInternals } = createBridge({ connect: () => socket, token: "t" });
