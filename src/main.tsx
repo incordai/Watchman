@@ -21,15 +21,16 @@ import { homeDir } from "./platform/tauri/fs";
 import { setHomeDir } from "./shared/lib/paths";
 import { consumeInstalledUpdate } from "./app/model/updateNotice";
 import { initializeProviderBinaryPaths } from "./features/providers/model/providerBinaryPaths";
-import { isWebClient, signInRequest, whenSignedIn } from "./platform/web/mode";
+import { isWebClient, signInRequest } from "./platform/web/mode";
 import { registerServiceWorker } from "./platform/web/serviceWorker";
-import { wantsPhoneLayout } from "./app/mobile/phoneLayout";
+import { followLayoutChanges, isPhoneMode } from "./app/mobile/phoneLayout";
 import "./styles/index.css";
 
 performance.mark("watchman:bootstrap");
 
-/** The phone app: the web client on a narrow screen (`app/mobile`). */
-const phone = isWebClient() && wantsPhoneLayout();
+/** The web client on a phone: the same app, laid out for it (`app/mobile`). */
+const phone = isPhoneMode();
+if (isWebClient()) followLayoutChanges(phone);
 
 function dismissBootSplash() {
   const splash = document.getElementById("boot-splash");
@@ -88,29 +89,9 @@ if (signIn) {
 
 registerServiceWorker();
 
-if (phone) bootPhone();
-else bootDesktop();
-
-/**
- * The phone app needs none of the desktop's start-up: no home directory, no
- * provider paths, no saved workspace, no quit dialogs. Each of those is a
- * command the web bridge doesn't carry, so asking would only fill the
- * "not in the web client yet" card.
- */
-function bootPhone() {
-  const appLoaded = import("./app/mobile/PhoneApp");
-  void Promise.all([whenSignedIn(), appLoaded]).then(([, { PhoneApp }]) => {
-    root().render(
-      <React.StrictMode>
-        <BootGate>
-          <AppErrorBoundary>
-            <PhoneApp />
-          </AppErrorBoundary>
-        </BootGate>
-      </React.StrictMode>,
-    );
-  });
-}
+// A phone runs the same app, laid out for its screen (`app/mobile/phoneLayout.ts`).
+document.documentElement.classList.toggle("is-phone", phone);
+bootDesktop();
 
 function bootDesktop() {
   // Let local boot IPC overlap loading/evaluating the workspace UI.

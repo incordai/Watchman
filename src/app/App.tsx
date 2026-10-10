@@ -77,6 +77,8 @@ import { WhatsNewDialog } from "./shell/WhatsNewDialog";
 import { ProviderSignInDialog } from "../features/sessions/ui/ProviderSignInDialog";
 import { TitleBar, type Tab as TitleTab } from "./shell/TitleBar";
 import { MenuBar } from "./shell/MenuBar";
+import { isPhoneMode } from "./mobile/phoneLayout";
+import { PhoneFooter } from "./mobile/PhoneFooter";
 import { FilePicker } from "../features/files/ui/FilePicker";
 import {
   DeleteSessionDialog,
@@ -1060,9 +1062,13 @@ function Workspace({
     (id: string) => tabProjectsRef.current.get(id),
     [],
   );
-  const [projectRailOpen, setProjectRailOpen] = useState(loadProjectRailOpen);
+  // On a phone the rails are slide-over drawers, closed until asked for, and
+  // their state is not saved over the desktop's (`app/mobile/phoneLayout.ts`).
+  const [projectRailOpen, setProjectRailOpen] = useState(
+    () => !isPhoneMode() && loadProjectRailOpen(),
+  );
   const [sessionSidebarOpen, setSessionSidebarOpen] = useState(
-    loadSessionSidebarOpen,
+    () => !isPhoneMode() && loadSessionSidebarOpen(),
   );
   const tabCloseScope = "project" as const;
   const currentProjectDock = findProjectTerminal(projectTerminals, projectCwd);
@@ -10094,7 +10100,7 @@ function Workspace({
   const onToggleSidebar = useCallback(() => {
     setProjectRailOpen((open) => {
       const next = !open;
-      saveProjectRailOpen(next);
+      if (!isPhoneMode()) saveProjectRailOpen(next);
       return next;
     });
   }, []);
@@ -10102,7 +10108,7 @@ function Workspace({
   const onToggleSessionSidebar = useCallback(() => {
     setSessionSidebarOpen((open) => {
       const next = !open;
-      saveSessionSidebarOpen(next);
+      if (!isPhoneMode()) saveSessionSidebarOpen(next);
       return next;
     });
   }, []);
@@ -10110,7 +10116,7 @@ function Workspace({
   const onToggleProjectRail = useCallback(() => {
     setProjectRailOpen((open) => {
       const next = !open;
-      saveProjectRailOpen(next);
+      if (!isPhoneMode()) saveProjectRailOpen(next);
       return next;
     });
   }, []);
@@ -10519,6 +10525,49 @@ function Workspace({
   const onSelectSettingsSection = useCallback((section: SettingsSectionId) => {
     setSettingsSection(section);
     saveSettingsSection(section);
+  }, []);
+
+  /** Phone footer (`mobile/PhoneFooter.tsx`): the workspace again, from any page. */
+  const showWorkspace = useCallback(() => {
+    setFilePickerOpen(false);
+    setSettingsOpen(false);
+    setSearchViewOpen(false);
+    setInboxViewOpen(false);
+    setNotesViewOpen(false);
+    setAutomationsViewOpen(false);
+    setMemoryViewOpen(false);
+    setNetworkViewOpen(false);
+    setChatViewOpen(false);
+    setSpaceSelection(null);
+  }, []);
+
+  /** Phone footer: the project rail as a drawer (projects, or settings' sections). */
+  const showProjectsDrawer = useCallback(() => {
+    setSessionSidebarOpen(false);
+    setProjectRailOpen(true);
+  }, []);
+
+  /**
+   * Phone footer: the workspace with its sidebar drawn over it on `tab`.
+   * Without a project there is no sidebar yet, so the projects come first.
+   */
+  const showWorkspaceDrawer = useCallback(
+    (tab: SidebarTabId) => {
+      showWorkspace();
+      if (!looksLikeProject(sidebarCwdRef.current)) {
+        showProjectsDrawer();
+        return;
+      }
+      setSidebarTab(tab);
+      setProjectRailOpen(false);
+      setSessionSidebarOpen(true);
+    },
+    [setSidebarTab, showProjectsDrawer, showWorkspace],
+  );
+
+  const closePhoneDrawers = useCallback(() => {
+    setProjectRailOpen(false);
+    setSessionSidebarOpen(false);
   }, []);
 
   const onOpenArchivedSession = useCallback(
@@ -11190,7 +11239,45 @@ function Workspace({
     networkViewOpen ||
     chatViewOpen ||
     spaceViewOpen;
-  const compactProjectRail = collapsedProjectRailMode === "compact";
+  const phone = isPhoneMode();
+  // A phone has no width for the 48px rail; its footer menu takes that role.
+  const compactProjectRail = !phone && collapsedProjectRailMode === "compact";
+  /** The page a phone's footer marks as current. */
+  const phoneSurface = chatViewOpen
+    ? "chat"
+    : inboxViewOpen
+      ? "inbox"
+      : automationsViewOpen
+        ? "automations"
+        : memoryViewOpen
+          ? "memory"
+          : notesViewOpen
+            ? "notes"
+            : networkViewOpen
+              ? "network"
+              : searchViewOpen
+                ? "search"
+                : settingsOpen
+                  ? "settings"
+                  : "workspace";
+  // On a phone the drawers step aside once they have done their job: a page
+  // opened from the rail, a session or tab picked, a settings section chosen.
+  useEffect(() => {
+    if (phone && phoneSurface !== "workspace") closePhoneDrawers();
+  }, [closePhoneDrawers, phone, phoneSurface]);
+  useEffect(() => {
+    if (phone) closePhoneDrawers();
+  }, [activeTabId, closePhoneDrawers, phone, settingsSection]);
+  // A project picked in the rail: show its sessions.
+  const phoneProjectRef = useRef(sidebarCwd);
+  useEffect(() => {
+    if (!phone || phoneProjectRef.current === sidebarCwd) return;
+    phoneProjectRef.current = sidebarCwd;
+    if (projectRailOpen && looksLikeProject(sidebarCwd)) {
+      setProjectRailOpen(false);
+      setSessionSidebarOpen(true);
+    }
+  }, [phone, projectRailOpen, sidebarCwd]);
   const compactRailActive = compactProjectRail && !projectRailOpen;
   const compactTitleBar = IS_MAC && compactRailActive && !chromeSurfaceOpen;
   const workspaceTitleBar = (
@@ -11361,6 +11448,8 @@ function Workspace({
               updateNotice={updateNotice}
               onOpenWhatsNew={onOpenWhatsNew}
               onDismissUpdate={() => setUpdateNotice(null)}
+              phone={phone}
+              onDismissPhoneDrawer={closePhoneDrawers}
             />
 
             <div className="body-glass flex min-h-0 min-w-0 flex-1 flex-col">
@@ -11402,7 +11491,7 @@ function Workspace({
                   undefined
                 }
               >
-                {!IS_MAC ? (
+                {!IS_MAC && !phone ? (
                   <MenuBar
                     onNew={onNew}
                     onNewTerminal={onNewTerminal}
@@ -11583,7 +11672,7 @@ function Workspace({
                   history={projectHistory}
                   sessions={sessions.filter((session) => !session.inboxAsk)}
                   focusToken={searchViewFocusToken}
-                  besideRail={projectRailOpen || compactProjectRail}
+                  besideRail={!phone && (projectRailOpen || compactProjectRail)}
                   compactRail={compactRailActive}
                   onClose={onLeaveSearch}
                   onToggleSidebar={onToggleSidebar}
@@ -11623,7 +11712,7 @@ function Workspace({
                 <InboxView
                   cwd={sidebarCwd}
                   recents={recents}
-                  besideRail={projectRailOpen || compactProjectRail}
+                  besideRail={!phone && (projectRailOpen || compactProjectRail)}
                   compactRail={compactRailActive}
                   onClose={onLeaveInbox}
                   onToggleSidebar={onToggleSidebar}
@@ -11640,7 +11729,7 @@ function Workspace({
               ) : null}
               {notesViewOpen ? (
                 <NotesView
-                  besideRail={projectRailOpen || compactProjectRail}
+                  besideRail={!phone && (projectRailOpen || compactProjectRail)}
                   compactRail={compactRailActive}
                   cwd={projectCwd}
                   recents={recents}
@@ -11650,7 +11739,7 @@ function Workspace({
               ) : null}
               {automationsViewOpen ? (
                 <AutomationsView
-                  besideRail={projectRailOpen || compactProjectRail}
+                  besideRail={!phone && (projectRailOpen || compactProjectRail)}
                   compactRail={compactRailActive}
                   cwd={projectCwd}
                   recents={recents}
@@ -11664,7 +11753,7 @@ function Workspace({
               ) : null}
               {memoryViewOpen ? (
                 <MemoryView
-                  besideRail={projectRailOpen || compactProjectRail}
+                  besideRail={!phone && (projectRailOpen || compactProjectRail)}
                   compactRail={compactRailActive}
                   onClose={onLeaveMemory}
                   onToggleSidebar={onToggleSidebar}
@@ -11672,7 +11761,7 @@ function Workspace({
               ) : null}
               {networkViewOpen ? (
                 <NetworkView
-                  besideRail={projectRailOpen || compactProjectRail}
+                  besideRail={!phone && (projectRailOpen || compactProjectRail)}
                   compactRail={compactRailActive}
                   onClose={onLeaveNetwork}
                   onToggleSidebar={onToggleSidebar}
@@ -11680,7 +11769,7 @@ function Workspace({
               ) : null}
               {chatViewOpen ? (
                 <ChatView
-                  besideRail={projectRailOpen || compactProjectRail}
+                  besideRail={!phone && (projectRailOpen || compactProjectRail)}
                   compactRail={compactRailActive}
                   onClose={onLeaveChat}
                   onToggleSidebar={onToggleSidebar}
@@ -11689,7 +11778,7 @@ function Workspace({
               {spaceSelection ? (
                 <SpacesView
                   selection={spaceSelection}
-                  besideRail={projectRailOpen || compactProjectRail}
+                  besideRail={!phone && (projectRailOpen || compactProjectRail)}
                   compactRail={compactRailActive}
                   onClose={onLeaveSpace}
                   onToggleSidebar={onToggleSidebar}
@@ -11724,7 +11813,8 @@ function Workspace({
                   onCollapsedProjectRailModeChange={setCollapsedProjectRailMode}
                 />
               ) : null}
-              {searchViewOpen ||
+              {phone ||
+              searchViewOpen ||
               inboxViewOpen ||
               notesViewOpen ||
               automationsViewOpen ||
@@ -11760,6 +11850,33 @@ function Workspace({
               )}
             </div>
           </div>
+          {phone ? (
+            <PhoneFooter
+              active={phoneSurface}
+              inboxUnseen={inboxUnseen}
+              notesEnabled={notesEnabled}
+              onShowSessions={() => showWorkspaceDrawer("sessions")}
+              onShowProjects={showProjectsDrawer}
+              onNewSession={() => {
+                showWorkspace();
+                onNew();
+              }}
+              onOpenChat={onOpenChat}
+              onOpenInbox={onOpenInbox}
+              onOpenAutomations={onOpenAutomations}
+              onShowFiles={() => showWorkspaceDrawer("files")}
+              onShowChanges={() => showWorkspaceDrawer("changes")}
+              onToggleTerminal={() => {
+                showWorkspace();
+                onToggleProjectTerminal();
+              }}
+              onOpenMemory={onOpenMemory}
+              onOpenNotes={onOpenNotes}
+              onOpenNetwork={onOpenNetwork}
+              onOpenSearch={onOpenSearch}
+              onOpenSettings={settingsOpen ? showProjectsDrawer : onOpenSettings}
+            />
+          ) : null}
 
           {filePickerOpen ? (
             <FilePicker

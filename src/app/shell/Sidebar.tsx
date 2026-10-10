@@ -321,6 +321,13 @@ type Props = {
   updateNotice?: InstalledUpdate | null;
   onOpenWhatsNew?: (version: string) => void;
   onDismissUpdate?: () => void;
+  /**
+   * Phone mode (`app/mobile/phoneLayout.ts`): the rail and sidebar slide over
+   * the page as a drawer instead of sitting beside it, and a tap outside
+   * calls `onDismissPhoneDrawer`.
+   */
+  phone?: boolean;
+  onDismissPhoneDrawer?: () => void;
 };
 
 function SidebarComponent({
@@ -422,6 +429,8 @@ function SidebarComponent({
   updateNotice = null,
   onOpenWhatsNew,
   onDismissUpdate,
+  phone = false,
+  onDismissPhoneDrawer,
 }: Props) {
   const gitRoot = gitCwd || cwd;
   const resize = useDragResize({
@@ -628,8 +637,10 @@ function SidebarComponent({
   );
   const showProjectRail = Boolean(onSelectProject && onOpenProject);
   // Settings live in the rail slot, so they keep it visible even when the
-  // project rail itself is collapsed.
-  const railVisible = showProjectRail && (projectRailOpen || settingsOpen);
+  // project rail itself is collapsed. On a phone the rail is a drawer over the
+  // page, so it opens only when asked for (the footer's Settings, again).
+  const railVisible =
+    showProjectRail && (projectRailOpen || (settingsOpen && !phone));
   // Keep the full rail mounted after its first reveal so reopening does not
   // recreate every project row and restart their Git-stat subscriptions.
   const railMounted = useRef(railVisible);
@@ -2030,10 +2041,21 @@ function SidebarComponent({
     </aside>
   );
 
+  const anyVisible = railVisible || compactRailVisible || sidebarVisible;
   return (
+    <>
+    {phone && anyVisible ? (
+      <button
+        type="button"
+        aria-label="Close menu"
+        className="phone-drawer-scrim"
+        onClick={onDismissPhoneDrawer}
+      />
+    ) : null}
     <div
-      className={`flex h-full shrink-0 ${
-        railVisible || compactRailVisible || sidebarVisible ? "" : "hidden"
+      data-phone-drawer={phone || undefined}
+      className={`flex h-full shrink-0 ${anyVisible ? "" : "hidden"} ${
+        phone ? "phone-drawer" : ""
       }`}
     >
       {compactRailVisible ? (
@@ -2137,6 +2159,7 @@ function SidebarComponent({
         </div>
       ) : null}
     </div>
+    </>
   );
 }
 

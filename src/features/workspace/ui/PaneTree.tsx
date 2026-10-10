@@ -8,6 +8,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { setGrabbing, suppressTextSelection } from "../../../shared/lib/drag";
+import { isPhoneMode } from "../../../app/mobile/phoneLayout";
 import {
   paneDropFromPoint,
   setExternalTitleTabDrop,
@@ -408,29 +409,40 @@ function PaneTreeComponent({
     [],
   );
 
+  // A phone shows one pane at a time, the focused one, full size; the others
+  // keep their place hidden (`app/mobile/phoneLayout.ts`).
+  const phone = isPhoneMode();
+  const phoneShownId = leaves.some((leaf) => leaf.id === focusedId)
+    ? focusedId
+    : leaves[0]?.id;
+
   return (
     <div ref={treeRef} className="relative h-full min-h-0 min-w-0">
       {leaves.map((leaf) => {
         const editorPane = editorPanes.find((pane) => pane.id === leaf.id);
         const session = sessions.find((entry) => entry.id === leaf.id);
         const dragging = drop?.fromId === leaf.id;
-        const onPaneDragStart = inSplit ? paneDragStartFor(leaf.id) : undefined;
+        const onPaneDragStart =
+          inSplit && !phone ? paneDragStartFor(leaf.id) : undefined;
+        const rect = phone ? { x: 0, y: 0, w: 1, h: 1 } : leaf.rect;
         const backgroundStyle = {
-          "--chat-background-left": `${(-leaf.rect.x / leaf.rect.w) * 100}%`,
-          "--chat-background-top": `${(-leaf.rect.y / leaf.rect.h) * 100}%`,
-          "--chat-background-width": `${100 / leaf.rect.w}%`,
-          "--chat-background-height": `${100 / leaf.rect.h}%`,
+          "--chat-background-left": `${(-rect.x / rect.w) * 100}%`,
+          "--chat-background-top": `${(-rect.y / rect.h) * 100}%`,
+          "--chat-background-width": `${100 / rect.w}%`,
+          "--chat-background-height": `${100 / rect.h}%`,
         } as CSSProperties;
         return (
           <div
             key={leaf.id}
             data-pane-id={leaf.id}
-            className={`absolute flex min-h-0 min-w-0 flex-col overflow-hidden ${dragging ? "opacity-40" : ""}`}
+            className={`absolute flex min-h-0 min-w-0 flex-col overflow-hidden ${dragging ? "opacity-40" : ""} ${
+              phone && leaf.id !== phoneShownId ? "hidden" : ""
+            }`}
             style={{
-              left: `${leaf.rect.x * 100}%`,
-              top: `${leaf.rect.y * 100}%`,
-              width: `${leaf.rect.w * 100}%`,
-              height: `${leaf.rect.h * 100}%`,
+              left: `${rect.x * 100}%`,
+              top: `${rect.y * 100}%`,
+              width: `${rect.w * 100}%`,
+              height: `${rect.h * 100}%`,
               ...backgroundStyle,
             }}
           >
@@ -538,7 +550,7 @@ function PaneTreeComponent({
           </div>
         );
       })}
-      {sashes.map((sash) => (
+      {(phone ? [] : sashes).map((sash) => (
         <Sash
           key={`${sash.splitId}:${sash.index}`}
           sash={sash}

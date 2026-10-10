@@ -1,35 +1,14 @@
 /*
- * The phone app's look, after the owner app (incord-memory-service
- * assets/owner/owner.html): frosted glass floating over a soft aura. Colours
- * come from the app's theme tokens, so the phone's light mode works too.
- * Used by `PhoneApp.tsx` and the pages beside it.
+ * Phone mode: the desktop app laid out for a phone (`phoneLayout.ts`). The
+ * glass follows the owner app (incord-memory-service assets/owner/owner.html);
+ * colours come from the app's theme tokens, so light mode works too.
+ * Used by `PhoneFooter.tsx` and, through `html.is-phone`, by the app shell
+ * (`app/shell/Sidebar.tsx` drawer, the safe areas).
  */
 
-.phone-shell {
-  position: relative;
-  isolation: isolate;
-  overflow: hidden;
-  background: var(--color-background-base);
+html.is-phone #root {
+  padding-top: env(safe-area-inset-top);
 }
-
-/* Three blurred glows in the accent colour, for the glass to blur over. */
-.phone-aura {
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  overflow: hidden;
-  pointer-events: none;
-}
-.phone-aura b {
-  position: absolute;
-  display: block;
-  border-radius: 50%;
-  background: var(--color-accent);
-  filter: blur(64px);
-}
-.phone-aura .a1 { width: 300px; height: 300px; top: -110px; right: -90px; opacity: 0.3; }
-.phone-aura .a2 { width: 260px; height: 260px; bottom: 60px; left: -120px; opacity: 0.16; }
-.phone-aura .a3 { width: 220px; height: 220px; top: 40%; left: 45%; opacity: 0.08; }
 
 .phone-glass {
   background: linear-gradient(
@@ -47,61 +26,25 @@
 
 .phone-glass-lite {
   background: color-mix(in srgb, var(--color-content) 4.5%, transparent);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   border: 1px solid color-mix(in srgb, var(--color-content) 9%, transparent);
 }
 
-/* Room under scrolling content for the floating dock or composer. */
-.phone-scroll {
-  padding-bottom: calc(96px + env(safe-area-inset-bottom));
-}
-/* A full-height surface (a terminal) stops above the dock instead. */
-.phone-above-dock {
-  bottom: calc(90px + env(safe-area-inset-bottom));
-}
-
-/* The floating dock and composer: inset from every edge, like the owner app. */
-.phone-dock,
-.phone-composer {
-  position: absolute;
-  left: 14px;
-  right: 14px;
-  bottom: calc(14px + env(safe-area-inset-bottom));
+/* The footer menu: the bottom of the app's column, home indicator inside it. */
+.phone-footer {
+  position: relative;
   z-index: 30;
-  border-radius: 26px;
-}
-.phone-dock {
-  height: 62px;
   display: flex;
+  flex-shrink: 0;
   align-items: center;
-  padding: 0 6px;
-}
-/* Summoned from a conversation's menu button, the dock rises over the composer. */
-.phone-dock.summoned {
-  bottom: calc(82px + env(safe-area-inset-bottom));
-  z-index: 42;
-}
-/* Installed on a home screen there is nothing below the app: the bars take the
-   bottom edge and carry the home indicator inside them, as a native bar does. */
-@media (display-mode: standalone) {
-  .phone-dock,
-  .phone-composer {
-    left: 0;
-    right: 0;
-    bottom: 0;
-    border-radius: 26px 26px 0 0;
-    padding-bottom: env(safe-area-inset-bottom);
-  }
-  .phone-dock {
-    height: calc(62px + env(safe-area-inset-bottom));
-  }
+  padding: 6px 6px env(safe-area-inset-bottom);
+  border-width: 1px 0 0;
+  border-radius: 22px 22px 0 0;
 }
 
 .phone-tab {
   position: relative;
   flex: 1;
-  height: 48px;
+  height: 50px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -115,11 +58,11 @@
 .phone-tab.on {
   color: var(--color-accent);
 }
-/* The glowing bar over the page you are on. */
+/* The glowing bar over the tab you are on. */
 .phone-tab.on::before {
   content: "";
   position: absolute;
-  top: -5px;
+  top: -4px;
   width: 26px;
   height: 2.5px;
   border-radius: 99px;
@@ -128,26 +71,23 @@
 }
 
 .phone-scrim {
-  position: absolute;
+  position: fixed;
   inset: 0;
   z-index: 40;
-  background: rgb(4 3 6 / 0.5);
+  background: rgb(4 3 6 / 0.45);
   backdrop-filter: blur(3px);
   -webkit-backdrop-filter: blur(3px);
 }
 
-/* A main tab's pages, popped up from the dock. */
+/* A main tab's entries, popped up from the footer. */
 .phone-submenu {
-  position: absolute;
-  left: 14px;
-  right: 14px;
-  bottom: calc(86px + env(safe-area-inset-bottom));
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: calc(70px + env(safe-area-inset-bottom));
   z-index: 41;
   border-radius: 24px;
   padding: 8px;
-}
-.phone-dock.summoned ~ .phone-submenu {
-  bottom: calc(154px + env(safe-area-inset-bottom));
 }
 
 .phone-pop {
@@ -164,8 +104,48 @@
   }
 }
 
+/* The desktop's rail and sidebar, as a drawer sliding over the page. */
+.phone-drawer {
+  position: fixed;
+  inset: 0 auto 0 0;
+  z-index: 50;
+  padding-top: env(safe-area-inset-top);
+  background: var(--color-background-base);
+  box-shadow: 0 0 40px rgb(0 0 0 / 0.5);
+  animation: phone-drawer-in 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+/* Their widths are set inline from the desktop's drag-resize; a phone uses
+   most of its width instead, and has nothing to drag. */
+.phone-drawer > nav,
+.phone-drawer > aside {
+  width: min(86vw, 340px) !important;
+  max-width: 86vw;
+}
+.phone-drawer [role="separator"][aria-orientation="vertical"] {
+  display: none;
+}
+@keyframes phone-drawer-in {
+  from {
+    transform: translateX(-24px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+.phone-drawer-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 49;
+  background: rgb(0 0 0 / 0.45);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .phone-pop {
+  .phone-pop,
+  .phone-drawer {
     animation: none;
   }
 }

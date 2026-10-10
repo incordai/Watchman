@@ -1,8 +1,17 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Copy, Minus, Square, X } from "../../shared/ui/icons";
 import { useEffect, useState } from "react";
+import { isPhoneMode } from "../mobile/phoneLayout";
 
+/**
+ * Minimize, maximize and close for a frameless window. A phone's browser has
+ * no window to drive (`app/mobile/phoneLayout.ts`), so it shows none.
+ */
 export function WindowControls() {
+  return isPhoneMode() ? null : <DesktopWindowControls />;
+}
+
+function DesktopWindowControls() {
   const [isMaximized, setIsMaximized] = useState(false);
 
   useEffect(() => {
