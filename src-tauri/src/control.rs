@@ -534,16 +534,24 @@ pub fn control_load(
     store: State<'_, crate::session_store::SessionStore>,
     lead_id: String,
 ) -> Result<Option<String>, String> {
+    let conn = store.lock_conn()?;
+    load_state(&conn, &lead_id)
+}
+
+/// The saved run of lead session `lead_id`, as JSON. Read by `control_load`
+/// and by a device (`runtime/desk.rs` `orchestration.load`).
+pub(crate) fn load_state(
+    conn: &rusqlite::Connection,
+    lead_id: &str,
+) -> Result<Option<String>, String> {
     use rusqlite::OptionalExtension;
-    store
-        .lock_conn()?
-        .query_row(
-            "SELECT state FROM orchestration_runs WHERE lead_id=?1",
-            [lead_id],
-            |r| r.get(0),
-        )
-        .optional()
-        .map_err(|e| e.to_string())
+    conn.query_row(
+        "SELECT state FROM orchestration_runs WHERE lead_id=?1",
+        [lead_id],
+        |r| r.get(0),
+    )
+    .optional()
+    .map_err(|e| e.to_string())
 }
 
 fn resolve_scope(root: &Path, value: &str) -> Result<String, String> {

@@ -6,6 +6,7 @@ mod actions;
 pub mod cli;
 mod code;
 pub mod client;
+mod desk;
 pub mod devices;
 pub mod discovery;
 pub mod events;
@@ -72,6 +73,7 @@ fn all_methods() -> Vec<rpc::Method> {
     let mut all = methods::all();
     all.extend(actions::all());
     all.extend(code::all());
+    all.extend(desk::all());
     all
 }
 

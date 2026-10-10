@@ -131,6 +131,30 @@ it("hands a file's bytes over as the ArrayBuffer the window gets", async () => {
   expect([...new Uint8Array(buffer)]).toEqual([0, 159, 146, 150]);
 });
 
+it("asks the desktop where its agents are, and never hands it the tab's paths", async () => {
+  const socket = fakeSocket();
+  const onUnsupported = vi.fn();
+  const { internals } = createBridge({ connect: () => socket, token: "t", onUnsupported });
+  await flush();
+  socket.open();
+  void internals.invoke("harness_resolve_claude");
+  void internals.invoke("harness_resolve_agy");
+  void internals.invoke("harness_runtime_binary_paths", { paths: { codex: "/phone/codex" } });
+  void internals.invoke("list_skills", { cwd: "/r", disabledPaths: null });
+  void internals.invoke("control_load", { leadId: "s1" });
+  expect(socket.sent.map(({ method, params }) => [method, params])).toEqual([
+    ["agents.locate", { agent: "claude" }],
+    ["agents.locate", { agent: "agy" }],
+    ["agents.binaryPaths", {}],
+    ["skills.list", { cwd: "/r", disabledPaths: null }],
+    ["orchestration.load", { leadId: "s1" }],
+  ]);
+  // The tab is the desktop's page: no update of its own, and nothing sent.
+  await expect(internals.invoke("plugin:updater|check", {})).resolves.toBeNull();
+  expect(socket.sent).toHaveLength(5);
+  expect(onUnsupported).not.toHaveBeenCalled();
+});
+
 it("gives the desktop's version as the app's", async () => {
   const socket = fakeSocket();
   const { internals } = createBridge({ connect: () => socket, token: "t" });

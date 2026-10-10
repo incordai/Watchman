@@ -135,6 +135,17 @@ impl HarnessHost {
             .any(|child| crate::worktrees::contains_working_dir(path, &child.cwd))
     }
 
+    /// The agent paths the window set at start (`harness_runtime_binary_paths`),
+    /// empty before it has. Read by a device (`runtime/desk.rs`), which never
+    /// sets them.
+    pub(crate) fn active_binary_paths(&self) -> HashMap<String, String> {
+        self.runtime_binary_paths
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+            .unwrap_or_default()
+    }
+
     pub fn new() -> Self {
         Self {
             inner: Mutex::new(HarnessInner {

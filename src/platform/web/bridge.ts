@@ -37,6 +37,22 @@ export class WebUnsupported extends Error {}
 const unsupported = (what: string) =>
   new WebUnsupported(`${what} isn't available in the web client yet.`);
 
+/** The agents the window locates one command each (`harness_resolve_*`). */
+const AGENTS = [
+  "claude",
+  "codex",
+  "incode",
+  "cursor",
+  "grok",
+  "opencode",
+  "pi",
+  "omp",
+  "fx",
+  "hermes",
+  "antigravity",
+  "agy",
+];
+
 const pick =
   (...keys: string[]) =>
   (args: Args) =>
@@ -118,6 +134,28 @@ export const ROUTES: Record<string, Route> = {
   git_commit_file_diff: { method: "git.commitFileDiff", params: pick("cwd", "sha", "relative") },
   git_branches: { method: "git.branches", params: pick("cwd") },
   git_head_message: { method: "git.headMessage", params: pick("cwd") },
+  git_pr_status: { method: "git.prStatus", params: pick("cwd") },
+  git_github_repositories: { method: "git.githubRepositories", params: pick("cwd") },
+  // What the window asks about the desktop it runs on
+  // (`src-tauri/src/runtime/desk.rs`).
+  home_dir: { method: "desk.homeDir" },
+  default_cwd: { method: "desk.defaultCwd" },
+  ...Object.fromEntries(
+    AGENTS.map((agent) => [
+      `harness_resolve_${agent}`,
+      { method: "agents.locate", params: () => ({ agent }) },
+    ]),
+  ),
+  // The window hands in its own paths and gets the ones in use; a tab only
+  // reads the desktop's, so a phone's settings never steer the desktop.
+  harness_runtime_binary_paths: { method: "agents.binaryPaths", params: () => ({}) },
+  list_skills: { method: "skills.list", params: pick("cwd", "disabledPaths") },
+  reminder_list: { method: "reminders.list" },
+  control_load: { method: "orchestration.load", params: pick("leadId") },
+  linear_status: { method: "linear.status" },
+  jira_status: { method: "jira.status" },
+  gitlab_status: { method: "gitlab.status" },
+  azure_devops_status: { method: "azureDevops.status" },
   // The app's version is the desktop's, whose page this is.
   "plugin:app|version": {
     method: "runtime.status",
@@ -166,6 +204,9 @@ export const LOCAL: Record<string, (args: Args) => unknown> = {
   // nothing to open from here, and no star prompt ("unavailable" hides it).
   list_external_editors: () => [],
   github_watchman_star_status: () => "unavailable",
+  // The tab is the desktop's own page, so it is always the desktop's version:
+  // it has no update of its own (`null` is "up to date" to `updater.ts`).
+  "plugin:updater|check": () => null,
 };
 
 /**

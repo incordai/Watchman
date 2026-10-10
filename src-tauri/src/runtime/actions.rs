@@ -84,8 +84,9 @@ fn failed(error: String) -> RpcError {
     RpcError::new(ErrorCode::Internal, error)
 }
 
-/// The running app, which terminals and worktrees need.
-fn app(host: &dyn Host) -> Result<&AppHandle, RpcError> {
+/// The running app, which terminals and worktrees need, and the integration
+/// statuses (`desk.rs`).
+pub(super) fn app(host: &dyn Host) -> Result<&AppHandle, RpcError> {
     host.app().ok_or_else(|| {
         RpcError::new(
             ErrorCode::Unavailable,

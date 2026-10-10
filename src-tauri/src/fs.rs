@@ -2639,7 +2639,7 @@ fn git_range_context_for(root: &Path) -> Result<GitRangeContext, String> {
     })
 }
 
-fn git_pr_status_for(root: &Path) -> Option<GitPr> {
+pub(crate) fn git_pr_status_for(root: &Path) -> Option<GitPr> {
     let branch = git_branch(root)?;
     let repo = git_github_repo_for(root).ok()?;
     let head = github_pr_head_filter(&repo, &branch)?;
@@ -2681,7 +2681,7 @@ fn git_github_repo_for(root: &Path) -> Result<String, String> {
     Ok(slug.to_string())
 }
 
-fn git_github_repositories_for(root: &Path) -> Result<Vec<String>, String> {
+pub(crate) fn git_github_repositories_for(root: &Path) -> Result<Vec<String>, String> {
     let json = gh_checked(root, &["repo", "view", "--json", "nameWithOwner,parent"])?;
     parse_github_repositories(&json)
 }

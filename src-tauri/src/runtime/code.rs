@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use super::rpc::{method, ErrorCode, Host, Method, RpcError};
 use crate::fs::{
     self as files, DirEntry, FileMtime, GitBranches, GitChangedFile, GitDiffIndex, GitDiffStats,
-    GitFileDiff, GitHistory, ProjectFile, ProjectLocation,
+    GitFileDiff, GitHistory, GitPr, ProjectFile, ProjectLocation,
 };
 
 pub fn all() -> Vec<Method> {
@@ -100,6 +100,16 @@ pub fn all() -> Vec<Method> {
             "The message of the last commit at {cwd}.",
             git_head_message,
         ),
+        method(
+            "git.prStatus",
+            "The latest pull request of the branch at {cwd}, as `gh` sees it; null for none.",
+            git_pr_status,
+        ),
+        method(
+            "git.githubRepositories",
+            "The GitHub repository of the checkout at {cwd} and, for a fork, its parent.",
+            git_github_repositories,
+        ),
     ]
 }
 
@@ -111,8 +121,8 @@ fn failed(error: String) -> RpcError {
 /// `runtime.json` there holds the owner token, so a device that read it would
 /// be the owner. Both are resolved first, so neither `..` nor a link gets
 /// round it. A path that doesn't resolve has nothing to read, and the read
-/// itself says so.
-fn outside_data_dir(host: &dyn Host, path: &Path) -> Result<(), RpcError> {
+/// itself says so. Also used by `desk.rs` `skills.list`.
+pub(super) fn outside_data_dir(host: &dyn Host, path: &Path) -> Result<(), RpcError> {
     let (Ok(wanted), Ok(private)) = (
         std::fs::canonicalize(path),
         std::fs::canonicalize(host.data_dir()),
@@ -289,6 +299,14 @@ fn git_branches(_: &dyn super::rpc::Host, params: Cwd) -> Result<GitBranches, Rp
 
 fn git_head_message(_: &dyn super::rpc::Host, params: Cwd) -> Result<String, RpcError> {
     files::git_head_message_for(&files::expand_home(&params.cwd)).map_err(failed)
+}
+
+fn git_pr_status(_: &dyn Host, params: Cwd) -> Result<Option<GitPr>, RpcError> {
+    Ok(files::git_pr_status_for(&files::expand_home(&params.cwd)))
+}
+
+fn git_github_repositories(_: &dyn Host, params: Cwd) -> Result<Vec<String>, RpcError> {
+    files::git_github_repositories_for(&files::expand_home(&params.cwd)).map_err(failed)
 }
 
 #[cfg(test)]

@@ -76,7 +76,7 @@ pub(crate) fn ensure_table(conn: &Connection) -> rusqlite::Result<()> {
     )
 }
 
-fn list(conn: &Connection) -> rusqlite::Result<Vec<Reminder>> {
+pub(crate) fn list(conn: &Connection) -> rusqlite::Result<Vec<Reminder>> {
     let mut statement = conn.prepare(
         "SELECT r.session_id, r.due_at, r.fired_at, s.title, s.harness, s.cwd
          FROM session_reminders r JOIN sessions s ON s.id = r.session_id

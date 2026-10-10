@@ -68,6 +68,11 @@ mod worktrees;
 /// Project directory for new sessions — prefer cwd, else home.
 #[tauri::command]
 fn default_cwd() -> String {
+    default_cwd_path()
+}
+
+/// `default_cwd`, also answered to a device (`runtime/desk.rs`).
+pub(crate) fn default_cwd_path() -> String {
     if let Ok(cwd) = std::env::current_dir() {
         return fs::path_to_js(&cwd);
     }
@@ -78,6 +83,11 @@ fn default_cwd() -> String {
 
 #[tauri::command]
 fn home_dir() -> String {
+    home_dir_path()
+}
+
+/// `home_dir`, also answered to a device (`runtime/desk.rs`).
+pub(crate) fn home_dir_path() -> String {
     dirs_home()
         .map(|home| fs::path_to_js(std::path::Path::new(&home)))
         .unwrap_or_else(|| "~".into())
