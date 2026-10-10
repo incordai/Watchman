@@ -124,15 +124,20 @@ html.is-phone #root {
   text-shadow: 0 1px 6px rgb(0 0 0 / 0.8);
 }
 
-/* The notifications tray, popped up from the footer. */
-.phone-submenu {
+/* The notifications tray (`PhoneFooter.tsx`): the notices risen over the
+   footer as they are, each its own card, with no panel around them. */
+.phone-tray-sheet {
   position: fixed;
   left: 12px;
   right: 12px;
-  bottom: calc(70px + env(safe-area-inset-bottom));
+  bottom: calc(78px + env(safe-area-inset-bottom));
   z-index: 41;
-  border-radius: 24px;
-  padding: 8px;
+}
+.phone-tray-empty {
+  text-align: center;
+  font-size: 13px;
+  color: color-mix(in srgb, var(--color-content) 75%, transparent);
+  text-shadow: 0 1px 6px rgb(0 0 0 / 0.8);
 }
 
 .phone-pop {

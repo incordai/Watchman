@@ -172,18 +172,11 @@ export function PhoneFooter(props: Props) {
           onClick={() => setOpen(null)}
         />
       ) : null}
-      <section
-        aria-label="Notifications"
-        hidden={!trayOpen}
-        className="phone-submenu phone-glass phone-pop"
-      >
-        <div className="px-3 pt-1 pb-2 text-[10px] tracking-[0.24em] text-content/50">
-          NOTIFICATIONS
-        </div>
-        <div ref={tray.ref} className="phone-tray flex max-h-[60vh] flex-col gap-2 overflow-y-auto overscroll-contain" />
-        {tray.count === 0 ? (
-          <p className="px-3 pb-2 text-[13px] text-content/50">Nothing new.</p>
-        ) : null}
+      {/* The notices rise over the footer as they are, each its own card:
+          no panel around them. */}
+      <section aria-label="Notifications" hidden={!trayOpen} className="phone-tray-sheet phone-pop">
+        <div ref={tray.ref} className="phone-tray flex max-h-[65vh] flex-col gap-2 overflow-y-auto overscroll-contain" />
+        {tray.count === 0 ? <p className="phone-tray-empty">Nothing new.</p> : null}
       </section>
       {shown ? (
         // A tab's entries rise over the footer as round icons with their
