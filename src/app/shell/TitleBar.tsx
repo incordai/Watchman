@@ -39,6 +39,7 @@ import { HarnessIcon } from "../../features/sessions/ui/HarnessIcon";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { TerminalSpinner } from "../../features/sessions/ui/TerminalSpinner";
 import { WindowControls } from "./WindowControls";
+import { isPhoneMode } from "../mobile/phoneLayout";
 import { IS_MAC, IS_WIN, MOD, SHIFT } from "../../platform/tauri/platform";
 import type { RecentProject } from "../../features/projects/model/recents";
 import { ExplorerMenu, type ExplorerMenuItem } from "../../features/files/ui/ExplorerMenu";
@@ -578,7 +579,9 @@ export function OverlayNav({
   onBack?: () => void;
   onToggleSidebar?: () => void;
 }) {
-  if (!onBack && !onToggleSidebar) return null;
+  // On a phone the footer menu opens the sidebar's contents; only Back stays.
+  const sidebarToggle = onToggleSidebar && !isPhoneMode() ? onToggleSidebar : undefined;
+  if (!onBack && !sidebarToggle) return null;
   return (
     <div className="flex shrink-0 items-center px-1.5">
       {onBack ? (
@@ -586,7 +589,7 @@ export function OverlayNav({
           <ChevronLeft className="size-3.5" strokeWidth={1.75} />
         </IconButton>
       ) : null}
-      {onToggleSidebar ? (
+      {sidebarToggle ? (
         <IconButton
           label={`Toggle Sidebar (${MOD}B)`}
           onClick={onToggleSidebar}
@@ -840,6 +843,10 @@ function TitleBarComponent({
   };
 
   const railClosed = !projectRailOpen;
+  // A phone has no window buttons to make room for, and its footer menu
+  // (`app/mobile/PhoneFooter.tsx`) opens the projects and sessions, so the
+  // desktop's spacer and sidebar toggles stay out of its title bar.
+  const phone = isPhoneMode();
   const showCurrentProject = looksLikeProject(cwd);
   // Until a project is picked, the rail and the sidebar hide, so nothing
   // project-scoped is actionable and the window controls need room.
@@ -914,7 +921,7 @@ function TitleBarComponent({
       ) : null}
       {/* Both the rail and the sidebar step aside without a project, so the
           title bar takes over the traffic lights and the rail toggle. */}
-      {projectless && railClosed && !compactRail ? (
+      {projectless && railClosed && !compactRail && !phone ? (
         <>
           <div className="w-[78px] shrink-0" />
           <div className="flex shrink-0 items-center px-1.5">
@@ -927,7 +934,7 @@ function TitleBarComponent({
           </div>
         </>
       ) : null}
-      {!sessionSidebarOpen && !projectless && onToggleSessionSidebar ? (
+      {!sessionSidebarOpen && !projectless && onToggleSessionSidebar && !phone ? (
         <div className="flex shrink-0 items-center px-1.5">
           {IS_MAC && railClosed && !compactRail ? (
             <div className="w-[70px] shrink-0" />
