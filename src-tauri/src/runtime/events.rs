@@ -20,6 +20,9 @@ pub const TOPICS: &[(&str, &[&str])] = &[
     ("terminal", &["pty-data", "pty-exit"]),
     ("automations", &["watchman:automations-changed"]),
     ("reminders", &["watchman:reminders-changed"]),
+    // The memory engine's owner console stream, passed on by `engine.rs`
+    // `forward_owner_stream` while someone listens.
+    ("owner", &[super::engine::OWNER_STREAM_EVENT]),
 ];
 
 pub fn topic_of(event: &str) -> Option<&'static str> {
@@ -92,6 +95,14 @@ impl Hub {
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Subscriber>> {
         self.subscribers.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Whether anyone listens on `topic` (`engine.rs` opens the owner stream
+    /// only then).
+    pub fn has_subscribers(&self, topic: &str) -> bool {
+        self.lock()
+            .values()
+            .any(|subscriber| subscriber.topics.iter().any(|t| t == topic))
     }
 
     #[cfg(test)]

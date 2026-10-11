@@ -9,6 +9,7 @@ pub mod client;
 mod desk;
 pub mod devices;
 pub mod discovery;
+mod engine;
 pub mod events;
 mod methods;
 pub mod phone_access;
@@ -74,6 +75,7 @@ fn all_methods() -> Vec<rpc::Method> {
     all.extend(actions::all());
     all.extend(code::all());
     all.extend(desk::all());
+    all.extend(engine::all());
     all
 }
 
@@ -113,6 +115,7 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
     };
     let hub = Arc::new(events::Hub::default());
     forward_app_events(app, hub.clone());
+    engine::forward_owner_stream(hub.clone(), engine::default_origin());
     let serving = serve::options();
     let ws_listen = serving.map_or(ANY_LOOPBACK_PORT, |options| options.listen);
     // A server hands out the web client on its WebSocket's port.
@@ -495,10 +498,14 @@ mod tests {
                 allowed_hosts: vec![],
             }
         };
+        // The memory engine's owner stream, from the engine on this machine,
+        // as the app passes it on.
+        let hub = Arc::new(events::Hub::default());
+        engine::forward_owner_stream(hub.clone(), engine::default_origin());
         let (_, shared) = launch(
             &dir,
             Box::new(host),
-            Arc::default(),
+            hub,
             ANY_LOOPBACK_PORT,
             None,
         )

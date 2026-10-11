@@ -10,6 +10,7 @@ import {
   storedDeviceToken,
   takeSignInMessage,
 } from "./deviceToken";
+import { engineEventSource, engineFetch } from "./engine";
 import { markWebClient, reportUnsupported, requestSignIn } from "./mode";
 
 /** Where `@tauri-apps/api` looks for the IPC. */
@@ -75,6 +76,16 @@ if (!tauriGlobals.__TAURI_INTERNALS__) {
   });
   tauriGlobals.__TAURI_INTERNALS__ = bridge.internals;
   tauriGlobals.__TAURI_EVENT_PLUGIN_INTERNALS__ = bridge.eventInternals;
+  // The memory engine is the desktop's, not this tab's (`engine.ts`).
+  window.fetch = engineFetch(bridge.call, window.fetch.bind(window));
+  window.EventSource = engineEventSource(
+    {
+      invoke: bridge.internals.invoke,
+      transformCallback: (callback) => bridge.internals.transformCallback(callback),
+      unregisterListener: bridge.eventInternals.unregisterListener,
+    },
+    window.EventSource,
+  );
 }
 
 export {};

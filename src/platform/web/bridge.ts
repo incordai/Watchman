@@ -280,6 +280,8 @@ export const EVENT_TOPICS: Record<string, string> = {
   "pty-exit": "terminal",
   "watchman:automations-changed": "automations",
   "watchman:reminders-changed": "reminders",
+  // The memory engine's owner console stream (`engine.ts` OwnerStream).
+  "engine-owner-stream": "owner",
 };
 
 type Pending = {

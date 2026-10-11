@@ -96,6 +96,11 @@ pub trait Host: Send + Sync {
     /// Methods that read files refuse paths inside it (`code.rs`
     /// `outside_data_dir`), or a device could read that token and be owner.
     fn data_dir(&self) -> &std::path::Path;
+    /// Where the memory engine on this computer answers (`engine.rs`); tests
+    /// point it at an engine of their own.
+    fn engine_origin(&self) -> String {
+        super::engine::default_origin()
+    }
     /// The running app, for methods that drive it (terminals, worktrees);
     /// `None` where there is none, as in most tests.
     fn app(&self) -> Option<&tauri::AppHandle> {
@@ -110,6 +115,10 @@ pub struct Method {
     pub summary: &'static str,
     /// Changes something: a device needs `full` access to call it.
     pub writes: bool,
+    /// For a method that reads or writes by its params (`engine.rs`
+    /// `engine.request`): whether these params change something, so need
+    /// `full` access. Asked by `dispatch` before the method runs.
+    pub writes_when: Option<fn(&Value) -> bool>,
     handler: Handler,
 }
 
@@ -142,6 +151,24 @@ where
     build(name, summary, true, run)
 }
 
+/// As `method`, for one that changes something only with some params:
+/// `writes_when` says which, and a device with `read` access is refused those.
+pub fn method_writing_when<P, R>(
+    name: &'static str,
+    summary: &'static str,
+    writes_when: fn(&Value) -> bool,
+    run: fn(&dyn Host, P) -> Result<R, RpcError>,
+) -> Method
+where
+    P: DeserializeOwned + 'static,
+    R: Serialize + 'static,
+{
+    Method {
+        writes_when: Some(writes_when),
+        ..build(name, summary, false, run)
+    }
+}
+
 fn build<P, R>(
     name: &'static str,
     summary: &'static str,
@@ -156,6 +183,7 @@ where
         name,
         summary,
         writes,
+        writes_when: None,
         handler: Box::new(move |host, params| {
             let params: P = serde_json::from_value(params)
                 .map_err(|e| RpcError::new(ErrorCode::InvalidParams, e.to_string()))?;
@@ -236,9 +264,12 @@ impl Registry {
         (method.handler)(host, params)
     }
 
-    /// Whether `name` changes something (an unknown name doesn't).
-    pub fn writes(&self, name: &str) -> bool {
-        self.methods.get(name).is_some_and(|m| m.writes)
+    /// Whether calling `name` with `params` changes something (an unknown
+    /// name doesn't).
+    pub fn writes(&self, name: &str, params: &Value) -> bool {
+        self.methods
+            .get(name)
+            .is_some_and(|m| m.writes || m.writes_when.is_some_and(|writes| writes(params)))
     }
 }
 
@@ -337,7 +368,8 @@ pub fn dispatch(
             ..
         }
     );
-    if read_only && registry.writes(&request.method) {
+    let params = request.params.unwrap_or_else(|| json!({}));
+    if read_only && registry.writes(&request.method, &params) {
         let error = RpcError::new(
             ErrorCode::Forbidden,
             format!(
@@ -347,7 +379,6 @@ pub fn dispatch(
         );
         return response(&request.id, &runtime_id, Err(error));
     }
-    let params = request.params.unwrap_or_else(|| json!({}));
     let outcome = registry.call(host, &request.method, params);
     response(&request.id, &runtime_id, outcome)
 }
@@ -361,6 +392,8 @@ pub(crate) mod tests {
         pub store: Option<SessionStore>,
         pub devices: std::sync::Arc<DeviceStore>,
         pub data_dir: std::path::PathBuf,
+        /// `None` is the real default (`engine.rs` `default_origin`).
+        pub engine_origin: Option<String>,
     }
 
     impl TestHost {
@@ -377,6 +410,7 @@ pub(crate) mod tests {
                 // A folder no test creates; one that launches a runtime sets
                 // the folder it launches it in.
                 data_dir: std::env::temp_dir().join("watchman-test-host-data"),
+                engine_origin: None,
             }
         }
     }
@@ -395,6 +429,11 @@ pub(crate) mod tests {
         }
         fn data_dir(&self) -> &std::path::Path {
             &self.data_dir
+        }
+        fn engine_origin(&self) -> String {
+            self.engine_origin
+                .clone()
+                .unwrap_or_else(super::super::engine::default_origin)
         }
     }
 

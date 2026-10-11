@@ -1,0 +1,191 @@
+// The memory engine, for the app in a browser tab.
+//
+// The window calls the engine on its own computer over HTTP, at
+// `ENGINE_ORIGIN` (`config/engineApi.ts`), with plain `fetch` and, for the
+// owner console, an `EventSource`. In a tab on a phone that address is the
+// phone itself, so `install.ts` puts these two in their place: an engine
+// request goes over the WebSocket as `engine.request` and the desktop passes
+// it to its engine (`src-tauri/src/runtime/engine.rs`); the owner console's
+// stream arrives as the `owner` topic (`bridge.ts` EVENT_TOPICS). Every
+// other request and stream is the browser's own.
+
+import { ENGINE_API, ENGINE_ORIGIN } from "../../config/engineApi";
+
+/** The bridge's API call (`bridge.ts` `createBridge` → `call`). */
+type Call = (method: string, params: unknown) => Promise<unknown>;
+
+/** What `engine.request` answers. */
+type EngineReply = { status: number; contentType: string; bodyBase64: string };
+
+/** The app event carrying one event of the owner stream (`engine.rs` OWNER_STREAM_EVENT). */
+export const OWNER_STREAM_EVENT = "engine-owner-stream";
+
+/** Statuses a Response may not carry a body with. */
+const NO_BODY = new Set([101, 103, 204, 205, 304]);
+
+const engineOrigin = () => new URL(ENGINE_ORIGIN).origin;
+
+function toBase64(bytes: Uint8Array): string {
+  let text = "";
+  for (let index = 0; index < bytes.length; index += 0x8000) {
+    text += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
+  }
+  return btoa(text);
+}
+
+function fromBase64(text: string): Uint8Array {
+  const raw = atob(text);
+  const bytes = new Uint8Array(raw.length);
+  for (let index = 0; index < raw.length; index++) bytes[index] = raw.charCodeAt(index);
+  return bytes;
+}
+
+/**
+ * `fetch` that sends a request for the engine to the desktop, and leaves
+ * every other request to `browserFetch`. A refusal (read access asking for a
+ * change, say) or an engine that isn't running rejects as a network failure
+ * does, with the desktop's reason, which is what the pages already handle.
+ */
+export function engineFetch(call: Call, browserFetch: typeof fetch): typeof fetch {
+  return async (input, init) => {
+    const request = new Request(input, init);
+    const url = new URL(request.url);
+    if (url.origin !== engineOrigin()) return browserFetch(input, init);
+    const body =
+      request.method === "GET" || request.method === "HEAD"
+        ? null
+        : new Uint8Array(await request.arrayBuffer());
+    let reply: EngineReply;
+    try {
+      reply = (await call("engine.request", {
+        method: request.method,
+        path: `${url.pathname}${url.search}`,
+        contentType: request.headers.get("content-type") ?? undefined,
+        bodyBase64: body && body.length > 0 ? toBase64(body) : undefined,
+      })) as EngineReply;
+    } catch (reason) {
+      throw new TypeError(typeof reason === "string" ? reason : String(reason));
+    }
+    const bytes = NO_BODY.has(reply.status) ? null : fromBase64(reply.bodyBase64);
+    return new Response(bytes as BodyInit | null, {
+      status: reply.status,
+      headers: reply.contentType ? { "content-type": reply.contentType } : {},
+    });
+  };
+}
+
+/** The bridge's event plumbing (`bridge.ts` `internals` / `eventInternals`). */
+type EventPlumbing = {
+  invoke(command: string, args: Record<string, unknown>): Promise<unknown>;
+  transformCallback(callback: (data: unknown) => void): number;
+  unregisterListener(event: string, id: number): void;
+};
+
+type Listener = EventListenerOrEventListenerObject;
+
+/**
+ * The owner console's stream as an `EventSource`: each event the desktop
+ * passes on is dispatched by its name, as the browser's would be. Only what
+ * the pages use is here: named events and `message`, `onopen`, `onerror`,
+ * `readyState` and `close`. It keeps its own listeners rather than extend
+ * `EventTarget`, whose `on…` handling differs between environments.
+ */
+class OwnerStream {
+  static readonly CONNECTING = 0;
+  static readonly OPEN = 1;
+  static readonly CLOSED = 2;
+  readonly CONNECTING = 0;
+  readonly OPEN = 1;
+  readonly CLOSED = 2;
+  readonly withCredentials = false;
+  readyState = 0;
+  onopen: ((event: Event) => void) | null = null;
+  onmessage: ((event: MessageEvent) => void) | null = null;
+  onerror: ((event: Event) => void) | null = null;
+  private listener: number | null = null;
+  private readonly listeners = new Map<string, Set<Listener>>();
+
+  constructor(
+    readonly url: string,
+    private readonly plumbing: EventPlumbing,
+  ) {
+    const listener = plumbing.transformCallback((data) => this.deliver(data));
+    this.listener = listener;
+    plumbing.invoke("plugin:event|listen", { event: OWNER_STREAM_EVENT, handler: listener }).then(
+      () => {
+        if (this.readyState === OwnerStream.CLOSED) return;
+        this.readyState = OwnerStream.OPEN;
+        this.fire(new Event("open"), this.onopen);
+      },
+      () => {
+        if (this.readyState === OwnerStream.CLOSED) return;
+        this.close();
+        this.fire(new Event("error"), this.onerror);
+      },
+    );
+  }
+
+  private deliver(data: unknown) {
+    if (this.readyState === OwnerStream.CLOSED) return;
+    const payload = (data as { payload?: { event?: unknown; data?: unknown; id?: unknown } } | null)
+      ?.payload;
+    if (!payload) return;
+    const name = typeof payload.event === "string" && payload.event ? payload.event : "message";
+    const event = new MessageEvent(name, {
+      data: typeof payload.data === "string" ? payload.data : "",
+      lastEventId: typeof payload.id === "string" ? payload.id : "",
+      origin: engineOrigin(),
+    });
+    this.fire(event, name === "message" ? this.onmessage : null);
+  }
+
+  addEventListener(type: string, listener: Listener | null) {
+    if (!listener) return;
+    if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+    this.listeners.get(type)!.add(listener);
+  }
+
+  removeEventListener(type: string, listener: Listener | null) {
+    if (listener) this.listeners.get(type)?.delete(listener);
+  }
+
+  dispatchEvent(event: Event): boolean {
+    for (const listener of [...(this.listeners.get(event.type) ?? [])]) {
+      if (typeof listener === "function") listener.call(this, event);
+      else listener.handleEvent(event);
+    }
+    return true;
+  }
+
+  private fire<E extends Event>(event: E, handler: ((event: E) => void) | null) {
+    handler?.(event);
+    this.dispatchEvent(event);
+  }
+
+  close() {
+    this.readyState = OwnerStream.CLOSED;
+    if (this.listener !== null) {
+      this.plumbing.unregisterListener(OWNER_STREAM_EVENT, this.listener);
+      this.listener = null;
+    }
+  }
+}
+
+/**
+ * `EventSource` that hands the owner console's stream over from the desktop,
+ * and opens any other stream with `BrowserEventSource`.
+ */
+export function engineEventSource(
+  plumbing: EventPlumbing,
+  BrowserEventSource: typeof EventSource | undefined,
+): typeof EventSource {
+  const stream = `${engineOrigin()}${ENGINE_API.owner.stream}`;
+  function EngineEventSource(url: string | URL, init?: EventSourceInit) {
+    const href = new URL(String(url), location.href).href;
+    if (href === new URL(stream).href) return new OwnerStream(href, plumbing);
+    if (!BrowserEventSource) throw new TypeError("EventSource isn't available here");
+    return new BrowserEventSource(url, init);
+  }
+  Object.assign(EngineEventSource, { CONNECTING: 0, OPEN: 1, CLOSED: 2 });
+  return EngineEventSource as unknown as typeof EventSource;
+}

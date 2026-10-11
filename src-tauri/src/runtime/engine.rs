@@ -1,0 +1,499 @@
+//! The memory engine on this computer (Incord), reached by a device through
+//! this runtime. The window calls the engine over HTTP at its own address
+//! (`src/config/engineApi.ts` `ENGINE_ORIGIN`, every route in `ENGINE_API`);
+//! on a phone that address is the phone itself, so the web client hands each
+//! engine request here instead (`src/platform/web/engine.ts`), and this passes
+//! it on to the engine and its answer back.
+//!
+//! Where it goes is fixed here, on loopback; a device names only the route,
+//! and only the engine's own (`/v1/memory/…`, `/v1/owner/…`). A plain read is
+//! open to read access; anything that changes the engine, or a read that hands
+//! out a secret (the owner's key, a team's sync key, invites), needs full
+//! access (`changes_something`, asked by `rpc.rs` `dispatch`).
+//!
+//! The owner console's live stream (`/v1/owner/stream`, server-sent events) is
+//! not a request: while a device listens on the `owner` topic,
+//! `forward_owner_stream` holds one stream open and passes each event on.
+//!
+//! Registered with the others in `runtime/mod.rs` `launch`.
+
+use std::io::{BufRead, BufReader, Read};
+use std::sync::Arc;
+use std::time::Duration;
+
+use base64::Engine as _;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use super::events::Hub;
+use super::rpc::{method_writing_when, ErrorCode, Host, Method, RpcError};
+
+/// Where the engine answers unless `WATCHMAN_ENGINE_ORIGIN` says otherwise:
+/// the window's own default (`engineApi.ts` `ENGINE_ORIGIN`).
+const DEFAULT_ORIGIN: &str = "http://127.0.0.1:9180";
+/// The routes a device may reach: the engine's own, nothing else it serves.
+const ROUTES: &[&str] = &["/v1/memory/", "/v1/owner/"];
+/// The owner console's live stream, carried as the `owner` topic instead.
+const STREAM: &str = "/v1/owner/stream";
+/// Path parts that name a secret, so reading them needs full access.
+const SECRETS: &[&str] = &[
+    "key",
+    "keys",
+    "token",
+    "tokens",
+    "secret",
+    "secrets",
+    "credentials",
+    "invites",
+    "owner-invites",
+];
+const METHODS: &[&str] = &["GET", "POST", "PUT", "PATCH", "DELETE"];
+/// The longest answer passed on; a graph export is the largest the window asks.
+const MAX_BODY: u64 = 32 * 1024 * 1024;
+/// Long enough for a transcription or a graph export, short enough that a
+/// stuck engine frees the connection.
+const TIMEOUT: Duration = Duration::from_secs(120);
+
+/// The app event, on the `owner` topic (`events.rs`), carrying one event of
+/// the owner console's stream.
+pub const OWNER_STREAM_EVENT: &str = "engine-owner-stream";
+const OWNER_TOPIC: &str = "owner";
+
+pub fn all() -> Vec<Method> {
+    vec![method_writing_when(
+        "engine.request",
+        "Pass {method, path, contentType?, bodyBase64?} to the memory engine on this computer: {status, contentType, bodyBase64}. A GET reads; anything else, or a read of a key or invite, needs full access.",
+        changes_something,
+        engine_request,
+    )]
+}
+
+/// The engine's origin: `WATCHMAN_ENGINE_ORIGIN` when it is a loopback http
+/// address, the default otherwise. Read by `Host::engine_origin`.
+pub fn default_origin() -> String {
+    std::env::var("WATCHMAN_ENGINE_ORIGIN")
+        .ok()
+        .and_then(|origin| loopback(&origin))
+        .unwrap_or_else(|| DEFAULT_ORIGIN.to_string())
+}
+
+/// `origin` as `http://host:port` when it is loopback http, else `None`.
+fn loopback(origin: &str) -> Option<String> {
+    let parsed = url::Url::parse(origin).ok()?;
+    let local = matches!(parsed.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+    (parsed.scheme() == "http" && local && matches!(parsed.path(), "" | "/"))
+        .then(|| parsed.origin().ascii_serialization())
+}
+
+/// Whether these `engine.request` params change something or read a secret.
+/// Anything it can't read as a plain request counts as a change, so a
+/// read-only device is refused before the method looks at it.
+fn changes_something(params: &Value) -> bool {
+    let method = params.get("method").and_then(Value::as_str);
+    let path = params.get("path").and_then(Value::as_str);
+    match (method, path) {
+        (Some(method), Some(path)) => !method.eq_ignore_ascii_case("GET") || names_a_secret(path),
+        _ => true,
+    }
+}
+
+fn names_a_secret(path: &str) -> bool {
+    let path = path.split(['?', '#']).next().unwrap_or_default();
+    path.split('/')
+        .any(|part| SECRETS.contains(&part.to_ascii_lowercase().as_str()))
+}
+
+/// `path` when it is one of the engine's own routes, written plainly: no
+/// other host (`//`), no climbing out (`..`, also percent-encoded), nothing
+/// that isn't a printable URL character.
+fn engine_route(path: &str) -> Result<&str, RpcError> {
+    let invalid = |why: &str| RpcError::new(ErrorCode::InvalidParams, format!("{path:?}: {why}"));
+    if path.len() > 4096 || !path.chars().all(|c| c.is_ascii_graphic()) {
+        return Err(invalid("not a route"));
+    }
+    if !ROUTES.iter().any(|route| path.starts_with(route)) {
+        return Err(invalid("not a memory engine route"));
+    }
+    let route = path.split('?').next().unwrap_or_default();
+    let lower = route.to_ascii_lowercase();
+    if route.contains("//")
+        || route.contains('\\')
+        || route.contains('#')
+        || route.split('/').any(|part| part == "." || part == "..")
+        || lower.contains("%2e")
+        || lower.contains("%2f")
+        || lower.contains("%5c")
+    {
+        return Err(invalid("not a plain route"));
+    }
+    if route == STREAM {
+        return Err(invalid("the live stream comes as the owner topic (events.subscribe)"));
+    }
+    Ok(path)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Request {
+    method: String,
+    path: String,
+    content_type: Option<String>,
+    body_base64: Option<String>,
+}
+
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+struct Reply {
+    status: u16,
+    content_type: String,
+    body_base64: String,
+}
+
+fn engine_request(host: &dyn Host, request: Request) -> Result<Reply, RpcError> {
+    let method = request.method.to_ascii_uppercase();
+    if !METHODS.contains(&method.as_str()) {
+        return Err(RpcError::new(
+            ErrorCode::InvalidParams,
+            format!("{method} is not a method the engine takes"),
+        ));
+    }
+    let path = engine_route(&request.path)?;
+    let body = request
+        .body_base64
+        .map(|body| base64::engine::general_purpose::STANDARD.decode(body))
+        .transpose()
+        .map_err(|e| RpcError::new(ErrorCode::InvalidParams, format!("bodyBase64: {e}")))?;
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(5))
+        .timeout(TIMEOUT)
+        .redirects(0)
+        .build();
+    let mut call = agent.request(&method, &format!("{}{path}", host.engine_origin()));
+    if let Some(content_type) = request.content_type.as_deref() {
+        if content_type.len() > 200 || content_type.chars().any(|c| c.is_ascii_control()) {
+            return Err(RpcError::new(ErrorCode::InvalidParams, "contentType is not a media type"));
+        }
+        call = call.set("Content-Type", content_type);
+    }
+    let answer = match body {
+        Some(body) => call.send_bytes(&body),
+        None => call.call(),
+    };
+    let response = match answer {
+        Ok(response) | Err(ureq::Error::Status(_, response)) => response,
+        Err(error) => {
+            return Err(RpcError::new(
+                ErrorCode::Unavailable,
+                format!("the memory engine on this computer isn't answering ({error})"),
+            ))
+        }
+    };
+    let status = response.status();
+    let content_type = response.content_type().to_string();
+    let mut bytes = Vec::new();
+    response
+        .into_reader()
+        .take(MAX_BODY + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| RpcError::new(ErrorCode::Unavailable, format!("reading the engine's answer: {e}")))?;
+    if bytes.len() as u64 > MAX_BODY {
+        return Err(RpcError::new(
+            ErrorCode::TooLarge,
+            format!("the engine's answer is over {} MB", MAX_BODY / 1024 / 1024),
+        ));
+    }
+    Ok(Reply {
+        status,
+        content_type,
+        body_base64: base64::engine::general_purpose::STANDARD.encode(bytes),
+    })
+}
+
+/// Holds the owner console's stream open while a device listens on the
+/// `owner` topic, and passes each event on as `OWNER_STREAM_EVENT`. Started
+/// once with the runtime (`runtime/mod.rs` `start`). With no listener it opens
+/// nothing; when the stream drops it waits a little and opens it again.
+pub fn forward_owner_stream(hub: Arc<Hub>, origin: String) {
+    std::thread::spawn(move || loop {
+        if !hub.has_subscribers(OWNER_TOPIC) {
+            std::thread::sleep(Duration::from_secs(1));
+            continue;
+        }
+        if stream_once(&hub, &origin).is_err() {
+            std::thread::sleep(Duration::from_secs(5));
+        }
+    });
+}
+
+/// One open stream, until it ends, fails, or nobody listens any more (seen
+/// at the next line; the engine sends a keep-alive comment between events).
+fn stream_once(hub: &Hub, origin: &str) -> Result<(), String> {
+    let response = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(5))
+        .timeout_read(Duration::from_secs(60))
+        .build()
+        .get(&format!("{origin}{STREAM}"))
+        .set("Accept", "text/event-stream")
+        .call()
+        .map_err(|e| e.to_string())?;
+    let mut event = SseEvent::default();
+    for line in BufReader::new(response.into_reader()).lines() {
+        let line = line.map_err(|e| e.to_string())?;
+        if !hub.has_subscribers(OWNER_TOPIC) {
+            return Ok(());
+        }
+        if let Some(complete) = event.feed(&line) {
+            hub.publish(OWNER_STREAM_EVENT, complete);
+        }
+    }
+    Ok(())
+}
+
+/// One server-sent event being read, line by line.
+#[derive(Default)]
+struct SseEvent {
+    event: Option<String>,
+    data: Vec<String>,
+    id: Option<String>,
+}
+
+impl SseEvent {
+    /// Takes one line; a blank line ends the event and returns it as
+    /// `{event, data, id}` (`event` "message" when unnamed), as the
+    /// browser's EventSource would hand it over.
+    fn feed(&mut self, line: &str) -> Option<Value> {
+        if line.is_empty() {
+            if self.data.is_empty() {
+                self.event = None;
+                return None;
+            }
+            let done = std::mem::take(self);
+            return Some(json!({
+                "event": done.event.unwrap_or_else(|| "message".into()),
+                "data": done.data.join("\n"),
+                "id": done.id,
+            }));
+        }
+        if line.starts_with(':') {
+            return None;
+        }
+        let (field, value) = line.split_once(':').unwrap_or((line, ""));
+        let value = value.strip_prefix(' ').unwrap_or(value);
+        match field {
+            "event" => self.event = Some(value.to_string()),
+            "data" => self.data.push(value.to_string()),
+            "id" => self.id = Some(value.to_string()),
+            _ => {}
+        }
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::runtime::rpc::tests::TestHost;
+    use crate::runtime::rpc::Registry;
+    use std::io::Write;
+    use std::net::TcpListener;
+
+    /// A one-request engine on loopback: answers `status` with `body` and
+    /// sends back what it was asked, as text.
+    fn engine(status: u16, body: &'static str) -> (String, std::thread::JoinHandle<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let served = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut asked = Vec::new();
+            let mut chunk = [0u8; 4096];
+            loop {
+                let n = stream.read(&mut chunk).unwrap_or(0);
+                asked.extend_from_slice(&chunk[..n]);
+                let text = String::from_utf8_lossy(&asked);
+                if let Some(head) = text.find("\r\n\r\n") {
+                    let length = text[..head]
+                        .lines()
+                        .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap_or(0)))
+                        .unwrap_or(0);
+                    if asked.len() >= head + 4 + length {
+                        break;
+                    }
+                }
+                if n == 0 {
+                    break;
+                }
+            }
+            write!(
+                stream,
+                "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+            String::from_utf8_lossy(&asked).to_string()
+        });
+        (origin, served)
+    }
+
+    fn call(host: &TestHost, params: Value) -> Result<Value, RpcError> {
+        Registry::new(all()).unwrap().call(host, "engine.request", params)
+    }
+
+    fn body(reply: &Value) -> String {
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(reply["bodyBase64"].as_str().unwrap())
+            .unwrap();
+        String::from_utf8(bytes).unwrap()
+    }
+
+    #[test]
+    fn passes_a_request_to_the_engine_and_its_answer_back() {
+        let (origin, served) = engine(200, r#"{"rules":[]}"#);
+        let mut host = TestHost::new();
+        host.engine_origin = Some(origin);
+        let reply = call(
+            &host,
+            json!({ "method": "GET", "path": "/v1/memory/rules/manage?top_k=3" }),
+        )
+        .unwrap();
+        assert_eq!(reply["status"], 200);
+        assert_eq!(reply["contentType"], "application/json");
+        assert_eq!(body(&reply), r#"{"rules":[]}"#);
+        let asked = served.join().unwrap();
+        assert!(asked.starts_with("GET /v1/memory/rules/manage?top_k=3 HTTP/1.1"), "{asked}");
+    }
+
+    #[test]
+    fn sends_a_body_and_hands_back_the_engines_refusal_as_its_status() {
+        let (origin, served) = engine(409, r#"{"error":"taken"}"#);
+        let mut host = TestHost::new();
+        host.engine_origin = Some(origin);
+        let sent = base64::engine::general_purpose::STANDARD.encode(r#"{"name":"Ops"}"#);
+        let reply = call(
+            &host,
+            json!({
+                "method": "POST",
+                "path": "/v1/memory/registry/spaces",
+                "contentType": "application/json",
+                "bodyBase64": sent,
+            }),
+        )
+        .unwrap();
+        assert_eq!(reply["status"], 409);
+        assert_eq!(body(&reply), r#"{"error":"taken"}"#);
+        let asked = served.join().unwrap();
+        assert!(asked.starts_with("POST /v1/memory/registry/spaces"), "{asked}");
+        assert!(asked.ends_with(r#"{"name":"Ops"}"#), "{asked}");
+    }
+
+    #[test]
+    fn reaches_only_the_engines_own_routes() {
+        let host = TestHost::new();
+        for path in [
+            "/v1/sessions",
+            "//evil.example/v1/memory/x",
+            "/v1/memory/../owner/key",
+            "/v1/memory/%2e%2e/x",
+            "/v1/memory/a%2Fb",
+            "/v1/memory/a b",
+            "http://127.0.0.1:9180/v1/memory/health",
+            STREAM,
+        ] {
+            let error = call(&host, json!({ "method": "GET", "path": path })).unwrap_err();
+            assert_eq!(error.code, ErrorCode::InvalidParams, "{path}");
+        }
+        let error = call(&host, json!({ "method": "TRACE", "path": "/v1/memory/health" })).unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidParams);
+        // An engine that isn't there is said so, not a crash.
+        let mut host = TestHost::new();
+        host.engine_origin = Some("http://127.0.0.1:9".into());
+        let error = call(&host, json!({ "method": "GET", "path": "/v1/memory/health" })).unwrap_err();
+        assert_eq!(error.code, ErrorCode::Unavailable);
+    }
+
+    #[test]
+    fn a_read_is_open_to_read_access_and_a_change_or_a_secret_is_not() {
+        let reads = [
+            json!({ "method": "GET", "path": "/v1/memory/rules/manage" }),
+            json!({ "method": "get", "path": "/v1/owner/feed" }),
+            json!({ "method": "GET", "path": "/v1/memory/handoff?cwd=%2Fkey" }),
+        ];
+        for params in reads {
+            assert!(!changes_something(&params), "{params}");
+        }
+        let changes = [
+            json!({ "method": "POST", "path": "/v1/memory/rules" }),
+            json!({ "method": "DELETE", "path": "/v1/memory/conversations/c1" }),
+            json!({ "method": "GET", "path": "/v1/owner/key" }),
+            json!({ "method": "GET", "path": "/v1/memory/teams/t1/invites" }),
+            json!({ "method": "GET", "path": "/v1/memory/p2p/bindings/t1/KEY" }),
+            json!({ "path": "/v1/memory/health" }),
+            json!({ "method": "GET" }),
+        ];
+        for params in changes {
+            assert!(changes_something(&params), "{params}");
+        }
+    }
+
+    #[test]
+    fn a_read_only_device_reads_the_engine_and_changes_nothing() {
+        use crate::runtime::devices::Access;
+        use crate::runtime::rpc::dispatch;
+        let mut host = TestHost::new();
+        // Nothing listens there: a call let through is told the engine is away.
+        host.engine_origin = Some("http://127.0.0.1:9".into());
+        let (_, viewer) = host.devices.add("tablet", Access::Read).unwrap();
+        let (_, phone) = host.devices.add("phone", Access::Full).unwrap();
+        let registry = Registry::new(all()).unwrap();
+        let ask = |token: &str, params: Value| {
+            let line = json!({"id": "1", "token": token, "method": "engine.request", "params": params})
+                .to_string();
+            dispatch(&line, Some("secret"), &registry, &host)
+        };
+        let read = json!({ "method": "GET", "path": "/v1/memory/rules/manage" });
+        assert_eq!(ask(&viewer, read)["error"]["code"], "unavailable");
+        for refused in [
+            json!({ "method": "POST", "path": "/v1/memory/rules" }),
+            json!({ "method": "DELETE", "path": "/v1/memory/conversations/c1" }),
+            json!({ "method": "GET", "path": "/v1/owner/key" }),
+        ] {
+            let reply = ask(&viewer, refused.clone());
+            assert_eq!(reply["error"]["code"], "forbidden", "{refused}: {reply}");
+            // Full access is let through to the engine.
+            assert_eq!(ask(&phone, refused)["error"]["code"], "unavailable");
+        }
+    }
+
+    #[test]
+    fn reads_the_owner_stream_as_the_browser_does() {
+        let mut event = SseEvent::default();
+        let lines = [
+            ": keep-alive",
+            "",
+            "event: card",
+            "id: 7",
+            "data: {\"a\":1}",
+            "data: more",
+            "",
+            "data: plain",
+            "",
+        ];
+        let events: Vec<Value> = lines.iter().filter_map(|line| event.feed(line)).collect();
+        assert_eq!(
+            events,
+            [
+                json!({ "event": "card", "data": "{\"a\":1}\nmore", "id": "7" }),
+                json!({ "event": "message", "data": "plain", "id": null }),
+            ]
+        );
+    }
+
+    #[test]
+    fn takes_only_a_loopback_engine_address() {
+        assert_eq!(loopback("http://127.0.0.1:9180").as_deref(), Some("http://127.0.0.1:9180"));
+        assert_eq!(loopback("http://localhost:9180/").as_deref(), Some("http://localhost:9180"));
+        assert_eq!(loopback("http://192.168.1.4:9180"), None);
+        assert_eq!(loopback("https://127.0.0.1:9180"), None);
+        assert_eq!(loopback("http://127.0.0.1:9180/v1"), None);
+    }
+}
