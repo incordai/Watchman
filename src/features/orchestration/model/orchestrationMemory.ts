@@ -3,6 +3,7 @@ import { recallKnown, topicContext } from "../../chat/model/researchMemory";
 import { fetchEngine, record } from "../../memory/model/memoryEngine";
 import { fetchFindings, OPEN_FINDING_STATUSES, type Finding } from "../../memory/model/ownerConsole";
 import { fetchProxyConfig, sameProject, type ProxyBrief } from "../../memory/model/proxy";
+import { engineKnowsFolder } from "../../projects/model/engineProjects";
 
 /*
  * What the Orchestrator's lead knows before it splits the work: the project as
@@ -23,7 +24,12 @@ const BRIEF_FIELD_CHARS = 1_500;
 const FINDINGS_SHOWN = 10;
 const FINDING_TEXT_CHARS = 300;
 
-export type ProjectMemory = { text: string; problems: string[] };
+/**
+ * `notInProject`: the folder is in no project the engine knows, so memory has
+ * nothing for it and nothing was read. One plain reason in place of five
+ * reads that each fail or come back empty in their own way.
+ */
+export type ProjectMemory = { text: string; problems: string[]; notInProject: boolean };
 
 async function lastHandoff(cwd: string): Promise<string> {
   const response = await fetchEngine(ENGINE_API.memory.handoff(cwd));
@@ -61,6 +67,12 @@ export function findingsSection(findings: Finding[]): string {
 
 /** The project's memory for a request, as one block for the lead's planning prompt. */
 export async function projectMemoryForPlan(request: string, cwd: string): Promise<ProjectMemory> {
+  // A folder in no project has no memory: say so once, rather than read five
+  // parts that answer "unknown scope", nothing, or (before the engine fixed
+  // it) another project's handoff. If the check itself fails, read anyway;
+  // each part then names its own failure.
+  const registered = await engineKnowsFolder(cwd).catch(() => true);
+  if (!registered) return { text: "", problems: [], notInProject: true };
   // Each part settles on its own; problems are listed in this fixed order.
   const failed: (string | undefined)[] = [];
   const read = <T,>(slot: number, what: string, job: Promise<T>, empty: T) =>
@@ -86,5 +98,5 @@ export async function projectMemoryForPlan(request: string, cwd: string): Promis
     brief && proxy ? `## The owner's brief for this project\n${briefSection(brief, proxy.mode)}` : "",
     auditor ? `## The auditor's open findings\n${auditor}` : "",
   ].filter(Boolean);
-  return { text: sections.join("\n\n"), problems };
+  return { text: sections.join("\n\n"), problems, notInProject: false };
 }

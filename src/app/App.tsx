@@ -7280,7 +7280,13 @@ function Workspace({
             const found = await projectMemoryForPlan(prompt, current.cwd);
             if (turnGen.current.get(sessionId) !== gen) return;
             leadMemory = found.text;
-            if (found.problems.length) {
+            if (found.notInProject) {
+              enqueueHarnessEvent(sessionId, {
+                type: "status",
+                text: `Planning without memory — ${current.cwd} isn't an Incord project, so memory holds nothing for it. Register it with \`incord project add ${current.cwd}\`.`,
+              });
+              flushHarnessEvents();
+            } else if (found.problems.length) {
               enqueueHarnessEvent(sessionId, {
                 type: "status",
                 text: `Planning without part of the project's memory — couldn't read ${found.problems.join("; ")}`,

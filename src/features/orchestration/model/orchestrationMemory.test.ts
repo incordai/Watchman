@@ -53,9 +53,17 @@ beforeEach(() => {
   topicContext.mockReset().mockResolvedValue([]);
   fetchFindings.mockReset().mockResolvedValue([finding("open", 3, "null deref"), finding("resolved", 5, "fixed")]);
   fetchProxyConfig.mockReset().mockResolvedValue({ mode: "decide", briefs: [brief] });
-  fetchMock.mockReset().mockImplementation(async () =>
-    new Response(JSON.stringify({ handoff: { at: 1, text: "WHERE THE WORK STANDS: research shipped" } })),
+  fetchMock.mockReset().mockImplementation(async (url: string) =>
+    String(url).includes("/v1/memory/settings/projects")
+      ? new Response(JSON.stringify(engineProjects(["D:/Projects/watchman"])))
+      : new Response(JSON.stringify({ handoff: { at: 1, text: "WHERE THE WORK STANDS: research shipped" } })),
   );
+});
+
+/** The engine's project list as `GET /v1/memory/settings/projects` answers it. */
+const engineProjects = (folders: string[]) => ({
+  generation: "g1",
+  settings: { projects: [{ id: "proj-w", name: "watchman", folders }] },
 });
 
 describe("projectMemoryForPlan", () => {
@@ -73,7 +81,31 @@ describe("projectMemoryForPlan", () => {
     // Only open findings reach the plan.
     expect(text).toContain("null deref");
     expect(text).not.toContain("fixed");
-    expect(String(fetchMock.mock.calls[0]![0])).toContain("/v1/memory/handoff?cwd=");
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/v1/memory/handoff?cwd="))).toBe(true);
+  });
+
+  it("says once that a folder in no project has no memory, and reads nothing else", async () => {
+    // The engine knows other projects, not this folder.
+    fetchMock.mockImplementation(async () => new Response(JSON.stringify(engineProjects(["D:/Projects/Chat"]))));
+    const found = await projectMemoryForPlan("x", "D:\\Projects\\watchman");
+    expect(found).toEqual({ text: "", problems: [], notInProject: true });
+    expect(recallKnown).not.toHaveBeenCalled();
+    expect(topicContext).not.toHaveBeenCalled();
+    expect(fetchFindings).not.toHaveBeenCalled();
+  });
+
+  it("counts a folder inside a project's folder as that project's, whatever its case", async () => {
+    fetchMock.mockImplementation(async (url: string) =>
+      String(url).includes("/v1/memory/settings/projects")
+        ? new Response(JSON.stringify(engineProjects(["d:/projects/WATCHMAN"])))
+        : new Response(JSON.stringify({ handoff: null })),
+    );
+    const found = await projectMemoryForPlan("x", "D:\\Projects\\watchman\\src-tauri");
+    expect(found.notInProject).toBe(false);
+    expect(recallKnown).toHaveBeenCalled();
+    // A sibling whose name only starts the same is not inside it.
+    const sibling = await projectMemoryForPlan("x", "D:/Projects/watchman-old");
+    expect(sibling.notInProject).toBe(true);
   });
 
   it("names each part it could not read and keeps the rest", async () => {

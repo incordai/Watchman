@@ -1,4 +1,5 @@
 import { ENGINE_API } from "../../../config/engineApi";
+import { pathKey } from "../../../shared/lib/paths";
 import { engineJson, list, record } from "../../memory/model/memoryEngine";
 import { looksLikeProject, normalizeProjectPath, sameProjectPath, type RecentProject } from "./recents";
 
@@ -69,6 +70,25 @@ function cacheEngineFolders(folders: readonly string[]) {
   } catch {
     // Storage unavailable: the list is fetched again next time.
   }
+}
+
+/**
+ * Whether `cwd` lies in a project the engine knows: one of a project's
+ * folders, or a folder under one. The engine refuses everything else
+ * (`not_in_project`, topics' "unknown scope") and files nothing under
+ * `personal` for it, so a folder outside every project has no memory at all.
+ * Asked by `orchestrationMemory.ts` projectMemoryForPlan before it reads.
+ */
+export async function engineKnowsFolder(cwd: string): Promise<boolean> {
+  const body = record(await engineJson(ENGINE_API.settings.projects));
+  const key = pathKey(cwd);
+  return list(record(body.settings).projects).some((raw) =>
+    list(record(raw).folders).some((folder) => {
+      if (typeof folder !== "string" || !folder.trim()) return false;
+      const root = pathKey(folder);
+      return key === root || key.startsWith(root.endsWith("/") ? root : `${root}/`);
+    }),
+  );
 }
 
 /** The engine's project folders, kept for the next start. */
