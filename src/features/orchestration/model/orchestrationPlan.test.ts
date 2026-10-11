@@ -99,7 +99,7 @@ describe("orchestration proposals", () => {
     const prompt = repair.mock.calls[0][0];
     expect(prompt).toContain("assignment 1 (ui)");
     expect(prompt).toContain(invalid);
-    expect(prompt).toContain("do not inspect the project again or run tools");
+    expect(prompt).toContain("Do not inspect the project, read or write memory, or run any tool.");
     expect(prompt).toContain('"model":"codex:test"');
   });
 
@@ -191,6 +191,26 @@ describe("orchestration proposals", () => {
       'exact checkout root is "/repo-worktrees/feature"',
     );
   });
+  it("asks a repair for the corrected JSON only, without telling it to use tools or memory", () => {
+    const prompt = orchestrationRepairPrompt({
+      ...draft,
+      status: "invalid",
+      error: "Could not prepare the assignment card: missing title",
+      response: "<watchman_proposal>{}</watchman_proposal>",
+    });
+    expect(prompt).toContain("Do not inspect the project, read or write memory, or run any tool.");
+    // None of the planning turn's tool and memory steps, which contradicted it.
+    expect(prompt).not.toContain("use the memory tools");
+    expect(prompt).not.toContain("lesson_write");
+    expect(prompt).not.toContain("Incord returned nothing");
+    expect(prompt).not.toContain("inspect only what is needed");
+    // What a proposal must be is the same as when it was planned.
+    expect(prompt).toContain("<user_request>\nBuild settings\n</user_request>");
+    expect(prompt).toContain('exact checkout root is "/repo"');
+    expect(prompt).toContain("Validation error: Could not prepare the assignment card: missing title");
+    expect(prompt).toContain("<previous_response>\n<watchman_proposal>{}</watchman_proposal>\n</previous_response>");
+  });
+
   it("accepts fenced JSON and rejects prose or a model outside the available catalog", () => {
     expect(
       completeOrchestrationProposal(
