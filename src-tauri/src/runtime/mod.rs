@@ -9,7 +9,7 @@ pub mod client;
 mod desk;
 pub mod devices;
 pub mod discovery;
-mod engine;
+pub(crate) mod engine;
 pub mod events;
 mod methods;
 pub mod phone_access;

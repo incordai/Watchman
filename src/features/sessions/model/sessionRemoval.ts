@@ -8,7 +8,7 @@ import {
 } from "./handoff";
 import { flushSessionCheckpoint } from "./checkpoint";
 import { isFilesystemTab, type WorkspaceTab } from "../../workspace/model/layout";
-import { orchestrator } from "../../orchestration/model/orchestration";
+import { orchestrator } from "../../orchestration/model/orchestrator";
 import {
   newSession,
   type HarnessId,

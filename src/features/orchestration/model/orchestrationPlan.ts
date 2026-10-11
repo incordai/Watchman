@@ -37,6 +37,11 @@ export type OrchestrationProposal = {
   error?: string;
   /** Kept only for invalid cards so a retry can repair the response directly. */
   response?: string;
+  /**
+   * Set when the engine plans this card (`engine/engineProposal.ts`): its
+   * proposal, and the folder that names the project on each call.
+   */
+  engine?: { proposalId: string; project: string };
 };
 
 function required(value: unknown, label: string, max = 30_000): string {

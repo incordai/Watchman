@@ -26,11 +26,11 @@ import { invoke } from "@tauri-apps/api/core";
 import {
   orchestrationCheckoutCwd,
   orchestrationProjectCwd,
-  orchestrator,
   shellPath,
   workspaceIdentity,
   type ControlOutcome,
 } from "../features/orchestration/model/orchestration";
+import { orchestrator } from "../features/orchestration/model/orchestrator";
 import { modelsFor } from "../features/sessions/model/models";
 import { isHarnessAvailable } from "../integrations/harness/core/availability";
 import {
@@ -601,6 +601,12 @@ import { NetworkView } from "../features/network/ui/NetworkView";
 import { ChatView } from "../features/chat/ui/ChatView";
 import { canResearch, researchForTurn } from "../features/chat/model/research";
 import { projectMemoryForPlan } from "../features/orchestration/model/orchestrationMemory";
+import {
+  completeEngineProposal,
+  failEngineProposal,
+  openEngineProposal,
+  plansWithEngine,
+} from "../features/orchestration/engine/engineProposal";
 import { setUpApprovedWorktree } from "../features/source-control/model/worktreeSetup";
 import { SpacesView } from "../features/spaces/ui/SpacesView";
 import type { SpaceSelection } from "../features/spaces/model/spaces";
@@ -7275,8 +7281,23 @@ function Workspace({
           // The lead plans from the project's memory: its last saved session,
           // what memory holds on the request, the owner's brief, the
           // auditor's open findings. A part that can't be read is named.
+          // With the engine running the Orchestrator, the engine reads that
+          // memory and writes the planning prompt itself.
           let leadMemory = "";
-          if (proposalDraft && !options?.orchestrationRetry?.response) {
+          let enginePlanPrompt: string | undefined;
+          if (proposalDraft && (await plansWithEngine(current.cwd))) {
+            const opened = await openEngineProposal(proposalDraft, prompt);
+            if (turnGen.current.get(sessionId) !== gen) return;
+            proposalDraft = opened.proposal;
+            enginePlanPrompt = opened.prompt;
+            if (opened.problems.length) {
+              enqueueHarnessEvent(sessionId, {
+                type: "status",
+                text: `Planning without part of the project's memory — couldn't read ${opened.problems.join("; ")}`,
+              });
+              flushHarnessEvents();
+            }
+          } else if (proposalDraft && !options?.orchestrationRetry?.response) {
             const found = await projectMemoryForPlan(prompt, current.cwd);
             if (turnGen.current.get(sessionId) !== gen) return;
             leadMemory = found.text;
@@ -7301,12 +7322,13 @@ function Workspace({
                   error: options.orchestrationRetry.error,
                   response: options.orchestrationRetry.response,
                 })
-              : orchestrationPlanningPrompt(
+              : (enginePlanPrompt ??
+                orchestrationPlanningPrompt(
                   prompt,
                   proposalDraft.settings,
                   proposalDraft.checkoutCwd ?? proposalDraft.cwd,
                   leadMemory,
-                )
+                ))
             : intent === "plan" && !rawCommand
               ? planTurnPrompt(prompt)
               : prompt;
@@ -7424,7 +7446,11 @@ function Workspace({
           await sendTurn(sendText);
           acceptEditedResend();
           if (proposalDraft && !providerFailureSeen) {
-            completedProposal = await completeOrRepairOrchestrationProposal(
+            // The engine judges its own card's answer, with its one repair.
+            const complete = proposalDraft.engine
+              ? completeEngineProposal
+              : completeOrRepairOrchestrationProposal;
+            completedProposal = await complete(
               proposalDraft,
               nativeProposalText || proposalText,
               async (repairPrompt) => {
@@ -7530,6 +7556,15 @@ function Workspace({
                 : finalized;
             }),
           );
+          // The engine's card would otherwise wait for an answer that never comes.
+          if (
+            proposalDraft?.engine &&
+            !(completedProposal && buildSucceeded && !providerFailureSeen)
+          )
+            void failEngineProposal(
+              proposalDraft,
+              controlOutcome.error ?? "The lead could not finish planning.",
+            ).catch(console.error);
           // Next tick: the flush above has rendered by then, so the banner
           // quotes the reply's final text rather than the previous batch.
           window.setTimeout(() => {

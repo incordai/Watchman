@@ -113,6 +113,20 @@ export type OrchestrationRun = {
   continuations: number;
   lastPauseReason?: string;
   requests: Record<string, { signature: string; result: unknown }>;
+  /**
+   * Set when the engine runs this orchestration (`engine/engineOrchestrator.ts`):
+   * the record is then Watchman's copy of the engine's run, kept so the sidebar,
+   * a phone and a restart see it, and Watchman only executes what it asks.
+   */
+  engine?: OrchestrationEngineLink;
+};
+
+export type OrchestrationEngineLink = {
+  runId: string;
+  /** The folder that names the run's project to the engine (`cwd` on every call). */
+  project: string;
+  /** The lead envelope the engine wrote, appended to the user's own turns to the lead. */
+  envelope: string;
 };
 
 export function workspaceIdentity(

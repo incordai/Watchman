@@ -1,0 +1,279 @@
+import { ENGINE_API } from "../../../config/engineApi";
+import { fetchEngine } from "../../memory/model/memoryEngine";
+import type { HarnessId } from "../../sessions/model/session";
+import type { OrchestrationChoice } from "../model/orchestrationPlan";
+import type { TaskStatus, WorkspacePolicy } from "../model/orchestrationState";
+
+/*
+ * The engine's Orchestrator routes (`ENGINE_API.orch`), typed as the engine
+ * serializes them (incord-memory-service `src/api/orch_api.rs`,
+ * `src/orchestration/model.rs`, `machine.rs` `Fact`, `actions.rs` `view`).
+ * Called by `engineOrchestrator.ts`, the only user. Field names are the
+ * engine's own: snake_case bodies, a camelCase run view.
+ */
+
+/** How long the engine holds a long poll (`MAX_HOLD_S`, orch_api.rs). */
+export const ORCH_HOLD_S = 25;
+/** A long poll may take the hold plus this much before Watchman gives up on it. */
+const HOLD_MARGIN_MS = 10_000;
+
+export type EngineWorkspace = {
+  id: string;
+  project_cwd: string;
+  checkout_cwd: string;
+  kind: "main" | "worktree";
+  branch?: string;
+};
+
+export type IntentBody =
+  | {
+      kind: "start_worker";
+      payload: {
+        task_id: string;
+        dispatch_id: string;
+        session_id: string;
+        harness: string;
+        model: string;
+        model_settings?: Record<string, string>;
+        files: string[];
+        workspace_policy: WorkspacePolicy;
+        retained_workspace?: EngineWorkspace;
+      };
+    }
+  | { kind: "submit"; payload: { session_id: string; text: string; dispatch_id?: string } }
+  | { kind: "steer"; payload: { session_id: string; text: string } }
+  | { kind: "stop"; payload: { session_id: string } }
+  | {
+      kind: "respond_approval";
+      payload: { session_id: string; request_id: number; decision: "allow" | "deny" };
+    }
+  | {
+      kind: "answer_question";
+      payload: { session_id: string; request_id: number; reply: unknown };
+    }
+  | { kind: "integrate"; payload: { task_id: string; dispatch_id: string } }
+  | {
+      kind: "cleanup";
+      payload: { task_id: string; dispatch_id?: string; only_if_unchanged: boolean };
+    };
+
+export type Intent = IntentBody & { intent_id: string; seq: number; created_ms: number };
+
+export type IntentOutcome = { ok: boolean; detail?: unknown; error?: string };
+
+export type Fact =
+  | { fact: "turn_started"; session_id: string }
+  | {
+      fact: "turn_settled";
+      session_id: string;
+      dispatch_id?: string;
+      status: "completed" | "failed" | "cancelled";
+      text_tail?: string;
+      error?: string;
+    }
+  | {
+      fact: "needs_input";
+      session_id: string;
+      request_id: number;
+      kind: "approval" | "question";
+      label: string;
+      detail?: string;
+      questions?: unknown;
+    }
+  | { fact: "input_cleared"; session_id: string }
+  | {
+      fact: "write_observed";
+      session_id: string;
+      dispatch_id: string;
+      path: string;
+      status?: string;
+    }
+  | { fact: "session_gone"; session_id: string };
+
+export type EngineNeedsInput = {
+  kind: "approval" | "question";
+  requestId: number;
+  label: string;
+  detail?: string | null;
+  questions?: unknown;
+};
+
+export type EngineTaskView = {
+  taskId: string;
+  assignmentId?: string | null;
+  sessionId: string;
+  title: string;
+  harness: HarnessId;
+  model: string;
+  modelSettings?: Record<string, string> | null;
+  files: string[];
+  writeScopes?: string[] | null;
+  scratchDir?: string | null;
+  dependsOn: string[];
+  status: TaskStatus;
+  accepted: boolean;
+  result: string;
+  error?: string | null;
+  recoveryPrompt?: string | null;
+  delivered: boolean;
+  /** The worker's checkout path. */
+  workspace?: string | null;
+  activeDispatchId?: string | null;
+  lastDispatchId?: string | null;
+  acceptedDispatchId?: string | null;
+  waitingFor?: string | null;
+  needsInput?: EngineNeedsInput | null;
+};
+
+export type EngineRunView = {
+  runId: string;
+  status: "active" | "paused" | "stopped" | "finished";
+  leadSessionId: string;
+  proposalId?: string | null;
+  checkout: string;
+  maxWorkers: number;
+  allowedHarnesses: HarnessId[];
+  allowedModels?: OrchestrationChoice[] | null;
+  continuations: number;
+  error?: string | null;
+  lastPauseReason?: string | null;
+  recovery?: string | null;
+  tasks: EngineTaskView[];
+};
+
+/** The engine's proposal card (`model.rs` Proposal), as much as Watchman reads. */
+export type EngineProposal = {
+  proposal_id: string;
+  status: "planning" | "ready" | "invalid" | "approved" | "abandoned";
+  title?: string;
+  summary?: string;
+  tasks?: unknown[];
+  error?: string | null;
+};
+
+/** What the desktop tells the engine about itself when a run starts or resumes. */
+export type HostBody = {
+  cwd: string;
+  host_id: string;
+  lead_session_id: string;
+  lead_cwd: string;
+  lead_checkout_cwd: string;
+  branch?: string;
+  catalog: { harness: HarnessId; models: { id: string; name: string }[] }[];
+  cli?: string;
+  lead_busy?: boolean;
+  busy_sessions?: { session_id: string; title?: string; checkout_cwd: string }[];
+  max_workers?: number;
+};
+
+/** A refusal or failure from the engine, carrying its HTTP status and its own reason. */
+export class OrchEngineError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+    this.name = "OrchEngineError";
+  }
+}
+
+async function call<T>(
+  path: string,
+  init: { method?: string; body?: unknown; token?: string; timeoutMs?: number; signal?: AbortSignal } = {},
+): Promise<T> {
+  const headers: Record<string, string> = {};
+  if (init.body !== undefined) headers["Content-Type"] = "application/json";
+  if (init.token) headers.Authorization = `Bearer ${init.token}`;
+  const response = await fetchEngine(path, {
+    method: init.method ?? (init.body === undefined ? "GET" : "POST"),
+    headers,
+    body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    timeoutMs: init.timeoutMs,
+    signal: init.signal,
+  });
+  const text = await response.text();
+  let parsed: unknown = undefined;
+  try {
+    parsed = text ? JSON.parse(text) : undefined;
+  } catch {
+    parsed = undefined;
+  }
+  if (!response.ok) {
+    const reason =
+      parsed && typeof parsed === "object" && typeof (parsed as { error?: unknown }).error === "string"
+        ? (parsed as { error: string }).error
+        : text.trim() || response.statusText;
+    throw new OrchEngineError(response.status, `The memory engine answered ${response.status}: ${reason}`);
+  }
+  return parsed as T;
+}
+
+const longPoll = (timeoutS: number) => timeoutS * 1000 + HOLD_MARGIN_MS;
+
+export const orchEngine = {
+  propose: (body: {
+    cwd: string;
+    lead_session_id: string;
+    request: string;
+    author: OrchestrationChoice;
+    settings: { max_workers: number; choices: OrchestrationChoice[] };
+    checkout_cwd?: string;
+  }) => call<{ proposal_id: string; prompt: string; problems: string[] }>(ENGINE_API.orch.proposals, { body }),
+
+  respond: (
+    proposalId: string,
+    body: { cwd: string; can_repair: boolean; text?: string; error?: string },
+  ) =>
+    call<{ proposal: EngineProposal; repair_prompt?: string }>(ENGINE_API.orch.response(proposalId), { body }),
+
+  edit: (proposalId: string, body: { cwd: string; tasks: unknown[]; max_workers: number }) =>
+    call<{ proposal: EngineProposal }>(ENGINE_API.orch.proposal(proposalId), { method: "PATCH", body }),
+
+  approve: (proposalId: string, body: HostBody) =>
+    call<{ run_id: string; run_token: string; lead_prompt: string }>(ENGINE_API.orch.approve(proposalId), { body }),
+
+  run: (runId: string, cwd: string) =>
+    call<{ run: EngineRunView; rev: number }>(ENGINE_API.orch.run(runId, cwd)),
+
+  wait: (runId: string, cwd: string, rev: number, signal?: AbortSignal) =>
+    call<{ run: EngineRunView; rev: number }>(ENGINE_API.orch.wait(runId, cwd, rev, ORCH_HOLD_S), {
+      timeoutMs: longPoll(ORCH_HOLD_S),
+      signal,
+    }),
+
+  remove: (runId: string, cwd: string) =>
+    call<{ ok: boolean }>(ENGINE_API.orch.run(runId, cwd), { method: "DELETE" }),
+
+  /**
+   * One lead CLI action, with the run's token. A refusal is HTTP 200 with
+   * `ok: false`; still running after the hold is `pending: true`.
+   */
+  action: (runId: string, token: string, body: { cwd: string; request_id: string; action: string; input: Record<string, unknown> }) =>
+    call<{ ok: boolean; result?: unknown; error?: string; pending?: boolean }>(ENGINE_API.orch.actions(runId), {
+      body,
+      token,
+      timeoutMs: longPoll(ORCH_HOLD_S),
+    }),
+
+  pause: (runId: string, cwd: string, reason: string) =>
+    call<{ ok: boolean }>(ENGINE_API.orch.pause(runId), { body: { cwd, reason } }),
+
+  resume: (runId: string, body: HostBody) =>
+    call<{ ok: boolean }>(ENGINE_API.orch.resume(runId), { body }),
+
+  stop: (runId: string, cwd: string) => call<{ ok: boolean }>(ENGINE_API.orch.stop(runId), { body: { cwd } }),
+
+  intents: (runId: string, cwd: string, hostId: string, after: number, timeoutS: number, signal?: AbortSignal) =>
+    call<{ intents: Intent[] }>(ENGINE_API.orch.intents(runId, cwd, hostId, after, timeoutS), {
+      timeoutMs: longPoll(timeoutS),
+      signal,
+    }),
+
+  done: (intentId: string, cwd: string, outcome: IntentOutcome) =>
+    call<{ ok: boolean }>(ENGINE_API.orch.done(intentId), { body: { cwd, ...outcome } }),
+
+  fact: (runId: string, cwd: string, fact: Fact) =>
+    call<{ ok: boolean }>(ENGINE_API.orch.facts(runId), { body: { cwd, fact } }),
+};
+
+export type OrchEngine = typeof orchEngine;

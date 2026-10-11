@@ -6,7 +6,8 @@
 //! it on to the engine and its answer back.
 //!
 //! Where it goes is fixed here, on loopback; a device names only the route,
-//! and only the engine's own (`/v1/memory/…`, `/v1/owner/…`). A plain read is
+//! and only the engine's own (`/v1/memory/…`, `/v1/owner/…`, and reads of
+//! `/v1/orch/…` runs, which only the desktop drives). A plain read is
 //! open to read access; anything that changes the engine, or a read that hands
 //! out a secret (the owner's key, a team's sync key, invites), needs full
 //! access (`changes_something`, asked by `rpc.rs` `dispatch`).
@@ -32,7 +33,12 @@ use super::rpc::{method_writing_when, ErrorCode, Host, Method, RpcError};
 /// the window's own default (`engineApi.ts` `ENGINE_ORIGIN`).
 const DEFAULT_ORIGIN: &str = "http://127.0.0.1:9180";
 /// The routes a device may reach: the engine's own, nothing else it serves.
-const ROUTES: &[&str] = &["/v1/memory/", "/v1/owner/"];
+const ROUTES: &[&str] = &["/v1/memory/", "/v1/owner/", ORCH];
+/// The Orchestrator's runs. A device may only read them: the desktop runs
+/// every orchestration (its own route calls, `orch_runs.rs`), and polling a
+/// run's intents would claim the run for the device (it renews the run's
+/// lease for whoever polls), so that read is refused too.
+const ORCH: &str = "/v1/orch/";
 /// The owner console's live stream, carried as the `owner` topic instead.
 const STREAM: &str = "/v1/owner/stream";
 /// Path parts that name a secret, so reading them needs full access.
@@ -158,6 +164,15 @@ fn engine_request(host: &dyn Host, request: Request) -> Result<Reply, RpcError> 
         ));
     }
     let path = engine_route(&request.path)?;
+    if path.starts_with(ORCH) {
+        let route = path.split('?').next().unwrap_or_default();
+        if method != "GET" || route.ends_with("/intents") {
+            return Err(RpcError::new(
+                ErrorCode::InvalidParams,
+                format!("{path:?}: a device reads an orchestration run; the desktop runs it"),
+            ));
+        }
+    }
     let body = request
         .body_base64
         .map(|body| base64::engine::general_purpose::STANDARD.decode(body))
@@ -404,11 +419,33 @@ mod tests {
         }
         let error = call(&host, json!({ "method": "TRACE", "path": "/v1/memory/health" })).unwrap_err();
         assert_eq!(error.code, ErrorCode::InvalidParams);
+        // An orchestration run is read, never driven, from a device.
+        for (method, path) in [
+            ("POST", "/v1/orch/proposals"),
+            ("POST", "/v1/orch/runs/r1/actions"),
+            ("POST", "/v1/orch/runs/r1/stop"),
+            ("DELETE", "/v1/orch/runs/r1?cwd=%2Frepo"),
+            ("GET", "/v1/orch/runs/r1/intents?cwd=%2Frepo&host_id=phone"),
+        ] {
+            let error = call(&host, json!({ "method": method, "path": path })).unwrap_err();
+            assert_eq!(error.code, ErrorCode::InvalidParams, "{method} {path}");
+        }
         // An engine that isn't there is said so, not a crash.
         let mut host = TestHost::new();
         host.engine_origin = Some("http://127.0.0.1:9".into());
         let error = call(&host, json!({ "method": "GET", "path": "/v1/memory/health" })).unwrap_err();
         assert_eq!(error.code, ErrorCode::Unavailable);
+    }
+
+    #[test]
+    fn reads_an_orchestration_run() {
+        let (origin, served) = engine(200, r#"{"run":{"runId":"r1"},"rev":3}"#);
+        let mut host = TestHost::new();
+        host.engine_origin = Some(origin);
+        let reply = call(&host, json!({ "method": "GET", "path": "/v1/orch/runs/r1?cwd=%2Frepo" })).unwrap();
+        assert_eq!(reply["status"], 200);
+        assert_eq!(body(&reply), r#"{"run":{"runId":"r1"},"rev":3}"#);
+        assert!(served.join().unwrap().starts_with("GET /v1/orch/runs/r1?cwd=%2Frepo HTTP/1.1"));
     }
 
     #[test]

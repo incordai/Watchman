@@ -225,6 +225,12 @@ export type SettingsEntry = {
 
 export const SETTINGS_INDEX: SettingsEntry[] = [
   {
+    id: "orchestration-engine",
+    section: "chat",
+    label: "Let the memory engine run the Orchestrator",
+    keywords: "orchestrator orchestration lead agents workers incord memory engine plan",
+  },
+  {
     id: "auto-worktree",
     section: "worktrees",
     label: "New agents get their own worktree",

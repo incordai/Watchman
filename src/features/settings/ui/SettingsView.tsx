@@ -1,4 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
+import {
+  orchestrationByEngine,
+  setOrchestrationByEngine,
+} from "../../orchestration/engine/engineProposal";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { ask } from "@tauri-apps/plugin-dialog";
 import {
@@ -588,6 +592,7 @@ export function SettingsView({
                 <AppearancePage appearance={appearance} />
               ) : null}
               {section === "chat" ? <ChatPage /> : null}
+              {section === "chat" ? <OrchestratorSetting /> : null}
               {section === "voice" ? <VoicePage /> : null}
               {section === "phones" ? <PhonesPage /> : null}
               {section === "account" ? <AccountPage /> : null}
@@ -4135,6 +4140,36 @@ function Group({
         {children}
       </div>
     </section>
+  );
+}
+
+/**
+ * Who runs the Orchestrator: Watchman, or the memory engine (M7,
+ * `features/orchestration/engine`). Read when a plan starts, so a run keeps
+ * the choice it began with.
+ */
+function OrchestratorSetting() {
+  const [byEngine, setByEngine] = useState(orchestrationByEngine);
+  return (
+    <Group
+      title="Orchestrator"
+      description="The lead you pick plans the work, then hands it to agents of its own."
+    >
+      <Row
+        id="orchestration-engine"
+        label="Let the memory engine run the Orchestrator"
+        description="The memory engine plans from the project's memory, schedules the agents and decides what happens next; Watchman starts the agents, runs their turns and reports back. Only for a project the engine knows; elsewhere Watchman runs it as before."
+      >
+        <Toggle
+          label="Let the memory engine run the Orchestrator"
+          on={byEngine}
+          onChange={(on) => {
+            setOrchestrationByEngine(on);
+            setByEngine(on);
+          }}
+        />
+      </Row>
+    </Group>
   );
 }
 

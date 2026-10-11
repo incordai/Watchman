@@ -234,6 +234,32 @@ export const ENGINE_API = {
     handoff: (task: string, limit: number) => `/v1/memory/watchman/handoff?task=${enc(task)}&limit=${limit}`,
   },
 
+  /*
+   * The Orchestrator, run by the engine (features/orchestration/engine). The
+   * engine plans, schedules and decides; Watchman executes its intents (start
+   * a worker, submit a turn, integrate, clean up) and reports facts back.
+   * Every call names its project by `cwd` (a body field, or `?cwd=` on GET and
+   * DELETE). `actions` takes the run's token; every other route the owner's.
+   */
+  orch: {
+    proposals: "/v1/orch/proposals",
+    proposal: (id: string) => `/v1/orch/proposals/${enc(id)}`,
+    response: (id: string) => `/v1/orch/proposals/${enc(id)}/response`,
+    approve: (id: string) => `/v1/orch/proposals/${enc(id)}/approve`,
+    runs: (cwd: string) => `/v1/orch/runs?cwd=${enc(cwd)}`,
+    run: (id: string, cwd: string) => `/v1/orch/runs/${enc(id)}?cwd=${enc(cwd)}`,
+    wait: (id: string, cwd: string, rev: number, timeoutS: number) =>
+      `/v1/orch/runs/${enc(id)}/wait?cwd=${enc(cwd)}&rev=${rev}&timeout_s=${timeoutS}`,
+    actions: (id: string) => `/v1/orch/runs/${enc(id)}/actions`,
+    pause: (id: string) => `/v1/orch/runs/${enc(id)}/pause`,
+    resume: (id: string) => `/v1/orch/runs/${enc(id)}/resume`,
+    stop: (id: string) => `/v1/orch/runs/${enc(id)}/stop`,
+    intents: (id: string, cwd: string, hostId: string, after: number, timeoutS: number) =>
+      `/v1/orch/runs/${enc(id)}/intents?cwd=${enc(cwd)}&host_id=${enc(hostId)}&after=${after}&timeout_s=${timeoutS}`,
+    done: (intentId: string) => `/v1/orch/intents/${enc(intentId)}/done`,
+    facts: (id: string) => `/v1/orch/runs/${enc(id)}/facts`,
+  },
+
   /* This machine's engine and its link to an Incord account. */
   account: {
     health: "/v1/memory/health",

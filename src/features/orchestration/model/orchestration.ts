@@ -516,7 +516,8 @@ export class Orchestrator {
     this.loaded.add(id);
     try {
       const loaded = await this.store.load(id);
-      if (!loaded || this.run(id) || this.deleted.has(id)) return;
+      // The engine's runs are restored by `EngineOrchestrator` (`orchestrator.ts`).
+      if (!loaded || loaded.engine || this.run(id) || this.deleted.has(id)) return;
       const run = normalizeOrchestrationRun(loaded);
       if (run.status === "active" || run.tasks.some(activeTask)) {
         await Promise.all(
@@ -2203,5 +2204,3 @@ export class Orchestrator {
     void check.finally(() => checks?.delete(check));
   }
 }
-
-export const orchestrator = new Orchestrator();

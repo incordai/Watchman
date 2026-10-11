@@ -1,0 +1,884 @@
+import { invoke } from "@tauri-apps/api/core";
+import type { HarnessEvent } from "../../../integrations/harness/core/types";
+import { pendingApprovalForSession } from "../../notifications/model/approvalToast";
+import type { Session } from "../../sessions/model/session";
+import type { UserQuestionReply } from "../../sessions/model/userQuestion";
+import {
+  sameCheckout,
+  shellPath,
+  type ControlOutcome,
+  type OrchestrationHost,
+} from "../model/orchestration";
+import type { OrchestrationProposal } from "../model/orchestrationPlan";
+import {
+  normalizeOrchestrationRun,
+  orchestrationCheckoutCwd,
+  workspaceIdentity,
+  type OrchestrationEngineLink,
+  type OrchestrationRun,
+  type OrchestrationTask,
+  type OrchestrationWorkspace,
+} from "../model/orchestrationState";
+import {
+  orchEngine,
+  ORCH_HOLD_S,
+  OrchEngineError,
+  type EngineRunView,
+  type EngineWorkspace,
+  type Fact,
+  type HostBody,
+  type Intent,
+  type IntentOutcome,
+  type OrchEngine,
+} from "./orchEngine";
+
+/*
+ * The Orchestrator when the engine runs it (M7). The engine plans, schedules
+ * and decides; this executes what it asks and tells it what happened:
+ *
+ *   - intents: one long poll per run (`/intents`), each intent done on the
+ *     host (`OrchestrationHost`, App.tsx: worktrees, worker sessions, turns,
+ *     approvals, integration, cleanup) and acknowledged (`/intents/{id}/done`);
+ *   - facts: turns starting and settling, a worker blocked on input, a
+ *     worker's reported writes (`/facts`);
+ *   - the run as the engine sees it: a second long poll (`/wait`), copied
+ *     into a local record saved like a local run (`control_save`), so the
+ *     sidebar, a phone (`runtime/desk.rs` orchestration.load) and a restart
+ *     all read it.
+ *
+ * The lead's control CLI still reaches Watchman (`control.rs`); its actions
+ * go on to the engine with the run's token, which only Rust holds
+ * (`orch_runs.rs`). Chosen per run by `orchestrator.ts`, which sends a local
+ * run to `Orchestrator` (`orchestration.ts`), the sibling doing the same job
+ * in this process.
+ */
+
+export type EngineStore = {
+  save(run: OrchestrationRun): Promise<void>;
+  load(id: string): Promise<OrchestrationRun | null>;
+  unfinished(): Promise<string[]>;
+  /** Grants the lead its control CLI; returns the CLI's path. */
+  enable(leadId: string, cwd: string): Promise<string>;
+  disable(leadId: string): Promise<void>;
+  saveToken(runId: string, token: string): Promise<void>;
+  forgetToken(runId: string): Promise<void>;
+  action(
+    runId: string,
+    body: { cwd: string; request_id: string; action: string; input: Record<string, unknown> },
+  ): Promise<{ ok: boolean; result?: unknown; error?: string; pending?: boolean }>;
+};
+
+const storage: EngineStore = {
+  save: (run) => invoke("control_save", { leadId: run.leadId, state: JSON.stringify(run) }),
+  load: async (id) => {
+    const raw = await invoke<string | null>("control_load", { leadId: id });
+    return raw ? normalizeOrchestrationRun(JSON.parse(raw) as OrchestrationRun) : null;
+  },
+  unfinished: () => invoke<string[]>("control_unfinished"),
+  enable: (sessionId, cwd) => invoke("control_enable", { sessionId, cwd }),
+  disable: (sessionId) => invoke("control_disable", { sessionId }),
+  saveToken: (runId, token) => invoke("orch_run_token_save", { runId, token }),
+  forgetToken: (runId) => invoke("orch_run_token_forget", { runId }),
+  action: (runId, body) => invoke("orch_run_action", { runId, body }),
+};
+
+const HOST_ID_KEY = "watchman.orchestrationHostId";
+
+/** This desktop, as the engine knows it: the executor of its runs. */
+function desktopHostId(): string {
+  try {
+    const saved = localStorage.getItem(HOST_ID_KEY);
+    if (saved) return saved;
+    const made = `desktop-${crypto.randomUUID()}`;
+    localStorage.setItem(HOST_ID_KEY, made);
+    return made;
+  } catch {
+    return `desktop-${crypto.randomUUID()}`;
+  }
+}
+
+/** A worker's result as the engine keeps it (`TurnSettled.text_tail`). */
+const TEXT_TAIL = 20_000;
+/** Between failed polls: from the first wait to the longest. */
+const RETRY_MS = [1_000, 2_000, 5_000, 10_000, 15_000];
+/** How often a fact is tried before it is given up and logged. */
+const FACT_ATTEMPTS = 5;
+const ENVELOPE_TAG = "\n\n<watchman_orchestration>";
+
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+const sleep = (ms: number, signal: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    signal.addEventListener("abort", () => {
+      clearTimeout(timer);
+      resolve();
+    }, { once: true });
+  });
+
+const activeTask = (task: OrchestrationTask) =>
+  task.status === "running" || task.status === "cancelling";
+
+export function toEngineWorkspace(workspace: OrchestrationWorkspace): EngineWorkspace {
+  return {
+    id: workspace.id,
+    project_cwd: workspace.projectCwd,
+    checkout_cwd: workspace.checkoutCwd,
+    kind: workspace.kind,
+    ...(workspace.branch ? { branch: workspace.branch } : {}),
+  };
+}
+
+export function fromEngineWorkspace(workspace: EngineWorkspace): OrchestrationWorkspace {
+  return {
+    id: workspace.id,
+    projectCwd: workspace.project_cwd,
+    checkoutCwd: workspace.checkout_cwd,
+    kind: workspace.kind,
+    ...(workspace.branch ? { branch: workspace.branch } : {}),
+  };
+}
+
+/**
+ * The engine's run as a local record. The engine's view names a worker's
+ * checkout by path only, so the workspace Watchman reported when it started
+ * the worker (with its branch, which cleanup deletes) is taken from
+ * `reported` or `previous` when the paths agree.
+ */
+export function mirrorOf(
+  view: EngineRunView,
+  link: OrchestrationEngineLink,
+  previous: OrchestrationRun | undefined,
+  base: { cwd: string; workspace: OrchestrationWorkspace; cli: string },
+  reported: ReadonlyMap<string, OrchestrationWorkspace> = new Map(),
+): OrchestrationRun {
+  const tasks: OrchestrationTask[] = view.tasks.map((task) => {
+    const before = previous?.tasks.find((entry) => entry.id === task.taskId);
+    const checkout = task.workspace ?? undefined;
+    const known = [reported.get(task.taskId), before?.workspace].find(
+      (candidate) => candidate && checkout && sameCheckout(candidate.checkoutCwd, checkout),
+    );
+    const workspace = checkout ? (known ?? workspaceIdentity(base.cwd, checkout)) : undefined;
+    return {
+      id: task.taskId,
+      ...(task.assignmentId ? { assignmentId: task.assignmentId } : {}),
+      sessionId: task.sessionId,
+      title: task.title,
+      harness: task.harness,
+      model: task.model,
+      ...(task.modelSettings ? { modelSettings: task.modelSettings } : {}),
+      prompt: before?.prompt ?? "",
+      files: task.files,
+      scopes: before?.scopes ?? task.files,
+      ...(task.writeScopes ? { writeScopes: task.writeScopes } : {}),
+      ...(task.scratchDir ? { scratchDir: task.scratchDir } : {}),
+      dependsOn: task.dependsOn,
+      status: task.status,
+      accepted: task.accepted,
+      result: task.result,
+      ...(task.error ? { error: task.error } : {}),
+      ...(task.recoveryPrompt ? { recoveryPrompt: task.recoveryPrompt } : {}),
+      delivered: task.delivered,
+      workspacePolicy: before?.workspacePolicy ?? "isolated-child",
+      ...(workspace ? { workspace } : {}),
+      ...(task.activeDispatchId ? { activeDispatchId: task.activeDispatchId } : {}),
+      ...(task.lastDispatchId ? { lastDispatchId: task.lastDispatchId } : {}),
+      ...(task.acceptedDispatchId ? { acceptedDispatchId: task.acceptedDispatchId } : {}),
+    };
+  });
+  return {
+    version: 2,
+    leadId: view.leadSessionId,
+    cwd: base.cwd,
+    workspace: base.workspace,
+    status: view.status,
+    allowedHarnesses: view.allowedHarnesses,
+    ...(view.allowedModels ? { allowedModels: view.allowedModels } : {}),
+    ...(view.proposalId ? { proposalId: view.proposalId } : {}),
+    maxWorkers: view.maxWorkers,
+    cli: base.cli,
+    tasks,
+    dispatches: [],
+    ...(view.error ? { error: view.error } : {}),
+    continuations: view.continuations,
+    ...(view.lastPauseReason ? { lastPauseReason: view.lastPauseReason } : {}),
+    requests: {},
+    engine: link,
+  };
+}
+
+type Loop = { abort: AbortController; done: Promise<void> };
+
+export class EngineOrchestrator {
+  private runs: OrchestrationRun[] = [];
+  private listeners = new Set<() => void>();
+  private host: OrchestrationHost | null = null;
+  private loading = new Map<string, Promise<void>>();
+  private loops = new Map<string, { intents: Loop; view: Loop }>();
+  /** Per session: its intents run one after another, in the engine's order. */
+  private queues = new Map<string, Promise<void>>();
+  /** Per run: facts reach the engine in the order they happened. */
+  private facts = new Map<string, Promise<void>>();
+  /** A lead turn in progress: one the engine asked for, or the user's own. */
+  private leadTurns = new Map<string, "engine" | "user">();
+  /** The input each worker is blocked on, as last reported. */
+  private inputs = new Map<string, number>();
+  /** Each worker's checkout as Watchman made it, by task id (`mirrorOf`). */
+  private workspaces = new Map<string, OrchestrationWorkspace>();
+  /**
+   * Per restored run: intents the engine wrote before this Watchman took the
+   * run back. The engine sends an intent until it is acknowledged, so one the
+   * last Watchman began and never acknowledged comes again; doing it again
+   * would start a turn on a run that is now paused.
+   */
+  private staleBefore = new Map<string, number>();
+  /** Runs to follow again once their current loops end (a resume while they drain). */
+  private refollow = new Map<string, number>();
+  private readonly hostId: string;
+
+  constructor(
+    private readonly engine: OrchEngine = orchEngine,
+    private readonly store: EngineStore = storage,
+    hostId: string = desktopHostId(),
+  ) {
+    this.hostId = hostId;
+  }
+
+  bind(host: OrchestrationHost) {
+    this.host = host;
+  }
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+  snapshot = () => this.runs;
+  run(id: string) {
+    return this.runs.find((run) => run.leadId === id);
+  }
+  forSession(id: string) {
+    return this.runs.find(
+      (run) => run.leadId === id || run.tasks.some((task) => task.sessionId === id),
+    );
+  }
+  private emit() {
+    for (const listener of this.listeners) listener();
+  }
+  private link(leadId: string): OrchestrationEngineLink {
+    const link = this.run(leadId)?.engine;
+    if (!link) throw new Error("This orchestration isn't run by the memory engine");
+    return link;
+  }
+
+  /** Keep the engine's latest view of a run, here and on disk. */
+  private async adopt(view: EngineRunView, link: OrchestrationEngineLink) {
+    const previous = this.run(view.leadSessionId);
+    const base = previous
+      ? { cwd: previous.cwd, workspace: previous.workspace ?? workspaceIdentity(previous.cwd, view.checkout), cli: previous.cli }
+      : { cwd: link.project, workspace: workspaceIdentity(link.project, view.checkout), cli: "" };
+    const next = mirrorOf(view, link, previous, base, this.workspaces);
+    this.runs = previous
+      ? this.runs.map((run) => (run.leadId === next.leadId ? next : run))
+      : [...this.runs, next];
+    this.emit();
+    await this.store.save(next).catch((error: unknown) =>
+      console.error("Could not save the engine's orchestration run", error),
+    );
+  }
+
+  // ── starting, resuming, restoring ────────────────────────────────────────
+
+  private hostBody(leadId: string, project: string, extra: Partial<HostBody>): HostBody {
+    const lead = this.host?.session(leadId);
+    if (!lead || !this.host) throw new Error("The orchestration lead is unavailable");
+    const checkout = lead.worktreeCwd ?? lead.cwd;
+    return {
+      cwd: project,
+      host_id: this.hostId,
+      lead_session_id: leadId,
+      lead_cwd: lead.cwd,
+      lead_checkout_cwd: checkout,
+      ...(lead.branch ? { branch: lead.branch } : {}),
+      catalog: this.host.choices(),
+      lead_busy: !!lead.busy,
+      busy_sessions: this.host
+        .sessions()
+        .filter((session) => session.id !== leadId && session.busy)
+        .map((session) => ({
+          session_id: session.id,
+          ...(session.title ? { title: session.title } : {}),
+          checkout_cwd: session.worktreeCwd ?? session.cwd,
+        })),
+      ...extra,
+    };
+  }
+
+  /**
+   * Start the run of an engine proposal the user confirmed. The engine sends
+   * the lead's confirm turn and the first workers as intents; nothing is
+   * submitted from here.
+   */
+  async startApproved(leadId: string, proposal: OrchestrationProposal) {
+    const planned = proposal.engine;
+    if (!planned) throw new Error("This proposal wasn't planned by the memory engine");
+    if (proposal.status !== "ready") throw new Error("Review a completed proposal before starting");
+    const lead = this.host?.session(leadId);
+    if (!lead) throw new Error("The orchestration lead is unavailable");
+    const checkout = lead.worktreeCwd ?? lead.cwd;
+    // The card as the user left it, edits included.
+    await this.engine.edit(planned.proposalId, {
+      cwd: planned.project,
+      tasks: proposal.tasks,
+      max_workers: proposal.settings.maxWorkers,
+    });
+    const cli = await this.store.enable(leadId, checkout);
+    let started: { run_id: string; run_token: string; lead_prompt: string };
+    try {
+      started = await this.engine.approve(
+        planned.proposalId,
+        this.hostBody(leadId, planned.project, { cli: `${shellPath(cli)} control` }),
+      );
+    } catch (error) {
+      await this.store.disable(leadId);
+      throw error;
+    }
+    await this.store.saveToken(started.run_id, started.run_token);
+    const at = started.lead_prompt.indexOf(ENVELOPE_TAG);
+    const link: OrchestrationEngineLink = {
+      runId: started.run_id,
+      project: planned.project,
+      envelope: at >= 0 ? started.lead_prompt.slice(at) : "",
+    };
+    const { run, rev } = await this.engine.run(started.run_id, planned.project);
+    this.runs = this.runs.filter((entry) => entry.leadId !== leadId);
+    const workspace = workspaceIdentity(proposal.cwd, checkout, lead.branch);
+    const first = mirrorOf(run, link, undefined, { cwd: proposal.cwd, workspace, cli });
+    this.runs = [...this.runs, first];
+    this.emit();
+    await this.store.save(first);
+    this.follow(leadId, rev);
+  }
+
+  /** Resume a paused engine run (the sidebar's Resume). */
+  async resume(leadId: string, maxWorkers: number) {
+    const run = this.run(leadId);
+    const link = this.link(leadId);
+    if (run?.status !== "paused") throw new Error("Only a paused run can be resumed");
+    const lead = this.host?.session(leadId);
+    if (!lead) throw new Error("The orchestration lead is unavailable");
+    await this.store.enable(leadId, lead.worktreeCwd ?? lead.cwd);
+    await this.engine.resume(link.runId, this.hostBody(leadId, link.project, { max_workers: maxWorkers }));
+    const { run: view, rev } = await this.engine.run(link.runId, link.project);
+    await this.adopt(view, link);
+    this.follow(leadId, rev);
+  }
+
+  /**
+   * Load a saved engine run and catch up with the engine. A run the engine
+   * still has active was left so by a Watchman that stopped (its lead and
+   * workers went with it), so it is paused, as a local run is on restart.
+   */
+  hydrate(id: string): Promise<void> {
+    if (this.run(id)) return Promise.resolve();
+    const pending = this.loading.get(id);
+    if (pending) return pending;
+    const job = (async () => {
+      const saved = await this.store.load(id);
+      if (!saved?.engine || this.run(id)) return;
+      const link = saved.engine;
+      this.staleBefore.set(id, Date.now());
+      this.runs = [...this.runs, saved];
+      this.emit();
+      let current: { run: EngineRunView; rev: number };
+      try {
+        current = await this.engine.run(link.runId, link.project);
+      } catch (error) {
+        if (error instanceof OrchEngineError && error.status === 404) {
+          await this.adoptGone(id, "The memory engine no longer has this run.");
+          return;
+        }
+        throw error;
+      }
+      if (current.run.status === "active") {
+        await this.engine.pause(
+          link.runId,
+          link.project,
+          "Watchman stopped while the orchestration run was active. Worker checkouts were retained; Resume will continue them.",
+        );
+        current = await this.engine.run(link.runId, link.project);
+      }
+      await this.adopt(current.run, link);
+      await this.store.disable(id);
+      // Whatever the pause asked for (stopping what is left) is still done.
+      this.follow(id, current.rev);
+    })().finally(() => this.loading.delete(id));
+    this.loading.set(id, job);
+    return job;
+  }
+
+  /** Every saved engine run left mid-flight, at desktop startup (`App.tsx`). */
+  async recoverUnfinished() {
+    const leads = await this.store.unfinished();
+    await Promise.all(
+      leads.map((id) =>
+        this.hydrate(id).catch((error: unknown) =>
+          console.error("Could not recover orchestration", id, error),
+        ),
+      ),
+    );
+  }
+
+  private async adoptGone(leadId: string, reason: string) {
+    const run = this.run(leadId);
+    if (!run) return;
+    const gone: OrchestrationRun = {
+      ...run,
+      status: "stopped",
+      error: reason,
+      tasks: run.tasks.map((task) =>
+        activeTask(task) || task.status === "queued" ? { ...task, status: "cancelled" } : task,
+      ),
+    };
+    this.runs = this.runs.map((entry) => (entry.leadId === leadId ? gone : entry));
+    this.emit();
+    await this.store.save(gone).catch(console.error);
+  }
+
+  // ── following a run ───────────────────────────────────────────────────────
+
+  /** Execute the run's intents and keep its view current, until it ends. */
+  private follow(leadId: string, rev: number) {
+    if (this.loops.has(leadId)) {
+      this.refollow.set(leadId, rev);
+      return;
+    }
+    const intents = new AbortController();
+    const view = new AbortController();
+    const loops = {
+      intents: { abort: intents, done: this.intentLoop(leadId, intents.signal) },
+      view: { abort: view, done: this.viewLoop(leadId, rev, view.signal) },
+    };
+    this.loops.set(leadId, loops);
+    void Promise.all([loops.intents.done, loops.view.done]).finally(() => {
+      if (this.loops.get(leadId) !== loops) return;
+      this.loops.delete(leadId);
+      const again = this.refollow.get(leadId);
+      this.refollow.delete(leadId);
+      if (again !== undefined && !intents.signal.aborted && this.run(leadId)) this.follow(leadId, again);
+    });
+  }
+
+  private settled(leadId: string) {
+    const run = this.run(leadId);
+    return !run || (run.status !== "active" && !run.tasks.some(activeTask));
+  }
+
+  private async intentLoop(leadId: string, signal: AbortSignal) {
+    let after = 0;
+    let failures = 0;
+    while (!signal.aborted) {
+      const link = this.run(leadId)?.engine;
+      if (!link) return;
+      // A run that has ended is drained, then left: nothing more will come.
+      const hold = this.settled(leadId) ? 0 : ORCH_HOLD_S;
+      let batch: Intent[];
+      try {
+        batch = (await this.engine.intents(link.runId, link.project, this.hostId, after, hold, signal)).intents;
+        // A poll that ends because this run stopped being followed may still
+        // carry intents; those are the next follower's to do.
+        if (signal.aborted) return;
+        failures = 0;
+      } catch (error) {
+        if (signal.aborted) return;
+        if (error instanceof OrchEngineError && (error.status === 404 || error.status === 400)) {
+          console.error("Orchestration intents unavailable", leadId, error);
+          return;
+        }
+        console.error("Could not read the engine's orchestration intents", error);
+        await sleep(RETRY_MS[Math.min(failures++, RETRY_MS.length - 1)], signal);
+        continue;
+      }
+      for (const intent of batch) {
+        after = Math.max(after, intent.seq);
+        this.enqueue(leadId, intent);
+      }
+      if (!batch.length && this.settled(leadId)) {
+        await Promise.all([...this.queues.values()]);
+        return;
+      }
+    }
+  }
+
+  private async viewLoop(leadId: string, start: number, signal: AbortSignal) {
+    let rev = start;
+    let failures = 0;
+    while (!signal.aborted && !this.settled(leadId)) {
+      const link = this.run(leadId)?.engine;
+      if (!link) return;
+      try {
+        const next = await this.engine.wait(link.runId, link.project, rev, signal);
+        if (signal.aborted) return;
+        failures = 0;
+        if (next.rev !== rev || this.run(leadId)?.status !== next.run.status) {
+          rev = next.rev;
+          await this.adopt(next.run, link);
+          this.sync();
+        }
+      } catch (error) {
+        if (signal.aborted) return;
+        if (error instanceof OrchEngineError && error.status === 404) {
+          await this.adoptGone(leadId, "The memory engine no longer has this run.");
+          return;
+        }
+        console.error("Could not read the engine's orchestration run", error);
+        await sleep(RETRY_MS[Math.min(failures++, RETRY_MS.length - 1)], signal);
+      }
+    }
+  }
+
+  /** The session an intent acts on; an integrate or cleanup names its task. */
+  private intentSession(leadId: string, intent: Intent): string {
+    switch (intent.kind) {
+      case "integrate":
+      case "cleanup":
+        return (
+          this.run(leadId)?.tasks.find((task) => task.id === intent.payload.task_id)?.sessionId ??
+          intent.payload.task_id
+        );
+      default:
+        return intent.payload.session_id;
+    }
+  }
+
+  private enqueue(leadId: string, intent: Intent) {
+    const key = this.intentSession(leadId, intent);
+    const previous = this.queues.get(key) ?? Promise.resolve();
+    const next = previous
+      .then(() => this.execute(leadId, intent))
+      .catch((error: unknown) => console.error("Orchestration intent failed", intent.kind, error));
+    this.queues.set(key, next);
+    void next.finally(() => {
+      if (this.queues.get(key) === next) this.queues.delete(key);
+    });
+  }
+
+  /** Do one intent and tell the engine how it went. */
+  private async execute(leadId: string, intent: Intent) {
+    const link = this.link(leadId);
+    let outcome: IntentOutcome;
+    try {
+      outcome = await this.perform(leadId, intent);
+    } catch (error) {
+      outcome = { ok: false, error: messageOf(error) };
+    }
+    await this.retried(() => this.engine.done(intent.intent_id, link.project, outcome));
+  }
+
+  private task(leadId: string, taskId: string): OrchestrationTask {
+    const task = this.run(leadId)?.tasks.find((entry) => entry.id === taskId);
+    if (!task) throw new Error("The memory engine named a task this run doesn't have");
+    return task;
+  }
+
+  private async perform(leadId: string, intent: Intent): Promise<IntentOutcome> {
+    const host = this.host;
+    if (!host) throw new Error("Watchman isn't ready to run agents yet");
+    const run = this.run(leadId)!;
+    const restoredAt = this.staleBefore.get(leadId);
+    if (restoredAt !== undefined && intent.created_ms < restoredAt && intent.kind !== "stop" && intent.kind !== "cleanup")
+      return { ok: false, error: "Watchman restarted before it could do this; the run was paused instead." };
+    switch (intent.kind) {
+      case "start_worker": {
+        const p = intent.payload;
+        const known = run.tasks.find((task) => task.id === p.task_id);
+        if (!host.choices().some((choice) => choice.harness === p.harness && choice.models.some((model) => model.id === p.model)))
+          throw new Error("The assigned harness/model is no longer available. Review this task before retrying.");
+        const task: OrchestrationTask = {
+          ...(known ?? {
+            id: p.task_id,
+            title: p.task_id,
+            prompt: "",
+            files: p.files,
+            scopes: p.files,
+            dependsOn: [],
+            status: "running",
+            accepted: false,
+            result: "",
+            delivered: true,
+          }),
+          id: p.task_id,
+          sessionId: p.session_id,
+          harness: p.harness as OrchestrationTask["harness"],
+          model: p.model,
+          ...(p.model_settings ? { modelSettings: p.model_settings } : {}),
+          files: p.files,
+          workspacePolicy: p.workspace_policy,
+          workspace: p.retained_workspace ? fromEngineWorkspace(p.retained_workspace) : known?.workspace,
+        };
+        const prepared = await host.createWorker(run, task);
+        // Kept for integration and cleanup: the engine's view has only the path.
+        this.workspaces.set(p.task_id, prepared.workspace);
+        return {
+          ok: true,
+          detail: {
+            workspace: toEngineWorkspace(prepared.workspace),
+            ...(prepared.scratchDir ? { scratch_dir: prepared.scratchDir } : {}),
+          },
+        };
+      }
+      case "submit": {
+        const { session_id, text, dispatch_id } = intent.payload;
+        const lead = !dispatch_id && session_id === leadId;
+        if (lead) this.leadTurns.set(leadId, "engine");
+        host.submit(session_id, text, (outcome) => {
+          if (lead) this.leadTurns.delete(leadId);
+          this.settle(leadId, session_id, dispatch_id, outcome);
+        });
+        return { ok: true };
+      }
+      case "steer":
+        await host.steer(intent.payload.session_id, intent.payload.text);
+        return { ok: true };
+      case "stop":
+        await host.stop(intent.payload.session_id);
+        return { ok: true };
+      case "respond_approval":
+        host.respondApproval(intent.payload.session_id, intent.payload.request_id, intent.payload.decision);
+        return { ok: true };
+      case "answer_question":
+        host.answerQuestion(
+          intent.payload.session_id,
+          intent.payload.request_id,
+          intent.payload.reply as UserQuestionReply,
+        );
+        return { ok: true };
+      case "integrate": {
+        const applied = await host.integrateWorker(run, this.task(leadId, intent.payload.task_id));
+        return { ok: true, detail: { files: applied.files, already_applied: applied.alreadyApplied } };
+      }
+      case "cleanup": {
+        const cleaned = await host.cleanupWorker(
+          run,
+          this.task(leadId, intent.payload.task_id),
+          intent.payload.only_if_unchanged,
+        );
+        return { ok: true, detail: { cleaned } };
+      }
+    }
+  }
+
+  // ── facts ─────────────────────────────────────────────────────────────────
+
+  /** Retry an engine call a few times; a lasting failure is logged. */
+  private async retried(call: () => Promise<unknown>) {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await call();
+        return;
+      } catch (error) {
+        if (attempt >= FACT_ATTEMPTS || (error instanceof OrchEngineError && error.status < 500)) {
+          console.error("The memory engine didn't take an orchestration report", error);
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, RETRY_MS[Math.min(attempt - 1, RETRY_MS.length - 1)]));
+      }
+    }
+  }
+
+  private report(leadId: string, fact: Fact) {
+    const link = this.run(leadId)?.engine;
+    if (!link) return;
+    const previous = this.facts.get(leadId) ?? Promise.resolve();
+    const next = previous.then(() => this.retried(() => this.engine.fact(link.runId, link.project, fact)));
+    this.facts.set(leadId, next);
+    void next.finally(() => {
+      if (this.facts.get(leadId) === next) this.facts.delete(leadId);
+    });
+  }
+
+  private settle(leadId: string, sessionId: string, dispatchId: string | undefined, outcome: ControlOutcome) {
+    this.report(leadId, {
+      fact: "turn_settled",
+      session_id: sessionId,
+      ...(dispatchId ? { dispatch_id: dispatchId } : {}),
+      status: outcome.status,
+      text_tail: outcome.text.slice(-TEXT_TAIL),
+      ...(outcome.error ? { error: outcome.error } : {}),
+    });
+  }
+
+  /**
+   * After every change to the sessions (`App.tsx`): the lead's own turns, and
+   * what each running worker is blocked on, as facts.
+   */
+  sync() {
+    for (const run of this.runs) {
+      if (!run.engine) continue;
+      const lead = this.host?.session(run.leadId);
+      const turn = this.leadTurns.get(run.leadId);
+      // A turn the user began while the run was active is reported as ended
+      // even if the run has paused since, so the engine never waits on it.
+      if (lead?.busy && !turn && run.status === "active") {
+        this.leadTurns.set(run.leadId, "user");
+        this.report(run.leadId, { fact: "turn_started", session_id: run.leadId });
+      } else if (!lead?.busy && turn === "user") {
+        this.leadTurns.delete(run.leadId);
+        this.report(run.leadId, { fact: "turn_settled", session_id: run.leadId, status: "completed" });
+      }
+      if (run.status !== "active") continue;
+      for (const task of run.tasks) {
+        if (task.status !== "running") {
+          this.inputs.delete(task.sessionId);
+          continue;
+        }
+        const worker = this.host?.session(task.sessionId);
+        const pending = worker && pendingApprovalForSession(worker);
+        const reported = this.inputs.get(task.sessionId);
+        if (pending && reported !== pending.requestId) {
+          this.inputs.set(task.sessionId, pending.requestId);
+          const detail =
+            pending.kind === "approval" ? (pending.block?.tool?.detail?.trim() ?? pending.block?.text) : undefined;
+          this.report(run.leadId, {
+            fact: "needs_input",
+            session_id: task.sessionId,
+            request_id: pending.requestId,
+            kind: pending.kind,
+            label: pending.label,
+            ...(detail ? { detail } : {}),
+            ...(worker?.pendingQuestion?.questions ? { questions: worker.pendingQuestion.questions } : {}),
+          });
+        } else if (!pending && reported !== undefined) {
+          this.inputs.delete(task.sessionId);
+          this.report(run.leadId, { fact: "input_cleared", session_id: task.sessionId });
+        }
+      }
+    }
+  }
+
+  /** A worker's reported write (`App.tsx` applyTurnEvent); the engine checks it against the scope. */
+  observe(id: string, event: HarnessEvent) {
+    if (event.type !== "tool.started" && event.type !== "tool.updated") return;
+    if (event.preview?.kind !== "write") return;
+    const run = this.forSession(id);
+    const task = run?.tasks.find((entry) => entry.sessionId === id && entry.status === "running");
+    if (!run?.engine || run.status !== "active" || !task?.activeDispatchId) return;
+    const paths = event.paths ?? (event.preview.path ? [event.preview.path] : []);
+    for (const path of paths)
+      this.report(run.leadId, {
+        fact: "write_observed",
+        session_id: id,
+        dispatch_id: task.activeDispatchId,
+        path,
+        ...(event.status ? { status: event.status } : {}),
+      });
+  }
+
+  // ── the lead, the user and the sidebar ────────────────────────────────────
+
+  /** One action of the lead's control CLI (`control.rs` → `App.tsx`). */
+  async handle(leadId: string, requestId: string, action: string, input: Record<string, unknown>) {
+    const link = this.link(leadId);
+    const answer = await this.store.action(link.runId, {
+      cwd: link.project,
+      request_id: requestId,
+      action,
+      input,
+    });
+    if (answer.ok) return answer.result;
+    throw new Error(answer.error ?? "The memory engine refused the action");
+  }
+
+  /** The lead's turn with the run's envelope, unless the engine already wrote it in. */
+  prompt(id: string, prompt: string): string {
+    const run = this.run(id);
+    if (!run?.engine || run.status !== "active" || prompt.includes(ENVELOPE_TAG.trim())) return prompt;
+    return `${prompt}${run.engine.envelope}`;
+  }
+
+  submissionError(id: string, managed = false): string | null {
+    if (managed) return null;
+    const session = this.host?.session(id);
+    if (!session) return null;
+    const own = this.forSession(id);
+    if (own && own.leadId !== id && (own.status === "active" || own.tasks.some(activeTask)))
+      return "This worker is managed by the orchestrator. Send instructions through its lead or stop the run first.";
+    const other = this.runs.find(
+      (run) =>
+        (run.status === "active" || run.tasks.some(activeTask)) &&
+        run.leadId !== id &&
+        sameCheckout(orchestrationCheckoutCwd(run), session.worktreeCwd ?? session.cwd),
+    );
+    if (other) return "This checkout has an active orchestrator. Stop that run before starting independent work.";
+    if (own?.status === "paused") return "Resume or stop orchestration before sending the lead another turn.";
+    if (own?.status === "active" && !sameCheckout(orchestrationCheckoutCwd(own), session.worktreeCwd ?? session.cwd))
+      return "Return the lead to its original project or stop orchestration first.";
+    return null;
+  }
+
+  /** Cancel one worker from the sidebar: the lead's own `cancel`, made for the user. */
+  async cancelTask(leadId: string, taskId: string) {
+    await this.handle(leadId, `user-cancel-${crypto.randomUUID()}`, "cancel", { taskId });
+  }
+
+  async stopRun(leadId: string) {
+    const link = this.link(leadId);
+    await this.engine.stop(link.runId, link.project);
+    const { run, rev } = await this.engine.run(link.runId, link.project);
+    await this.adopt(run, link);
+    // The stops and cleanups the engine asked for are still done.
+    this.follow(leadId, rev);
+    await this.store.disable(leadId);
+  }
+
+  stopForSession(id: string): Promise<void> | null {
+    const run = this.forSession(id);
+    if (!run || (run.status !== "active" && run.status !== "paused" && !run.tasks.some(activeTask))) return null;
+    if (run.leadId === id) return this.stopRun(id);
+    const task = run.tasks.find((entry) => entry.sessionId === id)!;
+    return this.cancelTask(run.leadId, task.id);
+  }
+
+  /** Stop the run, remove the session, and when it is the lead, the engine's run and token too. */
+  async deleteSession(id: string, remove: () => Promise<void>) {
+    const run = this.forSession(id);
+    if (run && (run.status === "active" || run.status === "paused" || run.tasks.some(activeTask))) {
+      await this.stopRun(run.leadId);
+      await this.loops.get(run.leadId)?.intents.done;
+    }
+    if (run && run.leadId !== id && run.engine)
+      this.report(run.leadId, { fact: "session_gone", session_id: id });
+    await remove();
+    if (!run || run.leadId !== id || !run.engine) return;
+    const link = run.engine;
+    for (const loop of Object.values(this.loops.get(id) ?? {})) loop.abort.abort();
+    this.runs = this.runs.filter((entry) => entry.leadId !== id);
+    this.emit();
+    await this.engine.remove(link.runId, link.project).catch((error: unknown) =>
+      console.error("Could not delete the engine's orchestration run", error),
+    );
+    await this.store.forgetToken(link.runId).catch(console.error);
+  }
+
+  resumeBlocker(leadId: string, checkoutCwd?: string): Session | undefined {
+    const lead = this.host?.session(leadId);
+    if (!lead) return undefined;
+    const run = this.run(leadId);
+    const cwd = checkoutCwd ?? (run ? orchestrationCheckoutCwd(run) : (lead.worktreeCwd ?? lead.cwd));
+    return this.host
+      ?.sessions()
+      .find(
+        (session) =>
+          session.id !== leadId && session.busy && sameCheckout(session.worktreeCwd ?? session.cwd, cwd),
+      );
+  }
+
+  resumeLeadBusy(leadId: string): boolean {
+    return !!this.host?.session(leadId)?.busy;
+  }
+
+  /** Stop following every run (tests, and a window that is closing). */
+  close() {
+    for (const loops of this.loops.values()) for (const loop of Object.values(loops)) loop.abort.abort();
+    this.loops.clear();
+  }
+}

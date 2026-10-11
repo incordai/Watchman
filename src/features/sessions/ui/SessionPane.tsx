@@ -13,9 +13,9 @@ import { Composer } from "./Composer";
 import type { Worktree } from "../../source-control/model/worktrees";
 import {
   orchestrationCheckoutCwd,
-  orchestrator,
   sameCheckout,
 } from "../../orchestration/model/orchestration";
+import { orchestrator } from "../../orchestration/model/orchestrator";
 import { DiscussionEmpty } from "./DiscussionEmpty";
 import { LinkedWorkItemUpdateNotice } from "../../inbox/ui/LinkedWorkItemUpdateNotice";
 import { SessionReview } from "./SessionReview";

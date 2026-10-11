@@ -33,8 +33,7 @@ vi.mock("../../sessions/ui/SessionReview", () => ({
   SessionReview: ({ undoLocked }: { undoLocked: boolean }) =>
     createElement("div", { "data-review-undo-locked": String(undoLocked) }),
 }));
-vi.mock("../model/orchestration", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../model/orchestration")>()),
+vi.mock("../model/orchestrator", () => ({
   orchestrator: {
     subscribe: () => () => {},
     snapshot: () => emptyRuns,
@@ -55,11 +54,8 @@ import {
   OrchestrationWorkers,
 } from "./OrchestrationActions";
 import { newSession } from "../../sessions/model/session";
-import {
-  orchestrator,
-  type OrchestrationRun,
-  type OrchestrationTask,
-} from "../model/orchestration";
+import type { OrchestrationRun, OrchestrationTask } from "../model/orchestration";
+import { orchestrator } from "../model/orchestrator";
 import type { OrchestrationSummary } from "../model/orchestrationSummary";
 import { OrchestrationSidebarAgents } from "./OrchestrationSidebarAgents";
 import {

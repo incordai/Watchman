@@ -1,0 +1,400 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { newSession, type Session } from "../../sessions/model/session";
+import type { ControlOutcome, OrchestrationHost } from "../model/orchestration";
+import type { OrchestrationProposal } from "../model/orchestrationPlan";
+import { workspaceIdentity, type OrchestrationRun } from "../model/orchestrationState";
+import { EngineOrchestrator, type EngineStore } from "./engineOrchestrator";
+import type { EngineRunView, EngineTaskView, Fact, Intent, IntentBody, IntentOutcome, OrchEngine } from "./orchEngine";
+
+const TOKEN = "ab".repeat(32);
+const ENVELOPE = "\n\n<watchman_orchestration>\nUse the control CLI.\n</watchman_orchestration>";
+
+function taskView(over: Partial<EngineTaskView> = {}): EngineTaskView {
+  return {
+    taskId: "t1",
+    sessionId: "w1",
+    title: "Settings UI",
+    harness: "codex",
+    model: "codex:test",
+    files: ["src/settings"],
+    dependsOn: [],
+    status: "queued",
+    accepted: false,
+    result: "",
+    delivered: true,
+    ...over,
+  };
+}
+
+function runView(over: Partial<EngineRunView> = {}): EngineRunView {
+  return {
+    runId: "r1",
+    status: "active",
+    leadSessionId: "lead",
+    checkout: "/repo",
+    maxWorkers: 2,
+    allowedHarnesses: ["codex"],
+    continuations: 0,
+    tasks: [taskView()],
+    ...over,
+  };
+}
+
+/**
+ * The engine's side of the contract, scripted: a test pushes the intents the
+ * engine would send and changes the run it shows; everything Watchman sends
+ * back (acks, facts, actions) is recorded.
+ */
+function fakeEngine() {
+  const intents: Intent[] = [];
+  const done: { intentId: string; cwd: string; outcome: IntentOutcome }[] = [];
+  const facts: Fact[] = [];
+  let seq = 0;
+  let view = runView();
+  let rev = 1;
+  let wake = () => {};
+  const changed = () => {
+    const w = wake;
+    wake = () => {};
+    w();
+  };
+  const held = (signal?: AbortSignal) =>
+    new Promise<void>((resolve) => {
+      const previous = wake;
+      wake = () => {
+        previous();
+        resolve();
+      };
+      signal?.addEventListener("abort", () => resolve(), { once: true });
+    });
+  const engine = {
+    propose: vi.fn(),
+    respond: vi.fn(),
+    edit: vi.fn(async () => ({ proposal: { proposal_id: "p1", status: "ready" as const } })),
+    approve: vi.fn(async () => ({ run_id: "r1", run_token: TOKEN, lead_prompt: `Confirmed.${ENVELOPE}` })),
+    run: vi.fn(async () => ({ run: view, rev })),
+    wait: vi.fn(async (_id: string, _cwd: string, after: number, signal?: AbortSignal) => {
+      if (rev === after) await held(signal);
+      return { run: view, rev };
+    }),
+    remove: vi.fn(async () => ({ ok: true })),
+    action: vi.fn(),
+    pause: vi.fn(async () => {
+      view = { ...view, status: "paused" };
+      rev++;
+      changed();
+      return { ok: true };
+    }),
+    resume: vi.fn(async () => ({ ok: true })),
+    stop: vi.fn(async () => {
+      view = { ...view, status: "stopped" };
+      rev++;
+      changed();
+      return { ok: true };
+    }),
+    intents: vi.fn(async (_id: string, _cwd: string, _host: string, after: number, timeoutS: number, signal?: AbortSignal) => {
+      const open = () => intents.filter((i) => i.seq > after && !done.some((d) => d.intentId === i.intent_id));
+      if (!open().length && timeoutS > 0) await held(signal);
+      return { intents: open() };
+    }),
+    done: vi.fn(async (intentId: string, cwd: string, outcome: IntentOutcome) => {
+      done.push({ intentId, cwd, outcome });
+      return { ok: true };
+    }),
+    fact: vi.fn(async (_id: string, _cwd: string, fact: Fact) => {
+      facts.push(fact);
+      return { ok: true };
+    }),
+  } satisfies OrchEngine;
+  return {
+    engine,
+    done,
+    facts,
+    push(body: IntentBody) {
+      const intent = { ...body, intent_id: `i${++seq}`, seq, created_ms: 0 } as Intent;
+      intents.push(intent);
+      changed();
+      return intent.intent_id;
+    },
+    show(next: EngineRunView) {
+      view = next;
+      rev++;
+      changed();
+    },
+  };
+}
+
+function setup() {
+  const fake = fakeEngine();
+  const saved = new Map<string, OrchestrationRun>();
+  const store = {
+    save: vi.fn(async (run: OrchestrationRun) => {
+      saved.set(run.leadId, structuredClone(run));
+    }),
+    load: vi.fn(async (id: string) => saved.get(id) ?? null),
+    unfinished: vi.fn(async (): Promise<string[]> => []),
+    enable: vi.fn(async () => "/Apps/Watch man/watchman"),
+    disable: vi.fn(async () => {}),
+    saveToken: vi.fn(async () => {}),
+    forgetToken: vi.fn(async () => {}),
+    action: vi.fn(),
+  } satisfies EngineStore;
+  const lead: Session = { ...newSession("claude", "/repo"), id: "lead", busy: false };
+  const sessions: Session[] = [lead];
+  const turns = new Map<string, (outcome: ControlOutcome) => void>();
+  const host = {
+    session: (id: string) => sessions.find((session) => session.id === id),
+    sessions: () => sessions,
+    choices: () => [{ harness: "codex" as const, models: [{ id: "codex:test", name: "Test" }] }],
+    createWorker: vi.fn(async (_run, task) => ({
+      scratchDir: `/tmp/scratch-${task.sessionId}`,
+      workspace: workspaceIdentity("/repo", `/wt/${task.id}`, `mc/orch-${task.id}`),
+    })),
+    integrateWorker: vi.fn(async () => ({ files: ["src/settings/a.ts"], alreadyApplied: 0 })),
+    cleanupWorker: vi.fn(async () => true),
+    submit: vi.fn((id: string, _text: string, settle: (outcome: ControlOutcome) => void) => {
+      turns.set(id, settle);
+    }),
+    stop: vi.fn(async () => {}),
+    steer: vi.fn(async () => {}),
+    respondApproval: vi.fn(),
+    answerQuestion: vi.fn(),
+  } satisfies OrchestrationHost;
+  const manager = new EngineOrchestrator(fake.engine, store, "desk-1");
+  manager.bind(host);
+  return { fake, store, saved, host, manager, lead, sessions, turns };
+}
+
+const proposal: OrchestrationProposal = {
+  version: 1,
+  leadId: "lead",
+  cwd: "/repo",
+  request: "Build settings",
+  author: { harness: "claude", model: "claude:test", name: "Lead" },
+  settings: { choices: [{ harness: "codex", model: "codex:test", name: "Test" }], maxWorkers: 2 },
+  status: "ready",
+  title: "Settings",
+  summary: "One worker",
+  tasks: [
+    {
+      id: "ui",
+      title: "Settings UI (edited)",
+      prompt: "Build the view",
+      harness: "codex",
+      model: "codex:test",
+      files: ["src/settings"],
+      dependsOn: [],
+    },
+  ],
+  engine: { proposalId: "p1", project: "/repo" },
+};
+
+let current: EngineOrchestrator | undefined;
+afterEach(() => current?.close());
+
+async function started() {
+  const f = setup();
+  current = f.manager;
+  await f.manager.startApproved("lead", proposal);
+  return f;
+}
+
+describe("the engine's Orchestrator, executed by Watchman", () => {
+  it("starts an approved card on the engine with the user's edits and keeps the run's token out of the window", async () => {
+    const f = await started();
+    expect(f.fake.engine.edit).toHaveBeenCalledWith("p1", {
+      cwd: "/repo",
+      tasks: proposal.tasks,
+      max_workers: 2,
+    });
+    const [proposalId, body] = f.fake.engine.approve.mock.calls[0] as unknown as [string, Record<string, unknown>];
+    expect(proposalId).toBe("p1");
+    expect(body).toMatchObject({
+      cwd: "/repo",
+      host_id: "desk-1",
+      lead_session_id: "lead",
+      lead_checkout_cwd: "/repo",
+      cli: "'/Apps/Watch man/watchman' control",
+    });
+    expect(f.store.saveToken).toHaveBeenCalledWith("r1", TOKEN);
+    const run = f.manager.run("lead")!;
+    expect(run.engine).toEqual({ runId: "r1", project: "/repo", envelope: ENVELOPE });
+    expect(JSON.stringify(f.saved.get("lead"))).not.toContain(TOKEN);
+    // The lead's own turns carry the engine's envelope; the engine's turns already do.
+    expect(f.manager.prompt("lead", "Status?")).toBe(`Status?${ENVELOPE}`);
+    expect(f.manager.prompt("lead", `Confirmed.${ENVELOPE}`)).toBe(`Confirmed.${ENVELOPE}`);
+  });
+
+  it("does each intent on the desktop and tells the engine how it went", async () => {
+    const f = await started();
+    const start = f.fake.push({
+      kind: "start_worker",
+      payload: {
+        task_id: "t1",
+        dispatch_id: "d1",
+        session_id: "w1",
+        harness: "codex",
+        model: "codex:test",
+        files: ["src/settings"],
+        workspace_policy: "isolated-child",
+      },
+    });
+    await vi.waitFor(() => expect(f.fake.done.find((d) => d.intentId === start)).toBeTruthy());
+    expect(f.host.createWorker.mock.calls[0][1]).toMatchObject({ id: "t1", sessionId: "w1", workspacePolicy: "isolated-child" });
+    expect(f.fake.done.find((d) => d.intentId === start)).toEqual({
+      intentId: start,
+      cwd: "/repo",
+      outcome: {
+        ok: true,
+        detail: {
+          workspace: { id: "checkout:/wt/t1", project_cwd: "/repo", checkout_cwd: "/wt/t1", kind: "worktree", branch: "mc/orch-t1" },
+          scratch_dir: "/tmp/scratch-w1",
+        },
+      },
+    });
+
+    const submit = f.fake.push({ kind: "submit", payload: { session_id: "w1", text: "Do the work", dispatch_id: "d1" } });
+    await vi.waitFor(() => expect(f.fake.done.find((d) => d.intentId === submit)?.outcome).toEqual({ ok: true }));
+    expect(f.host.submit.mock.calls[0].slice(0, 2)).toEqual(["w1", "Do the work"]);
+    f.turns.get("w1")!({ status: "completed", text: "Done: settings view" });
+    await vi.waitFor(() =>
+      expect(f.fake.facts).toContainEqual({
+        fact: "turn_settled",
+        session_id: "w1",
+        dispatch_id: "d1",
+        status: "completed",
+        text_tail: "Done: settings view",
+      }),
+    );
+
+    // The engine's view names the worker's checkout by path only; the branch
+    // Watchman made is kept for integration and cleanup.
+    f.fake.show(runView({ tasks: [taskView({ status: "completed", workspace: "/wt/t1", lastDispatchId: "d1" })] }));
+    await vi.waitFor(() => expect(f.manager.run("lead")?.tasks[0].status).toBe("completed"));
+    const integrate = f.fake.push({ kind: "integrate", payload: { task_id: "t1", dispatch_id: "d1" } });
+    const cleanup = f.fake.push({ kind: "cleanup", payload: { task_id: "t1", dispatch_id: "d1", only_if_unchanged: false } });
+    await vi.waitFor(() => expect(f.fake.done.find((d) => d.intentId === cleanup)).toBeTruthy());
+    expect(f.host.integrateWorker.mock.calls[0][1].workspace).toMatchObject({ checkoutCwd: "/wt/t1", branch: "mc/orch-t1" });
+    expect(f.host.cleanupWorker.mock.calls[0][1].workspace?.branch).toBe("mc/orch-t1");
+    expect(f.host.cleanupWorker.mock.calls[0][2]).toBe(false);
+    expect(f.fake.done.find((d) => d.intentId === integrate)?.outcome).toEqual({
+      ok: true,
+      detail: { files: ["src/settings/a.ts"], already_applied: 0 },
+    });
+    expect(f.fake.done.find((d) => d.intentId === cleanup)?.outcome).toEqual({ ok: true, detail: { cleaned: true } });
+  });
+
+  it("reports a failed intent as the engine's to decide on, not a crash", async () => {
+    const f = await started();
+    f.host.createWorker.mockRejectedValueOnce(new Error("The worktree could not be created"));
+    const start = f.fake.push({
+      kind: "start_worker",
+      payload: { task_id: "t1", dispatch_id: "d1", session_id: "w1", harness: "codex", model: "codex:test", files: [], workspace_policy: "isolated-child" },
+    });
+    await vi.waitFor(() =>
+      expect(f.fake.done.find((d) => d.intentId === start)?.outcome).toEqual({
+        ok: false,
+        error: "The worktree could not be created",
+      }),
+    );
+  });
+
+  it("reports the lead's own turns, a worker blocked on input, and the worker's writes", async () => {
+    const f = await started();
+    f.fake.show(runView({ tasks: [taskView({ status: "running", activeDispatchId: "d1" })] }));
+    await vi.waitFor(() => expect(f.manager.run("lead")?.tasks[0].status).toBe("running"));
+
+    f.lead.busy = true;
+    f.manager.sync();
+    f.lead.busy = false;
+    f.manager.sync();
+
+    const worker: Session = {
+      ...newSession("codex", "/repo"),
+      id: "w1",
+      busy: true,
+      blocks: [
+        {
+          id: "b1",
+          role: "tool",
+          text: "rm -rf build",
+          approval: { requestId: 7, state: "pending" },
+          tool: { name: "shell", detail: "rm -rf build" },
+        } as unknown as Session["blocks"][number],
+      ],
+    };
+    f.sessions.push(worker);
+    f.manager.sync();
+    f.manager.observe("w1", {
+      type: "tool.started",
+      id: "tool-1",
+      preview: { kind: "write", path: "src/other/x.ts" },
+    } as never);
+
+    await vi.waitFor(() => expect(f.fake.facts.length).toBeGreaterThanOrEqual(4));
+    expect(f.fake.facts[0]).toEqual({ fact: "turn_started", session_id: "lead" });
+    expect(f.fake.facts[1]).toEqual({ fact: "turn_settled", session_id: "lead", status: "completed" });
+    expect(f.fake.facts[2]).toMatchObject({ fact: "needs_input", session_id: "w1", request_id: 7, kind: "approval" });
+    expect(f.fake.facts[3]).toEqual({
+      fact: "write_observed",
+      session_id: "w1",
+      dispatch_id: "d1",
+      path: "src/other/x.ts",
+    });
+  });
+
+  it("does not report an engine-asked lead turn twice", async () => {
+    const f = await started();
+    const submit = f.fake.push({ kind: "submit", payload: { session_id: "lead", text: `Go.${ENVELOPE}` } });
+    await vi.waitFor(() => expect(f.fake.done.find((d) => d.intentId === submit)).toBeTruthy());
+    f.lead.busy = true;
+    f.manager.sync();
+    f.lead.busy = false;
+    f.turns.get("lead")!({ status: "failed", text: "", error: "Provider unavailable" });
+    f.manager.sync();
+    await vi.waitFor(() => expect(f.fake.facts).toHaveLength(1));
+    expect(f.fake.facts[0]).toEqual({
+      fact: "turn_settled",
+      session_id: "lead",
+      status: "failed",
+      text_tail: "",
+      error: "Provider unavailable",
+    });
+  });
+
+  it("passes the lead's actions on with its run, and its refusals back as errors", async () => {
+    const f = await started();
+    f.store.action.mockResolvedValueOnce({ ok: true, result: { tasks: [] } });
+    await expect(f.manager.handle("lead", "req-1", "list", {})).resolves.toEqual({ tasks: [] });
+    expect(f.store.action).toHaveBeenCalledWith("r1", { cwd: "/repo", request_id: "req-1", action: "list", input: {} });
+    f.store.action.mockResolvedValueOnce({ ok: false, error: "Review all tasks before finishing" });
+    await expect(f.manager.handle("lead", "req-2", "finish", {})).rejects.toThrow("Review all tasks before finishing");
+  });
+
+  it("pauses a run the engine still has active when Watchman restarts", async () => {
+    const f = await started();
+    current?.close();
+    // Sent to the Watchman that stopped, never acknowledged, so sent again.
+    const oldTurn = f.fake.push({ kind: "submit", payload: { session_id: "w1", text: "Old turn", dispatch_id: "d1" } });
+    const oldStop = f.fake.push({ kind: "stop", payload: { session_id: "w1" } });
+    const restarted = new EngineOrchestrator(f.fake.engine, f.store, "desk-1");
+    current = restarted;
+    restarted.bind(f.host);
+    expect(restarted.run("lead")).toBeUndefined();
+    f.store.unfinished.mockResolvedValueOnce(["lead"]);
+    await restarted.recoverUnfinished();
+    expect(f.fake.engine.pause).toHaveBeenCalledWith("r1", "/repo", expect.stringContaining("Watchman stopped"));
+    expect(restarted.run("lead")?.status).toBe("paused");
+    expect(f.saved.get("lead")?.status).toBe("paused");
+    expect(f.store.disable).toHaveBeenCalledWith("lead");
+    expect(restarted.submissionError("lead")).toContain("Resume or stop");
+    // The old turn is not started again on the paused run; the stop is still done.
+    await vi.waitFor(() => expect(f.fake.done.map((d) => d.intentId)).toEqual(expect.arrayContaining([oldTurn, oldStop])));
+    expect(f.host.submit).not.toHaveBeenCalledWith("w1", "Old turn", expect.anything());
+    expect(f.fake.done.find((d) => d.intentId === oldTurn)?.outcome).toEqual({
+      ok: false,
+      error: "Watchman restarted before it could do this; the run was paused instead.",
+    });
+    expect(f.host.stop).toHaveBeenCalledWith("w1");
+  });
+});

@@ -32,6 +32,7 @@ mod notes;
 mod notifications;
 mod oauth_loopback;
 mod open_files;
+mod orch_runs;
 mod pasteboard;
 mod pi_usage;
 mod project_logo;
@@ -318,6 +319,9 @@ pub fn run() {
             control::control_save,
             control::control_load,
             control::control_unfinished,
+            orch_runs::orch_run_token_save,
+            orch_runs::orch_run_token_forget,
+            orch_runs::orch_run_action,
             control::control_scopes,
             control::control_write_path,
             control::control_attach_worker,

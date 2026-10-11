@@ -1,6 +1,6 @@
 import { useContext, useEffect, useState, useSyncExternalStore } from "react";
 import { findModel } from "../../sessions/model/models";
-import { orchestrator } from "../model/orchestration";
+import { orchestrator } from "../model/orchestrator";
 import {
   orchestrationTaskLabel,
   type OrchestrationSummary,

@@ -12,7 +12,7 @@ import type {
   OrchestrationChoice,
   ProposedTask,
 } from "../model/orchestrationPlan";
-import { orchestrator } from "../model/orchestration";
+import { orchestrator } from "../model/orchestrator";
 import { resizeComposer } from "../../sessions/model/composerResize";
 import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll";
 import {
