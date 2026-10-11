@@ -83,6 +83,8 @@ export type OrchestrationHost = {
 type Storage = {
   save(run: OrchestrationRun): Promise<void>;
   load(id: string): Promise<OrchestrationRun | null>;
+  /** Leads whose saved run was left active or with a worker still running. */
+  unfinished(): Promise<string[]>;
   enable(id: string, cwd: string): Promise<string>;
   disable(id: string): Promise<void>;
   scopes(cwd: string, files: string[]): Promise<string[]>;
@@ -103,6 +105,7 @@ const storage: Storage = {
       throw new Error("Unsupported orchestration history");
     return normalizeOrchestrationRun(run);
   },
+  unfinished: () => invoke<string[]>("control_unfinished"),
   enable: (sessionId, cwd) => invoke("control_enable", { sessionId, cwd }),
   disable: (sessionId) => invoke("control_disable", { sessionId }),
   scopes: (cwd, files) => invoke("control_scopes", { cwd, files }),
@@ -576,6 +579,25 @@ export class Orchestrator {
       this.loaded.delete(id);
       throw error;
     }
+  }
+  /**
+   * Reload, and so pause, every run Watchman stopped mid-flight (a power cut,
+   * a crash, a renderer reload). Called once at desktop startup (`App.tsx`);
+   * `hydrate` is otherwise reached only when a lead's pane or card opens
+   * (`SessionPane.tsx`, `OrchestrationPreview.tsx`), and until then the run
+   * is missing here and its sidebar summary still says it is active. The list
+   * comes from `control_unfinished` (`session_store.rs`
+   * `unfinished_orchestrations`). One run failing to load leaves the others.
+   */
+  async recoverUnfinished() {
+    const leads = await this.store.unfinished();
+    await Promise.all(
+      leads.map((id) =>
+        this.hydrate(id).catch((error: unknown) =>
+          console.error("Could not recover orchestration", id, error),
+        ),
+      ),
+    );
   }
   async start(
     leadId: string,

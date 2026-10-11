@@ -538,6 +538,17 @@ pub fn control_load(
     load_state(&conn, &lead_id)
 }
 
+/// Leads whose saved run was left mid-flight, for `Orchestrator.recoverUnfinished`
+/// (`orchestration.ts`) to reload and pause at startup instead of waiting for
+/// each lead's pane to open.
+#[tauri::command]
+pub fn control_unfinished(
+    store: State<'_, crate::session_store::SessionStore>,
+) -> Result<Vec<String>, String> {
+    let conn = store.lock_conn()?;
+    crate::session_store::unfinished_orchestrations(&conn).map_err(|e| e.to_string())
+}
+
 /// The saved run of lead session `lead_id`, as JSON. Read by `control_load`
 /// and by a device (`runtime/desk.rs` `orchestration.load`).
 pub(crate) fn load_state(

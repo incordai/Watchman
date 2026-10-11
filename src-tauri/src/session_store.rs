@@ -1081,6 +1081,33 @@ fn orchestration_summary(conn: &Connection, id: &str) -> rusqlite::Result<Option
     ))
 }
 
+/// Lead ids of saved runs left mid-flight: still `active`, or with a worker
+/// `running` or `cancelling`. Only a run Watchman stopped before it could
+/// pause is left this way (power cut, crash, renderer reload). Read from the
+/// small sidebar summaries (`index_orchestration`), never the run blobs.
+/// Called by `control.rs` `control_unfinished`, at desktop startup.
+pub(crate) fn unfinished_orchestrations(conn: &Connection) -> rusqlite::Result<Vec<String>> {
+    let rows = conn
+        .prepare("SELECT lead_id, summary FROM orchestration_sidebar ORDER BY lead_id")?
+        .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows
+        .into_iter()
+        .filter(|(_, summary)| {
+            let Ok(summary) = serde_json::from_str::<Value>(summary) else {
+                return false;
+            };
+            summary["status"] == "active"
+                || summary["tasks"].as_array().is_some_and(|tasks| {
+                    tasks
+                        .iter()
+                        .any(|task| task["status"] == "running" || task["status"] == "cancelling")
+                })
+        })
+        .map(|(lead, _)| lead)
+        .collect())
+}
+
 pub(crate) fn upsert_session(
     conn: &Connection,
     session: &SessionUpsert,
@@ -2129,6 +2156,30 @@ mod tests {
         // A later run replaces the card's agents without resurfacing old chats.
         save_orchestration(&conn, "lead", &json!({"status": "active", "tasks": []})).unwrap();
         assert_eq!(list_by_project(&conn, "/tmp/a").unwrap().len(), 2);
+    }
+
+    #[test]
+    fn unfinished_runs_are_those_left_active_or_with_a_worker_still_running() {
+        let store = SessionStore::open_in_memory().unwrap();
+        let conn = store.conn.lock().unwrap();
+        let worker = |status: &str| json!([{"sessionId": "w", "status": status}]);
+        for (lead, run) in [
+            ("active", json!({"status": "active", "tasks": []})),
+            ("paused-running", json!({"status": "paused", "tasks": worker("running")})),
+            ("stopped-cancelling", json!({"status": "stopped", "tasks": worker("cancelling")})),
+            ("paused", json!({"status": "paused", "tasks": worker("interrupted")})),
+            ("finished", json!({"status": "finished", "tasks": worker("completed")})),
+            ("stopped", json!({"status": "stopped", "tasks": []})),
+        ] {
+            save_orchestration(&conn, lead, &run).unwrap();
+        }
+        assert_eq!(
+            unfinished_orchestrations(&conn).unwrap(),
+            ["active", "paused-running", "stopped-cancelling"]
+        );
+        // Once recovery pauses a run and interrupts its workers, it is settled.
+        save_orchestration(&conn, "active", &json!({"status": "paused", "tasks": worker("interrupted")})).unwrap();
+        assert!(!unfinished_orchestrations(&conn).unwrap().contains(&"active".to_string()));
     }
 
     #[test]

@@ -9601,6 +9601,14 @@ function Workspace({
     });
   }, [checkOpenWorktreeFiles, submitSession, onStop]);
 
+  // A run left mid-flight (power cut, crash, reload) is paused now, with the
+  // host bound above, not when its lead's pane is next opened. The desktop
+  // owns runs, so a phone never does this.
+  useEffect(() => {
+    if (isWebClient()) return;
+    void orchestrator.recoverUnfinished().catch(console.error);
+  }, []);
+
   useEffect(() => {
     orchestrator.sync();
   }, [sessions]);

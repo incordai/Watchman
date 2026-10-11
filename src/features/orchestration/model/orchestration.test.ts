@@ -23,6 +23,7 @@ function setup() {
       saved.set(run.leadId, structuredClone(run));
     }),
     load: vi.fn(async (id: string) => saved.get(id) ?? null),
+    unfinished: vi.fn(async (): Promise<string[]> => []),
     enable: vi.fn(
       async () => "/Applications/Watchman.app/Contents/MacOS/watchman",
     ),
@@ -1143,6 +1144,44 @@ describe("local orchestration", () => {
       "Continue the existing assignment",
     );
     await restored.stopRun("lead");
+  });
+  it("pauses a run left mid-flight at startup, before any pane opens it", async () => {
+    const f = setup();
+    await f.start();
+    await f.delegate(["a"]);
+    await vi.waitFor(() =>
+      expect(f.saved.get("lead")?.tasks[0].status).toBe("running"),
+    );
+    const worker = f.tasks()[0].sessionId;
+    // Power cut: a new window, and no hydrate from a lead pane.
+    const restored = new Orchestrator(f.store);
+    restored.bind(f.host);
+    vi.mocked(f.host.stop).mockClear();
+    f.store.disable.mockClear();
+    expect(restored.run("lead")).toBeUndefined();
+    expect(restored.submissionError("lead")).toBeNull();
+    f.store.unfinished.mockResolvedValueOnce(["broken", "lead"]);
+    const load = f.store.load.getMockImplementation()!;
+    f.store.load.mockImplementation(async (id: string) => {
+      if (id === "broken") throw new Error("Unsupported orchestration history");
+      return load(id);
+    });
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    await restored.recoverUnfinished();
+    // One run that cannot load leaves the others to recover.
+    expect(logged).toHaveBeenCalledWith(
+      "Could not recover orchestration",
+      "broken",
+      expect.any(Error),
+    );
+    logged.mockRestore();
+    expect(restored.run("lead")?.status).toBe("paused");
+    expect(restored.run("lead")?.tasks[0].status).toBe("interrupted");
+    expect(f.saved.get("lead")?.status).toBe("paused");
+    expect(f.saved.get("lead")?.tasks[0].status).toBe("interrupted");
+    expect(f.store.disable).toHaveBeenCalledWith("lead");
+    expect(f.host.stop).toHaveBeenCalledWith(worker);
+    expect(restored.submissionError("lead")).toContain("Resume or stop");
   });
   it("does not claim a turn or run is successful before review", async () => {
     const f = setup();
