@@ -121,8 +121,11 @@ export const raisedByWatchman = (token: string) => ownCards.has(token);
 
 /** One long-poll for the card's verdict; null while it is still undecided. */
 export async function awaitProxyVerdict(token: string, timeoutSecs = 55): Promise<ProxyVerdict | null> {
+  // The engine holds the poll up to `timeoutSecs`; wait a little past it.
   const body = record(
-    await engineJson(ENGINE_API.owner.wait(token, timeoutSecs)),
+    await engineJson(ENGINE_API.owner.wait(token, timeoutSecs), {
+      timeoutMs: (timeoutSecs + 10) * 1000,
+    }),
   );
   if (body.decided !== true) return null;
   const text = (value: unknown) => (typeof value === "string" ? value : "");

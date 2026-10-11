@@ -1,5 +1,8 @@
 import { ENGINE_API } from "../../../config/engineApi";
-import { MEMORY_ENGINE_ORIGIN, engineJson, record } from "../../memory/model/memoryEngine";
+import { engineJson, fetchEngine, record } from "../../memory/model/memoryEngine";
+
+/** One phrase transcribed on the CPU; far longer than a read may take. */
+const TRANSCRIBE_TIMEOUT_MS = 120_000;
 
 /*
  * Voice through the Incord engine. Watchman records and cuts the speech
@@ -86,10 +89,13 @@ export class VoiceError extends Error {
 
 /** One phrase of 16 kHz mono PCM16 in, its text out. */
 export async function transcribePhrase(pcm: Uint8Array, language: string): Promise<string> {
-  const response = await fetch(
-    `${MEMORY_ENGINE_ORIGIN}${ENGINE_API.voice.transcribe(language)}`,
-    { method: "POST", headers: { "content-type": "application/octet-stream" }, body: pcm },
-  );
+  const response = await fetchEngine(ENGINE_API.voice.transcribe(language), {
+    method: "POST",
+    headers: { "content-type": "application/octet-stream" },
+    body: pcm,
+    // Transcribing a phrase on the CPU takes longer than a read.
+    timeoutMs: TRANSCRIBE_TIMEOUT_MS,
+  });
   if (response.status === 404) {
     throw new VoiceError("unavailable", "This Incord engine has no voice yet.");
   }

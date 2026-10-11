@@ -55,15 +55,26 @@ export function engineFetch(call: Call, browserFetch: typeof fetch): typeof fetc
       request.method === "GET" || request.method === "HEAD"
         ? null
         : new Uint8Array(await request.arrayBuffer());
+    // The caller's signal (its own cancel, or `memoryEngine.ts` fetchEngine's
+    // time limit) ends the wait here as it would end the browser's fetch.
+    const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+    if (signal?.aborted) throw signal.reason;
+    const aborted = new Promise<never>((_, reject) =>
+      signal?.addEventListener("abort", () => reject(signal.reason), { once: true }),
+    );
     let reply: EngineReply;
     try {
-      reply = (await call("engine.request", {
-        method: request.method,
-        path: `${url.pathname}${url.search}`,
-        contentType: request.headers.get("content-type") ?? undefined,
-        bodyBase64: body && body.length > 0 ? toBase64(body) : undefined,
-      })) as EngineReply;
+      reply = (await Promise.race([
+        call("engine.request", {
+          method: request.method,
+          path: `${url.pathname}${url.search}`,
+          contentType: request.headers.get("content-type") ?? undefined,
+          bodyBase64: body && body.length > 0 ? toBase64(body) : undefined,
+        }),
+        aborted,
+      ])) as EngineReply;
     } catch (reason) {
+      if (signal?.aborted) throw signal.reason;
       throw new TypeError(typeof reason === "string" ? reason : String(reason));
     }
     const bytes = NO_BODY.has(reply.status) ? null : fromBase64(reply.bodyBase64);

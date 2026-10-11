@@ -1,5 +1,5 @@
 import { ENGINE_API } from "../../../config/engineApi";
-import { MEMORY_ENGINE_ORIGIN, list, record } from "../../memory/model/memoryEngine";
+import { fetchEngine, list, record } from "../../memory/model/memoryEngine";
 
 /*
  * The Chat window's memory, in the Incord engine.
@@ -45,7 +45,7 @@ async function chatCall(
   init?: { method?: string; json?: unknown; signal?: AbortSignal },
 ): Promise<Record<string, unknown>> {
   const { json, method, signal } = init ?? {};
-  const response = await fetch(`${MEMORY_ENGINE_ORIGIN}${path}`, {
+  const response = await fetchEngine(path, {
     method: method ?? (json === undefined ? "GET" : "POST"),
     signal,
     ...(json === undefined

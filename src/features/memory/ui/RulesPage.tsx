@@ -61,7 +61,7 @@ export function RulesPage({ header }: { header?: ReactNode }) {
   const [failed, setFailed] = useState(false);
   const [query, setQuery] = useState("");
   const [adding, setAdding] = useState(false);
-  const [viewIdx, setViewIdx] = useState<number | null>(null);
+  const [viewId, setViewId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const load = useCallback(
@@ -91,7 +91,7 @@ export function RulesPage({ header }: { header?: ReactNode }) {
     const q = query.trim().toLowerCase();
     return q ? all.filter((r) => r.text.toLowerCase().includes(q)) : all;
   }, [all, query]);
-  const viewed = all.find((r) => r.idx === viewIdx) ?? null;
+  const viewed = all.find((r) => r.id === viewId) ?? null;
 
   const done = (text: string) => {
     setNotice(text);
@@ -104,11 +104,11 @@ export function RulesPage({ header }: { header?: ReactNode }) {
       panel={
         viewed ? (
           <RulePanel
-            key={viewed.idx}
+            key={viewed.id}
             rule={viewed}
-            onClose={() => setViewIdx(null)}
+            onClose={() => setViewId(null)}
             onChanged={(text, removed) => {
-              if (removed) setViewIdx(null);
+              if (removed) setViewId(null);
               done(text);
             }}
           />
@@ -175,8 +175,8 @@ export function RulesPage({ header }: { header?: ReactNode }) {
               const body = ruleBody(rule.text);
               return (
                 <div
-                  key={rule.idx}
-                  className={`${LIST_ROW} ${viewIdx === rule.idx ? "bg-content/5" : ""}`}
+                  key={rule.id}
+                  className={`${LIST_ROW} ${viewId === rule.id ? "bg-content/5" : ""}`}
                 >
                   <div className="flex items-center gap-2">
                     <span className="w-6 shrink-0 text-right text-[11px] text-content/40 tabular-nums">
@@ -185,8 +185,8 @@ export function RulesPage({ header }: { header?: ReactNode }) {
                     <button
                       type="button"
                       title="View rule"
-                      aria-expanded={viewIdx === rule.idx}
-                      onClick={() => setViewIdx(rule.idx)}
+                      aria-expanded={viewId === rule.id}
+                      onClick={() => setViewId(rule.id)}
                       className="mr-auto min-w-0 truncate rounded text-left text-[12px] text-content hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                     >
                       {title || "rule"}
@@ -204,7 +204,7 @@ export function RulesPage({ header }: { header?: ReactNode }) {
                       type="button"
                       aria-label={`View rule ${badge}`}
                       title="View rule"
-                      onClick={() => setViewIdx(rule.idx)}
+                      onClick={() => setViewId(rule.id)}
                       className="grid size-5 shrink-0 place-items-center rounded text-content/40 hover:bg-content/10 hover:text-content"
                     >
                       <Eye className="size-3" strokeWidth={1.75} aria-hidden="true" />
@@ -255,9 +255,9 @@ function RulePanel({
 
   const remove = async () => {
     setBusy(true);
-    const key = `memory:rule-remove:${rule.idx}`;
+    const key = `memory:rule-remove:${rule.id}`;
     try {
-      await deleteRule(rule.idx);
+      await deleteRule(rule.id);
       clearError(key);
       onChanged("Rule removed.", true);
     } catch (reason) {
@@ -290,7 +290,7 @@ function RulePanel({
             submitLabel="Save"
             onCancel={() => setEditing(false)}
             onSubmit={async (text) => {
-              await editRule(rule.idx, text);
+              await editRule(rule.id, text);
               setEditing(false);
               onChanged("Rule saved.", false);
             }}

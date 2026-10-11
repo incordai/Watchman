@@ -1,5 +1,5 @@
 import { ENGINE_API } from "../../../config/engineApi";
-import { MEMORY_ENGINE_ORIGIN, list, record } from "../../memory/model/memoryEngine";
+import { fetchEngine, list, record } from "../../memory/model/memoryEngine";
 import { recallChatMemory, saveTurns } from "./chatMemory";
 import type { Finding } from "./research";
 
@@ -41,7 +41,7 @@ const TOPIC_CHARS = 3_000;
 const SAVED_FINDING_CHARS = 4_000;
 
 async function engine(path: string, init?: { json?: unknown; signal?: AbortSignal }): Promise<Response> {
-  return fetch(`${MEMORY_ENGINE_ORIGIN}${path}`, {
+  return fetchEngine(path, {
     signal: init?.signal,
     ...(init?.json === undefined
       ? {}

@@ -58,6 +58,17 @@ it("leaves every other request to the browser, and fails as a network error with
   ).rejects.toThrow(/read access/);
 });
 
+it("stops waiting when the caller cancels, as the browser's fetch would", async () => {
+  // The desktop never answers: only the caller's signal can end the wait.
+  const call = vi.fn(() => new Promise<never>(() => {}));
+  const fetch = engineFetch(call, vi.fn() as unknown as typeof globalThis.fetch);
+  const controller = new AbortController();
+  const pending = fetch(`${ENGINE_ORIGIN}${ENGINE_API.account.health}`, { signal: controller.signal });
+  controller.abort(new Error("the memory engine didn't answer within 15 s"));
+  await expect(pending).rejects.toThrow("didn't answer within 15 s");
+  expect(call).toHaveBeenCalledOnce();
+});
+
 /** A socket that records what was sent and lets a test answer. */
 function fakeSocket() {
   const sent: Record<string, unknown>[] = [];

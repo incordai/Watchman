@@ -55,7 +55,7 @@ export const setAutopilot = (on: boolean) => setEnforcement({ autopilot: on });
 
 export interface RuleItem {
   /** The engine's own id for the rule; not a position in the list. */
-  idx: number;
+  id: string;
   text: string;
 }
 
@@ -69,18 +69,19 @@ export async function fetchRules(): Promise<RuleItem[]> {
   return list(record(await engineJson(ENGINE_API.rules.list)).rules).flatMap(
     (raw) => {
       const r = record(raw);
-      return typeof r.idx === "number" && typeof r.text === "string"
-        ? [{ idx: r.idx, text: r.text }]
+      return typeof r.id === "string" && r.id && typeof r.text === "string"
+        ? [{ id: r.id, text: r.text }]
         : [];
     },
   );
 }
 
+/** The engine names a rule by its `id` to change or remove it (`422 missing field id` otherwise). */
 export const addRule = (text: string) => engineJson(ENGINE_API.rules.edit, { json: { text } });
-export const editRule = (idx: number, text: string) =>
-  engineJson(ENGINE_API.rules.edit, { method: "PATCH", json: { idx, text } });
-export const deleteRule = (idx: number) =>
-  engineJson(ENGINE_API.rules.edit, { method: "DELETE", json: { idx } });
+export const editRule = (id: string, text: string) =>
+  engineJson(ENGINE_API.rules.edit, { method: "PATCH", json: { id, text } });
+export const deleteRule = (id: string) =>
+  engineJson(ENGINE_API.rules.edit, { method: "DELETE", json: { id } });
 
 /** Which rules would fire for a task or an action: the selection the hooks use. */
 export async function testRules(

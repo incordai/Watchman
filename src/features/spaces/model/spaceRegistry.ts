@@ -1,5 +1,5 @@
 import { ENGINE_API } from "../../../config/engineApi";
-import { MEMORY_ENGINE_ORIGIN, list, record } from "../../memory/model/memoryEngine";
+import { fetchEngine, list, record } from "../../memory/model/memoryEngine";
 import { isMemoryId, type SpaceSelection, type SpacesState } from "./spaces";
 
 /*
@@ -31,7 +31,7 @@ export class SpaceRegistryError extends Error {
 }
 
 async function call(path: string, json?: unknown): Promise<{ status: number; body: Record<string, unknown> }> {
-  const response = await fetch(`${MEMORY_ENGINE_ORIGIN}${path}`, {
+  const response = await fetchEngine(path, {
     method: json === undefined ? "GET" : "POST",
     ...(json === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(json) }),
   });

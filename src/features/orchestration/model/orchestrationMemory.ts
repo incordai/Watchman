@@ -1,6 +1,6 @@
 import { ENGINE_API } from "../../../config/engineApi";
 import { recallKnown, topicContext } from "../../chat/model/researchMemory";
-import { MEMORY_ENGINE_ORIGIN, record } from "../../memory/model/memoryEngine";
+import { fetchEngine, record } from "../../memory/model/memoryEngine";
 import { fetchFindings, OPEN_FINDING_STATUSES, type Finding } from "../../memory/model/ownerConsole";
 import { fetchProxyConfig, sameProject, type ProxyBrief } from "../../memory/model/proxy";
 
@@ -26,7 +26,7 @@ const FINDING_TEXT_CHARS = 300;
 export type ProjectMemory = { text: string; problems: string[] };
 
 async function lastHandoff(cwd: string): Promise<string> {
-  const response = await fetch(`${MEMORY_ENGINE_ORIGIN}${ENGINE_API.memory.handoff(cwd)}`);
+  const response = await fetchEngine(ENGINE_API.memory.handoff(cwd));
   if (!response.ok) throw new Error(`memory engine answered ${response.status}`);
   const handoff = record(record(await response.json()).handoff);
   return typeof handoff.text === "string" ? handoff.text.trim().slice(0, HANDOFF_CHARS) : "";

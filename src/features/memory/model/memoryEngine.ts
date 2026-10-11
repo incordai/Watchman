@@ -38,13 +38,62 @@ export interface ConversationMessage {
   author_node?: string;
 }
 
-/** A JSON call to the local engine; `json` makes it a POST unless `method` says otherwise. */
+/** How long one engine call may take before Watchman stops waiting for it. */
+export const ENGINE_TIMEOUT_MS = 15_000;
+
+/** `signals` as one: aborted when the first of them is. */
+function eitherSignal(signals: AbortSignal[]): AbortSignal {
+  const controller = new AbortController();
+  for (const signal of signals) {
+    if (signal.aborted) {
+      controller.abort(signal.reason);
+      break;
+    }
+    signal.addEventListener("abort", () => controller.abort(signal.reason), { once: true });
+  }
+  return controller.signal;
+}
+
+/**
+ * Every request Watchman makes to the engine goes through here (`engineJson`,
+ * `teamEngine.ts` teamCall, `chatMemory.ts` chatCall, `researchMemory.ts`,
+ * `spaceRegistry.ts`, `orchestrationMemory.ts`, `voiceEngine.ts`), so none can
+ * wait forever on an engine that stopped answering: it gives up after
+ * `timeoutMs` (the caller's own `signal` still cancels sooner). On a phone the
+ * same request is carried to the desktop's engine (`platform/web/engine.ts`).
+ */
+export async function fetchEngine(
+  path: string,
+  init?: RequestInit & { timeoutMs?: number },
+): Promise<Response> {
+  const { timeoutMs = ENGINE_TIMEOUT_MS, signal, ...rest } = init ?? {};
+  const timer = new AbortController();
+  const timeout = setTimeout(
+    () => timer.abort(new Error(`the memory engine didn't answer within ${Math.round(timeoutMs / 1000)} s`)),
+    timeoutMs,
+  );
+  const combined = signal ? eitherSignal([signal, timer.signal]) : timer.signal;
+  try {
+    return await fetch(`${MEMORY_ENGINE_ORIGIN}${path}`, { ...rest, signal: combined });
+  } catch (reason) {
+    if (timer.signal.aborted && !signal?.aborted) throw timer.signal.reason;
+    throw reason;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+/**
+ * A JSON call to the local engine; `json` makes it a POST unless `method` says
+ * otherwise. A refusal keeps the engine's own reason after its status, so the
+ * page can say what to fix ("unknown scope …") and not only "answered 400".
+ */
 export async function engineJson(
   path: string,
-  init?: RequestInit & { json?: unknown },
+  init?: RequestInit & { json?: unknown; timeoutMs?: number },
 ): Promise<unknown> {
   const { json, ...rest } = init ?? {};
-  const response = await fetch(`${MEMORY_ENGINE_ORIGIN}${path}`, {
+  const response = await fetchEngine(path, {
     ...rest,
     ...(json === undefined
       ? {}
@@ -55,7 +104,15 @@ export async function engineJson(
         }),
   });
   if (!response.ok) {
-    throw new Error(`memory engine answered ${response.status}`);
+    const text = await response.text().catch(() => "");
+    let said = "";
+    try {
+      const error = record(JSON.parse(text)).error;
+      said = typeof error === "string" ? error : "";
+    } catch {
+      said = text.length <= 300 ? text.trim() : "";
+    }
+    throw new Error(`memory engine answered ${response.status}${said ? `: ${said}` : ""}`);
   }
   return response.json();
 }
