@@ -37,8 +37,40 @@ const HIT_CHARS = 500;
 const TOPICS_PER_QUESTION = 2;
 const TOPIC_ITEMS = 6;
 const TOPIC_CHARS = 3_000;
-/** A finding as saved: enough to reuse, bounded so one page can't flood memory. */
+/**
+ * A finding as saved, header and all: the engine refuses a text field longer
+ * than this (engine `project_stores/memory.rs` MAX_TEXT_CHARS).
+ */
 const SAVED_FINDING_CHARS = 4_000;
+/** Code longer than this many lines is refused in a lesson unless it is the checkout's own (engine `lesson.rs`). */
+const SHORT_CODE_LINES = 3;
+
+/**
+ * `text` with each fenced code block over SHORT_CODE_LINES lines replaced by
+ * `[code omitted: N lines]`, as the engine leaves code out of saved turns
+ * (engine `project_stores/guard.rs` omit_long_code). Code found on the web is
+ * never the checkout's own, so `lesson_write` would refuse the whole finding
+ * for it. Unfenced code is left to the engine's own check; its refusal says why.
+ */
+export function omitFencedCode(text: string): string {
+  const lines = text.split("\n");
+  const out: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const fence = /^\s*(```|~~~)/.exec(lines[i])?.[1];
+    if (!fence) {
+      out.push(lines[i]);
+      continue;
+    }
+    let end = i + 1;
+    while (end < lines.length && !lines[end].trimStart().startsWith(fence)) end++;
+    const code = lines.slice(i + 1, end).filter((line) => line.trim());
+    const block = lines.slice(i, Math.min(end + 1, lines.length));
+    if (code.length > SHORT_CODE_LINES) out.push(`[code omitted: ${code.length} lines]`);
+    else out.push(...block);
+    i = end;
+  }
+  return out.join("\n");
+}
 
 async function engine(path: string, init?: { json?: unknown; signal?: AbortSignal }): Promise<Response> {
   return fetchEngine(path, {
@@ -101,9 +133,14 @@ export async function topicContext(question: string, cwd: string, signal?: Abort
   return views.filter(Boolean);
 }
 
-/** A finding's text, as memory keeps it. */
+/**
+ * A finding's text, as memory keeps it: within the engine's field limit with
+ * its header counted (a body cut at the limit alone went over it once the
+ * header was added, and the engine refused it), and without pasted code.
+ */
 export function findingText(finding: Finding, question: string): string {
-  return `Web research for "${question.trim().slice(0, 300)}" — ${finding.task}\n${finding.text.trim().slice(0, SAVED_FINDING_CHARS)}`;
+  const header = `Web research for "${question.trim().slice(0, 300)}" — ${finding.task}\n`;
+  return `${header}${omitFencedCode(finding.text.trim())}`.slice(0, SAVED_FINDING_CHARS);
 }
 
 /**

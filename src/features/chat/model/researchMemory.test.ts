@@ -39,6 +39,36 @@ describe("findingLesson", () => {
     const lesson = findingLesson(finding, "q", "D:/proj", long);
     expect([lesson.agent_id, lesson.session_id, lesson.task_id].every((v) => v.length === 128)).toBe(true);
   });
+
+  it("stays within the engine's 4,000-character field with its header counted", () => {
+    // A finding right at the limit used to go over it once the header was added.
+    const long = { task: "hotels in Kyoto", text: "x".repeat(4_000) };
+    const issue = findingLesson(long, "Plan a trip", "D:/proj", author).record.issue;
+    expect(issue.length).toBe(4_000);
+    expect(issue.startsWith('Web research for "Plan a trip" — hotels in Kyoto\n')).toBe(true);
+  });
+
+  it("leaves out pasted code the engine would refuse, and keeps a short snippet", () => {
+    const text = [
+      "Use the retry helper:",
+      "```ts",
+      "function retry() {",
+      "  let n = 0;",
+      "  while (n < 3) n++;",
+      "  return n;",
+      "}",
+      "```",
+      "or one call:",
+      "```",
+      "retry();",
+      "```",
+      "Done.",
+    ].join("\n");
+    const issue = findingLesson({ task: "retries", text }, "q", "D:/proj", author).record.issue;
+    expect(issue).toContain("Use the retry helper:\n[code omitted: 5 lines]\nor one call:");
+    expect(issue).toContain("```\nretry();\n```\nDone.");
+    expect(issue).not.toContain("while (n < 3)");
+  });
 });
 
 describe("saveFinding", () => {
