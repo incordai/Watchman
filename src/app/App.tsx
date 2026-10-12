@@ -601,6 +601,7 @@ import { NetworkView } from "../features/network/ui/NetworkView";
 import { ChatView } from "../features/chat/ui/ChatView";
 import { canResearch, researchForTurn } from "../features/chat/model/research";
 import { projectMemoryForPlan } from "../features/orchestration/model/orchestrationMemory";
+import { savePlanDecision } from "../features/sessions/model/planMemory";
 import {
   completeEngineProposal,
   failEngineProposal,
@@ -7278,12 +7279,25 @@ function Workspace({
                   sessionId,
                   cwd: workCwd,
                 });
-          // The lead plans from the project's memory: its last saved session,
-          // what memory holds on the request, the owner's brief, the
-          // auditor's open findings. A part that can't be read is named.
-          // With the engine running the Orchestrator, the engine reads that
-          // memory and writes the planning prompt itself.
-          let leadMemory = "";
+          // The user approved this plan: memory keeps it as the project's
+          // decision. Not awaited, so a slow engine never holds up the build.
+          if (intent === "build" && approvedPlan)
+            void savePlanDecision(
+              approvedPlan.text,
+              current.cwd,
+              sessionId,
+              approvedPlan.id,
+            ).catch((error: unknown) =>
+              console.error("Could not save the approved plan to memory", error),
+            );
+          // A plan (an Orchestrator lead's, or a /plan turn's) is made from
+          // the project's memory: its last saved session, what memory holds
+          // on the request, the owner's brief, the auditor's open findings
+          // and earlier runs. A part that can't be read is named. With the
+          // engine running the Orchestrator, the engine reads that memory and
+          // writes the planning prompt itself.
+          const planTurn = !proposalDraft && intent === "plan" && !rawCommand;
+          let planMemory = "";
           let enginePlanPrompt: string | undefined;
           if (proposalDraft && (await plansWithEngine(current.cwd))) {
             const opened = await openEngineProposal(proposalDraft, prompt);
@@ -7297,10 +7311,13 @@ function Workspace({
               });
               flushHarnessEvents();
             }
-          } else if (proposalDraft && !options?.orchestrationRetry?.response) {
+          } else if (
+            (proposalDraft || planTurn) &&
+            !options?.orchestrationRetry?.response
+          ) {
             const found = await projectMemoryForPlan(prompt, current.cwd);
             if (turnGen.current.get(sessionId) !== gen) return;
-            leadMemory = found.text;
+            planMemory = found.text;
             if (found.notInProject) {
               enqueueHarnessEvent(sessionId, {
                 type: "status",
@@ -7327,10 +7344,10 @@ function Workspace({
                   prompt,
                   proposalDraft.settings,
                   proposalDraft.checkoutCwd ?? proposalDraft.cwd,
-                  leadMemory,
+                  planMemory,
                 ))
-            : intent === "plan" && !rawCommand
-              ? planTurnPrompt(prompt)
+            : planTurn
+              ? planTurnPrompt(prompt, planMemory)
               : prompt;
           const earlier = queuedHandoff
             ? userMessagesAfterHandoff(current)
