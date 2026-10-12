@@ -208,13 +208,15 @@ export function mirrorOf(
 }
 
 type Loop = { abort: AbortController; done: Promise<void> };
+type LoopKind = "intents" | "view";
+type Loops = Partial<Record<LoopKind, Loop>>;
 
 export class EngineOrchestrator {
   private runs: OrchestrationRun[] = [];
   private listeners = new Set<() => void>();
   private host: OrchestrationHost | null = null;
   private loading = new Map<string, Promise<void>>();
-  private loops = new Map<string, { intents: Loop; view: Loop }>();
+  private loops = new Map<string, Loops>();
   /** Per session: its intents run one after another, in the engine's order. */
   private queues = new Map<string, Promise<void>>();
   /** Per run: facts reach the engine in the order they happened. */
@@ -232,8 +234,8 @@ export class EngineOrchestrator {
    * would start a turn on a run that is now paused.
    */
   private staleBefore = new Map<string, number>();
-  /** Runs to follow again once their current loops end (a resume while they drain). */
-  private refollow = new Map<string, number>();
+  /** Per run, each loop to start again once its current one ends (a resume while it drains). */
+  private refollow = new Map<string, Partial<Record<LoopKind, number>>>();
   private readonly hostId: string;
 
   constructor(
@@ -473,25 +475,46 @@ export class EngineOrchestrator {
 
   // ── following a run ───────────────────────────────────────────────────────
 
-  /** Execute the run's intents and keep its view current, until it ends. */
+  /**
+   * Execute the run's intents and keep its view current, until it ends. Each
+   * loop is started on its own: one ends when the run settles while the
+   * other may still be held in a poll, and a resume then needs the ended one
+   * back without waiting for the other.
+   */
   private follow(leadId: string, rev: number) {
-    if (this.loops.has(leadId)) {
-      this.refollow.set(leadId, rev);
+    this.startLoop(leadId, "intents", rev);
+    this.startLoop(leadId, "view", rev);
+  }
+
+  private startLoop(leadId: string, kind: LoopKind, rev: number) {
+    const running = this.loops.get(leadId) ?? {};
+    if (running[kind]) {
+      // Still running, perhaps draining before it ends: started again after.
+      this.refollow.set(leadId, { ...this.refollow.get(leadId), [kind]: rev });
       return;
     }
-    const intents = new AbortController();
-    const view = new AbortController();
-    const loops = {
-      intents: { abort: intents, done: this.intentLoop(leadId, intents.signal) },
-      view: { abort: view, done: this.viewLoop(leadId, rev, view.signal) },
+    const abort = new AbortController();
+    const loop: Loop = {
+      abort,
+      done: kind === "intents" ? this.intentLoop(leadId, abort.signal) : this.viewLoop(leadId, rev, abort.signal),
     };
-    this.loops.set(leadId, loops);
-    void Promise.all([loops.intents.done, loops.view.done]).finally(() => {
-      if (this.loops.get(leadId) !== loops) return;
-      this.loops.delete(leadId);
-      const again = this.refollow.get(leadId);
-      this.refollow.delete(leadId);
-      if (again !== undefined && !intents.signal.aborted && this.run(leadId)) this.follow(leadId, again);
+    this.loops.set(leadId, { ...running, [kind]: loop });
+    void loop.done.finally(() => {
+      const current = this.loops.get(leadId);
+      if (current?.[kind] !== loop) return;
+      const rest: Loops = { ...current };
+      delete rest[kind];
+      if (rest.intents || rest.view) this.loops.set(leadId, rest);
+      else this.loops.delete(leadId);
+      const pending = this.refollow.get(leadId);
+      const again = pending?.[kind];
+      if (pending) {
+        const left = { ...pending };
+        delete left[kind];
+        if (left.intents === undefined && left.view === undefined) this.refollow.delete(leadId);
+        else this.refollow.set(leadId, left);
+      }
+      if (again !== undefined && !abort.signal.aborted && this.run(leadId)) this.startLoop(leadId, kind, again);
     });
   }
 
@@ -870,14 +893,14 @@ export class EngineOrchestrator {
     const run = this.forSession(id);
     if (run && (run.status === "active" || run.status === "paused" || run.tasks.some(activeTask))) {
       await this.stopRun(run.leadId);
-      await this.loops.get(run.leadId)?.intents.done;
+      await this.loops.get(run.leadId)?.intents?.done;
     }
     if (run && run.leadId !== id && run.engine)
       this.report(run.leadId, { fact: "session_gone", session_id: id });
     await remove();
     if (!run || run.leadId !== id || !run.engine) return;
     const link = run.engine;
-    for (const loop of Object.values(this.loops.get(id) ?? {})) loop.abort.abort();
+    for (const loop of Object.values(this.loops.get(id) ?? {})) loop?.abort.abort();
     this.runs = this.runs.filter((entry) => entry.leadId !== id);
     this.emit();
     await this.engine.remove(link.runId, link.project).catch((error: unknown) =>
@@ -905,7 +928,7 @@ export class EngineOrchestrator {
 
   /** Stop following every run (tests, and a window that is closing). */
   close() {
-    for (const loops of this.loops.values()) for (const loop of Object.values(loops)) loop.abort.abort();
+    for (const loops of this.loops.values()) for (const loop of Object.values(loops)) loop?.abort.abort();
     this.loops.clear();
   }
 }

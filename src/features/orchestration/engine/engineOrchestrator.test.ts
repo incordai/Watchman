@@ -52,16 +52,19 @@ function fakeEngine() {
   let seq = 0;
   let view = runView();
   let rev = 1;
-  let wake = () => {};
-  const changed = () => {
-    const w = wake;
-    wake = () => {};
+  // A held /wait wakes on any change of the run; a held /intents poll only
+  // on a new intent, as the engine's do.
+  const waiters = { view: () => {}, intents: () => {} };
+  const wakeUp = (kind: keyof typeof waiters) => {
+    const w = waiters[kind];
+    waiters[kind] = () => {};
     w();
   };
-  const held = (signal?: AbortSignal) =>
+  const changed = () => wakeUp("view");
+  const held = (signal?: AbortSignal, kind: keyof typeof waiters = "view") =>
     new Promise<void>((resolve) => {
-      const previous = wake;
-      wake = () => {
+      const previous = waiters[kind];
+      waiters[kind] = () => {
         previous();
         resolve();
       };
@@ -96,7 +99,7 @@ function fakeEngine() {
     }),
     intents: vi.fn(async (_id: string, _cwd: string, _host: string, after: number, timeoutS: number, signal?: AbortSignal) => {
       const open = () => intents.filter((i) => i.seq > after && !done.some((d) => d.intentId === i.intent_id));
-      if (!open().length && timeoutS > 0) await held(signal);
+      if (!open().length && timeoutS > 0) await held(signal, "intents");
       return { intents: open() };
     }),
     done: vi.fn(async (intentId: string, cwd: string, outcome: IntentOutcome) => {
@@ -115,6 +118,7 @@ function fakeEngine() {
     push(body: IntentBody) {
       const intent = { ...body, intent_id: `i${++seq}`, seq, created_ms: 0 } as Intent;
       intents.push(intent);
+      wakeUp("intents");
       changed();
       return intent.intent_id;
     },
@@ -399,6 +403,24 @@ describe("the engine's Orchestrator, executed by Watchman", () => {
       error: "Watchman restarted before it could do this; the run was paused instead.",
     });
     expect(f.host.stop).toHaveBeenCalledWith("w1");
+  });
+
+  it("keeps following a run resumed while its intents poll is still held", async () => {
+    const f = await started();
+    // The run pauses: the view loop sees it settle and ends; the intents loop
+    // is still held in a poll that only a new intent ends.
+    f.fake.show(runView({ status: "paused", tasks: [taskView({ status: "interrupted" })] }));
+    await vi.waitFor(() => expect(f.manager.run("lead")?.status).toBe("paused"));
+    f.fake.engine.resume.mockImplementationOnce(async () => {
+      f.fake.show(runView({ status: "active", tasks: [taskView({ status: "running" })] }));
+      return { ok: true };
+    });
+    await f.manager.resume("lead", 2);
+    expect(f.manager.run("lead")?.status).toBe("active");
+    // What the engine shows next still reaches the sidebar's record.
+    f.fake.show(runView({ tasks: [taskView({ status: "completed", result: "Settings done" })] }));
+    await vi.waitFor(() => expect(f.manager.run("lead")?.tasks[0]?.status).toBe("completed"));
+    expect(f.saved.get("lead")?.tasks[0]?.result).toBe("Settings done");
   });
 
   it("lists each project's runs at startup, so the engine writes what a stop left unwritten", async () => {
