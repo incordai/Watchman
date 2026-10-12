@@ -32,6 +32,7 @@ import type {
   RuntimeMode,
   SecondOpinionMeta,
   Session,
+  SessionMemoryLink,
   TaskListMeta,
   PlanBlockMeta,
   TurnModel,
@@ -88,6 +89,7 @@ type SessionRecord = {
   worktreeRemoved?: boolean;
   linkedWorkItem?: LinkedWorkItem | null;
   automationId?: string | null;
+  memoryLink?: SessionMemoryLink | null;
   createdAt: number;
   updatedAt: number;
 };
@@ -110,6 +112,7 @@ type SessionUpsertPayload = {
   worktreeRemoved?: boolean;
   linkedWorkItem?: LinkedWorkItem;
   automationId?: string;
+  memoryLink?: SessionMemoryLink;
 };
 
 /** Only real chats belong in project history — blank tabs stay ephemeral. */
@@ -130,6 +133,7 @@ function persistableMeta(
   session: Session,
 ): Omit<SessionUpsertPayload, "blocks"> {
   const linkedWorkItem = sanitizeLinkedWorkItem(session.linkedWorkItem);
+  const memoryLink = sanitizeMemoryLink(session.memoryLink);
   return {
     id: session.id,
     cwd: normalizeProjectPath(session.cwd),
@@ -160,7 +164,27 @@ function persistableMeta(
     ...(session.automationId && isPersistableId(session.automationId)
       ? { automationId: session.automationId }
       : {}),
+    ...(memoryLink ? { memoryLink } : {}),
   };
+}
+
+/** An engine project or topic id (`proj-…`, `t-…`): what the engine mints, nothing longer. */
+const MEMORY_ID = /^[A-Za-z0-9_.-]{1,128}$/;
+/** The most topics a session keeps a link to. */
+export const MEMORY_LINK_TOPICS = 8;
+
+export function sanitizeMemoryLink(value: unknown): SessionMemoryLink | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const link = value as Partial<SessionMemoryLink>;
+  if (typeof link.project !== "string" || !MEMORY_ID.test(link.project)) return undefined;
+  const topics = Array.isArray(link.topics)
+    ? [...new Set(link.topics.filter((t): t is string => typeof t === "string" && MEMORY_ID.test(t)))].slice(
+        0,
+        MEMORY_LINK_TOPICS,
+      )
+    : [];
+  const at = typeof link.at === "number" && Number.isFinite(link.at) && link.at > 0 ? Math.floor(link.at) : 0;
+  return { project: link.project, topics, at };
 }
 
 export function sanitizeLinkedWorkItem(
@@ -1135,6 +1159,7 @@ function recordToSession(record: SessionRecord): Session {
         .filter((block): block is Block => block != null)
     : [];
   const linkedWorkItem = sanitizeLinkedWorkItem(record.linkedWorkItem);
+  const memoryLink = sanitizeMemoryLink(record.memoryLink);
   return {
     id: record.id,
     cwd: record.cwd,
@@ -1167,6 +1192,7 @@ function recordToSession(record: SessionRecord): Session {
     ...(record.automationId && isPersistableId(record.automationId)
       ? { automationId: record.automationId }
       : {}),
+    ...(memoryLink ? { memoryLink } : {}),
     ...(contextFromRecord(record) ?? {}),
   };
 }

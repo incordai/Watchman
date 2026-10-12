@@ -602,6 +602,7 @@ import { ChatView } from "../features/chat/ui/ChatView";
 import { canResearch, researchForTurn } from "../features/chat/model/research";
 import { projectMemoryForPlan } from "../features/orchestration/model/orchestrationMemory";
 import { savePlanDecision } from "../features/sessions/model/planMemory";
+import { saveSessionTurn, sessionMemory, withSessionMemory } from "../features/sessions/model/sessionMemory";
 import {
   completeEngineProposal,
   failEngineProposal,
@@ -1445,6 +1446,12 @@ function Workspace({
     canForward: false,
   });
   const turnGen = useRef(new Map<string, number>());
+  /**
+   * Per session, the agent that was last given the project's memory in this
+   * run of Watchman (`sessionMemory.ts`): a session's agent gets it when it
+   * starts here, and again after a switch to another agent.
+   */
+  const memoryPrimed = useRef(new Map<string, HarnessId>());
   const editedResends = useRef(createEditedResendCoordinator()).current;
   const lastPersisted = useRef(new Map<string, string>());
   const lastBoundProvider = useRef(new Map<string, string>());
@@ -7349,6 +7356,45 @@ function Workspace({
             : planTurn
               ? planTurnPrompt(prompt, planMemory)
               : prompt;
+          // A session's agent starts from the project's memory, linked by its
+          // topics (sessionMemory.ts): once when it starts in this Watchman,
+          // and again after a switch to another agent. A planning turn already
+          // carries that memory; a native command, an Inbox question, an
+          // /operator turn and an orchestration's own sessions get none.
+          let agentMemory = "";
+          if (proposalDraft || planTurn) {
+            memoryPrimed.current.set(sessionId, current.harness);
+          } else if (
+            !rawCommand &&
+            !current.inboxAsk &&
+            !operatorCommand.matched &&
+            !current.orchestrationLeadId &&
+            !orchestrator.run(sessionId) &&
+            memoryPrimed.current.get(sessionId) !== current.harness
+          ) {
+            memoryPrimed.current.set(sessionId, current.harness);
+            const found = await sessionMemory(prompt, current.cwd, current.memoryLink);
+            if (turnGen.current.get(sessionId) !== gen) return;
+            agentMemory = found.text;
+            const link = found.link;
+            if (link) {
+              setSessions((prev) =>
+                prev.map((session) =>
+                  session.id === sessionId ? { ...session, memoryLink: link } : session,
+                ),
+              );
+              if (found.problems.length) {
+                enqueueHarnessEvent(sessionId, {
+                  type: "status",
+                  text: `Started with part of the project's memory — couldn't read ${found.problems.join("; ")}`,
+                });
+                flushHarnessEvents();
+              }
+            } else if (found.problems.length) {
+              // No engine, or none answering: the session runs as it did without memory.
+              console.info("Session started without memory", found.problems);
+            }
+          }
           const earlier = queuedHandoff
             ? userMessagesAfterHandoff(current)
             : [];
@@ -7439,6 +7485,7 @@ function Workspace({
                 : turnPrompt,
             ),
           );
+          sendText = withSessionMemory(sendText, agentMemory);
           if (operatorCommand.matched) {
             const cli = `${shellPath(await invoke<string>("app_cli_path"))} app`;
             sendText += `\n\n<watchman_app>\nThe user's Operator command enables app access in this thread, including later turns without the command. You can start session tabs or split session panes right or down, list and create project worktrees, choose a new session's checkout, read and continue other project sessions, save unsent drafts, organize session folders, and read or write saved notes through its local CLI. Run \`${cli} --help\` for exact commands and JSON fields, then use it as needed for the user's request. When reading another session, start with its latest two or three user/assistant exchanges. Request older exchanges with nextBefore or a larger excerpt only if needed. The CLI uses a session credential already in your environment; never print it. New sessions inherit this session's permission mode unless runtimeMode is set explicitly. For a new session with a draft, call sessions.start with its prompt and draft:true; do not submit a seed prompt. The returned ID can be used as besideSessionId to split its pane again or moved into a folder immediately. A normal sessions.start submits its prompt but returns after acceptance, so do not wait for that agent to finish before organizing it.\n</watchman_app>`;
@@ -7590,6 +7637,12 @@ function Workspace({
             );
             const visible = sessionId === activeSessionIdRef.current;
             if (finished) void announceSessionFinished(finished, visible);
+            // The finished turn joins the session's project memory, for the
+            // next session on its topics (sessionMemory.ts saveSessionTurn).
+            if (finished && buildSucceeded && !providerFailureSeen && !orchestrator.run(sessionId))
+              void saveSessionTurn(finished).catch((error: unknown) =>
+                console.error("Could not save the turn to memory", error),
+              );
             // Only the conversation on screen speaks: a background session
             // talking over it would be noise.
             if (finished && visible) {

@@ -391,6 +391,19 @@ export type LinkedWorkItem = {
   url: string;
 };
 
+/**
+ * A session's link to Incord memory (`sessionMemory.ts`): the project memory
+ * files it under, by the id the engine minted, and the topics its work is
+ * about. Read when the session's agent starts, so it begins from what memory
+ * holds; saved with the session.
+ */
+export type SessionMemoryLink = {
+  project: string;
+  topics: string[];
+  /** When memory was last read for this session, ms. */
+  at: number;
+};
+
 export const RUNTIME_MODES: RuntimeMode[] = [
   "supervised",
   "auto-accept-edits",
@@ -479,6 +492,8 @@ export type Session = {
   linkedWorkItem?: LinkedWorkItem;
   /** Automation that created or last launched this session. */
   automationId?: string;
+  /** The session's project and topics in Incord memory, once memory was read for it. */
+  memoryLink?: SessionMemoryLink;
   /** New linked-item activity shown above the composer. In-memory, one-shot. */
   linkedWorkItemUpdateCard?: LinkedWorkItemUpdateCard;
   /** Note chip shown above the composer. In-memory, one-shot. */

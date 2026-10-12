@@ -227,7 +227,10 @@ export const orchEngine = {
    * folder in no project is refused 404 `not_in_project`.
    */
   planContext: (body: { cwd: string; request: string }) =>
-    call<{ project: string; text: string; problems: string[] }>(ENGINE_API.orch.planContext, { body }),
+    call<{ project: string; text: string; problems: string[]; sources?: { topics?: string[] } }>(
+      ENGINE_API.orch.planContext,
+      { body },
+    ),
 
   propose: (body: {
     cwd: string;

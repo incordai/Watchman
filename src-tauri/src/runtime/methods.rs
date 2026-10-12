@@ -310,6 +310,7 @@ mod tests {
                 worktree_removed: false,
                 linked_work_item: None,
                 automation_id: None,
+                memory_link: None,
             },
         )
         .unwrap();

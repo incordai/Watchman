@@ -129,6 +129,10 @@ pub struct SessionUpsert {
     pub linked_work_item: Option<Value>,
     #[serde(default)]
     pub automation_id: Option<String>,
+    /// The session's link to Incord memory: its project and the topics it is
+    /// about (`sessionMemory.ts`). An upsert without one keeps the stored one.
+    #[serde(default)]
+    pub memory_link: Option<Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -201,6 +205,8 @@ pub struct SessionRecord {
     pub linked_work_item: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub automation_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memory_link: Option<Value>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -768,6 +774,7 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
         ("worktree_removed", "INTEGER NOT NULL DEFAULT 0"),
         ("is_draft", "INTEGER NOT NULL DEFAULT 0"),
         ("automation_id", "TEXT"),
+        ("memory_link_json", "TEXT"),
     ] {
         ensure_session_column(conn, column, decl)?;
     }
@@ -912,6 +919,15 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
         )?;
         conn.execute(
             "INSERT INTO schema_migrations (version, applied_at) VALUES (18, ?1)",
+            params![now_millis()],
+        )?;
+    }
+    if current < 19 {
+        // The session's link to Incord memory, read only when the session is
+        // opened, so it stays out of the listing's covering index.
+        ensure_session_column(conn, "memory_link_json", "TEXT")?;
+        conn.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (19, ?1)",
             params![now_millis()],
         )?;
     }
@@ -1128,6 +1144,12 @@ pub(crate) fn upsert_session(
         .as_deref()
         .map(str::trim)
         .filter(|value| !value.is_empty());
+    let memory_link_json = session
+        .memory_link
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
     let provider_session_id = session
         .provider_session_id
         .as_ref()
@@ -1200,8 +1222,8 @@ pub(crate) fn upsert_session(
            provider_session_id, blocks_json, created_at, updated_at, branch,
            context_used, context_window, worktree_cwd, has_user_message,
            linked_work_item_json, provider_account_id, worktree_removed, is_draft,
-           automation_id
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)
+           automation_id, memory_link_json
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)
          ON CONFLICT(id) DO UPDATE SET
            cwd = excluded.cwd,
            harness = excluded.harness,
@@ -1221,7 +1243,8 @@ pub(crate) fn upsert_session(
            provider_account_id = excluded.provider_account_id,
            worktree_removed = excluded.worktree_removed,
            is_draft = excluded.is_draft,
-           automation_id = excluded.automation_id",
+           automation_id = excluded.automation_id,
+           memory_link_json = COALESCE(excluded.memory_link_json, sessions.memory_link_json)",
         params![
             session.id,
             session.cwd,
@@ -1244,6 +1267,7 @@ pub(crate) fn upsert_session(
             i64::from(session.worktree_removed),
             i64::from(is_draft),
             automation_id,
+            memory_link_json,
         ],
     )?;
 
@@ -1883,7 +1907,7 @@ pub(crate) fn get_session(
                 provider_session_id, blocks_json, created_at, updated_at,
                 context_used, context_window, branch, worktree_cwd,
                 linked_work_item_json, provider_account_id, worktree_removed,
-                automation_id
+                automation_id, memory_link_json
          FROM sessions
          WHERE id = ?1 AND inbox_ask IS NULL",
         params![session_id],
@@ -1923,6 +1947,7 @@ pub(crate) fn get_session(
                 linked_work_item: optional_json(row.get(15)?),
                 provider_account_id: row.get(16)?,
                 automation_id: nonempty(row.get(18)?),
+                memory_link: optional_json(row.get(19)?),
                 created_at: row.get(9)?,
                 updated_at: row.get(10)?,
             })
@@ -2094,7 +2119,32 @@ mod tests {
             worktree_removed: false,
             linked_work_item: None,
             automation_id: None,
+            memory_link: None,
         }
+    }
+
+    #[test]
+    fn a_memory_link_is_kept_and_not_dropped_by_an_upsert_without_one() {
+        let store = SessionStore::open_in_memory().unwrap();
+        let conn = store.lock_conn().unwrap();
+        let mut row = sample("linked", "/tmp/project", "Login");
+        let link = json!({ "project": "proj-1", "topics": ["t-1"], "at": 1 });
+        row.memory_link = Some(link.clone());
+        upsert_session(&conn, &row).unwrap();
+        assert_eq!(get_session(&conn, "linked").unwrap().unwrap().memory_link, Some(link.clone()));
+        // A later save that carries no link (another writer, or one made
+        // before the link was read) leaves the stored link as it was.
+        row.memory_link = None;
+        row.title = "Login, renamed".into();
+        upsert_session(&conn, &row).unwrap();
+        let stored = get_session(&conn, "linked").unwrap().unwrap();
+        assert_eq!(stored.title, "Login, renamed");
+        assert_eq!(stored.memory_link, Some(link.clone()));
+        // A new link replaces it.
+        let next = json!({ "project": "proj-1", "topics": ["t-1", "t-2"], "at": 2 });
+        row.memory_link = Some(next.clone());
+        upsert_session(&conn, &row).unwrap();
+        assert_eq!(get_session(&conn, "linked").unwrap().unwrap().memory_link, Some(next));
     }
 
     #[test]
@@ -2254,7 +2304,7 @@ mod tests {
                        ON sessions (cwd, has_user_message, updated_at DESC, id, harness,
                                     model, runtime_mode, title, provider_session_id,
                                     created_at, branch, archived, pinned, linked_work_item_json);
-                     DELETE FROM schema_migrations WHERE version IN (16, 17, 18);",
+                     DELETE FROM schema_migrations WHERE version > 15;",
                 )
                 .unwrap();
                 migrate(&conn).unwrap();
