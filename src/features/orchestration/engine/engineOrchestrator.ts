@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { HarnessEvent } from "../../../integrations/harness/core/types";
 import { pendingApprovalForSession } from "../../notifications/model/approvalToast";
+import { fetchEngineProjectFolders } from "../../projects/model/engineProjects";
 import type { Session } from "../../sessions/model/session";
 import type { UserQuestionReply } from "../../sessions/model/userQuestion";
 import {
@@ -239,6 +240,8 @@ export class EngineOrchestrator {
     private readonly engine: OrchEngine = orchEngine,
     private readonly store: EngineStore = storage,
     hostId: string = desktopHostId(),
+    /** A folder of each project the engine knows, one per project. */
+    private readonly projects: () => Promise<string[]> = fetchEngineProjectFolders,
   ) {
     this.hostId = hostId;
   }
@@ -416,13 +419,37 @@ export class EngineOrchestrator {
     return job;
   }
 
-  /** Every saved engine run left mid-flight, at desktop startup (`App.tsx`). */
+  /**
+   * At desktop startup (`App.tsx`): every saved engine run left mid-flight,
+   * and each project's runs listed once, as the engine expects of a desktop
+   * that starts (orch_api.rs `list_runs`): listing a run writes the memory
+   * items an engine stop left unwritten for it. Listed whether or not the
+   * setting is on, since runs it made before it was turned off remain.
+   */
   async recoverUnfinished() {
     const leads = await this.store.unfinished();
-    await Promise.all(
-      leads.map((id) =>
+    await Promise.all([
+      ...leads.map((id) =>
         this.hydrate(id).catch((error: unknown) =>
           console.error("Could not recover orchestration", id, error),
+        ),
+      ),
+      this.listProjectRuns(),
+    ]);
+  }
+
+  private async listProjectRuns() {
+    let folders: string[];
+    try {
+      folders = await this.projects();
+    } catch (error) {
+      console.error("Could not list the memory engine's projects", error);
+      return;
+    }
+    await Promise.all(
+      folders.map((cwd) =>
+        this.engine.runs(cwd).catch((error: unknown) =>
+          console.error("Could not list the orchestration runs of", cwd, error),
         ),
       ),
     );

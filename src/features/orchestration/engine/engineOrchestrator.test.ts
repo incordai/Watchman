@@ -68,6 +68,8 @@ function fakeEngine() {
       signal?.addEventListener("abort", () => resolve(), { once: true });
     });
   const engine = {
+    planContext: vi.fn(),
+    runs: vi.fn(async (_cwd: string) => ({ runs: [] })),
     propose: vi.fn(),
     respond: vi.fn(),
     edit: vi.fn(async () => ({ proposal: { proposal_id: "p1", status: "ready" as const } })),
@@ -160,9 +162,10 @@ function setup() {
     respondApproval: vi.fn(),
     answerQuestion: vi.fn(),
   } satisfies OrchestrationHost;
-  const manager = new EngineOrchestrator(fake.engine, store, "desk-1");
+  const projects = vi.fn(async (): Promise<string[]> => []);
+  const manager = new EngineOrchestrator(fake.engine, store, "desk-1", projects);
   manager.bind(host);
-  return { fake, store, saved, host, manager, lead, sessions, turns };
+  return { fake, store, saved, host, manager, lead, sessions, turns, projects };
 }
 
 const proposal: OrchestrationProposal = {
@@ -377,7 +380,7 @@ describe("the engine's Orchestrator, executed by Watchman", () => {
     // Sent to the Watchman that stopped, never acknowledged, so sent again.
     const oldTurn = f.fake.push({ kind: "submit", payload: { session_id: "w1", text: "Old turn", dispatch_id: "d1" } });
     const oldStop = f.fake.push({ kind: "stop", payload: { session_id: "w1" } });
-    const restarted = new EngineOrchestrator(f.fake.engine, f.store, "desk-1");
+    const restarted = new EngineOrchestrator(f.fake.engine, f.store, "desk-1", f.projects);
     current = restarted;
     restarted.bind(f.host);
     expect(restarted.run("lead")).toBeUndefined();
@@ -396,5 +399,33 @@ describe("the engine's Orchestrator, executed by Watchman", () => {
       error: "Watchman restarted before it could do this; the run was paused instead.",
     });
     expect(f.host.stop).toHaveBeenCalledWith("w1");
+  });
+
+  it("lists each project's runs at startup, so the engine writes what a stop left unwritten", async () => {
+    const f = setup();
+    current = f.manager;
+    f.projects.mockResolvedValueOnce(["/repo", "/other"]);
+    await f.manager.recoverUnfinished();
+    expect(f.fake.engine.runs.mock.calls.map(([cwd]) => cwd)).toEqual(["/repo", "/other"]);
+  });
+
+  it("still recovers saved runs when a project's runs, or the projects, can't be listed", async () => {
+    const f = await started();
+    current?.close();
+    const restarted = new EngineOrchestrator(f.fake.engine, f.store, "desk-1", f.projects);
+    current = restarted;
+    restarted.bind(f.host);
+    f.store.unfinished.mockResolvedValueOnce(["lead"]);
+    f.projects.mockResolvedValueOnce(["/repo", "/other"]);
+    f.fake.engine.runs.mockRejectedValueOnce(new Error("The memory engine answered 500: store busy"));
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    await restarted.recoverUnfinished();
+    expect(restarted.run("lead")?.status).toBe("paused");
+    expect(f.fake.engine.runs).toHaveBeenCalledWith("/other");
+    expect(errors).toHaveBeenCalledWith("Could not list the orchestration runs of", "/repo", expect.any(Error));
+    f.projects.mockRejectedValueOnce(new Error("engine not running"));
+    await expect(restarted.recoverUnfinished()).resolves.toBeUndefined();
+    expect(errors).toHaveBeenCalledWith("Could not list the memory engine's projects", expect.any(Error));
+    errors.mockRestore();
   });
 });

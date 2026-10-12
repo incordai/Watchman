@@ -142,6 +142,15 @@ export type EngineRunView = {
   tasks: EngineTaskView[];
 };
 
+/** One run in a project's list (`service.rs` `summary`). */
+export type EngineRunSummary = {
+  run_id: string;
+  title: string;
+  status: EngineRunView["status"];
+  tasks: { task_id: string; title: string; harness: string; model: string; status: TaskStatus }[];
+  updated_ms: number;
+};
+
 /** The engine's proposal card (`model.rs` Proposal), as much as Watchman reads. */
 export type EngineProposal = {
   proposal_id: string;
@@ -240,6 +249,13 @@ export const orchEngine = {
 
   approve: (proposalId: string, body: HostBody) =>
     call<{ run_id: string; run_token: string; lead_prompt: string }>(ENGINE_API.orch.approve(proposalId), { body }),
+
+  /**
+   * The project's newest runs (the engine's default, 20). Listing a run also
+   * writes any memory items an engine stop left unwritten for it, which is
+   * why the desktop lists each project's runs when it starts.
+   */
+  runs: (cwd: string) => call<{ runs: EngineRunSummary[] }>(ENGINE_API.orch.runs(cwd)),
 
   run: (runId: string, cwd: string) =>
     call<{ run: EngineRunView; rev: number }>(ENGINE_API.orch.run(runId, cwd)),
