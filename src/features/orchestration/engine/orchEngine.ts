@@ -8,7 +8,8 @@ import type { TaskStatus, WorkspacePolicy } from "../model/orchestrationState";
  * The engine's Orchestrator routes (`ENGINE_API.orch`), typed as the engine
  * serializes them (incord-memory-service `src/api/orch_api.rs`,
  * `src/orchestration/model.rs`, `machine.rs` `Fact`, `actions.rs` `view`).
- * Called by `engineOrchestrator.ts`, the only user. Field names are the
+ * Called by `engineOrchestrator.ts` and `engineProposal.ts`, and for the
+ * planner's memory by `orchestrationMemory.ts`. Field names are the
  * engine's own: snake_case bodies, a camelCase run view.
  */
 
@@ -211,6 +212,14 @@ async function call<T>(
 const longPoll = (timeoutS: number) => timeoutS * 1000 + HOLD_MARGIN_MS;
 
 export const orchEngine = {
+  /**
+   * The project's memory as the planner reads it, one block of sections.
+   * Each part the engine could not read in time is named in `problems`; a
+   * folder in no project is refused 404 `not_in_project`.
+   */
+  planContext: (body: { cwd: string; request: string }) =>
+    call<{ project: string; text: string; problems: string[] }>(ENGINE_API.orch.planContext, { body }),
+
   propose: (body: {
     cwd: string;
     lead_session_id: string;

@@ -57,7 +57,7 @@ function eitherSignal(signals: AbortSignal[]): AbortSignal {
 /**
  * Every request Watchman makes to the engine goes through here (`engineJson`,
  * `teamEngine.ts` teamCall, `chatMemory.ts` chatCall, `researchMemory.ts`,
- * `spaceRegistry.ts`, `orchestrationMemory.ts`, `voiceEngine.ts`), so none can
+ * `spaceRegistry.ts`, `orchEngine.ts`, `voiceEngine.ts`), so none can
  * wait forever on an engine that stopped answering: it gives up after
  * `timeoutMs` (the caller's own `signal` still cancels sooner). On a phone the
  * same request is carried to the desktop's engine (`platform/web/engine.ts`).

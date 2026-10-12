@@ -242,6 +242,8 @@ export const ENGINE_API = {
    * DELETE). `actions` takes the run's token; every other route the owner's.
    */
   orch: {
+    /** POST ← { cwd, request } → { project, text, problems, sources }: what the planner reads. */
+    planContext: "/v1/orch/plan/context",
     proposals: "/v1/orch/proposals",
     proposal: (id: string) => `/v1/orch/proposals/${enc(id)}`,
     response: (id: string) => `/v1/orch/proposals/${enc(id)}/response`,

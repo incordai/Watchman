@@ -77,7 +77,7 @@ function cacheEngineFolders(folders: readonly string[]) {
  * folders, or a folder under one. The engine refuses everything else
  * (`not_in_project`, topics' "unknown scope") and files nothing under
  * `personal` for it, so a folder outside every project has no memory at all.
- * Asked by `orchestrationMemory.ts` projectMemoryForPlan before it reads.
+ * Asked by `engineProposal.ts` plansWithEngine before the engine plans.
  */
 export async function engineKnowsFolder(cwd: string): Promise<boolean> {
   const body = record(await engineJson(ENGINE_API.settings.projects));
