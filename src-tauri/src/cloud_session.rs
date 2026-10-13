@@ -373,6 +373,71 @@ pub fn cloud_call(
     })
 }
 
+/// `url` as an address the sign-in may call or open: https, or plain http on
+/// loopback; a path is allowed (a registration endpoint has one), credentials
+/// and fragments are not. The window's `cloudAuth.ts` isSafeEndpoint is the
+/// same rule for what it opens in the browser.
+fn sign_in_endpoint(url: &str) -> Result<String, String> {
+    let parsed = url::Url::parse(url).map_err(|_| format!("{url} is not an address"))?;
+    let host = parsed.host_str().unwrap_or_default();
+    let loopback = matches!(host, "localhost" | "127.0.0.1" | "[::1]");
+    let scheme_ok = parsed.scheme() == "https" || (parsed.scheme() == "http" && loopback);
+    if !scheme_ok
+        || host.is_empty()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.fragment().is_some()
+    {
+        return Err("The sign-in address must be https.".into());
+    }
+    Ok(parsed.to_string())
+}
+
+/// The gateway's published sign-in details (`path` on `base`, its
+/// authorization server metadata). Fetched here, not by the window: the
+/// window's content policy reaches only the built-in gateway, and a server
+/// the owner runs (Settings › Account › Memory server) is reached the same
+/// way. Called by `cloudAuth.ts` signInCloud.
+#[tauri::command(async)]
+pub fn cloud_oauth_metadata(base: String, path: String) -> Result<Value, String> {
+    let base = gateway_origin(&base)?;
+    let path = route(&path)?;
+    let (status, body) = answered(agent().get(&format!("{base}{path}")).call())?;
+    if !(200..300).contains(&status) {
+        return Err(gateway_reason(&body, status));
+    }
+    Ok(body)
+}
+
+/// Registers Watchman as a sign-in client at `endpoint` (named by the
+/// metadata) for `redirect_uri`, the loopback address the shell listens on
+/// (`oauth_loopback.rs`). Returns the gateway's status and answer, which
+/// carries the `client_id`. Called by `cloudAuth.ts` signInCloud.
+#[tauri::command(async)]
+pub fn cloud_oauth_register(endpoint: String, redirect_uri: String) -> Result<CloudReply, String> {
+    let endpoint = sign_in_endpoint(&endpoint)?;
+    let redirect = url::Url::parse(&redirect_uri)
+        .map_err(|_| "The sign-in return address is not an address.".to_string())?;
+    if redirect.scheme() != "http"
+        || !matches!(redirect.host_str(), Some("localhost" | "127.0.0.1"))
+    {
+        return Err("The sign-in returns only to this machine.".into());
+    }
+    let payload = json!({ "redirect_uris": [redirect_uri], "client_name": "Watchman" });
+    let (status, body) = answered(
+        agent()
+            .post(&endpoint)
+            .set("Content-Type", "application/json")
+            .send_string(&payload.to_string()),
+    )?;
+    Ok(CloudReply {
+        status,
+        body,
+        signed_out: false,
+        was_signed_in: false,
+    })
+}
+
 /// Turns cloud sync on: hands the session's access token to the memory engine
 /// on this machine (`POST <engine><link_path>`), which links itself to the
 /// account. Returns the engine's answer.
@@ -457,6 +522,21 @@ mod tests {
             session_from_token(&json!({ "error": "invalid_grant" }), "c1", base, 0, None).is_none()
         );
         assert!(session_from_token(&json!({ "access_token": "" }), "c1", base, 0, None).is_none());
+    }
+
+    #[test]
+    fn a_sign_in_address_is_https_or_this_machine_and_carries_no_credentials() {
+        // An owner's own server, and a registration endpoint with a path.
+        assert_eq!(
+            sign_in_endpoint("https://memory.example.org/oauth/register").unwrap(),
+            "https://memory.example.org/oauth/register"
+        );
+        assert!(sign_in_endpoint("http://127.0.0.1:8080/oauth/register").is_ok());
+        assert!(sign_in_endpoint("http://memory.example.org/oauth/register").is_err());
+        assert!(sign_in_endpoint("https://user:pw@memory.example.org/x").is_err());
+        assert!(sign_in_endpoint("https://memory.example.org/x#frag").is_err());
+        assert!(sign_in_endpoint("file:///etc/passwd").is_err());
+        assert!(sign_in_endpoint("not an address").is_err());
     }
 
     #[test]

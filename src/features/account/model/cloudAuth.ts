@@ -2,8 +2,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { CLOUD_API, CLOUD_ORIGIN, CLOUD_WEB_ORIGIN } from "../../../config/engineApi";
+import { CLOUD_API, CLOUD_MEMORY_PLAN, CLOUD_WEB } from "../../../config/engineApi";
 import { record } from "../../memory/model/memoryEngine";
+import { memoryServer, onMemoryServerChange } from "./memoryServer";
 
 /*
  * Signing in to the Incord cloud account, and the calls made as that account.
@@ -16,8 +17,9 @@ import { record } from "../../memory/model/memoryEngine";
  * credential store, exchanges the sign-in code, renews it and makes every
  * signed-in call (`src-tauri/src/cloud_session.rs`), so a script running here
  * can neither read the token nor send it anywhere. The session is bound to
- * the gateway that issued it: pointing Watchman at another gateway reads as
- * signed out rather than presenting a token that gateway never issued.
+ * the gateway that issued it: pointing Watchman at another gateway (Settings ›
+ * Account › Memory server, `memoryServer.ts`) reads as signed out rather than
+ * presenting a token that gateway never issued.
  */
 
 /** Where an older Watchman kept the session; moved to the shell once, then deleted. */
@@ -59,8 +61,10 @@ function setSignedIn(next: boolean) {
 
 /** Asks the shell again whether this machine is signed in to the gateway Watchman points at. */
 export async function refreshCloudSignedIn(): Promise<boolean> {
-  const status = record(await invoke("cloud_session_status", { base: CLOUD_ORIGIN }));
-  setSignedIn(status.signedIn === true);
+  const gateway = memoryServer().gateway;
+  const status = record(await invoke("cloud_session_status", { base: gateway }));
+  // An answer about a server no longer chosen says nothing about this one.
+  if (memoryServer().gateway === gateway) setSignedIn(status.signedIn === true);
   return signedIn;
 }
 
@@ -84,11 +88,19 @@ function localStorageOrNull(): Storage | null {
   }
 }
 
-/** Starts following the sign-in, once: the old copy moved, then every change the shell announces. */
+/**
+ * Starts following the sign-in, once: the old copy moved, then every change
+ * the shell announces and every change of server.
+ */
 function follow(): Promise<void> {
   watching ??= (async () => {
     await moveLegacySession().catch(() => undefined);
     await listen(CHANGED_EVENT, () => void refreshCloudSignedIn().catch(() => undefined)).catch(() => undefined);
+    onMemoryServerChange(() => {
+      // Until the shell answers for the new server, nothing signed in is claimed.
+      setSignedIn(false);
+      void refreshCloudSignedIn().catch(() => undefined);
+    });
     await refreshCloudSignedIn().catch(() => undefined);
   })();
   return watching;
@@ -119,14 +131,8 @@ export function cloudErrorText(body: unknown, status: number): string {
   return said || `Incord cloud answered ${status}`;
 }
 
-async function readJson(response: Response): Promise<unknown> {
-  const text = await response.text();
-  try {
-    return text ? JSON.parse(text) : null;
-  } catch {
-    return null;
-  }
-}
+/** A shell command's refusal, which arrives as its message string. */
+const shellReason = (reason: unknown) => (typeof reason === "string" ? reason : String(reason));
 
 /**
  * A signed-in call to the gateway, made by the shell with the token this
@@ -139,7 +145,7 @@ export async function cloudCall(
   const { json, method } = init ?? {};
   const reply = record(
     await invoke("cloud_call", {
-      base: CLOUD_ORIGIN,
+      base: memoryServer().gateway,
       path,
       method: method ?? null,
       body: json === undefined ? null : json,
@@ -225,18 +231,26 @@ export function readCallback(query: string, expectedState: string): { code: stri
  * reason otherwise. `signal` cancels the wait.
  */
 export async function signInCloud(signal?: AbortSignal): Promise<void> {
-  const meta = record(
-    await fetch(`${CLOUD_ORIGIN}${CLOUD_API.oauth.metadata}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .catch(() => null),
-  );
+  // The server is read once: a sign-in finishes against the server it began with.
+  const server = memoryServer();
+  const base = server.gateway;
+  // The shell fetches it: the window's content policy reaches only the built-in gateway.
+  let meta: Record<string, unknown>;
+  try {
+    meta = record(await invoke("cloud_oauth_metadata", { base, path: CLOUD_API.oauth.metadata }));
+  } catch (reason) {
+    throw new CloudError(`${base} did not answer with its sign-in details (${shellReason(reason)}).`);
+  }
   const authorizeEndpoint = str(meta.authorization_endpoint);
-  if (!authorizeEndpoint) throw new CloudError(`${CLOUD_ORIGIN} did not answer with its sign-in details.`);
+  if (!authorizeEndpoint) throw new CloudError(`${base} did not answer with its sign-in details.`);
   if (!isSafeEndpoint(authorizeEndpoint)) throw new CloudError("The sign-in page address is not https, so it was not opened.");
 
   // Bound and listened to BEFORE the browser opens: its port is part of the
   // redirect registered below, and a fast redirect must not arrive unheard.
-  const port = await invoke<number>("cloud_oauth_listen", { returnTo: `${CLOUD_WEB_ORIGIN}/dashboard/` });
+  // A server without a website leaves the browser on the shell's own page.
+  const port = await invoke<number>("cloud_oauth_listen", {
+    returnTo: server.web ? `${server.web}${CLOUD_WEB.dashboard}` : null,
+  });
   const redirectUri = `http://localhost:${port}/`;
   // Settles once: the redirect the shell caught, or why the wait ended without one.
   let settle: (outcome: LoopbackCallback | { gaveUp: string }) => void = () => {};
@@ -257,16 +271,18 @@ export async function signInCloud(signal?: AbortSignal): Promise<void> {
   );
 
   try {
-    const registration = str(meta.registration_endpoint) || `${CLOUD_ORIGIN}${CLOUD_API.oauth.register}`;
+    const registration = str(meta.registration_endpoint) || `${base}${CLOUD_API.oauth.register}`;
     if (!isSafeEndpoint(registration)) throw new CloudError("The sign-in registration address is not https.");
-    const reg = await fetch(registration, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ redirect_uris: [redirectUri], client_name: "Watchman" }),
-    });
-    const regBody = await readJson(reg);
-    const clientId = str(record(regBody).client_id);
-    if (!clientId) throw new CloudError(`Watchman could not register to sign in: ${cloudErrorText(regBody, reg.status)}`);
+    let reg: Record<string, unknown>;
+    try {
+      reg = record(await invoke("cloud_oauth_register", { endpoint: registration, redirectUri }));
+    } catch (reason) {
+      throw new CloudError(`Watchman could not register to sign in: ${shellReason(reason)}`);
+    }
+    const clientId = str(record(reg.body).client_id);
+    if (!clientId) {
+      throw new CloudError(`Watchman could not register to sign in: ${cloudErrorText(reg.body, num(reg.status) ?? 0)}`);
+    }
 
     const { verifier, challenge } = await pkce();
     const state = b64url(crypto.getRandomValues(new Uint8Array(16)));
@@ -276,7 +292,7 @@ export async function signInCloud(signal?: AbortSignal): Promise<void> {
         redirectUri,
         challenge,
         state,
-        resource: str(meta.resource) || `${CLOUD_ORIGIN}${CLOUD_API.oauth.resource}`,
+        resource: str(meta.resource) || `${base}${CLOUD_API.oauth.resource}`,
       }),
     );
 
@@ -293,14 +309,14 @@ export async function signInCloud(signal?: AbortSignal): Promise<void> {
     // The shell exchanges the code and keeps the session; the tokens never come back here.
     try {
       await invoke("cloud_sign_in_finish", {
-        base: CLOUD_ORIGIN,
+        base,
         code: read.code,
         redirectUri,
         clientId,
         codeVerifier: verifier,
       });
     } catch (reason) {
-      throw new CloudError(typeof reason === "string" ? reason : String(reason));
+      throw new CloudError(shellReason(reason));
     }
     setSignedIn(true);
   } finally {
@@ -364,6 +380,15 @@ export function parseOverview(body: unknown): CloudOverview {
 }
 
 export const fetchCloudOverview = async () => parseOverview(await cloudCall(CLOUD_API.me.overview));
+
+/**
+ * Whether the account has the plan cloud memory needs, by the gateway's own
+ * test: the memory service, active, with a tier (`subscribe.rs` ensure_current).
+ */
+export const hasMemoryPlan = (overview: CloudOverview) =>
+  overview.subscriptions.some(
+    (s) => s.service === CLOUD_MEMORY_PLAN.service && s.status === CLOUD_MEMORY_PLAN.activeStatus && s.tier !== "",
+  );
 
 /* ── API keys ────────────────────────────────────────────────────────────── */
 

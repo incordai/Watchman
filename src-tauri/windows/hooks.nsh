@@ -29,7 +29,7 @@
   Pop $0
   IfFileExists "$INSTDIR\${WATCHMAN_ENGINE_FILE}" 0 watchman_engine_absent
     DetailPrint "Stopping the memory engine so it can be replaced…"
-    nsExec::ExecToLog '"$INSTDIR\${WATCHMAN_ENGINE_FILE}" stop --wait-secs ${WATCHMAN_ENGINE_STOP_SECS}'
+    nsExec::ExecToLog '"$INSTDIR\${WATCHMAN_ENGINE_FILE}" ${WATCHMAN_ENGINE_STOP}'
     Pop $0
     ClearErrors
     Delete "$INSTDIR\${WATCHMAN_ENGINE_FILE}.old"
@@ -66,14 +66,39 @@ FunctionEnd
 !endif
 !macroend
 
+; Uninstalling: the engine is stopped, then `unsetup` takes out of every
+; coding agent what the engine's `setup` put there (hooks, the memory MCP
+; server, rules blocks, skills), so no agent is left calling a program that is
+; about to be deleted. It touches only entries carrying the engine's mark,
+; copies each file it changes first, and leaves the memory itself alone. It
+; refuses (exit 2) while the engine still runs. An auto-update never comes
+; here (the installer skips the uninstaller in update mode); a reinstall that
+; uninstalls first does, and Watchman runs `setup` again when it next opens.
 !macro NSIS_HOOK_PREUNINSTALL
   nsExec::ExecToLog '"$INSTDIR\watchman-cli.exe" path remove'
 !ifdef WATCHMAN_ENGINE_FILE
   nsExec::ExecToLog 'schtasks /Change /TN "${WATCHMAN_ENGINE_TASK}" /DISABLE'
   Pop $0
   IfFileExists "$INSTDIR\${WATCHMAN_ENGINE_FILE}" 0 watchman_engine_gone
-    nsExec::ExecToLog '"$INSTDIR\${WATCHMAN_ENGINE_FILE}" stop --wait-secs ${WATCHMAN_ENGINE_STOP_SECS}'
+    nsExec::ExecToLog '"$INSTDIR\${WATCHMAN_ENGINE_FILE}" ${WATCHMAN_ENGINE_STOP}'
     Pop $0
+    ; An engine older than `unsetup` refuses an unknown command with exit 2,
+    ; the same code as "still running", so it is asked whether it knows it first.
+    nsExec::Exec '"$INSTDIR\${WATCHMAN_ENGINE_FILE}" ${WATCHMAN_ENGINE_UNSETUP} --help'
+    Pop $0
+    StrCmp $0 "0" watchman_unsetup_known
+      DetailPrint "This memory engine cannot disconnect the coding agents; their memory hooks stay in place."
+      Goto watchman_engine_gone
+    watchman_unsetup_known:
+    DetailPrint "Disconnecting your coding agents from memory…"
+    nsExec::ExecToLog '"$INSTDIR\${WATCHMAN_ENGINE_FILE}" ${WATCHMAN_ENGINE_UNSETUP}'
+    Pop $0
+    StrCmp $0 "0" watchman_engine_gone
+    StrCmp $0 "2" 0 watchman_unsetup_partial
+      DetailPrint "The memory engine is still running, so your coding agents were left connected."
+      Goto watchman_engine_gone
+    watchman_unsetup_partial:
+      DetailPrint "Some coding agent settings could not be removed (exit $0); each is named above."
   watchman_engine_gone:
 !endif
 !macroend

@@ -20,14 +20,15 @@ vi.mock("@tauri-apps/api/window", () => ({
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { CLOUD_ORIGIN } from "../../../config/engineApi";
-import { parseLink } from "./accountEngine";
+import { CLOUD_ORIGIN, CLOUD_WEB_ORIGIN } from "../../../config/engineApi";
+import { parseLink, startCloudSync } from "./accountEngine";
 import {
   ABANDONED,
   authorizeUrl,
   cloudCall,
   cloudErrorText,
   createCloudKey,
+  hasMemoryPlan,
   isCloudSignedIn,
   isSafeEndpoint,
   keyLimitReached,
@@ -43,6 +44,7 @@ import {
   signOutCloud,
   watchForReturn,
 } from "./cloudAuth";
+import { chooseMemoryServer, resetMemoryServerForTests } from "./memoryServer";
 
 const KEY = "watchman.cloud.session";
 
@@ -60,9 +62,6 @@ function memoryStorage(): Storage {
   };
 }
 
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
-
 /** What the shell's `cloud_call` answers, as `cloud_session.rs` writes it. */
 const reply = (body: unknown, status = 200, extra: Record<string, unknown> = {}) => ({
   status,
@@ -72,8 +71,22 @@ const reply = (body: unknown, status = 200, extra: Record<string, unknown> = {})
   ...extra,
 });
 
+/**
+ * The shell's side of a sign-in against `base`: the loopback port, the
+ * gateway's metadata and its registration (`oauth_loopback.rs`, `cloud_session.rs`).
+ */
+const signInShell =
+  (base: string, registration: unknown = reply({ client_id: "c1" }, 201, { wasSignedIn: false })) =>
+  async (cmd: string) => {
+    if (cmd === "cloud_oauth_listen") return 5555;
+    if (cmd === "cloud_oauth_metadata") return { authorization_endpoint: `${base}/oauth/authorize` };
+    if (cmd === "cloud_oauth_register") return registration;
+    return undefined;
+  };
+
 beforeEach(() => {
   vi.stubGlobal("localStorage", memoryStorage());
+  resetMemoryServerForTests();
   vi.mocked(invoke).mockReset();
 });
 
@@ -202,27 +215,39 @@ describe("the sign-in redirect", () => {
 });
 
 describe("finishing a sign-in", () => {
-  it("hands the code to the shell, which keeps the session, and is signed in", async () => {
-    vi.mocked(invoke).mockImplementation(async (cmd) => (cmd === "cloud_oauth_listen" ? 5555 : undefined));
+  /** Runs a sign-in to the end: the browser opens, the redirect comes back with this attempt's state. */
+  async function signInThroughBrowser() {
     let deliver: ((event: { payload: unknown }) => void) | undefined;
     vi.mocked(listen).mockImplementation(async (_event, handler) => {
       deliver = handler as (event: { payload: unknown }) => void;
       return () => {};
     });
+    vi.mocked(openUrl).mockReset();
     vi.mocked(openUrl).mockResolvedValue(undefined);
-    const fetch = vi.fn(async (url: string) =>
-      url.endsWith("/.well-known/oauth-authorization-server")
-        ? json({ authorization_endpoint: `${CLOUD_ORIGIN}/oauth/authorize` })
-        : json({ client_id: "c1" }),
-    );
-    vi.stubGlobal("fetch", fetch);
-
     const attempt = signInCloud();
     await vi.waitFor(() => expect(openUrl).toHaveBeenCalled());
-    const state = new URL(String(vi.mocked(openUrl).mock.calls[0]![0])).searchParams.get("state");
-    deliver!({ payload: { port: 5555, query: `code=abc&state=${state}`, error: null } });
+    const opened = new URL(String(vi.mocked(openUrl).mock.calls[0]![0]));
+    deliver!({ payload: { port: 5555, query: `code=abc&state=${opened.searchParams.get("state")}`, error: null } });
     await attempt;
+    return opened;
+  }
 
+  it("hands the code to the shell, which keeps the session, and is signed in", async () => {
+    vi.mocked(invoke).mockImplementation(signInShell(CLOUD_ORIGIN));
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+
+    await signInThroughBrowser();
+
+    expect(invoke).toHaveBeenCalledWith("cloud_oauth_metadata", {
+      base: CLOUD_ORIGIN,
+      path: "/.well-known/oauth-authorization-server",
+    });
+    expect(invoke).toHaveBeenCalledWith("cloud_oauth_register", {
+      endpoint: `${CLOUD_ORIGIN}/oauth/register`,
+      redirectUri: "http://localhost:5555/",
+    });
+    expect(invoke).toHaveBeenCalledWith("cloud_oauth_listen", { returnTo: `${CLOUD_WEB_ORIGIN}/dashboard/` });
     expect(invoke).toHaveBeenCalledWith("cloud_sign_in_finish", {
       base: CLOUD_ORIGIN,
       code: "abc",
@@ -230,9 +255,72 @@ describe("finishing a sign-in", () => {
       clientId: "c1",
       codeVerifier: expect.any(String),
     });
-    // The window never asked the gateway for a token itself.
-    expect(fetch.mock.calls.map(([url]) => url).some((url) => url.includes("/oauth/token"))).toBe(false);
+    // The window never calls a gateway itself: its content policy reaches only
+    // the built-in one, and the token never enters it.
+    expect(fetch).not.toHaveBeenCalled();
     expect(isCloudSignedIn()).toBe(true);
+  });
+
+  it("signs in to the owner's own server when that is the one chosen", async () => {
+    expect(chooseMemoryServer({ kind: "own", gateway: "https://memory.example.test/", web: "https://example.test" })).toBeNull();
+    vi.mocked(invoke).mockImplementation(signInShell("https://memory.example.test"));
+
+    const opened = await signInThroughBrowser();
+
+    expect(opened.origin).toBe("https://memory.example.test");
+    expect(opened.searchParams.get("resource")).toBe("https://memory.example.test/mcp");
+    expect(invoke).toHaveBeenCalledWith("cloud_oauth_metadata", expect.objectContaining({ base: "https://memory.example.test" }));
+    expect(invoke).toHaveBeenCalledWith("cloud_oauth_listen", { returnTo: "https://example.test/dashboard/" });
+    expect(invoke).toHaveBeenCalledWith("cloud_sign_in_finish", expect.objectContaining({ base: "https://memory.example.test" }));
+    expect(invoke).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ base: CLOUD_ORIGIN }));
+  });
+
+  it("leaves the browser on the shell's own page when the server has no website", async () => {
+    chooseMemoryServer({ kind: "own", gateway: "http://localhost:8787" });
+    vi.mocked(invoke).mockImplementation(signInShell("http://localhost:8787"));
+    await signInThroughBrowser();
+    expect(invoke).toHaveBeenCalledWith("cloud_oauth_listen", { returnTo: null });
+  });
+
+  it("says the server's own reason when it refuses to register Watchman", async () => {
+    vi.mocked(invoke).mockImplementation(signInShell(CLOUD_ORIGIN, reply({ error: "registration closed" }, 403, { wasSignedIn: false })));
+    vi.mocked(listen).mockResolvedValue(() => {});
+    await expect(signInCloud()).rejects.toThrow("Watchman could not register to sign in: registration closed");
+    expect(openUrl).not.toHaveBeenCalledWith(expect.stringContaining("/oauth/authorize"));
+  });
+
+  it("says why when the server's sign-in details cannot be read", async () => {
+    vi.mocked(invoke).mockImplementation(async (cmd) => {
+      if (cmd === "cloud_oauth_metadata") throw "Couldn't reach the server";
+      return undefined;
+    });
+    await expect(signInCloud()).rejects.toThrow(`${CLOUD_ORIGIN} did not answer with its sign-in details (Couldn't reach the server).`);
+    expect(invoke).not.toHaveBeenCalledWith("cloud_oauth_listen", expect.anything());
+  });
+});
+
+describe("changing the memory server", () => {
+  it("asks the shell about the new server, and ignores an answer about the old one", async () => {
+    vi.mocked(invoke).mockResolvedValueOnce({ signedIn: false });
+    await refreshCloudSignedIn();
+    let answer: (value: unknown) => void = () => {};
+    vi.mocked(invoke).mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    const pending = refreshCloudSignedIn();
+    chooseMemoryServer({ kind: "own", gateway: "https://memory.example.test" });
+    answer({ signedIn: true });
+    expect(await pending).toBe(false);
+    expect(isCloudSignedIn()).toBe(false);
+
+    vi.mocked(invoke).mockResolvedValueOnce({ signedIn: true });
+    expect(await refreshCloudSignedIn()).toBe(true);
+    expect(invoke).toHaveBeenLastCalledWith("cloud_session_status", { base: "https://memory.example.test" });
+  });
+
+  it("turns cloud sync on against the chosen server", async () => {
+    chooseMemoryServer({ kind: "own", gateway: "https://memory.example.test" });
+    vi.mocked(invoke).mockResolvedValueOnce({ linked: true, account: "u1" });
+    expect((await startCloudSync()).linked).toBe(true);
+    expect(invoke).toHaveBeenCalledWith("cloud_link_engine", expect.objectContaining({ base: "https://memory.example.test" }));
   });
 });
 
@@ -274,18 +362,10 @@ describe("coming back from the browser", () => {
   });
 
   it("ends a sign-in whose browser page was closed, says why, and closes the port", async () => {
-    vi.mocked(invoke).mockImplementation(async (cmd) => (cmd === "cloud_oauth_listen" ? 5555 : undefined));
+    vi.mocked(invoke).mockImplementation(signInShell(CLOUD_ORIGIN));
     const stopListening = vi.fn();
     vi.mocked(listen).mockResolvedValue(stopListening);
     vi.mocked(openUrl).mockResolvedValue(undefined);
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url: string) =>
-        url.endsWith("/.well-known/oauth-authorization-server")
-          ? json({ authorization_endpoint: `${CLOUD_ORIGIN}/oauth/authorize` })
-          : json({ client_id: "c1" }),
-      ),
-    );
 
     const attempt = signInCloud();
     const failure = expect(attempt).rejects.toThrow(ABANDONED);
@@ -314,6 +394,20 @@ describe("the account and its keys", () => {
       tier: "pro",
       subscriptions: [{ service: "agents", tier: "starter", status: "active" }],
     });
+  });
+
+  it("counts a memory plan only as the gateway does: memory, active, with a tier", () => {
+    const plan = (service: string, status: string, tier = "starter") => ({
+      email: "",
+      tier: "",
+      subscriptions: [{ service, tier, status }],
+    });
+    expect(hasMemoryPlan(plan("memory", "active"))).toBe(true);
+    expect(hasMemoryPlan(plan("history", "active"))).toBe(false);
+    expect(hasMemoryPlan(plan("memory", "canceled"))).toBe(false);
+    expect(hasMemoryPlan(plan("memory", "trialing"))).toBe(false);
+    expect(hasMemoryPlan(plan("memory", "active", ""))).toBe(false);
+    expect(hasMemoryPlan({ email: "", tier: "pro", subscriptions: [] })).toBe(false);
   });
 
   it("reads the key list the gateway writes", () => {

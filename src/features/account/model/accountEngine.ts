@@ -1,7 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
-import { CLOUD_ORIGIN, ENGINE_API } from "../../../config/engineApi";
+import { ENGINE_API } from "../../../config/engineApi";
 import { MEMORY_ENGINE_ORIGIN, record } from "../../memory/model/memoryEngine";
 import { teamCall } from "../../team/model/teamEngine";
+import { memoryServer } from "./memoryServer";
 
 /*
  * Settings › Account, as the local Incord engine serves it: whether this
@@ -135,12 +136,13 @@ export function parseLink(body: unknown): LinkResult {
  * Turns cloud sync on: the engine reads the account with the cloud sign-in's
  * access token, gets its own sync credential, and syncs under the account id.
  * The shell hands the token over (`cloud_session.rs` `cloud_link_engine`), so
- * it never passes through this window.
+ * it never passes through this window. The engine syncs to the server chosen
+ * in Settings › Account › Memory server (`memoryServer.ts`).
  */
 export const startCloudSync = async () =>
   parseLink(
     await invoke("cloud_link_engine", {
-      base: CLOUD_ORIGIN,
+      base: memoryServer().gateway,
       engine: MEMORY_ENGINE_ORIGIN,
       linkPath: ENGINE_API.account.link,
     }),

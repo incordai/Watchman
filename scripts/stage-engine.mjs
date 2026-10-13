@@ -15,7 +15,8 @@
 // compiled out installs and runs and quietly does less (Web Push, the GPU).
 //
 // It also writes src-tauri/windows/engine.nsh, the values the installer
-// hooks (src-tauri/windows/hooks.nsh) use to stop and remove the engine.
+// hooks (src-tauri/windows/hooks.nsh) use to stop the engine, disconnect the
+// coding agents (`commands.unsetup`) and remove the engine's task.
 //
 // Run by `npm run stage:engine`, which `build:windows` (and the other bundle
 // builds) run first.
@@ -150,13 +151,25 @@ const nsis = (v) => {
   if (s.includes('"')) throw new Error(`an installer value can't hold a quote: ${s}`)
   return s.replace(/\$/g, '$$$$')
 }
+// A command's arguments as one command line, {stop_wait_secs} filled in as the
+// app fills it (config.rs). An argument with a space would need quoting the
+// define can't carry, so it is refused rather than split.
+const commandLine = (name) =>
+  settings.commands[name]
+    .map((arg) => {
+      const filled = String(arg).replaceAll('{stop_wait_secs}', String(settings.timeouts.stop_wait_secs))
+      if (/\s/.test(filled) || !filled) throw new Error(`commands.${name} holds an argument the installer can't pass: "${filled}"`)
+      return nsis(filled)
+    })
+    .join(' ')
 writeFileSync(
   join(root, 'src-tauri', 'windows', 'engine.nsh'),
   [
     '; Written by scripts/stage-engine.mjs from src-tauri/memory-engine.json. Do not edit.',
     `!define WATCHMAN_ENGINE_FILE "${nsis(settings.binary)}.exe"`,
     `!define WATCHMAN_ENGINE_TASK "${nsis(settings.supervisor.windows_task)}"`,
-    `!define WATCHMAN_ENGINE_STOP_SECS "${nsis(settings.timeouts.stop_wait_secs)}"`,
+    `!define WATCHMAN_ENGINE_STOP "${commandLine('stop')}"`,
+    `!define WATCHMAN_ENGINE_UNSETUP "${commandLine('unsetup')}"`,
     '',
   ].join('\r\n'),
 )

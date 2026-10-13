@@ -52,7 +52,8 @@
     "serve": ["serve"],
     "install": ["install"],
     "setup": ["setup", "--json"],
-    "stop": ["stop", "--wait-secs", "{stop_wait_secs}"]
+    "stop": ["stop", "--wait-secs", "{stop_wait_secs}"],
+    "unsetup": ["unsetup"]
   },
   "supervisor": {
     "windows_task": "Incord Memory",

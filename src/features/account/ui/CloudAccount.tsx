@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { CLOUD_ORIGIN } from "../../../config/engineApi";
 import { SearchableSelect } from "../../../shared/ui/SearchableSelect";
 import { clearError, reportError } from "../../notifications/model/errorNotices";
 import { errorText } from "../../team/model/teamEngine";
@@ -33,29 +32,30 @@ import {
   type CloudOverview,
   type KeyService,
 } from "../model/cloudAuth";
+import { memoryServer, onMemoryServerChange, type MemoryServer } from "../model/memoryServer";
 
 /** Whether this machine is signed in to the Incord cloud account; re-renders on sign-in and sign-out. */
 export function useCloudSignedIn(): boolean {
   return useSyncExternalStore(onCloudSessionChange, isCloudSignedIn);
 }
 
-const date = (seconds: number | null) => (seconds ? new Date(seconds * 1000).toLocaleDateString() : null);
+/** The server cloud sync uses (Settings › Account › Memory server); re-renders when it changes. */
+export function useMemoryServer(): MemoryServer {
+  return useSyncExternalStore(onMemoryServerChange, memoryServer);
+}
 
 /**
- * The account row of Settings › Account: sign in to the Incord cloud in the
- * system browser, or who is signed in and on which plan.
+ * The signed-in account, its plan and subscriptions, read again on every
+ * sign-in and change of server; null while signed out, unread or unreadable.
  */
-export function CloudSignInRow({ syncOn }: { syncOn: boolean }) {
+export function useCloudOverview(): CloudOverview | null {
   const signedIn = useCloudSignedIn();
-  const [waiting, setWaiting] = useState(false);
+  const { gateway } = useMemoryServer();
   const [overview, setOverview] = useState<CloudOverview | null>(null);
-  const attempt = useRef<AbortController | null>(null);
 
   useEffect(() => {
-    if (!signedIn) {
-      setOverview(null);
-      return;
-    }
+    setOverview(null);
+    if (!signedIn) return;
     let live = true;
     fetchCloudOverview().then(
       (next) => {
@@ -70,7 +70,22 @@ export function CloudSignInRow({ syncOn }: { syncOn: boolean }) {
     return () => {
       live = false;
     };
-  }, [signedIn]);
+  }, [signedIn, gateway]);
+
+  return overview;
+}
+
+const date = (seconds: number | null) => (seconds ? new Date(seconds * 1000).toLocaleDateString() : null);
+
+/**
+ * The account row of Settings › Account: sign in to the chosen server in the
+ * system browser, or who is signed in and on which plan.
+ */
+export function CloudSignInRow({ syncOn, overview }: { syncOn: boolean; overview: CloudOverview | null }) {
+  const signedIn = useCloudSignedIn();
+  const server = useMemoryServer();
+  const [waiting, setWaiting] = useState(false);
+  const attempt = useRef<AbortController | null>(null);
 
   useEffect(() => () => attempt.current?.abort(), []);
 
@@ -108,7 +123,11 @@ export function CloudSignInRow({ syncOn }: { syncOn: boolean }) {
             Not signed in
           </span>
         }
-        description={`Sign in to your Incord account (${CLOUD_ORIGIN}) to sync memory across devices and make API keys. It opens in your browser.`}
+        description={
+          server.kind === "incord"
+            ? `Sign in to your Incord account (${server.gateway}) to sync memory across devices and make API keys. It opens in your browser.`
+            : `Sign in to your account on your own server (${server.gateway}) to sync memory across devices. It opens in your browser.`
+        }
       >
         <button type="button" className={PRIMARY_BUTTON} onClick={() => void signIn()}>
           Sign in

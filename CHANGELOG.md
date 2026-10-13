@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Settings › Account › Memory server: sync memory to Incord Cloud or to your own server running the Incord server code. Sign-in, the account and cloud sync all go to the server you choose; it can't be changed while sync is on.
+- On Incord Cloud, "Turn on cloud sync" is offered once the account has an active memory plan; until then the page links to the plans.
+- Uninstalling Watchman disconnects your coding agents from memory (hooks, the memory MCP server, rules) with the engine's own `unsetup`, once the bundled engine has it. Your memory is kept.
+
+### Changed
+
+- The sign-in's first two requests (the server's sign-in details and registering Watchman) are made by the app's shell, not the window, so a server other than Incord's can be reached.
+
 ## [1.0.1] - 2026-10-13
 
 ### Fixed

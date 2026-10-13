@@ -8,7 +8,10 @@
 //! `memory_engine/supervisor.rs` (the OS service definition) and
 //! `runtime/engine.rs` `default_origin` (where devices' engine requests go).
 //! Sibling: `scripts/stage-engine.mjs` reads the same file's `build` section
-//! to stage the binary for the installer. The window's own engine address is
+//! to stage the binary for the installer, and writes `windows/engine.nsh` from
+//! its `binary`, `supervisor.windows_task` and `commands.stop` / `commands.unsetup`
+//! for the installer hooks (`windows/hooks.nsh`); `unsetup` is run only there,
+//! so `Commands` here does not read it. The window's own engine address is
 //! still `src/config/engineApi.ts` `ENGINE_ORIGIN` (a build-time setting) and
 //! the CSP in `tauri.conf.json`; both must name the same address.
 

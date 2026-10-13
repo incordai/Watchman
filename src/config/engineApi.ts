@@ -304,6 +304,22 @@ export const CLOUD_ORIGIN: string = (import.meta.env.VITE_CLOUD_ORIGIN || "https
 /** The Incord website, where the browser lands after signing in. Set `VITE_CLOUD_WEB_ORIGIN` to use another. */
 export const CLOUD_WEB_ORIGIN: string = (import.meta.env.VITE_CLOUD_WEB_ORIGIN || "https://incord.ai").replace(/\/$/, "");
 
+/** Pages on the website (joined to its origin, `memoryServer.ts`). */
+export const CLOUD_WEB = {
+  /** Where the browser lands after a sign-in. */
+  dashboard: "/dashboard/",
+  /** Where a memory plan is chosen. */
+  pricing: "/pricing/",
+} as const;
+
+/**
+ * The account's subscription that cloud memory needs (`server/src/memory_route.rs`
+ * refuses sync without it: 402 "cloud memory needs an active memory plan"). The
+ * gateway counts a plan only with this status and a tier
+ * (`server/src/billing/subscribe.rs` `ensure_current`).
+ */
+export const CLOUD_MEMORY_PLAN = { service: "memory", activeStatus: "active" } as const;
+
 /*
  * Every route Watchman calls on the cloud gateway (joined to `CLOUD_ORIGIN`).
  * Signed-in calls carry the OAuth access token as `Authorization: Bearer`.

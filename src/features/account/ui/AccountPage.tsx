@@ -1,4 +1,6 @@
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { useCallback, useEffect, useState } from "react";
+import { CLOUD_WEB } from "../../../config/engineApi";
 import { MEMORY_ENGINE_ORIGIN } from "../../memory/model/memoryEngine";
 import { clearError, reportError } from "../../notifications/model/errorNotices";
 import { errorText, fetchBindings } from "../../team/model/teamEngine";
@@ -42,7 +44,12 @@ import {
   repairEngineHost,
   type EngineHostStatus,
 } from "../model/engineHost";
-import { ApiKeysCard, CloudSignInRow, useCloudSignedIn } from "./CloudAccount";
+import { hasMemoryPlan } from "../model/cloudAuth";
+import { chooseMemoryServer, INCORD_CLOUD, type MemoryServerKind } from "../model/memoryServer";
+import { ApiKeysCard, CloudSignInRow, useCloudOverview, useCloudSignedIn, useMemoryServer } from "./CloudAccount";
+
+/** Where Incord Cloud's memory plans are chosen. */
+const PRICING_URL = `${INCORD_CLOUD.web}${CLOUD_WEB.pricing}`;
 
 type Loaded<T> = { value: T; error: null } | { value: null; error: string } | null;
 
@@ -74,6 +81,11 @@ export function AccountPage() {
   const [stopping, setStopping] = useState(false);
   const [starting, setStarting] = useState(false);
   const signedIn = useCloudSignedIn();
+  const server = useMemoryServer();
+  const overview = useCloudOverview();
+  // Incord Cloud refuses every sync round without the plan, so sync is not
+  // offered until the account shows one. An unread account is not taken as planless.
+  const needsPlan = server.kind === "incord" && overview !== null && !hasMemoryPlan(overview);
 
   const refresh = useCallback(() => {
     void load(
@@ -169,11 +181,13 @@ export function AccountPage() {
     <div className="space-y-8">
       {note ? <Notice tone="ok">{note}</Notice> : null}
 
+      <MemoryServerCard syncOn={status?.linked === true} />
+
       <Card
         title="Incord account"
         description="Cloud sync puts this machine's memory under your Incord account id, so every device reads the same memory. Until it is on, everything stays on this machine."
       >
-        <CloudSignInRow syncOn={status?.linked === true} />
+        <CloudSignInRow syncOn={status?.linked === true} overview={overview} />
         {sync === null ? (
           <Spinner label="Reading sync status…" />
         ) : sync.error !== null ? (
@@ -216,16 +230,22 @@ export function AccountPage() {
               </span>
             }
             description={
-              signedIn
-                ? "This machine's memory stays local until you turn sync on."
-                : "This machine's memory stays local. Sign in above to turn sync on."
+              !signedIn
+                ? "This machine's memory stays local. Sign in above to turn sync on."
+                : needsPlan
+                  ? "Cloud sync on Incord Cloud needs a memory plan, and this account has none. Memory stays on this machine meanwhile."
+                  : "This machine's memory stays local until you turn sync on."
             }
           >
-            {signedIn ? (
+            {!signedIn ? null : needsPlan ? (
+              <button type="button" className={PRIMARY_BUTTON} onClick={() => void openUrl(PRICING_URL)}>
+                See memory plans
+              </button>
+            ) : (
               <button type="button" className={PRIMARY_BUTTON} disabled={starting} onClick={() => void start()}>
                 {starting ? "Turning on…" : "Turn on cloud sync"}
               </button>
-            ) : null}
+            )}
           </Row>
         )}
       </Card>
@@ -286,6 +306,122 @@ export function AccountPage() {
         />
       ) : null}
     </div>
+  );
+}
+
+/**
+ * Settings › Account › Memory server: where cloud sync keeps this machine's
+ * memory — Incord Cloud (a paid memory plan) or a server the owner runs from
+ * the Incord server code. Fixed while sync is on: the engine keeps syncing to
+ * the server it was linked to, so switching here would only mislead.
+ */
+function MemoryServerCard({ syncOn }: { syncOn: boolean }) {
+  const server = useMemoryServer();
+  const [kind, setKind] = useState<MemoryServerKind>(server.kind);
+  const [gateway, setGateway] = useState(server.kind === "own" ? server.gateway : "");
+  const [web, setWeb] = useState(server.kind === "own" ? server.web : "");
+  const [problem, setProblem] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+
+  const choose = (choice: Parameters<typeof chooseMemoryServer>[0]) => {
+    const refused = chooseMemoryServer(choice);
+    setProblem(refused);
+    setSaved(refused === null);
+  };
+
+  const editing = kind === "own" && (server.kind !== "own" || gateway.trim() !== server.gateway || web.trim() !== server.web);
+
+  return (
+    <Card
+      title="Memory server"
+      description="Where cloud sync keeps a copy of this machine's memory for your other devices. Memory always lives on this computer first."
+    >
+      <Block>
+        <div role="radiogroup" aria-label="Memory server" className="flex gap-2">
+          <ModeOption
+            label="Incord Cloud"
+            hint={`Hosted by Incord (${INCORD_CLOUD.gateway}). Needs a paid memory plan.`}
+            selected={kind === "incord"}
+            disabled={syncOn}
+            onSelect={() => {
+              setKind("incord");
+              choose({ kind: "incord" });
+            }}
+          />
+          <ModeOption
+            label="My own server"
+            hint="A server you run from the Incord server code."
+            selected={kind === "own"}
+            disabled={syncOn}
+            onSelect={() => {
+              setKind("own");
+              setSaved(false);
+              setProblem(null);
+            }}
+          />
+        </div>
+      </Block>
+      {kind === "incord" ? (
+        <Row label="Memory plans" description="Cloud sync on Incord Cloud is part of a paid memory plan.">
+          <button type="button" className={SECONDARY_BUTTON} onClick={() => void openUrl(PRICING_URL)}>
+            See plans
+          </button>
+        </Row>
+      ) : (
+        <Block>
+          <form
+            className="space-y-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              choose({ kind: "own", gateway, web });
+            }}
+          >
+            <input
+              aria-label="Server address"
+              value={gateway}
+              disabled={syncOn}
+              onChange={(event) => {
+                setGateway(event.target.value);
+                setSaved(false);
+              }}
+              placeholder="Server address, e.g. https://memory.example.com"
+              className={INPUT}
+            />
+            <input
+              aria-label="Website (optional)"
+              value={web}
+              disabled={syncOn}
+              onChange={(event) => {
+                setWeb(event.target.value);
+                setSaved(false);
+              }}
+              placeholder="Its website, where the browser lands after sign-in (optional)"
+              className={INPUT}
+            />
+            <div className="flex justify-end">
+              <button type="submit" className={PRIMARY_BUTTON} disabled={syncOn || !gateway.trim() || !editing}>
+                Use this server
+              </button>
+            </div>
+          </form>
+        </Block>
+      )}
+      {syncOn ? (
+        <Block>
+          <span className="text-[12px] text-content/55">Stop cloud sync below to change the server.</span>
+        </Block>
+      ) : problem ? (
+        <Block>
+          <span className="text-[12px] text-red-400">{problem}</span>
+        </Block>
+      ) : saved ? (
+        <Block>
+          <span className="text-[12px] text-emerald-400">
+            Using {server.gateway}. Sign in to it below, then turn on cloud sync.
+          </span>
+        </Block>
+      ) : null}
+    </Card>
   );
 }
 
