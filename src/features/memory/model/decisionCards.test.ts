@@ -11,6 +11,7 @@ import {
   togglePick,
 } from "./decisionCards";
 import type { CardQuestion } from "./ownerConsole";
+import { proxyWatches, type ProxyBrief } from "./proxy";
 
 const question = (header: string, multiSelect = false): CardQuestion => ({
   question: `${header}?`,
@@ -43,19 +44,47 @@ describe("the command a card asks about", () => {
 });
 
 describe("whose move it is", () => {
-  it("is the proxy's on a held card it has not reviewed", () => {
-    const card = { source: "forward", proxyReviewed: false, round: 0 };
-    expect(cardMove(card)).toBe("proxy");
-    expect(moveLabel(card)).toBe("Proxy is on it");
+  it("is the proxy's on any card it has not reviewed in a project it watches, a guard card too", () => {
+    for (const source of ["guard", "forward", "audit"]) {
+      const card = { source, proxyReviewed: false, round: 0 };
+      expect(cardMove(card, true)).toBe("proxy");
+      expect(moveLabel(card, true)).toBe("Proxy is on it");
+    }
   });
 
-  it("is the owner's on a guard card at once, and after the proxy escalates", () => {
-    expect(cardMove({ source: "guard", proxyReviewed: false, round: 0 })).toBe("owner");
-    expect(cardMove({ source: "forward", proxyReviewed: true, round: 0 })).toBe("owner");
+  it("is the owner's at once where the proxy does not watch, whatever the kind", () => {
+    expect(cardMove({ source: "forward", proxyReviewed: false, round: 0 }, false)).toBe("owner");
+    expect(moveLabel({ source: "guard", proxyReviewed: false, round: 0 }, false)).toBe("Your call");
+  });
+
+  it("is the owner's after the proxy escalates, and on the proxy's own posts", () => {
+    expect(cardMove({ source: "forward", proxyReviewed: true, round: 0 }, true)).toBe("owner");
+    expect(cardMove({ source: "proxy", proxyReviewed: false, round: 0 }, true)).toBe("owner");
   });
 
   it("names the proxy and agent exchange with its round", () => {
-    expect(moveLabel({ source: "continuation", proxyReviewed: true, round: 2 })).toBe("Proxy ↔ agent · 2/4");
+    expect(moveLabel({ source: "continuation", proxyReviewed: true, round: 2 }, true)).toBe("Proxy ↔ agent · 2/4");
+  });
+});
+
+describe("whether the proxy watches a card's project", () => {
+  const brief = (project: string, paused: boolean | null) => ({ project, paused }) as ProxyBrief;
+
+  it("watches a briefed project by name or folder while it is on", () => {
+    const config = { mode: "recommend", briefs: [brief("Chat", false)] };
+    expect(proxyWatches(config, "D:/Projects/Chat")).toBe(true);
+    expect(proxyWatches(config, "D:\\Projects\\Chat\\")).toBe(true);
+  });
+
+  it("does not watch an unbriefed project, a paused one, an empty one, or anything while off", () => {
+    expect(proxyWatches({ mode: "decide", briefs: [brief("Chat", false)] }, "D:/Projects/ball-game")).toBe(false);
+    expect(proxyWatches({ mode: "decide", briefs: [brief("Chat", true)] }, "D:/Projects/Chat")).toBe(false);
+    expect(proxyWatches({ mode: "decide", briefs: [brief("Chat", false)] }, "  ")).toBe(false);
+    expect(proxyWatches({ mode: "off", briefs: [brief("Chat", false)] }, "D:/Projects/Chat")).toBe(false);
+  });
+
+  it("watches a project on an engine that switches only for every project at once", () => {
+    expect(proxyWatches({ mode: "recommend", briefs: [brief("Chat", null)] }, "D:/Projects/Chat")).toBe(true);
   });
 });
 

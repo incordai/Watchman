@@ -52,8 +52,8 @@ const card = (fields: Record<string, unknown>) =>
     ...fields,
   });
 
-function render(fields: Record<string, unknown>, onDone = vi.fn()) {
-  act(() => root.render(createElement(DecisionCard, { card: card(fields), onDone })));
+function render(fields: Record<string, unknown>, onDone = vi.fn(), proxyWatching = true) {
+  act(() => root.render(createElement(DecisionCard, { card: card(fields), proxyWatching, onDone })));
   return onDone;
 }
 
@@ -149,8 +149,14 @@ describe("a decision card", () => {
     expect(done).toHaveBeenCalledOnce();
   });
 
-  it("says the proxy is on a held card it has not reviewed yet", () => {
+  it("says the proxy is on a card it has not reviewed yet in a project it watches", () => {
     render({ source: "forward", proxy_reviewed: false, proxy_note: "" });
     expect(container.textContent).toContain("Proxy is on it");
+  });
+
+  it("says it is the owner's call at once where the proxy does not watch", () => {
+    render({ source: "forward", proxy_reviewed: false, proxy_note: "" }, vi.fn(), false);
+    expect(container.textContent).toContain("Your call");
+    expect(container.textContent).not.toContain("Proxy is on it");
   });
 });

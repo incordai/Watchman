@@ -6,6 +6,7 @@ import { ENGINE_API } from "../../../../config/engineApi";
 import { MEMORY_ENGINE_ORIGIN } from "../../../memory/model/memoryEngine";
 import { DecisionCard } from "../../../notifications/ui/DecisionCard";
 import { cardMove } from "../../../memory/model/decisionCards";
+import { fetchProxyConfig, proxyWatches, type ProxyConfig } from "../../../memory/model/proxy";
 import {
   applyFinding,
   dismissFinding,
@@ -71,14 +72,16 @@ export function ProxyChat({
 }) {
   const [posts, setPosts] = useState<FeedPost[]>([]);
   const [cards, setCards] = useState<OwnerCard[]>([]);
+  const [proxy, setProxy] = useState<Pick<ProxyConfig, "mode" | "briefs">>({ mode: "off", briefs: [] });
   const [sending, setSending] = useState(false);
   const [mode, setMode] = useState<"prd" | "ask">("prd");
 
   const load = useCallback(() => {
-    Promise.all([fetchProjectFeed(project), fetchPendingCards()])
-      .then(([feed, pending]) => {
+    Promise.all([fetchProjectFeed(project), fetchPendingCards(), fetchProxyConfig()])
+      .then(([feed, pending, config]) => {
         setPosts(feed);
         setCards(pending.filter((card) => projectMatches(project, card.project)));
+        setProxy(config);
         clearError(`proxy:chat:${project}`);
       })
       .catch((reason: unknown) =>
@@ -88,12 +91,15 @@ export function ProxyChat({
   useConsoleRefresh(load);
 
   const blocks = useMemo(() => proxyTranscript(posts), [posts]);
+  const watching = useCallback((card: OwnerCard) => proxyWatches(proxy, card.project), [proxy]);
   const waiting = useMemo(
     () =>
       [...cards].sort(
-        (a, b) => Number(cardMove(a) === "proxy") - Number(cardMove(b) === "proxy") || a.createdAt - b.createdAt,
+        (a, b) =>
+          Number(cardMove(a, watching(a)) === "proxy") - Number(cardMove(b, watching(b)) === "proxy") ||
+          a.createdAt - b.createdAt,
       ),
-    [cards],
+    [cards, watching],
   );
   const question = openQuestion(posts);
   const working = posts.length > 0 && posts[posts.length - 1].kind === "processing";
@@ -135,7 +141,7 @@ export function ProxyChat({
             Waiting on you · {waiting.length}
           </span>
           {waiting.map((card) => (
-            <DecisionCard key={card.token} card={card} onDone={load} />
+            <DecisionCard key={card.token} card={card} proxyWatching={watching(card)} onDone={load} />
           ))}
         </section>
       ) : null}

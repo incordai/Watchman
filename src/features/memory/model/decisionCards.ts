@@ -4,8 +4,8 @@ import type { CardQuestion, OwnerCard } from "./ownerConsole";
  * How a decision card reads: what kind it is, whose move it is, the command it
  * asks about, when it expires, and what a click on the agent's options sends.
  * Ported from the Incord desktop's `DecisionCard.tsx` and `cardAnswer.ts`, and
- * from the engine's `cmdfmt.rs` (the command field) and `owner.rs` (which cards
- * wait for the proxy first). Shown by `notifications/ui/DecisionCard.tsx`.
+ * from the engine's `cmdfmt.rs` (the command field) and `proxy.rs` is_actionable
+ * (which cards the proxy reviews first). Shown by `notifications/ui/DecisionCard.tsx`.
  */
 
 /** What each card source is, in the owner's words (`escalate.rs`, `stop_channel.rs`, …). */
@@ -27,29 +27,30 @@ export function cardKind(card: Pick<OwnerCard, "source" | "questions">): string 
   return KINDS[card.source] ?? (card.source ? card.source.replace(/[-_]/g, " ") : "Decision");
 }
 
-/**
- * Cards the engine holds for the proxy before the owner sees them
- * (`owner.rs` hold-for-proxy: forward, continuation, handoff).
- */
-const HELD_FOR_PROXY = new Set(["forward", "continuation", "handoff"]);
-
 /** The proxy and the agent may go back and forth this many times (`proxy.rs` MAX_REVISE_ROUNDS). */
 export const MAX_ROUNDS = 4;
 
 export type CardMove = "proxy" | "exchange" | "owner";
 
+type MoveFields = Pick<OwnerCard, "source" | "proxyReviewed" | "round">;
+
 /**
- * Whose move it is: the proxy is still deciding a held card; the proxy and the
- * agent are exchanging revisions; or it is the owner's call.
+ * Whose move it is. The proxy reviews every card of a project it watches
+ * (`proxy.ts` proxyWatches, the engine's `is_actionable`), of any kind but its
+ * own posts, so a card there it has not reviewed is still the proxy's; after
+ * review, a revision exchange with the agent is theirs; otherwise it is the
+ * owner's call. A project the proxy does not watch is the owner's at once.
+ * Callers: `notifications/ui/DecisionCard.tsx`, `IncordCardToasts.tsx` and the
+ * proxy chat (`automations/ui/builtin/ConsoleChat.tsx`).
  */
-export function cardMove(card: Pick<OwnerCard, "source" | "proxyReviewed" | "round">): CardMove {
-  if (!card.proxyReviewed && HELD_FOR_PROXY.has(card.source)) return "proxy";
+export function cardMove(card: MoveFields, proxyWatching: boolean): CardMove {
+  if (!card.proxyReviewed && card.source !== "proxy" && proxyWatching) return "proxy";
   if (card.proxyReviewed && card.round > 0) return "exchange";
   return "owner";
 }
 
-export const moveLabel = (card: Pick<OwnerCard, "source" | "proxyReviewed" | "round">): string => {
-  const move = cardMove(card);
+export const moveLabel = (card: MoveFields, proxyWatching: boolean): string => {
+  const move = cardMove(card, proxyWatching);
   if (move === "proxy") return "Proxy is on it";
   if (move === "exchange") return `Proxy ↔ agent · ${card.round}/${MAX_ROUNDS}`;
   return "Your call";

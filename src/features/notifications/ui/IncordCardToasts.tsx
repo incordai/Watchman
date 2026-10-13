@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { LAYER } from "../../../shared/lib/layers";
 import { useNoticeLayer } from "../../../app/mobile/noticeLayer";
@@ -6,12 +6,9 @@ import { ENGINE_API } from "../../../config/engineApi";
 import { MEMORY_ENGINE_ORIGIN, record } from "../../memory/model/memoryEngine";
 import { fetchPendingCards, type OwnerCard } from "../../memory/model/ownerConsole";
 import { cardKind, cardMove } from "../../memory/model/decisionCards";
+import { fetchProxyConfig, proxyWatches, type ProxyConfig } from "../../memory/model/proxy";
 import { raisedByWatchman } from "../../memory/model/proxyReview";
 import { readCardAloud } from "../../voice/model/readAloud";
-import {
-  loadBuiltinSetups,
-  subscribeBuiltinSetups,
-} from "../../automations/model/builtinSetups";
 import { allowsProjectNotification, type NotificationSubject } from "../model/notificationPreferences";
 import { knownNotificationProject } from "../model/notificationProjects";
 import { useProjectNotificationPreferences } from "../hooks/useProjectNotificationPreferences";
@@ -21,8 +18,6 @@ import { DecisionCard } from "./DecisionCard";
 const BACKSTOP_MS = 30_000;
 /** Cards shown at once; the rest are counted beneath them. */
 const SHOWN = 3;
-const hasConsoleSetup = () =>
-  loadBuiltinSetups().some((setup) => setup.kind === "proxy" || setup.kind === "auditor");
 
 /** The project a card or reply belongs to, for the owner's per-project notification switches. */
 function subjectFor(project: string): NotificationSubject | null {
@@ -44,13 +39,15 @@ interface ProxyReply {
  * proxy is still deciding — as full cards anywhere in the app, answered in
  * place (`DecisionCard.tsx`). A card that becomes the owner's call, and the
  * proxy's replies, are announced: an OS banner while Watchman is in the
- * background, a cue otherwise (`announceIncord`). Nothing connects until a
- * Proxy or Auditor has been created here.
+ * background, a cue otherwise (`announceIncord`). Always listening: a guard
+ * card from an agent in a terminal waits on the owner whether or not a Proxy
+ * or Auditor was ever set up on this machine, as the Incord desktop showed it.
+ * Whose move a card is comes from the engine's proxy setup (`proxyWatches`).
  */
 export function IncordCardToasts() {
   useProjectNotificationPreferences();
-  const active = useSyncExternalStore(subscribeBuiltinSetups, hasConsoleSetup, () => false);
   const [cards, setCards] = useState<OwnerCard[]>([]);
+  const [proxy, setProxy] = useState<Pick<ProxyConfig, "mode" | "briefs">>({ mode: "off", briefs: [] });
   const [replies, setReplies] = useState<ProxyReply[]>([]);
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
 
@@ -59,14 +56,14 @@ export function IncordCardToasts() {
       .then(setCards)
       // An unreachable engine leaves the last cards up; the engine's own card says why.
       .catch(() => undefined);
+    fetchProxyConfig()
+      .then(setProxy)
+      // Unread, the last known setup stands; at first that is "no proxy", every card the owner's.
+      .catch(() => undefined);
   }, []);
+  const watching = (card: OwnerCard) => proxyWatches(proxy, card.project);
 
   useEffect(() => {
-    if (!active) {
-      setCards([]);
-      setReplies([]);
-      return;
-    }
     load();
     const supported = typeof EventSource !== "undefined";
     const stream = supported ? new EventSource(`${MEMORY_ENGINE_ORIGIN}${ENGINE_API.owner.stream}`) : null;
@@ -96,7 +93,7 @@ export function IncordCardToasts() {
       bus?.close();
       window.clearInterval(timer);
     };
-  }, [active, load]);
+  }, [load]);
 
   const visible = cards
     .filter((card) => !raisedByWatchman(card.token) && !hidden.has(card.token))
@@ -105,14 +102,21 @@ export function IncordCardToasts() {
       return !subject || allowsProjectNotification(subject);
     })
     // The owner's calls first, then what the proxy is still deciding; oldest first within each.
-    .sort((a, b) => Number(cardMove(a) === "proxy") - Number(cardMove(b) === "proxy") || a.createdAt - b.createdAt);
+    .sort(
+      (a, b) =>
+        Number(cardMove(a, watching(a)) === "proxy") - Number(cardMove(b, watching(b)) === "proxy") ||
+        a.createdAt - b.createdAt,
+    );
   const shown = visible.slice(0, SHOWN);
 
   // A card that becomes the owner's call is announced once, and read aloud once when that is on.
-  const ownerTokens = visible.filter((card) => cardMove(card) !== "proxy").map((card) => card.token).join(",");
+  const ownerTokens = visible
+    .filter((card) => cardMove(card, watching(card)) !== "proxy")
+    .map((card) => card.token)
+    .join(",");
   useEffect(() => {
     for (const card of visible) {
-      if (cardMove(card) === "proxy") continue;
+      if (cardMove(card, watching(card)) === "proxy") continue;
       void announceIncord(
         `card:${card.token}`,
         { title: "Watchman", subtitle: `${cardKind(card)} · decision needed`, body: card.title },
@@ -124,7 +128,7 @@ export function IncordCardToasts() {
 
   // Over the page on the desktop, in the footer's tray on a phone.
   const layer = useNoticeLayer();
-  if (!active || (visible.length === 0 && replies.length === 0) || !layer) return null;
+  if ((visible.length === 0 && replies.length === 0) || !layer) return null;
 
   return createPortal(
     <div
@@ -158,6 +162,7 @@ export function IncordCardToasts() {
         <DecisionCard
           key={card.token}
           card={card}
+          proxyWatching={watching(card)}
           className="pointer-events-auto"
           onDone={() => {
             setHidden((prev) => new Set(prev).add(card.token));

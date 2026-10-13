@@ -208,6 +208,19 @@ export function proxyOnFor(config: Pick<ProxyConfig, "mode" | "briefs">, project
   return config.briefs.find((b) => b.project.trim() === project.trim())?.paused !== true;
 }
 
+/**
+ * Whether the proxy reviews this project's cards before the owner answers
+ * them: it is on, a brief covers the project, and that project is not paused
+ * (`proxy.rs` is_actionable via acting_brief_for; the pass stops when the mode
+ * is off). A card here that it has not reviewed yet is the proxy's move;
+ * anywhere else it is the owner's at once (`decisionCards.ts` cardMove).
+ */
+export function proxyWatches(config: Pick<ProxyConfig, "mode" | "briefs">, project: string): boolean {
+  if (config.mode === "off" || !project.trim()) return false;
+  const brief = config.briefs.find((b) => sameProject(b.project, project));
+  return brief !== undefined && brief.paused !== true;
+}
+
 /** The projects whose proxy is switched off on its own, as the list names them (`proxyProjects`). */
 export const pausedProxyProjects = (config: Pick<ProxyConfig, "briefs">) =>
   config.briefs.filter((b) => b.paused === true).map((b) => b.project.trim());

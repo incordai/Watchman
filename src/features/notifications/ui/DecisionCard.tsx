@@ -48,10 +48,13 @@ const projectName = (project: string) =>
 
 export function DecisionCard({
   card,
+  proxyWatching,
   onDone,
   className = "",
 }: {
   card: OwnerCard;
+  /** The proxy reviews this card's project before the owner (`proxy.ts` proxyWatches). */
+  proxyWatching: boolean;
   /** The card was answered and leaves the queue. */
   onDone: () => void;
   className?: string;
@@ -67,7 +70,7 @@ export function DecisionCard({
 
   const isQuestion = card.questions.length > 0;
   const { command, rest } = splitCommand(card.detail);
-  const move = cardMove(card);
+  const move = cardMove(card, proxyWatching);
   const expiry = expiresIn(card, nowSecs);
   const errorKey = `incord-card:decide:${card.token}`;
 
@@ -134,7 +137,7 @@ export function DecisionCard({
                 : "rounded bg-content/10 px-1.5 py-0.5 text-content/60"
             }
           >
-            {moveLabel(card)}
+            {moveLabel(card, proxyWatching)}
           </span>
           <span className="ml-auto font-normal normal-case tracking-normal text-content/40">
             {[projectName(card.project), age(card.createdAt, nowSecs), expiry].filter(Boolean).join(" · ")}
