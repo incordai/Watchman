@@ -8,6 +8,7 @@ import type {
   ToolPreview,
   TurnMetrics,
 } from "../../../features/sessions/model/session";
+import { linkMemorySession } from "../../../features/sessions/model/session";
 import {
   dropContextWindow,
   markCompacted,
@@ -173,7 +174,15 @@ export function applyHarnessEvent(
         notice: "error",
       });
     case "session.providerBound":
-      return { ...session, providerSessionId: event.providerSessionId };
+      // The agent's own session id joins the session's memory link, so its
+      // record and captured turns stay reachable after a switch of agent.
+      return {
+        ...session,
+        providerSessionId: event.providerSessionId,
+        ...(session.memoryLink
+          ? { memoryLink: linkMemorySession(session.memoryLink, event.providerSessionId) }
+          : {}),
+      };
     case "turn.started": {
       const index = lastMatchingBlock(
         session.blocks,

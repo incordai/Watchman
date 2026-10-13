@@ -63,6 +63,17 @@ export const ENGINE_API = {
    */
   registry: {
     spaces: "/v1/memory/registry/spaces",
+    /*
+     * Code projects (engine `api/projects_api.rs`, `layout/resolve.rs` register):
+     *   POST ← { folder (absolute), name?, attach_to?, new_project? } → one of
+     *        { outcome: "created", project: { id, name, … }, root, checkout_id, note? }
+     *        { outcome: "attached", project_id, root, checkout_id }   (a checkout of a project its git marker names)
+     *        { outcome: "same_root_commit", candidates: [id], root }  (not registered: the owner chooses)
+     *        400 when the folder is missing, relative, the engine's own, or already a root.
+     */
+    projects: "/v1/memory/registry/projects",
+    /** → { binding: { project_id, project_name, checkout_root, … } }, or 404 not_in_project. */
+    resolve: (cwd: string) => `/v1/memory/registry/resolve?cwd=${enc(cwd)}`,
   },
 
   /* Memory: recall, saving turns, and re-filing a conversation. */
@@ -91,6 +102,13 @@ export const ENGINE_API = {
       `/v1/memory/topics/${enc(id)}?cwd=${enc(cwd)}&limit=${limit}`,
     /** → { project, facts: [{ kind, line, … }] } — how to build, run, test and deploy the project. */
     projectFacts: (cwd: string) => `/v1/memory/project/facts?cwd=${enc(cwd)}`,
+    /**
+     * → { session: { agent_session, project, title, entries: [{ category, line, … }] } | null }:
+     * one agent session's record (engine `api/session_api.rs` get_session), by
+     * the agent's own session id. Categories: Pending, State, Decision,
+     * Finding, Done, Touched.
+     */
+    session: (sessionId: string) => `/v1/memory/session?session_id=${enc(sessionId)}`,
   },
 
   /*

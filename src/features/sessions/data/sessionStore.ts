@@ -39,7 +39,7 @@ import type {
   TurnMetrics,
 } from "../model/session";
 
-import { HARNESSES, RUNTIME_MODES } from "../model/session";
+import { HARNESSES, MEMORY_LINK_SESSIONS, RUNTIME_MODES } from "../model/session";
 
 import { restoreOrchestrationProposal } from "../../orchestration/model/orchestrationPlan";
 
@@ -168,7 +168,10 @@ function persistableMeta(
   };
 }
 
-/** An engine project or topic id (`proj-…`, `t-…`): what the engine mints, nothing longer. */
+/**
+ * An engine project, topic or session id (`proj-…`, `t-…`, an agent's session
+ * uuid, `wsession-…`): what the engine mints or files under, nothing longer.
+ */
 const MEMORY_ID = /^[A-Za-z0-9_.-]{1,128}$/;
 /** The most topics a session keeps a link to. */
 export const MEMORY_LINK_TOPICS = 8;
@@ -183,8 +186,14 @@ export function sanitizeMemoryLink(value: unknown): SessionMemoryLink | undefine
         MEMORY_LINK_TOPICS,
       )
     : [];
+  // A link saved before session ids were kept has none.
+  const sessions = Array.isArray(link.sessions)
+    ? [...new Set(link.sessions.filter((s): s is string => typeof s === "string" && MEMORY_ID.test(s)))].slice(
+        -MEMORY_LINK_SESSIONS,
+      )
+    : [];
   const at = typeof link.at === "number" && Number.isFinite(link.at) && link.at > 0 ? Math.floor(link.at) : 0;
-  return { project: link.project, topics, at };
+  return { project: link.project, topics, sessions, at };
 }
 
 export function sanitizeLinkedWorkItem(

@@ -1,5 +1,12 @@
-import { describe, expect, it } from "vitest";
-import { engineProjectFolders, mergeEngineProjects } from "./engineProjects";
+import { describe, expect, it, vi } from "vitest";
+
+const fetchMock = vi.fn();
+vi.stubGlobal("fetch", fetchMock);
+
+import { engineKnowsFolder, engineProjectFolders, mergeEngineProjects, registerEngineProject } from "./engineProjects";
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
 describe("engine projects in the sidebar", () => {
   it("lists each engine project once, by its first folder, merging projects that share a folder", () => {
@@ -31,5 +38,37 @@ describe("engine projects in the sidebar", () => {
     expect(mergeEngineProjects([], ["D:/Betting", "D:/incord-pos"], ["d:\\betting"])).toEqual([
       { path: "D:/incord-pos", openedAt: 0 },
     ]);
+  });
+});
+
+describe("asking the engine about a folder", () => {
+  it("takes the engine's own answer on which project a folder is in", async () => {
+    fetchMock.mockReset().mockResolvedValueOnce(json({ binding: { project_id: "chat-b5vvwm" } }));
+    expect(await engineKnowsFolder("D:/Projects/Chat/incord-memory-service")).toBe(true);
+    expect(String(fetchMock.mock.calls[0][0])).toContain(
+      "/v1/memory/registry/resolve?cwd=D%3A%2FProjects%2FChat%2Fincord-memory-service",
+    );
+    fetchMock.mockResolvedValueOnce(json({ error: "not_in_project: D:/elsewhere — register it" }, 404));
+    expect(await engineKnowsFolder("D:/elsewhere")).toBe(false);
+    // Anything else is the engine failing, not an answer.
+    fetchMock.mockResolvedValueOnce(json({ error: "store locked" }, 500));
+    await expect(engineKnowsFolder("D:/repo")).rejects.toThrow("memory engine answered 500");
+  });
+
+  it("reads each registration outcome the engine answers", async () => {
+    fetchMock
+      .mockReset()
+      .mockResolvedValueOnce(json({ outcome: "created", project: { id: "proj-1", name: "repo" }, root: "D:/repo" }))
+      .mockResolvedValueOnce(json({ outcome: "attached", project_id: "proj-2", root: "D:/repo2", checkout_id: "wt" }))
+      .mockResolvedValueOnce(json({ outcome: "same_root_commit", candidates: ["proj-3", 4], root: "D:/repo3" }))
+      .mockResolvedValueOnce(json({ outcome: "something new" }));
+    expect(await registerEngineProject("D:/repo")).toEqual({ kind: "registered", project: "proj-1", created: true });
+    expect(await registerEngineProject("D:/repo2")).toEqual({ kind: "registered", project: "proj-2", created: false });
+    expect(await registerEngineProject("D:/repo3")).toEqual({ kind: "choose", candidates: ["proj-3"] });
+    await expect(registerEngineProject("D:/repo4")).rejects.toThrow("unknown registration");
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(String(url)).toMatch(/\/v1\/memory\/registry\/projects$/);
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(String(init.body))).toEqual({ folder: "D:/repo" });
   });
 });

@@ -7373,10 +7373,14 @@ function Workspace({
             memoryPrimed.current.get(sessionId) !== current.harness
           ) {
             memoryPrimed.current.set(sessionId, current.harness);
-            const found = await sessionMemory(prompt, current.cwd, current.memoryLink);
+            const found = await sessionMemory(prompt, current);
             if (turnGen.current.get(sessionId) !== gen) return;
             agentMemory = found.text;
             const link = found.link;
+            if (found.notice) {
+              enqueueHarnessEvent(sessionId, { type: "status", text: found.notice });
+              flushHarnessEvents();
+            }
             if (link) {
               setSessions((prev) =>
                 prev.map((session) =>

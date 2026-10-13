@@ -2,21 +2,30 @@ import { ENGINE_API } from "../../../config/engineApi";
 import { saveTurns, type SavedTurn } from "../../chat/model/chatMemory";
 import { fetchEngine, list, record } from "../../memory/model/memoryEngine";
 import { OrchEngineError, orchEngine } from "../../orchestration/engine/orchEngine";
+import { registerEngineProject } from "../../projects/model/engineProjects";
+import { looksLikeProject } from "../../projects/model/recents";
 import { MEMORY_LINK_TOPICS } from "../data/sessionStore";
-import type { Session, SessionMemoryLink } from "./session";
+import { linkMemorySession, type Session, type SessionMemoryLink } from "./session";
 
 /*
  * What a session's agent knows when it starts: the project as Incord
- * remembers it, linked to the session by its project and the topics its work
- * is about (`Session.memoryLink`, saved with the session). Not for the user:
- * it goes to the agent ahead of the first prompt it runs in this Watchman,
- * so a session reopened days later starts from where the work stood.
+ * remembers it, linked to the session by its project, the topics its work is
+ * about and the engine session ids its work was kept under
+ * (`Session.memoryLink`, saved with the session). Not for the user: it goes
+ * to the agent ahead of the first prompt it runs in this Watchman, so a
+ * session reopened days later starts from where the work stood.
  *
  *   - the engine's planner memory for the request (`/v1/orch/plan/context`):
  *     the last saved session, what memory holds on the request and its
  *     topics, the owner's brief, the auditor's open findings, earlier runs;
  *   - every topic the session was linked to before, read in full;
+ *   - the open lines of the session's own records (`/v1/memory/session`):
+ *     what its agents left pending, found true or decided;
  *   - the project's facts (how to build, run, test and deploy it).
+ *
+ * A folder the engine has as no project is registered with it first
+ * (`engineProjects.ts` registerEngineProject), since the engine files
+ * nothing for such a folder and every session in it would start blank.
  *
  * Called by App.tsx's turn (`submitSession`). Siblings reading the same
  * memory for other turns: `orchestrationMemory.ts` (the Orchestrator's lead
@@ -28,6 +37,11 @@ const TOPIC_ITEMS = 6;
 const TOPIC_LINE_CHARS = 300;
 const FACTS_SHOWN = 20;
 const FACT_CHARS = 300;
+/** Lines read per linked session record, and their length. */
+const RECORD_LINES = 12;
+const RECORD_LINE_CHARS = 300;
+/** The record lines an agent should continue from; Done is history and Touched a file list. */
+const RECORD_CATEGORIES = ["Pending", "State", "Decision", "Finding"];
 
 export type SessionMemory = {
   /** The memory, as one block for the agent; empty when memory holds nothing for it. */
@@ -36,6 +50,8 @@ export type SessionMemory = {
   link?: SessionMemoryLink;
   problems: string[];
   notInProject: boolean;
+  /** Said to the user in the session: the folder was registered with memory, or needs their choice to be. */
+  notice?: string;
 };
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -76,37 +92,116 @@ async function factsSection(cwd: string): Promise<string> {
     .join("\n");
 }
 
+/** One linked session's record, as lines: what its agent left open, found true or decided. */
+async function recordSection(id: string): Promise<string> {
+  const body = await engineJson(ENGINE_API.memory.session(id));
+  const lines = list(record(body.session).entries)
+    .map((raw) => {
+      const entry = record(raw);
+      const category = typeof entry.category === "string" ? entry.category : "";
+      const line = typeof entry.line === "string" ? entry.line.replace(/\s+/g, " ").trim() : "";
+      return RECORD_CATEGORIES.includes(category) && line
+        ? `  - [${category.toLowerCase()}] ${line.slice(0, RECORD_LINE_CHARS)}`
+        : "";
+    })
+    .filter(Boolean)
+    .slice(0, RECORD_LINES);
+  return lines.length ? `- ${id}\n${lines.join("\n")}` : "";
+}
+
+const isNotInProject = (error: unknown) =>
+  error instanceof OrchEngineError && error.status === 404 && error.message.includes("not_in_project");
+
 /**
- * The session's memory for `request` in `cwd`, with the topics `previous`
- * linked it to. A part that can't be read is named in `problems` and the
- * rest still go in; a folder in no project has none and is linked to none.
+ * Register `cwd` with the engine after it answered `not_in_project`. Whether
+ * it is now a project, and what to tell the user either way. A folder that is
+ * no project at all (the home folder, a drive) is left alone.
+ */
+async function joinEngineProject(cwd: string): Promise<{ registered: boolean; notice?: string; problem?: string }> {
+  if (!looksLikeProject(cwd)) return { registered: false };
+  try {
+    const outcome = await registerEngineProject(cwd);
+    if (outcome.kind === "registered")
+      return {
+        registered: true,
+        notice: outcome.created
+          ? `This folder is now the project ${outcome.project} in memory, so this session's work is kept there.`
+          : `This folder joined the project ${outcome.project} in memory, as a checkout of it.`,
+      };
+    return {
+      registered: false,
+      notice: `Memory has a project with this folder's git history (${outcome.candidates.join(", ")}) and needs you to say whether this folder is that project or a new one. Until then this session runs without memory.`,
+    };
+  } catch (error) {
+    return { registered: false, problem: `registering this folder with memory: ${messageOf(error)}` };
+  }
+}
+
+/**
+ * The session's memory for `request` in its folder, with the topics and
+ * engine sessions its link already names. A part that can't be read is named
+ * in `problems` and the rest still go in; a folder the engine has as no
+ * project is registered with it first, and one it still has as none (the
+ * user must choose, or registering failed) gets no memory and no link.
  */
 export async function sessionMemory(
   request: string,
-  cwd: string,
-  previous: SessionMemoryLink | undefined,
+  session: Pick<Session, "id" | "cwd" | "harness" | "providerAccountId" | "providerSessionId" | "memoryLink">,
   now: number = Date.now(),
 ): Promise<SessionMemory> {
+  const { cwd } = session;
+  const previous = session.memoryLink;
+  let notice: string | undefined;
   let context: Awaited<ReturnType<typeof orchEngine.planContext>>;
   try {
     context = await orchEngine.planContext({ cwd, request });
   } catch (error) {
-    if (error instanceof OrchEngineError && error.status === 404 && error.message.includes("not_in_project"))
-      return { text: "", problems: [], notInProject: true };
-    return { text: "", problems: [`memory: ${messageOf(error)}`], notInProject: false };
+    if (!isNotInProject(error)) return { text: "", problems: [`memory: ${messageOf(error)}`], notInProject: false };
+    const joined = await joinEngineProject(cwd);
+    notice = joined.notice;
+    // Registered, or refused: asked again either way, since a refusal is also
+    // what a second session starting in the same new folder gets ("already a
+    // root") once the first has registered it. Only an owner's choice to make,
+    // or a folder that is no project, ends here.
+    if (!joined.registered && !joined.problem) return { text: "", problems: [], notInProject: true, notice };
+    try {
+      context = await orchEngine.planContext({ cwd, request });
+    } catch (retry) {
+      return {
+        text: "",
+        problems: [joined.problem ?? `memory: ${messageOf(retry)}`],
+        notInProject: isNotInProject(retry),
+        notice,
+      };
+    }
   }
   const problems = [...context.problems];
   const found = context.sources?.topics?.filter((id) => typeof id === "string" && id) ?? [];
   // A link made under another project (the folder moved) says nothing here.
   const linked = previous?.project === context.project ? previous.topics : [];
   const topics = [...new Set([...linked, ...found])].slice(0, MEMORY_LINK_TOPICS);
+  // The session ids are the session's own wherever its folder is filed: its
+  // agents' records stay its history.
+  let link: SessionMemoryLink = { project: context.project, topics, sessions: previous?.sessions ?? [], at: now };
+  if (!engineCapturesSession(session)) link = linkMemorySession(link, `${SESSION_ID_PREFIX}${session.id}`);
+  link = linkMemorySession(link, session.providerSessionId);
   // The request's own topics are already in the planner memory; the rest are read in full.
   const extra = topics.filter((id) => !found.includes(id));
-  const [linkedTopics, facts] = await Promise.all([
+  // Watchman's own conversation has turns and no record; an agent's id has both.
+  const recorded = link.sessions.filter((id) => !id.startsWith(SESSION_ID_PREFIX));
+  const [linkedTopics, records, facts] = await Promise.all([
     Promise.all(
       extra.map((id) =>
         topicSection(id, cwd).catch((error: unknown) => {
           problems.push(`topic ${id}: ${messageOf(error)}`);
+          return "";
+        }),
+      ),
+    ),
+    Promise.all(
+      recorded.map((id) =>
+        recordSection(id).catch((error: unknown) => {
+          problems.push(`session record ${id}: ${messageOf(error)}`);
           return "";
         }),
       ),
@@ -117,14 +212,18 @@ export async function sessionMemory(
     }),
   ]);
   const topicLines = linkedTopics.filter(Boolean);
+  const recordLines = records.filter(Boolean);
   const text = [
     context.text.trim(),
     topicLines.length ? `## Topics this session is linked to\n${topicLines.join("\n")}` : "",
+    recordLines.length
+      ? `## This session's own records (what its agents left open, found true or decided)\n${recordLines.join("\n")}`
+      : "",
     facts ? `## The project's facts\n${facts}` : "",
   ]
     .filter(Boolean)
     .join("\n\n");
-  return { text, link: { project: context.project, topics, at: now }, problems, notInProject: false };
+  return { text, link, problems, notInProject: false, ...(notice ? { notice } : {}) };
 }
 
 /** A Watchman session's turns in memory are the conversation `wsession-<session id>`. */

@@ -1325,3 +1325,29 @@ describe("subagent steps", () => {
     expect(session.blocks[0].agentRun?.steps).toHaveLength(1);
   });
 });
+
+describe("an agent binding its own session id", () => {
+  it("links the id to the session's memory, so a later agent's start can reach its record", () => {
+    let session: Session = {
+      ...newSession("claude", "/repo"),
+      memoryLink: { project: "proj-w", topics: ["t-1"], sessions: ["wsession-s1"], at: 1 },
+    };
+    session = applyHarnessEvent(session, { type: "session.providerBound", providerSessionId: "claude-1" });
+    expect(session.providerSessionId).toBe("claude-1");
+    expect(session.memoryLink?.sessions).toEqual(["wsession-s1", "claude-1"]);
+    // A switch to another agent keeps the first agent's id beside the new one.
+    session = applyHarnessEvent(session, { type: "session.providerBound", providerSessionId: "codex-2" });
+    expect(session.memoryLink?.sessions).toEqual(["wsession-s1", "claude-1", "codex-2"]);
+    session.blocks = [{ id: "u1", role: "user", text: "go" }];
+    expect(sanitizeSessionForPersist(session).memoryLink?.sessions).toEqual(["wsession-s1", "claude-1", "codex-2"]);
+  });
+
+  it("makes no link for a session that has none", () => {
+    const session = applyHarnessEvent(newSession("claude", "/repo"), {
+      type: "session.providerBound",
+      providerSessionId: "claude-1",
+    });
+    expect(session.providerSessionId).toBe("claude-1");
+    expect(session.memoryLink).toBeUndefined();
+  });
+});

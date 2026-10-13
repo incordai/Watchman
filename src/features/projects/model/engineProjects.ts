@@ -1,6 +1,5 @@
 import { ENGINE_API } from "../../../config/engineApi";
-import { pathKey } from "../../../shared/lib/paths";
-import { engineJson, list, record } from "../../memory/model/memoryEngine";
+import { engineJson, fetchEngine, list, record } from "../../memory/model/memoryEngine";
 import { looksLikeProject, normalizeProjectPath, sameProjectPath, type RecentProject } from "./recents";
 
 /*
@@ -73,22 +72,59 @@ function cacheEngineFolders(folders: readonly string[]) {
 }
 
 /**
- * Whether `cwd` lies in a project the engine knows: one of a project's
- * folders, or a folder under one. The engine refuses everything else
- * (`not_in_project`, topics' "unknown scope") and files nothing under
+ * Whether `cwd` lies in a project the engine knows, by the engine's own rule
+ * (`GET /v1/memory/registry/resolve`: the deepest registered root, a git
+ * checkout's marker, case-insensitive paths), never a copy of it here. The
+ * engine refuses everything else (`not_in_project`) and files nothing under
  * `personal` for it, so a folder outside every project has no memory at all.
  * Asked by `engineProposal.ts` plansWithEngine before the engine plans.
  */
 export async function engineKnowsFolder(cwd: string): Promise<boolean> {
-  const body = record(await engineJson(ENGINE_API.settings.projects));
-  const key = pathKey(cwd);
-  return list(record(body.settings).projects).some((raw) =>
-    list(record(raw).folders).some((folder) => {
-      if (typeof folder !== "string" || !folder.trim()) return false;
-      const root = pathKey(folder);
-      return key === root || key.startsWith(root.endsWith("/") ? root : `${root}/`);
-    }),
-  );
+  const response = await fetchEngine(ENGINE_API.registry.resolve(cwd));
+  if (response.ok) return true;
+  const said = await response.text().catch(() => "");
+  if (response.status === 404 && said.includes("not_in_project")) return false;
+  throw new Error(`memory engine answered ${response.status}${said ? `: ${said.slice(0, 300)}` : ""}`);
+}
+
+/** What registering a folder with the engine came to. */
+export type EngineRegistration =
+  /** The folder is a project's root now: a new project, or a checkout of one. */
+  | { kind: "registered"; project: string; created: boolean }
+  /**
+   * Not registered: a registered project shares the folder's git history (its
+   * root commit). Whether it is that project or a new one is the owner's call,
+   * so nothing is chosen for them.
+   */
+  | { kind: "choose"; candidates: string[] };
+
+/**
+ * Make `folder` a project of the engine's (`POST /v1/memory/registry/projects`,
+ * what `incord project add` does), so what its sessions do is filed under it
+ * and not refused. Called by `sessionMemory.ts` when the engine answers
+ * `not_in_project` for a session's folder. The engine names the project after
+ * the folder and, for a git checkout, writes its id into the repository's git
+ * folder so a second checkout of it joins the same project.
+ */
+export async function registerEngineProject(folder: string): Promise<EngineRegistration> {
+  const body = record(await engineJson(ENGINE_API.registry.projects, { json: { folder } }));
+  switch (body.outcome) {
+    case "created": {
+      const id = record(body.project).id;
+      if (typeof id === "string" && id) return { kind: "registered", project: id, created: true };
+      break;
+    }
+    case "attached":
+      if (typeof body.project_id === "string" && body.project_id)
+        return { kind: "registered", project: body.project_id, created: false };
+      break;
+    case "same_root_commit":
+      return {
+        kind: "choose",
+        candidates: list(body.candidates).filter((id): id is string => typeof id === "string" && id !== ""),
+      };
+  }
+  throw new Error(`the memory engine answered an unknown registration: ${JSON.stringify(body).slice(0, 200)}`);
 }
 
 /** The engine's project folders, kept for the next start. */

@@ -393,16 +393,40 @@ export type LinkedWorkItem = {
 
 /**
  * A session's link to Incord memory (`sessionMemory.ts`): the project memory
- * files it under, by the id the engine minted, and the topics its work is
- * about. Read when the session's agent starts, so it begins from what memory
- * holds; saved with the session.
+ * files it under, by the id the engine minted, the topics its work is about,
+ * and the engine session ids its work was kept under. Read when the session's
+ * agent starts, so it begins from what memory holds; saved with the session
+ * (`sessionStore.ts` sanitizeMemoryLink, SQLite `memory_link_json`).
  */
 export type SessionMemoryLink = {
   project: string;
   topics: string[];
+  /**
+   * The ids memory knows this session's work by, oldest first: each agent's
+   * own session id it ran under (Claude's is the conversation the engine
+   * captures and the session record its hooks write; a switch to another
+   * agent adds that agent's), and `wsession-<id>`, the conversation Watchman
+   * saves its turns to when the engine captures none itself.
+   */
+  sessions: string[];
   /** When memory was last read for this session, ms. */
   at: number;
 };
+
+/** The most engine session ids a session keeps a link to; the oldest go first. */
+export const MEMORY_LINK_SESSIONS = 8;
+
+/**
+ * `link` with `id` among its sessions, kept last as the newest. Called when a
+ * session's agent binds its own session id (`apply.ts` session.providerBound)
+ * and when memory is read for it (`sessionMemory.ts`).
+ */
+export function linkMemorySession(link: SessionMemoryLink, id: string | undefined): SessionMemoryLink {
+  const trimmed = id?.trim();
+  if (!trimmed || link.sessions[link.sessions.length - 1] === trimmed) return link;
+  const sessions = [...link.sessions.filter((known) => known !== trimmed), trimmed].slice(-MEMORY_LINK_SESSIONS);
+  return { ...link, sessions };
+}
 
 export const RUNTIME_MODES: RuntimeMode[] = [
   "supervised",
