@@ -1,73 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { importLinkKey, open as openSealed, seal as sealRaw, type LinkKey } from "./seal";
-import { RelayClient, type LinkChannel, type SocketLike } from "./relayClient";
-
-const enc = new TextEncoder();
-const dec = new TextDecoder();
-
-/** A socket the test drives as the relay. */
-class FakeSocket implements SocketLike {
-  readyState = 0;
-  sent: Record<string, unknown>[] = [];
-  closedWith: { code?: number; reason?: string } | null = null;
-  onopen: ((event: unknown) => void) | null = null;
-  onmessage: ((event: { data: unknown }) => void) | null = null;
-  onclose: ((event: { code: number; reason: string }) => void) | null = null;
-  onerror: ((event: unknown) => void) | null = null;
-  constructor(readonly url: string) {}
-  send(data: string) {
-    this.sent.push(JSON.parse(data));
-  }
-  close(code?: number, reason?: string) {
-    this.closedWith = { code, reason };
-    this.readyState = 3;
-  }
-  // The relay's side.
-  accept() {
-    this.readyState = 1;
-    this.onopen?.({});
-  }
-  frame(value: Record<string, unknown>) {
-    this.onmessage?.({ data: JSON.stringify(value) });
-  }
-  drop(reason = "network", code = 1006) {
-    this.readyState = 3;
-    this.onclose?.({ code, reason });
-  }
-}
+import type { LinkChannel } from "./relayClient";
+import { engineSays, setupRelay as setup, waitForSent } from "./testing/fakeRelay";
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
-
-async function setup() {
-  const sockets: FakeSocket[] = [];
-  const key = await importLinkKey(globalThis.crypto.getRandomValues(new Uint8Array(32)));
-  const client = new RelayClient({
-    url: "wss://relay.test/v1/link/u/acct/phone",
-    deviceToken: "dev-token",
-    connect: (url) => {
-      const socket = new FakeSocket(url);
-      sockets.push(socket);
-      return socket;
-    },
-    timing: { pingMs: 30_000, deadMs: 90_000, backoffMinMs: 1_000, backoffMaxMs: 30_000 },
-    random: () => 1,
-  });
-  return { client, sockets, key };
-}
-
-/** The engine's reply to the phone: sealed `{v, sid, dir:"e2p", seq, ...}`. */
-const engineSays = (key: LinkKey, sid: string, seq: number, message: Record<string, unknown>) =>
-  sealRaw(key, enc.encode(JSON.stringify({ v: 1, sid, dir: "e2p", seq, ...message })));
-
-const lastData = async (socket: FakeSocket, key: LinkKey) => {
-  // Sealing is async WebCrypto: wait for the frame rather than for one tick.
-  const frame = await vi.waitFor(() => {
-    const found = [...socket.sent].reverse().find((f) => f.t === "data");
-    if (!found) throw new Error("no data frame sent yet");
-    return found;
-  });
-  return JSON.parse(dec.decode(await openSealed(key, String(frame.b))));
-};
 
 async function openSession() {
   const { client, sockets, key } = await setup();
@@ -94,10 +29,9 @@ describe("the phone's relay socket", () => {
   it("carries a sealed request to the engine and resolves with its sealed answer", async () => {
     const { socket, key, channel } = await openSession();
     const answer = channel.request({ k: "req", target: "desktop", method: "notes.list", params: {} });
-    await flush();
-    const sent = await lastData(socket, key);
-    expect([sent.sid, sent.dir, sent.seq, sent.method]).toEqual(["s1", "p2e", 1, "notes.list"]);
-    socket.frame({ t: "data", sid: "s1", b: await engineSays(key, "s1", 1, { k: "res", id: sent.id, ok: true, result: ["n1"] }) });
+    const [sent] = await waitForSent(socket, key, "s1", 1);
+    expect([sent!.sid, sent!.dir, sent!.seq, sent!.method]).toEqual(["s1", "p2e", 1, "notes.list"]);
+    socket.frame({ t: "data", sid: "s1", b: await engineSays(key, "s1", 1, { k: "res", id: sent!.id, ok: true, result: ["n1"] }) });
     expect((await answer).result).toEqual(["n1"]);
   });
 

@@ -88,6 +88,9 @@ export interface RelayOptions {
 
 type Pending = { resolve: (value: Assembled) => void; reject: (reason: unknown) => void };
 
+/** A request before it is numbered: each request shape without its `id`. */
+export type OutgoingRequest = Extract<Message, { k: "req" }> extends infer R ? (R extends unknown ? Omit<R, "id"> : never) : never;
+
 /** One open, sealed session to an engine: requests in, responses and events out. */
 export class LinkChannel {
   private readonly pending = new Map<string, Pending>();
@@ -106,7 +109,7 @@ export class LinkChannel {
   }
 
   /** Sends one request and resolves with its whole response. */
-  async request(message: Omit<Extract<Message, { k: "req" }>, "id">): Promise<Assembled> {
+  async request(message: OutgoingRequest): Promise<Assembled> {
     const id = `p${++this.nextId}`;
     const answer = new Promise<Assembled>((resolve, reject) => this.pending.set(id, { resolve, reject }));
     try {
@@ -166,6 +169,11 @@ export class RelayClient {
 
   get current(): LinkState {
     return this.state;
+  }
+
+  /** The open session, or null while none is. */
+  get openChannel(): LinkChannel | null {
+    return this.channel;
   }
 
   onState(listener: (state: LinkState) => void): () => void {
