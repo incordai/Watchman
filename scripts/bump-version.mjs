@@ -29,15 +29,16 @@ replaceFirst(
 // The lockfile carries the version twice: once at the top and once on the
 // root package. Missing them left npm's lockfile claiming 0.1.0 sixteen
 // releases later. The second pattern is anchored on `packages` because the
-// top-level object repeats the same name/version pair.
+// top-level object repeats the same name/version pair. Line ends may be CRLF:
+// a Windows checkout converts them, and `\n` alone would match nothing there.
 replaceFirst(
   join(root, "package-lock.json"),
-  /^(\{\n\s*"name": "watchman-desktop",\n\s*"version": ")[^"]+(")/,
+  /^(\{\r?\n\s*"name": "watchman-desktop",\r?\n\s*"version": ")[^"]+(")/,
   `$1${version}$2`,
 );
 replaceFirst(
   join(root, "package-lock.json"),
-  /("packages": \{\n\s*"": \{\n\s*"name": "watchman-desktop",\n\s*"version": ")[^"]+(")/,
+  /("packages": \{\r?\n\s*"": \{\r?\n\s*"name": "watchman-desktop",\r?\n\s*"version": ")[^"]+(")/,
   `$1${version}$2`,
 );
 replaceFirst(
@@ -52,7 +53,7 @@ replaceFirst(
 );
 replaceFirst(
   join(root, "Cargo.lock"),
-  /(name = "watchman"\nversion = ")[^"]+(")/,
+  /(name = "watchman"\r?\nversion = ")[^"]+(")/,
   `$1${version}$2`,
 );
 

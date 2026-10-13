@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-10-13
+
+### Added
+
+- Watchman installs the Incord memory engine with itself and keeps it running in the background, even when Watchman is closed. It takes over from the Incord Memory app, connects your coding agents to memory, and shows the engine's state, with a Repair button, in Settings › Account.
+- Every session is linked to its project, topics and earlier sessions in memory, and its agent starts from them. A folder memory has no project for becomes its own project.
+- Plan mode plans from the project's memory and keeps an approved plan there.
+- The Orchestrator plans from memory, can be run by the memory engine, and resumes a run cut off mid-flight.
+- Worktrees: every new agent gets its own, shown live in the rail with the files it edits; merge or discard one from its card, and finished ones are removed.
+- Phone and web: use the desktop from a phone on your network, with per-device access, notifications, sessions, terminal, notes and the memory engine.
+- A command-line tool (`watchman-cli`) and `watchman serve`, so other programs and devices can drive Watchman.
+- Voice reads replies, approval requests and Chat answers aloud.
+- Terminal agents: run other agent CLIs in a tab. Terminals keep what they showed across a restart.
+- Watchman Browser, with a design mode that sends a picked element to chat.
+- Cost per turn and per session where the provider reports it, remaining usage in provider meters, and a subscription or API key for every provider account.
+- Updates for Watchman come from incord.ai.
+
+### Fixed
+
+- Compaction keeps the verified work and drops tool output; context usage is reported correctly across compaction and subagent windows.
+- Many fixes to scrolling, diffs, markdown, the explorer and worktree navigation, plus launch fixes on Windows, macOS 12 and ARM64 Linux.
+
 ## [0.4.2] - 2026-09-28
 
 ### Fixed
