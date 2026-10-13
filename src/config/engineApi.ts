@@ -310,6 +310,26 @@ export const CLOUD_ORIGIN: string = (import.meta.env.VITE_CLOUD_ORIGIN || "https
 /** The Incord website, where the browser lands after signing in. Set `VITE_CLOUD_WEB_ORIGIN` to use another. */
 export const CLOUD_WEB_ORIGIN: string = (import.meta.env.VITE_CLOUD_WEB_ORIGIN || "https://incord.ai").replace(/\/$/, "");
 
+/**
+ * Incord Cloud's owner console: the page a phone opens to answer decision
+ * cards, where the pairing code from Settings › Account › Your phone is typed
+ * (the engine's `assets/owner/owner.html`, served at this domain; `router.rs`
+ * lists it as an allowed host). Set `VITE_OWNER_CONSOLE_ORIGIN` to use another.
+ */
+export const OWNER_CONSOLE_ORIGIN: string = (import.meta.env.VITE_OWNER_CONSOLE_ORIGIN || "https://watchman.incord.ai").replace(
+  /\/$/,
+  "",
+);
+
+/**
+ * A phone pairing code (`POST /v1/memory/teams/{scope}/owner-invites`, the
+ * gateway caps it at 5 uses and 24 h): two uses because on iOS the browser and
+ * the same site added to the home screen sign in separately, one hour because
+ * it is typed into a phone in hand, never parked in a chat. As the Incord
+ * desktop's `RelayDevice.tsx` minted it.
+ */
+export const PHONE_PAIRING = { uses: 2, ttlHours: 1 } as const;
+
 /** Pages on the website (joined to its origin, `memoryServer.ts`). */
 export const CLOUD_WEB = {
   /** Where the browser lands after a sign-in. */

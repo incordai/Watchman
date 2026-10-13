@@ -47,6 +47,7 @@ import {
 import { hasMemoryPlan } from "../model/cloudAuth";
 import { chooseMemoryServer, INCORD_CLOUD, type MemoryServerKind } from "../model/memoryServer";
 import { ApiKeysCard, CloudSignInRow, useCloudOverview, useCloudSignedIn, useMemoryServer } from "./CloudAccount";
+import { PhonePairingCard } from "./PhonePairing";
 
 /** Where Incord Cloud's memory plans are chosen. */
 const PRICING_URL = `${INCORD_CLOUD.web}${CLOUD_WEB.pricing}`;
@@ -249,6 +250,8 @@ export function AccountPage() {
           </Row>
         )}
       </Card>
+
+      <PhonePairingCard linked={status?.linked === true} />
 
       <ApiKeysCard />
 
