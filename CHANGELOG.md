@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-10-13
+
+### Fixed
+
+- Agent CLI updates are offered only from Incord's own packages, and Update installs exactly the version we published. Nothing is offered until we publish one.
+- The sidebar no longer says "Couldn't read the engine's projects" when Watchman opens while it is starting the memory engine; the project list and the Orchestrator's recovery wait until the engine is up.
+
 ## [1.0.0] - 2026-10-13
 
 ### Added
