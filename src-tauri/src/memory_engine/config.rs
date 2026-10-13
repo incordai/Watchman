@@ -60,6 +60,7 @@ pub struct Supervisor {
     pub windows_hidden_launcher: String,
     pub windows_task_xml: String,
     pub windows_repeat: String,
+    pub windows_repeat_from: String,
     pub windows_restart_count: u32,
     pub macos_label: String,
     pub macos_plist: String,
@@ -121,6 +122,9 @@ pub struct ResolvedSupervisor {
     pub windows_hidden_launcher: PathBuf,
     pub windows_task_xml: PathBuf,
     pub windows_repeat: String,
+    /// When the task's clock repeat counts from (a local date-time, any time in
+    /// the past): Windows schedules every `windows_repeat` after it.
+    pub windows_repeat_from: String,
     pub windows_restart_count: u32,
     pub macos_label: String,
     pub macos_plist: PathBuf,
@@ -266,6 +270,7 @@ fn resolve(raw: Raw, machine: &Machine) -> EngineConfig {
             windows_hidden_launcher: path(&s.windows_hidden_launcher),
             windows_task_xml: path(&s.windows_task_xml),
             windows_repeat: s.windows_repeat.clone(),
+            windows_repeat_from: s.windows_repeat_from.clone(),
             windows_restart_count: s.windows_restart_count,
             macos_label: text(&s.macos_label),
             macos_plist: path(&s.macos_plist),

@@ -108,6 +108,37 @@ fn the_task_restarts_the_engine_while_the_user_is_logged_on() {
     assert!(xml.contains(&cfg.supervisor.windows_hidden_launcher.display().to_string()));
 }
 
+/// A log-on trigger's repeat runs only after a log-on, so a task created
+/// mid-session or disabled and enabled by an install had no next run and a
+/// crashed engine stayed down (2026-10-13). The clock trigger repeats from a
+/// fixed start whatever the log-on history.
+#[test]
+fn the_task_also_repeats_on_the_clock_so_a_crash_is_restarted_without_a_log_on() {
+    let home = TestDir::new("supervisor");
+    let cfg = cfg_in(&home, None);
+    let xml = windows_task_xml(&cfg, "HOST\\ada");
+    let clock = xml
+        .split("<TimeTrigger>")
+        .nth(1)
+        .and_then(|rest| rest.split("</TimeTrigger>").next())
+        .unwrap_or_else(|| panic!("no clock trigger in the task: {xml}"));
+    assert!(
+        clock.contains(&format!(
+            "<StartBoundary>{}</StartBoundary>",
+            cfg.supervisor.windows_repeat_from
+        )),
+        "{clock}"
+    );
+    assert!(
+        clock.contains(&format!(
+            "<Interval>{}</Interval>",
+            cfg.supervisor.windows_repeat
+        )),
+        "{clock}"
+    );
+    assert!(clock.contains("<Enabled>true</Enabled>"), "{clock}");
+}
+
 #[test]
 fn names_in_the_task_are_escaped() {
     let home = TestDir::new("supervisor");

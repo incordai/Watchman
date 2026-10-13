@@ -79,13 +79,22 @@ fn xml_escape(s: &str) -> String {
         .replace('\'', "&apos;")
 }
 
-/// The task: at `user`'s log-on, then again every `windows_repeat` while they
-/// stay logged on, run the hidden launcher. One run at a time; a failed run is
-/// retried. As the user, with their own rights (no elevation).
+/// The task: at `user`'s log-on, and on the clock every `windows_repeat`, run
+/// the hidden launcher, which starts the engine only when none is serving. One
+/// run at a time; a failed run is retried. As the user, with their own rights
+/// (no elevation).
+///
+/// TWO TRIGGERS, because a log-on trigger's repeat runs only after a log-on:
+/// a task created mid-session (Watchman's first launch) or disabled and enabled
+/// again (every install, `windows/hooks.nsh`) had no next run until the user
+/// next logged on, so an engine that crashed stayed down — seen 2026-10-13 after
+/// the 1.0.2 install. The clock trigger repeats from `windows_repeat_from`
+/// whatever the log-on history; the log-on trigger starts the engine at once.
 pub fn windows_task_xml(cfg: &EngineConfig, user: &str) -> String {
     let s = &cfg.supervisor;
     let user = xml_escape(user);
     let repeat = xml_escape(&s.windows_repeat);
+    let repeat_from = xml_escape(&s.windows_repeat_from);
     let vbs = xml_escape(&s.windows_hidden_launcher.display().to_string());
     let name = xml_escape(&s.windows_task);
     let count = s.windows_restart_count;
@@ -105,6 +114,14 @@ pub fn windows_task_xml(cfg: &EngineConfig, user: &str) -> String {
         <StopAtDurationEnd>false</StopAtDurationEnd>
       </Repetition>
     </LogonTrigger>
+    <TimeTrigger>
+      <Enabled>true</Enabled>
+      <StartBoundary>{repeat_from}</StartBoundary>
+      <Repetition>
+        <Interval>{repeat}</Interval>
+        <StopAtDurationEnd>false</StopAtDurationEnd>
+      </Repetition>
+    </TimeTrigger>
   </Triggers>
   <Principals>
     <Principal id="Author">

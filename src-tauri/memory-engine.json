@@ -61,6 +61,7 @@
     "windows_hidden_launcher": "{incord_home}/start-memory.vbs",
     "windows_task_xml": "{incord_home}/incord-memory-task.xml",
     "windows_repeat": "PT1M",
+    "windows_repeat_from": "2026-01-01T00:00:00",
     "windows_restart_count": 3,
     "macos_label": "ai.incord.memory",
     "macos_plist": "{home}/Library/LaunchAgents/ai.incord.memory.plist",
