@@ -1,11 +1,12 @@
 {
-  "$comment": "The Incord memory engine Watchman ships and supervises. Every value the install, start, stop and staging steps use lives here; the code holds none of its own (src-tauri/src/memory_engine/config.rs reads it at run time, scripts/stage-engine.mjs at build time). An installed Watchman also reads memory-engine.json in its app config folder and lays it over this file, key by key. Placeholders: {home} the user's home folder; {incord_home} INCORD_HOME, else the value below; {agent_config_dir} CLAUDE_CONFIG_DIR, else the value below; {user} the OS account; {address} the address below; {stop_wait_secs} timeouts.stop_wait_secs.",
+  "$comment": "The Incord memory engine Watchman ships and supervises. Every value the install, start, stop and staging steps use lives here; the code holds none of its own (src-tauri/src/memory_engine/config.rs reads it at run time, scripts/stage-engine.mjs at build time). An installed Watchman also reads memory-engine.json in its app config folder and lays it over this file, key by key. Placeholders: {home} the user's home folder; {incord_home} INCORD_HOME, else the value below; {agent_config_dir} CLAUDE_CONFIG_DIR, else the value below; {user} the OS account; {address} the address below; {log_file} the engine's own log below (it writes it itself, from MEMORY_LOG_PATH); {stop_wait_secs} timeouts.stop_wait_secs. console_log takes what the engine prints, which is only a crash's output.",
   "binary": "incord-memory-service",
   "address": "127.0.0.1:9180",
   "health_path": "/v1/memory/health",
   "incord_home": "{home}/.incord",
   "agent_config_dir": "{home}/.claude",
-  "log_file": "{incord_home}/engine-service.log",
+  "log_file": "{incord_home}/incord-memory-service.log",
+  "console_log": "{incord_home}/engine-service.log",
   "log_roll_bytes": 52428800,
   "stamp_file": "{incord_home}/watchman-engine.json",
   "timeouts": {
@@ -44,7 +45,8 @@
     "MEMORY_EMBED_THREADS": "4",
     "MEMORY_WATCHMAN_INTERVAL_SECS": "120",
     "MEMORY_TRANSCRIPTS_DIR": "{agent_config_dir}/projects",
-    "CLAUDE_CONFIG_DIR": "{agent_config_dir}"
+    "CLAUDE_CONFIG_DIR": "{agent_config_dir}",
+    "MEMORY_LOG_PATH": "{log_file}"
   },
   "commands": {
     "serve": ["serve"],

@@ -32,8 +32,10 @@ fn batch_value(v: &str) -> Result<String, String> {
 }
 
 /// The batch file the task runs: the environment, a guard that leaves an
-/// engine already serving alone, the log rolled past its limit, then the
-/// engine in the background with its output appended to the log.
+/// engine already serving alone, the console log rolled past its limit, then
+/// the engine in the background with what it prints appended to the console
+/// log. The engine writes its own log itself (`MEMORY_LOG_PATH`, from
+/// `log_file`); what it prints is only a crash's output.
 ///
 /// The guard asks for a process of the engine's image whose command line
 /// carries `serve`: every agent hook runs the same file (`<exe> hook …`), so
@@ -51,7 +53,7 @@ pub fn windows_launcher(cfg: &EngineConfig, engine: &Path) -> Result<String, Str
     script.push_str(&format!(
         "powershell -NoProfile -NonInteractive -Command \"if (Get-CimInstance Win32_Process -Filter 'Name=''{image}''' | Where-Object {{ $_.CommandLine -match '\\s{first}(\\s|$)' }}) {{ exit 0 }} else {{ exit 1 }}\" >nul 2>&1 && exit /b 0\r\n"
     ));
-    let log = batch_value(&cfg.log_file.display().to_string())?;
+    let log = batch_value(&cfg.console_log.display().to_string())?;
     script.push_str(&format!(
         "for %%A in (\"{log}\") do if exist \"{log}\" if %%~zA GTR {} move /Y \"{log}\" \"{log}.1\" >nul 2>&1\r\n",
         cfg.log_roll_bytes
@@ -158,7 +160,7 @@ pub fn macos_plist(cfg: &EngineConfig, engine: &Path) -> String {
         .iter()
         .map(|(k, v)| format!("    <key>{}</key><string>{}</string>\n", esc(k), esc(v)))
         .collect();
-    let log = esc(&cfg.log_file.display().to_string());
+    let log = esc(&cfg.console_log.display().to_string());
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

@@ -322,8 +322,11 @@ fn an_engine_that_never_answers_is_an_error_naming_its_log_and_not_stamped() {
         ["register", "install", "start_supervised", "wait_up"]
     );
     assert_eq!(status.stage, Stage::Error);
+    // It names the log the engine itself writes, the one with the reason.
     assert!(
-        status.message.contains("engine-service.log"),
+        status
+            .message
+            .contains(&cfg().log_file.display().to_string()),
         "{}",
         status.message
     );

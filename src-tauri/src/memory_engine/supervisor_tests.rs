@@ -53,14 +53,20 @@ fn the_launcher_sets_every_engine_setting_and_guards_a_running_engine() {
         "{script}"
     );
     assert!(script.contains("\\sserve(\\s|$)"), "{script}");
-    // It runs `serve` with its output appended to the log, after the guard.
+    // It runs `serve` with what it prints appended to the console log, after
+    // the guard; the engine's own log is the one MEMORY_LOG_PATH names.
     let start = script.find("start \"\" /b").expect("a start line");
     assert!(script.find("Get-CimInstance").unwrap() < start);
     assert!(script[start..].contains(&format!(
         "\"{}\" serve >> \"{}\"",
         engine.display(),
+        cfg.console_log.display()
+    )));
+    assert!(script.contains(&format!(
+        "set \"MEMORY_LOG_PATH={}\"",
         cfg.log_file.display()
     )));
+    assert_ne!(cfg.log_file, cfg.console_log, "two writers on one file");
     assert!(script.contains(&format!("GTR {}", cfg.log_roll_bytes)));
 }
 

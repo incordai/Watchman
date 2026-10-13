@@ -305,7 +305,7 @@ impl Ops for SystemOps<'_> {
                 .open(path)
                 .map_err(|e| format!("{}: {e}", path.display()))
         };
-        let out = log(&self.cfg.log_file)?;
+        let out = log(&self.cfg.console_log)?;
         let err = out.try_clone().map_err(|e| e.to_string())?;
         let mut cmd = self.command(&self.cfg.commands.serve);
         cmd.stdin(Stdio::null()).stdout(out).stderr(err);

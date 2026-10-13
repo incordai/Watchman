@@ -74,6 +74,7 @@ struct Raw {
     incord_home: String,
     agent_config_dir: String,
     log_file: String,
+    console_log: String,
     log_roll_bytes: u64,
     stamp_file: String,
     timeouts: Timeouts,
@@ -92,7 +93,13 @@ pub struct EngineConfig {
     pub address: String,
     pub health_path: String,
     pub incord_home: PathBuf,
+    /// The engine's own log: it writes it itself, where `MEMORY_LOG_PATH`
+    /// (set from this) says. The file to read when something went wrong.
     pub log_file: PathBuf,
+    /// What the engine prints, which the starters capture: only a crash's
+    /// output, since everything else goes to `log_file`.
+    pub console_log: PathBuf,
+    /// The size past which the launcher rolls `console_log`.
     pub log_roll_bytes: u64,
     /// Watchman's record of the engine it last handed the supervisor.
     pub stamp_file: PathBuf,
@@ -212,12 +219,18 @@ fn resolve(raw: Raw, machine: &Machine) -> EngineConfig {
         .clone()
         .unwrap_or_else(|| base(&raw.agent_config_dir));
     let stop_wait = raw.timeouts.stop_wait_secs.to_string();
+    // `{log_file}` is itself written with the placeholders above, so it is
+    // resolved first and then offered to the other values.
+    let log_file = base(&raw.log_file)
+        .replace("{incord_home}", &incord_home)
+        .replace("{agent_config_dir}", &agent_config_dir);
     let text = |s: &str| {
         base(s)
             .replace("{incord_home}", &incord_home)
             .replace("{agent_config_dir}", &agent_config_dir)
             .replace("{address}", &raw.address)
             .replace("{stop_wait_secs}", &stop_wait)
+            .replace("{log_file}", &log_file)
     };
     let path = |s: &str| PathBuf::from(native(&text(s)));
     let args = |list: &[String]| list.iter().map(|a| text(a)).collect::<Vec<_>>();
@@ -227,7 +240,8 @@ fn resolve(raw: Raw, machine: &Machine) -> EngineConfig {
         address: raw.address.clone(),
         health_path: raw.health_path.clone(),
         incord_home: PathBuf::from(native(&incord_home)),
-        log_file: path(&raw.log_file),
+        log_file: path(&log_file),
+        console_log: path(&raw.console_log),
         log_roll_bytes: raw.log_roll_bytes,
         stamp_file: path(&raw.stamp_file),
         timeouts: raw.timeouts.clone(),

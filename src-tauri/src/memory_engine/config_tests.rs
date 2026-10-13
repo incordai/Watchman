@@ -36,6 +36,15 @@ fn the_shipped_file_resolves_for_a_machine() {
     assert_eq!(cfg.incord_home, PathBuf::from(sep("/home/ada/.incord")));
     assert_eq!(
         cfg.log_file,
+        PathBuf::from(sep("/home/ada/.incord/incord-memory-service.log"))
+    );
+    // The engine is told where its own log goes: the file Watchman names.
+    assert_eq!(
+        env(&cfg, "MEMORY_LOG_PATH"),
+        cfg.log_file.display().to_string()
+    );
+    assert_eq!(
+        cfg.console_log,
         PathBuf::from(sep("/home/ada/.incord/engine-service.log"))
     );
     // The engine's environment takes the address and the user from the same file.
