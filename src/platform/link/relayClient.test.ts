@@ -1,0 +1,150 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { importLinkKey, open as openSealed, seal as sealRaw, type LinkKey } from "./seal";
+import { RelayClient, type LinkChannel, type SocketLike } from "./relayClient";
+
+const enc = new TextEncoder();
+const dec = new TextDecoder();
+
+/** A socket the test drives as the relay. */
+class FakeSocket implements SocketLike {
+  readyState = 0;
+  sent: Record<string, unknown>[] = [];
+  closedWith: { code?: number; reason?: string } | null = null;
+  onopen: ((event: unknown) => void) | null = null;
+  onmessage: ((event: { data: unknown }) => void) | null = null;
+  onclose: ((event: { code: number; reason: string }) => void) | null = null;
+  onerror: ((event: unknown) => void) | null = null;
+  constructor(readonly url: string) {}
+  send(data: string) {
+    this.sent.push(JSON.parse(data));
+  }
+  close(code?: number, reason?: string) {
+    this.closedWith = { code, reason };
+    this.readyState = 3;
+  }
+  // The relay's side.
+  accept() {
+    this.readyState = 1;
+    this.onopen?.({});
+  }
+  frame(value: Record<string, unknown>) {
+    this.onmessage?.({ data: JSON.stringify(value) });
+  }
+  drop(reason = "network") {
+    this.readyState = 3;
+    this.onclose?.({ code: 1006, reason });
+  }
+}
+
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+async function setup() {
+  const sockets: FakeSocket[] = [];
+  const key = await importLinkKey(globalThis.crypto.getRandomValues(new Uint8Array(32)));
+  const client = new RelayClient({
+    url: "wss://relay.test/v1/link/u/acct/phone",
+    deviceToken: "dev-token",
+    connect: (url) => {
+      const socket = new FakeSocket(url);
+      sockets.push(socket);
+      return socket;
+    },
+    timing: { pingMs: 30_000, deadMs: 90_000, backoffMinMs: 1_000, backoffMaxMs: 30_000 },
+    random: () => 1,
+  });
+  return { client, sockets, key };
+}
+
+/** The engine's reply to the phone: sealed `{v, sid, dir:"e2p", seq, ...}`. */
+const engineSays = (key: LinkKey, sid: string, seq: number, message: Record<string, unknown>) =>
+  sealRaw(key, enc.encode(JSON.stringify({ v: 1, sid, dir: "e2p", seq, ...message })));
+
+const lastData = async (socket: FakeSocket, key: LinkKey) => {
+  const frame = [...socket.sent].reverse().find((f) => f.t === "data")!;
+  return JSON.parse(dec.decode(await openSealed(key, String(frame.b))));
+};
+
+async function openSession() {
+  const { client, sockets, key } = await setup();
+  const socket = sockets[0]!;
+  socket.accept();
+  socket.frame({ t: "ready", engines: [{ id: "pc", kind: "desktop", name: "Home PC", online: true }] });
+  const opened = client.open("pc", key);
+  socket.frame({ t: "opened", sid: "s1" });
+  const channel = await opened;
+  return { client, sockets, socket, key, channel };
+}
+
+afterEach(() => vi.useRealTimers());
+
+describe("the phone's relay socket", () => {
+  it("signs in with the device token as its first frame, then lists the engines", async () => {
+    const { client, sockets } = await setup();
+    sockets[0]!.accept();
+    expect(sockets[0]!.sent[0]).toEqual({ t: "auth", token: "dev-token" });
+    sockets[0]!.frame({ t: "ready", engines: [{ id: "pc", kind: "desktop", name: "Home PC", online: true }] });
+    expect(client.current).toEqual({ kind: "ready", engines: [{ id: "pc", kind: "desktop", name: "Home PC", online: true }] });
+  });
+
+  it("carries a sealed request to the engine and resolves with its sealed answer", async () => {
+    const { socket, key, channel } = await openSession();
+    const answer = channel.request({ k: "req", target: "desktop", method: "notes.list", params: {} });
+    await flush();
+    const sent = await lastData(socket, key);
+    expect([sent.sid, sent.dir, sent.seq, sent.method]).toEqual(["s1", "p2e", 1, "notes.list"]);
+    socket.frame({ t: "data", sid: "s1", b: await engineSays(key, "s1", 1, { k: "res", id: sent.id, ok: true, result: ["n1"] }) });
+    expect((await answer).result).toEqual(["n1"]);
+  });
+
+  it("ends the session on a replayed frame, fails what was waiting, and opens a fresh one", async () => {
+    const { socket, key, channel } = await openSession();
+    const first = await engineSays(key, "s1", 1, { k: "event", stream: "owner", event: "pending", payload: {} });
+    socket.frame({ t: "data", sid: "s1", b: first });
+    await flush();
+    const waiting = channel.request({ k: "req", target: "desktop", method: "notes.list", params: {} });
+    await flush();
+    socket.frame({ t: "data", sid: "s1", b: first }); // the relay replays it
+    await expect(waiting).rejects.toMatch(/replayed/);
+    expect(socket.sent.at(-1)).toEqual({ t: "open", engine: "pc" });
+  });
+
+  it("reconnects after a drop, signs in again and reopens the engine by itself", async () => {
+    vi.useFakeTimers();
+    const { client, sockets } = await openSession();
+    const channels: (LinkChannel | null)[] = [];
+    client.onChannel((channel) => channels.push(channel));
+    sockets[0]!.drop();
+    expect(client.current.kind).toBe("offline");
+    expect(channels).toEqual([null]);
+    vi.advanceTimersByTime(1_000);
+    const again = sockets[1]!;
+    again.accept();
+    expect(again.sent[0]).toEqual({ t: "auth", token: "dev-token" });
+    again.frame({ t: "ready", engines: [] });
+    expect(again.sent.at(-1)).toEqual({ t: "open", engine: "pc" });
+    again.frame({ t: "opened", sid: "s2" });
+    expect(channels.at(-1)?.sid).toBe("s2");
+  });
+
+  it("signs out on a revoked device and never reconnects", async () => {
+    vi.useFakeTimers();
+    const { client, sockets } = await openSession();
+    sockets[0]!.frame({ t: "error", code: "revoked" });
+    expect(client.current).toMatchObject({ kind: "signed-out" });
+    sockets[0]!.drop();
+    vi.advanceTimersByTime(60_000);
+    expect(sockets).toHaveLength(1);
+  });
+
+  it("closes a link the relay has gone silent on for 90 seconds", async () => {
+    vi.useFakeTimers();
+    const { client, sockets } = await setup();
+    sockets[0]!.accept();
+    sockets[0]!.frame({ t: "ready", engines: [] });
+    vi.advanceTimersByTime(30_000);
+    expect(sockets[0]!.sent.at(-1)).toEqual({ t: "ping" });
+    vi.advanceTimersByTime(90_000);
+    expect(sockets[0]!.closedWith?.code).toBe(4000);
+    expect(client.current.kind).not.toBe("signed-out");
+  });
+});
