@@ -5,7 +5,7 @@ import { useNoticeLayer } from "../../../app/mobile/noticeLayer";
 import { ENGINE_API } from "../../../config/engineApi";
 import { MEMORY_ENGINE_ORIGIN, record } from "../../memory/model/memoryEngine";
 import { fetchPendingCards, type OwnerCard } from "../../memory/model/ownerConsole";
-import { cardKind, cardMove, expiresIn, pastDeadline } from "../../memory/model/decisionCards";
+import { cardKind, cardMove, expiresIn, pastDeadline, timeLeftShare } from "../../memory/model/decisionCards";
 import { fetchProxyConfig, proxyWatches, type ProxyConfig } from "../../memory/model/proxy";
 import { raisedByWatchman } from "../../memory/model/proxyReview";
 import { readCardAloud } from "../../voice/model/readAloud";
@@ -14,7 +14,7 @@ import { knownNotificationProject } from "../model/notificationProjects";
 import { useProjectNotificationPreferences } from "../hooks/useProjectNotificationPreferences";
 import { announceIncord } from "../model/notifications";
 import { useDecisionFooterSlot } from "../model/decisionFooterSlot";
-import { DecisionCard, MinimizeButton } from "./DecisionCard";
+import { DecisionCard, MinimizeButton, TimeoutBar } from "./DecisionCard";
 
 const BACKSTOP_MS = 30_000;
 /** The proxy's latest replies kept on screen; older ones drop off. */
@@ -177,6 +177,7 @@ export function IncordCardToasts() {
           label={[cardKind(card), expiresIn(card, nowSecs)].filter(Boolean).join(" · ")}
           title={card.title}
           urgent={yours}
+          share={timeLeftShare(card, nowSecs)}
           onRestore={() => untuck([card.token])}
         />
       );
@@ -280,12 +281,15 @@ function FooterChip({
   label,
   title,
   urgent,
+  share = null,
   onRestore,
 }: {
   label: string;
   title: string;
   /** The owner's own call is waiting on it. */
   urgent: boolean;
+  /** Its time left, drained along the chip's bottom edge; null when it has no deadline. */
+  share?: number | null;
   onRestore: () => void;
 }) {
   return (
@@ -294,12 +298,13 @@ function FooterChip({
       data-notice
       onClick={onRestore}
       title={title}
-      className={`inline-flex h-5 max-w-[14rem] shrink-0 items-center gap-1.5 whitespace-nowrap rounded bg-content/10 px-1.5 text-[11px] hover:bg-content/20 ${
+      className={`relative inline-flex h-5 max-w-[14rem] shrink-0 items-center gap-1.5 overflow-hidden whitespace-nowrap rounded bg-content/10 px-1.5 text-[11px] hover:bg-content/20 ${
         urgent ? "text-amber-300" : "text-content/60 hover:text-content"
       }`}
     >
       <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${urgent ? "bg-amber-400" : "bg-content/40"}`} />
       <span className="truncate tabular-nums">{label}</span>
+      {share !== null ? <TimeoutBar share={share} className="absolute inset-x-0 bottom-0 h-0.5" /> : null}
     </button>
   );
 }

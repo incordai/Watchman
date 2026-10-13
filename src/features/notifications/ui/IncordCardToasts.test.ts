@@ -132,6 +132,8 @@ describe("decision cards over the app", () => {
       const chips = [...slot.querySelectorAll("button")];
       expect(chips.map((chip) => chip.title)).toEqual(["First card"]);
       expect(chips[0]!.textContent).toContain("Guard blocked");
+      // A minimized card keeps its timeline: the chip drains as its time runs.
+      expect(chips[0]!.querySelector('[role="progressbar"]')).not.toBeNull();
       await minimizeFront();
       expect(document.body.querySelector("h3")).toBeNull();
       expect([...slot.querySelectorAll("button")].map((chip) => chip.title)).toEqual(["First card", "Second card"]);

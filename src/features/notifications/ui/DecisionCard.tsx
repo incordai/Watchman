@@ -172,21 +172,6 @@ export function DecisionCard({
       role="status"
       className={`shrink-0 overflow-hidden rounded-xl border border-content/20 border-dashed bg-content/10 shadow-xl backdrop-blur-xl ${className}`}
     >
-      {share !== null ? (
-        <div
-          role="progressbar"
-          aria-label="Time left to answer"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={Math.round(share * 100)}
-          className="h-0.5 w-full bg-content/10"
-        >
-          <div
-            className={`h-full ${runningOut ? "bg-red-400" : "bg-amber-400/70"}`}
-            style={{ width: `${share * 100}%` }}
-          />
-        </div>
-      ) : null}
       <div className="flex flex-col gap-2 px-3.5 py-3">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[10.5px] font-semibold uppercase tracking-wide">
           <span className={SEVERITY_TONE[Math.min(5, Math.max(1, card.severity))]}>Sev {card.severity || "?"}</span>
@@ -340,6 +325,33 @@ export function DecisionCard({
           </button>
         </form>
       ) : null}
+      {share !== null ? <TimeoutBar share={share} className="h-1" /> : null}
     </article>
+  );
+}
+
+/**
+ * The time a notification has left, as a bar that drains along its bottom
+ * edge: gliding between the clock's ticks, and turning red in its last tenth.
+ * On every decision card and on each minimized chip in the footer
+ * (`IncordCardToasts.tsx` FooterChip).
+ */
+export function TimeoutBar({ share, className = "" }: { share: number; className?: string }) {
+  return (
+    <div
+      role="progressbar"
+      aria-label="Time left to answer"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(share * 100)}
+      className={`w-full shrink-0 bg-content/10 ${className}`}
+    >
+      <div
+        className={`h-full ease-linear [transition-property:width,background-color] ${
+          share < RUNNING_OUT ? "bg-red-400" : "bg-amber-400/80"
+        }`}
+        style={{ width: `${share * 100}%`, transitionDuration: `${CLOCK_MS}ms` }}
+      />
+    </div>
   );
 }

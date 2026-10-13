@@ -162,6 +162,8 @@ describe("a decision card", () => {
       render({ created_at: now - 60, expires_at: now + 3 }, vi.fn(), true, expired);
       expect(container.textContent).toContain("0:03 left");
       expect(container.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow")).toBe("5");
+      // The timeline runs along the card's bottom edge, below its buttons.
+      expect(container.querySelector("article")?.lastElementChild?.getAttribute("role")).toBe("progressbar");
       act(() => vi.advanceTimersByTime(1000));
       expect(container.textContent).toContain("0:02 left");
       expect(expired).not.toHaveBeenCalled();
