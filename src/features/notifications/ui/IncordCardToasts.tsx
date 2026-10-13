@@ -5,7 +5,7 @@ import { useNoticeLayer } from "../../../app/mobile/noticeLayer";
 import { ENGINE_API } from "../../../config/engineApi";
 import { MEMORY_ENGINE_ORIGIN, record } from "../../memory/model/memoryEngine";
 import { fetchPendingCards, type OwnerCard } from "../../memory/model/ownerConsole";
-import { cardKind, cardMove, pastDeadline } from "../../memory/model/decisionCards";
+import { cardKind, cardMove, expiresIn, pastDeadline } from "../../memory/model/decisionCards";
 import { fetchProxyConfig, proxyWatches, type ProxyConfig } from "../../memory/model/proxy";
 import { raisedByWatchman } from "../../memory/model/proxyReview";
 import { readCardAloud } from "../../voice/model/readAloud";
@@ -14,7 +14,7 @@ import { knownNotificationProject } from "../model/notificationProjects";
 import { useProjectNotificationPreferences } from "../hooks/useProjectNotificationPreferences";
 import { announceIncord } from "../model/notifications";
 import { useDecisionFooterSlot } from "../model/decisionFooterSlot";
-import { DecisionCard } from "./DecisionCard";
+import { DecisionCard, MinimizeButton } from "./DecisionCard";
 
 const BACKSTOP_MS = 30_000;
 /** The proxy's latest replies kept on screen; older ones drop off. */
@@ -23,8 +23,10 @@ const REPLIES_SHOWN = 3;
 const PEEK_LAYERS = 2;
 /** How much narrower each card further back is, on each side. */
 const PEEK_INSET_PX = 10;
-/** While minimized, how often the chip re-checks which cards have run out of time. */
+/** While a card is minimized, how often its chip counts down and re-checks its deadline. */
 const MINIMIZED_CLOCK_MS = 1000;
+/** Minimized notifications shown as their own chips in the footer; the rest share one "+N" chip. */
+const FOOTER_CHIPS = 3;
 
 /** The project a card or reply belongs to, for the owner's per-project notification switches. */
 function subjectFor(project: string): NotificationSubject | null {
@@ -57,9 +59,16 @@ export function IncordCardToasts() {
   const [proxy, setProxy] = useState<Pick<ProxyConfig, "mode" | "briefs">>({ mode: "off", briefs: [] });
   const [replies, setReplies] = useState<ProxyReply[]>([]);
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
-  /** The owner tucked the cards into the footer while the proxy works; one chip brings them back. */
-  const [minimized, setMinimized] = useState(false);
+  /** Cards and replies the owner minimized, one by one: each waits in the footer as its own chip. */
+  const [tucked, setTucked] = useState<ReadonlySet<string>>(new Set());
   const footerSlot = useDecisionFooterSlot();
+  const tuck = (id: string) => setTucked((prev) => new Set(prev).add(id));
+  const untuck = (ids: string[]) =>
+    setTucked((prev) => {
+      const next = new Set(prev);
+      for (const id of ids) next.delete(id);
+      return next;
+    });
 
   const load = useCallback(() => {
     fetchPendingCards()
@@ -120,8 +129,13 @@ export function IncordCardToasts() {
         a.createdAt - b.createdAt,
     );
   // One card in front, at full size; the ones waiting behind it peek out above it as edges.
-  const front = visible[0];
-  const behind = visible.slice(1, 1 + PEEK_LAYERS);
+  // A minimized card leaves the pile for its own chip in the footer.
+  const onScreen = visible.filter((card) => !tucked.has(card.token));
+  const front = onScreen[0];
+  const behind = onScreen.slice(1, 1 + PEEK_LAYERS);
+  const tuckedCards = visible.filter((card) => tucked.has(card.token));
+  const shownReplies = replies.filter((reply) => !tucked.has(reply.id));
+  const tuckedReplies = replies.filter((reply) => tucked.has(reply.id));
 
   // A card that becomes the owner's call is announced once, and read aloud once when that is on.
   const ownerTokens = visible
@@ -140,112 +154,152 @@ export function IncordCardToasts() {
     if (front) void readCardAloud(front).catch(() => undefined);
   }, [ownerTokens]);
 
-  // Minimized, no card is on screen to notice its own deadline, so the chip keeps the time.
+  // A minimized card is not on screen to notice its own deadline, so its chip keeps the time.
   const [, setTick] = useState(0);
+  const anyTucked = tuckedCards.length > 0;
   useEffect(() => {
-    if (!minimized) return;
+    if (!anyTucked) return;
     const timer = window.setInterval(() => setTick((tick) => tick + 1), MINIMIZED_CLOCK_MS);
     return () => window.clearInterval(timer);
-  }, [minimized]);
+  }, [anyTucked]);
 
   // Over the page on the desktop, in the footer's tray on a phone.
   const layer = useNoticeLayer();
   if ((visible.length === 0 && replies.length === 0) || !layer) return null;
 
-  if (minimized) {
-    const yours = visible.filter((card) => cardMove(card, watching(card)) !== "proxy").length;
-    const chip = (
-      <button
-        type="button"
-        data-notice
-        onClick={() => setMinimized(false)}
-        title="Show the decisions waiting"
-        className={`pointer-events-auto inline-flex h-5 shrink-0 items-center gap-1.5 whitespace-nowrap rounded px-1.5 text-[11px] hover:bg-content/10 ${
-          yours > 0 ? "text-amber-300" : "text-content/55 hover:text-content"
-        }`}
-      >
-        <span aria-hidden className={`size-1.5 rounded-full ${yours > 0 ? "bg-amber-400" : "bg-content/40"}`} />
-        {visible.length} {visible.length === 1 ? "decision" : "decisions"}
-        {yours > 0 ? ` · ${yours} yours` : ""}
-        {replies.length > 0 ? ` · ${replies.length} ${replies.length === 1 ? "reply" : "replies"}` : ""}
-      </button>
-    );
-    // In the footer when this page shows one; otherwise in the corner, where the cards were.
-    return footerSlot
-      ? createPortal(chip, footerSlot)
-      : createPortal(
-          <div style={{ zIndex: LAYER.toast }} className="pointer-events-none fixed right-3 bottom-3 rounded-md bg-content/10 backdrop-blur-xl">
-            {chip}
-          </div>,
-          layer,
-        );
-  }
-
-  return createPortal(
-    <div
-      aria-live="polite"
-      style={{ zIndex: LAYER.toast }}
-      className="pointer-events-none fixed right-3 bottom-3 flex max-h-[calc(100vh-24px)] w-[min(400px,calc(100vw-24px))] flex-col gap-2 overflow-y-auto"
-    >
-      <button
-        type="button"
-        onClick={() => setMinimized(true)}
-        title="Tuck the decisions into the footer; they keep waiting there"
-        className="pointer-events-auto shrink-0 self-end rounded-md bg-content/10 px-2 py-1 text-[11px] text-content/60 backdrop-blur-xl hover:bg-content/20 hover:text-content"
-      >
-        Minimize
-      </button>
-      {replies.map((reply) => (
-        <article
-          key={reply.id}
-          data-notice
-          role="status"
-          className="pointer-events-auto rounded-xl border border-content/20 bg-content/10 px-3.5 py-3 shadow-xl backdrop-blur-xl"
-        >
-          <div className="flex items-start gap-2">
-            <span className="min-w-0 flex-1">
-              <span className="block text-[12.5px] font-semibold text-content">{reply.title}</span>
-              <span className="mt-1 block whitespace-pre-wrap text-[12px] leading-relaxed text-content/70">{reply.body}</span>
-            </span>
-            <button
-              type="button"
-              className="shrink-0 rounded-md bg-content/10 px-2 py-0.5 text-[11px] text-content/70 hover:bg-content/20"
-              onClick={() => setReplies((current) => current.filter((r) => r.id !== reply.id))}
-            >
-              Dismiss
-            </button>
-          </div>
-        </article>
-      ))}
-      {front ? (
-        <div className="flex shrink-0 flex-col">
-          {behind.map((card, index) => (
-            <div
-              key={card.token}
-              aria-hidden
-              className="h-1.5 shrink-0 rounded-t-xl border-x border-t border-content/20 border-dashed bg-content/10 backdrop-blur-xl"
-              style={{ marginInline: (behind.length - index) * PEEK_INSET_PX }}
-            />
-          ))}
-          <DecisionCard
-            key={front.token}
-            card={front}
-            proxyWatching={watching(front)}
-            className="pointer-events-auto"
-            onDone={() => {
-              hide(front.token);
-              load();
-            }}
-            onExpired={() => hide(front.token)}
+  // One chip per minimized card or reply; a click brings that one back.
+  const chips = [
+    ...tuckedCards.map((card) => {
+      const yours = cardMove(card, watching(card)) !== "proxy";
+      return (
+        <FooterChip
+          key={card.token}
+          label={[cardKind(card), expiresIn(card, nowSecs)].filter(Boolean).join(" · ")}
+          title={card.title}
+          urgent={yours}
+          onRestore={() => untuck([card.token])}
+        />
+      );
+    }),
+    ...tuckedReplies.map((reply) => (
+      <FooterChip key={reply.id} label="Proxy reply" title={reply.title} urgent={false} onRestore={() => untuck([reply.id])} />
+    )),
+  ];
+  const overflow = chips.length - FOOTER_CHIPS;
+  const chipRow =
+    chips.length > 0 ? (
+      <span className="pointer-events-auto flex shrink-0 items-center gap-1 self-end">
+        {chips.slice(0, FOOTER_CHIPS)}
+        {overflow > 0 ? (
+          <FooterChip
+            label={`+${overflow}`}
+            title={`${overflow} more minimized: show them`}
+            urgent={false}
+            onRestore={() => untuck([...tuckedCards.map((c) => c.token), ...tuckedReplies.map((r) => r.id)].slice(FOOTER_CHIPS))}
           />
-        </div>
-      ) : null}
-      {visible.length > 1 ? (
-        <span className="pointer-events-auto shrink-0 self-end rounded-md bg-content/10 px-2 py-1 text-[11px] text-content/60 backdrop-blur-xl">
-          {visible.length - 1} more waiting
-        </span>
-      ) : null}
-    </div>,
-    layer,
+        ) : null}
+      </span>
+    ) : null;
+
+  return (
+    <>
+      {footerSlot && chipRow ? createPortal(chipRow, footerSlot) : null}
+      {front || shownReplies.length > 0 || (!footerSlot && chipRow)
+        ? createPortal(
+            <div
+              aria-live="polite"
+              style={{ zIndex: LAYER.toast }}
+              className="pointer-events-none fixed right-3 bottom-3 flex max-h-[calc(100vh-24px)] w-[min(400px,calc(100vw-24px))] flex-col gap-2 overflow-y-auto"
+            >
+              {shownReplies.map((reply) => (
+                <article
+                  key={reply.id}
+                  data-notice
+                  role="status"
+                  className="pointer-events-auto shrink-0 rounded-xl border border-content/20 bg-content/10 px-3.5 py-3 shadow-xl backdrop-blur-xl"
+                >
+                  <div className="flex items-start gap-2">
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[12.5px] font-semibold text-content">{reply.title}</span>
+                      <span className="mt-1 block whitespace-pre-wrap text-[12px] leading-relaxed text-content/70">
+                        {reply.body}
+                      </span>
+                    </span>
+                    <MinimizeButton onMinimize={() => tuck(reply.id)} />
+                    <button
+                      type="button"
+                      className="shrink-0 rounded-md bg-content/10 px-2 py-0.5 text-[11px] text-content/70 hover:bg-content/20"
+                      onClick={() => setReplies((current) => current.filter((r) => r.id !== reply.id))}
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                </article>
+              ))}
+              {front ? (
+                <div className="flex shrink-0 flex-col">
+                  {behind.map((card, index) => (
+                    <div
+                      key={card.token}
+                      aria-hidden
+                      className="h-1.5 shrink-0 rounded-t-xl border-x border-t border-content/20 border-dashed bg-content/10 backdrop-blur-xl"
+                      style={{ marginInline: (behind.length - index) * PEEK_INSET_PX }}
+                    />
+                  ))}
+                  <DecisionCard
+                    key={front.token}
+                    card={front}
+                    proxyWatching={watching(front)}
+                    className="pointer-events-auto"
+                    onDone={() => {
+                      hide(front.token);
+                      load();
+                    }}
+                    onExpired={() => hide(front.token)}
+                    onMinimize={() => tuck(front.token)}
+                  />
+                </div>
+              ) : null}
+              {onScreen.length > 1 ? (
+                <span className="pointer-events-auto shrink-0 self-end rounded-md bg-content/10 px-2 py-1 text-[11px] text-content/60 backdrop-blur-xl">
+                  {onScreen.length - 1} more waiting
+                </span>
+              ) : null}
+              {/* No footer on this page: the minimized chips wait under the pile instead. */}
+              {footerSlot ? null : chipRow}
+            </div>,
+            layer,
+          )
+        : null}
+    </>
+  );
+}
+
+/** One minimized notification in the footer; a click brings it back on screen. */
+function FooterChip({
+  label,
+  title,
+  urgent,
+  onRestore,
+}: {
+  label: string;
+  title: string;
+  /** The owner's own call is waiting on it. */
+  urgent: boolean;
+  onRestore: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      data-notice
+      onClick={onRestore}
+      title={title}
+      className={`inline-flex h-5 max-w-[14rem] shrink-0 items-center gap-1.5 whitespace-nowrap rounded bg-content/10 px-1.5 text-[11px] hover:bg-content/20 ${
+        urgent ? "text-amber-300" : "text-content/60 hover:text-content"
+      }`}
+    >
+      <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${urgent ? "bg-amber-400" : "bg-content/40"}`} />
+      <span className="truncate tabular-nums">{label}</span>
+    </button>
   );
 }

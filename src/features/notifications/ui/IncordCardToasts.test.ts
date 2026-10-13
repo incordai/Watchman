@@ -110,34 +110,44 @@ describe("decision cards over the app", () => {
     expect(document.body.textContent).not.toContain("Agent waiting");
   });
 
-  it("minimizes into the footer's slot as one chip, and the chip brings the cards back", async () => {
+  const minimizeFront = async () => {
+    const button = document.body.querySelector<HTMLButtonElement>('article button[aria-label="Minimize"]');
+    expect(button, "the front card's −").not.toBeNull();
+    await act(async () => button!.click());
+  };
+
+  it("minimizes one card at a time into the footer, each its own chip that brings that card back", async () => {
     const slot = document.createElement("span");
     document.body.append(slot);
     setDecisionFooterSlot(slot);
     try {
       engine.pending = [
-        card("t-chat", "D:/Projects/Chat", "Watched card"),
-        card("t-other", "D:/Projects/ball-game", "Owner card"),
+        card("t-first", "D:/Projects/ball-game", "First card"),
+        { ...card("t-second", "D:/Projects/ball-game", "Second card"), created_at: Math.floor(Date.now() / 1000) + 1 },
       ];
       await mount();
-      const minimize = [...document.body.querySelectorAll("button")].find((b) => b.textContent === "Minimize");
-      await act(async () => minimize!.click());
+      await minimizeFront();
+      // Only that card left: the next one comes forward, and the first waits in the footer.
+      expect(document.body.querySelector("h3")?.textContent).toBe("Second card");
+      const chips = [...slot.querySelectorAll("button")];
+      expect(chips.map((chip) => chip.title)).toEqual(["First card"]);
+      expect(chips[0]!.textContent).toContain("Guard blocked");
+      await minimizeFront();
       expect(document.body.querySelector("h3")).toBeNull();
-      expect(slot.textContent).toBe("2 decisions · 1 yours");
-      await act(async () => slot.querySelector("button")!.click());
-      expect(document.body.querySelector("h3")?.textContent).toBe("Owner card");
-      expect(slot.textContent).toBe("");
+      expect([...slot.querySelectorAll("button")].map((chip) => chip.title)).toEqual(["First card", "Second card"]);
+      await act(async () => slot.querySelector<HTMLButtonElement>('button[title="First card"]')!.click());
+      expect(document.body.querySelector("h3")?.textContent).toBe("First card");
+      expect([...slot.querySelectorAll("button")].map((chip) => chip.title)).toEqual(["Second card"]);
     } finally {
       setDecisionFooterSlot(null);
     }
   });
 
-  it("keeps the chip in the corner on a page with no footer", async () => {
+  it("keeps a minimized card's chip under the pile on a page with no footer", async () => {
     engine.pending = [card("t-other", "D:/Projects/ball-game", "Owner card")];
     await mount();
-    const minimize = [...document.body.querySelectorAll("button")].find((b) => b.textContent === "Minimize");
-    await act(async () => minimize!.click());
+    await minimizeFront();
     expect(document.body.querySelector("h3")).toBeNull();
-    expect(document.body.textContent).toContain("1 decision · 1 yours");
+    expect(document.body.querySelector<HTMLButtonElement>('button[title="Owner card"]')).not.toBeNull();
   });
 });

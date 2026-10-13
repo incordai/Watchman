@@ -20,6 +20,7 @@ import {
   togglePick,
 } from "../../memory/model/decisionCards";
 import { clearError, reasonText, reportError } from "../model/errorNotices";
+import { Minus } from "../../../shared/ui/icons";
 
 /*
  * One decision waiting on the owner, answered in place, as the Incord desktop's
@@ -54,13 +55,34 @@ function age(createdAt: number, nowSecs: number): string {
 const projectName = (project: string) =>
   project.replace(/\\/g, "/").split("/").filter(Boolean).pop() || project;
 
+/**
+ * The − on one notification: that notification alone goes to the footer as a
+ * chip and keeps waiting there (`IncordCardToasts.tsx` FooterChip).
+ */
+export function MinimizeButton({ onMinimize }: { onMinimize: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-label="Minimize"
+      title="Minimize to the footer"
+      onClick={onMinimize}
+      className="grid size-5 shrink-0 place-items-center rounded text-content/45 hover:bg-content/10 hover:text-content"
+    >
+      <Minus className="size-3" strokeWidth={2} aria-hidden />
+    </button>
+  );
+}
+
 export function DecisionCard({
   card,
   proxyWatching,
   onDone,
   onExpired,
+  onMinimize,
   className = "",
 }: {
+  /** Shown as a − in the corner: the card goes to the footer and keeps waiting there. */
+  onMinimize?: () => void;
   card: OwnerCard;
   /** The proxy reviews this card's project before the owner (`proxy.ts` proxyWatches). */
   proxyWatching: boolean;
@@ -193,6 +215,7 @@ export function DecisionCard({
               {expiry}
             </span>
           ) : null}
+          {onMinimize ? <MinimizeButton onMinimize={onMinimize} /> : null}
         </div>
 
         <h3 className="text-[13px] font-semibold leading-snug text-content">{card.title}</h3>
