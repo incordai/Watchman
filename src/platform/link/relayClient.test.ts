@@ -30,9 +30,9 @@ class FakeSocket implements SocketLike {
   frame(value: Record<string, unknown>) {
     this.onmessage?.({ data: JSON.stringify(value) });
   }
-  drop(reason = "network") {
+  drop(reason = "network", code = 1006) {
     this.readyState = 3;
-    this.onclose?.({ code: 1006, reason });
+    this.onclose?.({ code, reason });
   }
 }
 
@@ -60,7 +60,12 @@ const engineSays = (key: LinkKey, sid: string, seq: number, message: Record<stri
   sealRaw(key, enc.encode(JSON.stringify({ v: 1, sid, dir: "e2p", seq, ...message })));
 
 const lastData = async (socket: FakeSocket, key: LinkKey) => {
-  const frame = [...socket.sent].reverse().find((f) => f.t === "data")!;
+  // Sealing is async WebCrypto: wait for the frame rather than for one tick.
+  const frame = await vi.waitFor(() => {
+    const found = [...socket.sent].reverse().find((f) => f.t === "data");
+    if (!found) throw new Error("no data frame sent yet");
+    return found;
+  });
   return JSON.parse(dec.decode(await openSealed(key, String(frame.b))));
 };
 
@@ -82,8 +87,8 @@ describe("the phone's relay socket", () => {
     const { client, sockets } = await setup();
     sockets[0]!.accept();
     expect(sockets[0]!.sent[0]).toEqual({ t: "auth", token: "dev-token" });
-    sockets[0]!.frame({ t: "ready", engines: [{ id: "pc", kind: "desktop", name: "Home PC", online: true }] });
-    expect(client.current).toEqual({ kind: "ready", engines: [{ id: "pc", kind: "desktop", name: "Home PC", online: true }] });
+    sockets[0]!.frame({ t: "ready", device_id: "d1", engines: [{ id: "pc", kind: "desktop", name: "Home PC", online: true }] });
+    expect(client.current).toEqual({ kind: "ready", deviceId: "d1", engines: [{ id: "pc", kind: "desktop", name: "Home PC", online: true }] });
   });
 
   it("carries a sealed request to the engine and resolves with its sealed answer", async () => {
@@ -126,14 +131,83 @@ describe("the phone's relay socket", () => {
     expect(channels.at(-1)?.sid).toBe("s2");
   });
 
-  it("signs out on a revoked device and never reconnects", async () => {
+  it("signs out when the device is revoked while connected (4403) and never reconnects", async () => {
     vi.useFakeTimers();
     const { client, sockets } = await openSession();
-    sockets[0]!.frame({ t: "error", code: "revoked" });
-    expect(client.current).toMatchObject({ kind: "signed-out" });
-    sockets[0]!.drop();
+    sockets[0]!.drop("revoked", 4403);
+    expect(client.current).toMatchObject({ kind: "signed-out", reason: expect.stringMatching(/removed/) });
     vi.advanceTimersByTime(60_000);
     expect(sockets).toHaveLength(1);
+  });
+
+  it("signs out when the relay refuses the token at sign-in (4401)", async () => {
+    vi.useFakeTimers();
+    const { client, sockets } = await setup();
+    sockets[0]!.accept();
+    sockets[0]!.drop("unauthorized", 4401);
+    expect(client.current).toMatchObject({ kind: "signed-out", reason: expect.stringMatching(/isn't paired/) });
+    vi.advanceTimersByTime(60_000);
+    expect(sockets).toHaveLength(1);
+  });
+
+  it("reconnects after the relay closes it as idle (4408)", async () => {
+    vi.useFakeTimers();
+    const { sockets } = await openSession();
+    sockets[0]!.drop("idle", 4408);
+    vi.advanceTimersByTime(1_000);
+    expect(sockets).toHaveLength(2);
+  });
+
+  it("waits the longest backoff after being refused for too many connections (4429)", async () => {
+    vi.useFakeTimers();
+    const { sockets } = await openSession();
+    sockets[0]!.drop("too many connections", 4429);
+    vi.advanceTimersByTime(29_999);
+    expect(sockets).toHaveLength(1);
+    vi.advanceTimersByTime(1);
+    expect(sockets).toHaveLength(2);
+  });
+
+  it("answers the relay's ping", async () => {
+    const { socket } = await openSession();
+    socket.frame({ t: "ping" });
+    expect(socket.sent.at(-1)).toEqual({ t: "pong" });
+  });
+
+  it("opens a fresh session when the relay says this one closed", async () => {
+    const { client, socket } = await openSession();
+    const channels: (LinkChannel | null)[] = [];
+    client.onChannel((channel) => channels.push(channel));
+    socket.frame({ t: "error", code: "session_closed", sid: "s1" });
+    expect(channels).toEqual([null]);
+    expect(socket.sent.at(-1)).toEqual({ t: "open", engine: "pc" });
+    socket.frame({ t: "opened", sid: "s2", engine: "pc" });
+    expect(channels.at(-1)?.sid).toBe("s2");
+  });
+
+  it("fails an open the relay refuses, but not on an error about some frame", async () => {
+    const { client, sockets, key } = await setup();
+    sockets[0]!.accept();
+    sockets[0]!.frame({ t: "ready", device_id: "d1", engines: [] });
+    const opened = client.open("pc", key);
+    sockets[0]!.frame({ t: "error", code: "rate_limited" });
+    sockets[0]!.frame({ t: "error", code: "engine_offline", engine: "other" });
+    sockets[0]!.frame({ t: "error", code: "engine_offline", engine: "pc" });
+    await expect(opened).rejects.toMatch(/isn't connected/);
+  });
+
+  it("reopens the chosen engine when it comes back online", async () => {
+    const { client, socket } = await openSession();
+    const channels: (LinkChannel | null)[] = [];
+    client.onChannel((channel) => channels.push(channel));
+    socket.frame({ t: "engine", id: "pc", online: false });
+    socket.frame({ t: "error", code: "session_closed", sid: "s1" });
+    socket.frame({ t: "error", code: "engine_offline", engine: "pc" });
+    socket.sent.length = 0;
+    socket.frame({ t: "engine", id: "pc", online: true });
+    expect(socket.sent).toEqual([{ t: "open", engine: "pc" }]);
+    socket.frame({ t: "opened", sid: "s3", engine: "pc" });
+    expect(channels.at(-1)?.sid).toBe("s3");
   });
 
   it("closes a link the relay has gone silent on for 90 seconds", async () => {

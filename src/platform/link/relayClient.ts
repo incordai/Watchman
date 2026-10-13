@@ -8,11 +8,17 @@ import { LinkSession, ResponseAssembler, SessionError, type Assembled, type Mess
  * this client signs in with the device token, opens a sealed session to one
  * engine, and carries requests, responses and pushed events over it.
  *
- * Relay frames (plaintext JSON, no content):
- *   → {"t":"auth","token"}              ← {"t":"ready","engines":[…]}
- *   → {"t":"open","engine"}             ← {"t":"opened","sid"} | {"t":"error","code"}
- *   ↔ {"t":"data","sid","b"}            ← {"t":"engine","id","online"}
- *   ↔ {"t":"ping"} / {"t":"pong"}       every 30 s; 90 s of silence is a dead link
+ * Relay frames (plaintext JSON, no content), as `server/src/link/socket.rs`
+ * in the Chat repo sends and reads them:
+ *   → {"t":"auth","token"}        ← {"t":"ready","device_id","engines":[…]}
+ *   → {"t":"open","engine"}       ← {"t":"opened","sid","engine"}
+ *                                 | {"t":"error","code":"engine_offline"|"unknown_engine","engine"}
+ *                                 | {"t":"error","code":"too_many_sessions"}
+ *   ↔ {"t":"data","sid","b"}      ← {"t":"error","code":"session_closed","sid"}
+ *                                 ← {"t":"engine","id","online"}
+ *   ↔ {"t":"ping"} / {"t":"pong"} both sides every 30 s; 90 s of silence is a dead link
+ * Other error codes (`link/mod.rs` ERROR_CODES): frame_too_large, rate_limited,
+ * bad_frame. Close codes are `CLOSE` below.
  *
  * A dropped link reconnects with backoff (1 s → 30 s, with jitter) and opens a
  * fresh session; requests in flight when it dropped fail rather than replay. A
@@ -39,7 +45,7 @@ export interface LinkEngine {
 
 export type LinkState =
   | { kind: "connecting" }
-  | { kind: "ready"; engines: LinkEngine[] }
+  | { kind: "ready"; deviceId: string; engines: LinkEngine[] }
   | { kind: "offline"; reason: string }
   /** The device was revoked or its token refused: pairing again is the only way back. */
   | { kind: "signed-out"; reason: string };
@@ -54,8 +60,22 @@ export interface RelayTiming {
 /** The plan's §6 numbers. */
 export const RELAY_TIMING: RelayTiming = { pingMs: 30_000, deadMs: 90_000, backoffMinMs: 1_000, backoffMaxMs: 30_000 };
 
-/** Relay error codes that mean this device can't sign in again with its token. */
-const SIGNED_OUT_CODES = new Set(["revoked", "unauthorized", "bad_token", "unknown_device"]);
+/**
+ * How the relay closes a phone's socket (`server/src/link/` in the Chat repo):
+ * 4401 a bad, unknown or revoked token, or no auth frame in 10 s (the relay keeps
+ * only token hashes, so it cannot tell revoked from unknown); 4403 revoked while
+ * connected (`link/hub.rs` revoke); 4408 idle 90 s; 4410 too slow to read;
+ * 4429 too many sockets or connections. (4409 "replaced" is sent to engine
+ * sockets only: an account may hold several phone sockets.) Every other close
+ * reconnects with backoff.
+ */
+export const CLOSE = {
+  badToken: 4401,
+  revoked: 4403,
+  idle: 4408,
+  tooSlow: 4410,
+  tooMany: 4429,
+} as const;
 
 export interface RelayOptions {
   /** `wss://…/v1/link/u/{account}/phone`. */
@@ -221,16 +241,22 @@ export class RelayClient {
     };
     socket.onmessage = (event) => void this.onFrame(String(event.data));
     socket.onerror = () => {};
-    socket.onclose = (event) => this.onClose(event.reason || `closed (${event.code})`);
+    socket.onclose = (event) => this.onClose(event.code, event.reason || `closed (${event.code})`);
   }
 
-  private onClose(reason: string) {
+  private onClose(code: number, reason: string) {
     this.clearTimers();
     this.socket = null;
     this.dropChannel(`The link dropped: ${reason}.`);
     if (this.stopped || this.state.kind === "signed-out") return;
+    if (code === CLOSE.badToken || code === CLOSE.revoked) {
+      this.signOut(describeRelayError(code === CLOSE.revoked ? "revoked" : "not_paired"));
+      return;
+    }
     this.setState({ kind: "offline", reason });
-    const base = Math.min(this.timing.backoffMaxMs, this.timing.backoffMinMs * 2 ** this.attempt);
+    // Refused for too many sockets or connects: coming back soon only counts again.
+    if (code === CLOSE.tooMany) this.attempt = Math.max(this.attempt, 30);
+    const base = Math.min(this.timing.backoffMaxMs, this.timing.backoffMinMs * 2 ** Math.min(this.attempt, 30));
     this.attempt += 1;
     // Jitter, so many phones dropped at once do not all return at once.
     const wait = base / 2 + this.random() * (base / 2);
@@ -261,7 +287,7 @@ export class RelayClient {
     switch (frame.t) {
       case "ready": {
         this.attempt = 0;
-        this.setState({ kind: "ready", engines: parseEngines(frame.engines) });
+        this.setState({ kind: "ready", deviceId: typeof frame.device_id === "string" ? frame.device_id : "", engines: parseEngines(frame.engines) });
         // After a reconnect nobody is waiting on the open: the session reopens on its own.
         if (!this.opening && this.wanted) this.reopen();
         if (this.opening) this.sendFrame({ t: "open", engine: this.opening.engine });
@@ -271,7 +297,13 @@ export class RelayClient {
         if (this.state.kind !== "ready") return;
         const engines = this.state.engines.map((e) => (e.id === frame.id ? { ...e, online: frame.online === true } : e));
         if (!engines.some((e) => e.id === frame.id)) engines.push({ id: String(frame.id), kind: "desktop", name: String(frame.id), online: frame.online === true });
-        this.setState({ kind: "ready", engines });
+        this.setState({ ...this.state, engines });
+        // The chosen engine came back (it restarted, or its computer woke): reopen it.
+        const wanted = this.wanted;
+        if (frame.online === true && wanted && wanted.engine === frame.id && !this.channel && !this.opening) {
+          this.reopen();
+          this.sendFrame({ t: "open", engine: wanted.engine });
+        }
         return;
       }
       case "opened": {
@@ -304,14 +336,31 @@ export class RelayClient {
       case "error": {
         const code = String(frame.code ?? "error");
         const reason = describeRelayError(code);
-        if (SIGNED_OUT_CODES.has(code)) {
-          this.signOut(reason);
+        if (code === "session_closed") {
+          // The engine ended this session (it restarted, say): open a fresh one.
+          if (this.channel && frame.sid === this.channel.sid) {
+            this.dropChannel(reason);
+            if (this.wanted) {
+              this.reopen();
+              this.sendFrame({ t: "open", engine: this.wanted.engine });
+            }
+          }
           return;
         }
-        this.opening?.reject(reason);
-        this.opening = null;
+        // Only an open's refusal ends the open waiting; frame_too_large,
+        // rate_limited and bad_frame are about a frame, not the session.
+        const refusesOpen =
+          code === "too_many_sessions" ||
+          ((code === "engine_offline" || code === "unknown_engine") && frame.engine === this.opening?.engine);
+        if (refusesOpen) {
+          this.opening?.reject(reason);
+          this.opening = null;
+        }
         return;
       }
+      case "ping":
+        this.sendFrame({ t: "pong" });
+        return;
       case "pong":
       default:
         return;
@@ -334,20 +383,24 @@ function parseEngines(raw: unknown): LinkEngine[] {
 /** The relay's error codes in words the phone shows. */
 export function describeRelayError(code: string): string {
   switch (code) {
-    case "offline":
+    case "engine_offline":
       return "That computer isn't connected right now.";
-    case "not_yours":
-      return "That engine belongs to another account.";
-    case "revoked":
-      return "This phone was removed from your account. Pair it again from Watchman on your computer.";
-    case "unauthorized":
-    case "bad_token":
-    case "unknown_device":
-      return "This phone isn't paired any more. Pair it again from Watchman on your computer.";
-    case "too_many_devices":
-      return "Your account already has the most phones it can pair. Remove one in Watchman first.";
+    case "unknown_engine":
+      return "That computer isn't on your account any more.";
+    case "session_closed":
+      return "The computer closed the connection.";
+    case "too_many_sessions":
+      return "Too many open connections to that computer. Close another tab and try again.";
+    case "frame_too_large":
+      return "That was too large to send over the link.";
     case "rate_limited":
       return "Too many requests at once. Try again in a moment.";
+    case "bad_frame":
+      return "The link sent something the relay couldn't read.";
+    case "revoked":
+      return "This phone was removed from your account. Pair it again from Watchman on your computer.";
+    case "not_paired":
+      return "This phone isn't paired, or was removed. Pair it again from Watchman on your computer.";
     default:
       return `The relay refused: ${code}.`;
   }
