@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.3] - 2026-10-13
+
+### Added
+
+- Decision cards from your agents show anywhere in Watchman, one in front at full size with the rest waiting behind it: the command, the proxy's note, the agent's own options to pick from, Approve, Dismiss, What is it? and Revise, with your PIN when asked. They show whether or not a Proxy or Auditor was set up in Watchman.
+- Each card counts down the time it has left on a bar along its bottom edge and leaves when it runs out. While an agent waits on the card, that is the agent's own wait as the engine reports it; a card nobody waits on runs to its expiry.
+- Each card and each proxy reply has its own − that sends it to the footer as a chip with its countdown; clicking the chip brings it back.
+- Automations shows the conversation-title job from the engine: active, with its model and how its last run went.
+
+### Changed
+
+- The proxy and the auditor are switched on and off per project, not for every project at once.
+- A card says "Proxy is on it" only in a project the proxy watches; anywhere else it is your call at once.
+- The bundled memory engine reports how long the agent waits on each decision card, gives sessions their titles again, and switches the proxy and the auditor per project.
+
+### Fixed
+
+- The memory engine's scheduled task now also repeats on a clock, so an engine that stopped comes back within a minute instead of at the next sign-in.
+
 ## [1.0.2] - 2026-10-13
 
 ### Added
