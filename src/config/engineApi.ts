@@ -200,6 +200,12 @@ export const ENGINE_API = {
         : "/v1/owner/proxy",
     key: "/v1/owner/key",
     channel: "/v1/owner/channel",
+    /**
+     * Server-sent events of the engine's notification bus (`notify.rs`), event
+     * `notification`: guard_pending, proxy_reply, job_failure, model_failover,
+     * crew_message, each `{id, ts, kind, severity, title, body, count, action, seen}`.
+     */
+    notifications: "/v1/memory/notifications/sse",
   },
 
   /* Teams and their members: the Incord cloud, forwarded by the engine. */

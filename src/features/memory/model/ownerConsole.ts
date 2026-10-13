@@ -73,35 +73,89 @@ export const postToProxy = (text: string, project: string, kind: "ask" | "prd", 
 
 /* ── Decision cards ───────────────────────────────────────────────────────── */
 
+/** One option of an agent's multiple-choice question (`owner_web.rs` `CardQuestion`). */
+export interface CardOption {
+  label: string;
+  description: string;
+}
+
+/** A question the agent asked, with the choices it offered. */
+export interface CardQuestion {
+  question: string;
+  /** A short name for the question, used to say which answer is which. */
+  header: string;
+  /** Any number of options may be picked; otherwise exactly one. */
+  multiSelect: boolean;
+  options: CardOption[];
+}
+
+/**
+ * A decision waiting on the owner (`owner_web.rs` `StoredDecision`). `source`
+ * names the kind (guard, standing, guard-advice, forward, continuation,
+ * ship-gate, audit, agent, handoff); `questions` makes it a choice card.
+ */
 export interface OwnerCard {
   token: string;
+  itemId: string;
   title: string;
   detail: string;
   severity: number;
   source: string;
   project: string;
+  /** Unix seconds. */
   createdAt: number;
+  /** Unix seconds; the engine refuses an answer after it. 0 when it did not say. */
+  expiresAt: number;
   pinRequired: boolean;
   /** The proxy has looked at it (a card it is still reviewing is not yet the owner's). */
   proxyReviewed: boolean;
+  /** The proxy's recommendation and reasoning, when it escalated the card. */
   proxyNote: string;
+  /** How many times the proxy and the agent have gone back and forth on it. */
   round: number;
+  /** owner, proxy or sync, once answered. */
+  decidedBy: string;
+  /** approve, dismiss, hold, info or change:<note>, once answered. */
+  verb: string;
+  questions: CardQuestion[];
+}
+
+function parseQuestion(raw: unknown): CardQuestion {
+  const q = record(raw);
+  return {
+    question: str(q.question),
+    header: str(q.header),
+    multiSelect: q.multi_select === true,
+    options: list(q.options)
+      .map((o) => {
+        const option = record(o);
+        return { label: str(option.label), description: str(option.description) };
+      })
+      .filter((o) => o.label !== ""),
+  };
 }
 
 export function parseCard(raw: unknown): OwnerCard {
   const c = record(raw);
   return {
     token: str(c.token),
+    itemId: str(c.item_id),
     title: str(c.title),
     detail: str(c.detail),
     severity: num(c.severity),
     source: str(c.source),
     project: str(c.project),
     createdAt: num(c.created_at),
+    expiresAt: num(c.expires_at),
     pinRequired: c.pin_required === true,
     proxyReviewed: c.proxy_reviewed === true,
     proxyNote: str(c.proxy_note),
     round: num(c.round),
+    decidedBy: str(c.decided_by),
+    verb: str(c.verb),
+    questions: list(c.questions)
+      .map(parseQuestion)
+      .filter((q) => q.question !== "" && q.options.length > 0),
   };
 }
 
@@ -110,21 +164,39 @@ export async function fetchPendingCards(): Promise<OwnerCard[]> {
 }
 
 /**
- * Answers a card. The engine replies 200 with `ok:false` for a refusal (a PIN it
- * needs, a card already answered or expired), so that is surfaced as an error.
+ * The owner's answers (`owner_web.rs` `parse_web_verb`): approve or dismiss;
+ * `info` asks the proxy to explain the card in its chat and leaves it open;
+ * `change` carries the owner's own words (a revision, or the chosen options).
  */
-export async function decideCard(token: string, verb: "approve" | "dismiss", pin = "") {
-  const body = record(
-    await engineJson(ENGINE_API.owner.decide, { json: { token, verb, note: "", pin } }),
-  );
-  if (body.ok !== true) {
-    const result = str(body.result);
-    throw new Error(
-      result === "pin_required"
-        ? "This card needs your PIN; answer it in the Incord console."
-        : `The engine did not take the answer (${result || "unknown"}).`,
-    );
+export type CardVerb = "approve" | "dismiss" | "info" | "change";
+
+/** What the engine's refusals mean, in the owner's words (`ReplyOutcome`). */
+const REFUSALS: Record<string, string> = {
+  pin_required: "This card needs your PIN.",
+  Expired: "This card has expired; the agent will ask again if it still needs you.",
+  AlreadyUsed: "This card was already answered.",
+  UnknownToken: "This card no longer exists.",
+  Unparseable: "That answer needs some words.",
+  Unauthorized: "The engine did not accept this console's answer.",
+};
+
+/** Thrown when the engine refuses an answer, so the card can ask for the PIN. */
+export class CardRefused extends Error {
+  constructor(readonly result: string) {
+    super(REFUSALS[result] ?? `The engine did not take the answer (${result || "unknown"}).`);
+    this.name = "CardRefused";
   }
+}
+
+/**
+ * Answers a card. The engine replies 200 with `ok:false` for a refusal (a PIN it
+ * needs, a card already answered or expired), so that is thrown as `CardRefused`.
+ */
+export async function decideCard(token: string, verb: CardVerb, note = "", pin = "") {
+  const body = record(
+    await engineJson(ENGINE_API.owner.decide, { json: { token, verb, note, pin } }),
+  );
+  if (body.ok !== true) throw new CardRefused(str(body.result));
 }
 
 /* ── Auditor findings ─────────────────────────────────────────────────────── */

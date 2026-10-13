@@ -515,6 +515,7 @@ import { ReminderNotices } from "../features/sessions/ui/ReminderNotices";
 import { useUnseenFinishedSessions } from "../features/sessions/hooks/useUnseenFinishedSessions";
 import {
   loadNotificationsEnabled,
+  INCORD_NOTIFICATION_PREFIX,
   NOTIFICATION_CLICK_EVENT,
   announceSessionFinished,
   probeNotificationPermission,
@@ -11271,15 +11272,18 @@ function Workspace({
         window.dispatchEvent(new Event("open_model_picker"));
       }),
       // Every window hears the click; only the one holding the session acts.
+      // An Incord card or proxy reply (`announceIncord`) belongs to no session:
+      // bringing Watchman forward shows its card.
       listen<string>(NOTIFICATION_CLICK_EVENT, ({ payload: sessionId }) => {
-        if (!sessionsRef.current.some((s) => s.id === sessionId)) return;
+        const incord = sessionId.startsWith(INCORD_NOTIFICATION_PREFIX);
+        if (!incord && !sessionsRef.current.some((s) => s.id === sessionId)) return;
         const win = getCurrentWindow();
         // Windows leaves a minimized window minimized when it is only focused.
         void win
           .unminimize()
           .then(() => win.setFocus())
           .catch(() => {});
-        actions.current.onOpenApprovalSession(sessionId);
+        if (!incord) actions.current.onOpenApprovalSession(sessionId);
       }),
       listen("zoom_in", () => {
         const next = zoomInUiScale(loadUiScale());

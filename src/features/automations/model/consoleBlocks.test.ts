@@ -6,17 +6,15 @@ const post = (id: string, at: number, by: string, kind: string, replyTo = "") =>
 });
 
 describe("proxy transcript", () => {
-  it("puts the owner, the proxy and waiting cards in time order", () => {
-    const { blocks, actions } = proxyTranscript(
-      [post("a", 1, "owner", "prd"), post("b", 3, "proxy", "status", "a")],
-      [{
-        token: "tok", title: "Run tests", detail: "cargo test", severity: 3, source: "forward",
-        project: "app", createdAt: 2, pinRequired: false, proxyReviewed: true, proxyNote: "", round: 0,
-      }],
-    );
-    expect(blocks.map((b) => b.role)).toEqual(["user", "tool", "assistant"]);
-    expect(blocks[1].approval?.requestId).toBe(1);
-    expect(actions.get(1)).toBe("tok");
+  it("puts the owner, the proxy and its log in time order", () => {
+    const blocks = proxyTranscript([
+      post("b", 3, "proxy", "status", "a"),
+      post("a", 1, "owner", "prd"),
+      post("c", 2, "proxy", "proxy"),
+    ]);
+    expect(blocks.map((b) => b.role)).toEqual(["user", "system", "assistant"]);
+    // Decision cards are shown as cards beside the conversation, not as approvals in it.
+    expect(blocks.some((b) => b.approval)).toBe(false);
   });
 
   it("finds the proxy's question still waiting for the owner", () => {

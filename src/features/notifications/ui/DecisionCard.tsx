@@ -1,0 +1,268 @@
+import { useState } from "react";
+import {
+  CardRefused,
+  decideCard,
+  type CardVerb,
+  type OwnerCard,
+} from "../../memory/model/ownerConsole";
+import {
+  answerComplete,
+  answerNote,
+  answersOnOneClick,
+  cardKind,
+  cardMove,
+  expiresIn,
+  moveLabel,
+  splitCommand,
+  togglePick,
+} from "../../memory/model/decisionCards";
+import { clearError, reasonText, reportError } from "../model/errorNotices";
+
+/*
+ * One decision waiting on the owner, answered in place, as the Incord desktop's
+ * `DecisionCard.tsx` showed it: its kind, severity and whose move it is; the
+ * command it asks about; the proxy's recommendation; the agent's own options
+ * when it asked a question; and every answer the engine takes — Approve,
+ * Dismiss, What is it?, Revise with your own words — with the PIN when the
+ * engine wants one. Shown by `IncordCardToasts.tsx` and the proxy chat
+ * (`automations/ui/builtin/ConsoleChat.tsx`).
+ */
+
+const SEVERITY_TONE = ["text-content/45", "text-content/45", "text-content/45", "text-amber-400", "text-orange-400", "text-red-400"];
+
+const BUTTON = "rounded-md px-2.5 py-1 text-[11px] font-medium disabled:cursor-default disabled:opacity-40";
+const PRIMARY = `${BUTTON} bg-content text-background-base hover:bg-content/80`;
+const SECONDARY = `${BUTTON} bg-content/10 text-content/75 hover:bg-content/20`;
+
+function age(createdAt: number, nowSecs: number): string {
+  if (!createdAt) return "";
+  const secs = Math.max(0, nowSecs - createdAt);
+  if (secs < 60) return "just now";
+  if (secs < 3600) return `${Math.round(secs / 60)} min ago`;
+  if (secs < 86400) return `${Math.round(secs / 3600)} h ago`;
+  return `${Math.round(secs / 86400)} d ago`;
+}
+
+const projectName = (project: string) =>
+  project.replace(/\\/g, "/").split("/").filter(Boolean).pop() || project;
+
+export function DecisionCard({
+  card,
+  onDone,
+  className = "",
+}: {
+  card: OwnerCard;
+  /** The card was answered and leaves the queue. */
+  onDone: () => void;
+  className?: string;
+}) {
+  const [picks, setPicks] = useState<string[][]>(() => card.questions.map(() => []));
+  const [revising, setRevising] = useState(false);
+  const [note, setNote] = useState("");
+  const [pin, setPin] = useState("");
+  const [needsPin, setNeedsPin] = useState(card.pinRequired);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const nowSecs = Math.floor(Date.now() / 1000);
+
+  const isQuestion = card.questions.length > 0;
+  const { command, rest } = splitCommand(card.detail);
+  const move = cardMove(card);
+  const expiry = expiresIn(card, nowSecs);
+  const errorKey = `incord-card:decide:${card.token}`;
+
+  const answer = async (verb: CardVerb, withNote = "") => {
+    if (busy) return false;
+    setBusy(true);
+    setNotice(null);
+    try {
+      await decideCard(card.token, verb, withNote, needsPin ? pin.trim() : "");
+      clearError(errorKey);
+      if (verb === "info") {
+        // The card stays open; the proxy explains it in its chat.
+        setNotice("Asked the proxy to explain it. Its answer appears in the proxy chat.");
+        return true;
+      }
+      onDone();
+      return true;
+    } catch (reason) {
+      if (reason instanceof CardRefused && reason.result === "pin_required") {
+        setNeedsPin(true);
+        setNotice(pin.trim() ? "That PIN was not accepted." : "Enter your PIN to answer this card.");
+        return false;
+      }
+      reportError(errorKey, `Couldn't answer “${card.title}”`, reasonText(reason));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const pick = (index: number, label: string, multi: boolean) => {
+    if (answersOnOneClick(card.questions)) {
+      void answer("change", label);
+      return;
+    }
+    setPicks((current) => current.map((p, i) => (i === index ? togglePick(p, label, multi) : p)));
+  };
+
+  const sendRevision = async () => {
+    const words = note.trim();
+    if (!words) return;
+    if (await answer("change", words)) {
+      setRevising(false);
+      setNote("");
+    }
+  };
+
+  const pinMissing = needsPin && pin.trim() === "";
+
+  return (
+    <article
+      data-notice
+      role="status"
+      className={`overflow-hidden rounded-xl border border-content/20 border-dashed bg-content/10 shadow-xl backdrop-blur-xl ${className}`}
+    >
+      <div className="flex flex-col gap-2 px-3.5 py-3">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[10.5px] font-semibold uppercase tracking-wide">
+          <span className={SEVERITY_TONE[Math.min(5, Math.max(1, card.severity))]}>Sev {card.severity || "?"}</span>
+          <span className="text-content/55">{cardKind(card)}</span>
+          <span
+            className={
+              move === "owner"
+                ? "rounded bg-amber-400/15 px-1.5 py-0.5 text-amber-300"
+                : "rounded bg-content/10 px-1.5 py-0.5 text-content/60"
+            }
+          >
+            {moveLabel(card)}
+          </span>
+          <span className="ml-auto font-normal normal-case tracking-normal text-content/40">
+            {[projectName(card.project), age(card.createdAt, nowSecs), expiry].filter(Boolean).join(" · ")}
+          </span>
+        </div>
+
+        <h3 className="text-[13px] font-semibold leading-snug text-content">{card.title}</h3>
+
+        {command ? (
+          <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-md bg-black/30 px-2.5 py-2 font-mono text-[11.5px] leading-relaxed text-content/85 select-text">
+            {command}
+          </pre>
+        ) : null}
+
+        {rest ? (
+          <p className="max-h-48 overflow-auto whitespace-pre-wrap text-[12px] leading-relaxed text-content/70 select-text">
+            {rest}
+          </p>
+        ) : null}
+
+        {card.proxyNote ? (
+          <p className="whitespace-pre-wrap rounded-md border border-content/10 bg-content/5 px-2.5 py-1.5 text-[12px] leading-relaxed text-content/75">
+            <span className="font-semibold text-content/85">Proxy: </span>
+            {card.proxyNote}
+          </p>
+        ) : null}
+
+        {card.questions.map((q, index) => (
+          <div key={`${index}:${q.question}`} className="flex flex-col gap-1.5">
+            <span className="text-[12px] font-medium text-content/85">
+              {q.question}
+              <span className="font-normal text-content/45"> · {q.multiSelect ? "pick any" : "pick one"}</span>
+            </span>
+            <div className="flex flex-col gap-1">
+              {q.options.map((option) => {
+                const chosen = (picks[index] ?? []).includes(option.label);
+                return (
+                  <button
+                    key={option.label}
+                    type="button"
+                    disabled={busy || pinMissing}
+                    onClick={() => pick(index, option.label, q.multiSelect)}
+                    className={`rounded-md border px-2.5 py-1.5 text-left text-[12px] disabled:opacity-40 ${
+                      chosen ? "border-accent/60 bg-accent/10" : "border-content/15 hover:border-content/30 hover:bg-content/5"
+                    }`}
+                  >
+                    <b className="font-semibold text-content">{option.label}</b>
+                    {option.description ? <span className="text-content/55"> — {option.description}</span> : null}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+
+        {needsPin ? (
+          <input
+            type="password"
+            inputMode="numeric"
+            autoComplete="off"
+            aria-label="Your PIN"
+            placeholder="Your PIN"
+            value={pin}
+            onChange={(event) => setPin(event.target.value)}
+            className="h-7 rounded-md border border-content/15 bg-transparent px-2 text-[12px] text-content outline-none focus:border-content/35"
+          />
+        ) : null}
+
+        {notice ? <span className="text-[11.5px] text-content/60">{notice}</span> : null}
+      </div>
+
+      <div className="flex flex-wrap gap-1.5 border-t border-stroke px-3.5 py-2.5">
+        {isQuestion ? (
+          answersOnOneClick(card.questions) ? null : (
+            <button
+              type="button"
+              className={PRIMARY}
+              disabled={busy || pinMissing || !answerComplete(card.questions, picks)}
+              onClick={() => void answer("change", answerNote(card.questions, picks))}
+            >
+              Send answer
+            </button>
+          )
+        ) : (
+          <button type="button" className={PRIMARY} disabled={busy || pinMissing} onClick={() => void answer("approve")}>
+            Approve
+          </button>
+        )}
+        <button
+          type="button"
+          className={SECONDARY}
+          disabled={busy || pinMissing}
+          title={isQuestion ? "Don't answer here — the agent asks you in its terminal instead" : undefined}
+          onClick={() => void answer("dismiss")}
+        >
+          {isQuestion ? "Answer in terminal" : "Dismiss"}
+        </button>
+        {isQuestion ? null : (
+          <button type="button" className={SECONDARY} disabled={busy} onClick={() => void answer("info")}>
+            What is it?
+          </button>
+        )}
+        <button type="button" className={SECONDARY} disabled={busy} onClick={() => setRevising((open) => !open)}>
+          {isQuestion ? "Other answer…" : "Revise…"}
+        </button>
+      </div>
+
+      {revising ? (
+        <form
+          className="flex gap-1.5 border-t border-stroke px-3.5 py-2.5"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void sendRevision();
+          }}
+        >
+          <input
+            autoFocus
+            aria-label={isQuestion ? "Your answer" : "What should change"}
+            placeholder={isQuestion ? "Your answer, in your words" : "What should change, in your words"}
+            value={note}
+            onChange={(event) => setNote(event.target.value)}
+            className="h-7 min-w-0 flex-1 rounded-md border border-content/15 bg-transparent px-2 text-[12px] text-content outline-none focus:border-content/35"
+          />
+          <button type="submit" className={PRIMARY} disabled={busy || pinMissing || note.trim() === ""}>
+            Send
+          </button>
+        </form>
+      ) : null}
+    </article>
+  );
+}

@@ -1,11 +1,14 @@
 import type { Block } from "../../sessions/model/session";
-import type { FeedPost, Finding, OwnerCard } from "../../memory/model/ownerConsole";
+import type { FeedPost, Finding } from "../../memory/model/ownerConsole";
 import { OPEN_FINDING_STATUSES } from "../../memory/model/ownerConsole";
 
 /*
  * The owner console shown as a Watchman transcript: the owner's messages are
- * user turns, the proxy's are assistant turns, and a card or finding waiting on
- * the owner is an approval, so it gets the same Allow / Deny as a session does.
+ * user turns, the proxy's are assistant turns, and a finding waiting on the
+ * owner is an approval, so it gets the same Allow / Deny as a session does. The
+ * proxy's decision cards are not here: they need every answer the engine takes
+ * (options, Revise, What is it?, the PIN), so `ConsoleChat.tsx` shows them as
+ * `DecisionCard`s beside the conversation.
  */
 
 export interface ConsoleTranscript {
@@ -16,12 +19,11 @@ export interface ConsoleTranscript {
 
 const PROXY_LOG_KINDS = new Set(["proxy", "idle"]);
 
-/** The owner ↔ proxy conversation, with the project's waiting cards in time order. */
-export function proxyTranscript(posts: readonly FeedPost[], cards: readonly OwnerCard[]): ConsoleTranscript {
-  const actions = new Map<number, string>();
-  const entries: { at: number; block: Block }[] = posts.map((post) => ({
-    at: post.at,
-    block:
+/** The owner ↔ proxy conversation in time order: what was said, what the proxy did, its check-ins. */
+export function proxyTranscript(posts: readonly FeedPost[]): Block[] {
+  return [...posts]
+    .sort((a, b) => a.at - b.at)
+    .map((post): Block =>
       post.kind === "processing"
         ? { id: `post:${post.id}`, role: "system", text: post.text || "The proxy is working on it…" }
         : PROXY_LOG_KINDS.has(post.kind)
@@ -31,29 +33,7 @@ export function proxyTranscript(posts: readonly FeedPost[], cards: readonly Owne
               role: post.by === "owner" ? "user" : "assistant",
               text: post.kind === "question" ? `**Question from the proxy**\n\n${post.text}` : post.text,
             },
-  }));
-  cards.forEach((card, index) => {
-    const requestId = index + 1;
-    actions.set(requestId, card.token);
-    const note = card.proxyNote ? `\n\nProxy: ${card.proxyNote}` : "";
-    entries.push({
-      at: card.createdAt,
-      block: {
-        id: `card:${card.token}`,
-        role: "tool",
-        text: card.title,
-        tool: {
-          title: card.title,
-          kind: card.source || "decision",
-          status: card.proxyReviewed ? "Waiting on you" : "The proxy is reviewing it",
-          detail: `Severity ${card.severity}${card.pinRequired ? " · needs your PIN" : ""}\n${card.detail}${note}`,
-        },
-        approval: { requestId },
-      },
-    });
-  });
-  entries.sort((a, b) => a.at - b.at);
-  return { blocks: entries.map((e) => e.block), actions };
+    );
 }
 
 /** The proxy's latest question nobody has answered yet: the next owner message answers it. */

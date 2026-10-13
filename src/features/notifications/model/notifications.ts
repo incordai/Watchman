@@ -263,6 +263,49 @@ export async function announceSessionFinished(
   if (!sent) playCue("turnFinished", subject);
 }
 
+/** Notification ids for the Incord engine's cards and replies; a click focuses Watchman (`App.tsx`). */
+export const INCORD_NOTIFICATION_PREFIX = "incord-";
+
+/**
+ * Announces something the Incord engine needs the owner for — a decision card
+ * or the proxy's reply (`ui/IncordCardToasts.tsx`) — once per `id`: an OS
+ * banner while Watchman is in the background, otherwise the in-app cue, since
+ * the card is already on screen. A project the owner muted stays silent.
+ */
+const announcedIncord = new Set<string>();
+
+export async function announceIncord(
+  id: string,
+  text: NotificationText,
+  subject: NotificationSubject | null,
+): Promise<void> {
+  if (announcedIncord.has(id)) return;
+  announcedIncord.add(id);
+  if (subject && !allowsProjectNotification(subject)) return;
+  const banner = shouldNotify({
+    enabled: loadNotificationsEnabled(),
+    permission,
+    windowFocused,
+    // The card is on screen whenever the window is.
+    sessionVisible: true,
+  });
+  if (banner) {
+    try {
+      await invoke("show_notification", {
+        sessionId: `${INCORD_NOTIFICATION_PREFIX}${id}`,
+        title: text.title,
+        subtitle: text.subtitle,
+        body: clip(text.body),
+        sound: loadSoundsEnabled(),
+      });
+      return;
+    } catch {
+      // No banner reached the screen: the cue stands in.
+    }
+  }
+  playCue("decisionWaiting");
+}
+
 async function notifyProjectSession(
   session: Session,
   event: NotificationEvent,

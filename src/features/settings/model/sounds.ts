@@ -21,6 +21,7 @@ export type SoundCue =
   | "inboxUnseen"
   | "linkedActivity"
   | "updateAvailable"
+  | "decisionWaiting"
   | "switch"
   | "copy";
 
@@ -29,6 +30,8 @@ const CUES: Record<SoundCue, SoundName> = {
   inboxUnseen: "bloom",
   linkedActivity: "chime",
   updateAvailable: "arrival",
+  // An Incord decision or a proxy reply waiting on the owner (`announceIncord`).
+  decisionWaiting: "pulse",
   switch: "toggle",
   copy: "scan",
 };

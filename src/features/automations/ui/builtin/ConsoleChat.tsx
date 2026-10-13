@@ -4,9 +4,10 @@ import { Composer } from "../../../sessions/ui/Composer";
 import { DEFAULT_RUNTIME_MODE, type HarnessId } from "../../../sessions/model/session";
 import { ENGINE_API } from "../../../../config/engineApi";
 import { MEMORY_ENGINE_ORIGIN } from "../../../memory/model/memoryEngine";
+import { DecisionCard } from "../../../notifications/ui/DecisionCard";
+import { cardMove } from "../../../memory/model/decisionCards";
 import {
   applyFinding,
-  decideCard,
   dismissFinding,
   fetchFindings,
   fetchPendingCards,
@@ -45,7 +46,8 @@ function useConsoleRefresh(load: () => void) {
 /**
  * The owner's conversation with the proxy for one project: the belief chat
  * (the PRD, roadmap and the proxy's own questions), questions about what it did,
- * and the project's cards waiting on the owner, answered in place.
+ * and the project's cards waiting on the owner, each a full `DecisionCard`
+ * answered in place — the owner's calls first, then what the proxy is deciding.
  */
 export function ProxyChat({
   project,
@@ -85,7 +87,14 @@ export function ProxyChat({
   }, [project]);
   useConsoleRefresh(load);
 
-  const transcript = useMemo(() => proxyTranscript(posts, cards), [posts, cards]);
+  const blocks = useMemo(() => proxyTranscript(posts), [posts]);
+  const waiting = useMemo(
+    () =>
+      [...cards].sort(
+        (a, b) => Number(cardMove(a) === "proxy") - Number(cardMove(b) === "proxy") || a.createdAt - b.createdAt,
+      ),
+    [cards],
+  );
   const question = openQuestion(posts);
   const working = posts.length > 0 && posts[posts.length - 1].kind === "processing";
 
@@ -111,26 +120,25 @@ export function ProxyChat({
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="min-h-0 flex-1">
         <AgentTranscript
-          blocks={transcript.blocks}
+          blocks={blocks}
           busy={working}
           cwd={project}
           harness={harness}
           model={model}
           modelSettings={modelSettings}
-          onApproval={(requestId, decision) => {
-            const token = transcript.actions.get(requestId);
-            if (!token) return;
-            decideCard(token, decision === "allow" ? "approve" : "dismiss")
-              .then(() => {
-                clearError(`proxy:decide:${project}`);
-                load();
-              })
-              .catch((reason: unknown) =>
-                reportError(`proxy:decide:${project}`, "Couldn't answer the proxy's card", reasonText(reason)),
-              );
-          }}
+          onApproval={() => undefined}
         />
       </div>
+      {waiting.length > 0 ? (
+        <section aria-label="Waiting on you" className="flex max-h-[45%] shrink-0 flex-col gap-2 overflow-y-auto px-3 pb-2">
+          <span className="px-1 text-[10.5px] font-semibold uppercase tracking-wide text-content/45">
+            Waiting on you · {waiting.length}
+          </span>
+          {waiting.map((card) => (
+            <DecisionCard key={card.token} card={card} onDone={load} />
+          ))}
+        </section>
+      ) : null}
       <div className="flex shrink-0 items-center gap-1 px-5 pb-1 text-[11px] text-content/45">
         {question ? (
           <span>Answering the proxy's question</span>
