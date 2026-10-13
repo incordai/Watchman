@@ -2,10 +2,14 @@ import { ENGINE_API } from "../../../config/engineApi";
 import { engineJson, list, record } from "./memoryEngine";
 
 /*
- * The engine's own background agents: the memory "dreamer" (background jobs)
- * and the code auditor. Settings objects round-trip whole: the engine may send
- * fields this app does not model yet, and a save must hand them back untouched
- * rather than erase them.
+ * The engine's own background agents: the title job (background jobs) and the
+ * code auditor. Settings objects round-trip whole: the engine may send fields
+ * this app does not model yet, and a save must hand them back untouched rather
+ * than erase them.
+ *
+ * Read by the Automations page (`automations/ui/AutomationsView.tsx`, its list
+ * and switch) and its editors (`builtin/BackgroundJobsPanel.tsx`,
+ * `builtin/AuditorEditor.tsx`).
  */
 
 const str = (value: unknown, fallback = ""): string =>
@@ -13,8 +17,14 @@ const str = (value: unknown, fallback = ""): string =>
 const num = (value: unknown, fallback = 0): number =>
   typeof value === "number" && Number.isFinite(value) ? value : fallback;
 
-/* ── Background jobs (the dreamer) ────────────────────────────────────────── */
+/* ── Background jobs (the title job) ──────────────────────────────────────── */
 
+/**
+ * The engine's title job (`GET/POST /v1/memory/settings/jobs`): between
+ * sessions a model gives each session a title in place of its first prompt's
+ * opening words. Daily rollups were retired with the engine's old store and
+ * are not modelled; any rollup field an engine still sends round-trips in `extra`.
+ */
 export interface JobsSettings {
   /** "local" runs on an agent CLI, "service" on the Incord API, "off" stops it. */
   mode: string;
@@ -22,20 +32,31 @@ export interface JobsSettings {
   local_model: string;
   effort: string;
   service_model: string;
+  /** Titles written per cycle, at most. */
   max_calls: number;
   /** Seconds between cycles; 0 lets the engine pace itself. */
   interval_secs: number;
-  rollup_line_chars: number;
-  rollup_max_turns: number;
-  rollup_max_chars: number;
   /** Every other field the engine sent, returned untouched on save. */
   extra: Record<string, unknown>;
+}
+
+/** How the job has been doing, as the engine recorded it. */
+export interface JobsStatus {
+  state: "off" | "never" | "ok" | "failing" | "unknown";
+  lastRunMs: number | null;
+  lastOkMs: number | null;
+  lastFailMs: number | null;
+  lastError: string;
+  titledTotal: number | null;
+  pending: number | null;
 }
 
 export interface JobsState {
   settings: JobsSettings;
   /** Fields pinned by an environment variable, which the UI must not edit. */
   locks: Record<string, boolean>;
+  /** Null from an engine that does not report it: nothing is claimed either way. */
+  status: JobsStatus | null;
 }
 
 const JOB_FIELDS = [
@@ -46,10 +67,34 @@ const JOB_FIELDS = [
   "service_model",
   "max_calls",
   "interval_secs",
-  "rollup_line_chars",
-  "rollup_max_turns",
-  "rollup_max_chars",
 ] as const;
+
+const JOB_STATES = ["off", "never", "ok", "failing"] as const;
+
+const optNum = (value: unknown): number | null =>
+  typeof value === "number" && Number.isFinite(value) ? value : null;
+
+function parseJobsStatus(value: unknown): JobsStatus | null {
+  if (value === undefined || value === null) return null;
+  const s = record(value);
+  const state = str(s.state);
+  return {
+    state: (JOB_STATES as readonly string[]).includes(state) ? (state as JobsStatus["state"]) : "unknown",
+    lastRunMs: optNum(s.last_run_ms),
+    lastOkMs: optNum(s.last_ok_ms),
+    lastFailMs: optNum(s.last_fail_ms),
+    lastError: str(s.last_error),
+    titledTotal: optNum(s.titled_total),
+    pending: optNum(s.pending),
+  };
+}
+
+/** Whether the job runs: any mode but "off". */
+export const jobsOn = (settings: Pick<JobsSettings, "mode">) => settings.mode !== "off";
+
+/** The model the job runs on, for the mode it is in. */
+export const jobsModel = (settings: Pick<JobsSettings, "mode" | "local_model" | "service_model">) =>
+  settings.mode === "service" ? settings.service_model : settings.local_model;
 
 function without(source: Record<string, unknown>, keys: readonly string[]) {
   const rest: Record<string, unknown> = {};
@@ -75,12 +120,10 @@ export function parseJobs(body: unknown): JobsState {
       service_model: str(s.service_model),
       max_calls: num(s.max_calls, 5),
       interval_secs: num(s.interval_secs, 0),
-      rollup_line_chars: num(s.rollup_line_chars, 300),
-      rollup_max_turns: num(s.rollup_max_turns, 100),
-      rollup_max_chars: num(s.rollup_max_chars, 30000),
       extra: without(s, JOB_FIELDS),
     },
     locks,
+    status: parseJobsStatus(root.status),
   };
 }
 

@@ -79,6 +79,7 @@ describe("the list from the engine", () => {
     const rows = mergeEngineSetups([], {
       proxy: { ...engineProxy, projects: ["C:\\Projects\\a", "C:\\Projects\\b"] },
       auditor: { ...engineAuditor, folders: ["C:\\Projects\\a"] },
+      jobs: null,
     });
     expect(rows.map((r) => `${r.kind}:${r.project}:${r.enabled}`)).toEqual([
       "proxy:C:\\Projects\\a:true",
@@ -92,6 +93,7 @@ describe("the list from the engine", () => {
     const rows = mergeEngineSetups([proxy("C:/Projects/a"), proxy("C:/Projects/gone")], {
       proxy: { ...engineProxy, projects: ["C:\\Projects\\a"] },
       auditor: { ...engineAuditor, folders: [] },
+      jobs: null,
     });
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ project: "C:\\Projects\\a", harness: "claude", model: "claude:sonnet-5" });
@@ -99,7 +101,37 @@ describe("the list from the engine", () => {
 
   it("falls back to this machine's records for a kind the engine could not be asked about", () => {
     const jobs: BuiltinSetup = { ...proxy(""), kind: "jobs" };
-    const rows = mergeEngineSetups([proxy("D:/a"), jobs], { proxy: null, auditor: null });
+    const rows = mergeEngineSetups([proxy("D:/a"), jobs], { proxy: null, auditor: null, jobs: null });
     expect(rows.map((r) => `${r.kind}:${r.project}`)).toEqual(["proxy:D:/a", "jobs:"]);
+  });
+
+  const engineJobs = { on: true, trigger: "Between sessions", agent: "codex", model: "gpt-5-mini" };
+
+  it("shows the engine's title job as one install-wide row, active, with its model, though never created here", () => {
+    const rows = mergeEngineSetups([], { proxy: null, auditor: null, jobs: engineJobs });
+    expect(rows).toEqual([
+      {
+        kind: "jobs",
+        project: "",
+        harness: "codex",
+        model: "gpt-5-mini",
+        modelSettings: {},
+        enabled: true,
+        trigger: "Between sessions",
+      },
+    ]);
+  });
+
+  it("takes the title job's switch from the engine and the model this machine chose for it", () => {
+    const recorded: BuiltinSetup = { ...proxy(""), kind: "jobs", enabled: true, modelSettings: { effort: "low" } };
+    const rows = mergeEngineSetups([recorded], { proxy: null, auditor: null, jobs: { ...engineJobs, on: false } });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      kind: "jobs",
+      enabled: false,
+      harness: "claude",
+      model: "claude:sonnet-5",
+      modelSettings: { effort: "low" },
+    });
   });
 });

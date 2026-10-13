@@ -49,9 +49,9 @@ export const BUILTIN_AUTOMATIONS: readonly BuiltinAutomation[] = [
   {
     id: "jobs",
     name: "Background jobs",
-    summary: "Titles and rolls up memory",
+    summary: "Titles your sessions with a model",
     description:
-      "The dreamer: between sessions it titles and rolls up your conversations so memory stays searchable.",
+      "Between sessions, a model of your choice gives each session a title in place of its first words, so memory reads clearly.",
     category: "environment",
     icon: "gauge",
   },

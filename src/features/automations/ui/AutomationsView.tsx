@@ -109,7 +109,7 @@ import {
   resolveTabGroupLogo,
   resolveTabGroupMascot,
 } from "../../workspace/model/tabGroups";
-import { BackgroundJobsPanel } from "./builtin/BackgroundJobsPanel";
+import { BackgroundJobsPanel, JOBS_TRIGGER } from "./builtin/BackgroundJobsPanel";
 import { ProxyEditor, projectLabel } from "./builtin/ProxyEditor";
 import {
   builtinById,
@@ -121,6 +121,8 @@ import { fetchProxyConfig, saveProxyConfig } from "../../memory/model/proxy";
 import {
   fetchAudit,
   fetchJobs,
+  jobsModel,
+  jobsOn,
   saveAudit,
   saveJobs,
 } from "../../memory/model/backgroundAgents";
@@ -290,11 +292,11 @@ function AutomationsContent({
   };
   // The built-ins come from the engine: every project it has a proxy brief
   // or an auditor folder for, whether set up here, from the dashboard or on
-  // another device. This machine's records add the model it chose, and stand
-  // in for a kind the engine could not be asked about. Creating one still
-  // asks the engine nothing until Create.
+  // another device, and its install-wide title job. This machine's records
+  // add the model it chose, and stand in for a kind the engine could not be
+  // asked about. Creating one still asks the engine nothing until Create.
   const [setups, setSetups] = useState(loadBuiltinSetups);
-  const [engineBuiltins, setEngineBuiltins] = useState<EngineBuiltins>({ proxy: null, auditor: null });
+  const [engineBuiltins, setEngineBuiltins] = useState<EngineBuiltins>({ proxy: null, auditor: null, jobs: null });
   const loadEngineBuiltins = useCallback(() => {
     fetchProxyConfig().then(
       (config) => {
@@ -328,6 +330,16 @@ function AutomationsContent({
       },
       (reason: unknown) => fail("automations:auditor-list", "Couldn't read the auditor's projects", reason),
     );
+    fetchJobs().then(
+      ({ settings }) => {
+        clearError("automations:jobs-list");
+        setEngineBuiltins((e) => ({
+          ...e,
+          jobs: { on: jobsOn(settings), trigger: JOBS_TRIGGER, agent: settings.agent, model: jobsModel(settings) },
+        }));
+      },
+      (reason: unknown) => fail("automations:jobs-list", "Couldn't read the background title job", reason),
+    );
   }, []);
   useEffect(() => {
     loadEngineBuiltins();
@@ -356,7 +368,9 @@ function AutomationsContent({
         updateBuiltinKind("auditor", { enabled });
       } else {
         const fresh = (await fetchJobs()).settings;
-        await saveJobs({ ...fresh, mode: enabled ? "local" : "off" });
+        // Turning on keeps a job that runs on the Incord service there.
+        const on = jobsOn(fresh) ? fresh.mode : "local";
+        await saveJobs({ ...fresh, mode: enabled ? on : "off" });
         updateBuiltinKind("jobs", { enabled });
       }
       clearError("automations:builtin-switch");
@@ -685,7 +699,7 @@ function AutomationsContent({
           ) : (
             <BackgroundJobsPanel
               key={builtinEpoch}
-              isNew={!setups.some((s) => s.kind === "jobs")}
+              isNew={engineBuiltins.jobs === null && !setups.some((s) => s.kind === "jobs")}
               defaults={builtinDefaults()}
               onCancel={() => {
                 setBuiltin(null);

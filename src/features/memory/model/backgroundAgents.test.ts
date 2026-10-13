@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { auditBody, jobsBody, parseAudit, parseJobs } from "./backgroundAgents";
+import { auditBody, jobsBody, jobsModel, jobsOn, parseAudit, parseJobs } from "./backgroundAgents";
 
-// Shapes captured from the running engine.
+// The shape an engine before C14 sent, rollup fields included: they are no
+// longer modelled and must still round-trip untouched.
 const jobsResponse = {
   env_locks: { agent: false, interval_secs: false, max_calls: false, mode: true },
   scope: "global",
@@ -60,6 +61,40 @@ describe("background jobs settings", () => {
     const { settings } = parseJobs(jobsResponse);
     const body = jobsBody({ ...settings, max_calls: 9 });
     expect(body).toEqual({ ...jobsResponse.settings, max_calls: 9 });
+  });
+
+  it("reads how the title job has been doing, and claims nothing when the engine does not say", () => {
+    expect(parseJobs(jobsResponse).status).toBeNull();
+    const { status } = parseJobs({
+      ...jobsResponse,
+      status: {
+        state: "failing",
+        last_run_ms: 3000,
+        last_ok_ms: 1000,
+        last_fail_ms: 3000,
+        last_error: "claude exited 1",
+        titled_total: 42,
+        pending: 7,
+      },
+    });
+    expect(status).toEqual({
+      state: "failing",
+      lastRunMs: 3000,
+      lastOkMs: 1000,
+      lastFailMs: 3000,
+      lastError: "claude exited 1",
+      titledTotal: 42,
+      pending: 7,
+    });
+    expect(parseJobs({ ...jobsResponse, status: { state: "dreaming" } }).status?.state).toBe("unknown");
+  });
+
+  it("is on in any mode but off, and runs on the model of its mode", () => {
+    const { settings } = parseJobs(jobsResponse);
+    expect(jobsOn(settings)).toBe(true);
+    expect(jobsOn({ mode: "off" })).toBe(false);
+    expect(jobsModel(settings)).toBe("haiku");
+    expect(jobsModel({ ...settings, mode: "service", service_model: "incord-small" })).toBe("incord-small");
   });
 });
 

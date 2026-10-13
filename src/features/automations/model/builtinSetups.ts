@@ -103,28 +103,31 @@ export function harnessForAgent(agent: string): HarnessId {
 /**
  * What the Incord engine itself says is set up: the proxy's briefed projects
  * and the auditor's folders, each with the one on/off switch the engine keeps
- * for all of them. `null` for a kind the engine could not be asked about.
+ * for all of them, and the install-wide title job. `null` for a kind the engine
+ * could not be asked about.
  */
 export interface EngineBuiltins {
   proxy: { on: boolean; trigger: string; agent: string; model: string; projects: readonly string[] } | null;
   auditor: { on: boolean; trigger: string; agent: string; model: string; folders: readonly string[] } | null;
+  jobs: { on: boolean; trigger: string; agent: string; model: string } | null;
 }
 
 /**
- * The list's built-ins: the engine's own proxy and auditor projects — so one
- * set up from the dashboard or another device shows here too — each carrying
- * the model this machine recorded for it where there is one. A kind the engine
- * could not be asked about falls back to this machine's records; background
- * jobs are install-wide and always come from them.
+ * The list's built-ins: the engine's own proxy and auditor projects and its
+ * title job — so one set up from the dashboard or another device, or running
+ * since install, shows here too — each carrying the model this machine
+ * recorded for it where there is one. A kind the engine could not be asked
+ * about falls back to this machine's records.
  */
 export function mergeEngineSetups(local: readonly BuiltinSetup[], engine: EngineBuiltins): BuiltinSetup[] {
   const fromEngine = (
-    kind: "proxy" | "auditor",
+    kind: BuiltinSetupKind,
     source: { on: boolean; trigger: string; agent: string; model: string },
     projects: readonly string[],
   ): BuiltinSetup[] =>
     projects.map((project) => {
-      const record = local.find((s) => s.kind === kind && sameProject(s.project, project));
+      // The title job has no project, and `sameProject` matches no empty one.
+      const record = local.find((s) => s.kind === kind && (kind === "jobs" || sameProject(s.project, project)));
       return {
         kind,
         project,
@@ -144,7 +147,8 @@ export function mergeEngineSetups(local: readonly BuiltinSetup[], engine: Engine
     ...(engine.auditor
       ? fromEngine("auditor", engine.auditor, engine.auditor.folders)
       : local.filter((s) => s.kind === "auditor")),
-    ...local.filter((s) => s.kind === "jobs"),
+    // Install-wide: one row, for every project.
+    ...(engine.jobs ? fromEngine("jobs", engine.jobs, [""]) : local.filter((s) => s.kind === "jobs")),
   ];
 }
 

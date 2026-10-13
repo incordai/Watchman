@@ -4,9 +4,11 @@ import type { HarnessId } from "../../../sessions/model/session";
 import { Switch } from "../../../memory/ui/Switch";
 import {
   fetchJobs,
+  jobsOn,
   parseJobs,
   saveJobs,
   type JobsSettings,
+  type JobsStatus,
 } from "../../../memory/model/backgroundAgents";
 import {
   engineAgent,
@@ -37,12 +39,47 @@ interface Draft {
   modelSettings: Record<string, string>;
 }
 
-const JOBS_TRIGGER = "Between sessions";
+/** The card's trigger line for the title job (`AutomationsView.tsx` list rows). */
+export const JOBS_TRIGGER = "Between sessions";
+
+const when = (ms: number | null) => (ms ? new Date(ms).toLocaleString() : "never");
+
+/** What the engine recorded about the job's runs, or nothing from an engine that does not say. */
+function JobsStatusRows({ status }: { status: JobsStatus | null }) {
+  if (!status) return null;
+  return (
+    <Section title="Runs">
+      <Row label="Last title written" hint={status.state === "never" ? "It has not run yet." : undefined}>
+        <span className="text-[12px] text-content/70">{when(status.lastOkMs)}</span>
+      </Row>
+      {status.titledTotal !== null || status.pending !== null ? (
+        <Row label="Sessions">
+          <span className="text-[12px] text-content/70">
+            {[
+              status.titledTotal !== null ? `${status.titledTotal.toLocaleString()} titled` : "",
+              status.pending !== null ? `${status.pending.toLocaleString()} waiting` : "",
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </span>
+        </Row>
+      ) : null}
+      {status.state === "failing" || status.lastError ? (
+        <Row label="Last failure" hint={status.lastError || undefined}>
+          <span className={`text-[12px] ${status.state === "failing" ? "text-red-400" : "text-content/55"}`}>
+            {when(status.lastFailMs)}
+          </span>
+        </Row>
+      ) : null}
+    </Section>
+  );
+}
 
 /**
- * The engine's background jobs, "the dreamer": between sessions it titles and
- * rolls up conversations so memory stays searchable. One setup for every project.
- * A new one is edited entirely in Watchman and reaches the engine only when
+ * The engine's title job: between sessions a model gives each session a title
+ * in place of its first prompt's opening words, so memory reads clearly. One
+ * setup for every project, kept by the engine (`/v1/memory/settings/jobs`). A
+ * new one is edited entirely in Watchman and reaches the engine only when
  * Create is pressed.
  */
 export function BackgroundJobsPanel({
@@ -63,10 +100,10 @@ export function BackgroundJobsPanel({
   const [initial, setInitial] = useState<Draft | null>(() => (isNew ? fresh() : null));
   const [draft, setDraft] = useState<Draft | null>(initial);
   const [locks, setLocks] = useState<Record<string, boolean>>({});
+  const [status, setStatus] = useState<JobsStatus | null>(null);
   const [unavailable, setUnavailable] = useState(false);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
-  const [advanced, setAdvanced] = useState(false);
 
   useEffect(() => {
     if (isNew) return;
@@ -83,6 +120,7 @@ export function BackgroundJobsPanel({
             : {}),
         };
         setLocks(state.locks);
+        setStatus(state.status);
         setInitial(start);
         setDraft(start);
         clearError("jobs:load");
@@ -108,7 +146,7 @@ export function BackgroundJobsPanel({
   if (!draft || !initial) return <PanelLoading label="Loading background jobs…" />;
 
   const settings = draft.settings;
-  const on = settings.mode !== "off";
+  const on = jobsOn(settings);
   const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
   const patch = (next: Partial<Draft>) => {
     setMessage(null);
@@ -145,14 +183,15 @@ export function BackgroundJobsPanel({
         harness: draft.harness,
         model: draft.model,
         modelSettings: draft.modelSettings,
-        enabled: next.settings.mode !== "off",
+        enabled: jobsOn(next.settings),
         trigger: JOBS_TRIGGER,
       });
       const saved = { ...draft, settings: next.settings };
       setLocks(next.locks);
+      setStatus(next.status);
       setInitial(saved);
       setDraft(saved);
-      setMessage(isNew ? "Background jobs created." : "Saved.");
+      setMessage(isNew ? "Title job created." : "Saved.");
       clearError("jobs:save");
     } catch (reason) {
       reportError(
@@ -198,15 +237,15 @@ export function BackgroundJobsPanel({
       status={
         <>
           <Switch
-            label={on ? "Turn background jobs off" : "Turn background jobs on"}
+            label={on ? "Turn the title job off" : "Turn the title job on"}
             on={on}
             disabled={locks.mode}
-            onChange={(next) => patchSettings({ mode: next ? "local" : "off" })}
+            onChange={(next) => patchSettings({ mode: next ? (on ? settings.mode : "local") : "off" })}
           />
-          <span>{on ? "Active" : "Inactive"}</span>
+          <span>{on ? (status?.state === "failing" ? "Active · failing" : "Active") : "Inactive"}</span>
           <span aria-hidden className="ml-2 h-3 w-px bg-content/15" />
           <span className="truncate">
-            Titles and rolls up your conversations between sessions so memory stays searchable.
+            Between sessions, the model below gives each session a title in place of its first words.
           </span>
         </>
       }
@@ -225,6 +264,8 @@ export function BackgroundJobsPanel({
         </div>
       </section>
 
+      <JobsStatusRows status={status} />
+
       <Section title="Pace">
         <Row label="Titles per cycle" hint="Model calls per cycle for titling.">
           <NumberField
@@ -236,7 +277,7 @@ export function BackgroundJobsPanel({
             onChange={(max_calls) => patchSettings({ max_calls })}
           />
         </Row>
-        <Row label="Interval (seconds)" hint="0 = automatic (5× the engine's core loop).">
+        <Row label="Interval (seconds)" hint="0 = every cycle of the engine's background loop.">
           <NumberField
             label="Interval in seconds"
             value={settings.interval_secs}
@@ -246,56 +287,6 @@ export function BackgroundJobsPanel({
             onChange={(interval_secs) => patchSettings({ interval_secs })}
           />
         </Row>
-      </Section>
-
-      <Section
-        title="Rollup depth"
-        aside={
-          <button
-            type="button"
-            onClick={() => setAdvanced((open) => !open)}
-            className="text-[11px] text-content/45 hover:text-content"
-          >
-            {advanced ? "Hide" : "Show advanced"}
-          </button>
-        }
-      >
-        {advanced ? (
-          <>
-            <Row label="Characters per turn">
-              <NumberField
-                label="Characters per turn"
-                value={settings.rollup_line_chars}
-                min={40}
-                max={4000}
-                onChange={(rollup_line_chars) => patchSettings({ rollup_line_chars })}
-              />
-            </Row>
-            <Row label="Turns sampled">
-              <NumberField
-                label="Turns sampled"
-                value={settings.rollup_max_turns}
-                min={1}
-                max={2000}
-                onChange={(rollup_max_turns) => patchSettings({ rollup_max_turns })}
-              />
-            </Row>
-            <Row label="Total characters">
-              <NumberField
-                label="Total characters"
-                value={settings.rollup_max_chars}
-                min={500}
-                max={200000}
-                onChange={(rollup_max_chars) => patchSettings({ rollup_max_chars })}
-              />
-            </Row>
-          </>
-        ) : (
-          <p className="px-4 py-2.5 text-[12px] text-content/45">
-            {settings.rollup_line_chars} characters per turn · {settings.rollup_max_turns} turns
-            sampled · {settings.rollup_max_chars.toLocaleString()} characters in total
-          </p>
-        )}
       </Section>
 
       {lockedNote.length ? (
