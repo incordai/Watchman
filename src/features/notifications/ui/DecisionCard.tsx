@@ -66,9 +66,9 @@ export function MinimizeButton({ onMinimize }: { onMinimize: () => void }) {
       aria-label="Minimize"
       title="Minimize to the footer"
       onClick={onMinimize}
-      className="grid size-5 shrink-0 place-items-center rounded text-content/45 hover:bg-content/10 hover:text-content"
+      className="grid size-6 shrink-0 place-items-center rounded-md bg-content/15 text-content/85 hover:bg-content/25 hover:text-content"
     >
-      <Minus className="size-3" strokeWidth={2} aria-hidden />
+      <Minus className="size-3.5" strokeWidth={2.5} aria-hidden />
     </button>
   );
 }
@@ -170,9 +170,14 @@ export function DecisionCard({
     <article
       data-notice
       role="status"
-      className={`shrink-0 overflow-hidden rounded-xl border border-content/20 border-dashed bg-content/10 shadow-xl backdrop-blur-xl ${className}`}
+      className={`relative shrink-0 overflow-hidden rounded-xl border border-content/20 border-dashed bg-content/10 shadow-xl backdrop-blur-xl ${className}`}
     >
-      <div className="flex flex-col gap-2 px-3.5 py-3">
+      {onMinimize ? (
+        <span className="absolute top-2 right-2">
+          <MinimizeButton onMinimize={onMinimize} />
+        </span>
+      ) : null}
+      <div className={`flex flex-col gap-2 py-3 pl-3.5 ${onMinimize ? "pr-10" : "pr-3.5"}`}>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[10.5px] font-semibold uppercase tracking-wide">
           <span className={SEVERITY_TONE[Math.min(5, Math.max(1, card.severity))]}>Sev {card.severity || "?"}</span>
           <span className="text-content/55">{cardKind(card)}</span>
@@ -200,7 +205,6 @@ export function DecisionCard({
               {expiry}
             </span>
           ) : null}
-          {onMinimize ? <MinimizeButton onMinimize={onMinimize} /> : null}
         </div>
 
         <h3 className="text-[13px] font-semibold leading-snug text-content">{card.title}</h3>
@@ -325,7 +329,7 @@ export function DecisionCard({
           </button>
         </form>
       ) : null}
-      {share !== null ? <TimeoutBar share={share} className="h-1" /> : null}
+      {share !== null ? <TimeoutBar share={share} className="h-1.5" /> : null}
     </article>
   );
 }
