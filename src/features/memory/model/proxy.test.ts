@@ -3,9 +3,13 @@ import {
   forwardAllOn,
   nextRoadmapId,
   parseProxyConfig,
+  pausedProxyProjects,
   proxyConfigBody,
+  proxyOnFor,
+  proxyPerProject,
   removals,
   sameProject,
+  withProjectProxy,
 } from "./proxy";
 
 // Shape captured from the running engine; each brief carries engine bookkeeping.
@@ -138,5 +142,43 @@ describe("forwardAllOn", () => {
   it("is off for a project whose flag is off or that is not registered", () => {
     expect(forwardAllOn(projects, "site")).toBe(false);
     expect(forwardAllOn(projects, "unknown")).toBe(false);
+  });
+});
+
+describe("switching the proxy for one project", () => {
+  // An engine with the per-project switch sends `paused` on every brief.
+  const perProject = parseProxyConfig({
+    ...response,
+    mode: "recommend",
+    briefs: response.briefs.map((b) => ({ ...b, paused: false })),
+  });
+
+  it("knows whether the engine can switch per project, and keeps its flag on save", () => {
+    expect(proxyPerProject(parseProxyConfig(response))).toBe(false);
+    expect(proxyPerProject(perProject)).toBe(true);
+    expect(proxyConfigBody(perProject).briefs).toEqual(
+      response.briefs.map((b) => ({ ...b, paused: false })),
+    );
+  });
+
+  it("turns off ONE project and leaves the other running", () => {
+    const next = withProjectProxy(perProject, "incode", false)!;
+    expect(next.mode).toBe("recommend");
+    expect(proxyOnFor(next, "incode")).toBe(false);
+    expect(proxyOnFor(next, "D:/Projects/app")).toBe(true);
+    expect(pausedProxyProjects(next)).toEqual(["incode"]);
+  });
+
+  it("turns one project on from off everywhere without waking the others", () => {
+    const allOff = { ...perProject, mode: "off" };
+    const next = withProjectProxy(allOff, "D:/Projects/app", true)!;
+    expect(next.mode).toBe("recommend");
+    expect(proxyOnFor(next, "D:/Projects/app")).toBe(true);
+    expect(proxyOnFor(next, "incode")).toBe(false);
+  });
+
+  it("refuses rather than switch every project on an engine without the switch", () => {
+    expect(withProjectProxy(parseProxyConfig(response), "incode", false)).toBeNull();
+    expect(withProjectProxy(perProject, "not-watched", false)).toBeNull();
   });
 });

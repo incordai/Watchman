@@ -117,7 +117,7 @@ import {
   type BuiltinId,
   type BuiltinSelection,
 } from "./builtin/builtins";
-import { fetchProxyConfig, saveProxyConfig } from "../../memory/model/proxy";
+import { fetchProxyConfig, pausedProxyProjects, saveProxyConfig, withProjectProxy } from "../../memory/model/proxy";
 import {
   fetchAudit,
   fetchJobs,
@@ -125,13 +125,16 @@ import {
   jobsOn,
   saveAudit,
   saveJobs,
+  withFolderAudit,
 } from "../../memory/model/backgroundAgents";
 import { AuditorEditor, auditTriggerLabel } from "./builtin/AuditorEditor";
 import { proxyTriggerLabel, type BuiltinDefaults } from "./builtin/ProxyEditor";
 import {
   ENGINE_HARNESSES,
+  findBuiltinSetup,
   loadBuiltinSetups,
   mergeEngineSetups,
+  recordBuiltinSetup,
   setupKey,
   subscribeBuiltinSetups,
   updateBuiltinKind,
@@ -183,11 +186,14 @@ interface BuiltinRow {
   harness: HarnessId;
 }
 
-const BUILTIN_SCOPE: Record<BuiltinId, string> = {
-  proxy: "the proxy for every project",
-  auditor: "the auditor for every project",
-  jobs: "background jobs",
-};
+/** What a card's switch turns on and off: the proxy or auditor for its own project, or the install-wide title job. */
+const builtinScope = (kind: BuiltinId, project: string) =>
+  kind === "jobs" ? "the background title job" : `the ${kind} for ${projectLabel(project)}`;
+
+/** Said when an engine can only switch the proxy or the auditor for every project at once. */
+const PER_PROJECT_UNSUPPORTED = (what: string) =>
+  `This memory engine can only switch the ${what} on or off for every project at once, so nothing was changed. ` +
+  "Switching one project comes with the next engine update.";
 
 /** The list's rows for the built-ins created from Watchman, read locally. */
 function builtinRows(setups: readonly BuiltinSetup[]): BuiltinRow[] {
@@ -204,7 +210,7 @@ function builtinRows(setups: readonly BuiltinSetup[]): BuiltinRow[] {
     project: setup.project,
     trigger: setup.trigger,
     enabled: setup.enabled,
-    scope: BUILTIN_SCOPE[setup.kind],
+    scope: builtinScope(setup.kind, setup.project),
     model: resolveModel(setup.harness, setup.model).name,
     harness: setup.harness,
   }));
@@ -309,6 +315,7 @@ function AutomationsContent({
             agent: config.agent,
             model: config.model,
             projects: proxyProjects(config),
+            off: pausedProxyProjects(config),
           },
         }));
       },
@@ -325,6 +332,7 @@ function AutomationsContent({
             agent: settings.agent,
             model: settings.audit_model,
             folders: settings.folders,
+            off: settings.paused_folders ?? [],
           },
         }));
       },
@@ -350,22 +358,29 @@ function AutomationsContent({
     });
   }, [loadEngineBuiltins]);
   const [builtinEpoch, setBuiltinEpoch] = useState(0);
-  // The switch on a created built-in's card. The engine keeps one on/off for
-  // each of them, shared by every project, so the card's switch is that one.
+  // The switch on a built-in's card. The proxy and the auditor switch for the
+  // card's own project only (`withProjectProxy`, `withFolderAudit`); the title
+  // job is install-wide. An engine that can only switch every project at once
+  // is told so and left as it was, never switched for all of them.
   const toggleBuiltin = async (row: BuiltinRow, enabled: boolean) => {
+    const remember = () => {
+      const record = findBuiltinSetup(row.id, row.project);
+      if (record) recordBuiltinSetup({ ...record, enabled });
+    };
     try {
       if (row.id === "proxy") {
         const fresh = await fetchProxyConfig();
-        const mode = enabled ? "recommend" : "off";
-        await saveProxyConfig(fresh, { ...fresh, mode });
-        updateBuiltinKind("proxy", {
-          enabled,
-          trigger: proxyTriggerLabel(mode, fresh.autoMaxSeverity),
-        });
+        const next = withProjectProxy(fresh, row.project, enabled);
+        if (!next) throw new Error(PER_PROJECT_UNSUPPORTED("proxy"));
+        await saveProxyConfig(fresh, next);
+        updateBuiltinKind("proxy", { trigger: proxyTriggerLabel(next.mode, next.autoMaxSeverity) });
+        remember();
       } else if (row.id === "auditor") {
         const fresh = (await fetchAudit()).settings;
-        await saveAudit({ ...fresh, enabled });
-        updateBuiltinKind("auditor", { enabled });
+        const next = withFolderAudit(fresh, row.project, enabled);
+        if (!next) throw new Error(PER_PROJECT_UNSUPPORTED("auditor"));
+        await saveAudit(next);
+        remember();
       } else {
         const fresh = (await fetchJobs()).settings;
         // Turning on keeps a job that runs on the Incord service there.

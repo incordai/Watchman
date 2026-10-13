@@ -10,6 +10,8 @@ import {
   forwardAllOn,
   PRD_MAX_CHARS,
   PROXY_MODES,
+  proxyOnFor,
+  proxyPerProject,
   sameProject,
   saveProxyConfig,
   setForwardAll,
@@ -69,10 +71,15 @@ interface Draft {
   handoff: boolean;
   watchAgent: boolean;
   approveEverything: boolean;
+  /** The proxy is switched off for this project alone (`ProxyBrief.paused`). */
+  paused: boolean;
+  /** Whether the engine can switch the proxy for one project (`proxyPerProject`). */
+  perProject: boolean;
   harness: HarnessId;
   model: string;
   modelSettings: Record<string, string>;
-  // Kept once by the engine for every project the proxy watches.
+  // Kept once by the engine for every project the proxy watches: off is off
+  // everywhere, and otherwise it says how far the proxy may go.
   mode: string;
   autoMaxSeverity: number;
   rules: string[];
@@ -96,6 +103,8 @@ function newDraft(defaults: BuiltinDefaults): Draft {
     handoff: false,
     watchAgent: false,
     approveEverything: false,
+    paused: false,
+    perProject: false,
     harness: defaults.harness,
     model: defaults.model,
     modelSettings: {},
@@ -163,6 +172,8 @@ export function ProxyEditor({
           handoff: brief?.handoff ?? false,
           watchAgent: brief?.watchAgent ?? false,
           approveEverything: forwardAllOn(fwd, project),
+          paused: brief?.paused === true,
+          perProject: proxyPerProject(config),
           ...(local
             ? { harness: local.harness, model: local.model, modelSettings: local.modelSettings }
             : {}),
@@ -202,7 +213,8 @@ export function ProxyEditor({
   };
   const prdTooLong = draft.prd.length > PRD_MAX_CHARS;
   const canSave = draft.project !== "" && draft.model !== "" && !prdTooLong && (isNew || dirty);
-  const on = draft.mode !== "off";
+  // This project's proxy: the shared mode on, and this project not switched off.
+  const on = draft.mode !== "off" && !(draft.perProject && draft.paused);
 
   const save = async () => {
     setSaving(true);
@@ -215,6 +227,9 @@ export function ProxyEditor({
         throw new Error("The proxy already watches this project.");
       }
       const existing = fresh.briefs.find((b) => b.project === draft.project);
+      // An engine with no brief yet cannot say; one that keeps a sent switch
+      // will, and one without it drops the field, which changes nothing.
+      const perProject = fresh.briefs.length === 0 || proxyPerProject(fresh);
       const brief: ProxyBrief = {
         // The engine's own bookkeeping on this brief travels back untouched.
         extra: existing?.extra ?? {},
@@ -234,18 +249,27 @@ export function ProxyEditor({
           .filter((item) => item.title !== ""),
         handoff: draft.handoff,
         watchAgent: draft.watchAgent,
+        paused: perProject ? draft.paused : null,
       };
-      const briefs = existing
-        ? fresh.briefs.map((b) => (b.project === draft.project ? brief : b))
-        : [...fresh.briefs, brief];
-      const rules = draft.rules.map((r) => r.trim()).filter(Boolean);
       const changed = <K extends keyof Draft>(key: K) =>
         isNew || JSON.stringify(draft[key]) !== JSON.stringify(initial[key]);
+      const mode = changed("mode") ? draft.mode : fresh.mode;
+      // Turning the shared mode on from this project wakes THIS project only:
+      // every other one stays off, as it was a moment ago.
+      const wakeOnlyThis = perProject && fresh.mode === "off" && mode !== "off";
+      const briefs = [
+        ...fresh.briefs
+          .filter((b) => b.project !== draft.project)
+          .map((b) => (wakeOnlyThis ? { ...b, paused: true } : b)),
+        brief,
+      ];
+      const rules = draft.rules.map((r) => r.trim()).filter(Boolean);
       const modelChanged = changed("harness") || changed("model") || changed("modelSettings");
       const next: ProxyConfig = {
         ...fresh,
-        briefs,
-        mode: changed("mode") ? draft.mode : fresh.mode,
+        // The brief keeps its place in the engine's list.
+        briefs: existing ? fresh.briefs.map((b) => briefs.find((n) => n.project === b.project) ?? b) : briefs,
+        mode,
         autoMaxSeverity: changed("autoMaxSeverity") ? draft.autoMaxSeverity : fresh.autoMaxSeverity,
         // A new setup adds its rules to the ones already standing.
         rules: isNew
@@ -272,15 +296,22 @@ export function ProxyEditor({
         harness: draft.harness,
         model: draft.model,
         modelSettings: draft.modelSettings,
-        enabled: next.mode !== "off",
+        enabled: proxyOnFor(next, draft.project),
         trigger: proxyTriggerLabel(next.mode, next.autoMaxSeverity),
       });
-      // The mode is one setting for every project, so every proxy card shows it.
+      // The mode is one setting for every project, so every proxy card shows
+      // it; whether each is on is its own, unless this engine cannot say.
       updateBuiltinKind("proxy", {
-        enabled: next.mode !== "off",
+        ...(perProject ? {} : { enabled: next.mode !== "off" }),
         trigger: proxyTriggerLabel(next.mode, next.autoMaxSeverity),
       });
-      const saved = { ...draft, rules: next.rules, mode: next.mode, autoMaxSeverity: next.autoMaxSeverity };
+      const saved = {
+        ...draft,
+        rules: next.rules,
+        mode: next.mode,
+        autoMaxSeverity: next.autoMaxSeverity,
+        perProject: proxyPerProject(next),
+      };
       setInitial(saved);
       setDraft(saved);
       setMessage(isNew ? "Proxy created." : "Saved.");
@@ -320,8 +351,14 @@ export function ProxyEditor({
     <EditorFrame
       title="Proxy"
       enabled={on}
-      enabledLabel="the proxy for every project"
+      enabledLabel={draft.perProject || isNew ? "the proxy for this project" : "the proxy for every project"}
       onEnabledChange={(next) => {
+        if (draft.perProject || isNew) {
+          // This project only; the shared mode comes on if it was off.
+          patch({ paused: !next, ...(next && draft.mode === "off" ? { mode: lastActiveMode } : {}) });
+          return;
+        }
+        // An engine that can only switch every project at once.
         if (!next && on) setLastActiveMode(draft.mode);
         patch({ mode: next ? lastActiveMode : "off" });
       }}

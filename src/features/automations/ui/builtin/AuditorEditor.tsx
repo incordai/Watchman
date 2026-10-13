@@ -6,6 +6,8 @@ import type { HarnessId } from "../../../sessions/model/session";
 import { Switch } from "../../../memory/ui/Switch";
 import {
   AUDIT_CADENCES,
+  auditOnFor,
+  auditPerFolder,
   fetchAudit,
   parseAudit,
   saveAudit,
@@ -51,6 +53,10 @@ export const auditTriggerLabel = (cadence: string) =>
 interface Draft {
   project: string;
   settings: AuditSettings;
+  /** The auditor runs in THIS project (`auditOnFor`); the engine's `enabled` is the master switch. */
+  on: boolean;
+  /** Whether the engine can switch the auditor for one folder (`auditPerFolder`); a new setup cannot tell yet. */
+  perFolder: boolean;
   harness: HarnessId;
   model: string;
   fixerModel: string;
@@ -61,7 +67,9 @@ interface Draft {
 function newDraft(defaults: BuiltinDefaults): Draft {
   return {
     project: defaults.project,
-    settings: { ...parseAudit({}).settings, enabled: true },
+    settings: parseAudit({}).settings,
+    on: true,
+    perFolder: true,
     harness: defaults.harness,
     model: defaults.model,
     fixerModel: defaults.model,
@@ -111,6 +119,8 @@ export function AuditorEditor({
           ...newDraft(defaults),
           project: folder,
           settings: state.settings,
+          on: auditOnFor(state.settings, folder),
+          perFolder: auditPerFolder(state.settings),
           ...(local
             ? {
                 harness: local.harness,
@@ -167,9 +177,20 @@ export function AuditorEditor({
       }
       const stored = isNew ? nativePath(draft.project) : draft.project;
       const folders = fresh.folders.some((f) => f === stored) ? fresh.folders : [...fresh.folders, stored];
+      // THIS project's switch. With the engine's per-folder switch, turning it
+      // on while the auditor is off everywhere wakes this project only, and
+      // turning it off leaves the others running. An engine without it has
+      // one switch for every project, and the editor says so.
+      const perFolder = auditPerFolder(fresh) || (isNew && fresh.folders.length === 0);
+      const others = folders.filter((f) => f !== stored);
+      const enabled = perFolder ? fresh.enabled || draft.on : settings.enabled;
+      const pausedOthers =
+        perFolder && !fresh.enabled && draft.on ? others : others.filter((f) => (fresh.paused_folders ?? []).includes(f));
       const next = await saveAudit({
         ...settings,
         folders,
+        enabled,
+        paused_folders: perFolder ? [...pausedOthers, ...(draft.on ? [] : [stored])] : fresh.paused_folders,
         extra: fresh.extra,
         source: "cli",
         agent: engineAgent(draft.harness),
@@ -184,15 +205,22 @@ export function AuditorEditor({
         model: draft.model,
         fixerModel: draft.fixerModel,
         modelSettings: draft.modelSettings,
-        enabled: next.settings.enabled,
+        enabled: auditOnFor(next.settings, stored),
         trigger: auditTriggerLabel(next.settings.cadence),
       });
-      // Schedule and on/off are one setting for every project the auditor reviews.
+      // The schedule is one setting for every project the auditor reviews;
+      // whether each is on is its own, unless this engine cannot say.
       updateBuiltinKind("auditor", {
-        enabled: next.settings.enabled,
+        ...(auditPerFolder(next.settings) ? {} : { enabled: next.settings.enabled }),
         trigger: auditTriggerLabel(next.settings.cadence),
       });
-      const saved = { ...draft, project: stored, settings: next.settings };
+      const saved = {
+        ...draft,
+        project: stored,
+        settings: next.settings,
+        on: auditOnFor(next.settings, stored),
+        perFolder: auditPerFolder(next.settings),
+      };
       setInitial(saved);
       setDraft(saved);
       setMessage(isNew ? "Auditor created." : "Saved.");
@@ -213,7 +241,12 @@ export function AuditorEditor({
     try {
       const fresh = (await fetchAudit()).settings;
       const folders = fresh.folders.filter((f) => f !== folder);
-      await saveAudit({ ...fresh, folders, enabled: folders.length > 0 && fresh.enabled });
+      await saveAudit({
+        ...fresh,
+        folders,
+        enabled: folders.length > 0 && fresh.enabled,
+        paused_folders: fresh.paused_folders === null ? null : fresh.paused_folders.filter((f) => f !== folder),
+      });
       forgetBuiltinSetup("auditor", folder);
       clearError("auditor:remove");
       onRemoved();
@@ -226,9 +259,9 @@ export function AuditorEditor({
   return (
     <EditorFrame
       title="Auditor"
-      enabled={settings.enabled}
-      enabledLabel="the auditor for every project"
-      onEnabledChange={(enabled) => patchSettings({ enabled })}
+      enabled={draft.perFolder ? draft.on : settings.enabled}
+      enabledLabel={draft.perFolder ? "the auditor for this project" : "the auditor for every project"}
+      onEnabledChange={(enabled) => (draft.perFolder ? patch({ on: enabled }) : patchSettings({ enabled }))}
       project={draft.project}
       isNew={isNew}
       cwd={cwd}

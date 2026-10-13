@@ -75,10 +75,24 @@ describe("the list from the engine", () => {
   const engineProxy = { on: true, trigger: "Recommends on decisions", agent: "codex", model: "gpt-5" };
   const engineAuditor = { on: false, trigger: "Hourly audit", agent: "claude", model: "opus" };
 
+  it("gives each project's row its own switch, under the engine's master switch", () => {
+    const rows = mergeEngineSetups([], {
+      proxy: { ...engineProxy, projects: ["ball-game", "Chat"], off: ["ball-game"] },
+      auditor: { ...engineAuditor, on: true, folders: ["D:/a", "D:/b"], off: ["D:/b"] },
+      jobs: null,
+    });
+    expect(rows.map((r) => `${r.kind}:${r.project}:${r.enabled}`)).toEqual([
+      "proxy:ball-game:false",
+      "proxy:Chat:true",
+      "auditor:D:/a:true",
+      "auditor:D:/b:false",
+    ]);
+  });
+
   it("lists every project the engine has a proxy or auditor for, with its switch", () => {
     const rows = mergeEngineSetups([], {
-      proxy: { ...engineProxy, projects: ["C:\\Projects\\a", "C:\\Projects\\b"] },
-      auditor: { ...engineAuditor, folders: ["C:\\Projects\\a"] },
+      proxy: { ...engineProxy, projects: ["C:\\Projects\\a", "C:\\Projects\\b"], off: [] },
+      auditor: { ...engineAuditor, folders: ["C:\\Projects\\a"], off: [] },
       jobs: null,
     });
     expect(rows.map((r) => `${r.kind}:${r.project}:${r.enabled}`)).toEqual([
@@ -91,8 +105,8 @@ describe("the list from the engine", () => {
 
   it("keeps this machine's model for a project it recorded, and drops a local proxy the engine no longer has", () => {
     const rows = mergeEngineSetups([proxy("C:/Projects/a"), proxy("C:/Projects/gone")], {
-      proxy: { ...engineProxy, projects: ["C:\\Projects\\a"] },
-      auditor: { ...engineAuditor, folders: [] },
+      proxy: { ...engineProxy, projects: ["C:\\Projects\\a"], off: [] },
+      auditor: { ...engineAuditor, folders: [], off: [] },
       jobs: null,
     });
     expect(rows).toHaveLength(1);

@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { auditBody, jobsBody, jobsModel, jobsOn, parseAudit, parseJobs } from "./backgroundAgents";
+import {
+  auditBody,
+  auditOnFor,
+  auditPerFolder,
+  jobsBody,
+  jobsModel,
+  jobsOn,
+  parseAudit,
+  parseJobs,
+  withFolderAudit,
+} from "./backgroundAgents";
 
 // The shape an engine before C14 sent, rollup fields included: they are no
 // longer modelled and must still round-trip untouched.
@@ -111,5 +121,41 @@ describe("auditor settings", () => {
 
   it("reads a missing suggestion as null", () => {
     expect(parseAudit(auditResponse).suggestedTestCommand).toBeNull();
+  });
+});
+
+describe("switching the auditor for one project", () => {
+  const A = "D:\\Projects\\a";
+  const B = "D:\\Projects\\b";
+  // An engine with the per-folder switch always sends `paused_folders`.
+  const perFolder = parseAudit({
+    ...auditResponse,
+    settings: { ...auditResponse.settings, enabled: true, folders: [A, B], paused_folders: [] },
+  }).settings;
+
+  it("knows whether the engine can switch per folder, and keeps the list on save", () => {
+    expect(auditPerFolder(parseAudit(auditResponse).settings)).toBe(false);
+    expect(auditPerFolder(perFolder)).toBe(true);
+    expect(auditBody(perFolder).paused_folders).toEqual([]);
+    expect("paused_folders" in auditBody(parseAudit(auditResponse).settings)).toBe(false);
+  });
+
+  it("turns off ONE folder and leaves the other audited", () => {
+    const next = withFolderAudit(perFolder, A, false)!;
+    expect(next.enabled).toBe(true);
+    expect(auditOnFor(next, A)).toBe(false);
+    expect(auditOnFor(next, B)).toBe(true);
+  });
+
+  it("turns one folder on from off everywhere without waking the others", () => {
+    const next = withFolderAudit({ ...perFolder, enabled: false }, B, true)!;
+    expect(next.enabled).toBe(true);
+    expect(auditOnFor(next, B)).toBe(true);
+    expect(auditOnFor(next, A)).toBe(false);
+  });
+
+  it("refuses rather than switch every folder on an engine without the switch", () => {
+    expect(withFolderAudit(parseAudit(auditResponse).settings, auditResponse.settings.folders[0]!, false)).toBeNull();
+    expect(withFolderAudit(perFolder, "D:\\Projects\\elsewhere", false)).toBeNull();
   });
 });

@@ -29,6 +29,12 @@ export interface ProxyBrief {
   roadmap: RoadmapItem[];
   /** When the PRD last changed, in unix seconds; 0 when never. */
   prdAt: number;
+  /**
+   * The proxy is off for this project while the mode is on for the others.
+   * Null from an engine without the per-project switch: it can only turn the
+   * proxy on or off for every project at once (`proxyPerProject`).
+   */
+  paused: boolean | null;
   /** Every other field on the brief, returned untouched on save. */
   extra: Record<string, unknown>;
 }
@@ -64,7 +70,10 @@ export function nextRoadmapId(roadmap: readonly RoadmapItem[]): string {
 export const PRD_MAX_CHARS = 24000;
 
 export interface ProxyConfig {
-  /** "off", "recommend" or "decide"; shared by every project. */
+  /**
+   * "off", "recommend" or "decide"; shared by every project. "off" is off
+   * everywhere; otherwise each project is on unless its brief is paused.
+   */
   mode: string;
   /** The highest severity (1–5) the proxy may settle on its own. */
   autoMaxSeverity: number;
@@ -101,6 +110,7 @@ const BRIEF_FIELDS = [
   "synopsis",
   "roadmap",
   "prd_at",
+  "paused",
 ];
 const CONFIG_FIELDS = [
   "mode",
@@ -149,6 +159,7 @@ export function parseProxyConfig(body: unknown): ProxyConfig {
           };
         }),
         prdAt: num(b.prd_at),
+        paused: typeof b.paused === "boolean" ? b.paused : null,
         extra: rest(b, BRIEF_FIELDS),
       };
     }),
@@ -177,8 +188,46 @@ export function proxyConfigBody(config: ProxyConfig): Record<string, unknown> {
       synopsis: b.synopsis,
       roadmap: b.roadmap,
       prd_at: b.prdAt,
+      // An engine without the switch is sent nothing it would not keep.
+      ...(b.paused === null ? {} : { paused: b.paused }),
     })),
     rules: config.rules,
+  };
+}
+
+/**
+ * Whether this engine can switch the proxy per project: it reports the switch
+ * on every brief. An engine before that sends none, and keeps only the mode.
+ */
+export const proxyPerProject = (config: Pick<ProxyConfig, "briefs">) =>
+  config.briefs.length > 0 && config.briefs.every((b) => b.paused !== null);
+
+/** Whether the proxy works in this project: the mode is on and its brief is not paused. */
+export function proxyOnFor(config: Pick<ProxyConfig, "mode" | "briefs">, project: string): boolean {
+  if (config.mode === "off") return false;
+  return config.briefs.find((b) => b.project.trim() === project.trim())?.paused !== true;
+}
+
+/** The projects whose proxy is switched off on its own, as the list names them (`proxyProjects`). */
+export const pausedProxyProjects = (config: Pick<ProxyConfig, "briefs">) =>
+  config.briefs.filter((b) => b.paused === true).map((b) => b.project.trim());
+
+/**
+ * The config with the proxy switched on or off for ONE project, every other
+ * project as it was. Switching one on while the mode is off turns the mode on
+ * (`onMode`) and pauses every other project, so none starts behind the owner's
+ * back. Null when this engine cannot switch per project.
+ */
+export function withProjectProxy(config: ProxyConfig, project: string, on: boolean, onMode = "recommend"): ProxyConfig | null {
+  const target = project.trim();
+  if (!proxyPerProject(config) || !config.briefs.some((b) => b.project.trim() === target)) return null;
+  const wakeMode = on && config.mode === "off";
+  return {
+    ...config,
+    mode: wakeMode ? onMode : config.mode,
+    briefs: config.briefs.map((b) =>
+      b.project.trim() === target ? { ...b, paused: !on } : wakeMode ? { ...b, paused: true } : b,
+    ),
   };
 }
 

@@ -158,6 +158,12 @@ export interface AuditSettings {
   max_rounds: number;
   test_command: string;
   auto_apply: boolean;
+  /**
+   * Folders still listed but not audited: the auditor is off there while
+   * `enabled` stays on for the rest. Null from an engine without the
+   * per-folder switch, which can only turn the auditor on or off everywhere.
+   */
+  paused_folders: string[] | null;
   extra: Record<string, unknown>;
 }
 
@@ -180,6 +186,7 @@ const AUDIT_FIELDS = [
   "max_rounds",
   "test_command",
   "auto_apply",
+  "paused_folders",
 ] as const;
 
 export const AUDIT_CADENCES = [
@@ -207,6 +214,9 @@ export function parseAudit(body: unknown): AuditState {
       max_rounds: num(s.max_rounds, 6),
       test_command: str(s.test_command),
       auto_apply: s.auto_apply === true,
+      paused_folders: Array.isArray(s.paused_folders)
+        ? s.paused_folders.filter((f): f is string => typeof f === "string")
+        : null,
       extra: without(s, AUDIT_FIELDS),
     },
     suggestedTestCommand:
@@ -215,8 +225,37 @@ export function parseAudit(body: unknown): AuditState {
 }
 
 export function auditBody(settings: AuditSettings): Record<string, unknown> {
-  const { extra, ...known } = settings;
-  return { ...extra, ...known };
+  const { extra, paused_folders, ...known } = settings;
+  // An engine without the switch is sent nothing it would not keep.
+  return { ...extra, ...known, ...(paused_folders === null ? {} : { paused_folders }) };
+}
+
+/** Whether this engine can switch the auditor per folder: it reports the paused list. */
+export const auditPerFolder = (settings: Pick<AuditSettings, "paused_folders">) => settings.paused_folders !== null;
+
+/** Whether the auditor works in this folder: it is enabled and the folder is not paused. */
+export const auditOnFor = (settings: Pick<AuditSettings, "enabled" | "paused_folders">, folder: string) =>
+  settings.enabled && !(settings.paused_folders ?? []).includes(folder);
+
+/**
+ * The settings with the auditor switched on or off for ONE folder, every other
+ * folder as it was. Switching one on while the auditor is off turns it on and
+ * pauses every other folder, so none starts behind the owner's back. Null when
+ * this engine cannot switch per folder.
+ */
+export function withFolderAudit(settings: AuditSettings, folder: string, on: boolean): AuditSettings | null {
+  if (!auditPerFolder(settings) || !settings.folders.includes(folder)) return null;
+  const paused = new Set(settings.paused_folders ?? []);
+  if (on && !settings.enabled) {
+    for (const f of settings.folders) paused.add(f);
+  }
+  if (on) paused.delete(folder);
+  else paused.add(folder);
+  return {
+    ...settings,
+    enabled: settings.enabled || on,
+    paused_folders: settings.folders.filter((f) => paused.has(f)),
+  };
 }
 
 export const fetchAudit = async () => parseAudit(await engineJson(ENGINE_API.settings.audit));

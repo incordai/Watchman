@@ -102,13 +102,29 @@ export function harnessForAgent(agent: string): HarnessId {
 
 /**
  * What the Incord engine itself says is set up: the proxy's briefed projects
- * and the auditor's folders, each with the one on/off switch the engine keeps
- * for all of them, and the install-wide title job. `null` for a kind the engine
- * could not be asked about.
+ * and the auditor's folders — each switched on or off per project, under the
+ * one master switch (`on`) the engine keeps for all of them — and the
+ * install-wide title job. `null` for a kind the engine could not be asked about.
  */
 export interface EngineBuiltins {
-  proxy: { on: boolean; trigger: string; agent: string; model: string; projects: readonly string[] } | null;
-  auditor: { on: boolean; trigger: string; agent: string; model: string; folders: readonly string[] } | null;
+  proxy: {
+    on: boolean;
+    trigger: string;
+    agent: string;
+    model: string;
+    projects: readonly string[];
+    /** Projects whose proxy is switched off while `on` stays on for the rest. */
+    off: readonly string[];
+  } | null;
+  auditor: {
+    on: boolean;
+    trigger: string;
+    agent: string;
+    model: string;
+    folders: readonly string[];
+    /** Folders whose auditor is switched off while `on` stays on for the rest. */
+    off: readonly string[];
+  } | null;
   jobs: { on: boolean; trigger: string; agent: string; model: string } | null;
 }
 
@@ -122,7 +138,7 @@ export interface EngineBuiltins {
 export function mergeEngineSetups(local: readonly BuiltinSetup[], engine: EngineBuiltins): BuiltinSetup[] {
   const fromEngine = (
     kind: BuiltinSetupKind,
-    source: { on: boolean; trigger: string; agent: string; model: string },
+    source: { on: boolean; trigger: string; agent: string; model: string; off?: readonly string[] },
     projects: readonly string[],
   ): BuiltinSetup[] =>
     projects.map((project) => {
@@ -135,7 +151,7 @@ export function mergeEngineSetups(local: readonly BuiltinSetup[], engine: Engine
         model: record?.model ?? source.model,
         ...(record?.fixerModel ? { fixerModel: record.fixerModel } : {}),
         modelSettings: record?.modelSettings ?? {},
-        enabled: source.on,
+        enabled: source.on && !(source.off ?? []).includes(project),
         trigger: source.trigger,
       };
     });
