@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-10-13
+
 ### Added
 
 - Settings › Account › Memory server: sync memory to Incord Cloud or to your own server running the Incord server code. Sign-in, the account and cloud sync all go to the server you choose; it can't be changed while sync is on.
@@ -16,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - The sign-in's first two requests (the server's sign-in details and registering Watchman) are made by the app's shell, not the window, so a server other than Incord's can be reached.
+
+### Fixed
+
+- The bundled memory engine now closes every store and its network connection when stopped, so an update no longer leaves it to repair its stores on the next start.
 
 ## [1.0.1] - 2026-10-13
 
