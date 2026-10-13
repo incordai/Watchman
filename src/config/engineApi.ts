@@ -307,6 +307,13 @@ export const ENGINE_API = {
 /** The Incord cloud gateway: the account, its plan and its API keys. Set `VITE_CLOUD_ORIGIN` to use another. */
 export const CLOUD_ORIGIN: string = (import.meta.env.VITE_CLOUD_ORIGIN || "https://api.incord.ai").replace(/\/$/, "");
 
+/**
+ * The phone link's relay (`server/src/link/` in the gateway): pairing, and the
+ * phone's sealed socket to its engines (`platform/link`). The gateway's own
+ * origin unless `VITE_LINK_RELAY_ORIGIN` names another (a relay on its own host).
+ */
+export const LINK_RELAY_ORIGIN: string = (import.meta.env.VITE_LINK_RELAY_ORIGIN || CLOUD_ORIGIN).replace(/\/$/, "");
+
 /** The Incord website, where the browser lands after signing in. Set `VITE_CLOUD_WEB_ORIGIN` to use another. */
 export const CLOUD_WEB_ORIGIN: string = (import.meta.env.VITE_CLOUD_WEB_ORIGIN || "https://incord.ai").replace(/\/$/, "");
 
