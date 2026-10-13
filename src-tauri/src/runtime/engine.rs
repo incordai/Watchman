@@ -29,9 +29,6 @@ use serde_json::{json, Value};
 use super::events::Hub;
 use super::rpc::{method_writing_when, ErrorCode, Host, Method, RpcError};
 
-/// Where the engine answers unless `WATCHMAN_ENGINE_ORIGIN` says otherwise:
-/// the window's own default (`engineApi.ts` `ENGINE_ORIGIN`).
-const DEFAULT_ORIGIN: &str = "http://127.0.0.1:9180";
 /// The routes a device may reach: the engine's own, nothing else it serves.
 const ROUTES: &[&str] = &["/v1/memory/", "/v1/owner/", ORCH];
 /// The Orchestrator's runs. A device may only read them: the desktop runs
@@ -75,12 +72,14 @@ pub fn all() -> Vec<Method> {
 }
 
 /// The engine's origin: `WATCHMAN_ENGINE_ORIGIN` when it is a loopback http
-/// address, the default otherwise. Read by `Host::engine_origin`.
+/// address, else the address in `memory-engine.json`
+/// (`memory_engine::origin`), the engine Watchman ships and starts. Read by
+/// `Host::engine_origin`.
 pub fn default_origin() -> String {
     std::env::var("WATCHMAN_ENGINE_ORIGIN")
         .ok()
         .and_then(|origin| loopback(&origin))
-        .unwrap_or_else(|| DEFAULT_ORIGIN.to_string())
+        .unwrap_or_else(crate::memory_engine::origin)
 }
 
 /// `origin` as `http://host:port` when it is loopback http, else `None`.

@@ -34,6 +34,14 @@ import {
   type EngineHealth,
   type SyncStatus,
 } from "../model/accountEngine";
+import {
+  describeEngineHost,
+  engineHostBusy,
+  fetchEngineHostStatus,
+  onEngineHostStatus,
+  repairEngineHost,
+  type EngineHostStatus,
+} from "../model/engineHost";
 import { ApiKeysCard, CloudSignInRow, useCloudSignedIn } from "./CloudAccount";
 
 type Loaded<T> = { value: T; error: null } | { value: null; error: string } | null;
@@ -259,6 +267,7 @@ export function AccountPage() {
             Check again
           </button>
         </Row>
+        <EngineHostRows onSettled={refresh} />
       </Card>
 
       <EmbeddingModel />
@@ -277,6 +286,107 @@ export function AccountPage() {
         />
       ) : null}
     </div>
+  );
+}
+
+/**
+ * The engine Watchman ships: what the desktop did to keep it running
+ * (`src-tauri/src/memory_engine/`), live, and a way to run that again. A
+ * Watchman with no desktop behind it (the phone) has no such status, and
+ * shows nothing here.
+ */
+function EngineHostRows({ onSettled }: { onSettled: () => void }) {
+  const [status, setStatus] = useState<EngineHostStatus | null>(null);
+  const [asking, setAsking] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    let unlisten: (() => void) | null = null;
+    fetchEngineHostStatus().then(
+      (s) => {
+        if (live) setStatus(s);
+      },
+      () => {},
+    );
+    onEngineHostStatus((s) => {
+      setStatus(s);
+      if (!engineHostBusy(s)) onSettled();
+    }).then(
+      (stop) => {
+        if (live) unlisten = stop;
+        else stop();
+      },
+      () => {},
+    );
+    return () => {
+      live = false;
+      unlisten?.();
+    };
+  }, [onSettled]);
+
+  if (!status) return null;
+  const { tone, label } = describeEngineHost(status);
+  const busy = engineHostBusy(status) || asking;
+  const repair = async () => {
+    setAsking(true);
+    try {
+      await repairEngineHost();
+      clearError("account:engine-repair");
+    } catch (reason) {
+      reportError("account:engine-repair", "Couldn't check the memory engine", errorText(reason));
+    } finally {
+      setAsking(false);
+    }
+  };
+  const failedSteps = status.steps.filter((s) => s.status === "failed").length;
+
+  return (
+    <>
+      <Row
+        label={
+          <span className="inline-flex items-center gap-2">
+            <Dot tone={tone} />
+            {label}
+          </span>
+        }
+        description={status.message || undefined}
+      >
+        {status.engine ? (
+          <button type="button" className={SECONDARY_BUTTON} disabled={busy} onClick={() => void repair()}>
+            {busy ? "Working…" : "Repair"}
+          </button>
+        ) : null}
+      </Row>
+      {status.engine ? (
+        <Block>
+          <p className="text-[12px] leading-relaxed text-content/55">
+            {status.supervised
+              ? "Your computer keeps it running in the background, even when Watchman is closed."
+              : "Nothing restarts it if it stops; Repair sets that up again."}{" "}
+            {status.steps.length
+              ? `Agents connected: ${status.steps.length - failedSteps} of ${status.steps.length} steps done.`
+              : ""}{" "}
+            Its log is <span className="font-mono">{status.logFile}</span>.
+          </p>
+        </Block>
+      ) : null}
+      {status.problems.length ? (
+        <Block>
+          <ul className="list-disc space-y-0.5 pl-4 text-[12px] leading-relaxed text-amber-400">
+            {status.problems.map((p) => (
+              <li key={p}>{p}</li>
+            ))}
+          </ul>
+        </Block>
+      ) : null}
+      {busy && status.output.length ? (
+        <Block>
+          <pre className="max-h-32 overflow-auto whitespace-pre-wrap text-[11px] text-content/50">
+            {status.output.slice(-6).join("\n")}
+          </pre>
+        </Block>
+      ) : null}
+    </>
   );
 }
 

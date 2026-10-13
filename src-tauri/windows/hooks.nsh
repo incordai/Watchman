@@ -6,11 +6,83 @@
 ; (src-tauri/src/runtime/user_path.rs): NSIS string handling would truncate a
 ; long PATH, and setx does too. Both commands are idempotent, so an update that
 ; uninstalls and reinstalls leaves exactly one entry.
+;
+; The memory engine. A build that bundles it (tauri.engine.conf.json) has run
+; scripts/stage-engine.mjs, which writes engine.nsh beside this file with the
+; engine's file name, its Task Scheduler task and its stop wait, all from
+; src-tauri/memory-engine.json. Without that file these steps are left out.
+; The task itself is created by the app on its first launch
+; (src-tauri/src/memory_engine/supervisor.rs), not here.
+
+!include /NONFATAL "${__FILEDIR__}\engine.nsh"
+
+; Windows refuses to overwrite a running image, and the engine is also the
+; program every agent hook runs, so a hook can hold it at any moment. Before
+; the files are copied: the task is disabled so it does not start the engine
+; again mid-install, the engine is asked to stop (it closes its stores; a
+; killed engine walks its whole store on the next start), and the old file is
+; renamed aside, which Windows allows for a running image. The renamed copy
+; is removed by the next install. No reboot is ever asked for.
+!macro NSIS_HOOK_PREINSTALL
+!ifdef WATCHMAN_ENGINE_FILE
+  nsExec::ExecToLog 'schtasks /Change /TN "${WATCHMAN_ENGINE_TASK}" /DISABLE'
+  Pop $0
+  IfFileExists "$INSTDIR\${WATCHMAN_ENGINE_FILE}" 0 watchman_engine_absent
+    DetailPrint "Stopping the memory engine so it can be replaced…"
+    nsExec::ExecToLog '"$INSTDIR\${WATCHMAN_ENGINE_FILE}" stop --wait-secs ${WATCHMAN_ENGINE_STOP_SECS}'
+    Pop $0
+    ClearErrors
+    Delete "$INSTDIR\${WATCHMAN_ENGINE_FILE}.old"
+    Rename "$INSTDIR\${WATCHMAN_ENGINE_FILE}" "$INSTDIR\${WATCHMAN_ENGINE_FILE}.old"
+    Delete "$INSTDIR\${WATCHMAN_ENGINE_FILE}.old"
+    ClearErrors
+  watchman_engine_absent:
+  SetRebootFlag false
+!endif
+!macroend
+
+; An install abandoned after PREINSTALL would leave the task disabled and the
+; engine down until someone noticed. Turn it back on.
+!ifdef WATCHMAN_ENGINE_FILE
+Function .onInstFailed
+  nsExec::ExecToLog 'schtasks /Change /TN "${WATCHMAN_ENGINE_TASK}" /ENABLE'
+  Pop $0
+  nsExec::ExecToLog 'schtasks /Run /TN "${WATCHMAN_ENGINE_TASK}"'
+  Pop $0
+FunctionEnd
+!endif
 
 !macro NSIS_HOOK_POSTINSTALL
   nsExec::ExecToLog '"$INSTDIR\watchman-cli.exe" path add'
+!ifdef WATCHMAN_ENGINE_FILE
+  ; On an upgrade the task exists: turn it back on and start the new engine.
+  ; On a first install there is none yet; Watchman makes it when it opens.
+  nsExec::ExecToLog 'schtasks /Change /TN "${WATCHMAN_ENGINE_TASK}" /ENABLE'
+  Pop $0
+  StrCmp $0 "0" 0 watchman_engine_no_task
+    nsExec::ExecToLog 'schtasks /Run /TN "${WATCHMAN_ENGINE_TASK}"'
+    Pop $0
+  watchman_engine_no_task:
+!endif
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
   nsExec::ExecToLog '"$INSTDIR\watchman-cli.exe" path remove'
+!ifdef WATCHMAN_ENGINE_FILE
+  nsExec::ExecToLog 'schtasks /Change /TN "${WATCHMAN_ENGINE_TASK}" /DISABLE'
+  Pop $0
+  IfFileExists "$INSTDIR\${WATCHMAN_ENGINE_FILE}" 0 watchman_engine_gone
+    nsExec::ExecToLog '"$INSTDIR\${WATCHMAN_ENGINE_FILE}" stop --wait-secs ${WATCHMAN_ENGINE_STOP_SECS}'
+    Pop $0
+  watchman_engine_gone:
+!endif
+!macroend
+
+; The engine's file is gone, so its task would only fail every minute. The
+; memory itself (the engine's data folder) is the owner's and stays.
+!macro NSIS_HOOK_POSTUNINSTALL
+!ifdef WATCHMAN_ENGINE_FILE
+  nsExec::ExecToLog 'schtasks /Delete /TN "${WATCHMAN_ENGINE_TASK}" /F'
+  Pop $0
+!endif
 !macroend

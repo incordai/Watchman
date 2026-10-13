@@ -18,9 +18,10 @@
     "tauri:stable": "tauri dev --no-watch --config src-tauri/tauri.stable.conf.json",
     "setup:linux:deb": "bash scripts/install-linux-deps-debian.sh",
     "setup:linux:fedora": "bash scripts/install-linux-deps-fedora.sh",
-    "build:linux": "tauri build --bundles deb,appimage",
-    "build:fedora": "tauri build --bundles rpm",
-    "build:windows": "set \"RUSTUP_TOOLCHAIN=stable-x86_64-pc-windows-msvc\" && tauri build --bundles nsis"
+    "stage:engine": "node scripts/stage-engine.mjs",
+    "build:linux": "npm run stage:engine && tauri build --bundles deb,appimage --config src-tauri/tauri.engine.conf.json",
+    "build:fedora": "npm run stage:engine && tauri build --bundles rpm --config src-tauri/tauri.engine.conf.json",
+    "build:windows": "set \"RUSTUP_TOOLCHAIN=stable-x86_64-pc-windows-msvc\" && npm run stage:engine && tauri build --bundles nsis --config src-tauri/tauri.engine.conf.json"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.3",

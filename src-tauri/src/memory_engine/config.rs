@@ -1,0 +1,285 @@
+//! The memory engine's settings: `src-tauri/memory-engine.json`, compiled in,
+//! with `memory-engine.json` in Watchman's app config folder laid over it key
+//! by key. Nothing about the engine (its address, file names, models, the
+//! environment it runs with, the OS supervisor's names, wait times) is written
+//! in code; it is all read from here, placeholders resolved.
+//!
+//! Read by `memory_engine/host.rs` (install, start, stop, provisioning),
+//! `memory_engine/supervisor.rs` (the OS service definition) and
+//! `runtime/engine.rs` `default_origin` (where devices' engine requests go).
+//! Sibling: `scripts/stage-engine.mjs` reads the same file's `build` section
+//! to stage the binary for the installer. The window's own engine address is
+//! still `src/config/engineApi.ts` `ENGINE_ORIGIN` (a build-time setting) and
+//! the CSP in `tauri.conf.json`; both must name the same address.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+use serde_json::Value;
+
+/// The shipped settings.
+const DEFAULTS: &str = include_str!("../../memory-engine.json");
+/// The override's file name in Watchman's app config folder.
+pub const OVERRIDE_FILE: &str = "memory-engine.json";
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Timeouts {
+    pub probe_ms: u64,
+    pub health_ms: u64,
+    pub start_secs: u64,
+    pub stop_wait_secs: u64,
+    pub poll_ms: u64,
+}
+
+/// A model bundle `install` downloads, passed to it through its environment.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Model {
+    pub name: String,
+    pub url: String,
+    pub sha256: String,
+    pub url_env: String,
+    pub sha256_env: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Commands {
+    pub serve: Vec<String>,
+    pub install: Vec<String>,
+    pub setup: Vec<String>,
+    pub stop: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Supervisor {
+    pub windows_task: String,
+    pub windows_launcher: String,
+    pub windows_hidden_launcher: String,
+    pub windows_task_xml: String,
+    pub windows_repeat: String,
+    pub windows_restart_count: u32,
+    pub macos_label: String,
+    pub macos_plist: String,
+    pub linux_unit: String,
+    pub linux_unit_file: String,
+    pub linux_restart_secs: u64,
+}
+
+/// The file as written, placeholders unresolved.
+#[derive(Debug, Clone, Deserialize)]
+struct Raw {
+    binary: String,
+    address: String,
+    health_path: String,
+    incord_home: String,
+    agent_config_dir: String,
+    log_file: String,
+    log_roll_bytes: u64,
+    stamp_file: String,
+    timeouts: Timeouts,
+    models: Vec<Model>,
+    env: BTreeMap<String, String>,
+    commands: Commands,
+    supervisor: Supervisor,
+}
+
+/// The settings with every placeholder resolved for this machine.
+#[derive(Debug, Clone)]
+pub struct EngineConfig {
+    /// The engine's file name without the platform's extension.
+    pub binary: String,
+    /// `host:port` the engine answers on, for Watchman.
+    pub address: String,
+    pub health_path: String,
+    pub incord_home: PathBuf,
+    pub log_file: PathBuf,
+    pub log_roll_bytes: u64,
+    /// Watchman's record of the engine it last handed the supervisor.
+    pub stamp_file: PathBuf,
+    pub timeouts: Timeouts,
+    pub models: Vec<Model>,
+    /// The environment the engine runs with, for every starter.
+    pub env: Vec<(String, String)>,
+    pub commands: Commands,
+    pub supervisor: ResolvedSupervisor,
+}
+
+#[derive(Debug, Clone)]
+pub struct ResolvedSupervisor {
+    pub windows_task: String,
+    pub windows_launcher: PathBuf,
+    pub windows_hidden_launcher: PathBuf,
+    pub windows_task_xml: PathBuf,
+    pub windows_repeat: String,
+    pub windows_restart_count: u32,
+    pub macos_label: String,
+    pub macos_plist: PathBuf,
+    pub linux_unit: String,
+    pub linux_unit_file: PathBuf,
+    pub linux_restart_secs: u64,
+}
+
+/// What the placeholders stand for on this machine.
+#[derive(Debug, Clone)]
+pub struct Machine {
+    pub home: String,
+    pub user: String,
+    /// `INCORD_HOME`, when set.
+    pub incord_home: Option<String>,
+    /// `CLAUDE_CONFIG_DIR`, when set.
+    pub agent_config_dir: Option<String>,
+}
+
+impl Machine {
+    /// This machine, from the process environment.
+    pub fn current() -> Self {
+        let set = |key: &str| std::env::var(key).ok().filter(|v| !v.trim().is_empty());
+        Machine {
+            home: crate::dirs_home().unwrap_or_else(|| ".".into()),
+            user: set("USERNAME")
+                .or_else(|| set("USER"))
+                .unwrap_or_else(|| "local".into()),
+            incord_home: set("INCORD_HOME"),
+            agent_config_dir: set("CLAUDE_CONFIG_DIR"),
+        }
+    }
+}
+
+impl EngineConfig {
+    /// The shipped settings with `override_dir`'s file laid over them. A
+    /// broken override is an error, never silently ignored.
+    pub fn load(override_dir: Option<&Path>, machine: &Machine) -> Result<Self, String> {
+        let mut value: Value =
+            serde_json::from_str(DEFAULTS).map_err(|e| format!("memory-engine.json: {e}"))?;
+        if let Some(dir) = override_dir {
+            let path = dir.join(OVERRIDE_FILE);
+            match std::fs::read_to_string(&path) {
+                Ok(text) => {
+                    let over: Value = serde_json::from_str(&text)
+                        .map_err(|e| format!("{}: {e}", path.display()))?;
+                    merge(&mut value, over);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(format!("{}: {e}", path.display())),
+            }
+        }
+        let raw: Raw =
+            serde_json::from_value(value).map_err(|e| format!("memory-engine settings: {e}"))?;
+        Ok(resolve(raw, machine))
+    }
+
+    /// `http://<address>`, the engine's origin.
+    pub fn origin(&self) -> String {
+        format!("http://{}", self.address)
+    }
+
+    /// The engine's file name on this platform.
+    pub fn file_name(&self) -> String {
+        if cfg!(windows) {
+            format!("{}.exe", self.binary)
+        } else {
+            self.binary.clone()
+        }
+    }
+}
+
+/// Lay `over` onto `base`: objects merge key by key, anything else replaces.
+fn merge(base: &mut Value, over: Value) {
+    match (base, over) {
+        (Value::Object(base), Value::Object(over)) => {
+            for (key, value) in over {
+                match base.get_mut(&key) {
+                    Some(slot) => merge(slot, value),
+                    None => {
+                        base.insert(key, value);
+                    }
+                }
+            }
+        }
+        (slot, value) => *slot = value,
+    }
+}
+
+fn resolve(raw: Raw, machine: &Machine) -> EngineConfig {
+    let home = machine.home.trim_end_matches(['/', '\\']).to_string();
+    let base = |s: &str| s.replace("{home}", &home).replace("{user}", &machine.user);
+    let incord_home = machine
+        .incord_home
+        .clone()
+        .unwrap_or_else(|| base(&raw.incord_home));
+    let agent_config_dir = machine
+        .agent_config_dir
+        .clone()
+        .unwrap_or_else(|| base(&raw.agent_config_dir));
+    let stop_wait = raw.timeouts.stop_wait_secs.to_string();
+    let text = |s: &str| {
+        base(s)
+            .replace("{incord_home}", &incord_home)
+            .replace("{agent_config_dir}", &agent_config_dir)
+            .replace("{address}", &raw.address)
+            .replace("{stop_wait_secs}", &stop_wait)
+    };
+    let path = |s: &str| PathBuf::from(native(&text(s)));
+    let args = |list: &[String]| list.iter().map(|a| text(a)).collect::<Vec<_>>();
+    let s = &raw.supervisor;
+    EngineConfig {
+        binary: raw.binary.clone(),
+        address: raw.address.clone(),
+        health_path: raw.health_path.clone(),
+        incord_home: PathBuf::from(native(&incord_home)),
+        log_file: path(&raw.log_file),
+        log_roll_bytes: raw.log_roll_bytes,
+        stamp_file: path(&raw.stamp_file),
+        timeouts: raw.timeouts.clone(),
+        models: raw.models.clone(),
+        env: raw
+            .env
+            .iter()
+            .map(|(k, v)| (k.clone(), native_if_path(&text(v))))
+            .collect(),
+        commands: Commands {
+            serve: args(&raw.commands.serve),
+            install: args(&raw.commands.install),
+            setup: args(&raw.commands.setup),
+            stop: args(&raw.commands.stop),
+        },
+        supervisor: ResolvedSupervisor {
+            windows_task: text(&s.windows_task),
+            windows_launcher: path(&s.windows_launcher),
+            windows_hidden_launcher: path(&s.windows_hidden_launcher),
+            windows_task_xml: path(&s.windows_task_xml),
+            windows_repeat: s.windows_repeat.clone(),
+            windows_restart_count: s.windows_restart_count,
+            macos_label: text(&s.macos_label),
+            macos_plist: path(&s.macos_plist),
+            linux_unit: text(&s.linux_unit),
+            linux_unit_file: path(&s.linux_unit_file),
+            linux_restart_secs: s.linux_restart_secs,
+        },
+    }
+}
+
+/// `p` with this platform's separator, so a path written `{home}/.incord`
+/// reads `C:\Users\me\.incord` on Windows.
+fn native(p: &str) -> String {
+    if cfg!(windows) {
+        p.replace('/', "\\")
+    } else {
+        p.to_string()
+    }
+}
+
+/// An environment value that is a path (it starts at a drive or the root, or
+/// holds a resolved home) gets native separators; anything else is left as is.
+fn native_if_path(v: &str) -> String {
+    let rooted = v.starts_with('/') || v.as_bytes().get(1) == Some(&b':');
+    if rooted {
+        native(v)
+    } else {
+        v.to_string()
+    }
+}
+
+#[cfg(test)]
+#[path = "config_tests.rs"]
+mod tests;

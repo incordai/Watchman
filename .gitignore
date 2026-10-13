@@ -56,3 +56,8 @@ Desktop.ini
 
 # Local pre-edit backups written by the editor safety hook
 .backups/
+
+# The memory engine staged for bundling, and the installer values written
+# beside it (scripts/stage-engine.mjs)
+src-tauri/binaries/
+src-tauri/windows/engine.nsh

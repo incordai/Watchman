@@ -1,0 +1,393 @@
+//! The Incord memory engine Watchman ships beside itself and keeps running.
+//!
+//! An installed Watchman carries the engine binary next to its own
+//! executable (bundled through `externalBin` in `tauri.engine.conf.json`,
+//! staged by `scripts/stage-engine.mjs`). At launch `init` (called from
+//! `lib.rs` setup) loads the settings (`config.rs`) and runs `host::ensure`
+//! on its own thread with the real actions below (`SystemOps`): the OS
+//! service (`supervisor.rs`), the engine's own `install`, `setup` and `stop`
+//! commands, and its health check. A development build ships no engine and
+//! only reports the one it finds.
+//!
+//! The window reads the progress with `memory_engine_status` and the
+//! `memory-engine-status` event, and asks for a fresh pass with
+//! `memory_engine_repair` (Settings › Account, `src/features/account/`).
+//! `origin` is where the engine answers, read by `runtime/engine.rs`.
+//! The installer's hooks (`src-tauri/windows/hooks.nsh`) stop the engine
+//! before its file is replaced and remove the OS task on uninstall.
+
+pub mod config;
+pub mod host;
+pub mod supervisor;
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use sha2::{Digest, Sha256};
+use tauri::{Emitter, Manager};
+
+use config::{EngineConfig, Machine};
+use host::{EngineStatus, Ops, SetupStep, Stamp};
+
+/// The app event carrying each new `EngineStatus`.
+pub const STATUS_EVENT: &str = "memory-engine-status";
+
+static CONFIG: OnceLock<EngineConfig> = OnceLock::new();
+
+/// The settings this launch runs with: the loaded ones once `init` ran, else
+/// the shipped ones (`watchman-cli`, tests).
+pub fn settings() -> &'static EngineConfig {
+    CONFIG.get_or_init(|| {
+        EngineConfig::load(None, &Machine::current())
+            .expect("the shipped memory-engine.json is valid")
+    })
+}
+
+/// Where the engine answers, `http://host:port`.
+pub fn origin() -> String {
+    settings().origin()
+}
+
+/// The engine pass's state, held by the app.
+pub struct EngineHost {
+    status: Mutex<EngineStatus>,
+    running: AtomicBool,
+}
+
+/// Load the settings and start the first pass. Never fails the app: a broken
+/// override file is reported in the status and the shipped settings are used.
+pub fn init(app: &tauri::AppHandle) {
+    let machine = Machine::current();
+    let override_dir = app.path().app_config_dir().ok();
+    let (cfg, problem) = match EngineConfig::load(override_dir.as_deref(), &machine) {
+        Ok(cfg) => (cfg, None),
+        Err(e) => (
+            EngineConfig::load(None, &machine).expect("the shipped memory-engine.json is valid"),
+            Some(format!("Your memory-engine.json was not used: {e}")),
+        ),
+    };
+    let cfg = CONFIG.get_or_init(|| cfg);
+    let mut status = EngineStatus::new(cfg, bundled_engine(cfg).map(|p| p.display().to_string()));
+    status.problems.extend(problem);
+    app.manage(EngineHost {
+        status: Mutex::new(status),
+        running: AtomicBool::new(false),
+    });
+    spawn_pass(app.clone());
+}
+
+/// Run one pass on its own thread, unless one is running.
+fn spawn_pass(app: tauri::AppHandle) -> bool {
+    let Some(host) = app.try_state::<EngineHost>() else {
+        return false;
+    };
+    if host.running.swap(true, Ordering::SeqCst) {
+        return false;
+    }
+    std::thread::spawn(move || {
+        let cfg = settings();
+        let engine = bundled_engine(cfg);
+        let bundled = engine.as_deref().and_then(|p| match stamp_of(p) {
+            Ok(stamp) => Some(stamp),
+            Err(e) => {
+                eprintln!("[memory-engine] {e}");
+                None
+            }
+        });
+        let ops = SystemOps {
+            cfg,
+            engine: engine.clone().unwrap_or_default(),
+        };
+        let host = app.state::<EngineHost>();
+        let mut status = host
+            .status
+            .lock()
+            .map(|s| s.clone())
+            .unwrap_or_else(|p| p.into_inner().clone());
+        let keep = status.problems.clone();
+        host::ensure(&ops, cfg, bundled, &mut status, &mut |s| {
+            if let Ok(mut held) = host.status.lock() {
+                *held = s.clone();
+            }
+            let _ = app.emit(STATUS_EVENT, s.clone());
+        });
+        // A problem found before the pass (a broken settings file) stays shown.
+        for p in keep.into_iter().rev() {
+            if !status.problems.contains(&p) {
+                status.problems.insert(0, p);
+            }
+        }
+        if let Ok(mut held) = host.status.lock() {
+            *held = status.clone();
+        }
+        let _ = app.emit(STATUS_EVENT, status);
+        host.running.store(false, Ordering::SeqCst);
+    });
+    true
+}
+
+#[tauri::command]
+pub fn memory_engine_status(host: tauri::State<'_, EngineHost>) -> EngineStatus {
+    host.status
+        .lock()
+        .map(|s| s.clone())
+        .unwrap_or_else(|p| p.into_inner().clone())
+}
+
+/// Check the engine again: register the OS service, start or replace the
+/// engine, wire the agents. Refused while a pass is running.
+#[tauri::command]
+pub fn memory_engine_repair(app: tauri::AppHandle) -> Result<(), String> {
+    if spawn_pass(app) {
+        Ok(())
+    } else {
+        Err("The memory engine is already being checked.".into())
+    }
+}
+
+/// The engine shipped beside this executable, when there is one.
+pub fn bundled_engine(cfg: &EngineConfig) -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let path = exe.parent()?.join(cfg.file_name());
+    path.is_file().then_some(path)
+}
+
+/// Where `engine` is and its SHA-256.
+pub fn stamp_of(engine: &Path) -> Result<Stamp, String> {
+    let mut file = std::fs::File::open(engine).map_err(|e| format!("{}: {e}", engine.display()))?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        let n = file
+            .read(&mut buf)
+            .map_err(|e| format!("{}: {e}", engine.display()))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    let sha256 = hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    Ok(Stamp {
+        engine: engine.display().to_string(),
+        sha256,
+    })
+}
+
+/// Which stream a line of a command's output came from.
+enum Line {
+    Out(String),
+    Err(String),
+}
+
+/// The real actions, for the bundled engine at `engine`.
+pub struct SystemOps<'a> {
+    pub cfg: &'a EngineConfig,
+    pub engine: PathBuf,
+}
+
+impl SystemOps<'_> {
+    fn command(&self, args: &[String]) -> Command {
+        let mut cmd = Command::new(&self.engine);
+        cmd.args(args)
+            .envs(self.cfg.env.iter().map(|(k, v)| (k, v)));
+        crate::hide_window_console(&mut cmd);
+        cmd
+    }
+
+    /// Run `cmd` to its end, each output line to `line` as it comes.
+    fn stream(
+        &self,
+        mut cmd: Command,
+        line: &mut dyn FnMut(Line),
+    ) -> Result<std::process::ExitStatus, String> {
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format!("{}: {e}", self.engine.display()))?;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let err_tx = tx.clone();
+        let stdout = child.stdout.take();
+        let stderr = child.stderr.take();
+        let readers = [
+            stdout.map(|out| {
+                std::thread::spawn(move || {
+                    for l in BufReader::new(out).lines().map_while(Result::ok) {
+                        let _ = tx.send(Line::Out(l));
+                    }
+                })
+            }),
+            stderr.map(|err| {
+                std::thread::spawn(move || {
+                    for l in BufReader::new(err).lines().map_while(Result::ok) {
+                        let _ = err_tx.send(Line::Err(l));
+                    }
+                })
+            }),
+        ];
+        for l in rx {
+            line(l);
+        }
+        for reader in readers.into_iter().flatten() {
+            let _ = reader.join();
+        }
+        child
+            .wait()
+            .map_err(|e| format!("{}: {e}", self.engine.display()))
+    }
+
+    fn health(&self) -> bool {
+        let url = format!("{}{}", self.cfg.origin(), self.cfg.health_path);
+        let agent = ureq::AgentBuilder::new()
+            .timeout(Duration::from_millis(self.cfg.timeouts.health_ms))
+            .build();
+        match agent.get(&url).call() {
+            Ok(response) => response
+                .into_string()
+                .ok()
+                .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+                .map(|body| {
+                    body.get("ok").and_then(|v| v.as_bool()) == Some(true)
+                        && body.get("service").and_then(|v| v.as_str())
+                            == Some(self.cfg.binary.as_str())
+                })
+                .unwrap_or(false),
+            Err(_) => false,
+        }
+    }
+}
+
+impl Ops for SystemOps<'_> {
+    fn engine_up(&self) -> bool {
+        self.health()
+    }
+
+    fn wait_up(&self, secs: u64) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(secs);
+        loop {
+            if self.health() {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(self.cfg.timeouts.poll_ms));
+        }
+    }
+
+    fn register(&self) -> Result<(), String> {
+        supervisor::register(self.cfg, &self.engine)
+    }
+
+    fn start_supervised(&self) -> Result<(), String> {
+        supervisor::start(self.cfg)
+    }
+
+    /// The engine on its own, outside the app's process tree so it outlives
+    /// the window, its output appended to the log.
+    fn start_direct(&self) -> Result<(), String> {
+        let log = |path: &Path| {
+            if let Some(dir) = path.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)
+                .map_err(|e| format!("{}: {e}", path.display()))
+        };
+        let out = log(&self.cfg.log_file)?;
+        let err = out.try_clone().map_err(|e| e.to_string())?;
+        let mut cmd = self.command(&self.cfg.commands.serve);
+        cmd.stdin(Stdio::null()).stdout(out).stderr(err);
+        cmd.spawn()
+            .map(drop)
+            .map_err(|e| format!("{}: {e}", self.engine.display()))
+    }
+
+    fn stop(&self) -> Result<(), String> {
+        let mut said = Vec::new();
+        let status = self.stream(self.command(&self.cfg.commands.stop), &mut |l| match l {
+            Line::Out(l) | Line::Err(l) => said.push(l),
+        })?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(format!("{} ({status})", said.join(" ").trim()))
+        }
+    }
+
+    fn install(&self, line: &mut dyn FnMut(String)) -> Result<(), String> {
+        let mut cmd = self.command(&self.cfg.commands.install);
+        for model in &self.cfg.models {
+            cmd.env(&model.url_env, &model.url)
+                .env(&model.sha256_env, &model.sha256);
+        }
+        let mut last = String::new();
+        let status = self.stream(cmd, &mut |l| {
+            let text = match l {
+                Line::Out(t) | Line::Err(t) => t,
+            };
+            if !text.trim().is_empty() {
+                last = text.clone();
+                line(text);
+            }
+        })?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(format!("{last} ({status})"))
+        }
+    }
+
+    fn setup(
+        &self,
+        step: &mut dyn FnMut(SetupStep),
+        line: &mut dyn FnMut(String),
+    ) -> Result<(), String> {
+        let status = self.stream(self.command(&self.cfg.commands.setup), &mut |l| match l {
+            Line::Out(text) => match serde_json::from_str::<SetupStep>(text.trim()) {
+                Ok(s) => step(s),
+                Err(_) if !text.trim().is_empty() => line(text),
+                Err(_) => {}
+            },
+            Line::Err(text) if !text.trim().is_empty() => line(text),
+            Line::Err(_) => {}
+        })?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(format!("setup exited with {status}"))
+        }
+    }
+
+    fn read_stamp(&self) -> Option<Stamp> {
+        let text = std::fs::read_to_string(&self.cfg.stamp_file).ok()?;
+        serde_json::from_str(&text).ok()
+    }
+
+    fn write_stamp(&self, stamp: &Stamp) -> Result<(), String> {
+        let path = &self.cfg.stamp_file;
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        }
+        let body = serde_json::to_vec_pretty(stamp).map_err(|e| e.to_string())?;
+        // Written whole, then moved into place, so a crash leaves the old stamp.
+        let tmp = path.with_extension("tmp");
+        let mut file =
+            std::fs::File::create(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
+        file.write_all(&body)
+            .map_err(|e| format!("{}: {e}", tmp.display()))?;
+        drop(file);
+        std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
+    }
+}

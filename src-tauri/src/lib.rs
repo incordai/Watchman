@@ -27,6 +27,7 @@ mod link_preview;
 mod macos;
 #[cfg(target_os = "macos")]
 mod macos_background;
+pub mod memory_engine;
 mod menu;
 mod notes;
 mod notifications;
@@ -273,6 +274,9 @@ pub fn run() {
             control::init(app.handle())?;
             reminders::init(app.handle());
             checkpoint::init(app.handle())?;
+            // The memory engine Watchman ships: started, or replaced, on its
+            // own thread; the window reads its progress.
+            memory_engine::init(app.handle());
             // The CLI's way in. Watchman works without it, so a failure to
             // listen is reported, not fatal.
             if let Err(e) = runtime::start(app.handle()) {
@@ -319,6 +323,8 @@ pub fn run() {
             control::control_save,
             control::control_load,
             control::control_unfinished,
+            memory_engine::memory_engine_status,
+            memory_engine::memory_engine_repair,
             orch_runs::orch_run_token_save,
             orch_runs::orch_run_token_forget,
             orch_runs::orch_run_action,

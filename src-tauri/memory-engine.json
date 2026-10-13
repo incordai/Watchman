@@ -1,0 +1,82 @@
+{
+  "$comment": "The Incord memory engine Watchman ships and supervises. Every value the install, start, stop and staging steps use lives here; the code holds none of its own (src-tauri/src/memory_engine/config.rs reads it at run time, scripts/stage-engine.mjs at build time). An installed Watchman also reads memory-engine.json in its app config folder and lays it over this file, key by key. Placeholders: {home} the user's home folder; {incord_home} INCORD_HOME, else the value below; {agent_config_dir} CLAUDE_CONFIG_DIR, else the value below; {user} the OS account; {address} the address below; {stop_wait_secs} timeouts.stop_wait_secs.",
+  "binary": "incord-memory-service",
+  "address": "127.0.0.1:9180",
+  "health_path": "/v1/memory/health",
+  "incord_home": "{home}/.incord",
+  "agent_config_dir": "{home}/.claude",
+  "log_file": "{incord_home}/engine-service.log",
+  "log_roll_bytes": 52428800,
+  "stamp_file": "{incord_home}/watchman-engine.json",
+  "timeouts": {
+    "probe_ms": 400,
+    "health_ms": 3000,
+    "start_secs": 60,
+    "stop_wait_secs": 25,
+    "poll_ms": 500
+  },
+  "models": [
+    {
+      "name": "embedder",
+      "url": "https://incord.ai/dl/models/incord-rag-v2.tar.gz",
+      "sha256": "85548b517bfa3441f12d93e76041295d9b35c9bc4fbee8101b73cd972edaab0a",
+      "url_env": "INCORD_MODEL_URL",
+      "sha256_env": "INCORD_MODEL_SHA256"
+    },
+    {
+      "name": "reranker",
+      "url": "https://incord.ai/dl/models/minilm-rerank-v1.tar.gz",
+      "sha256": "98d43ebfa55ecf250dd73101c31e70ed9e4b3513b02330b3de8f2ecd939dd47b",
+      "url_env": "INCORD_RERANK_MODEL_URL",
+      "sha256_env": "INCORD_RERANK_MODEL_SHA256"
+    }
+  ],
+  "env": {
+    "MEMORY_MODEL_DIR": "{incord_home}/models/incord-rag",
+    "MEMORY_RERANK_MODEL_DIR": "{incord_home}/models/minilm-rerank",
+    "MEMORY_BIND": "{address}",
+    "MEMORY_SERVICE_BIND": "0.0.0.0:9180",
+    "MEMORY_P2P_ENABLED": "1",
+    "MEMORY_P2P_SYNC_INTERVAL_SECS": "2",
+    "MEMORY_JOBS_INTERVAL_SECS": "600",
+    "MEMORY_LOCAL_USER": "{user}",
+    "MEMORY_SUPERVISED": "1",
+    "MEMORY_EMBED_THREADS": "4",
+    "MEMORY_WATCHMAN_INTERVAL_SECS": "120",
+    "MEMORY_TRANSCRIPTS_DIR": "{agent_config_dir}/projects",
+    "CLAUDE_CONFIG_DIR": "{agent_config_dir}"
+  },
+  "commands": {
+    "serve": ["serve"],
+    "install": ["install"],
+    "setup": ["setup", "--json"],
+    "stop": ["stop", "--wait-secs", "{stop_wait_secs}"]
+  },
+  "supervisor": {
+    "windows_task": "Incord Memory",
+    "windows_launcher": "{incord_home}/start-memory.cmd",
+    "windows_hidden_launcher": "{incord_home}/start-memory.vbs",
+    "windows_task_xml": "{incord_home}/incord-memory-task.xml",
+    "windows_repeat": "PT1M",
+    "windows_restart_count": 3,
+    "macos_label": "ai.incord.memory",
+    "macos_plist": "{home}/Library/LaunchAgents/ai.incord.memory.plist",
+    "linux_unit": "incord-memory.service",
+    "linux_unit_file": "{home}/.config/systemd/user/incord-memory.service",
+    "linux_restart_secs": 3
+  },
+  "build": {
+    "source": "../Chat/incord-memory-service",
+    "source_env": "INCORD_ENGINE_SRC",
+    "prebuilt_env": "INCORD_ENGINE_BIN",
+    "force_env": "FORCE_ENGINE_BUILD",
+    "out_dir": "src-tauri/binaries",
+    "fingerprint_dirs": ["src", "crates", "assets"],
+    "fingerprint_files": ["Cargo.toml", "Cargo.lock"],
+    "features": { "darwin": ["owner_push", "gpu-metal"], "default": ["owner_push", "gpu"] },
+    "markers": [
+      { "name": "Web Push", "text": "owner: auto-provisioned a VAPID keypair for Web Push" },
+      { "name": "GPU accelerator", "text": "embed: GPU warmed " }
+    ]
+  }
+}
