@@ -52,8 +52,8 @@ const card = (fields: Record<string, unknown>) =>
     ...fields,
   });
 
-function render(fields: Record<string, unknown>, onDone = vi.fn(), proxyWatching = true) {
-  act(() => root.render(createElement(DecisionCard, { card: card(fields), proxyWatching, onDone })));
+function render(fields: Record<string, unknown>, onDone = vi.fn(), proxyWatching = true, onExpired = vi.fn()) {
+  act(() => root.render(createElement(DecisionCard, { card: card(fields), proxyWatching, onDone, onExpired })));
   return onDone;
 }
 
@@ -92,7 +92,7 @@ describe("a decision card", () => {
     expect(container.querySelector("pre")?.textContent).toBe("cargo test");
     expect(container.textContent).toContain("Proxy: recommends approve — tests only");
     expect(container.textContent).toContain("Your call");
-    expect(container.textContent).toContain("expires in 2 h");
+    expect(container.textContent).toContain("2 h 0 min left");
     expect(container.textContent).toContain("Guard blocked");
   });
 
@@ -152,6 +152,24 @@ describe("a decision card", () => {
   it("says the proxy is on a card it has not reviewed yet in a project it watches", () => {
     render({ source: "forward", proxy_reviewed: false, proxy_note: "" });
     expect(container.textContent).toContain("Proxy is on it");
+  });
+
+  it("counts down each second and leaves when the engine's deadline passes", () => {
+    vi.useFakeTimers();
+    try {
+      const now = Math.floor(Date.now() / 1000);
+      const expired = vi.fn();
+      render({ created_at: now - 60, expires_at: now + 3 }, vi.fn(), true, expired);
+      expect(container.textContent).toContain("0:03 left");
+      expect(container.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow")).toBe("5");
+      act(() => vi.advanceTimersByTime(1000));
+      expect(container.textContent).toContain("0:02 left");
+      expect(expired).not.toHaveBeenCalled();
+      act(() => vi.advanceTimersByTime(2000));
+      expect(expired).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("says it is the owner's call at once where the proxy does not watch", () => {

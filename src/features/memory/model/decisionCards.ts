@@ -79,13 +79,48 @@ export function splitCommand(detail: string): { command: string | null; rest: st
   return { command: command || null, rest };
 }
 
-/** How long until the engine stops taking an answer, or null when it did not say. */
-export function expiresIn(card: Pick<OwnerCard, "expiresAt">, nowSecs: number): string | null {
-  if (!card.expiresAt) return null;
-  const left = card.expiresAt - nowSecs;
-  if (left <= 0) return "expired";
-  if (left < 3600) return `expires in ${Math.max(1, Math.round(left / 60))} min`;
-  return `expires in ${Math.round(left / 3600)} h`;
+type DeadlineFields = Pick<OwnerCard, "createdAt" | "expiresAt" | "waitUntil">;
+
+/**
+ * When the card's time is up, both from the engine. While an agent waits on it
+ * (`wait_until`: the guard's or stop hook's wait), that wait: once it ends the
+ * agent asks in its own terminal instead. A card nobody waits on (an audit
+ * finding, or an engine that does not report waits) runs to `expires_at`, the
+ * owner's reply timeout, after which the engine takes no answer.
+ */
+export function deadline(card: DeadlineFields): { at: number; agentWaits: boolean } | null {
+  if (card.waitUntil !== null && card.waitUntil > 0) return { at: card.waitUntil, agentWaits: true };
+  return card.expiresAt > 0 ? { at: card.expiresAt, agentWaits: false } : null;
+}
+
+/** The time left on the card's deadline, to the second in its last hour; null when the engine gave none. */
+export function expiresIn(card: DeadlineFields, nowSecs: number): string | null {
+  const due = deadline(card);
+  if (!due) return null;
+  const left = due.at - nowSecs;
+  if (left <= 0) return due.agentWaits ? "agent stopped waiting" : "expired";
+  const clock =
+    left < 3600
+      ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`
+      : `${Math.floor(left / 3600)} h ${Math.floor((left % 3600) / 60)} min`;
+  return due.agentWaits ? `agent waits ${clock}` : `${clock} left`;
+}
+
+/** Whether the card's deadline has passed: it leaves the on-screen pile. */
+export function pastDeadline(card: DeadlineFields, nowSecs: number): boolean {
+  const due = deadline(card);
+  return due !== null && due.at <= nowSecs;
+}
+
+/** Whether the engine no longer takes an answer to this card at all (`expires_at`). */
+export const isExpired = (card: Pick<OwnerCard, "expiresAt">, nowSecs: number) =>
+  card.expiresAt > 0 && card.expiresAt <= nowSecs;
+
+/** The share of the card's time still left, 1 when raised and 0 at its deadline; null when unknown. */
+export function timeLeftShare(card: DeadlineFields, nowSecs: number): number | null {
+  const due = deadline(card);
+  if (!due || !card.createdAt || due.at <= card.createdAt) return null;
+  return Math.min(1, Math.max(0, (due.at - nowSecs) / (due.at - card.createdAt)));
 }
 
 /** Whether every question has at least one pick, so the answer is complete. */

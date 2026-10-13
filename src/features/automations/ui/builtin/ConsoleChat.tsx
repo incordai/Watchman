@@ -5,7 +5,7 @@ import { DEFAULT_RUNTIME_MODE, type HarnessId } from "../../../sessions/model/se
 import { ENGINE_API } from "../../../../config/engineApi";
 import { MEMORY_ENGINE_ORIGIN } from "../../../memory/model/memoryEngine";
 import { DecisionCard } from "../../../notifications/ui/DecisionCard";
-import { cardMove } from "../../../memory/model/decisionCards";
+import { cardMove, isExpired } from "../../../memory/model/decisionCards";
 import { fetchProxyConfig, proxyWatches, type ProxyConfig } from "../../../memory/model/proxy";
 import {
   applyFinding,
@@ -72,6 +72,8 @@ export function ProxyChat({
 }) {
   const [posts, setPosts] = useState<FeedPost[]>([]);
   const [cards, setCards] = useState<OwnerCard[]>([]);
+  /** Cards whose deadline passed while shown: the engine takes no answer to them now. */
+  const [expired, setExpired] = useState<ReadonlySet<string>>(new Set());
   const [proxy, setProxy] = useState<Pick<ProxyConfig, "mode" | "briefs">>({ mode: "off", briefs: [] });
   const [sending, setSending] = useState(false);
   const [mode, setMode] = useState<"prd" | "ask">("prd");
@@ -94,12 +96,14 @@ export function ProxyChat({
   const watching = useCallback((card: OwnerCard) => proxyWatches(proxy, card.project), [proxy]);
   const waiting = useMemo(
     () =>
-      [...cards].sort(
-        (a, b) =>
-          Number(cardMove(a, watching(a)) === "proxy") - Number(cardMove(b, watching(b)) === "proxy") ||
-          a.createdAt - b.createdAt,
-      ),
-    [cards, watching],
+      cards
+        .filter((card) => !expired.has(card.token) && !isExpired(card, Math.floor(Date.now() / 1000)))
+        .sort(
+          (a, b) =>
+            Number(cardMove(a, watching(a)) === "proxy") - Number(cardMove(b, watching(b)) === "proxy") ||
+            a.createdAt - b.createdAt,
+        ),
+    [cards, watching, expired],
   );
   const question = openQuestion(posts);
   const working = posts.length > 0 && posts[posts.length - 1].kind === "processing";
@@ -141,7 +145,13 @@ export function ProxyChat({
             Waiting on you · {waiting.length}
           </span>
           {waiting.map((card) => (
-            <DecisionCard key={card.token} card={card} proxyWatching={watching(card)} onDone={load} />
+            <DecisionCard
+              key={card.token}
+              card={card}
+              proxyWatching={watching(card)}
+              onDone={load}
+              onExpired={() => setExpired((prev) => new Set(prev).add(card.token))}
+            />
           ))}
         </section>
       ) : null}

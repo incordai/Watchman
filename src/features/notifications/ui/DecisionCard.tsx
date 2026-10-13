@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   CardRefused,
   decideCard,
@@ -11,9 +11,12 @@ import {
   answersOnOneClick,
   cardKind,
   cardMove,
+  deadline,
   expiresIn,
   moveLabel,
+  pastDeadline,
   splitCommand,
+  timeLeftShare,
   togglePick,
 } from "../../memory/model/decisionCards";
 import { clearError, reasonText, reportError } from "../model/errorNotices";
@@ -29,6 +32,11 @@ import { clearError, reasonText, reportError } from "../model/errorNotices";
  */
 
 const SEVERITY_TONE = ["text-content/45", "text-content/45", "text-content/45", "text-amber-400", "text-orange-400", "text-red-400"];
+
+/** The countdown ticks each second, as the engine's deadline is in seconds. */
+const CLOCK_MS = 1000;
+/** Below this share of its answering time, the countdown turns to a warning. */
+const RUNNING_OUT = 0.1;
 
 const BUTTON = "rounded-md px-2.5 py-1 text-[11px] font-medium disabled:cursor-default disabled:opacity-40";
 const PRIMARY = `${BUTTON} bg-content text-background-base hover:bg-content/80`;
@@ -50,6 +58,7 @@ export function DecisionCard({
   card,
   proxyWatching,
   onDone,
+  onExpired,
   className = "",
 }: {
   card: OwnerCard;
@@ -57,6 +66,8 @@ export function DecisionCard({
   proxyWatching: boolean;
   /** The card was answered and leaves the queue. */
   onDone: () => void;
+  /** The card's deadline passed (`decisionCards.ts` deadline): the agent stopped waiting, or the engine takes no answer. */
+  onExpired: () => void;
   className?: string;
 }) {
   const [picks, setPicks] = useState<string[][]>(() => card.questions.map(() => []));
@@ -66,12 +77,25 @@ export function DecisionCard({
   const [needsPin, setNeedsPin] = useState(card.pinRequired);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const nowSecs = Math.floor(Date.now() / 1000);
+  const [nowSecs, setNowSecs] = useState(() => Math.floor(Date.now() / 1000));
+
+  const due = deadline(card);
+  useEffect(() => {
+    if (!due) return;
+    const timer = window.setInterval(() => setNowSecs(Math.floor(Date.now() / 1000)), CLOCK_MS);
+    return () => window.clearInterval(timer);
+  }, [due?.at]);
+  const expired = pastDeadline(card, nowSecs);
+  useEffect(() => {
+    if (expired) onExpired();
+  }, [expired]);
 
   const isQuestion = card.questions.length > 0;
   const { command, rest } = splitCommand(card.detail);
   const move = cardMove(card, proxyWatching);
   const expiry = expiresIn(card, nowSecs);
+  const share = timeLeftShare(card, nowSecs);
+  const runningOut = share !== null && share < RUNNING_OUT;
   const errorKey = `incord-card:decide:${card.token}`;
 
   const answer = async (verb: CardVerb, withNote = "") => {
@@ -124,8 +148,23 @@ export function DecisionCard({
     <article
       data-notice
       role="status"
-      className={`overflow-hidden rounded-xl border border-content/20 border-dashed bg-content/10 shadow-xl backdrop-blur-xl ${className}`}
+      className={`shrink-0 overflow-hidden rounded-xl border border-content/20 border-dashed bg-content/10 shadow-xl backdrop-blur-xl ${className}`}
     >
+      {share !== null ? (
+        <div
+          role="progressbar"
+          aria-label="Time left to answer"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(share * 100)}
+          className="h-0.5 w-full bg-content/10"
+        >
+          <div
+            className={`h-full ${runningOut ? "bg-red-400" : "bg-amber-400/70"}`}
+            style={{ width: `${share * 100}%` }}
+          />
+        </div>
+      ) : null}
       <div className="flex flex-col gap-2 px-3.5 py-3">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[10.5px] font-semibold uppercase tracking-wide">
           <span className={SEVERITY_TONE[Math.min(5, Math.max(1, card.severity))]}>Sev {card.severity || "?"}</span>
@@ -140,8 +179,20 @@ export function DecisionCard({
             {moveLabel(card, proxyWatching)}
           </span>
           <span className="ml-auto font-normal normal-case tracking-normal text-content/40">
-            {[projectName(card.project), age(card.createdAt, nowSecs), expiry].filter(Boolean).join(" · ")}
+            {[projectName(card.project), age(card.createdAt, nowSecs)].filter(Boolean).join(" · ")}
           </span>
+          {expiry ? (
+            <span
+              title={
+                due?.agentWaits
+                  ? "The agent waits this long for your answer, then asks in its terminal"
+                  : "The engine takes an answer until then"
+              }
+              className={`font-normal normal-case tracking-normal tabular-nums ${runningOut ? "text-red-400" : "text-content/60"}`}
+            >
+              {expiry}
+            </span>
+          ) : null}
         </div>
 
         <h3 className="text-[13px] font-semibold leading-snug text-content">{card.title}</h3>

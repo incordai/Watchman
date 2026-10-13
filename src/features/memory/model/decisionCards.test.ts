@@ -5,9 +5,13 @@ import {
   answersOnOneClick,
   cardKind,
   cardMove,
+  deadline,
   expiresIn,
+  isExpired,
   moveLabel,
+  pastDeadline,
   splitCommand,
+  timeLeftShare,
   togglePick,
 } from "./decisionCards";
 import type { CardQuestion } from "./ownerConsole";
@@ -95,11 +99,39 @@ describe("the card's kind and expiry", () => {
     expect(cardKind({ source: "continuation", questions: [question("Pick")] })).toBe("Agent asks");
   });
 
-  it("counts down to the engine's deadline", () => {
-    expect(expiresIn({ expiresAt: 0 }, 100)).toBeNull();
-    expect(expiresIn({ expiresAt: 100 + 7200 }, 100)).toBe("expires in 2 h");
-    expect(expiresIn({ expiresAt: 100 + 600 }, 100)).toBe("expires in 10 min");
-    expect(expiresIn({ expiresAt: 50 }, 100)).toBe("expired");
+  const times = (expiresAt: number, waitUntil: number | null = null, createdAt = 100) => ({
+    createdAt,
+    expiresAt,
+    waitUntil,
+  });
+
+  it("counts down the agent's own wait while it waits, to the second", () => {
+    expect(deadline(times(100 + 43200, 400))).toEqual({ at: 400, agentWaits: true });
+    expect(expiresIn(times(100 + 43200, 100 + 299), 100)).toBe("agent waits 4:59");
+    expect(expiresIn(times(100 + 43200, 50), 100)).toBe("agent stopped waiting");
+    expect(pastDeadline(times(100 + 43200, 100), 100)).toBe(true);
+    expect(pastDeadline(times(100 + 43200, 101), 100)).toBe(false);
+  });
+
+  it("runs to the engine's expiry when nobody waits, or the engine does not say", () => {
+    expect(deadline(times(500, 0))).toEqual({ at: 500, agentWaits: false });
+    expect(deadline(times(500, null))).toEqual({ at: 500, agentWaits: false });
+    expect(deadline(times(0, null))).toBeNull();
+    expect(expiresIn(times(0), 100)).toBeNull();
+    expect(expiresIn(times(100 + 43200), 100)).toBe("12 h 0 min left");
+    expect(expiresIn(times(100 + 7199), 100)).toBe("1 h 59 min left");
+    expect(expiresIn(times(100 + 65), 100)).toBe("1:05 left");
+    expect(expiresIn(times(50), 100)).toBe("expired");
+  });
+
+  it("knows when the engine takes no answer at all, and how much of the card's time is left", () => {
+    expect(isExpired({ expiresAt: 0 }, 100)).toBe(false);
+    expect(isExpired({ expiresAt: 101 }, 100)).toBe(false);
+    expect(isExpired({ expiresAt: 100 }, 100)).toBe(true);
+    expect(timeLeftShare(times(300), 250)).toBe(0.25);
+    expect(timeLeftShare(times(43200, 500), 400)).toBe(0.25);
+    expect(timeLeftShare(times(300), 400)).toBe(0);
+    expect(timeLeftShare(times(0, null, 0), 100)).toBeNull();
   });
 });
 

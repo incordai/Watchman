@@ -106,6 +106,12 @@ export interface OwnerCard {
   createdAt: number;
   /** Unix seconds; the engine refuses an answer after it. 0 when it did not say. */
   expiresAt: number;
+  /**
+   * Unix seconds until which the agent that raised it is still waiting for the
+   * answer (the guard's or stop hook's wait); 0 when nobody waits on it. Null
+   * from an engine that does not report it.
+   */
+  waitUntil: number | null;
   pinRequired: boolean;
   /** The proxy has looked at it (a card it is still reviewing is not yet the owner's). */
   proxyReviewed: boolean;
@@ -147,6 +153,7 @@ export function parseCard(raw: unknown): OwnerCard {
     project: str(c.project),
     createdAt: num(c.created_at),
     expiresAt: num(c.expires_at),
+    waitUntil: typeof c.wait_until === "number" && Number.isFinite(c.wait_until) ? c.wait_until : null,
     pinRequired: c.pin_required === true,
     proxyReviewed: c.proxy_reviewed === true,
     proxyNote: str(c.proxy_note),

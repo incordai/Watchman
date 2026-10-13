@@ -29,6 +29,7 @@ import {
 } from "../../features/terminal/model/terminalTab";
 import { MOD } from "../../platform/tauri/platform";
 import { UsageProviderChip } from "./UsageProviderChip";
+import { setDecisionFooterSlot } from "../../features/notifications/model/decisionFooterSlot";
 import { PiUsage } from "./PiUsage";
 import {
   ProviderSignInPanel,
@@ -369,33 +370,33 @@ export function UsageFooter({
       ) : session ? (
         <SessionChip key={session.id ?? session.harness} session={session} />
       ) : null}
-      {showTerminals || showTerminalButton ? (
-        <div className="ml-auto flex shrink-0 items-center gap-2">
-          {showTerminals ? (
-            <RunningTerminalChip
-              terminals={terminals}
-              open={terminalOpen}
-              onToggle={onToggleTerminal}
-            />
-          ) : showTerminalButton ? (
-            <button
-              type="button"
-              className={`inline-flex h-5 shrink-0 items-center gap-1.5 whitespace-nowrap rounded px-1.5 hover:bg-content/10 ${
-                projectTerminalActive
-                  ? "text-accent"
-                  : "text-content/40 hover:text-content"
-              }`}
-              aria-label={terminalLabel}
-              aria-pressed={projectTerminalActive}
-              title={terminalLabel}
-              onClick={onTerminalClick}
-            >
-              <Terminal className="size-3.5" strokeWidth={1.75} aria-hidden />
-              <span>Terminal</span>
-            </button>
-          ) : null}
-        </div>
-      ) : null}
+      <div className="ml-auto flex shrink-0 items-center gap-2">
+        {/* Minimized decision cards wait here (`decisionFooterSlot.ts`). */}
+        <span ref={setDecisionFooterSlot} className="flex items-center empty:hidden" />
+        {showTerminals ? (
+          <RunningTerminalChip
+            terminals={terminals}
+            open={terminalOpen}
+            onToggle={onToggleTerminal}
+          />
+        ) : showTerminalButton ? (
+          <button
+            type="button"
+            className={`inline-flex h-5 shrink-0 items-center gap-1.5 whitespace-nowrap rounded px-1.5 hover:bg-content/10 ${
+              projectTerminalActive
+                ? "text-accent"
+                : "text-content/40 hover:text-content"
+            }`}
+            aria-label={terminalLabel}
+            aria-pressed={projectTerminalActive}
+            title={terminalLabel}
+            onClick={onTerminalClick}
+          >
+            <Terminal className="size-3.5" strokeWidth={1.75} aria-hidden />
+            <span>Terminal</span>
+          </button>
+        ) : null}
+      </div>
     </footer>
   );
 }

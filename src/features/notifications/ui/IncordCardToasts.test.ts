@@ -23,6 +23,7 @@ vi.mock("../model/notifications", async (importOriginal) => {
 });
 vi.mock("../../voice/model/readAloud", () => ({ readCardAloud: vi.fn(async () => undefined) }));
 
+import { setDecisionFooterSlot } from "../model/decisionFooterSlot";
 import { IncordCardToasts } from "./IncordCardToasts";
 
 let container: HTMLDivElement;
@@ -48,7 +49,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const card = (token: string, project: string, title: string) => ({
+const card = (token: string, project: string, title: string, expiresIn = 43200) => ({
   token,
   title,
   detail: `project: ${project}\ncommand: git push`,
@@ -56,6 +57,7 @@ const card = (token: string, project: string, title: string) => ({
   source: "guard",
   project,
   created_at: Math.floor(Date.now() / 1000),
+  expires_at: Math.floor(Date.now() / 1000) + expiresIn,
 });
 
 async function mount() {
@@ -73,15 +75,69 @@ describe("decision cards over the app", () => {
     expect(announced).toEqual(["card:t-other"]);
   });
 
-  it("says the proxy is on a card in a project it watches, lists it after the owner's, and does not announce it", async () => {
+  it("puts the owner's call in front of a card the proxy is still on, counts the rest, and announces only the owner's", async () => {
     engine.pending = [
       card("t-chat", "D:/Projects/Chat", "Watched card"),
       card("t-other", "D:/Projects/ball-game", "Owner card"),
     ];
     await mount();
     const titles = [...document.body.querySelectorAll("h3")].map((h) => h.textContent);
-    expect(titles).toEqual(["Owner card", "Watched card"]);
-    expect(document.body.textContent).toContain("Proxy is on it");
+    expect(titles).toEqual(["Owner card"]);
+    expect(document.body.textContent).toContain("1 more waiting");
     expect(announced).toEqual(["card:t-other"]);
+  });
+
+  it("never shows a card past its deadline, and brings the next one forward when the front one runs out", async () => {
+    engine.pending = [
+      card("t-old", "D:/Projects/ball-game", "Already expired", -5),
+      card("t-soon", "D:/Projects/ball-game", "About to expire", 2),
+      { ...card("t-next", "D:/Projects/ball-game", "Next in line"), created_at: Math.floor(Date.now() / 1000) + 1 },
+    ];
+    await mount();
+    expect(document.body.textContent).not.toContain("Already expired");
+    expect(document.body.querySelector("h3")?.textContent).toBe("About to expire");
+    expect(document.body.textContent).toContain("1 more waiting");
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 2600)));
+    expect(document.body.querySelector("h3")?.textContent).toBe("Next in line");
+    expect(document.body.textContent).not.toContain("more waiting");
+  });
+
+  it("takes a card down when the agent stops waiting, long before the engine's expiry", async () => {
+    engine.pending = [{ ...card("t-wait", "D:/Projects/ball-game", "Agent waiting"), wait_until: Math.floor(Date.now() / 1000) + 2 }];
+    await mount();
+    expect(document.body.textContent).toContain("agent waits 0:0");
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 2600)));
+    expect(document.body.textContent).not.toContain("Agent waiting");
+  });
+
+  it("minimizes into the footer's slot as one chip, and the chip brings the cards back", async () => {
+    const slot = document.createElement("span");
+    document.body.append(slot);
+    setDecisionFooterSlot(slot);
+    try {
+      engine.pending = [
+        card("t-chat", "D:/Projects/Chat", "Watched card"),
+        card("t-other", "D:/Projects/ball-game", "Owner card"),
+      ];
+      await mount();
+      const minimize = [...document.body.querySelectorAll("button")].find((b) => b.textContent === "Minimize");
+      await act(async () => minimize!.click());
+      expect(document.body.querySelector("h3")).toBeNull();
+      expect(slot.textContent).toBe("2 decisions · 1 yours");
+      await act(async () => slot.querySelector("button")!.click());
+      expect(document.body.querySelector("h3")?.textContent).toBe("Owner card");
+      expect(slot.textContent).toBe("");
+    } finally {
+      setDecisionFooterSlot(null);
+    }
+  });
+
+  it("keeps the chip in the corner on a page with no footer", async () => {
+    engine.pending = [card("t-other", "D:/Projects/ball-game", "Owner card")];
+    await mount();
+    const minimize = [...document.body.querySelectorAll("button")].find((b) => b.textContent === "Minimize");
+    await act(async () => minimize!.click());
+    expect(document.body.querySelector("h3")).toBeNull();
+    expect(document.body.textContent).toContain("1 decision · 1 yours");
   });
 });
