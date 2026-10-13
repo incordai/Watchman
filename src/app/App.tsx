@@ -394,6 +394,7 @@ import {
   mergeEngineProjects,
 } from "../features/projects/model/engineProjects";
 import { clearError, reasonText, reportError } from "../features/notifications/model/errorNotices";
+import { onceEngineSettled } from "../features/account/model/engineHost";
 import { reportPastCrashes } from "../features/notifications/model/crashLog";
 import {
   applyDetachPaneToTab,
@@ -1002,20 +1003,26 @@ function Workspace({
       ),
     [],
   );
-  useEffect(() => {
-    fetchEngineProjectFolders().then(
-      (folders) => {
-        setEngineFolders(folders);
-        clearError("projects:engine-list");
-      },
-      (reason: unknown) =>
-        reportError(
-          "projects:engine-list",
-          "Couldn't read the engine's projects",
-          `The sidebar shows only projects opened here. (${reasonText(reason)})`,
-        ),
-    );
-  }, []);
+  // Read once the desktop has the engine up (it may be starting or replacing
+  // it as the window opens); until then the cached list stands.
+  useEffect(
+    () =>
+      onceEngineSettled(() => {
+        fetchEngineProjectFolders().then(
+          (folders) => {
+            setEngineFolders(folders);
+            clearError("projects:engine-list");
+          },
+          (reason: unknown) =>
+            reportError(
+              "projects:engine-list",
+              "Couldn't read the engine's projects",
+              `The sidebar shows only projects opened here. (${reasonText(reason)})`,
+            ),
+        );
+      }),
+    [],
+  );
   // In a browser on the bridge the desktop's projects come from its runtime
   // (`projects.list`: the folders that have sessions): the window's own
   // recents live in the desktop window's storage, which a browser never sees.
@@ -9713,9 +9720,11 @@ function Workspace({
   // A run left mid-flight (power cut, crash, reload) is paused now, with the
   // host bound above, not when its lead's pane is next opened. The desktop
   // owns runs, so a phone never does this.
+  // Once the engine is up: recovering a run asks the engine for it, and a run
+  // whose read fails then is not asked again this launch.
   useEffect(() => {
     if (isWebClient()) return;
-    void orchestrator.recoverUnfinished().catch(console.error);
+    return onceEngineSettled(() => void orchestrator.recoverUnfinished().catch(console.error));
   }, []);
 
   useEffect(() => {

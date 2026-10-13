@@ -1,5 +1,31 @@
-import { describe, expect, it } from "vitest";
-import { describeEngineHost, engineHostBusy, parseEngineHostStatus } from "./engineHost";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+/** The desktop's answer to `memory_engine_status`, and the status listener it would call. */
+const desktop = vi.hoisted(() => ({
+  status: null as unknown,
+  fails: false,
+  listener: null as ((event: { payload: unknown }) => void) | null,
+  unlistened: 0,
+}));
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn(async (command: string) => {
+    if (command !== "memory_engine_status") throw new Error(`unexpected ${command}`);
+    if (desktop.fails) throw new Error("no such command");
+    return desktop.status;
+  }),
+}));
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn(async (_event: string, handler: (event: { payload: unknown }) => void) => {
+    desktop.listener = handler;
+    return () => {
+      desktop.unlistened += 1;
+    };
+  }),
+}));
+
+import { describeEngineHost, engineHostBusy, onceEngineSettled, parseEngineHostStatus } from "./engineHost";
+
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 /** A status as `memory_engine_status` sends it (`host.rs` EngineStatus, camelCase). */
 const wire = {
@@ -36,6 +62,64 @@ describe("parseEngineHostStatus", () => {
     const status = parseEngineHostStatus({ ...wire, steps: [{ step: 1 }, wire.steps[0]], problems: ["a", 2] });
     expect(status?.steps).toHaveLength(1);
     expect(status?.problems).toEqual(["a"]);
+  });
+});
+
+describe("onceEngineSettled", () => {
+  beforeEach(() => {
+    desktop.status = null;
+    desktop.fails = false;
+    desktop.listener = null;
+    desktop.unlistened = 0;
+  });
+
+  it("runs at once when the engine check has already settled", async () => {
+    desktop.status = wire;
+    const task = vi.fn();
+    onceEngineSettled(task);
+    await flush();
+    expect(task).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits while the engine is being started, then runs exactly once", async () => {
+    desktop.status = { ...wire, stage: "starting" };
+    const task = vi.fn();
+    onceEngineSettled(task);
+    await flush();
+    expect(task).not.toHaveBeenCalled();
+    desktop.listener?.({ payload: { ...wire, stage: "provisioning" } });
+    expect(task).not.toHaveBeenCalled();
+    desktop.listener?.({ payload: wire });
+    desktop.listener?.({ payload: wire });
+    expect(task).toHaveBeenCalledTimes(1);
+    expect(desktop.unlistened).toBe(1);
+  });
+
+  it("runs on a failed check too: the engine is as up as it will get", async () => {
+    desktop.status = { ...wire, stage: "checking" };
+    const task = vi.fn();
+    onceEngineSettled(task);
+    await flush();
+    desktop.listener?.({ payload: { ...wire, stage: "error" } });
+    expect(task).toHaveBeenCalledTimes(1);
+  });
+
+  it("runs at once where there is no engine check (a phone)", async () => {
+    desktop.fails = true;
+    const task = vi.fn();
+    onceEngineSettled(task);
+    await flush();
+    expect(task).toHaveBeenCalledTimes(1);
+  });
+
+  it("never runs a task cancelled before the check settled", async () => {
+    desktop.status = { ...wire, stage: "starting" };
+    const task = vi.fn();
+    const cancel = onceEngineSettled(task);
+    await flush();
+    cancel();
+    desktop.listener?.({ payload: wire });
+    expect(task).not.toHaveBeenCalled();
   });
 });
 

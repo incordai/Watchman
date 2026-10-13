@@ -127,6 +127,50 @@ export async function repairEngineHost(): Promise<void> {
   await invoke("memory_engine_repair");
 }
 
+/** A pass that has finished, however it ended: the engine is as up as it will get. */
+const settled = (status: EngineHostStatus) => status.stage !== "idle" && !engineHostBusy(status);
+
+/**
+ * Run `task` once Watchman's check of its engine has settled: at once when it
+ * already has, else when its status first says so. The desktop may be
+ * starting or replacing the engine as the window opens, and a read made in
+ * those seconds fails although the engine is moments from answering; a
+ * caller that reads the engine once at startup waits for this instead
+ * (App.tsx: the sidebar's project list, the Orchestrator's recovery). Where
+ * there is no such check (a phone, a desktop that answers nothing) `task`
+ * runs at once, as it did before. Returns a function that cancels a task not
+ * yet run.
+ */
+export function onceEngineSettled(task: () => void): () => void {
+  let done = false;
+  let unlisten: UnlistenFn | null = null;
+  const run = () => {
+    if (done) return;
+    done = true;
+    unlisten?.();
+    task();
+  };
+  onEngineHostStatus((status) => {
+    if (settled(status)) run();
+  }).then(
+    (stop) => {
+      if (done) stop();
+      else unlisten = stop;
+    },
+    () => run(),
+  );
+  fetchEngineHostStatus().then(
+    (status) => {
+      if (!status || settled(status)) run();
+    },
+    () => run(),
+  );
+  return () => {
+    done = true;
+    unlisten?.();
+  };
+}
+
 export function onEngineHostStatus(handler: (status: EngineHostStatus) => void): Promise<UnlistenFn> {
   return listen<unknown>(ENGINE_HOST_EVENT, (event) => {
     const status = parseEngineHostStatus(event.payload);
