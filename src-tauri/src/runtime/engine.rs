@@ -89,6 +89,50 @@ pub fn default_origin() -> String {
         .unwrap_or_else(crate::memory_engine::origin)
 }
 
+/// The variable naming the file that holds the engine's key.
+pub const KEY_FILE_ENV: &str = "WATCHMAN_ENGINE_KEY_FILE";
+
+/// The key the memory engine wants on every request, when it wants one: a
+/// cloud box's engine does (`Authorization: Bearer <key>`), a desktop's does
+/// not. Read once from the file `WATCHMAN_ENGINE_KEY_FILE` names, holding only
+/// the key; with no such variable none is sent, exactly as before. Read by
+/// `Host::engine_key` (`engine_request`), `forward_owner_stream` /
+/// `forward_notifications`, and `link_local.rs` (its `/v1/link/local` socket
+/// and `engine_link`).
+pub fn engine_key() -> Option<&'static str> {
+    static KEY: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    KEY.get_or_init(|| {
+        let path = std::env::var_os(KEY_FILE_ENV)?;
+        read_key(std::path::Path::new(&path))
+            .map_err(|why| eprintln!("[runtime] {KEY_FILE_ENV}: {why}; the engine gets no key"))
+            .ok()
+    })
+    .as_deref()
+}
+
+/// The key in `path`, trimmed. An empty file, or one with anything that can't
+/// go in a header line, is refused rather than sent.
+fn read_key(path: &std::path::Path) -> Result<String, String> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| format!("couldn't read {}: {e}", path.display()))?;
+    let key = text.trim();
+    if key.is_empty() {
+        return Err(format!("{} is empty", path.display()));
+    }
+    if !key.chars().all(|c| c.is_ascii_graphic()) {
+        return Err(format!("{} holds more than one key", path.display()));
+    }
+    Ok(key.to_string())
+}
+
+/// `Authorization: Bearer <key>` on a request to the engine, when there is a key.
+pub(super) fn with_key(request: ureq::Request, key: Option<&str>) -> ureq::Request {
+    match key {
+        Some(key) => request.set("Authorization", &format!("Bearer {key}")),
+        None => request,
+    }
+}
+
 /// `origin` as `http://host:port` when it is loopback http, else `None`.
 fn loopback(origin: &str) -> Option<String> {
     let parsed = url::Url::parse(origin).ok()?;
@@ -192,7 +236,11 @@ fn engine_request(host: &dyn Host, request: Request) -> Result<Reply, RpcError> 
         .timeout(TIMEOUT)
         .redirects(0)
         .build();
-    let mut call = agent.request(&method, &format!("{}{path}", host.engine_origin()));
+    let key = host.engine_key();
+    let mut call = with_key(
+        agent.request(&method, &format!("{}{path}", host.engine_origin())),
+        key.as_deref(),
+    );
     if let Some(content_type) = request.content_type.as_deref() {
         if content_type.len() > 200 || content_type.chars().any(|c| c.is_ascii_control()) {
             return Err(RpcError::new(ErrorCode::InvalidParams, "contentType is not a media type"));
@@ -281,12 +329,13 @@ fn forward(hub: Arc<Hub>, origin: String, stream: Stream) {
 /// One open stream, until it ends, fails, or nobody listens any more (seen
 /// at the next line; the engine sends a keep-alive comment between events).
 fn stream_once(hub: &Hub, origin: &str, stream: &Stream) -> Result<(), String> {
-    let response = ureq::AgentBuilder::new()
+    let request = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(5))
         .timeout_read(Duration::from_secs(60))
         .build()
         .get(&format!("{origin}{}", stream.path))
-        .set("Accept", "text/event-stream")
+        .set("Accept", "text/event-stream");
+    let response = with_key(request, engine_key())
         .call()
         .map_err(|e| e.to_string())?;
     let mut event = SseEvent::default();
@@ -414,6 +463,40 @@ mod tests {
         assert_eq!(body(&reply), r#"{"rules":[]}"#);
         let asked = served.join().unwrap();
         assert!(asked.starts_with("GET /v1/memory/rules/manage?top_k=3 HTTP/1.1"), "{asked}");
+    }
+
+    #[test]
+    fn sends_the_box_key_when_there_is_one_and_none_on_a_desktop() {
+        let (origin, served) = engine(200, "{}");
+        let mut host = TestHost::new();
+        host.engine_origin = Some(origin);
+        host.engine_key = Some("box-key-123".into());
+        call(&host, json!({ "method": "GET", "path": "/v1/owner/feed" })).unwrap();
+        let asked = served.join().unwrap().to_ascii_lowercase();
+        assert!(asked.contains("authorization: bearer box-key-123\r\n"), "{asked}");
+
+        let (origin, served) = engine(200, "{}");
+        let mut desktop = TestHost::new();
+        desktop.engine_origin = Some(origin);
+        call(&desktop, json!({ "method": "GET", "path": "/v1/owner/feed" })).unwrap();
+        let asked = served.join().unwrap().to_ascii_lowercase();
+        assert!(!asked.contains("authorization"), "{asked}");
+    }
+
+    #[test]
+    fn reads_only_a_key_from_the_key_file() {
+        let dir = std::env::temp_dir().join(format!("wm-engine-key-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("runtime.key");
+        std::fs::write(&file, "  box-key-123\n").unwrap();
+        assert_eq!(read_key(&file).unwrap(), "box-key-123");
+        std::fs::write(&file, "\n \n").unwrap();
+        assert!(read_key(&file).unwrap_err().contains("empty"));
+        // A file holding more than a key (an env file, say) is not sent as one.
+        std::fs::write(&file, "MEMORY_BOX_OWNER_KEY=a\nOTHER=b\n").unwrap();
+        assert!(read_key(&file).is_err());
+        assert!(read_key(&dir.join("missing.key")).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

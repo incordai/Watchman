@@ -126,7 +126,7 @@ impl LinkLocal {
         };
         let mut wait = RETRY_MIN;
         while !self.is_stopped() {
-            match connect(&url) {
+            match connect(&url, super::engine::engine_key()) {
                 Ok(socket) => {
                     self.set_status(true, None);
                     wait = RETRY_MIN;
@@ -159,8 +159,20 @@ fn socket_url(engine_origin: &str) -> Option<String> {
 
 type Socket = tungstenite::WebSocket<TcpStream>;
 
-fn connect(url: &str) -> Result<Socket, String> {
+/// Opens the `/v1/link/local` socket, with `Authorization: Bearer <key>` on
+/// its handshake when the engine wants a key (a cloud box's; `engine.rs`
+/// `engine_key`).
+fn connect(url: &str, key: Option<&str>) -> Result<Socket, String> {
+    use tungstenite::client::IntoClientRequest;
     let parsed = url::Url::parse(url).map_err(|e| e.to_string())?;
+    let mut request = url
+        .into_client_request()
+        .map_err(|e| format!("{url} is not a socket address: {e}"))?;
+    if let Some(key) = key {
+        let value = tungstenite::http::HeaderValue::from_str(&format!("Bearer {key}"))
+            .map_err(|_| "the engine key can't go in a header".to_string())?;
+        request.headers_mut().insert("Authorization", value);
+    }
     let addr = parsed
         .socket_addrs(|| None)
         .ok()
@@ -173,7 +185,7 @@ fn connect(url: &str) -> Result<Socket, String> {
     let config = WebSocketConfig::default()
         .max_message_size(Some(MAX_REQUEST_BYTES))
         .max_frame_size(Some(MAX_REQUEST_BYTES));
-    match tungstenite::client::client_with_config(url, stream, Some(config)) {
+    match tungstenite::client::client_with_config(request, stream, Some(config)) {
         Ok((socket, _)) => {
             let _ = socket.get_ref().set_read_timeout(Some(POLL));
             Ok(socket)
@@ -567,7 +579,10 @@ fn engine_link(origin: &str, method: &str, segments: &[&str]) -> Result<Value, S
         .timeout(LINK_CALL_TIMEOUT)
         .redirects(0)
         .build();
-    let call = agent.request(method, url.as_str());
+    let call = super::engine::with_key(
+        agent.request(method, url.as_str()),
+        super::engine::engine_key(),
+    );
     let answer = if method == "POST" {
         call.set("Content-Type", "application/json")
             .send_string("{}")
@@ -740,6 +755,40 @@ mod tests {
             assert!(Instant::now() < until, "timed out waiting for {what}");
             thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    /// The `Authorization` header the engine sees on the link handshake.
+    fn handshake_authorization(key: Option<&str>) -> Option<String> {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let seen = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut header = None;
+            let _ = tungstenite::accept_hdr(
+                stream,
+                |request: &tungstenite::handshake::server::Request,
+                 response: tungstenite::handshake::server::Response| {
+                    header = request
+                        .headers()
+                        .get("authorization")
+                        .map(|value| value.to_str().unwrap().to_string());
+                    Ok(response)
+                },
+            );
+            header
+        });
+        let socket = connect(&socket_url(&origin).unwrap(), key).unwrap();
+        drop(socket);
+        seen.join().unwrap()
+    }
+
+    #[test]
+    fn the_link_handshake_carries_the_box_key_and_a_desktop_sends_none() {
+        assert_eq!(
+            handshake_authorization(Some("box-key-123")).as_deref(),
+            Some("Bearer box-key-123")
+        );
+        assert_eq!(handshake_authorization(None), None);
     }
 
     #[test]

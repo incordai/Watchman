@@ -101,6 +101,11 @@ pub trait Host: Send + Sync {
     fn engine_origin(&self) -> String {
         super::engine::default_origin()
     }
+    /// The key that engine wants, if it wants one (`engine.rs` `engine_key`);
+    /// tests give one of their own.
+    fn engine_key(&self) -> Option<String> {
+        super::engine::engine_key().map(str::to_string)
+    }
     /// The running app, for methods that drive it (terminals, worktrees);
     /// `None` where there is none, as in most tests.
     fn app(&self) -> Option<&tauri::AppHandle> {
@@ -400,6 +405,8 @@ pub(crate) mod tests {
         pub data_dir: std::path::PathBuf,
         /// `None` is the real default (`engine.rs` `default_origin`).
         pub engine_origin: Option<String>,
+        /// The engine key the test's engine expects; `None` sends none.
+        pub engine_key: Option<String>,
     }
 
     impl TestHost {
@@ -417,6 +424,7 @@ pub(crate) mod tests {
                 // the folder it launches it in.
                 data_dir: std::env::temp_dir().join("watchman-test-host-data"),
                 engine_origin: None,
+                engine_key: None,
             }
         }
     }
@@ -440,6 +448,9 @@ pub(crate) mod tests {
             self.engine_origin
                 .clone()
                 .unwrap_or_else(super::super::engine::default_origin)
+        }
+        fn engine_key(&self) -> Option<String> {
+            self.engine_key.clone()
         }
     }
 
