@@ -272,8 +272,11 @@ fn set_dock_badge(
     macos::set_window_badge(&window, count);
 }
 
+// Async so the window is built off the main thread. Building it from a sync
+// command deadlocks WebView2 on Windows and leaves the new window blank
+// (upstream MonoCode #908).
 #[tauri::command]
-fn open_new_window(app: tauri::AppHandle) -> Result<(), String> {
+async fn open_new_window(app: tauri::AppHandle) -> Result<(), String> {
     window::open_new_window(&app)
 }
 
