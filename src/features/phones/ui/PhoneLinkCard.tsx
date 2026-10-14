@@ -28,6 +28,8 @@ const PAIRING_POLL_MS = 3_000;
 /** After signing in, how often and how many times to ask whether the link connected. */
 const SIGN_IN_CHECK_MS = 1_000;
 const SIGN_IN_CHECKS = 10;
+/** How often Watchman's own link to the engine is asked about while the card is open. */
+const LOCAL_STATUS_MS = 5_000;
 
 function errorText(reason: unknown): string {
   return reason instanceof Error ? reason.message : String(reason);
@@ -67,12 +69,18 @@ export function PhoneLinkCard() {
     linkStatus()
       .then((loaded) => current && setStatus(loaded))
       .catch((reason: unknown) => current && setError(errorText(reason)));
-    localLinkStatus()
-      .then((loaded) => current && setLocal(loaded))
-      .catch(() => undefined);
+    // Watchman's own link to the engine retries by itself (`link_local.rs`), so
+    // what it says is asked again while the card is open, not shown once stale.
+    const readLocal = () =>
+      localLinkStatus()
+        .then((loaded) => current && setLocal(loaded))
+        .catch(() => undefined);
+    void readLocal();
+    const localTimer = setInterval(() => void readLocal(), LOCAL_STATUS_MS);
     reload().catch(() => undefined);
     return () => {
       current = false;
+      clearInterval(localTimer);
     };
   }, [reload]);
 

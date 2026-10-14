@@ -146,6 +146,22 @@ describe("Away from home", () => {
     expect(button("Sign out of away from home")).toBeTruthy();
   });
 
+  it("drops Watchman's own connection error once its link to the engine has come back", async () => {
+    let local = { connected: false, lastError: "the memory engine isn't answering" };
+    const base = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation(async (command, args) =>
+      command === "phone_link_status" ? local : base(command, args),
+    );
+    await act(async () => root.render(createElement(PhoneLinkCard)));
+    await settle();
+    expect(container.textContent).toContain("Watchman: the memory engine isn't answering");
+    local = { connected: true, lastError: null as unknown as string };
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
+    expect(container.textContent).not.toContain("isn't answering");
+  });
+
   it("stops saying it is checking once the engine has answered that it has no link", async () => {
     vi.mocked(invoke).mockImplementation(async (command) => {
       if (command === "phone_link_engine_status") throw "this memory engine has no phone link yet; update it";
