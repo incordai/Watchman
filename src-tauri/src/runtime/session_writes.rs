@@ -157,7 +157,7 @@ fn sessions_delete(host: &dyn Host, params: Session) -> Result<(), RpcError> {
 /// Watchman's own folder.
 fn checked(host: &dyn Host, session_id: &str, cwd: &str) -> Result<(), RpcError> {
     validate_id(session_id, "session").map_err(invalid)?;
-    outside_data_dir(host, &crate::fs::expand_home(cwd))
+    super::agents::agent_folder(host, cwd)
 }
 
 #[derive(Deserialize)]

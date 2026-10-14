@@ -46,16 +46,16 @@ describe("a sealed link session", () => {
     const big = "x".repeat(4 * 1024 * 1024);
     // The relay client sends each frame as soon as its seal is done
     // (`relayClient.ts` request): the order they finish is the order sent.
-    const sentSeqs: number[] = [];
-    const send = async (b: string) => sentSeqs.push(JSON.parse(dec.decode(await openSealed(link, b))).seq);
-    const done: Promise<number>[] = [];
+    const sent: string[] = [];
+    const done: Promise<void>[] = [];
     const finished: string[] = [];
     for (const [id, params] of [["big", { body: big }], ["small", {}]] as const) {
       const sealed = session.seal({ k: "req", id, target: "desktop", method: "notes.upsert", params });
-      done.push(sealed.then((b) => (finished.push(id), send(b))));
+      done.push(sealed.then((b) => void (finished.push(id), sent.push(b))));
     }
     await Promise.all(done);
     expect(finished).toEqual(["big", "small"]);
+    const sentSeqs = await Promise.all(sent.map(async (b) => JSON.parse(dec.decode(await openSealed(link, b))).seq));
     expect(sentSeqs).toEqual([1, 2]);
   });
 

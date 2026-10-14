@@ -196,6 +196,9 @@ export const ROUTES: Record<string, Route> = {
   },
   harness_sse_open: { method: "agents.sseOpen", params: pick("sessionId", "url", "headers") },
   harness_sse_close: { method: "agents.sseClose", params: pick("sessionId") },
+  // The phone's Chat runs its agents where the window's does: a folder of
+  // its own on the desktop, never a project (`chat_workspace.rs`).
+  chat_workspace_dir: { method: "chat.workspaceDir", params: () => ({}) },
   harness_exec: {
     method: "agents.exec",
     params: (args) => ({ agent: agentOf(args), args: args.args, cwd: args.cwd ?? null }),

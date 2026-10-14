@@ -95,6 +95,11 @@ pub fn all() -> Vec<Method> {
             agents_sse_open,
         ),
         write_method(
+            "chat.workspaceDir",
+            "The folder Chat runs its agents in on this computer (`chat_workspace.rs`), made if missing.",
+            chat_workspace_dir,
+        ),
+        write_method(
             "agents.sseClose",
             "Stop following session {sessionId}'s OpenCode event stream.",
             agents_sse_close,
@@ -195,6 +200,36 @@ fn known_agent(agent: &str) -> Result<(), RpcError> {
     }
 }
 
+/// A folder a device's agent may run in: anywhere but Watchman's own data
+/// folder (`code.rs` `outside_data_dir`, which holds the owner token), with
+/// one exception inside it, the folder Chat runs its agents in
+/// (`chat_workspace.rs`), compared resolved so neither `..` nor a link stands
+/// in for it. Also checks a session's snapshots (`session_writes.rs`).
+pub(super) fn agent_folder(host: &dyn Host, cwd: &str) -> Result<(), RpcError> {
+    let path = crate::fs::expand_home(cwd);
+    if is_chat_workspace(host.data_dir(), &path) {
+        return Ok(());
+    }
+    outside_data_dir(host, &path)
+}
+
+fn is_chat_workspace(data_dir: &std::path::Path, path: &std::path::Path) -> bool {
+    let Ok(chat) = crate::chat_workspace::prepare(data_dir) else {
+        return false;
+    };
+    match (std::fs::canonicalize(path), std::fs::canonicalize(chat)) {
+        (Ok(path), Ok(chat)) => path == chat,
+        _ => false,
+    }
+}
+
+/// The phone's Chat runs in the same folder as the window's.
+fn chat_workspace_dir(host: &dyn Host, _: super::rpc::NoParams) -> Result<String, RpcError> {
+    crate::chat_workspace::prepare(host.data_dir())
+        .map(|dir| crate::fs::path_to_js(&dir))
+        .map_err(failed)
+}
+
 /// The program the desktop runs for `agent`, and its configured path.
 fn program(host: &dyn Host, agent: &str) -> Result<(String, Option<String>), RpcError> {
     known_agent(agent)?;
@@ -217,7 +252,7 @@ struct Spawn {
 /// Answers the process id, as the window's `harness_spawn` does.
 fn agents_spawn(host: &dyn Host, params: Spawn) -> Result<u32, RpcError> {
     validate_id(&params.session_id, "session").map_err(invalid)?;
-    outside_data_dir(host, &crate::fs::expand_home(&params.cwd))?;
+    agent_folder(host, &params.cwd)?;
     let port = serve_port(&params.agent, &params.args).map_err(invalid)?;
     let (command, configured) = program(host, &params.agent)?;
     let app = app(host)?;
@@ -347,7 +382,7 @@ struct Exec {
 
 fn agents_exec(host: &dyn Host, params: Exec) -> Result<String, RpcError> {
     if let Some(cwd) = &params.cwd {
-        outside_data_dir(host, &crate::fs::expand_home(cwd))?;
+        agent_folder(host, cwd)?;
     }
     let (command, configured) = program(host, &params.agent)?;
     tauri::async_runtime::block_on(harness::harness_exec(
@@ -442,9 +477,36 @@ mod tests {
                 "agents.freePort",
                 "agents.http",
                 "agents.sseOpen",
+                "chat.workspaceDir",
                 "agents.sseClose"
             ]
         );
+    }
+
+    #[test]
+    fn a_device_agent_runs_in_the_chat_folder_and_nowhere_else_of_watchmans() {
+        let mut host = TestHost::new();
+        host.data_dir =
+            std::env::temp_dir().join(format!("wm-agent-folder-{}", std::process::id()));
+        std::fs::create_dir_all(&host.data_dir).unwrap();
+        std::fs::write(host.data_dir.join("runtime.json"), "{}").unwrap();
+        let chat = call(&host, "chat.workspaceDir", json!({})).unwrap();
+        let chat = chat.as_str().unwrap().to_string();
+        assert!(std::path::Path::new(&chat).is_dir(), "{chat}");
+        assert!(agent_folder(&host, &chat).is_ok());
+        let data = host.data_dir.to_string_lossy().into_owned();
+        // Watchman's own folder, and a way back into it from the chat folder,
+        // stay out of a device's reach.
+        for refused in [
+            data.clone(),
+            format!("{chat}/.."),
+            format!("{data}/checkpoints"),
+        ] {
+            std::fs::create_dir_all(&refused).ok();
+            let error = agent_folder(&host, &refused).unwrap_err();
+            assert_eq!(error.code, ErrorCode::Forbidden, "{refused}");
+        }
+        std::fs::remove_dir_all(&host.data_dir).unwrap();
     }
 
     fn args(list: &[&str]) -> Vec<String> {

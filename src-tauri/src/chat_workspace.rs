@@ -14,7 +14,9 @@ const DIR_NAME: &str = "chat-workspace";
 
 /// `<base>/chat-workspace`, created if missing. A link or a file in its place
 /// is refused rather than followed: a link could send chat into real code.
-fn prepare(base: &Path) -> Result<PathBuf, String> {
+/// Also asked for a phone's chat (`runtime/agents.rs` `chat.workspaceDir`),
+/// with the runtime's data folder, which is the same app data folder.
+pub(crate) fn prepare(base: &Path) -> Result<PathBuf, String> {
     let dir = base.join(DIR_NAME);
     match std::fs::symlink_metadata(&dir) {
         Ok(meta) if meta.file_type().is_symlink() => {
