@@ -78,4 +78,42 @@ describe("prose folded into the work trail", () => {
     expect(answer).not.toBeUndefined();
     expect(answer?.closest(".zen-fold-prose")).toBeNull();
   });
+
+  it("does not repeat a thought's first paragraph above it once opened", () => {
+    const blocks: Block[] = [
+      { id: "user", role: "user", text: "Fix the build" },
+      tool("before"),
+      {
+        id: "thought",
+        role: "reasoning",
+        text: "Check the config first.\n\nThen run the tests.",
+      },
+      tool("after"),
+      { id: "answer", role: "assistant", text: "Done." },
+    ];
+    act(() => root.render(createElement(AgentTranscript, { blocks })));
+    act(() =>
+      container
+        .querySelector<HTMLButtonElement>('button[aria-label="Show the work"]')!
+        .click(),
+    );
+    act(() =>
+      container
+        .querySelector<HTMLButtonElement>('button[aria-label^="Show the steps for"]')!
+        .click(),
+    );
+    const row = container.querySelector<HTMLButtonElement>(
+      '[aria-label="Show thinking: Check the config first."]',
+    )!;
+    expect(row).not.toBeNull();
+
+    act(() => row.click());
+
+    expect(row.getAttribute("aria-label")).toBe("Hide thinking");
+    expect(row.textContent).toBe("Thinking");
+    expect(
+      container.textContent?.split("Check the config first."),
+    ).toHaveLength(2);
+    expect(container.textContent).toContain("Then run the tests.");
+  });
 });
