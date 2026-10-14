@@ -151,23 +151,10 @@ export const MODELS: AgentModel[] = [
       },
     ],
   },
-
-  { id: "opencode:glm-5", harness: "opencode", name: "GLM 5" },
-  { id: "opencode:minimax-m2.5", harness: "opencode", name: "MiniMax M2.5" },
-  { id: "opencode:kimi-k2.5", harness: "opencode", name: "Kimi K2.5" },
-  {
-    id: "opencode:deepseek-v4-flash",
-    harness: "opencode",
-    name: "DeepSeek V4 Flash",
-  },
-  { id: "opencode:qwen-3.5", harness: "opencode", name: "Qwen 3.5" },
-  { id: "opencode:grok-4.5", harness: "opencode", name: "Grok 4.5" },
-  {
-    id: "opencode:claude-sonnet-4.6",
-    harness: "opencode",
-    name: "Claude Sonnet 4.6",
-  },
-  { id: "opencode:gpt-5.4", harness: "opencode", name: "GPT-5.4" },
+  // No fixed OpenCode list: its models are whatever `opencode models` reports
+  // on this machine (opencodeCatalog.ts), each a provider/model id the turn
+  // needs (opencode.ts runTurn). A made-up list put a model no install had
+  // (GLM 5) on every new session started before the catalog arrived.
   {
     id: "pi:default",
     harness: "pi",
@@ -208,7 +195,8 @@ export const DEFAULT_MODEL_ID: Record<HarnessId, string> = {
   incode: "",
   cursor: "cursor:composer-2.5",
   grok: "grok:grok-4.6",
-  opencode: "opencode:glm-5",
+  // From the live catalog only (`pickDefaultId`), as for Codex.
+  opencode: "",
   pi: "pi:default",
   omp: "omp:default",
   fx: "fx:zai/glm-5.2-fast",
@@ -418,8 +406,9 @@ export function resolveModel(harness: HarnessId, id?: string): AgentModel {
       return { id: requested, harness, name: nativeId, nativeId };
     }
   }
-  // Codex has no built-in catalog. During startup, retain the saved model
-  // until discovery finishes instead of borrowing another provider's model.
+  // Codex and OpenCode have no built-in catalog. During startup, retain the
+  // saved model until discovery finishes instead of borrowing another
+  // provider's model or a default the agent may not have.
   if (available.length === 0) {
     const requested = id?.trim() ?? "";
     const modelId =

@@ -384,6 +384,32 @@ describe("live catalog overlays", () => {
     resetHarnessModelOverlays();
   });
 
+  it("starts an OpenCode session on the remembered model before its catalog loads, never a made-up one", () => {
+    mockLocalStorage();
+    resetHarnessModelOverlays();
+    // What a phone remembered after the owner picked Big Pickle.
+    saveLastModelChoice("opencode", "opencode:opencode/big-pickle");
+    const early = newSession("opencode", "~");
+    expect(early.model).toBe("opencode:opencode/big-pickle");
+    // The turn needs a provider/model id (opencode.ts runTurn).
+    expect(nativeModelId(early.model)).toBe("opencode/big-pickle");
+
+    // Nothing remembered and no catalog yet: no model rather than one the
+    // agent doesn't have; the live catalog then supplies the default.
+    mockLocalStorage();
+    expect(newSession("opencode", "~").model).toBe("");
+    setHarnessModels("opencode", [
+      {
+        id: "opencode:opencode/big-pickle",
+        harness: "opencode",
+        name: "Big Pickle",
+        nativeId: "opencode/big-pickle",
+      },
+    ]);
+    expect(newSession("opencode", "~").model).toBe("opencode:opencode/big-pickle");
+    mockLocalStorage();
+  });
+
   it("retains a saved Codex model and settings before its catalog loads", () => {
     resetHarnessModelOverlays();
     const model = resolveModel("codex", "codex:gpt-5.6-sol");
