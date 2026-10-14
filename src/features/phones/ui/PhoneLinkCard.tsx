@@ -1,6 +1,7 @@
 import { ask } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { copyText } from "../../../platform/tauri/clipboard";
+import { QrCode } from "../../../shared/ui/QrCode";
 import { SecondaryButton } from "../../../shared/ui/SecondaryButton";
 import type { DeviceAccess } from "../model/phoneAccess";
 import {
@@ -181,13 +182,19 @@ export function PhoneLinkCard() {
         </div>
 
         {pairing && !expired ? (
-          <div className="flex flex-col gap-2 border-b border-content/5 bg-accent/5 px-4 py-3.5">
-            <div className="text-[13px] font-medium text-content">Open this link on your phone</div>
-            <p className="text-[12px] leading-relaxed text-content/55">
-              Send it to yourself and open it in the phone's browser. It works once, for{" "}
-              {Math.ceil(secondsLeft(pairing, now) / 60)} more minute{secondsLeft(pairing, now) > 60 ? "s" : ""}; the
-              key in it never leaves your devices.
-            </p>
+          <div className="flex flex-col gap-3 border-b border-content/5 bg-accent/5 px-4 py-3.5">
+            <div className="flex items-start gap-4">
+              <QrCode text={pairing.url} size={176} label="Pairing code for your phone" />
+              <div className="flex min-w-0 flex-col gap-1.5">
+                <div className="text-[13px] font-medium text-content">Scan this with your phone</div>
+                <p className="text-[12px] leading-relaxed text-content/55">
+                  In the Watchman phone app (watchman.incord.ai), tap <strong className="font-medium">Scan QR code</strong>.
+                  Or point the phone's camera at it. It works once, for {Math.ceil(secondsLeft(pairing, now) / 60)} more
+                  minute{secondsLeft(pairing, now) > 60 ? "s" : ""}; the key in it never leaves your devices.
+                </p>
+              </div>
+            </div>
+            <p className="text-[12px] text-content/45">Or send yourself the link:</p>
             <div className="flex items-center gap-2">
               <code className="min-w-0 flex-1 truncate rounded-md bg-content/5 px-2 py-1 font-mono text-[12px] text-content">
                 {pairing.url}

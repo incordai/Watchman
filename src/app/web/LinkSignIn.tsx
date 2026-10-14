@@ -1,4 +1,5 @@
-import { useState, type FormEvent } from "react";
+import { useCallback, useState, type FormEvent } from "react";
+import { QrScanner } from "./QrScanner";
 
 /**
  * The hosted phone app's first page, before this phone is paired with a
@@ -13,12 +14,26 @@ import { useState, type FormEvent } from "react";
 export function LinkSignIn({ message, onLink }: { message?: string; onLink: (link: string) => void }) {
   const [link, setLink] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [scanning, setScanning] = useState(false);
+  const scanned = useCallback(
+    (value: string) => {
+      setScanning(false);
+      onLink(value);
+    },
+    [onLink],
+  );
+
+  if (scanning) return <QrScanner onLink={scanned} onClose={() => setScanning(false)} />;
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
     const value = link.trim();
     if (!value.includes("k=")) {
-      setError("Paste the whole pairing link from Watchman on your computer.");
+      setError(
+        /^https?:\/\/[^#]+$/i.test(value)
+          ? "That is your computer's address on your home network, not a pairing link. On the same Wi-Fi, open it in this phone's browser instead; away from home, use Pair a phone on your computer."
+          : "Paste the whole pairing link from Watchman on your computer.",
+      );
       return;
     }
     onLink(value);
@@ -47,8 +62,15 @@ export function LinkSignIn({ message, onLink }: { message?: string; onLink: (lin
             2. Under <strong className="font-medium text-content">Away from home</strong>, choose{" "}
             <strong className="font-medium text-content">Pair a phone</strong>.
           </li>
-          <li>3. Open the link on this phone, or paste it here.</li>
+          <li>3. Scan the code it shows, or paste its link here.</li>
         </ol>
+        <button
+          type="button"
+          onClick={() => setScanning(true)}
+          className="h-12 rounded-lg bg-accent text-[16px] font-medium text-white active:opacity-80"
+        >
+          Scan QR code
+        </button>
         <form onSubmit={submit} className="flex flex-col gap-3" noValidate>
           {message ? (
             <p role="alert" className="text-[13px] leading-5 text-red-400">
@@ -76,7 +98,7 @@ export function LinkSignIn({ message, onLink }: { message?: string; onLink: (lin
             className="h-11 rounded-lg border border-content/15 bg-content/5 px-3 font-mono text-[16px] text-content outline-none placeholder:text-content/30 focus:border-accent"
           />
           {error ? <p className="text-[13px] text-red-400">{error}</p> : null}
-          <button type="submit" className="h-11 rounded-lg bg-accent text-[15px] font-medium text-white active:opacity-80">
+          <button type="submit" className="h-11 rounded-lg bg-content/10 text-[15px] font-medium text-content active:opacity-80">
             Pair
           </button>
         </form>

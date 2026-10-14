@@ -82,6 +82,7 @@ describe("Away from home", () => {
     await act(async () => button("Pair a phone")!.click());
     await settle();
     expect(container.textContent).toContain("https://watchman.incord.ai/#v=1&a=u1&c=K7M2Q9XA");
+    expect(container.querySelector('svg[aria-label="Pairing code for your phone"] path')?.getAttribute("d")).toBeTruthy();
     expect(container.textContent).toContain("Waiting for the phone");
 
     // The phone redeems the code: the relay lists it on the next poll.
