@@ -12034,16 +12034,10 @@ function Workspace({
                   onCollapsedProjectRailModeChange={setCollapsedProjectRailMode}
                 />
               ) : null}
-              {phone ||
-              searchViewOpen ||
-              inboxViewOpen ||
-              notesViewOpen ||
-              automationsViewOpen ||
-              memoryViewOpen ||
-              networkViewOpen ||
-              chatViewOpen ||
-              spaceViewOpen ||
-              settingsOpen ? null : (
+              {/* On every page, as on sessions: the footer also holds the
+                  minimized notification chips (`decisionFooterSlot.ts`), which
+                  otherwise float over a page's message box (Chat, a Proxy). */}
+              {phone ? null : (
                 <UsageFooter
                   providers={usageProviders}
                   session={usageSession}
