@@ -1,0 +1,246 @@
+import { ask } from "@tauri-apps/plugin-dialog";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { copyText } from "../../../platform/tauri/clipboard";
+import { SecondaryButton } from "../../../shared/ui/SecondaryButton";
+import type { DeviceAccess } from "../model/phoneAccess";
+import {
+  allowedPhones,
+  allowPhone,
+  linkStatus,
+  localLinkStatus,
+  mergePhones,
+  newlyPaired,
+  relayPhones,
+  removePhone,
+  startPairing,
+  type LinkPhone,
+  type LinkStatus,
+  type LocalLinkStatus,
+  type Pairing,
+  type RelayPhone,
+} from "../model/phoneLink";
+
+/** How often the list is asked again while a pairing code is shown. */
+const PAIRING_POLL_MS = 3_000;
+
+function errorText(reason: unknown): string {
+  return reason instanceof Error ? reason.message : String(reason);
+}
+
+const secondsLeft = (pairing: Pairing, now: number) => Math.max(0, Math.round(pairing.expires_at - now / 1000));
+
+/**
+ * Settings › Phones & devices › Away from home (`PhonesPage.tsx`): pair a phone
+ * over the relay, so it reaches this computer from any network, end-to-end
+ * encrypted. The phone opens the pairing link (`src/platform/link/pairing.ts`);
+ * once it appears in the relay's list it is let in here with the access chosen
+ * before pairing (`phoneLink.ts` allowPhone).
+ */
+export function PhoneLinkCard() {
+  const [status, setStatus] = useState<LinkStatus | null>(null);
+  const [local, setLocal] = useState<LocalLinkStatus | null>(null);
+  const [phones, setPhones] = useState<LinkPhone[] | null>(null);
+  const [access, setAccess] = useState<DeviceAccess>("full");
+  const [pairing, setPairing] = useState<Pairing | null>(null);
+  const [paired, setPaired] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  const [copied, setCopied] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  /** The relay's list when the code was shown, to tell the new phone apart. */
+  const before = useRef<RelayPhone[]>([]);
+
+  const reload = useCallback(async () => {
+    const [relay, allowed] = await Promise.all([relayPhones(), allowedPhones()]);
+    setPhones(mergePhones(relay, allowed));
+    return relay;
+  }, []);
+
+  useEffect(() => {
+    let current = true;
+    linkStatus()
+      .then((loaded) => current && setStatus(loaded))
+      .catch((reason: unknown) => current && setError(errorText(reason)));
+    localLinkStatus()
+      .then((loaded) => current && setLocal(loaded))
+      .catch(() => undefined);
+    reload().catch(() => undefined);
+    return () => {
+      current = false;
+    };
+  }, [reload]);
+
+  // While a code is shown: count down, and watch for the phone that uses it.
+  useEffect(() => {
+    if (!pairing) return;
+    const tick = setInterval(() => setNow(Date.now()), 1_000);
+    const poll = setInterval(() => {
+      void reload()
+        .then(async (relay) => {
+          const fresh = newlyPaired(before.current, relay);
+          if (!fresh) return;
+          await allowPhone(fresh.device_id, fresh.name, access);
+          setPairing(null);
+          setPaired(fresh.name);
+          await reload();
+        })
+        .catch((reason: unknown) => setError(errorText(reason)));
+    }, PAIRING_POLL_MS);
+    return () => {
+      clearInterval(tick);
+      clearInterval(poll);
+    };
+  }, [pairing, access, reload]);
+
+  const pair = async () => {
+    setBusy(true);
+    setError(null);
+    setPaired(null);
+    try {
+      before.current = await reload();
+      setPairing(await startPairing());
+      setCopied(false);
+      setNow(Date.now());
+    } catch (reason) {
+      setError(errorText(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async (phone: LinkPhone) => {
+    const sure = await ask(`${phone.name} will be unpaired and disconnected at once. Pair it again to use it.`, {
+      title: `Remove ${phone.name}?`,
+      kind: "warning",
+      okLabel: "Remove",
+    });
+    if (!sure) return;
+    setError(null);
+    try {
+      await removePhone(phone.device_id);
+      await reload();
+    } catch (reason) {
+      setError(errorText(reason));
+    }
+  };
+
+  const allow = async (phone: LinkPhone, value: DeviceAccess) => {
+    setError(null);
+    try {
+      await allowPhone(phone.device_id, phone.name, value);
+      await reload();
+    } catch (reason) {
+      setError(errorText(reason));
+    }
+  };
+
+  const expired = pairing ? secondsLeft(pairing, now) === 0 : false;
+  const linked = status?.connected === true;
+
+  return (
+    <section>
+      <div className="pb-2.5">
+        <h2 className="text-[13px] font-semibold text-content">Away from home</h2>
+        <p className="mt-1 text-[12px] leading-relaxed text-content/45">
+          Reach this computer from your phone on any network. The connection is encrypted end to end: the relay in
+          between can't read it.
+        </p>
+      </div>
+      <div className="overflow-hidden rounded-xl border border-content/10 bg-content/3">
+        <div className="border-b border-content/5 px-4 py-3.5 text-[12px] leading-relaxed">
+          <span className={linked ? "text-emerald-400" : "text-content/55"}>
+            {status == null
+              ? "Checking the link…"
+              : linked
+                ? `Linked through ${status.relay ?? "the relay"}.`
+                : status.last_error ?? "Not linked. Sign in to Incord in Settings › Account to link this computer."}
+          </span>
+          {local && !local.connected && local.lastError ? (
+            <span className="block text-content/45">Watchman: {local.lastError}</span>
+          ) : null}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 border-b border-content/5 px-4 py-3.5">
+          <div role="radiogroup" aria-label="Access for the phone" className="inline-flex gap-0.5 rounded-md border border-content/10 p-0.5 text-[12px]">
+            {(["full", "read"] as const).map((value) => (
+              <button
+                key={value}
+                type="button"
+                role="radio"
+                aria-checked={access === value}
+                onClick={() => setAccess(value)}
+                className={`rounded-[5px] px-2.5 py-0.5 ${access === value ? "bg-selection text-content" : "text-content/50 hover:text-content"}`}
+              >
+                {value === "full" ? "Full" : "Read only"}
+              </button>
+            ))}
+          </div>
+          <SecondaryButton disabled={!linked || busy} onClick={() => void pair()}>
+            Pair a phone
+          </SecondaryButton>
+        </div>
+
+        {pairing && !expired ? (
+          <div className="flex flex-col gap-2 border-b border-content/5 bg-accent/5 px-4 py-3.5">
+            <div className="text-[13px] font-medium text-content">Open this link on your phone</div>
+            <p className="text-[12px] leading-relaxed text-content/55">
+              Send it to yourself and open it in the phone's browser. It works once, for{" "}
+              {Math.ceil(secondsLeft(pairing, now) / 60)} more minute{secondsLeft(pairing, now) > 60 ? "s" : ""}; the
+              key in it never leaves your devices.
+            </p>
+            <div className="flex items-center gap-2">
+              <code className="min-w-0 flex-1 truncate rounded-md bg-content/5 px-2 py-1 font-mono text-[12px] text-content">
+                {pairing.url}
+              </code>
+              <SecondaryButton onClick={() => void copyText(pairing.url).then(() => setCopied(true))}>
+                {copied ? "Copied" : "Copy link"}
+              </SecondaryButton>
+              <SecondaryButton onClick={() => setPairing(null)}>Cancel</SecondaryButton>
+            </div>
+            <p className="text-[12px] text-content/45">Waiting for the phone…</p>
+          </div>
+        ) : null}
+        {pairing && expired ? (
+          <p className="border-b border-content/5 px-4 py-3 text-[12px] text-content/55">
+            That link expired. Pair again for a new one.
+          </p>
+        ) : null}
+        {paired ? (
+          <p className="border-b border-content/5 px-4 py-3 text-[12px] text-emerald-400">{paired} is paired.</p>
+        ) : null}
+
+        {phones == null ? null : phones.length === 0 ? (
+          <p className="px-4 py-3.5 text-[12px] text-content/45">No phones paired yet.</p>
+        ) : (
+          <ul>
+            {phones.map((phone) => (
+              <li key={phone.device_id} className="flex items-center gap-4 border-b border-content/5 px-4 py-3 last:border-b-0">
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-[13px] font-medium text-content">{phone.name}</div>
+                  <div className="text-[12px] text-content/45">
+                    {phone.access === "full" ? "Full access" : phone.access === "read" ? "Read only" : "Not let in on this computer"}
+                    {phone.last_seen ? ` · seen ${new Date(phone.last_seen * 1000).toLocaleString()}` : ""}
+                  </div>
+                </div>
+                {phone.access == null ? (
+                  <>
+                    <SecondaryButton onClick={() => void allow(phone, "read")}>Let in, read only</SecondaryButton>
+                    <SecondaryButton onClick={() => void allow(phone, "full")}>Let in, full</SecondaryButton>
+                  </>
+                ) : null}
+                <SecondaryButton danger onClick={() => void remove(phone)}>
+                  Remove
+                </SecondaryButton>
+              </li>
+            ))}
+          </ul>
+        )}
+        {error ? (
+          <p role="alert" className="px-4 py-3 text-[12px] leading-relaxed text-red-400">
+            {error}
+          </p>
+        ) : null}
+      </div>
+    </section>
+  );
+}

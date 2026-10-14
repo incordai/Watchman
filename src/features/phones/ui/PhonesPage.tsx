@@ -16,16 +16,19 @@ import {
   type DeviceAccess,
   type PhoneAccessStatus,
 } from "../model/phoneAccess";
+import { PhoneLinkCard } from "./PhoneLinkCard";
 
 /**
  * Settings › Phones & devices (`SettingsView.tsx`, section "phones"): phone
  * access on the local network, and the devices allowed to connect. A phone
  * opens the address shown here and signs in with a device token from below
  * (`src/app/web/WebSignIn.tsx`), then gets the phone app (`src/app/mobile`).
+ * Away from home, a phone pairs over the relay instead (`PhoneLinkCard.tsx`).
  */
 export function PhonesPage() {
   return (
     <div className="flex flex-col gap-8">
+      <PhoneLinkCard />
       <PhoneAccessCard />
       <DevicesCard />
     </div>

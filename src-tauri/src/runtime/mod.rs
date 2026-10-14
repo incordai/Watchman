@@ -11,6 +11,8 @@ pub mod devices;
 pub mod discovery;
 pub(crate) mod engine;
 pub mod events;
+pub mod link_devices;
+pub mod link_local;
 mod methods;
 pub mod phone_access;
 pub mod rpc;
@@ -39,6 +41,9 @@ pub struct Runtime {
     shared: Arc<server::Shared>,
     /// `None` under `watchman serve`, which listens where `--listen` says.
     phone: Option<phone_access::PhoneAccess>,
+    /// Watchman's end of the phone link (`link_local.rs`), and the phones it lets in.
+    link: Arc<link_local::LinkLocal>,
+    link_devices: Arc<link_devices::LinkDeviceStore>,
 }
 
 struct AppHost {
@@ -107,6 +112,9 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
     // A damaged devices.json stops the runtime with its own error rather
     // than starting with no devices and overwriting it on the next change.
     let devices = devices::DeviceStore::open(data_dir.join(devices::FILE))?;
+    // As devices.json: a damaged list stops the runtime rather than letting
+    // no phone in and overwriting the owner's choices on the next change.
+    let link_devices = Arc::new(link_devices::LinkDeviceStore::open(data_dir.join(link_devices::FILE))?);
     let host = AppHost {
         app: app.clone(),
         info: info.clone(),
@@ -144,11 +152,14 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
             }),
         )
     });
+    let link = link_local::LinkLocal::start(shared.clone(), link_devices.clone(), engine::default_origin());
     app.manage(Runtime {
         info,
         data_dir,
         shared,
         phone,
+        link,
+        link_devices,
     });
     Ok(())
 }
@@ -232,6 +243,7 @@ fn launch(
 /// Removes `runtime.json` on exit, if it is still this runtime's.
 pub fn stop(app: &AppHandle) {
     if let Some(runtime) = app.try_state::<Runtime>() {
+        runtime.link.stop();
         if let Err(e) = discovery::remove_if_owned(&runtime.data_dir, &runtime.info.runtime_id) {
             eprintln!("[runtime] couldn't remove the runtime file: {e}");
         }

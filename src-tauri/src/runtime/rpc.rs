@@ -351,15 +351,27 @@ pub fn dispatch(
         let error = RpcError::new(ErrorCode::Unauthorized, "unknown or missing token");
         return response(&request.id, &runtime_id, Err(error));
     };
-    if caller != Caller::Owner && OWNER_ONLY.contains(&request.method.as_str()) {
-        let error = RpcError::new(
+    let params = request.params.unwrap_or_else(|| json!({}));
+    let outcome = call_as(&caller, &request.method, params, registry, host);
+    response(&request.id, &runtime_id, outcome)
+}
+
+/// Runs `method` for a caller already known: what only the owner may do is
+/// refused to a device, and what changes something to a device with `read`
+/// access. Reached from [`dispatch`] (a caller known by its token) and from
+/// `link_local.rs` (a phone known by its relay device id, `link_devices.rs`).
+pub fn call_as(
+    caller: &Caller,
+    method: &str,
+    params: Value,
+    registry: &Registry,
+    host: &dyn Host,
+) -> Result<Value, RpcError> {
+    if *caller != Caller::Owner && OWNER_ONLY.contains(&method) {
+        return Err(RpcError::new(
             ErrorCode::Forbidden,
-            format!(
-                "{} is for the owner of this Watchman, not a device",
-                request.method
-            ),
-        );
-        return response(&request.id, &runtime_id, Err(error));
+            format!("{method} is for the owner of this Watchman, not a device"),
+        ));
     }
     let read_only = matches!(
         caller,
@@ -368,19 +380,13 @@ pub fn dispatch(
             ..
         }
     );
-    let params = request.params.unwrap_or_else(|| json!({}));
-    if read_only && registry.writes(&request.method, &params) {
-        let error = RpcError::new(
+    if read_only && registry.writes(method, &params) {
+        return Err(RpcError::new(
             ErrorCode::Forbidden,
-            format!(
-                "{} changes something; this device was added with read access",
-                request.method
-            ),
-        );
-        return response(&request.id, &runtime_id, Err(error));
+            format!("{method} changes something; this device was added with read access"),
+        ));
     }
-    let outcome = registry.call(host, &request.method, params);
-    response(&request.id, &runtime_id, outcome)
+    registry.call(host, method, params)
 }
 
 #[cfg(test)]

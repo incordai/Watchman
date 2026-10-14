@@ -8,6 +8,9 @@ import { PhonesPage } from "./PhonesPage";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ ask: vi.fn() }));
+// Pairing over the relay has its own test (`PhoneLinkCard.test.ts`); here, the
+// network cards only.
+vi.mock("./PhoneLinkCard", () => ({ PhoneLinkCard: () => null }));
 
 const TOKEN = `wmd_${"a".repeat(64)}`;
 
