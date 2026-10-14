@@ -55,7 +55,7 @@ describe("finding the computer this phone belongs to", () => {
       .mockRejectedValueOnce(new PairingError("That pairing code has expired or was already used."))
       .mockImplementation(phoneFor);
     const t = deps({ pair });
-    t.answers.push("not a link at all", `https://incord.ai/m/${LINK}`, `https://incord.ai/m/${LINK}`);
+    t.answers.push("not a link at all", `https://watchman.incord.ai/${LINK}`, `https://watchman.incord.ai/${LINK}`);
     const phone = await pairedPhone(t.deps);
     expect(phone.engine).toBe("pc");
     expect(t.asked).toEqual([undefined, expect.stringMatching(/isn't a pairing link|incomplete/), expect.stringMatching(/expired/)]);

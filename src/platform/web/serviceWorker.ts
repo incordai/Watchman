@@ -11,7 +11,7 @@ export function registerServiceWorker(): void {
   if (!isWebClient() || !window.isSecureContext || !("serviceWorker" in navigator)) {
     return;
   }
-  // Under the page's own base: `/` on the computer, `/m/` for the hosted phone app.
+  // Under the page's own base (`/` unless the hosted phone app is built for a path).
   const base = import.meta.env.BASE_URL;
   navigator.serviceWorker.register(`${base}sw.js`, { scope: base }).catch((reason: unknown) => {
     // The app works without it; only installing and the offline page don't.

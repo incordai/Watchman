@@ -8,9 +8,10 @@ const host = process.env.TAURI_DEV_HOST;
 export default defineConfig(async ({ mode }) => {
   const stable = mode === "stable";
   // The hosted phone app (`npm run build:phone`, `src/platform/link`) is served
-  // from the website under this path; set WATCHMAN_PHONE_BASE to host it elsewhere.
+  // at the root of its own host (watchman.incord.ai), so its stored pairing is
+  // that origin's alone; set WATCHMAN_PHONE_BASE to host it under a path instead.
   // @ts-expect-error process is a nodejs global
-  const phoneBase: string = process.env.WATCHMAN_PHONE_BASE || "/m/";
+  const phoneBase: string = process.env.WATCHMAN_PHONE_BASE || "/";
 
   return {
     base: mode === "phone-link" ? phoneBase : "/",

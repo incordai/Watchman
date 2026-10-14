@@ -6,7 +6,7 @@ import { base64UrlToBytes, importLinkKey, KEY_LEN, type LinkKey } from "./seal";
  * (`POST /v1/link/pair/start`) and shows it as a QR code; the phone's camera
  * opens it:
  *
- *   https://…/m/#v=1&a={account}&c={code}&k={link key, base64url}&e={engine}
+ *   https://watchman.incord.ai/#v=1&a={account}&c={code}&k={link key, base64url}&e={engine}
  *
  * Everything secret is in the fragment, which a browser never sends to a
  * server: the relay sees the code once (redeem) and never sees the key. The

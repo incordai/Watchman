@@ -39,7 +39,7 @@ beforeEach(() => {
       case "phone_link_relay_devices":
         return { devices: relay };
       case "phone_link_pair_start":
-        return { url: "https://incord.ai/m/#v=1&a=u1&c=K7M2Q9XA&k=key&e=pc", account: "u1", code: "K7M2Q9XA", engine_id: "pc", engine_name: "Home PC", expires_at: Date.now() / 1000 + 600 };
+        return { url: "https://watchman.incord.ai/#v=1&a=u1&c=K7M2Q9XA&k=key&e=pc", account: "u1", code: "K7M2Q9XA", engine_id: "pc", engine_name: "Home PC", expires_at: Date.now() / 1000 + 600 };
       case "phone_link_remove":
         allowed = allowed.filter((d) => d.id !== a.id);
         relay = relay.filter((p) => p.device_id !== a.id);
@@ -81,7 +81,7 @@ describe("Away from home", () => {
     act(() => button("Read only")!.click());
     await act(async () => button("Pair a phone")!.click());
     await settle();
-    expect(container.textContent).toContain("https://incord.ai/m/#v=1&a=u1&c=K7M2Q9XA");
+    expect(container.textContent).toContain("https://watchman.incord.ai/#v=1&a=u1&c=K7M2Q9XA");
     expect(container.textContent).toContain("Waiting for the phone");
 
     // The phone redeems the code: the relay lists it on the next poll.

@@ -36,6 +36,24 @@ describe("the link seal, as the engine seals", () => {
     expect(text.decode(await open(link, VECTOR.sealed))).toBe(VECTOR.plaintext);
   });
 
+  it("opens a frame the engine itself sealed (`link::payload` an_engine_sealed_frame_round_trips)", async () => {
+    // Sealed by the engine's own seal() with a random nonce: the two
+    // implementations agree, not only this one with a reference.
+    const link = await importLinkKey(base64ToBytes(VECTOR.key));
+    const sealed =
+      "SVNMMmMNzSlmxDNm9XDzBux9Vefqc7EFC9TYW/CaU9kUvNktM8SWS0DK59rSx9b222p7gaNSM/kWuO1FaWGbhDaMzBkuYwqzL9w/ETrqf2X5Iz36Hcob2gTuubYDAsiJM6F+So3sXOzchqabJEeJ0+OT2fmsucgPrxAeKNlN0i3w8zLR";
+    expect(JSON.parse(text.decode(await open(link, sealed)))).toEqual({
+      k: "res",
+      id: "1",
+      part: 0,
+      last: true,
+      status: 200,
+      headers: {},
+      body: "[]",
+      enc: "utf8",
+    });
+  });
+
   it("uses a fresh nonce each time and still opens", async () => {
     const link = await importLinkKey(globalThis.crypto.getRandomValues(new Uint8Array(32)));
     const a = await seal(link, utf8.encode("same"));
