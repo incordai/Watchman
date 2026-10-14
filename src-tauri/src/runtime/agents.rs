@@ -204,11 +204,20 @@ fn known_agent(agent: &str) -> Result<(), RpcError> {
 /// folder (`code.rs` `outside_data_dir`, which holds the owner token), with
 /// one exception inside it, the folder Chat runs its agents in
 /// (`chat_workspace.rs`), compared resolved so neither `..` nor a link stands
-/// in for it. Also checks a session's snapshots (`session_writes.rs`).
+/// in for it; and never the folder Watchman is installed in (`lib.rs`
+/// `in_watchman_install_dir`), which a phone may still remember from before
+/// the default folder stopped being it. Also checks a session's snapshots
+/// (`session_writes.rs`).
 pub(super) fn agent_folder(host: &dyn Host, cwd: &str) -> Result<(), RpcError> {
     let path = crate::fs::expand_home(cwd);
     if is_chat_workspace(host.data_dir(), &path) {
         return Ok(());
+    }
+    if crate::in_watchman_install_dir(&path) {
+        return Err(RpcError::new(
+            ErrorCode::Forbidden,
+            "Watchman's own install folder can't hold a session. Pick a project folder.",
+        ));
     }
     outside_data_dir(host, &path)
 }
@@ -413,6 +422,20 @@ mod tests {
 
     fn call(host: &TestHost, name: &str, params: Value) -> Result<Value, RpcError> {
         Registry::new(all()).unwrap().call(host, name, params)
+    }
+
+    #[test]
+    fn never_runs_a_phone_session_in_watchmans_install_folder() {
+        let host = TestHost::new();
+        // The folder this program runs from stands in for the install folder.
+        let install = std::env::current_exe().unwrap().parent().unwrap().to_path_buf();
+        let refused = agent_folder(&host, &crate::fs::path_to_js(&install)).unwrap_err();
+        assert_eq!(refused.code, ErrorCode::Forbidden);
+        assert!(refused.message.contains("install folder"), "{}", refused.message);
+        // A folder outside it is still a session's to use.
+        let elsewhere = std::env::temp_dir();
+        assert!(!elsewhere.starts_with(&install));
+        agent_folder(&host, &crate::fs::path_to_js(&elsewhere)).unwrap();
     }
 
     #[test]

@@ -79,17 +79,25 @@ fn default_cwd() -> String {
 /// new session there (the window's, or a phone's) would run its agent among
 /// Watchman's own files; home is used instead.
 pub(crate) fn default_cwd_path() -> String {
-    let install_dir = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf));
     if let Ok(cwd) = std::env::current_dir() {
-        if !inside_install_dir(&cwd, install_dir.as_deref()) {
+        if !in_watchman_install_dir(&cwd) {
             return fs::path_to_js(&cwd);
         }
     }
     dirs_home()
         .map(|home| fs::path_to_js(std::path::Path::new(&home)))
         .unwrap_or_else(|| "~".into())
+}
+
+/// Whether `path` is the folder this Watchman runs from, or inside it: never
+/// a session's folder. Also checked where a phone picks one (`runtime/agents.rs`
+/// `agent_folder`), since a session there makes the memory engine register
+/// Watchman's own folder as a project.
+pub(crate) fn in_watchman_install_dir(path: &std::path::Path) -> bool {
+    let install_dir = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf));
+    inside_install_dir(path, install_dir.as_deref())
 }
 
 /// Whether `cwd` is the folder Watchman runs from, or inside it.

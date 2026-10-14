@@ -13,6 +13,7 @@ pub mod discovery;
 pub(crate) mod engine;
 pub mod events;
 pub mod link_devices;
+mod link_phones;
 pub mod link_local;
 mod methods;
 pub mod phone_access;
@@ -53,6 +54,8 @@ struct AppHost {
     info: RuntimeInfo,
     devices: devices::DeviceStore,
     data_dir: PathBuf,
+    /// The same list `link_local.rs` checks each phone against.
+    link_devices: Arc<link_devices::LinkDeviceStore>,
 }
 
 impl Host for AppHost {
@@ -74,6 +77,9 @@ impl Host for AppHost {
     fn app(&self) -> Option<&AppHandle> {
         Some(&self.app)
     }
+    fn link_devices(&self) -> Option<&link_devices::LinkDeviceStore> {
+        Some(&self.link_devices)
+    }
 }
 
 /// Every method this Watchman serves: the reads, then what changes things.
@@ -85,6 +91,7 @@ fn all_methods() -> Vec<rpc::Method> {
     all.extend(engine::all());
     all.extend(agents::all());
     all.extend(session_writes::all());
+    all.extend(link_phones::all());
     all
 }
 
@@ -124,6 +131,7 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
         info: info.clone(),
         devices,
         data_dir: data_dir.clone(),
+        link_devices: link_devices.clone(),
     };
     let hub = Arc::new(events::Hub::default());
     forward_app_events(app, hub.clone());

@@ -46,7 +46,14 @@ pub enum Caller {
 }
 
 /// Methods only the owner may call: a device can't add or revoke devices.
-pub const OWNER_ONLY: &[&str] = &["devices.add", "devices.list", "devices.revoke"];
+pub const OWNER_ONLY: &[&str] = &[
+    "devices.add",
+    "devices.list",
+    "devices.revoke",
+    "link.phones.list",
+    "link.phones.allow",
+    "link.phones.forget",
+];
 
 /// The caller a token belongs to, if any. `owner_token` is `None` where the
 /// owner token isn't accepted: a connection from another machine, which must
@@ -109,6 +116,12 @@ pub trait Host: Send + Sync {
     /// The running app, for methods that drive it (terminals, worktrees);
     /// `None` where there is none, as in most tests.
     fn app(&self) -> Option<&tauri::AppHandle> {
+        None
+    }
+    /// The phones let in over the phone link (`link_devices.rs`), for the
+    /// owner-only `link.phones.*` methods (`link_phones.rs`); `None` where this
+    /// Watchman holds no such list.
+    fn link_devices(&self) -> Option<&super::link_devices::LinkDeviceStore> {
         None
     }
 }
@@ -407,6 +420,7 @@ pub(crate) mod tests {
         pub engine_origin: Option<String>,
         /// The engine key the test's engine expects; `None` sends none.
         pub engine_key: Option<String>,
+        pub link_devices: Option<std::sync::Arc<super::super::link_devices::LinkDeviceStore>>,
     }
 
     impl TestHost {
@@ -425,6 +439,9 @@ pub(crate) mod tests {
                 data_dir: std::env::temp_dir().join("watchman-test-host-data"),
                 engine_origin: None,
                 engine_key: None,
+                link_devices: Some(std::sync::Arc::new(
+                    super::super::link_devices::LinkDeviceStore::in_memory(),
+                )),
             }
         }
     }
@@ -451,6 +468,9 @@ pub(crate) mod tests {
         }
         fn engine_key(&self) -> Option<String> {
             self.engine_key.clone()
+        }
+        fn link_devices(&self) -> Option<&super::super::link_devices::LinkDeviceStore> {
+            self.link_devices.as_deref()
         }
     }
 
