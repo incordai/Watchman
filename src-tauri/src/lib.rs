@@ -73,14 +73,54 @@ fn default_cwd() -> String {
     default_cwd_path()
 }
 
-/// `default_cwd`, also answered to a device (`runtime/desk.rs`).
+/// `default_cwd`, also answered to a device (`runtime/desk.rs`): Watchman's
+/// working folder, unless that is its own install folder, as it is when
+/// started from the Start menu or a shortcut. That folder is no project, and a
+/// new session there (the window's, or a phone's) would run its agent among
+/// Watchman's own files; home is used instead.
 pub(crate) fn default_cwd_path() -> String {
+    let install_dir = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf));
     if let Ok(cwd) = std::env::current_dir() {
-        return fs::path_to_js(&cwd);
+        if !inside_install_dir(&cwd, install_dir.as_deref()) {
+            return fs::path_to_js(&cwd);
+        }
     }
     dirs_home()
         .map(|home| fs::path_to_js(std::path::Path::new(&home)))
         .unwrap_or_else(|| "~".into())
+}
+
+/// Whether `cwd` is the folder Watchman runs from, or inside it.
+fn inside_install_dir(cwd: &std::path::Path, install_dir: Option<&std::path::Path>) -> bool {
+    let Some(install_dir) = install_dir else {
+        return false;
+    };
+    match (std::fs::canonicalize(cwd), std::fs::canonicalize(install_dir)) {
+        (Ok(cwd), Ok(install_dir)) => cwd.starts_with(install_dir),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod default_cwd_tests {
+    use super::inside_install_dir;
+
+    #[test]
+    fn the_install_folder_is_never_a_sessions_default() {
+        let root = std::env::temp_dir().join(format!("wm-cwd-{}", std::process::id()));
+        let install = root.join("Watchman");
+        let project = root.join("project");
+        std::fs::create_dir_all(install.join("resources")).unwrap();
+        std::fs::create_dir_all(&project).unwrap();
+        assert!(inside_install_dir(&install, Some(&install)));
+        assert!(inside_install_dir(&install.join("resources"), Some(&install)));
+        assert!(!inside_install_dir(&project, Some(&install)));
+        assert!(!inside_install_dir(&root, Some(&install)));
+        assert!(!inside_install_dir(&install, None));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }
 
 #[tauri::command]

@@ -187,6 +187,15 @@ export const ROUTES: Record<string, Route> = {
   },
   harness_write: { method: "agents.write", params: pick("sessionId", "line") },
   harness_kill: { method: "agents.kill", params: pick("sessionId") },
+  // OpenCode's server on the desktop's loopback: the desktop lets a device
+  // reach only the port of a server it started there (`runtime/agents.rs`).
+  harness_free_port: { method: "agents.freePort", params: () => ({}) },
+  harness_http: {
+    method: "agents.http",
+    params: pick("url", "method", "headers", "body", "timeoutMs"),
+  },
+  harness_sse_open: { method: "agents.sseOpen", params: pick("sessionId", "url", "headers") },
+  harness_sse_close: { method: "agents.sseClose", params: pick("sessionId") },
   harness_exec: {
     method: "agents.exec",
     params: (args) => ({ agent: agentOf(args), args: args.args, cwd: args.cwd ?? null }),
@@ -317,12 +326,6 @@ export const LOCAL: Record<string, (args: Args) => unknown> = {
   // Setting up the memory engine is the desktop window's own pass; a tab has
   // none, which `engineHost.ts` reads as "nothing to wait for".
   memory_engine_status: () => null,
-  // OpenCode runs as a server on the desktop's own loopback
-  // (`harness_free_port`, `harness_http`), which a phone can't reach: it
-  // shows as not installed here rather than failing mid-turn.
-  harness_resolve_opencode: () => {
-    throw "OpenCode runs on the computer only; pick another agent on the phone.";
-  },
   // Editors and the GitHub CLI are on the desktop's screen, not the phone's:
   // nothing to open from here, and no star prompt ("unavailable" hides it).
   list_external_editors: () => [],
@@ -362,7 +365,33 @@ export const EVENT_TOPICS: Record<string, string> = {
   "harness-stdout": "agents",
   "harness-stderr": "agents",
   "harness-exit": "agents",
+  "harness-sse": "agents",
+  "harness-sse-end": "agents",
 };
+
+/**
+ * The window runs its helper agents (titles, model probes, sign-in) under
+ * fixed ids such as `watchman-claude-text` (`integrations/harness/providers`).
+ * On the desktop a second agent under an id that is running replaces it, so a
+ * tab gives each fixed id a suffix of its own on the way there and takes it
+ * off what comes back: the phone's helper and the window's never stop each
+ * other, and neither sees the other's output. Real sessions have unique ids
+ * and keep them.
+ */
+const FIXED_ID = "watchman-";
+/** The commands that name the session an agent runs under. */
+const SESSION_COMMANDS = new Set([
+  "harness_spawn",
+  "harness_write",
+  "harness_kill",
+  "harness_sse_open",
+  "harness_sse_close",
+]);
+const AGENT_EVENTS = new Set(
+  Object.entries(EVENT_TOPICS)
+    .filter(([, topic]) => topic === "agents")
+    .map(([event]) => event),
+);
 
 type Pending = {
   resolve: (value: unknown) => void;
@@ -400,8 +429,19 @@ export function createBridge(options: BridgeOptions) {
   // The sessions whose agent this tab started on the desktop: all a tab's
   // `harness_kill_all` may stop, never the window's own.
   const startedAgents = new Set<string>();
+  // This tab's suffix for the window's fixed agent ids (`FIXED_ID`).
+  const tabSuffix = `-tab${Math.random().toString(36).slice(2, 10)}`;
+  const toDesktop = (sessionId: unknown) => {
+    const id = String(sessionId);
+    return id.startsWith(FIXED_ID) ? `${id}${tabSuffix}` : id;
+  };
+  /** The tab's id for an agent event's session; `null` for another's fixed id. */
+  const fromDesktop = (sessionId: string): string | null => {
+    if (!sessionId.startsWith(FIXED_ID)) return sessionId;
+    return sessionId.endsWith(tabSuffix) ? sessionId.slice(0, -tabSuffix.length) : null;
+  };
 
-  const wire = (request: { id: string; method: string; params: unknown }) =>
+  const wire =(request: { id: string; method: string; params: unknown }) =>
     JSON.stringify({ ...request, token });
 
   const send = (request: { id: string; method: string; params: unknown }) => {
@@ -425,8 +465,15 @@ export function createBridge(options: BridgeOptions) {
     }
     if (typeof message.subscription === "string" && "event" in message) {
       const name = String(message.event);
+      let payload = message.payload;
+      if (AGENT_EVENTS.has(name)) {
+        const raw = (payload as { sessionId?: unknown } | null)?.sessionId;
+        const sessionId = typeof raw === "string" ? fromDesktop(raw) : null;
+        if (sessionId === null) return;
+        payload = { ...(payload as object), sessionId };
+      }
       for (const id of listeners.get(name) ?? []) {
-        callbacks.get(id)?.({ event: name, id, payload: message.payload });
+        callbacks.get(id)?.({ event: name, id, payload });
       }
       return;
     }
@@ -494,7 +541,10 @@ export function createBridge(options: BridgeOptions) {
     return handler;
   };
 
-  const invoke = async (command: string, args: Args = {}): Promise<unknown> => {
+  const invoke = async (command: string, given: Args = {}): Promise<unknown> => {
+    const args = SESSION_COMMANDS.has(command)
+      ? { ...given, sessionId: toDesktop(given.sessionId) }
+      : given;
     switch (command) {
       case "plugin:event|listen":
         return listen(args);

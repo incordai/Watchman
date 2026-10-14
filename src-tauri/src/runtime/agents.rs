@@ -15,10 +15,21 @@
 //! `agents.exec` only asks an agent program its version or its models
 //! (`harness.rs` `EXEC_ALLOWED_ARGS`), which changes nothing.
 //!
+//! OpenCode runs as a server on loopback (`opencode serve --port=N`), which
+//! the window then calls over HTTP and an event stream (`harness_free_port`,
+//! `harness_http`, `harness_sse_open`). A device gets those too, but only to
+//! the port of an OpenCode server it started here (`SERVERS`) and only while
+//! that server runs: never the memory engine or anything else on this
+//! computer's loopback. The stream's events (`harness-sse`,
+//! `harness-sse-end`) come on the `agents` topic as well.
+//!
 //! Siblings: `actions.rs` terminals (a shell for a device, by the same
 //! pattern); `desk.rs` `agents.locate` / `agents.binaryPaths` (where each agent
 //! is installed, which the window asks before it starts one). Registered with
 //! the others in `runtime/mod.rs` `all_methods`.
+
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
 
 use serde::Deserialize;
 use tauri::Manager;
@@ -68,7 +79,104 @@ pub fn all() -> Vec<Method> {
             "Ask agent {agent} its version or its models: {args} is one of the window's fixed queries; {cwd?}. Answers its output.",
             agents_exec,
         ),
+        write_method(
+            "agents.freePort",
+            "A free loopback port for an OpenCode server to listen on.",
+            agents_free_port,
+        ),
+        write_method(
+            "agents.http",
+            "Call an OpenCode server this device started: {url, method, headers?, body?, timeoutMs?}. Answers {status, body}.",
+            agents_http,
+        ),
+        write_method(
+            "agents.sseOpen",
+            "Follow the event stream of an OpenCode server this device started, for session {sessionId}: {url, headers?}. Events come as harness-sse on the agents topic.",
+            agents_sse_open,
+        ),
+        write_method(
+            "agents.sseClose",
+            "Stop following session {sessionId}'s OpenCode event stream.",
+            agents_sse_close,
+        ),
     ]
+}
+
+/// The OpenCode servers devices started, by session: the one port each
+/// listens on. A session started again replaces its port; `agents.kill`
+/// forgets it. Asked by `server_session`, with the session still running.
+fn servers() -> &'static Mutex<HashMap<String, u16>> {
+    static SERVERS: OnceLock<Mutex<HashMap<String, u16>>> = OnceLock::new();
+    SERVERS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn lock_servers() -> std::sync::MutexGuard<'static, HashMap<String, u16>> {
+    servers().lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The port of an `opencode serve` a device asks for, which must listen on
+/// loopback only; `None` for any other start. A server told to listen
+/// anywhere else is refused, so a device can't open it to the network.
+fn serve_port(agent: &str, args: &[String]) -> Result<Option<u16>, String> {
+    if agent != "opencode" || args.first().map(String::as_str) != Some("serve") {
+        return Ok(None);
+    }
+    let mut port = None;
+    let mut loopback = false;
+    for arg in &args[1..] {
+        if let Some(value) = arg.strip_prefix("--port=") {
+            port = Some(
+                value
+                    .parse::<u16>()
+                    .map_err(|_| format!("{arg:?} is not a port"))?,
+            );
+        } else if let Some(value) = arg.strip_prefix("--hostname=") {
+            loopback = value == "127.0.0.1";
+            if !loopback {
+                return Err("an OpenCode server from a device listens on 127.0.0.1 only".into());
+            }
+        } else {
+            return Err(format!(
+                "{arg:?} is not an OpenCode server option a device may set"
+            ));
+        }
+    }
+    match (port, loopback) {
+        (Some(port), true) => Ok(Some(port)),
+        _ => Err("an OpenCode server from a device needs --hostname=127.0.0.1 and --port".into()),
+    }
+}
+
+/// The session whose OpenCode server `url` is: plain http on loopback, at a
+/// port a device's server listens on, while `running` says it runs.
+fn server_session(
+    url: &str,
+    servers: &HashMap<String, u16>,
+    running: impl Fn(&str) -> bool,
+) -> Result<String, RpcError> {
+    let refused = || {
+        RpcError::new(
+            ErrorCode::Forbidden,
+            "a device reaches only an OpenCode server it started on this computer",
+        )
+    };
+    let parsed = url::Url::parse(url).map_err(|_| refused())?;
+    let local = matches!(parsed.host_str(), Some("127.0.0.1" | "localhost"));
+    if parsed.scheme() != "http" || !local || !parsed.username().is_empty() {
+        return Err(refused());
+    }
+    let port = parsed.port().ok_or_else(refused)?;
+    servers
+        .iter()
+        .find(|(session, listens)| **listens == port && running(session))
+        .map(|(session, _)| session.clone())
+        .ok_or_else(refused)
+}
+
+fn checked_server(host: &dyn Host, url: &str) -> Result<String, RpcError> {
+    let harness = app(host)?.state::<HarnessHost>();
+    let servers = lock_servers();
+    server_session(url, &servers, |session| harness.is_running(session))
 }
 
 fn invalid(error: String) -> RpcError {
@@ -110,9 +218,11 @@ struct Spawn {
 fn agents_spawn(host: &dyn Host, params: Spawn) -> Result<u32, RpcError> {
     validate_id(&params.session_id, "session").map_err(invalid)?;
     outside_data_dir(host, &crate::fs::expand_home(&params.cwd))?;
+    let port = serve_port(&params.agent, &params.args).map_err(invalid)?;
     let (command, configured) = program(host, &params.agent)?;
     let app = app(host)?;
-    harness::harness_spawn(
+    let session_id = params.session_id.clone();
+    let pid = harness::harness_spawn(
         app.clone(),
         app.state(),
         params.session_id,
@@ -123,7 +233,13 @@ fn agents_spawn(host: &dyn Host, params: Spawn) -> Result<u32, RpcError> {
         Some(params.agent),
         configured,
     )
-    .map_err(failed)
+    .map_err(failed)?;
+    let mut servers = lock_servers();
+    match port {
+        Some(port) => servers.insert(session_id, port),
+        None => servers.remove(&session_id),
+    };
+    Ok(pid)
 }
 
 #[derive(Deserialize)]
@@ -152,7 +268,72 @@ struct Session {
 
 fn agents_kill(host: &dyn Host, params: Session) -> Result<(), RpcError> {
     let app = app(host)?;
+    lock_servers().remove(&params.session_id);
     harness::harness_kill(app.state(), params.session_id).map_err(failed)
+}
+
+fn agents_free_port(_: &dyn Host, _: super::rpc::NoParams) -> Result<u16, RpcError> {
+    harness::harness_free_port().map_err(failed)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Http {
+    url: String,
+    method: String,
+    #[serde(default)]
+    headers: Option<HashMap<String, String>>,
+    #[serde(default)]
+    body: Option<String>,
+    #[serde(default)]
+    timeout_ms: Option<u64>,
+}
+
+fn agents_http(host: &dyn Host, params: Http) -> Result<harness::HarnessHttpResponse, RpcError> {
+    checked_server(host, &params.url)?;
+    tauri::async_runtime::block_on(harness::harness_http(
+        params.url,
+        params.method,
+        params.headers,
+        params.body,
+        params.timeout_ms,
+    ))
+    .map_err(failed)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct SseOpen {
+    session_id: String,
+    url: String,
+    #[serde(default)]
+    headers: Option<HashMap<String, String>>,
+}
+
+/// The stream is followed under the server's own session, whatever the
+/// device names, so it can't take over another session's stream.
+fn agents_sse_open(host: &dyn Host, params: SseOpen) -> Result<(), RpcError> {
+    let session = checked_server(host, &params.url)?;
+    if session != params.session_id {
+        return Err(RpcError::new(
+            ErrorCode::Forbidden,
+            "that OpenCode server belongs to another session",
+        ));
+    }
+    let app = app(host)?;
+    harness::harness_sse_open(
+        app.clone(),
+        app.state(),
+        params.session_id,
+        params.url,
+        params.headers,
+    )
+    .map_err(failed)
+}
+
+fn agents_sse_close(host: &dyn Host, params: Session) -> Result<(), RpcError> {
+    let app = app(host)?;
+    harness::harness_sse_close(app.state(), params.session_id).map_err(failed)
 }
 
 #[derive(Deserialize)]
@@ -252,6 +433,68 @@ mod tests {
             .filter(|m| m.writes)
             .map(|m| m.name)
             .collect();
-        assert_eq!(writes, ["agents.spawn", "agents.write", "agents.kill"]);
+        assert_eq!(
+            writes,
+            [
+                "agents.spawn",
+                "agents.write",
+                "agents.kill",
+                "agents.freePort",
+                "agents.http",
+                "agents.sseOpen",
+                "agents.sseClose"
+            ]
+        );
+    }
+
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn an_opencode_server_from_a_device_listens_on_loopback_only() {
+        let serve = args(&["serve", "--hostname=127.0.0.1", "--port=4123"]);
+        assert_eq!(serve_port("opencode", &serve), Ok(Some(4123)));
+        // Any other start of any agent is not a server.
+        assert_eq!(serve_port("opencode", &args(&["run", "x"])), Ok(None));
+        assert_eq!(serve_port("claude", &serve), Ok(None));
+        for bad in [
+            &["serve", "--hostname=0.0.0.0", "--port=4123"][..],
+            &["serve", "--port=4123"][..],
+            &["serve", "--hostname=127.0.0.1"][..],
+            &["serve", "--hostname=127.0.0.1", "--port=4123", "--cors=*"][..],
+            &["serve", "--hostname=127.0.0.1", "--port=99999"][..],
+        ] {
+            assert!(serve_port("opencode", &args(bad)).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn reaches_only_a_running_server_a_device_started() {
+        let servers = HashMap::from([("s-1".to_string(), 4123u16), ("s-2".to_string(), 4555)]);
+        let running = |session: &str| session == "s-1";
+        assert_eq!(
+            server_session("http://127.0.0.1:4123/session/x/message", &servers, running).unwrap(),
+            "s-1"
+        );
+        assert_eq!(
+            server_session("http://localhost:4123/event", &servers, running).unwrap(),
+            "s-1"
+        );
+        for refused in [
+            // The memory engine, or any other local service.
+            "http://127.0.0.1:9180/v1/owner/key",
+            // A server whose agent has stopped: its port may be anyone's now.
+            "http://127.0.0.1:4555/event",
+            // Not loopback, not plain http, or dressed up as loopback.
+            "http://192.168.1.3:4123/event",
+            "https://127.0.0.1:4123/event",
+            "http://127.0.0.1.example.com:4123/event",
+            "http://user@127.0.0.1:4123/event",
+            "not a url",
+        ] {
+            let error = server_session(refused, &servers, running).unwrap_err();
+            assert_eq!(error.code, ErrorCode::Forbidden, "{refused}");
+        }
     }
 }

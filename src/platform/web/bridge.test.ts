@@ -163,9 +163,56 @@ it("asks the desktop where its agents are, and never hands it the tab's paths", 
     internals.invoke("harness_exec", { command: "/bin/sh", args: ["--version"] }),
   ).rejects.toMatch(/isn't an agent/);
   expect(socket.sent).toHaveLength(5);
-  // OpenCode needs the desktop's loopback, so it shows as not there.
-  await expect(internals.invoke("harness_resolve_opencode")).rejects.toMatch(/OpenCode/);
-  expect(socket.sent).toHaveLength(5);
+});
+
+it("keeps a tab's helper agents apart from the window's, both ways", async () => {
+  const socket = fakeSocket();
+  const { internals } = createBridge({ connect: () => socket, token: "t" });
+  await flush();
+  socket.open();
+  const seen: unknown[] = [];
+  const listening = internals.transformCallback((data) => seen.push(data));
+  void internals.invoke("plugin:event|listen", { event: "harness-stdout", handler: listening });
+  await flush();
+  void internals.invoke("harness_spawn", {
+    sessionId: "watchman-claude-text",
+    command: "/x/claude",
+    args: ["-p"],
+    cwd: "/r",
+    binaryProvider: "claude",
+  });
+  void internals.invoke("harness_spawn", {
+    sessionId: "3f1c0e7a-real",
+    command: "/x/claude",
+    args: ["-p"],
+    cwd: "/r",
+    binaryProvider: "claude",
+  });
+  void internals.invoke("harness_http", { url: "http://127.0.0.1:4123/event", method: "GET" });
+  await flush();
+  const spawns = socket.sent.filter(({ method }) => method === "agents.spawn");
+  const helper = (spawns[0].params as { sessionId: string }).sessionId;
+  // The fixed id goes out with this tab's suffix; a real session keeps its id.
+  expect(helper).toMatch(/^watchman-claude-text-tab[a-z0-9]+$/);
+  expect((spawns[1].params as { sessionId: string }).sessionId).toBe("3f1c0e7a-real");
+  expect(socket.sent.find(({ method }) => method === "agents.http")?.params).toEqual({
+    url: "http://127.0.0.1:4123/event",
+    method: "GET",
+    headers: undefined,
+    body: undefined,
+    timeoutMs: undefined,
+  });
+  const out = (sessionId: string) =>
+    socket.reply({ subscription: "s", seq: 1, topic: "agents", event: "harness-stdout", payload: { sessionId, line: sessionId } });
+  out(helper);
+  // The window's own helper, and another tab's, are not this tab's to see.
+  out("watchman-claude-text");
+  out("watchman-claude-text-tabother1");
+  out("3f1c0e7a-real");
+  expect(seen.map((data) => (data as { payload: { sessionId: string } }).payload.sessionId)).toEqual([
+    "watchman-claude-text",
+    "3f1c0e7a-real",
+  ]);
 });
 
 it("runs a phone's turn by naming the agent, never the program, and stops only its own", async () => {

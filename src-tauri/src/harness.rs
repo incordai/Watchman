@@ -166,6 +166,12 @@ impl HarnessHost {
         self.lock_inner().children.get(session_id).cloned()
     }
 
+    /// Whether an agent is running for `session_id` (`runtime/agents.rs`
+    /// lets a device reach an OpenCode server only while it runs).
+    pub(crate) fn is_running(&self, session_id: &str) -> bool {
+        self.get(session_id).is_some()
+    }
+
     /// Stamp this spawn and drop any child already registered under the id.
     fn begin_spawn(&self, session_id: &str) -> (u64, u64, Option<Arc<LiveChild>>) {
         let mut inner = self.lock_inner();

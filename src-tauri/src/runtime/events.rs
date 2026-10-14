@@ -28,7 +28,11 @@ pub const TOPICS: &[(&str, &[&str])] = &[
     ("notifications", &[super::engine::NOTIFICATIONS_EVENT]),
     // An agent's output, for the turn a device runs on this computer
     // (`agents.rs`), as `harness.rs` emits it to the window.
-    ("agents", &["harness-stdout", "harness-stderr", "harness-exit"]),
+    // An OpenCode server's event stream comes the same way (`harness-sse`).
+    (
+        "agents",
+        &["harness-stdout", "harness-stderr", "harness-exit", "harness-sse", "harness-sse-end"],
+    ),
 ];
 
 pub fn topic_of(event: &str) -> Option<&'static str> {
