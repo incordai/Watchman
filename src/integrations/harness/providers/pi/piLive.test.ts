@@ -194,6 +194,31 @@ describe("Pi live session", () => {
     ]);
     await stopPiSession("pi-caveman");
   });
+
+  it("reports the whole turn's tokens, not just its last response", async () => {
+    const events: HarnessEvent[] = [];
+    await compactPiContext({
+      sessionId: "pi-turn-usage",
+      cwd: "/repo",
+      model: "pi:default",
+      runtimeMode: "supervised",
+      onEvent: (event) => events.push(event),
+    });
+    const frame = mocks.frames[0]!;
+    // A tool call splits the turn into two responses; turn_end repeats each.
+    for (const usage of [
+      { input: 1_000, output: 100 },
+      { input: 2_000, output: 200 },
+    ]) {
+      const message = { role: "assistant", content: [], usage };
+      frame({ type: "message_end", message });
+      frame({ type: "turn_end", message });
+    }
+    expect(
+      events.filter((event) => event.type === "turn.metrics").at(-1),
+    ).toEqual({ type: "turn.metrics", inputTokens: 3_000, outputTokens: 300 });
+    await stopPiSession("pi-turn-usage");
+  });
 });
 
 describe("Pi auto compaction", () => {
