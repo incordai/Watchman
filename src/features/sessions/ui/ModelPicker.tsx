@@ -348,6 +348,12 @@ export function ModelPicker({
   const triggerEffortLabel = triggerEffortSetting
     ? settingValueLabel(triggerEffortSetting, values)
     : undefined;
+  // The button is narrow: drop the "Claude " prefix so the version shows.
+  // Its title and label keep the full name.
+  const triggerModelName =
+    current.harness === "claude"
+      ? current.name.replace(/^Claude /, "")
+      : current.name;
   const triggerTitle = [
     HARNESS_TITLE[current.harness],
     current.provider?.name,
@@ -712,7 +718,7 @@ export function ModelPicker({
         }`}
       >
         <HarnessIcon harness={current.harness} className="size-4 shrink-0" />
-        <span className="min-w-0 truncate text-[11px]">{current.name}</span>
+        <span className="min-w-0 truncate text-[11px]">{triggerModelName}</span>
         {triggerEffortLabel ? (
           <span className="shrink-0 text-[11px] text-content/50">
             {triggerEffortLabel}
