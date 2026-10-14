@@ -126,7 +126,8 @@ fn read_key(path: &std::path::Path) -> Result<String, String> {
 }
 
 /// `Authorization: Bearer <key>` on a request to the engine, when there is a key.
-pub(super) fn with_key(request: ureq::Request, key: Option<&str>) -> ureq::Request {
+/// Also used by the engine's health check (`memory_engine/mod.rs` `healthy`).
+pub(crate) fn with_key(request: ureq::Request, key: Option<&str>) -> ureq::Request {
     match key {
         Some(key) => request.set("Authorization", &format!("Bearer {key}")),
         None => request,
