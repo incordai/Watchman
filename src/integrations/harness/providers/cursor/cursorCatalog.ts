@@ -91,9 +91,9 @@ async function discoverViaAcp(): Promise<AgentModel[]> {
         },
         REQUEST_TIMEOUT_MS,
       );
-      await acp
-        .request("authenticate", { methodId: "cursor_login" }, REQUEST_TIMEOUT_MS)
-        .catch(() => undefined);
+      // The agent reads the CLI's saved sign-in at startup. `cursor_login` can
+      // open a browser, so listing models never asks for it: without a sign-in
+      // the list falls back to `--list-models` and then the bundled one.
       const listed = await acp.request<unknown>(
         "cursor/list_available_models",
         {},

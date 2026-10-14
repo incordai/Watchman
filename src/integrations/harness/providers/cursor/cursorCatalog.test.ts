@@ -82,3 +82,27 @@ it("refuses unknown requests and cancels permission asks during the model probe"
   );
   await refresh;
 });
+
+it("lists models without asking the agent to sign in, which can open a browser", async () => {
+  const refresh = refreshCursorCatalog();
+  await waitFor(() => !!outbound("initialize"), "initialize");
+  onLine?.(
+    JSON.stringify({
+      jsonrpc: "2.0",
+      id: outbound("initialize")?.id,
+      result: { authMethods: [{ id: "cursor_login", name: "Cursor Login" }] },
+    }),
+  );
+
+  await waitFor(() => !!outbound("cursor/list_available_models"), "model list");
+  expect(outbound("authenticate")).toBeUndefined();
+  onLine?.(
+    JSON.stringify({
+      jsonrpc: "2.0",
+      id: outbound("cursor/list_available_models")?.id,
+      result: { models: [{ modelId: "auto", name: "Auto" }] },
+    }),
+  );
+  await refresh;
+  expect(outbound("authenticate")).toBeUndefined();
+});
