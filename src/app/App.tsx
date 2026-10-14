@@ -12034,37 +12034,48 @@ function Workspace({
                   onCollapsedProjectRailModeChange={setCollapsedProjectRailMode}
                 />
               ) : null}
-              {/* On every page, as on sessions: the footer also holds the
-                  minimized notification chips (`decisionFooterSlot.ts`), which
-                  otherwise float over a page's message box (Chat, a Proxy). */}
-              {phone ? null : (
-                <UsageFooter
-                  providers={usageProviders}
-                  session={usageSession}
-                  project={active?.cwd ?? projectCwd}
-                  onSelectAccount={onSelectProviderAccount}
-                  onManageAccounts={() =>
-                    openSettings("providers", "provider-accounts")
-                  }
-                  terminals={runningTerminals}
-                  terminalOpen={runningTerminalOpen}
-                  onToggleTerminal={onToggleRunningTerminal}
-                  onNewTerminal={
-                    looksLikeProject(projectCwd) ? onNewTerminal : undefined
-                  }
-                  onShowTerminal={
-                    looksLikeProject(projectCwd)
-                      ? onShowProjectTerminal
-                      : undefined
-                  }
-                  projectTerminalActive={
-                    !!currentProjectDock &&
-                    currentProjectDock.pane.files.length > 0
-                  }
-                />
-              )}
             </div>
           </div>
+          {/* On every page, as on sessions, across the whole window under the
+              sidebar too: the footer also holds the minimized notification
+              chips (`decisionFooterSlot.ts`), which otherwise float over a
+              page's message box (Chat, a Proxy). Terminals belong to a
+              project's sessions, so only the sessions' footer offers them. */}
+          {phone ? null : (
+            <UsageFooter
+              providers={usageProviders}
+              session={usageSession}
+              project={active?.cwd ?? projectCwd}
+              onSelectAccount={onSelectProviderAccount}
+              onManageAccounts={() =>
+                openSettings("providers", "provider-accounts")
+              }
+              {...(searchViewOpen ||
+              inboxViewOpen ||
+              notesViewOpen ||
+              automationsViewOpen ||
+              memoryViewOpen ||
+              networkViewOpen ||
+              chatViewOpen ||
+              spaceViewOpen ||
+              settingsOpen
+                ? {}
+                : {
+                    terminals: runningTerminals,
+                    terminalOpen: runningTerminalOpen,
+                    onToggleTerminal: onToggleRunningTerminal,
+                    onNewTerminal: looksLikeProject(projectCwd)
+                      ? onNewTerminal
+                      : undefined,
+                    onShowTerminal: looksLikeProject(projectCwd)
+                      ? onShowProjectTerminal
+                      : undefined,
+                    projectTerminalActive:
+                      !!currentProjectDock &&
+                      currentProjectDock.pane.files.length > 0,
+                  })}
+            />
+          )}
           {phone ? (
             <PhoneFooter
               active={phoneSurface}
