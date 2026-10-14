@@ -27,6 +27,38 @@ describe("a sealed link session", () => {
     await expect(session.open(await fromEngine(link, { sid: "s1", seq: 2, k: "res", id: "2", ok: true }))).resolves.toBeTruthy();
   });
 
+  it("takes frames that arrive together in their order, though a big first one decrypts last", async () => {
+    const link = await key();
+    const session = new LinkSession(link, "s1");
+    const big = "x".repeat(4 * 1024 * 1024);
+    const frames = [await fromEngine(link, { sid: "s1", seq: 1, k: "res", id: "big", ok: true, result: big })];
+    for (let seq = 2; seq <= 12; seq += 1) {
+      frames.push(await fromEngine(link, { sid: "s1", seq, k: "res", id: String(seq), ok: true }));
+    }
+    // All opened at once, as the relay client does when frames arrive back to back.
+    const opened = await Promise.all(frames.map((frame) => session.open(frame)));
+    expect(opened.map((message) => (message as { id: string }).id)).toEqual(["big", ...Array.from({ length: 11 }, (_, i) => String(i + 2))]);
+  });
+
+  it("hands back messages sealed at once in their order, so they go out in seq order", async () => {
+    const link = await key();
+    const session = new LinkSession(link, "s1");
+    const big = "x".repeat(4 * 1024 * 1024);
+    // The relay client sends each frame as soon as its seal is done
+    // (`relayClient.ts` request): the order they finish is the order sent.
+    const sentSeqs: number[] = [];
+    const send = async (b: string) => sentSeqs.push(JSON.parse(dec.decode(await openSealed(link, b))).seq);
+    const done: Promise<number>[] = [];
+    const finished: string[] = [];
+    for (const [id, params] of [["big", { body: big }], ["small", {}]] as const) {
+      const sealed = session.seal({ k: "req", id, target: "desktop", method: "notes.upsert", params });
+      done.push(sealed.then((b) => (finished.push(id), send(b))));
+    }
+    await Promise.all(done);
+    expect(finished).toEqual(["big", "small"]);
+    expect(sentSeqs).toEqual([1, 2]);
+  });
+
   it("refuses a replayed frame, a frame from another session, and one sent the wrong way", async () => {
     const link = await key();
     const session = new LinkSession(link, "s1");

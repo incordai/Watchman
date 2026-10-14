@@ -51,21 +51,42 @@ const decoder = new TextDecoder();
 export class LinkSession {
   private sent = 0;
   private received = 0;
+  // Sealing and opening are WebCrypto's, so asynchronous, and the relay
+  // client starts one for every request made and every frame that arrives
+  // (`relayClient.ts`), several at once. Each waits for the one before, so
+  // frames are numbered, checked and handed on in the order they were made
+  // and arrived: a later frame that finished decrypting first used to take
+  // the next seq, and the earlier one was then refused as replayed.
+  private sealing: Promise<unknown> = Promise.resolve();
+  private opening: Promise<unknown> = Promise.resolve();
 
   constructor(
     private readonly link: LinkKey,
     readonly sid: string,
   ) {}
 
-  /** Seals one message from the phone, numbered after the last. */
-  async seal(message: Message): Promise<string> {
+  /** Seals one message from the phone, numbered after the last, once the last is sealed. */
+  seal(message: Message): Promise<string> {
+    const sealed = this.sealing.then(() => this.sealNext(message));
+    this.sealing = sealed.catch(() => undefined);
+    return sealed;
+  }
+
+  /** Opens one frame from the engine, after those that arrived before it. */
+  open(b: string): Promise<Message> {
+    const opened = this.opening.then(() => this.openNext(b));
+    this.opening = opened.catch(() => undefined);
+    return opened;
+  }
+
+  private sealNext(message: Message): Promise<string> {
     this.sent += 1;
     const payload = { v: PROTOCOL_VERSION, sid: this.sid, dir: "p2e", seq: this.sent, ...message };
     return seal(this.link, encoder.encode(JSON.stringify(payload)));
   }
 
-  /** Opens one frame from the engine, refusing anything this session must not act on. */
-  async open(b: string): Promise<Message> {
+  /** Refuses anything this session must not act on. */
+  private async openNext(b: string): Promise<Message> {
     const raw = JSON.parse(decoder.decode(await open(this.link, b))) as Record<string, unknown>;
     if (raw.v !== PROTOCOL_VERSION) throw new SessionError(`Unknown link protocol version ${String(raw.v)}.`);
     if (raw.sid !== this.sid) throw new SessionError("The frame belongs to another session.");
