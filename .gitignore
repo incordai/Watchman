@@ -16,6 +16,7 @@ id_ed25519*
 .tauri/
 node_modules/
 dist/
+dist-phone/
 dist-ssr/
 build/
 target/

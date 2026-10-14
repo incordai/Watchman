@@ -7,6 +7,7 @@
     "dev": "vite",
     "dev:stable": "vite --mode stable",
     "build": "tsc && vite build",
+    "build:phone": "tsc && vite build --mode phone-link --outDir dist-phone --emptyOutDir",
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",

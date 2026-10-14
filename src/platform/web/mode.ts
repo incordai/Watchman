@@ -4,14 +4,28 @@
 // runs; the rest of the app only reads it.
 
 type SignIn = {
+  /**
+   * What the page asks for: a device token from the computer on this network
+   * (`app/web/WebSignIn.tsx`), or a pairing link for the phone link
+   * (`app/web/LinkSignIn.tsx`, the hosted build, `platform/link`).
+   */
+  kind: "token" | "link";
   /** Why it is asked again, when a token was refused. */
   message?: string;
-  provide: (token: string) => void;
+  provide: (value: string) => void;
 };
+
+/**
+ * The hosted phone app, reaching its computer over the phone link
+ * (`vite build --mode phone-link`; `platform/link/installLink.ts`), rather than
+ * a page the computer serves on the local network.
+ */
+export const PHONE_LINK_BUILD = import.meta.env.MODE === "phone-link";
 
 let webClient = false;
 let pendingSignIn: SignIn | null = null;
 let signedIn: Promise<void> = Promise.resolve();
+const signInListeners = new Set<(signIn: SignIn) => void>();
 
 /** Called once by `install.ts` when it puts the bridge in place. */
 export function markWebClient() {
@@ -27,18 +41,42 @@ export function isWebClient(): boolean {
  * A device token the page still needs before the bridge can connect. The
  * promise resolves with the token the sign-in page hands to `provide`.
  */
-export function requestSignIn(message?: string): Promise<string> {
-  const token = new Promise<string>((resolve) => {
-    pendingSignIn = {
+export function requestSignIn(message?: string, kind: SignIn["kind"] = "token"): Promise<string> {
+  let request: SignIn | null = null;
+  const value = new Promise<string>((resolve) => {
+    request = {
+      kind,
       message,
-      provide: (value) => {
+      provide: (given) => {
         pendingSignIn = null;
-        resolve(value);
+        resolve(given);
       },
     };
   });
-  signedIn = token.then(() => undefined);
-  return token;
+  pendingSignIn = request;
+  signedIn = value.then(() => undefined);
+  for (const listener of signInListeners) listener(request!);
+  return value;
+}
+
+/**
+ * Holds the app until `until` settles, for a sign-in that is only known to be
+ * needed later: the phone-link build reads its pairing from IndexedDB first
+ * (`install.ts`), and asks with `requestSignIn` only when there is none.
+ */
+export function holdSignIn(until: Promise<unknown>) {
+  signedIn = until.then(
+    () => undefined,
+    () => undefined,
+  );
+}
+
+/** Calls `listener` on each later sign-in request (`main.tsx` shows its page). */
+export function onSignInRequest(listener: (signIn: SignIn) => void): () => void {
+  signInListeners.add(listener);
+  return () => {
+    signInListeners.delete(listener);
+  };
 }
 
 /**
@@ -83,5 +121,6 @@ export function resetWebMode() {
   webClient = false;
   pendingSignIn = null;
   signedIn = Promise.resolve();
+  signInListeners.clear();
   unsupported = [];
 }

@@ -21,7 +21,7 @@ import { homeDir } from "./platform/tauri/fs";
 import { setHomeDir } from "./shared/lib/paths";
 import { consumeInstalledUpdate } from "./app/model/updateNotice";
 import { initializeProviderBinaryPaths } from "./features/providers/model/providerBinaryPaths";
-import { isWebClient, signInRequest, whenSignedIn } from "./platform/web/mode";
+import { isWebClient, onSignInRequest, signInRequest, whenSignedIn } from "./platform/web/mode";
 import { registerServiceWorker } from "./platform/web/serviceWorker";
 import { followLayoutChanges, isPhoneMode } from "./app/mobile/phoneLayout";
 import "./styles/index.css";
@@ -73,19 +73,29 @@ function root(): ReactDOM.Root {
 }
 
 // In a browser with no device token yet, the bridge (`platform/web/install.ts`)
-// waits for one, and so does everything below that calls the app. Ask for it.
-const signIn = signInRequest();
-if (signIn) {
-  void import("./app/web/WebSignIn").then(({ WebSignIn }) => {
+// waits for one, and so does everything below that calls the app. Ask for it:
+// at once on the local network, and in the phone-link build once it knows no
+// pairing is kept (`platform/link/linkBoot.ts`), again after a bad link.
+function showSignIn(signIn: NonNullable<ReturnType<typeof signInRequest>>) {
+  const page =
+    signIn.kind === "link"
+      ? import("./app/web/LinkSignIn").then(({ LinkSignIn }) => (
+          <LinkSignIn message={signIn.message} onLink={signIn.provide} />
+        ))
+      : import("./app/web/WebSignIn").then(({ WebSignIn }) => (
+          <WebSignIn message={signIn.message} onToken={signIn.provide} />
+        ));
+  void page.then((element) => {
     root().render(
       <React.StrictMode>
-        <BootGate>
-          <WebSignIn message={signIn.message} onToken={signIn.provide} />
-        </BootGate>
+        <BootGate>{element}</BootGate>
       </React.StrictMode>,
     );
   });
 }
+const signIn = signInRequest();
+if (signIn) showSignIn(signIn);
+onSignInRequest(showSignIn);
 
 registerServiceWorker();
 

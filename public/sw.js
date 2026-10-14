@@ -1,6 +1,7 @@
 // Watchman's service worker, for the web client a phone adds to its home
 // screen (`public/manifest.json`). Registered by `src/platform/web/serviceWorker.ts`
-// on pages Watchman serves over https or localhost.
+// on pages Watchman serves over https or localhost, and on the hosted phone
+// app (`--mode phone-link`, under its own base): paths here are relative.
 //
 // It keeps nothing: the app is no use without the computer it talks to, and
 // a kept copy would outlive the next update. It only answers a page load the
@@ -28,9 +29,9 @@ const OFFLINE_PAGE = `<!doctype html>
 <body>
 <main>
   <h1>Can't reach your computer</h1>
-  <p>Watchman runs on your computer. Check that it is on, that Watchman is open
-  with phone access turned on, and that this phone is on the same network.</p>
-  <a href="/">Try again</a>
+  <p>Watchman runs on your computer. Check this phone's connection, and that
+  your computer is on with Watchman open.</p>
+  <a href="./">Try again</a>
 </main>
 </body>
 </html>`;

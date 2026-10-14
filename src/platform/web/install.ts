@@ -11,7 +11,8 @@ import {
   takeSignInMessage,
 } from "./deviceToken";
 import { engineEventSource, engineFetch } from "./engine";
-import { markWebClient, reportUnsupported, requestSignIn } from "./mode";
+import { markWebClient, PHONE_LINK_BUILD, reportUnsupported, requestSignIn } from "./mode";
+import { installLink } from "../link/installLink";
 
 /** Where `@tauri-apps/api` looks for the IPC. */
 const tauriGlobals = window as unknown as {
@@ -52,8 +53,12 @@ function showDisconnected(reason: string) {
   document.body.append(banner);
 }
 
-if (!tauriGlobals.__TAURI_INTERNALS__) {
-  markWebClient();
+/**
+ * The page served by the computer on the local network, over its WebSocket.
+ * The phone-link build (`vite build --mode phone-link`, hosted on the website)
+ * uses `platform/link/installLink.ts` instead.
+ */
+function installLan() {
   const scheme = location.protocol === "https:" ? "wss" : "ws";
   const known = storedDeviceToken();
   let refused = false;
@@ -76,6 +81,12 @@ if (!tauriGlobals.__TAURI_INTERNALS__) {
   });
   tauriGlobals.__TAURI_INTERNALS__ = bridge.internals;
   tauriGlobals.__TAURI_EVENT_PLUGIN_INTERNALS__ = bridge.eventInternals;
+  return bridge;
+}
+
+if (!tauriGlobals.__TAURI_INTERNALS__) {
+  markWebClient();
+  const bridge = PHONE_LINK_BUILD ? installLink(tauriGlobals) : installLan();
   // The memory engine is the desktop's, not this tab's (`engine.ts`).
   window.fetch = engineFetch(bridge.call, window.fetch.bind(window));
   window.EventSource = engineEventSource(
