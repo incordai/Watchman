@@ -1,4 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
+import { ENGINE_API } from "../../../config/engineApi";
+import { refreshCloudSignedIn, signInCloud } from "../../account/model/cloudAuth";
+import { memoryServer } from "../../account/model/memoryServer";
+import { MEMORY_ENGINE_ORIGIN } from "../../memory/model/memoryEngine";
 import type { DeviceAccess } from "./phoneAccess";
 
 /**
@@ -35,6 +39,8 @@ export type RelayPhone = {
 };
 
 export type LinkStatus = {
+  /** The engine holds a phone-link sign-in (it may still be connecting). */
+  linked?: boolean;
   connected: boolean;
   account: string | null;
   engine_id: string | null;
@@ -62,6 +68,32 @@ export async function relayPhones(): Promise<RelayPhone[]> {
 
 export function linkStatus(): Promise<LinkStatus> {
   return invoke<LinkStatus>("phone_link_engine_status");
+}
+
+/**
+ * Signs the phone link in with this Watchman's Incord sign-in, opening the
+ * browser sign-in first when there is none (`account/model/cloudAuth.ts`). The
+ * shell hands the token to the engine's `/v1/link/account`
+ * (`cloud_session.rs` cloud_link_engine), which links the phone link only: no
+ * memory sync, connected within seconds, no restart. Resolves to the account's
+ * email; rejects with the engine's or the sign-in's reason.
+ */
+export async function signInPhoneLink(): Promise<string> {
+  if (!(await refreshCloudSignedIn())) await signInCloud();
+  const answer = (await invoke("cloud_link_engine", {
+    base: memoryServer().gateway,
+    engine: MEMORY_ENGINE_ORIGIN,
+    linkPath: ENGINE_API.link.account,
+  })) as { linked?: unknown; email?: unknown; error?: unknown };
+  if (answer?.linked !== true) {
+    throw new Error(typeof answer?.error === "string" && answer.error ? answer.error : "The engine did not say it linked.");
+  }
+  return typeof answer.email === "string" ? answer.email : "";
+}
+
+/** Signs the phone link out: no phone reaches this computer until the next sign-in. */
+export function signOutPhoneLink(): Promise<unknown> {
+  return invoke("phone_link_sign_out");
 }
 
 export function localLinkStatus(): Promise<LocalLinkStatus> {

@@ -123,6 +123,29 @@ describe("Away from home", () => {
     expect(container.textContent).toContain("No phones paired yet.");
   });
 
+  it("signs the phone link in with the Incord sign-in, through the engine's link route only", async () => {
+    engineStatus = { linked: false, connected: false, account: "", engine_id: "pc", relay: "", last_error: null };
+    const base = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === "cloud_session_status") return { signedIn: true };
+      if (command === "cloud_link_engine") {
+        engineStatus = { linked: true, connected: true, account: "u1", engine_id: "pc", relay: "api.incord.ai", last_error: null };
+        return { linked: true, account: "u1", email: "owner@example.test" };
+      }
+      return base(command, args);
+    });
+    await act(async () => root.render(createElement(PhoneLinkCard)));
+    await settle();
+    expect(button("Pair a phone")!.disabled).toBe(true);
+    await act(async () => button("Sign in to Incord")!.click());
+    await settle();
+    expect(invoke).toHaveBeenCalledWith("cloud_link_engine", expect.objectContaining({ linkPath: "/v1/link/account" }));
+    expect(invoke).not.toHaveBeenCalledWith("cloud_link_engine", expect.objectContaining({ linkPath: "/v1/memory/link-account" }));
+    expect(container.textContent).toContain("Linked through api.incord.ai");
+    expect(button("Pair a phone")!.disabled).toBe(false);
+    expect(button("Sign out of away from home")).toBeTruthy();
+  });
+
   it("stops saying it is checking once the engine has answered that it has no link", async () => {
     vi.mocked(invoke).mockImplementation(async (command) => {
       if (command === "phone_link_engine_status") throw "this memory engine has no phone link yet; update it";

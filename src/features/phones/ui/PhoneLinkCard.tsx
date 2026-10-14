@@ -13,6 +13,8 @@ import {
   newlyPaired,
   relayPhones,
   removePhone,
+  signInPhoneLink,
+  signOutPhoneLink,
   startPairing,
   type LinkPhone,
   type LinkStatus,
@@ -23,6 +25,9 @@ import {
 
 /** How often the list is asked again while a pairing code is shown. */
 const PAIRING_POLL_MS = 3_000;
+/** After signing in, how often and how many times to ask whether the link connected. */
+const SIGN_IN_CHECK_MS = 1_000;
+const SIGN_IN_CHECKS = 10;
 
 function errorText(reason: unknown): string {
   return reason instanceof Error ? reason.message : String(reason);
@@ -109,6 +114,50 @@ export function PhoneLinkCard() {
     }
   };
 
+  /** Asks the engine again until it says connected, for a short while after signing in. */
+  const refreshStatus = useCallback(async () => {
+    for (let tries = 0; tries < SIGN_IN_CHECKS; tries += 1) {
+      const next = await linkStatus();
+      setStatus(next);
+      if (next.connected) return;
+      await new Promise((resolve) => setTimeout(resolve, SIGN_IN_CHECK_MS));
+    }
+  }, []);
+
+  const signIn = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await signInPhoneLink();
+      await refreshStatus();
+      await reload();
+    } catch (reason) {
+      setError(errorText(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const signOut = async () => {
+    const sure = await ask("Phones won't reach this computer from away until you sign in again. Paired phones stay paired.", {
+      title: "Sign out of away from home?",
+      kind: "warning",
+      okLabel: "Sign out",
+    });
+    if (!sure) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await signOutPhoneLink();
+      setPairing(null);
+      setStatus(await linkStatus());
+    } catch (reason) {
+      setError(errorText(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const remove = async (phone: LinkPhone) => {
     const sure = await ask(`${phone.name} will be unpaired and disconnected at once. Pair it again to use it.`, {
       title: `Remove ${phone.name}?`,
@@ -156,10 +205,26 @@ export function PhoneLinkCard() {
                 : "Checking the link…"
               : linked
                 ? `Linked through ${status.relay ?? "the relay"}.`
-                : status.last_error ?? "Not linked. Sign in to Incord in Settings › Account to link this computer."}
+                : status.last_error ?? (status.linked ? "Connecting to the relay…" : "Not linked. Sign in below to reach this computer from your phone.")}
           </span>
           {local && !local.connected && local.lastError ? (
             <span className="block text-content/45">Watchman: {local.lastError}</span>
+          ) : null}
+          {status ? (
+            <div className="mt-2 flex items-center gap-2">
+              {status.linked ? (
+                <SecondaryButton disabled={busy} onClick={() => void signOut()}>
+                  Sign out of away from home
+                </SecondaryButton>
+              ) : (
+                <>
+                  <SecondaryButton disabled={busy} onClick={() => void signIn()}>
+                    Sign in to Incord
+                  </SecondaryButton>
+                  <span className="text-content/45">Links this computer for your phone. It doesn't turn on memory sync.</span>
+                </>
+              )}
+            </div>
           ) : null}
         </div>
 

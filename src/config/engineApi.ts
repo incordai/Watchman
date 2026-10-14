@@ -288,6 +288,17 @@ export const ENGINE_API = {
     facts: (id: string) => `/v1/orch/runs/${enc(id)}/facts`,
   },
 
+  /*
+   * The phone link's own sign-in (loopback only; the engine refuses it with an
+   * Origin header, so the shell posts it: `cloud_session.rs` cloud_link_engine).
+   *   POST account ← { access_token, gateway_url } → { linked, account, email }
+   *        links the phone link only: no memory sync, live, no restart.
+   * Signing out (DELETE) is `link_local.rs` phone_link_sign_out.
+   */
+  link: {
+    account: "/v1/link/account",
+  },
+
   /* This machine's engine and its link to an Incord account. */
   account: {
     health: "/v1/memory/health",

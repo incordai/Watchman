@@ -637,6 +637,15 @@ pub async fn phone_link_relay_devices(app: tauri::AppHandle) -> Result<Value, St
     engine_link_async(&app, "GET", vec!["devices".into()]).await
 }
 
+/// Signs the phone link out (`DELETE /v1/link/account`): the engine drops its
+/// relay socket now and stays off until the next sign-in. Paired phones stay
+/// paired at the relay. The sign-in is `cloud_session.rs` cloud_link_engine
+/// with the engine's `/v1/link/account` route (`phoneLink.ts` signInPhoneLink).
+#[tauri::command]
+pub async fn phone_link_sign_out(app: tauri::AppHandle) -> Result<Value, String> {
+    engine_link_async(&app, "DELETE", vec!["account".into()]).await
+}
+
 /// Forgets the phone here, then unpairs it at the relay (which closes its
 /// socket at once). Forgotten here first, so a phone the relay can't be
 /// reached to unpair is still refused by this computer.

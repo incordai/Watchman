@@ -552,6 +552,7 @@ pub fn run() {
             runtime::link_local::phone_link_pair_start,
             runtime::link_local::phone_link_relay_devices,
             runtime::link_local::phone_link_remove,
+            runtime::link_local::phone_link_sign_out,
             session_store::session_upsert,
             session_store::session_list_by_project,
             session_store::session_rebase_project,
