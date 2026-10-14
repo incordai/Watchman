@@ -64,6 +64,15 @@ pub fn options() -> Option<&'static ServeOptions> {
     SERVE.get()
 }
 
+/// Whether this launch is `watchman serve`, asked by its hidden window
+/// (`src/platform/tauri/serving.ts`): there it starts none of the desktop-only
+/// watchers nobody sees, whose engine reads a box's engine would refuse
+/// without its key (only the runtime holds it, `engine.rs` `engine_key`).
+#[tauri::command]
+pub fn runtime_serving() -> bool {
+    options().is_some()
+}
+
 pub fn parse(args: &[String]) -> Result<ServeOptions, String> {
     let mut listen: Option<SocketAddr> = None;
     let mut allow_hosts: Vec<String> = Vec::new();

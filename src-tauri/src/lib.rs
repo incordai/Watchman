@@ -589,6 +589,7 @@ pub fn run() {
             runtime::link_local::phone_link_allow,
             runtime::link_local::phone_link_forget,
             runtime::link_local::phone_link_engine_status,
+            runtime::serve::runtime_serving,
             runtime::link_local::phone_link_pair_start,
             runtime::link_local::phone_link_relay_devices,
             runtime::link_local::phone_link_remove,

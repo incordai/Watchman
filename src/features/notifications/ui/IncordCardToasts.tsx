@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { LAYER } from "../../../shared/lib/layers";
+import { unlessServing } from "../../../platform/tauri/serving";
 import { useNoticeLayer } from "../../../app/mobile/noticeLayer";
 import { ENGINE_API } from "../../../config/engineApi";
 import { MEMORY_ENGINE_ORIGIN, record } from "../../memory/model/memoryEngine";
@@ -82,7 +83,9 @@ export function IncordCardToasts() {
   }, []);
   const watching = (card: OwnerCard) => proxyWatches(proxy, card.project);
 
-  useEffect(() => {
+  // Nobody sees a server's hidden window, and its engine may want a key the
+  // window doesn't hold (`serving.ts`), so it watches nothing there.
+  useEffect(() => unlessServing(() => {
     load();
     const supported = typeof EventSource !== "undefined";
     const stream = supported ? new EventSource(`${MEMORY_ENGINE_ORIGIN}${ENGINE_API.owner.stream}`) : null;
@@ -112,7 +115,7 @@ export function IncordCardToasts() {
       bus?.close();
       window.clearInterval(timer);
     };
-  }, [load]);
+  }), [load]);
 
   const nowSecs = Math.floor(Date.now() / 1000);
   const hide = (token: string) => setHidden((prev) => new Set(prev).add(token));

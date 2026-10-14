@@ -287,6 +287,7 @@ import { IncordCardToasts } from "../features/notifications/ui/IncordCardToasts"
 import { ErrorToasts } from "../features/notifications/ui/ErrorToasts";
 import { WebUnsupportedNotice } from "./web/WebUnsupportedNotice";
 import { isWebClient } from "../platform/web/mode";
+import { unlessServing } from "../platform/tauri/serving";
 import {
   appendPreparingHandoff,
   buildDeterministicHandoff,
@@ -1031,23 +1032,26 @@ function Workspace({
     [],
   );
   // Read once the desktop has the engine up (it may be starting or replacing
-  // it as the window opens); until then the cached list stands.
+  // it as the window opens); until then the cached list stands. A server's
+  // hidden window has no sidebar to fill (`serving.ts`).
   useEffect(
     () =>
-      onceEngineSettled(() => {
-        fetchEngineProjectFolders().then(
-          (folders) => {
-            setEngineFolders(folders);
-            clearError("projects:engine-list");
-          },
-          (reason: unknown) =>
-            reportError(
-              "projects:engine-list",
-              "Couldn't read the engine's projects",
-              `The sidebar shows only projects opened here. (${reasonText(reason)})`,
-            ),
-        );
-      }),
+      unlessServing(() =>
+        onceEngineSettled(() => {
+          fetchEngineProjectFolders().then(
+            (folders) => {
+              setEngineFolders(folders);
+              clearError("projects:engine-list");
+            },
+            (reason: unknown) =>
+              reportError(
+                "projects:engine-list",
+                "Couldn't read the engine's projects",
+                `The sidebar shows only projects opened here. (${reasonText(reason)})`,
+              ),
+          );
+        }),
+      ),
     [],
   );
   // In a browser on the bridge the desktop's projects come from its runtime
@@ -9751,12 +9755,16 @@ function Workspace({
 
   // A run left mid-flight (power cut, crash, reload) is paused now, with the
   // host bound above, not when its lead's pane is next opened. The desktop
-  // owns runs, so a phone never does this.
+  // owns runs, so a phone never does this, nor a server's hidden window
+  // (`serving.ts`): no run starts there (a device only reads runs,
+  // `runtime/engine.rs` engine_request), so none is left to recover.
   // Once the engine is up: recovering a run asks the engine for it, and a run
   // whose read fails then is not asked again this launch.
   useEffect(() => {
     if (isWebClient()) return;
-    return onceEngineSettled(() => void orchestrator.recoverUnfinished().catch(console.error));
+    return unlessServing(() =>
+      onceEngineSettled(() => void orchestrator.recoverUnfinished().catch(console.error)),
+    );
   }, []);
 
   useEffect(() => {
