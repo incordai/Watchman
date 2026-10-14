@@ -288,6 +288,7 @@ import { ErrorToasts } from "../features/notifications/ui/ErrorToasts";
 import { WebUnsupportedNotice } from "./web/WebUnsupportedNotice";
 import { isWebClient } from "../platform/web/mode";
 import { unlessServing } from "../platform/tauri/serving";
+import { newWorkspaceSession } from "./model/newWorkspaceSession";
 import {
   appendPreparingHandoff,
   buildDeterministicHandoff,
@@ -2590,27 +2591,17 @@ function Workspace({
     setNetworkViewOpen(false);
     setChatViewOpen(false);
     setSpaceSelection(null);
-    const cwd = active?.cwd ?? sessionDefaults?.cwd ?? projectCwd;
-    const focus = worktreeFocus(cwd);
-    const session = {
-      ...newDefaultSession(cwd, sessionDefaults?.runtimeMode),
-      ...(focus && pathKey(focus.path) !== pathKey(cwd)
-        ? { worktreeCwd: focus.path, branch: focus.branch ?? undefined }
-        : {}),
-    };
+    // The project the sidebar shows, not the last active session's or a
+    // default's, which may be another project's (`newWorkspaceSession.ts`).
+    const cwd = sidebarCwd;
+    const session = newWorkspaceSession(cwd, sessionDefaults?.runtimeMode);
     const tab = newTab(session.id);
     setSessions((prev) => [...prev, session]);
     appendTab(tab, cwd);
     setActiveTabId(tab.id);
     setComposerFocused(true);
     return session.id;
-  }, [
-    active?.cwd,
-    appendTab,
-    sessionDefaults?.cwd,
-    sessionDefaults?.runtimeMode,
-    projectCwd,
-  ]);
+  }, [appendTab, sessionDefaults?.runtimeMode, sidebarCwd]);
 
   const onStartInboxItem = useCallback(
     async (item: InboxItem, body?: string) => {
