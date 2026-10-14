@@ -6,8 +6,9 @@
 // phone itself, so `install.ts` puts these two in their place: an engine
 // request goes over the WebSocket as `engine.request` and the desktop passes
 // it to its engine (`src-tauri/src/runtime/engine.rs`); the owner console's
-// stream arrives as the `owner` topic (`bridge.ts` EVENT_TOPICS). Every
-// other request and stream is the browser's own.
+// stream arrives as the `owner` topic and the notification bus as the
+// `notifications` topic (`bridge.ts` EVENT_TOPICS). Every other request and
+// stream is the browser's own.
 
 import { ENGINE_API, ENGINE_ORIGIN } from "../../config/engineApi";
 
@@ -19,6 +20,8 @@ type EngineReply = { status: number; contentType: string; bodyBase64: string };
 
 /** The app event carrying one event of the owner stream (`engine.rs` OWNER_STREAM_EVENT). */
 export const OWNER_STREAM_EVENT = "engine-owner-stream";
+/** The app event carrying one notification of the engine's bus (`engine.rs` NOTIFICATIONS_EVENT). */
+export const NOTIFICATIONS_EVENT = "engine-notifications";
 
 /** Statuses a Response may not carry a body with. */
 const NO_BODY = new Set([101, 103, 204, 205, 304]);
@@ -95,13 +98,14 @@ type EventPlumbing = {
 type Listener = EventListenerOrEventListenerObject;
 
 /**
- * The owner console's stream as an `EventSource`: each event the desktop
- * passes on is dispatched by its name, as the browser's would be. Only what
- * the pages use is here: named events and `message`, `onopen`, `onerror`,
- * `readyState` and `close`. It keeps its own listeners rather than extend
- * `EventTarget`, whose `on…` handling differs between environments.
+ * One of the engine's live streams (the owner console's, the notification
+ * bus) as an `EventSource`: each event the desktop passes on as the app
+ * event `event` is dispatched by its name, as the browser's would be. Only
+ * what the pages use is here: named events and `message`, `onopen`,
+ * `onerror`, `readyState` and `close`. It keeps its own listeners rather than
+ * extend `EventTarget`, whose `on…` handling differs between environments.
  */
-class OwnerStream {
+class PipedStream {
   static readonly CONNECTING = 0;
   static readonly OPEN = 1;
   static readonly CLOSED = 2;
@@ -119,17 +123,18 @@ class OwnerStream {
   constructor(
     readonly url: string,
     private readonly plumbing: EventPlumbing,
+    private readonly event: string,
   ) {
     const listener = plumbing.transformCallback((data) => this.deliver(data));
     this.listener = listener;
-    plumbing.invoke("plugin:event|listen", { event: OWNER_STREAM_EVENT, handler: listener }).then(
+    plumbing.invoke("plugin:event|listen", { event, handler: listener }).then(
       () => {
-        if (this.readyState === OwnerStream.CLOSED) return;
-        this.readyState = OwnerStream.OPEN;
+        if (this.readyState === PipedStream.CLOSED) return;
+        this.readyState = PipedStream.OPEN;
         this.fire(new Event("open"), this.onopen);
       },
       () => {
-        if (this.readyState === OwnerStream.CLOSED) return;
+        if (this.readyState === PipedStream.CLOSED) return;
         this.close();
         this.fire(new Event("error"), this.onerror);
       },
@@ -137,7 +142,7 @@ class OwnerStream {
   }
 
   private deliver(data: unknown) {
-    if (this.readyState === OwnerStream.CLOSED) return;
+    if (this.readyState === PipedStream.CLOSED) return;
     const payload = (data as { payload?: { event?: unknown; data?: unknown; id?: unknown } } | null)
       ?.payload;
     if (!payload) return;
@@ -174,26 +179,32 @@ class OwnerStream {
   }
 
   close() {
-    this.readyState = OwnerStream.CLOSED;
+    this.readyState = PipedStream.CLOSED;
     if (this.listener !== null) {
-      this.plumbing.unregisterListener(OWNER_STREAM_EVENT, this.listener);
+      this.plumbing.unregisterListener(this.event, this.listener);
       this.listener = null;
     }
   }
 }
 
 /**
- * `EventSource` that hands the owner console's stream over from the desktop,
- * and opens any other stream with `BrowserEventSource`.
+ * `EventSource` that hands the engine's live streams over from the desktop
+ * (the owner console's, as `OWNER_STREAM_EVENT`; the notification bus, as
+ * `NOTIFICATIONS_EVENT`), and opens any other stream with
+ * `BrowserEventSource`.
  */
 export function engineEventSource(
   plumbing: EventPlumbing,
   BrowserEventSource: typeof EventSource | undefined,
 ): typeof EventSource {
-  const stream = `${engineOrigin()}${ENGINE_API.owner.stream}`;
+  const piped = new Map([
+    [new URL(`${engineOrigin()}${ENGINE_API.owner.stream}`).href, OWNER_STREAM_EVENT],
+    [new URL(`${engineOrigin()}${ENGINE_API.owner.notifications}`).href, NOTIFICATIONS_EVENT],
+  ]);
   function EngineEventSource(url: string | URL, init?: EventSourceInit) {
     const href = new URL(String(url), location.href).href;
-    if (href === new URL(stream).href) return new OwnerStream(href, plumbing);
+    const event = piped.get(href);
+    if (event) return new PipedStream(href, plumbing, event);
     if (!BrowserEventSource) throw new TypeError("EventSource isn't available here");
     return new BrowserEventSource(url, init);
   }

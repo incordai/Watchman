@@ -154,13 +154,59 @@ it("asks the desktop where its agents are, and never hands it the tab's paths", 
   await expect(internals.invoke("reminder_configure", { preferences: {} })).resolves.toBeNull();
   // Letting phones in stays with the owner at the computer.
   await expect(internals.invoke("phone_devices_list")).rejects.toMatch(/managed on the computer/);
-  // A phone never starts or stops a program on the desktop, and isn't told it's missing.
-  for (const command of ["harness_spawn", "harness_exec", "harness_kill"])
-    await expect(
-      internals.invoke(command, { sessionId: "s", command: "/bin/sh", args: ["-c", "x"] }),
-    ).rejects.toMatch(new RegExp(command));
+  // A phone never names a program to run on the desktop: a spawn that isn't
+  // an agent's is refused here, and nothing is sent.
+  await expect(
+    internals.invoke("harness_spawn", { sessionId: "s", command: "/bin/sh", args: ["-c", "x"], cwd: "/r" }),
+  ).rejects.toMatch(/isn't an agent/);
+  await expect(
+    internals.invoke("harness_exec", { command: "/bin/sh", args: ["--version"] }),
+  ).rejects.toMatch(/isn't an agent/);
   expect(socket.sent).toHaveLength(5);
-  expect(onUnsupported).not.toHaveBeenCalled();
+  // OpenCode needs the desktop's loopback, so it shows as not there.
+  await expect(internals.invoke("harness_resolve_opencode")).rejects.toMatch(/OpenCode/);
+  expect(socket.sent).toHaveLength(5);
+});
+
+it("runs a phone's turn by naming the agent, never the program, and stops only its own", async () => {
+  const socket = fakeSocket();
+  const { internals } = createBridge({ connect: () => socket, token: "t" });
+  await flush();
+  socket.open();
+  const spawned = internals.invoke("harness_spawn", {
+    sessionId: "s1",
+    command: "/somewhere/claude",
+    args: ["-p", "--output-format", "stream-json"],
+    cwd: "/r",
+    account: undefined,
+    binaryProvider: "claude",
+    binaryPath: "/phone/claude",
+  });
+  await flush();
+  const [spawn] = socket.sent;
+  expect([spawn.method, spawn.params]).toEqual([
+    "agents.spawn",
+    { sessionId: "s1", agent: "claude", args: ["-p", "--output-format", "stream-json"], cwd: "/r", account: null },
+  ]);
+  // The program the window would name never leaves the phone.
+  expect(JSON.stringify(spawn)).not.toMatch(/somewhere|phone\/claude/);
+  socket.reply({ id: spawn.id, ok: true, result: 4242 });
+  await expect(spawned).resolves.toBe(4242);
+
+  void internals.invoke("harness_write", { sessionId: "s1", line: "{\"type\":\"user\"}" });
+  void internals.invoke("session_upsert", { session: { id: "s1", cwd: "/r" } });
+  void internals.invoke("session_checkpoint_ensure", { sessionId: "s1", cwd: "/r" });
+  await expect(internals.invoke("session_set_in_flight", { sessions: [] })).resolves.toBeNull();
+  await expect(internals.invoke("memory_engine_status")).resolves.toBeNull();
+  // Closing the tab stops the agents it started, and only those.
+  void internals.invoke("harness_kill_all");
+  await flush();
+  expect(socket.sent.slice(1).map(({ method, params }) => [method, params])).toEqual([
+    ["agents.write", { sessionId: "s1", line: "{\"type\":\"user\"}" }],
+    ["sessions.upsert", { id: "s1", cwd: "/r" }],
+    ["checkpoints.ensure", { sessionId: "s1", cwd: "/r" }],
+    ["agents.kill", { sessionId: "s1" }],
+  ]);
 });
 
 it("reads the cloud account as a read, and sends a change as one", async () => {

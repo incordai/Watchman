@@ -216,6 +216,16 @@ pub fn session_upsert(
     store: State<'_, SessionStore>,
     session: SessionUpsert,
 ) -> Result<SessionSummary, String> {
+    upsert_checked(&store, &session)
+}
+
+/// `session_upsert`'s checks and write, shared with a device's
+/// `sessions.upsert` (`runtime/session_writes.rs`), so a phone's session is
+/// checked exactly as the window's is.
+pub(crate) fn upsert_checked(
+    store: &SessionStore,
+    session: &SessionUpsert,
+) -> Result<SessionSummary, String> {
     validate_id(&session.id, "session")?;
     if session.cwd.trim().is_empty() {
         return Err("cwd is required".into());
@@ -243,7 +253,7 @@ pub fn session_upsert(
     }
 
     let conn = store.conn.lock().map_err(|_| "Session store is locked")?;
-    let summary = upsert_session(&conn, &session).map_err(|e| e.to_string())?;
+    let summary = upsert_session(&conn, session).map_err(|e| e.to_string())?;
     Ok(summary)
 }
 
@@ -1866,7 +1876,7 @@ fn delete_session(conn: &Connection, session_id: &str) -> rusqlite::Result<()> {
     tx.commit()
 }
 
-fn set_archived(conn: &Connection, session_id: &str, archived: bool) -> rusqlite::Result<()> {
+pub(crate) fn set_archived(conn: &Connection, session_id: &str, archived: bool) -> rusqlite::Result<()> {
     conn.execute(
         "UPDATE sessions SET archived = ?1 WHERE id = ?2",
         params![if archived { 1 } else { 0 }, session_id],
@@ -1874,7 +1884,7 @@ fn set_archived(conn: &Connection, session_id: &str, archived: bool) -> rusqlite
     Ok(())
 }
 
-fn set_pinned(conn: &Connection, session_id: &str, pinned: bool) -> rusqlite::Result<()> {
+pub(crate) fn set_pinned(conn: &Connection, session_id: &str, pinned: bool) -> rusqlite::Result<()> {
     conn.execute(
         "UPDATE sessions SET pinned = ?1 WHERE id = ?2",
         params![if pinned { 1 } else { 0 }, session_id],

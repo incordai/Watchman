@@ -175,7 +175,7 @@ export function PhoneFooter(props: Props) {
       {/* The notices rise over the footer as they are, each its own card:
           no panel around them. */}
       <section aria-label="Notifications" hidden={!trayOpen} className="phone-tray-sheet phone-pop">
-        <div ref={tray.ref} className="phone-tray flex max-h-[65vh] flex-col gap-2 overflow-y-auto overscroll-contain" />
+        <div ref={tray.ref} className="phone-tray flex flex-col gap-2 overflow-y-auto overscroll-contain" />
         {tray.count === 0 ? <p className="phone-tray-empty">Nothing new.</p> : null}
       </section>
       {shown ? (

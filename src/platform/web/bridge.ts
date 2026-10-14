@@ -75,6 +75,14 @@ const pick =
   (args: Args) =>
     Object.fromEntries(keys.map((key) => [key, args[key]]));
 
+/** The agent a window's `harness_spawn` / `harness_exec` is for; a program with none isn't carried. */
+const agentOf = (args: Args) => {
+  if (typeof args.binaryProvider !== "string" || !args.binaryProvider) {
+    throw unsupported("Starting a program that isn't an agent");
+  }
+  return args.binaryProvider;
+};
+
 export const ROUTES: Record<string, Route> = {
   notes_list: { method: "notes.list" },
   notes_get: { method: "notes.get", params: pick("id"), missingIsNull: true },
@@ -157,6 +165,70 @@ export const ROUTES: Record<string, Route> = {
   // The window hands in its own paths and gets the ones in use; a tab only
   // reads the desktop's, so a phone's settings never steer the desktop.
   harness_runtime_binary_paths: { method: "agents.binaryPaths", params: () => ({}) },
+  // A configured path is the desktop's own (`agents.binaryPaths` above), so
+  // where the agent is, is the desktop's answer too.
+  harness_resolve_configured: {
+    method: "agents.locate",
+    params: (args) => ({ agent: args.provider }),
+  },
+  // The phone's turn runs its agent on the desktop (`runtime/agents.rs`).
+  // The tab names the agent and never the program: the path the window
+  // passes (`command`, `binaryPath`) stays behind, and the desktop picks the
+  // program it would run itself.
+  harness_spawn: {
+    method: "agents.spawn",
+    params: (args) => ({
+      sessionId: args.sessionId,
+      agent: agentOf(args),
+      args: args.args,
+      cwd: args.cwd,
+      account: args.account ?? null,
+    }),
+  },
+  harness_write: { method: "agents.write", params: pick("sessionId", "line") },
+  harness_kill: { method: "agents.kill", params: pick("sessionId") },
+  harness_exec: {
+    method: "agents.exec",
+    params: (args) => ({ agent: agentOf(args), args: args.args, cwd: args.cwd ?? null }),
+  },
+  // The session a phone's turn is in, kept on the desktop with the window's
+  // (`runtime/session_writes.rs`), and the snapshots its Keep and Undo use.
+  // A tab never names files to delete: only the session's own images go.
+  session_upsert: { method: "sessions.upsert", params: (args) => args.session },
+  session_set_archived: { method: "sessions.setArchived", params: pick("sessionId", "archived") },
+  session_set_pinned: { method: "sessions.setPinned", params: pick("sessionId", "pinned") },
+  session_delete: { method: "sessions.delete", params: pick("sessionId") },
+  session_checkpoint_ensure: { method: "checkpoints.ensure", params: pick("sessionId", "cwd") },
+  session_checkpoint_prepare: {
+    method: "checkpoints.prepare",
+    params: pick("sessionId", "cwd", "paths"),
+  },
+  session_checkpoint_capture: {
+    method: "checkpoints.capture",
+    params: pick("sessionId", "cwd", "paths"),
+  },
+  session_checkpoint_status: { method: "checkpoints.status", params: pick("sessionId", "cwd") },
+  session_checkpoint_file_diff: {
+    method: "checkpoints.fileDiff",
+    params: pick("sessionId", "cwd", "relative"),
+  },
+  session_checkpoint_keep: {
+    method: "checkpoints.keep",
+    params: (args) => ({ sessionId: args.sessionId, cwd: args.cwd, relative: args.relative ?? null }),
+  },
+  session_checkpoint_undo: {
+    method: "checkpoints.undo",
+    params: (args) => ({ sessionId: args.sessionId, cwd: args.cwd, relative: args.relative ?? null }),
+  },
+  session_checkpoint_forget: { method: "checkpoints.forget", params: pick("sessionId") },
+  session_checkpoint_cleanup_safe: {
+    method: "checkpoints.cleanupSafe",
+    params: pick("sessionId", "cwd"),
+  },
+  session_checkpoint_apply: {
+    method: "checkpoints.apply",
+    params: pick("sessionId", "fromCwd", "toCwd"),
+  },
   list_skills: { method: "skills.list", params: pick("cwd", "disabledPaths") },
   reminder_list: { method: "reminders.list" },
   control_load: { method: "orchestration.load", params: pick("leadId") },
@@ -241,6 +313,16 @@ export const LOCAL: Record<string, (args: Args) => unknown> = {
   workspace_get_snapshot: () => null,
   workspace_set_snapshot: () => null,
   session_list_in_flight: () => [],
+  session_set_in_flight: () => null,
+  // Setting up the memory engine is the desktop window's own pass; a tab has
+  // none, which `engineHost.ts` reads as "nothing to wait for".
+  memory_engine_status: () => null,
+  // OpenCode runs as a server on the desktop's own loopback
+  // (`harness_free_port`, `harness_http`), which a phone can't reach: it
+  // shows as not installed here rather than failing mid-turn.
+  harness_resolve_opencode: () => {
+    throw "OpenCode runs on the computer only; pick another agent on the phone.";
+  },
   // Editors and the GitHub CLI are on the desktop's screen, not the phone's:
   // nothing to open from here, and no star prompt ("unavailable" hides it).
   list_external_editors: () => [],
@@ -262,17 +344,9 @@ export const LOCAL: Record<string, (args: Args) => unknown> = {
 
 /**
  * Turned down without being reported, where the caller already carries on
- * without: `uiScale.ts` falls back to CSS zoom, and a model list the desktop
- * can't be asked for falls back to the built-in one (`registry.ts`
- * `refreshHarnessCatalogs`). Starting or stopping a program on the desktop
- * is never carried: the window names the program, which a device must not.
+ * without: `uiScale.ts` falls back to CSS zoom.
  */
-const DECLINED = new Set([
-  "plugin:webview|set_webview_zoom",
-  "harness_spawn",
-  "harness_exec",
-  "harness_kill",
-]);
+const DECLINED = new Set(["plugin:webview|set_webview_zoom"]);
 
 /** Which runtime topic carries a Tauri event, as `events.rs` groups them. */
 export const EVENT_TOPICS: Record<string, string> = {
@@ -280,8 +354,14 @@ export const EVENT_TOPICS: Record<string, string> = {
   "pty-exit": "terminal",
   "watchman:automations-changed": "automations",
   "watchman:reminders-changed": "reminders",
-  // The memory engine's owner console stream (`engine.ts` OwnerStream).
+  // The memory engine's owner console stream and notification bus
+  // (`engine.ts` PipedStream).
   "engine-owner-stream": "owner",
+  "engine-notifications": "notifications",
+  // The agent a phone's turn runs on the desktop (`runtime/agents.rs`).
+  "harness-stdout": "agents",
+  "harness-stderr": "agents",
+  "harness-exit": "agents",
 };
 
 type Pending = {
@@ -317,6 +397,9 @@ export function createBridge(options: BridgeOptions) {
   let nextRequest = 0;
   let nextCallback = 1;
   let closed: string | null = null;
+  // The sessions whose agent this tab started on the desktop: all a tab's
+  // `harness_kill_all` may stop, never the window's own.
+  const startedAgents = new Set<string>();
 
   const wire = (request: { id: string; method: string; params: unknown }) =>
     JSON.stringify({ ...request, token });
@@ -427,6 +510,12 @@ export function createBridge(options: BridgeOptions) {
         }
         return null;
       }
+      case "harness_kill_all": {
+        const sessions = [...startedAgents];
+        startedAgents.clear();
+        await Promise.allSettled(sessions.map((sessionId) => call("agents.kill", { sessionId })));
+        return null;
+      }
     }
     const local = LOCAL[command];
     if (local) return local(args);
@@ -444,7 +533,9 @@ export function createBridge(options: BridgeOptions) {
       throw error instanceof Error ? error.message : error;
     }
     const method = typeof route.method === "function" ? route.method(args) : route.method;
+    if (command === "harness_kill") startedAgents.delete(String(args.sessionId));
     const answer = await call(method, params, route.missingIsNull);
+    if (command === "harness_spawn") startedAgents.add(String(args.sessionId));
     return route.result ? route.result(answer) : answer;
   };
 

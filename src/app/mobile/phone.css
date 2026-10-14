@@ -214,11 +214,18 @@ html.is-phone #root {
 
 /* The notifications tray (`PhoneFooter.tsx`): the notices that float over the
    page on the desktop (`noticeLayer.ts`) sit in it as a plain list, their
-   corner positions and fixed widths dropped. */
+   corner positions, fixed widths and own scrolling dropped, so the tray is
+   the one thing that scrolls: a decision card nested in a scroller of its own
+   was cut off above its answers. The tray takes the screen above the footer. */
+.phone-tray {
+  max-height: calc(100dvh - 78px - env(safe-area-inset-bottom) - env(safe-area-inset-top) - 24px);
+}
 .phone-tray > * {
   position: static;
   width: auto;
   max-width: none;
+  max-height: none;
+  overflow: visible;
   pointer-events: auto;
 }
 

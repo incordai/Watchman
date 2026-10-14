@@ -342,6 +342,7 @@ import {
   type OpenFileFn,
 } from "../features/search/model/search";
 import {
+  defaultSessionChoice,
   mergeModelSettings,
   nativeModelId,
   preferredModelSettings,
@@ -864,6 +865,31 @@ function withHarnessChoice(
       ? {}
       : { providerSessionId: undefined, providerAccountId: undefined }),
   };
+}
+
+/**
+ * A conversation that hasn't begun, whose agent isn't installed, given the
+ * agent a new conversation gets now that the installed ones are known. A new
+ * conversation is made before the first availability probe answers (on a
+ * phone, over the link, that takes a while), and before it every agent counts
+ * as there: the phone's first conversation got Cursor on a computer without
+ * it. Unchanged when it has begun, its agent is installed, or nothing better
+ * is. Called once the probe answers (the `probeHarnessAvailability` effect).
+ */
+function withInstalledHarness(session: Session): Session {
+  if (session.blocks.length > 0 || session.providerSessionId) return session;
+  if (isHarnessAvailable(session.harness)) return session;
+  const choice = defaultSessionChoice(session.cwd);
+  if (choice.harness === session.harness || !isHarnessAvailable(choice.harness)) {
+    return session;
+  }
+  const resolved = resolveModel(choice.harness, choice.model);
+  return withHarnessChoice(
+    session,
+    choice.harness,
+    resolved.id,
+    preferredModelSettings(resolved, session.modelSettings),
+  );
 }
 
 function withPlanBuildTarget(
@@ -1686,7 +1712,12 @@ function Workspace({
   }, [resumed, readProjectReturnMemory]);
 
   useEffect(() => {
-    void probeHarnessAvailability();
+    void probeHarnessAvailability().then(() => {
+      setSessions((prev) => {
+        const next = prev.map(withInstalledHarness);
+        return next.some((session, index) => session !== prev[index]) ? next : prev;
+      });
+    });
     // Only the harnesses already in this window. Probing every installed CLI
     // at boot left unused agents (especially Pi) running in the background.
     const harnesses = [

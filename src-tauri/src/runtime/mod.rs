@@ -3,6 +3,7 @@
 //! `docs/runtime-api-roadmap.md`.
 
 mod actions;
+mod agents;
 pub mod cli;
 mod code;
 pub mod client;
@@ -18,6 +19,7 @@ pub mod phone_access;
 pub mod rpc;
 pub mod serve;
 mod server;
+mod session_writes;
 pub mod user_path;
 mod web;
 mod ws;
@@ -81,6 +83,8 @@ fn all_methods() -> Vec<rpc::Method> {
     all.extend(code::all());
     all.extend(desk::all());
     all.extend(engine::all());
+    all.extend(agents::all());
+    all.extend(session_writes::all());
     all
 }
 
@@ -124,6 +128,7 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
     let hub = Arc::new(events::Hub::default());
     forward_app_events(app, hub.clone());
     engine::forward_owner_stream(hub.clone(), engine::default_origin());
+    engine::forward_notifications(hub.clone(), engine::default_origin());
     let serving = serve::options();
     let ws_listen = serving.map_or(ANY_LOOPBACK_PORT, |options| options.listen);
     // A server hands out the web client on its WebSocket's port.
@@ -510,10 +515,11 @@ mod tests {
                 allowed_hosts: vec![],
             }
         };
-        // The memory engine's owner stream, from the engine on this machine,
-        // as the app passes it on.
+        // The memory engine's owner stream and notifications, from the
+        // engine on this machine, as the app passes them on.
         let hub = Arc::new(events::Hub::default());
         engine::forward_owner_stream(hub.clone(), engine::default_origin());
+        engine::forward_notifications(hub.clone(), engine::default_origin());
         let (_, shared) = launch(
             &dir,
             Box::new(host),

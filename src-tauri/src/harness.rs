@@ -1021,6 +1021,28 @@ pub(crate) fn is_resolved_harness_binary(
     resolved.is_ok_and(|path| path == Path::new(command))
 }
 
+/// The program the desktop runs for `provider`, and the configured path it
+/// came from: the path the window chose at start (`active_binary_paths`),
+/// else where the agent is installed. For a device (`runtime/agents.rs`),
+/// which names the agent and never the program; `harness_spawn` and
+/// `harness_exec` check the answer again with `is_resolved_harness_binary`.
+pub(crate) fn desktop_harness_binary(
+    host: &HarnessHost,
+    provider: &str,
+) -> Result<(String, Option<String>), String> {
+    let configured = host
+        .active_binary_paths()
+        .get(provider)
+        .map(|path| path.trim().to_string())
+        .filter(|path| !path.is_empty());
+    let path = match configured.as_deref() {
+        Some(binary_path) => resolve_harness_binary_override(provider, binary_path)?,
+        None => resolve_harness_binary_default(provider)
+            .ok_or_else(|| format!("{provider} isn't installed on this computer"))?,
+    };
+    Ok((path.to_string_lossy().into_owned(), configured))
+}
+
 /// One-shot capture of stdout (used for `cursor-agent --list-models`).
 #[tauri::command]
 pub async fn harness_exec(

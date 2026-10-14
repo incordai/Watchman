@@ -16,8 +16,9 @@
 //! (`integration_tokens.rs`, `provider_keys.rs`), and Claude's usage is
 //! fetched by the desktop with its own token. The agent paths the window sets
 //! at start are read here, never set: a device's own settings don't steer the
-//! desktop. Starting an agent program (`harness_spawn`, `harness_exec`) is not
-//! here: the window names the program to run, which a device must not.
+//! desktop. Starting an agent is `agents.rs`, where a device names the agent
+//! and the desktop picks the program: the window names the program to run,
+//! which a device must not.
 //!
 //! Registered with the others in `runtime/mod.rs` `launch`.
 

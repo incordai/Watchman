@@ -14,7 +14,9 @@
 //!
 //! The owner console's live stream (`/v1/owner/stream`, server-sent events) is
 //! not a request: while a device listens on the `owner` topic,
-//! `forward_owner_stream` holds one stream open and passes each event on.
+//! `forward_owner_stream` holds one stream open and passes each event on. The
+//! notification bus (`/v1/memory/notifications/sse`) comes the same way, as
+//! the `notifications` topic (`forward_notifications`).
 //!
 //! Registered with the others in `runtime/mod.rs` `launch`.
 
@@ -61,6 +63,11 @@ const TIMEOUT: Duration = Duration::from_secs(120);
 /// the owner console's stream.
 pub const OWNER_STREAM_EVENT: &str = "engine-owner-stream";
 const OWNER_TOPIC: &str = "owner";
+/// The engine's notification bus, carried as the `notifications` topic.
+const NOTIFICATIONS: &str = "/v1/memory/notifications/sse";
+/// The app event, on the `notifications` topic, carrying one notification.
+pub const NOTIFICATIONS_EVENT: &str = "engine-notifications";
+const NOTIFICATIONS_TOPIC: &str = "notifications";
 
 pub fn all() -> Vec<Method> {
     vec![method_writing_when(
@@ -133,6 +140,9 @@ fn engine_route(path: &str) -> Result<&str, RpcError> {
     }
     if route == STREAM {
         return Err(invalid("the live stream comes as the owner topic (events.subscribe)"));
+    }
+    if route == NOTIFICATIONS {
+        return Err(invalid("notifications come as the notifications topic (events.subscribe)"));
     }
     Ok(path)
 }
@@ -223,17 +233,46 @@ fn engine_request(host: &dyn Host, request: Request) -> Result<Reply, RpcError> 
     })
 }
 
+/// One of the engine's live streams a device listens to as a topic.
+struct Stream {
+    path: &'static str,
+    topic: &'static str,
+    event: &'static str,
+}
+
 /// Holds the owner console's stream open while a device listens on the
 /// `owner` topic, and passes each event on as `OWNER_STREAM_EVENT`. Started
-/// once with the runtime (`runtime/mod.rs` `start`). With no listener it opens
-/// nothing; when the stream drops it waits a little and opens it again.
+/// once with the runtime (`runtime/mod.rs` `start`).
 pub fn forward_owner_stream(hub: Arc<Hub>, origin: String) {
+    forward(
+        hub,
+        origin,
+        Stream { path: STREAM, topic: OWNER_TOPIC, event: OWNER_STREAM_EVENT },
+    );
+}
+
+/// As `forward_owner_stream`, for the engine's notification bus (the
+/// proxy's replies, job failures; `src/config/engineApi.ts`
+/// `ENGINE_API.owner.notifications`) on the `notifications` topic, as
+/// `NOTIFICATIONS_EVENT`. The phone's notification cards read it
+/// (`IncordCardToasts.tsx`, through `src/platform/web/engine.ts`).
+pub fn forward_notifications(hub: Arc<Hub>, origin: String) {
+    forward(
+        hub,
+        origin,
+        Stream { path: NOTIFICATIONS, topic: NOTIFICATIONS_TOPIC, event: NOTIFICATIONS_EVENT },
+    );
+}
+
+/// With no listener it opens nothing; when the stream drops it waits a
+/// little and opens it again.
+fn forward(hub: Arc<Hub>, origin: String, stream: Stream) {
     std::thread::spawn(move || loop {
-        if !hub.has_subscribers(OWNER_TOPIC) {
+        if !hub.has_subscribers(stream.topic) {
             std::thread::sleep(Duration::from_secs(1));
             continue;
         }
-        if stream_once(&hub, &origin).is_err() {
+        if stream_once(&hub, &origin, &stream).is_err() {
             std::thread::sleep(Duration::from_secs(5));
         }
     });
@@ -241,23 +280,23 @@ pub fn forward_owner_stream(hub: Arc<Hub>, origin: String) {
 
 /// One open stream, until it ends, fails, or nobody listens any more (seen
 /// at the next line; the engine sends a keep-alive comment between events).
-fn stream_once(hub: &Hub, origin: &str) -> Result<(), String> {
+fn stream_once(hub: &Hub, origin: &str, stream: &Stream) -> Result<(), String> {
     let response = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(5))
         .timeout_read(Duration::from_secs(60))
         .build()
-        .get(&format!("{origin}{STREAM}"))
+        .get(&format!("{origin}{}", stream.path))
         .set("Accept", "text/event-stream")
         .call()
         .map_err(|e| e.to_string())?;
     let mut event = SseEvent::default();
     for line in BufReader::new(response.into_reader()).lines() {
         let line = line.map_err(|e| e.to_string())?;
-        if !hub.has_subscribers(OWNER_TOPIC) {
+        if !hub.has_subscribers(stream.topic) {
             return Ok(());
         }
         if let Some(complete) = event.feed(&line) {
-            hub.publish(OWNER_STREAM_EVENT, complete);
+            hub.publish(stream.event, complete);
         }
     }
     Ok(())
@@ -522,6 +561,44 @@ mod tests {
                 json!({ "event": "message", "data": "plain", "id": null }),
             ]
         );
+    }
+
+    #[test]
+    fn passes_the_notification_bus_on_to_its_listeners() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let served = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut asked = [0u8; 2048];
+            let n = stream.read(&mut asked).unwrap_or(0);
+            let body = "event: notification\ndata: {\"kind\":\"proxy_reply\",\"id\":\"n1\"}\n\n";
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+            String::from_utf8_lossy(&asked[..n]).to_string()
+        });
+        let hub = Hub::default();
+        let (_, rx) = hub.subscribe(vec![NOTIFICATIONS_TOPIC.into()]).unwrap();
+        let stream = Stream { path: NOTIFICATIONS, topic: NOTIFICATIONS_TOPIC, event: NOTIFICATIONS_EVENT };
+        stream_once(&hub, &origin, &stream).unwrap();
+        assert!(served.join().unwrap().starts_with(&format!("GET {NOTIFICATIONS} ")));
+        let got: Vec<Value> = rx.try_iter().collect();
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert_eq!(got[0]["event"], NOTIFICATIONS_EVENT);
+        assert_eq!(got[0]["topic"], "notifications");
+        assert_eq!(got[0]["payload"]["event"], "notification");
+        assert_eq!(got[0]["payload"]["data"], "{\"kind\":\"proxy_reply\",\"id\":\"n1\"}");
+    }
+
+    #[test]
+    fn the_notification_bus_is_a_topic_not_a_request() {
+        let host = TestHost::new();
+        let error = call(&host, json!({ "method": "GET", "path": NOTIFICATIONS })).unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidParams);
+        assert!(error.message.contains("notifications topic"), "{}", error.message);
     }
 
     #[test]

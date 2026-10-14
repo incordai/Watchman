@@ -2,7 +2,7 @@
 import { expect, it, vi } from "vitest";
 import { ENGINE_API, ENGINE_ORIGIN } from "../../config/engineApi";
 import { createBridge, type SocketLike } from "./bridge";
-import { engineEventSource, engineFetch, OWNER_STREAM_EVENT } from "./engine";
+import { engineEventSource, engineFetch, NOTIFICATIONS_EVENT, OWNER_STREAM_EVENT } from "./engine";
 
 const reply = (status: number, body: string, contentType = "application/json") => ({
   status,
@@ -132,4 +132,36 @@ it("opens the owner console's stream from the desktop, by event name, until clos
   // Any other stream is the browser's own.
   new EventSourceHere("https://example.com/feed");
   expect(browserSource).toHaveBeenCalledOnce();
+});
+
+it("opens the engine's notification bus from the desktop, not from the phone's own loopback", async () => {
+  const socket = fakeSocket();
+  const bridge = createBridge({ connect: () => socket, token: "t" });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  socket.open();
+  const browserSource = vi.fn();
+  const EventSourceHere = engineEventSource(
+    {
+      invoke: bridge.internals.invoke,
+      transformCallback: (callback) => bridge.internals.transformCallback(callback),
+      unregisterListener: bridge.eventInternals.unregisterListener,
+    },
+    browserSource as unknown as typeof EventSource,
+  );
+  const bus = new EventSourceHere(`${ENGINE_ORIGIN}${ENGINE_API.owner.notifications}`);
+  const notified = vi.fn();
+  bus.addEventListener("notification", notified);
+  expect(browserSource).not.toHaveBeenCalled();
+  expect(socket.sent).toEqual([
+    { id: "w1", method: "events.subscribe", params: { topics: ["notifications"] }, token: "t" },
+  ]);
+  socket.reply({ id: "w1", ok: true, result: { subscription: "s1" } });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const note = { event: "notification", data: '{"kind":"proxy_reply","id":"n1"}', id: null };
+  socket.reply({ subscription: "s1", seq: 1, topic: "notifications", event: NOTIFICATIONS_EVENT, payload: note });
+  expect(notified).toHaveBeenCalledOnce();
+  expect((notified.mock.calls[0][0] as MessageEvent).data).toBe('{"kind":"proxy_reply","id":"n1"}');
+  bus.close();
+  socket.reply({ subscription: "s1", seq: 2, topic: "notifications", event: NOTIFICATIONS_EVENT, payload: note });
+  expect(notified).toHaveBeenCalledOnce();
 });

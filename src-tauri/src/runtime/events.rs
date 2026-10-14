@@ -23,6 +23,12 @@ pub const TOPICS: &[(&str, &[&str])] = &[
     // The memory engine's owner console stream, passed on by `engine.rs`
     // `forward_owner_stream` while someone listens.
     ("owner", &[super::engine::OWNER_STREAM_EVENT]),
+    // The engine's notification bus, passed on by `engine.rs`
+    // `forward_notifications` while someone listens.
+    ("notifications", &[super::engine::NOTIFICATIONS_EVENT]),
+    // An agent's output, for the turn a device runs on this computer
+    // (`agents.rs`), as `harness.rs` emits it to the window.
+    ("agents", &["harness-stdout", "harness-stderr", "harness-exit"]),
 ];
 
 pub fn topic_of(event: &str) -> Option<&'static str> {
