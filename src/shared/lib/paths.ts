@@ -90,6 +90,23 @@ export function joinPath(parent: string, relative: string): string {
 }
 
 /**
+ * A session folder with `~` and `~/…` (or `~\…`) resolved against `home`; a
+ * blank folder is `home` too. The app writes "no project" as `~`. A spawned
+ * child gets it expanded by the Rust side (`harness.rs` expand_home), but a
+ * harness that also names the folder inside a request must expand it itself.
+ * Callers: `opencode.ts` openCodeDirectory, `incodeProtocol.ts` expandIncodeCwd.
+ */
+export function expandHomeCwd(cwd: string, home: string): string {
+  const trimmed = cwd.trim();
+  if (!trimmed || trimmed === "~") return home;
+  if (trimmed.startsWith("~/") || trimmed.startsWith("~\\")) {
+    const separator = home.includes("\\") && !home.includes("/") ? "\\" : "/";
+    return `${home.replace(/[\\/]+$/, "")}${separator}${trimmed.slice(2)}`;
+  }
+  return trimmed;
+}
+
+/**
  * The real OS home directory, primed once at startup from `fs.homeDir()`
  * (see `setHomeDir`). This module has no direct OS access of its own, so
  * until it is primed - or in a context that never primes it, like a test -

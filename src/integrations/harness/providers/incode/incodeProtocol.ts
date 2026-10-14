@@ -4,6 +4,7 @@ import type {
   ModelSettingChoice,
 } from "../../../../features/sessions/model/models";
 import type { RuntimeMode } from "../../../../features/sessions/model/session";
+import { expandHomeCwd } from "../../../../shared/lib/paths";
 import { eventsFromAcpUpdate } from "../grok/grokProtocol";
 
 /** incode's ACP modes, one to one with its `-p/--permission-mode` values. */
@@ -179,15 +180,7 @@ export function incodeDenyPermission(params: unknown): {
 }
 
 /** `~` and `~/…` resolved against the home directory; incode needs an absolute cwd. */
-export function expandIncodeCwd(cwd: string, home: string): string {
-  const trimmed = cwd.trim();
-  if (!trimmed || trimmed === "~") return home;
-  if (trimmed.startsWith("~/") || trimmed.startsWith("~\\")) {
-    const separator = home.includes("\\") && !home.includes("/") ? "\\" : "/";
-    return `${home.replace(/[\\/]+$/, "")}${separator}${trimmed.slice(2)}`;
-  }
-  return trimmed;
-}
+export const expandIncodeCwd = expandHomeCwd;
 
 export function incodeStartupError(error: unknown): Error {
   const detail = error instanceof Error ? error.message : String(error);

@@ -87,6 +87,12 @@ const harnessHttp = vi.fn(
   },
 );
 
+const HOME = "C:\\Users\\me";
+vi.mock("../../../../platform/tauri/fs", async (actual) => ({
+  ...(await actual<typeof import("../../../../platform/tauri/fs")>()),
+  homeDir: async () => HOME,
+}));
+
 vi.mock("../../core/child", () => ({
   closeHarnessSse,
   execChild: async (_command: string, args: string[]) =>
@@ -143,11 +149,11 @@ const waitFor = async (predicate: () => boolean, label: string) => {
 
 function turn(
   events: HarnessEvent[],
-  options: { runtimeMode?: RuntimeMode; onAccepted?: () => void } = {},
+  options: { runtimeMode?: RuntimeMode; onAccepted?: () => void; cwd?: string } = {},
 ) {
   return sendOpenCodeTurn({
     sessionId: "opencode-live",
-    cwd: "/repo",
+    cwd: options.cwd ?? "/repo",
     model: "opencode:openrouter/anthropic/claude-sonnet-4.6",
     runtimeMode: options.runtimeMode ?? "supervised",
     text: "delegate the investigation",
@@ -251,6 +257,32 @@ it("keeps OpenCode 1.x on its own serve child and v1 routes", async () => {
   expect(paths).toContain("/session/session_1/prompt_async");
   expect(paths.some((path) => path.startsWith("/api/"))).toBe(false);
   expect(events).toContainEqual({ type: "message.completed" });
+});
+
+it("tells OpenCode the home folder, not a bare ~, for a session outside any project", async () => {
+  openCodeVersion = "opencode 1.18.4";
+  const events: HarnessEvent[] = [];
+  const done = turn(events, { cwd: "~" });
+  await waitFor(
+    () => harnessHttp.mock.calls.some(([input]) => input.url.includes("/prompt_async")),
+    "prompt",
+  );
+  idle();
+  await done;
+  const folders = harnessHttp.mock.calls
+    .map(([input]) => new URL(input.url).searchParams.get("directory"))
+    .filter((folder): folder is string => folder != null);
+  expect(folders.length).toBeGreaterThan(0);
+  expect(new Set(folders)).toEqual(new Set([HOME]));
+  // The child itself still starts in `~`, which the Rust spawn expands.
+  expect(spawnChild).toHaveBeenCalledWith(
+    "opencode-live",
+    "/fake/opencode",
+    ["serve", "--hostname=127.0.0.1", "--port=4096"],
+    "~",
+    undefined,
+    "opencode",
+  );
 });
 
 it("ends a 1.x turn on session.status, not the deprecated session.idle", async () => {

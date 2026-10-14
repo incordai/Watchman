@@ -1,6 +1,8 @@
 import { modelContextWindow, nativeModelId } from "../../../../features/sessions/model/models";
 import type { RuntimeMode, TurnMetrics } from "../../../../features/sessions/model/session";
 import { taskListFromToolInput } from "../../../../features/sessions/model/taskList";
+import { homeDir } from "../../../../platform/tauri/fs";
+import { expandHomeCwd } from "../../../../shared/lib/paths";
 import {
   closeHarnessSse,
   execChild,
@@ -374,6 +376,21 @@ export function bindOpenCodeSession(
   resumeByThread.set(threadId, { sessionId, cwd });
 }
 
+/**
+ * The folder OpenCode is told in each request (`directory`, the
+ * `x-opencode-directory` header, a fork's target). The app writes "no
+ * project" as `~`. The `opencode serve` child gets it expanded by the Rust
+ * spawn, but OpenCode reads the request's folder as given and resolves a bare
+ * `~` against its own, so a session outside any project failed with
+ * `FileSystem.realPath (<home>\~)`. Only a `~` folder costs a home lookup.
+ */
+async function openCodeDirectory(cwd: string): Promise<string> {
+  const trimmed = cwd.trim();
+  const homeBased =
+    !trimmed || trimmed === "~" || trimmed.startsWith("~/") || trimmed.startsWith("~\\");
+  return homeBased ? expandHomeCwd(cwd, await homeDir()) : cwd;
+}
+
 async function ensureLive(input: HarnessSessionInput): Promise<Live> {
   const existing = liveByThread.get(input.sessionId);
   if (existing && existing.cwd === input.cwd) {
@@ -458,16 +475,19 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
             () => serverExited,
             SERVER_TIMEOUT_MS,
           );
+    // `live.cwd` and the resume record keep the app's own spelling: they are
+    // compared with later turns' `input.cwd`, not sent to OpenCode.
+    const directory = await openCodeDirectory(input.cwd);
     const client = new OpenCodeClient(
       url,
-      input.cwd,
+      directory,
       generation,
       service?.password,
     );
     const openCodeSession = await resolveSession(client, {
       resume: canResume ? resume : undefined,
       runtimeMode: input.runtimeMode,
-      cwd: input.cwd,
+      cwd: directory,
     });
     if (canResume) {
       await repairUnsupportedFileTurn(client, openCodeSession.id).catch(
