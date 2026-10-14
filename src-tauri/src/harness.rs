@@ -1869,10 +1869,41 @@ fn validate_configured_harness_binary_identity(
     }
 }
 
+/// Prefers whatever `codex` the user's own shell resolves, like
+/// `resolve_claude`. Trying `~/.local/bin/codex` first picks a desktop app's
+/// wrapper, pinned to an older bundled CLI, over a newer Homebrew or npm install.
+///
+/// Callers: `harness_resolve_codex` (UI probe, `runtime/desk.rs`),
+/// `resolve_harness_binary_default`, `codex_api_login.rs`.
 pub(crate) fn resolve_codex() -> Option<PathBuf> {
-    let home = dirs_home().map(PathBuf::from);
+    // Windows: the native codex.exe from OpenAI's installer, ahead of PATH.
+    // PATH usually finds npm's `codex.cmd` first, a wrapper that needs `node`
+    // on the child's PATH and exits at once without it ("'node' is not
+    // recognized"), so the model list and every turn fail.
+    #[cfg(windows)]
+    let native = std::env::var_os("LOCALAPPDATA")
+        .map(|local| PathBuf::from(local).join(r"Programs\OpenAI\Codex\bin\codex.exe"));
+    #[cfg(not(windows))]
+    let native = None;
+    first_binary(codex_candidates(
+        dirs_home().map(PathBuf::from),
+        native,
+        which_via_login_shell("codex"),
+    ))
+}
+
+/// `resolve_codex`'s search order, apart from the environment it reads.
+fn codex_candidates(
+    home: Option<PathBuf>,
+    native: Option<PathBuf>,
+    from_shell: Option<PathBuf>,
+) -> Vec<PathBuf> {
     let mut candidates: Vec<PathBuf> = Vec::new();
 
+    candidates.extend(native);
+    // The shell's answer before the fixed paths, which remain for a GUI launch
+    // that never sees a shell.
+    candidates.extend(from_shell);
     if let Some(home) = &home {
         candidates.push(home.join(".local/bin/codex"));
         candidates.push(home.join(".bun/bin/codex"));
@@ -1884,17 +1915,6 @@ pub(crate) fn resolve_codex() -> Option<PathBuf> {
     candidates.push(PathBuf::from("/usr/local/bin/codex"));
     candidates.push(PathBuf::from("/usr/bin/codex"));
     candidates.push(PathBuf::from("/snap/bin/codex"));
-    // Windows: the native codex.exe from OpenAI's installer, ahead of PATH.
-    // PATH usually finds npm's `codex.cmd` first, a wrapper that needs `node`
-    // on the child's PATH and exits at once without it ("'node' is not
-    // recognized"), so the model list and every turn fail.
-    #[cfg(windows)]
-    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        candidates.push(PathBuf::from(local).join(r"Programs\OpenAI\Codex\bin\codex.exe"));
-    }
-    if let Some(from_shell) = which_via_login_shell("codex") {
-        candidates.push(from_shell);
-    }
 
     // Last resort: the Codex app bundles its own CLI, but never puts it on
     // PATH. It is pinned to the app release (often a prerelease), so a real
@@ -1906,7 +1926,7 @@ pub(crate) fn resolve_codex() -> Option<PathBuf> {
         "/Applications/Codex.app/Contents/Resources/codex",
     ));
 
-    first_binary(candidates)
+    candidates
 }
 
 fn resolve_opencode() -> Option<PathBuf> {
@@ -2470,6 +2490,55 @@ mod windows_launcher_tests {
         assert_eq!(existing_binary(bare.clone()), None);
         std::fs::remove_file(bare).unwrap();
         std::fs::remove_dir(dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod codex_resolution_tests {
+    use super::*;
+
+    /// A `codex` that `existing_binary` accepts on this platform.
+    fn fake_codex(dir: &Path) -> PathBuf {
+        std::fs::create_dir_all(dir).unwrap();
+        let path = dir.join(if cfg!(windows) { "codex.exe" } else { "codex" });
+        std::fs::write(&path, b"#!/bin/sh\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        path
+    }
+
+    #[test]
+    fn the_shell_codex_wins_over_an_older_one_in_local_bin() {
+        let dir = std::env::temp_dir().join(format!("watchman-codex-order-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let home = dir.join("home");
+        let local_bin = fake_codex(&home.join(".local/bin"));
+        let from_shell = fake_codex(&dir.join("brew/bin"));
+
+        let resolved = first_binary(codex_candidates(Some(home.clone()), None, Some(from_shell.clone())));
+        assert_eq!(resolved, Some(from_shell), "the codex the shell resolves must win");
+
+        // A GUI launch that never sees a shell still finds the fixed install.
+        let resolved = first_binary(codex_candidates(Some(home), None, None));
+        assert_eq!(resolved, Some(local_bin));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_native_windows_codex_still_wins_over_path() {
+        let dir = std::env::temp_dir().join(format!("watchman-codex-native-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let native = fake_codex(&dir.join("native"));
+        let from_shell = fake_codex(&dir.join("npm"));
+
+        let resolved = first_binary(codex_candidates(None, Some(native.clone()), Some(from_shell)));
+        assert_eq!(resolved, Some(native));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
