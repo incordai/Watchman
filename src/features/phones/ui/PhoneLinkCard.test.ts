@@ -123,6 +123,22 @@ describe("Away from home", () => {
     expect(container.textContent).toContain("No phones paired yet.");
   });
 
+  it("stops saying it is checking once the engine has answered that it has no link", async () => {
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === "phone_link_engine_status") throw "this memory engine has no phone link yet; update it";
+      if (command === "phone_link_relay_devices") throw "this memory engine has no phone link yet; update it";
+      if (command === "phone_link_status") return { connected: false, lastError: null };
+      if (command === "phone_link_devices") return [];
+      throw new Error(`unexpected command ${String(command)}`);
+    });
+    await act(async () => root.render(createElement(PhoneLinkCard)));
+    await settle();
+    expect(container.textContent).not.toContain("Checking the link");
+    expect(container.textContent).toContain("Not linked.");
+    expect(container.textContent).toContain("no phone link yet");
+    expect(button("Pair a phone")!.disabled).toBe(true);
+  });
+
   it("can't pair while this computer isn't linked, and says why", async () => {
     engineStatus = { connected: false, account: null, engine_id: null, relay: null, last_error: "Sign in to Incord to link this computer." };
     await act(async () => root.render(createElement(PhoneLinkCard)));

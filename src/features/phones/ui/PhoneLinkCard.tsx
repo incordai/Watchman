@@ -151,7 +151,9 @@ export function PhoneLinkCard() {
         <div className="border-b border-content/5 px-4 py-3.5 text-[12px] leading-relaxed">
           <span className={linked ? "text-emerald-400" : "text-content/55"}>
             {status == null
-              ? "Checking the link…"
+              ? error
+                ? "Not linked."
+                : "Checking the link…"
               : linked
                 ? `Linked through ${status.relay ?? "the relay"}.`
                 : status.last_error ?? "Not linked. Sign in to Incord in Settings › Account to link this computer."}
