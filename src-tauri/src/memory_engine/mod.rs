@@ -275,57 +275,6 @@ fn healthy(url: &str, timeout: Duration, service: &str, key: Option<&str>) -> bo
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::net::TcpListener;
-
-    /// An engine answering one health check, handing back what it was asked.
-    fn engine(status: &str) -> (String, std::thread::JoinHandle<String>) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}/v1/memory/health", listener.local_addr().unwrap());
-        let status = status.to_string();
-        let served = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut asked = Vec::new();
-            let mut buf = [0u8; 1024];
-            while !asked.ends_with(b"\r\n\r\n") {
-                let n = stream.read(&mut buf).unwrap();
-                if n == 0 {
-                    break;
-                }
-                asked.extend_from_slice(&buf[..n]);
-            }
-            let body = r#"{"ok":true,"service":"incord-memory-service"}"#;
-            let _ = write!(
-                stream,
-                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            String::from_utf8_lossy(&asked).to_ascii_lowercase()
-        });
-        (url, served)
-    }
-
-    #[test]
-    fn the_health_check_carries_the_box_key_and_a_desktop_sends_none() {
-        let wait = Duration::from_secs(5);
-        let (url, served) = engine("200 OK");
-        assert!(healthy(&url, wait, "incord-memory-service", Some("box-key-123")));
-        let asked = served.join().unwrap();
-        assert!(asked.contains("authorization: bearer box-key-123\r\n"), "{asked}");
-
-        let (url, served) = engine("200 OK");
-        assert!(healthy(&url, wait, "incord-memory-service", None));
-        assert!(!served.join().unwrap().contains("authorization"));
-
-        // An engine that refuses the call is not up, whatever its body says.
-        let (url, served) = engine("401 Unauthorized");
-        assert!(!healthy(&url, wait, "incord-memory-service", None));
-        served.join().unwrap();
-    }
-}
-
 impl Ops for SystemOps<'_> {
     fn engine_up(&self) -> bool {
         self.health()
@@ -449,5 +398,56 @@ impl Ops for SystemOps<'_> {
             .map_err(|e| format!("{}: {e}", tmp.display()))?;
         drop(file);
         std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    /// An engine answering one health check, handing back what it was asked.
+    fn engine(status: &str) -> (String, std::thread::JoinHandle<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1/memory/health", listener.local_addr().unwrap());
+        let status = status.to_string();
+        let served = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut asked = Vec::new();
+            let mut buf = [0u8; 1024];
+            while !asked.ends_with(b"\r\n\r\n") {
+                let n = stream.read(&mut buf).unwrap();
+                if n == 0 {
+                    break;
+                }
+                asked.extend_from_slice(&buf[..n]);
+            }
+            let body = r#"{"ok":true,"service":"incord-memory-service"}"#;
+            let _ = write!(
+                stream,
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            String::from_utf8_lossy(&asked).to_ascii_lowercase()
+        });
+        (url, served)
+    }
+
+    #[test]
+    fn the_health_check_carries_the_box_key_and_a_desktop_sends_none() {
+        let wait = Duration::from_secs(5);
+        let (url, served) = engine("200 OK");
+        assert!(healthy(&url, wait, "incord-memory-service", Some("box-key-123")));
+        let asked = served.join().unwrap();
+        assert!(asked.contains("authorization: bearer box-key-123\r\n"), "{asked}");
+
+        let (url, served) = engine("200 OK");
+        assert!(healthy(&url, wait, "incord-memory-service", None));
+        assert!(!served.join().unwrap().contains("authorization"));
+
+        // An engine that refuses the call is not up, whatever its body says.
+        let (url, served) = engine("401 Unauthorized");
+        assert!(!healthy(&url, wait, "incord-memory-service", None));
+        served.join().unwrap();
     }
 }

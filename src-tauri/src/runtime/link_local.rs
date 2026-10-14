@@ -757,25 +757,37 @@ mod tests {
         }
     }
 
-    /// The `Authorization` header the engine sees on the link handshake.
+    /// The `Authorization` header the engine sees on the link handshake: an
+    /// engine that reads the upgrade request as it came and accepts it.
     fn handshake_authorization(key: Option<&str>) -> Option<String> {
+        use std::io::{Read, Write};
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
         let seen = thread::spawn(move || {
-            let (stream, _) = listener.accept().unwrap();
-            let mut header = None;
-            let _ = tungstenite::accept_hdr(
-                stream,
-                |request: &tungstenite::handshake::server::Request,
-                 response: tungstenite::handshake::server::Response| {
-                    header = request
-                        .headers()
-                        .get("authorization")
-                        .map(|value| value.to_str().unwrap().to_string());
-                    Ok(response)
-                },
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut asked = Vec::new();
+            let mut buf = [0u8; 1024];
+            while !asked.ends_with(b"\r\n\r\n") {
+                let n = stream.read(&mut buf).unwrap();
+                assert!(n > 0, "the handshake ended early");
+                asked.extend_from_slice(&buf[..n]);
+            }
+            let asked = String::from_utf8(asked).unwrap();
+            let header = |name: &str| {
+                asked.lines().find_map(|line| {
+                    let (key, value) = line.split_once(':')?;
+                    key.eq_ignore_ascii_case(name).then(|| value.trim().to_string())
+                })
+            };
+            let accept = tungstenite::handshake::derive_accept_key(
+                header("sec-websocket-key").unwrap().as_bytes(),
             );
-            header
+            write!(
+                stream,
+                "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
+            )
+            .unwrap();
+            header("authorization")
         });
         let socket = connect(&socket_url(&origin).unwrap(), key).unwrap();
         drop(socket);
