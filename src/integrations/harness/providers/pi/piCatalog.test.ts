@@ -46,7 +46,7 @@ vi.mock("./piClient", () => ({
   },
 }));
 
-import { refreshPiCatalog } from "./piCatalog";
+import { refreshOmpCatalog, refreshPiCatalog } from "./piCatalog";
 
 describe("Pi model catalog probe", () => {
   beforeEach(() => {
@@ -65,6 +65,24 @@ describe("Pi model catalog probe", () => {
     expect(args).toContain("--no-session");
     expect(args).not.toContain("--no-extensions");
     expect(mocks.killChild).toHaveBeenCalledWith("watchman-pi-probe");
+  });
+
+  it("loads extensions for omp too, so an extension-provided default model is listed", async () => {
+    mocks.request.mockResolvedValue({
+      data: { models: [{ provider: "ext", id: "custom", name: "Custom" }] },
+    });
+    await refreshOmpCatalog();
+    expect(mocks.spawnChild).toHaveBeenCalledWith(
+      "watchman-omp-probe",
+      "/fake/pi",
+      ["--mode", "rpc", "--no-session"],
+      "/home/test",
+      undefined,
+      "omp",
+    );
+    expect(mocks.setHarnessModels).toHaveBeenCalledWith("omp", [
+      expect.objectContaining({ id: "omp:ext/custom" }),
+    ]);
   });
 
   it("denies an extension dialog so it cannot hold the probe until the timeout", async () => {
