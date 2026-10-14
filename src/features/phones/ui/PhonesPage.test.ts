@@ -53,6 +53,9 @@ beforeEach(() => {
       case "phone_devices_revoke":
         devices = devices.filter((d) => d.id !== (args as { id: string }).id);
         return true;
+      // The Cloud box card asks the gateway; this account has no box.
+      case "cloud_call":
+        return { status: 200, body: { state: "none", detail: "", updated_at: null } };
       default:
         throw new Error(`unexpected command ${command}`);
     }

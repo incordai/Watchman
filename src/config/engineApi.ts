@@ -368,6 +368,28 @@ export const CLOUD_API = {
   },
 
   /*
+   * The account's cloud box (`server/src/cloud_box.rs`), signed-in sessions
+   * only (an API key gets 403 session_required):
+   *   GET  box   → { state: "none"|"creating"|"ready"|"failed", detail, updated_at (s) | null }
+   *   POST box   → 202 { state: "creating" }; while one runs, starts nothing new.
+   *              402 no memory plan, 502 box_error.
+   *   POST pair  → { url, account, code, engine_id, engine_name, expires_at (s) },
+   *              the desktop engine's pairing shape. 409 not_ready, 502/504.
+   *   404 not_enabled on a server with cloud boxes off.
+   *   GET    devices      → { devices: [{ device_id, name, created_at, last_seen, access: "full"|"read"|null }] }
+   *                         (the box's paired phones; null is not let in yet)
+   *   POST   allow(id)    ← { access: "full"|"read" } → { device_id, access }
+   *   DELETE device(id)   → { device_id, forgotten: true } (also revoked at the relay)
+   */
+  cloudBox: {
+    box: "/v1/me/cloud-box",
+    pair: "/v1/me/cloud-box/pair",
+    devices: "/v1/me/cloud-box/devices",
+    allow: (id: string) => `/v1/me/cloud-box/devices/${enc(id)}/allow`,
+    device: (id: string) => `/v1/me/cloud-box/devices/${enc(id)}`,
+  },
+
+  /*
    * The account's API keys:
    *   GET    list        → { data: [{ id, name, created_at (s), last_used_at, is_active }], tier,
    *                           key_count_active, key_count_max }
