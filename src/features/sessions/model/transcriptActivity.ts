@@ -178,6 +178,11 @@ export function isProseBlock(block: Block): boolean {
   return block.role === "assistant" && !!block.text.trim();
 }
 
+/** Text with a letter, digit or symbol in it, not only spaces and punctuation. */
+export function hasReadableText(text: string): boolean {
+  return /[^\s\p{P}]/u.test(text);
+}
+
 /** First paragraph of a folded prose block, stripped to one plain line. */
 export function proseSummary(text: string): string {
   const body = text.replace(/```[\s\S]*?(?:```|$)/g, " ");
@@ -892,8 +897,10 @@ export function activityPhaseTitle(phase: ActivityPhase, live = false): string {
   if (failure) return failure;
   if (phase.headline) {
     const summary = proseSummary(phase.headline.text);
-    if (summary) return summary;
-    return phase.headline.role === "reasoning" ? "Thinking" : "Working";
+    if (hasReadableText(summary)) return summary;
+    // A bare "." says nothing, so the calls title the group instead.
+    if (!summary)
+      return phase.headline.role === "reasoning" ? "Thinking" : "Working";
   }
   return workSummaryLine(phase.steps, live);
 }
