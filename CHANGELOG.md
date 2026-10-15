@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.4] - 2026-10-14
+
+### Added
+
+- Watchman on your phone, away from home: pair a phone from Settings › Phones by QR code or short code, then use your sessions, chat, notifications and decision cards from the phone app at watchman.incord.ai. The connection is encrypted end to end; the relay in between can't read it.
+- Settings › Phones › Cloud box: create your own cloud box, pair a phone with it, and choose which phones it lets in (read only or full) or remove them.
+- OpenCode 2.x servers work alongside OpenCode 1.x.
+- The model picker groups omp, Pi and Hermes models by provider, as it does for OpenCode.
+
+### Changed
+
+- The footer runs the full width of the window on every page, so a minimized notification never covers a message box. The Terminal button and running terminals show only on session pages, and the Terminal button now closes the terminal dock as well as opening it.
+- Codex and Pi show token totals for the whole turn, not only its last request.
+- Watchman runs the same `codex` your shell does. On Windows the native `codex.exe` from the official installer still comes first.
+- The Claude model button shows the model's version.
+- The Pi and omp model lists wait for models that extensions add late.
+- The bundled memory engine is newer: it reads every project document in parts before asking you, and no longer drafts the same belief over and over.
+
+### Fixed
+
+- OpenCode sessions with no project open failed every turn; they now run in your home folder.
+- New sessions sometimes opened in a different project from the one picked in the sidebar.
+- New Window could open a blank window on Windows.
+- A new session no longer picks an OpenCode model that doesn't exist; it keeps the model you used last until the live list loads.
+- Listing Cursor's models no longer asks Cursor to sign in, which could open a browser.
+- After a Claude session resumed, a stale usage limit could be reported for an unrelated error.
+- An opened thinking row no longer repeats its first paragraph, and a bare "." from some models no longer shows as its own line.
+- No phone session can start in Watchman's install folder.
+- Many smaller fixes from upstream: skills cut at a multi-byte character, a refused fast mode taken for the usage limit, a resumed handoff recap sent on every turn, settings for a saved Claude version, reorder drags that never finished, and more.
+
 ## [1.0.3] - 2026-10-13
 
 ### Added
