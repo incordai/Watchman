@@ -1,5 +1,11 @@
 MIT License
 
+Copyright (c) 2026 Incord AI
+
+Watchman's design was inspired by MonoCode
+(https://github.com/hardbeat920/monocode). The parts of Watchman that come
+from MonoCode remain under MonoCode's MIT license, whose notice follows:
+
 Copyright (c) 2026 Nick
 
 Permission is hereby granted, free of charge, to any person obtaining a copy

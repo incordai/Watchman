@@ -1,5 +1,6 @@
-Watchman by Incord AI is based on MonoCode (https://github.com/hardbeat920/monocode),
-used under the MIT License; the original copyright notice is kept in LICENSE.
+Watchman by Incord AI. Its design was inspired by MonoCode
+(https://github.com/hardbeat920/monocode), and the parts that come from it are
+used under the MIT License; MonoCode's copyright notice is kept in LICENSE.
 
 Watchman is not affiliated with, endorsed by, or sponsored by the makers of the
 agent harnesses it can drive.

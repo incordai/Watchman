@@ -5,11 +5,7 @@
 <h1 align="center">Watchman</h1>
 
 <p align="center">
-  <strong>A desktop UI for your coding agents.</strong>
-</p>
-
-<p align="center">
-  <img width="1680" height="1050" alt="Screenshot 2026-09-04 at 06 34 00" src="https://github.com/user-attachments/assets/2cd4a6ec-eb1e-4b45-8627-a76442ea3874" />
+  <strong>A desktop UI for your coding agents, by Incord AI.</strong>
 </p>
 
 Works with your subscriptions on Claude Code, Codex, Cursor, Grok Build, OpenCode, Antigravity, Pi, omp, fx, and Hermes Agent. If they’re installed and logged in, Watchman can run them. Tabs are sessions. The composer is the input. Watchman does not sell tokens.
@@ -29,13 +25,11 @@ Works with your subscriptions on Claude Code, Codex, Cursor, Grok Build, OpenCod
 > - [fx](https://fx.sh) - `curl -fsSL https://fx.sh/setup.sh | bash` then `fx login`
 > - [Hermes Agent](https://github.com/NousResearch/hermes-agent) - macOS/Linux: `curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash`; Windows PowerShell: `iex (irm https://hermes-agent.nousresearch.com/install.ps1)`; then run `hermes model`
 
-macOS (Apple Silicon): download [Watchman.dmg](https://dl.usemono.dev/Watchman.dmg), open it, drag Watchman to Applications.
+Windows (x86_64): download [Watchman_x64-setup.exe](https://incord.ai/dl/watchman/Watchman_x64-setup.exe) and run it. Watchman updates itself from then on.
 
-macOS (Intel): download [Watchman_x64.dmg](https://dl.usemono.dev/Watchman_x64.dmg), open it, drag Watchman to Applications.
+macOS and Linux: no prebuilt packages are published yet. Build from source (below); the Linux build makes a `.deb`, an AppImage or an `.rpm`.
 
-Linux (x86_64): download the `.deb` or AppImage from [GitHub Releases](https://github.com/hardbeat920/monocode/releases/latest). Install the `.deb` with `sudo apt install ./Watchman_*.deb`, or make the AppImage executable with `chmod +x Watchman_*.AppImage` and run it directly. On Fedora and Enterprise Linux 10, download the `.rpm` from the same release page — see [Fedora / Enterprise Linux packages](#fedora--enterprise-linux-packages) for the one extra repository step Enterprise Linux needs.
-
-Windows (x86_64): download the NSIS installer from [GitHub Releases](https://github.com/hardbeat920/monocode/releases/latest) and run it.
+Phone: open [watchman.incord.ai](https://watchman.incord.ai) and pair it from Watchman's Settings › Phones.
 
 ## Some notes
 
@@ -106,7 +100,7 @@ Tauri loads `src-tauri/tauri.linux.conf.json` automatically for Linux developmen
 
 ### Fedora / Enterprise Linux packages
 
-On Fedora, or on an Enterprise Linux 10 system (registered RHEL, Rocky, Alma, CentOS Stream, Oracle), install the release `.rpm` from [GitHub Releases](https://github.com/hardbeat920/monocode/releases/latest). Enterprise Linux needs EPEL first, because `webkit2gtk4.1` is an EPEL package there — CRB is not needed to run Watchman. On Oracle Linux 10, `epel-release` does not enable `ol10_developer_EPEL`, which is the repository that provides that package. Enable it before installing the rpm:
+On Fedora, or on an Enterprise Linux 10 system (registered RHEL, Rocky, Alma, CentOS Stream, Oracle), install an `.rpm` you built (see below). Enterprise Linux needs EPEL first, because `webkit2gtk4.1` is an EPEL package there — CRB is not needed to run Watchman. On Oracle Linux 10, `epel-release` does not enable `ol10_developer_EPEL`, which is the repository that provides that package. Enable it before installing the rpm:
 
 ```bash
 # Enterprise Linux 10 only; skip on Fedora.
@@ -117,7 +111,7 @@ sudo dnf install -y epel-release   # RHEL: sudo dnf install -y https://dl.fedora
 sudo dnf install ./Watchman-*.rpm
 ```
 
-The `.rpm` declares its own runtime dependencies, so `dnf` pulls the WebKitGTK stack for you. GitHub Releases builds that package on Enterprise Linux 10 so it loads on Fedora and EL 10. Building natively links the system WebKitGTK instead of the Ubuntu-built libraries shipped in the AppImage, which avoids graphics issues (e.g. `Could not create default EGL display`) on newer Mesa/Wayland systems.
+The `.rpm` declares its own runtime dependencies, so `dnf` pulls the WebKitGTK stack for you. Build it on Enterprise Linux 10 so it loads on both Fedora and EL 10. Building natively links the system WebKitGTK instead of the Ubuntu-built libraries shipped in the AppImage, which avoids graphics issues (e.g. `Could not create default EGL display`) on newer Mesa/Wayland systems.
 
 To build it yourself instead — which also enables EPEL 10 and CRB automatically, since the -devel packages need CRB:
 
@@ -143,6 +137,10 @@ npm run build:windows
 The Windows build emits an NSIS installer under `target/release/bundle/nsis/`.
 Tauri loads `src-tauri/tauri.windows.conf.json` automatically for Windows development and builds.
 
+## Credits
+
+Watchman's design was inspired by [MonoCode](https://github.com/hardbeat920/monocode) by Nick. Thank you.
+
 ## License
 
-[MIT](LICENSE). Provider names and logos are trademarks of their owners - see [NOTICE](NOTICE).
+[MIT](LICENSE), © 2026 Incord AI. The parts that come from MonoCode keep their original MIT notice, in [LICENSE](LICENSE). Provider names and logos are trademarks of their owners - see [NOTICE](NOTICE).
