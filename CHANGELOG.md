@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.5] - 2026-10-15
+
+### Fixed
+
+- The bundled memory engine is newer and fixes several ways its beliefs could get stuck: a block that never closed, a "cannot build" note that was never cleared, a 20-second wait to save memory during a rescan, a hold that did not restart when the same failure came back, and an extra day's wait before a failed document sweep was retried.
+
 ## [1.0.4] - 2026-10-14
 
 ### Added
