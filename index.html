@@ -104,7 +104,10 @@
       }
 
       /* The wheel turns while the app starts, at the Incord dashboard's own
-         loader speed (its `spin 1.5s linear infinite`). */
+         loader speed (its `spin 1.5s linear infinite`). It turns with reduced
+         motion too: it is the only sign the app is loading, and a phone with
+         reduced motion on showed a still logo that looked stuck (the owner
+         asked for it to move, as the voice blob does, `blob.css`). */
       #boot-splash img {
         width: 72px;
         height: 72px;
@@ -116,12 +119,6 @@
       @keyframes boot-splash-spin {
         to {
           transform: rotate(360deg);
-        }
-      }
-
-      @media (prefers-reduced-motion: reduce) {
-        #boot-splash img {
-          animation: none;
         }
       }
     </style>
