@@ -17,6 +17,8 @@ const LEVEL_EASE = 0.25;
 /** The blob's size in the open panel and in the minimised pill. */
 const PANEL_BLOB = 154;
 const PILL_BLOB = 48;
+/** A phone's screen is small: a smaller blob in a smaller panel. */
+const PHONE_PANEL_BLOB = 112;
 
 /**
  * The voice conversation, in a floating panel that leaves the app usable
@@ -68,12 +70,12 @@ export function VoiceMode({
 
   // The blob swells with whoever is talking: the reply while it is spoken,
   // otherwise the owner's microphone. Set on the element, not through React,
-  // so a level change every frame costs no render.
+  // so a level change every frame costs no render. It runs with motion reduced
+  // too: it is not decoration but the panel's answer to "is it hearing me?".
   const swell = useRef<HTMLDivElement | null>(null);
   const live = useRef({ speaking, muted, micLevel });
   live.current = { speaking, muted, micLevel };
   useEffect(() => {
-    if (window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) return;
     let shown = 0;
     let frame = 0;
     const loop = () => {
@@ -137,7 +139,7 @@ export function VoiceMode({
       aria-label="Voice mode"
       style={{ zIndex: LAYER.popover }}
       className={`fixed overflow-hidden rounded-2xl border border-stroke bg-background-base shadow-2xl ${
-        minimised ? "" : "w-[min(312px,calc(100vw-2rem))]"
+        minimised ? "" : phone ? "w-[min(260px,calc(100vw-2rem))]" : "w-[min(312px,calc(100vw-2rem))]"
       } ${
         // A phone's screen is small: the panel sits in its middle, the pill
         // at the top centre; on a computer both keep to the top-right corner.
@@ -192,11 +194,11 @@ export function VoiceMode({
             aria-label={speaking ? "Interrupt the reply" : view.status}
             title={speaking ? "Tap to interrupt" : undefined}
             onClick={interrupt}
-            className="relative mx-auto h-[228px] w-full"
+            className={`relative mx-auto w-full ${phone ? "h-[176px]" : "h-[228px]"}`}
             style={{ cursor: speaking ? "pointer" : "default" }}
           >
             <div ref={swell} className="h-full w-full will-change-transform">
-              {blob(PANEL_BLOB, true)}
+              {blob(phone ? PHONE_PANEL_BLOB : PANEL_BLOB, true)}
             </div>
           </div>
 

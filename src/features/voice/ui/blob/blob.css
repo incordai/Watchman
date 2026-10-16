@@ -50,6 +50,9 @@
   top: 40%;
   width: var(--size, 190px);
   height: var(--size, 190px);
+  /* Round of its own: the morph animation only reshapes it, so a device that
+     asks for less motion still sees a blob, not a square. */
+  border-radius: 50%;
   transform: translate(-50%, -50%);
   z-index: 20;
   background: radial-gradient(circle at 33% 26%, var(--c1) 0%, var(--c2) 44%, var(--c3) 100%);
@@ -274,8 +277,14 @@
   50%, 100% { opacity: 0; }
 }
 
+/* Less motion (a phone's "Remove animations" / "Reduce motion"): no bobbing,
+   hopping, thumping, shaking or blinking. The body still reshapes slowly in
+   place — it is the voice panel's sign of life (VoiceMode.tsx keeps its pulse
+   with the voice, too). */
 @media (prefers-reduced-motion: reduce) {
-  .incord-blob-body,
+  .incord-blob-body {
+    animation: incord-blob-morph 9s ease-in-out infinite !important;
+  }
   .incord-blob-aura,
   .incord-blob-eye,
   .incord-blob-dots i,

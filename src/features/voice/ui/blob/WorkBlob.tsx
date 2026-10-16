@@ -109,8 +109,9 @@ export function WorkBlob({
     const b = body.current;
     const f = face.current;
     if (!s || !b || !f) return;
-    // With motion reduced the eyes hold still, as the stylesheet does.
-    if (window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) return;
+    // The eyes move by a few pixels and never carry the blob anywhere, so they
+    // keep looking around with motion reduced too (blob.css drops only the
+    // bouncing): a still face read on the owner's phone as a broken blob.
     // No loop for a calm blob that does not track: nothing to see move.
     if (calm && !track) return;
 
