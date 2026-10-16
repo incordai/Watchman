@@ -26,7 +26,7 @@ import { chatTopicMemory } from "../model/chatTopics";
 import { sessionTopicId } from "../../memory/model/topicMemory";
 import { chatWorkspaceDir } from "../model/chatWorkspace";
 import { findingsBlock, research, researchStatus, type ResearchProgress } from "../model/research";
-import { InteractiveMenuItem, ResearchChip, ResearchMenuItem, ResearchStatus } from "./ChatResearch";
+import { InteractiveMenuItem, ResearchChip, ResearchMenuItem } from "./ChatResearch";
 import { replySpeech } from "../model/replySegments";
 import { LOCAL_READER_NAME, localWebReader, newTally, webReaderAvailable } from "../model/webReader";
 import {
@@ -640,6 +640,12 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
                 <AgentTranscript
                   blocks={blocks}
                   busy={busy}
+                  // The web search and Research steps, on the reply's own live line.
+                  liveStatus={
+                    busy && researchProgress
+                      ? researchStatus(researchProgress, findModel(model)?.name ?? model)
+                      : undefined
+                  }
                   cwd="~"
                   harness={harness}
                   model={model}
@@ -668,9 +674,6 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
               Save again
             </button>
           </p>
-        ) : null}
-        {busy && researchProgress ? (
-          <ResearchStatus text={researchStatus(researchProgress, findModel(model)?.name ?? model)} />
         ) : null}
         {profile.status === "none" && !profileDismissed ? (
           <div className="shrink-0 px-3 pb-2">

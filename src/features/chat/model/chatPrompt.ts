@@ -13,7 +13,11 @@ export const HISTORY_CHARS = 24_000;
 const PREAMBLE =
   "You are a helpful, knowledgeable assistant in the Watchman chat window. " +
   "Answer the user's latest message directly and conversationally. " +
-  "You cannot run tools or read files here; if something needs them, say so.";
+  "You cannot run tools or read files here; if something needs them, say so. " +
+  // A bare "imdb.com/calendar" is plain text: only a full link can be opened,
+  // and only a link shows its site's icon (sessions/ui/AgentMarkdown.tsx MarkdownLink).
+  "Write every website or web page you mention as a Markdown link with its full address, " +
+  "like [IMDb release calendar](https://www.imdb.com/calendar/), never as a bare domain.";
 /** How a reply is written when no richer `format` is given. */
 const MARKDOWN_FORMAT = "Use Markdown where it helps (lists, code blocks).";
 

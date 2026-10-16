@@ -1,4 +1,4 @@
-import { Check, Globe, LoaderCircle, WandSparkles, X } from "../../../shared/ui/icons";
+import { Check, Globe, WandSparkles, X } from "../../../shared/ui/icons";
 
 const ROW =
   "flex w-full items-start gap-2.5 rounded-lg px-2 py-2 text-left text-content hover:bg-content/10";
@@ -70,17 +70,5 @@ export function ResearchChip({ on, onClear }: { on: boolean; onClear: () => void
         <X className="size-3" />
       </button>
     </span>
-  );
-}
-
-/** What the research is doing, above the composer while a reply is on its way. */
-export function ResearchStatus({ text }: { text: string }) {
-  return (
-    <p className="flex shrink-0 items-center gap-2 px-5 pb-2 text-[11.5px] text-content/45">
-      <LoaderCircle className="size-3.5 shrink-0 animate-spin" />
-      <span className="min-w-0 flex-1 truncate" title={text}>
-        {text}
-      </span>
-    </p>
   );
 }

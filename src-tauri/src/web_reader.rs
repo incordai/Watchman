@@ -169,6 +169,13 @@ fn run_reader(reader: &PathBuf, url: &Url, script: &str) -> Result<String, Strin
 /// The address a search result really points at: both search pages send
 /// clicks through their own redirect, with the target in a query parameter.
 pub fn result_target(href: &str) -> Option<Url> {
+    // The headless reader hands DuckDuckGo's links back as the page wrote
+    // them, `//duckduckgo.com/l/?uddg=...`; both search pages are https.
+    let href = match href.strip_prefix("//") {
+        Some(rest) => format!("https://{rest}"),
+        None => href.to_string(),
+    };
+    let href = href.as_str();
     let url = Url::parse(href).ok()?;
     let param = |name: &str| {
         url.query_pairs()
@@ -261,15 +268,20 @@ const COMMON_WORDS: [&str; 24] = [
 
 /// The search's own words that show a result is about it.
 fn query_terms(query: &str) -> Vec<String> {
-    query
-        .to_lowercase()
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| w.chars().count() >= 3 && !COMMON_WORDS.contains(w))
-        .map(str::to_string)
+    words(query)
+        .filter(|w| w.chars().count() >= 3 && !COMMON_WORDS.contains(&w.as_str()))
         .collect()
 }
 
-/// The results that share at least one of the search's words. A search page
+/// `text`'s words, lowercased: split wherever a letter or digit is not.
+fn words(text: &str) -> impl Iterator<Item = String> + '_ {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+}
+
+/// The results that share at least one of the search's words, as a whole word:
+/// "new" inside "News" or "Newgrounds" is no match. A search page
 /// can answer a headless browser with results for something else entirely
 /// (the fallback engine has answered a Node.js question with ChatGPT's pages):
 /// those must count as nothing found, never reach the answer as sources.
@@ -281,8 +293,9 @@ pub fn about_the_search(results: Vec<SearchResult>, query: &str) -> Vec<SearchRe
     results
         .into_iter()
         .filter(|r| {
-            let text = format!("{} {} {}", r.title, r.snippet, r.url).to_lowercase();
-            terms.iter().any(|term| text.contains(term.as_str()))
+            let text = format!("{} {} {}", r.title, r.snippet, r.url);
+            let said: std::collections::HashSet<String> = words(&text).collect();
+            terms.iter().any(|term| said.contains(term))
         })
         .collect()
 }
@@ -416,6 +429,48 @@ mod tests {
         assert_eq!(
             result_target("https://example.com/a").unwrap().as_str(),
             "https://example.com/a"
+        );
+    }
+
+    #[test]
+    fn reads_the_search_pages_links_without_a_scheme() {
+        // What the headless reader hands back for DuckDuckGo's result links
+        // (2026-10-16): the page's own `//host/...` form, not an absolute address.
+        let href = "//duckduckgo.com/l/?uddg=https%3A%2F%2Fwww.movieinsider.com%2Fmovies%2Foctober%2F2026%2F16&rut=f3c9";
+        assert_eq!(
+            result_target(href).unwrap().as_str(),
+            "https://www.movieinsider.com/movies/october/2026/16"
+        );
+        let json = format!(
+            r#"[{{"t":"Movies Coming Out October 16, 2026 - Movie Insider","u":"{href}","s":""}}]"#
+        );
+        assert_eq!(parse_results(&json).len(), 1);
+    }
+
+    #[test]
+    fn a_search_word_inside_another_word_is_not_a_match() {
+        let result = |title: &str, url: &str| SearchResult {
+            title: title.into(),
+            url: url.into(),
+            snippet: String::new(),
+        };
+        // What the fallback engine answered "new movies released in theaters
+        // October 16 2026" with (2026-10-16): "new" is inside "News" and "Newgrounds".
+        let found = vec![
+            result("Google News", "https://news.google.com/"),
+            result(
+                "Newgrounds.com — Everything, By Everyone",
+                "https://www.newgrounds.com/",
+            ),
+            result(
+                "Movies Coming Out October 16, 2026 - Movie Insider",
+                "https://www.movieinsider.com/movies/october/2026/16",
+            ),
+        ];
+        let kept = about_the_search(found, "new movies released in theaters October 16 2026");
+        assert_eq!(
+            kept.iter().map(|r| r.url.as_str()).collect::<Vec<_>>(),
+            ["https://www.movieinsider.com/movies/october/2026/16"]
         );
     }
 

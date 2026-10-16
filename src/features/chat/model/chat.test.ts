@@ -162,4 +162,12 @@ describe("chat prompt", () => {
     expect(rich).not.toContain("Use Markdown where it helps");
     expect(rich.indexOf("openui-lang")).toBeLessThan(rich.indexOf("User: hi"));
   });
+
+  it("asks for web pages as full links in every format, so they can be opened and show their icon", () => {
+    for (const format of [undefined, "Write ```openui-lang blocks."]) {
+      const prompt = buildChatPrompt({ history: [], message: "new movies?", memory: [], format });
+      expect(prompt).toContain("Markdown link with its full address");
+      expect(prompt).toContain("never as a bare domain");
+    }
+  });
 });

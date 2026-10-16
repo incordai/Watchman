@@ -175,6 +175,12 @@ type Props = {
   pendingQuestion?: boolean;
   /** Work the agent left running when it yielded; the turn waits on it. */
   backgroundTasks?: string[];
+  /**
+   * What the latest turn is doing, said on its live fold line in place of the
+   * clock: the Chat page's web search and Research steps (chat/ui/ChatPage.tsx,
+   * chat/model/research.ts `researchStatus`).
+   */
+  liveStatus?: string;
   onApproval?: (requestId: number, decision: ApprovalDecision) => void;
   onAddToChat?: (text: string) => void;
   onSaveNote?: (text: string) => void | Promise<void>;
@@ -217,6 +223,7 @@ function AgentTranscriptComponent({
   modelSettings,
   pendingQuestion = false,
   backgroundTasks,
+  liveStatus,
   onApproval,
   onAddToChat,
   onSaveNote,
@@ -728,6 +735,7 @@ function AgentTranscriptComponent({
                     : undefined
               }
               background={backgroundTasks}
+              status={liveStatus}
               modelName={turnModelName}
             />
           ) : durationMs != null ? (
@@ -1028,12 +1036,15 @@ function LiveFoldTitle({
   paused,
   waitingLabel,
   background,
+  status,
   modelName,
 }: {
   startedAt?: number;
   paused: boolean;
   waitingLabel?: string;
   background?: string[];
+  /** What the turn is doing, said instead of the clock (`Props.liveStatus`). */
+  status?: string;
   modelName?: string;
 }) {
   const elapsedMs = useElapsedFrom(startedAt, paused);
@@ -1041,16 +1052,19 @@ function LiveFoldTitle({
   // keeps running and the line says what it is waiting on.
   const text = paused
     ? (waitingLabel ?? "Waiting for approval")
-    : background?.length
-      ? `${formatWorkingDuration(elapsedMs, modelName)} · ${backgroundLabel(background)}`
-      : formatWorkingDuration(elapsedMs, modelName);
+    : status
+      ? status
+      : background?.length
+        ? `${formatWorkingDuration(elapsedMs, modelName)} · ${backgroundLabel(background)}`
+        : formatWorkingDuration(elapsedMs, modelName);
   const shimmer = (
     <Shimmer className="min-w-0 truncate font-sans text-sm" duration={1}>
       {text}
     </Shimmer>
   );
-  return background?.length ? (
-    <span className="flex min-w-0" title={background.join("\n")}>
+  const tooltip = status && !paused ? status : background?.length ? background.join("\n") : undefined;
+  return tooltip ? (
+    <span className="flex min-w-0" title={tooltip}>
       {shimmer}
     </span>
   ) : (
