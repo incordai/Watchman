@@ -71,7 +71,7 @@ describe("the chat box microphone", () => {
 
     expect(started).toHaveBeenCalledTimes(1);
     expect(reported).not.toHaveBeenCalledWith("voice:unavailable", expect.anything(), expect.anything());
-    expect(mic().getAttribute("aria-label")).toBe("Dictate (say “send” to send)");
+    expect(mic().getAttribute("aria-label")).toBe("Dictate (say “send” or “go” to send)");
   });
 
   it("still says why when the engine is really away", async () => {

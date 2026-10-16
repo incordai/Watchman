@@ -187,6 +187,50 @@ describe("dictation", () => {
     expect(spokenSend("send the email to Sam")).toEqual({ text: "send the email to Sam", send: false });
   });
 
+  it("sends on go, go ahead, send it, send now, submit and enter said on their own", () => {
+    for (const word of ["Go.", "go", "Go ahead.", "Send it.", "send now", "Submit.", "Enter!", "SEND"]) {
+      expect(spokenSend(word), word).toEqual({ text: "", send: true });
+    }
+  });
+
+  it("sends on a send word that is its own last sentence", () => {
+    expect(spokenSend("Fix the build. Go.")).toEqual({ text: "Fix the build.", send: true });
+    expect(spokenSend("Run the tests again? Go ahead.")).toEqual({ text: "Run the tests again?", send: true });
+    expect(spokenSend("Add a test. Send it.")).toEqual({ text: "Add a test.", send: true });
+  });
+
+  it("reads what the engine wrote for each, heard from generated speech (2026-10-16)", () => {
+    const heard: [string, { text: string; send: boolean }][] = [
+      ["Go.", { text: "", send: true }],
+      ["Go ahead.", { text: "", send: true }],
+      ["Send it.", { text: "", send: true }],
+      ["Send now.", { text: "", send: true }],
+      ["Submit.", { text: "", send: true }],
+      ["Fix the build. Go!", { text: "Fix the build.", send: true }],
+      ["Fix the build send.", { text: "Fix the build", send: true }],
+      ["Let's go.", { text: "Let's go.", send: false }],
+      ["Where did it go?", { text: "Where did it go?", send: false }],
+      ["Press Enter.", { text: "Press Enter.", send: false }],
+    ];
+    for (const [text, expected] of heard) expect(spokenSend(text), text).toEqual(expected);
+  });
+
+  it("types a sentence that only ends in one of the words", () => {
+    for (const said of [
+      "let's go",
+      "Where did it go?",
+      "Ready to go.",
+      "press enter",
+      "Hit enter.",
+      "the form is ready to submit",
+      "write the email I want to send",
+      "Go to the settings page",
+      "send the logs to the team",
+    ]) {
+      expect(spokenSend(said), said).toEqual({ text: said, send: false });
+    }
+  });
+
   it("keeps every phrase from a phone small enough for the phone link's 1 MiB frame", async () => {
     markWebClient();
     try {

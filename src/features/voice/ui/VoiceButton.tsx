@@ -270,7 +270,7 @@ export function VoiceButton({
   const panelOwner = useRef({ end: endVoiceMode });
   panelOwner.current.end = endVoiceMode;
 
-  const micLabel = listening && !auto ? "Stop dictating" : (unavailable ?? "Dictate (say “send” to send)");
+  const micLabel = listening && !auto ? "Stop dictating" : (unavailable ?? "Dictate (say “send” or “go” to send)");
   const autoLabel = voiceMode
     ? "End voice mode"
     : (unavailable ?? "Hands-free voice: talk, it sends when you pause and speaks the answer");
@@ -363,8 +363,8 @@ export function VoiceButton({
           })}
           <div className="my-1 border-t border-stroke" />
           <div className="flex items-center gap-3 px-2 py-1.5">
-            <span className="min-w-0 flex-1 text-[12.5px] text-content/75">Say “send” to send</span>
-            <Switch label="Say send to send" on={prefs.spokenSend} onChange={saveSpokenSend} />
+            <span className="min-w-0 flex-1 text-[12.5px] text-content/75">Say “send” or “go” to send</span>
+            <Switch label="Say send or go to send" on={prefs.spokenSend} onChange={saveSpokenSend} />
           </div>
         </Popover>
       ) : null}

@@ -271,8 +271,25 @@ export class Dictation {
   }
 }
 
-/** The words that, spoken last, send the message. */
-const SEND_WORDS = /\s*\b(send|go|submit|enter)[.!?,]*\s*$/i;
+/**
+ * The words that send the message. At most LONE_WORDS each, since one said
+ * after a pause arrives as a short phrase of its own (`Dictation.enqueue`).
+ */
+const SEND_PHRASES = String.raw`send(?: it| now)?|go(?: ahead)?|submit|enter`;
+/** A send word as the whole phrase: said on its own, after a pause. */
+const ALONE_SEND = new RegExp(String.raw`^\s*(?:${SEND_PHRASES})[.!?,]*\s*$`, "i");
+/**
+ * A send word as its own sentence at the end ("Fix the build. Go."): the
+ * model writes a separate utterance as a separate sentence. Only so, because
+ * a sentence that merely ends in one ("let's go", "press enter", "where did
+ * it go") is something to type.
+ */
+const SENTENCE_SEND = new RegExp(String.raw`(?<=[.!?])\s+(?:${SEND_PHRASES})[.!?,]*\s*$`, "i");
+/**
+ * "send" alone also counts tacked on the end ("fix the build send"): a
+ * message rarely ends with it, except as "... to send", which types.
+ */
+const TRAILING_SEND = /(?<!\bto)\s+send[.!?,]*\s*$/i;
 /**
  * The engine's word hint for every phrase (`prompt` on /stt/transcribe): with
  * it the owner's lone "send" came back "Send." instead of "Chen", long
@@ -294,9 +311,11 @@ const LONE_SEND = /^\s*sand[.!?,]*\s*$/i;
  * above to keep a short phrase only when it is a send word.
  */
 export function spokenSend(text: string): { text: string; send: boolean } {
-  if (LONE_SEND.test(text)) return { text: "", send: true };
-  if (!SEND_WORDS.test(text)) return { text, send: false };
-  return { text: text.replace(SEND_WORDS, "").trim(), send: true };
+  if (LONE_SEND.test(text) || ALONE_SEND.test(text)) return { text: "", send: true };
+  for (const ending of [SENTENCE_SEND, TRAILING_SEND]) {
+    if (ending.test(text)) return { text: text.replace(ending, "").trim(), send: true };
+  }
+  return { text, send: false };
 }
 
 function wordCount(text: string): number {

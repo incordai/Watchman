@@ -82,10 +82,10 @@ export function VoicePage() {
           />
         </SettingRow>
         <SettingRow
-          label="Say “send” to send"
-          description="Ending with “send”, “go” or “submit” sends the message instead of typing the word."
+          label="Say “send” or “go” to send"
+          description="Saying “send”, “send it”, “go”, “go ahead” or “submit” on its own, after a short pause, sends the message. “Send” also works at the end of what you say. A sentence that just ends in “go”, such as “let's go”, is typed."
         >
-          <Switch label="Say send to send" on={prefs.spokenSend} onChange={saveSpokenSend} />
+          <Switch label="Say send or go to send" on={prefs.spokenSend} onChange={saveSpokenSend} />
         </SettingRow>
       </Card>
 
