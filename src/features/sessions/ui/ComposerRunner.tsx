@@ -41,6 +41,18 @@ import {
   type Obstacle,
   type RunnerTrack,
 } from "../model/composerRunner";
+import {
+  BUG_PATHS,
+  canRestart,
+  gameScore,
+  jump,
+  loadBest,
+  newGame,
+  saveBest,
+  standX,
+  stepGame,
+  type RunnerGame,
+} from "../model/runnerGame";
 import { projectKey, projectName } from "../../../shared/lib/paths";
 import {
   loadTabGroupColors,
@@ -68,7 +80,51 @@ const COIN_SVG = `<svg viewBox="0 0 8 8" width="${COIN_SIZE}" height="${COIN_SIZ
 const STAR_SVG = `<svg viewBox="0 0 8 8" width="${STAR_SIZE}" height="${STAR_SIZE}" shape-rendering="crispEdges" fill="#f4e27a" aria-hidden="true"><path class="composer-coin-face" d="${STAR_FACE_PATH}"/><path class="composer-coin-edge" d="${STAR_EDGE_PATH}"/></svg>`;
 const GEOMETRY_SAMPLE_MS = 100;
 
-/** Project pixel mascot running the composer's top ledge while a turn is live. */
+/** The jump game's bugs (`runnerGame.ts`), drawn like the coins. */
+const BUG_COLORS = { beetle: "#e5484d", cactus: "#46a758" } as const;
+const bugSvg = (kind: keyof typeof BUG_COLORS, size: number) =>
+  `<svg viewBox="0 0 8 8" width="${size}" height="${size}" shape-rendering="crispEdges" fill="${BUG_COLORS[kind]}" aria-hidden="true"><path d="${BUG_PATHS[kind]}"/></svg>`;
+/** The invisible strip above the ledge a tap jumps from while playing; the score sits at its top. */
+const PLAY_STRIP = 64;
+/** The invisible tap target around the running mascot, bigger than its 16 px sprite. */
+const MASCOT_TAP = 40;
+/** The hint's height above the ledge: over the mascot's head. */
+const HINT_LIFT = 30;
+const HINT_KEYS = "Press Space to play";
+const HINT_TAP = "Tap the mascot to play";
+
+function editable(el: Element): el is HTMLElement {
+  return (
+    el instanceof HTMLElement &&
+    (el.isContentEditable || el.tagName === "TEXTAREA" || el.tagName === "INPUT" || el.tagName === "SELECT")
+  );
+}
+
+function typedText(el: HTMLElement): string {
+  return el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement ? el.value : (el.textContent ?? "");
+}
+
+/**
+ * Whether a key pressed at `target` is the game's: the target is in this
+ * session's pane and is either its own chat box with nothing typed in it, or
+ * not a text field at all. A Space in the middle of words is a space.
+ */
+export function keysForGame(target: EventTarget | null, box: HTMLElement): boolean {
+  if (!(target instanceof Element)) return false;
+  const pane = box.closest("[data-session-drop]") ?? box;
+  if (!pane.contains(target)) return false;
+  if (!editable(target)) return true;
+  return box.contains(target) && typedText(target).trim() === "";
+}
+
+/**
+ * Project pixel mascot running the composer's top ledge while a turn is live.
+ * Space (in an empty chat box) or a tap on the mascot turns the run into a
+ * jump game (`model/runnerGame.ts`): Space or ↑ jumps, a tap above the box
+ * jumps, Esc or typing a message ends it, and so does the turn ending. A hint
+ * over the ledge says how to start. Rendered by `Composer.tsx` while a turn
+ * runs and the runner is on (Settings, `loadComposerRunner`).
+ */
 export function ComposerRunner({
   boxRef,
   cwd,
@@ -80,6 +136,9 @@ export function ComposerRunner({
   const spriteRef = useRef<HTMLDivElement>(null);
   const coinsRef = useRef<HTMLDivElement>(null);
   const starsRef = useRef<HTMLDivElement>(null);
+  const tapRef = useRef<HTMLDivElement>(null);
+  const hintRef = useRef<HTMLDivElement>(null);
+  const hudRef = useRef<HTMLDivElement>(null);
   const busyRef = useRef(busy);
   const enabledRef = useRef(enabled);
   const onExitedRef = useRef(onExited);
@@ -107,7 +166,10 @@ export function ComposerRunner({
     const sprite = spriteRef.current;
     const coinLayer = coinsRef.current;
     const starLayer = starsRef.current;
-    if (!layer || !sprite || !coinLayer || !starLayer) return;
+    const tap = tapRef.current;
+    const hint = hintRef.current;
+    const hud = hudRef.current;
+    if (!layer || !sprite || !coinLayer || !starLayer || !tap || !hint || !hud) return;
 
     let along = 0;
     let facing: 1 | -1 = 1;
@@ -223,12 +285,194 @@ export function ComposerRunner({
       coins.length = 0;
     };
 
+    // The jump game (`runnerGame.ts`): null while the mascot just runs.
+    let game: RunnerGame | null = null;
+    let best = 0;
+    const pieces = new Map<number, HTMLDivElement>();
+
+    const clearPieces = () => {
+      for (const el of pieces.values()) el.remove();
+      pieces.clear();
+    };
+
+    /** Draws the game's bugs and coins, adding and dropping elements as they come and go. */
+    const drawPieces = (track: RunnerTrack, current: RunnerGame) => {
+      const seen = new Set<number>();
+      for (const bug of current.bugs) {
+        seen.add(bug.id);
+        let el = pieces.get(bug.id);
+        if (!el) {
+          el = document.createElement("div");
+          el.className = "absolute top-0 left-0";
+          el.style.filter = "drop-shadow(0 1px 0 rgba(0,0,0,0.45))";
+          el.innerHTML = bugSvg(bug.kind, bug.size);
+          coinLayer.append(el);
+          pieces.set(bug.id, el);
+        }
+        el.style.transform = `translate3d(${Math.round(track.left + bug.x)}px, ${Math.round(track.top - bug.size + 1)}px, 0)`;
+      }
+      for (const coin of current.pickups) {
+        if (coin.taken) continue;
+        seen.add(coin.id);
+        let el = pieces.get(coin.id);
+        if (!el) {
+          el = document.createElement("div");
+          el.className = "absolute top-0 left-0";
+          el.style.filter = "drop-shadow(0 1px 0 rgba(0,0,0,0.45))";
+          el.innerHTML = COIN_SVG;
+          coinLayer.append(el);
+          pieces.set(coin.id, el);
+        }
+        el.style.transform = `translate3d(${Math.round(track.left + coin.x - COIN_SIZE / 2)}px, ${Math.round(track.top - coin.height - COIN_SIZE / 2)}px, 0)`;
+      }
+      for (const [id, el] of pieces) {
+        if (seen.has(id)) continue;
+        el.remove();
+        pieces.delete(id);
+      }
+    };
+
+    const showHud = (track: RunnerTrack, text: string | null) => {
+      hud.style.display = text ? "" : "none";
+      if (!text) return;
+      hud.textContent = text;
+      // Top right of the play strip: above the coins and the jump, out of the way.
+      hud.style.transform = `translate3d(${Math.round(track.left + track.width - RUNNER_INSET)}px, ${Math.round(track.top - PLAY_STRIP)}px, 0) translateX(-100%)`;
+    };
+
+    // A phone has no Space: the hint there says to tap the mascot.
+    const touch = window.matchMedia("(pointer: coarse)").matches;
+
+    /** The invisible tap target: around the running mascot, or, while playing, the strip above the ledge. */
+    const placeTap = (left: number, top: number, width: number, height: number) => {
+      tap.style.display = "";
+      tap.style.left = `${Math.round(left)}px`;
+      tap.style.top = `${Math.round(top)}px`;
+      tap.style.width = `${Math.round(width)}px`;
+      tap.style.height = `${Math.round(height)}px`;
+    };
+    const hideTap = () => {
+      tap.style.display = "none";
+    };
+
+    /** "Press Space to play" over the ledge's right end, while Space would start the game here. */
+    const placeHint = (track: RunnerTrack | null) => {
+      const box = boxRef.current;
+      const shown = track && box && (touch || keysForGame(document.activeElement, box));
+      hint.style.display = shown ? "" : "none";
+      if (!shown) return;
+      hint.style.transform = `translate3d(${Math.round(track.left + track.width - RUNNER_INSET)}px, ${Math.round(track.top - HINT_LIFT)}px, 0) translateX(-100%)`;
+    };
+
+    const setPlaying = (on: boolean) => {
+      layer.dataset.playing = on ? "true" : "false";
+      if (on) hint.style.display = "none";
+    };
+
+    const startGame = () => {
+      const track = cachedTrack;
+      if (!track || track.width <= 0) return;
+      clearCoins();
+      clearPieces();
+      endStun();
+      best = loadBest();
+      game = newGame(track.width);
+      setPlaying(true);
+    };
+
+    /** Back to the plain run, from where the mascot stood; a run in progress still counts for the best. */
+    const stopGame = () => {
+      if (!game) return;
+      if (!game.over) best = saveBest(gameScore(game));
+      along = Math.max(0, game.x - RUNNER_INSET);
+      facing = 1;
+      game = null;
+      setPlaying(false);
+      clearPieces();
+      endStun();
+      hud.style.display = "none";
+    };
+
+    const press = () => {
+      if (!busyRef.current || exiting || finished) return;
+      if (!game) startGame();
+      else if (game.over) {
+        if (canRestart(game)) startGame();
+      } else jump(game);
+    };
+
+    // A tap on the mascot starts, a tap above the box jumps. Focus stays where it was (the chat box).
+    const onTap = (event: PointerEvent) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      press();
+    };
+    // Window-wide and first in line, so the chat box never sees a Space that was a jump.
+    const onKey = (event: KeyboardEvent) => {
+      const box = boxRef.current;
+      if (!box || !busyRef.current || !enabledRef.current || exiting || finished) return;
+      if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
+      const ours = keysForGame(event.target, box);
+      if (game) {
+        if (ours && (event.key === " " || event.key === "ArrowUp")) {
+          event.preventDefault();
+          event.stopPropagation();
+          press();
+        } else if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          stopGame();
+        } else if (!ours || event.key.length === 1) {
+          // Typing a message, or a key meant elsewhere: the game steps aside and the key goes through.
+          stopGame();
+        }
+        return;
+      }
+      if (ours && event.key === " " && !event.repeat) {
+        event.preventDefault();
+        event.stopPropagation();
+        startGame();
+      }
+    };
+    tap.addEventListener("pointerdown", onTap);
+    window.addEventListener("keydown", onKey, true);
+    setPlaying(false);
+
+    /** One frame of the game: the mascot stands at its spot and the bugs come to it. */
+    const playFrame = (current: RunnerGame, dt: number, track: RunnerTrack) => {
+      current.x = standX(track.width);
+      const step = stepGame(current, dt, track.width);
+      if (step.crashed) {
+        best = saveBest(gameScore(current));
+        sprite.classList.add("mascot-stunned");
+      }
+      const score = gameScore(current);
+      let shake = { x: 0, y: 0 };
+      if (current.over && !stunDone(current.overForMs)) {
+        shake = stunShake(current.overForMs);
+        placeStars(track.left, track.top, current.x, current.y, current.overForMs, shake.x, shake.y);
+      } else {
+        sprite.classList.remove("mascot-stunned");
+        hideStars();
+      }
+      drawPieces(track, current);
+      placeSprite(track.left, track.top, current.x, current.y, 1, shake.x, shake.y);
+      placeTap(track.left, track.top - PLAY_STRIP, track.width, PLAY_STRIP);
+      showHud(
+        track,
+        current.over
+          ? `Game over · ${score} · best ${best}${canRestart(current) ? " · jump to play again" : ""}`
+          : `${score} · best ${Math.max(best, score)}`,
+      );
+    };
+
     const apply = (now: number) => {
       const dt = Math.min(now - last, 48);
       last = now;
 
       const box = boxRef.current;
       if (!enabledRef.current) {
+        stopGame();
         showLayer(false);
         endStun();
         if (!busyRef.current && !finished) {
@@ -294,6 +538,15 @@ export function ComposerRunner({
       }
       prevWidth = track.width;
 
+      if (game) {
+        if (busyRef.current) {
+          playFrame(game, dt, track);
+          return;
+        }
+        // The turn is over: the game ends with it, and the mascot hops away as always.
+        stopGame();
+      }
+
       if (busyRef.current) {
         if (exiting) {
           exiting = false;
@@ -309,6 +562,8 @@ export function ComposerRunner({
       } else if (!exiting && !finished) {
         exiting = true;
         exitAt = now;
+        hideTap();
+        placeHint(null);
         endStun();
         const current = poseAt(along, facing, track.width, null, []);
         frozenX = current.x;
@@ -456,6 +711,18 @@ export function ComposerRunner({
         shake.x,
         shake.y,
       );
+      // On a touch screen, around the sprite's centre so a tap on the mascot
+      // starts the game. Not with a mouse: Space starts it there, and the
+      // target would take clicks meant for what the mascot runs over.
+      if (touch) {
+        placeTap(
+          track.left + pose.x - MASCOT_TAP / 2,
+          track.top - pose.y - RUNNER_SIZE / 2 - MASCOT_TAP / 2,
+          MASCOT_TAP,
+          MASCOT_TAP,
+        );
+      } else hideTap();
+      placeHint(track);
     };
 
     apply(last);
@@ -472,6 +739,9 @@ export function ComposerRunner({
     };
     return () => {
       cancelAnimationFrame(raf);
+      tap.removeEventListener("pointerdown", onTap);
+      window.removeEventListener("keydown", onKey, true);
+      stopGame();
       clearCoins();
       showLayer(false);
     };
@@ -482,13 +752,32 @@ export function ComposerRunner({
   return createPortal(
     <div
       ref={layerRef}
-      aria-hidden
       className="pointer-events-none fixed inset-0 z-40 overflow-visible"
       style={{ display: "none" }}
     >
-      <div ref={coinsRef} className="absolute inset-0" />
+      <div ref={coinsRef} aria-hidden className="absolute inset-0" />
+      <div
+        ref={tapRef}
+        aria-hidden
+        className="pointer-events-auto absolute top-0 left-0 cursor-pointer touch-none"
+        style={{ display: "none" }}
+      />
+      <div
+        ref={hintRef}
+        className="absolute top-0 left-0 whitespace-nowrap text-[10.5px] text-content/40"
+        style={{ display: "none" }}
+      >
+        {window.matchMedia("(pointer: coarse)").matches ? HINT_TAP : HINT_KEYS}
+      </div>
+      <div
+        ref={hudRef}
+        aria-live="polite"
+        className="absolute top-0 left-0 whitespace-nowrap text-[10.5px] font-medium tabular-nums text-content/70 [text-shadow:0_1px_0_rgba(0,0,0,0.45)]"
+        style={{ display: "none" }}
+      />
       <div
         ref={spriteRef}
+        aria-hidden
         className="absolute top-0 left-0 origin-bottom drop-shadow-[0_1px_0_rgba(0,0,0,0.45)] will-change-transform"
         style={{
           width: RUNNER_SIZE,
@@ -506,7 +795,7 @@ export function ComposerRunner({
           active
         />
       </div>
-      <div ref={starsRef} className="absolute inset-0" />
+      <div ref={starsRef} aria-hidden className="absolute inset-0" />
     </div>,
     document.body,
   );

@@ -61,6 +61,201 @@ it("keeps animating through transcript changes without measuring layout each fra
   }
 });
 
+it("turns into a jump game from Space or a tap on the mascot, and back again", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  vi.spyOn(performance, "now").mockReturnValue(1000);
+  let frame: FrameRequestCallback | null = null;
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+    frame = callback;
+    return 1;
+  });
+  vi.stubGlobal("cancelAnimationFrame", () => {});
+
+  const box = document.createElement("div");
+  box.dataset.composer = "";
+  const textbox = document.createElement("textarea");
+  box.append(textbox);
+  vi.spyOn(box, "getBoundingClientRect").mockReturnValue({
+    left: 20,
+    right: 620,
+    top: 400,
+    bottom: 480,
+    width: 600,
+    height: 80,
+  } as DOMRect);
+  document.body.append(box);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const render = (busy: boolean) =>
+    act(() =>
+      root.render(
+        createElement(ComposerRunner, {
+          boxRef: { current: box },
+          cwd: "/work/project",
+          busy,
+          onExited: vi.fn(),
+        }),
+      ),
+    );
+  let now = 1000;
+  const frames = (count: number) => {
+    for (let i = 0; i < count; i++) {
+      now += 16;
+      act(() => frame?.(now));
+    }
+  };
+  /** A key pressed in the chat box; whether the game took it (kept it from the box). */
+  const key = (name: string) => {
+    const event = new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true });
+    act(() => void textbox.dispatchEvent(event));
+    return event.defaultPrevented;
+  };
+  try {
+    render(true);
+    textbox.focus();
+    frames(1);
+    const layer = document.body.lastElementChild as HTMLElement;
+    const hud = layer.querySelector<HTMLElement>("[aria-live]")!;
+    const hint = Array.from(layer.querySelectorAll<HTMLElement>("div")).find((el) => el.textContent === "Press Space to play")!;
+    const tap = layer.querySelector<HTMLElement>("div.cursor-pointer")!;
+    const sprite = Array.from(layer.querySelectorAll<HTMLElement>("div")).find((el) =>
+      el.style.getPropertyValue("--runner-y"),
+    )!;
+    const feet = () => Number.parseInt(sprite.style.getPropertyValue("--runner-y"), 10);
+    // No button and no box: a hint, and the mascot to tap.
+    expect(layer.querySelector("button")).toBeNull();
+    expect(hint.style.display).toBe("");
+    expect(hud.style.display).toBe("none");
+
+    // Space in the empty chat box starts it, and types nothing.
+    expect(key(" ")).toBe(true);
+    frames(2);
+    expect(layer.dataset.playing).toBe("true");
+    expect(hint.style.display).toBe("none");
+    expect(hud.textContent).toMatch(/^\d+ · best \d+$/);
+    const ground = feet();
+
+    expect(key(" ")).toBe(true);
+    frames(8);
+    // Up the screen is a smaller y.
+    expect(feet()).toBeLessThan(ground - 20);
+    frames(40);
+    expect(feet()).toBe(ground);
+    expect(Number(hud.textContent?.split(" ")[0])).toBeGreaterThan(0);
+
+    // Starting to type a message ends the game, and the letter reaches the box.
+    expect(key("h")).toBe(false);
+    frames(1);
+    expect(layer.dataset.playing).toBe("false");
+    expect(hud.style.display).toBe("none");
+
+    // With words in the box, a Space is a space.
+    textbox.value = "hi";
+    expect(key(" ")).toBe(false);
+    frames(1);
+    expect(layer.dataset.playing).toBe("false");
+    expect(hint.style.display).toBe("none");
+    textbox.value = "";
+
+    // With a mouse there is nothing to click around the mascot (Space starts it).
+    expect(tap.style.display).toBe("none");
+
+    // Esc stops it.
+    expect(key(" ")).toBe(true);
+    frames(2);
+    expect(layer.dataset.playing).toBe("true");
+    expect(tap.style.display).toBe("");
+    expect(key("Escape")).toBe(true);
+    frames(1);
+    expect(layer.dataset.playing).toBe("false");
+
+    // Playing when the turn ends: the game ends with it.
+    expect(key(" ")).toBe(true);
+    frames(2);
+    expect(layer.dataset.playing).toBe("true");
+    render(false);
+    frames(1);
+    expect(layer.dataset.playing).toBe("false");
+    expect(hud.style.display).toBe("none");
+    expect(tap.style.display).toBe("none");
+    expect(hint.style.display).toBe("none");
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    box.remove();
+  }
+});
+
+it("starts from a tap on the mascot on a touch screen, and a tap jumps", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(pointer: coarse)" }));
+  vi.spyOn(performance, "now").mockReturnValue(1000);
+  let frame: FrameRequestCallback | null = null;
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+    frame = callback;
+    return 1;
+  });
+  vi.stubGlobal("cancelAnimationFrame", () => {});
+
+  const box = document.createElement("div");
+  vi.spyOn(box, "getBoundingClientRect").mockReturnValue({
+    left: 20,
+    right: 380,
+    top: 400,
+    bottom: 480,
+    width: 360,
+    height: 80,
+  } as DOMRect);
+  document.body.append(box);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  let now = 1000;
+  const frames = (count: number) => {
+    for (let i = 0; i < count; i++) {
+      now += 16;
+      act(() => frame?.(now));
+    }
+  };
+  const tapOn = (el: HTMLElement) =>
+    act(() => void el.dispatchEvent(new PointerEvent("pointerdown", { button: 0, bubbles: true })));
+  try {
+    act(() =>
+      root.render(
+        createElement(ComposerRunner, { boxRef: { current: box }, cwd: "/work/project", busy: true, onExited: vi.fn() }),
+      ),
+    );
+    frames(1);
+    const layer = document.body.lastElementChild as HTMLElement;
+    const tap = layer.querySelector<HTMLElement>("div.cursor-pointer")!;
+    const sprite = Array.from(layer.querySelectorAll<HTMLElement>("div")).find((el) =>
+      el.style.getPropertyValue("--runner-y"),
+    )!;
+    const feet = () => Number.parseInt(sprite.style.getPropertyValue("--runner-y"), 10);
+    expect(layer.textContent).toContain("Tap the mascot to play");
+    // The tap target sits on the mascot: centred on the sprite, 40 px square.
+    const spriteLeft = Number.parseInt(sprite.style.getPropertyValue("--runner-x"), 10);
+    expect(Number.parseInt(tap.style.left, 10)).toBe(spriteLeft + 8 - 20);
+    expect(tap.style.width).toBe("40px");
+
+    tapOn(tap);
+    frames(2);
+    expect(layer.dataset.playing).toBe("true");
+    // Playing, the whole strip above the box is the tap target.
+    expect(tap.style.width).toBe("360px");
+    const ground = feet();
+    tapOn(tap);
+    frames(8);
+    expect(feet()).toBeLessThan(ground - 20);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    box.remove();
+  }
+});
+
 it("stops animating while its pane is in a background tab", () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("matchMedia", () => ({ matches: false }));
