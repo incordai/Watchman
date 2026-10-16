@@ -67,7 +67,7 @@ import { loadProfile, profileBlock, profileSnapshot } from "../../profile/model/
 import { ProfileCard } from "../../profile/ui/ProfileForm";
 import { useUserProfile } from "../../profile/ui/ProfilePage";
 import { clearError, reasonText, reportError } from "../../notifications/model/errorNotices";
-import { readReplyAloud } from "../../voice/model/readAloud";
+import { acknowledgeSend, readReplyAloud } from "../../voice/model/readAloud";
 import type { ChatTarget } from "../model/chatTarget";
 import { ChatSidebar, type SidebarChat } from "./ChatSidebar";
 import { ChatTargetChip, ChatTargetMenu } from "./ChatTarget";
@@ -333,6 +333,8 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
     abort.current = controller;
     setBusy(true);
     setLive({ id: reply.id, text: "" });
+    // Hands-free says it heard, by name, while the answer is made.
+    acknowledgeSend(withResearch ? "research" : "answer");
 
     const setReply = (next: string) =>
       commit((s) =>

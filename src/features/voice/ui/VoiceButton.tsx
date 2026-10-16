@@ -4,8 +4,8 @@ import { Popover } from "../../../shared/ui/Popover";
 import { Switch } from "../../memory/ui/Switch";
 import { Dictation, spokenSend, type DictationState } from "../model/dictation";
 import { languageCode } from "../model/voiceEngine";
-import { stopSpeaking, subscribeSpeaking } from "../model/speech";
-import { setVoiceModeOpen } from "../model/readAloud";
+import { stopSpeaking, subscribeSpeaking, unlockSpeech } from "../model/speech";
+import { prepareAcknowledgements, setVoiceModeOpen } from "../model/readAloud";
 import { VoiceMode } from "./VoiceMode";
 
 /** How long after a spoken reply ends before hands-free listens again. */
@@ -247,6 +247,10 @@ export function VoiceButton({
       setVoiceError(null);
       setVoiceModeOpen(true);
       setVoiceMode(true);
+      // Sound may start from this tap, and the lines said as each message
+      // is sent are made now, so the first one plays at once.
+      unlockSpeech();
+      prepareAcknowledgements();
       if (!auto) {
         stopSpeaking();
         pausedForSpeech.current = false;

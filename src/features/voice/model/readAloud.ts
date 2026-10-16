@@ -1,7 +1,15 @@
 import { runHarnessTextPrompt } from "../../../integrations/harness/core/registry";
 import { pickTextHarness } from "../../../integrations/harness/core/textHarness";
 import { HARNESS_TITLE, type HarnessId, type ToolPreview } from "../../sessions/model/session";
-import { speak } from "./speech";
+import { loadProfile, profileSnapshot } from "../../profile/model/userProfile";
+import {
+  firstName,
+  nextAcknowledgement,
+  preparedAcknowledgement,
+  warmAcknowledgements,
+  type AckKind,
+} from "./acknowledgements";
+import { playPrepared, speak } from "./speech";
 import { spokenApproval, spokenCard, spokenReply } from "./spokenReply";
 import { loadVoicePreferences } from "./voicePreferences";
 
@@ -42,6 +50,43 @@ function speakWithPreferences(words: string) {
   });
 }
 
+/** The acknowledgement being said, if any: a reply waits for it to end rather than cut it off. */
+let acknowledging: Promise<void> = Promise.resolve();
+
+/**
+ * The moment a message is sent with hands-free open, a short line by the
+ * person's name ("Okay <name>, let me find that for you", voice/model/
+ * acknowledgements.ts): the line made ahead in the engine's voice when it is
+ * ready, else at once in the system's voice — the engine takes seconds to
+ * make one, and a pause is what the line is there to fill. Nothing when
+ * hands-free is closed. Called by chat/ui/ChatPage.tsx's send and app/App.tsx's
+ * onSubmit, after the composer has stopped any speech (Composer.tsx submit).
+ */
+export function acknowledgeSend(kind: AckKind): void {
+  if (!voiceModeOpen) return;
+  const line = nextAcknowledgement(kind, firstName(profileSnapshot()));
+  const made = preparedAcknowledgement(line);
+  if (made) {
+    acknowledging = playPrepared(made);
+    return;
+  }
+  const prefs = loadVoicePreferences();
+  acknowledging = speak(line, {
+    source: "system",
+    voiceName: prefs.speechVoice || undefined,
+    lang: prefs.language || undefined,
+  });
+}
+
+/**
+ * Hands-free opened: make the lines ahead, with the person's name read first,
+ * so the first message is acknowledged at once. Called by VoiceButton.tsx.
+ */
+export function prepareAcknowledgements(): void {
+  warmAcknowledgements();
+  loadProfile().then(warmAcknowledgements, () => undefined);
+}
+
 /**
  * Says a finished reply out loud, when the owner turned that on. A long reply
  * is summarized by the same small, read-only helper that writes titles; the
@@ -68,7 +113,10 @@ export async function readReplyAloud(input: {
   } finally {
     setPreparing(-1);
   }
-  if (words) await speakWithPreferences(words);
+  if (!words) return;
+  // A reply that came quickly waits for the acknowledgement to end.
+  await acknowledging;
+  await speakWithPreferences(words);
 }
 
 /**

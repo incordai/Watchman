@@ -282,7 +282,8 @@ import {
 import { supportsHarnessLogin } from "../integrations/harness/core/authSupport";
 import { createProxyReviewer } from "../features/sessions/model/proxyReviewer";
 import { usesProxyReview } from "../features/memory/model/proxyReview";
-import { readApprovalAloud, readReplyAloud } from "../features/voice/model/readAloud";
+import { acknowledgeSend, readApprovalAloud, readReplyAloud } from "../features/voice/model/readAloud";
+import { sessionAcknowledgement } from "../features/voice/model/acknowledgements";
 import { IncordCardToasts } from "../features/notifications/ui/IncordCardToasts";
 import { ErrorToasts } from "../features/notifications/ui/ErrorToasts";
 import { WebUnsupportedNotice } from "./web/WebUnsupportedNotice";
@@ -7792,6 +7793,8 @@ function Workspace({
       // Reject before async preparation can make the composer clear its draft.
       if (workspaceNavigation.isSwitching(args[0])) return false;
       const result = submitSession(...args);
+      // Hands-free says it heard, by name, while the agent works.
+      if (result !== false) acknowledgeSend(sessionAcknowledgement(args[3]));
       if (typeof result === "boolean") return result;
       // Deferred errors have already been displayed by submitAfterProjectSync.
       void result.catch(() => undefined);

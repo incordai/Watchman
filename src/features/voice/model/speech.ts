@@ -164,9 +164,17 @@ function audioOutput(): { context: AudioContext; analyser: AnalyserNode } {
 
 /** Plays one WAV to the end, or until `stopSpeaking`. */
 async function play(wav: ArrayBuffer, mine: number): Promise<void> {
-  const { context, analyser } = audioOutput();
+  const { context } = audioOutput();
   if (context.state === "suspended") await context.resume();
   const buffer = await context.decodeAudioData(wav);
+  if (run !== mine) return;
+  await playBuffer(buffer, mine);
+}
+
+/** Plays decoded audio to the end, or until `stopSpeaking`. */
+async function playBuffer(buffer: AudioBuffer, mine: number): Promise<void> {
+  const { context, analyser } = audioOutput();
+  if (context.state === "suspended") await context.resume();
   if (run !== mine) return;
   const source = context.createBufferSource();
   source.buffer = buffer;
@@ -177,6 +185,45 @@ async function play(wav: ArrayBuffer, mine: number): Promise<void> {
     source.start();
   });
   if (playing === source) playing = null;
+}
+
+/**
+ * `text` in the engine's voice, made and decoded now to be played later with
+ * no wait (`playPrepared`): voice/model/acknowledgements.ts keeps the short
+ * lines said when a hands-free message is sent. Rejects when the engine can't
+ * speak or this view has no Web Audio.
+ */
+export async function prepareSpeech(text: string, engineVoice: string): Promise<AudioBuffer> {
+  if (typeof AudioContext === "undefined") throw new Error("no Web Audio here");
+  const { context } = audioOutput();
+  const wav = await synthesize(text, engineVoice);
+  return context.decodeAudioData(wav);
+}
+
+/**
+ * Lets this view play sound from now on. A phone's browser only starts audio
+ * from a tap, so VoiceButton.tsx calls it as hands-free opens.
+ */
+export function unlockSpeech(): void {
+  if (typeof AudioContext === "undefined") return;
+  const { context } = audioOutput();
+  if (context.state === "suspended") void context.resume().catch(() => undefined);
+}
+
+/**
+ * Says audio `prepareSpeech` made, replacing anything being said, as `speak`
+ * does: the hands-free loop stops listening while it plays. Never rejects.
+ */
+export async function playPrepared(buffer: AudioBuffer): Promise<void> {
+  stopSpeaking();
+  const mine = ++run;
+  setSpeaking(true);
+  try {
+    await playBuffer(buffer, mine);
+  } catch {
+    // Nothing to play it on; the reply still comes.
+  }
+  if (run === mine) setSpeaking(false);
 }
 
 /** Stops speaking at once (the user started talking, or pressed stop). */

@@ -1,0 +1,116 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const prepareSpeech = vi.fn();
+vi.mock("./speech", () => ({ prepareSpeech: (...args: unknown[]) => prepareSpeech(...args) }));
+const prefs = { voiceSource: "engine", engineVoice: "af_heart" };
+vi.mock("./voicePreferences", () => ({
+  loadVoicePreferences: () => prefs,
+  subscribeVoicePreferences: () => () => undefined,
+}));
+const profile = { state: { status: "none" } as unknown };
+const profileListeners: (() => void)[] = [];
+vi.mock("../../profile/model/userProfile", () => ({
+  profileSnapshot: () => profile.state,
+  subscribeProfile: (listener: () => void) => {
+    profileListeners.push(listener);
+    return () => undefined;
+  },
+}));
+
+const {
+  acknowledgementLines,
+  firstName,
+  nextAcknowledgement,
+  preparedAcknowledgement,
+  resetAcknowledgementsForTests,
+  sessionAcknowledgement,
+  warmAcknowledgements,
+} = await import("./acknowledgements");
+
+const saved = (name: string) => ({ status: "saved", profile: { name }, line: "" }) as never;
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+beforeEach(() => {
+  resetAcknowledgementsForTests();
+  prepareSpeech.mockReset();
+  prefs.voiceSource = "engine";
+  profile.state = { status: "none" };
+});
+
+describe("what hands-free says as a message is sent", () => {
+  it("uses the first name from the profile, and reads well without one", () => {
+    expect(firstName(saved("  Ravi Kumar "))).toBe("Ravi");
+    expect(firstName({ status: "none" })).toBe("");
+    expect(nextAcknowledgement("answer", "Ravi")).toBe("Okay Ravi, let me find that for you.");
+    expect(nextAcknowledgement("answer", "")).toBe("Sure, give me a moment.");
+    expect(nextAcknowledgement("agent", "Ravi")).toBe("Let me hand this to my agent, Ravi. I'll get back to you with more.");
+    expect(nextAcknowledgement("research", "Ravi")).toBe("Let me do some research for you, Ravi. Give it a little time.");
+  });
+
+  it("takes turns, so the same words don't come every time", () => {
+    const said = [1, 2, 3, 4].map(() => nextAcknowledgement("answer", ""));
+    expect(new Set(said.slice(0, 3)).size).toBe(3);
+    expect(said[3]).toBe(said[0]);
+  });
+
+  it("fits what a coding session was asked", () => {
+    expect(sessionAcknowledgement(undefined)).toBe("agent");
+    expect(sessionAcknowledgement({ research: true })).toBe("research");
+    expect(sessionAcknowledgement({ intent: "plan" })).toBe("plan");
+    expect(sessionAcknowledgement({ intent: "orchestrate", research: true })).toBe("plan");
+  });
+});
+
+describe("the lines made ahead", () => {
+  it("are made once each in the engine's voice, with the name, and played only when ready", async () => {
+    profile.state = saved("Ravi");
+    const audio = {} as AudioBuffer;
+    const finishers: ((buffer: AudioBuffer) => void)[] = [];
+    prepareSpeech.mockImplementation(() => new Promise<AudioBuffer>((resolve) => finishers.push(resolve)));
+    warmAcknowledgements();
+    const lines = acknowledgementLines("Ravi");
+    // Every kind's first line is made before any second one.
+    expect(lines.slice(0, 4)).toEqual([
+      "Okay Ravi, let me find that for you.",
+      "Let me do some research for you, Ravi. Give it a little time.",
+      "Let me hand this to my agent, Ravi. I'll get back to you with more.",
+      "Let me plan that out for you, Ravi.",
+    ]);
+    expect(prepareSpeech).toHaveBeenCalledTimes(lines.length);
+    expect(prepareSpeech).toHaveBeenCalledWith(lines[0], "af_heart");
+    // Still being made: not waited for.
+    expect(preparedAcknowledgement(lines[0]!)).toBeNull();
+    finishers[0]!(audio);
+    await settle();
+    expect(preparedAcknowledgement(lines[0]!)).toBe(audio);
+    // Warming again makes nothing new.
+    warmAcknowledgements();
+    expect(prepareSpeech).toHaveBeenCalledTimes(lines.length);
+  });
+
+  it("follow the name saved in the profile: a new name is made again, never a fixed one", () => {
+    prepareSpeech.mockImplementation(() => new Promise<AudioBuffer>(() => undefined));
+    profile.state = saved("Ravi");
+    warmAcknowledgements();
+    expect(prepareSpeech).toHaveBeenCalledWith("Okay Ravi, let me find that for you.", "af_heart");
+    // The profile is saved with another name: the lines are made again with it.
+    profile.state = saved("Asha Rao");
+    for (const listener of profileListeners) listener();
+    expect(prepareSpeech).toHaveBeenCalledWith("Okay Asha, let me find that for you.", "af_heart");
+    expect(nextAcknowledgement("answer", firstName(profile.state as never))).toBe("Okay Asha, let me find that for you.");
+  });
+
+  it("are tried again after the engine couldn't make them, and not made for the system's voice", async () => {
+    prepareSpeech.mockRejectedValue(new Error("no engine"));
+    warmAcknowledgements();
+    await settle();
+    const first = prepareSpeech.mock.calls.length;
+    warmAcknowledgements();
+    expect(prepareSpeech.mock.calls.length).toBe(first * 2);
+    prepareSpeech.mockClear();
+    prefs.voiceSource = "system";
+    warmAcknowledgements();
+    expect(prepareSpeech).not.toHaveBeenCalled();
+    expect(preparedAcknowledgement("anything")).toBeNull();
+  });
+});
