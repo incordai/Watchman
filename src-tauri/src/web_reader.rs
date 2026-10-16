@@ -12,14 +12,18 @@
 //!
 //! The reader is any headless browser whose command line takes
 //! `fetch <url> --timeout <secs> --eval <script>` and prints the script's
-//! result. Its path comes from `WATCHMAN_WEB_READER`, else the app's local
-//! data folder (`tools/web-reader/web-reader[.exe]`); nothing is looked up by
-//! name on PATH. The browser refuses private and loopback addresses itself;
+//! result. Its path comes from `WATCHMAN_WEB_READER`, else the one shipped
+//! beside Watchman (the Windows installer bundles `web-reader.exe`:
+//! `tauri.engine.windows.conf.json`, staged by `scripts/stage-web-reader.mjs`,
+//! found as `memory_engine::bundled_engine` finds the engine), else the app's
+//! local data folder (`tools/web-reader/web-reader[.exe]`, for a build that
+//! ships none); nothing is looked up by name on PATH. The browser refuses
+//! private and loopback addresses itself;
 //! this module also only ever hands it http(s) URLs, and only its own scripts:
 //! no script crosses IPC.
 
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -68,16 +72,38 @@ pub struct SearchResult {
 }
 
 fn reader_path(app: &AppHandle) -> Option<PathBuf> {
-    if let Some(path) = std::env::var_os(ENV_PATH).map(PathBuf::from) {
-        return path.is_file().then_some(path);
-    }
-    let path = app
+    let install_dir = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf));
+    let tools_dir = app
         .path()
         .app_local_data_dir()
-        .ok()?
-        .join(TOOL_DIR)
-        .join(TOOL_FILE);
-    path.is_file().then_some(path)
+        .ok()
+        .map(|dir| dir.join(TOOL_DIR));
+    pick_reader(
+        std::env::var_os(ENV_PATH).map(PathBuf::from),
+        install_dir.as_deref(),
+        tools_dir.as_deref(),
+    )
+}
+
+/// Which reader runs: the one `WATCHMAN_WEB_READER` names (only that one, when
+/// it is set), else the one shipped beside Watchman, else one put in the app's
+/// data folder by hand. The shipped one comes first so an update's reader is
+/// the one used, not an older copy left in the data folder.
+fn pick_reader(
+    named: Option<PathBuf>,
+    install_dir: Option<&Path>,
+    tools_dir: Option<&Path>,
+) -> Option<PathBuf> {
+    if let Some(path) = named {
+        return path.is_file().then_some(path);
+    }
+    [install_dir, tools_dir]
+        .into_iter()
+        .flatten()
+        .map(|dir| dir.join(TOOL_FILE))
+        .find(|path| path.is_file())
 }
 
 /// Runs the reader on one URL with one of this module's scripts; its stdout.
@@ -341,6 +367,39 @@ pub async fn web_page_text(app: AppHandle, url: String) -> Result<String, String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runs_the_reader_shipped_beside_watchman_before_a_copy_in_the_data_folder() {
+        let root = std::env::temp_dir().join(format!("wm-reader-{}", std::process::id()));
+        let install = root.join("Watchman");
+        let tools = root.join("data").join(TOOL_DIR);
+        std::fs::create_dir_all(&install).unwrap();
+        std::fs::create_dir_all(&tools).unwrap();
+        std::fs::write(tools.join(TOOL_FILE), b"old copy").unwrap();
+        // Only the data folder's copy: a build that ships none still finds it.
+        assert_eq!(
+            pick_reader(None, Some(&install), Some(&tools)),
+            Some(tools.join(TOOL_FILE))
+        );
+        // The installer shipped one: it is the one run.
+        std::fs::write(install.join(TOOL_FILE), b"shipped").unwrap();
+        assert_eq!(
+            pick_reader(None, Some(&install), Some(&tools)),
+            Some(install.join(TOOL_FILE))
+        );
+        // WATCHMAN_WEB_READER names the only reader to run, even a missing one.
+        let named = root.join("elsewhere.exe");
+        assert_eq!(
+            pick_reader(Some(named.clone()), Some(&install), Some(&tools)),
+            None
+        );
+        std::fs::write(&named, b"named").unwrap();
+        assert_eq!(
+            pick_reader(Some(named.clone()), Some(&install), Some(&tools)),
+            Some(named)
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn follows_the_search_pages_own_redirects_to_the_real_address() {
