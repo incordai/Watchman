@@ -98,11 +98,23 @@ export async function saveTurns(convId: string, turns: SavedTurn[], scope: Memor
   await chatCall(ENGINE_API.memory.messagesBatch, { json: body });
 }
 
-export type MemoryHit = { convId: string; role: string; content: string; score: number };
+export type MemoryHit = {
+  convId: string;
+  role: string;
+  content: string;
+  score: number;
+  /** The memory topics the engine filed the hit under, when it says (`topic_ids` on a search hit). */
+  topicIds?: string[];
+  /** The project it was found in, by id; none for the user's own chat. */
+  space?: string;
+};
 
 const RECALL_HITS = 6;
 
 const score = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : 0);
+
+const topicIdsOf = (value: unknown): string[] =>
+  list(value).filter((id): id is string => typeof id === "string" && /^t-[0-9a-f]{24}$/.test(id));
 
 /**
  * What was said in one part of memory that bears on this message: the user's
@@ -124,6 +136,7 @@ export async function recallChatMemory(
           role: "",
           content: typeof h.text === "string" ? h.text : "",
           score: score(h.score),
+          topicIds: topicIdsOf(h.topic_ids),
         };
       })
       .filter((m) => m.content);
@@ -140,6 +153,8 @@ export async function recallChatMemory(
         role: typeof m.role === "string" ? m.role : "",
         content: typeof m.content === "string" ? m.content : "",
         score: score(m.score),
+        topicIds: topicIdsOf(m.topic_ids),
+        space: scope.space,
       };
     })
     .filter((m) => m.content);

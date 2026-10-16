@@ -1,6 +1,7 @@
 import { ENGINE_API } from "../../../config/engineApi";
 import { saveTurns, type SavedTurn } from "../../chat/model/chatMemory";
 import { fetchEngine, list, record } from "../../memory/model/memoryEngine";
+import { EngineAnswered, readTopics, sessionTopicId, topicIdsLine } from "../../memory/model/topicMemory";
 import { OrchEngineError, orchEngine } from "../../orchestration/engine/orchEngine";
 import { registerEngineProject } from "../../projects/model/engineProjects";
 import { looksLikeProject } from "../../projects/model/recents";
@@ -39,16 +40,6 @@ import { linkMemorySession, type Session, type SessionMemoryLink } from "./sessi
  * and /plan) and `researchMemory.ts` (research).
  */
 
-/** Items read per store of a linked topic (the engine's newest first). */
-const TOPIC_ITEMS = 6;
-/** Lines shown per linked topic, over all its stores, and their length. */
-const TOPIC_LINES = 8;
-const TOPIC_LINE_CHARS = 300;
-/**
- * Characters of linked topics read out in full. Past it a topic is named by
- * its id only: the agent reads it itself (the memory tools' `topic_get`).
- */
-const TOPICS_CHARS = 12_000;
 /** The engine sessions whose own topics are read: the newest. */
 const SESSION_TOPICS = 3;
 const FACTS_SHOWN = 20;
@@ -72,78 +63,18 @@ export type SessionMemory = {
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-class EngineAnswered extends Error {
-  constructor(readonly status: number) {
-    super(`memory engine answered ${status}`);
-  }
-}
-
 async function engineJson(path: string): Promise<Record<string, unknown>> {
   const response = await fetchEngine(path);
   if (!response.ok) throw new EngineAnswered(response.status);
   return record(await response.json());
 }
 
-/** A turn the engine kept only as a code count says nothing to read. */
-const OMITTED_CODE = /^\[code omitted: \d+ lines?\]$/;
-
-type TopicRead = { id: string; label: string; lines: string[] };
-
 /**
- * One topic as the engine reads it (`GET /v1/memory/topics/{id}`, engine
- * topics_api.rs get_topic, answering `{project, topic: {topic, stores,
- * missing}, code_index}`): its label and its newest linked items, each by the
- * store it lives in. Null when the project has no such topic and `missingIsNone`.
- */
-async function readTopic(id: string, cwd: string, missingIsNone = false): Promise<TopicRead | null> {
-  let body: Record<string, unknown>;
-  try {
-    body = await engineJson(ENGINE_API.memory.topic(id, cwd, TOPIC_ITEMS));
-  } catch (error) {
-    if (missingIsNone && error instanceof EngineAnswered && error.status === 404) return null;
-    throw error;
-  }
-  const view = record(body.topic);
-  const topic = record(view.topic);
-  const label = typeof topic.label === "string" && topic.label.trim() ? topic.label.trim() : id;
-  const lines: string[] = [];
-  for (const [store, raw] of Object.entries(record(view.stores))) {
-    for (const item of list(record(raw).items).slice(0, TOPIC_ITEMS)) {
-      const line = record(item).line;
-      const text = typeof line === "string" ? line.replace(/\s+/g, " ").trim() : "";
-      if (text && !OMITTED_CODE.test(text)) lines.push(`  - [${store}] ${text.slice(0, TOPIC_LINE_CHARS)}`);
-    }
-  }
-  return { id, label, lines: lines.slice(0, TOPIC_LINES) };
-}
-
-/**
- * The topic the engine keeps for one of its sessions: every turn, lesson,
- * handoff and run record of that session joins it (engine
- * session_topics.rs). Its id is the digest of `session <id>`, the same on
- * every node (engine topics.rs topic_id_for): `t-` and the first 24 hex
- * digits of SHA-256 over `topic\0` and the label, its whitespace collapsed
- * and lower-cased.
- */
-export async function sessionTopicId(sessionId: string): Promise<string> {
-  const label = `session ${sessionId}`.split(/\s+/).filter(Boolean).join(" ").toLowerCase();
-  const bytes = new TextEncoder().encode(`topic\0${label}`);
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-  const hex = Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
-  return `t-${hex.slice(0, 24)}`;
-}
-
-/** The topics of a link's newest engine sessions, newest first. */
-async function sessionTopicIds(link: SessionMemoryLink): Promise<string[]> {
-  return Promise.all(link.sessions.slice(-SESSION_TOPICS).reverse().map(sessionTopicId));
-}
-
-/**
- * The topics a session's work is linked to, read: its sessions' own topics
- * and the subject topics its link names, those in `skip` (already in the
- * planner memory) left out of the reading. A session topic the engine has not
- * made yet (no turn of it labelled) is none; any other topic that can't be
- * read is named in `problems`. Read in full within a budget, then by id only.
+ * The topics a session's work is linked to, read (`topicMemory.ts`): its
+ * newest engine sessions' own topics, newest first, then the subject topics
+ * its link names, those in `skip` (already in the planner memory) named but
+ * not read. A session topic the engine has not made yet (no turn of it
+ * labelled) is none; any other topic that can't be read is in `problems`.
  */
 async function linkedTopics(
   link: SessionMemoryLink,
@@ -151,34 +82,12 @@ async function linkedTopics(
   skip: string[],
   problems: string[],
 ): Promise<{ ids: string[]; sections: string[] }> {
-  const ownTopics = await sessionTopicIds(link);
-  const wanted = [...new Set([...ownTopics, ...link.topics])];
-  const reads = await Promise.all(
-    wanted.map((id) =>
-      skip.includes(id)
-        ? Promise.resolve<TopicRead | null>({ id, label: id, lines: [] })
-        : readTopic(id, cwd, ownTopics.includes(id)).catch((error: unknown) => {
-            problems.push(`topic ${id}: ${messageOf(error)}`);
-            return null;
-          }),
-    ),
-  );
-  const ids: string[] = [];
-  const sections: string[] = [];
-  let used = 0;
-  for (const topic of reads) {
-    if (!topic) continue;
-    ids.push(topic.id);
-    if (skip.includes(topic.id)) continue;
-    const section = `- ${topic.label} (${topic.id})${topic.lines.length ? `\n${topic.lines.join("\n")}` : ""}`;
-    if (used + section.length > TOPICS_CHARS) {
-      sections.push(`- ${topic.label} (${topic.id}): not read out here; read it with the memory tools`);
-      continue;
-    }
-    used += section.length;
-    sections.push(section);
-  }
-  return { ids, sections };
+  const own = await Promise.all(link.sessions.slice(-SESSION_TOPICS).reverse().map(sessionTopicId));
+  const wanted = [
+    ...own.map((id) => ({ id, missingIsNone: true })),
+    ...link.topics.filter((id) => !own.includes(id)).map((id) => ({ id, missingIsNone: false })),
+  ];
+  return readTopics(wanted, { cwd }, skip, problems);
 }
 
 async function factsSection(cwd: string): Promise<string> {
@@ -308,7 +217,7 @@ export async function sessionMemory(
   ]);
   const recordLines = records.filter(Boolean);
   const text = [
-    topicIdsLine(topicsRead.ids),
+    topicIdsLine(SESSION_TOPIC_IDS, topicsRead.ids),
     context.text.trim(),
     topicsRead.sections.length ? `## Topics this session is linked to\n${topicsRead.sections.join("\n")}` : "",
     recordLines.length
@@ -351,10 +260,8 @@ export function planMemoryLink(
   };
 }
 
-/** The session's topic ids by name, so the agent can read any of them itself. */
-function topicIdsLine(topics: string[]): string {
-  return topics.length ? `## This session's topic ids\n${topics.join(", ")}` : "";
-}
+/** Where the session's topic ids are named, so the agent can read any of them itself. */
+const SESSION_TOPIC_IDS = "This session's topic ids";
 
 /**
  * The link a session started from another one begins with: the same project,
@@ -388,7 +295,7 @@ export async function linkedTopicsMemory(
   if (!link || (!link.topics.length && !link.sessions.length)) return { text: "", problems };
   const { ids, sections } = await linkedTopics(link, cwd, [], problems);
   const text = [
-    topicIdsLine(ids),
+    topicIdsLine(SESSION_TOPIC_IDS, ids),
     sections.length ? `## Topics this work is linked to\n${sections.join("\n")}` : "",
   ]
     .filter(Boolean)

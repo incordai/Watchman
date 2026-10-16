@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { CHAT_ID_PREFIX, saveRequest } from "./chatMemory";
 import { dayLabel, groupByDay } from "./chatDays";
-import { buildChatPrompt, memoryContext, recentHistory } from "./chatPrompt";
+import { buildChatPrompt, recentHistory } from "./chatPrompt";
 import {
   addWorkspace,
   initialState,
@@ -136,27 +136,20 @@ describe("chat prompt", () => {
     expect(recentHistory(history, 10_000)).toHaveLength(3);
   });
 
-  it("uses memory from other chats only — this chat's turns are already in the history", () => {
-    const lines = memoryContext(
-      [
-        { convId: "wchat-now", role: "user", content: "same chat" },
-        { convId: "wchat-old", role: "assistant", content: "the  answer\nwas 42" },
-      ],
-      "wchat-now",
-    );
-    expect(lines).toEqual(["- (assistant) the answer was 42"]);
-  });
-
-  it("puts memory, the conversation and the new message in order", () => {
+  it("puts this chat's topic, memory by topic, the conversation and the new message in order", () => {
     const prompt = buildChatPrompt({
       history: [msg("1", "user", "hi"), msg("2", "assistant", "hello")],
       message: "and now?",
-      memory: ["- (user) likes tea"],
+      memory: ["- Topic t-0123456789abcdef01234567:", "  - (user) likes tea"],
+      topic: "t-89abcdef0123456789abcdef",
     });
+    const topicAt = prompt.indexOf("kept in the user's memory under topic t-89abcdef0123456789abcdef");
     const memoryAt = prompt.indexOf("likes tea");
     const historyAt = prompt.indexOf("Assistant: hello");
     const messageAt = prompt.indexOf("User: and now?");
-    expect(memoryAt).toBeGreaterThan(0);
+    expect(topicAt).toBeGreaterThan(0);
+    expect(memoryAt).toBeGreaterThan(topicAt);
+    expect(prompt).toContain("by memory topic");
     expect(historyAt).toBeGreaterThan(memoryAt);
     expect(messageAt).toBeGreaterThan(historyAt);
   });

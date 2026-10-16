@@ -21,7 +21,9 @@ import {
   saveTurns,
   type MemoryChat,
 } from "../model/chatMemory";
-import { buildChatPrompt, memoryContext, recentHistory } from "../model/chatPrompt";
+import { buildChatPrompt, recentHistory } from "../model/chatPrompt";
+import { chatTopicMemory } from "../model/chatTopics";
+import { sessionTopicId } from "../../memory/model/topicMemory";
 import { chatWorkspaceDir } from "../model/chatWorkspace";
 import { findingsBlock, research, researchStatus, type ResearchProgress } from "../model/research";
 import { InteractiveMenuItem, ResearchChip, ResearchMenuItem, ResearchStatus } from "./ChatResearch";
@@ -319,7 +321,9 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
       );
 
     void (async () => {
-      // What past chats remember, if the engine answers quickly; otherwise answer without it.
+      // This chat's memory topic, and what past chats remember by topic, if
+      // the engine answers quickly; otherwise answer with the topic alone.
+      const topic = await sessionTopicId(chatId);
       let memory: string[] = [];
       const recallTimer = new AbortController();
       const timer = window.setTimeout(() => recallTimer.abort(), RECALL_TIMEOUT_MS);
@@ -328,7 +332,7 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
           scope.recall.length === 1
             ? await recallChatMemory(text, recallTimer.signal, scope.recall[0])
             : await recallAcross(text, scope.recall, recallTimer.signal);
-        memory = memoryContext(hits, chatId);
+        memory = (await chatTopicMemory(hits, chatId)).lines;
       } catch {
         setNotice("Memory recall didn't answer in time, so this reply doesn't draw on past chats.");
       } finally {
@@ -409,7 +413,7 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
             parts.push(modelPart(`Answer · ${answerer}`, answerMetrics));
           }
         };
-        const prompt = { history, message: text, memory, instructions: scope.instructions, format };
+        const prompt = { history, message: text, memory, topic, instructions: scope.instructions, format };
         // A plain reply may search the web itself, on this machine; Research plans its own searches.
         const webTool = !withResearch && reader !== undefined;
         let said = await ask(

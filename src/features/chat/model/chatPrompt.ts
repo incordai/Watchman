@@ -1,16 +1,14 @@
-import type { MemoryHit } from "./chatMemory";
 import type { ChatMessage } from "./chatStore";
 
 /*
  * The one prompt a reply is made from. The model runs isolated (no session
- * of its own, no hooks), so everything it should know is in here: the
- * conversation so far and what past chats remember.
+ * of its own, no hooks), so everything it should know is in here: this
+ * chat's memory topic, what past chats remember by topic (`chatTopics.ts`)
+ * and the conversation in progress.
  */
 
 /** How much of the conversation goes back to the model, newest kept first. */
 export const HISTORY_CHARS = 24_000;
-/** How much remembered context rides along. */
-export const MEMORY_CHARS = 4_000;
 
 const PREAMBLE =
   "You are a helpful, knowledgeable assistant in the Watchman chat window. " +
@@ -33,25 +31,13 @@ export function recentHistory(messages: ChatMessage[], budget = HISTORY_CHARS): 
   return kept;
 }
 
-/** Remembered turns from OTHER chats (this chat's own turns are already in the history). */
-export function memoryContext(hits: MemoryHit[], currentChatId: string, budget = MEMORY_CHARS): string[] {
-  const lines: string[] = [];
-  let used = 0;
-  for (const hit of hits) {
-    if (hit.convId === currentChatId) continue;
-    const text = hit.content.replace(/\s+/g, " ").trim().slice(0, 700);
-    if (!text) continue;
-    used += text.length;
-    if (used > budget) break;
-    lines.push(`- (${hit.role || "note"}) ${text}`);
-  }
-  return lines;
-}
-
 export function buildChatPrompt(opts: {
   history: ChatMessage[];
   message: string;
+  /** What earlier chats hold, grouped by memory topic (`chatTopics.ts` chatTopicMemory). */
   memory: string[];
+  /** This chat's own memory topic, which every turn of it is kept under. */
+  topic?: string;
   /** An agent's own instructions: who is answering and how. */
   instructions?: string;
   /** Research mode: what the research workers found on the web for this message. */
@@ -69,9 +55,12 @@ export function buildChatPrompt(opts: {
   if (opts.instructions?.trim()) {
     parts.push(`Your instructions for this conversation:\n${opts.instructions.trim()}`);
   }
+  if (opts.topic) {
+    parts.push(`This conversation is kept in the user's memory under topic ${opts.topic}.`);
+  }
   if (opts.memory.length) {
     parts.push(
-      "Things from the user's earlier chats that may be relevant (use them only if they help):\n" +
+      "Things from the user's earlier chats that may be relevant, by memory topic (use them only if they help):\n" +
         opts.memory.join("\n"),
     );
   }

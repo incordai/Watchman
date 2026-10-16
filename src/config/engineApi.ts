@@ -100,6 +100,9 @@ export const ENGINE_API = {
     /** Everything linked to one topic, across memory, beliefs, sessions, watchman and code. */
     topic: (id: string, cwd: string, limit: number) =>
       `/v1/memory/topics/${enc(id)}?cwd=${enc(cwd)}&limit=${limit}`,
+    /** The same, in a project named by its id (an agent's, company's or department's space). */
+    topicInProject: (id: string, project: string, limit: number) =>
+      `/v1/memory/topics/${enc(id)}?project=${enc(project)}&limit=${limit}`,
     /** → { project, facts: [{ kind, line, … }] } — how to build, run, test and deploy the project. */
     projectFacts: (cwd: string) => `/v1/memory/project/facts?cwd=${enc(cwd)}`,
     /**
