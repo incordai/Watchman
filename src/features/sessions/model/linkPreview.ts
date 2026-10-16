@@ -135,6 +135,42 @@ function count(value: string, character: string): number {
   return value.split(character).length - 1;
 }
 
+/** A web address's site (`https://host`), or null for anything that is not a plain http(s) address. */
+export function siteOf(url: string): string | null {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+/** Icons by site: one read per site, however many of its links a reply has. */
+const siteIcons = new Map<string, Promise<string | null>>();
+
+/**
+ * A site's icon as a data URL, read from its home page by `fetch_link_preview`
+ * (src-tauri/src/link_preview.rs: the page's own icon, else /favicon.ico; private
+ * addresses refused). Null when the site has none, or off the desktop app. A site
+ * without an icon is remembered; one that could not be reached is asked again
+ * next time, as `fetchLinkPreviewMetadata` does. Shown beside every web link in
+ * a reply by AgentMarkdown.tsx `MarkdownLink`.
+ */
+export function siteIcon(site: string): Promise<string | null> {
+  const known = siteIcons.get(site);
+  if (known) return known;
+  const pending = fetchLinkPreviewMetadata(`${site}/`).then(
+    (metadata) => metadata.faviconDataUrl,
+    () => {
+      siteIcons.delete(site);
+      return null;
+    },
+  );
+  siteIcons.set(site, pending);
+  return pending;
+}
+
 export function fetchLinkPreviewMetadata(
   url: string,
 ): Promise<LinkPreviewMetadata> {

@@ -47,6 +47,8 @@ import { INBOX_MEDIA_PREFIXES, isInboxMediaUrl } from "../../inbox/model/inboxMe
 import { isNoteImagePath } from "../../notes";
 import { IS_MAC, IS_WIN } from "../../../platform/tauri/platform";
 import { InboxMedia } from "../../inbox/ui/InboxMedia";
+import { Globe } from "../../../shared/ui/icons";
+import { siteIcon, siteOf } from "../model/linkPreview";
 import { rehypeHardBreaks } from "./hardBreaks";
 import { rehypeWordFade, usePacedText, useWordFading } from "./wordFade";
 
@@ -222,6 +224,39 @@ function highlightLanguageFor(language: string): string {
   return PLAINTEXT_FENCE_LANGUAGES.has(language.toLowerCase()) ? "js" : language;
 }
 
+/**
+ * A website link's icon (linkPreview.ts `siteIcon`), so a reply's sources show
+ * where they lead; a globe while it loads, and for a site without one.
+ */
+function SiteIcon({ site }: { site: string }) {
+  const [icon, setIcon] = useState<string | null>(null);
+  const [broken, setBroken] = useState(false);
+  useEffect(() => {
+    let live = true;
+    setIcon(null);
+    setBroken(false);
+    void siteIcon(site).then((found) => {
+      if (live) setIcon(found);
+    });
+    return () => {
+      live = false;
+    };
+  }, [site]);
+  return (
+    <span
+      aria-hidden
+      data-site-icon={site}
+      className="mr-1 inline-flex size-4 items-center justify-center overflow-hidden rounded align-[-0.2em] text-content/50"
+    >
+      {icon && !broken ? (
+        <img src={icon} alt="" draggable={false} className="size-3.5 object-contain" onError={() => setBroken(true)} />
+      ) : (
+        <Globe className="size-3.5" />
+      )}
+    </span>
+  );
+}
+
 type MarkdownLinkProps = ComponentProps<"a"> & { node?: unknown };
 
 function MarkdownLink({
@@ -241,6 +276,8 @@ function MarkdownLink({
   if (allowRemoteMedia && href && isInboxMediaUrl(href)) {
     return <InboxMedia src={href} alt={label} />;
   }
+  // Every website link shows its site's icon; a link to a file in the project does not.
+  const site = !file && href ? siteOf(href) : null;
 
   return (
     <a
@@ -269,6 +306,7 @@ function MarkdownLink({
         onFileContextMenu(event, file.path, file.navigation);
       }}
     >
+      {site ? <SiteIcon site={site} /> : null}
       {children}
     </a>
   );
