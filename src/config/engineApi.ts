@@ -200,6 +200,10 @@ export const ENGINE_API = {
         : "/v1/owner/proxy",
     key: "/v1/owner/key",
     channel: "/v1/owner/channel",
+    /** The console's settings, with the engine's Web Push key (`vapid_public`). */
+    meta: "/v1/owner/meta",
+    /** Records a device's push subscription (`PushSubscription.toJSON()`), so decisions buzz it. */
+    subscribe: "/v1/owner/subscribe",
     /**
      * Server-sent events of the engine's notification bus (`notify.rs`), event
      * `notification`: guard_pending, proxy_reply, job_failure, model_failover,

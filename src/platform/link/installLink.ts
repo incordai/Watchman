@@ -3,6 +3,7 @@ import { createBridge } from "../web/bridge";
 import { leaveSignInMessage, takeSignInMessage } from "../web/deviceToken";
 import { holdSignIn, reportUnsupported, requestSignIn } from "../web/mode";
 import { deviceName, pairedPhone } from "./linkBoot";
+import { LinkLiveness, NOT_ANSWERING, type Liveness } from "./linkLiveness";
 import { LinkSocket } from "./linkSocket";
 import { indexedDbStorage, memoryStorage, type LinkStorage } from "./linkStore";
 import { pairPhone, phoneSocketUrl, type PairedPhone } from "./pairing";
@@ -38,7 +39,7 @@ function statusStrip() {
   return show;
 }
 
-function describe(state: LinkState, engine: string): string | null {
+function describe(state: LinkState, engine: string, liveness: Liveness): string | null {
   switch (state.kind) {
     case "connecting":
       return "Connecting to your computer…";
@@ -48,7 +49,11 @@ function describe(state: LinkState, engine: string): string | null {
       return state.reason;
     case "ready": {
       const mine = state.engines.find((e) => e.id === engine);
-      return mine && !mine.online ? `${mine.name} is offline. Watchman reconnects when it's back.` : null;
+      if (mine && !mine.online) return `${mine.name} is offline. Watchman reconnects when it's back.`;
+      // The relay still counts it as connected; asking it says otherwise sooner (`linkLiveness.ts`).
+      if (liveness === "unreachable") return NOT_ANSWERING;
+      if (liveness === "watchman-closed") return "Watchman isn't running on your computer. Open it there and this reconnects.";
+      return null;
     }
   }
 }
@@ -66,9 +71,23 @@ export function installLink(globals: { __TAURI_INTERNALS__?: unknown; __TAURI_EV
       // The browser's WebSocket, typed as the client needs it (as `web/install.ts` does).
       connect: (url) => new WebSocket(url) as unknown as SocketLike,
     });
+    const liveness = new LinkLiveness({
+      relay: client,
+      onChange: (status) => show(describe(client.current, phone.engine, status)),
+    });
+    liveness.start();
+    // Back on screen: ask at once, instead of on the next tick (a phone pauses the page while hidden).
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") void liveness.check();
+    });
+    client.onChannel((channel) => {
+      // A fresh session: find out straight away whether the computer is behind it.
+      if (channel) void liveness.check();
+    });
     client.onState((state) => {
-      show(describe(state, phone.engine));
+      show(describe(state, phone.engine, liveness.current));
       if (state.kind === "signed-out") {
+        liveness.stop();
         // Pair again from the start: this pairing is no use any more.
         void kept.clear().finally(() => {
           leaveSignInMessage(state.reason);

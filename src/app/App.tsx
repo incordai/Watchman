@@ -286,6 +286,7 @@ import { readApprovalAloud, readReplyAloud } from "../features/voice/model/readA
 import { IncordCardToasts } from "../features/notifications/ui/IncordCardToasts";
 import { ErrorToasts } from "../features/notifications/ui/ErrorToasts";
 import { WebUnsupportedNotice } from "./web/WebUnsupportedNotice";
+import { PhoneSetup } from "./web/PhoneSetup";
 import { isWebClient } from "../platform/web/mode";
 import { unlessServing } from "../platform/tauri/serving";
 import { newWorkspaceSession } from "./model/newWorkspaceSession";
@@ -12144,6 +12145,7 @@ function Workspace({
           <IncordCardToasts />
           <ErrorToasts />
           <WebUnsupportedNotice />
+          <PhoneSetup />
           <ReminderNotices
             reminders={sessionReminders.due}
             error={sessionReminders.error}

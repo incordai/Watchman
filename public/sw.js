@@ -4,8 +4,10 @@
 // app (`--mode phone-link`, under its own base): paths here are relative.
 //
 // It keeps nothing: the app is no use without the computer it talks to, and
-// a kept copy would outlive the next update. It only answers a page load the
-// network can't, with a page that says so. The WebSocket (`platform/web/bridge.ts`)
+// a kept copy would outlive the next update. It answers a page load the
+// network can't, with a page that says so, and shows the engine's Web Push
+// notifications (decision cards, crew messages) on a phone that subscribed in
+// `src/platform/web/phonePermissions.ts`. The WebSocket (`platform/web/bridge.ts`)
 // never passes through a service worker.
 
 const OFFLINE_PAGE = `<!doctype html>
@@ -42,6 +44,45 @@ self.addEventListener("install", () => {
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(self.clients.claim());
+});
+
+// The engine's push (incord-memory-service `owner_web.rs` push_payload, and the
+// crew message in `api/owner_feed.rs`): {title, body, source, tag?}. A decision
+// card carries no card text on purpose; its title says what kind it is. A push
+// must always show something, so one that can't be read still says Watchman.
+self.addEventListener("push", (event) => {
+  let data = {};
+  try {
+    data = event.data ? event.data.json() : {};
+  } catch {
+    data = {};
+  }
+  const title = typeof data.title === "string" && data.title ? data.title : "Watchman";
+  const body = typeof data.body === "string" && data.body ? data.body : "Open Watchman to see what needs you.";
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body,
+      tag: typeof data.tag === "string" && data.tag ? data.tag : "watchman-decision",
+      renotify: true,
+      icon: "icon-192.png",
+      badge: "icon-192.png",
+      data: { url: self.registration.scope },
+    }),
+  );
+});
+
+// A tap opens the app, or brings the open one forward.
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const url = (event.notification.data && event.notification.data.url) || self.registration.scope;
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((windows) => {
+      for (const client of windows) {
+        if (client.url.startsWith(self.registration.scope) && "focus" in client) return client.focus();
+      }
+      return self.clients.openWindow(url);
+    }),
+  );
 });
 
 self.addEventListener("fetch", (event) => {

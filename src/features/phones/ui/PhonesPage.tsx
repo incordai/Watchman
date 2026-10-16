@@ -17,6 +17,8 @@ import {
   type PhoneAccessStatus,
 } from "../model/phoneAccess";
 import { CloudBoxCard } from "./CloudBoxCard";
+import { PhonePermissionRows } from "../../../app/web/PhoneSetup";
+import { isWebClient } from "../../../platform/web/mode";
 import { PhoneLinkCard } from "./PhoneLinkCard";
 
 /**
@@ -30,11 +32,27 @@ import { PhoneLinkCard } from "./PhoneLinkCard";
 export function PhonesPage() {
   return (
     <div className="flex flex-col gap-8">
+      {isWebClient() ? <ThisPhoneCard /> : null}
       <PhoneLinkCard />
       <CloudBoxCard />
       <PhoneAccessCard />
       <DevicesCard />
     </div>
+  );
+}
+
+/** On the phone app: what this phone allows Watchman (`app/web/PhoneSetup.tsx`). */
+function ThisPhoneCard() {
+  return (
+    <section>
+      <h2 className="text-[13px] font-semibold text-content">This phone</h2>
+      <p className="mt-1 text-[12px] leading-relaxed text-content/45">
+        Notifications, the microphone and the camera, each allowed from its own button.
+      </p>
+      <div className="mt-2.5 rounded-xl border border-content/10 bg-content/3 px-4">
+        <PhonePermissionRows />
+      </div>
+    </section>
   );
 }
 

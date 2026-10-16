@@ -204,6 +204,23 @@ export class RelayClient {
     this.socket?.close(1000, "closed");
   }
 
+  /**
+   * Drops the relay socket and dials again at once, as a dead link does after
+   * 90 s of silence. Called by `linkLiveness.ts` when the computer stops
+   * answering: a phone back from sleep can hold a socket that is no longer
+   * there, and waiting out the ping would leave it looking connected.
+   */
+  restart(reason: string): void {
+    if (this.stopped || this.state.kind === "signed-out" || !this.socket) return;
+    this.attempt = 0;
+    this.socket.close(4000, reason);
+  }
+
+  /** Fails what the open session is waiting on: its computer stopped answering. */
+  failPending(reason: string): void {
+    this.channel?.fail(reason);
+  }
+
   private setState(next: LinkState) {
     this.state = next;
     for (const listener of this.stateListeners) listener(next);
