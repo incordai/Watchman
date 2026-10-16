@@ -196,6 +196,13 @@ export const ENGINE_API = {
     /** Server-sent events; an open stream counts as a watching console. */
     stream: "/v1/owner/stream",
     proxy: "/v1/owner/proxy",
+    /**
+     * The team's chat ("crew" in the engine, owner_feed.rs get/post_owner_team):
+     * GET → `{messages: [{id, at (s), by, node, text}]}`, oldest first, the last
+     * 200; POST `{text}` (≤ 2000 chars) says it to every teammate over P2P. A
+     * new message is the stream's `team` event.
+     */
+    team: "/v1/owner/team",
     /** Saving the proxy config, naming each brief (or "rules") deliberately removed. */
     proxySave: (removing: readonly string[]) =>
       removing.length

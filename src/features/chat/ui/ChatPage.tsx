@@ -62,6 +62,7 @@ import {
   type ChatThread,
 } from "../model/chatStore";
 import { ProxyChat } from "../../automations/ui/builtin/ConsoleChat";
+import { TeamChat } from "./TeamChat";
 import { clearError, reasonText, reportError } from "../../notifications/model/errorNotices";
 import { readReplyAloud } from "../../voice/model/readAloud";
 import type { ChatTarget } from "../model/chatTarget";
@@ -600,9 +601,23 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
         </section>
       ) : null}
 
-      {/* Hidden, not unmounted, while the proxy is shown: a reply still streaming keeps going, and the chat is where it was on the way back. */}
+      {scope.chatWindow && target?.kind === "team" ? (
+        <section className="flex min-h-0 min-w-0 flex-1 flex-col" aria-label="Conversation with your team">
+          <TeamChat
+            harness={harness}
+            model={model}
+            modelSettings={state.modelSettings}
+            onModelChange={pickModel}
+            onModelSettingsChange={(settings) => reportStorage(commit((s) => ({ ...s, modelSettings: settings })))}
+            plusMenu={plusMenu}
+            plusChip={plusChip}
+          />
+        </section>
+      ) : null}
+
+      {/* Hidden, not unmounted, while the proxy or the team is shown: a reply still streaming keeps going, and the chat is where it was on the way back. */}
       <section
-        className={`min-h-0 min-w-0 flex-1 flex-col ${scope.chatWindow && target?.kind === "proxy" ? "hidden" : "flex"}`}
+        className={`min-h-0 min-w-0 flex-1 flex-col ${scope.chatWindow && target ? "hidden" : "flex"}`}
         aria-label="Conversation"
       >
         <div className="min-h-0 flex-1">

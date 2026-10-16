@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { LAYER } from "../../../shared/lib/layers";
-import { Check, ChevronRight, LoaderCircle, Lock, MessageSquare, X } from "../../../shared/ui/icons";
+import { Check, ChevronRight, LoaderCircle, Lock, MessageSquare, Users, X } from "../../../shared/ui/icons";
 import { Popover } from "../../../shared/ui/Popover";
 import { projectLabel } from "../../automations/ui/builtin/ProxyEditor";
 import { fetchProxyConfig } from "../../memory/model/proxy";
@@ -66,6 +66,20 @@ export function ChatTargetMenu({
           <span className="block truncate text-[11px] leading-4 text-content/45">A plain chat, kept in chat memory</span>
         </span>
         {target === null ? <Check className="mt-0.5 size-3.5 shrink-0 text-accent" /> : null}
+      </button>
+      <button
+        type="button"
+        onMouseDown={(e) => e.preventDefault()}
+        onMouseEnter={() => setFlyout(false)}
+        onClick={() => choose({ kind: "team" })}
+        className={ROW}
+      >
+        <Users className="mt-0.5 size-4 shrink-0 text-sky-300/80" />
+        <span className="min-w-0 flex-1">
+          <span className="block text-[13px]">Team</span>
+          <span className="block truncate text-[11px] leading-4 text-content/45">Your teammates, peer to peer</span>
+        </span>
+        {target?.kind === "team" ? <Check className="mt-0.5 size-3.5 shrink-0 text-accent" /> : null}
       </button>
       <button
         ref={proxyRow}
@@ -139,20 +153,23 @@ export function ChatTargetMenu({
 /** Beside the +: who this box is talking to, when it is not the assistant. */
 export function ChatTargetChip({ target, onClear }: { target: ChatTarget; onClear: () => void }) {
   if (!target) return null;
+  const team = target.kind === "team";
   return (
     <span
-      title={target.project}
-      className="inline-flex h-6 min-w-0 max-w-56 shrink items-center gap-1.5 rounded-md bg-amber-300/10 pl-2 pr-1 text-[11.5px] text-amber-200/85"
+      title={team ? "Team chat" : target.project}
+      className={`inline-flex h-6 min-w-0 max-w-56 shrink items-center gap-1.5 rounded-md pl-2 pr-1 text-[11.5px] ${
+        team ? "bg-sky-300/10 text-sky-200/85" : "bg-amber-300/10 text-amber-200/85"
+      }`}
     >
-      <Lock className="size-3 shrink-0" />
-      <span className="min-w-0 truncate">Proxy · {projectLabel(target.project)}</span>
+      {team ? <Users className="size-3 shrink-0" /> : <Lock className="size-3 shrink-0" />}
+      <span className="min-w-0 truncate">{team ? "Team" : `Proxy · ${projectLabel(target.project)}`}</span>
       <button
         type="button"
         aria-label="Back to the assistant"
         title="Back to the assistant"
         onMouseDown={(e) => e.preventDefault()}
         onClick={onClear}
-        className="grid size-4 shrink-0 place-items-center rounded hover:bg-amber-300/15"
+        className={`grid size-4 shrink-0 place-items-center rounded ${team ? "hover:bg-sky-300/15" : "hover:bg-amber-300/15"}`}
       >
         <X className="size-3" />
       </button>
