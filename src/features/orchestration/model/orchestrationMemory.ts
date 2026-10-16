@@ -23,13 +23,25 @@ import { OrchEngineError, orchEngine } from "../engine/orchEngine";
  * nothing for it and nothing was read. One plain reason in place of an empty
  * block.
  */
-export type ProjectMemory = { text: string; problems: string[]; notInProject: boolean };
+export type ProjectMemory = {
+  text: string;
+  problems: string[];
+  notInProject: boolean;
+  /**
+   * The project the memory was read under and the request's topics, when it
+   * was read: App.tsx links the planning session to them (`Session.memoryLink`),
+   * so the workers it starts carry the same topics (`sessionMemory.ts`
+   * linkedTopicsMemory).
+   */
+  found?: { project: string; topics: string[] };
+};
 
 /** The project's memory for a request, as one block for the lead's planning prompt. */
 export async function projectMemoryForPlan(request: string, cwd: string): Promise<ProjectMemory> {
   try {
-    const { text, problems } = await orchEngine.planContext({ cwd, request });
-    return { text: text.trim(), problems, notInProject: false };
+    const { project, text, problems, sources } = await orchEngine.planContext({ cwd, request });
+    const topics = sources?.topics?.filter((id) => typeof id === "string" && id) ?? [];
+    return { text: text.trim(), problems, notInProject: false, ...(project ? { found: { project, topics } } : {}) };
   } catch (error) {
     // The engine refuses a folder in no project; it files nothing under
     // `personal` for it, so there is no memory to plan from.

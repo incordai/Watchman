@@ -18,7 +18,10 @@ import { linkMemorySession, type Session, type SessionMemoryLink } from "./sessi
  *   - the engine's planner memory for the request (`/v1/orch/plan/context`):
  *     the last saved session, what memory holds on the request and its
  *     topics, the owner's brief, the auditor's open findings, earlier runs;
- *   - every topic the session was linked to before, read in full;
+ *   - the session's topic ids, and those topics read in full within a
+ *     budget: each engine session's own topic (every turn, lesson and
+ *     handoff of it joins one, engine session_topics.rs) and every subject
+ *     topic the session was linked to before;
  *   - the open lines of the session's own records (`/v1/memory/session`):
  *     what its agents left pending, found true or decided;
  *   - the project's facts (how to build, run, test and deploy it).
@@ -27,14 +30,27 @@ import { linkMemorySession, type Session, type SessionMemoryLink } from "./sessi
  * (`engineProjects.ts` registerEngineProject), since the engine files
  * nothing for such a folder and every session in it would start blank.
  *
- * Called by App.tsx's turn (`submitSession`). Siblings reading the same
+ * Called by App.tsx's turn (`submitSession`), when `memoryPriming.ts` says the
+ * agent needs it (start, agent switch, compaction); a session started from
+ * another (handoff, second opinion) begins with its link
+ * (`inheritedMemoryLink`), an orchestration worker reads only its lead's
+ * topics (`linkedTopicsMemory`). Siblings reading the same
  * memory for other turns: `orchestrationMemory.ts` (the Orchestrator's lead
  * and /plan) and `researchMemory.ts` (research).
  */
 
-/** Items read per linked topic. */
+/** Items read per store of a linked topic (the engine's newest first). */
 const TOPIC_ITEMS = 6;
+/** Lines shown per linked topic, over all its stores, and their length. */
+const TOPIC_LINES = 8;
 const TOPIC_LINE_CHARS = 300;
+/**
+ * Characters of linked topics read out in full. Past it a topic is named by
+ * its id only: the agent reads it itself (the memory tools' `topic_get`).
+ */
+const TOPICS_CHARS = 12_000;
+/** The engine sessions whose own topics are read: the newest. */
+const SESSION_TOPICS = 3;
 const FACTS_SHOWN = 20;
 const FACT_CHARS = 300;
 /** Lines read per linked session record, and their length. */
@@ -56,26 +72,113 @@ export type SessionMemory = {
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
+class EngineAnswered extends Error {
+  constructor(readonly status: number) {
+    super(`memory engine answered ${status}`);
+  }
+}
+
 async function engineJson(path: string): Promise<Record<string, unknown>> {
   const response = await fetchEngine(path);
-  if (!response.ok) throw new Error(`memory engine answered ${response.status}`);
+  if (!response.ok) throw new EngineAnswered(response.status);
   return record(await response.json());
 }
 
-/** One linked topic, as lines: its label, then each linked item by the store it lives in. */
-async function topicSection(id: string, cwd: string): Promise<string> {
-  const body = await engineJson(ENGINE_API.memory.topic(id, cwd, TOPIC_ITEMS));
-  const topic = record(body.topic);
+/** A turn the engine kept only as a code count says nothing to read. */
+const OMITTED_CODE = /^\[code omitted: \d+ lines?\]$/;
+
+type TopicRead = { id: string; label: string; lines: string[] };
+
+/**
+ * One topic as the engine reads it (`GET /v1/memory/topics/{id}`, engine
+ * topics_api.rs get_topic, answering `{project, topic: {topic, stores,
+ * missing}, code_index}`): its label and its newest linked items, each by the
+ * store it lives in. Null when the project has no such topic and `missingIsNone`.
+ */
+async function readTopic(id: string, cwd: string, missingIsNone = false): Promise<TopicRead | null> {
+  let body: Record<string, unknown>;
+  try {
+    body = await engineJson(ENGINE_API.memory.topic(id, cwd, TOPIC_ITEMS));
+  } catch (error) {
+    if (missingIsNone && error instanceof EngineAnswered && error.status === 404) return null;
+    throw error;
+  }
+  const view = record(body.topic);
+  const topic = record(view.topic);
   const label = typeof topic.label === "string" && topic.label.trim() ? topic.label.trim() : id;
   const lines: string[] = [];
-  for (const [store, raw] of Object.entries(record(body.stores))) {
+  for (const [store, raw] of Object.entries(record(view.stores))) {
     for (const item of list(record(raw).items).slice(0, TOPIC_ITEMS)) {
       const line = record(item).line;
-      if (typeof line === "string" && line.trim())
-        lines.push(`  - [${store}] ${line.replace(/\s+/g, " ").trim().slice(0, TOPIC_LINE_CHARS)}`);
+      const text = typeof line === "string" ? line.replace(/\s+/g, " ").trim() : "";
+      if (text && !OMITTED_CODE.test(text)) lines.push(`  - [${store}] ${text.slice(0, TOPIC_LINE_CHARS)}`);
     }
   }
-  return lines.length ? `- ${label} (${id})\n${lines.join("\n")}` : "";
+  return { id, label, lines: lines.slice(0, TOPIC_LINES) };
+}
+
+/**
+ * The topic the engine keeps for one of its sessions: every turn, lesson,
+ * handoff and run record of that session joins it (engine
+ * session_topics.rs). Its id is the digest of `session <id>`, the same on
+ * every node (engine topics.rs topic_id_for): `t-` and the first 24 hex
+ * digits of SHA-256 over `topic\0` and the label, its whitespace collapsed
+ * and lower-cased.
+ */
+export async function sessionTopicId(sessionId: string): Promise<string> {
+  const label = `session ${sessionId}`.split(/\s+/).filter(Boolean).join(" ").toLowerCase();
+  const bytes = new TextEncoder().encode(`topic\0${label}`);
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  const hex = Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `t-${hex.slice(0, 24)}`;
+}
+
+/** The topics of a link's newest engine sessions, newest first. */
+async function sessionTopicIds(link: SessionMemoryLink): Promise<string[]> {
+  return Promise.all(link.sessions.slice(-SESSION_TOPICS).reverse().map(sessionTopicId));
+}
+
+/**
+ * The topics a session's work is linked to, read: its sessions' own topics
+ * and the subject topics its link names, those in `skip` (already in the
+ * planner memory) left out of the reading. A session topic the engine has not
+ * made yet (no turn of it labelled) is none; any other topic that can't be
+ * read is named in `problems`. Read in full within a budget, then by id only.
+ */
+async function linkedTopics(
+  link: SessionMemoryLink,
+  cwd: string,
+  skip: string[],
+  problems: string[],
+): Promise<{ ids: string[]; sections: string[] }> {
+  const ownTopics = await sessionTopicIds(link);
+  const wanted = [...new Set([...ownTopics, ...link.topics])];
+  const reads = await Promise.all(
+    wanted.map((id) =>
+      skip.includes(id)
+        ? Promise.resolve<TopicRead | null>({ id, label: id, lines: [] })
+        : readTopic(id, cwd, ownTopics.includes(id)).catch((error: unknown) => {
+            problems.push(`topic ${id}: ${messageOf(error)}`);
+            return null;
+          }),
+    ),
+  );
+  const ids: string[] = [];
+  const sections: string[] = [];
+  let used = 0;
+  for (const topic of reads) {
+    if (!topic) continue;
+    ids.push(topic.id);
+    if (skip.includes(topic.id)) continue;
+    const section = `- ${topic.label} (${topic.id})${topic.lines.length ? `\n${topic.lines.join("\n")}` : ""}`;
+    if (used + section.length > TOPICS_CHARS) {
+      sections.push(`- ${topic.label} (${topic.id}): not read out here; read it with the memory tools`);
+      continue;
+    }
+    used += section.length;
+    sections.push(section);
+  }
+  return { ids, sections };
 }
 
 async function factsSection(cwd: string): Promise<string> {
@@ -179,25 +282,17 @@ export async function sessionMemory(
   const found = context.sources?.topics?.filter((id) => typeof id === "string" && id) ?? [];
   // A link made under another project (the folder moved) says nothing here.
   const linked = previous?.project === context.project ? previous.topics : [];
-  const topics = [...new Set([...linked, ...found])].slice(0, MEMORY_LINK_TOPICS);
+  const topics = mergeLinkTopics(linked, found);
   // The session ids are the session's own wherever its folder is filed: its
   // agents' records stay its history.
   let link: SessionMemoryLink = { project: context.project, topics, sessions: previous?.sessions ?? [], at: now };
   if (!engineCapturesSession(session)) link = linkMemorySession(link, `${SESSION_ID_PREFIX}${session.id}`);
   link = linkMemorySession(link, session.providerSessionId);
-  // The request's own topics are already in the planner memory; the rest are read in full.
-  const extra = topics.filter((id) => !found.includes(id));
   // Watchman's own conversation has turns and no record; an agent's id has both.
   const recorded = link.sessions.filter((id) => !id.startsWith(SESSION_ID_PREFIX));
-  const [linkedTopics, records, facts] = await Promise.all([
-    Promise.all(
-      extra.map((id) =>
-        topicSection(id, cwd).catch((error: unknown) => {
-          problems.push(`topic ${id}: ${messageOf(error)}`);
-          return "";
-        }),
-      ),
-    ),
+  const [topicsRead, records, facts] = await Promise.all([
+    // The request's own topics are already in the planner memory; the rest are read in full.
+    linkedTopics(link, cwd, found, problems),
     Promise.all(
       recorded.map((id) =>
         recordSection(id).catch((error: unknown) => {
@@ -211,11 +306,11 @@ export async function sessionMemory(
       return "";
     }),
   ]);
-  const topicLines = linkedTopics.filter(Boolean);
   const recordLines = records.filter(Boolean);
   const text = [
+    topicIdsLine(topicsRead.ids),
     context.text.trim(),
-    topicLines.length ? `## Topics this session is linked to\n${topicLines.join("\n")}` : "",
+    topicsRead.sections.length ? `## Topics this session is linked to\n${topicsRead.sections.join("\n")}` : "",
     recordLines.length
       ? `## This session's own records (what its agents left open, found true or decided)\n${recordLines.join("\n")}`
       : "",
@@ -224,6 +319,81 @@ export async function sessionMemory(
     .filter(Boolean)
     .join("\n\n");
   return { text, link, problems, notInProject: false, ...(notice ? { notice } : {}) };
+}
+
+/**
+ * The topics a link keeps after a read: the earlier ones, then the request's,
+ * oldest first; past the cap the oldest go, so a long session keeps linking
+ * what its work is about now.
+ */
+export function mergeLinkTopics(linked: string[], found: string[]): string[] {
+  const merged = [...linked.filter((id) => !found.includes(id)), ...new Set(found)];
+  return merged.slice(-MEMORY_LINK_TOPICS);
+}
+
+/**
+ * A planning session's link after its plan read the project's memory
+ * (`orchestrationMemory.ts` projectMemoryForPlan): the plan's topics join the
+ * ones it had, under the project the memory was read in. Called by App.tsx's
+ * turn for an Orchestrator lead and a /plan turn.
+ */
+export function planMemoryLink(
+  previous: SessionMemoryLink | undefined,
+  found: { project: string; topics: string[] },
+  now: number = Date.now(),
+): SessionMemoryLink {
+  const linked = previous?.project === found.project ? previous : undefined;
+  return {
+    project: found.project,
+    topics: mergeLinkTopics(linked?.topics ?? [], found.topics),
+    sessions: linked?.sessions ?? [],
+    at: now,
+  };
+}
+
+/** The session's topic ids by name, so the agent can read any of them itself. */
+function topicIdsLine(topics: string[]): string {
+  return topics.length ? `## This session's topic ids\n${topics.join(", ")}` : "";
+}
+
+/**
+ * The link a session started from another one begins with: the same project,
+ * topics and engine sessions, read afresh when its agent starts. A handoff to
+ * a new session and a second opinion (App.tsx onHandoff, onSecondOpinion)
+ * continue the source's work, so they start from its memory rather than from
+ * its transcript. Nothing for a source with no link.
+ */
+export function inheritedMemoryLink(
+  source: Pick<Session, "memoryLink">,
+  now: number = Date.now(),
+): SessionMemoryLink | undefined {
+  const link = source.memoryLink;
+  if (!link) return undefined;
+  return { project: link.project, topics: [...link.topics], sessions: [...link.sessions], at: now };
+}
+
+/**
+ * An orchestration worker's memory: only the topics its lead's session is
+ * linked to, read in full. The worker's assignment already says what to do
+ * and the lead planned from the project's memory (`orchestrationMemory.ts`);
+ * what it lacks is what memory holds on the work's topics. Called by App.tsx's
+ * turn for a worker's first turn; the worker's link is copied from its lead
+ * when the worker is made (App.tsx, the orchestrator's worker setup).
+ */
+export async function linkedTopicsMemory(
+  link: SessionMemoryLink | undefined,
+  cwd: string,
+): Promise<{ text: string; problems: string[] }> {
+  const problems: string[] = [];
+  if (!link || (!link.topics.length && !link.sessions.length)) return { text: "", problems };
+  const { ids, sections } = await linkedTopics(link, cwd, [], problems);
+  const text = [
+    topicIdsLine(ids),
+    sections.length ? `## Topics this work is linked to\n${sections.join("\n")}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+  return { text, problems };
 }
 
 /** A Watchman session's turns in memory are the conversation `wsession-<session id>`. */

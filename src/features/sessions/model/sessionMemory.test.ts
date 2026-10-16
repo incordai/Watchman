@@ -4,17 +4,27 @@ const fetchMock = vi.fn();
 vi.stubGlobal("fetch", fetchMock);
 
 import { newSession, type Session } from "./session";
+import { MEMORY_LINK_TOPICS } from "../data/sessionStore";
 import {
   engineCapturesSession,
+  inheritedMemoryLink,
   lastTurn,
+  linkedTopicsMemory,
+  mergeLinkTopics,
+  planMemoryLink,
   saveSessionTurn,
   SESSION_ID_PREFIX,
   sessionMemory,
+  sessionTopicId,
   withSessionMemory,
 } from "./sessionMemory";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+/** A topic as the engine answers `GET /v1/memory/topics/{id}` (topics_api.rs get_topic). */
+const topicView = (id: string, label: string, stores: Record<string, { items: { line: string }[] }>) =>
+  json({ project: "proj-w", topic: { topic: { id, label }, stores, missing: 0 }, code_index: "ready" });
 
 /**
  * The engine, by route: the planner memory, one linked topic, one session
@@ -49,13 +59,12 @@ function engine(
     const topic = /\/v1\/memory\/topics\/([^?]+)/.exec(path);
     if (topic)
       return (routes.topic ?? ((id: string) =>
-        json({
-          topic: { id, label: "Ranking of search results" },
-          stores: {
-            memory: { items: [{ line: "decided: rank by recency, then title match" }] },
-            code: { items: [{ line: "src/search.ts:10-40 rankResults" }] },
-          },
-        })))(decodeURIComponent(topic[1]));
+        id === "t-rank"
+          ? topicView(id, "Ranking of search results", {
+              memory: { items: [{ line: "decided: rank by recency, then title match" }] },
+              code: { items: [{ line: "src/search.ts:10-40 rankResults" }] },
+            })
+          : json({ error: `project proj-w has no topic ${id}` }, 404)))(decodeURIComponent(topic[1]));
     if (path.includes("/v1/memory/project/facts"))
       return (routes.facts ?? (() => json({ project: "proj-w", facts: [{ kind: "test", line: "npm test runs vitest" }] })))();
     if (path.includes("/v1/memory/messages/batch")) return json({ stored: 2 }, 201);
@@ -81,6 +90,8 @@ describe("sessionMemory", () => {
     );
     expect(found.notInProject).toBe(false);
     expect(found.problems).toEqual([]);
+    // The block opens with the session's topic ids, so the agent can read any itself.
+    expect(found.text.startsWith("## This session's topic ids\nt-rank, t-search\n\n")).toBe(true);
     expect(found.text).toContain("Search box half done.");
     // A topic linked earlier is read in full; the request's own is already in the planner memory.
     expect(found.text).toContain("## Topics this session is linked to\n- Ranking of search results (t-rank)");
@@ -226,6 +237,145 @@ describe("sessionMemory", () => {
     const down = await sessionMemory("x", reading());
     expect(down.link).toBeUndefined();
     expect(down.problems).toEqual(["memory: The memory engine answered 500: store locked"]);
+  });
+});
+
+describe("a session's own topics", () => {
+  it("are named as the engine names them: one topic per engine session", async () => {
+    // Read off the live engine: this session's topic, minted from `session <id>`.
+    expect(await sessionTopicId("886c9089-c726-485d-bdcd-5f7239020ffb")).toBe("t-0551963445cdb7e97988c725");
+    expect(await sessionTopicId(`${SESSION_ID_PREFIX}s1`)).toMatch(/^t-[0-9a-f]{24}$/);
+  });
+
+  it("are read with the session's memory: its newest work, and nothing for one the engine hasn't labelled", async () => {
+    const own = await sessionTopicId("claude-old");
+    const asked: string[] = [];
+    engine({
+      topic: (id) => {
+        asked.push(id);
+        return id === own
+          ? topicView(id, "Session: Fix the search ranking", {
+              memory: { items: [{ line: "[code omitted: 40 lines]" }, { line: "the box ranks by recency now" }] },
+              sessions: { items: [{ line: "WHERE THE WORK STANDS: ranking done, test next" }] },
+            })
+          : json({ error: `project proj-w has no topic ${id}` }, 404);
+      },
+    });
+    const found = await sessionMemory("continue", reading({ project: "proj-w", topics: [], sessions: ["claude-old"], at: 1 }));
+    // The Watchman conversation's topic was asked for too; it has none yet, and that is no problem.
+    expect(asked).toContain(await sessionTopicId(`${SESSION_ID_PREFIX}s1`));
+    expect(found.problems).toEqual([]);
+    expect(found.text).toContain(`## This session's topic ids\n${own}, t-search`);
+    expect(found.text).toContain(
+      `## Topics this session is linked to\n- Session: Fix the search ranking (${own})\n` +
+        "  - [memory] the box ranks by recency now\n" +
+        "  - [sessions] WHERE THE WORK STANDS: ranking done, test next",
+    );
+    // A turn kept only as a count of its code says nothing.
+    expect(found.text).not.toContain("[code omitted");
+  });
+
+  it("are read out within a budget, then named by id for the agent to read itself", async () => {
+    const long = "x".repeat(290);
+    engine({
+      topic: (id) =>
+        topicView(id, `Topic ${id}`, { memory: { items: Array.from({ length: 6 }, () => ({ line: long })) } }),
+    });
+    const topics = Array.from({ length: 8 }, (_, i) => `t-${i}`);
+    const found = await sessionMemory("x", reading({ project: "proj-w", topics, sessions: [], at: 1 }));
+    expect(found.text).toContain("(t-7): not read out here; read it with the memory tools");
+    expect(found.text.length).toBeLessThan(20_000);
+  });
+});
+
+describe("the topics a session keeps", () => {
+  it("keeps the newest when there are more than the cap, oldest first", () => {
+    const linked = Array.from({ length: MEMORY_LINK_TOPICS }, (_, i) => `t-${i}`);
+    const kept = mergeLinkTopics(linked, ["t-new", "t-3"]);
+    expect(kept).toHaveLength(MEMORY_LINK_TOPICS);
+    // The request's topics are what the work is about now: both are kept, last.
+    expect(kept.slice(-2)).toEqual(["t-new", "t-3"]);
+    // The oldest earlier topic made room.
+    expect(kept).not.toContain("t-0");
+    expect(kept[0]).toBe("t-1");
+  });
+
+  it("are read for a long session's new request rather than dropped", async () => {
+    const linked = Array.from({ length: MEMORY_LINK_TOPICS }, (_, i) => `t-${i}`);
+    const found = await sessionMemory("x", reading({ project: "proj-w", topics: linked, sessions: [], at: 1 }));
+    expect(found.link?.topics).toContain("t-search");
+    expect(found.link?.topics).toHaveLength(MEMORY_LINK_TOPICS);
+  });
+});
+
+describe("a session started from another one", () => {
+  const source = { memoryLink: { project: "proj-w", topics: ["t-rank"], sessions: ["claude-old", `${SESSION_ID_PREFIX}s0`], at: 1 } };
+
+  it("starts from the source's project, topics and records, not a copy it could change", () => {
+    const link = inheritedMemoryLink(source, 50);
+    expect(link).toEqual({ project: "proj-w", topics: ["t-rank"], sessions: ["claude-old", `${SESSION_ID_PREFIX}s0`], at: 50 });
+    link?.topics.push("t-other");
+    expect(source.memoryLink.topics).toEqual(["t-rank"]);
+    expect(inheritedMemoryLink({})).toBeUndefined();
+  });
+
+  it("gives its agent the source's topics and records when it starts", async () => {
+    engine({
+      record: (id) =>
+        id === "claude-old"
+          ? json({ session: { entries: [{ category: "Pending", line: "add the ranking test" }] } })
+          : json({ session: null }),
+    });
+    const second = reading(inheritedMemoryLink(source), { id: "s2" });
+    const found = await sessionMemory("review this change", second, 60);
+    expect(found.text).toContain("## Topics this session is linked to\n- Ranking of search results (t-rank)");
+    expect(found.text).toContain("  - [pending] add the ranking test");
+    expect(found.link?.topics).toEqual(["t-rank", "t-search"]);
+    expect(found.link?.sessions).toContain(`${SESSION_ID_PREFIX}s2`);
+  });
+});
+
+describe("an orchestration worker's memory", () => {
+  it("is its lead's topics read in full, with any it couldn't read named", async () => {
+    engine({
+      topic: (id) =>
+        id === "t-gone"
+          ? json({ error: "no such topic" }, 404)
+          : topicView(id, "Ranking of search results", { memory: { items: [{ line: "decided: rank by recency" }] } }),
+    });
+    const found = await linkedTopicsMemory({ project: "proj-w", topics: ["t-rank", "t-gone"], sessions: [], at: 1 }, "/repo");
+    expect(found.text).toBe(
+      // One the engine no longer has is not named to the agent.
+      "## This session's topic ids\nt-rank\n\n" +
+        "## Topics this work is linked to\n- Ranking of search results (t-rank)\n  - [memory] decided: rank by recency",
+    );
+    expect(found.problems).toEqual(["topic t-gone: memory engine answered 404"]);
+    // No planner read and no facts: the worker's assignment already says what to do.
+    expect(fetchMock.mock.calls.some(([url]) => /plan\/context|project\/facts/.test(String(url)))).toBe(false);
+  });
+
+  it("is nothing for a lead with no topics", async () => {
+    fetchMock.mockClear();
+    expect(await linkedTopicsMemory(undefined, "/repo")).toEqual({ text: "", problems: [] });
+    expect(await linkedTopicsMemory({ project: "p", topics: [], sessions: [], at: 1 }, "/repo")).toEqual({ text: "", problems: [] });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("comes from the topics the lead's plan read", () => {
+    const before = { project: "proj-w", topics: ["t-rank"], sessions: ["claude-old"], at: 1 };
+    expect(planMemoryLink(before, { project: "proj-w", topics: ["t-plan"] }, 9)).toEqual({
+      project: "proj-w",
+      topics: ["t-rank", "t-plan"],
+      sessions: ["claude-old"],
+      at: 9,
+    });
+    // A link made under another project says nothing here.
+    expect(planMemoryLink({ ...before, project: "proj-old" }, { project: "proj-w", topics: ["t-plan"] }, 9)).toEqual({
+      project: "proj-w",
+      topics: ["t-plan"],
+      sessions: [],
+      at: 9,
+    });
   });
 });
 

@@ -608,7 +608,15 @@ import { ChatView } from "../features/chat/ui/ChatView";
 import { canResearch, researchForTurn } from "../features/chat/model/research";
 import { projectMemoryForPlan } from "../features/orchestration/model/orchestrationMemory";
 import { savePlanDecision } from "../features/sessions/model/planMemory";
-import { saveSessionTurn, sessionMemory, withSessionMemory } from "../features/sessions/model/sessionMemory";
+import {
+  inheritedMemoryLink,
+  linkedTopicsMemory,
+  planMemoryLink,
+  saveSessionTurn,
+  sessionMemory,
+  withSessionMemory,
+} from "../features/sessions/model/sessionMemory";
+import { MemoryPriming } from "../features/sessions/model/memoryPriming";
 import {
   completeEngineProposal,
   failEngineProposal,
@@ -1487,11 +1495,11 @@ function Workspace({
   });
   const turnGen = useRef(new Map<string, number>());
   /**
-   * Per session, the agent that was last given the project's memory in this
-   * run of Watchman (`sessionMemory.ts`): a session's agent gets it when it
-   * starts here, and again after a switch to another agent.
+   * When a session's agent is given the project's memory (`sessionMemory.ts`):
+   * when it starts in this run of Watchman, after a switch to another agent
+   * and after a compaction (`memoryPriming.ts`).
    */
-  const memoryPrimed = useRef(new Map<string, HarnessId>());
+  const memoryPrimed = useRef(new MemoryPriming());
   const editedResends = useRef(createEditedResendCoordinator()).current;
   const lastPersisted = useRef(new Map<string, string>());
   const lastBoundProvider = useRef(new Map<string, string>());
@@ -1622,6 +1630,7 @@ function Workspace({
 
   const enqueueHarnessEvent = useCallback(
     (sessionId: string, event: HarnessEvent) => {
+      memoryPrimed.current.observe(sessionId, event);
       if (
         event.type === "approval.requested" ||
         event.type === "approval.resolved" ||
@@ -7344,6 +7353,18 @@ function Workspace({
             const found = await projectMemoryForPlan(prompt, current.cwd);
             if (turnGen.current.get(sessionId) !== gen) return;
             planMemory = found.text;
+            // The plan's topics join the session's link, so the workers it
+            // starts carry them (sessionMemory.ts linkedTopicsMemory).
+            const planFound = found.found;
+            if (planFound) {
+              setSessions((prev) =>
+                prev.map((session) =>
+                  session.id === sessionId
+                    ? { ...session, memoryLink: planMemoryLink(session.memoryLink, planFound) }
+                    : session,
+                ),
+              );
+            }
             if (found.notInProject) {
               enqueueHarnessEvent(sessionId, {
                 type: "status",
@@ -7377,23 +7398,49 @@ function Workspace({
               : prompt;
           // A session's agent starts from the project's memory, linked by its
           // topics (sessionMemory.ts): once when it starts in this Watchman,
-          // and again after a switch to another agent. A planning turn already
-          // carries that memory; a native command, an Inbox question, an
-          // /operator turn and an orchestration's own sessions get none.
+          // again after a switch to another agent and again after a
+          // compaction (memoryPriming.ts). A planning turn already carries
+          // that memory; a native command, an Inbox question, an /operator
+          // turn and an orchestration's lead get none; an orchestration's
+          // worker gets the topics its lead's session is linked to.
           let agentMemory = "";
           if (proposalDraft || planTurn) {
-            memoryPrimed.current.set(sessionId, current.harness);
+            memoryPrimed.current.mark(sessionId, current.harness);
+          } else if (
+            !rawCommand &&
+            current.orchestrationLeadId &&
+            memoryPrimed.current.needs(sessionId, current.harness)
+          ) {
+            memoryPrimed.current.mark(sessionId, current.harness);
+            const found = await linkedTopicsMemory(current.memoryLink, current.cwd);
+            if (turnGen.current.get(sessionId) !== gen) {
+              memoryPrimed.current.forget(sessionId);
+              return;
+            }
+            agentMemory = found.text;
+            if (found.problems.length)
+              console.info("Worker started with part of its topics' memory", found.problems);
           } else if (
             !rawCommand &&
             !current.inboxAsk &&
             !operatorCommand.matched &&
             !current.orchestrationLeadId &&
             !orchestrator.run(sessionId) &&
-            memoryPrimed.current.get(sessionId) !== current.harness
+            memoryPrimed.current.needs(sessionId, current.harness)
           ) {
-            memoryPrimed.current.set(sessionId, current.harness);
+            // Marked before the read so a second turn sent meanwhile doesn't
+            // read it again; forgotten when the agent didn't get it.
+            memoryPrimed.current.mark(sessionId, current.harness);
             const found = await sessionMemory(prompt, current);
-            if (turnGen.current.get(sessionId) !== gen) return;
+            if (turnGen.current.get(sessionId) !== gen) {
+              memoryPrimed.current.forget(sessionId);
+              return;
+            }
+            // Memory couldn't be read (no engine, or none answering): the
+            // next turn tries again rather than the session running without
+            // it for the rest of this run.
+            if (!found.link && !found.notInProject && found.problems.length)
+              memoryPrimed.current.forget(sessionId);
             agentMemory = found.text;
             const link = found.link;
             if (found.notice) {
@@ -8471,6 +8518,9 @@ function Workspace({
           modelSettings,
         ),
         title: formatSessionTitle(harness, SECOND_OPINION_TITLE),
+        // It starts from the source's memory: its topics and records, not
+        // only the turn it reviews (sessionMemory.ts inheritedMemoryLink).
+        memoryLink: inheritedMemoryLink(source),
       };
       openSessionBeside(sourceId, session, source.cwd);
       onSubmit(session.id, request.prompt, [], request.options);
@@ -9098,6 +9148,9 @@ function Workspace({
           userRequest,
           files,
         }),
+        // It continues the source's work from its memory: its topics and
+        // records (sessionMemory.ts inheritedMemoryLink).
+        memoryLink: inheritedMemoryLink(source),
       };
       openSessionBeside(sourceId, session, source.cwd, true);
     },
@@ -9493,7 +9546,14 @@ function Workspace({
               id: task.sessionId,
               title: task.title,
             };
-        const worker = { ...base, orchestrationLeadId: run.leadId };
+        // A worker carries its lead's topics, read when it starts
+        // (sessionMemory.ts linkedTopicsMemory).
+        const memoryLink = base.memoryLink ?? inheritedMemoryLink(lead);
+        const worker = {
+          ...base,
+          ...(memoryLink ? { memoryLink } : {}),
+          orchestrationLeadId: run.leadId,
+        };
         if (worker.providerSessionId)
           bindHarnessSession(
             worker.harness,

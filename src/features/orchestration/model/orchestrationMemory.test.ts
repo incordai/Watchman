@@ -24,7 +24,8 @@ beforeEach(() => {
 describe("projectMemoryForPlan", () => {
   it("asks the engine once for the planner's memory of this request and folder", async () => {
     const found = await projectMemoryForPlan("add memory to the orchestrator", "D:\\Projects\\watchman");
-    expect(found).toEqual({ text: context.text, problems: [], notInProject: false });
+    // The project and the request's topics, for the planning session's link.
+    expect(found).toEqual({ text: context.text, problems: [], notInProject: false, found: { project: "proj-w", topics: [] } });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(String(url)).toMatch(/\/v1\/orch\/plan\/context$/);
