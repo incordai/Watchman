@@ -26,10 +26,21 @@ import {
   subscribeVoicePreferences,
 } from "../model/voicePreferences";
 import { clearError, reportError } from "../../notifications/model/errorNotices";
-import { useVoiceStatus } from "./useVoiceStatus";
+import { recheckVoiceStatus, useVoiceStatus, voiceReady } from "./useVoiceStatus";
 import { VoiceWaves } from "./VoiceWaves";
+import type { VoiceStatus } from "../model/voiceEngine";
 
 const prefsSnapshot = () => JSON.stringify(loadVoicePreferences());
+
+/** What stops voice now, in words; null when it is ready. */
+function unavailableText(status: VoiceStatus | null): string | null {
+  if (!status) return "Checking voice…";
+  if (status.unreachable) return `Couldn't reach the Incord engine for voice: ${status.unreachable}`;
+  if (!status.available)
+    return "Voice needs the Incord engine's voice support, which isn't installed yet. Updating Watchman brings it.";
+  if (!status.installed) return "This Incord engine has no speech model yet. Updating Watchman brings it.";
+  return null;
+}
 
 /**
  * Voice in the chat box, in two parts, as Claude's web composer has them:
@@ -177,23 +188,19 @@ export function VoiceButton({
     };
   }, []);
 
-  const ready = status?.available === true && status.installed;
-  const unavailable = !status
-    ? "Checking voice…"
-    : status.unreachable
-      ? `Couldn't reach the Incord engine for voice: ${status.unreachable}`
-      : !status.available
-      ? "Voice needs the Incord engine's voice support, which isn't installed yet. Updating Watchman brings it."
-      : !status.installed
-        ? "This Incord engine has no speech model yet. Updating Watchman brings it."
-        : null;
+  const ready = voiceReady(status);
+  const unavailable = unavailableText(status);
   const listening = state !== "idle";
   // Without a model the buttons still look and move like themselves; a press
   // says what is missing, in a notification card, instead of doing nothing.
-  const explained = () => {
-    if (ready) return false;
-    reportError("voice:unavailable", "Voice isn't available", unavailable ?? "");
-    return true;
+  // An engine that couldn't be reached is asked again first: it may be back
+  // (a restart or an update) since this box last heard (`useVoiceStatus.ts`).
+  const whenReady = (go: () => void) => {
+    if (ready) return go();
+    const explain = (now: VoiceStatus | null) =>
+      reportError("voice:unavailable", "Voice isn't available", unavailableText(now) ?? "");
+    if (!status?.unreachable) return explain(status);
+    void recheckVoiceStatus().then((now) => (voiceReady(now) ? go() : explain(now)));
   };
   useEffect(() => {
     if (ready) clearError("voice:unavailable");
@@ -211,7 +218,13 @@ export function VoiceButton({
     if (listening && !auto) {
       cancelSend();
       dictation.current?.stop();
-    } else if (!explained()) startDictation();
+    } else whenReady(startDictation);
+  };
+  const startHandsFree = () => {
+    unsent.current = false;
+    setVoiceError(null);
+    setAuto(true);
+    dictation.current?.start();
   };
   const toggleAuto = () => {
     stopSpeaking();
@@ -222,24 +235,24 @@ export function VoiceButton({
       dictation.current?.stop();
       return;
     }
-    if (explained()) return;
-    unsent.current = false;
-    setVoiceError(null);
-    setAuto(true);
-    dictation.current?.start();
+    whenReady(startHandsFree);
   };
 
   /** The waves button: hands-free in the voice panel, with every reply's summary spoken. */
-  const openVoiceMode = () => {
-    if (explained()) return;
-    // One voice panel in the whole app: another chat box's closes first.
-    if (voicePanelOwner && voicePanelOwner !== panelOwner.current) voicePanelOwner.end();
-    voicePanelOwner = panelOwner.current;
-    setVoiceError(null);
-    setVoiceModeOpen(true);
-    setVoiceMode(true);
-    if (!auto) toggleAuto();
-  };
+  const openVoiceMode = () =>
+    whenReady(() => {
+      // One voice panel in the whole app: another chat box's closes first.
+      if (voicePanelOwner && voicePanelOwner !== panelOwner.current) voicePanelOwner.end();
+      voicePanelOwner = panelOwner.current;
+      setVoiceError(null);
+      setVoiceModeOpen(true);
+      setVoiceMode(true);
+      if (!auto) {
+        stopSpeaking();
+        pausedForSpeech.current = false;
+        startHandsFree();
+      }
+    });
   const endVoiceMode = () => {
     if (voicePanelOwner === panelOwner.current) voicePanelOwner = null;
     stopSpeaking();
