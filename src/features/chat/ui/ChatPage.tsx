@@ -149,6 +149,18 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
       <ResearchChip on={researchOn} onClear={() => setResearchOn(false)} />
     </>
   );
+  // An agent's, company's or department's chat: interactive replies alone
+  // (the Proxy target and Research are the Chat window's own).
+  const spacePlusMenu = (close: () => void) => (
+    <InteractiveMenuItem
+      on={interactiveOn}
+      onToggle={() => {
+        rememberedInteractive = !interactiveOn;
+        setInteractiveOnState(rememberedInteractive);
+        close();
+      }}
+    />
+  );
 
   const harness = state.harness;
   const model = state.model || preferredModelId(harness);
@@ -305,9 +317,11 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
     );
 
     const controller = new AbortController();
-    // Only the Chat window offers Research and interactive replies (its + menu); fixed for this reply.
+    // Research is the Chat window's own (its + menu); interactive replies are
+    // every chat's, the Chat window's and each agent's, company's and
+    // department's alike. Fixed for this reply.
     const withResearch = researchOn && scope.chatWindow;
-    const format = interactiveOn && scope.chatWindow ? INTERACTIVE_FORMAT : undefined;
+    const format = interactiveOn ? INTERACTIVE_FORMAT : undefined;
     abort.current = controller;
     setBusy(true);
     setLive({ id: reply.id, text: "" });
@@ -665,7 +679,7 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
             onModelSettingsChange={(settings) => reportStorage(commit((s) => ({ ...s, modelSettings: settings })))}
             onRuntimeModeChange={() => undefined}
             onSubmit={(text) => send(text)}
-            plusMenu={scope.chatWindow ? plusMenu : undefined}
+            plusMenu={scope.chatWindow ? plusMenu : spacePlusMenu}
             plusChip={scope.chatWindow ? plusChip : undefined}
           />
         </div>
