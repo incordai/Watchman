@@ -140,6 +140,13 @@ type Props = {
   updateNotice?: InstalledUpdate | null;
   onOpenWhatsNew?: (version: string) => void;
   onDismissUpdate?: () => void;
+  /**
+   * Phone mode (`app/mobile/phoneLayout.ts`): the rail is the drawer that
+   * picks a project, so it keeps only what the phone footer (`PhoneFooter.tsx`)
+   * does not already offer — the projects, agents and companies — and drops
+   * the desktop chrome and page links.
+   */
+  phone?: boolean;
 };
 
 export function ProjectRail({
@@ -188,6 +195,7 @@ export function ProjectRail({
   updateNotice = null,
   onOpenWhatsNew,
   onDismissUpdate,
+  phone = false,
 }: Props) {
   const resize = useDragResize({
     min: PROJECT_RAIL_WIDTH_MIN,
@@ -366,21 +374,27 @@ export function ProjectRail({
       aria-label="Projects"
       className={`sidebar-glass relative shrink-0 flex-col border-r border-stroke ${visible ? "flex" : "hidden"}`}
     >
-      <div
-        className="flex h-10 shrink-0 select-none items-center pr-1.5"
-        data-tauri-drag-region="deep"
-      >
-        {IS_MAC ? <div className="w-[78px] shrink-0" /> : null}
-        <DevModeSlot />
-        <TabVisitNav
-          canGoBack={canGoBack}
-          canGoForward={canGoForward}
-          onGoBack={onGoBack}
-          onGoForward={onGoForward}
-          onTogglePanel={settingsOpen ? undefined : onTogglePanel}
-          panelActive
-        />
-      </div>
+      {phone ? (
+        <div className="flex h-10 shrink-0 select-none items-center px-4 text-[13px] font-semibold text-content">
+          {settingsOpen ? "Settings" : "Projects"}
+        </div>
+      ) : (
+        <div
+          className="flex h-10 shrink-0 select-none items-center pr-1.5"
+          data-tauri-drag-region="deep"
+        >
+          {IS_MAC ? <div className="w-[78px] shrink-0" /> : null}
+          <DevModeSlot />
+          <TabVisitNav
+            canGoBack={canGoBack}
+            canGoForward={canGoForward}
+            onGoBack={onGoBack}
+            onGoForward={onGoForward}
+            onTogglePanel={settingsOpen ? undefined : onTogglePanel}
+            panelActive
+          />
+        </div>
+      )}
 
       {settingsOpen ? (
         <SettingsNav
@@ -390,6 +404,7 @@ export function ProjectRail({
         />
       ) : (
         <>
+          {phone ? null : (
           <div className="flex shrink-0 flex-col gap-px px-2 pb-2 pt-0.5">
             <RailSearch
               label="Search"
@@ -460,6 +475,7 @@ export function ProjectRail({
               />
             ) : null}
           </div>
+          )}
 
           <div
             ref={(el) => {
@@ -604,21 +620,25 @@ export function ProjectRail({
             groupCustomColors={groupCustomColors}
             groupMascots={groupMascots}
           />
-          <SidebarUpdateFooter
-            update={updateNotice}
-            onOpenWhatsNew={onOpenWhatsNew}
-            onDismissUpdate={onDismissUpdate}
-          />
-          <div className="flex shrink-0 flex-col gap-px p-2">
-            <GithubStarPrompt />
-            <RailAction
-              label="Settings"
-              icon={Settings}
-              onClick={onOpenSettings}
-              shortcut={`${MOD},`}
-              ariaLabel={`Settings (${MOD},)`}
-            />
-          </div>
+          {phone ? null : (
+            <>
+              <SidebarUpdateFooter
+                update={updateNotice}
+                onOpenWhatsNew={onOpenWhatsNew}
+                onDismissUpdate={onDismissUpdate}
+              />
+              <div className="flex shrink-0 flex-col gap-px p-2">
+                <GithubStarPrompt />
+                <RailAction
+                  label="Settings"
+                  icon={Settings}
+                  onClick={onOpenSettings}
+                  shortcut={`${MOD},`}
+                  ariaLabel={`Settings (${MOD},)`}
+                />
+              </div>
+            </>
+          )}
         </>
       )}
       {visible ? projectMenu.element : null}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { GRID_GAMES, stepSlider } from "./gridGames";
+import { GRID_GAMES, stepSlider, swipeHeading } from "./gridGames";
 
 describe("grid game slider", () => {
   it("lists each game once, under a stable id", () => {
@@ -36,6 +36,16 @@ describe("grid game slider", () => {
   it("stays put when there is only one game", () => {
     expect(stepSlider(0, 1, 1)).toEqual({ index: 0, dir: 1 });
     expect(stepSlider(0, -1, 0)).toEqual({ index: 0, dir: 1 });
+  });
+
+  it("reads a finger's travel as the arrow it means", () => {
+    expect(swipeHeading(40, 5)).toEqual({ x: 1, y: 0 });
+    expect(swipeHeading(-3, -30)).toEqual({ x: 0, y: -1 });
+    expect(swipeHeading(10, 12)).toBeNull();
+  });
+
+  it("tells a touch player what a finger does in every game", () => {
+    for (const game of GRID_GAMES) expect(game.touchLabel, game.id).not.toBe("");
   });
 
   it("boots every catalogued game onto a board", () => {

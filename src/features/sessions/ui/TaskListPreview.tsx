@@ -76,7 +76,7 @@ function TaskState({ status }: { status: TaskListItemStatus }) {
     return (
       <span
         aria-label="In progress"
-        className="mt-px grid size-4 shrink-0 place-items-center text-sky-300"
+        className="mt-px grid size-4 shrink-0 place-items-center text-orange-300"
       >
         <Loader
           className="size-4 motion-safe:animate-spin"

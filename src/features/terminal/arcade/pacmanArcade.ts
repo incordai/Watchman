@@ -89,47 +89,45 @@ const SPEECH_HOLD_MS = 2200;
 
 /** What pac-man pipes up with once a provider logo goes down. */
 const FRUIT_CHATTER = [
-  "HELLO THERE!",
-  "GENERAL KENOBI",
-  "NOM NOM NOM",
-  "MINE!",
-  "DIBS",
-  "SNACK TIME",
-  "IS THIS EDIBLE?",
-  "OOH, SHINY",
-  "FREE REAL ESTATE",
-  "ACQUIRING TARGET",
-  "BRB, EATING",
-  "404: FOOD FOUND",
-  "TASTES LIKE TABS",
-  "NEEDS MORE SALT",
-  "NO TRADEMARKS HARMED",
-  "SHIP IT",
-  "YOINK",
-  "RESOLVING DEPENDENCY",
-  "CACHE MISS, SNACK HIT",
+  "TOKENS ACQUIRED",
+  "CONTEXT LOADED",
+  "FRESH WEIGHTS",
+  "PROMPT RECEIVED",
+  "BYTE SIZED",
+  "WARM CACHE",
+  "ONE MORE AGENT",
+  "GREEN BUILD",
+  "LGTM",
+  "TRUST THE TESTS",
+  "NO HALLUCINATIONS",
+  "COFFEE BREAK",
+  "SIP SOME WATER",
+  "STRETCH TIME",
+  "DEEP BREATH",
+  "SMALL WINS",
+  "REST, THEN SHIP",
 ];
 
 /** Pac-man, having turned the tables on a mascot. */
 const CHOMP_CHATTER = [
-  "GOTCHA",
-  "SORRY, LITTLE GUY",
-  "REVERSE UNO",
-  "WHO'S CHASING NOW",
-  "RESPAWN LATER",
-  "TASTES LIKE PIXELS",
-  "THAT'S ONE",
+  "OUT OF CONTEXT",
+  "GARBAGE COLLECTED",
+  "TIMED OUT",
+  "PROCESS ENDED",
+  "ROLLED BACK",
+  "EXIT CODE 0",
+  "CAUGHT YOU",
 ];
 
 /** The mascot that just caught him. */
 const CAUGHT_CHATTER = [
-  "TAG, YOU'RE IT",
-  "OUR TURN",
-  "SNACK ACQUIRED",
-  "MERGE CONFLICT",
-  "SKILL ISSUE",
-  "GOT ONE",
-  "NOM",
+  "RATE LIMITED",
+  "STACK OVERFLOW",
+  "SEGFAULT",
+  "RETRYING...",
+  "NEEDS A REVIEW",
+  "TRY AGAIN",
+  "BREAK TIME",
 ];
 
 const DIRS = [

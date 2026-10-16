@@ -97,7 +97,7 @@ export const COLOR_REGISTRY = [
 ] as const;
 
 /** Current branch. */
-export const HISTORY_ITEM_REF_COLOR = "#75BEFF";
+export const HISTORY_ITEM_REF_COLOR = "#FB923C";
 /** Upstream of the current branch. */
 export const HISTORY_ITEM_REMOTE_REF_COLOR = "#B180D7";
 /** Fallback when a node has no swimlane color. */

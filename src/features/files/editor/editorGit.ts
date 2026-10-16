@@ -1079,11 +1079,11 @@ const gitTheme = EditorView.theme({
     height: "100%",
   },
   ".cm-gitAdd": {
-    backgroundColor: "#34d399",
+    backgroundColor: "var(--color-emerald-400, #34d399)",
   },
   ".cm-gitInsertedLine": {
-    backgroundColor: "color-mix(in srgb, #34d399 18%, transparent)",
-    boxShadow: "inset 3px 0 0 #34d399",
+    backgroundColor: "color-mix(in srgb, var(--color-emerald-400, #34d399) 18%, transparent)",
+    boxShadow: "inset 3px 0 0 var(--color-emerald-400, #34d399)",
   },
   ".cm-gitDeletedChunk": {
     position: "relative",
@@ -1114,7 +1114,7 @@ const gitTheme = EditorView.theme({
     pointerEvents: "auto",
   },
   ".cm-gitOverview-add": {
-    backgroundColor: "#34d399",
+    backgroundColor: "var(--color-emerald-400, #34d399)",
   },
   ".cm-gitOverview-del": {
     backgroundColor: "#f87171",
@@ -1122,7 +1122,7 @@ const gitTheme = EditorView.theme({
   ".cm-gitOverview-mod": {
     display: "flex",
     flexDirection: "row",
-    background: "linear-gradient(to right, #f87171 0 50%, #34d399 50% 100%)",
+    background: "linear-gradient(to right, #f87171 0 50%, var(--color-emerald-400, #34d399) 50% 100%)",
   },
   ".cm-gitHunkBar": {
     position: "absolute",

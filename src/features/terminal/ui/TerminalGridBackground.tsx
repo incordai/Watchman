@@ -12,9 +12,28 @@ import {
   GRID_GAMES,
   SLIDE_HOLD_MS,
   stepSlider,
+  swipeHeading,
   type GridGame,
 } from "../arcade/gridGames";
 import { drawSpeechBubble } from "../../sessions/model/speechBubble";
+import { CodePuzzle } from "./CodePuzzle";
+
+type SlideInfo = Pick<GridGame, "id" | "label" | "playLabel" | "lives">;
+
+/**
+ * The code puzzle (CodePuzzle.tsx) rides the same track as the canvas games,
+ * one slide after them. It is a DOM panel, not a GridArcade, so it has no
+ * board: the strip only gives it the pane, Escape, and the slide dots.
+ */
+const CODE_SLIDE = GRID_GAMES.length;
+const CODE_SLIDE_INFO: SlideInfo = {
+  id: "code",
+  label: "code",
+  playLabel:
+    "Code puzzle. Drag or click the piece that completes the code. Escape to go back to work.",
+  lives: false,
+};
+const SLIDES: readonly SlideInfo[] = [...GRID_GAMES, CODE_SLIDE_INFO];
 
 const CELL = 6;
 const GAP = 1;
@@ -166,11 +185,14 @@ export function TerminalGridBackground() {
     dir: 1,
   });
   const [hovered, setHovered] = useState(false);
+  /** A finger on a canvas game: where it last steered from, and whether it has swiped. */
+  const touchRef = useRef<{ id: number; x: number; y: number; moved: boolean } | null>(null);
 
   indexRef.current = slide.index;
   playingRef.current = playing;
 
-  const game = GRID_GAMES[slide.index] ?? GRID_GAMES[0]!;
+  const onCode = slide.index === CODE_SLIDE;
+  const game = SLIDES[slide.index] ?? SLIDES[0]!;
 
   useEffect(() => {
     const root = rootRef.current;
@@ -422,6 +444,17 @@ export function TerminalGridBackground() {
     setPlaying(false);
   }, []);
 
+  /** A game with a pointer (chess) takes a click or tap as the grid cell under it. */
+  const pointAt = useCallback((clientX: number, clientY: number) => {
+    const arcade = boardsRef.current?.[indexRef.current]?.arcade;
+    const rect = rootRef.current?.getBoundingClientRect();
+    if (!arcade?.pointAt || !rect) return;
+    arcade.pointAt(
+      Math.floor((clientX - rect.left) / PITCH),
+      Math.floor((clientY - rect.top) / PITCH),
+    );
+  }, []);
+
   const showGame = useCallback((next: number) => {
     if (next === indexRef.current) return;
     setSlide({
@@ -431,12 +464,12 @@ export function TerminalGridBackground() {
   }, []);
 
   useEffect(() => {
-    if (playing || hovered || GRID_GAMES.length < 2) return;
+    if (playing || hovered || SLIDES.length < 2) return;
 
     const id = window.setInterval(() => {
       if (document.hidden) return;
       setSlide((current) =>
-        stepSlider(current.index, current.dir, GRID_GAMES.length),
+        stepSlider(current.index, current.dir, SLIDES.length),
       );
     }, SLIDE_HOLD_MS);
     return () => window.clearInterval(id);
@@ -447,7 +480,10 @@ export function TerminalGridBackground() {
 
     const root = rootRef.current;
     root?.focus();
-    const onWheel = (event: WheelEvent) => event.preventDefault();
+    // Canvas games keep the wheel; the code puzzle may need to scroll.
+    const onWheel = (event: WheelEvent) => {
+      if (indexRef.current !== CODE_SLIDE) event.preventDefault();
+    };
     root?.addEventListener("wheel", onWheel, { passive: false });
 
     const onKey = (event: KeyboardEvent) => {
@@ -467,6 +503,8 @@ export function TerminalGridBackground() {
         releaseControl();
         return;
       }
+      // The code puzzle takes its own keys (Tab, Enter on a piece).
+      if (indexRef.current === CODE_SLIDE) return;
       const arcade = boardsRef.current?.[indexRef.current]?.arcade;
       if ((event.key === "Enter" || event.key === " ") && arcade?.press) {
         event.preventDefault();
@@ -492,24 +530,52 @@ export function TerminalGridBackground() {
     <div
       ref={rootRef}
       tabIndex={playing ? 0 : -1}
-      onPointerEnter={() => setHovered(true)}
-      onPointerLeave={() => setHovered(false)}
-      onMouseDown={(event) => {
+      // A touch never leaves, so only a mouse holds the idle slider still.
+      onPointerEnter={(event) => {
+        if (event.pointerType === "mouse") setHovered(true);
+      }}
+      onPointerLeave={(event) => {
+        if (event.pointerType === "mouse") setHovered(false);
+      }}
+      // Touch plays a canvas game the way keys do: a swipe is an arrow
+      // (`swipeHeading`), a tap is Enter — or, in chess, the square tapped.
+      // The code puzzle handles its own pointers (CodePuzzle.tsx).
+      onPointerDown={(event) => {
         if (!playing) return;
+        if (event.target instanceof Element && event.target.closest("button")) return;
         rootRef.current?.focus();
-        // A game with a pointer (chess) takes the click as the grid cell under it.
+        if (event.pointerType === "mouse") {
+          if (event.button === 0) pointAt(event.clientX, event.clientY);
+          return;
+        }
+        if (indexRef.current === CODE_SLIDE) return;
+        touchRef.current = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
+      }}
+      onPointerMove={(event) => {
+        const touch = touchRef.current;
+        if (!touch || touch.id !== event.pointerId) return;
+        const heading = swipeHeading(event.clientX - touch.x, event.clientY - touch.y);
+        if (!heading) return;
+        // Steering re-anchors where the finger is, so one long drag can turn twice.
+        touchRef.current = { id: touch.id, x: event.clientX, y: event.clientY, moved: true };
+        boardsRef.current?.[indexRef.current]?.arcade.steer(heading.x, heading.y);
+      }}
+      onPointerUp={(event) => {
+        const touch = touchRef.current;
+        touchRef.current = null;
+        if (!touch || touch.id !== event.pointerId || touch.moved) return;
         const arcade = boardsRef.current?.[indexRef.current]?.arcade;
-        const rect = rootRef.current?.getBoundingClientRect();
-        if (!arcade?.pointAt || !rect || event.button !== 0) return;
-        arcade.pointAt(
-          Math.floor((event.clientX - rect.left) / PITCH),
-          Math.floor((event.clientY - rect.top) / PITCH),
-        );
+        if (arcade?.pointAt) pointAt(event.clientX, event.clientY);
+        else arcade?.press?.();
+      }}
+      onPointerCancel={() => {
+        touchRef.current = null;
       }}
       aria-label={playing ? game.playLabel : undefined}
       className={
         playing
-          ? "absolute inset-0 z-20 overflow-hidden bg-background-base outline-none"
+          ? // A finger on a canvas game steers it instead of scrolling the page.
+            `absolute inset-0 z-20 overflow-hidden bg-background-base outline-none ${onCode ? "" : "touch-none select-none"}`
           : "group pointer-events-auto absolute inset-x-0 top-0 z-0 h-48"
       }
     >
@@ -540,11 +606,16 @@ export function TerminalGridBackground() {
               />
             </div>
           ))}
+          <div className="relative h-full w-full min-w-full shrink-0">
+            <CodePuzzle active={playing && onCode} onExit={releaseControl} />
+          </div>
         </div>
       </div>
 
-      {playing ? (
-        <div className="pointer-events-none absolute inset-x-0 top-0 z-10 grid grid-cols-3 items-center px-3 py-2 font-mono text-[11px] tracking-[0.14em] text-content/50">
+      {playing && onCode ? null : playing ? (
+        <>
+        {/* Three across where there is room; on a phone the cells wrap instead of overlapping. */}
+        <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 px-3 py-2 font-mono text-[11px] tracking-[0.14em] text-content/50 sm:grid sm:grid-cols-3">
           <span>
             score {score}
             {game.lives ? (
@@ -582,23 +653,29 @@ export function TerminalGridBackground() {
               onClick={releaseControl}
               className="pointer-events-auto cursor-pointer border border-content/20 bg-background-base/70 px-2 py-1 text-content/70 hover:border-content/40 hover:text-content"
             >
-              <span className="text-content/35">[</span> release{" "}
+              <span className="text-content/35">[</span> back to work{" "}
               <span className="text-content/35">]</span>
             </button>
           </div>
         </div>
+        {/* Where there is no hover there are no arrow keys either: say what a finger does. */}
+        <div className="pointer-events-none absolute inset-x-0 bottom-3 z-10 hidden text-center font-mono text-[10px] tracking-[0.14em] text-content/40 [@media(hover:none)]:block">
+          {GRID_GAMES[slide.index]?.touchLabel}
+        </div>
+        </>
       ) : (
         <>
-          <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center opacity-0 transition-opacity duration-200 group-hover:opacity-100">
+          {/* Shown on hover; a touch screen has no hover, so there it always shows. */}
+          <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center opacity-0 transition-opacity duration-200 group-hover:opacity-100 [@media(hover:none)]:opacity-100">
             <button
               type="button"
               tabIndex={-1}
               onMouseDown={(event) => event.preventDefault()}
               onClick={takeControl}
-              className="pointer-events-none flex cursor-pointer items-center gap-2 border border-content/25 bg-background-base/80 px-3 py-1.5 font-mono text-[11px] tracking-[0.16em] text-content/85 shadow-lg backdrop-blur-sm group-hover:pointer-events-auto hover:border-content/45 hover:bg-content/10 hover:text-content"
+              className="pointer-events-none flex cursor-pointer items-center gap-2 border border-content/25 bg-background-base/80 px-3 py-1.5 font-mono text-[11px] tracking-[0.16em] text-content/85 shadow-lg backdrop-blur-sm group-hover:pointer-events-auto [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:py-2.5 hover:border-content/45 hover:bg-content/10 hover:text-content"
             >
               <span className="text-content/40">[</span>
-              take control
+              take a rest
               <span className="text-content/25">·</span>
               {game.label}
               <span
@@ -608,9 +685,9 @@ export function TerminalGridBackground() {
               <span className="text-content/40">]</span>
             </button>
           </div>
-          {GRID_GAMES.length > 1 ? (
+          {SLIDES.length > 1 ? (
             <div className="pointer-events-none absolute inset-x-0 bottom-1.5 z-10 flex justify-center">
-              {GRID_GAMES.map((item, i) => {
+              {SLIDES.map((item, i) => {
                 const on = i === slide.index;
                 return (
                   <button
@@ -621,7 +698,7 @@ export function TerminalGridBackground() {
                     aria-pressed={on}
                     onMouseDown={(event) => event.preventDefault()}
                     onClick={() => showGame(i)}
-                    className="pointer-events-auto flex h-4 w-4 cursor-pointer items-center justify-center"
+                    className="pointer-events-auto flex h-4 w-4 cursor-pointer items-center justify-center [@media(hover:none)]:h-8 [@media(hover:none)]:w-8"
                   >
                     <span
                       className={`block h-1.5 w-1.5 ${

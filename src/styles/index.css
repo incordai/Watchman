@@ -2,6 +2,9 @@
 @source "../../node_modules/streamdown/dist/*.js";
 @source "../../node_modules/@streamdown/code/dist/*.js";
 @source "../../node_modules/@streamdown/mermaid/dist/*.js";
+/* Agent worktrees are full checkouts of this repo; scanning them slows every
+   rebuild and pulls in classes the app no longer uses. */
+@source not "../../.claude";
 
 @custom-variant dark (&:where(html:not(.theme-light), html:not(.theme-light) *));
 
@@ -60,12 +63,26 @@
     var(--color-content) var(--selection-emphasis-strength),
     transparent
   );
-  --color-accent: hsl(211 92% 62%);
+  --color-accent: hsl(24 94% 58%);
+  /* Watchman's green (added lines, success, live) is a muted matte sage
+     rather than Tailwind's bright emerald. Every emerald-* class, and the
+     code editor's added-line marks (editorGit.ts), read these. */
+  --color-emerald-50: oklch(97% 0.015 150);
+  --color-emerald-100: oklch(94% 0.025 150);
+  --color-emerald-200: oklch(89% 0.04 150);
+  --color-emerald-300: oklch(82% 0.055 150);
+  --color-emerald-400: oklch(74% 0.07 152);
+  --color-emerald-500: oklch(66% 0.075 152);
+  --color-emerald-600: oklch(56% 0.07 152);
+  --color-emerald-700: oklch(47% 0.06 152);
+  --color-emerald-800: oklch(39% 0.05 152);
+  --color-emerald-900: oklch(33% 0.04 152);
+  --color-emerald-950: oklch(23% 0.03 152);
   /* Radius roles. Tailwind's own --radius-* scale is left untouched. */
   --radius-chip: 6px;
   --radius-card: 12px;
   --color-skill: #e8c547;
-  --color-mention: #38bdf8;
+  --color-mention: #fb923c;
   --font-mono:
     "Geist Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono",
     "Courier New", monospace;
@@ -93,9 +110,9 @@
   --selection-emphasis-strength: 20%;
   --background-lightness: var(--theme-dark-lightness);
   --content-lightness: 92%;
-  --link-color: #7dd3fc;
+  --link-color: #fdba74;
   --color-skill: #e8c547;
-  --color-mention: #38bdf8;
+  --color-mention: #fb923c;
   --color-markdown-heading: var(--color-content);
   /* Resting elevation: a faint top highlight plus a soft layered shadow. */
   --shadow-surface:
@@ -132,9 +149,9 @@ html {
 html.theme-light {
   --background-lightness: 97%;
   --content-lightness: 18%;
-  --link-color: hsl(211 92% 40%);
+  --link-color: hsl(21 90% 40%);
   --color-skill: #a07c10;
-  --color-mention: #0284c7;
+  --color-mention: #c2410c;
   --color-markdown-heading: var(--color-content);
   --selection-subtle-strength: 5%;
   --selection-strength: 6%;
@@ -337,6 +354,59 @@ html.has-native-glass:not(.theme-light) .sidebar-glass {
   background: var(--color-background-base);
   transition: background-color var(--motion-feedback-duration)
     var(--motion-ease-out);
+}
+
+/* The pixel grid across the whole window (App.tsx, beside the main column):
+   the same 6px cells on a 7px pitch, outlined in the content colour, that the
+   empty session's arcade draws (TerminalGridBackground.tsx), only fainter. It
+   lies over every panel (sidebar, session list, title bar) but under popovers
+   and dialogs (z-50) and takes no pointer events. The colour is a faint fill
+   of the accent shown through a mask of one cell's outline, and its hue
+   drifts between orange and red-orange with a slight flicker. The drift is a
+   filter animation, which the compositor runs without repainting the page. */
+.pixel-grid-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  pointer-events: none;
+  background: color-mix(
+    in srgb,
+    var(--color-accent) var(--pixel-grid-strength, 3.5%),
+    transparent
+  );
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='7'%3E%3Crect x='0.5' y='0.5' width='5' height='5' fill='none' stroke='%23000'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='7'%3E%3Crect x='0.5' y='0.5' width='5' height='5' fill='none' stroke='%23000'/%3E%3C/svg%3E");
+  -webkit-mask-size: 7px 7px;
+  mask-size: 7px 7px;
+  animation: pixel-grid-hue 6s ease-in-out infinite;
+}
+
+@keyframes pixel-grid-hue {
+  0%,
+  28%,
+  39%,
+  41%,
+  44%,
+  64%,
+  100% {
+    filter: hue-rotate(0deg);
+  }
+  25%,
+  42%,
+  80% {
+    filter: hue-rotate(-25deg);
+  }
+  32%,
+  40%,
+  58% {
+    filter: hue-rotate(-20deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pixel-grid-backdrop {
+    animation: none;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

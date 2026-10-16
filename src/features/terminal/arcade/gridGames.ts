@@ -11,6 +11,8 @@ export type GridGame = {
   id: string;
   label: string;
   playLabel: string;
+  /** The controls on a touch screen, shown under the board where there is no hover. */
+  touchLabel: string;
   /**
    * Idle-band brightness vs a full game. Maze games fill the grid, so they
    * run quieter than a sparse one like snake.
@@ -29,7 +31,8 @@ export const GRID_GAMES: readonly GridGame[] = [
   {
     id: "pacman",
     label: "pac-man",
-    playLabel: "Pac-man. Arrow keys or WASD to move. Escape to release.",
+    playLabel: "Pac-man. Arrow keys or WASD to move. Escape to go back to work.",
+    touchLabel: "swipe to turn",
     idleDim: 0.2,
     lives: true,
     create: createPacmanArcade,
@@ -37,7 +40,8 @@ export const GRID_GAMES: readonly GridGame[] = [
   {
     id: "snake",
     label: "snake",
-    playLabel: "Snake. Arrow keys or WASD to move. Escape to release.",
+    playLabel: "Snake. Arrow keys or WASD to move. Escape to go back to work.",
+    touchLabel: "swipe to turn",
     idleDim: 0.65,
     lives: false,
     create: createSnakeArcade,
@@ -46,7 +50,8 @@ export const GRID_GAMES: readonly GridGame[] = [
     id: "chess",
     label: "chess",
     playLabel:
-      "Chess, as White. Arrow keys move the cursor, Enter or Space picks up and drops a piece, or click a square. Escape to release.",
+      "Chess, as White. Arrow keys move the cursor, Enter or Space picks up and drops a piece, or click a square. Escape to go back to work.",
+    touchLabel: "tap a piece, then tap its square",
     idleDim: 0.55,
     lives: false,
     create: () => createChessArcade(),
@@ -55,12 +60,26 @@ export const GRID_GAMES: readonly GridGame[] = [
     id: "blocks",
     label: "blocks",
     playLabel:
-      "Falling blocks. Left and right move, Up turns, Down drops a row, Enter or Space drops the piece. Escape to release.",
+      "Falling blocks. Left and right move, Up turns, Down drops a row, Enter or Space drops the piece. Escape to go back to work.",
+    touchLabel: "swipe to move · swipe up turns · tap drops",
     idleDim: 0.5,
     lives: false,
     create: () => createBlocksArcade(),
   },
 ];
+
+/** How far a finger travels before it counts as a swipe rather than a tap. */
+export const SWIPE_PX = 24;
+
+/**
+ * A finger's travel as a heading, the touch twin of the arrow keys
+ * (TerminalGridBackground.tsx `HEADING`): the longer axis wins, and travel
+ * under `SWIPE_PX` is no heading yet.
+ */
+export function swipeHeading(dx: number, dy: number): { x: number; y: number } | null {
+  if (Math.max(Math.abs(dx), Math.abs(dy)) < SWIPE_PX) return null;
+  return Math.abs(dx) >= Math.abs(dy) ? { x: Math.sign(dx), y: 0 } : { x: 0, y: Math.sign(dy) };
+}
 
 /**
  * Next stop on the idle slider. Walks to the end and back so a wrap never

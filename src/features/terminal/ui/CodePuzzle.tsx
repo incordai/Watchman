@@ -1,0 +1,466 @@
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type PointerEvent,
+} from "react";
+import { createPortal } from "react-dom";
+import {
+  MASCOT_GRID,
+  PROJECT_MASCOTS,
+} from "../../projects/model/projectMascots";
+import { HARNESSES, type HarnessId } from "../../sessions/model/session";
+import { HarnessIcon } from "../../sessions/ui/HarnessIcon";
+import {
+  CODE_LANGUAGES,
+  CODE_PUZZLES,
+  PUZZLE_CHEERS,
+  PUZZLE_NUDGES,
+  PUZZLE_OPENERS,
+  isAnswer,
+  pickLine,
+  piecesFor,
+  puzzlesFor,
+  shuffled,
+  splitAtGap,
+  type CodePuzzle as Puzzle,
+  type LanguageFilter,
+} from "../arcade/codePuzzles";
+
+/**
+ * The code puzzle slide of the empty-session game strip
+ * (TerminalGridBackground.tsx renders it after the canvas games). Idle, it
+ * shows a dim snippet with its gap; taken, it fills the pane: pick a
+ * language, drag (or click, or Enter on) the piece that completes the code,
+ * and once it fits, read what the piece is and when it is used.
+ *
+ * Dragging follows the pointer by hand rather than with HTML drag and drop,
+ * which the window's native file drop takes over on Windows. Escape is handled
+ * by the strip, which calls `onExit`.
+ *
+ * A pixel buddy (one of the project mascots, projectMascots.ts) talks the
+ * player through it in the arcade games' speech-bubble voice, and a solved
+ * puzzle hands over a provider logo, like the logos the games chase.
+ */
+
+const FILTERS: readonly LanguageFilter[] = ["All", ...CODE_LANGUAGES];
+/** Pointer travel, in px, before a press on a piece becomes a drag. */
+const DRAG_THRESHOLD = 4;
+/** Slack around the gap, in px, so a drop near it still lands. */
+const DROP_SLACK = 14;
+
+type Status = "open" | "wrong" | "solved";
+
+type Drag = { piece: string; x: number; y: number; over: boolean };
+
+type Press = {
+  piece: string;
+  startX: number;
+  startY: number;
+  moved: boolean;
+};
+
+/** How long, in ms, the buddy's mouth moves after a new line. */
+const TALK_MS = 1200;
+/** One mouth frame, in ms. */
+const TALK_FRAME_MS = 160;
+
+type Buddy = { mascot: number; harness: HarnessId };
+
+function deckFor(filter: LanguageFilter): Puzzle[] {
+  return shuffled(puzzlesFor(filter));
+}
+
+function newBuddy(): Buddy {
+  return {
+    mascot: Math.floor(Math.random() * PROJECT_MASCOTS.length),
+    harness: HARNESSES[Math.floor(Math.random() * HARNESSES.length)]!,
+  };
+}
+
+/** The buddy, mouth open on the talk frame, with its line in a bubble. */
+function PuzzleBuddy({
+  buddy,
+  line,
+  talking,
+  reward,
+  small = false,
+}: {
+  buddy: Buddy;
+  line: string;
+  talking: boolean;
+  /** Show the provider logo it just earned. */
+  reward: boolean;
+  small?: boolean;
+}) {
+  const mascot = PROJECT_MASCOTS[buddy.mascot] ?? PROJECT_MASCOTS[0]!;
+  return (
+    <div className="flex items-center gap-2">
+      <svg
+        viewBox={`0 0 ${MASCOT_GRID} ${MASCOT_GRID}`}
+        shapeRendering="crispEdges"
+        className={`${small ? "size-5" : "size-8"} shrink-0 fill-accent`}
+        aria-hidden
+      >
+        <path d={talking ? mascot.talkPath : mascot.restPath} />
+      </svg>
+      <span
+        data-buddy-line
+        aria-live="polite"
+        className={`relative border border-content/25 bg-background-base/80 px-2 py-0.5 font-mono tracking-[0.14em] text-content/80 ${
+          small ? "text-[9px]" : "text-[10px]"
+        }`}
+      >
+        {line}
+      </span>
+      {reward ? (
+        <span className="flex items-center gap-1 font-mono text-[10px] text-accent">
+          <HarnessIcon harness={buddy.harness} className="size-4" />
+          +1
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+export function CodePuzzle({
+  active,
+  onExit,
+}: {
+  active: boolean;
+  onExit: () => void;
+}) {
+  const [filter, setFilter] = useState<LanguageFilter>("All");
+  const [deck, setDeck] = useState<Puzzle[]>(() => deckFor("All"));
+  const [index, setIndex] = useState(0);
+  const puzzle = deck[index] ?? CODE_PUZZLES[0]!;
+  const [pieces, setPieces] = useState<string[]>(() => piecesFor(puzzle));
+  const [status, setStatus] = useState<Status>("open");
+  const [wrongPiece, setWrongPiece] = useState<string | null>(null);
+  const [solved, setSolved] = useState(0);
+  const [drag, setDrag] = useState<Drag | null>(null);
+  const [buddy, setBuddy] = useState<Buddy>(newBuddy);
+  const [line, setLine] = useState(() => pickLine(PUZZLE_OPENERS));
+  const [lineAt, setLineAt] = useState(0);
+  const [talkFrame, setTalkFrame] = useState(false);
+  const slotRef = useRef<HTMLSpanElement>(null);
+  const pressRef = useRef<Press | null>(null);
+
+  const say = useCallback((next: string) => {
+    setLine(next);
+    setLineAt((count) => count + 1);
+  }, []);
+
+  // A new line opens the buddy's mouth for a moment, frame by frame.
+  useEffect(() => {
+    if (!lineAt) return;
+    let open = true;
+    setTalkFrame(true);
+    const frames = window.setInterval(() => {
+      open = !open;
+      setTalkFrame(open);
+    }, TALK_FRAME_MS);
+    const stop = window.setTimeout(() => {
+      window.clearInterval(frames);
+      setTalkFrame(false);
+    }, TALK_MS);
+    return () => {
+      window.clearInterval(frames);
+      window.clearTimeout(stop);
+    };
+  }, [lineAt]);
+
+  const show = useCallback(
+    (nextDeck: Puzzle[], nextIndex: number) => {
+      const next = nextDeck[nextIndex] ?? nextDeck[0];
+      if (!next) return;
+      setDeck(nextDeck);
+      setIndex(nextIndex);
+      setPieces(piecesFor(next));
+      setStatus("open");
+      setWrongPiece(null);
+      setBuddy(newBuddy());
+      say(pickLine(PUZZLE_OPENERS));
+    },
+    [say],
+  );
+
+  const pickFilter = (next: LanguageFilter) => {
+    setFilter(next);
+    show(deckFor(next), 0);
+  };
+
+  const next = () => {
+    if (index + 1 < deck.length) show(deck, index + 1);
+    else show(deckFor(filter), 0);
+  };
+
+  const place = (piece: string) => {
+    if (status === "solved") return;
+    if (isAnswer(puzzle, piece)) {
+      setStatus("solved");
+      setWrongPiece(null);
+      setSolved((count) => count + 1);
+      say(pickLine(PUZZLE_CHEERS));
+    } else {
+      setStatus("wrong");
+      setWrongPiece(piece);
+      say(pickLine(PUZZLE_NUDGES));
+    }
+  };
+
+  const overSlot = (x: number, y: number) => {
+    const rect = slotRef.current?.getBoundingClientRect();
+    if (!rect) return false;
+    return (
+      x >= rect.left - DROP_SLACK &&
+      x <= rect.right + DROP_SLACK &&
+      y >= rect.top - DROP_SLACK &&
+      y <= rect.bottom + DROP_SLACK
+    );
+  };
+
+  const onPiecePointerDown = (
+    event: PointerEvent<HTMLButtonElement>,
+    piece: string,
+  ) => {
+    if (event.button !== 0 || status === "solved") return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    pressRef.current = {
+      piece,
+      startX: event.clientX,
+      startY: event.clientY,
+      moved: false,
+    };
+  };
+
+  const onPiecePointerMove = (event: PointerEvent<HTMLButtonElement>) => {
+    const press = pressRef.current;
+    if (!press) return;
+    if (
+      !press.moved &&
+      Math.hypot(event.clientX - press.startX, event.clientY - press.startY) <
+        DRAG_THRESHOLD
+    ) {
+      return;
+    }
+    press.moved = true;
+    setDrag({
+      piece: press.piece,
+      x: event.clientX,
+      y: event.clientY,
+      over: overSlot(event.clientX, event.clientY),
+    });
+  };
+
+  const onPiecePointerUp = (event: PointerEvent<HTMLButtonElement>) => {
+    const press = pressRef.current;
+    pressRef.current = null;
+    setDrag(null);
+    if (!press) return;
+    if (!press.moved || overSlot(event.clientX, event.clientY)) {
+      place(press.piece);
+    }
+  };
+
+  const onPiecePointerCancel = () => {
+    pressRef.current = null;
+    setDrag(null);
+  };
+
+  if (!active) {
+    return (
+      <div className="absolute inset-0 overflow-hidden px-8 pt-7" aria-hidden>
+        <div className="mb-2 opacity-60">
+          <PuzzleBuddy buddy={buddy} line={line} talking={false} reward={false} small />
+        </div>
+        <pre className="font-mono text-[11px] leading-5 text-content/25">
+          {puzzle.lines.map((line, i) => {
+            const parts = splitAtGap(line);
+            return (
+              <div key={i}>
+                {parts ? (
+                  <>
+                    {parts[0]}
+                    <span className="inline-block w-[5ch] border-b border-dashed border-accent/50" />
+                    {parts[1]}
+                  </>
+                ) : (
+                  line || " "
+                )}
+              </div>
+            );
+          })}
+        </pre>
+      </div>
+    );
+  }
+
+  const slotText =
+    status === "solved"
+      ? puzzle.answer
+      : drag?.over
+        ? drag.piece
+        : status === "wrong" && wrongPiece
+          ? wrongPiece
+          : " ";
+  const slotTone =
+    status === "solved"
+      ? "border-solid border-accent/70 bg-accent/15 text-accent"
+      : drag?.over
+        ? "border-accent/70 bg-accent/10 text-content"
+        : status === "wrong"
+          ? "border-red-400/60 bg-red-400/10 text-red-300 line-through"
+          : "border-content/30 text-content/40";
+
+  return (
+    <div className="absolute inset-0 flex flex-col overflow-y-auto px-6 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] tracking-[0.14em] text-content/50">
+        <span>solved {solved}</span>
+        <div className="flex flex-wrap justify-center gap-1">
+          {FILTERS.map((item) => {
+            const on = item === filter;
+            return (
+              <button
+                key={item}
+                type="button"
+                aria-pressed={on}
+                onClick={() => pickFilter(item)}
+                className={`cursor-pointer border px-2 py-1 ${
+                  on
+                    ? "border-content/40 bg-content/10 text-content"
+                    : "border-content/10 text-content/40 hover:border-content/25 hover:text-content/70"
+                }`}
+              >
+                {item.toLowerCase()}
+              </button>
+            );
+          })}
+        </div>
+        <button
+          type="button"
+          onClick={onExit}
+          className="cursor-pointer border border-content/20 bg-background-base/70 px-2 py-1 text-content/70 hover:border-content/40 hover:text-content"
+        >
+          <span className="text-content/35">[</span> back to work{" "}
+          <span className="text-content/35">]</span>
+        </button>
+      </div>
+
+      <div className="mx-auto mt-6 w-full max-w-2xl">
+        <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
+          <div className="flex items-center gap-2 text-[12px]">
+            <span className="rounded-md bg-accent/15 px-1.5 py-0.5 font-medium text-accent">
+              {puzzle.language}
+            </span>
+            <span className="text-content/70">{puzzle.title}</span>
+          </div>
+          <PuzzleBuddy
+            buddy={buddy}
+            line={line}
+            talking={talkFrame}
+            reward={status === "solved"}
+          />
+        </div>
+
+        <pre className="overflow-x-auto rounded-card border border-stroke bg-content/[0.03] p-4 font-mono text-[13px] leading-7 text-content/85">
+          {puzzle.lines.map((line, i) => {
+            const parts = splitAtGap(line);
+            if (!parts) return <div key={i}>{line || " "}</div>;
+            return (
+              <div key={i}>
+                {parts[0]}
+                <span
+                  ref={slotRef}
+                  aria-label={
+                    status === "solved"
+                      ? `Filled with ${puzzle.answer}`
+                      : "Missing piece"
+                  }
+                  className={`inline-flex min-w-[5ch] justify-center rounded border border-dashed px-1 transition-colors ${slotTone}`}
+                >
+                  {slotText}
+                </span>
+                {parts[1]}
+              </div>
+            );
+          })}
+        </pre>
+
+        <p
+          role="status"
+          className={`mt-2 min-h-5 text-[12px] ${
+            status === "wrong" ? "text-red-300/90" : "text-content/45"
+          }`}
+        >
+          {status === "wrong" && wrongPiece
+            ? `${wrongPiece} doesn't fit here. Try another piece.`
+            : status === "solved"
+              ? "That's it."
+              : "Drag the piece that completes the code into the gap, or click it."}
+        </p>
+
+        {status !== "solved" ? (
+          <div className="mt-3 flex flex-wrap gap-2">
+            {pieces.map((piece) => (
+              <button
+                key={piece}
+                type="button"
+                onPointerDown={(event) => onPiecePointerDown(event, piece)}
+                onPointerMove={onPiecePointerMove}
+                onPointerUp={onPiecePointerUp}
+                onPointerCancel={onPiecePointerCancel}
+                // Pointer presses are handled above; this is the keyboard path.
+                onClick={(event) => {
+                  if (event.detail === 0) place(piece);
+                }}
+                className={`cursor-grab touch-none select-none rounded-md border px-3 py-1.5 font-mono text-[13px] active:cursor-grabbing ${
+                  drag?.piece === piece
+                    ? "border-content/10 text-content/30"
+                    : piece === wrongPiece
+                      ? "border-red-400/40 text-content/50"
+                      : "border-content/15 bg-content/5 text-content hover:border-accent/60"
+                }`}
+              >
+                {piece}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div className="mt-3 rounded-card border border-accent/25 bg-accent/5 p-4 text-[13px] leading-relaxed">
+            <p className="font-mono text-[11px] tracking-[0.14em] text-accent">
+              what it is
+            </p>
+            <p className="mt-1 text-content/85">{puzzle.what}</p>
+            <p className="mt-3 font-mono text-[11px] tracking-[0.14em] text-accent">
+              when to use it
+            </p>
+            <p className="mt-1 text-content/85">{puzzle.when}</p>
+            <button
+              type="button"
+              autoFocus
+              onClick={next}
+              className="mt-4 cursor-pointer border border-accent/40 px-3 py-1 font-mono text-[11px] tracking-[0.14em] text-accent hover:bg-accent/10"
+            >
+              [ next ]
+            </button>
+          </div>
+        )}
+      </div>
+
+      {drag
+        ? createPortal(
+            <div
+              className="pointer-events-none fixed z-[60] -translate-x-1/2 -translate-y-1/2 rounded-md border border-accent/60 bg-background-base px-3 py-1.5 font-mono text-[13px] text-content shadow-lg"
+              style={{ left: drag.x, top: drag.y }}
+            >
+              {drag.piece}
+            </div>,
+            document.body,
+          )
+        : null}
+    </div>
+  );
+}

@@ -2158,6 +2158,7 @@ function SidebarComponent({
           updateNotice={updateNotice}
           onOpenWhatsNew={onOpenWhatsNew}
           onDismissUpdate={onDismissUpdate}
+          phone={phone}
         />
       ) : null}
       {sidebarVisible ? sidebarContent : null}
