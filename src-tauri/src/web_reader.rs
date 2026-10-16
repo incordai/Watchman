@@ -1,0 +1,430 @@
+//! Web reading for Chat's Research, without a model: a headless browser run on
+//! this machine searches the web and reads pages, so no search or page read is
+//! paid for in model tokens. Reached from `src/features/chat/model/webReader.ts`
+//! (`web_reader_status`, `web_search`, `web_page_text`), which
+//! `src/features/chat/model/research.ts` uses in place of its web-tool worker
+//! models when a reader is installed.
+//!
+//! Siblings doing web work by other routes: `link_preview.rs` (a link's title
+//! and image, over plain HTTP) and `browser.rs` (the visible Watchman Browser
+//! window). Neither runs page scripts headless, which search pages and modern
+//! sites need.
+//!
+//! The reader is any headless browser whose command line takes
+//! `fetch <url> --timeout <secs> --eval <script>` and prints the script's
+//! result. Its path comes from `WATCHMAN_WEB_READER`, else the app's local
+//! data folder (`tools/web-reader/web-reader[.exe]`); nothing is looked up by
+//! name on PATH. The browser refuses private and loopback addresses itself;
+//! this module also only ever hands it http(s) URLs, and only its own scripts:
+//! no script crosses IPC.
+
+use std::io::Read;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use base64::Engine;
+use serde::Serialize;
+use tauri::{AppHandle, Manager, Url};
+
+const ENV_PATH: &str = "WATCHMAN_WEB_READER";
+const TOOL_DIR: &str = "tools/web-reader";
+#[cfg(windows)]
+const TOOL_FILE: &str = "web-reader.exe";
+#[cfg(not(windows))]
+const TOOL_FILE: &str = "web-reader";
+
+/// One search or page: the page's own load limit, then a margin before the
+/// process is killed.
+const PAGE_TIMEOUT_SECS: u64 = 25;
+const KILL_MARGIN: Duration = Duration::from_secs(10);
+/// A page's text is cut here; research keeps only a few KB of it anyway.
+const MAX_PAGE_BYTES: usize = 300 * 1024;
+/// Results kept from one search.
+const MAX_RESULTS: usize = 6;
+const MAX_QUERY_CHARS: usize = 300;
+
+const SEARCH_URL: &str = "https://html.duckduckgo.com/html/";
+const FALLBACK_SEARCH_URL: &str = "https://www.bing.com/search";
+
+/// The result list of the primary search page, as JSON `[{t, u, s}]`.
+const SEARCH_SCRIPT: &str = "JSON.stringify([...document.querySelectorAll('.result')].map(r=>({t:(r.querySelector('.result__a')||{}).innerText||'',u:(r.querySelector('.result__a')||{}).href||'',s:(r.querySelector('.result__snippet')||{}).innerText||''})))";
+/// The same from the fallback search page.
+const FALLBACK_SEARCH_SCRIPT: &str = "JSON.stringify([...document.querySelectorAll('li.b_algo')].map(r=>({t:(r.querySelector('h2')||{}).innerText||'',u:(r.querySelector('h2 a')||{}).href||'',s:(r.querySelector('.b_caption p, p')||{}).innerText||''})))";
+/// A page's main text: its main or article element when it has one.
+const PAGE_SCRIPT: &str =
+    "(document.querySelector('main, article, [role=main]') || document.body).innerText";
+
+#[derive(Serialize)]
+pub struct WebReaderStatus {
+    available: bool,
+}
+
+#[derive(Serialize, Debug, PartialEq)]
+pub struct SearchResult {
+    title: String,
+    url: String,
+    snippet: String,
+}
+
+fn reader_path(app: &AppHandle) -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os(ENV_PATH).map(PathBuf::from) {
+        return path.is_file().then_some(path);
+    }
+    let path = app
+        .path()
+        .app_local_data_dir()
+        .ok()?
+        .join(TOOL_DIR)
+        .join(TOOL_FILE);
+    path.is_file().then_some(path)
+}
+
+/// Runs the reader on one URL with one of this module's scripts; its stdout.
+fn run_reader(reader: &PathBuf, url: &Url, script: &str) -> Result<String, String> {
+    let mut cmd = Command::new(reader);
+    cmd.arg("fetch")
+        .arg(url.as_str())
+        .args(["--timeout", &PAGE_TIMEOUT_SECS.to_string()])
+        .args(["--eval", script])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    crate::hide_window_console(&mut cmd);
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("couldn't start the web reader: {e}"))?;
+    let mut stdout = child.stdout.take().ok_or("the web reader gave no output")?;
+    // Read on its own thread: a full pipe would otherwise stall the child.
+    let reading = std::thread::spawn(move || {
+        let mut out = Vec::new();
+        let _ = stdout
+            .by_ref()
+            .take(MAX_PAGE_BYTES as u64 * 2)
+            .read_to_end(&mut out);
+        out
+    });
+    let deadline = Instant::now() + Duration::from_secs(PAGE_TIMEOUT_SECS) + KILL_MARGIN;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!(
+                    "{} took too long to load",
+                    url.host_str().unwrap_or("the page")
+                ));
+            }
+            Err(e) => return Err(format!("the web reader failed: {e}")),
+        }
+    };
+    let out = reading
+        .join()
+        .map_err(|_| "the web reader's output was lost")?;
+    if !status.success() {
+        return Err(format!(
+            "couldn't load {}",
+            url.host_str().unwrap_or("the page")
+        ));
+    }
+    let mut text = String::from_utf8_lossy(&out).into_owned();
+    if text.len() > MAX_PAGE_BYTES {
+        let mut end = MAX_PAGE_BYTES;
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        text.truncate(end);
+    }
+    Ok(text)
+}
+
+/// The address a search result really points at: both search pages send
+/// clicks through their own redirect, with the target in a query parameter.
+pub fn result_target(href: &str) -> Option<Url> {
+    let url = Url::parse(href).ok()?;
+    let param = |name: &str| {
+        url.query_pairs()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.into_owned())
+    };
+    let target = if let Some(target) = param("uddg") {
+        target
+    } else if url.host_str().is_some_and(|h| h.ends_with("bing.com"))
+        && url.path().starts_with("/ck/")
+    {
+        // `u=a1<base64url of the address>`
+        let encoded = param("u")?;
+        let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(encoded.strip_prefix("a1")?.trim_end_matches('='))
+            .ok()?;
+        String::from_utf8(bytes).ok()?
+    } else {
+        href.to_string()
+    };
+    let target = Url::parse(&target).ok()?;
+    matches!(target.scheme(), "http" | "https").then_some(target)
+}
+
+/// Search results from the script's JSON: real http(s) targets, each once.
+pub fn parse_results(json: &str) -> Vec<SearchResult> {
+    #[derive(serde::Deserialize)]
+    struct Raw {
+        t: String,
+        u: String,
+        s: String,
+    }
+    let raw: Vec<Raw> = serde_json::from_str(json.trim()).unwrap_or_default();
+    let mut seen = std::collections::HashSet::new();
+    let mut results = Vec::new();
+    for r in raw {
+        let Some(url) = result_target(&r.u) else {
+            continue;
+        };
+        let title = r.t.split_whitespace().collect::<Vec<_>>().join(" ");
+        if title.is_empty() || !seen.insert(url.as_str().to_string()) {
+            continue;
+        }
+        let snippet = r.s.split_whitespace().collect::<Vec<_>>().join(" ");
+        results.push(SearchResult {
+            title,
+            url: url.into(),
+            snippet,
+        });
+        if results.len() == MAX_RESULTS {
+            break;
+        }
+    }
+    results
+}
+
+fn search_page(base: &str, query: &str) -> Result<Url, String> {
+    Url::parse_with_params(base, &[("q", query)]).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn web_reader_status(app: AppHandle) -> WebReaderStatus {
+    WebReaderStatus {
+        available: reader_path(&app).is_some(),
+    }
+}
+
+/// What one search found, and how: which engine answered, and why the primary
+/// one did not when the fallback had to. Read by webReader.ts `readTask`,
+/// which writes it into the finding, so a bad answer names its own cause.
+#[derive(Serialize, Debug)]
+pub struct SearchOutcome {
+    engine: &'static str,
+    /// Why the primary engine gave nothing, when the fallback answered.
+    note: Option<String>,
+    results: Vec<SearchResult>,
+}
+
+const SEARCH_ENGINE: &str = "DuckDuckGo";
+const FALLBACK_ENGINE: &str = "Bing";
+/// The primary engine is asked twice, this far apart, before the fallback:
+/// it refuses a burst now and then, and the fallback's page often parses to
+/// nothing in the headless reader.
+const RETRY_PAUSE: Duration = Duration::from_millis(1500);
+/// Words too common to show that a result is about the search.
+const COMMON_WORDS: [&str; 24] = [
+    "the", "and", "for", "with", "that", "this", "from", "what", "how", "why", "when", "where",
+    "which", "who", "are", "was", "does", "can", "you", "your", "its", "into", "about", "current",
+];
+
+/// The search's own words that show a result is about it.
+fn query_terms(query: &str) -> Vec<String> {
+    query
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.chars().count() >= 3 && !COMMON_WORDS.contains(w))
+        .map(str::to_string)
+        .collect()
+}
+
+/// The results that share at least one of the search's words. A search page
+/// can answer a headless browser with results for something else entirely
+/// (the fallback engine has answered a Node.js question with ChatGPT's pages):
+/// those must count as nothing found, never reach the answer as sources.
+pub fn about_the_search(results: Vec<SearchResult>, query: &str) -> Vec<SearchResult> {
+    let terms = query_terms(query);
+    if terms.is_empty() {
+        return results;
+    }
+    results
+        .into_iter()
+        .filter(|r| {
+            let text = format!("{} {} {}", r.title, r.snippet, r.url).to_lowercase();
+            terms.iter().any(|term| text.contains(term.as_str()))
+        })
+        .collect()
+}
+
+/// Results from one engine's page, or why there were none.
+fn search_with(
+    reader: &PathBuf,
+    base: &str,
+    script: &str,
+    query: &str,
+) -> Result<Vec<SearchResult>, String> {
+    let json = run_reader(reader, &search_page(base, query)?, script)?;
+    let found = parse_results(&json);
+    if found.is_empty() {
+        return Err("its page held no results".into());
+    }
+    let results = about_the_search(found, query);
+    if results.is_empty() {
+        return Err("its results were about something else".into());
+    }
+    Ok(results)
+}
+
+/// The web's top results for `query`: the primary search page (asked twice),
+/// and the fallback one when it gives nothing (blocked, changed, or down).
+#[tauri::command]
+pub async fn web_search(app: AppHandle, query: String) -> Result<SearchOutcome, String> {
+    let reader = reader_path(&app).ok_or("No web reader is installed.")?;
+    let query: String = query
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(MAX_QUERY_CHARS)
+        .collect();
+    if query.is_empty() {
+        return Err("Nothing to search for.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let primary = search_with(&reader, SEARCH_URL, SEARCH_SCRIPT, &query).or_else(|_| {
+            std::thread::sleep(RETRY_PAUSE);
+            search_with(&reader, SEARCH_URL, SEARCH_SCRIPT, &query)
+        });
+        let why = match primary {
+            Ok(results) => {
+                return Ok(SearchOutcome {
+                    engine: SEARCH_ENGINE,
+                    note: None,
+                    results,
+                });
+            }
+            Err(why) => why,
+        };
+        match search_with(&reader, FALLBACK_SEARCH_URL, FALLBACK_SEARCH_SCRIPT, &query) {
+            Ok(results) => Ok(SearchOutcome {
+                engine: FALLBACK_ENGINE,
+                note: Some(format!("{SEARCH_ENGINE} gave nothing twice ({why})")),
+                results,
+            }),
+            Err(fallback) => Err(format!(
+                "Web search failed: {SEARCH_ENGINE}: {why}; {FALLBACK_ENGINE}: {fallback}"
+            )),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// The readable text of one public page.
+#[tauri::command]
+pub async fn web_page_text(app: AppHandle, url: String) -> Result<String, String> {
+    let reader = reader_path(&app).ok_or("No web reader is installed.")?;
+    let url = Url::parse(url.trim()).map_err(|_| "Not a web address.".to_string())?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err("Only http(s) pages can be read.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || run_reader(&reader, &url, PAGE_SCRIPT))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn follows_the_search_pages_own_redirects_to_the_real_address() {
+        let ddg = "https://duckduckgo.com/l/?uddg=https%3A%2F%2Fdocs.python.org%2F3%2Flibrary%2Fvenv.html&rut=abc";
+        assert_eq!(
+            result_target(ddg).unwrap().as_str(),
+            "https://docs.python.org/3/library/venv.html"
+        );
+        let bing = "https://www.bing.com/ck/a?!&&p=x&u=a1aHR0cHM6Ly93d3cucHl0aG9uLm9yZy8&ntb=1";
+        assert_eq!(
+            result_target(bing).unwrap().as_str(),
+            "https://www.python.org/"
+        );
+        assert_eq!(
+            result_target("https://example.com/a").unwrap().as_str(),
+            "https://example.com/a"
+        );
+    }
+
+    #[test]
+    fn never_hands_back_a_non_web_address() {
+        assert!(result_target("javascript:alert(1)").is_none());
+        assert!(
+            result_target("https://duckduckgo.com/l/?uddg=file%3A%2F%2F%2Fetc%2Fpasswd").is_none()
+        );
+        assert!(result_target("not a url").is_none());
+    }
+
+    #[test]
+    fn keeps_each_real_result_once_and_tidies_it() {
+        let json = r#"[
+            {"t":"  Venv \n docs ","u":"https://duckduckgo.com/l/?uddg=https%3A%2F%2Fa.org%2F","s":"one  two"},
+            {"t":"Same again","u":"https://a.org/","s":""},
+            {"t":"","u":"https://b.org/","s":"no title"},
+            {"t":"Ad","u":"javascript:void(0)","s":""}
+        ]"#;
+        assert_eq!(
+            parse_results(json),
+            vec![SearchResult {
+                title: "Venv docs".into(),
+                url: "https://a.org/".into(),
+                snippet: "one two".into()
+            }]
+        );
+        assert!(parse_results("Page loaded but no JSON").is_empty());
+    }
+
+    #[test]
+    fn drops_results_about_something_else_entirely() {
+        let result = |title: &str, url: &str| SearchResult {
+            title: title.into(),
+            url: url.into(),
+            snippet: String::new(),
+        };
+        let query =
+            "What is the current LTS version of Node.js and when does it reach end of life?";
+        // What the fallback engine handed the headless reader for this search.
+        let unrelated = vec![
+            result(
+                "ChatGPT: Chat, Work, Create & Code with AI",
+                "https://chatgpt.com/",
+            ),
+            result(
+                "ChatGPT - Wikipedia",
+                "https://en.wikipedia.org/wiki/ChatGPT",
+            ),
+        ];
+        assert!(about_the_search(unrelated, query).is_empty());
+        let mixed = vec![
+            result(
+                "ChatGPT - Wikipedia",
+                "https://en.wikipedia.org/wiki/ChatGPT",
+            ),
+            result(
+                "Node.js — Node.js Releases",
+                "https://nodejs.org/en/about/previous-releases",
+            ),
+        ];
+        assert_eq!(
+            about_the_search(mixed, query),
+            vec![result(
+                "Node.js — Node.js Releases",
+                "https://nodejs.org/en/about/previous-releases"
+            )]
+        );
+    }
+}

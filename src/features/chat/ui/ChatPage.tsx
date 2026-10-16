@@ -24,7 +24,24 @@ import {
 import { buildChatPrompt, memoryContext, recentHistory } from "../model/chatPrompt";
 import { chatWorkspaceDir } from "../model/chatWorkspace";
 import { findingsBlock, research, researchStatus, type ResearchProgress } from "../model/research";
-import { ResearchChip, ResearchMenuItem, ResearchStatus } from "./ChatResearch";
+import { InteractiveMenuItem, ResearchChip, ResearchMenuItem, ResearchStatus } from "./ChatResearch";
+import { hasInteractivePart, replySpeech } from "../model/replySegments";
+import { LOCAL_READER_NAME, localWebReader, newTally, webReaderAvailable } from "../model/webReader";
+import {
+  MetricsMeter,
+  READER_NOTE,
+  modelPart,
+  readingSavings,
+  researchParts,
+  usageTotal,
+  type ChatUsage,
+} from "../model/chatUsage";
+import { WEB_TOOL_RULES, mayBeSearchRequest, runSearches, searchRequests } from "../model/webTool";
+import type { TurnMetrics, TurnMetricsPart } from "../../sessions/model/session";
+import type { ResearchUsage } from "../model/research";
+import { AssistantTextContext, type AssistantTextRenderer } from "../../sessions/ui/assistantText";
+import { InteractiveReply } from "./InteractiveReply";
+import { INTERACTIVE_FORMAT, ReplyActionsContext, type ReplyActions } from "./interactiveLibrary";
 import { CHAT_WINDOW_SCOPE, type ChatScope } from "../model/chatScope";
 import {
   addWorkspace,
@@ -65,6 +82,12 @@ const messageId = () => `m${Date.now().toString(36)}${Math.random().toString(36)
 
 // Who the window talks to survives closing and reopening Chat within one run.
 let rememberedTarget: ChatTarget = null;
+// So does whether replies may draw interactive pieces (on until switched off).
+let rememberedInteractive = true;
+
+/** A reply with a piece in it is drawn by InteractiveReply; any other stays Markdown. */
+const renderReply: AssistantTextRenderer = (text, streaming) =>
+  hasInteractivePart(text) ? <InteractiveReply text={text} streaming={streaming} /> : null;
 
 /**
  * A chat, apart from any project. By default the Chat window, whose turns go to
@@ -99,6 +122,8 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
   // Research mode: small models of the chat's provider search the web first.
   const [researchOn, setResearchOn] = useState(false);
   const [researchProgress, setResearchProgress] = useState<ResearchProgress | null>(null);
+  // Interactive replies: the model may draw steps, tables, quizzes, choices…
+  const [interactiveOn, setInteractiveOnState] = useState(rememberedInteractive);
   const plusMenu = (close: () => void) => (
     <>
       <ChatTargetMenu target={target} onChange={setTarget} close={close} />
@@ -106,6 +131,14 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
         on={researchOn}
         onToggle={() => {
           setResearchOn((on) => !on);
+          close();
+        }}
+      />
+      <InteractiveMenuItem
+        on={interactiveOn}
+        onToggle={() => {
+          rememberedInteractive = !interactiveOn;
+          setInteractiveOnState(rememberedInteractive);
           close();
         }}
       />
@@ -181,11 +214,23 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
 
   const blocks: Block[] = useMemo(
     () =>
-      (activeChat?.messages ?? []).map((m) =>
-        m.id === live?.id
-          ? { id: m.id, role: m.role, text: live.text, streaming: true }
-          : { id: m.id, role: m.role, text: m.text },
-      ),
+      (activeChat?.messages ?? []).map((m): Block => {
+        if (m.id === live?.id) return { id: m.id, role: m.role, text: live.text, streaming: true };
+        // A message whose reply is done carries what the reply used: the turn's footer shows it.
+        if (m.usage) {
+          return {
+            id: m.id,
+            role: m.role,
+            text: m.text,
+            startedAt: m.usage.startedAt,
+            durationMs: m.usage.durationMs,
+            turnMetrics: usageTotal(m.usage),
+            turnMetricsParts: m.usage.parts,
+            turnSavings: m.usage.saved,
+          };
+        }
+        return { id: m.id, role: m.role, text: m.text };
+      }),
     [activeChat, live],
   );
 
@@ -261,8 +306,9 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
     );
 
     const controller = new AbortController();
-    // Only the Chat window offers Research (its + menu); fixed for this reply.
+    // Only the Chat window offers Research and interactive replies (its + menu); fixed for this reply.
     const withResearch = researchOn && scope.chatWindow;
+    const format = interactiveOn && scope.chatWindow ? INTERACTIVE_FORMAT : undefined;
     abort.current = controller;
     setBusy(true);
     setLive({ id: reply.id, text: "" });
@@ -293,9 +339,18 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
       }
 
       let streamed = "";
+      // What each step of this reply used, for the turn's usage footer (chatUsage.ts).
+      const parts: TurnMetricsPart[] = [];
+      const answerer = findModel(model)?.name ?? model;
+      // What the web reader saved: its reading (both paths) and Research's worker calls.
+      const webRead = newTally();
+      let researchUsage: ResearchUsage | undefined;
+      let answerMetrics: TurnMetrics | undefined;
       try {
         // Its own empty folder: chat never runs an AI in a project or in home.
         const cwd = await chatWorkspaceDir();
+        // This machine's web reader: Research's searches, and a plain reply's own (webTool.ts).
+        const reader = (await webReaderAvailable()) ? localWebReader : undefined;
         let findings: string | undefined;
         if (withResearch) {
           // A failed search costs the findings, not the reply: answer without
@@ -316,7 +371,11 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
               timeoutMs: REPLY_TIMEOUT_MS,
               onProgress: setResearchProgress,
               onMemoryError: setNotice,
+              // Searched and read on this machine when it has a reader: no model tokens.
+              reader,
             });
+            parts.push(...researchParts(found.usage, found.worker.name));
+            researchUsage = found.usage;
             if (found.findings.length) findings = findingsBlock(found.findings);
           } catch (reason) {
             if (controller.signal.aborted) throw reason;
@@ -324,29 +383,59 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
           }
           setResearchProgress({ stage: "answering" });
         }
-        // The picked model only writes the answer; the web is the workers' job.
-        const answer = await runHarnessTextPrompt({
-          harness,
-          cwd,
-          model: nativeModelId(model) || undefined,
-          modelSettings: state.modelSettings,
-          intent: "plan",
-          prompt: buildChatPrompt({ history, message: text, memory, instructions: scope.instructions, findings }),
-          timeoutMs: REPLY_TIMEOUT_MS,
-          signal: controller.signal,
-          onEvent: (event: HarnessEvent) => {
-            if (event.type === "message.delta") {
-              streamed += event.text;
-              setLive({ id: reply.id, text: streamed });
-            }
-          },
-        });
-        const said = answer.trim() ? answer : streamed;
+        // One call of the picked model, its use recorded as one step. `holdSearch`:
+        // the reply may be a search request (webTool.ts), not shown while it may be.
+        const ask = async (prompt: string, holdSearch: boolean): Promise<string> => {
+          const meter = new MetricsMeter();
+          streamed = "";
+          try {
+            const answer = await runHarnessTextPrompt({
+              harness,
+              cwd,
+              model: nativeModelId(model) || undefined,
+              modelSettings: state.modelSettings,
+              intent: "plan",
+              prompt,
+              timeoutMs: REPLY_TIMEOUT_MS,
+              signal: controller.signal,
+              onEvent: (event: HarnessEvent) => {
+                meter.onEvent(event);
+                if (event.type === "message.delta") {
+                  streamed += event.text;
+                  if (!holdSearch || !mayBeSearchRequest(streamed)) setLive({ id: reply.id, text: streamed });
+                }
+              },
+            });
+            return answer.trim() ? answer : streamed;
+          } finally {
+            answerMetrics = meter.total;
+            parts.push(modelPart(`Answer · ${answerer}`, answerMetrics));
+          }
+        };
+        const prompt = { history, message: text, memory, instructions: scope.instructions, format };
+        // A plain reply may search the web itself, on this machine; Research plans its own searches.
+        const webTool = !withResearch && reader !== undefined;
+        let said = await ask(
+          buildChatPrompt({ ...prompt, findings, tools: webTool ? WEB_TOOL_RULES : undefined }),
+          webTool,
+        );
+        const searches = webTool && reader ? searchRequests(said) : null;
+        if (searches && reader) {
+          parts[parts.length - 1] = { ...parts[parts.length - 1]!, label: `Deciding to search the web · ${answerer}` };
+          setLive({ id: reply.id, text: "" });
+          const progress = (done: number) =>
+            setResearchProgress({ stage: "researching", worker: LOCAL_READER_NAME, tasks: searches, done });
+          progress(0);
+          const searched = await runSearches(searches, text, reader, progress, webRead);
+          parts.push({ label: `Searching and reading the web · ${LOCAL_READER_NAME}`, note: READER_NOTE });
+          setResearchProgress({ stage: "answering" });
+          said = await ask(buildChatPrompt({ ...prompt, findings: findingsBlock(searched) }), false);
+        }
         setReply(said);
         clearError(errorKey("reply"));
         // Chat answers through its own call, not a session turn, so it is
-        // read aloud here (when the owner turned that on).
-        void readReplyAloud({ reply: said, harness, cwd }).catch(() => undefined);
+        // read aloud here (when the owner turned that on) — its words, not its pieces' code.
+        void readReplyAloud({ reply: replySpeech(said), harness, cwd }).catch(() => undefined);
       } catch (reason) {
         if (controller.signal.aborted) {
           setReply(streamed ? `${streamed}\n\n_(stopped)_` : "_(stopped)_");
@@ -361,8 +450,23 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
         setResearchProgress(null);
         const latest = store.load().chats.find((c) => c.id === chatId);
         if (latest) {
+          // What the reply used, kept on the message that asked for it.
+          const saved = researchUsage?.read
+            ? readingSavings({
+                read: researchUsage.read,
+                answer: answerMetrics,
+                calls: researchUsage.tasks,
+                perCall: researchUsage.planning,
+              })
+            : readingSavings({ read: webRead, answer: answerMetrics });
+          const usage: ChatUsage = { startedAt: now, durationMs: Date.now() - now, parts, ...(saved ? { saved } : {}) };
           // An empty reply (a failure before any text) is not a turn worth keeping.
-          const cleaned = { ...latest, messages: latest.messages.filter((m) => m.role === "user" || m.text.trim()) };
+          const cleaned = {
+            ...latest,
+            messages: latest.messages
+              .filter((m) => m.role === "user" || m.text.trim())
+              .map((m) => (m.id === user.id && parts.length ? { ...m, usage } : m)),
+          };
           reportStorage(commit((s) => updateChat(s, chatId, () => cleaned)));
           void saveToMemory(cleaned);
         }
@@ -430,6 +534,8 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
   };
 
   const unsaved = activeChat?.messages.some((m) => !m.saved && m.text.trim()) && !busy;
+  // A reply's tappable choices send as the user would.
+  const replyActions: ReplyActions = { send, busy };
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1">
@@ -486,14 +592,18 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
       >
         <div className="min-h-0 flex-1">
           {activeChat ? (
-            <AgentTranscript
-              blocks={blocks}
-              busy={busy}
-              cwd="~"
-              harness={harness}
-              model={model}
-              modelSettings={state.modelSettings}
-            />
+            <ReplyActionsContext.Provider value={replyActions}>
+              <AssistantTextContext.Provider value={renderReply}>
+                <AgentTranscript
+                  blocks={blocks}
+                  busy={busy}
+                  cwd="~"
+                  harness={harness}
+                  model={model}
+                  modelSettings={state.modelSettings}
+                />
+              </AssistantTextContext.Provider>
+            </ReplyActionsContext.Provider>
           ) : (
             <div className="grid h-full place-items-center px-6">
               <div className="max-w-md text-center">

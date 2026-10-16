@@ -1,63 +1,66 @@
 import { ENGINE_API } from "../../../config/engineApi";
 import { engineJson, fetchEngine, record } from "../../memory/model/memoryEngine";
 
-/** One phrase transcribed on the CPU; far longer than a read may take. */
+/** The first phrase also loads the model; far longer than a read may take. */
 const TRANSCRIBE_TIMEOUT_MS = 120_000;
+/** What `voiceSegmenter` records: mono 16-bit PCM at this rate. */
+const PCM_SAMPLE_RATE = 16_000;
 
 /*
  * Voice through the Incord engine. Watchman records and cuts the speech
- * (`voiceSegmenter`); the engine holds the speech-to-text model, downloads it,
- * and turns each phrase into text — the same place as every other model.
+ * (`voiceSegmenter`); the engine holds the speech-to-text model beside its
+ * embedding model and turns each phrase into text. The model ships with the
+ * engine, so there is nothing to download or remove here.
  *
- * PLANNED ENGINE CONTRACT — `incord-memory-service` does not serve these routes
- * yet. They are the whole of what Watchman needs, and every caller treats a 404
- * as "this engine has no voice", so the UI says so instead of failing:
+ * ENGINE CONTRACT (incord-memory-service, /v1/memory/stt):
  *
- *   GET    /v1/memory/voice/status
- *            → { installed: bool, downloading: bool, progress: 0..1,
- *                size_bytes: number, model: string, error?: string }
- *   POST   /v1/memory/voice/model/download  (body {})   → status, download started
- *   DELETE /v1/memory/voice/model                         → status, model removed
- *   POST   /v1/memory/voice/transcribe?language=<code>
- *            body: 16-bit little-endian PCM, mono, 16 kHz (application/octet-stream),
- *                  at most 30 s
- *            → { text: string }
- *            409 { error: "not-installed" } when the model is not downloaded
+ *   GET  /v1/memory/stt/status
+ *          → { available: bool, served_by: "local"|"shared"|"none",
+ *              loaded: bool, device: string|null, max_audio_secs: number }
+ *   POST /v1/memory/stt/transcribe?language=<2-3 letter code>
+ *          body: one phrase as a 16-bit PCM WAV, at most 30 s and 4 MiB
+ *          → { text, device, audio_secs, ms }; text is "" for silence
+ *          400 not a 16-bit PCM WAV or a bad language · 413 longer than 30 s
+ *          503 this engine has no speech model
+ *
+ * An engine without these routes answers 404, which every caller treats as
+ * "this engine has no voice", so the UI says so instead of failing. The model
+ * loads on the first phrase (slower) and unloads after ten idle minutes.
  */
 
 export interface VoiceStatus {
   /** False when the engine has no voice routes at all. */
   available: boolean;
+  /** The engine has a speech model to use, here or on its shared service. */
   installed: boolean;
-  downloading: boolean;
-  /** 0..1 while downloading. */
-  progress: number;
-  sizeBytes: number;
-  model: string;
-  error: string;
+  /** The model is in memory now; otherwise the next phrase loads it first. */
+  loaded: boolean;
+  /** Where it runs ("wgpu GPU", "CPU (…)", "shared service"), when known. */
+  device: string;
+  /** "local", "shared" or "none". */
+  servedBy: string;
+  /** Why the engine could not be asked at all; "" when it answered. */
+  unreachable: string;
 }
 
 export const NO_VOICE: VoiceStatus = {
   available: false,
   installed: false,
-  downloading: false,
-  progress: 0,
-  sizeBytes: 0,
-  model: "",
-  error: "",
+  loaded: false,
+  device: "",
+  servedBy: "none",
+  unreachable: "",
 };
 
 export function parseVoiceStatus(body: unknown): VoiceStatus {
   const s = record(body);
-  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
   return {
     available: true,
-    installed: s.installed === true,
-    downloading: s.downloading === true,
-    progress: Math.max(0, Math.min(1, num(s.progress))),
-    sizeBytes: num(s.size_bytes),
-    model: typeof s.model === "string" ? s.model : "",
-    error: typeof s.error === "string" ? s.error : "",
+    installed: s.available === true,
+    loaded: s.loaded === true,
+    device: typeof s.device === "string" ? s.device : "",
+    servedBy: typeof s.served_by === "string" ? s.served_by : "none",
+    unreachable: "",
   };
 }
 
@@ -65,18 +68,14 @@ export function parseVoiceStatus(body: unknown): VoiceStatus {
 const isMissingRoute = (reason: unknown) =>
   reason instanceof Error && /\b404\b/.test(reason.message);
 
-async function voiceCall(path: string, init?: RequestInit & { json?: unknown }): Promise<VoiceStatus> {
+export async function fetchVoiceStatus(): Promise<VoiceStatus> {
   try {
-    return parseVoiceStatus(await engineJson(path, init));
+    return parseVoiceStatus(await engineJson(ENGINE_API.voice.status));
   } catch (reason) {
     if (isMissingRoute(reason)) return NO_VOICE;
     throw reason;
   }
 }
-
-export const fetchVoiceStatus = () => voiceCall(ENGINE_API.voice.status);
-export const downloadVoiceModel = () => voiceCall(ENGINE_API.voice.modelDownload, { json: {} });
-export const removeVoiceModel = () => voiceCall(ENGINE_API.voice.model, { method: "DELETE" });
 
 export class VoiceError extends Error {
   constructor(
@@ -87,20 +86,54 @@ export class VoiceError extends Error {
   }
 }
 
-/** One phrase of 16 kHz mono PCM16 in, its text out. */
-export async function transcribePhrase(pcm: Uint8Array, language: string): Promise<string> {
-  const response = await fetchEngine(ENGINE_API.voice.transcribe(language), {
+/** Raw mono 16-bit little-endian PCM wrapped in a 44-byte WAV header. */
+export function pcmToWav(pcm: Uint8Array, sampleRate = PCM_SAMPLE_RATE): Uint8Array {
+  const channels = 1;
+  const bytesPerSample = 2;
+  const wav = new Uint8Array(44 + pcm.byteLength);
+  const view = new DataView(wav.buffer);
+  const ascii = (at: number, text: string) => {
+    for (let i = 0; i < text.length; i++) view.setUint8(at + i, text.charCodeAt(i));
+  };
+  ascii(0, "RIFF");
+  view.setUint32(4, 36 + pcm.byteLength, true);
+  ascii(8, "WAVE");
+  ascii(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, channels, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * channels * bytesPerSample, true);
+  view.setUint16(32, channels * bytesPerSample, true);
+  view.setUint16(34, bytesPerSample * 8, true);
+  ascii(36, "data");
+  view.setUint32(40, pcm.byteLength, true);
+  wav.set(pcm, 44);
+  return wav;
+}
+
+/**
+ * One phrase of 16 kHz mono PCM16 in, its text out. `prompt` names words the
+ * model should expect; called by dictation.ts with the spoken send words.
+ */
+export async function transcribePhrase(pcm: Uint8Array, language: string, prompt = ""): Promise<string> {
+  const response = await fetchEngine(ENGINE_API.voice.transcribe(language, prompt), {
     method: "POST",
-    headers: { "content-type": "application/octet-stream" },
-    body: pcm,
-    // Transcribing a phrase on the CPU takes longer than a read.
+    headers: { "content-type": "audio/wav" },
+    body: pcmToWav(pcm),
     timeoutMs: TRANSCRIBE_TIMEOUT_MS,
   });
   if (response.status === 404) {
     throw new VoiceError("unavailable", "This Incord engine has no voice yet.");
   }
-  if (response.status === 409) {
-    throw new VoiceError("not-installed", "The voice model isn't downloaded. Get it in Settings › Voice.");
+  if (response.status === 503) {
+    throw new VoiceError(
+      "not-installed",
+      "This Incord engine has no speech model. Updating Watchman brings it.",
+    );
+  }
+  if (response.status === 413) {
+    throw new VoiceError("failed", "That phrase was longer than 30 seconds.");
   }
   if (!response.ok) {
     throw new VoiceError("failed", `The engine could not transcribe (${response.status}).`);

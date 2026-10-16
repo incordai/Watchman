@@ -160,4 +160,13 @@ describe("chat prompt", () => {
     expect(historyAt).toBeGreaterThan(memoryAt);
     expect(messageAt).toBeGreaterThan(historyAt);
   });
+
+  it("swaps the plain-Markdown advice for the interactive pieces' rules when given", () => {
+    const plain = buildChatPrompt({ history: [], message: "hi", memory: [] });
+    expect(plain).toContain("Use Markdown where it helps");
+    const rich = buildChatPrompt({ history: [], message: "hi", memory: [], format: "Write ```openui-lang blocks." });
+    expect(rich).toContain("Write ```openui-lang blocks.");
+    expect(rich).not.toContain("Use Markdown where it helps");
+    expect(rich.indexOf("openui-lang")).toBeLessThan(rich.indexOf("User: hi"));
+  });
 });

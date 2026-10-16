@@ -243,13 +243,16 @@ export const ENGINE_API = {
     approveMerge: (teamId: string) => `/v1/memory/p2p/teams/${enc(teamId)}/merge/approve`,
   },
 
-  /* Speech to text (planned engine contract; see features/voice/model/voiceEngine.ts). */
+  /* Speech to text; see features/voice/model/voiceEngine.ts. */
   voice: {
-    status: "/v1/memory/voice/status",
-    /** POST downloads; DELETE removes. */
-    model: "/v1/memory/voice/model",
-    modelDownload: "/v1/memory/voice/model/download",
-    transcribe: (language: string) => `/v1/memory/voice/transcribe?language=${enc(language)}`,
+    status: "/v1/memory/stt/status",
+    /** `prompt`: words the model should expect (engine 865f138e+; older engines ignore it). */
+    transcribe: (language: string, prompt = "") =>
+      `/v1/memory/stt/transcribe?language=${enc(language)}${prompt ? `&prompt=${enc(prompt)}` : ""}`,
+    /* Text to speech (engine cddf386b+); see features/voice/model/engineSpeech.ts. */
+    speak: "/v1/memory/tts/speak",
+    voices: "/v1/memory/tts/voices",
+    speechStatus: "/v1/memory/tts/status",
   },
 
   /* The Watchman recorder: how past tool calls ran, per project (`task`). */

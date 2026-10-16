@@ -25,6 +25,7 @@ import {
   toolStartFromEvent,
   toolTitle,
   tryParseJsonRecord,
+  turnMetricsFromResult,
   turnStatusFromResult,
 } from "./claudeProtocol";
 import type { TurnIntent } from "../../../../features/sessions/model/session";
@@ -393,6 +394,17 @@ function handleLine(session: LiveText, line: string): void {
     return;
   }
   if (type === "result") {
+    // What the call cost, as a coding session's turn reports it (claude.ts
+    // `handleResult`). Each prompt runs in a process of its own (`promptOnLive`
+    // drops it after), so the running total is this call's cost.
+    const metrics = turnMetricsFromResult(rec);
+    if (metrics) {
+      session.onEvent?.({
+        type: "turn.metrics",
+        ...metrics,
+        ...(metrics.costTotalUsd != null ? { costUsd: metrics.costTotalUsd } : {}),
+      });
+    }
     const result = turnStatusFromResult(rec);
     if (result.status === "failed") {
       session.turnFailed?.(new Error(result.error ?? "Claude turn failed"));

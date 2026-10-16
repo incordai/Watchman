@@ -1,6 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
-import { Dictation, microphoneError, spokenSend, type OpenCapture } from "./dictation";
+import {
+  Dictation,
+  WEB_PHRASE_MS,
+  microphoneError,
+  openMicrophone,
+  resampleTo16k,
+  spokenSend,
+  type OpenCapture,
+} from "./dictation";
 import { VoiceError } from "./voiceEngine";
+import { markWebClient, resetWebMode } from "../../../platform/web/mode";
 
 const RATE = 16_000;
 const len = (ms: number) => Math.round((RATE * ms) / 1000);
@@ -21,6 +30,24 @@ function setup(transcribe = vi.fn((_pcm: Uint8Array, _lang: string) => Promise.r
 }
 
 describe("dictation", () => {
+  it("reports how loud the microphone is, block by block, for the voice mode", async () => {
+    const levels: number[] = [];
+    const dictation = new Dictation(
+      { onText: vi.fn(), onState: vi.fn(), onError: vi.fn(), onLevel: (level) => levels.push(level) },
+      () => "en",
+      () => Promise.resolve({ stop: vi.fn() }),
+      vi.fn(() => Promise.resolve("hello there")),
+    );
+    dictation.start();
+    await flush();
+    dictation.samples(quiet(100));
+    dictation.samples(voice(100));
+    expect(levels).toHaveLength(2);
+    expect(levels[0]).toBe(0);
+    expect(levels[1]).toBeGreaterThan(0.5);
+    expect(levels[1]).toBeLessThanOrEqual(1);
+  });
+
   it("types each spoken phrase once the speaker pauses", async () => {
     const { dictation, events, transcribe } = setup();
     dictation.start();
@@ -31,6 +58,8 @@ describe("dictation", () => {
     await flush();
     expect(transcribe).toHaveBeenCalledTimes(1);
     expect(transcribe.mock.calls[0][1]).toBe("en");
+    // The model is told to expect the spoken send words.
+    expect(transcribe.mock.calls[0][2]).toBe("Send. Go. Submit.");
     expect(events.onText).toHaveBeenCalledWith("hello there");
   });
 
@@ -76,9 +105,173 @@ describe("dictation", () => {
     expect(microphoneError({ name: "NotFoundError" })).toMatch(/No microphone/);
   });
 
+  it("hears a quick send word said on its own after a pause", async () => {
+    // The lone word is heard alone, then again after "Fix the build.".
+    const heard = ["Fix the build.", "Go.", "Fix the build. Go."];
+    const { dictation, events } = setup(vi.fn(() => Promise.resolve(heard.shift()!)));
+    dictation.start();
+    await flush();
+    dictation.samples(quiet(500));
+    dictation.samples(voice(1000));
+    dictation.samples(quiet(900));
+    dictation.samples(voice(130));
+    dictation.samples(quiet(900));
+    await flush();
+    await flush();
+    expect(events.onText.mock.calls).toEqual([["Fix the build."], ["Go."]]);
+  });
+
+  it("hears a lone word again after the sentence before it, as the model needs", async () => {
+    // The owner's recording: alone, their "send" came back "Chen"; joined after
+    // the sentence before it, "This is like a new test. Send!".
+    const heard = ["This is like a new test.", "Chen", "This is like a new test. Send!"];
+    const { dictation, events, transcribe } = setup(vi.fn(() => Promise.resolve(heard.shift()!)));
+    dictation.start();
+    await flush();
+    dictation.samples(quiet(500));
+    dictation.samples(voice(1500));
+    dictation.samples(quiet(900));
+    dictation.samples(voice(400));
+    dictation.samples(quiet(900));
+    for (let i = 0; i < 4; i++) await flush();
+    expect(events.onText.mock.calls).toEqual([["This is like a new test."], ["Send!"]]);
+    const [sentence, word, joined] = transcribe.mock.calls.map(([pcm]) => pcm.length);
+    expect(joined).toBeGreaterThan(sentence + word);
+  });
+
+  it("types nothing for a lone word the model hears differently in context", async () => {
+    // The owner's quiet clip: "Ciao!" alone, and the whole thing re-heard as
+    // "What happened?" after the sentence before it — a guess, not words.
+    const heard = ["The people who are watching this, they don't want to be seen.", "Ciao!", "What happened?"];
+    const { dictation, events } = setup(vi.fn(() => Promise.resolve(heard.shift()!)));
+    dictation.start();
+    await flush();
+    dictation.samples(quiet(500));
+    dictation.samples(voice(1500));
+    dictation.samples(quiet(900));
+    dictation.samples(voice(400));
+    dictation.samples(quiet(900));
+    for (let i = 0; i < 4; i++) await flush();
+    expect(events.onText.mock.calls).toEqual([["The people who are watching this, they don't want to be seen."]]);
+  });
+
+  it("types a lone word as heard when there is no sentence before it", async () => {
+    const { dictation, events, transcribe } = setup(vi.fn(() => Promise.resolve("Yes.")));
+    dictation.start();
+    await flush();
+    dictation.samples(quiet(500));
+    dictation.samples(voice(400));
+    dictation.samples(quiet(900));
+    await flush();
+    await flush();
+    expect(transcribe).toHaveBeenCalledTimes(1);
+    expect(events.onText.mock.calls).toEqual([["Yes."]]);
+  });
+
+  it("types nothing for a short sound that is not a send word", async () => {
+    const { dictation, events, transcribe } = setup(vi.fn(() => Promise.resolve("Thank you.")));
+    dictation.start();
+    await flush();
+    dictation.samples(quiet(500));
+    dictation.samples(voice(130));
+    dictation.samples(quiet(900));
+    await flush();
+    await flush();
+    expect(transcribe).toHaveBeenCalledTimes(1);
+    expect(events.onText).not.toHaveBeenCalled();
+  });
+
   it("splits a spoken send off the end", () => {
     expect(spokenSend("fix the build send")).toEqual({ text: "fix the build", send: true });
     expect(spokenSend("Go.")).toEqual({ text: "", send: true });
     expect(spokenSend("send the email to Sam")).toEqual({ text: "send the email to Sam", send: false });
+  });
+
+  it("keeps every phrase from a phone small enough for the phone link's 1 MiB frame", async () => {
+    markWebClient();
+    try {
+      const { dictation, transcribe } = setup();
+      dictation.start();
+      await flush();
+      for (let i = 0; i < 25; i++) dictation.samples(voice(1000)); // 25 s without a pause
+      dictation.stop();
+      await flush();
+      await flush();
+      const sizes = transcribe.mock.calls.map(([pcm]) => pcm.length);
+      expect(sizes.length).toBeGreaterThan(1);
+      // The WAV goes base64 into the request, and base64 again in the sealed frame.
+      for (const bytes of sizes) expect(((bytes + 44) * 16) / 9 + 4096).toBeLessThan(1024 * 1024);
+      expect(Math.max(...sizes) / 2 / RATE).toBeLessThanOrEqual(WEB_PHRASE_MS / 1000 + 0.1);
+    } finally {
+      resetWebMode();
+    }
+  });
+
+  it("resamples a phone's 48 kHz microphone to the model's 16 kHz", () => {
+    const from = 48_000;
+    const tone = Float32Array.from({ length: 4800 }, (_, i) => Math.sin((2 * Math.PI * 300 * i) / from));
+    const out = resampleTo16k(tone, from);
+    expect(out.length).toBe(1600);
+    for (const i of [0, 37, 800, 1599]) {
+      expect(out[i]).toBeCloseTo(Math.sin((2 * Math.PI * 300 * i) / RATE), 2);
+    }
+  });
+
+  it("opens a microphone the way iOS Safari offers it: no 16 kHz context, suspended, at 48 kHz", async () => {
+    const resume = vi.fn(async () => {});
+    const modules: string[] = [];
+    let port: { onmessage: ((event: { data: Float32Array }) => void) | null } = { onmessage: null };
+    class FakeContext {
+      state = "suspended";
+      sampleRate = 48_000;
+      resume = resume;
+      audioWorklet = { addModule: async (url: string) => void modules.push(url) };
+      constructor(options?: { sampleRate?: number }) {
+        if (options?.sampleRate) throw new DOMException("rate", "NotSupportedError");
+      }
+      createMediaStreamSource() {
+        return { connect: () => {} };
+      }
+      close = async () => {};
+    }
+    class FakeNode {
+      port = (port = { onmessage: null });
+    }
+    vi.stubGlobal("AudioContext", FakeContext);
+    vi.stubGlobal("AudioWorkletNode", FakeNode);
+    vi.stubGlobal("navigator", {
+      mediaDevices: { getUserMedia: async () => ({ getTracks: () => [] }) },
+    });
+    try {
+      const heard: number[] = [];
+      await openMicrophone((samples) => heard.push(samples.length));
+      port.onmessage?.({ data: new Float32Array(480) });
+      expect(resume).toHaveBeenCalled();
+      expect(modules[0]).toMatch(/voice\/mic-worklet\.js$/);
+      expect(heard).toEqual([160]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("says why a plain-http page has no microphone, and words a refusal for a browser", async () => {
+    vi.stubGlobal("navigator", {});
+    try {
+      const refused = await openMicrophone(() => {}).catch((reason: unknown) => reason);
+      expect(microphoneError(refused)).toMatch(/secure \(https\) page/);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    markWebClient();
+    try {
+      expect(microphoneError({ name: "NotAllowedError" })).toMatch(/browser's site settings/);
+    } finally {
+      resetWebMode();
+    }
+  });
+
+  it("takes a lone 'Sand.' — the engine's hearing of 'send' said alone — as send", () => {
+    expect(spokenSend("Sand.")).toEqual({ text: "", send: true });
+    expect(spokenSend("put it in the sand")).toEqual({ text: "put it in the sand", send: false });
   });
 });

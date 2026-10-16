@@ -2,44 +2,39 @@ import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react
 import { LoaderCircle } from "../../../shared/ui/icons";
 import { SearchableSelect } from "../../../shared/ui/SearchableSelect";
 import { Switch } from "../../memory/ui/Switch";
-import {
-  downloadVoiceModel,
-  fetchVoiceStatus,
-  removeVoiceModel,
-  type VoiceStatus,
-} from "../model/voiceEngine";
+import { fetchVoiceStatus, type VoiceStatus } from "../model/voiceEngine";
 import {
   loadVoicePreferences,
+  saveEngineVoice,
   saveReadAloud,
   saveSpeechVoice,
+  saveVoiceSource,
   saveSpokenSend,
   saveVoiceLanguage,
   subscribeVoicePreferences,
   VOICE_LANGUAGES,
 } from "../model/voicePreferences";
 import { speak, speechAvailable, speechVoices } from "../model/speech";
+import { DEFAULT_ENGINE_VOICE, fetchEngineVoices } from "../model/engineSpeech";
 import { clearError, reasonText, reportError } from "../../notifications/model/errorNotices";
 import { announceVoiceStatus } from "./useVoiceStatus";
 
-const POLL_MS = 1_000;
 const preferencesSnapshot = () => JSON.stringify(loadVoicePreferences());
 
-const megabytes = (bytes: number) => `${Math.round(bytes / 1_000_000).toLocaleString()} MB`;
-
 /**
- * Settings › Voice: the speech-to-text model the Incord engine keeps for the
- * chat box's microphone — download it, see its state, remove it — and how
- * dictation behaves. The engine does the downloading and the listening.
+ * Settings › Voice: the state of the speech-to-text model the Incord engine
+ * keeps for the chat box's microphone (it ships with the engine, so there is
+ * nothing to download here), and how dictation behaves.
  */
 export function VoicePage() {
   const [status, setStatus] = useState<VoiceStatus | null>(null);
   /** The engine did not answer: there is no state to show until it does. */
   const [unreachable, setUnreachable] = useState(false);
-  const [busy, setBusy] = useState(false);
   const prefs = JSON.parse(
     useSyncExternalStore(subscribeVoicePreferences, preferencesSnapshot, preferencesSnapshot),
   ) as ReturnType<typeof loadVoicePreferences>;
   const voices = useSpeechVoices();
+  const engineVoices = useEngineVoices();
 
   const load = () =>
     fetchVoiceStatus()
@@ -57,84 +52,22 @@ export function VoicePage() {
     void load();
   }, []);
 
-  // While the engine downloads, follow its progress; stop once it settles.
   useEffect(() => {
-    if (!status?.downloading) return;
-    const timer = window.setInterval(() => void load(), POLL_MS);
-    return () => window.clearInterval(timer);
-  }, [status?.downloading]);
-
-  useEffect(() => {
-    if (status && !status.downloading) announceVoiceStatus();
-  }, [status?.installed, status?.downloading]);
-
-  // A problem the engine reports with its model (a failed download) is said in a card.
-  useEffect(() => {
-    if (!status) return;
-    if (status.error) reportError("voice:model-state", "The voice model has a problem", status.error);
-    else clearError("voice:model-state");
-  }, [status?.error]);
-
-  const act = async (action: () => Promise<VoiceStatus>, failure: string) => {
-    setBusy(true);
-    try {
-      setStatus(await action());
-      clearError("voice:model");
-    } catch (reason) {
-      reportError("voice:model", failure, reasonText(reason));
-    } finally {
-      setBusy(false);
-    }
-  };
+    if (status) announceVoiceStatus();
+  }, [status?.installed]);
 
   return (
     <div className="space-y-8">
-      <Card title="Voice model" description="Speech is turned into text by the Incord engine on this computer, with its own model. Nothing leaves the machine.">
-        <SettingRow
-          label={status?.model || "Speech-to-text model"}
-          description={modelDescription(status, unreachable)}
-        >
+      <Card title="Voice model" description="Speech is turned into text by the Incord engine, with its own model, beside the one it uses for memory.">
+        <SettingRow label="Speech-to-text model" description={modelDescription(status, unreachable)}>
           {!status ? (
             unreachable ? null : <LoaderCircle className="size-4 animate-spin text-content/45" />
-          ) : !status.available ? null : status.downloading ? (
-            <span className="text-[12px] tabular-nums text-content/60">
-              {Math.round(status.progress * 100)}%
-            </span>
           ) : status.installed ? (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => {
-                if (window.confirm("Remove the voice model? The microphone stops working until it is downloaded again.")) {
-                  void act(removeVoiceModel, "Couldn't remove the voice model");
-                }
-              }}
-              className="h-7 rounded-md border border-content/15 px-3 text-[12px] text-content/80 hover:border-content/30 hover:bg-content/10 hover:text-content disabled:opacity-40"
-            >
-              Remove
-            </button>
-          ) : (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void act(downloadVoiceModel, "Couldn't download the voice model")}
-              className="inline-flex h-7 items-center gap-1.5 rounded-md bg-content px-3 text-[12px] font-medium text-background-base hover:bg-content/80 disabled:opacity-40"
-            >
-              {busy ? <LoaderCircle className="size-3.5 animate-spin" /> : null}
-              Download{status.sizeBytes ? ` · ${megabytes(status.sizeBytes)}` : ""}
-            </button>
-          )}
+            <span className="text-[12px] text-content/60">
+              {status.loaded ? "Ready" : "Loads on first use"}
+            </span>
+          ) : null}
         </SettingRow>
-        {status?.downloading ? (
-          <div className="px-4 pb-3.5">
-            <div className="h-1.5 overflow-hidden rounded bg-content/8">
-              <div
-                className="h-full rounded bg-accent transition-[width] duration-500 ease-out"
-                style={{ width: `${Math.max(2, status.progress * 100)}%` }}
-              />
-            </div>
-          </div>
-        ) : null}
       </Card>
 
       <Card title="Dictation" description="How the microphone in the chat box behaves.">
@@ -158,7 +91,7 @@ export function VoicePage() {
 
       <Card
         title="Replies"
-        description="Hear the open conversation's replies and approval requests, with this computer's own voices. Long replies are summarized; code and paths are left on screen."
+        description="Hear the open conversation's replies and approval requests. Long replies are summarized; code and paths are left on screen."
       >
         <SettingRow
           label="Read replies aloud"
@@ -170,25 +103,66 @@ export function VoicePage() {
         >
           <Switch label="Read replies aloud" on={prefs.readAloud} onChange={saveReadAloud} />
         </SettingRow>
-        <SettingRow label="Voice" description="Which of this computer's voices reads replies.">
+        <SettingRow
+          label="Speaker"
+          description="The Incord engine's own voice, or this computer's. If the engine can't speak, this computer's voice takes over."
+        >
+          <SearchableSelect
+            variant="pill"
+            align="end"
+            label="Who reads replies"
+            value={prefs.voiceSource}
+            options={[
+              { value: "engine", label: "Incord voice" },
+              { value: "system", label: "This computer's voices" },
+            ]}
+            onChange={(value) => saveVoiceSource(value === "system" ? "system" : "engine")}
+          />
+        </SettingRow>
+        <SettingRow
+          label="Voice"
+          description={
+            prefs.voiceSource === "engine"
+              ? engineVoices.length
+                ? "Which Incord voice reads replies. American (a…) and British (b…) English; f and m for female and male."
+                : "The Incord engine offers no voices yet."
+              : "Which of this computer's voices reads replies."
+          }
+        >
           <span className="flex items-center gap-2">
-            <SearchableSelect
-              variant="pill"
-              align="end"
-              label="Reply voice"
-              value={prefs.speechVoice}
-              options={[
-                { value: "", label: "System voice" },
-                ...voices.map((name) => ({ value: name, label: name })),
-              ]}
-              onChange={saveSpeechVoice}
-            />
+            {prefs.voiceSource === "engine" ? (
+              <SearchableSelect
+                variant="pill"
+                align="end"
+                label="Incord voice"
+                value={prefs.engineVoice}
+                options={[
+                  { value: "", label: `Default (${DEFAULT_ENGINE_VOICE})` },
+                  ...engineVoices.map((name) => ({ value: name, label: name })),
+                ]}
+                onChange={saveEngineVoice}
+              />
+            ) : (
+              <SearchableSelect
+                variant="pill"
+                align="end"
+                label="Reply voice"
+                value={prefs.speechVoice}
+                options={[
+                  { value: "", label: "System voice" },
+                  ...voices.map((name) => ({ value: name, label: name })),
+                ]}
+                onChange={saveSpeechVoice}
+              />
+            )}
             <button
               type="button"
-              disabled={!speechAvailable()}
+              disabled={prefs.voiceSource === "system" && !speechAvailable()}
               onClick={() =>
-                void speak("This is how replies will sound.", {
+                void speak("This is how replies will sound. Do you want me to go on?", {
                   voiceName: prefs.speechVoice || undefined,
+                  source: prefs.voiceSource,
+                  engineVoice: prefs.engineVoice,
                 })
               }
               className="h-7 rounded-md border border-content/15 px-3 text-[12px] text-content/80 hover:border-content/30 hover:bg-content/10 hover:text-content disabled:opacity-40"
@@ -200,6 +174,22 @@ export function VoicePage() {
       </Card>
     </div>
   );
+}
+
+/** The Incord engine's voices; none while it has no speech model or cannot be reached. */
+function useEngineVoices(): string[] {
+  const [voices, setVoices] = useState<string[]>([]);
+  useEffect(() => {
+    let live = true;
+    fetchEngineVoices().then(
+      (found) => live && setVoices(found.voices),
+      () => live && setVoices([]),
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+  return voices;
 }
 
 /** The system's voices, which some systems only list after a moment. */
@@ -218,11 +208,18 @@ function useSpeechVoices(): string[] {
 function modelDescription(status: VoiceStatus | null, unreachable: boolean): string {
   if (!status) return unreachable ? "Shown once the Incord engine answers." : "Checking the Incord engine…";
   if (!status.available) {
-    return "This Incord engine has no voice support yet. Once it does, the model can be downloaded here.";
+    return "This Incord engine has no voice support yet. Updating Watchman brings it.";
   }
-  if (status.downloading) return "Downloading… you can keep working.";
-  if (status.installed) return `Installed${status.sizeBytes ? ` · ${megabytes(status.sizeBytes)}` : ""}. The microphone in the chat box is ready.`;
-  return "Not downloaded. The microphone in the chat box needs it.";
+  if (!status.installed) {
+    return "This Incord engine has no speech model, so the microphone in the chat box is off. Updating Watchman brings it.";
+  }
+  const where =
+    status.servedBy === "shared"
+      ? "Runs on the shared speech service."
+      : status.device
+        ? `Runs on ${status.device} on this computer; nothing leaves the machine.`
+        : "Runs on this computer; nothing leaves the machine.";
+  return `${where} The microphone in the chat box is ready. The first phrase after a while takes a few seconds longer, while the model loads.`;
 }
 
 function Card({ title, description, children }: { title: string; description: string; children: ReactNode }) {

@@ -5,9 +5,18 @@ import { Switch } from "../../memory/ui/Switch";
 import { Dictation, spokenSend, type DictationState } from "../model/dictation";
 import { languageCode } from "../model/voiceEngine";
 import { stopSpeaking, subscribeSpeaking } from "../model/speech";
+import { setVoiceModeOpen } from "../model/readAloud";
+import { VoiceMode } from "./VoiceMode";
 
 /** How long after a spoken reply ends before hands-free listens again. */
 const SPEECH_TAIL_MS = 400;
+
+/**
+ * The chat box whose voice panel is open. Every chat box has its own
+ * VoiceButton (a session's, the Chat page's, a side sheet's), but there is
+ * one microphone and one voice: opening the panel in one closes it in another.
+ */
+let voicePanelOwner: { end: () => void } | null = null;
 import {
   AUTO_SEND_CHOICES,
   dictationLanguage,
@@ -27,21 +36,28 @@ const prefsSnapshot = () => JSON.stringify(loadVoicePreferences());
  *
  * - the MICROPHONE dictates — what you say is written into the message, and a
  *   last spoken "send" sends it;
- * - the WAVES are hands-free Auto — it keeps listening, writes as you speak,
- *   and sends by itself once you have been quiet for a moment. The chevron
- *   beside it holds the Auto options.
+ * - the WAVES are hands-free — they open the voice panel (VoiceMode.tsx),
+ *   which keeps listening, writes as you speak, sends by itself once you have
+ *   been quiet for a moment, and speaks each reply's summary. Pressed again,
+ *   they end it. The chevron beside them holds the hands-free options.
  *
  * The Incord engine does the listening, so both wait until it has a voice
  * model, and say what is missing when it has not.
+ *
+ * Rendered by Composer.tsx, which is the chat box of both session and chat
+ * pages.
  */
 export function VoiceButton({
   onText,
   onSend,
   disabled = false,
+  busy = false,
 }: {
   onText: (text: string) => void;
   onSend?: () => void;
   disabled?: boolean;
+  /** A turn is running (the voice mode shows the agent thinking). */
+  busy?: boolean;
 }) {
   const status = useVoiceStatus();
   const prefs = JSON.parse(
@@ -51,6 +67,11 @@ export function VoiceButton({
   const [auto, setAuto] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuAnchor = useRef<HTMLSpanElement>(null);
+  const [voiceMode, setVoiceMode] = useState(false);
+  const voiceModeRef = useRef(false);
+  voiceModeRef.current = voiceMode;
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const micLevel = useRef(0);
 
   const handlers = useRef({ onText, onSend });
   handlers.current = { onText, onSend };
@@ -100,7 +121,11 @@ export function VoiceButton({
         onError: (message) => {
           cancelSend();
           setAuto(false);
+          if (voiceModeRef.current) setVoiceError(message);
           reportError("voice:dictation", "Dictation stopped", message);
+        },
+        onLevel: (level) => {
+          micLevel.current = level;
         },
         onSpeaking: (now) => {
           speaking.current = now;
@@ -116,6 +141,8 @@ export function VoiceButton({
     () => () => {
       cancelSend();
       dictation.current?.abort();
+      if (voicePanelOwner === panelOwner.current) voicePanelOwner = null;
+      if (voiceModeRef.current) setVoiceModeOpen(false);
     },
     [],
   );
@@ -153,10 +180,12 @@ export function VoiceButton({
   const ready = status?.available === true && status.installed;
   const unavailable = !status
     ? "Checking voice…"
-    : !status.available
-      ? "Voice needs the Incord engine's voice support, which isn't installed yet."
+    : status.unreachable
+      ? `Couldn't reach the Incord engine for voice: ${status.unreachable}`
+      : !status.available
+      ? "Voice needs the Incord engine's voice support, which isn't installed yet. Updating Watchman brings it."
       : !status.installed
-        ? "Get the voice model in Settings › Voice to talk to the chat."
+        ? "This Incord engine has no speech model yet. Updating Watchman brings it."
         : null;
   const listening = state !== "idle";
   // Without a model the buttons still look and move like themselves; a press
@@ -195,12 +224,43 @@ export function VoiceButton({
     }
     if (explained()) return;
     unsent.current = false;
+    setVoiceError(null);
     setAuto(true);
     dictation.current?.start();
   };
 
+  /** The waves button: hands-free in the voice panel, with every reply's summary spoken. */
+  const openVoiceMode = () => {
+    if (explained()) return;
+    // One voice panel in the whole app: another chat box's closes first.
+    if (voicePanelOwner && voicePanelOwner !== panelOwner.current) voicePanelOwner.end();
+    voicePanelOwner = panelOwner.current;
+    setVoiceError(null);
+    setVoiceModeOpen(true);
+    setVoiceMode(true);
+    if (!auto) toggleAuto();
+  };
+  const endVoiceMode = () => {
+    if (voicePanelOwner === panelOwner.current) voicePanelOwner = null;
+    stopSpeaking();
+    pausedForSpeech.current = false;
+    cancelSend();
+    setAuto(false);
+    dictation.current?.stop();
+    micLevel.current = 0;
+    setVoiceModeOpen(false);
+    setVoiceMode(false);
+  };
+
+  // This chat box's entry in `voicePanelOwner`: the object stays the same,
+  // its `end` is this render's.
+  const panelOwner = useRef({ end: endVoiceMode });
+  panelOwner.current.end = endVoiceMode;
+
   const micLabel = listening && !auto ? "Stop dictating" : (unavailable ?? "Dictate (say “send” to send)");
-  const autoLabel = auto ? "Stop hands-free" : (unavailable ?? "Hands-free: talk, and it sends when you pause");
+  const autoLabel = voiceMode
+    ? "End voice mode"
+    : (unavailable ?? "Hands-free voice: talk, it sends when you pause and speaks the answer");
 
   return (
     <span className="relative flex items-center gap-0.5">
@@ -236,9 +296,9 @@ export function VoiceButton({
           type="button"
           aria-label={autoLabel}
           title={autoLabel}
-          aria-pressed={auto}
-          disabled={disabled && !auto}
-          onClick={toggleAuto}
+          aria-pressed={voiceMode}
+          disabled={disabled && !voiceMode}
+          onClick={voiceMode ? endVoiceMode : openVoiceMode}
           className={`group grid h-7 w-7 place-items-center rounded-l-md transition-colors disabled:cursor-default disabled:opacity-50 ${
             auto ? "text-accent" : "text-content hover:bg-content/10"
           }`}
@@ -294,6 +354,18 @@ export function VoiceButton({
             <Switch label="Say send to send" on={prefs.spokenSend} onChange={saveSpokenSend} />
           </div>
         </Popover>
+      ) : null}
+
+      {voiceMode ? (
+        <VoiceMode
+          dictation={state}
+          muted={!auto}
+          busy={busy}
+          error={voiceError}
+          micLevel={() => micLevel.current}
+          onToggleMic={toggleAuto}
+          onEnd={endVoiceMode}
+        />
       ) : null}
     </span>
   );

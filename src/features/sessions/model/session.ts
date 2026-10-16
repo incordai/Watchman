@@ -302,6 +302,16 @@ export type TurnMetrics = {
   costSessionId?: string;
 };
 
+/**
+ * One step of a turn that ran several model calls (or none): a Chat reply's
+ * research planning, its web reading and its answer (chat/model/chatUsage.ts).
+ * `metrics` absent means the step used no model at all; `note` says why.
+ */
+export type TurnMetricsPart = { label: string; metrics?: TurnMetrics; note?: string };
+
+/** What a turn did not spend because Watchman did the work itself (chat/model/chatUsage.ts `readingSavings`). */
+export type TurnSavings = { tokens: number; usd?: number };
+
 /** Everything a session's turns cost, where the provider reports it. */
 export function sessionCostUsd(blocks: readonly { turnMetrics?: TurnMetrics }[]): number | undefined {
   let total: number | undefined;
@@ -337,6 +347,10 @@ export type Block = {
   appRequestId?: string;
   /** Provider-reported token metrics for this user turn, when available. */
   turnMetrics?: TurnMetrics;
+  /** What each step of the turn used, when it ran several (Chat replies). */
+  turnMetricsParts?: TurnMetricsPart[];
+  /** What Watchman saved the turn, shown as a box under it. */
+  turnSavings?: TurnSavings;
   tool?: {
     callId?: string;
     title?: string;

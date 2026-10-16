@@ -79,6 +79,8 @@ import {
   type PlanBuildTarget,
   type ToolPreview,
   type TurnMetrics,
+  type TurnMetricsPart,
+  type TurnSavings,
 } from "../model/session";
 import { HarnessIcon } from "./HarnessIcon";
 import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll";
@@ -87,6 +89,7 @@ import { useTranscriptAnchor } from "../hooks/useTranscriptAnchor";
 import { useTranscriptSelection } from "../hooks/useTranscriptSelection";
 import type { TranscriptLayout } from "../../settings/model/appearance";
 import { AgentMarkdown } from "./AgentMarkdown";
+import { AssistantText } from "./assistantText";
 import { TranscriptSelectionMenu } from "./TranscriptSelectionMenu";
 import { parseUserMessageLink } from "../model/linkPreview";
 import { UserLinkPreview } from "./UserLinkPreview";
@@ -952,6 +955,8 @@ function AgentTranscriptComponent({
                 <TurnDuration
                   elapsedMs={durationMs}
                   metrics={userBlock?.turnMetrics}
+                  metricsParts={userBlock?.turnMetricsParts}
+                  savings={userBlock?.turnSavings}
                   sessionCostUsd={sessionCost}
                   labelHidden={showFoldLine}
                   modelName={turnModelName}
@@ -1067,6 +1072,8 @@ function backgroundLabel(tasks: string[]): string {
 function TurnDuration({
   elapsedMs,
   metrics,
+  metricsParts,
+  savings,
   labelHidden = false,
   modelName,
   harness,
@@ -1081,6 +1088,10 @@ function TurnDuration({
 }: {
   elapsedMs: number | null;
   metrics?: TurnMetrics;
+  /** What each step of the turn used, when it ran several (Chat replies). */
+  metricsParts?: TurnMetricsPart[];
+  /** What Watchman saved the turn: shown as its own box. */
+  savings?: TurnSavings;
   /** The whole session's cost so far, where the provider reports it. */
   sessionCostUsd?: number;
   /** True when the fold line above already keeps the time for this turn. */
@@ -1131,7 +1142,12 @@ function TurnDuration({
             excludeFromModel
           />
         ) : null}
-        <TurnMetricsBadge metrics={metrics} elapsedMs={elapsedMs} sessionCostUsd={sessionCostUsd} />
+        <TurnMetricsBadge
+          metrics={metrics}
+          parts={metricsParts}
+          elapsedMs={elapsedMs}
+          sessionCostUsd={sessionCostUsd}
+        />
       </span>
       {labelHidden ? null : (
         <span className="flex min-w-0 items-center gap-2.5">
@@ -1154,22 +1170,40 @@ function TurnDuration({
           </span>
         </span>
       ) : null}
+      {savings ? <SavingsBox savings={savings} /> : null}
     </div>
   );
 }
 
+/** "Watchman saved you ≈ $0.04": what the turn did not spend, in one line. */
+export function SavingsBox({ savings }: { savings: TurnSavings }) {
+  const amount =
+    savings.usd != null ? `≈ ${formatUsd(savings.usd)}` : `≈ ${formatMetricCount(savings.tokens)} tokens`;
+  return (
+    <span
+      className="shrink-0 rounded-md border border-orange-400/30 bg-orange-400/10 px-2 py-0.5 text-[12px] text-orange-200"
+      title={`About ${formatMetricCount(savings.tokens)} tokens the AI did not have to read: Watchman searched and read the web on this computer. Estimated from this reply's own token prices.`}
+    >
+      Watchman saved you {amount}
+    </span>
+  );
+}
+
 function TurnMetricsBadge({
-  metrics,
+  metrics = {},
+  parts = [],
   elapsedMs,
   sessionCostUsd,
 }: {
   metrics?: TurnMetrics;
+  /** Each step's own use, listed under the totals (Chat replies). */
+  parts?: TurnMetricsPart[];
   elapsedMs: number | null;
   sessionCostUsd?: number;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const [hovered, setHovered] = useState(false);
-  if (!metrics || !hasTurnMetrics(metrics)) return null;
+  if (!hasTurnMetrics(metrics) && !parts.length) return null;
 
   const outputRate =
     metrics.outputTokens != null && elapsedMs != null && elapsedMs > 0
@@ -1244,10 +1278,31 @@ function TurnMetricsBadge({
               {cost} (API price)
             </div>
           ) : null}
+          {parts.length ? (
+            <div className="mt-1.5 flex flex-col gap-0.5 border-t border-content/10 pt-1.5">
+              {parts.map((part, i) => (
+                <div key={i} className="text-[11px] leading-4">
+                  <span className="text-content/80">{part.label}</span>
+                  <span className="text-content/50"> · {turnPartUse(part)}</span>
+                </div>
+              ))}
+            </div>
+          ) : null}
         </Popover>
       ) : null}
     </div>
   );
+}
+
+/** One step's use in a line: its tokens and cost, or why it used none. */
+export function turnPartUse(part: TurnMetricsPart): string {
+  const m = part.metrics;
+  if (!m || !hasTurnMetrics(m)) return part.note ?? "no tokens";
+  const tokens =
+    (m.inputTokens ?? 0) + (m.outputTokens ?? 0) + (m.cacheReadTokens ?? 0) + (m.cacheWriteTokens ?? 0);
+  return [`${formatMetricCount(tokens)} tokens`, m.costUsd != null ? `≈ ${formatUsd(m.costUsd)}` : null, part.note]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 function hasTurnMetrics(metrics: TurnMetrics): boolean {
@@ -1599,7 +1654,7 @@ const TranscriptBlock = memo(function TranscriptBlock({
       data-selectable-agent-response={block.streaming ? undefined : block.id}
       className={`min-w-0 pb-1 text-content ${embedded ? "" : "px-4"} ${underLine ? "pt-1" : "pt-3"}`}
     >
-      <AgentMarkdown
+      <AssistantText
         text={block.text}
         streaming={block.streaming}
         cwd={cwd}
@@ -3561,7 +3616,7 @@ function ToolCallSummary({
             cwd={cwd}
             onOpen={openFile && filePath ? () => openFile(filePath) : undefined}
             onOpenFile={onOpenFile}
-            className={`-my-0.5 flex min-w-0 cursor-pointer items-center gap-1 rounded px-1 py-0.5 text-left hover:text-sky-300 ${
+            className={`-my-0.5 flex min-w-0 cursor-pointer items-center gap-1 rounded px-1 py-0.5 text-left hover:text-orange-300 ${
               chip
                 ? `max-w-full bg-content/6 hover:bg-content/10 ${targetTone}`
                 : `flex-1 hover:bg-content/6 ${targetTone}`
@@ -3573,7 +3628,7 @@ function ToolCallSummary({
         ) : canOpen ? (
           <button
             type="button"
-            className={`-my-0.5 flex min-w-0 cursor-pointer items-center gap-1 rounded px-1 py-0.5 text-left hover:text-sky-300 ${
+            className={`-my-0.5 flex min-w-0 cursor-pointer items-center gap-1 rounded px-1 py-0.5 text-left hover:text-orange-300 ${
               chip
                 ? `max-w-full bg-content/6 hover:bg-content/10 ${targetTone}`
                 : `flex-1 hover:underline ${targetTone}`

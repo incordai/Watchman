@@ -170,6 +170,38 @@ describe("research", () => {
     expect(progress.at(-1)).toMatchObject({ stage: "researching", done: 2 });
   });
 
+  it("hands each task to this machine's web reader instead of a web-tool model, when there is one", async () => {
+    run.mockResolvedValueOnce('{"tasks": ["hotels", "sights"]}');
+    const searched: string[] = [];
+    const reader = {
+      search: async (query: string) => {
+        searched.push(query);
+        return {
+          engine: "DuckDuckGo",
+          results: [{ title: `Guide to ${query}`, url: `https://${query}.example/`, snippet: "s" }],
+        };
+      },
+      page: async () => `All about this topic, written out in a long enough paragraph of prose.`,
+    };
+    const progress: unknown[] = [];
+    const out = await research({
+      ...base,
+      signal: new AbortController().signal,
+      onProgress: (p) => progress.push(p),
+      reader,
+    });
+    // The model only planned: no worker model read the web.
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run.mock.calls[0]![0].research).toBe(false);
+    expect(searched).toEqual(["hotels", "sights"]);
+    expect(out.findings.map((f) => f.text.split("\n").find((line) => line.startsWith("Source:")))).toEqual([
+      "Source: Guide to hotels (https://hotels.example/)",
+      "Source: Guide to sights (https://sights.example/)",
+    ]);
+    expect(saveFinding).toHaveBeenCalledTimes(2);
+    expect(progress.at(-1)).toMatchObject({ stage: "researching", worker: "the local web reader", done: 2 });
+  });
+
   it("skips the workers when the plan says nothing needs looking up", async () => {
     run.mockResolvedValueOnce('{"tasks": []}');
     const out = await research({ ...base, signal: new AbortController().signal, onProgress: () => {} });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULTS, PhraseSegmenter, isNonSpeech, periodicity, toPcm16 } from "./voiceSegmenter";
+import { DEFAULTS, PhraseSegmenter, isNonSpeech, periodicity, toPcm16, type Phrase } from "./voiceSegmenter";
 
 const RATE = DEFAULTS.sampleRate;
 const len = (ms: number) => Math.round((RATE * ms) / 1000);
@@ -35,7 +35,7 @@ const mix = (...parts: Float32Array[]) => {
   return out;
 };
 
-function feed(seg: PhraseSegmenter, ...parts: Float32Array[]): Float32Array[] {
+function feed(seg: PhraseSegmenter, ...parts: Float32Array[]): Phrase[] {
   return parts.flatMap((p) => seg.push(p));
 }
 
@@ -77,7 +77,8 @@ describe("cutting the microphone into phrases", () => {
     const seg = new PhraseSegmenter();
     const out = feed(seg, quiet(1000), voice(1200), quiet(900));
     expect(out).toHaveLength(1);
-    const seconds = out[0].length / RATE;
+    expect(out[0].short).toBe(false);
+    const seconds = out[0].samples.length / RATE;
     // 1.2 s of voice, plus up to 0.3 s before it and the 0.7 s pause that ended it.
     expect(seconds).toBeGreaterThan(1.8);
     expect(seconds).toBeLessThan(2.4);
@@ -89,19 +90,27 @@ describe("cutting the microphone into phrases", () => {
     expect(out).toHaveLength(1);
     const last = seg.flush();
     expect(last).not.toBeNull();
-    expect(last!.length / RATE).toBeGreaterThan(0.55);
+    expect(last!.samples.length / RATE).toBeGreaterThan(0.55);
   });
 
-  it("ignores a sound too short to be speech", () => {
+  it("ignores a sound too short to be even one word", () => {
     const seg = new PhraseSegmenter();
-    expect(feed(seg, quiet(500), voice(90), quiet(1000))).toEqual([]);
+    // 20 ms of voice: a blip, touching two 30 ms frames at most.
+    expect(feed(seg, quiet(500), voice(20), quiet(1000))).toEqual([]);
+  });
+
+  it("hands on a single quick word after a pause, marked short", () => {
+    const seg = new PhraseSegmenter();
+    // "Fix the build", a pause, then a quick "go": 130 ms of voice.
+    const out = feed(seg, quiet(500), voice(1000), quiet(900), voice(130), quiet(900));
+    expect(out.map((p) => p.short)).toEqual([false, true]);
   });
 
   it("cuts a phrase that runs past the model's window", () => {
     const seg = new PhraseSegmenter();
     const out = feed(seg, voice(31_000));
     expect(out).toHaveLength(1);
-    expect(out[0].length / RATE).toBeLessThanOrEqual(28.1);
+    expect(out[0].samples.length / RATE).toBeLessThanOrEqual(28.1);
   });
 
   it("does not mind how the audio is chunked", () => {
@@ -109,9 +118,9 @@ describe("cutting the microphone into phrases", () => {
     const bits = new PhraseSegmenter();
     const audio = new Float32Array([...quiet(400), ...voice(1000), ...quiet(900)]);
     const a = whole.push(audio);
-    const b: Float32Array[] = [];
+    const b: Phrase[] = [];
     for (let i = 0; i < audio.length; i += 128) b.push(...bits.push(audio.slice(i, i + 128)));
-    expect(b.map((p) => p.length)).toEqual(a.map((p) => p.length));
+    expect(b.map((p) => p.samples.length)).toEqual(a.map((p) => p.samples.length));
   });
 });
 

@@ -9,6 +9,11 @@ const SPOKEN_SEND_KEY = "watchman.voice.spokenSend";
 const AUTO_SEND_KEY = "watchman.voice.autoSendMs";
 const READ_ALOUD_KEY = "watchman.voice.readAloud";
 const SPEECH_VOICE_KEY = "watchman.voice.speechVoice";
+const VOICE_SOURCE_KEY = "watchman.voice.source";
+const ENGINE_VOICE_KEY = "watchman.voice.engineVoice";
+
+/** Who speaks replies: the Incord engine's voice, or this computer's own. */
+export type VoiceSource = "engine" | "system";
 
 /** Hands-free sends the message once the speaker has been quiet this long. */
 export const AUTO_SEND_CHOICES = [
@@ -28,6 +33,10 @@ export interface VoicePreferences {
   readAloud: boolean;
   /** A system voice by name, or "" for the system's default. */
   speechVoice: string;
+  /** The engine's voice by default; the system's when chosen (speech.ts falls back to it anyway). */
+  voiceSource: VoiceSource;
+  /** An engine voice (engineSpeech.ts `fetchEngineVoices`), or "" for the engine's default. */
+  engineVoice: string;
 }
 
 function read(key: string): string | null {
@@ -56,6 +65,8 @@ export function loadVoicePreferences(): VoicePreferences {
       : 2000,
     readAloud: read(READ_ALOUD_KEY) === "true",
     speechVoice: read(SPEECH_VOICE_KEY) ?? "",
+    voiceSource: read(VOICE_SOURCE_KEY) === "system" ? "system" : "engine",
+    engineVoice: read(ENGINE_VOICE_KEY) ?? "",
   };
 }
 
@@ -64,6 +75,8 @@ export const saveSpokenSend = (on: boolean) => write(SPOKEN_SEND_KEY, String(on)
 export const saveAutoSendMs = (ms: string) => write(AUTO_SEND_KEY, ms);
 export const saveReadAloud = (on: boolean) => write(READ_ALOUD_KEY, String(on));
 export const saveSpeechVoice = (name: string) => write(SPEECH_VOICE_KEY, name);
+export const saveVoiceSource = (source: VoiceSource) => write(VOICE_SOURCE_KEY, source);
+export const saveEngineVoice = (name: string) => write(ENGINE_VOICE_KEY, name);
 
 /** The language the model is told: the owner's choice, else the system's. */
 export const dictationLanguage = () =>

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { unlessServing } from "../../../platform/tauri/serving";
+import { reasonText } from "../../notifications/model/errorNotices";
 import { fetchVoiceStatus, NO_VOICE, type VoiceStatus } from "../model/voiceEngine";
 
 const VOICE_STATUS_EVENT = "watchman:voice-status";
@@ -20,7 +21,12 @@ export function useVoiceStatus(): VoiceStatus | null {
         const load = () =>
           fetchVoiceStatus()
             .then((next) => alive && setStatus(next))
-            .catch(() => alive && setStatus(NO_VOICE));
+            // Keep the reason: "no voice" and "couldn't ask" need different fixes.
+            .catch(
+              (reason: unknown) =>
+                alive &&
+                setStatus({ ...NO_VOICE, unreachable: reasonText(reason) || "no answer" }),
+            );
         load();
         window.addEventListener(VOICE_STATUS_EVENT, load);
         return () => {

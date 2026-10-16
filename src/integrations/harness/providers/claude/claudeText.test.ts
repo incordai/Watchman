@@ -9,7 +9,49 @@ vi.mock("../../core/child", () => ({
   writeChild: vi.fn(),
 }));
 
-import { textSettings } from "./claudeText";
+import * as child from "../../core/child";
+import type { HarnessEvent } from "../../core/types";
+import { runClaudeTextPrompt, textSettings } from "./claudeText";
+
+describe("runClaudeTextPrompt", () => {
+  it("reports what the call cost, as a coding turn does", async () => {
+    let onLine: (line: string) => void = () => {};
+    vi.mocked(child.resolveClaudeBinary).mockResolvedValue({ path: "claude" } as never);
+    vi.mocked(child.watchChild).mockImplementation(((_id: string, line: (l: string) => void) => {
+      onLine = line;
+    }) as never);
+    vi.mocked(child.spawnChild).mockImplementation((async () => {
+      onLine(JSON.stringify({ type: "system", subtype: "init" }));
+    }) as never);
+    vi.mocked(child.writeChild).mockImplementation((async () => {
+      onLine(JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "Hello." }] } }));
+      onLine(
+        JSON.stringify({
+          type: "result",
+          subtype: "success",
+          is_error: false,
+          result: "Hello.",
+          session_id: "s1",
+          total_cost_usd: 0.0123,
+          usage: { input_tokens: 10, output_tokens: 20, cache_read_input_tokens: 300, cache_creation_input_tokens: 40 },
+        }),
+      );
+    }) as never);
+    vi.mocked(child.killChild).mockResolvedValue(undefined as never);
+
+    const events: HarnessEvent[] = [];
+    const reply = await runClaudeTextPrompt({ cwd: "C:/chat", prompt: "hi", onEvent: (e) => events.push(e) });
+    expect(reply).toBe("Hello.");
+    expect(events.find((e) => e.type === "turn.metrics")).toMatchObject({
+      inputTokens: 10,
+      outputTokens: 20,
+      cacheReadTokens: 300,
+      cacheWriteTokens: 40,
+      // One process per prompt: its running total is this call's cost.
+      costUsd: 0.0123,
+    });
+  });
+});
 
 describe("textSettings", () => {
   it("keeps a read-only side question in plan mode with no turn limit, so it can read before answering", () => {

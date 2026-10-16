@@ -1,5 +1,6 @@
-import { PhraseSegmenter, isNonSpeech, toPcm16 } from "./voiceSegmenter";
+import { DEFAULTS, PhraseSegmenter, isNonSpeech, toPcm16, type Phrase } from "./voiceSegmenter";
 import { transcribePhrase, VoiceError } from "./voiceEngine";
+import { isWebClient } from "../../../platform/web/mode";
 
 /*
  * Dictation into a chat box: record the microphone, cut it into phrases at the
@@ -16,19 +17,40 @@ export interface Capture {
 }
 export type OpenCapture = (onSamples: (samples: Float32Array) => void) => Promise<Capture>;
 
-const WORKLET_URL = "/voice/mic-worklet.js";
+/** Under the app's base path: the phone build may be served below the site root. */
+const WORKLET_URL = `${import.meta.env.BASE_URL}voice/mic-worklet.js`;
+const MODEL_RATE = 16_000;
 
-/** The real microphone, resampled to the model's 16 kHz by the audio context. */
+/**
+ * The real microphone at the model's 16 kHz. The audio context resamples when
+ * the browser allows the rate; a phone browser that will not open a 16 kHz
+ * context records at its own rate, resampled here (`resampleTo16k`).
+ */
 export const openMicrophone: OpenCapture = async (onSamples) => {
+  // A page served over plain http (the LAN web client) has no microphone API.
+  if (!navigator.mediaDevices?.getUserMedia) {
+    throw Object.assign(new Error("No microphone API on this page"), { name: "InsecureContext" });
+  }
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
   });
   let ctx: AudioContext | null = null;
   try {
-    ctx = new AudioContext({ sampleRate: 16_000 });
+    try {
+      ctx = new AudioContext({ sampleRate: MODEL_RATE });
+    } catch {
+      ctx = new AudioContext();
+    }
+    // iOS opens a context suspended when it was not made inside the tap
+    // itself, and the microphone prompt above is an await away from the tap.
+    if (ctx.state === "suspended") await ctx.resume();
     await ctx.audioWorklet.addModule(WORKLET_URL);
     const node = new AudioWorkletNode(ctx, "watchman-mic");
-    node.port.onmessage = (event) => onSamples(event.data as Float32Array);
+    const rate = ctx.sampleRate;
+    node.port.onmessage = (event) => {
+      const samples = event.data as Float32Array;
+      onSamples(rate === MODEL_RATE ? samples : resampleTo16k(samples, rate));
+    };
     ctx.createMediaStreamSource(stream).connect(node);
   } catch (reason) {
     stream.getTracks().forEach((track) => track.stop());
@@ -45,11 +67,33 @@ export const openMicrophone: OpenCapture = async (onSamples) => {
   };
 };
 
+/**
+ * One block of samples at `fromRate`, as 16 kHz, by linear interpolation.
+ * Each block is resampled on its own; the block edges, a few hundred samples
+ * apart, are below anything the speech model hears.
+ */
+export function resampleTo16k(samples: Float32Array, fromRate: number): Float32Array {
+  const ratio = fromRate / MODEL_RATE;
+  const out = new Float32Array(Math.floor(samples.length / ratio));
+  for (let i = 0; i < out.length; i++) {
+    const at = i * ratio;
+    const left = Math.floor(at);
+    const right = Math.min(left + 1, samples.length - 1);
+    out[i] = samples[left] + (samples[right] - samples[left]) * (at - left);
+  }
+  return out;
+}
+
 /** A refused microphone, told apart by its fix. */
 export function microphoneError(reason: unknown): string {
   const name = (reason as { name?: string } | null)?.name ?? "";
+  if (name === "InsecureContext") {
+    return "This page can't use the microphone: browsers allow it only on a secure (https) page. Open Watchman through its phone link instead.";
+  }
   if (name === "NotAllowedError" || name === "SecurityError") {
-    return "Microphone access is off for Watchman. Allow it in your system's privacy settings.";
+    return isWebClient()
+      ? "Microphone access is off for this page. Allow it in your browser's site settings, then try again."
+      : "Microphone access is off for Watchman. Allow it in your system's privacy settings.";
   }
   if (name === "NotFoundError" || name === "DevicesNotFoundError") {
     return "No microphone was found on this machine.";
@@ -63,8 +107,38 @@ export interface DictationEvents {
   onError: (message: string) => void;
   /** The speaker started or paused a phrase — hands-free waits while they talk. */
   onSpeaking?: (speaking: boolean) => void;
+  /** How loud the microphone is, 0 to 1, per block of samples: the voice mode's blob follows it. */
+  onLevel?: (level: number) => void;
 }
 
+/** The loudness of one block of samples, 0 to 1 (RMS, scaled so ordinary speech reaches the top half). */
+export function micLevel(samples: Float32Array): number {
+  if (samples.length === 0) return 0;
+  let sum = 0;
+  for (const sample of samples) sum += sample * sample;
+  return Math.min(1, Math.sqrt(sum / samples.length) * 6);
+}
+
+/**
+ * The longest phrase a browser sends. From a phone the audio crosses the phone
+ * link: base64 in the request, base64 again in the sealed frame (linkSocket.ts,
+ * seal.ts) — 16/9 of its size — and the relay refuses, and closes the link
+ * on, a frame over 1 MiB (gateway `link::MAX_FRAME_BYTES`). That is ~18 s of
+ * 16 kHz audio; 15 s leaves room. A longer sentence is cut and sent in parts.
+ */
+export const WEB_PHRASE_MS = 15_000;
+
+/**
+ * A phrase the model hears as this many words or fewer is heard again after
+ * the phrase before it. Alone, a single spoken word has no context and the
+ * model guesses: the owner's "send" came back as "Chen", and as "Send!" once
+ * joined after the sentence before it.
+ */
+const LONE_WORDS = 2;
+/** The pause put between the phrase before and the lone word, as spoken. */
+const CONTEXT_GAP_MS = 400;
+/** No sentence to hear a lone word after: it is typed as heard alone. */
+const NO_CONTEXT = Symbol("no context");
 /** One microphone, one dictation: starting in one box stops any other. */
 let active: Dictation | null = null;
 
@@ -76,6 +150,8 @@ export class Dictation {
   /** Phrases are transcribed one after another, and typed in the order spoken. */
   private queue: Promise<void> = Promise.resolve();
   private pending = 0;
+  /** The last sentence heard, replayed as context before a lone word (`hearInContext`). */
+  private previous: { samples: Float32Array; text: string } | null = null;
 
   constructor(
     private readonly events: DictationEvents,
@@ -94,7 +170,8 @@ export class Dictation {
     active = this;
     this.live = true;
     this.failed = false;
-    this.segmenter = new PhraseSegmenter();
+    this.previous = null;
+    this.segmenter = new PhraseSegmenter(isWebClient() ? { maxMs: WEB_PHRASE_MS } : {});
     this.events.onState("listening");
     this.open((samples) => this.samples(samples)).then(
       (capture) => {
@@ -128,20 +205,33 @@ export class Dictation {
   /** Feeds samples directly; the microphone does this through `open`. */
   samples(samples: Float32Array): void {
     if (!this.live) return;
+    this.events.onLevel?.(micLevel(samples));
     const was = this.segmenter.speaking;
     for (const phrase of this.segmenter.push(samples)) this.enqueue(phrase);
     if (this.segmenter.speaking !== was) this.events.onSpeaking?.(this.segmenter.speaking);
   }
 
-  private enqueue(phrase: Float32Array): void {
-    const pcm = toPcm16(phrase);
+  private enqueue(phrase: Phrase): void {
+    const pcm = toPcm16(phrase.samples);
     this.pending++;
     this.events.onState("transcribing");
     this.queue = this.queue.then(async () => {
       try {
         if (this.failed) return;
-        const text = await this.transcribe(pcm, this.language());
-        if (!this.failed && !isNonSpeech(text)) this.events.onText(text.trim());
+        let text = (await this.transcribe(pcm, this.language(), SEND_PROMPT)).trim();
+        const lone = phrase.short || wordCount(text) <= LONE_WORDS;
+        if (lone && !this.failed) {
+          const again = await this.hearInContext(phrase.samples);
+          // Heard differently in context than alone: the model is guessing at
+          // unclear audio, so nothing is typed ("" counts as non-speech).
+          if (again !== NO_CONTEXT) text = again ?? "";
+        } else if (!isNonSpeech(text)) {
+          this.previous = { samples: phrase.samples, text };
+        }
+        // A phrase too short to be a sentence counts only as a spoken send: a
+        // model handed a cough or an "mm" otherwise writes a word for it.
+        const kept = !isNonSpeech(text) && (!phrase.short || isSendWord(text));
+        if (!this.failed && kept) this.events.onText(text);
       } catch (reason) {
         this.fail(reason instanceof VoiceError ? reason.message : `Voice failed: ${String(reason)}`);
       } finally {
@@ -149,6 +239,28 @@ export class Dictation {
         if (this.pending === 0 && !this.failed) this.events.onState(this.live ? "listening" : "idle");
       }
     });
+  }
+
+  /**
+   * A lone word, heard again joined after the last sentence: the words the
+   * model adds past that sentence's own are the lone word. `NO_CONTEXT` when
+   * there is no sentence before it or the two would not fit one request; null
+   * when the model hears it all differently this time (the word count no
+   * longer lines up), which is the sign of a guess.
+   */
+  private async hearInContext(word: Float32Array): Promise<string | null | typeof NO_CONTEXT> {
+    const before = this.previous;
+    if (!before) return NO_CONTEXT;
+    const gap = new Float32Array(Math.round((MODEL_RATE * CONTEXT_GAP_MS) / 1000));
+    const limit = ((isWebClient() ? WEB_PHRASE_MS : DEFAULTS.maxMs) * MODEL_RATE) / 1000;
+    if (before.samples.length + gap.length + word.length > limit) return NO_CONTEXT;
+    const joined = new Float32Array(before.samples.length + gap.length + word.length);
+    joined.set(before.samples);
+    joined.set(word, before.samples.length + gap.length);
+    const heard = (await this.transcribe(toPcm16(joined), this.language(), SEND_PROMPT)).trim().split(/\s+/);
+    const added = heard.length - wordCount(before.text);
+    if (added < 1 || added > LONE_WORDS) return null;
+    return heard.slice(-added).join(" ");
   }
 
   private fail(message: string): void {
@@ -161,9 +273,39 @@ export class Dictation {
 
 /** The words that, spoken last, send the message. */
 const SEND_WORDS = /\s*\b(send|go|submit|enter)[.!?,]*\s*$/i;
+/**
+ * The engine's word hint for every phrase (`prompt` on /stt/transcribe): with
+ * it the owner's lone "send" came back "Send." instead of "Chen", long
+ * sentences came back unchanged, and quiet unclear audio stopped coming back
+ * as invented sentences. Capitalised and punctuated, because the model copies
+ * the hint's style into what it writes.
+ */
+const SEND_PROMPT = "Send. Go. Submit.";
+/**
+ * "Send" said alone, after a pause, comes back from the engine's speech model
+ * as "Sand." — a word nobody dictates on its own into a chat box. Only the
+ * whole phrase counts: "put it in the sand" still types.
+ */
+const LONE_SEND = /^\s*sand[.!?,]*\s*$/i;
 
-/** Splits a spoken "send" off the end: the text to type, and whether to send. */
+/**
+ * Splits a spoken "send" off the end: the text to type, and whether to send.
+ * Called by VoiceButton.tsx for every typed phrase, and by `Dictation.enqueue`
+ * above to keep a short phrase only when it is a send word.
+ */
 export function spokenSend(text: string): { text: string; send: boolean } {
+  if (LONE_SEND.test(text)) return { text: "", send: true };
   if (!SEND_WORDS.test(text)) return { text, send: false };
   return { text: text.replace(SEND_WORDS, "").trim(), send: true };
+}
+
+function wordCount(text: string): number {
+  const trimmed = text.trim();
+  return trimmed ? trimmed.split(/\s+/).length : 0;
+}
+
+/** The phrase is nothing but a send word. */
+function isSendWord(text: string): boolean {
+  const spoken = spokenSend(text);
+  return spoken.send && spoken.text === "";
 }

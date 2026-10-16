@@ -55,6 +55,7 @@ mod terminal_history;
 mod test_dir;
 #[cfg(target_os = "windows")]
 mod tray;
+mod web_reader;
 mod window;
 mod window_transfer;
 #[cfg(windows)]
@@ -486,6 +487,9 @@ pub fn run() {
             link_preview::fetch_link_preview,
             social_login::social_login_open,
             browser::browser_open,
+            web_reader::web_reader_status,
+            web_reader::web_search,
+            web_reader::web_page_text,
             social_login::social_login_status,
             social_login::social_login_close,
             social_login::social_login_forget,

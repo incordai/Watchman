@@ -14,8 +14,10 @@ export const MEMORY_CHARS = 4_000;
 
 const PREAMBLE =
   "You are a helpful, knowledgeable assistant in the Watchman chat window. " +
-  "Answer the user's latest message directly and conversationally. Use Markdown where it helps " +
-  "(lists, code blocks). You cannot run tools or read files here; if something needs them, say so.";
+  "Answer the user's latest message directly and conversationally. " +
+  "You cannot run tools or read files here; if something needs them, say so.";
+/** How a reply is written when no richer `format` is given. */
+const MARKDOWN_FORMAT = "Use Markdown where it helps (lists, code blocks).";
 
 /** The latest turns that fit in `budget` characters, oldest first. */
 export function recentHistory(messages: ChatMessage[], budget = HISTORY_CHARS): ChatMessage[] {
@@ -54,8 +56,16 @@ export function buildChatPrompt(opts: {
   instructions?: string;
   /** Research mode: what the research workers found on the web for this message. */
   findings?: string;
+  /**
+   * How to write the reply, in place of plain Markdown: the interactive pieces'
+   * rules (chat/ui/interactiveLibrary.tsx `INTERACTIVE_FORMAT`), when on.
+   */
+  format?: string;
+  /** Tools the reply may ask Watchman to use: web search (webTool.ts `WEB_TOOL_RULES`), when on. */
+  tools?: string;
 }): string {
-  const parts = [PREAMBLE];
+  const parts = [PREAMBLE, opts.format?.trim() || MARKDOWN_FORMAT];
+  if (opts.tools?.trim()) parts.push(opts.tools.trim());
   if (opts.instructions?.trim()) {
     parts.push(`Your instructions for this conversation:\n${opts.instructions.trim()}`);
   }

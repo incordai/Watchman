@@ -9,6 +9,9 @@ import {
   type FindingAuthor,
   type ResearchMemory,
 } from "./researchMemory";
+import { LOCAL_READER_NAME, newTally, readTask, type ReadTally, type WebReader } from "./webReader";
+import { MetricsMeter } from "./chatUsage";
+import type { TurnMetrics } from "../../sessions/model/session";
 
 /*
  * Chat's Research mode. The model the user picked does not browse: a small,
@@ -157,7 +160,13 @@ export async function research(opts: {
   timeoutMs: number;
   onProgress: (progress: ResearchProgress) => void;
   onMemoryError: (message: string) => void;
-}): Promise<{ worker: WorkerModel; findings: Finding[]; known: string[] }> {
+  /**
+   * This machine's web reader (webReader.ts), when installed: each task is
+   * searched and read by it, with no model reading the web. The model then
+   * only plans the tasks.
+   */
+  reader?: WebReader;
+}): Promise<{ worker: WorkerModel; findings: Finding[]; known: string[]; usage: ResearchUsage }> {
   const worker = workerModel(opts.harness, opts.pickedModel);
   const reason = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -175,8 +184,19 @@ export async function research(opts: {
       : Promise.resolve([] as string[]),
   ]);
   const known = [...topics, ...recalled];
+  const planning = new MetricsMeter();
+  const reading = new MetricsMeter();
+  const tally = newTally();
+  let researched = 0;
+  const usage = (): ResearchUsage => ({
+    planning: planning.total,
+    reading: reading.total,
+    byReader: !!opts.reader,
+    ...(opts.reader ? { read: tally, tasks: researched } : {}),
+  });
   const run = (prompt: string, research: boolean) =>
     runHarnessTextPrompt({
+      onEvent: (research ? reading : planning).onEvent,
       harness: opts.harness,
       cwd: opts.cwd,
       model: nativeModelId(worker.model) || undefined,
@@ -192,17 +212,23 @@ export async function research(opts: {
   const planned = parseTasks(await run(planPrompt(opts.question, opts.context, known), false));
   // An unreadable plan still researches the question as asked.
   const tasks = planned ?? [opts.question.trim()];
-  if (!tasks.length) return { worker, findings: [], known };
+  if (!tasks.length) return { worker, findings: [], known, usage: usage() };
 
   let done = 0;
-  opts.onProgress({ stage: "researching", worker: worker.name, tasks, done });
+  const reader = opts.reader;
+  const researcher = reader ? LOCAL_READER_NAME : worker.name;
+  opts.onProgress({ stage: "researching", worker: researcher, tasks, done });
   // Each worker is a sub-agent of its own in memory: which one found what.
   const runId = crypto.randomUUID();
   const findings = await Promise.all(
     tasks.map(async (task, index): Promise<Finding> => {
       const author = researchAuthor(runId, index, opts.sessionId);
       try {
-        const finding: Finding = { task, text: await run(workerPrompt(task, opts.question), true) };
+        if (reader) researched += 1;
+        const text = reader
+          ? await readTask(task, opts.question, reader, tally)
+          : await run(workerPrompt(task, opts.question), true);
+        const finding: Finding = { task, text };
         // Saved now, not at the end: the session may not live to the end.
         await saveFinding(finding, opts.question, opts.memory, author).catch((e: unknown) =>
           opts.onMemoryError(`Couldn't save a finding to memory ("${task}"): ${reason(e)}`),
@@ -213,15 +239,29 @@ export async function research(opts: {
         return { task, text: reason(e), failed: true };
       } finally {
         done += 1;
-        opts.onProgress({ stage: "researching", worker: worker.name, tasks, done });
+        opts.onProgress({ stage: "researching", worker: researcher, tasks, done });
       }
     }),
   );
   if (findings.every((f) => f.failed)) {
     throw new Error(`Research failed: ${findings[0]!.text}`);
   }
-  return { worker, findings, known };
+  return { worker, findings, known, usage: usage() };
 }
+
+/**
+ * What a research run's model calls used: planning, and the workers' web
+ * reading (none when this machine's reader did it). For the reply's usage
+ * footer (chatUsage.ts, ChatPage.tsx).
+ */
+export type ResearchUsage = {
+  planning?: TurnMetrics;
+  reading?: TurnMetrics;
+  byReader: boolean;
+  /** With the reader: what it read, and how many tasks it did in place of a worker model. */
+  read?: ReadTally;
+  tasks?: number;
+};
 
 /** The research worker `index` of run `runId`, as memory names the sub-agent that saved a finding. */
 export function researchAuthor(runId: string, index: number, sessionId: string): FindingAuthor {

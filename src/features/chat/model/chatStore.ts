@@ -1,4 +1,5 @@
 import { CHAT_ID_PREFIX } from "./chatMemory";
+import type { ChatUsage } from "./chatUsage";
 
 /*
  * The Chat window's local index: workspaces, the chats in each, and their
@@ -24,6 +25,8 @@ export type ChatMessage = {
   at: number;
   /** In the engine's chat memory. */
   saved?: boolean;
+  /** On a user message: what the reply to it used, step by step (chatUsage.ts). */
+  usage?: ChatUsage;
 };
 
 export type ChatThread = {

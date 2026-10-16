@@ -33,6 +33,13 @@ export interface SegmenterOptions {
   silenceMs: number;
   /** A phrase with less voice than this is noise, a click or a cough. */
   minVoicedMs: number;
+  /**
+   * A phrase with at least this much voice, but under `minVoicedMs`, is still
+   * handed on as `short`: a quick "go" or "send" said on its own after a pause
+   * holds only 120-150 ms of voice. Dictation keeps it only if the engine hears
+   * a send word in it (dictation.ts `Dictation.enqueue`).
+   */
+  minCommandMs: number;
   /** A phrase is cut here even mid-speech: the model hears 30 s at most. */
   maxMs: number;
   /** Audio kept from just before the voice starts, so a leading consonant is not clipped. */
@@ -55,6 +62,7 @@ export const DEFAULTS: SegmenterOptions = {
   frameMs: 30,
   silenceMs: 700,
   minVoicedMs: 200,
+  minCommandMs: 90,
   maxMs: 28_000,
   preRollMs: 300,
   minLevel: 0.008,
@@ -64,6 +72,12 @@ export const DEFAULTS: SegmenterOptions = {
   minPitchHz: 70,
   maxPitchHz: 400,
 };
+
+/** A finished phrase: its audio, and whether it held too little voice to be more than one word. */
+export interface Phrase {
+  samples: Float32Array;
+  short: boolean;
+}
 
 export function rms(frame: Float32Array): number {
   let sum = 0;
@@ -141,8 +155,8 @@ export class PhraseSegmenter {
   }
 
   /** Feeds samples; returns every phrase that ended within them. */
-  push(samples: Float32Array): Float32Array[] {
-    const done: Float32Array[] = [];
+  push(samples: Float32Array): Phrase[] {
+    const done: Phrase[] = [];
     const all = new Float32Array(this.pending.length + samples.length);
     all.set(this.pending);
     all.set(samples, this.pending.length);
@@ -156,14 +170,14 @@ export class PhraseSegmenter {
   }
 
   /** Ends the stream: the phrase in progress, if it holds enough voice. */
-  flush(): Float32Array | null {
+  flush(): Phrase | null {
     const out = this.inPhrase ? this.finish() : null;
     this.pending = new Float32Array(0);
     this.preRoll = [];
     return out;
   }
 
-  private frame(f: Float32Array): Float32Array | null {
+  private frame(f: Float32Array): Phrase | null {
     const voiced = this.isVoiced(f);
     // The floor learns only from frames that are not a voice. Learning from
     // the voice too made a speaker who starts the moment the mic opens into
@@ -201,17 +215,17 @@ export class PhraseSegmenter {
     return null;
   }
 
-  private finish(): Float32Array | null {
-    const enough = this.voicedFrames >= this.frames(this.o.minVoicedMs);
+  private finish(): Phrase | null {
+    const voiced = this.voicedFrames;
     const frames = this.phrase;
     this.inPhrase = false;
     this.phrase = [];
     this.voicedFrames = 0;
     this.sinceVoiced = 0;
-    if (!enough) return null;
+    if (voiced < this.frames(this.o.minCommandMs)) return null;
     const out = new Float32Array(frames.length * this.frameLen);
     frames.forEach((f, i) => out.set(f, i * this.frameLen));
-    return out;
+    return { samples: out, short: voiced < this.frames(this.o.minVoicedMs) };
   }
 }
 

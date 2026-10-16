@@ -41,6 +41,7 @@ import {
 } from "../model/attachments";
 import { resizeComposer } from "../model/composerResize";
 import { VoiceButton } from "../../voice/ui/VoiceButton";
+import { stopSpeaking } from "../../voice/model/speech";
 import {
   isFileReferenceText,
   messageFilesFromClipboard,
@@ -1444,6 +1445,8 @@ export function Composer({
   };
   const submit = (value: string) => {
     if (disabled || worktreeRemoved || submitLockRef.current) return;
+    // A new message interrupts a reply still being read out.
+    stopSpeaking();
     submitLockRef.current = true;
     void completeSubmit(value).finally(() => {
       submitLockRef.current = false;
@@ -2317,7 +2320,7 @@ export function Composer({
                     }}
                     className="flex w-full items-start gap-2.5 rounded-lg px-2 py-2 text-left text-content hover:bg-content/10"
                   >
-                    <CursorMagicSelection className="mt-0.5 size-4 shrink-0 text-sky-300/80" />
+                    <CursorMagicSelection className="mt-0.5 size-4 shrink-0 text-orange-300/80" />
                     <span className="min-w-0 flex-1">
                       <span className="block text-[13px]">Operator</span>
                       <span className="block truncate whitespace-nowrap text-[11px] leading-4 text-content/45">
@@ -2325,7 +2328,7 @@ export function Composer({
                       </span>
                     </span>
                     {operatorActive ? (
-                      <Check className="mt-0.5 size-3.5 shrink-0 text-sky-300/80" />
+                      <Check className="mt-0.5 size-3.5 shrink-0 text-orange-300/80" />
                     ) : null}
                   </button>
                   {!hideTopBar && (
@@ -2348,12 +2351,7 @@ export function Composer({
                     >
                       <Share className="mt-0.5 size-4 shrink-0 text-fuchsia-300/65" />
                       <span className="min-w-0 flex-1">
-                        <span className="flex items-center gap-1.5">
-                          <span className="text-[13px]">Orchestrator</span>
-                          <span className="rounded-full bg-fuchsia-300/10 px-1.5 py-0.5 text-[9px] font-medium leading-none tracking-wide text-fuchsia-200/55 mb-px">
-                            v1
-                          </span>
-                        </span>
+                        <span className="block text-[13px]">Orchestrator</span>
                         <span className="block truncate whitespace-nowrap text-[11px] leading-4 text-content/45">
                           Plan and coordinate agent work
                         </span>
@@ -2404,7 +2402,7 @@ export function Composer({
                       }}
                       className="flex w-full items-start gap-2.5 rounded-lg px-2 py-2 text-left text-content hover:bg-content/10"
                     >
-                      <Globe className="mt-0.5 size-4 shrink-0 text-sky-300/80" />
+                      <Globe className="mt-0.5 size-4 shrink-0 text-orange-300/80" />
                       <span className="min-w-0 flex-1">
                         <span className="block text-[13px]">Research</span>
                         <span className="block truncate whitespace-nowrap text-[11px] leading-4 text-content/45">
@@ -2412,7 +2410,7 @@ export function Composer({
                         </span>
                       </span>
                       {researchSelected ? (
-                        <Check className="mt-0.5 size-3.5 shrink-0 text-sky-300/80" />
+                        <Check className="mt-0.5 size-3.5 shrink-0 text-orange-300/80" />
                       ) : null}
                     </button>
                   ) : null}
@@ -2470,7 +2468,7 @@ export function Composer({
                   setResearchSelected(false);
                   ref.current?.focus();
                 }}
-                className="flex h-6.5 shrink-0 items-center gap-1 rounded-md bg-sky-500/15 px-1.5 text-[11px] font-medium text-sky-700 hover:bg-sky-500/20 dark:bg-sky-400/10 dark:text-sky-200/90 dark:hover:bg-sky-400/15"
+                className="flex h-6.5 shrink-0 items-center gap-1 rounded-md bg-orange-500/15 px-1.5 text-[11px] font-medium text-orange-700 hover:bg-orange-500/20 dark:bg-orange-400/10 dark:text-orange-200/90 dark:hover:bg-orange-400/15"
               >
                 <Globe className="size-3.5" />
                 Research
@@ -2547,6 +2545,7 @@ export function Composer({
             <div className="flex shrink-0 items-center gap-1">
               <VoiceButton
                 disabled={disabled || worktreeRemoved}
+                busy={busy}
                 onText={insertDictation}
                 onSend={() => submit(ref.current?.value ?? "")}
               />

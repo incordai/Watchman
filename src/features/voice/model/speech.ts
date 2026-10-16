@@ -1,14 +1,26 @@
 /*
- * Speaking replies with the system's own voices (the WebView's speech
- * synthesis): offline, nothing to download. A TTS model can replace this
- * behind the same `speak`/`stopSpeaking` if these voices are not good enough.
+ * Speaking replies, in the Incord engine's voice (engineSpeech.ts) or the
+ * system's own (the WebView's speech synthesis). The engine speaks a sentence
+ * at a time: the first is heard while the next is being made; if it has no
+ * voice or fails, what is left is said with the system's voice instead.
+ *
+ * Called by readAloud.ts (replies, approvals, cards) and VoicePage.tsx (Try).
+ * `subscribeSpeaking` drives VoiceButton.tsx's hands-free loop (it stops
+ * listening while a reply is spoken), and `speechLevel` the voice mode's blob
+ * (VoiceMode.tsx).
  */
 
 import { sentences } from "./speakable";
+import { synthesize } from "./engineSpeech";
+import type { VoiceSource } from "./voicePreferences";
 
 const listeners = new Set<(speaking: boolean) => void>();
 let run = 0;
 let speaking = false;
+/** The engine sentence being fetched or played: what `stopSpeaking` cuts off. */
+let engineAbort: AbortController | null = null;
+let playing: AudioBufferSourceNode | null = null;
+let output: { context: AudioContext; analyser: AnalyserNode } | null = null;
 
 function setSpeaking(next: boolean) {
   if (speaking === next) return;
@@ -47,19 +59,37 @@ export function speechChunks(text: string, maxChars = 200): string[] {
   return chunks;
 }
 
+export type SpeakOptions = {
+  /** A system voice by name (the system path). */
+  voiceName?: string;
+  lang?: string;
+  /** "engine" speaks with the engine's voice; anything else, the system's. */
+  source?: VoiceSource;
+  /** The engine voice; "" for its default. */
+  engineVoice?: string;
+};
+
 /**
  * Speaks `text`, replacing anything already being said. Resolves when it has
  * been said or was stopped; never rejects.
  */
-export function speak(
-  text: string,
-  options: { voiceName?: string; lang?: string } = {},
-): Promise<void> {
-  const engine = synth();
+export function speak(text: string, options: SpeakOptions = {}): Promise<void> {
   stopSpeaking();
-  const chunks = speechChunks(text);
-  if (!engine || chunks.length === 0) return Promise.resolve();
   const mine = ++run;
+  if (options.source === "engine" && typeof AudioContext !== "undefined") {
+    const parts = sentences(text);
+    if (parts.length === 0) return Promise.resolve();
+    return speakWithEngine(parts, mine, options);
+  }
+  return speakWithSystem(speechChunks(text), mine, options);
+}
+
+function speakWithSystem(chunks: string[], mine: number, options: SpeakOptions): Promise<void> {
+  const engine = synth();
+  if (!engine || chunks.length === 0) {
+    if (run === mine) setSpeaking(false);
+    return Promise.resolve();
+  }
   const voice = options.voiceName
     ? engine.getVoices().find((candidate) => candidate.name === options.voiceName)
     : undefined;
@@ -85,14 +115,103 @@ export function speak(
   });
 }
 
+/**
+ * The engine's voice, one sentence at a time: sentence n+1 is being made while
+ * sentence n plays. A sentence the engine cannot make hands it and the rest to
+ * the system's voice, so a reply is never cut short by the engine.
+ */
+async function speakWithEngine(parts: string[], mine: number, options: SpeakOptions): Promise<void> {
+  const abort = new AbortController();
+  engineAbort = abort;
+  setSpeaking(true);
+  const voice = options.engineVoice ?? "";
+  let next: Promise<ArrayBuffer> = synthesize(parts[0]!, voice, abort.signal);
+  for (let i = 0; i < parts.length; i++) {
+    let wav: ArrayBuffer;
+    try {
+      wav = await next;
+    } catch {
+      if (run !== mine) return;
+      // The engine has no voice or failed: the rest in the system's voice.
+      return speakWithSystem(speechChunks(parts.slice(i).join(" ")), mine, options);
+    }
+    if (run !== mine) return;
+    if (i + 1 < parts.length) {
+      next = synthesize(parts[i + 1]!, voice, abort.signal);
+      next.catch(() => undefined); // read (and handled) on the next turn of the loop
+    }
+    try {
+      await play(wav, mine);
+    } catch {
+      if (run !== mine) return;
+      return speakWithSystem(speechChunks(parts.slice(i).join(" ")), mine, options);
+    }
+    if (run !== mine) return;
+  }
+  if (run === mine) setSpeaking(false);
+}
+
+function audioOutput(): { context: AudioContext; analyser: AnalyserNode } {
+  if (!output) {
+    const context = new AudioContext();
+    const analyser = context.createAnalyser();
+    analyser.fftSize = 512;
+    analyser.connect(context.destination);
+    output = { context, analyser };
+  }
+  return output;
+}
+
+/** Plays one WAV to the end, or until `stopSpeaking`. */
+async function play(wav: ArrayBuffer, mine: number): Promise<void> {
+  const { context, analyser } = audioOutput();
+  if (context.state === "suspended") await context.resume();
+  const buffer = await context.decodeAudioData(wav);
+  if (run !== mine) return;
+  const source = context.createBufferSource();
+  source.buffer = buffer;
+  source.connect(analyser);
+  playing = source;
+  await new Promise<void>((resolve) => {
+    source.onended = () => resolve();
+    source.start();
+  });
+  if (playing === source) playing = null;
+}
+
 /** Stops speaking at once (the user started talking, or pressed stop). */
 export function stopSpeaking() {
   run += 1;
+  engineAbort?.abort();
+  engineAbort = null;
+  try {
+    playing?.stop();
+  } catch {
+    // Already ended.
+  }
+  playing = null;
   synth()?.cancel();
   setSpeaking(false);
 }
 
 export const isSpeaking = () => speaking;
+
+/**
+ * How loud the engine's voice is right now, 0 to 1 (0 for the system's voice,
+ * which Watchman cannot hear): the voice mode's blob pulses with it.
+ */
+export function speechLevel(): number {
+  if (!output || !playing) return 0;
+  const samples = new Uint8Array(output.analyser.fftSize);
+  output.analyser.getByteTimeDomainData(samples);
+  let sum = 0;
+  for (const sample of samples) {
+    const centred = (sample - 128) / 128;
+    sum += centred * centred;
+  }
+  // The same scale as the microphone's (dictation.ts `micLevel`): ordinary speech reaches the top half.
+  return Math.min(1, Math.sqrt(sum / samples.length) * 6);
+}
 
 export function subscribeSpeaking(listener: (speaking: boolean) => void) {
   listeners.add(listener);
