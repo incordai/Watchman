@@ -306,6 +306,7 @@ import {
   loadCloseToTray,
   loadCollapsedProjectRailMode,
   loadComposerRunner,
+  loadSessionInteractive,
   loadDiffViewer,
   loadFileTabMode,
   loadFollowUpBehavior,
@@ -328,6 +329,7 @@ import {
   saveCloseToTray,
   saveCollapsedProjectRailMode,
   saveComposerRunner,
+  saveSessionInteractive,
   saveDiffViewer,
   saveFileTabMode,
   saveFollowUpBehavior,
@@ -991,6 +993,7 @@ function ChatPage() {
   const [diffViewer, setDiffViewer] = useState<DiffViewer>(loadDiffViewer);
   const [formatOnSave, setFormatOnSave] = useState(loadFormatOnSave);
   const [composerRunner, setComposerRunner] = useState(loadComposerRunner);
+  const [sessionInteractive, setSessionInteractive] = useState(loadSessionInteractive);
   const [gridArcadeEnabled, setGridArcadeEnabled] = useState(
     loadGridArcadeEnabled,
   );
@@ -1040,6 +1043,11 @@ function ChatPage() {
     setComposerRunner(next);
   };
 
+  const onSessionInteractive = (next: boolean) => {
+    saveSessionInteractive(next);
+    setSessionInteractive(next);
+  };
+
   const onGridArcadeEnabled = (next: boolean) => {
     saveGridArcadeEnabled(next);
     setGridArcadeEnabled(next);
@@ -1075,6 +1083,17 @@ function ChatPage() {
             label="Anchor prompts to top"
             on={transcriptAnchor}
             onChange={onTranscriptAnchor}
+          />
+        </Row>
+        <Row
+          id="session-interactive"
+          label="Interactive replies in sessions"
+          description="Claude and Codex may end a turn with a small drawn summary (a checklist, a table) and buttons for the next step, as replies in Chat do. Their code and tool work stay the same. Takes effect for sessions started after the change."
+        >
+          <Toggle
+            label="Interactive replies in sessions"
+            on={sessionInteractive}
+            onChange={onSessionInteractive}
           />
         </Row>
       </Group>
@@ -1160,7 +1179,7 @@ function ChatPage() {
         <Row
           id="composer-mascot"
           label="Composer mascot"
-          description="When a turn is running, the project mascot runs along the composer, bonks the scroll-to-latest button the first time, then jumps it, and sometimes grabs a coin."
+          description="When a turn is running, the project mascot runs along the composer and sometimes grabs a coin. Press Space (or tap it on a phone) to play: jump the bugs for points while you wait."
         >
           <Toggle
             label="Composer mascot"

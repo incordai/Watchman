@@ -6,6 +6,7 @@ import type {
   TaskListMeta,
 } from "../../../../features/sessions/model/session";
 import { loadClaudeHooks } from "../../../../features/settings/model/settings";
+import { sessionInteractiveRulesFile } from "../../../../features/sessions/model/sessionInteractive";
 import {
   killChild,
   resolveClaudeBinary,
@@ -633,11 +634,14 @@ async function ensureLive(
     },
   );
 
+  // The interactive-reply rules (Settings › Chat), so a turn may end with a
+  // drawn summary and next steps; null leaves the session as it was.
+  const rulesFile = await sessionInteractiveRulesFile();
   try {
     await spawnChild(
       input.sessionId,
       path,
-      buildClaudeSpawnArgs(launch),
+      buildClaudeSpawnArgs({ ...launch, appendSystemPromptFile: rulesFile ?? undefined }),
       input.cwd,
       { provider: "claude", id: input.providerAccountId ?? "default" },
       "claude",

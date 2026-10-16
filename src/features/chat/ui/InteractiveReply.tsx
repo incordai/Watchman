@@ -1,25 +1,54 @@
 import { useMemo } from "react";
 import { Renderer, createParser } from "@openuidev/react-lang";
 import { AgentMarkdown } from "../../sessions/ui/AgentMarkdown";
-import { replySegments } from "../model/replySegments";
+import type { OpenFileFn } from "../../search/model/search";
+import { hasInteractivePart, replySegments } from "../model/replySegments";
+import type { AssistantTextRenderer } from "../../sessions/ui/assistantText";
 import { chatLibrary } from "./interactiveLibrary";
 
 /*
  * A chat reply with pieces in it: its prose as Markdown, each fenced program
- * drawn by `chatLibrary`. Reached from ChatPage.tsx through the transcript's
- * `AssistantTextContext` (sessions/ui/assistantText.tsx), only for a reply that
- * has a piece in it — every other reply stays plain `AgentMarkdown`.
+ * drawn by `chatLibrary`. Reached from ChatPage.tsx and from coding sessions
+ * (sessions/ui/SessionPane.tsx) through the transcript's `AssistantTextContext`
+ * (sessions/ui/assistantText.tsx), only for a reply that has a piece in it —
+ * every other reply stays plain `AgentMarkdown`.
  */
 
 const parser = createParser(chatLibrary.toJSONSchema(), chatLibrary.root);
 
-export function InteractiveReply({ text, streaming, cwd }: { text: string; streaming: boolean; cwd?: string }) {
+/**
+ * The transcript renderer both the Chat page and coding sessions provide
+ * (`AssistantTextContext`): a reply with a piece in it is drawn here, any
+ * other stays Markdown.
+ */
+export const renderInteractiveReply: AssistantTextRenderer = (text, streaming, links) =>
+  hasInteractivePart(text) ? (
+    <InteractiveReply text={text} streaming={streaming} cwd={links.cwd} onOpenFile={links.onOpenFile} />
+  ) : null;
+
+export function InteractiveReply({
+  text,
+  streaming,
+  cwd,
+  onOpenFile,
+}: {
+  text: string;
+  streaming: boolean;
+  cwd?: string;
+  onOpenFile?: OpenFileFn;
+}) {
   const segments = useMemo(() => replySegments(text), [text]);
   return (
     <div className="flex min-w-0 flex-col gap-3">
       {segments.map((segment, i) =>
         segment.kind === "text" ? (
-          <AgentMarkdown key={i} text={segment.text} streaming={streaming && i === segments.length - 1} cwd={cwd} />
+          <AgentMarkdown
+            key={i}
+            text={segment.text}
+            streaming={streaming && i === segments.length - 1}
+            cwd={cwd}
+            onOpenFile={onOpenFile}
+          />
         ) : (
           <UiPiece key={i} program={segment.program} streaming={streaming && segment.open} />
         ),

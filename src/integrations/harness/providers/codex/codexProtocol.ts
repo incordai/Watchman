@@ -109,6 +109,14 @@ export function buildThreadStartParams(input: {
    * is refused). The search runs on OpenAI's side, so the sandbox stays as is.
    */
   webSearch?: boolean;
+  /**
+   * Extra developer instructions for the thread (`developerInstructions` on
+   * `thread/start` and `thread/resume`, Codex 0.159): the interactive-reply
+   * rules, features/sessions/model/sessionInteractive.ts. Added beside Codex's
+   * own; the collaboration mode's `developer_instructions` would replace the
+   * mode's built-in ones (plan mode), so it stays null in `buildTurnStartParams`.
+   */
+  developerInstructions?: string;
 }): Record<string, unknown> {
   const config = runtimeModeToCodexConfig(
     input.runtimeMode,
@@ -116,6 +124,7 @@ export function buildThreadStartParams(input: {
   );
   return {
     cwd: input.cwd,
+    ...(input.developerInstructions ? { developerInstructions: input.developerInstructions } : {}),
     approvalPolicy: config.approvalPolicy,
     sandbox: config.sandbox,
     sandboxPolicy: config.sandboxPolicy,

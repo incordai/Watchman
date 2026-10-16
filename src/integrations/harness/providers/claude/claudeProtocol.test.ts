@@ -137,6 +137,14 @@ describe("buildClaudeSpawnArgs", () => {
     expect(JSON.parse(settings).disableAllHooks).toBeUndefined();
   });
 
+  it("gives a session the interactive-reply rules as a file, never Watchman's own helper calls", () => {
+    const session = buildClaudeSpawnArgs({ appendSystemPromptFile: "C:/tmp/interactive-replies.md" });
+    expect(session[session.indexOf("--append-system-prompt-file") + 1]).toBe("C:/tmp/interactive-replies.md");
+    const helper = buildClaudeSpawnArgs({ isolated: true, appendSystemPromptFile: "C:/tmp/interactive-replies.md" });
+    expect(helper).not.toContain("--append-system-prompt-file");
+    expect(buildClaudeSpawnArgs({})).not.toContain("--append-system-prompt-file");
+  });
+
   it("only disables hooks for interactive sessions when asked", () => {
     const args = buildClaudeSpawnArgs({ settings: { disableAllHooks: true } });
     const settings = args[args.indexOf("--settings") + 1];

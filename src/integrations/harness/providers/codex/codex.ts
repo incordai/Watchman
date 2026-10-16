@@ -1,5 +1,6 @@
 import { nativeModelId } from "../../../../features/sessions/model/models";
 import { sameProviderAccountId } from "../../../../features/providers/model/providerAccounts";
+import { sessionInteractiveRules } from "../../../../features/sessions/model/sessionInteractive";
 import {
   exhaustedWindowResetAt,
   parseCodexRateLimits,
@@ -554,6 +555,9 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
 
     let threadId: string | undefined;
     let didResume = false;
+    // The interactive-reply rules (Settings › Chat): a turn may end with a drawn
+    // summary and next steps. Undefined leaves the thread as it was.
+    const developerInstructions = sessionInteractiveRules() ?? undefined;
 
     if (canResume && resume) {
       try {
@@ -567,6 +571,7 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
               controlsAgents: input.controlsAgents,
               model,
               serviceTier,
+              developerInstructions,
             }),
           },
         );
@@ -587,6 +592,7 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
           controlsAgents: input.controlsAgents,
           model,
           serviceTier,
+          developerInstructions,
         }),
       );
       threadId = opened.thread?.id?.trim();

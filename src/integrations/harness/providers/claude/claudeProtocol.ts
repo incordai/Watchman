@@ -255,6 +255,12 @@ export function buildClaudeSpawnArgs(input: {
   tools?: readonly string[];
   /** Tools that run without a permission prompt (an isolated spawn has none to answer). */
   allowedTools?: readonly string[];
+  /**
+   * A file of extra system-prompt rules (`--append-system-prompt-file`): the
+   * interactive-reply rules, features/sessions/model/sessionInteractive.ts.
+   * A file, not the text, so it survives npm's `claude.cmd` wrapper.
+   */
+  appendSystemPromptFile?: string;
 }): string[] {
   const args = [
     "--output-format",
@@ -296,6 +302,9 @@ export function buildClaudeSpawnArgs(input: {
   if (input.resume) args.push("--resume", input.resume);
   if (input.sessionId) args.push("--session-id", input.sessionId);
   if (input.maxTurns) args.push("--max-turns", String(input.maxTurns));
+  if (input.appendSystemPromptFile && !input.isolated) {
+    args.push("--append-system-prompt-file", input.appendSystemPromptFile);
+  }
   // Both take a list, so they come last: each ends where the next flag starts.
   // An empty tool list is `--tools ""`: no built-in tools at all.
   if (input.tools) {

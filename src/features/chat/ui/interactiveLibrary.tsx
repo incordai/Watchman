@@ -474,3 +474,36 @@ export const INTERACTIVE_FORMAT = chatLibrary.prompt({
   ],
   examples: [EXAMPLE],
 });
+
+const SESSION_EXAMPLE = [
+  "root = Reply([done, next])",
+  'done = Checklist(["Fixed the date parsing in `src/dates.ts`", "Added two tests", "All 48 tests pass"])',
+  'next = Choices(["Commit it", "Show me the diff", "Also handle time zones"], "Next:")',
+].join("\n");
+
+/**
+ * The same pieces for a coding session (Claude Code, Codex), which draws its
+ * replies through sessions/ui/SessionPane.tsx. Its work stays as it is: only
+ * the closing message of a turn may carry one piece, to sum up and to offer
+ * next steps. Given to Claude with `--append-system-prompt-file`
+ * (sessions/model/sessionInteractive.ts) and to Codex as developer
+ * instructions.
+ */
+export const SESSION_INTERACTIVE_FORMAT = chatLibrary.prompt({
+  preamble:
+    "You are working inside Watchman, a desktop app that shows this session to the user. Do your work exactly as " +
+    "you normally would: code, file edits, commands and tool calls are unchanged, code stays in normal Markdown code " +
+    "blocks, and most messages need nothing extra. Watchman can draw one small interactive piece at the end of your " +
+    "final message of a turn: when it helps the user, add a fenced block that opens with a line ```openui-lang and " +
+    "closes with a line ```, holding one program in the language below. Use it to sum up what you did (a Checklist " +
+    "or Steps, a Table of results, a Stat) and to offer the user's likely next steps as Choices.",
+  additionalRules: [
+    "At most one ```openui-lang block per turn, at the very end of your final message, never in the middle of work.",
+    "Never put code, diffs, file contents, logs or command output in a program: they stay in normal Markdown.",
+    "Each ```openui-lang block is one complete program with its own root = Reply([...]).",
+    "Strings are double-quoted; write a line break inside a string as \\n and a quote as \\\".",
+    "Choices offer 2–4 short next steps, each sent back to you as the user's next message, and come last.",
+    "Skip the block for a short answer, a question back to the user, or when there is nothing to sum up.",
+  ],
+  examples: [SESSION_EXAMPLE],
+});

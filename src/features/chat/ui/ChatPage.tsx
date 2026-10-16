@@ -25,7 +25,7 @@ import { buildChatPrompt, memoryContext, recentHistory } from "../model/chatProm
 import { chatWorkspaceDir } from "../model/chatWorkspace";
 import { findingsBlock, research, researchStatus, type ResearchProgress } from "../model/research";
 import { InteractiveMenuItem, ResearchChip, ResearchMenuItem, ResearchStatus } from "./ChatResearch";
-import { hasInteractivePart, replySpeech } from "../model/replySegments";
+import { replySpeech } from "../model/replySegments";
 import { LOCAL_READER_NAME, localWebReader, newTally, webReaderAvailable } from "../model/webReader";
 import {
   MetricsMeter,
@@ -39,8 +39,8 @@ import {
 import { WEB_TOOL_RULES, mayBeSearchRequest, runSearches, searchRequests } from "../model/webTool";
 import type { TurnMetrics, TurnMetricsPart } from "../../sessions/model/session";
 import type { ResearchUsage } from "../model/research";
-import { AssistantTextContext, type AssistantTextRenderer } from "../../sessions/ui/assistantText";
-import { InteractiveReply } from "./InteractiveReply";
+import { AssistantTextContext } from "../../sessions/ui/assistantText";
+import { renderInteractiveReply } from "./InteractiveReply";
 import { INTERACTIVE_FORMAT, ReplyActionsContext, type ReplyActions } from "./interactiveLibrary";
 import { CHAT_WINDOW_SCOPE, type ChatScope } from "../model/chatScope";
 import {
@@ -85,9 +85,6 @@ let rememberedTarget: ChatTarget = null;
 // So does whether replies may draw interactive pieces (on until switched off).
 let rememberedInteractive = true;
 
-/** A reply with a piece in it is drawn by InteractiveReply; any other stays Markdown. */
-const renderReply: AssistantTextRenderer = (text, streaming) =>
-  hasInteractivePart(text) ? <InteractiveReply text={text} streaming={streaming} /> : null;
 
 /**
  * A chat, apart from any project. By default the Chat window, whose turns go to
@@ -593,7 +590,7 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
         <div className="min-h-0 flex-1">
           {activeChat ? (
             <ReplyActionsContext.Provider value={replyActions}>
-              <AssistantTextContext.Provider value={renderReply}>
+              <AssistantTextContext.Provider value={renderInteractiveReply}>
                 <AgentTranscript
                   blocks={blocks}
                   busy={busy}

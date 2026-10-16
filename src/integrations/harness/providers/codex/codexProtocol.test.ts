@@ -124,6 +124,14 @@ describe("buildThreadStartParams / buildTurnStartParams", () => {
     expect(thread.config).toEqual({ compact_prompt: CODEX_COMPACT_PROMPT });
   });
 
+  it("adds the interactive-reply rules as thread developer instructions, leaving the mode's own alone", () => {
+    const thread = buildThreadStartParams({ cwd: "/r", runtimeMode: "supervised", developerInstructions: "RULES" });
+    expect(thread.developerInstructions).toBe("RULES");
+    expect(buildThreadStartParams({ cwd: "/r", runtimeMode: "supervised" }).developerInstructions).toBeUndefined();
+    const turn = buildTurnStartParams({ threadId: "t", runtimeMode: "supervised", model: "gpt-5.4", intent: "plan" });
+    expect((turn.collaborationMode as { settings: { developer_instructions: unknown } }).settings.developer_instructions).toBeNull();
+  });
+
   it("gives every thread a compaction prompt that keeps the work and drops tool output", () => {
     const thread = buildThreadStartParams({ cwd: "/r", runtimeMode: "supervised" });
     const prompt = (thread.config as { compact_prompt: string }).compact_prompt;

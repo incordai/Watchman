@@ -395,6 +395,12 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     keywords: "scroll position sticky message",
   },
   {
+    id: "session-interactive",
+    section: "chat",
+    label: "Interactive replies in sessions",
+    keywords: "openui buttons choices checklist summary claude codex agent",
+  },
+  {
     id: "follow-up",
     section: "chat",
     label: "Follow-up behavior",
@@ -788,6 +794,19 @@ export function saveComposerRunner(value: boolean) {
   window.dispatchEvent(
     new CustomEvent<boolean>(COMPOSER_RUNNER_CHANGE_EVENT, { detail: value }),
   );
+}
+
+const SESSION_INTERACTIVE_KEY = "watchman.sessionInteractive";
+
+/** Coding sessions may end a turn with an interactive piece (sessions/model/sessionInteractive.ts). */
+export const SESSION_INTERACTIVE_DEFAULT = true;
+
+export function loadSessionInteractive(): boolean {
+  return readFlag(SESSION_INTERACTIVE_KEY) ?? SESSION_INTERACTIVE_DEFAULT;
+}
+
+export function saveSessionInteractive(value: boolean) {
+  writeFlag(SESSION_INTERACTIVE_KEY, value);
 }
 
 const NOTES_ENABLED_KEY = "watchman.notesEnabled";

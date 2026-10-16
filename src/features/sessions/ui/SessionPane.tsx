@@ -3,6 +3,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -47,6 +48,9 @@ import {
 import { sessionHasBtwThreads, supportsBtwHarness } from "../model/btw";
 import { BtwSheet, useBtwConversation } from "./BtwSheet";
 import { AgentTranscript } from "./AgentTranscript";
+import { AssistantTextContext } from "./assistantText";
+import { renderInteractiveReply } from "../../chat/ui/InteractiveReply";
+import { ReplyActionsContext, type ReplyActions } from "../../chat/ui/interactiveLibrary";
 import { PooledTranscript, type TranscriptPool } from "./TranscriptPool";
 import { TranscriptFind } from "./TranscriptFind";
 import {
@@ -504,6 +508,17 @@ export const SessionPane = memo(function SessionPane({
     return () => window.removeEventListener(ADD_TO_CHAT_EVENT, onAdd);
   }, [addSelectionToChat, addToChatTarget]);
   const workCwd = sessionWorkCwd(session);
+  // Interactive replies (chat/ui/InteractiveReply.tsx): a choice the agent
+  // offered at the end of its turn is sent back as the user's next message,
+  // through the same `onSubmit` as the composer (App.tsx submitSession).
+  const replyActions = useMemo<ReplyActions>(
+    () => ({
+      send: (text) => onSubmit(session.id, text, []) !== false,
+      busy: !!session.busy,
+      cwd: workCwd,
+    }),
+    [onSubmit, session.id, session.busy, workCwd],
+  );
   const showDeckProjectPicker = isEmpty && !looksLikeProject(session.cwd);
   const dockComposer =
     !draftBlock && (!isEmpty || inSplit || !!session.inboxAsk);
@@ -779,6 +794,8 @@ export const SessionPane = memo(function SessionPane({
                 sessionId={session.id}
                 onMouseDown={focusPane}
               >
+                <ReplyActionsContext.Provider value={replyActions}>
+                <AssistantTextContext.Provider value={renderInteractiveReply}>
                 <AgentTranscript
                   blocks={session.blocks}
                   busy={!!session.busy}
@@ -873,6 +890,8 @@ export const SessionPane = memo(function SessionPane({
                     )
                   }
                 />
+                </AssistantTextContext.Provider>
+                </ReplyActionsContext.Provider>
               </PooledTranscript>
               {!session.inboxAsk ? (
                 <TranscriptFind
