@@ -19,6 +19,7 @@ const SECTION_KEY = "watchman.settingsSection";
 
 export type SettingsSectionId =
   | "general"
+  | "profile"
   | "appearance"
   | "keybindings"
   | "phones"
@@ -62,6 +63,13 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     description:
       "The build you are running, how Watchman reaches you, and the panels it shows.",
     keywords: "version update sounds notifications notes rail",
+  },
+  {
+    id: "profile",
+    group: "app",
+    label: "Profile",
+    description: "Who the AI is talking to: your name, and anything else you'd like every chat and agent to know.",
+    keywords: "profile name about me you personal country city place birthday date of birth job work interests",
   },
   {
     id: "appearance",

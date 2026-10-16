@@ -63,6 +63,9 @@ import {
 } from "../model/chatStore";
 import { ProxyChat } from "../../automations/ui/builtin/ConsoleChat";
 import { TeamChat } from "./TeamChat";
+import { loadProfile, profileBlock, profileSnapshot } from "../../profile/model/userProfile";
+import { ProfileCard } from "../../profile/ui/ProfileForm";
+import { useUserProfile } from "../../profile/ui/ProfilePage";
 import { clearError, reasonText, reportError } from "../../notifications/model/errorNotices";
 import { readReplyAloud } from "../../voice/model/readAloud";
 import type { ChatTarget } from "../model/chatTarget";
@@ -124,6 +127,10 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
   const [researchProgress, setResearchProgress] = useState<ResearchProgress | null>(null);
   // Interactive replies: the model may draw steps, tables, quizzes, choices…
   const [interactiveOn, setInteractiveOnState] = useState(rememberedInteractive);
+  // Who is asking: the profile card shows while none is saved, closed for
+  // this chat only — a new or another chat asks again until the name is given.
+  const profile = useUserProfile();
+  const [profileDismissed, setProfileDismissed] = useState(false);
   const plusMenu = (close: () => void) => (
     <>
       <ChatTargetMenu target={target} onChange={setTarget} close={close} />
@@ -428,7 +435,9 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
             parts.push(modelPart(`Answer · ${answerer}`, answerMetrics));
           }
         };
-        const prompt = { history, message: text, memory, topic, instructions: scope.instructions, format };
+        // Who is asking (Settings › Profile), as the engine's own hooks put it for its agents.
+        const who = profileBlock(await loadProfile().catch(() => profileSnapshot()));
+        const prompt = { history, message: text, memory, topic, who, instructions: scope.instructions, format };
         // A plain reply may search the web itself, on this machine; Research plans its own searches.
         const webTool = !withResearch && reader !== undefined;
         let said = await ask(
@@ -575,10 +584,12 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
         onRemoveWorkspace={removeWorkspaceConfirmed}
         onNewChat={() => {
           if (!busy) setActiveChatId(null);
+          setProfileDismissed(false);
           split.showDetail();
         }}
         onOpenChat={(id) => {
           split.showDetail();
+          setProfileDismissed(false);
           void openChat(id);
         }}
         onRenameChat={(id, title) => reportStorage(commit((s) => updateChat(s, id, (c) => ({ ...c, title }))))}
@@ -658,6 +669,11 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
         ) : null}
         {busy && researchProgress ? (
           <ResearchStatus text={researchStatus(researchProgress, findModel(model)?.name ?? model)} />
+        ) : null}
+        {profile.status === "none" && !profileDismissed ? (
+          <div className="shrink-0 px-3 pb-2">
+            <ProfileCard onClose={() => setProfileDismissed(true)} onSaved={() => setProfileDismissed(false)} />
+          </div>
         ) : null}
         {notice ? (
           <p className="flex shrink-0 items-center gap-3 px-5 pb-2 text-[11.5px] text-content/45">

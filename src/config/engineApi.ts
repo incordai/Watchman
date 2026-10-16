@@ -222,6 +222,14 @@ export const ENGINE_API = {
     notifications: "/v1/memory/notifications/sse",
   },
 
+  /*
+   * The person's own profile, who the AI is talking to (engine
+   * user_profile_api.rs): GET → `{profile, line}`, 404 `{error}` before one is
+   * saved; POST saves it whole (`name` required) → 201 `{profile, line}`.
+   */
+  user: {
+    profile: "/v1/memory/user/profile",
+  },
   /* Teams and their members: the Incord cloud, forwarded by the engine. */
   teams: {
     /** GET lists, POST creates. */

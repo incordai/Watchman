@@ -13,6 +13,7 @@ import {
   SlidersHorizontal,
   Smartphone,
   Sparkles,
+  User,
   UserCircle,
   Building,
   Plug,
@@ -27,6 +28,7 @@ import {
 
 const SECTION_ICONS: Record<SettingsSectionId, IconComponent> = {
   general: SlidersHorizontal,
+  profile: User,
   appearance: Palette,
   keybindings: Keyboard,
   phones: Smartphone,

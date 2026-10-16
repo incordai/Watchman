@@ -7412,7 +7412,7 @@ function Workspace({
             memoryPrimed.current.needs(sessionId, current.harness)
           ) {
             memoryPrimed.current.mark(sessionId, current.harness);
-            const found = await linkedTopicsMemory(current.memoryLink, current.cwd);
+            const found = await linkedTopicsMemory(current.memoryLink, current.cwd, current);
             if (turnGen.current.get(sessionId) !== gen) {
               memoryPrimed.current.forget(sessionId);
               return;

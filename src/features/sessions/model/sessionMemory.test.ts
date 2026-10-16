@@ -18,6 +18,10 @@ import {
   withSessionMemory,
 } from "./sessionMemory";
 import { sessionTopicId } from "../../memory/model/topicMemory";
+import { resetProfileForTests } from "../../profile/model/userProfile";
+
+/** Claude Code on its default account: the engine's own hooks tell it who is asking. */
+const HOOKED_CLAUDE = { harness: "claude", providerAccountId: undefined } as const;
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -335,6 +339,28 @@ describe("a session started from another one", () => {
   });
 });
 
+describe("who is asking", () => {
+  const profile = () =>
+    json({ profile: { name: "Ravi", updated_at_ms: 1 }, line: "Ravi · works as founder" });
+
+  it("goes first to an agent the engine's hooks don't reach, and not to Claude Code, which hears it from them", async () => {
+    resetProfileForTests();
+    engine();
+    const base = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) =>
+      String(url).includes("/v1/memory/user/profile") ? profile() : base(url, init),
+    );
+    const codex = await sessionMemory("continue", reading({ project: "proj-w", topics: [], sessions: [], at: 1 }));
+    expect(codex.text.startsWith("## Who you are working with\nRavi · works as founder\n")).toBe(true);
+    const claude = await sessionMemory("continue", reading(undefined, { harness: "claude" }));
+    expect(claude.text).not.toContain("Who you are working with");
+    // A worker on another agent hears it too, with no topics to read.
+    const worker = await linkedTopicsMemory(undefined, "/repo", { harness: "codex", providerAccountId: undefined });
+    expect(worker.text).toContain("## Who you are working with");
+    resetProfileForTests();
+  });
+});
+
 describe("an orchestration worker's memory", () => {
   it("is its lead's topics read in full, with any it couldn't read named", async () => {
     engine({
@@ -343,7 +369,11 @@ describe("an orchestration worker's memory", () => {
           ? json({ error: "no such topic" }, 404)
           : topicView(id, "Ranking of search results", { memory: { items: [{ line: "decided: rank by recency" }] } }),
     });
-    const found = await linkedTopicsMemory({ project: "proj-w", topics: ["t-rank", "t-gone"], sessions: [], at: 1 }, "/repo");
+    const found = await linkedTopicsMemory(
+      { project: "proj-w", topics: ["t-rank", "t-gone"], sessions: [], at: 1 },
+      "/repo",
+      HOOKED_CLAUDE,
+    );
     expect(found.text).toBe(
       // One the engine no longer has is not named to the agent.
       "## This session's topic ids\nt-rank\n\n" +
@@ -356,8 +386,11 @@ describe("an orchestration worker's memory", () => {
 
   it("is nothing for a lead with no topics", async () => {
     fetchMock.mockClear();
-    expect(await linkedTopicsMemory(undefined, "/repo")).toEqual({ text: "", problems: [] });
-    expect(await linkedTopicsMemory({ project: "p", topics: [], sessions: [], at: 1 }, "/repo")).toEqual({ text: "", problems: [] });
+    expect(await linkedTopicsMemory(undefined, "/repo", HOOKED_CLAUDE)).toEqual({ text: "", problems: [] });
+    expect(await linkedTopicsMemory({ project: "p", topics: [], sessions: [], at: 1 }, "/repo", HOOKED_CLAUDE)).toEqual({
+      text: "",
+      problems: [],
+    });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 

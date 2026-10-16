@@ -1,0 +1,55 @@
+import { useEffect, useSyncExternalStore } from "react";
+import { LoaderCircle } from "../../../shared/ui/icons";
+import { clearError, reasonText, reportError } from "../../notifications/model/errorNotices";
+import { EMPTY_PROFILE, loadProfile, profileSnapshot, subscribeProfile, type ProfileState } from "../model/userProfile";
+import { ProfileForm } from "./ProfileForm";
+
+/** The shared profile (`userProfile.ts`), read again when a screen asking for it opens. */
+export function useUserProfile(): ProfileState {
+  const state = useSyncExternalStore(subscribeProfile, profileSnapshot);
+  useEffect(() => {
+    loadProfile(true).then(
+      () => clearError("profile:read"),
+      (reason: unknown) => reportError("profile:read", "Couldn't read your profile", reasonText(reason)),
+    );
+  }, []);
+  return state;
+}
+
+/**
+ * Settings › Profile: who the AI is talking to. Every field but the name can
+ * be left empty and filled in later. Opened from the settings rail
+ * (settings/ui/SettingsView.tsx).
+ */
+export function ProfilePage() {
+  const state = useUserProfile();
+  return (
+    <section>
+      <div className="pb-2.5">
+        <h2 className="text-[13px] font-semibold text-content">About you</h2>
+        <p className="mt-1 text-[12px] leading-relaxed text-content/45">
+          Every chat, agent and voice reply knows who is asking: it calls you by your name and fits its answers to you.
+          Only your name is needed. It is kept in your memory and goes in front of each AI turn as one short line.
+        </p>
+      </div>
+      <div className="rounded-xl border border-content/10 bg-content/3 p-4">
+        {state.status === "loading" ? (
+          <p className="flex items-center gap-2 text-[12px] text-content/50">
+            <LoaderCircle className="size-3.5 animate-spin" />
+            Reading your profile…
+          </p>
+        ) : state.status === "unavailable" ? (
+          <p className="text-[12px] leading-relaxed text-content/55">
+            This machine's memory engine doesn't keep a profile yet. It will once the engine is updated.
+          </p>
+        ) : (
+          <ProfileForm
+            key={state.status === "saved" ? "saved" : "none"}
+            initial={state.status === "saved" ? state.profile : EMPTY_PROFILE}
+            submitLabel={state.status === "saved" ? "Save changes" : "Save"}
+          />
+        )}
+      </div>
+    </section>
+  );
+}

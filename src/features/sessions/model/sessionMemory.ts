@@ -2,6 +2,7 @@ import { ENGINE_API } from "../../../config/engineApi";
 import { saveTurns, type SavedTurn } from "../../chat/model/chatMemory";
 import { fetchEngine, list, record } from "../../memory/model/memoryEngine";
 import { EngineAnswered, readTopics, sessionTopicId, topicIdsLine } from "../../memory/model/topicMemory";
+import { loadProfile, profileBlock, profileSnapshot } from "../../profile/model/userProfile";
 import { OrchEngineError, orchEngine } from "../../orchestration/engine/orchEngine";
 import { registerEngineProject } from "../../projects/model/engineProjects";
 import { looksLikeProject } from "../../projects/model/recents";
@@ -217,6 +218,7 @@ export async function sessionMemory(
   ]);
   const recordLines = records.filter(Boolean);
   const text = [
+    await whoIsAsking(session),
     topicIdsLine(SESSION_TOPIC_IDS, topicsRead.ids),
     context.text.trim(),
     topicsRead.sections.length ? `## Topics this session is linked to\n${topicsRead.sections.join("\n")}` : "",
@@ -290,17 +292,32 @@ export function inheritedMemoryLink(
 export async function linkedTopicsMemory(
   link: SessionMemoryLink | undefined,
   cwd: string,
+  worker: Pick<Session, "harness" | "providerAccountId">,
 ): Promise<{ text: string; problems: string[] }> {
   const problems: string[] = [];
-  if (!link || (!link.topics.length && !link.sessions.length)) return { text: "", problems };
+  const who = await whoIsAsking(worker);
+  if (!link || (!link.topics.length && !link.sessions.length)) return { text: who, problems };
   const { ids, sections } = await linkedTopics(link, cwd, [], problems);
   const text = [
+    who,
     topicIdsLine(SESSION_TOPIC_IDS, ids),
     sections.length ? `## Topics this work is linked to\n${sections.join("\n")}` : "",
   ]
     .filter(Boolean)
     .join("\n\n");
   return { text, problems };
+}
+
+/**
+ * Who is asking (Settings › Profile, profile/model/userProfile.ts), for an
+ * agent the engine's per-turn hooks don't reach: every agent but Claude Code
+ * on its default account, whose hooks already put the same block first in
+ * each turn — adding it here too would say it twice. Empty without a profile
+ * or when it can't be read.
+ */
+async function whoIsAsking(session: Pick<Session, "harness" | "providerAccountId">): Promise<string> {
+  if (engineCapturesSession(session)) return "";
+  return profileBlock(await loadProfile().catch(() => profileSnapshot()));
 }
 
 /** A Watchman session's turns in memory are the conversation `wsession-<session id>`. */

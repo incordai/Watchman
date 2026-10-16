@@ -38,6 +38,8 @@ export function buildChatPrompt(opts: {
   memory: string[];
   /** This chat's own memory topic, which every turn of it is kept under. */
   topic?: string;
+  /** Who is asking: the profile block (profile/model/userProfile.ts profileBlock), empty without one. */
+  who?: string;
   /** An agent's own instructions: who is answering and how. */
   instructions?: string;
   /** Research mode: what the research workers found on the web for this message. */
@@ -52,6 +54,7 @@ export function buildChatPrompt(opts: {
 }): string {
   const parts = [PREAMBLE, opts.format?.trim() || MARKDOWN_FORMAT];
   if (opts.tools?.trim()) parts.push(opts.tools.trim());
+  if (opts.who?.trim()) parts.push(opts.who.trim());
   if (opts.instructions?.trim()) {
     parts.push(`Your instructions for this conversation:\n${opts.instructions.trim()}`);
   }
