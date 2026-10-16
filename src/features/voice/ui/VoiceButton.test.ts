@@ -74,6 +74,25 @@ describe("the chat box microphone", () => {
     expect(mic().getAttribute("aria-label")).toBe("Dictate (say “send” or “go” to send)");
   });
 
+  it("leaves focus in the chat box when a voice button is pressed, so Space can't end hands-free", async () => {
+    engine.up = true;
+    await act(async () => root.render(createElement(VoiceButton, { onText: () => undefined })));
+    const waves = () => container.querySelector<HTMLButtonElement>('button[aria-pressed][aria-label^="Hands-free"], button[aria-label="End voice mode"]')!;
+    await act(async () => waves().click());
+    const panel = document.querySelector('[role="region"][aria-label="Voice mode"]');
+    expect(panel).not.toBeNull();
+    // A browser moves focus to a pressed button unless the press is prevented,
+    // and a focused button takes the next Space as a click (the waves' click ends hands-free).
+    const pressed = (el: Element) => {
+      const press = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+      el.dispatchEvent(press);
+      return press.defaultPrevented;
+    };
+    expect(pressed(mic())).toBe(true);
+    expect(pressed(waves())).toBe(true);
+    for (const button of panel!.querySelectorAll("button")) expect(pressed(button)).toBe(true);
+  });
+
   it("still says why when the engine is really away", async () => {
     await act(async () => root.render(createElement(VoiceButton, { onText: () => undefined })));
     await act(async () => mic().click());

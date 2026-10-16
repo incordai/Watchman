@@ -6,7 +6,7 @@ import { Dictation, spokenSend, type DictationState } from "../model/dictation";
 import { languageCode } from "../model/voiceEngine";
 import { stopSpeaking, subscribeSpeaking, unlockSpeech } from "../model/speech";
 import { prepareAcknowledgements, setVoiceModeOpen } from "../model/readAloud";
-import { VoiceMode } from "./VoiceMode";
+import { VoiceMode, keepFocus } from "./VoiceMode";
 
 /** How long after a spoken reply ends before hands-free listens again. */
 const SPEECH_TAIL_MS = 400;
@@ -296,6 +296,7 @@ export function VoiceButton({
         title={micLabel}
         aria-pressed={listening && !auto}
         disabled={disabled}
+        onMouseDown={keepFocus}
         onClick={toggleMic}
         className={`grid size-7 shrink-0 place-items-center rounded-md transition-colors disabled:cursor-default disabled:opacity-50 ${
           listening && !auto ? "text-amber-400" : "text-content hover:bg-content/10"
@@ -315,6 +316,7 @@ export function VoiceButton({
           title={autoLabel}
           aria-pressed={voiceMode}
           disabled={disabled && !voiceMode}
+          onMouseDown={keepFocus}
           onClick={voiceMode ? endVoiceMode : openVoiceMode}
           className={`group grid h-7 w-7 place-items-center rounded-l-md transition-colors disabled:cursor-default disabled:opacity-50 ${
             auto ? "text-accent" : "text-content hover:bg-content/10"

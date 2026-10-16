@@ -9,6 +9,15 @@ import { isSpeaking, speechLevel, stopSpeaking, subscribeSpeaking } from "../mod
 import { voiceColours, voiceModeView } from "../model/voiceMode";
 import { WorkBlob } from "./blob/WorkBlob";
 
+/**
+ * A mouse press on a voice button leaves focus where it was (the chat box), as
+ * Composer.tsx's own buttons do: a button that kept focus after a click took
+ * the next Space as another click, and hands-free ended mid-conversation.
+ * Reaching a button with Tab still focuses it, so Space and Enter work there.
+ * Used by this panel and by VoiceButton.tsx's microphone and waves.
+ */
+export const keepFocus = (event: { preventDefault: () => void }) => event.preventDefault();
+
 /** How long "Stopped" shows after the owner cuts a reply off. */
 const INTERRUPTED_MS = 1200;
 /** How much the blob grows at full voice, and how quickly it follows the level. */
@@ -137,6 +146,9 @@ export function VoiceMode({
     <div
       role="region"
       aria-label="Voice mode"
+      // A click in the panel leaves focus in the chat box (`keepFocus`): a
+      // focused panel button would take the next Space as a press.
+      onMouseDown={keepFocus}
       style={{ zIndex: LAYER.popover }}
       className={`fixed overflow-hidden rounded-2xl border border-stroke bg-background-base shadow-2xl ${
         minimised ? "" : phone ? "w-[min(260px,calc(100vw-2rem))]" : "w-[min(312px,calc(100vw-2rem))]"
