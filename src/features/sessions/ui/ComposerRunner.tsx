@@ -53,6 +53,7 @@ import {
   stepGame,
   type RunnerGame,
 } from "../model/runnerGame";
+import { counter, pixelTextSvg } from "../model/pixelText";
 import { projectKey, projectName } from "../../../shared/lib/paths";
 import {
   loadTabGroupColors,
@@ -90,8 +91,31 @@ const PLAY_STRIP = 64;
 const MASCOT_TAP = 40;
 /** The hint's height above the ledge: over the mascot's head. */
 const HINT_LIFT = 30;
-const HINT_KEYS = "Press Space to play";
-const HINT_TAP = "Tap the mascot to play";
+/** The hint, in the pixel font (`model/pixelText.ts`), and what it says to a screen reader. */
+const HINT_KEYS = "SPACE TO PLAY";
+const HINT_TAP = "TAP TO PLAY";
+const HINT_KEYS_LABEL = "Press Space to play";
+const HINT_TAP_LABEL = "Tap the mascot to play";
+/** A finished game's score blinks at this pace. */
+const BLINK_MS = 400;
+
+/**
+ * The live runners' layers, oldest first. A Space pressed outside any text
+ * field (nothing focused, or the conversation) goes to the newest one that is
+ * showing: every chat box gets the game, whether or not it keeps the cursor
+ * (the Chat page and the console don't).
+ */
+const liveRunners: HTMLElement[] = [];
+
+function frontRunner(): HTMLElement | null {
+  for (let i = liveRunners.length - 1; i >= 0; i--) {
+    if (liveRunners[i].style.display !== "none") return liveRunners[i];
+  }
+  return null;
+}
+
+/** Controls Space already means something on: it presses them. */
+const PRESSABLE = "button, a[href], summary, [role='button'], [role='menuitem'], [role='tab'], [role='switch'], [role='checkbox']";
 
 function editable(el: Element): el is HTMLElement {
   return (
@@ -105,16 +129,20 @@ function typedText(el: HTMLElement): string {
 }
 
 /**
- * Whether a key pressed at `target` is the game's: the target is in this
- * session's pane and is either its own chat box with nothing typed in it, or
- * not a text field at all. A Space in the middle of words is a space.
+ * Whether a key pressed at `target` is this game's. In a text field only its
+ * own chat box, empty, counts: a Space in words is a space. On a control,
+ * Space presses it. Anywhere else it is the game's when `target` is in this
+ * session's pane, or, outside every pane (nothing focused, the Chat page),
+ * when this is the front runner (`front`).
  */
-export function keysForGame(target: EventTarget | null, box: HTMLElement): boolean {
+export function keysForGame(target: EventTarget | null, box: HTMLElement, front: boolean): boolean {
   if (!(target instanceof Element)) return false;
-  const pane = box.closest("[data-session-drop]") ?? box;
-  if (!pane.contains(target)) return false;
-  if (!editable(target)) return true;
-  return box.contains(target) && typedText(target).trim() === "";
+  if (editable(target)) return box.contains(target) && typedText(target).trim() === "";
+  if (target.closest(PRESSABLE)) return false;
+  const pane = box.closest("[data-session-drop]");
+  if (pane?.contains(target)) return true;
+  if (target.closest("[data-session-drop]")) return false;
+  return front;
 }
 
 /**
@@ -332,16 +360,27 @@ export function ComposerRunner({
       }
     };
 
-    const showHud = (track: RunnerTrack, text: string | null) => {
+    let hudText = "";
+    /** The score as an arcade counter in pixel letters; redrawn only when it changes. */
+    const showHud = (track: RunnerTrack, text: string | null, dim = false) => {
       hud.style.display = text ? "" : "none";
       if (!text) return;
-      hud.textContent = text;
+      if (text !== hudText) {
+        hudText = text;
+        hud.dataset.text = text;
+        hud.innerHTML = pixelTextSvg(text);
+      }
+      hud.style.opacity = dim ? "0.3" : "";
       // Top right of the play strip: above the coins and the jump, out of the way.
       hud.style.transform = `translate3d(${Math.round(track.left + track.width - RUNNER_INSET)}px, ${Math.round(track.top - PLAY_STRIP)}px, 0) translateX(-100%)`;
     };
 
     // A phone has no Space: the hint there says to tap the mascot.
     const touch = window.matchMedia("(pointer: coarse)").matches;
+    hint.innerHTML = pixelTextSvg(touch ? HINT_TAP : HINT_KEYS);
+    hint.setAttribute("aria-label", touch ? HINT_TAP_LABEL : HINT_KEYS_LABEL);
+    liveRunners.push(layer);
+    const front = () => frontRunner() === layer;
 
     /** The invisible tap target: around the running mascot, or, while playing, the strip above the ledge. */
     const placeTap = (left: number, top: number, width: number, height: number) => {
@@ -355,10 +394,10 @@ export function ComposerRunner({
       tap.style.display = "none";
     };
 
-    /** "Press Space to play" over the ledge's right end, while Space would start the game here. */
+    /** "SPACE TO PLAY" over the ledge's right end, while Space would start the game here. */
     const placeHint = (track: RunnerTrack | null) => {
       const box = boxRef.current;
-      const shown = track && box && (touch || keysForGame(document.activeElement, box));
+      const shown = track && box && (touch || keysForGame(document.activeElement ?? document.body, box, front()));
       hint.style.display = shown ? "" : "none";
       if (!shown) return;
       hint.style.transform = `translate3d(${Math.round(track.left + track.width - RUNNER_INSET)}px, ${Math.round(track.top - HINT_LIFT)}px, 0) translateX(-100%)`;
@@ -412,7 +451,7 @@ export function ComposerRunner({
       const box = boxRef.current;
       if (!box || !busyRef.current || !enabledRef.current || exiting || finished) return;
       if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
-      const ours = keysForGame(event.target, box);
+      const ours = keysForGame(event.target, box, front());
       if (game) {
         if (ours && (event.key === " " || event.key === "ArrowUp")) {
           event.preventDefault();
@@ -458,11 +497,13 @@ export function ComposerRunner({
       drawPieces(track, current);
       placeSprite(track.left, track.top, current.x, current.y, 1, shake.x, shake.y);
       placeTap(track.left, track.top - PLAY_STRIP, track.width, PLAY_STRIP);
+      // An arcade counter: "HI 00085 00051", or just the score before there is a best.
+      // A finished game's score blinks until the next jump starts another.
+      const high = Math.max(best, score);
       showHud(
         track,
-        current.over
-          ? `Game over · ${score} · best ${best}${canRestart(current) ? " · jump to play again" : ""}`
-          : `${score} · best ${Math.max(best, score)}`,
+        best > 0 ? `HI ${counter(high)} ${counter(score)}` : counter(score),
+        current.over && Math.floor(current.overForMs / BLINK_MS) % 2 === 1,
       );
     };
 
@@ -741,6 +782,7 @@ export function ComposerRunner({
       cancelAnimationFrame(raf);
       tap.removeEventListener("pointerdown", onTap);
       window.removeEventListener("keydown", onKey, true);
+      liveRunners.splice(liveRunners.indexOf(layer), 1);
       stopGame();
       clearCoins();
       showLayer(false);
@@ -764,15 +806,14 @@ export function ComposerRunner({
       />
       <div
         ref={hintRef}
-        className="absolute top-0 left-0 whitespace-nowrap text-[10.5px] text-content/40"
+        role="note"
+        className="absolute top-0 left-0 text-content/35"
         style={{ display: "none" }}
-      >
-        {window.matchMedia("(pointer: coarse)").matches ? HINT_TAP : HINT_KEYS}
-      </div>
+      />
       <div
         ref={hudRef}
-        aria-live="polite"
-        className="absolute top-0 left-0 whitespace-nowrap text-[10.5px] font-medium tabular-nums text-content/70 [text-shadow:0_1px_0_rgba(0,0,0,0.45)]"
+        aria-hidden
+        className="absolute top-0 left-0 text-content/70 drop-shadow-[0_1px_0_rgba(0,0,0,0.45)]"
         style={{ display: "none" }}
       />
       <div

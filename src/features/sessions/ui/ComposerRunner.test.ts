@@ -117,8 +117,11 @@ it("turns into a jump game from Space or a tap on the mascot, and back again", (
     textbox.focus();
     frames(1);
     const layer = document.body.lastElementChild as HTMLElement;
-    const hud = layer.querySelector<HTMLElement>("[aria-live]")!;
-    const hint = Array.from(layer.querySelectorAll<HTMLElement>("div")).find((el) => el.textContent === "Press Space to play")!;
+    const hint = layer.querySelector<HTMLElement>('[role="note"]')!;
+    const hud = hint.nextElementSibling as HTMLElement;
+    // Pixel letters, with words for a screen reader.
+    expect(hint.getAttribute("aria-label")).toBe("Press Space to play");
+    expect(hint.querySelector("svg")).not.toBeNull();
     const tap = layer.querySelector<HTMLElement>("div.cursor-pointer")!;
     const sprite = Array.from(layer.querySelectorAll<HTMLElement>("div")).find((el) =>
       el.style.getPropertyValue("--runner-y"),
@@ -134,7 +137,9 @@ it("turns into a jump game from Space or a tap on the mascot, and back again", (
     frames(2);
     expect(layer.dataset.playing).toBe("true");
     expect(hint.style.display).toBe("none");
-    expect(hud.textContent).toMatch(/^\d+ · best \d+$/);
+    // A five-digit counter, drawn in pixels.
+    expect(hud.dataset.text).toMatch(/^\d{5}$/);
+    expect(hud.querySelector("svg")).not.toBeNull();
     const ground = feet();
 
     expect(key(" ")).toBe(true);
@@ -143,7 +148,7 @@ it("turns into a jump game from Space or a tap on the mascot, and back again", (
     expect(feet()).toBeLessThan(ground - 20);
     frames(40);
     expect(feet()).toBe(ground);
-    expect(Number(hud.textContent?.split(" ")[0])).toBeGreaterThan(0);
+    expect(Number(hud.dataset.text)).toBeGreaterThan(0);
 
     // Starting to type a message ends the game, and the letter reaches the box.
     expect(key("h")).toBe(false);
@@ -185,6 +190,76 @@ it("turns into a jump game from Space or a tap on the mascot, and back again", (
     act(() => root.unmount());
     host.remove();
     box.remove();
+  }
+});
+
+it("plays from a chat box that doesn't keep the cursor (the Chat page), but not while typing elsewhere", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  vi.spyOn(performance, "now").mockReturnValue(1000);
+  let frame: FrameRequestCallback | null = null;
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+    frame = callback;
+    return 1;
+  });
+  vi.stubGlobal("cancelAnimationFrame", () => {});
+
+  // The Chat page: no session pane around the box, and after sending nothing is focused.
+  const box = document.createElement("div");
+  box.append(document.createElement("textarea"));
+  vi.spyOn(box, "getBoundingClientRect").mockReturnValue({
+    left: 20,
+    right: 620,
+    top: 400,
+    bottom: 480,
+    width: 600,
+    height: 80,
+  } as DOMRect);
+  const search = document.createElement("input");
+  document.body.append(box, search);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  let now = 1000;
+  const frames = (count: number) => {
+    for (let i = 0; i < count; i++) {
+      now += 16;
+      act(() => frame?.(now));
+    }
+  };
+  const space = (at: EventTarget) => {
+    const event = new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true });
+    act(() => void at.dispatchEvent(event));
+    return event.defaultPrevented;
+  };
+  try {
+    act(() =>
+      root.render(createElement(ComposerRunner, { boxRef: { current: box }, cwd: "~", busy: true, onExited: vi.fn() })),
+    );
+    (document.activeElement as HTMLElement | null)?.blur();
+    frames(1);
+    const layer = document.body.lastElementChild as HTMLElement;
+    const hint = layer.querySelector<HTMLElement>('[role="note"]')!;
+    expect(hint.style.display).toBe("");
+
+    // Typing in another field: its Space is a space, and the hint steps back.
+    search.focus();
+    frames(1);
+    expect(hint.style.display).toBe("none");
+    expect(space(search)).toBe(false);
+    frames(1);
+    expect(layer.dataset.playing).toBe("false");
+
+    // Nothing focused: Space plays.
+    search.blur();
+    expect(space(document.body)).toBe(true);
+    frames(2);
+    expect(layer.dataset.playing).toBe("true");
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    box.remove();
+    search.remove();
   }
 });
 
@@ -234,7 +309,7 @@ it("starts from a tap on the mascot on a touch screen, and a tap jumps", () => {
       el.style.getPropertyValue("--runner-y"),
     )!;
     const feet = () => Number.parseInt(sprite.style.getPropertyValue("--runner-y"), 10);
-    expect(layer.textContent).toContain("Tap the mascot to play");
+    expect(layer.querySelector('[role="note"]')?.getAttribute("aria-label")).toBe("Tap the mascot to play");
     // The tap target sits on the mascot: centred on the sprite, 40 px square.
     const spriteLeft = Number.parseInt(sprite.style.getPropertyValue("--runner-x"), 10);
     expect(Number.parseInt(tap.style.left, 10)).toBe(spriteLeft + 8 - 20);
