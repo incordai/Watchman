@@ -8,6 +8,14 @@
 import type { HarnessId } from "../../sessions/model/session";
 
 export const ARCADE_MODES = ["low", "mid", "hard"] as const;
+
+/**
+ * How many colours a game may paint with besides the text colour. A game
+ * names a colour by slot: 0 is the text colour, 1 the owner's accent, 2 up to
+ * this count the accent turned round the colour wheel (`arcadePalette.ts`),
+ * so every colour follows the owner's Appearance choice.
+ */
+export const ARCADE_TINTS = 7;
 export type ArcadeMode = (typeof ARCADE_MODES)[number];
 
 /** A pixel speech bubble trailing whoever is talking. */
@@ -51,6 +59,8 @@ export type ArcadeSprite = {
   frame?: "rest" | "talk";
   /** Mascots only: eaten ones are drawn as a pair of eyes going home. */
   eyes?: boolean;
+  /** Colour slot (see `ARCADE_TINTS`); absent or 0 is the text colour. */
+  tint?: number;
 };
 
 /**
@@ -77,5 +87,10 @@ export type GridArcade = {
   logoPickup(): LogoPickup | null;
   sprites(): ArcadeSprite[];
   fade(): number;
-  stamp(out: Float32Array, stampCols: number, stampRows: number): void;
+  /**
+   * Lights the board: `out` takes each cell's brightness, 0 to 1. `tints`,
+   * when given, takes the colour slot (see `ARCADE_TINTS`) of whatever lit
+   * the cell brightest. Painted by `ui/TerminalGridBackground.tsx`.
+   */
+  stamp(out: Float32Array, stampCols: number, stampRows: number, tints?: Uint8Array): void;
 };

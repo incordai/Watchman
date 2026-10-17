@@ -57,6 +57,12 @@ const CURSOR = 0.85;
 const WHITE_PIECE = 1;
 const BLACK_PIECE = 0.5;
 
+/**
+ * Colour slots (`ARCADE_TINTS` in `gridArcade.ts`): squares keep the text
+ * colour so pieces stay readable; marks wear the accent, each side its own colour.
+ */
+export const CHESS_TINTS = { mark: 1, check: 2, white: 4, black: 6 } as const;
+
 /** 5×5 pixel pieces, scaled up in whole cells on big squares. */
 const GLYPHS: Record<PieceType, string[]> = {
   p: [".....", ".....", "..#..", ".###.", ".###."],
@@ -235,10 +241,22 @@ export function createChessArcade(random: () => number = Math.random): GridArcad
 
   const bootAlpha = () => Math.min(1, booted / BOOT_FADE_MS);
 
-  const light = (out: Float32Array, stampCols: number, stampRows: number, x: number, y: number, value: number) => {
+  const light = (
+    out: Float32Array,
+    stampCols: number,
+    stampRows: number,
+    x: number,
+    y: number,
+    value: number,
+    tints?: Uint8Array,
+    tint = 0,
+  ) => {
     if (x < 0 || y < 0 || x >= stampCols || y >= stampRows) return;
     const index = y * stampCols + x;
-    if ((out[index] ?? 0) < value) out[index] = value;
+    if ((out[index] ?? 0) < value) {
+      out[index] = value;
+      if (tints) tints[index] = tint;
+    }
   };
 
   return {
@@ -358,7 +376,7 @@ export function createChessArcade(random: () => number = Math.random): GridArcad
       return bootAlpha();
     },
 
-    stamp(out: Float32Array, stampCols: number, stampRows: number) {
+    stamp(out: Float32Array, stampCols: number, stampRows: number, tints?: Uint8Array) {
       const { square, left, top } = layout();
       const checked = result.kind !== "stalemate" && inCheck(pos) ? kingSquare(pos, pos.turn) : -1;
       const targets = new Set(player && selected >= 0 ? moves.filter((m) => m.from === selected).map((m) => m.to) : []);
@@ -369,11 +387,12 @@ export function createChessArcade(random: () => number = Math.random): GridArcad
         // Squares wholly outside the band are skipped: idle shows only a slice.
         if (y0 >= stampRows || y0 + square <= 0) continue;
         let base = (file(sq) + rank(sq)) % 2 === 0 ? LIGHT_SQUARE : DARK_SQUARE;
-        if (lastMove && (sq === lastMove.from || sq === lastMove.to)) base = LAST_MOVE;
-        if (player && sq === selected) base = SELECTED;
-        if (sq === checked) base = CHECKED_KING;
+        let baseTint = 0;
+        if (lastMove && (sq === lastMove.from || sq === lastMove.to)) [base, baseTint] = [LAST_MOVE, CHESS_TINTS.mark];
+        if (player && sq === selected) [base, baseTint] = [SELECTED, CHESS_TINTS.mark];
+        if (sq === checked) [base, baseTint] = [CHECKED_KING, CHESS_TINTS.check];
         for (let dy = 0; dy < square; dy++) {
-          for (let dx = 0; dx < square; dx++) light(out, stampCols, stampRows, x0 + dx, y0 + dy, base);
+          for (let dx = 0; dx < square; dx++) light(out, stampCols, stampRows, x0 + dx, y0 + dy, base, tints, baseTint);
         }
 
         const piece = pos.board[sq];
@@ -384,12 +403,13 @@ export function createChessArcade(random: () => number = Math.random): GridArcad
           const scale = mini ? 1 : Math.max(1, Math.floor((square - 1) / 5));
           const offset = Math.floor((square - size * scale) / 2);
           const value = piece.color === "w" ? WHITE_PIECE : BLACK_PIECE;
+          const pieceTint = piece.color === "w" ? CHESS_TINTS.white : CHESS_TINTS.black;
           for (let gy = 0; gy < size; gy++) {
             for (let gx = 0; gx < size; gx++) {
               if (glyph[gy]?.[gx] !== "#") continue;
               for (let sy = 0; sy < scale; sy++) {
                 for (let sx = 0; sx < scale; sx++) {
-                  light(out, stampCols, stampRows, x0 + offset + gx * scale + sx, y0 + offset + gy * scale + sy, value);
+                  light(out, stampCols, stampRows, x0 + offset + gx * scale + sx, y0 + offset + gy * scale + sy, value, tints, pieceTint);
                 }
               }
             }
@@ -400,25 +420,25 @@ export function createChessArcade(random: () => number = Math.random): GridArcad
           if (piece) {
             // A capture: mark the corners so the piece stays readable.
             for (const [cx, cy] of [[0, 0], [square - 1, 0], [0, square - 1], [square - 1, square - 1]] as const) {
-              light(out, stampCols, stampRows, x0 + cx, y0 + cy, TARGET);
+              light(out, stampCols, stampRows, x0 + cx, y0 + cy, TARGET, tints, CHESS_TINTS.mark);
             }
           } else {
             const mid = Math.floor(square / 2);
-            light(out, stampCols, stampRows, x0 + mid, y0 + mid, TARGET);
+            light(out, stampCols, stampRows, x0 + mid, y0 + mid, TARGET, tints, CHESS_TINTS.mark);
             if (square >= 8) {
-              light(out, stampCols, stampRows, x0 + mid - 1, y0 + mid, TARGET);
-              light(out, stampCols, stampRows, x0 + mid, y0 + mid - 1, TARGET);
-              light(out, stampCols, stampRows, x0 + mid - 1, y0 + mid - 1, TARGET);
+              light(out, stampCols, stampRows, x0 + mid - 1, y0 + mid, TARGET, tints, CHESS_TINTS.mark);
+              light(out, stampCols, stampRows, x0 + mid, y0 + mid - 1, TARGET, tints, CHESS_TINTS.mark);
+              light(out, stampCols, stampRows, x0 + mid - 1, y0 + mid - 1, TARGET, tints, CHESS_TINTS.mark);
             }
           }
         }
 
         if (player && sq === cursor) {
           for (let i = 0; i < square; i++) {
-            light(out, stampCols, stampRows, x0 + i, y0, CURSOR);
-            light(out, stampCols, stampRows, x0 + i, y0 + square - 1, CURSOR);
-            light(out, stampCols, stampRows, x0, y0 + i, CURSOR);
-            light(out, stampCols, stampRows, x0 + square - 1, y0 + i, CURSOR);
+            light(out, stampCols, stampRows, x0 + i, y0, CURSOR, tints, CHESS_TINTS.mark);
+            light(out, stampCols, stampRows, x0 + i, y0 + square - 1, CURSOR, tints, CHESS_TINTS.mark);
+            light(out, stampCols, stampRows, x0, y0 + i, CURSOR, tints, CHESS_TINTS.mark);
+            light(out, stampCols, stampRows, x0 + square - 1, y0 + i, CURSOR, tints, CHESS_TINTS.mark);
           }
         }
       }

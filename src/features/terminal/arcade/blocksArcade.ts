@@ -7,6 +7,7 @@ import {
   lock,
   makeBag,
   pieceCells,
+  pieceTint,
   rotate,
   spawn,
   type Piece,
@@ -209,10 +210,22 @@ export function createBlocksArcade(random: () => number = Math.random): GridArca
 
   const bootAlpha = () => Math.min(1, booted / BOOT_FADE_MS);
 
-  const light = (out: Float32Array, stampCols: number, stampRows: number, x: number, y: number, value: number) => {
+  const light = (
+    out: Float32Array,
+    stampCols: number,
+    stampRows: number,
+    x: number,
+    y: number,
+    value: number,
+    tints?: Uint8Array,
+    tint = 0,
+  ) => {
     if (x < 0 || y < 0 || x >= stampCols || y >= stampRows) return;
     const index = y * stampCols + x;
-    if ((out[index] ?? 0) < value) out[index] = value;
+    if ((out[index] ?? 0) < value) {
+      out[index] = value;
+      if (tints) tints[index] = tint;
+    }
   };
 
   return {
@@ -355,12 +368,12 @@ export function createBlocksArcade(random: () => number = Math.random): GridArca
       return bootAlpha();
     },
 
-    stamp(out: Float32Array, stampCols: number, stampRows: number) {
+    stamp(out: Float32Array, stampCols: number, stampRows: number, tints?: Uint8Array) {
       const { blockW, blockH, width, height, left, top } = layout();
-      const fill = (bx: number, by: number, value: number) => {
+      const fill = (bx: number, by: number, value: number, tint: number) => {
         for (let dy = 0; dy < blockH; dy++) {
           for (let dx = 0; dx < blockW; dx++) {
-            light(out, stampCols, stampRows, left + bx * blockW + dx, top + by * blockH + dy, value);
+            light(out, stampCols, stampRows, left + bx * blockW + dx, top + by * blockH + dy, value, tints, tint);
           }
         }
       };
@@ -382,23 +395,25 @@ export function createBlocksArcade(random: () => number = Math.random): GridArca
       for (let y = 0; y < well.height; y++) {
         const flashing = !!flash && flash.rows.includes(y);
         for (let x = 0; x < well.width; x++) {
-          if (!cells[y * well.width + x]) continue;
-          fill(x, y, flashing ? (blinkOn ? FLASH : LOCKED * 0.5) : LOCKED);
+          const settled = cells[y * well.width + x] ?? 0;
+          if (!settled) continue;
+          fill(x, y, flashing ? (blinkOn ? FLASH : LOCKED * 0.5) : LOCKED, settled);
         }
       }
 
       if (active) {
+        const tint = pieceTint(active.kind);
         if (player) {
-          for (const [x, y] of pieceCells(dropped(well, active))) if (y >= 0) fill(x, y, GHOST);
+          for (const [x, y] of pieceCells(dropped(well, active))) if (y >= 0) fill(x, y, GHOST, tint);
         }
-        for (const [x, y] of pieceCells(active)) if (y >= 0) fill(x, y, ACTIVE);
+        for (const [x, y] of pieceCells(active)) if (y >= 0) fill(x, y, ACTIVE, tint);
       }
 
       if (player) {
         // The next piece, to the right of the well.
         const preview = spawn(emptyWell(4, 4), next);
         const px = width + 2;
-        for (const [x, y] of pieceCells({ ...preview, x: 0, y: 0 })) fill(px + x, 1 + y, PREVIEW);
+        for (const [x, y] of pieceCells({ ...preview, x: 0, y: 0 })) fill(px + x, 1 + y, PREVIEW, pieceTint(next));
       }
 
       const alpha = bootAlpha();

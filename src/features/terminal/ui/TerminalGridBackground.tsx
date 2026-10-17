@@ -16,6 +16,7 @@ import {
   type GridGame,
 } from "../arcade/gridGames";
 import { drawSpeechBubble } from "../../sessions/model/speechBubble";
+import { arcadePalette, parseCssRgb, slotRgb } from "../arcade/arcadePalette";
 import { CodePuzzle } from "./CodePuzzle";
 
 type SlideInfo = Pick<GridGame, "id" | "label" | "playLabel" | "lives">;
@@ -104,6 +105,23 @@ function parseSurfaceRgb() {
     getComputedStyle(document.body).backgroundColor,
     "20, 22, 25",
   );
+}
+
+/**
+ * The games' colours (`arcade/arcadePalette.ts`) from the owner's accent and
+ * the theme's, resolved by the browser through a hidden probe so any CSS form
+ * of either (hex, hsl) reads as channels.
+ */
+function readArcadePalette() {
+  const probe = document.createElement("span");
+  probe.hidden = true;
+  document.body.append(probe);
+  probe.style.color = "var(--user-accent-color, var(--color-accent))";
+  const accent = parseCssRgb(getComputedStyle(probe).color);
+  probe.style.color = "var(--color-accent)";
+  const themeAccent = parseCssRgb(getComputedStyle(probe).color);
+  probe.remove();
+  return arcadePalette(accent, themeAccent);
 }
 
 /** A wedge-mouthed circle facing its heading; `mouth` 1 closes it out entirely. */
@@ -229,6 +247,7 @@ export function TerminalGridBackground() {
     let rows = 0;
     let rgb = parseContentRgb();
     let surfaceRgb = parseSurfaceRgb();
+    let palette = readArcadePalette();
     let lastFrame = 0;
 
     const layout = () => {
@@ -256,7 +275,8 @@ export function TerminalGridBackground() {
       const { ctx, arcade } = board;
       const dim = arcade.controlled() ? 1 : board.game.idleDim;
       const stamp = new Float32Array(cols * rows);
-      arcade.stamp(stamp, cols, rows);
+      const tints = new Uint8Array(cols * rows);
+      arcade.stamp(stamp, cols, rows, tints);
 
       const fade = arcade.fade();
       ctx.clearRect(0, 0, width, height);
@@ -270,7 +290,7 @@ export function TerminalGridBackground() {
           const py = y * PITCH;
           const fillOpacity = (stamp[y * cols + x] ?? 0) * peak;
           if (fillOpacity > 0.02) {
-            ctx.fillStyle = `rgba(${rgb}, ${fillOpacity})`;
+            ctx.fillStyle = `rgba(${slotRgb(tints[y * cols + x] ?? 0, palette, rgb)}, ${fillOpacity})`;
             ctx.fillRect(px, py, CELL, CELL);
           }
           ctx.strokeRect(px + 0.5, py + 0.5, CELL - 1, CELL - 1);
@@ -310,7 +330,7 @@ export function TerminalGridBackground() {
           dim *
           (sprite.kind === "pacman" ? PAC_OPACITY : GHOST_OPACITY);
         if (opacity <= 0.02) continue;
-        const fill = `rgba(${rgb}, ${opacity})`;
+        const fill = `rgba(${slotRgb(sprite.tint ?? 0, palette, rgb)}, ${opacity})`;
         if (sprite.kind === "pacman") drawPacman(ctx, sprite, fill);
         else drawGhost(ctx, sprite, fill);
       }
@@ -403,6 +423,7 @@ export function TerminalGridBackground() {
     const themeObserver = new MutationObserver(() => {
       rgb = parseContentRgb();
       surfaceRgb = parseSurfaceRgb();
+      palette = readArcadePalette();
     });
     themeObserver.observe(document.documentElement, {
       attributes: true,

@@ -9,12 +9,13 @@
  */
 import { PROJECT_MASCOTS } from "../../projects/model/projectMascots";
 import { HARNESSES, type HarnessId } from "../../sessions/model/session";
-import type {
-  ArcadeMode,
-  ArcadeSprite,
-  GridArcade,
-  LogoPickup,
-  SpeechBubble,
+import {
+  ARCADE_TINTS,
+  type ArcadeMode,
+  type ArcadeSprite,
+  type GridArcade,
+  type LogoPickup,
+  type SpeechBubble,
 } from "./gridArcade";
 
 const BOOT_FADE_MS = 420;
@@ -75,6 +76,11 @@ const GHOST_RELEASE_MS = [0, 1600, 3600, 6000];
 const WALL_VALUE = 0.26;
 const PELLET_VALUE = 0.78;
 const ENERGIZER_VALUE = 1;
+
+/** Colour slots (`ARCADE_TINTS`): the maze in the accent, the rest round the wheel from it. */
+export const PAC_TINTS = { wall: 1, pacman: 2, pellet: 3, energizer: 4 } as const;
+/** The ghosts take the slots after the board's, one colour each, wrapping if there are more. */
+export const ghostTint = (index: number) => 5 + (index % (ARCADE_TINTS - 4));
 /** Energizers breathe, so they read as more than a fat pellet. */
 const BLINK_MS = 900;
 
@@ -1072,6 +1078,7 @@ export function createPacmanArcade(): GridArcade {
         dy: pac.dy,
         alpha,
         mouth,
+        tint: PAC_TINTS.pacman,
       });
 
       if (status === "over") return out;
@@ -1080,9 +1087,10 @@ export function createPacmanArcade(): GridArcade {
         frightLeft > 0 &&
         frightLeft < FRIGHT_FLASH_MS &&
         Math.floor(frightLeft / FLASH_PERIOD_MS) % 2 === 0;
-      for (const ghost of ghosts) {
+      for (const [index, ghost] of ghosts.entries()) {
         if (ghost.state === "pen" && ghost.releaseIn > 0) continue;
         const frightened = ghost.state === "fright";
+        const eyes = ghost.state === "eyes";
         out.push({
           kind: "ghost",
           cx: cellX(atX(ghost)) + (tile - 1) / 2,
@@ -1094,7 +1102,9 @@ export function createPacmanArcade(): GridArcade {
           mouth: 0,
           mascot: ghost.mascot,
           frame: ghost.steps % 2 === 0 ? "rest" : "talk",
-          eyes: ghost.state === "eyes",
+          eyes,
+          // Each mascot its own colour; frightened ones all turn the accent, eyes the text colour.
+          tint: eyes ? 0 : frightened ? 1 : ghostTint(index),
         });
       }
       return out;
@@ -1105,16 +1115,19 @@ export function createPacmanArcade(): GridArcade {
       return bootAlpha();
     },
 
-    stamp(out: Float32Array, stampCols: number, stampRows: number) {
+    stamp(out: Float32Array, stampCols: number, stampRows: number, tints?: Uint8Array) {
       const m = maze;
       if (!m) return;
       const alpha = bootAlpha();
       const dim = status === "over" ? 0.35 : 1;
 
-      const light = (x: number, y: number, value: number) => {
+      const light = (x: number, y: number, value: number, tint: number) => {
         if (x < 0 || y < 0 || x >= stampCols || y >= stampRows) return;
         const index = y * stampCols + x;
-        if ((out[index] ?? 0) < value) out[index] = value;
+        if ((out[index] ?? 0) < value) {
+          out[index] = value;
+          if (tints) tints[index] = tint;
+        }
       };
 
       const pelletOffset = Math.floor((tile - 1) / 2);
@@ -1126,7 +1139,7 @@ export function createPacmanArcade(): GridArcade {
           if (m.wall[at] === 1) {
             for (let dy = 0; dy < tile; dy++) {
               for (let dx = 0; dx < tile; dx++) {
-                light(px + dx, py + dy, WALL_VALUE * dim);
+                light(px + dx, py + dy, WALL_VALUE * dim, PAC_TINTS.wall);
               }
             }
             continue;
@@ -1139,11 +1152,11 @@ export function createPacmanArcade(): GridArcade {
               0.72 + 0.28 * Math.sin((blink / BLINK_MS) * Math.PI * 2);
             for (let dy = 0; dy < span; dy++) {
               for (let dx = 0; dx < span; dx++) {
-                light(px + dx, py + dy, ENERGIZER_VALUE * pulse * dim);
+                light(px + dx, py + dy, ENERGIZER_VALUE * pulse * dim, PAC_TINTS.energizer);
               }
             }
           } else {
-            light(px + pelletOffset, py + pelletOffset, PELLET_VALUE * dim);
+            light(px + pelletOffset, py + pelletOffset, PELLET_VALUE * dim, PAC_TINTS.pellet);
           }
         }
       }

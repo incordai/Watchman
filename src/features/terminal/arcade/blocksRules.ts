@@ -21,8 +21,15 @@ const SHAPES: Record<PieceKind, { box: number; cells: [number, number][] }> = {
 
 export type Piece = { kind: PieceKind; rotation: number; x: number; y: number };
 
-/** The well: `width`×`height`, each cell empty (0) or filled (1). */
+/**
+ * The well: `width`×`height`, each cell empty (0) or filled by a piece, as
+ * `pieceTint` of its kind (1–7), so a settled block keeps its colour. Every
+ * rule only asks whether a cell is filled.
+ */
 export type Well = { width: number; height: number; cells: Uint8Array };
+
+/** A piece kind's colour slot (1–7, `ARCADE_TINTS` in `gridArcade.ts`): its place in `PIECE_KINDS`, plus one. */
+export const pieceTint = (kind: PieceKind) => PIECE_KINDS.indexOf(kind) + 1;
 
 export function emptyWell(width: number, height: number): Well {
   return { width, height, cells: new Uint8Array(width * height) };
@@ -81,7 +88,7 @@ export function lock(well: Well, piece: Piece): { well: Well; cleared: number[];
   let toppedOut = false;
   for (const [x, y] of pieceCells(piece)) {
     if (y < 0) toppedOut = true;
-    else cells[y * well.width + x] = 1;
+    else cells[y * well.width + x] = pieceTint(piece.kind);
   }
   const cleared: number[] = [];
   for (let y = 0; y < well.height; y++) {

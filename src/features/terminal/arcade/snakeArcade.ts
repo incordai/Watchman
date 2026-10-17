@@ -1,10 +1,11 @@
 import { HARNESSES, type HarnessId } from "../../sessions/model/session";
-import type {
-  ArcadeMode,
-  ArcadeSprite,
-  GridArcade,
-  LogoPickup,
-  SpeechBubble,
+import {
+  ARCADE_TINTS,
+  type ArcadeMode,
+  type ArcadeSprite,
+  type GridArcade,
+  type LogoPickup,
+  type SpeechBubble,
 } from "./gridArcade";
 
 const BOOT_FADE_MS = 420;
@@ -81,10 +82,20 @@ function light(
   x: number,
   y: number,
   value: number,
+  tints?: Uint8Array,
+  tint = 0,
 ) {
   if (x < 0 || y < 0 || x >= cols || y >= rows) return;
   const index = y * cols + x;
-  if ((out[index] ?? 0) < value) out[index] = value;
+  if ((out[index] ?? 0) < value) {
+    out[index] = value;
+    if (tints) tints[index] = tint;
+  }
+}
+
+/** The head wears the accent; the body runs through the palette two cells to a colour. */
+export function snakeSegmentTint(index: number): number {
+  return index === 0 ? 1 : 1 + (Math.floor((index + 1) / 2) % ARCADE_TINTS);
 }
 
 type Cell = { x: number; y: number };
@@ -500,14 +511,16 @@ export function createSnakeArcade(): GridArcade {
       return bootAlpha();
     },
 
-    stamp(out: Float32Array, stampCols: number, stampRows: number) {
+    stamp(out: Float32Array, stampCols: number, stampRows: number, tints?: Uint8Array) {
       for (let i = 0; i < body.length; i++) {
         const cell = body[i];
         if (!cell) continue;
         const value = i === 0 ? HEAD_VALUE : Math.max(0.42, 0.72 - i * 0.018);
-        light(out, stampCols, stampRows, cell.x, cell.y, value);
+        light(out, stampCols, stampRows, cell.x, cell.y, value, tints, snakeSegmentTint(i));
       }
-      light(out, stampCols, stampRows, pellet.x, pellet.y, PELLET_VALUE);
+      // Each new pellet takes the next colour, so the board changes as the snake grows.
+      const pelletTint = 1 + (body.length % ARCADE_TINTS);
+      light(out, stampCols, stampRows, pellet.x, pellet.y, PELLET_VALUE, tints, pelletTint);
 
       const alpha = bootAlpha();
       if (alpha >= 0.999) return;
