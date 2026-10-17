@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { HARNESSES } from "../../sessions/model/session";
 import { LOGO_CELLS, createSnakeArcade } from "./snakeArcade";
 
@@ -375,5 +375,175 @@ describe("snake player control", () => {
     expect(next.x).toBeLessThan(COLS - 40);
     expect(next.y).toBeGreaterThanOrEqual(0);
     expect(next.y).toBeLessThan(ROWS + 12);
+  });
+});
+
+/** A seeded stand-in for `Math.random`, so two boards can be fed the same rolls. */
+function seededRandom(seed: number) {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function seedMathRandom(seed: number) {
+  const next = seededRandom(seed);
+  vi.spyOn(Math, "random").mockImplementation(next);
+}
+
+/** A player game a few moves in: the first pellet eaten, a turn taken, a logo on the board. */
+function playedSnake(cols = COLS, rows = ROWS) {
+  const arcade = createSnakeArcade();
+  arcade.resize(cols, rows);
+  arcade.takeControl();
+  for (let i = 0; i < PLAYER_PELLET_AHEAD; i++) arcade.step(TICK_MS);
+  arcade.steer(0, 1);
+  for (let i = 0; i < 3; i++) arcade.step(TICK_MS);
+  arcade.steer(1, 0);
+  for (let t = 0; t < 15_000 && !arcade.logoPickup(); t += FRAME_MS) arcade.step(FRAME_MS);
+  return arcade;
+}
+
+function fullStamp(arcade: ReturnType<typeof createSnakeArcade>, cols = COLS, rows = ROWS) {
+  const out = new Float32Array(cols * rows);
+  arcade.stamp(out, cols, rows);
+  return Array.from(out);
+}
+
+describe("snake save and resume", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("carries the same game on in a new board", () => {
+    seedMathRandom(7);
+    const original = playedSnake();
+    const saved = original.snapshot!() as { score: number; logo: unknown; body: unknown[] };
+    expect(saved.score).toBeGreaterThanOrEqual(1);
+    expect(saved.logo).not.toBeNull();
+    // Plain data only: it goes through JSON on its way to localStorage.
+    const stored = JSON.parse(JSON.stringify(saved));
+    expect(stored).toEqual(saved);
+
+    const resumed = createSnakeArcade();
+    resumed.resize(COLS, ROWS);
+    resumed.takeControl();
+    expect(resumed.restore!(stored)).toBe(true);
+    expect(resumed.score()).toBe(original.score());
+    expect(resumed.lives()).toBe(original.lives());
+    expect(resumed.snapshot!()).toEqual(original.snapshot!());
+
+    // Same rolls for both from here: the resumed board plays out exactly as the original.
+    seedMathRandom(99);
+    for (let t = 0; t < 2000; t += FRAME_MS) original.step(FRAME_MS);
+    seedMathRandom(99);
+    for (let t = 0; t < 2000; t += FRAME_MS) resumed.step(FRAME_MS);
+    expect(resumed.score()).toBe(original.score());
+    expect(resumed.logoPickup()).toEqual(original.logoPickup());
+    expect(fullStamp(resumed)).toEqual(fullStamp(original));
+  });
+
+  it("keeps steering after a resume, and hands back to the idle brain on release", () => {
+    const original = playedSnake();
+    const resumed = createSnakeArcade();
+    resumed.resize(COLS, ROWS);
+    resumed.takeControl();
+    expect(resumed.restore!(original.snapshot!())).toBe(true);
+    // The board fades back in, so the head is read from the game rather than the stamp.
+    const head = () => (resumed.snapshot!() as { body: [number, number][] }).body[0]!;
+    const [x, y] = head();
+    resumed.steer(0, 1);
+    resumed.step(TICK_MS);
+    expect(head()).toEqual([x, (y + 1) % ROWS]);
+
+    resumed.releaseControl();
+    expect(resumed.controlled()).toBe(false);
+    expect(resumed.score()).toBe(0);
+    expect(resumed.snapshot!()).toBeNull();
+    // Past the fade, the idle snake still moves by itself.
+    for (let i = 0; i < 20; i++) resumed.step(FRAME_MS);
+    const idle = fullStamp(resumed);
+    expect(Math.max(...idle)).toBe(1);
+    for (let i = 0; i < 40; i++) resumed.step(FRAME_MS);
+    expect(fullStamp(resumed)).not.toEqual(idle);
+  });
+
+  it("has nothing to save while idle", () => {
+    const arcade = createSnakeArcade();
+    expect(arcade.snapshot!()).toBeNull();
+    arcade.resize(COLS, ROWS);
+    for (let i = 0; i < 40; i++) arcade.step(FRAME_MS);
+    expect(arcade.snapshot!()).toBeNull();
+    expect(arcade.restore!(playedSnake().snapshot!())).toBe(false);
+  });
+
+  it("resumes on a bigger board but not on one too small for it", () => {
+    const saved = playedSnake().snapshot!();
+    const smaller = createSnakeArcade();
+    smaller.resize(COLS - 40, ROWS);
+    smaller.takeControl();
+    expect(smaller.restore!(saved)).toBe(false);
+    const shorter = createSnakeArcade();
+    shorter.resize(COLS, ROWS - 4);
+    shorter.takeControl();
+    expect(shorter.restore!(saved)).toBe(false);
+
+    const bigger = createSnakeArcade();
+    bigger.resize(COLS + 40, ROWS + 12);
+    bigger.takeControl();
+    expect(bigger.restore!(saved)).toBe(true);
+    expect(bigger.score()).toBe((saved as { score: number }).score);
+  });
+
+  it("turns away garbage and another version, leaving the fresh game as it was", () => {
+    const saved = playedSnake().snapshot!() as Record<string, unknown>;
+    const arcade = createSnakeArcade();
+    arcade.resize(COLS, ROWS);
+    arcade.takeControl();
+    const fresh = arcade.snapshot!();
+    const body = saved.body as number[][];
+
+    for (const bad of [
+      null,
+      undefined,
+      42,
+      "snake",
+      [],
+      {},
+      { ...saved, v: 2 },
+      { ...saved, v: "1" },
+      { ...saved, cols: COLS + 1 },
+      { ...saved, body: [] },
+      { ...saved, body: "1,2" },
+      { ...saved, body: [[0, 0], [0, 0]] },
+      { ...saved, body: [[COLS, 0]] },
+      { ...saved, body: [[1.5, 0]] },
+      { ...saved, body: [[-1, 0]] },
+      { ...saved, body: [[0, 0, 0]] },
+      { ...saved, dir: [1, 1] },
+      { ...saved, dir: [2, 0] },
+      { ...saved, pending: [-(saved.dir as number[])[0]!, -(saved.dir as number[])[1]!] },
+      { ...saved, pellet: [0, ROWS] },
+      { ...saved, score: -1 },
+      { ...saved, score: Number.NaN },
+      { ...saved, score: "12" },
+      { ...saved, score: 1e12 },
+      { ...saved, grow: 0.5 },
+      { ...saved, tickAcc: Infinity },
+      { ...saved, logoTimer: null },
+      { ...saved, logo: { harness: "nobody", x: 1, y: 1, age: 0 } },
+      { ...saved, logo: { ...(saved.logo as object), x: COLS - 1 } },
+      { ...saved, logo: { ...(saved.logo as object), age: -1 } },
+      { ...saved, logo: [] },
+      { ...saved, body: [...body, body[0]] },
+    ]) {
+      expect(arcade.restore!(bad)).toBe(false);
+    }
+    expect(arcade.snapshot!()).toEqual(fresh);
+    expect(arcade.score()).toBe(0);
   });
 });

@@ -104,6 +104,31 @@ type Logo = { harness: HarnessId; x: number; y: number; age: number };
 
 type Speech = { text: string; age: number };
 
+/** Bump when `snapshot`'s shape changes; `restore` then turns older saves away. */
+const SAVE_VERSION = 1;
+/** Far past any real score or growth, so a tampered save cannot carry absurd numbers. */
+const SAVE_MAX_COUNT = 1_000_000;
+
+const isInt = (value: unknown, min: number, max: number): value is number =>
+  Number.isInteger(value) && (value as number) >= min && (value as number) <= max;
+
+const isFiniteIn = (value: unknown, min: number, max: number): value is number =>
+  typeof value === "number" && Number.isFinite(value) && value >= min && value <= max;
+
+/** A saved `[x, y]` inside a `cols`×`rows` board, or null. */
+function savedCell(value: unknown, cols: number, rows: number): Cell | null {
+  if (!Array.isArray(value) || value.length !== 2) return null;
+  const [x, y] = value as unknown[];
+  return isInt(x, 0, cols - 1) && isInt(y, 0, rows - 1) ? { x, y } : null;
+}
+
+/** A saved heading: one step along one axis. */
+function savedHeading(value: unknown): Cell | null {
+  if (!Array.isArray(value) || value.length !== 2) return null;
+  const [x, y] = value as unknown[];
+  return isInt(x, -1, 1) && isInt(y, -1, 1) && Math.abs(x) + Math.abs(y) === 1 ? { x, y } : null;
+}
+
 export function createSnakeArcade(): GridArcade {
   let cols = 0;
   let rows = 0;
@@ -525,6 +550,99 @@ export function createSnakeArcade(): GridArcade {
       const alpha = bootAlpha();
       if (alpha >= 0.999) return;
       for (let i = 0; i < out.length; i++) out[i] *= alpha;
+    },
+
+    /**
+     * The player's snake for `arcadeSaves.ts` to keep (taken every few seconds
+     * by `ui/TerminalGridBackground.tsx`): the board it was played on, body,
+     * heading, growth still owed, pellet, logo and score. Snake never ends, so
+     * it is null only while idle. The speech line is left out: it is gone in two seconds.
+     */
+    snapshot() {
+      if (!player || !cols || body.length === 0) return null;
+      return {
+        v: SAVE_VERSION,
+        cols,
+        rows: playRows,
+        body: body.map((cell) => [cell.x, cell.y]),
+        dir: [dir.x, dir.y],
+        pending: pending ? [pending.x, pending.y] : null,
+        grow,
+        pellet: [pellet.x, pellet.y],
+        score,
+        logo: logo ? { harness: logo.harness, x: logo.x, y: logo.y, age: logo.age } : null,
+        logoTimer,
+        tickAcc,
+      };
+    },
+
+    /**
+     * Puts a `snapshot` back once `takeControl` has started a fresh game
+     * (`arcadeSaves.ts`, `resumeArcadeGame`). The save is untrusted: every field
+     * is checked, and nothing changes unless all of it holds. A board bigger
+     * than this one cannot fit and is turned away; a smaller one carries on
+     * here, wrapping at the new edges as a resize mid-game does.
+     */
+    restore(state: unknown) {
+      if (!player || !cols || !playRows) return false;
+      if (!state || typeof state !== "object" || Array.isArray(state)) return false;
+      const saved = state as Record<string, unknown>;
+      if (saved.v !== SAVE_VERSION) return false;
+      if (!isInt(saved.cols, 1, cols) || !isInt(saved.rows, 1, playRows)) return false;
+      const boardCols = saved.cols;
+      const boardRows = saved.rows;
+
+      if (!Array.isArray(saved.body) || saved.body.length === 0) return false;
+      if (saved.body.length > boardCols * boardRows) return false;
+      const nextBody: Cell[] = [];
+      const seen = new Set<string>();
+      for (const raw of saved.body) {
+        const cell = savedCell(raw, boardCols, boardRows);
+        // A resize mid-game can leave the body wrapped apart, so it need not be joined, only unique.
+        if (!cell || seen.has(key(cell.x, cell.y))) return false;
+        seen.add(key(cell.x, cell.y));
+        nextBody.push(cell);
+      }
+
+      const nextDir = savedHeading(saved.dir);
+      if (!nextDir) return false;
+      let nextPending: Cell | null = null;
+      if (saved.pending !== null) {
+        nextPending = savedHeading(saved.pending);
+        if (!nextPending || (nextPending.x === -nextDir.x && nextPending.y === -nextDir.y)) return false;
+      }
+
+      const nextPellet = savedCell(saved.pellet, boardCols, boardRows);
+      if (!nextPellet) return false;
+      if (!isInt(saved.grow, 0, SAVE_MAX_COUNT) || !isInt(saved.score, 0, SAVE_MAX_COUNT)) return false;
+      if (!isFiniteIn(saved.logoTimer, -LOGO_GAP_MAX_MS, LOGO_GAP_MAX_MS)) return false;
+      if (!isFiniteIn(saved.tickAcc, 0, PLAYER_TICK.low.base)) return false;
+
+      let nextLogo: Logo | null = null;
+      if (saved.logo !== null) {
+        const raw = saved.logo;
+        if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
+        const { harness, x, y, age } = raw as Record<string, unknown>;
+        const known = HARNESSES.find((id) => id === harness);
+        if (!known) return false;
+        if (boardCols < LOGO_CELLS || boardRows < LOGO_CELLS) return false;
+        if (!isInt(x, 0, boardCols - LOGO_CELLS) || !isInt(y, 0, boardRows - LOGO_CELLS)) return false;
+        if (!isFiniteIn(age, 0, LOGO_LIFE_MS)) return false;
+        nextLogo = { harness: known, x, y, age };
+      }
+
+      body = nextBody;
+      dir = nextDir;
+      pending = nextPending;
+      grow = saved.grow;
+      pellet = nextPellet;
+      score = saved.score;
+      logo = nextLogo;
+      logoTimer = saved.logoTimer;
+      tickAcc = saved.tickAcc;
+      speech = null;
+      syncOccupied();
+      return true;
     },
   };
 }
