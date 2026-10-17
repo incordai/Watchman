@@ -332,6 +332,14 @@ describe("keybinding overrides", () => {
     localStorage.setItem(KEYBINDING_OVERRIDES_KEY, "not-json");
     expect(loadKeybindingOverrides()).toEqual({});
   });
+
+  it("ignores stored overrides for fixed bindings", () => {
+    localStorage.setItem(
+      KEYBINDING_OVERRIDES_KEY,
+      JSON.stringify({ "Session: Stop": { disabled: true } }),
+    );
+    expect(loadKeybindingOverrides()).toEqual({});
+  });
 });
 
 describe("quick composer shortcut setting", () => {
@@ -472,6 +480,14 @@ describe("workspace navigation keybindings", () => {
         (row) => row.when === "!overlay && (!textFocus || emptyComposer)",
       ),
     ).toBe(true);
+  });
+  it("documents Escape stopping a busy session as a fixed binding", () => {
+    expect(KEYBINDINGS.find((row) => row.command === "Session: Stop")).toEqual({
+      command: "Session: Stop",
+      keys: "Esc",
+      when: "sessionBusy && !terminalFocus",
+      fixed: true,
+    });
   });
   it("documents same-tab session switching", () => {
     expect(

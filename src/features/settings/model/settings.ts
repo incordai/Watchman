@@ -1146,6 +1146,8 @@ export type KeybindingRow = {
   command: string;
   keys: string;
   when: string;
+  /** Listed for reference only: no recorder in Settings, no stored override. */
+  fixed?: true;
 };
 
 /**
@@ -1206,6 +1208,14 @@ export const KEYBINDINGS: KeybindingRow[] = [
     keys: `${MOD}${SHIFT}A`,
     when: "sessionFocus && !overlay",
   },
+  // Handled by the window Escape listener in `App.tsx`
+  // (`shouldStopFocusedTurnOnEscape` in `workspace/model/tabKeys.ts`).
+  {
+    command: "Session: Stop",
+    keys: "Esc",
+    when: "sessionBusy && !terminalFocus",
+    fixed: true,
+  },
   {
     command: "Session: Previous",
     keys: `${MOD}${SHIFT}↑`,
@@ -1264,7 +1274,9 @@ export type KeybindingOverride = {
 
 export type KeybindingOverrides = Record<string, KeybindingOverride>;
 
-const VALID_COMMANDS = new Set(KEYBINDINGS.map((row) => row.command));
+const VALID_COMMANDS = new Set(
+  KEYBINDINGS.filter((row) => !row.fixed).map((row) => row.command),
+);
 
 const KEY_CODES: Record<string, string> = {
   " ": "Space",
