@@ -765,12 +765,9 @@ describe("the subagent stack", () => {
       "subagents",
       "activity",
     ]);
-    // The stack keeps its own rows, so it is not part of what the fold
-    // collapses or summarises.
-    expect(foldedBlocks(items, fold!).map((block) => block.id)).toEqual([
-      "lead",
-      "s1",
-    ]);
+    // The stack keeps its own rows, and the lead's message stays on view, so
+    // neither is part of what the fold collapses or summarises.
+    expect(foldedBlocks(items, fold!).map((block) => block.id)).toEqual(["s1"]);
   });
 
   it("shortens a run named with its whole brief, keeping the brief intact", () => {
@@ -980,9 +977,9 @@ describe("the settled work trail", () => {
       { settled: true },
     );
     const fold = foldableWork(items)!;
+    // The note inside the span stays on view: only the tool work folds.
     expect(foldedBlocks(items, fold).map((block) => block.id)).toEqual([
       "t1",
-      "note",
       "t2",
     ]);
     expect(items.slice(fold.end + 1).map((item) => item.type)).toEqual([
@@ -1032,9 +1029,9 @@ describe("the settled work trail", () => {
     const items = groupTurnItems(turn, { settled: true });
     const fold = foldableWork(items)!;
     expect(fold).toEqual({ start: 1, end: 3 });
+    // The agent's "Halfway there." stays on view; the interjection folds in.
     expect(foldedBlocks(items, fold).map((block) => block.id)).toEqual([
       "t1",
-      "mid",
       "i1",
       "t2",
     ]);
@@ -1123,9 +1120,9 @@ describe("foldableWork", () => {
     ]);
     const fold = foldableWork(turn);
     expect(fold).toEqual({ start: 1, end: 3 });
+    // The span runs across the note, but the note itself stays on view.
     expect(foldedBlocks(turn, fold!).map((block) => block.id)).toEqual([
       "c1",
-      "n1",
       "c2",
     ]);
   });
@@ -1204,7 +1201,6 @@ describe("foldableWork", () => {
     ]);
     const fold = foldableWork(turn)!;
     expect(foldedBlocks(turn, fold).map((block) => block.id)).toEqual([
-      "n1",
       "finished",
     ]);
   });

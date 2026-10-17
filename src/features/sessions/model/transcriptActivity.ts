@@ -987,16 +987,21 @@ export function firstFoldableIndex(items: TurnItem[]): number {
   return items.findIndex(isFoldableItem);
 }
 
-/** Every block inside a fold, work and commentary alike. */
+/**
+ * The work inside a fold: what its line summarises and its toggle hides. The
+ * agent's messages within the span are not folded (the owner's call: what it
+ * says to the owner stays in view, AgentTranscript.tsx `foldRuns`), and
+ * delegated runs keep their own rows.
+ */
 export function foldedBlocks(items: TurnItem[], fold: WorkFold): Block[] {
   return items
     .slice(fold.start, fold.end + 1)
     .flatMap((item) =>
       item.type === "block"
-        ? [item.block]
-        : // Delegated runs keep their own rows, so they are not part of what
-          // the fold summarises.
-          item.type === "subagents"
+        ? isProseBlock(item.block)
+          ? []
+          : [item.block]
+        : item.type === "subagents"
           ? []
           : item.blocks,
     );

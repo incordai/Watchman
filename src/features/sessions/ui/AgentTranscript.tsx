@@ -881,34 +881,47 @@ function AgentTranscriptComponent({
                   if (itemIndex !== fold.start) return [];
                   return [
                     foldLineRow,
-                    <TurnRow key="work-details" folded={!workOpen}>
-                      {() =>
-                        foldWork.map(({ entry, index }, offset) => (
-                          <div
-                            key={turnItemKey(entry)}
-                            data-transcript-search-item
-                            data-transcript-search-current={
-                              isCurrentItem(entry) || undefined
-                            }
-                            className={`flow-root pb-1 last:pb-0 pl-5 zen-fold-rail ${
-                              offset === foldWork.length - 1
-                                ? "zen-fold-tail"
-                                : ""
-                            }${
-                              // Prose the trail holds is the agent talking
-                              // while it works; the marker lets it read as
-                              // process, not result.
-                              entry.type === "block" &&
-                              isProseBlock(entry.block)
-                                ? " zen-fold-prose"
-                                : ""
-                            }`}
-                          >
-                            {renderItem(entry, index)}
-                          </div>
-                        ))
-                      }
-                    </TurnRow>,
+                    // Everything the agent says to the owner stays in view, in
+                    // order (the owner's call): only the work between its
+                    // messages folds, each run under the one fold line's toggle.
+                    ...foldRuns(foldWork).map((run) =>
+                      run.prose ? (
+                        <div
+                          key={turnItemKey(run.prose.entry)}
+                          data-transcript-search-item
+                          data-transcript-search-current={
+                            isCurrentItem(run.prose.entry) || undefined
+                          }
+                          className="flow-root pb-1"
+                        >
+                          {renderItem(run.prose.entry, run.prose.index)}
+                        </div>
+                      ) : (
+                        <TurnRow
+                          key={`work-details-${turnItemKey(run.work[0]!.entry)}`}
+                          folded={!workOpen}
+                        >
+                          {() =>
+                            run.work.map(({ entry, index }, offset) => (
+                              <div
+                                key={turnItemKey(entry)}
+                                data-transcript-search-item
+                                data-transcript-search-current={
+                                  isCurrentItem(entry) || undefined
+                                }
+                                className={`flow-root pb-1 last:pb-0 pl-5 zen-fold-rail ${
+                                  offset === run.work.length - 1
+                                    ? "zen-fold-tail"
+                                    : ""
+                                }`}
+                              >
+                                {renderItem(entry, index)}
+                              </div>
+                            ))
+                          }
+                        </TurnRow>
+                      ),
+                    ),
                     // Delegated runs sit under the agent's own work, not
                     // among it: they are a second thing the turn is doing,
                     // and reading them as the first steps of the main trail
@@ -2006,6 +2019,29 @@ function TurnRow({
 /** A turn item's identity, stable as the group it names grows. */
 function turnItemKey(item: TurnItem): string {
   return item.type === "block" ? item.block.id : item.blocks[0].id;
+}
+
+type FoldEntry = { entry: TurnItem; index: number };
+type FoldRun = { prose: FoldEntry; work?: never } | { prose?: never; work: FoldEntry[] };
+
+/**
+ * What the fold holds, in order: each message the agent wrote on its own, and
+ * each run of work between them together. The messages render in view and the
+ * work runs fold, so a turn that talks between its steps never hides what it
+ * said (transcriptActivity.ts `foldableWork` still decides the span).
+ */
+function foldRuns(entries: readonly FoldEntry[]): FoldRun[] {
+  const runs: FoldRun[] = [];
+  for (const entry of entries) {
+    if (entry.entry.type === "block" && isProseBlock(entry.entry.block)) {
+      runs.push({ prose: entry });
+      continue;
+    }
+    const last = runs[runs.length - 1];
+    if (last?.work) last.work.push(entry);
+    else runs.push({ work: [entry] });
+  }
+  return runs;
 }
 
 /**

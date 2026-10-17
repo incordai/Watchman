@@ -38,7 +38,8 @@ function foldedIds(blocks: Block[]) {
 describe("OMP persisted interjection repair", () => {
   it("restores the complete answer outside the work fold without inventing a turn", () => {
     const before = oldBlocks();
-    expect(foldedIds(before)).toContain("a1");
+    // Unrepaired, one fold spans the work on both sides of the answer.
+    expect(foldedIds(before)).toEqual(["r1", "t1", "r2", "t2"]);
     const repaired = backfillOmpInterjections(before, [anchor]);
     expect(repaired[4]).toMatchObject({ id: "omp-interjection-review", role: "system", text: anchor.text, interjection: { customType: "advisor", severity: "concern" } });
     expect(groupTurns(repaired)).toHaveLength(1);
@@ -53,12 +54,12 @@ describe("OMP persisted interjection repair", () => {
     expect(repaired.map(block => block.id)).toEqual(["u", "r1", "t1", "a1", "r2", "t2", "a2", "omp-interjection-review"]);
   });
 
-  it("keeps unanchored progress prose folding and rejects approximate matches", () => {
+  it("keeps the fold spanning unanchored progress prose and rejects approximate matches", () => {
     const blocks = oldBlocks();
     expect(backfillOmpInterjections(blocks, [])).toBe(blocks);
     expect(backfillOmpInterjections(blocks, [{ ...anchor, afterAssistantText: "The complete" }])).toBe(blocks);
     expect(backfillOmpInterjections(blocks, [{ ...anchor, afterAssistantText: ` ${anchor.afterAssistantText}` }])).toBe(blocks);
-    expect(foldedIds(blocks)).toContain("a1");
+    expect(foldedIds(blocks)).toEqual(["r1", "t1", "r2", "t2"]);
   });
 
   it("does not duplicate repaired or already captured live boundaries", () => {
