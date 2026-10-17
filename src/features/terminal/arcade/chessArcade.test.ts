@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { chessLayout, createChessArcade, idleLayout, idleViewTop } from "./chessArcade";
+import { legalMoves, PIECE_VALUE, type Move, type Piece, type PieceType, type Position } from "./chessRules";
 
 const COLS = 172;
 const ROWS = 90;
@@ -144,5 +145,230 @@ describe("chess arcade", () => {
     arcade.releaseControl();
     expect(arcade.controlled()).toBe(false);
     expect(arcade.score()).toBe(0);
+  });
+});
+
+type ChessSave = {
+  v: number;
+  board: string;
+  turn: "w" | "b";
+  castling: { wk: boolean; wq: boolean; bk: boolean; bq: boolean };
+  ep: number;
+  halfmove: number;
+  lastMove: Move | null;
+  plies: number;
+  cursor: number;
+  selected: number;
+  timer: number;
+  score: number;
+};
+
+const saveOf = (arcade: ReturnType<typeof createChessArcade>) => arcade.snapshot!() as ChessSave | null;
+
+const squareName = (sq: number) => `${String.fromCharCode(97 + (sq & 7))}${8 - (sq >> 3)}`;
+
+/** The position a save holds, read back the way a player would see it. */
+function positionOf(save: ChessSave): Position {
+  const board = [...save.board].map((ch): Piece | null =>
+    ch === "." ? null : { type: ch.toLowerCase() as PieceType, color: ch === ch.toLowerCase() ? "b" : "w" },
+  );
+  return { board, turn: save.turn, castling: save.castling, ep: save.ep, halfmove: save.halfmove };
+}
+
+/** Plays White's move by clicking its two squares. */
+function click(arcade: ReturnType<typeof createChessArcade>, move: Move) {
+  const f = frame(arcade, true);
+  arcade.pointAt!(...f.cell(squareName(move.from)));
+  arcade.pointAt!(...f.cell(squareName(move.to)));
+}
+
+/**
+ * A game some moves in, with something taken, stopped just after White's move
+ * while Black's reply is still pending. White takes the biggest piece it can,
+ * or else plays its first legal move.
+ */
+function gameInProgress() {
+  const arcade = playing();
+  for (let turn = 0; turn < 30; turn++) {
+    const save = saveOf(arcade)!;
+    const moves = legalMoves(positionOf(save)).filter((m) => !m.promotion || m.promotion === "q");
+    const capture = moves
+      .filter((m) => m.captured)
+      .sort((a, b) => PIECE_VALUE[b.captured!] - PIECE_VALUE[a.captured!])[0];
+    click(arcade, capture ?? moves[0]!);
+    arcade.step(100);
+    if (arcade.score() > 0 && turn >= 3) break;
+    arcade.step(1000);
+    if (arcade.gameOver()) break;
+  }
+  return arcade;
+}
+
+function resumedFrom(state: unknown) {
+  const arcade = createChessArcade(() => 0);
+  arcade.resize(COLS, ROWS);
+  arcade.takeControl();
+  return { arcade, resumed: arcade.restore!(state) };
+}
+
+/** A position from rank 8 down, e.g. "......k." for a king on g8; blank squares are dots. */
+const boardOf = (...ranks: string[]) => ranks.join("");
+
+/** White to play and mate in one: Ra8, with Black's king boxed in by its own pawns. */
+const MATE_IN_ONE: ChessSave = {
+  v: 1,
+  board: boardOf("......k.", ".....ppp", "........", "........", "........", "........", "........", "R.....K."),
+  turn: "w",
+  castling: { wk: false, wq: false, bk: false, bq: false },
+  ep: -1,
+  halfmove: 0,
+  lastMove: null,
+  plies: 0,
+  cursor: 56,
+  selected: -1,
+  timer: 0,
+  score: 0,
+};
+
+describe("chess save and resume", () => {
+  it("carries the same game on in a new board, Black's reply and all", () => {
+    const original = gameInProgress();
+    expect(original.gameOver()).toBe(false);
+    const saved = saveOf(original)!;
+    expect(saved.score).toBeGreaterThan(0);
+    expect(saved.turn).toBe("b");
+    expect(saved.lastMove).not.toBeNull();
+    const stored = JSON.parse(JSON.stringify(saved));
+    expect(stored).toEqual(saved);
+
+    const { arcade: resumed, resumed: ok } = resumedFrom(stored);
+    expect(ok).toBe(true);
+    expect(resumed.score()).toBe(original.score());
+    expect(resumed.lives()).toBe(original.lives());
+    expect(saveOf(resumed)).toEqual(saved);
+
+    // Black answers on the same clock with the same move, and the boards stay alike.
+    original.step(1000);
+    resumed.step(1000);
+    expect(saveOf(resumed)).toEqual(saveOf(original));
+    expect(saveOf(resumed)!.turn).toBe("w");
+    const out = (arcade: ReturnType<typeof createChessArcade>) => {
+      const stamp = new Float32Array(COLS * ROWS);
+      arcade.stamp(stamp, COLS, ROWS);
+      return Array.from(stamp);
+    };
+    expect(out(resumed)).toEqual(out(original));
+  });
+
+  it("keeps a piece held, and goes back to the idle game on release", () => {
+    const original = playing();
+    original.press!(); // pick up the e2 pawn under the cursor
+    const saved = saveOf(original)!;
+    expect(saved.selected).toBe(52);
+
+    const { arcade: resumed, resumed: ok } = resumedFrom(saved);
+    expect(ok).toBe(true);
+    resumed.steer(0, -1);
+    resumed.steer(0, -1);
+    resumed.press!();
+    resumed.step(1000);
+    // The held pawn went to e4; the cursor moved and nothing else needed picking up again.
+    expect(frame(resumed, true).peak("e4")).toBe(1);
+
+    resumed.releaseControl();
+    expect(resumed.controlled()).toBe(false);
+    expect(resumed.score()).toBe(0);
+    expect(resumed.snapshot!()).toBeNull();
+    resumed.resize(COLS, 28);
+    resumed.step(1000);
+    const idle = () => {
+      const stamp = new Float32Array(COLS * 28);
+      resumed.stamp(stamp, COLS, 28);
+      return Array.from(stamp);
+    };
+    const before = idle();
+    for (let i = 0; i < 6; i++) resumed.step(1000);
+    expect(idle()).not.toEqual(before);
+  });
+
+  it("has nothing to save while idle or once the game has ended", () => {
+    const idle = createChessArcade(() => 0);
+    expect(idle.snapshot!()).toBeNull();
+    idle.resize(COLS, 28);
+    idle.step(1000);
+    expect(idle.snapshot!()).toBeNull();
+    expect(idle.restore!(MATE_IN_ONE)).toBe(false);
+
+    const { arcade, resumed } = resumedFrom(MATE_IN_ONE);
+    expect(resumed).toBe(true);
+    expect(arcade.snapshot!()).not.toBeNull();
+    arcade.step(1000);
+    click(arcade, { from: 56, to: 0 });
+    expect(arcade.gameOver()).toBe(true);
+    expect(arcade.snapshot!()).toBeNull();
+  });
+
+  it("turns away garbage, another version and positions no game reaches, leaving the fresh game as it was", () => {
+    const saved = saveOf(gameInProgress())!;
+    const { arcade } = resumedFrom(null);
+    const fresh = saveOf(arcade);
+    const mated = {
+      ...MATE_IN_ONE,
+      board: boardOf("R.....k.", ".....ppp", "........", "........", "........", "........", "........", "......K."),
+      turn: "b",
+      lastMove: { from: 56, to: 0 },
+      plies: 1,
+    };
+
+    for (const bad of [
+      null,
+      undefined,
+      1,
+      "chess",
+      [],
+      {},
+      { ...saved, v: 2 },
+      { ...saved, board: saved.board.slice(1) },
+      { ...saved, board: `${saved.board}.` },
+      { ...saved, board: saved.board.split("") },
+      { ...saved, board: saved.board.replace(".", "x") },
+      { ...saved, board: saved.board.replace("K", ".") },
+      { ...saved, board: saved.board.replace("k", "K") },
+      { ...MATE_IN_ONE, board: boardOf("......k.", ".....ppp", "........", "........", "........", "........", "........", "R.....KP") },
+      { ...saved, turn: "x" },
+      { ...saved, castling: null },
+      { ...saved, castling: { ...saved.castling, wk: "yes" } },
+      { ...MATE_IN_ONE, castling: { wk: true, wq: false, bk: false, bq: false } },
+      { ...MATE_IN_ONE, ep: 20 },
+      { ...MATE_IN_ONE, ep: 64 },
+      { ...saved, halfmove: 100 },
+      { ...saved, halfmove: -1 },
+      // Black's king in check on White's turn: the side that just moved left its king open.
+      { ...MATE_IN_ONE, board: boardOf("R.....k.", ".....ppp", "........", "........", "........", "........", "........", "......K.") },
+      mated,
+      { ...saved, lastMove: { from: 0, to: 0 } },
+      { ...saved, lastMove: { ...saved.lastMove!, promotion: "k" } },
+      { ...saved, lastMove: { ...saved.lastMove!, castle: "x" } },
+      { ...saved, lastMove: { from: saved.lastMove!.to, to: saved.lastMove!.from } },
+      { ...saved, lastMove: null },
+      { ...saved, plies: 0 },
+      { ...saved, plies: 1.5 },
+      { ...saved, cursor: 64 },
+      { ...saved, selected: 52 },
+      { ...MATE_IN_ONE, selected: 6 },
+      { ...MATE_IN_ONE, selected: 13 },
+      { ...saved, timer: -1 },
+      { ...saved, timer: Number.NaN },
+      { ...saved, score: -1 },
+      { ...saved, score: 500 },
+      { ...saved, score: "3" },
+    ]) {
+      expect(arcade.restore!(bad)).toBe(false);
+    }
+    expect(saveOf(arcade)).toEqual(fresh);
+    expect(arcade.score()).toBe(0);
+    // The real save still goes back in.
+    expect(arcade.restore!(saved)).toBe(true);
+    expect(arcade.score()).toBe(saved.score);
   });
 });

@@ -5,12 +5,15 @@ import {
   kingSquare,
   legalMoves,
   makeMove,
+  other,
   outcome,
   PIECE_VALUE,
   rank,
   startPosition,
+  type Castling,
   type Move,
   type Outcome,
+  type Piece,
   type PieceType,
   type Position,
 } from "./chessRules";
@@ -140,6 +143,118 @@ function resultText(result: Outcome, player: boolean): string {
 
 /** Idle starts looking at White's back rank. */
 const HOME_RANK = 7;
+
+/** Bump when `snapshot`'s shape changes; `restore` then turns older saves away. */
+const SAVE_VERSION = 1;
+/** More than all of Black's material even after every pawn promotes, so a tampered save cannot carry more. */
+const SAVE_MAX_SCORE = 200;
+/** Far past any real game's length. */
+const SAVE_MAX_PLIES = 100_000;
+
+/** A saved board is 64 of these, rank 8 first: a piece's letter (White in capitals), or "." for empty. */
+const PIECE_LETTERS = "pnbrqk";
+const EMPTY_SQUARE = ".";
+
+const isInt = (value: unknown, min: number, max: number): value is number =>
+  Number.isInteger(value) && (value as number) >= min && (value as number) <= max;
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === "object" && !Array.isArray(value);
+
+const pieceLetter = (piece: Piece | null) =>
+  !piece ? EMPTY_SQUARE : piece.color === "w" ? piece.type.toUpperCase() : piece.type;
+
+/** A saved board read back, or null when it is not 64 known squares. */
+function savedBoard(value: unknown): (Piece | null)[] | null {
+  if (typeof value !== "string" || value.length !== 64) return null;
+  const board: (Piece | null)[] = [];
+  for (const ch of value) {
+    if (ch === EMPTY_SQUARE) {
+      board.push(null);
+      continue;
+    }
+    const lower = ch.toLowerCase();
+    const type = [...PIECE_LETTERS].find((letter) => letter === lower) as PieceType | undefined;
+    if (!type) return null;
+    board.push({ type, color: ch === lower ? "b" : "w" });
+  }
+  return board;
+}
+
+/** Castling is only possible while that king and rook still stand at home. */
+function castlingFits(board: (Piece | null)[], castling: Castling): boolean {
+  const at = (sq: number, type: PieceType, color: "w" | "b") =>
+    board[sq]?.type === type && board[sq]?.color === color;
+  return (
+    (!castling.wk || (at(60, "k", "w") && at(63, "r", "w"))) &&
+    (!castling.wq || (at(60, "k", "w") && at(56, "r", "w"))) &&
+    (!castling.bk || (at(4, "k", "b") && at(7, "r", "b"))) &&
+    (!castling.bq || (at(4, "k", "b") && at(0, "r", "b")))
+  );
+}
+
+/** A saved last move: two squares and only the flags a move can carry. */
+function savedMove(value: unknown): Move | null {
+  if (!isRecord(value)) return null;
+  const { from, to, promotion, captured, enPassant, castle } = value;
+  if (!isInt(from, 0, 63) || !isInt(to, 0, 63) || from === to) return null;
+  const move: Move = { from, to };
+  if (promotion !== undefined) {
+    if (promotion !== "q" && promotion !== "r" && promotion !== "b" && promotion !== "n") return null;
+    move.promotion = promotion;
+  }
+  if (captured !== undefined) {
+    if (captured !== "p" && captured !== "n" && captured !== "b" && captured !== "r" && captured !== "q") return null;
+    move.captured = captured;
+  }
+  if (enPassant !== undefined) {
+    if (enPassant !== true) return null;
+    move.enPassant = true;
+  }
+  if (castle !== undefined) {
+    if (castle !== "k" && castle !== "q") return null;
+    move.castle = castle;
+  }
+  return move;
+}
+
+/**
+ * A saved position, or null unless it is one a game could reach and still be
+ * playing: a king a side, no pawn on the end ranks, castling and en passant
+ * that fit the board, the side that just moved not left in check.
+ */
+function savedPosition(saved: Record<string, unknown>): { pos: Position; moves: Move[] } | null {
+  const board = savedBoard(saved.board);
+  if (!board) return null;
+  if (board.filter((p) => p?.type === "k" && p.color === "w").length !== 1) return null;
+  if (board.filter((p) => p?.type === "k" && p.color === "b").length !== 1) return null;
+  if (board.some((p, sq) => p?.type === "p" && (rank(sq) === 0 || rank(sq) === 7))) return null;
+
+  const turn = saved.turn;
+  if (turn !== "w" && turn !== "b") return null;
+  if (!isRecord(saved.castling)) return null;
+  const { wk, wq, bk, bq } = saved.castling;
+  if (typeof wk !== "boolean" || typeof wq !== "boolean" || typeof bk !== "boolean" || typeof bq !== "boolean") return null;
+  const castling = { wk, wq, bk, bq };
+  if (!castlingFits(board, castling)) return null;
+
+  // En passant: the square a pawn just skipped, empty, with that pawn beyond it.
+  const ep = saved.ep;
+  if (ep !== -1) {
+    if (!isInt(ep, 0, 63) || board[ep]) return null;
+    const pawn = turn === "w" ? board[ep + 8] : board[ep - 8];
+    const skippedRank = turn === "w" ? 2 : 5;
+    if (rank(ep) !== skippedRank || pawn?.type !== "p" || pawn.color !== other(turn)) return null;
+  }
+  // Past a hundred half-moves the game is a draw, so a playing save stays under it.
+  if (!isInt(saved.halfmove, 0, 99)) return null;
+
+  const pos: Position = { board, turn, castling, ep, halfmove: saved.halfmove };
+  if (inCheck(pos, other(turn))) return null;
+  const moves = legalMoves(pos);
+  if (outcome(pos, moves).kind !== "playing") return null;
+  return { pos, moves };
+}
 
 export function createChessArcade(random: () => number = Math.random): GridArcade {
   let cols = 0;
@@ -446,6 +561,81 @@ export function createChessArcade(random: () => number = Math.random): GridArcad
       const alpha = bootAlpha();
       if (alpha >= 0.999) return;
       for (let i = 0; i < out.length; i++) out[i] *= alpha;
+    },
+
+    /**
+     * The player's game for `arcadeSaves.ts` to keep (taken every few seconds
+     * by `ui/TerminalGridBackground.tsx`): the position (board, side to play,
+     * castling, en passant, the fifty-move count), the last move, the cursor and
+     * a piece held, the clock on Black's reply, and the material taken. These
+     * rules have no repetition draw, so earlier moves are not needed. Null
+     * while idle or once the game has ended.
+     */
+    snapshot() {
+      if (!player || result.kind !== "playing") return null;
+      return {
+        v: SAVE_VERSION,
+        board: pos.board.map(pieceLetter).join(""),
+        turn: pos.turn,
+        castling: { ...pos.castling },
+        ep: pos.ep,
+        halfmove: pos.halfmove,
+        lastMove: lastMove ? { ...lastMove } : null,
+        plies,
+        cursor,
+        selected,
+        timer,
+        score,
+      };
+    },
+
+    /**
+     * Puts a `snapshot` back once `takeControl` has set up a fresh board
+     * (`arcadeSaves.ts`, `resumeArcadeGame`). The save is untrusted: the
+     * position must be one a game could reach and still be playing, the rest
+     * must agree with it, and nothing changes unless all of it holds. The
+     * board scales to any pane, so there is no size to outgrow.
+     */
+    restore(state: unknown) {
+      if (!player || !isRecord(state) || state.v !== SAVE_VERSION) return false;
+      const position = savedPosition(state);
+      if (!position) return false;
+      const { pos: nextPos, moves: nextMoves } = position;
+
+      // The last move ended on a piece of the side that made it, and left its square empty.
+      let nextLast: Move | null = null;
+      if (state.lastMove !== null) {
+        nextLast = savedMove(state.lastMove);
+        if (!nextLast || nextPos.board[nextLast.from]) return false;
+        if (nextPos.board[nextLast.to]?.color !== other(nextPos.turn)) return false;
+      }
+      if (!isInt(state.plies, 0, SAVE_MAX_PLIES) || (state.plies === 0) !== (nextLast === null)) return false;
+
+      // A piece is only held on White's turn, and only one that can move.
+      if (!isInt(state.cursor, 0, 63) || !isInt(state.selected, -1, 63)) return false;
+      const held = state.selected;
+      if (held >= 0) {
+        if (nextPos.turn !== "w" || nextPos.board[held]?.color !== "w") return false;
+        if (!nextMoves.some((m) => m.from === held)) return false;
+      }
+
+      const savedTimer = state.timer;
+      const savedScore = state.score;
+      if (typeof savedTimer !== "number" || !Number.isFinite(savedTimer) || savedTimer < 0) return false;
+      if (typeof savedScore !== "number" || !Number.isFinite(savedScore)) return false;
+      if (savedScore < 0 || savedScore > SAVE_MAX_SCORE) return false;
+
+      pos = nextPos;
+      moves = nextMoves;
+      result = outcome(nextPos, nextMoves);
+      lastMove = nextLast;
+      plies = state.plies;
+      cursor = state.cursor;
+      selected = held;
+      timer = savedTimer;
+      score = savedScore;
+      speech = null;
+      return true;
     },
   };
 }
