@@ -93,4 +93,16 @@ export type GridArcade = {
    * the cell brightest. Painted by `ui/TerminalGridBackground.tsx`.
    */
   stamp(out: Float32Array, stampCols: number, stampRows: number, tints?: Uint8Array): void;
+  /**
+   * The game in play as plain JSON, for `arcadeSaves.ts` to keep across
+   * leaving and closing (`ui/TerminalGridBackground.tsx` saves it while
+   * playing). Null when there is no game worth keeping: idle, or over.
+   */
+  snapshot?(): unknown;
+  /**
+   * Puts a `snapshot` back, called just after `takeControl`. False when the
+   * state is not one this game can resume (another version, a different
+   * board size it cannot fit), and the game then starts fresh.
+   */
+  restore?(state: unknown): boolean;
 };

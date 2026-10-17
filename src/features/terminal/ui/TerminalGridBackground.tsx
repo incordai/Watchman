@@ -16,7 +16,23 @@ import {
   type GridGame,
 } from "../arcade/gridGames";
 import { drawSpeechBubble } from "../../sessions/model/speechBubble";
-import { arcadePalette, parseCssRgb, slotRgb } from "../arcade/arcadePalette";
+import { parseCssRgb, slotRgb, type Rgb } from "../arcade/arcadePalette";
+import {
+  ARCADE_COLOUR_MODES,
+  hexRgb,
+  loadArcadeColours,
+  paletteFor,
+  rgbHex,
+  saveArcadeColours,
+  type ArcadeColourMode,
+  type ArcadeColours,
+} from "../arcade/arcadeColourMode";
+import {
+  clearArcadeSave,
+  keepArcadeGame,
+  loadArcadeSave,
+  resumeArcadeGame,
+} from "../arcade/arcadeSaves";
 import { CodePuzzle } from "./CodePuzzle";
 
 type SlideInfo = Pick<GridGame, "id" | "label" | "playLabel" | "lives">;
@@ -50,6 +66,10 @@ const SPRITE_SCALE = 0.8;
 /** How hard the bubble chases its speaker; sprites move cell by cell. */
 const BUBBLE_EASE = 0.2;
 const FRAME_MS = 33;
+/** How often a game in play is saved (`arcade/arcadeSaves.ts`), besides on leaving. */
+const AUTOSAVE_MS = 3_000;
+/** The colour modes as the top bar names them. */
+const COLOUR_LABEL: Record<ArcadeColourMode, string> = { colour: "colour", mono: "b&w", pick: "pick" };
 
 const HEADING: Record<string, { x: number; y: number }> = {
   ArrowUp: { x: 0, y: -1 },
@@ -108,11 +128,10 @@ function parseSurfaceRgb() {
 }
 
 /**
- * The games' colours (`arcade/arcadePalette.ts`) from the owner's accent and
- * the theme's, resolved by the browser through a hidden probe so any CSS form
- * of either (hex, hsl) reads as channels.
+ * The owner's accent and the theme's, resolved by the browser through a
+ * hidden probe so any CSS form of either (hex, hsl) reads as channels.
  */
-function readArcadePalette() {
+function readAccents(): { accent: Rgb | null; themeAccent: Rgb | null } {
   const probe = document.createElement("span");
   probe.hidden = true;
   document.body.append(probe);
@@ -121,7 +140,24 @@ function readArcadePalette() {
   probe.style.color = "var(--color-accent)";
   const themeAccent = parseCssRgb(getComputedStyle(probe).color);
   probe.remove();
-  return arcadePalette(accent, themeAccent);
+  return { accent, themeAccent };
+}
+
+/** The games' colours under the owner's choice (`arcade/arcadeColourMode.ts`). */
+function readArcadePalette(colours: ArcadeColours) {
+  const { accent, themeAccent } = readAccents();
+  return paletteFor(colours, accent, themeAccent);
+}
+
+/**
+ * Where the colour input opens: the colour picked, else the accent the games
+ * use now; undefined when neither can be read, and the input opens on its own.
+ */
+function pickerStart(colours: ArcadeColours): string | undefined {
+  if (hexRgb(colours.picked)) return colours.picked;
+  const { accent, themeAccent } = readAccents();
+  const start = accent ?? themeAccent;
+  return start ? rgbHex(start) : undefined;
 }
 
 /** A wedge-mouthed circle facing its heading; `mouth` 1 closes it out entirely. */
@@ -203,6 +239,11 @@ export function TerminalGridBackground() {
     dir: 1,
   });
   const [hovered, setHovered] = useState(false);
+  /** How the games are coloured (top bar), and the palette that paints them. */
+  const [colours, setColours] = useState<ArcadeColours>(loadArcadeColours);
+  const coloursRef = useRef(colours);
+  coloursRef.current = colours;
+  const paletteRef = useRef<string[]>([]);
   /** A finger on a canvas game: where it last steered from, and whether it has swiped. */
   const touchRef = useRef<{ id: number; x: number; y: number; moved: boolean } | null>(null);
 
@@ -247,8 +288,14 @@ export function TerminalGridBackground() {
     let rows = 0;
     let rgb = parseContentRgb();
     let surfaceRgb = parseSurfaceRgb();
-    let palette = readArcadePalette();
+    paletteRef.current = readArcadePalette(coloursRef.current);
     let lastFrame = 0;
+    let lastSave = 0;
+    /** Keeps the game being played, so leaving or closing never loses it. */
+    const keepCurrent = () => {
+      const board = boards[indexRef.current];
+      if (board && playingRef.current) keepArcadeGame(board.game.id, board.arcade);
+    };
 
     const layout = () => {
       const { width, height } = root.getBoundingClientRect();
@@ -290,7 +337,7 @@ export function TerminalGridBackground() {
           const py = y * PITCH;
           const fillOpacity = (stamp[y * cols + x] ?? 0) * peak;
           if (fillOpacity > 0.02) {
-            ctx.fillStyle = `rgba(${slotRgb(tints[y * cols + x] ?? 0, palette, rgb)}, ${fillOpacity})`;
+            ctx.fillStyle = `rgba(${slotRgb(tints[y * cols + x] ?? 0, paletteRef.current, rgb)}, ${fillOpacity})`;
             ctx.fillRect(px, py, CELL, CELL);
           }
           ctx.strokeRect(px + 0.5, py + 0.5, CELL - 1, CELL - 1);
@@ -330,7 +377,7 @@ export function TerminalGridBackground() {
           dim *
           (sprite.kind === "pacman" ? PAC_OPACITY : GHOST_OPACITY);
         if (opacity <= 0.02) continue;
-        const fill = `rgba(${slotRgb(sprite.tint ?? 0, palette, rgb)}, ${opacity})`;
+        const fill = `rgba(${slotRgb(sprite.tint ?? 0, paletteRef.current, rgb)}, ${opacity})`;
         if (sprite.kind === "pacman") drawPacman(ctx, sprite, fill);
         else drawGhost(ctx, sprite, fill);
       }
@@ -405,16 +452,26 @@ export function TerminalGridBackground() {
         livesRef.current = nextLives;
         setLives(nextLives);
       }
+      if (time - lastSave >= AUTOSAVE_MS) {
+        lastSave = time;
+        keepCurrent();
+      }
     };
 
     layout();
     raf = requestAnimationFrame(draw);
 
     const onVisible = () => {
-      if (document.hidden || raf) return;
+      // Hiding the window (another app, a minimise) is often the last chance before it closes.
+      if (document.hidden) {
+        keepCurrent();
+        return;
+      }
+      if (raf) return;
       lastFrame = 0;
       raf = requestAnimationFrame(draw);
     };
+    window.addEventListener("pagehide", keepCurrent);
     document.addEventListener("visibilitychange", onVisible);
 
     const resizeObserver = new ResizeObserver(layout);
@@ -423,7 +480,7 @@ export function TerminalGridBackground() {
     const themeObserver = new MutationObserver(() => {
       rgb = parseContentRgb();
       surfaceRgb = parseSurfaceRgb();
-      palette = readArcadePalette();
+      paletteRef.current = readArcadePalette(coloursRef.current);
     });
     themeObserver.observe(document.documentElement, {
       attributes: true,
@@ -431,26 +488,60 @@ export function TerminalGridBackground() {
     });
 
     return () => {
+      // Leaving the empty session (another tab, a new turn) keeps the game for next time.
+      keepCurrent();
       cancelAnimationFrame(raf);
       document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("pagehide", keepCurrent);
       resizeObserver.disconnect();
       themeObserver.disconnect();
       boardsRef.current = null;
     };
   }, []);
 
+  /** Shows the board's own score and lives in the top bar, as they are now. */
+  const syncHud = useCallback((arcade: GridArcade | undefined) => {
+    scoreRef.current = arcade?.score() ?? 0;
+    livesRef.current = arcade?.lives() ?? 0;
+    setScore(scoreRef.current);
+    setLives(livesRef.current);
+  }, []);
+
+  // A board left mid-game carries on from its save (`arcade/arcadeSaves.ts`), in the mode it was played.
   const takeControl = useCallback(() => {
     const board = boardsRef.current?.[indexRef.current];
-    board?.arcade.setMode(mode);
+    const save = board ? loadArcadeSave(board.game.id) : null;
+    const savedMode = ARCADE_MODES.find((id) => id === save?.mode);
+    const playMode = savedMode ?? mode;
+    board?.arcade.setMode(playMode);
     board?.arcade.takeControl();
-    scoreRef.current = 0;
-    livesRef.current = board?.arcade.lives() ?? 0;
-    setScore(0);
-    setLives(livesRef.current);
+    if (board && resumeArcadeGame(board.game.id, board.arcade, save) && savedMode) setMode(savedMode);
+    syncHud(board?.arcade);
     setPlaying(true);
     const active = document.activeElement;
     if (active instanceof HTMLElement) active.blur();
-  }, [mode]);
+  }, [mode, syncHud]);
+
+  /** Restart: this game's save is dropped and a fresh one begins. Other games keep theirs. */
+  const restart = useCallback(() => {
+    const board = boardsRef.current?.[indexRef.current];
+    if (!board) return;
+    clearArcadeSave(board.game.id);
+    // A game takes control only from idle, so it is let go first to start over.
+    board.arcade.releaseControl();
+    board.arcade.setMode(mode);
+    board.arcade.takeControl();
+    syncHud(board.arcade);
+  }, [mode, syncHud]);
+
+  const pickColours = useCallback((next: ArcadeColours) => {
+    setColours(next);
+    saveArcadeColours(next);
+  }, []);
+
+  useEffect(() => {
+    paletteRef.current = readArcadePalette(colours);
+  }, [colours]);
 
   const pickMode = useCallback((next: ArcadeMode) => {
     const board = boardsRef.current?.[indexRef.current];
@@ -459,7 +550,10 @@ export function TerminalGridBackground() {
   }, []);
 
   const releaseControl = useCallback(() => {
-    boardsRef.current?.[indexRef.current]?.arcade.releaseControl();
+    const board = boardsRef.current?.[indexRef.current];
+    // Kept before letting go: releasing hands the board back to its idle brain.
+    if (board) keepArcadeGame(board.game.id, board.arcade);
+    board?.arcade.releaseControl();
     scoreRef.current = 0;
     setScore(0);
     setPlaying(false);
@@ -645,7 +739,8 @@ export function TerminalGridBackground() {
               </span>
             ) : null}
           </span>
-          <div className="pointer-events-auto flex justify-center gap-1">
+          <div className="pointer-events-auto flex flex-col items-center gap-1">
+          <div className="flex justify-center gap-1">
             {ARCADE_MODES.map((id) => {
               const on = mode === id;
               return (
@@ -667,7 +762,72 @@ export function TerminalGridBackground() {
               );
             })}
           </div>
-          <div className="flex justify-end">
+          {/* How every game is coloured (arcade/arcadeColourMode.ts), remembered on this machine. */}
+          <div className="flex items-center justify-center gap-1" role="group" aria-label="Game colours">
+            {ARCADE_COLOUR_MODES.map((id) => {
+              const on = colours.mode === id;
+              const label = (
+                <>
+                  {COLOUR_LABEL[id]}
+                  {id === "pick" && hexRgb(colours.picked) ? (
+                    <span
+                      aria-hidden
+                      className="ml-1.5 inline-block size-2 align-middle"
+                      style={{ backgroundColor: colours.picked }}
+                    />
+                  ) : null}
+                </>
+              );
+              const style = `cursor-pointer border px-2 py-0.5 ${
+                on
+                  ? "border-content/40 bg-content/10 text-content"
+                  : "border-content/10 text-content/40 hover:border-content/25 hover:text-content/70"
+              }`;
+              if (id !== "pick") {
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    tabIndex={-1}
+                    aria-pressed={on}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => pickColours({ ...colours, mode: id })}
+                    className={style}
+                  >
+                    {label}
+                  </button>
+                );
+              }
+              // A label around the colour input: a click opens the system colour picker.
+              return (
+                <label key={id} className={`relative ${style}`}>
+                  {label}
+                  <input
+                    type="color"
+                    tabIndex={-1}
+                    aria-label="Pick the games' colour"
+                    defaultValue={pickerStart(colours)}
+                    onClick={() => pickColours({ ...colours, mode: "pick" })}
+                    onChange={(event) => pickColours({ mode: "pick", picked: event.target.value })}
+                    className="absolute inset-0 cursor-pointer opacity-0"
+                  />
+                </label>
+              );
+            })}
+          </div>
+          </div>
+          <div className="flex justify-end gap-1.5">
+            <button
+              type="button"
+              tabIndex={-1}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={restart}
+              title="Drop this game's save and start over"
+              className="pointer-events-auto cursor-pointer border border-content/20 bg-background-base/70 px-2 py-1 text-content/70 hover:border-content/40 hover:text-content"
+            >
+              <span className="text-content/35">[</span> restart{" "}
+              <span className="text-content/35">]</span>
+            </button>
             <button
               type="button"
               tabIndex={-1}
