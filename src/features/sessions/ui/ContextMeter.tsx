@@ -123,18 +123,22 @@ function MeterRing({ ratio, label }: { ratio: number; label?: string }) {
         strokeWidth={STROKE}
         className="opacity-25"
       />
-      <circle
-        cx={SIZE / 2}
-        cy={SIZE / 2}
-        r={RADIUS}
-        fill="none"
-        stroke="currentColor"
-        strokeWidth={STROKE}
-        strokeLinecap="round"
-        strokeDasharray={CIRCUMFERENCE}
-        strokeDashoffset={CIRCUMFERENCE * (1 - ratio)}
-        transform={`rotate(-90 ${SIZE / 2} ${SIZE / 2})`}
-      />
+      {/* A round cap would leave a dot on an empty ring, such as the one a
+          compaction leaves before the next reading. */}
+      {ratio > 0 ? (
+        <circle
+          cx={SIZE / 2}
+          cy={SIZE / 2}
+          r={RADIUS}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={STROKE}
+          strokeLinecap="round"
+          strokeDasharray={CIRCUMFERENCE}
+          strokeDashoffset={CIRCUMFERENCE * (1 - ratio)}
+          transform={`rotate(-90 ${SIZE / 2} ${SIZE / 2})`}
+        />
+      ) : null}
     </svg>
   );
 }
