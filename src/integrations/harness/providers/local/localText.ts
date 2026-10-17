@@ -17,18 +17,30 @@ const STATUS_PATH = "/v1/memory/llm/status";
 const CHAT_PATH = "/v1/memory/llm/chat/completions";
 /** The engine's name for the model; its catalogue entry is `local:incord-mini` in sessions/model/models.ts. */
 export const LOCAL_NATIVE_MODEL = "incord-mini";
-/** A reply's length cap: chat answers are short, and decoding runs on the GPU beside everything else. */
-export const LOCAL_MAX_TOKENS = 1024;
-/** The first call loads the model (~22 s) and reads the prompt at ~40 tokens a second. */
-const REPLY_TIMEOUT_MS = 180_000;
+/**
+ * A reply's length cap. Decoding runs at ~13–16 tokens a second, so 512 is
+ * already ~35 s on top of reading the prompt (~40 tokens a second) and the
+ * first load (~22 s).
+ */
+export const LOCAL_MAX_TOKENS = 512;
+/**
+ * The engine gives one request up to 300 s; waiting a little longer lets its
+ * own error arrive rather than a bare timeout. A caller's shorter deadline
+ * (the Chat window's, sized for the CLIs) is raised to this.
+ */
+export const LOCAL_REPLY_TIMEOUT_MS = 310_000;
 const STATUS_TIMEOUT_MS = 3_000;
 
-/** Whether the engine has the model to serve; false when the engine or the route is missing. */
+/**
+ * Whether the engine can chat with its model: it has the model (`available`)
+ * and serves the chat route (`chat_completions`, absent from engines before it).
+ */
 export async function localModelAvailable(): Promise<boolean> {
   try {
     const response = await fetchEngine(STATUS_PATH, { timeoutMs: STATUS_TIMEOUT_MS });
     if (!response.ok) return false;
-    return record(await response.json()).available === true;
+    const status = record(await response.json());
+    return status.available === true && status.chat_completions === true;
   } catch {
     return false;
   }
@@ -69,7 +81,7 @@ export async function runLocalTextPrompt(input: TextPromptInput): Promise<string
       max_tokens: LOCAL_MAX_TOKENS,
     }),
     signal: input.signal,
-    timeoutMs: input.timeoutMs ?? REPLY_TIMEOUT_MS,
+    timeoutMs: Math.max(input.timeoutMs ?? 0, LOCAL_REPLY_TIMEOUT_MS),
   });
   if (!response.ok) throw await refusal(response);
   const text = completionText(await response.json());

@@ -31,10 +31,24 @@ const completion = (content: string) => ({
 });
 
 describe("whether Incord Mini can answer", () => {
-  it("is offered when the engine says its model is available", async () => {
-    const asked = engineAnswering(200, { available: true, model: "incord-mini", built: true, loaded: false });
+  it("is offered when the engine has the model and serves the chat route", async () => {
+    const asked = engineAnswering(200, {
+      available: true,
+      chat_completions: true,
+      model: "incord-mini",
+      built: true,
+      loaded: false,
+    });
     expect(await localModelAvailable()).toBe(true);
     expect(asked[0]!.url).toMatch(/\/v1\/memory\/llm\/status$/);
+  });
+
+  it("is not offered by an engine from before the chat route, which has the model but no flag", async () => {
+    // What engine c5c67130 answers: the model is there, the route is not.
+    engineAnswering(200, { available: true, model: "incord-mini", built: true, loaded: false, max_prompt_tokens: 4096 });
+    expect(await localModelAvailable()).toBe(false);
+    engineAnswering(200, { available: true, chat_completions: false });
+    expect(await localModelAvailable()).toBe(false);
   });
 
   it("is not offered when the engine has no model, or no such route", async () => {
@@ -67,6 +81,40 @@ describe("a reply from Incord Mini", () => {
     expect(body.model).toBe("incord-mini");
     expect(body.messages).toEqual([{ role: "user", content: "Capital of France?" }]);
     expect(body.tools).toBeUndefined();
+  });
+
+  it("waits out the engine's own 300 s, even when the caller would give up sooner", async () => {
+    vi.useFakeTimers();
+    let aborted = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        (_url: string, init?: RequestInit) =>
+          new Promise<Response>((resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => {
+              aborted = true;
+              reject(init.signal!.reason);
+            });
+            // The engine answers after 250 s: a long first load and a full reply.
+            setTimeout(() => resolve(new Response(JSON.stringify(completion("Done.")))), 250_000);
+          }),
+      ),
+    );
+    try {
+      // The Chat window asks with its CLI deadline, 180 s.
+      const reply = runLocalTextPrompt({ cwd: "", prompt: "x", timeoutMs: 180_000 });
+      await vi.advanceTimersByTimeAsync(250_000);
+      expect(await reply).toBe("Done.");
+      expect(aborted).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("asks for a short reply, so decoding at ~15 tokens a second stays well inside the deadline", async () => {
+    const asked = engineAnswering(200, completion("ok"));
+    await runLocalTextPrompt({ cwd: "", prompt: "x" });
+    expect(JSON.parse(String(asked[0]!.init?.body)).max_tokens).toBe(512);
   });
 
   it("says why when the engine refuses, in the engine's own words", async () => {
