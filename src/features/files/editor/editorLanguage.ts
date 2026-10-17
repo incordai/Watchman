@@ -167,7 +167,22 @@ export async function languageForPath(path: string): Promise<Extension | null> {
     const { css } = await import("@codemirror/lang-css");
     return css();
   }
+  if ([".scss", ".less"].includes(extension)) {
+    const { sCSS, less } = await import("@codemirror/legacy-modes/mode/css");
+    return legacyLanguage(extension === ".less" ? less : sCSS);
+  }
+  if (extension === ".sass") {
+    const { sass } = await import("@codemirror/legacy-modes/mode/sass");
+    return legacyLanguage(sass);
+  }
   if ([".html", ".htm"].includes(extension)) {
+    const { html } = await import("@codemirror/lang-html");
+    return html();
+  }
+  if ([".vue", ".svelte"].includes(extension)) {
+    // Single-file components are HTML around <script> and <style> blocks; the
+    // HTML grammar nests JS/TS (lang="ts") and CSS for them. Template syntax
+    // such as {{ }} and {#if} stays plain text.
     const { html } = await import("@codemirror/lang-html");
     return html();
   }

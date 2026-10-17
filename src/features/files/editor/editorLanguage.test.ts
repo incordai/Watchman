@@ -12,6 +12,19 @@ function languageName(extension: Extension): string | null {
 
 describe("languageForPath", () => {
   it.each([
+    ["App.vue", "html"],
+    ["Counter.svelte", "html"],
+    ["theme.scss", "scss"],
+    ["theme.sass", "sass"],
+    ["theme.less", "less"],
+  ])("maps component and stylesheet file %s to %s", async (path, name) => {
+    const extension = await languageForPath(path);
+
+    expect(extension).not.toBeNull();
+    expect(languageName(extension!)).toBe(name);
+  });
+
+  it.each([
     "index.php",
     "Program.cs",
     "main.go",
