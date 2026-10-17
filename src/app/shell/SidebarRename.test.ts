@@ -1473,6 +1473,31 @@ describe("collapsed rail Inbox actions", () => {
     expect(props.onToggleProjectRail).toHaveBeenCalledOnce();
   });
 
+  it("marks the Sessions tab while a listed session has an unseen reply", async () => {
+    props.projectRailOpen = false;
+    props.onSelectProject = vi.fn();
+    props.onOpenProject = vi.fn();
+    props.unseenFinishedIds = new Set(["session-1"]);
+    await act(async () => render());
+
+    const workspaceTabs = container.querySelector<HTMLElement>(
+      "[data-compact-project-rail] [role=\"tablist\"][aria-label=\"Workspace\"]",
+    )!;
+    const sessionsTab = workspaceTabs.querySelector<HTMLButtonElement>(
+      '[role="tab"][aria-label^="Sessions"]',
+    )!;
+    expect(sessionsTab.getAttribute("aria-label")).toBe(
+      "Sessions, new replies",
+    );
+    expect(sessionsTab.querySelector("span.bg-accent")).not.toBeNull();
+
+    // An id that belongs to no listed session leaves the tab plain.
+    props.unseenFinishedIds = new Set(["elsewhere"]);
+    await act(async () => render());
+    expect(sessionsTab.getAttribute("aria-label")).toBe("Sessions");
+    expect(sessionsTab.querySelector("span.bg-accent")).toBeNull();
+  });
+
   it("slides the collapsed sidebar open until dismissed from the compact tabs", async () => {
     // happy-dom animations never finish, so drive them by hand.
     const animations: { keyframes: Keyframe[]; animation: Animation }[] = [];
