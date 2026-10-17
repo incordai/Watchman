@@ -200,7 +200,10 @@ export function SearchableProjectPicker({
     >
       <button
         type="button"
-        title={inProject ? cwd : undefined}
+        title={!compact && inProject ? cwd : undefined}
+        // The compact rail draws its own instant tooltip from this
+        // (`app/shell/RailTooltip.tsx`).
+        data-rail-tip={compact ? (inProject ? label : action) : undefined}
         aria-label={
           inProject
             ? `${action}, current project ${label}`

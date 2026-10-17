@@ -154,6 +154,7 @@ import { DevModeSlot, IconButton, TabVisitNav } from "./TitleBar";
 import { ProjectSearch } from "../../features/projects/ui/ProjectSearch";
 import { Popover } from "../../shared/ui/Popover";
 import { SearchableProjectPicker } from "../../features/projects/ui/SearchableProjectPicker";
+import { useRailTooltip } from "./RailTooltip";
 import { useProjectMenu } from "./useProjectMenu";
 import { SessionFiltersMenu } from "../../features/sessions/ui/SessionFiltersMenu";
 import { LinkSessionWorkItemDialog } from "../../features/sessions/ui/LinkSessionWorkItemDialog";
@@ -2086,6 +2087,8 @@ function SidebarComponent({
           activeTab={tab}
           tabShown={panelOpen}
           changesLabel={changesLabel}
+          changeAdditions={changeAdditions}
+          changeDeletions={changeDeletions}
           hasChanges={hasChanges}
           hasUnseenFinished={hasUnseenFinished}
           inboxUnseen={inboxUnseen}
@@ -2378,6 +2381,8 @@ function CompactProjectRail({
   activeTab,
   tabShown,
   changesLabel,
+  changeAdditions,
+  changeDeletions,
   hasChanges,
   hasUnseenFinished,
   inboxUnseen,
@@ -2413,6 +2418,8 @@ function CompactProjectRail({
   activeTab: SidebarTab;
   tabShown: boolean;
   changesLabel: string;
+  changeAdditions: number;
+  changeDeletions: number;
   hasChanges: boolean;
   /** A session here finished a reply the user has not opened. */
   hasUnseenFinished: boolean;
@@ -2461,11 +2468,13 @@ function CompactProjectRail({
     if (!workspaceActive) onLeaveActive?.();
     onTabChange(nextTab);
   };
+  const railTooltip = useRailTooltip();
 
   return (
     <nav
       aria-label="Project shortcuts"
       data-compact-project-rail
+      {...railTooltip.handlers}
       className="sidebar-glass relative flex h-full w-12 shrink-0 flex-col items-center"
     >
       {titleBarAbove ? null : (
@@ -2487,6 +2496,7 @@ function CompactProjectRail({
       >
         <CompactRailAction
           label="Expand projects"
+          tooltip={false}
           icon={PanelLeft}
           onClick={onTogglePanel}
         />
@@ -2520,6 +2530,12 @@ function CompactProjectRail({
                     ? "Sessions, new replies"
                     : TAB_LABELS[itemId]
               }
+              tipLabel={TAB_LABELS[itemId]}
+              diff={
+                itemId === "changes"
+                  ? { additions: changeAdditions, deletions: changeDeletions }
+                  : undefined
+              }
               icon={COMPACT_TAB_ICONS[itemId]}
               active={workspaceActive && tabShown && activeTab === itemId}
               dot={
@@ -2531,7 +2547,8 @@ function CompactProjectRail({
           ))}
         </div>
         <CompactRailAction
-          label={`Search (${MOD}K)`}
+          label="Search"
+          shortcut={`${MOD}K`}
           icon={Search}
           active={searchActive}
           onClick={action(searchActive, onSearch)}
@@ -2592,7 +2609,9 @@ function CompactProjectRail({
       <div className="min-h-2 flex-1" />
       <div className="flex w-full flex-col items-center gap-1 py-1.5">
         <CompactRailAction
-          label={`Settings (${MOD},)`}
+          label="Settings"
+          shortcut={`${MOD},`}
+          tooltip={false}
           icon={Settings}
           onClick={onOpenSettings}
         />
@@ -2608,12 +2627,18 @@ function CompactProjectRail({
           }}
         />
       ) : null}
+      {railTooltip.tooltip}
     </nav>
   );
 }
 
+/** A compact-rail button; its instant tooltip is drawn by `RailTooltip.tsx`. */
 function CompactRailAction({
   label,
+  shortcut,
+  tooltip = true,
+  tipLabel = label,
+  diff,
   icon: Icon,
   tab = false,
   active = false,
@@ -2622,6 +2647,12 @@ function CompactRailAction({
   onOpenContextMenu,
 }: {
   label: string;
+  shortcut?: string;
+  tooltip?: boolean;
+  /** The tooltip's name, when the accessible label carries more. */
+  tipLabel?: string;
+  /** Coloured +n -n beside the tooltip's name. */
+  diff?: { additions: number; deletions: number };
   icon: typeof PanelLeft;
   tab?: boolean;
   active?: boolean;
@@ -2633,8 +2664,15 @@ function CompactRailAction({
     <button
       type="button"
       role={tab ? "tab" : undefined}
-      title={label}
-      aria-label={label}
+      data-rail-tip={tooltip ? tipLabel : undefined}
+      data-rail-tip-detail={tooltip ? shortcut : undefined}
+      data-rail-tip-additions={
+        tooltip && diff?.additions ? diff.additions : undefined
+      }
+      data-rail-tip-deletions={
+        tooltip && diff?.deletions ? diff.deletions : undefined
+      }
+      aria-label={shortcut ? `${label} (${shortcut})` : label}
       aria-selected={tab ? active : undefined}
       aria-pressed={tab ? undefined : active}
       disabled={!onClick}

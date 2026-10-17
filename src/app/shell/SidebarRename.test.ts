@@ -1748,6 +1748,63 @@ describe("collapsed rail Inbox actions", () => {
     expect(changes.querySelector("span.bg-accent")).not.toBeNull();
   });
 
+  it("shows an instant tooltip for compact rail shortcuts", async () => {
+    vi.mocked(useProjectDiffStats).mockReturnValue({
+      files: 2,
+      additions: 12,
+      deletions: 4,
+    });
+    props.projectRailOpen = false;
+    props.onSelectProject = vi.fn();
+    props.onOpenProject = vi.fn();
+    props.onSearch = vi.fn();
+    props.onToggleProjectRail = vi.fn();
+    await act(async () => render());
+
+    const rail = container.querySelector<HTMLElement>(
+      "[data-compact-project-rail]",
+    )!;
+    const tooltip = () =>
+      document.querySelector<HTMLElement>("[data-rail-tooltip]");
+    const hover = (target: Element) =>
+      act(() => {
+        target.dispatchEvent(
+          new PointerEvent("pointerover", { bubbles: true }),
+        );
+      });
+    // The rail's own tooltip replaces the delayed native one.
+    expect(rail.querySelector("button[title]")).toBeNull();
+
+    const search = rail.querySelector<HTMLButtonElement>(
+      'button[aria-label^="Search ("]',
+    )!;
+    hover(search);
+    expect(tooltip()?.getAttribute("role")).toBe("tooltip");
+    expect(tooltip()?.textContent).toBe(
+      `Search${search.getAttribute("aria-label")!.slice("Search (".length, -1)}`,
+    );
+
+    hover(rail.querySelector('button[aria-label="Changes +12 -4"]')!);
+    expect(tooltip()?.textContent).toBe("Changes+12-4");
+
+    // A click steps the tooltip aside until the pointer moves on.
+    act(() => {
+      rail.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    });
+    expect(tooltip()).toBeNull();
+
+    hover(rail.querySelector('button[aria-label="Expand projects"]')!);
+    expect(tooltip()).toBeNull();
+    hover(rail.querySelector('button[aria-label^="Switch project"]')!);
+    expect(tooltip()?.textContent).toBe("project");
+
+    // Leaving the rail (React derives pointerleave from pointerout).
+    act(() => {
+      rail.dispatchEvent(new PointerEvent("pointerout", { bubbles: true }));
+    });
+    expect(tooltip()).toBeNull();
+  });
+
   it("uses an active compact shortcut to return to the workspace", async () => {
     props.projectRailOpen = false;
     props.onSelectProject = vi.fn();
