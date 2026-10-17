@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { blocksLayout, createBlocksArcade } from "./blocksArcade";
+import { bestPlacement, type Piece, type PieceKind } from "./blocksRules";
 
 const COLS = 172;
 const ROWS = 90;
@@ -97,5 +98,201 @@ describe("falling blocks arcade", () => {
     arcade.press!();
     expect(arcade.gameOver()).toBe(false);
     expect(arcade.score()).toBe(0);
+  });
+});
+
+type BlocksSave = {
+  v: number;
+  width: number;
+  height: number;
+  cells: number[];
+  bag: PieceKind[];
+  next: PieceKind;
+  active: Piece | null;
+  flash: { rows: number[]; cells: number[]; age: number } | null;
+  fallTimer: number;
+  score: number;
+  lines: number;
+};
+
+const saveOf = (arcade: ReturnType<typeof createBlocksArcade>) => arcade.snapshot!() as BlocksSave | null;
+
+/** Plays the falling piece where the idle player would put it: turned, slid across, dropped. */
+function placeWell(arcade: ReturnType<typeof createBlocksArcade>) {
+  const save = saveOf(arcade);
+  if (!save?.active) return;
+  const well = { width: save.width, height: save.height, cells: Uint8Array.from(save.cells) };
+  const goal = bestPlacement(well, save.active.kind);
+  if (goal) {
+    for (let i = 0; i < goal.rotation; i++) arcade.steer(0, -1);
+    const turned = saveOf(arcade)!.active!;
+    const dx = Math.sign(goal.x - turned.x);
+    for (let i = 0; i < Math.abs(goal.x - turned.x); i++) arcade.steer(dx, 0);
+  }
+  arcade.press!();
+}
+
+/** A well a few pieces in, caught while its first cleared row is still flashing. */
+function flashingWell() {
+  const arcade = playing();
+  arcade.step(1000);
+  for (let i = 0; i < 200 && !saveOf(arcade)?.flash; i++) {
+    placeWell(arcade);
+    if (!saveOf(arcade)?.flash) arcade.step(300);
+  }
+  return arcade;
+}
+
+function resumedFrom(state: unknown, random = () => 0.3) {
+  const arcade = createBlocksArcade(random);
+  arcade.resize(COLS, ROWS);
+  arcade.takeControl();
+  return { arcade, resumed: arcade.restore!(state) };
+}
+
+describe("falling blocks save and resume", () => {
+  it("carries the same well on in a new board, mid row-flash", () => {
+    const original = flashingWell();
+    const saved = saveOf(original)!;
+    expect(saved.flash).not.toBeNull();
+    expect(saved.score).toBeGreaterThan(0);
+    expect(saved.lines).toBeGreaterThan(0);
+    const stored = JSON.parse(JSON.stringify(saved));
+    expect(stored).toEqual(saved);
+
+    const { arcade: resumed, resumed: ok } = resumedFrom(stored);
+    expect(ok).toBe(true);
+    expect(resumed.score()).toBe(original.score());
+    expect(resumed.lives()).toBe(original.lives());
+    expect(saveOf(resumed)).toEqual(saved);
+
+    // The flash ends, the next piece enters, and both wells fall alike from there.
+    for (let i = 0; i < 20; i++) {
+      original.step(50);
+      resumed.step(50);
+    }
+    expect(Array.from(snapshot(resumed))).toEqual(Array.from(snapshot(original)));
+    for (let i = 0; i < 3; i++) {
+      placeWell(original);
+      placeWell(resumed);
+      original.step(300);
+      resumed.step(300);
+    }
+    expect(resumed.score()).toBe(original.score());
+    expect(saveOf(resumed)).toEqual(saveOf(original));
+    expect(Array.from(snapshot(resumed))).toEqual(Array.from(snapshot(original)));
+  });
+
+  it("keeps the falling piece where it was, and goes back to idle on release", () => {
+    const original = playing();
+    original.step(1000);
+    original.press!();
+    original.step(600);
+    original.steer(-1, 0);
+    original.steer(0, -1);
+    const saved = saveOf(original)!;
+    expect(saved.active).not.toBeNull();
+
+    const { arcade: resumed, resumed: ok } = resumedFrom(saved);
+    expect(ok).toBe(true);
+    expect(saveOf(resumed)!.active).toEqual(saved.active);
+    resumed.steer(1, 0);
+    original.steer(1, 0);
+    expect(saveOf(resumed)!.active).toEqual(saveOf(original)!.active);
+
+    resumed.releaseControl();
+    expect(resumed.controlled()).toBe(false);
+    expect(resumed.score()).toBe(0);
+    expect(resumed.snapshot!()).toBeNull();
+    resumed.resize(COLS, 28);
+    resumed.step(1000);
+    const idle = Array.from(snapshot(resumed, COLS, 28));
+    for (let i = 0; i < 40; i++) resumed.step(50);
+    expect(Array.from(snapshot(resumed, COLS, 28))).not.toEqual(idle);
+  });
+
+  it("has nothing to save while idle or once the well is full", () => {
+    const idle = createBlocksArcade(() => 0.3);
+    expect(idle.snapshot!()).toBeNull();
+    idle.resize(COLS, 28);
+    idle.step(1000);
+    expect(idle.snapshot!()).toBeNull();
+    expect(idle.restore!(saveOf(playing()))).toBe(false);
+
+    const arcade = playing();
+    arcade.step(1000);
+    for (let i = 0; i < 80 && !arcade.gameOver(); i++) {
+      arcade.press!();
+      arcade.step(300);
+    }
+    expect(arcade.gameOver()).toBe(true);
+    expect(arcade.snapshot!()).toBeNull();
+  });
+
+  it("turns away garbage, another version and a well of another size, leaving the fresh game as it was", () => {
+    const saved = saveOf(flashingWell())!;
+    const playingSave = (() => {
+      const arcade = playing();
+      arcade.step(1000);
+      arcade.press!();
+      return saveOf(arcade)!;
+    })();
+    const { arcade } = resumedFrom(null);
+    const fresh = saveOf(arcade);
+    const full = Array(200).fill(1);
+
+    for (const bad of [
+      null,
+      undefined,
+      7,
+      "well",
+      [],
+      {},
+      { ...saved, v: 2 },
+      { ...saved, width: 12, cells: Array(240).fill(0) },
+      { ...saved, height: 22, cells: Array(220).fill(0) },
+      { ...saved, cells: saved.cells.slice(1) },
+      { ...saved, cells: saved.cells.map((c, i) => (i === 0 ? 8 : c)) },
+      { ...saved, cells: saved.cells.map((c, i) => (i === 0 ? 0.5 : c)) },
+      { ...saved, cells: "0".repeat(200) },
+      { ...saved, bag: ["T", "T"] },
+      { ...saved, bag: ["X"] },
+      { ...saved, bag: ["I", "O", "T", "S", "Z", "J", "L"] },
+      { ...saved, next: "Q" },
+      { ...saved, flash: { ...saved.flash!, rows: [] } },
+      { ...saved, flash: { ...saved.flash!, rows: [20] } },
+      { ...saved, flash: { ...saved.flash!, rows: [0] } },
+      { ...saved, flash: { ...saved.flash!, age: -1 } },
+      { ...saved, flash: { ...saved.flash!, cells: [] } },
+      { ...saved, flash: { rows: [19, 19], cells: full, age: 0 } },
+      { ...saved, flash: null, active: null },
+      { ...saved, active: { kind: "T", rotation: 0, x: 3, y: 0 } },
+      { ...playingSave, active: { ...playingSave.active!, rotation: 4 } },
+      { ...playingSave, active: { ...playingSave.active!, x: 9 } },
+      { ...playingSave, active: { ...playingSave.active!, y: 1.5 } },
+      { ...playingSave, active: { ...playingSave.active!, kind: "Q" } },
+      { ...playingSave, cells: full },
+      { ...playingSave, fallTimer: Number.NaN },
+      { ...playingSave, fallTimer: 10_000 },
+      { ...playingSave, score: -5 },
+      { ...playingSave, score: "100" },
+      { ...playingSave, lines: 2.5 },
+    ]) {
+      expect(arcade.restore!(bad)).toBe(false);
+    }
+    expect(saveOf(arcade)).toEqual(fresh);
+    expect(arcade.score()).toBe(0);
+    // The real saves still go back in.
+    expect(arcade.restore!(playingSave)).toBe(true);
+    expect(arcade.score()).toBe(playingSave.score);
+  });
+
+  it("resumes in a pane of another size: only the drawing scales", () => {
+    const saved = saveOf(flashingWell())!;
+    const narrow = createBlocksArcade(() => 0.3);
+    narrow.resize(90, 60);
+    narrow.takeControl();
+    expect(narrow.restore!(saved)).toBe(true);
+    expect(narrow.score()).toBe(saved.score);
   });
 });

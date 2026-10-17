@@ -7,6 +7,7 @@ import {
   lock,
   makeBag,
   pieceCells,
+  PIECE_KINDS,
   pieceTint,
   rotate,
   spawn,
@@ -87,6 +88,29 @@ export function blocksLayout(cols: number, rows: number, player: boolean) {
 }
 
 const clearWords = ["", "", "DOUBLE", "TRIPLE", "FOUR LINES!"];
+
+/** Bump when `snapshot`'s shape changes; `restore` then turns older saves away. */
+const SAVE_VERSION = 1;
+/** Far past any real score or line count, so a tampered save cannot carry absurd numbers. */
+const SAVE_MAX_COUNT = 1_000_000_000;
+
+const isInt = (value: unknown, min: number, max: number): value is number =>
+  Number.isInteger(value) && (value as number) >= min && (value as number) <= max;
+
+const isFiniteIn = (value: unknown, min: number, max: number): value is number =>
+  typeof value === "number" && Number.isFinite(value) && value >= min && value <= max;
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === "object" && !Array.isArray(value);
+
+const savedKind = (value: unknown): PieceKind | null => PIECE_KINDS.find((kind) => kind === value) ?? null;
+
+/** Saved well cells: `size` colour slots, each empty (0) or a piece's tint. */
+function savedCells(value: unknown, size: number): Uint8Array | null {
+  if (!Array.isArray(value) || value.length !== size) return null;
+  if (!value.every((cell) => isInt(cell, 0, PIECE_KINDS.length))) return null;
+  return Uint8Array.from(value as number[]);
+}
 
 export function createBlocksArcade(random: () => number = Math.random): GridArcade {
   let cols = 0;
@@ -419,6 +443,101 @@ export function createBlocksArcade(random: () => number = Math.random): GridArca
       const alpha = bootAlpha();
       if (alpha >= 0.999) return;
       for (let i = 0; i < out.length; i++) out[i] *= alpha;
+    },
+
+    /**
+     * The player's well for `arcadeSaves.ts` to keep (taken every few seconds
+     * by `ui/TerminalGridBackground.tsx`): settled blocks with their colours,
+     * the falling piece, the next piece and what is left of the bag, a row
+     * flash under way, the gravity clock, score and lines (which set the
+     * level). Null while idle or once the well has filled. Bags drawn after
+     * this one are shuffled afresh by `random`, so they are not kept.
+     */
+    snapshot() {
+      if (!player || !cols || over) return null;
+      return {
+        v: SAVE_VERSION,
+        width: well.width,
+        height: well.height,
+        cells: Array.from(well.cells),
+        bag: bag.slice(),
+        next,
+        active: active ? { kind: active.kind, rotation: active.rotation, x: active.x, y: active.y } : null,
+        flash: flash ? { rows: flash.rows.slice(), cells: Array.from(flash.cells), age: flash.age } : null,
+        fallTimer,
+        score,
+        lines,
+      };
+    },
+
+    /**
+     * Puts a `snapshot` back once `takeControl` has started a fresh well
+     * (`arcadeSaves.ts`, `resumeArcadeGame`). The save is untrusted: every field
+     * is checked, and nothing changes unless all of it holds. The playing well
+     * is always 10×20 and only its drawing scales to the pane, so a save of
+     * any other size is turned away.
+     */
+    restore(state: unknown) {
+      if (!player || !cols || !isRecord(state) || state.v !== SAVE_VERSION) return false;
+      const { width, height } = layout();
+      if (state.width !== width || state.height !== height) return false;
+      const cells = savedCells(state.cells, width * height);
+      if (!cells) return false;
+      const nextWell: Well = { width, height, cells };
+
+      // What is left of a seven-piece bag: at most six, none twice.
+      if (!Array.isArray(state.bag) || state.bag.length >= PIECE_KINDS.length) return false;
+      const nextBag = state.bag.map(savedKind);
+      if (nextBag.some((kind) => !kind) || new Set(nextBag).size !== nextBag.length) return false;
+      const nextKind = savedKind(state.next);
+      if (!nextKind) return false;
+
+      let nextFlash: typeof flash = null;
+      if (state.flash !== null) {
+        if (!isRecord(state.flash)) return false;
+        const { rows: flashRows, cells: flashCells, age } = state.flash;
+        const before = savedCells(flashCells, width * height);
+        if (!before || !isFiniteIn(age, 0, FLASH_MS)) return false;
+        if (!Array.isArray(flashRows) || flashRows.length < 1 || flashRows.length > 4) return false;
+        // Rows that cleared: ascending, and full in the well as it was before they went.
+        for (let i = 0; i < flashRows.length; i++) {
+          const row: unknown = flashRows[i];
+          if (!isInt(row, 0, height - 1) || (i > 0 && row <= (flashRows[i - 1] as number))) return false;
+          if (!before.subarray(row * width, (row + 1) * width).every((cell) => cell > 0)) return false;
+        }
+        nextFlash = { rows: flashRows as number[], cells: before, age };
+      }
+
+      // A piece is falling unless rows are flashing, when the next waits for them to go.
+      let nextActive: Piece | null = null;
+      if (state.active !== null) {
+        if (nextFlash || !isRecord(state.active)) return false;
+        const { kind, rotation, x, y } = state.active;
+        const pieceKind = savedKind(kind);
+        if (!pieceKind || !isInt(rotation, 0, 3)) return false;
+        if (!isInt(x, -4, width) || !isInt(y, -4, height)) return false;
+        nextActive = { kind: pieceKind, rotation, x, y };
+        if (collides(nextWell, nextActive)) return false;
+      } else if (!nextFlash) {
+        return false;
+      }
+
+      if (!isFiniteIn(state.fallTimer, 0, GRAVITY_MS.low)) return false;
+      if (!isInt(state.score, 0, SAVE_MAX_COUNT) || !isInt(state.lines, 0, SAVE_MAX_COUNT)) return false;
+
+      well = nextWell;
+      bag = nextBag as PieceKind[];
+      next = nextKind;
+      active = nextActive;
+      target = null;
+      flash = nextFlash;
+      fallTimer = state.fallTimer;
+      over = false;
+      overTimer = 0;
+      score = state.score;
+      lines = state.lines;
+      speech = null;
+      return true;
     },
   };
 }
