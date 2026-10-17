@@ -40,17 +40,16 @@ export const MODE_COMMAND_STYLES: Record<string, ModeCommandStyle> = {
   },
   [OPERATOR_COMMAND.name]: {
     Icon: CursorMagicSelection,
-    className: "text-orange-700 dark:text-orange-200/90",
+    className: "text-accent",
     pill: {
       label: "Operator",
       title: "Operator",
-      className:
-        "bg-orange-500/15 font-medium text-orange-700 hover:bg-orange-500/20 dark:bg-orange-400/10 dark:text-orange-200/90 dark:hover:bg-orange-400/15",
+      className: "bg-accent/15 font-medium text-accent hover:bg-accent/20",
     },
     menu: {
       label: "Operator",
       description: "Give this thread access to Watchman",
-      iconClassName: "text-orange-300/80",
+      iconClassName: "text-accent/80",
     },
   },
   [ORCHESTRATOR_COMMAND.name]: {

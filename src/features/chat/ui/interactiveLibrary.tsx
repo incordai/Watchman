@@ -78,7 +78,7 @@ const Card = defineComponent({
 
 const TONES = {
   info: { icon: CircleHelp, ring: "border-sky-400/25 bg-sky-400/[0.06]", text: "text-sky-300" },
-  tip: { icon: Sparkles, ring: "border-orange-400/30 bg-orange-400/[0.07]", text: "text-orange-300" },
+  tip: { icon: Sparkles, ring: "border-accent/30 bg-accent/[0.07]", text: "text-accent" },
   warning: { icon: AlertCircle, ring: "border-amber-400/30 bg-amber-400/[0.07]", text: "text-amber-300" },
   success: { icon: CheckCircle, ring: "border-emerald-400/25 bg-emerald-400/[0.06]", text: "text-emerald-300" },
 } as const;
@@ -117,7 +117,7 @@ const Steps = defineComponent({
           {i < props.items.length - 1 ? (
             <span className="absolute left-[11px] top-6 h-[calc(100%-1.25rem)] w-px bg-content/10" />
           ) : null}
-          <span className="grid size-6 shrink-0 place-items-center rounded-full bg-orange-400/15 text-[11.5px] font-semibold text-orange-300">
+          <span className="grid size-6 shrink-0 place-items-center rounded-full bg-accent/15 text-[11.5px] font-semibold text-accent">
             {i + 1}
           </span>
           <div className="min-w-0 flex-1 pt-0.5">
@@ -163,7 +163,7 @@ function ChecklistView({ items }: { items: string[] }) {
             >
               <span
                 className={`mt-0.5 grid size-4 shrink-0 place-items-center rounded border ${
-                  done.has(i) ? "border-accent bg-accent text-background-base" : "border-content/25"
+                  done.has(i) ? "border-accent bg-accent text-accent-foreground" : "border-content/25"
                 }`}
               >
                 {done.has(i) ? <Check className="size-3" /> : null}
@@ -253,8 +253,8 @@ function ChoicesView({ question, options }: { question?: string; options: string
             }}
             className={`rounded-full border px-3 py-1 text-[12.5px] transition-colors disabled:cursor-default ${
               picked === i
-                ? "border-accent bg-accent/15 text-orange-200"
-                : "border-orange-400/30 text-orange-200/90 hover:bg-orange-400/10 disabled:opacity-45"
+                ? "border-accent bg-accent/15 text-accent"
+                : "border-accent/30 text-accent/90 hover:bg-accent/10 disabled:opacity-45"
             }`}
           >
             {plainLabel(option)}
@@ -284,7 +284,7 @@ function QuizView(props: { question: string; options: string[]; answer: number; 
         {props.options.map((option, i) => {
           const shown = picked !== null;
           const state = !shown
-            ? "border-content/12 hover:border-orange-400/40 hover:bg-orange-400/[0.06]"
+            ? "border-content/12 hover:border-accent/40 hover:bg-accent/[0.06]"
             : i === props.answer
               ? "border-emerald-400/50 bg-emerald-400/10"
               : i === picked
@@ -337,7 +337,7 @@ const Stat = defineComponent({
   component: ({ props }) => (
     <div className={`${PANEL} min-w-0 px-3 py-2.5`}>
       <p className={LABEL}>{withoutLinks(props.label)}</p>
-      <p className="mt-0.5 text-[20px] font-semibold leading-tight text-orange-300">{withoutLinks(props.value)}</p>
+      <p className="mt-0.5 text-[20px] font-semibold leading-tight text-accent">{withoutLinks(props.value)}</p>
       {props.note ? <p className="mt-0.5 text-[11.5px] text-content/50">{withoutLinks(props.note)}</p> : null}
     </div>
   ),
@@ -378,7 +378,7 @@ const BarChart = defineComponent({
                 </span>
                 <span className="h-2.5 overflow-hidden rounded-full bg-content/[0.07]">
                   <span
-                    className="block h-full rounded-full bg-gradient-to-r from-orange-500 to-amber-300"
+                    className="block h-full rounded-full bg-gradient-to-r from-accent to-accent/55"
                     style={{ width: `${Math.max(0, (value / top) * 100)}%` }}
                   />
                 </span>

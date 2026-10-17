@@ -96,8 +96,8 @@ export const COLOR_REGISTRY = [
   "#B66DFF",
 ] as const;
 
-/** Current branch. */
-export const HISTORY_ITEM_REF_COLOR = "#FB923C";
+/** Current branch: the owner's accent (`--color-accent`, styles/index.css), drawn as a CSS colour. */
+export const HISTORY_ITEM_REF_COLOR = "var(--color-accent)";
 /** Upstream of the current branch. */
 export const HISTORY_ITEM_REMOTE_REF_COLOR = "#B180D7";
 /** Fallback when a node has no swimlane color. */

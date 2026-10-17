@@ -97,7 +97,7 @@ function MediaFallback({ src, alt }: { src: string; alt?: string }) {
   return (
     <a
       href={src}
-      className="text-orange-400/90 hover:text-orange-300 hover:underline"
+      className="text-accent/90 hover:text-accent hover:underline"
       onClick={(event) => {
         event.preventDefault();
         void openUrl(src);

@@ -16,7 +16,7 @@ export function ResearchMenuItem({ on, onToggle }: { on: boolean; onToggle: () =
         onClick={onToggle}
         className={ROW}
       >
-        <Globe className="mt-0.5 size-4 shrink-0 text-orange-300/80" />
+        <Globe className="mt-0.5 size-4 shrink-0 text-accent/80" />
         <span className="min-w-0 flex-1">
           <span className="block text-[13px]">Research</span>
           <span className="block truncate text-[11px] leading-4 text-content/45">
@@ -40,7 +40,7 @@ export function InteractiveMenuItem({ on, onToggle }: { on: boolean; onToggle: (
       onClick={onToggle}
       className={ROW}
     >
-      <WandSparkles className="mt-0.5 size-4 shrink-0 text-orange-300/80" />
+      <WandSparkles className="mt-0.5 size-4 shrink-0 text-accent/80" />
       <span className="min-w-0 flex-1">
         <span className="block text-[13px]">Interactive replies</span>
         <span className="block truncate text-[11px] leading-4 text-content/45">
@@ -56,7 +56,7 @@ export function InteractiveMenuItem({ on, onToggle }: { on: boolean; onToggle: (
 export function ResearchChip({ on, onClear }: { on: boolean; onClear: () => void }) {
   if (!on) return null;
   return (
-    <span className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md bg-orange-400/10 pl-2 pr-1 text-[11.5px] text-orange-200/90">
+    <span className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md bg-accent/10 pl-2 pr-1 text-[11.5px] text-accent/90">
       <Globe className="size-3 shrink-0" />
       Research
       <button
@@ -65,7 +65,7 @@ export function ResearchChip({ on, onClear }: { on: boolean; onClear: () => void
         title="Turn off Research"
         onMouseDown={(e) => e.preventDefault()}
         onClick={onClear}
-        className="grid size-4 shrink-0 place-items-center rounded hover:bg-orange-400/15"
+        className="grid size-4 shrink-0 place-items-center rounded hover:bg-accent/15"
       >
         <X className="size-3" />
       </button>

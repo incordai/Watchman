@@ -81,7 +81,7 @@ export function ToolDiffPreview({
       <button
         ref={trigger}
         type="button"
-        className={`${className ?? ""} focus-visible:outline-2 focus-visible:outline-orange-400/60`}
+        className={`${className ?? ""} focus-visible:outline-2 focus-visible:outline-accent/60`}
         aria-label={
           onOpen
             ? `Open ${label}`

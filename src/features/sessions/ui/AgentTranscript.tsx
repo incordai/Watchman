@@ -1208,7 +1208,7 @@ export function SavingsBox({ savings }: { savings: TurnSavings }) {
     savings.usd != null ? `≈ ${formatUsd(savings.usd)}` : `≈ ${formatMetricCount(savings.tokens)} tokens`;
   return (
     <span
-      className="shrink-0 rounded-md border border-orange-400/30 bg-orange-400/10 px-2 py-0.5 text-[12px] text-orange-200"
+      className="shrink-0 rounded-md border border-accent/30 bg-accent/10 px-2 py-0.5 text-[12px] text-accent"
       title={`About ${formatMetricCount(savings.tokens)} tokens the AI did not have to read: Watchman searched and read the web on this computer. Estimated from this reply's own token prices.`}
     >
       Watchman saved you {amount}
@@ -3666,7 +3666,7 @@ function ToolCallSummary({
             cwd={cwd}
             onOpen={openFile && filePath ? () => openFile(filePath) : undefined}
             onOpenFile={onOpenFile}
-            className={`-my-0.5 flex min-w-0 cursor-pointer items-center gap-1 rounded px-1 py-0.5 text-left hover:text-orange-300 ${
+            className={`-my-0.5 flex min-w-0 cursor-pointer items-center gap-1 rounded px-1 py-0.5 text-left hover:text-accent ${
               chip
                 ? `max-w-full bg-content/6 hover:bg-content/10 ${targetTone}`
                 : `flex-1 hover:bg-content/6 ${targetTone}`
@@ -3678,7 +3678,7 @@ function ToolCallSummary({
         ) : canOpen ? (
           <button
             type="button"
-            className={`-my-0.5 flex min-w-0 cursor-pointer items-center gap-1 rounded px-1 py-0.5 text-left hover:text-orange-300 ${
+            className={`-my-0.5 flex min-w-0 cursor-pointer items-center gap-1 rounded px-1 py-0.5 text-left hover:text-accent ${
               chip
                 ? `max-w-full bg-content/6 hover:bg-content/10 ${targetTone}`
                 : `flex-1 hover:underline ${targetTone}`
