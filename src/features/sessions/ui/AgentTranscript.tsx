@@ -107,6 +107,7 @@ import {
   isIncompleteTool,
   isSubagentBlock,
   isThinkingBlock,
+  joinedTurnStart,
   lastActivityIndex,
   isProseBlock,
   needsApproval,
@@ -690,7 +691,11 @@ function AgentTranscriptComponent({
           // more work. Only the last one can still be the live group.
           const foldedAt = lastActivityIndex(items);
           const initialThinkingAt = initialThinkingIndex(items);
-          const startedAt = userBlock?.startedAt;
+          // A message sent mid-turn carries no start of its own; without the
+          // joined turn's, the clock restarts each time the session remounts.
+          const startedAt =
+            userBlock?.startedAt ??
+            joinedTurnStart(turns, firstVisibleTurn + turnIndex);
           // The agent starting its answer is the end of the work: fold the
           // groups then, not when the turn finally settles, so the collapse
           // never lands under the text you have already started reading.

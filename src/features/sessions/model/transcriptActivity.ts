@@ -355,6 +355,26 @@ export function groupTurns(blocks: Block[], managed = false): Block[][] {
 }
 
 /**
+ * A message sent mid-turn (`appendSteerUser`, which stamps `sentAt`) opens a
+ * turn of its own in `groupTurns`, but it joined the turn already running:
+ * when that turn started. Walks back over such messages, never across a
+ * handoff or into a turn that has no start. Read by the live fold line in
+ * src/features/sessions/ui/AgentTranscript.tsx.
+ */
+export function joinedTurnStart(
+  turns: Block[][],
+  index: number,
+): number | undefined {
+  for (let i = index; i >= 0; i--) {
+    const first = turns[i]?.[0];
+    if (first?.role !== "user") return undefined;
+    if (first.startedAt != null) return first.startedAt;
+    if (first.sentAt == null) return undefined;
+  }
+  return undefined;
+}
+
+/**
  * Fold contiguous runs of tool calls and reasoning into activity groups.
  * Assistant prose always stands on its own, including progress updates between
  * groups, so the readable transcript never disappears into activity chrome.

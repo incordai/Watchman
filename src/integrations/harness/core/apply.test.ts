@@ -385,6 +385,12 @@ describe("appendSteerUser", () => {
       },
     });
     expect(session.blocks[2]?.startedAt).toBeUndefined();
+    // Marks the message as joining the running turn, so the transcript times
+    // it from that turn's start (joinedTurnStart) rather than from mount.
+    expect(session.blocks[2]?.sentAt).toEqual(expect.any(Number));
+    expect(sanitizeSessionForPersist(session).blocks[2]?.sentAt).toBe(
+      session.blocks[2]?.sentAt,
+    );
     expect(session.busy).toBe(true);
   });
 

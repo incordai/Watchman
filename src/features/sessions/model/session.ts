@@ -353,6 +353,13 @@ export type Block = {
   startedAt?: number;
   /** How long the agent worked on this user turn, in ms. */
   durationMs?: number;
+  /**
+   * Epoch ms when this message joined a turn that was already running. Set by
+   * `appendSteerUser` (src/integrations/harness/core/apply.ts); read by
+   * `joinedTurnStart` (src/features/sessions/model/transcriptActivity.ts) to
+   * time the turn.
+   */
+  sentAt?: number;
   /** Stable model label for this turn. Present on newly created user blocks. */
   turnModel?: TurnModel;
   /** Provider turn boundary used to replace this user message, when known. */

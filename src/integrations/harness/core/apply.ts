@@ -544,6 +544,9 @@ export function appendSteerUser(
         id: crypto.randomUUID(),
         role: "user",
         text,
+        // No `startedAt`: this message joins the running turn, and the
+        // transcript times it from that turn's start (joinedTurnStart).
+        sentAt: Date.now(),
         ...turnModelFields(session),
         ...(attachments.length > 0 ? { attachments } : {}),
         ...userTurnFields(extra),

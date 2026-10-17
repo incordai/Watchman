@@ -1,6 +1,6 @@
 import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Block } from "../model/session";
 import { AgentTranscript } from "./AgentTranscript";
 
@@ -23,6 +23,27 @@ function render(
     createElement(AgentTranscript, { blocks, busy, latestTurnAccessory }),
   );
 }
+
+describe("AgentTranscript running turn clock", () => {
+  it("times a message sent mid-turn from the turn it joined", () => {
+    vi.spyOn(Date, "now").mockReturnValue(100_000);
+    try {
+      const markup = render(
+        [
+          { id: "user", role: "user", text: "Go", startedAt: 10_000 },
+          tool("first"),
+          { id: "steer", role: "user", text: "Also this", sentAt: 95_000 },
+          { id: "reply", role: "assistant", text: "On it", streaming: true },
+        ],
+        true,
+      );
+      // Started 90s ago; without the joined turn's start it read from mount.
+      expect(markup).toContain("Working for 1m 30s");
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+});
 
 describe("AgentTranscript collapsed work", () => {
   it("shows a /operator request without the command in its amber bubble", () => {
