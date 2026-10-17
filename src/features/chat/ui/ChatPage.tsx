@@ -22,7 +22,10 @@ import {
   type MemoryChat,
 } from "../model/chatMemory";
 import { buildChatPrompt, LOCAL_HISTORY_CHARS, recentHistory } from "../model/chatPrompt";
-import { localModelAvailable } from "../../../integrations/harness/providers/local/localText";
+import {
+  localModelAvailable,
+  localModelLoaded,
+} from "../../../integrations/harness/providers/local/localText";
 import { chatToolPlan } from "../model/chatTools";
 import { loadChatAgentTools } from "../../settings/model/settings";
 import { chatTopicMemory } from "../model/chatTopics";
@@ -393,6 +396,10 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
       let researchUsage: ResearchUsage | undefined;
       let answerMetrics: TurnMetrics | undefined;
       try {
+        // The first reply after a start or 10 idle minutes loads the model first.
+        if (local && (await localModelLoaded()) === false) {
+          setNotice("Starting Incord Mini on this PC: this first reply takes about 20 seconds longer.");
+        }
         // Its own empty folder: chat never runs an AI in a project or in home.
         const cwd = await chatWorkspaceDir();
         // Who looks things up (chatTools.ts): the agent with its own tools (Settings ›

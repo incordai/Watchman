@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { runHarnessTextPrompt } from "../../core/registry";
 import type { HarnessEvent } from "../../core/types";
 import { localAdapter, ensureLocalRegistered } from "./localAdapter";
-import { localModelAvailable, runLocalTextPrompt } from "./localText";
+import { localModelAvailable, localModelLoaded, runLocalTextPrompt } from "./localText";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -56,6 +56,15 @@ describe("whether Incord Mini can answer", () => {
     expect(await localModelAvailable()).toBe(false);
     engineAnswering(404, "not found");
     expect(await localModelAvailable()).toBe(false);
+  });
+
+  it("says whether the model still has to load, and nothing when the engine doesn't say", async () => {
+    engineAnswering(200, { available: true, chat_completions: true, loaded: false });
+    expect(await localModelLoaded()).toBe(false);
+    engineAnswering(200, { available: true, chat_completions: true, loaded: true });
+    expect(await localModelLoaded()).toBe(true);
+    engineAnswering(200, { available: true });
+    expect(await localModelLoaded()).toBeNull();
   });
 
   it("is not offered when the engine is not running", async () => {
@@ -126,7 +135,46 @@ describe("a reply from Incord Mini", () => {
       },
     });
     await expect(runLocalTextPrompt({ cwd: "", prompt: "x" })).rejects.toThrow(
-      "The local model couldn't answer (413): prompt is 5120 tokens; the local model takes at most 4096",
+      "This chat is too long for Incord Mini: prompt is 5120 tokens; the local model takes at most 4096. " +
+        "Start a new chat, or pick Claude, Codex or agy for it.",
+    );
+  });
+
+  it("says when to try again while the engine is busy, from its Retry-After", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              error: { message: "the local model is busy", type: "server_error", code: "model_busy" },
+            }),
+            { status: 503, headers: { "retry-after": "7" } },
+          ),
+      ),
+    );
+    await expect(runLocalTextPrompt({ cwd: "", prompt: "x" })).rejects.toThrow(
+      "Incord Mini is busy with other replies. Try again in 7 seconds.",
+    );
+  });
+
+  it("names a model that cannot run and a reply that ran out of time", async () => {
+    engineAnswering(503, {
+      error: { message: "the model failed to load", type: "server_error", code: "model_unavailable" },
+    });
+    await expect(runLocalTextPrompt({ cwd: "", prompt: "x" })).rejects.toThrow(
+      "Incord Mini isn't available right now: the model failed to load.",
+    );
+    engineAnswering(504, { error: { message: "no answer within 300 s", type: "server_error", code: "timeout" } });
+    await expect(runLocalTextPrompt({ cwd: "", prompt: "x" })).rejects.toThrow("didn't finish within 5 minutes");
+  });
+
+  it("keeps the engine's words for a plain bad request", async () => {
+    engineAnswering(400, {
+      error: { message: "tool messages are not supported", type: "invalid_request_error", code: null },
+    });
+    await expect(runLocalTextPrompt({ cwd: "", prompt: "x" })).rejects.toThrow(
+      "The local model couldn't answer (400): tool messages are not supported",
     );
   });
 

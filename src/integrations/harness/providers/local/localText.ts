@@ -31,22 +31,44 @@ export const LOCAL_MAX_TOKENS = 512;
 export const LOCAL_REPLY_TIMEOUT_MS = 310_000;
 const STATUS_TIMEOUT_MS = 3_000;
 
+/** The engine's model status, or null when the engine or the route is missing. */
+async function localModelStatus(): Promise<Record<string, unknown> | null> {
+  try {
+    const response = await fetchEngine(STATUS_PATH, { timeoutMs: STATUS_TIMEOUT_MS });
+    return response.ok ? record(await response.json()) : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Whether the engine can chat with its model: it has the model (`available`)
  * and serves the chat route (`chat_completions`, absent from engines before it).
  */
 export async function localModelAvailable(): Promise<boolean> {
-  try {
-    const response = await fetchEngine(STATUS_PATH, { timeoutMs: STATUS_TIMEOUT_MS });
-    if (!response.ok) return false;
-    const status = record(await response.json());
-    return status.available === true && status.chat_completions === true;
-  } catch {
-    return false;
-  }
+  const status = await localModelStatus();
+  return status?.available === true && status.chat_completions === true;
 }
 
-/** The engine's own words for a refused reply (`{error:{message}}`), else its status. */
+/**
+ * Whether the model is already in memory. False until the first reply loads it
+ * (~22 s) and again after 10 idle minutes unload it; null when unknown. Read by
+ * the Chat window (`chat/ui/ChatPage.tsx`) to say a reply is starting the model.
+ */
+export async function localModelLoaded(): Promise<boolean | null> {
+  const loaded = (await localModelStatus())?.loaded;
+  return typeof loaded === "boolean" ? loaded : null;
+}
+
+/** Seconds to wait before asking again after a busy engine, when it does not say. */
+const BUSY_RETRY_SECONDS = 5;
+
+/**
+ * What to tell the owner when the engine refuses a reply. The route answers
+ * `{error:{message,type,code}}`; `code` says which case it is
+ * (`incord-memory-service` local_model.rs), and its message is kept where it
+ * carries detail, such as the real token count of a prompt that is too long.
+ */
 async function refusal(response: Response): Promise<Error> {
   if (response.status === 404) {
     // An engine from before the chat route: it reports the model but cannot answer with it.
@@ -54,13 +76,32 @@ async function refusal(response: Response): Promise<Error> {
   }
   const text = await response.text().catch(() => "");
   let message = "";
+  let code: unknown = null;
   try {
     const error = record(JSON.parse(text)).error;
     message = typeof error === "string" ? error : String(record(error).message ?? "");
+    code = record(error).code ?? null;
   } catch {
     message = text.length <= 300 ? text.trim() : "";
   }
-  return new Error(`The local model couldn't answer (${response.status})${message ? `: ${message}` : ""}`);
+  const detail = message ? `: ${message}` : "";
+  switch (code) {
+    case "model_busy": {
+      const after = Number(response.headers.get("retry-after"));
+      const seconds = Number.isFinite(after) && after > 0 ? after : BUSY_RETRY_SECONDS;
+      return new Error(`Incord Mini is busy with other replies. Try again in ${seconds} seconds.`);
+    }
+    case "context_length_exceeded":
+      return new Error(
+        `This chat is too long for Incord Mini${detail}. Start a new chat, or pick Claude, Codex or agy for it.`,
+      );
+    case "model_unavailable":
+      return new Error(`Incord Mini isn't available right now${detail}.`);
+    case "timeout":
+      return new Error("Incord Mini didn't finish within 5 minutes. Try a shorter question.");
+    default:
+      return new Error(`The local model couldn't answer (${response.status})${detail}`);
+  }
 }
 
 /** The reply text of a chat completion, or "" when it carries none. */
