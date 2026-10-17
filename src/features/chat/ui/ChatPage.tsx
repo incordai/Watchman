@@ -22,6 +22,8 @@ import {
   type MemoryChat,
 } from "../model/chatMemory";
 import { buildChatPrompt, recentHistory } from "../model/chatPrompt";
+import { chatToolPlan } from "../model/chatTools";
+import { loadChatAgentTools } from "../../settings/model/settings";
 import { chatTopicMemory } from "../model/chatTopics";
 import { sessionTopicId } from "../../memory/model/topicMemory";
 import { chatWorkspaceDir } from "../model/chatWorkspace";
@@ -374,8 +376,15 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
       try {
         // Its own empty folder: chat never runs an AI in a project or in home.
         const cwd = await chatWorkspaceDir();
-        // This machine's web reader: Research's searches, and a plain reply's own (webTool.ts).
-        const reader = (await webReaderAvailable()) ? localWebReader : undefined;
+        // Who looks things up (chatTools.ts): the agent with its own tools (Settings ›
+        // Chat), or this machine's web reader, Research's searches and a plain reply's own (webTool.ts).
+        const agentTools = loadChatAgentTools();
+        const tools = chatToolPlan({
+          agentTools,
+          research: withResearch,
+          readerInstalled: !agentTools && (await webReaderAvailable()),
+        });
+        const reader = tools.localReader ? localWebReader : undefined;
         let findings: string | undefined;
         if (withResearch) {
           // A failed search costs the findings, not the reply: answer without
@@ -420,6 +429,7 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
               model: nativeModelId(model) || undefined,
               modelSettings: state.modelSettings,
               intent: "plan",
+              research: tools.agentTools,
               prompt,
               timeoutMs: REPLY_TIMEOUT_MS,
               signal: controller.signal,
@@ -439,9 +449,18 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
         };
         // Who is asking (Settings › Profile), as the engine's own hooks put it for its agents.
         const who = profileBlock(await loadProfile().catch(() => profileSnapshot()));
-        const prompt = { history, message: text, memory, topic, who, instructions: scope.instructions, format };
+        const prompt = {
+          history,
+          message: text,
+          memory,
+          topic,
+          who,
+          instructions: scope.instructions,
+          format,
+          agentTools: tools.agentTools,
+        };
         // A plain reply may search the web itself, on this machine; Research plans its own searches.
-        const webTool = !withResearch && reader !== undefined;
+        const webTool = tools.webTool;
         let said = await ask(
           buildChatPrompt({ ...prompt, findings, tools: webTool ? WEB_TOOL_RULES : undefined }),
           webTool,

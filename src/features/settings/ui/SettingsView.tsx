@@ -307,6 +307,7 @@ import {
   loadCollapsedProjectRailMode,
   loadComposerRunner,
   loadSessionInteractive,
+  loadChatAgentTools,
   loadDiffViewer,
   loadFileTabMode,
   loadFollowUpBehavior,
@@ -330,6 +331,7 @@ import {
   saveCollapsedProjectRailMode,
   saveComposerRunner,
   saveSessionInteractive,
+  saveChatAgentTools,
   saveDiffViewer,
   saveFileTabMode,
   saveFollowUpBehavior,
@@ -996,6 +998,7 @@ function ChatPage() {
   const [formatOnSave, setFormatOnSave] = useState(loadFormatOnSave);
   const [composerRunner, setComposerRunner] = useState(loadComposerRunner);
   const [sessionInteractive, setSessionInteractive] = useState(loadSessionInteractive);
+  const [chatAgentTools, setChatAgentTools] = useState(loadChatAgentTools);
   const [gridArcadeEnabled, setGridArcadeEnabled] = useState(
     loadGridArcadeEnabled,
   );
@@ -1050,6 +1053,11 @@ function ChatPage() {
     setSessionInteractive(next);
   };
 
+  const onChatAgentTools = (next: boolean) => {
+    saveChatAgentTools(next);
+    setChatAgentTools(next);
+  };
+
   const onGridArcadeEnabled = (next: boolean) => {
     saveGridArcadeEnabled(next);
     setGridArcadeEnabled(next);
@@ -1097,6 +1105,30 @@ function ChatPage() {
             on={sessionInteractive}
             onChange={onSessionInteractive}
           />
+        </Row>
+      </Group>
+
+      <Group
+        title="Chat"
+        description="What the Chat window's AI can use to answer."
+      >
+        <Row
+          id="chat-agent-tools"
+          label="Let the agent use its own tools"
+          description="Claude, Codex and Antigravity search the web and read pages themselves to answer, as they do in sessions. Turn this off to have Watchman search on this computer and hand the agent what it found."
+        >
+          <Toggle
+            label="Let the agent use its own tools"
+            on={chatAgentTools}
+            onChange={onChatAgentTools}
+          />
+        </Row>
+        <Row
+          id="chat-incord-tools"
+          label="Use Incord tools"
+          description="Coming soon: the Incord agent's own tools, once it is ready. Until then this stays off and nothing changes."
+        >
+          <Toggle label="Use Incord tools" on={false} onChange={() => undefined} disabled />
         </Row>
       </Group>
 

@@ -409,6 +409,18 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     keywords: "openui buttons choices checklist summary claude codex agent",
   },
   {
+    id: "chat-agent-tools",
+    section: "chat",
+    label: "Let the agent use its own tools",
+    keywords: "chat web search fetch browse internet claude codex antigravity agy cli tools",
+  },
+  {
+    id: "chat-incord-tools",
+    section: "chat",
+    label: "Use Incord tools",
+    keywords: "chat incord agent tools coming soon",
+  },
+  {
     id: "follow-up",
     section: "chat",
     label: "Follow-up behavior",
@@ -815,6 +827,24 @@ export function loadSessionInteractive(): boolean {
 
 export function saveSessionInteractive(value: boolean) {
   writeFlag(SESSION_INTERACTIVE_KEY, value);
+}
+
+const CHAT_AGENT_TOOLS_KEY = "watchman.chatAgentTools";
+
+/**
+ * Chat replies use the CLI agent's own tools (Claude's web search and fetch,
+ * Codex's web search, agy's own) instead of Watchman searching the web on
+ * this machine and pasting what it found. Read per reply by
+ * `chat/ui/ChatPage.tsx` through `chat/model/chatTools.ts` chatToolPlan.
+ */
+export const CHAT_AGENT_TOOLS_DEFAULT = true;
+
+export function loadChatAgentTools(): boolean {
+  return readFlag(CHAT_AGENT_TOOLS_KEY) ?? CHAT_AGENT_TOOLS_DEFAULT;
+}
+
+export function saveChatAgentTools(value: boolean) {
+  writeFlag(CHAT_AGENT_TOOLS_KEY, value);
 }
 
 const NOTES_ENABLED_KEY = "watchman.notesEnabled";

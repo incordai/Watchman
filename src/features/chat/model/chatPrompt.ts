@@ -10,14 +10,23 @@ import type { ChatMessage } from "./chatStore";
 /** How much of the conversation goes back to the model, newest kept first. */
 export const HISTORY_CHARS = 24_000;
 
-const PREAMBLE =
-  "You are a helpful, knowledgeable assistant in the Watchman chat window. " +
-  "Answer the user's latest message directly and conversationally. " +
-  "You cannot run tools or read files here; if something needs them, say so. " +
-  // A bare "imdb.com/calendar" is plain text: only a full link can be opened,
-  // and only a link shows its site's icon (sessions/ui/AgentMarkdown.tsx MarkdownLink).
-  "Write every website or web page you mention as a Markdown link with its full address, " +
-  "like [IMDb release calendar](https://www.imdb.com/calendar/), never as a bare domain.";
+/** What the reply can do for itself: the agent's own web tools (chatTools.ts), or nothing. */
+const NO_TOOLS = "You cannot run tools or read files here; if something needs them, say so. ";
+const OWN_TOOLS =
+  "You can search the web and read web pages with your own tools: use them for anything current, " +
+  "recent or that you are not sure of, instead of answering from memory, and cite the pages you used. ";
+
+function preamble(agentTools: boolean): string {
+  return (
+    "You are a helpful, knowledgeable assistant in the Watchman chat window. " +
+    "Answer the user's latest message directly and conversationally. " +
+    (agentTools ? OWN_TOOLS : NO_TOOLS) +
+    // A bare "imdb.com/calendar" is plain text: only a full link can be opened,
+    // and only a link shows its site's icon (sessions/ui/AgentMarkdown.tsx MarkdownLink).
+    "Write every website or web page you mention as a Markdown link with its full address, " +
+    "like [IMDb release calendar](https://www.imdb.com/calendar/), never as a bare domain."
+  );
+}
 /** How a reply is written when no richer `format` is given. */
 const MARKDOWN_FORMAT = "Use Markdown where it helps (lists, code blocks).";
 
@@ -55,8 +64,10 @@ export function buildChatPrompt(opts: {
   format?: string;
   /** Tools the reply may ask Watchman to use: web search (webTool.ts `WEB_TOOL_RULES`), when on. */
   tools?: string;
+  /** The agent runs with its own web tools (chatTools.ts `agentTools`), so the prompt says it may use them. */
+  agentTools?: boolean;
 }): string {
-  const parts = [PREAMBLE, opts.format?.trim() || MARKDOWN_FORMAT];
+  const parts = [preamble(opts.agentTools === true), opts.format?.trim() || MARKDOWN_FORMAT];
   if (opts.tools?.trim()) parts.push(opts.tools.trim());
   if (opts.who?.trim()) parts.push(opts.who.trim());
   if (opts.instructions?.trim()) {
