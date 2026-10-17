@@ -514,6 +514,19 @@ export async function readBinaryFile(path: string): Promise<Uint8Array> {
   return new Uint8Array(buffer);
 }
 
+/**
+ * Bytes of an image a project's Markdown document shows. `path` is relative to
+ * `root`, and `read_project_image` (`fs.rs`) reads the file only if it resolves
+ * inside `root`, symlinks included. Caller: `sessions/ui/DocumentImage.tsx`.
+ */
+export async function readProjectImage(
+  root: string,
+  path: string,
+): Promise<Uint8Array> {
+  const buffer = await invoke<ArrayBuffer>("read_project_image", { root, path });
+  return new Uint8Array(buffer);
+}
+
 export type GeneratedImageAsset = {
   path: string;
   mimeType: string;

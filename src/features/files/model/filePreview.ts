@@ -18,9 +18,13 @@ const IMAGE_EXTENSIONS = new Set([
  * which offers its own rendered preview alongside the source.
  */
 export function isImagePath(path: string): boolean {
+  return IMAGE_EXTENSIONS.has(extensionOf(path));
+}
+
+/** Lower-cased extension with its dot, or "" when the name has none. */
+function extensionOf(path: string): string {
   const name = basename(path).toLowerCase();
-  const extension = name.includes(".") ? name.slice(name.lastIndexOf(".")) : "";
-  return IMAGE_EXTENSIONS.has(extension);
+  return name.includes(".") ? name.slice(name.lastIndexOf(".")) : "";
 }
 
 /**
@@ -51,6 +55,25 @@ export function sniffImageMime(bytes: Uint8Array): string | null {
     if (brand === "avif" || brand === "avis") return "image/avif";
   }
   return null;
+}
+
+/**
+ * MIME type for an image a Markdown document shows, or null when the bytes
+ * are not one. Raster images are sniffed as in the viewer. SVG has no magic
+ * number, so a `.svg` file must be text that contains an `<svg` element; it is
+ * then shown through an `<img>`, where its scripts and external references
+ * never run. A Git LFS pointer in place of the image matches neither.
+ * Caller: DocumentImage in `features/sessions/ui/DocumentImage.tsx`.
+ */
+export function sniffDocumentImageMime(
+  path: string,
+  bytes: Uint8Array,
+): string | null {
+  const raster = sniffImageMime(bytes);
+  if (raster) return raster;
+  if (extensionOf(path) !== ".svg" || bytes.includes(0)) return null;
+  const text = new TextDecoder().decode(bytes.subarray(0, 64 * 1024));
+  return /<svg[\s>]/i.test(text) ? "image/svg+xml" : null;
 }
 
 /** Byte count for the viewer footer, in the units a file manager would show. */
