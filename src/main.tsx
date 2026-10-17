@@ -19,6 +19,7 @@ import {
 } from "./app/model/appLifecycle";
 import { homeDir } from "./platform/tauri/fs";
 import { setHomeDir } from "./shared/lib/paths";
+import { installNativeContextMenuGuard } from "./shared/lib/nativeContextMenu";
 import { consumeInstalledUpdate } from "./app/model/updateNotice";
 import { initializeProviderBinaryPaths } from "./features/providers/model/providerBinaryPaths";
 import { isWebClient, onSignInRequest, signInRequest, whenSignedIn } from "./platform/web/mode";
@@ -109,6 +110,9 @@ function bootDesktop() {
 
   initAppearance();
   initSounds();
+  // In a browser the page menu is the browser's own, so only the desktop
+  // webview hides it.
+  if (!isWebClient()) installNativeContextMenuGuard();
   // Prime the real home directory before the first render so every `~/` file
   // reference resolves consistently. The IPC call is local and failures remain
   // best-effort, falling back to inference from a session's cwd.
