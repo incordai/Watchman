@@ -33,6 +33,9 @@ function fakeArcade(id: string, pointer: boolean): GridArcade {
     sprites: () => [],
     fade: () => 1,
     stamp: () => {},
+    // Saves come back whole, so a save is still there after taking control.
+    snapshot: () => (controlled ? { id } : null),
+    restore: () => true,
   };
 }
 
@@ -123,5 +126,35 @@ describe("playing the break games by touch", () => {
   it("does not let a finger scroll the page out from under a canvas game", () => {
     play("steerer");
     expect(strip().className).toContain("touch-none");
+  });
+});
+
+describe("the game bar", () => {
+  const saved = (id: string) => localStorage.getItem(`watchman.arcadeSave.${id}`);
+  const keep = (id: string) =>
+    localStorage.setItem(
+      `watchman.arcadeSave.${id}`,
+      JSON.stringify({ version: 1, state: { id }, score: 40, lives: 0, mode: "mid", savedAt: 1 }),
+    );
+
+  afterEach(() => localStorage.clear());
+
+  it("restarts only the game being played: its save goes, the other games keep theirs", () => {
+    keep("steerer");
+    keep("pointer");
+    play("steerer");
+    expect(saved("steerer")).not.toBeNull();
+    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Restart this game"]')!.click());
+    expect(saved("steerer")).toBeNull();
+    expect(saved("pointer")).not.toBeNull();
+  });
+
+  it("shows restart and back as icons on a phone, and as words on a wider screen", () => {
+    play("steerer");
+    for (const name of ["Restart this game", "Back to work"]) {
+      const action = host.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!;
+      expect(action.querySelector("svg")?.getAttribute("class")).toContain("sm:hidden");
+      expect(action.querySelector("span.max-sm\\:hidden")?.textContent).toMatch(/restart|back to work/);
+    }
   });
 });

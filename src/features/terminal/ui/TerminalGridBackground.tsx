@@ -33,6 +33,7 @@ import {
   loadArcadeSave,
   resumeArcadeGame,
 } from "../arcade/arcadeSaves";
+import { ArrowLeft, RotateCcw } from "../../../shared/ui/icons";
 import { CodePuzzle } from "./CodePuzzle";
 
 type SlideInfo = Pick<GridGame, "id" | "label" | "playLabel" | "lives">;
@@ -816,26 +817,35 @@ export function TerminalGridBackground() {
             })}
           </div>
           </div>
+          {/* A phone's bar has no room for words: the two actions are icons there, with their names kept for screen readers. */}
           <div className="flex justify-end gap-1.5">
             <button
               type="button"
               tabIndex={-1}
               onMouseDown={(event) => event.preventDefault()}
               onClick={restart}
+              aria-label="Restart this game"
               title="Drop this game's save and start over"
-              className="pointer-events-auto cursor-pointer border border-content/20 bg-background-base/70 px-2 py-1 text-content/70 hover:border-content/40 hover:text-content"
+              className="pointer-events-auto flex cursor-pointer items-center border border-content/20 bg-background-base/70 px-2 py-1 text-content/70 hover:border-content/40 hover:text-content max-sm:p-2"
             >
-              <span className="text-content/35">[</span> restart{" "}
-              <span className="text-content/35">]</span>
+              <RotateCcw aria-hidden className="size-4 sm:hidden" />
+              <span className="max-sm:hidden">
+                <span className="text-content/35">[</span> restart{" "}
+                <span className="text-content/35">]</span>
+              </span>
             </button>
             <button
               type="button"
               tabIndex={-1}
               onClick={releaseControl}
-              className="pointer-events-auto cursor-pointer border border-content/20 bg-background-base/70 px-2 py-1 text-content/70 hover:border-content/40 hover:text-content"
+              aria-label="Back to work"
+              className="pointer-events-auto flex cursor-pointer items-center border border-content/20 bg-background-base/70 px-2 py-1 text-content/70 hover:border-content/40 hover:text-content max-sm:p-2"
             >
-              <span className="text-content/35">[</span> back to work{" "}
-              <span className="text-content/35">]</span>
+              <ArrowLeft aria-hidden className="size-4 sm:hidden" />
+              <span className="max-sm:hidden">
+                <span className="text-content/35">[</span> back to work{" "}
+                <span className="text-content/35">]</span>
+              </span>
             </button>
           </div>
         </div>
