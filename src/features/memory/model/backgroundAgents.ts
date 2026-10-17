@@ -36,6 +36,12 @@ export interface JobsSettings {
   max_calls: number;
   /** Seconds between cycles; 0 lets the engine pace itself. */
   interval_secs: number;
+  /**
+   * Model calls the job may spend in any rolling hour, across cycles: what
+   * keeps a short interval from running hundreds of sessions an hour. Null
+   * from an engine without the cap, which is then sent nothing for it.
+   */
+  max_calls_per_hour: number | null;
   /** Every other field the engine sent, returned untouched on save. */
   extra: Record<string, unknown>;
 }
@@ -67,6 +73,7 @@ const JOB_FIELDS = [
   "service_model",
   "max_calls",
   "interval_secs",
+  "max_calls_per_hour",
 ] as const;
 
 const JOB_STATES = ["off", "never", "ok", "failing"] as const;
@@ -120,6 +127,7 @@ export function parseJobs(body: unknown): JobsState {
       service_model: str(s.service_model),
       max_calls: num(s.max_calls, 5),
       interval_secs: num(s.interval_secs, 0),
+      max_calls_per_hour: optNum(s.max_calls_per_hour),
       extra: without(s, JOB_FIELDS),
     },
     locks,
@@ -128,12 +136,14 @@ export function parseJobs(body: unknown): JobsState {
 }
 
 export function jobsBody(settings: JobsSettings): Record<string, unknown> {
-  const { extra, ...known } = settings;
+  const { extra, max_calls_per_hour, ...known } = settings;
   return {
     ...extra,
     ...known,
     // The engine stores an absent hosted model as null, not "".
     service_model: known.service_model || null,
+    // An engine without the hourly cap is sent nothing it would not keep.
+    ...(max_calls_per_hour === null ? {} : { max_calls_per_hour }),
   };
 }
 

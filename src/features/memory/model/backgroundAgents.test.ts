@@ -73,6 +73,24 @@ describe("background jobs settings", () => {
     expect(body).toEqual({ ...jobsResponse.settings, max_calls: 9 });
   });
 
+  it("reads and saves the hourly call cap, and sends none to an engine without it", () => {
+    expect(parseJobs(jobsResponse).settings.max_calls_per_hour).toBeNull();
+    expect(jobsBody(parseJobs(jobsResponse).settings)).not.toHaveProperty("max_calls_per_hour");
+
+    const capped = {
+      env_locks: { ...jobsResponse.env_locks, max_calls_per_hour: true },
+      settings: { ...jobsResponse.settings, max_calls_per_hour: 30 },
+    };
+    const { settings, locks } = parseJobs(capped);
+    expect(settings.max_calls_per_hour).toBe(30);
+    expect(settings.extra).not.toHaveProperty("max_calls_per_hour");
+    expect(locks.max_calls_per_hour).toBe(true);
+    expect(jobsBody({ ...settings, max_calls_per_hour: 12 })).toEqual({
+      ...capped.settings,
+      max_calls_per_hour: 12,
+    });
+  });
+
   it("reads how the title job has been doing, and claims nothing when the engine does not say", () => {
     expect(parseJobs(jobsResponse).status).toBeNull();
     const { status } = parseJobs({

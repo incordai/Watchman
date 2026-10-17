@@ -42,6 +42,9 @@ interface Draft {
 /** The card's trigger line for the title job (`AutomationsView.tsx` list rows). */
 export const JOBS_TRIGGER = "Between sessions";
 
+/** The highest hourly cap the engine keeps (`settings.rs` MAX_JOBS_CALLS_PER_HOUR). */
+const MAX_CALLS_PER_HOUR = 600;
+
 const when = (ms: number | null) => (ms ? new Date(ms).toLocaleString() : "never");
 
 /** What the engine recorded about the job's runs, or nothing from an engine that does not say. */
@@ -287,6 +290,21 @@ export function BackgroundJobsPanel({
             onChange={(interval_secs) => patchSettings({ interval_secs })}
           />
         </Row>
+        {settings.max_calls_per_hour !== null ? (
+          <Row
+            label="Model calls per hour"
+            hint="At most this many in any hour, however short the interval."
+          >
+            <NumberField
+              label="Model calls per hour"
+              value={settings.max_calls_per_hour}
+              min={1}
+              max={MAX_CALLS_PER_HOUR}
+              disabled={locks.max_calls_per_hour}
+              onChange={(max_calls_per_hour) => patchSettings({ max_calls_per_hour })}
+            />
+          </Row>
+        ) : null}
       </Section>
 
       {lockedNote.length ? (
