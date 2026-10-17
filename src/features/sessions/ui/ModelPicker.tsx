@@ -50,7 +50,12 @@ import {
   getHarnessAvailabilitySnapshot,
 } from "../../../integrations/harness/core/availability";
 import { refreshHarnessCatalogs } from "../../../integrations/harness/core/registry";
-import { HARNESSES, HARNESS_TITLE, type HarnessId } from "../model/session";
+import {
+  HARNESSES,
+  HARNESS_TITLE,
+  selectableHarnesses,
+  type HarnessId,
+} from "../model/session";
 import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll";
 import { LAYER } from "../../../shared/lib/layers";
 import { HarnessIcon } from "./HarnessIcon";
@@ -396,9 +401,8 @@ export function ModelPicker({
     void availabilityVersion;
     void visibilityVersion;
     void projectVersion;
-    return HARNESSES.filter(
+    return selectableHarnesses(allowedHarnesses).filter(
       (id) =>
-        (!allowedHarnesses || allowedHarnesses.includes(id)) &&
         !isProviderHidden(project, id) &&
         showProviderInModelPicker(
           id,

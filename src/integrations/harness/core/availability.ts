@@ -35,7 +35,7 @@ export {
  * We only ever check whether the binary exists, never whether it is
  * authenticated, so the hint must not blame a login.
  */
-const CLI: Record<HarnessId, { name: string; install?: string }> = {
+const CLI: Record<Exclude<HarnessId, "local">, { name: string; install?: string }> = {
   claude: { name: "Claude Code CLI" },
   codex: { name: "Codex CLI" },
   incode: { name: "Incord Code CLI (incode)" },
@@ -67,6 +67,9 @@ let inflight: Promise<void> | null = null;
 const PROBE_TTL_MS = 30_000;
 
 export function harnessUnavailableHint(id: HarnessId): string {
+  if (id === "local") {
+    return "Incord Mini isn't ready: the memory engine on this PC has no local model to run. Start Incord Memory, or update it.";
+  }
   const { name, install } = CLI[id];
   const how = install ? ` (\`${install}\`)` : "";
   return `${name} not found${how}. Install it, or restart Watchman if it is already installed.`;

@@ -9,6 +9,11 @@ import type { ChatMessage } from "./chatStore";
 
 /** How much of the conversation goes back to the model, newest kept first. */
 export const HISTORY_CHARS = 24_000;
+/**
+ * The same for Incord Mini, whose whole prompt must fit 4,096 tokens
+ * (the engine's local model limit): about a quarter of that for the conversation.
+ */
+export const LOCAL_HISTORY_CHARS = 4_000;
 
 /** What the reply can do for itself: the agent's own web tools (chatTools.ts), or nothing. */
 const NO_TOOLS = "You cannot run tools or read files here; if something needs them, say so. ";
@@ -66,6 +71,8 @@ export function buildChatPrompt(opts: {
   tools?: string;
   /** The agent runs with its own web tools (chatTools.ts `agentTools`), so the prompt says it may use them. */
   agentTools?: boolean;
+  /** How much of the conversation to send back; HISTORY_CHARS unless the model's prompt is small. */
+  historyChars?: number;
 }): string {
   const parts = [preamble(opts.agentTools === true), opts.format?.trim() || MARKDOWN_FORMAT];
   if (opts.tools?.trim()) parts.push(opts.tools.trim());
@@ -82,7 +89,7 @@ export function buildChatPrompt(opts: {
         opts.memory.join("\n"),
     );
   }
-  const history = recentHistory(opts.history);
+  const history = recentHistory(opts.history, opts.historyChars);
   if (history.length) {
     parts.push(
       "The conversation so far:\n" +

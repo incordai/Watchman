@@ -1,0 +1,105 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { runHarnessTextPrompt } from "../../core/registry";
+import type { HarnessEvent } from "../../core/types";
+import { localAdapter, ensureLocalRegistered } from "./localAdapter";
+import { localModelAvailable, runLocalTextPrompt } from "./localText";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+/** The engine answering `body` with `status`, recording what it was asked. */
+function engineAnswering(status: number, body: unknown) {
+  const asked: { url: string; init?: RequestInit }[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      asked.push({ url, init });
+      return new Response(typeof body === "string" ? body : JSON.stringify(body), { status });
+    }),
+  );
+  return asked;
+}
+
+/** A chat completion as `POST /v1/memory/llm/chat/completions` answers it. */
+const completion = (content: string) => ({
+  id: "chatcmpl-1",
+  object: "chat.completion",
+  model: "incord-mini",
+  choices: [{ index: 0, message: { role: "assistant", content }, finish_reason: "stop" }],
+  usage: { prompt_tokens: 12, completion_tokens: 3, total_tokens: 15 },
+});
+
+describe("whether Incord Mini can answer", () => {
+  it("is offered when the engine says its model is available", async () => {
+    const asked = engineAnswering(200, { available: true, model: "incord-mini", built: true, loaded: false });
+    expect(await localModelAvailable()).toBe(true);
+    expect(asked[0]!.url).toMatch(/\/v1\/memory\/llm\/status$/);
+  });
+
+  it("is not offered when the engine has no model, or no such route", async () => {
+    engineAnswering(200, { available: false });
+    expect(await localModelAvailable()).toBe(false);
+    engineAnswering(404, "not found");
+    expect(await localModelAvailable()).toBe(false);
+  });
+
+  it("is not offered when the engine is not running", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("Failed to fetch"))));
+    expect(await localModelAvailable()).toBe(false);
+  });
+});
+
+describe("a reply from Incord Mini", () => {
+  it("sends the prompt as one user message to the engine and shows the reply", async () => {
+    const asked = engineAnswering(200, completion("Paris."));
+    const events: HarnessEvent[] = [];
+    const reply = await runLocalTextPrompt({
+      cwd: "",
+      prompt: "Capital of France?",
+      onEvent: (event) => events.push(event),
+    });
+    expect(reply).toBe("Paris.");
+    expect(events).toEqual([{ type: "message.delta", text: "Paris." }]);
+    expect(asked[0]!.url).toMatch(/\/v1\/memory\/llm\/chat\/completions$/);
+    expect(asked[0]!.init?.method).toBe("POST");
+    const body = JSON.parse(String(asked[0]!.init?.body));
+    expect(body.model).toBe("incord-mini");
+    expect(body.messages).toEqual([{ role: "user", content: "Capital of France?" }]);
+    expect(body.tools).toBeUndefined();
+  });
+
+  it("says why when the engine refuses, in the engine's own words", async () => {
+    engineAnswering(413, {
+      error: {
+        message: "prompt is 5120 tokens; the local model takes at most 4096",
+        type: "invalid_request_error",
+        code: "context_length_exceeded",
+      },
+    });
+    await expect(runLocalTextPrompt({ cwd: "", prompt: "x" })).rejects.toThrow(
+      "The local model couldn't answer (413): prompt is 5120 tokens; the local model takes at most 4096",
+    );
+  });
+
+  it("says to update when the engine predates the chat route", async () => {
+    engineAnswering(404, "");
+    await expect(runLocalTextPrompt({ cwd: "", prompt: "x" })).rejects.toThrow("too old to chat with Incord Mini");
+  });
+
+  it("never shows an empty answer as a reply", async () => {
+    engineAnswering(200, completion("   "));
+    await expect(runLocalTextPrompt({ cwd: "", prompt: "x" })).rejects.toThrow("answered with nothing");
+  });
+
+  it("answers through the harness registry, as the Chat window asks for it", async () => {
+    ensureLocalRegistered();
+    engineAnswering(200, completion("Four."));
+    const reply = await runHarnessTextPrompt({ harness: "local", cwd: "", prompt: "2 + 2?" });
+    expect(reply).toBe("Four.");
+  });
+
+  it("refuses a coding turn rather than dropping it", async () => {
+    await expect(localAdapter.sendTurn({} as never)).rejects.toThrow("Chat window only");
+  });
+});

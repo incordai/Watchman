@@ -1,5 +1,5 @@
 import type { HarnessId } from "./session";
-import { HARNESSES } from "./session";
+import { CHAT_ONLY_HARNESSES, HARNESSES } from "./session";
 import { loadProjectProviderSettings } from "./projectProviders";
 import {
   hasProbedHarnessAvailability,
@@ -187,6 +187,13 @@ export const MODELS: AgentModel[] = [
     name: "Gemini 3.8 Flash (High)",
     nativeId: "gemini-3.8-flash-high",
   },
+  {
+    // The memory engine's own model, Chat window only (providers/local/localText.ts).
+    id: "local:incord-mini",
+    harness: "local",
+    name: "Incord Mini 2B",
+    nativeId: "incord-mini",
+  },
 ];
 
 export const DEFAULT_MODEL_ID: Record<HarnessId, string> = {
@@ -204,6 +211,7 @@ export const DEFAULT_MODEL_ID: Record<HarnessId, string> = {
   fx: "fx:zai/glm-5.2-fast",
   hermes: "hermes:default",
   antigravity: "antigravity:gemini-3.8-flash-high",
+  local: "local:incord-mini",
 };
 
 const FAVORITES_KEY = "watchman.favoriteModels";
@@ -234,6 +242,8 @@ const HARNESS_ORDER: HarnessId[] = [
   "fx",
   "hermes",
   "antigravity",
+  // Chat-only (session.ts CHAT_ONLY_HARNESSES), listed so `findModel` knows its model.
+  "local",
 ];
 
 const EMPTY_MODELS: AgentModel[] = [];
@@ -749,7 +759,8 @@ export function showProviderInModelPicker(
 export function modelPickerTabs(
   available: (id: HarnessId) => boolean,
 ): ModelPickerTab[] {
-  return ["favorites", ...HARNESSES.filter(available)];
+  // A chat-only provider is a tab only where `available` admits it (the Chat window's picker).
+  return ["favorites", ...HARNESSES.filter(available), ...CHAT_ONLY_HARNESSES.filter(available)];
 }
 
 export function coerceModelPickerTab(

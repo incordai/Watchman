@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { newSession, type HarnessId } from "./session";
+import { newSession, selectableHarnesses, type HarnessId } from "./session";
+import { CHAT_HARNESSES } from "../../chat/model/chatStore";
 import {
   MODELS,
   coerceModelPickerTab,
   defaultModelId,
   defaultSessionChoice,
   encodeModelLaunchId,
+  findModel,
   firstEnabledHarness,
   hasLiveCatalog,
   isPickerProviderVisible,
@@ -345,6 +347,23 @@ describe("model picker tabs", () => {
     expect(coerceModelPickerTab("pi", available)).toBe("favorites");
     expect(coerceModelPickerTab("cursor", available)).toBe("cursor");
     expect(coerceModelPickerTab("favorites", available)).toBe("favorites");
+  });
+
+  it("keeps Incord Mini's tab where the Chat window offers it, and nowhere else", () => {
+    const chat = selectableHarnesses(CHAT_HARNESSES);
+    const inChat = (id: HarnessId) => chat.includes(id);
+    expect(chat).toEqual(["claude", "codex", "antigravity", "local"]);
+    expect(coerceModelPickerTab("local", inChat)).toBe("local");
+    expect(stepModelPickerTab("antigravity", 1, inChat)).toBe("local");
+    // A session's picker has no allow-list: every session provider, never the local model.
+    expect(selectableHarnesses()).not.toContain("local");
+    expect(coerceModelPickerTab("local", (id) => selectableHarnesses().includes(id))).toBe("favorites");
+    expect(selectableHarnesses(["claude", "local"])).toEqual(["claude", "local"]);
+  });
+
+  it("knows Incord Mini's model by its id", () => {
+    expect(findModel("local:incord-mini")).toMatchObject({ harness: "local", nativeId: "incord-mini" });
+    expect(resolveModel("local").id).toBe("local:incord-mini");
   });
 });
 

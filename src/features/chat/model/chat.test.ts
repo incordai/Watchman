@@ -98,6 +98,8 @@ describe("chat workspaces and chats", () => {
     expect(normalizeState({ harness: "cursor" }).harness).toBe("claude");
     // A coding harness, not a model provider: chat falls back to Claude.
     expect(normalizeState({ harness: "incode" }).harness).toBe("claude");
+    // Incord Mini on this PC is a chat provider, kept across restarts.
+    expect(normalizeState({ harness: "local" }).harness).toBe("local");
   });
 
   it("titles from the first line, trimmed for the sidebar", () => {

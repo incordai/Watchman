@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildChatPrompt } from "./chatPrompt";
+import { buildChatPrompt, LOCAL_HISTORY_CHARS } from "./chatPrompt";
 import { chatToolPlan } from "./chatTools";
 
 describe("what the chat prompt tells the agent it can do", () => {
@@ -15,6 +15,22 @@ describe("what the chat prompt tells the agent it can do", () => {
     const prompt = buildChatPrompt(base);
     expect(prompt).toContain("You cannot run tools");
     expect(prompt).not.toContain("with your own tools");
+  });
+
+  it("sends Incord Mini only the latest turns that fit its small prompt", () => {
+    const turn = (i: number) => ({
+      id: `m${i}`,
+      role: i % 2 ? ("assistant" as const) : ("user" as const),
+      text: `turn ${i} ${"x".repeat(990)}`,
+      at: i,
+    });
+    const history = Array.from({ length: 12 }, (_, i) => turn(i));
+    const local = buildChatPrompt({ ...base, history, historyChars: LOCAL_HISTORY_CHARS });
+    const full = buildChatPrompt({ ...base, history });
+    expect(local).toContain("turn 11 ");
+    expect(local).not.toContain("turn 4 ");
+    expect(full).toContain("turn 0 ");
+    expect(local.length).toBeLessThan(LOCAL_HISTORY_CHARS + 2_000);
   });
 });
 
@@ -45,6 +61,17 @@ describe("who looks things up for a chat reply", () => {
       webTool: false,
       agentTools: false,
     });
+  });
+
+  it("gives Incord Mini no tools and no searches, whatever else is on", () => {
+    expect(chatToolPlan({ agentTools: true, research: false, readerInstalled: true, toolless: true })).toEqual({
+      localReader: false,
+      webTool: false,
+      agentTools: false,
+    });
+    expect(chatToolPlan({ agentTools: false, research: false, readerInstalled: true, toolless: true }).webTool).toBe(
+      false,
+    );
   });
 
   it("has nothing to search with when the agent's tools are off and no reader is installed", () => {

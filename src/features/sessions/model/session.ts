@@ -26,7 +26,17 @@ export type HarnessId =
   | "omp"
   | "fx"
   | "hermes"
-  | "antigravity";
+  | "antigravity"
+  | "local";
+
+/**
+ * Providers that only answer one-shot chat replies, never a coding session:
+ * the memory engine's own model on this PC (`providers/local/localText.ts`).
+ * Kept out of `HARNESSES`, which every session, settings and CLI list walks;
+ * a model picker offers one only where its page asks for it by name
+ * (`ModelPicker.tsx` pickerHarnesses, the Chat window's `CHAT_HARNESSES`).
+ */
+export const CHAT_ONLY_HARNESSES: readonly HarnessId[] = ["local"];
 
 export const HARNESSES: HarnessId[] = [
   "claude",
@@ -41,6 +51,16 @@ export const HARNESSES: HarnessId[] = [
   "hermes",
   "antigravity",
 ];
+
+/**
+ * The providers a model picker may offer: every session provider, narrowed to
+ * `allowed` when a page limits them, and a chat-only one only when `allowed`
+ * names it. Used by `ModelPicker.tsx` pickerHarnesses.
+ */
+export function selectableHarnesses(allowed?: readonly HarnessId[]): HarnessId[] {
+  if (!allowed) return HARNESSES;
+  return [...HARNESSES, ...CHAT_ONLY_HARNESSES].filter((id) => allowed.includes(id));
+}
 
 export type BlockRole =
   | "user"
@@ -566,6 +586,7 @@ export const HARNESS_LABEL: Record<HarnessId, string> = {
   fx: "fx",
   hermes: "hermes",
   antigravity: "antigravity",
+  local: "local",
 };
 
 export const HARNESS_TITLE: Record<HarnessId, string> = {
@@ -580,6 +601,7 @@ export const HARNESS_TITLE: Record<HarnessId, string> = {
   fx: "fx",
   hermes: "Hermes Agent",
   antigravity: "Antigravity",
+  local: "On this PC",
 };
 
 /** fx ACP rejects attachment prompt blocks. */

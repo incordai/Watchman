@@ -1,0 +1,39 @@
+import { runLocalTextPrompt } from "./localText";
+import { registerHarness, type HarnessAdapter } from "../../core/registry";
+
+/*
+ * Incord Mini on this PC, for the Chat window's one-shot replies only
+ * (`chat/ui/ChatPage.tsx` → `runHarnessTextPrompt` → `runTextPrompt`). It has
+ * no sessions: nothing lists it as a session provider (it is not in
+ * `HARNESSES`), and a turn sent to it anyway is refused rather than dropped.
+ * Registered with the rest by `core/register.ts`.
+ */
+
+const CHAT_ONLY = "Incord Mini answers in the Chat window only; pick Claude, Codex or agy for a session.";
+
+const refuse = async (): Promise<void> => {
+  throw new Error(CHAT_ONLY);
+};
+const nothing = async (): Promise<void> => {};
+
+export const localAdapter: HarnessAdapter = {
+  id: "local",
+  live: true,
+  canSteer: false,
+  sendTurn: refuse,
+  steerTurn: refuse,
+  cancelTurn: nothing,
+  respondApproval: () => {},
+  stopSession: nothing,
+  forgetSession: nothing,
+  bindSession: () => {},
+  runTextPrompt: runLocalTextPrompt,
+};
+
+let registered = false;
+
+export function ensureLocalRegistered(): void {
+  if (registered) return;
+  registerHarness(localAdapter);
+  registered = true;
+}

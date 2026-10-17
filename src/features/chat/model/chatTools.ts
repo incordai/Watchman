@@ -28,7 +28,13 @@ export function chatToolPlan(input: {
   research: boolean;
   /** This machine has a working web reader. */
   readerInstalled: boolean;
+  /**
+   * The answering model has no tools and too small a prompt for search results:
+   * Incord Mini on this PC (`harness/providers/local/localText.ts`).
+   */
+  toolless?: boolean;
 }): ChatToolPlan {
+  if (input.toolless) return { localReader: false, webTool: false, agentTools: false };
   const localReader = !input.agentTools && input.readerInstalled;
   return {
     localReader,

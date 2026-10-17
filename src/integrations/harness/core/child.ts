@@ -345,13 +345,17 @@ async function resolveHarnessBinary(
     binaryPath === undefined
       ? runtimeProviderBinaryPath(provider)
       : binaryPath?.trim();
+  if (provider === "local") {
+    // The memory engine runs the local model; there is no CLI to find (providers/local/localText.ts).
+    throw new Error("Incord Mini runs inside the memory engine and has no binary");
+  }
   if (configuredPath) {
     return invoke("harness_resolve_configured", {
       provider,
       binaryPath: configuredPath,
     });
   }
-  const command: Record<ConfigurableBinaryProvider, string> = {
+  const command: Record<Exclude<ConfigurableBinaryProvider, "local">, string> = {
     claude: "harness_resolve_claude",
     codex: "harness_resolve_codex",
     incode: "harness_resolve_incode",

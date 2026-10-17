@@ -45,8 +45,10 @@ export type Workspace = { id: string; name: string; createdAt: number };
  * The model providers a chat can answer with, each run one-shot (`-p`-style),
  * apart from any coding session. Claude first: it is the default. Coding
  * harnesses built on these (Incord Code) belong to projects, not to chat.
+ * `local` is Incord Mini on this PC, which answers chat and nothing else
+ * (`sessions/model/session.ts` CHAT_ONLY_HARNESSES).
  */
-export const CHAT_HARNESSES = ["claude", "codex", "antigravity"] as const;
+export const CHAT_HARNESSES = ["claude", "codex", "antigravity", "local"] as const;
 export type ChatHarness = (typeof CHAT_HARNESSES)[number];
 
 export const isChatHarness = (value: unknown): value is ChatHarness =>

@@ -24,6 +24,8 @@ export const HARNESS_ICONS: Record<HarnessId, string> = {
   fx,
   hermes,
   antigravity,
+  // Incord Mini is Incord's own model, so it wears Incord's mark.
+  local: incode,
 };
 
 /** White marks that must follow `currentColor` so they stay visible in light mode. */

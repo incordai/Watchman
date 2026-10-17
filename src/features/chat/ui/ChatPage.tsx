@@ -21,7 +21,8 @@ import {
   saveTurns,
   type MemoryChat,
 } from "../model/chatMemory";
-import { buildChatPrompt, recentHistory } from "../model/chatPrompt";
+import { buildChatPrompt, LOCAL_HISTORY_CHARS, recentHistory } from "../model/chatPrompt";
+import { localModelAvailable } from "../../../integrations/harness/providers/local/localText";
 import { chatToolPlan } from "../model/chatTools";
 import { loadChatAgentTools } from "../../settings/model/settings";
 import { chatTopicMemory } from "../model/chatTopics";
@@ -194,9 +195,21 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
       live = false;
     };
   }, []);
+  // Incord Mini is the memory engine's model: offered when the engine says it can run it.
+  const [localFound, setLocalFound] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void localModelAvailable().then((found) => {
+      if (live) setLocalFound(found);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
   const harnessAvailable = useCallback(
-    (id: HarnessId) => (id === "antigravity" ? agyFound : isHarnessAvailable(id)),
-    [agyFound],
+    (id: HarnessId) =>
+      id === "antigravity" ? agyFound : id === "local" ? localFound : isHarnessAvailable(id),
+    [agyFound, localFound],
   );
   const pickModel = (next: HarnessId, nextModel: string) => {
     if (!isChatHarness(next)) return;
@@ -330,8 +343,14 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
     // Research is the Chat window's own (its + menu); interactive replies are
     // every chat's, the Chat window's and each agent's, company's and
     // department's alike. Fixed for this reply.
-    const withResearch = researchOn && scope.chatWindow;
-    const format = interactiveOn ? INTERACTIVE_FORMAT : undefined;
+    // Incord Mini has no web access and a 4,096-token prompt: no Research, no
+    // interactive pieces (their rules alone would fill it), a short history.
+    const local = harness === "local";
+    if (local && researchOn && scope.chatWindow) {
+      setNotice("Incord Mini answers from what it knows: Research needs Claude, Codex or agy.");
+    }
+    const withResearch = researchOn && scope.chatWindow && !local;
+    const format = interactiveOn && !local ? INTERACTIVE_FORMAT : undefined;
     abort.current = controller;
     setBusy(true);
     setLive({ id: reply.id, text: "" });
@@ -382,7 +401,8 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
         const tools = chatToolPlan({
           agentTools,
           research: withResearch,
-          readerInstalled: !agentTools && (await webReaderAvailable()),
+          readerInstalled: !agentTools && !local && (await webReaderAvailable()),
+          toolless: local,
         });
         const reader = tools.localReader ? localWebReader : undefined;
         let findings: string | undefined;
@@ -458,6 +478,7 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
           instructions: scope.instructions,
           format,
           agentTools: tools.agentTools,
+          historyChars: local ? LOCAL_HISTORY_CHARS : undefined,
         };
         // A plain reply may search the web itself, on this machine; Research plans its own searches.
         const webTool = tools.webTool;
