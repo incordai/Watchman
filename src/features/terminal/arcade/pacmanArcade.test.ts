@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HARNESSES } from "../../sessions/model/session";
 import type { ArcadeSprite } from "./gridArcade";
-import { createPacmanArcade } from "./pacmanArcade";
+import { createPacmanArcade, PAC_TINTS } from "./pacmanArcade";
 
 /** Roughly what a normal window gives us: 6px cells, a 192px-tall band. */
 const COLS = 172;
@@ -454,5 +454,223 @@ describe("player control", () => {
     arcade.releaseControl();
     expect(arcade.controlled()).toBe(false);
     expect(arcade.score()).toBe(0);
+  });
+});
+
+/** What a pac-man save holds, as far as these tests look into it. */
+type Save = {
+  v: number;
+  cols: number;
+  rows: number;
+  walls: string;
+  pellets: string;
+  score: number;
+  lives: number;
+  status: string;
+  frightLeft: number;
+  pac: { tx: number; ty: number; dx: number; dy: number; progress: number };
+  ghosts: { mascot: string; state: string; tx: number }[];
+};
+
+/** A save as it comes back out of localStorage: through JSON and back. */
+function saveOf(arcade: Arcade): Save | null {
+  const state = arcade.snapshot!();
+  return state == null ? null : (JSON.parse(JSON.stringify(state)) as Save);
+}
+
+const dotsLeft = (save: Save) => [...save.pellets].filter((cell) => cell !== "0").length;
+
+/** Where everyone stands and faces, leaving out the fades and the chewing. */
+const placings = (arcade: Arcade) =>
+  arcade.sprites().map((sprite) => [sprite.kind, sprite.mascot, sprite.cx, sprite.cy, sprite.dx, sprite.dy]);
+
+/** A player's game a second or so in: steered, turned, and some pellets down. */
+function played() {
+  const arcade = createPacmanArcade();
+  arcade.resize(COLS, ROWS);
+  arcade.takeControl();
+  const heading = startMoving(arcade);
+  expect(heading).not.toBeNull();
+  for (let i = 0; i < 15; i++) arcade.step(FRAME_MS);
+  // A turn queued off the main road, which may still be waiting when saved.
+  arcade.steer(heading!.y, heading!.x);
+  for (let i = 0; i < 10; i++) arcade.step(FRAME_MS);
+  return arcade;
+}
+
+function resumed(state: unknown, cols = COLS, rows = ROWS) {
+  const arcade = createPacmanArcade();
+  arcade.resize(cols, rows);
+  arcade.takeControl();
+  return { arcade, resumed: arcade.restore!(state) };
+}
+
+describe("saved games", () => {
+  it("carries a saved game on in a new arcade, as it was", () => {
+    const first = played();
+    const saved = saveOf(first)!;
+    expect(saved).not.toBeNull();
+    expect(saved.score).toBeGreaterThan(0);
+    // A frightened mascot wanders at random, which two arcades can't share.
+    expect(saved.frightLeft).toBe(0);
+
+    const { arcade: next, resumed: ok } = resumed(saved);
+    expect(ok).toBe(true);
+    expect(next.score()).toBe(first.score());
+    expect(next.lives()).toBe(first.lives());
+    const back = saveOf(next)!;
+    expect(dotsLeft(back)).toBe(dotsLeft(saved));
+    expect(back.pellets).toBe(saved.pellets);
+    expect(back.walls).toBe(saved.walls);
+    expect(back.pac).toEqual(saved.pac);
+    expect(back.ghosts).toEqual(saved.ghosts);
+    expect(back).toEqual(saved);
+    expect(placings(next)).toEqual(placings(first));
+
+    // Played on side by side, the two go exactly the same way.
+    for (let i = 0; i < 45; i++) {
+      if (i === 20) for (const arcade of [first, next]) arcade.steer(-saved.pac.dx, -saved.pac.dy);
+      first.step(FRAME_MS);
+      next.step(FRAME_MS);
+    }
+    expect(next.score()).toBe(first.score());
+    expect(placings(next)).toEqual(placings(first));
+    expect(saveOf(next)).toEqual(saveOf(first));
+
+    // The same board lit up, energizers aside: their breathing restarts on resume.
+    const lit = (arcade: Arcade) => {
+      const stamp = new Float32Array(COLS * ROWS);
+      const tints = new Uint8Array(COLS * ROWS);
+      arcade.stamp(stamp, COLS, ROWS, tints);
+      return { stamp, tints };
+    };
+    const a = lit(first);
+    const b = lit(next);
+    for (let i = 0; i < a.stamp.length; i++) {
+      if (a.tints[i] === PAC_TINTS.energizer || b.tints[i] === PAC_TINTS.energizer) continue;
+      expect(b.stamp[i]).toBe(a.stamp[i]);
+    }
+  });
+
+  it("goes back to the idle brain when let go after a resume", () => {
+    const saved = saveOf(played())!;
+    const { arcade } = resumed(saved);
+    expect(arcade.score()).toBe(saved.score);
+
+    arcade.releaseControl();
+    expect(arcade.controlled()).toBe(false);
+    expect(arcade.score()).toBe(0);
+    expect(arcade.lives()).toBe(3);
+    expect(arcade.snapshot!()).toBeNull();
+    for (let i = 0; i < 300; i++) arcade.step(FRAME_MS);
+    // Nobody steering, and pac-man still clears pellets on his own.
+    expect(arcade.score()).toBeGreaterThan(0);
+  });
+
+  it("keeps nothing while idle", () => {
+    const arcade = createPacmanArcade();
+    expect(arcade.snapshot!()).toBeNull();
+    arcade.resize(COLS, ROWS);
+    arcade.step(FRAME_MS);
+    expect(arcade.snapshot!()).toBeNull();
+  });
+
+  it("keeps nothing once the game is over", () => {
+    const arcade = createPacmanArcade();
+    arcade.resize(COLS, ROWS);
+    arcade.takeControl();
+    // Standing still, he is caught three times over.
+    for (let t = 0; t < 600_000 && !arcade.gameOver(); t += FRAME_MS) arcade.step(FRAME_MS);
+    expect(arcade.gameOver()).toBe(true);
+    expect(arcade.lives()).toBe(0);
+    expect(arcade.snapshot!()).toBeNull();
+  });
+
+  it("will not resume while idle", () => {
+    const saved = saveOf(played())!;
+    const arcade = createPacmanArcade();
+    arcade.resize(COLS, ROWS);
+    expect(arcade.restore!(saved)).toBe(false);
+    expect(arcade.controlled()).toBe(false);
+  });
+
+  it("turns away garbage and leaves the fresh game as dealt", () => {
+    for (const state of [null, undefined, 42, "save", [], {}, { v: 1 }, [1, 2, 3]]) {
+      const { arcade, resumed: ok } = resumed(state);
+      expect(ok).toBe(false);
+      expect(arcade.score()).toBe(0);
+      expect(arcade.lives()).toBe(3);
+    }
+  });
+
+  it("turns away a save from another version", () => {
+    const saved = saveOf(played())!;
+    for (const v of [0, 2, "1", null]) {
+      const { arcade, resumed: ok } = resumed({ ...saved, v });
+      expect(ok).toBe(false);
+      expect(arcade.score()).toBe(0);
+    }
+  });
+
+  it("turns away a maze this pane doesn't carve", () => {
+    const saved = saveOf(played())!;
+    const { arcade, resumed: ok } = resumed(saved, COLS - 40, ROWS + 12);
+    expect(ok).toBe(false);
+    expect(arcade.score()).toBe(0);
+  });
+
+  it("turns away a save with any field out of line", () => {
+    const saved = saveOf(played())!;
+    const at = (x: number, y: number) => y * saved.cols + x;
+    const wallInside = [...saved.walls].findIndex(
+      (cell, i) => cell === "1" && i % saved.cols > 0 && i % saved.cols < saved.cols - 1 && i > saved.cols,
+    );
+    const withCell = (text: string, index: number, value: string) =>
+      text.slice(0, index) + value + text.slice(index + 1);
+    const ghost = saved.ghosts[0]!;
+    const broken: Record<string, unknown>[] = [
+      { walls: saved.walls.slice(1) },
+      { walls: saved.walls.replace(/1/, "x") },
+      { walls: withCell(saved.walls, at(0, 0), "0") },
+      { pellets: saved.pellets + "0" },
+      { pellets: withCell(saved.pellets, wallInside, "1") },
+      { pellets: saved.pellets.replace(/[12]/g, "0") },
+      { cols: saved.cols + 2 },
+      { score: -10 },
+      { score: 12.5 },
+      { score: "100" },
+      { lives: 7 },
+      { lives: 0 },
+      { lives: 1.5 },
+      { status: "over" },
+      { statusLeft: 500 },
+      { frightLeft: 1e9 },
+      { phase: "panic" },
+      { phaseLeft: -1 },
+      { eatenStreak: -1 },
+      { pending: { x: 1, y: 1 } },
+      { pac: { ...saved.pac, tx: saved.cols + 3 } },
+      { pac: { ...saved.pac, tx: 0, ty: 0 } },
+      { pac: { ...saved.pac, tx: wallInside % saved.cols, ty: Math.floor(wallInside / saved.cols) } },
+      { pac: { ...saved.pac, dx: 2, dy: 0 } },
+      { pac: { ...saved.pac, progress: 1 } },
+      { pac: { ...saved.pac, progress: Number.NaN } },
+      { pac: null },
+      { ghosts: saved.ghosts.slice(1) },
+      { ghosts: [{ ...ghost, state: "asleep" }, ...saved.ghosts.slice(1)] },
+      { ghosts: [{ ...ghost, mascot: "nobody" }, ...saved.ghosts.slice(1)] },
+      { ghosts: [saved.ghosts[1], ...saved.ghosts.slice(1)] },
+      { ghosts: [{ ...ghost, tx: -1 }, ...saved.ghosts.slice(1)] },
+      { ghosts: [{ ...ghost, steps: -1 }, ...saved.ghosts.slice(1)] },
+      { ghosts: "four" },
+    ];
+    expect(wallInside).toBeGreaterThan(0);
+    for (const change of broken) {
+      const { arcade, resumed: ok } = resumed({ ...saved, ...change });
+      expect(ok, JSON.stringify(change).slice(0, 80)).toBe(false);
+      expect(arcade.score()).toBe(0);
+    }
+    // The untouched save, for contrast, is taken.
+    expect(resumed(saved).resumed).toBe(true);
   });
 });

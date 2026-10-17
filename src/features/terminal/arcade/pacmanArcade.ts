@@ -175,6 +175,162 @@ type Speech = { text: string; age: number; from: Speaker };
 
 type Logo = { harness: HarnessId; tx: number; ty: number; age: number };
 
+/** Bump when `PacmanSave` changes shape; an older save then starts a fresh game. */
+const SAVE_VERSION = 1;
+
+type SavedMover = Pick<Mover, "tx" | "ty" | "dx" | "dy" | "progress">;
+
+type SavedGhost = SavedMover &
+  Pick<Ghost, "mascot" | "state" | "releaseIn" | "steps">;
+
+/**
+ * A game in play, as `snapshot` hands it to `arcadeSaves.ts`. The maze is kept
+ * whole because it is carved at random: one tile per character, row-major,
+ * `walls` "1" for wall and `pellets` "1" pellet, "2" energizer. A mascot's kind
+ * and scatter corner follow from its place in `ghosts`, and the pen and
+ * pac-man's spawn from the walls, so those are worked out again on restore.
+ */
+type PacmanSave = {
+  v: typeof SAVE_VERSION;
+  cols: number;
+  rows: number;
+  walls: string;
+  pellets: string;
+  score: number;
+  lives: number;
+  status: "run" | "dying" | "clear";
+  statusLeft: number;
+  pac: SavedMover;
+  pending: { x: number; y: number } | null;
+  phase: "scatter" | "chase";
+  phaseLeft: number;
+  frightLeft: number;
+  eatenStreak: number;
+  ghosts: SavedGhost[];
+};
+
+const GHOST_STATES: readonly Ghost["state"][] = ["pen", "hunt", "fright", "eyes"];
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isCount(value: unknown): value is number {
+  return Number.isSafeInteger(value) && (value as number) >= 0;
+}
+
+function isInRange(value: unknown, min: number, max: number): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= min && value <= max;
+}
+
+/** A heading: one step along an axis, or standing still when `still` allows it. */
+function isHeading(x: unknown, y: unknown, still: boolean): boolean {
+  if (!Number.isInteger(x) || !Number.isInteger(y)) return false;
+  const run = Math.abs(x as number) + Math.abs(y as number);
+  return Math.abs(x as number) <= 1 && Math.abs(y as number) <= 1 && (run === 1 || (still && run === 0));
+}
+
+/**
+ * Checks a save from `snapshot` against a maze of `cols` × `rows` tiles, the
+ * size the current pane gives. Saves come back out of localStorage, so every
+ * field is checked before any of it is believed; null for anything off.
+ */
+function readSave(state: unknown, cols: number, rows: number): PacmanSave | null {
+  if (!isRecord(state) || state.v !== SAVE_VERSION) return null;
+  if (state.cols !== cols || state.rows !== rows) return null;
+  const { walls, pellets } = state;
+  const size = cols * rows;
+  if (typeof walls !== "string" || walls.length !== size || !/^[01]*$/.test(walls)) return null;
+  if (typeof pellets !== "string" || pellets.length !== size || !/^[012]*$/.test(pellets)) return null;
+
+  // The border is solid, as `buildMaze` carves it: nothing can walk off the edge.
+  const open = (x: number, y: number) =>
+    x >= 0 && y >= 0 && x < cols && y < rows && walls[y * cols + x] === "0";
+  for (let x = 0; x < cols; x++) if (open(x, 0) || open(x, rows - 1)) return null;
+  for (let y = 0; y < rows; y++) if (open(0, y) || open(cols - 1, y)) return null;
+  let left = 0;
+  for (let i = 0; i < size; i++) {
+    if (pellets[i] === "0") continue;
+    if (walls[i] !== "0") return null;
+    left++;
+  }
+
+  const { status, statusLeft, lives } = state;
+  if (status !== "run" && status !== "dying" && status !== "clear") return null;
+  const statusMax = status === "dying" ? DEATH_MS : status === "clear" ? CLEAR_MS : 0;
+  if (!isInRange(statusLeft, 0, statusMax)) return null;
+  // A cleared board has nothing left; one still in play has something.
+  if ((status === "clear") !== (left === 0)) return null;
+  // No lives left is only ever the moment of the last death.
+  if (!Number.isInteger(lives) || (lives as number) > START_LIVES) return null;
+  if ((lives as number) < (status === "dying" ? 0 : 1)) return null;
+  const { score } = state;
+  if (!isCount(score)) return null;
+
+  const mover = (value: unknown): SavedMover | null => {
+    if (!isRecord(value)) return null;
+    const { tx, ty, dx, dy, progress } = value;
+    if (!Number.isInteger(tx) || !Number.isInteger(ty) || !isHeading(dx, dy, true)) return null;
+    if (!isInRange(progress, 0, 1) || progress === 1) return null;
+    const at = { tx: tx as number, ty: ty as number, dx: dx as number, dy: dy as number, progress };
+    if (!open(at.tx, at.ty)) return null;
+    // A mover is always on a corridor and heading into one, or stopped dead.
+    const still = at.dx === 0 && at.dy === 0;
+    if (still ? progress !== 0 : !open(at.tx + at.dx, at.ty + at.dy)) return null;
+    return at;
+  };
+
+  const pac = mover(state.pac);
+  if (!pac) return null;
+  let pending: PacmanSave["pending"] = null;
+  if (state.pending !== null) {
+    if (!isRecord(state.pending) || !isHeading(state.pending.x, state.pending.y, false)) return null;
+    pending = { x: state.pending.x as number, y: state.pending.y as number };
+  }
+
+  const { phase, phaseLeft, frightLeft, eatenStreak } = state;
+  if (phase !== "scatter" && phase !== "chase") return null;
+  if (!isInRange(phaseLeft, 0, phase === "scatter" ? SCATTER_MS : CHASE_MS)) return null;
+  if (!isInRange(frightLeft, 0, FRIGHT_MS) || !isCount(eatenStreak)) return null;
+
+  const names = new Set(PROJECT_MASCOTS.map((mascot) => mascot.name));
+  const latestRelease = Math.max(...GHOST_RELEASE_MS);
+  if (!Array.isArray(state.ghosts)) return null;
+  if (state.ghosts.length !== Math.min(GHOST_COUNT, PROJECT_MASCOTS.length)) return null;
+  const ghosts: SavedGhost[] = [];
+  for (const value of state.ghosts as unknown[]) {
+    const at = mover(value);
+    if (!at || !isRecord(value)) return null;
+    const { mascot, state: ghostState, releaseIn, steps } = value;
+    if (typeof mascot !== "string" || !names.has(mascot)) return null;
+    if (ghosts.some((ghost) => ghost.mascot === mascot)) return null;
+    if (!GHOST_STATES.includes(ghostState as Ghost["state"])) return null;
+    if (!isInRange(releaseIn, -Infinity, latestRelease) || !isCount(steps)) return null;
+    // Still penned means sitting still.
+    if (ghostState === "pen" && (at.dx !== 0 || at.dy !== 0)) return null;
+    ghosts.push({ ...at, mascot, state: ghostState as Ghost["state"], releaseIn, steps });
+  }
+
+  return {
+    v: SAVE_VERSION,
+    cols,
+    rows,
+    walls,
+    pellets,
+    score,
+    lives: lives as number,
+    status,
+    statusLeft,
+    pac,
+    pending,
+    phase,
+    phaseLeft,
+    frightLeft,
+    eatenStreak,
+    ghosts,
+  };
+}
+
 function clamp(value: number, min: number, max: number) {
   return Math.max(min, Math.min(max, value));
 }
@@ -958,6 +1114,85 @@ export function createPacmanArcade(): GridArcade {
     /** True while the last life is spent and the board is sitting dark. */
     gameOver() {
       return status === "over";
+    },
+
+    /**
+     * The player's game as a `PacmanSave`, kept by `arcadeSaves.ts` while
+     * `ui/TerminalGridBackground.tsx` plays it. The logo, the chatter, the
+     * chewing mouth and the fades are left out and start fresh on resume.
+     */
+    snapshot(): PacmanSave | null {
+      const m = maze;
+      if (!player || !m || status === "over") return null;
+      return {
+        v: SAVE_VERSION,
+        cols: m.cols,
+        rows: m.rows,
+        walls: m.wall.join(""),
+        pellets: pellets.join(""),
+        score,
+        lives,
+        status,
+        statusLeft,
+        pac: { tx: pac.tx, ty: pac.ty, dx: pac.dx, dy: pac.dy, progress: pac.progress },
+        pending: pending ? { ...pending } : null,
+        phase: ghostPhase,
+        phaseLeft,
+        frightLeft,
+        eatenStreak,
+        ghosts: ghosts.map((ghost) => ({
+          tx: ghost.tx,
+          ty: ghost.ty,
+          dx: ghost.dx,
+          dy: ghost.dy,
+          progress: ghost.progress,
+          mascot: ghost.mascot,
+          state: ghost.state,
+          releaseIn: ghost.releaseIn,
+          steps: ghost.steps,
+        })),
+      };
+    },
+
+    /**
+     * Puts a `snapshot` back over the fresh game `takeControl` just dealt
+     * (`arcadeSaves.ts` `resumeArcadeGame`). Only a save whose maze is the size
+     * this pane carves now is taken; anything else leaves the fresh game alone.
+     */
+    restore(state: unknown) {
+      const m = maze;
+      if (!player || !m) return false;
+      const save = readSave(state, m.cols, m.rows);
+      if (!save) return false;
+
+      maze = { cols: save.cols, rows: save.rows, wall: Uint8Array.from(save.walls, Number) };
+      pellets = Uint8Array.from(save.pellets, Number);
+      pelletsLeft = pellets.reduce((left, value) => left + (value ? 1 : 0), 0);
+      // Worked out as `rebuild` does, from the walls just put back.
+      pen = nearestOpen(Math.floor(save.cols / 2), Math.floor(save.rows / 2));
+      pacHome = nearestOpen(Math.floor(save.cols / 2), Math.floor(save.rows * 0.78));
+
+      pac = { ...save.pac };
+      pending = save.pending;
+      chew = 0;
+      const corners = scatterCorners();
+      ghosts = save.ghosts.map((ghost, index) => ({
+        ...ghost,
+        kind: index,
+        scatter: corners[index % corners.length]!,
+      }));
+      ghostPhase = save.phase;
+      phaseLeft = save.phaseLeft;
+      frightLeft = save.frightLeft;
+      eatenStreak = save.eatenStreak;
+      status = save.status;
+      statusLeft = save.statusLeft;
+      score = save.score;
+      lives = save.lives;
+      logo = null;
+      logoTimer = nextLogoDelay();
+      speech = null;
+      return true;
     },
 
     step(dt: number) {
