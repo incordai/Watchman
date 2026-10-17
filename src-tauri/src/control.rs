@@ -402,6 +402,18 @@ fn configure_worker_scratch(cmd: &mut Command, path: &Path) {
     cmd.env("TMPDIR", path).env("TMP", path).env("TEMP", path);
 }
 
+/// The turn's working folder, resolved, or an error that names it. Without the
+/// name a folder deleted outside the app failed every turn with a bare "No such
+/// file or directory (os error 2)". A removed worktree is caught earlier, by
+/// `worktree_present` (`worktrees.rs`) before the turn in `src/app/App.tsx`;
+/// this covers any other working folder that has gone.
+fn turn_workdir(cwd: &str) -> Result<PathBuf, String> {
+    let workdir = crate::fs::expand_home(cwd);
+    std::fs::canonicalize(&workdir)
+        .map_err(|e| format!("Working directory {}: {e}", workdir.display()))
+}
+
+/// Called before every local turn by `src/integrations/harness/core/registry.ts`.
 #[tauri::command]
 pub fn control_authorize_turn(
     window: WebviewWindow,
@@ -410,7 +422,7 @@ pub fn control_authorize_turn(
     cwd: String,
     app_access: bool,
 ) -> Result<(), String> {
-    let cwd = std::fs::canonicalize(crate::fs::expand_home(&cwd)).map_err(|e| e.to_string())?;
+    let cwd = turn_workdir(&cwd)?;
     let cwd = comparison_path(&cwd);
     let mut inner = host
         .inner
@@ -641,6 +653,18 @@ pub fn control_scopes(cwd: String, files: Vec<String>) -> Result<Vec<String>, St
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_missing_turn_folder_is_named_in_the_error() {
+        let gone = std::env::temp_dir().join(format!(
+            "watchman-gone-worktree-{}",
+            std::process::id()
+        ));
+        let gone_text = gone.to_string_lossy().into_owned();
+        let error = turn_workdir(&gone_text).unwrap_err();
+        assert!(error.starts_with("Working directory "), "{error}");
+        assert!(error.contains(&gone_text), "{error}");
+        assert!(turn_workdir(&std::env::temp_dir().to_string_lossy()).is_ok());
+    }
     #[test]
     fn app_tokens_are_bound_to_active_turns_and_cannot_control_orchestration() {
         let mut inner = Inner::default();
