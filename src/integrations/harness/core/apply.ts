@@ -738,7 +738,12 @@ function stopBlockProgress(block: Block): Block {
 function stampTurnDuration(blocks: Block[]): Block[] {
   let lastUser = -1;
   for (let i = blocks.length - 1; i >= 0; i--) {
-    if (blocks[i].role === "user") {
+    const block = blocks[i];
+    // A message sent mid-turn (`appendSteerUser`) joined it; the turn is timed
+    // from its start, the same rule the live clock uses (`joinedTurnStart` in
+    // src/features/sessions/model/transcriptActivity.ts).
+    if (block.role === "user" && block.sentAt != null) continue;
+    if (block.role === "user") {
       lastUser = i;
       break;
     }

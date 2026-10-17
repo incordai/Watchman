@@ -86,6 +86,21 @@ describe("turn duration", () => {
     expect(session.blocks[0]?.durationMs).toBe(4_000);
   });
 
+  it("stamps the turn a mid-turn message joined when the turn ends", () => {
+    now = 1_000;
+    let session = appendUser(newSession("cursor", "/tmp"), "hi");
+    session = applyHarnessEvent(session, {
+      type: "message.delta",
+      text: "Working on it",
+    });
+    now = 6_000;
+    session = appendSteerUser(session, "also cover the tests");
+    now = 26_000;
+    session = stopStreaming(session);
+    expect(session.blocks[0]?.durationMs).toBe(25_000);
+    expect(session.blocks[2]?.durationMs).toBeUndefined();
+  });
+
   it("records duration when the turn errors", () => {
     now = 1_000;
     let session = appendUser(newSession("cursor", "/tmp"), "hi");
