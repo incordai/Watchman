@@ -5,6 +5,7 @@ import { holdSignIn, reportUnsupported, requestSignIn } from "../web/mode";
 import { deviceName, pairedPhone } from "./linkBoot";
 import { LinkLiveness, NOT_ANSWERING, type Liveness } from "./linkLiveness";
 import { LinkSocket } from "./linkSocket";
+import { LinkStatusWatch, publishLinkStatus } from "./linkStatus";
 import { indexedDbStorage, memoryStorage, type LinkStorage } from "./linkStore";
 import { pairPhone, phoneSocketUrl, type PairedPhone } from "./pairing";
 import { RelayClient, type LinkState, type SocketLike } from "./relayClient";
@@ -71,10 +72,17 @@ export function installLink(globals: { __TAURI_INTERNALS__?: unknown; __TAURI_EV
       // The browser's WebSocket, typed as the client needs it (as `web/install.ts` does).
       connect: (url) => new WebSocket(url) as unknown as SocketLike,
     });
+    let status: LinkStatusWatch | null = null;
     const liveness = new LinkLiveness({
       relay: client,
-      onChange: (status) => show(describe(client.current, phone.engine, status)),
+      onChange: (live) => {
+        show(describe(client.current, phone.engine, live));
+        status?.livenessChanged();
+      },
     });
+    // What the loading screen says until the app is up (`linkStatus.ts`, read by `main.tsx`).
+    status = new LinkStatusWatch({ relay: client, engine: phone.engine, liveness: () => liveness.current });
+    publishLinkStatus(status);
     liveness.start();
     // Back on screen: ask at once, instead of on the next tick (a phone pauses the page while hidden).
     document.addEventListener("visibilitychange", () => {
@@ -88,6 +96,7 @@ export function installLink(globals: { __TAURI_INTERNALS__?: unknown; __TAURI_EV
       show(describe(state, phone.engine, liveness.current));
       if (state.kind === "signed-out") {
         liveness.stop();
+        status?.stop();
         // Pair again from the start: this pairing is no use any more.
         void kept.clear().finally(() => {
           leaveSignInMessage(state.reason);

@@ -23,7 +23,15 @@ import { LinkSession, ResponseAssembler, SessionError, type Assembled, type Mess
  * A dropped link reconnects with backoff (1 s → 30 s, with jitter) and opens a
  * fresh session; requests in flight when it dropped fail rather than replay. A
  * revoked device or a refused token never reconnects.
- * Used by `linkSocket.ts`; seals through `session.ts`.
+ *
+ * An open the relay neither answers nor refuses within OPEN_TIMEOUT_MS (a
+ * computer that went off or to sleep can still be listed as online for up to
+ * 90 s) is given up: the socket is redialled through the same backoff, growing
+ * with each unanswered open, and the engine reopened once it signs in again.
+ * Left waiting, that open also blocked the reopen when the engine came back
+ * (`engine` frame below), so the phone never recovered by itself.
+ * Used by `linkSocket.ts`, `linkLiveness.ts` and `linkStatus.ts` (the phone's
+ * loading screen, which calls `retryNow`); seals through `session.ts`.
  */
 
 export type SocketLike = {
@@ -77,6 +85,9 @@ export const CLOSE = {
   tooMany: 4429,
 } as const;
 
+/** How long an open may go without `opened` or a refusal before it is given up. */
+export const OPEN_TIMEOUT_MS = 10_000;
+
 export interface RelayOptions {
   /** `wss://…/v1/link/u/{account}/phone`. */
   url: string;
@@ -84,6 +95,8 @@ export interface RelayOptions {
   connect: (url: string) => SocketLike;
   timing?: RelayTiming;
   random?: () => number;
+  /** OPEN_TIMEOUT_MS unless a test says otherwise. */
+  openTimeoutMs?: number;
 }
 
 type Pending = { resolve: (value: Assembled) => void; reject: (reason: unknown) => void };
@@ -154,6 +167,10 @@ export class RelayClient {
   private lastHeard = 0;
   private pinger: ReturnType<typeof setInterval> | null = null;
   private retry: ReturnType<typeof setTimeout> | null = null;
+  /** Gives up the open sent last when nothing answers it (OPEN_TIMEOUT_MS). */
+  private openTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Opens given up in a row, so each redial after one waits longer. */
+  private unanswered = 0;
   private channel: LinkChannel | null = null;
   /** The engine to reopen after a reconnect, and its key. */
   private wanted: { engine: string; key: LinkKey } | null = null;
@@ -193,7 +210,7 @@ export class RelayClient {
     return new Promise((resolve, reject) => {
       this.opening?.reject("Another engine was chosen.");
       this.opening = { resolve, reject, engine, key };
-      if (this.state.kind === "ready") this.sendFrame({ t: "open", engine });
+      if (this.state.kind === "ready") this.sendOpen(engine);
     });
   }
 
@@ -214,6 +231,24 @@ export class RelayClient {
     if (this.stopped || this.state.kind === "signed-out" || !this.socket) return;
     this.attempt = 0;
     this.socket.close(4000, reason);
+  }
+
+  /**
+   * A fresh attempt now, asked for by the phone's Retry (`linkStatus.ts`
+   * LinkStatusWatch.retry): the socket is redialled, or dialled at once when
+   * it is waiting out its backoff, and the chosen engine reopened after.
+   */
+  retryNow(): void {
+    if (this.stopped || this.state.kind === "signed-out") return;
+    this.unanswered = 0;
+    if (this.socket) {
+      this.restart("retrying");
+      return;
+    }
+    this.attempt = 0;
+    if (this.retry) clearTimeout(this.retry);
+    this.retry = null;
+    this.dial();
   }
 
   /** Fails what the open session is waiting on: its computer stopped answering. */
@@ -240,11 +275,40 @@ export class RelayClient {
     if (this.socket?.readyState === 1) this.socket.send(JSON.stringify(frame));
   }
 
+  /** Sends `open` for `engine` and gives it OPEN_TIMEOUT_MS to be answered. */
+  private sendOpen(engine: string) {
+    this.sendFrame({ t: "open", engine });
+    this.clearOpenTimer();
+    this.openTimer = setTimeout(() => this.openUnanswered(), this.options.openTimeoutMs ?? OPEN_TIMEOUT_MS);
+  }
+
+  private clearOpenTimer() {
+    if (this.openTimer) clearTimeout(this.openTimer);
+    this.openTimer = null;
+  }
+
+  /**
+   * Nothing answered the open: give it up and redial, each time after a
+   * longer backoff (`onClose`), keeping the engine wanted so the next sign-in
+   * reopens it.
+   */
+  private openUnanswered() {
+    this.openTimer = null;
+    if (!this.opening || this.stopped || this.state.kind === "signed-out") return;
+    this.opening.reject(describeRelayError("open_unanswered"));
+    this.opening = null;
+    this.unanswered += 1;
+    // `ready` resets the backoff on every sign-in; this keeps it growing while opens go unanswered.
+    this.attempt = Math.max(this.attempt, this.unanswered - 1);
+    this.socket?.close(4000, "your computer didn't answer");
+  }
+
   private clearTimers() {
     if (this.pinger) clearInterval(this.pinger);
     if (this.retry) clearTimeout(this.retry);
     this.pinger = null;
     this.retry = null;
+    this.clearOpenTimer();
   }
 
   private dial() {
@@ -315,7 +379,7 @@ export class RelayClient {
         this.setState({ kind: "ready", deviceId: typeof frame.device_id === "string" ? frame.device_id : "", engines: parseEngines(frame.engines) });
         // After a reconnect nobody is waiting on the open: the session reopens on its own.
         if (!this.opening && this.wanted) this.reopen();
-        if (this.opening) this.sendFrame({ t: "open", engine: this.opening.engine });
+        if (this.opening) this.sendOpen(this.opening.engine);
         return;
       }
       case "engine": {
@@ -327,7 +391,7 @@ export class RelayClient {
         const wanted = this.wanted;
         if (frame.online === true && wanted && wanted.engine === frame.id && !this.channel && !this.opening) {
           this.reopen();
-          this.sendFrame({ t: "open", engine: wanted.engine });
+          this.sendOpen(wanted.engine);
         }
         return;
       }
@@ -335,6 +399,8 @@ export class RelayClient {
         const opening = this.opening;
         this.opening = null;
         if (!opening || typeof frame.sid !== "string") return;
+        this.clearOpenTimer();
+        this.unanswered = 0;
         this.dropChannel("A new session replaced this one.");
         const sid = frame.sid;
         const channel = new LinkChannel(opening.engine, new LinkSession(opening.key, sid), (b) => this.sendFrame({ t: "data", sid, b }));
@@ -353,7 +419,7 @@ export class RelayClient {
           this.dropChannel(reason instanceof Error ? reason.message : String(reason));
           if (this.wanted) {
             this.reopen();
-            this.sendFrame({ t: "open", engine: this.wanted.engine });
+            this.sendOpen(this.wanted.engine);
           }
         }
         return;
@@ -367,7 +433,7 @@ export class RelayClient {
             this.dropChannel(reason);
             if (this.wanted) {
               this.reopen();
-              this.sendFrame({ t: "open", engine: this.wanted.engine });
+              this.sendOpen(this.wanted.engine);
             }
           }
           return;
@@ -378,6 +444,8 @@ export class RelayClient {
           code === "too_many_sessions" ||
           ((code === "engine_offline" || code === "unknown_engine") && frame.engine === this.opening?.engine);
         if (refusesOpen) {
+          // Refused, not unanswered: the relay says when the engine is back (`engine` frame).
+          this.clearOpenTimer();
           this.opening?.reject(reason);
           this.opening = null;
         }
@@ -414,6 +482,8 @@ export function describeRelayError(code: string): string {
       return "That computer isn't on your account any more.";
     case "session_closed":
       return "The computer closed the connection.";
+    case "open_unanswered":
+      return "Your computer didn't answer. It may be off or asleep.";
     case "too_many_sessions":
       return "Too many open connections to that computer. Close another tab and try again.";
     case "frame_too_large":

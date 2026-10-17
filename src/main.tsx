@@ -22,7 +22,14 @@ import { setHomeDir } from "./shared/lib/paths";
 import { installNativeContextMenuGuard } from "./shared/lib/nativeContextMenu";
 import { consumeInstalledUpdate } from "./app/model/updateNotice";
 import { initializeProviderBinaryPaths } from "./features/providers/model/providerBinaryPaths";
-import { isWebClient, onSignInRequest, signInRequest, whenSignedIn } from "./platform/web/mode";
+import {
+  isWebClient,
+  onSignInRequest,
+  PHONE_LINK_BUILD,
+  signInRequest,
+  whenSignedIn,
+} from "./platform/web/mode";
+import { whenLinkStatus } from "./platform/link/linkStatus";
 import { registerServiceWorker } from "./platform/web/serviceWorker";
 import { followLayoutChanges, isPhoneMode } from "./app/mobile/phoneLayout";
 import "./styles/index.css";
@@ -98,6 +105,27 @@ const signIn = signInRequest();
 if (signIn) showSignIn(signIn);
 onSignInRequest(showSignIn);
 
+// Set once the app is rendered, so a later screen never takes its place.
+let appRendered = false;
+
+// The phone-link build, once paired: until the app is up, say how the link to
+// the desktop is doing instead of spinning (`app/web/LinkConnecting.tsx`,
+// `platform/link/linkStatus.ts`). The app's first calls wait on that link.
+if (PHONE_LINK_BUILD && isWebClient()) {
+  void whenLinkStatus().then((watch) =>
+    import("./app/web/LinkConnecting").then(({ LinkConnecting }) => {
+      if (appRendered) return;
+      root().render(
+        <React.StrictMode>
+          <BootGate>
+            <LinkConnecting watch={watch} />
+          </BootGate>
+        </React.StrictMode>,
+      );
+    }),
+  );
+}
+
 registerServiceWorker();
 
 // A phone runs the same app, laid out for its screen (`app/mobile/phoneLayout.ts`).
@@ -161,6 +189,7 @@ function bootDesktop() {
     ]) => {
       performance.mark("watchman:workspace-ready");
       const installedUpdate = windowTransfer ? null : consumeInstalledUpdate();
+      appRendered = true;
       root().render(
         <React.StrictMode>
           <BootGate>
