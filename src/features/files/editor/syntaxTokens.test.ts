@@ -10,6 +10,7 @@ import {
 const KEYWORD_DARK = "#ff8ffd";
 const STRING_DARK = "#b4fa72";
 const COMMENT_DARK = "#fefdc2";
+const CALLABLE_DARK = "#a5d5fe";
 
 describe("highlightSource", () => {
   it("colors TypeScript keywords, strings, and comments", () => {
@@ -27,6 +28,14 @@ describe("highlightSource", () => {
     const language = await languageForPath("settings.jsonc");
     const lines = highlightSource('{\n  // note\n  "a": 1\n}', language, "dark");
     expect(token(lines[1], "// note")?.color).toBe(COMMENT_DARK);
+  });
+
+  it("colors dotenv keys and leaves values as plain text", async () => {
+    const language = await languageForPath(".env");
+    const lines = highlightSource("# note\nAWS_BUCKET=bucket", language, "dark");
+    expect(token(lines[0], "# note")?.color).toBe(COMMENT_DARK);
+    expect(token(lines[1], "AWS_BUCKET")?.color).toBe(CALLABLE_DARK);
+    expect(token(lines[1], "bucket")?.color).toBeUndefined();
   });
 
   it("leaves unknown languages unstyled", () => {
