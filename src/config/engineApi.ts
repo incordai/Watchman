@@ -190,6 +190,13 @@ export const ENGINE_API = {
     pending: "/v1/owner/pending",
     enqueue: "/v1/owner/enqueue",
     decide: "/v1/owner/decide",
+    /** Cards already decided, newest first: `{decided: [card]}` (`api/owner.rs` get_owner_history). */
+    history: "/v1/owner/history",
+    /**
+     * Claims a late approval's single delivery before Watchman resumes its agent
+     * (`api/owner.rs` post_owner_delivered): POST `{token, by}`.
+     */
+    delivered: "/v1/owner/delivered",
     /** Long-poll for a card's verdict. */
     wait: (token: string, timeoutSecs: number) =>
       `/v1/owner/wait?token=${enc(token)}&timeout_secs=${timeoutSecs}`,

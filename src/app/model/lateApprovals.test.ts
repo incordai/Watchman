@@ -1,0 +1,182 @@
+import { describe, expect, it, vi } from "vitest";
+import { parseCard, type OwnerCard } from "../../features/memory/model/ownerConsole";
+import type { Session } from "../../features/sessions/model/session";
+import {
+  awaitingApprovals,
+  createLateApprovalResumer,
+  lateApprovalPrompt,
+  lateApprovalRequestId,
+  type LateApprovalDeps,
+} from "./lateApprovals";
+
+const NOW = 2_000_000;
+
+/** A card as GET /v1/owner/history sends it (engine f707d1f1). */
+function card(over: Record<string, unknown> = {}): OwnerCard {
+  return parseCard({
+    token: "tok1",
+    title: "Run `npm publish`",
+    source: "guard",
+    verb: "approve",
+    delivery: "awaiting",
+    wait_until: NOW - 60,
+    session_id: "cli-123",
+    cwd: "D:\\Projects\\X",
+    decided_at: NOW - 30,
+    ...over,
+  });
+}
+
+function session(over: Partial<Session> = {}): Session {
+  return { id: "w1", cwd: "D:/Projects/X", blocks: [], providerSessionId: "cli-123", ...over } as Session;
+}
+
+function setup(over: Partial<LateApprovalDeps> = {}, open: Session | null = session()) {
+  const sent: { id: string; prompt: string; requestId: string }[] = [];
+  const claims: string[] = [];
+  const reports: string[] = [];
+  const deps: LateApprovalDeps = {
+    fetchDecided: async () => [card()],
+    findSession: async (c) => (c.sessionId === "cli-123" ? "w1" : null),
+    openSession: async () => open,
+    claim: async (token) => {
+      claims.push(token);
+      return true;
+    },
+    submit: (id, prompt, requestId) => {
+      sent.push({ id, prompt, requestId });
+      return true;
+    },
+    report: (problem) => reports.push(problem),
+    nowSecs: () => NOW,
+    ...over,
+  };
+  return { run: createLateApprovalResumer(deps), sent, claims, reports };
+}
+
+describe("awaitingApprovals", () => {
+  it("takes only approved guard cards armed here whose agent stopped waiting", () => {
+    const keep = [card(), card({ token: "s", source: "standing" })];
+    const drop = [
+      card({ token: "r", verb: "dismiss" }),
+      card({ token: "w", wait_until: NOW + 30 }),
+      card({ token: "d", delivery: "delivered" }),
+      card({ token: "p", delivery: "spent" }),
+      card({ token: "x", delivery: "remote" }),
+      card({ token: "n", session_id: "" }),
+      card({ token: "a", source: "audit" }),
+      card({ token: "o", wait_until: undefined }),
+    ];
+    expect(awaitingApprovals([...keep, ...drop], NOW).map((c) => c.token)).toEqual(["tok1", "s"]);
+  });
+});
+
+describe("resuming a late approval", () => {
+  it("claims the delivery, then tells the stopped agent to go ahead, once", async () => {
+    const { run, sent, claims } = setup();
+    expect(await run()).toEqual(["tok1"]);
+    expect(claims).toEqual(["tok1"]);
+    expect(sent).toEqual([
+      { id: "w1", prompt: lateApprovalPrompt(card()), requestId: lateApprovalRequestId("tok1") },
+    ]);
+    expect(sent[0]!.prompt).toContain("Run `npm publish`");
+
+    // The engine still lists it until its next read: a second pass sends nothing.
+    expect(await run()).toEqual([]);
+    expect(claims).toHaveLength(1);
+    expect(sent).toHaveLength(1);
+  });
+
+  it("claims before it sends, and sends nothing when the agent's own prompt won the claim", async () => {
+    const order: string[] = [];
+    const { run, sent } = setup({
+      claim: async () => {
+        order.push("claim");
+        return false;
+      },
+    });
+    expect(await run()).toEqual([]);
+    expect(order).toEqual(["claim"]);
+    expect(sent).toEqual([]);
+  });
+
+  it("waits while the agent is still working, and resumes once it stops", async () => {
+    let open = session({ busy: true });
+    const { run, sent, claims } = setup({ openSession: async () => open });
+    expect(await run()).toEqual([]);
+    expect(claims).toEqual([]);
+
+    open = session();
+    expect(await run()).toEqual(["tok1"]);
+    expect(sent).toHaveLength(1);
+  });
+
+  it("leaves a session alone while it holds an unsent draft", async () => {
+    const draft = { id: "b1", role: "user", text: "half-typed", draft: true } as Session["blocks"][number];
+    const { run, sent, claims } = setup({}, session({ blocks: [draft] }));
+    expect(await run()).toEqual([]);
+    expect(claims).toEqual([]);
+    expect(sent).toEqual([]);
+  });
+
+  it("sends nothing for a refusal", async () => {
+    const { run, sent, claims } = setup({ fetchDecided: async () => [card({ verb: "dismiss" })] });
+    expect(await run()).toEqual([]);
+    expect(claims).toEqual([]);
+    expect(sent).toEqual([]);
+  });
+
+  it("leaves an agent Watchman does not run to the engine's own delivery", async () => {
+    const { run, sent, claims } = setup({ fetchDecided: async () => [card({ session_id: "elsewhere" })] });
+    expect(await run()).toEqual([]);
+    expect(claims).toEqual([]);
+    expect(sent).toEqual([]);
+  });
+
+  it("does not claim again for a resume already sent under this card", async () => {
+    const earlier = {
+      id: "b1",
+      role: "user",
+      text: "go",
+      appRequestId: lateApprovalRequestId("tok1"),
+    } as Session["blocks"][number];
+    const { run, sent, claims } = setup({}, session({ blocks: [earlier] }));
+    expect(await run()).toEqual([]);
+    expect(claims).toEqual([]);
+    expect(sent).toEqual([]);
+  });
+
+  it("tells the owner when a won claim could not be sent, instead of losing it silently", async () => {
+    const { run, reports } = setup({ submit: () => false });
+    expect(await run()).toEqual([]);
+    expect(reports).toHaveLength(1);
+    expect(reports[0]).toContain("Run `npm publish`");
+  });
+
+  it("tries again on the next pass when the engine could not be reached", async () => {
+    const claim = vi.fn().mockRejectedValueOnce(new Error("engine down")).mockResolvedValue(true);
+    const { run, sent } = setup({ claim });
+    await expect(run()).rejects.toThrow("engine down");
+    expect(await run()).toEqual(["tok1"]);
+    expect(sent).toHaveLength(1);
+  });
+
+  it("skips a pass that starts while another is still running", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let claimed = 0;
+    const { run, sent } = setup({
+      claim: async () => {
+        claimed += 1;
+        await gate;
+        return true;
+      },
+    });
+    const first = run();
+    expect(await run()).toEqual([]);
+    release();
+    expect(await first).toEqual(["tok1"]);
+    expect(claimed).toBe(1);
+    expect(sent).toHaveLength(1);
+  });
+});

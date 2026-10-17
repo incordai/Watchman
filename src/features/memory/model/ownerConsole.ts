@@ -124,6 +124,25 @@ export interface OwnerCard {
   /** approve, dismiss, hold, info or change:<note>, once answered. */
   verb: string;
   questions: CardQuestion[];
+  /**
+   * The agent CLI's own session id (a Watchman session's `providerSessionId`)
+   * for a guard or standing card; "" for every other kind or an older engine.
+   */
+  sessionId: string;
+  /** The folder the agent ran in, verbatim; "" when the engine did not say. */
+  cwd: string;
+  /** Unix seconds; 0 until decided. */
+  decidedAt: number;
+  /** Unix seconds; 0 until an approval was handed to its agent. */
+  deliveredAt: number;
+  /** "watchman" or "prompt", once delivered. */
+  deliveredBy: string;
+  /**
+   * An approved guard card's hand-over, on /history only: "awaiting" (armed
+   * here and not yet handed over, the one state to act on), "delivered",
+   * "spent" or "remote". "" elsewhere.
+   */
+  delivery: string;
 }
 
 function parseQuestion(raw: unknown): CardQuestion {
@@ -163,11 +182,36 @@ export function parseCard(raw: unknown): OwnerCard {
     questions: list(c.questions)
       .map(parseQuestion)
       .filter((q) => q.question !== "" && q.options.length > 0),
+    sessionId: str(c.session_id),
+    cwd: str(c.cwd),
+    decidedAt: num(c.decided_at),
+    deliveredAt: num(c.delivered_at),
+    deliveredBy: str(c.delivered_by),
+    delivery: str(c.delivery),
   };
 }
 
 export async function fetchPendingCards(): Promise<OwnerCard[]> {
   return list(await engineJson(ENGINE_API.owner.pending)).map(parseCard);
+}
+
+/** The cards already decided, newest first (the engine keeps up to 200). */
+export async function fetchDecidedCards(): Promise<OwnerCard[]> {
+  return list(record(await engineJson(ENGINE_API.owner.history)).decided).map(parseCard);
+}
+
+/**
+ * Takes a late approval's one delivery for Watchman. True only when the claim
+ * was won: the caller resumes the agent then, and never otherwise. Any refusal
+ * (`already_delivered` by the agent's own next prompt, `agent_still_waiting`,
+ * `spent`, `not_local`, not an approved guard card) is false, since resuming
+ * would deliver it twice or deliver nothing.
+ */
+export async function claimDelivery(token: string): Promise<boolean> {
+  const body = record(
+    await engineJson(ENGINE_API.owner.delivered, { json: { token, by: "watchman" } }),
+  );
+  return body.ok === true;
 }
 
 /**

@@ -12,6 +12,8 @@ import {
   type AppSessionPlacement,
 } from "../features/agent-app/model/agentApp";
 import { submitWithSettlement } from "./model/managedSubmission";
+import { createLateApprovalResumer } from "./model/lateApprovals";
+import { claimDelivery, fetchDecidedCards } from "../features/memory/model/ownerConsole";
 import {
   submitAfterProjectSync,
   type SubmissionAcceptance,
@@ -771,6 +773,9 @@ const WORKTREE_SWEEP_FIRST_MS = 30_000;
 const WORKTREE_SWEEP_EVERY_MS = 10 * 60_000;
 const WORKTREE_SWEEP_MIN_GAP_MS = 2 * 60_000;
 const WORKTREE_SWEEP_PROJECTS = 12;
+
+/** How often the engine is asked for approvals given after their agent stopped waiting. */
+const LATE_APPROVAL_POLL_MS = 15_000;
 
 type LinkedWorkItemPanelState = {
   item: LinkedWorkItem;
@@ -8033,6 +8038,33 @@ function Workspace({
   saveDraftRef.current = onSaveDraft;
   const ensureOpenSessionRef = useRef(ensureOpenSession);
   ensureOpenSessionRef.current = ensureOpenSession;
+
+  // A guarded action the owner approved after its agent stopped waiting: the
+  // agent is told to go ahead once its turn is over (`model/lateApprovals.ts`).
+  // Only sessions open in THIS window are resumed, so a window never drives a
+  // session another window runs; the engine's single claim settles the rest.
+  useEffect(() => {
+    if (isWebClient()) return;
+    const resume = createLateApprovalResumer({
+      fetchDecided: fetchDecidedCards,
+      findSession: async (card) =>
+        sessionsRef.current.find(
+          (session) => session.providerSessionId === card.sessionId,
+        )?.id ?? null,
+      openSession: (id) => ensureOpenSessionRef.current(id),
+      claim: claimDelivery,
+      submit: (id, prompt, requestId) =>
+        submitSessionRef.current(id, prompt, [], { appRequestId: requestId }),
+      report: (problem) =>
+        reportError("late-approval", "Couldn't resume the agent", problem),
+      nowSecs: () => Math.floor(Date.now() / 1000),
+    });
+    const timer = window.setInterval(() => {
+      // An unreachable engine is tried again on the next tick.
+      resume().catch(() => undefined);
+    }, LATE_APPROVAL_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const appReceipts = useRef(
     new Map<string, { signature: string; promise: Promise<unknown> }>(),
