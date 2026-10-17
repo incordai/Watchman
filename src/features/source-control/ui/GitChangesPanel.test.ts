@@ -227,3 +227,32 @@ describe("GitChangesPanel pull action", () => {
     expect(invalidateWatchedFiles).toHaveBeenCalled();
   });
 });
+
+describe("GitChangesPanel menus", () => {
+  it.each(["Branch actions", "Commit options"])(
+    "opens %s in the shared popover outside the pane and closes it on Escape",
+    async (label) => {
+      vi.mocked(gitDiffIndex).mockResolvedValue(index());
+      await renderPanel();
+
+      await act(async () =>
+        container
+          .querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!
+          .click(),
+      );
+      const menu = document.querySelector(
+        `[role="menu"][aria-label="${label}"]`,
+      );
+      expect(menu).not.toBeNull();
+      expect(container.contains(menu)).toBe(false);
+      expect(menu!.closest("[data-popover-side]")).not.toBeNull();
+
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+      });
+      expect(
+        document.querySelector(`[role="menu"][aria-label="${label}"]`),
+      ).toBeNull();
+    },
+  );
+});
