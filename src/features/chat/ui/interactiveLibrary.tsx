@@ -34,6 +34,17 @@ function Markdown({ text }: { text: string }) {
   return <AgentMarkdown text={text} cwd={cwd} />;
 }
 
+const MARKDOWN_LINK = /!?\[([^\]]*)\]\([^)\s]+(?:\s+"[^"]*")?\)/g;
+
+/**
+ * Words for a piece that shows plain text (a title, a checklist item, a
+ * button): a Markdown link or image the model wrote there shows as its name,
+ * never as `[name](url)`. Pieces that take links render Markdown instead.
+ */
+export function withoutLinks(text: string): string {
+  return text.replace(MARKDOWN_LINK, "$1");
+}
+
 const Reply = defineComponent({
   name: "Reply",
   description: "The whole piece: its parts top to bottom.",
@@ -58,8 +69,8 @@ const Card = defineComponent({
   }),
   component: ({ props, renderNode }) => (
     <section className={`${PANEL} min-w-0 p-3.5`}>
-      <h3 className="text-[13.5px] font-semibold text-content">{props.title}</h3>
-      {props.subtitle ? <p className="mt-0.5 text-[11.5px] text-content/50">{props.subtitle}</p> : null}
+      <h3 className="text-[13.5px] font-semibold text-content">{withoutLinks(props.title)}</h3>
+      {props.subtitle ? <p className="mt-0.5 text-[11.5px] text-content/50">{withoutLinks(props.subtitle)}</p> : null}
       <div className="mt-2.5 flex min-w-0 flex-col gap-2.5">{renderNode(props.children)}</div>
     </section>
   ),
@@ -87,7 +98,7 @@ const Callout = defineComponent({
       <div className={`flex min-w-0 gap-2.5 rounded-xl border p-3 ${tone.ring}`}>
         <Icon className={`mt-0.5 size-4 shrink-0 ${tone.text}`} />
         <div className="min-w-0 flex-1">
-          <p className={`text-[13px] font-semibold ${tone.text}`}>{props.title}</p>
+          <p className={`text-[13px] font-semibold ${tone.text}`}>{withoutLinks(props.title)}</p>
           <Markdown text={props.markdown} />
         </div>
       </div>
@@ -158,7 +169,7 @@ function ChecklistView({ items }: { items: string[] }) {
                 {done.has(i) ? <Check className="size-3" /> : null}
               </span>
               <span className={`min-w-0 flex-1 text-[13px] ${done.has(i) ? "text-content/40 line-through" : "text-content"}`}>
-                {item}
+                {withoutLinks(item)}
               </span>
             </button>
           </li>
@@ -177,7 +188,8 @@ const Checklist = defineComponent({
 
 const Table = defineComponent({
   name: "Table",
-  description: "A table: column headings, then rows of cells as plain text. Use it for comparisons.",
+  description:
+    "A table: column headings, then rows of cells. Each cell is Markdown, so a source goes in as [name](url). Use it for comparisons.",
   props: z.object({ columns: z.array(z.string()), rows: z.array(z.array(z.string())) }),
   component: ({ props }) => (
     <div className={`${PANEL} min-w-0 overflow-x-auto`}>
@@ -186,7 +198,7 @@ const Table = defineComponent({
           <tr>
             {props.columns.map((column, i) => (
               <th key={i} className="border-b border-content/10 px-3 py-2 font-semibold text-content/80">
-                {column}
+                {withoutLinks(column)}
               </th>
             ))}
           </tr>
@@ -196,7 +208,7 @@ const Table = defineComponent({
             <tr key={r} className="odd:bg-content/[0.025]">
               {row.map((cell, c) => (
                 <td key={c} className={`px-3 py-1.5 align-top ${c === 0 ? "font-medium text-content" : "text-content/75"}`}>
-                  {cell}
+                  <Markdown text={cell} />
                 </td>
               ))}
             </tr>
@@ -219,9 +231,9 @@ const Code = defineComponent({
   ),
 });
 
-/** A button shows plain words: Markdown code and emphasis marks the model slips in are dropped. */
+/** A button shows plain words: Markdown links, code and emphasis marks the model slips in are dropped. */
 export function plainLabel(option: string): string {
-  return option.replace(/[`*_]+/g, "").trim();
+  return withoutLinks(option).replace(/[`*_]+/g, "").trim();
 }
 
 function ChoicesView({ question, options }: { question?: string; options: string[] }) {
@@ -229,7 +241,7 @@ function ChoicesView({ question, options }: { question?: string; options: string
   const [picked, setPicked] = useState<number | null>(null);
   return (
     <div className="min-w-0">
-      {question ? <p className="mb-1.5 text-[12.5px] text-content/60">{question}</p> : null}
+      {question ? <p className="mb-1.5 text-[12.5px] text-content/60">{withoutLinks(question)}</p> : null}
       <div className="flex flex-wrap gap-1.5">
         {options.map((option, i) => (
           <button
@@ -267,7 +279,7 @@ function QuizView(props: { question: string; options: string[]; answer: number; 
   return (
     <div className={`${PANEL} min-w-0 p-3.5`}>
       <p className={LABEL}>Quick check</p>
-      <p className="mt-1 text-[13.5px] font-medium text-content">{props.question}</p>
+      <p className="mt-1 text-[13.5px] font-medium text-content">{withoutLinks(props.question)}</p>
       <div className="mt-2.5 flex flex-col gap-1.5">
         {props.options.map((option, i) => {
           const shown = picked !== null;
@@ -286,7 +298,7 @@ function QuizView(props: { question: string; options: string[]; answer: number; 
               onClick={() => setPicked(i)}
               className={`flex min-w-0 items-center gap-2 rounded-lg border px-3 py-1.5 text-left text-[13px] text-content ${state}`}
             >
-              <span className="min-w-0 flex-1">{option}</span>
+              <span className="min-w-0 flex-1">{withoutLinks(option)}</span>
               {shown && i === props.answer ? <Check className="size-3.5 shrink-0 text-emerald-300" /> : null}
               {shown && i === picked && !right ? <X className="size-3.5 shrink-0 text-rose-300" /> : null}
             </button>
@@ -324,9 +336,9 @@ const Stat = defineComponent({
   props: z.object({ label: z.string(), value: z.string(), note: z.string().optional() }),
   component: ({ props }) => (
     <div className={`${PANEL} min-w-0 px-3 py-2.5`}>
-      <p className={LABEL}>{props.label}</p>
-      <p className="mt-0.5 text-[20px] font-semibold leading-tight text-orange-300">{props.value}</p>
-      {props.note ? <p className="mt-0.5 text-[11.5px] text-content/50">{props.note}</p> : null}
+      <p className={LABEL}>{withoutLinks(props.label)}</p>
+      <p className="mt-0.5 text-[20px] font-semibold leading-tight text-orange-300">{withoutLinks(props.value)}</p>
+      {props.note ? <p className="mt-0.5 text-[11.5px] text-content/50">{withoutLinks(props.note)}</p> : null}
     </div>
   ),
 });
@@ -355,14 +367,14 @@ const BarChart = defineComponent({
     const top = Math.max(...props.values.filter(Number.isFinite), 0) || 1;
     return (
       <div className={`${PANEL} min-w-0 p-3.5`}>
-        <p className="mb-2.5 text-[13px] font-semibold text-content">{props.title}</p>
+        <p className="mb-2.5 text-[13px] font-semibold text-content">{withoutLinks(props.title)}</p>
         <div className="flex flex-col gap-1.5">
           {props.labels.map((label, i) => {
             const value = props.values[i] ?? 0;
             return (
               <div key={i} className="grid min-w-0 grid-cols-[minmax(0,7rem)_1fr_auto] items-center gap-2 text-[12px]">
-                <span className="truncate text-content/70" title={label}>
-                  {label}
+                <span className="truncate text-content/70" title={withoutLinks(label)}>
+                  {withoutLinks(label)}
                 </span>
                 <span className="h-2.5 overflow-hidden rounded-full bg-content/[0.07]">
                   <span
@@ -399,7 +411,7 @@ function TabsView({ labels, panels }: { labels: string[]; panels: ReactNode[] })
               open === i ? "border-accent text-content" : "border-transparent text-content/50 hover:text-content/80"
             }`}
           >
-            {label}
+            {withoutLinks(label)}
           </button>
         ))}
       </div>
@@ -428,7 +440,7 @@ function DetailsView({ title, children }: { title: string; children: ReactNode }
         className="flex w-full items-center gap-2 px-3 py-2 text-left text-[13px] font-medium text-content hover:bg-content/[0.04]"
       >
         <ChevronDown className={`size-3.5 shrink-0 text-content/50 transition-transform ${open ? "" : "-rotate-90"}`} />
-        {title}
+        {withoutLinks(title)}
       </button>
       {open ? <div className="flex min-w-0 flex-col gap-2.5 px-3 pb-3">{children}</div> : null}
     </div>
@@ -471,6 +483,7 @@ export const INTERACTIVE_FORMAT = chatLibrary.prompt({
     "Strings are double-quoted; write a line break inside a string as \\n and a quote as \\\".",
     "End a reply that invites a follow-up with Choices: 2–4 short options, each sent as the user's next message. Choices is the last thing in the whole reply: put closing tips or notes inside the program as a Callout or Text before the Choices, never as prose after the block.",
     "Never say the same thing twice: a Text inside the program must not repeat the prose before the block.",
+    "A link goes as [name](url) only where Markdown goes: Text, Steps, Table cells, a Callout's or Quiz's Markdown. Every other string is plain words.",
   ],
   examples: [EXAMPLE],
 });

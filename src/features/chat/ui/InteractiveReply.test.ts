@@ -89,6 +89,28 @@ it("shows a finished program that draws nothing as its code, not as a gap", () =
   expect(host.textContent).toContain("this is not a program");
 });
 
+it("draws a web link in a table cell as a link with its site's icon, never as raw brackets", () => {
+  // The reply that showed `[Movie Insider, Oct 16](https://…)` as text (2026-10-16).
+  render(
+    [
+      "```openui-lang",
+      "root = Reply([sites, todo, card])",
+      'sites = Table(["Site", "Good for"], [["[Movie Insider, Oct 16](https://www.movieinsider.com/movies/october/2026/16)", "Everything releasing today"]])',
+      'todo = Checklist(["Open [IMDb](https://www.imdb.com/calendar/) and set the region"])',
+      'card = Card("See [TMDB](https://www.themoviedb.org/)", [])',
+      "```",
+    ].join("\n"),
+  );
+  const link = host.querySelector<HTMLAnchorElement>('td a[href="https://www.movieinsider.com/movies/october/2026/16"]');
+  expect(link?.textContent).toContain("Movie Insider, Oct 16");
+  expect(link?.querySelector("[data-site-icon]")?.getAttribute("data-site-icon")).toBe("https://www.movieinsider.com");
+  // Where a piece shows plain words, a link shows as its name.
+  const text = host.textContent ?? "";
+  expect(text).not.toContain("](");
+  expect(text).toContain("Open IMDb and set the region");
+  expect(text).toContain("See TMDB");
+});
+
 it("tells the model the pieces and how to fence them", () => {
   for (const piece of ["Steps(", "Table(", "Quiz(", "Choices(", "Checklist(", "BarChart(", "Tabs("]) {
     expect(INTERACTIVE_FORMAT).toContain(piece);
