@@ -608,7 +608,7 @@ export const HARNESS_TITLE: Record<HarnessId, string> = {
   fx: "fx",
   hermes: "Hermes Agent",
   antigravity: "Antigravity",
-  local: "On this PC",
+  local: "Local LLM",
 };
 
 /** fx ACP rejects attachment prompt blocks. */

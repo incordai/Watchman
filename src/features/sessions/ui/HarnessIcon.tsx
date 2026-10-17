@@ -24,8 +24,10 @@ export const HARNESS_ICONS: Record<HarnessId, string> = {
   fx,
   hermes,
   antigravity,
-  // Incord Mini is Incord's own model, so it wears Incord's mark.
-  local: incode,
+  // Incord Mini runs inside Watchman's own engine, so it wears Watchman's
+  // mark; Incode is a separate CLI agent and keeps its own. The same file the
+  // app shows elsewhere (public/watchman.png), under the build's base path.
+  local: `${import.meta.env.BASE_URL}watchman.png`,
 };
 
 /** White marks that must follow `currentColor` so they stay visible in light mode. */
