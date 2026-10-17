@@ -30,6 +30,54 @@ const completion = (content: string) => ({
   usage: { prompt_tokens: 12, completion_tokens: 3, total_tokens: 15 },
 });
 
+/** Bodies engine 21e905c4 answered in its live test, verbatim. */
+const LIVE = {
+  statusLoading:
+    '{"available":true,"model":"incord-mini","built":true,"loaded":false,"format":null,"answered":0,"last_error":null,"max_tokens":2048,"max_prompt_tokens":4096,"chat_completions":true}',
+  statusLoaded:
+    '{"available":true,"model":"incord-mini","built":true,"loaded":true,"format":"Q8","answered":1,"last_error":null,"max_tokens":2048,"max_prompt_tokens":4096,"chat_completions":true}',
+  reply:
+    '{"choices":[{"finish_reason":"stop","index":0,"message":{"content":"Puppy.","role":"assistant"}}],"created":1792257964,"id":"chatcmpl-1a14ae638cc0000","model":"incord-mini","object":"chat.completion","usage":{"completion_tokens":4,"prompt_tokens":41,"total_tokens":45}}',
+  busy: '{"error":{"code":"model_busy","message":"the local model is busy; try again shortly","type":"server_error"}}',
+  tooLong:
+    '{"error":{"code":"context_length_exceeded","message":"the prompt is 7792 tokens; at most 4096 fit","type":"invalid_request_error"}}',
+  toolMessage:
+    '{"error":{"code":null,"message":"this model calls no tools, so a tool result cannot be sent to it","type":"invalid_request_error"}}',
+};
+
+describe("against what engine 21e905c4 really answers", () => {
+  const answering = (status: number, body: string, headers?: Record<string, string>) =>
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(body, { status, headers })));
+
+  it("offers the model and knows whether it is loaded", async () => {
+    answering(200, LIVE.statusLoading);
+    expect(await localModelAvailable()).toBe(true);
+    expect(await localModelLoaded()).toBe(false);
+    answering(200, LIVE.statusLoaded);
+    expect(await localModelLoaded()).toBe(true);
+  });
+
+  it("reads a reply", async () => {
+    answering(200, LIVE.reply);
+    expect(await runLocalTextPrompt({ cwd: "", prompt: "a name for a cat?" })).toBe("Puppy.");
+  });
+
+  it("explains each refusal", async () => {
+    answering(503, LIVE.busy, { "content-type": "application/json", "retry-after": "5" });
+    await expect(runLocalTextPrompt({ cwd: "", prompt: "x" })).rejects.toThrow(
+      "Incord Mini is busy with other replies. Try again in 5 seconds.",
+    );
+    answering(413, LIVE.tooLong);
+    await expect(runLocalTextPrompt({ cwd: "", prompt: "x" })).rejects.toThrow(
+      "This chat is too long for Incord Mini: the prompt is 7792 tokens; at most 4096 fit.",
+    );
+    answering(400, LIVE.toolMessage);
+    await expect(runLocalTextPrompt({ cwd: "", prompt: "x" })).rejects.toThrow(
+      "The local model couldn't answer (400): this model calls no tools, so a tool result cannot be sent to it",
+    );
+  });
+});
+
 describe("whether Incord Mini can answer", () => {
   it("is offered when the engine has the model and serves the chat route", async () => {
     const asked = engineAnswering(200, {
