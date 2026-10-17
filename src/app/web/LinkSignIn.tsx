@@ -67,7 +67,7 @@ export function LinkSignIn({ message, onLink }: { message?: string; onLink: (lin
         <button
           type="button"
           onClick={() => setScanning(true)}
-          className="h-12 rounded-lg bg-accent text-[16px] font-medium text-white active:opacity-80"
+          className="primary-action h-12 rounded-lg text-[16px] font-medium active:opacity-80"
         >
           Scan QR code
         </button>

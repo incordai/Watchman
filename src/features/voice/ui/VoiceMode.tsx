@@ -130,7 +130,7 @@ export function VoiceMode({
       title={micLabel}
       aria-pressed={!muted}
       className={`grid shrink-0 place-items-center rounded-full transition-colors ${big ? "size-14" : "size-9"} ${
-        muted ? "bg-content/10 text-content/70 hover:bg-content/15" : "bg-accent text-white hover:opacity-90"
+        muted ? "bg-content/10 text-content/70 hover:bg-content/15" : "primary-action"
       }`}
     >
       {muted ? (

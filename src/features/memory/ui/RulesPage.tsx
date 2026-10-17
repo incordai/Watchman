@@ -409,7 +409,7 @@ function RuleForm({
                 onClick={() => toggleAction(action.key)}
                 className={`rounded-full px-2 py-0.5 text-[11px] ${
                   on
-                    ? "bg-accent font-medium text-black"
+                    ? "primary-action font-medium"
                     : "bg-content/10 text-content/60 hover:bg-content/15 hover:text-content"
                 }`}
               >

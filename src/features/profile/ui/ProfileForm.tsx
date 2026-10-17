@@ -127,7 +127,7 @@ export function ProfileForm({
         <button
           type="submit"
           disabled={saving}
-          className="inline-flex h-8 items-center gap-2 rounded-lg bg-accent px-3 text-[12.5px] font-medium text-white hover:bg-accent/90 disabled:opacity-60"
+          className="primary-action inline-flex h-8 items-center gap-2 rounded-lg px-3 text-[12.5px] font-medium"
         >
           {saving ? <LoaderCircle className="size-3.5 animate-spin" /> : null}
           {submitLabel}

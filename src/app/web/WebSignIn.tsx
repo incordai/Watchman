@@ -84,7 +84,7 @@ export function WebSignIn({
             <button
               type="button"
               onClick={() => setStep("token")}
-              className="h-11 rounded-lg bg-accent text-[15px] font-medium text-white active:opacity-80"
+              className="primary-action h-11 rounded-lg text-[15px] font-medium active:opacity-80"
             >
               I have a token
             </button>
@@ -130,7 +130,7 @@ export function WebSignIn({
             ) : null}
             <button
               type="submit"
-              className="h-11 rounded-lg bg-accent text-[15px] font-medium text-white active:opacity-80"
+              className="primary-action h-11 rounded-lg text-[15px] font-medium active:opacity-80"
             >
               Connect
             </button>

@@ -145,7 +145,7 @@ function Row({
           type="button"
           disabled={busy}
           onClick={onAllow}
-          className="shrink-0 rounded-full bg-accent px-3.5 py-1.5 text-[12.5px] font-medium text-white disabled:opacity-60"
+          className="primary-action shrink-0 rounded-full px-3.5 py-1.5 text-[12.5px] font-medium"
         >
           {busy ? "Asking…" : "Allow"}
         </button>
