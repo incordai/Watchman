@@ -106,6 +106,30 @@ describe("transcript pool", () => {
     expect(shown?.dataset.visible).toBe("true");
   });
 
+  it("detaches hidden DOM and restores the same mounted transcript on activation", () => {
+    const pool = new TranscriptPool();
+    render(pool, "a");
+    const instance = probe("a")?.dataset.instance;
+    const entry = pool.getSnapshot()[0];
+    act(() =>
+      pool.show(
+        "a",
+        entry.host!,
+        createElement(Probe, { id: "a", visible: false }),
+      ),
+    );
+    expect(probe("a")).toBeNull();
+    const hidden =
+      entry.container.querySelector<HTMLElement>('[data-probe="a"]');
+    expect(hidden?.dataset.visible).toBe("false");
+    expect(hidden?.dataset.instance).toBe(instance);
+    expect(unmounts).toEqual([]);
+    render(pool, "a");
+    expect(probe("a")).toBe(hidden);
+    expect(probe("a")?.dataset.visible).toBe("true");
+    expect(mounts).toEqual(["a"]);
+  });
+
   it("reuses the mounted transcript when a session is shown again", () => {
     const pool = new TranscriptPool();
     render(pool, "a");

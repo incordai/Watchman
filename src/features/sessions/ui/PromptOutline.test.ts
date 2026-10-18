@@ -73,3 +73,48 @@ it("starts watching once the tab is shown", () => {
   render(true);
   expect(observed).toContain(scroller);
 });
+
+it("reads layout after the frame's own work, not inside the frame", () => {
+  const frames: FrameRequestCallback[] = [];
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+    frames.push(callback);
+    return frames.length;
+  });
+  vi.stubGlobal("cancelAnimationFrame", vi.fn());
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const read = vi
+    .spyOn(scroller, "getBoundingClientRect")
+    .mockReturnValue({ top: 0, bottom: 0, height: 0 } as DOMRect);
+  try {
+    render(true);
+    expect(frames.length).toBeGreaterThan(0);
+    act(() => frames.splice(0).forEach((frame) => frame(0)));
+    expect(read).not.toHaveBeenCalled();
+    act(() => vi.runOnlyPendingTimers());
+    expect(read).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("drops a pending measurement when the tab is hidden", () => {
+  const frames: FrameRequestCallback[] = [];
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+    frames.push(callback);
+    return frames.length;
+  });
+  vi.stubGlobal("cancelAnimationFrame", vi.fn());
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const read = vi
+    .spyOn(scroller, "getBoundingClientRect")
+    .mockReturnValue({ top: 0, bottom: 0, height: 0 } as DOMRect);
+  try {
+    render(true);
+    act(() => frames.splice(0).forEach((frame) => frame(0)));
+    render(false);
+    act(() => vi.runOnlyPendingTimers());
+    expect(read).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});

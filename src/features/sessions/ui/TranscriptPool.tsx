@@ -63,8 +63,12 @@ export class TranscriptPool {
     const previous = this.entries.get(id);
     const container = previous?.container ?? createContainer();
     // Attach before the pane's passive effects run, so anything that looks
-    // for the transcript in the pane already finds a revisited one.
-    if (container.parentElement !== host) host.appendChild(container);
+    // for the transcript in the pane already finds a revisited one. A hidden
+    // tab's transcript stays mounted but leaves the document, so its subtree
+    // costs no style or layout work; AgentTranscript restores its scroll
+    // offset when it is shown again.
+    if (element.props.visible === false) container.remove();
+    else if (container.parentElement !== host) host.appendChild(container);
     // Re-inserting keeps the map in least-recently-shown order.
     this.entries.delete(id);
     this.entries.set(id, {

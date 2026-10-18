@@ -97,6 +97,29 @@ it("keeps the reader's character in place when a narrower pane rewraps the reply
   unmount();
 });
 
+it("keeps the reader's character while a hidden tab rewraps and returns", () => {
+  const remember = vi.fn();
+  const following = { current: false };
+  function Probe({ visible }: { visible: boolean }) {
+    useReplyReflowAnchor(scroller, visible, following, remember);
+    return null;
+  }
+  const root = createRoot(host);
+  act(() => root.render(createElement(Probe, { visible: true })));
+  act(() => frames.shift()!(0));
+  act(() => root.render(createElement(Probe, { visible: false })));
+  // Hidden, the pane narrows and the reply rewraps. The text near the top of
+  // the returning viewport is no longer the character the reader was on.
+  width = 100;
+  glyphTop = 148;
+  caretAt = null;
+  act(() => root.render(createElement(Probe, { visible: true })));
+  act(() => resize([], {} as ResizeObserver));
+  expect(scroller.scrollTop).toBe(100);
+  expect(remember).toHaveBeenCalledWith(scroller);
+  act(() => root.unmount());
+});
+
 it("leaves a transcript that follows the newest output alone", () => {
   const { remember, unmount } = mount({ current: true });
   act(() => frames.shift()!(0));

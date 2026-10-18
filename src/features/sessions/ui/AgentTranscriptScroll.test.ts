@@ -179,6 +179,42 @@ describe("transcript scrolling", () => {
     expect(top).toBe(680);
   });
 
+  it("restores the reader's place after a hidden tab's scroller was detached", () => {
+    const blocks: Block[] = Array.from({ length: 3 }, (_, index) => [
+      { id: `user-${index}`, role: "user" as const, text: `Question ${index}` },
+      { id: `reply-${index}`, role: "assistant" as const, text: "Answer" },
+    ]).flat();
+    const show = (visible: boolean) =>
+      act(() =>
+        root.render(createElement(AgentTranscript, { blocks, visible })),
+      );
+    show(true);
+    const scroller =
+      container.querySelector<HTMLDivElement>(".agent-transcript")!;
+    let top = 0;
+    Object.defineProperties(scroller, {
+      scrollHeight: { get: () => 3000 },
+      clientHeight: { get: () => 400 },
+      scrollTop: {
+        get: () => top,
+        set: (value: number) => {
+          top = Math.max(0, Math.min(value, 2600));
+        },
+      },
+    });
+    act(() => {
+      scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: -100 }));
+      top = 1000;
+      scroller.dispatchEvent(new Event("scroll"));
+    });
+    show(false);
+    // The pool takes a hidden tab's transcript out of the document, which
+    // drops the scroller's offset.
+    top = 0;
+    show(true);
+    expect(top).toBe(1000);
+  });
+
   it("holds the reader's place when a turn above the view lays out", () => {
     const blocks: Block[] = Array.from({ length: 3 }, (_, index) => [
       { id: `user-${index}`, role: "user" as const, text: `Question ${index}` },

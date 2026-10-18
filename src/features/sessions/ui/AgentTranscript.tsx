@@ -293,8 +293,11 @@ function AgentTranscriptComponent({
   // is parked in the pool: dropping it on a revisit shrinks the scroll range
   // under the reader. A cold historical mount uses its natural height.
   const [anchorTurn, setAnchorTurn] = useState(!!busy);
-  // Parking detaches the scroller, which drops its scroll offset.
+  // Parking, and hiding a tab (TranscriptPool.show takes a hidden
+  // transcript out of the document), detach the scroller, which drops its
+  // scroll offset.
   const restoreScroll = useRef(false);
+  if (!visible) restoreScroll.current = true;
   const wasParked = useRef(parked);
   if (wasParked.current !== parked) {
     wasParked.current = parked;
