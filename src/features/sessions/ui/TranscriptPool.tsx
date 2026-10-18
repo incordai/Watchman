@@ -10,11 +10,15 @@ import { createPortal } from "react-dom";
 import { estimateRetainedBytes } from "../data/sessionCache";
 
 /** Transcripts kept mounted after their pane closes, so a revisit skips the rebuild. */
-export const TRANSCRIPT_POOL_LIMIT = 12;
-// Count alone lets twelve code-heavy conversations retain enormous DOM trees.
-// Six code-heavy histories fit without cycling through eviction on each visit.
-export const TRANSCRIPT_POOL_NODE_LIMIT = 80_000;
-export const TRANSCRIPT_POOL_DATA_LIMIT = 16 * 1024 * 1024;
+export const TRANSCRIPT_POOL_LIMIT = 4;
+// Each retained node also holds its React fiber and render objects, roughly
+// 1-2 KB together, so the node budget is the pool's real memory ceiling.
+// Four large transcripts need about 50k nodes: at 40k, revisits rebuild and
+// take twice as long. Workspace tabs stay mounted and do not count here; the
+// budget covers closed panes only. Reopening an evicted transcript reads it
+// from the session store.
+export const TRANSCRIPT_POOL_NODE_LIMIT = 50_000;
+export const TRANSCRIPT_POOL_DATA_LIMIT = 8 * 1024 * 1024;
 
 type PooledProps = { visible?: boolean; parked?: boolean; blocks?: object[] };
 

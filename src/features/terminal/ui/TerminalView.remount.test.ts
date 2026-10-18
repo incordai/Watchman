@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 
 const calls = vi.hoisted(() => [] as string[]);
+const terminalOptions = vi.hoisted(() => [] as Array<{ scrollback?: number }>);
 const pty = vi.hoisted(() => ({
   spawnPty: vi.fn(),
   killPty: vi.fn(),
@@ -37,6 +38,9 @@ vi.mock("@xterm/addon-serialize", () => ({
 }));
 vi.mock("@xterm/xterm", () => ({
   Terminal: class {
+    constructor(options: { scrollback?: number }) {
+      terminalOptions.push(options);
+    }
     cols = 80;
     rows = 24;
     options = {};
@@ -125,5 +129,31 @@ it("waits for the previous view's kill before a remount of the same id subscribe
   expect(calls).toEqual(["subscribe", "spawn", "kill", "subscribe", "spawn"]);
 
   await act(async () => second.unmount());
+  host.remove();
+});
+
+it("keeps 2000 rows of scrollback per open terminal", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  pty.subscribePty.mockImplementation(() => () => {});
+  pty.spawnPty.mockImplementation(async () => {});
+  pty.killPty.mockImplementation(async () => {});
+  terminalOptions.length = 0;
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  await act(async () =>
+    root.render(
+      createElement(TerminalView, { id: "rows", cwd: "/tmp", active: true }),
+    ),
+  );
+  expect(terminalOptions.at(-1)?.scrollback).toBe(2000);
+  await act(async () => root.unmount());
   host.remove();
 });

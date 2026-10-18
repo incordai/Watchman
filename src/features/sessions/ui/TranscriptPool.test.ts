@@ -4,6 +4,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   PooledTranscript,
+  TRANSCRIPT_POOL_LIMIT,
+  TRANSCRIPT_POOL_NODE_LIMIT,
   TranscriptPool,
   TranscriptPoolOutlet,
 } from "./TranscriptPool";
@@ -81,9 +83,13 @@ afterEach(() => {
 });
 
 describe("transcript pool", () => {
-  it("cycles through ten chats without rebuilding any transcript", () => {
+  it("cycles through a full pool of chats without rebuilding any transcript", () => {
     const pool = new TranscriptPool();
-    const ids = Array.from({ length: 10 }, (_, index) => `chat-${index}`);
+    // A revisit parks the outgoing chat before reclaiming its own entry.
+    const ids = Array.from(
+      { length: TRANSCRIPT_POOL_LIMIT },
+      (_, index) => `chat-${index}`,
+    );
     const instances = new Map<string, string | undefined>();
     for (const id of ids) {
       render(pool, id);
@@ -257,20 +263,47 @@ it("evicts oversized transcript data even when its visible DOM is small", () => 
   expect(unmounts).toContain("large");
 });
 
-it("keeps six heavy revisits warm under the default budget", () => {
-  const pool = new TranscriptPool();
-  const ids = Array.from({ length: 6 }, (_, index) => `heavy-${index}`);
+function renderHeavy(pool: TranscriptPool, ids: string[]) {
   for (const id of ids) {
     render(pool, id);
     const fragment = document.createDocumentFragment();
-    for (let token = 0; token < 5000; token++) {
+    for (let token = 0; token < 4000; token++) {
       const span = document.createElement("span");
       span.textContent = `token${token}`;
       fragment.append(span);
     }
     probe(id)!.append(fragment);
   }
+}
+
+it("keeps heavy revisits warm under the default budget", () => {
+  const pool = new TranscriptPool();
+  // About 8k nodes each: all three parked during a revisit fit the budget.
+  const ids = Array.from({ length: 3 }, (_, index) => `heavy-${index}`);
+  renderHeavy(pool, ids);
   for (const id of ids) render(pool, id);
-  expect(mounts).toHaveLength(6);
+  expect(mounts).toHaveLength(3);
   expect(unmounts).toHaveLength(0);
+});
+
+it("releases parked transcripts past the default node budget", () => {
+  const pool = new TranscriptPool();
+  // Seven parked at about 8k nodes each is more than the budget holds.
+  const ids = Array.from({ length: 8 }, (_, index) => `heavy-${index}`);
+  renderHeavy(pool, ids);
+  render(pool, null);
+  expect(unmounts.length).toBeGreaterThan(0);
+  expect(
+    pool
+      .getSnapshot()
+      .reduce((count, entry) => count + entry.retainedNodes, 0),
+  ).toBeLessThanOrEqual(TRANSCRIPT_POOL_NODE_LIMIT);
+});
+
+it("keeps only the four most recent closed chats by default", () => {
+  const pool = new TranscriptPool();
+  const ids = Array.from({ length: 6 }, (_, index) => `chat-${index}`);
+  for (const id of ids) render(pool, id);
+  render(pool, null);
+  expect(unmounts).toEqual(["chat-0", "chat-1"]);
 });

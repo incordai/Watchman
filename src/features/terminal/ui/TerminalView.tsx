@@ -183,7 +183,9 @@ export function TerminalView({ id, cwd, active, agent, onMetaChange }: Props) {
       fontSize: 13,
       lineHeight: 1,
       letterSpacing: 0,
-      scrollback: 5000,
+      // About 12 bytes per cell, retained for every open terminal. Still
+      // twice the rows a restored terminal gets back (terminalHistory.ts).
+      scrollback: 2000,
       allowTransparency: true,
       smoothScrollDuration: 0,
       theme: terminalTheme(isLightScheme()),

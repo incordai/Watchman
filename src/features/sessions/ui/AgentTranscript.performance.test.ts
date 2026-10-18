@@ -103,6 +103,91 @@ it("paints the opening turns first, then warms the rest one at a time", async ()
   }
 });
 
+async function renderHistory(
+  visible: boolean,
+  onJumpToBottomReady?: (jump: () => void) => void,
+) {
+  const blocks: Block[] = Array.from({ length: 30 }, (_, index): Block[] => [
+    { id: `u${index}`, role: "user", text: `Question ${index}` },
+    { id: `a${index}`, role: "assistant", text: `Answer ${index}` },
+  ]).flat();
+  await act(async () =>
+    root.render(
+      createElement(AgentTranscript, { blocks, visible, onJumpToBottomReady }),
+    ),
+  );
+}
+
+const turnCount = () =>
+  container.querySelectorAll("[data-transcript-turn]").length;
+
+async function pageInHistory(onJumpToBottomReady?: (jump: () => void) => void) {
+  await renderHistory(true, onJumpToBottomReady);
+  for (let index = 0; index < 25; index++)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+  expect(turnCount()).toBe(20);
+  const earlier = [...container.querySelectorAll("button")].find(
+    (button) => button.textContent === "Load earlier messages",
+  )!;
+  act(() => earlier.click());
+  expect(turnCount()).toBe(30);
+}
+
+it("returns paged-in history to the opening window once the reader is back at the end", async () => {
+  vi.useFakeTimers();
+  try {
+    let jump = () => {};
+    await pageInHistory((next) => {
+      jump = next;
+    });
+    const scroller = container.querySelector(".agent-transcript")!;
+    act(() => {
+      scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: -100 }));
+    });
+    act(() => jump());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1900);
+    });
+    expect(turnCount()).toBe(30);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(200);
+    });
+    expect(turnCount()).toBe(20);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("keeps paged-in history while the reader is still up there", async () => {
+  vi.useFakeTimers();
+  try {
+    await pageInHistory();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(turnCount()).toBe(30);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("returns history to the opening window when hidden while following the end", async () => {
+  vi.useFakeTimers();
+  try {
+    let jump = () => {};
+    await pageInHistory((next) => {
+      jump = next;
+    });
+    act(() => jump());
+    await renderHistory(false);
+    expect(turnCount()).toBe(20);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("marks assistant replies for the reader anchor", () => {
   act(() =>
     root.render(

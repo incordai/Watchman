@@ -55,4 +55,29 @@ describe("rememberLoadedSession", () => {
     rememberLoadedSession(cache, oversized, 12, 100);
     expect(cache.size).toBe(0);
   });
+
+  it("keeps six closed chats by default", () => {
+    const cache = new Map();
+    for (let index = 0; index < 8; index++)
+      rememberLoadedSession(cache, chat(`chat-${index}`));
+    expect([...cache.keys()]).toEqual([
+      "chat-2",
+      "chat-3",
+      "chat-4",
+      "chat-5",
+      "chat-6",
+      "chat-7",
+    ]);
+  });
+
+  it("does not retain a closed chat larger than the default 12 MB budget", () => {
+    const cache = new Map();
+    const large = chat("large");
+    // About 14 MB by the cache's estimate of two bytes per character.
+    large.blocks = [
+      { id: "large-1", role: "assistant", text: "x".repeat(7 * 1024 * 1024) },
+    ];
+    rememberLoadedSession(cache, large);
+    expect(cache.size).toBe(0);
+  });
 });
