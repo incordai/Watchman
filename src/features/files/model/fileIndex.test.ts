@@ -155,6 +155,31 @@ describe("loadProjectFiles", () => {
     stop();
   });
 
+  it("keeps the same array and stays quiet when a rescan finds nothing new", async () => {
+    const first = await loadProjectFiles(cwd);
+    const onChange = vi.fn();
+    const stop = subscribeProjectFiles(onChange);
+    list.mockResolvedValue(files.map((file) => ({ ...file })));
+    invalidateProjectFiles(cwd);
+    onChange.mockClear();
+    expect(await loadProjectFiles(cwd, true)).toBe(first);
+    expect(peekProjectFiles(cwd)).toBe(first);
+    expect(onChange).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it("publishes a rescan that found a new file", async () => {
+    const first = await loadProjectFiles(cwd);
+    const onChange = vi.fn();
+    const stop = subscribeProjectFiles(onChange);
+    list.mockResolvedValue([...files, extra]);
+    const next = await loadProjectFiles(cwd, true);
+    expect(next).not.toBe(first);
+    expect(next).toEqual([...files, extra]);
+    expect(onChange).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
   it("reloads after a directory change", async () => {
     vi.useFakeTimers();
     await loadProjectFiles(cwd);

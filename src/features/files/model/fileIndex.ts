@@ -17,6 +17,10 @@ type Cache = {
 type Listener = () => void;
 
 let cache: Cache | null = null;
+// The last listing, kept through invalidation: agents' shell and edit tools
+// rescan after every call (nudgeWorkspace in app/App.tsx), and an unchanged
+// rescan must keep its array so no composer rebuilds its mention index.
+let listing: Cache | null = null;
 let inflight: { cwd: string; promise: Promise<ProjectFile[]> } | null = null;
 let lastCwd: string | null = null;
 let epoch = 0;
@@ -53,6 +57,7 @@ export function invalidateProjectFiles(cwd?: string) {
     epoch += 1;
   }
   if (!cwd) {
+    listing = null;
     lastCwd = null;
     if (refreshTimer != null) {
       clearTimeout(refreshTimer);
@@ -123,10 +128,14 @@ export function loadProjectFiles(
 
   const id = ++epoch;
   const promise = listProjectFiles(cwd)
-    .then((files) => {
-      if (id !== epoch) return files;
+    .then((scanned) => {
+      if (id !== epoch) return scanned;
+      const previous = listing?.cwd === cwd ? listing.files : undefined;
+      const files =
+        previous && sameListing(previous, scanned) ? previous : scanned;
+      listing = { cwd, files };
       cache = { cwd, files };
-      notifyProjectFilesChanged();
+      if (files !== previous) notifyProjectFilesChanged();
       return files;
     })
     .finally(() => {
@@ -134,6 +143,15 @@ export function loadProjectFiles(
     });
   inflight = { cwd, promise };
   return promise;
+}
+
+function sameListing(a: ProjectFile[], b: ProjectFile[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let index = 0; index < a.length; index++) {
+    if (a[index].path !== b[index].path || a[index].isDir !== b[index].isDir)
+      return false;
+  }
+  return true;
 }
 
 export type RankedFile = ProjectFile & FuzzyHit;
