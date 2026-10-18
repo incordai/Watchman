@@ -218,11 +218,16 @@ export function PromptOutline({
       return;
     }
     const target = anchor.closest<HTMLElement>(TURN) ?? anchor;
+    // Clear of the transcript's top scroll padding, where it sets one.
+    const inset = Math.max(
+      SCROLL_INSET_PX,
+      Number.parseFloat(getComputedStyle(scroller).scrollPaddingTop) || 0,
+    );
     const align = () => {
       const delta =
         target.getBoundingClientRect().top -
         scroller.getBoundingClientRect().top -
-        SCROLL_INSET_PX;
+        inset;
       if (Math.abs(delta) > 2) scroller.scrollTop += delta;
     };
     align();

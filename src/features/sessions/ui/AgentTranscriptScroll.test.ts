@@ -215,6 +215,30 @@ describe("transcript scrolling", () => {
     expect(top).toBe(1000);
   });
 
+  it("sizes the live turn's viewport inside the content's top and bottom padding", () => {
+    const blocks: Block[] = [
+      { id: "user", role: "user", text: "Explain auth" },
+      { id: "reply", role: "assistant", text: "One" },
+    ];
+    act(() =>
+      root.render(createElement(AgentTranscript, { blocks, busy: true })),
+    );
+    const scroller =
+      container.querySelector<HTMLDivElement>(".agent-transcript")!;
+    const inner = scroller.firstElementChild as HTMLElement;
+    inner.style.paddingTop = "20px";
+    inner.style.paddingBottom = "40px";
+    Object.defineProperties(scroller, {
+      scrollHeight: { get: () => 1000 },
+      clientHeight: { get: () => 400 },
+    });
+    const observer = observers.find((item) => item.targets.includes(inner))!;
+    act(() => observer.resize());
+    expect(scroller.style.getPropertyValue("--transcript-viewport")).toBe(
+      "340px",
+    );
+  });
+
   it("holds the reader's place when a turn above the view lays out", () => {
     const blocks: Block[] = Array.from({ length: 3 }, (_, index) => [
       { id: `user-${index}`, role: "user" as const, text: `Question ${index}` },

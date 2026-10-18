@@ -4135,8 +4135,12 @@ function pinToBottom(el: HTMLElement | null) {
 function syncTranscriptViewport(el: HTMLElement | null) {
   if (!el || el.clientHeight <= 0) return;
   const inner = el.firstElementChild as HTMLElement | null;
-  const pad = inner
-    ? Number.parseFloat(getComputedStyle(inner).paddingBottom) || 0
+  // The content's top padding comes off too, so an anchored prompt rests as
+  // far below the top edge as the first message does.
+  const style = inner ? getComputedStyle(inner) : null;
+  const pad = style
+    ? (Number.parseFloat(style.paddingBottom) || 0) +
+      (Number.parseFloat(style.paddingTop) || 0)
     : 0;
   const next = `${Math.max(0, el.clientHeight - pad)}px`;
   if (el.style.getPropertyValue("--transcript-viewport") === next) return;

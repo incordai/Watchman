@@ -97,6 +97,33 @@ it("reads layout after the frame's own work, not inside the frame", () => {
   }
 });
 
+it("lands a jumped-to prompt below the transcript's top scroll padding", () => {
+  vi.stubGlobal("requestAnimationFrame", vi.fn());
+  const turn = document.createElement("div");
+  turn.className = "transcript-turn";
+  const anchor = document.createElement("div");
+  anchor.dataset.promptAnchor = "u1";
+  turn.append(anchor);
+  scroller.firstElementChild!.append(turn);
+  turn.getBoundingClientRect = () => ({ top: 300 }) as DOMRect;
+  scroller.getBoundingClientRect = () => ({ top: 0 }) as DOMRect;
+  let top = 0;
+  Object.defineProperty(scroller, "scrollTop", {
+    configurable: true,
+    get: () => top,
+    set: (value: number) => {
+      top = value;
+    },
+  });
+  scroller.style.scrollPaddingTop = "20px";
+  render(true);
+  const first = container.querySelector<HTMLButtonElement>(
+    '[aria-label="Prompts"] button',
+  )!;
+  act(() => first.click());
+  expect(top).toBe(280);
+});
+
 it("drops a pending measurement when the tab is hidden", () => {
   const frames: FrameRequestCallback[] = [];
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
