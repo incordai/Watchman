@@ -56,6 +56,8 @@ const WorkingTreeDiff = lazySurface(async () => {
 type Props = {
   pane: EditorPane;
   focused: boolean;
+  /** The containing workspace tab can stay mounted while hidden (PaneTree). */
+  visible?: boolean;
   /** The title bar already names a standalone file, so avoid repeating it. */
   showTabs?: boolean;
   dirtyFileIds: Set<string>;
@@ -84,6 +86,7 @@ type Props = {
 function FilePaneComponent({
   pane,
   focused,
+  visible = true,
   showTabs = true,
   dirtyFileIds,
   fileErrorCounts,
@@ -141,6 +144,7 @@ function FilePaneComponent({
         {sessionReview ? (
           <div className="absolute inset-0 h-full">
             <SessionChangesDiff
+              visible={visible}
               cwd={sessionReview.cwd}
               sessionId={sessionReview.sessionChanges.sessionId}
               focusPath={sessionReview.path}
@@ -148,11 +152,16 @@ function FilePaneComponent({
           </div>
         ) : commitReview && activeFile?.commit ? (
           <div className="absolute inset-0 h-full">
-            <CommitDiff cwd={activeFile.cwd} sha={activeFile.commit.sha} />
+            <CommitDiff
+              cwd={activeFile.cwd}
+              sha={activeFile.commit.sha}
+              visible={visible}
+            />
           </div>
         ) : unifiedReview && activeFile ? (
           <div className="absolute inset-0 h-full">
             <WorkingTreeDiff
+              visible={visible}
               cwd={activeFile.cwd}
               focusPath={activeFile.path}
               focusKind={activeFile.changeKind}
@@ -183,7 +192,7 @@ function FilePaneComponent({
                   session={sessions.find(
                     (entry) => entry.id === file.agent.sessionId,
                   )}
-                  visible={file.id === pane.activeFileId}
+                  visible={visible && file.id === pane.activeFileId}
                   focused={focused && file.id === pane.activeFileId}
                   onOpenFile={onOpenFile}
                 />
@@ -242,6 +251,7 @@ export const FilePane = memo(FilePaneComponent, (previous, next) => {
   if (
     previous.pane !== next.pane ||
     previous.focused !== next.focused ||
+    previous.visible !== next.visible ||
     previous.showTabs !== next.showTabs ||
     previous.dirtyFileIds !== next.dirtyFileIds ||
     previous.fileErrorCounts !== next.fileErrorCounts ||

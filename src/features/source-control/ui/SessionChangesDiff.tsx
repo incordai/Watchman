@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, Loader } from "../../../shared/ui/icons";
 import {
   sessionCheckpointFileDiff,
@@ -7,12 +7,15 @@ import {
   type CheckpointFile,
 } from "../../sessions/model/checkpoint";
 import { forEachConcurrent } from "../../../shared/lib/concurrent";
-import { buildUnifiedFile, type UnifiedFileDiff } from "../model/unifiedDiff";
+import type { UnifiedFileDiff } from "../model/unifiedDiff";
+import { prepareUnifiedDiff } from "../model/diffWorker";
 import { UnifiedDiffView, type UnifiedDiffFileModel } from "./UnifiedDiffView";
 
 type Props = {
   cwd: string;
   sessionId: string;
+  /** False while its tab is in the background: no loading until shown. */
+  visible?: boolean;
   focusPath?: string;
 };
 
@@ -26,12 +29,19 @@ type LoadedDiff = {
 const DIFF_LOAD_CONCURRENCY = 4;
 
 /** Read-only review of the exact before/after snapshots owned by one session. */
-export function SessionChangesDiff({ cwd, sessionId, focusPath }: Props) {
+export function SessionChangesDiff({
+  cwd,
+  sessionId,
+  focusPath,
+  visible = true,
+}: Props) {
   const [files, setFiles] = useState<CheckpointFile[] | null>(null);
   const [diffs, setDiffs] = useState<Map<string, LoadedDiff>>(new Map());
   const [error, setError] = useState<string | null>(null);
+  const loadedScope = useRef("");
 
   useEffect(() => {
+    if (!visible) return;
     if (!cwd || cwd === "~" || !sessionId) {
       setFiles([]);
       setDiffs(new Map());
@@ -40,14 +50,29 @@ export function SessionChangesDiff({ cwd, sessionId, focusPath }: Props) {
 
     let disposed = false;
     let generation = 0;
-    const run = () => {
-      const current = ++generation;
+    let controller = new AbortController();
+    // A new checkpoint or a moved focus refreshes in place; only another
+    // session or folder starts the review from empty.
+    const key = `${cwd}\0${sessionId}`;
+    if (loadedScope.current !== key) {
+      loadedScope.current = key;
       setFiles(null);
       setDiffs(new Map());
+    }
+    const run = () => {
+      controller.abort();
+      controller = new AbortController();
+      const { signal } = controller;
+      const current = ++generation;
       void sessionCheckpointStatus(sessionId, cwd)
         .then(async (status) => {
           if (disposed || current !== generation) return;
           setFiles(status.files);
+          const retained = new Set(status.files.map((file) => file.relative));
+          setDiffs(
+            (existing) =>
+              new Map([...existing].filter(([id]) => retained.has(id))),
+          );
           setError(null);
           await forEachConcurrent(
             prioritizeFile(status.files, focusPath),
@@ -65,7 +90,12 @@ export function SessionChangesDiff({ cwd, sessionId, focusPath }: Props) {
                   tooLarge: diff.tooLarge,
                   unified:
                     !diff.binary && !diff.tooLarge
-                      ? buildUnifiedFile(diff.original, diff.current)
+                      ? await prepareUnifiedDiff(
+                          diff.original,
+                          diff.current,
+                          signal,
+                          file.path === focusPath ? 0 : 1,
+                        )
                       : null,
                 };
               } catch (caught: unknown) {
@@ -100,9 +130,10 @@ export function SessionChangesDiff({ cwd, sessionId, focusPath }: Props) {
     });
     return () => {
       disposed = true;
+      controller.abort();
       unsubscribe();
     };
-  }, [cwd, focusPath, sessionId]);
+  }, [cwd, focusPath, sessionId, visible]);
 
   const models = useMemo<UnifiedDiffFileModel[]>(() => {
     if (!files) return [];
