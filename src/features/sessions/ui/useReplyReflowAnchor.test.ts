@@ -109,6 +109,38 @@ it("keeps a visible character anchored when the first probe lands between paragr
   unmount();
 });
 
+it("follows the reader's glyph through wheel momentum that outlasts the wheel event", () => {
+  let now = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => now);
+  const { unmount } = mount();
+  act(() => frames.shift()!(0));
+  width = 100;
+  glyphTop = 148;
+  act(() => resize([], {} as ResizeObserver));
+  expect(scroller.scrollTop).toBe(100);
+
+  // Momentum continues after the wheel event's quiet period. Each scroll
+  // must update the reader's glyph until the gesture settles.
+  scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: 40 }));
+  for (const [time, movement] of [
+    [0, 20],
+    [150, 30],
+    [250, 40],
+  ]) {
+    now = time;
+    scroller.scrollTop = 100 + movement;
+    scroller.dispatchEvent(new Event("scroll"));
+    act(() => {
+      while (frames.length) frames.shift()!(now);
+    });
+  }
+  width = 200;
+  glyphTop = 248;
+  act(() => resize([], {} as ResizeObserver));
+  expect(scroller.scrollTop).toBe(240);
+  unmount();
+});
+
 it("keeps the reader's character while a hidden tab rewraps and returns", () => {
   const remember = vi.fn();
   const following = { current: false };
