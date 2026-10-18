@@ -8,6 +8,12 @@
 
 @custom-variant dark (&:where(html:not(.theme-light), html:not(.theme-light) *));
 
+/* The default `:is(:where(.group):focus-within *)` hides `.group` from the
+   engine's style invalidation, so every focus move rechecks the whole page.
+   With the whole group inside `:where()` the rule is keyed on `.group`.
+   Checked by src/styles/focusWithinVariant.test.ts. */
+@custom-variant group-focus-within (&:where(.group:focus-within *));
+
 @container settings (width < 560px) {
   .settings-row {
     flex-direction: column;
