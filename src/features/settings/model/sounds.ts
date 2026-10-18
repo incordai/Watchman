@@ -98,8 +98,49 @@ export function playCue(cue: SoundCue, subject?: NotificationSubject): boolean {
     }
   }
   applySoundEngine();
-  play(CUES[cue]);
+  if (audioContext) play(CUES[cue]);
+  else captureAudioContext(() => play(CUES[cue]));
+  scheduleSuspend();
   return true;
+}
+
+/** Past the longest cue's tail (arrival, about 1.75 s), with room to spare. */
+export const SOUNDS_SUSPEND_MS = 4_000;
+
+let audioContext: AudioContext | undefined;
+let suspendTimer: ReturnType<typeof setTimeout> | undefined;
+
+/**
+ * The sound engine creates its shared AudioContext inside the first `play`
+ * and never suspends it, so a running context keeps the system audio stream
+ * open for the life of the app. Swap the constructor for that one call to keep
+ * a handle; the engine resumes a suspended context on its own before playing.
+ */
+function captureAudioContext(run: () => void) {
+  const Native =
+    typeof window === "undefined" ? undefined : window.AudioContext;
+  if (!Native) return run();
+  window.AudioContext = class extends Native {
+    constructor(options?: AudioContextOptions) {
+      super(options);
+      audioContext = this;
+    }
+  };
+  try {
+    run();
+  } finally {
+    window.AudioContext = Native;
+  }
+}
+
+function scheduleSuspend() {
+  if (!audioContext) return;
+  clearTimeout(suspendTimer);
+  suspendTimer = setTimeout(() => {
+    if (audioContext?.state === "running") {
+      void audioContext.suspend().catch(() => undefined);
+    }
+  }, SOUNDS_SUSPEND_MS);
 }
 
 let announcedUpdate: string | undefined;
@@ -138,8 +179,10 @@ export function announceUpdateAvailable(version: string | null) {
   playCue("updateAvailable");
 }
 
-/** Test helper: forget which notification cues already fired. */
+/** Test helper: forget which notification cues already fired and the audio context. */
 export function resetSoundCues() {
   announcedUpdate = undefined;
   announcedLinkedActivities.clear();
+  clearTimeout(suspendTimer);
+  audioContext = undefined;
 }
