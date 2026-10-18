@@ -5,6 +5,7 @@ import {
   createElement,
   startTransition,
   Suspense,
+  useEffect,
   useState,
   type ReactNode,
 } from "react";
@@ -207,6 +208,52 @@ it("shares a cold import and publishes readiness to every mounted surface", asyn
   expect(container.querySelectorAll("main")).toHaveLength(0);
   await act(async () => finish({ default: Component }));
   expect(container.textContent).toBe("LatestOther");
+});
+
+it("mounts a cold surface while a streaming session keeps updating the screen", async () => {
+  // Real scheduling, as in the app: act() would flush every pending lane and
+  // hide the starvation this guards against.
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", false);
+  const STREAM_UPDATES = 400;
+  let tick = 0;
+  let firstPaintTick: number | null = null;
+  const Loaded = () => {
+    firstPaintTick ??= tick;
+    return createElement("main", null, "Review");
+  };
+  let finish!: (module: { default: typeof Loaded }) => void;
+  const pending = new Promise<{ default: typeof Loaded }>((resolve) => {
+    finish = resolve;
+  });
+  const Surface = lazySurface(() => pending);
+  // The review sits outside the streaming subtree (as a memoized pane does),
+  // so the stream's renders never re-render it on its behalf.
+  const review = createElement(Surface);
+  // Each commit queues the next update, the way streamed tokens do.
+  function Stream() {
+    const [count, setCount] = useState(0);
+    tick = count;
+    useEffect(() => {
+      if (count < STREAM_UPDATES) setCount(count + 1);
+    }, [count]);
+    return createElement("div", null, review, `tick ${count}`);
+  }
+  const until = async (done: () => boolean) => {
+    const deadline = Date.now() + 2_000;
+    while (!done() && Date.now() < deadline)
+      await new Promise((resolve) => setTimeout(resolve, 0));
+  };
+  try {
+    root.render(createElement(Stream));
+    await until(() => tick >= 20);
+    finish({ default: Loaded });
+    await until(() => tick >= STREAM_UPDATES);
+    expect(tick).toBe(STREAM_UPDATES);
+    expect(firstPaintTick).not.toBeNull();
+    expect(firstPaintTick!).toBeLessThan(STREAM_UPDATES);
+  } finally {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  }
 });
 
 it("reports a cold import failure to the surrounding error boundary", async () => {
