@@ -352,7 +352,7 @@ describe("model picker tabs", () => {
   it("keeps Incord Mini's tab where the Chat window offers it, and nowhere else", () => {
     const chat = selectableHarnesses(CHAT_HARNESSES);
     const inChat = (id: HarnessId) => chat.includes(id);
-    expect(chat).toEqual(["claude", "codex", "antigravity", "local"]);
+    expect(chat).toEqual(["claude", "codex", "incode", "antigravity", "local"]);
     expect(coerceModelPickerTab("local", inChat)).toBe("local");
     expect(stepModelPickerTab("antigravity", 1, inChat)).toBe("local");
     // A session's picker has no allow-list: every session provider, never the local model.

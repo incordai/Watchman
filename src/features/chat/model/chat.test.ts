@@ -96,8 +96,10 @@ describe("chat workspaces and chats", () => {
     expect(normalizeState({ harness: "codex" }).harness).toBe("codex");
     expect(normalizeState({ model: "claude:sonnet-5" }).harness).toBe("claude");
     expect(normalizeState({ harness: "cursor" }).harness).toBe("claude");
-    // A coding harness, not a model provider: chat falls back to Claude.
-    expect(normalizeState({ harness: "incode" }).harness).toBe("claude");
+    // A coding-only harness: chat falls back to Claude.
+    expect(normalizeState({ harness: "pi" }).harness).toBe("claude");
+    // Incode answers chat too, so a chat that picked it keeps it.
+    expect(normalizeState({ harness: "incode" }).harness).toBe("incode");
     // Incord Mini on this PC is a chat provider, kept across restarts.
     expect(normalizeState({ harness: "local" }).harness).toBe("local");
   });
