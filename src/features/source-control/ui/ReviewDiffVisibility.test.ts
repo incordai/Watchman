@@ -113,6 +113,9 @@ it("does not load a background commit review until its tab is shown", async () =
 });
 
 it("keeps a commit review on screen while it is checked again after returning", async () => {
+  // A file that failed to load leaves the review incomplete, so returning to
+  // the tab checks the commit again (a complete one is not re-read at all).
+  native.commitFile.mockRejectedValueOnce(new Error("busy"));
   await commit(true);
   const shown = native.models;
   await commit(false);

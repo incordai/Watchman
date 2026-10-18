@@ -68,12 +68,15 @@ function innerScrollerTakes(el: HTMLElement, e: WheelEvent): boolean {
 }
 
 /**
- * Stop macOS rubber-band bounce when a scroller reaches any edge. Returns the
+ * Stop macOS rubber-band bounce when a gesture has no room left. Returns the
  * detach, and stands alone from the hook so it can be exercised directly.
  */
 export function lockOverscroll(el: HTMLElement): () => void {
   const onWheel = (e: WheelEvent) => {
     if (!atScrollEdge(el, e)) return;
+    // Trackpads send both axes together. Reaching one edge must not cancel
+    // movement that this same scroller can still consume on the other axis.
+    if (hasScrollRoom(el, e) && scrollable(el, e)) return;
     if (innerScrollerTakes(el, e)) return;
     e.preventDefault();
   };
