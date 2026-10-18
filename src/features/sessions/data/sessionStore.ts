@@ -398,7 +398,8 @@ export function cancelSessionSearch(searchOwner: string): Promise<void> {
  * The session as saved, without the provider repairs `getSession` makes (they
  * read the provider's own files and write the repair back). For a reader that
  * can do neither: the phone app over the web bridge (`app/mobile`), which can
- * only fetch the saved record.
+ * only fetch the saved record. Opening a tab also starts here, so provider log
+ * reads never sit between the click and the saved conversation.
  */
 export async function readSession(sessionId: string): Promise<Session | null> {
   const record = await invoke<SessionRecord | null>("session_get", {
@@ -409,7 +410,19 @@ export async function readSession(sessionId: string): Promise<Session | null> {
 
 export async function getSession(sessionId: string): Promise<Session | null> {
   const session = await readSession(sessionId);
-  if (!session) return null;
+  return session ? repairSession(session) : null;
+}
+
+/**
+ * Apply the provider-log repairs to a saved conversation. A progressive caller
+ * (opening a tab) passes `persist: false`, shows the saved text first, and
+ * publishes the repair later with `applySessionRepair` against current state.
+ */
+export async function repairSession(
+  source: Session,
+  { persist = true }: { persist?: boolean } = {},
+): Promise<Session> {
+  const session = { ...source };
   if (session.harness === "claude" && session.providerSessionId) {
     const toolIds = shellPlaceholderIds(session.blocks);
     if (toolIds.length) {
@@ -422,7 +435,7 @@ export async function getSession(sessionId: string): Promise<Session | null> {
         const blocks = backfillClaudeShellCommands(session.blocks, commands);
         if (blocks !== session.blocks) {
           session.blocks = blocks;
-          await upsertSession(session);
+          if (persist) await upsertSession(session);
         }
       } catch {
         // A missing or unreadable Claude transcript must not block the session.
@@ -438,7 +451,7 @@ export async function getSession(sessionId: string): Promise<Session | null> {
       session.blocks = blocks;
       // A failed write must not cost the reader the session. The repair stays
       // in memory and the next load retries it.
-      await upsertSession(session).catch(() => undefined);
+      if (persist) await upsertSession(session).catch(() => undefined);
     }
   }
   if (session.harness !== "omp" || !session.providerSessionId) {
@@ -456,13 +469,31 @@ export async function getSession(sessionId: string): Promise<Session | null> {
       // Persist before exposing the restored session to a new live turn.
       // Re-reading the source on later loads allows partial repairs to retry;
       // deterministic IDs ensure already repaired transcripts are not written.
-      await upsertSession(session);
+      if (persist) await upsertSession(session);
     }
   } catch {
     // Source logs may be absent/unreadable. Even a failed write must not stop
     // restore; the recovered in-memory boundaries can still be displayed.
   }
   return session;
+}
+
+/** Never let a delayed repair replace a newer stream, edit, or provider binding. */
+export function applySessionRepair(
+  current: Session,
+  source: Session,
+  repaired: Session,
+): Session {
+  if (
+    current.id !== source.id ||
+    current.blocks !== source.blocks ||
+    current.harness !== source.harness ||
+    current.providerSessionId !== source.providerSessionId ||
+    current.providerAccountId !== source.providerAccountId ||
+    repaired.blocks === source.blocks
+  )
+    return current;
+  return { ...current, blocks: repaired.blocks };
 }
 
 export function backfillClaudeShellCommands(

@@ -3,6 +3,7 @@ import { useWorkspaceNavigation } from "./hooks/useWorkspaceNavigation";
 import { useIdleSessionDetach } from "./hooks/useIdleSessionDetach";
 import {
   cancelScheduledFlush,
+  deliversImmediately,
   scheduleHarnessFlush,
   type ScheduledFlush,
 } from "./model/harnessFlush";
@@ -489,6 +490,9 @@ import {
   discardDraftSessionRecord,
   deleteSession,
   getSession,
+  readSession,
+  repairSession,
+  applySessionRepair,
   listLinkedSessions,
   listSessionsByProject,
   persistFingerprint,
@@ -1637,12 +1641,7 @@ function Workspace({
   const enqueueHarnessEvent = useCallback(
     (sessionId: string, event: HarnessEvent) => {
       memoryPrimed.current.observe(sessionId, event);
-      if (
-        event.type === "approval.requested" ||
-        event.type === "approval.resolved" ||
-        event.type === "question.asked" ||
-        event.type === "question.resolved"
-      ) {
+      if (deliversImmediately(event)) {
         applyApprovalEvent(sessionId, event);
         if (event.type === "approval.requested") {
           proxyReviewer.onRequested(sessionId, event);
@@ -4139,7 +4138,9 @@ function Workspace({
       if (pending) return pending;
 
       const epoch = sessionLoadEpochs.current.get(sessionId) ?? 0;
-      const loading = getSession(sessionId)
+      // The saved conversation only; ensureOpenSession applies the provider
+      // log repairs once the tab is already showing it.
+      const loading = readSession(sessionId)
         .then((loaded) => {
           if (
             !loaded ||
@@ -4200,6 +4201,29 @@ function Workspace({
         const next = [...sessionsRef.current, restored];
         sessionsRef.current = next;
         setSessions(next);
+        // Provider log reads (old shell labels, subagent trails, interjections)
+        // must not sit between the click and the saved conversation. Apply
+        // them later only if this transcript has not advanced in the meantime
+        // (applySessionRepair in features/sessions/data/sessionStore.ts).
+        void repairSession(restored, { persist: false })
+          .then((repaired) => {
+            if (repaired.blocks === restored.blocks) return;
+            let changed = false;
+            const updated = sessionsRef.current.map((session) => {
+              if (session.id !== restored.id) return session;
+              const repairedSession = applySessionRepair(
+                session,
+                restored,
+                repaired,
+              );
+              changed ||= repairedSession !== session;
+              return repairedSession;
+            });
+            if (!changed) return;
+            sessionsRef.current = updated;
+            setSessions(updated);
+          })
+          .catch(() => undefined);
       }
       return restored;
     },

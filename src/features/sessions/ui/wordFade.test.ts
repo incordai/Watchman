@@ -3,7 +3,8 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentMarkdown } from "./AgentMarkdown";
-import { revealEnd, WORD_FADE_MS } from "./wordFade";
+import { TranscriptVisibility } from "./transcriptVisibility";
+import { revealEnd, usePacedText, WORD_FADE_MS } from "./wordFade";
 
 describe("revealEnd", () => {
   it("stops at the end of the word the reveal has reached", () => {
@@ -135,6 +136,90 @@ describe("paced streaming", () => {
     expect(fading()).toBe(false);
     expect(container.querySelector("[data-word-fade]")).toBeNull();
     expect(shown()).toBe(reply);
+  });
+
+  it("catches up by elapsed time after the main thread stalls", () => {
+    const callbacks: FrameRequestCallback[] = [];
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+      callbacks.push(callback);
+      return callbacks.length;
+    });
+    const longReply = "A long provider burst with many words. ".repeat(200);
+    render("", true);
+    const started = performance.now();
+    render(longReply, true);
+    act(() => callbacks.shift()!(started + 1000));
+    expect(shown().length).toBeGreaterThan(longReply.length * 0.95);
+    vi.restoreAllMocks();
+  });
+
+  it("stops hidden reveal work and shows unseen text immediately on return", () => {
+    const frame = vi.spyOn(window, "requestAnimationFrame");
+    function Probe({ text, active }: { text: string; active: boolean }) {
+      return createElement("p", null, usePacedText(text, true, active).text);
+    }
+    const paint = (text: string, active: boolean) =>
+      act(() => root.render(createElement(Probe, { text, active })));
+    paint("", true);
+    paint(reply, true);
+    act(() => vi.advanceTimersByTime(100));
+    expect(shown().length).toBeLessThan(reply.length);
+    paint(reply, false);
+    frame.mockClear();
+    act(() => vi.advanceTimersByTime(1000));
+    expect(frame).not.toHaveBeenCalled();
+    paint(reply + " New unseen output.", true);
+    expect(shown()).toBe(reply + " New unseen output.");
+    vi.restoreAllMocks();
+  });
+
+  it("pauses a reply's reveal while its transcript is off screen", () => {
+    const paint = (text: string, visible: boolean) =>
+      act(() =>
+        root.render(
+          createElement(
+            TranscriptVisibility.Provider,
+            { value: visible },
+            createElement(AgentMarkdown, { text, streaming: true }),
+          ),
+        ),
+      );
+    paint("", true);
+    paint(reply, true);
+    act(() => vi.advanceTimersByTime(100));
+    expect(shown().length).toBeLessThan(reply.length);
+    paint(reply, false);
+    expect(shown()).toBe(reply);
+  });
+
+  it("removes fade spans without remounting formatted reply elements", () => {
+    const text =
+      "Opening paragraph.\n\n- **Keep this list stable.** It is already visible.\n- Keep the reader's position.\n\n> A settled quotation.\n\nFinal paragraph.";
+    render("", true);
+    render(text, true);
+    act(() => vi.advanceTimersByTime(2_000));
+    const selectors = [
+      "p",
+      "ul",
+      "li",
+      '[data-streamdown="strong"]',
+      "blockquote",
+    ];
+    const elements = selectors.map((selector) =>
+      container.querySelector(selector),
+    );
+    expect(elements.every(Boolean)).toBe(true);
+    expect(container.querySelector("[data-word-fade]")).not.toBeNull();
+
+    render(text, false);
+    act(() => vi.advanceTimersByTime(WORD_FADE_MS));
+
+    expect(fading()).toBe(false);
+    expect(container.querySelector("[data-word-fade]")).toBeNull();
+    expect(container.querySelector(".word-fade-content")).toBeNull();
+    selectors.forEach((selector, index) => {
+      expect(container.querySelector(selector)).toBe(elements[index]);
+    });
   });
 
   it("shows a reply that never streamed whole, as plain text", () => {

@@ -57,6 +57,7 @@ import {
 } from "./documentImageSources";
 import { rehypeHardBreaks } from "./hardBreaks";
 import { rehypeWordFade, usePacedText, useWordFading } from "./wordFade";
+import { TranscriptVisibility } from "./transcriptVisibility";
 
 const MERMAID_BASE_CONFIG = {
   startOnLoad: false,
@@ -655,7 +656,8 @@ export const AgentMarkdown = memo(function AgentMarkdown({
     [cwd],
   );
   const remoteMedia = !!allowRemoteMedia;
-  const paced = usePacedText(text, !!streaming);
+  const visible = useContext(TranscriptVisibility);
+  const paced = usePacedText(text, !!streaming, visible);
   const fading = useWordFading(!!streaming || paced.revealing);
   // Spans stay while words are fading so a word already on screen keeps its
   // element. Dropping one mid-fade would remount it and fade it again. Once
@@ -723,9 +725,10 @@ export const AgentMarkdown = memo(function AgentMarkdown({
       <FileOpenContext.Provider value={fileOpen}>
         <>
           <Streamdown
-            // Streamdown keeps a parsed tree while the text is unchanged, so
-            // the plugin swap has to remount it once the fade is over.
-            key={fading ? "fade" : "plain"}
+            // The word-fade plugin marks changed ancestors for the renderer's
+            // memoized elements, so dropping its spans at fade end reconciles
+            // the existing reply. Remounting it there tore down code and media
+            // and briefly collapsed the reply, clamping the scroll position.
             BlockComponent={DirectionalBlock}
             className={`agent-markdown min-w-0 font-sans text-sm leading-6 ${fading ? "word-fading" : ""} ${className ?? ""}`}
             components={MARKDOWN_COMPONENTS}

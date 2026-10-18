@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ComponentProps,
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from "react";
@@ -219,6 +220,25 @@ type Props = {
   /** Keeps this transcript mounted after the pane closes. */
   transcriptPool?: TranscriptPool;
 };
+
+/**
+ * The pooled transcript with the reply contexts it reads. TranscriptPool
+ * (./TranscriptPool.tsx) clones this element with `visible`/`parked` when the
+ * pane closes and reads its `blocks` to size it, so the transcript's props must
+ * sit on this element rather than on a provider wrapped around it.
+ */
+function SessionTranscript({
+  replyActions,
+  ...props
+}: ComponentProps<typeof AgentTranscript> & { replyActions: ReplyActions }) {
+  return (
+    <ReplyActionsContext.Provider value={replyActions}>
+      <AssistantTextContext.Provider value={renderInteractiveReply}>
+        <AgentTranscript {...props} />
+      </AssistantTextContext.Provider>
+    </ReplyActionsContext.Provider>
+  );
+}
 
 export const SessionPane = memo(function SessionPane({
   session,
@@ -735,7 +755,7 @@ export const SessionPane = memo(function SessionPane({
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
         <div
           ref={transcriptScope}
-          className="@container relative min-h-0 flex-1"
+          className="relative min-h-0 flex-1"
         >
           {visible && focused && !session.inboxAsk ? (
             <LinkedWorkItemUpdateNotice
@@ -794,9 +814,8 @@ export const SessionPane = memo(function SessionPane({
                 sessionId={session.id}
                 onMouseDown={focusPane}
               >
-                <ReplyActionsContext.Provider value={replyActions}>
-                <AssistantTextContext.Provider value={renderInteractiveReply}>
-                <AgentTranscript
+                <SessionTranscript
+                  replyActions={replyActions}
                   blocks={session.blocks}
                   busy={!!session.busy}
                   visible={visible}
@@ -890,8 +909,6 @@ export const SessionPane = memo(function SessionPane({
                     )
                   }
                 />
-                </AssistantTextContext.Provider>
-                </ReplyActionsContext.Provider>
               </PooledTranscript>
               {!session.inboxAsk ? (
                 <TranscriptFind

@@ -1541,9 +1541,13 @@ function useDiffIndex(
   index: GitDiffIndex | null;
   reload: () => void;
 } {
-  const [index, setIndex] = useState<GitDiffIndex | null>(
-    () => cachedIndex(cwd),
-  );
+  const [snapshot, setSnapshot] = useState(() => ({
+    cwd,
+    index: cachedIndex(cwd),
+  }));
+  // The first render of a switch must already belong to the new checkout.
+  // Waiting for an effect can expose the old checkout's files and actions.
+  const index = snapshot.cwd === cwd ? snapshot.index : cachedIndex(cwd);
   const [nonce, setNonce] = useState(0);
   const reload = useCallback(() => setNonce((value) => value + 1), []);
   const indexRef = useRef(index);
@@ -1554,13 +1558,12 @@ function useDiffIndex(
       return;
     }
     const cached = cachedIndex(cwd);
-    if (cached && !sameIndex(indexRef.current, cached)) {
-      indexRef.current = cached;
-      setIndex(cached);
-    }
+    indexRef.current = cached;
+    setSnapshot({ cwd, index: cached });
     let cancelled = false;
     let inFlight = false;
     let pending = false;
+    let publishing = false;
 
     const load = async () => {
       if (inFlight) {
@@ -1572,11 +1575,11 @@ function useDiffIndex(
       try {
         const next = await gitDiffIndex(cwd);
         if (cancelled) return;
+        rememberIndex(cwd, next);
         const prev = indexRef.current;
         if (sameIndex(prev, next)) return;
-        indexByCwd.set(cwd, next);
         indexRef.current = next;
-        setIndex(next);
+        setSnapshot({ cwd, index: next });
         applyProjectDiffStats(cwd, {
           files: next.files.length,
           additions: next.additions,
@@ -1585,13 +1588,18 @@ function useDiffIndex(
         if (prev) {
           const paths = changedFilePaths(prev, next);
           invalidateWatchedFiles(paths);
-          notifyGitChanged();
+          // Our own publication is not a new disk change requiring a second
+          // index immediately after the one we just read.
+          publishing = true;
+          try {
+            notifyGitChanged();
+          } finally {
+            publishing = false;
+          }
         }
       } catch {
-        if (!cancelled) {
-          indexByCwd.delete(cwd);
-          setIndex(null);
-        }
+        // A slow or unavailable checkout keeps its last useful snapshot.
+        // Never replace it with another checkout's data.
       } finally {
         inFlight = false;
         if (pending && !cancelled) {
@@ -1603,7 +1611,7 @@ function useDiffIndex(
 
     void load();
     const onResume = () => {
-      if (!document.hidden) void load();
+      if (!publishing && !document.hidden) void load();
     };
     const timer = window.setInterval(onResume, GIT_POLL_MS);
     window.addEventListener("focus", onResume);
@@ -1621,9 +1629,32 @@ function useDiffIndex(
   return { index, reload };
 }
 
+/** The last status read for a checkout; reading it marks it recently used. */
 function cachedIndex(cwd: string | undefined): GitDiffIndex | null {
   if (!cwd || cwd === "~") return null;
-  return indexByCwd.get(cwd) ?? null;
+  const index = indexByCwd.get(cwd);
+  if (!index) return null;
+  indexByCwd.delete(cwd);
+  indexByCwd.set(cwd, index);
+  return index;
+}
+
+/**
+ * Store a checkout's status read. Small snapshots make revisiting a worktree
+ * immediate without retaining every worktree ever visited; very large indexes
+ * are bounded by their total file count.
+ */
+export function rememberIndex(cwd: string, index: GitDiffIndex | null) {
+  indexByCwd.delete(cwd);
+  if (!index) return;
+  indexByCwd.set(cwd, index);
+  let files = 0;
+  for (const value of indexByCwd.values()) files += value.files.length;
+  for (const [path, value] of indexByCwd) {
+    if (indexByCwd.size <= 24 && files <= 20_000) break;
+    indexByCwd.delete(path);
+    files -= value.files.length;
+  }
 }
 
 function changedFilePaths(prev: GitDiffIndex, next: GitDiffIndex): string[] {

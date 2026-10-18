@@ -135,3 +135,30 @@ describe("prompt rise in the chat layout", () => {
     expect(animate).not.toHaveBeenCalled();
   });
 });
+
+describe("prompt spacing across a pooled revisit", () => {
+  it("keeps the live turn's spacing after its run ends while parked", () => {
+    render(first);
+    expect(container.querySelector(".transcript-turn-anchor")).not.toBeNull();
+    act(() =>
+      root.render(
+        createElement(AgentTranscript, {
+          blocks: first,
+          busy: false,
+          visible: false,
+          parked: true,
+        }),
+      ),
+    );
+    act(() =>
+      root.render(
+        createElement(AgentTranscript, {
+          blocks: first,
+          busy: false,
+          visible: true,
+        }),
+      ),
+    );
+    expect(container.querySelector(".transcript-turn-anchor")).not.toBeNull();
+  });
+});

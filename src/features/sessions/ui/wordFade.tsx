@@ -27,6 +27,11 @@ const REVEAL_CATCHUP_S = 0.22;
  * caught up to it. Past this the stream has paused on it, so it shows as is.
  */
 const REVEAL_HOLD_MS = 150;
+/**
+ * Parsing is CPU work, unlike the compositor word fades. Cap commits on high
+ * refresh displays, and advance by elapsed time when the main thread stalls.
+ */
+export const REVEAL_FRAME_MS = 30;
 
 /**
  * Where to stop revealing `text` for a reveal that has reached `at`: the end
@@ -57,22 +62,36 @@ function isSpace(code: number): boolean {
  * once; only what streams in is paced, and a stream that ends ahead of the
  * reveal is still let out at pace. `revealing` stays true until the reveal
  * has caught up.
+ *
+ * `active` is false while the transcript is off screen (TranscriptVisibility,
+ * provided by AgentTranscript.tsx): no frames run then, and output that
+ * arrived unseen shows whole when the transcript comes back.
  */
 export function usePacedText(
   text: string,
   streaming: boolean,
+  active = true,
 ): { text: string; revealing: boolean } {
   const shown = useRef(text.length);
   const pacing = useRef(streaming);
+  const wasActive = useRef(active);
   const [, rerender] = useReducer((n: number) => n + 1, 0);
 
   if (streaming) pacing.current = true;
+  // Unseen output is history on activation, never a reveal backlog.
+  if (
+    !active ||
+    !wasActive.current ||
+    (typeof document !== "undefined" && document.hidden)
+  )
+    shown.current = text.length;
+  wasActive.current = active;
   if (!pacing.current) shown.current = text.length;
   shown.current = Math.min(shown.current, text.length);
   const behind = shown.current < text.length;
 
   useEffect(() => {
-    if (!pacing.current) return;
+    if (!active || !pacing.current) return;
     if (!behind) {
       if (!streaming) pacing.current = false;
       return;
@@ -80,12 +99,32 @@ export function usePacedText(
     let position = shown.current;
     let last = performance.now();
     let hold = 0;
-    let frame = requestAnimationFrame(function tick(now) {
-      const dt = Math.min(0.05, (now - last) / 1000);
+    let frame = 0;
+    const finishHidden = () => {
+      if (!document.hidden) return;
+      cancelAnimationFrame(frame);
+      window.clearTimeout(hold);
+      shown.current = text.length;
+      rerender();
+    };
+    const tick = (now: number) => {
+      if (document.hidden) {
+        finishHidden();
+        return;
+      }
+      const elapsed = now - last;
+      if (elapsed < REVEAL_FRAME_MS) {
+        frame = requestAnimationFrame(tick);
+        return;
+      }
+      const dt = elapsed / 1000;
       last = now;
       const backlog = text.length - position;
-      const speed = Math.max(REVEAL_MIN_CPS, backlog / REVEAL_CATCHUP_S);
-      position = Math.min(text.length, position + speed * dt);
+      const advance = Math.max(
+        REVEAL_MIN_CPS * dt,
+        backlog * (1 - Math.exp(-dt / REVEAL_CATCHUP_S)),
+      );
+      position = Math.min(text.length, position + advance);
       const end = revealEnd(text, position, streaming);
       if (end > shown.current) {
         shown.current = end;
@@ -100,12 +139,15 @@ export function usePacedText(
           rerender();
         }, REVEAL_HOLD_MS);
       }
-    });
+    };
+    frame = requestAnimationFrame(tick);
+    document.addEventListener("visibilitychange", finishHidden);
     return () => {
       cancelAnimationFrame(frame);
       window.clearTimeout(hold);
+      document.removeEventListener("visibilitychange", finishHidden);
     };
-  }, [text, streaming, behind]);
+  }, [active, text, streaming, behind]);
 
   return {
     text: behind ? text.slice(0, shown.current) : text,
@@ -166,6 +208,21 @@ export function rehypeWordFade() {
         );
 
     const walk = (parent: Root | Element) => {
+      // The Markdown renderer memoizes prose elements by source position and
+      // className, ignoring changes to their children. Mark every ancestor while the
+      // plugin is active so removing the spans updates those elements in
+      // place, rather than remounting entire lists and their code and media.
+      if (parent.type === "element") {
+        const classes = parent.properties.className;
+        parent.properties.className = [
+          ...(Array.isArray(classes)
+            ? classes
+            : classes
+              ? [String(classes)]
+              : []),
+          "word-fade-content",
+        ];
+      }
       const children: Array<Root["children"][number]> = [];
       for (const child of parent.children) {
         if (child.type === "text") children.push(...wrap(child.value));
