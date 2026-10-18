@@ -31,6 +31,7 @@ import {
 } from "react";
 import { Popover } from "../../../shared/ui/Popover";
 import { FileTypeIcon } from "../../files/ui/FileTypeIcon";
+import { WorkingTreeDiffSurface } from "./workingTreeDiffSurface";
 import {
   GitHistoryGraph,
   GraphResizeSash,
@@ -127,6 +128,12 @@ export function GitChangesPanel({
   worktreeActivity,
 }: Props) {
   const { index, reload } = useDiffIndex(cwd, enabled);
+  useEffect(() => {
+    if (!enabled) return;
+    // Opening Changes signals an upcoming review. Warm its optional surface
+    // while the file list loads, so the first file opens during streaming too.
+    void WorkingTreeDiffSurface.preload().catch(() => {});
+  }, [enabled]);
   const files = index?.files ?? [];
   const paneRef = useRef<HTMLDivElement>(null);
   const branchMenuRef = useRef<HTMLButtonElement>(null);
