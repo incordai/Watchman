@@ -159,6 +159,73 @@ it("follows the reader's glyph through wheel momentum that outlasts the wheel ev
   unmount();
 });
 
+it("keeps the bookmark when streamed layout moves it just after scrolling stops", () => {
+  let now = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => now);
+  const { unmount } = mount();
+  act(() => frames.shift()!(0));
+  // A wheel tick with no offset change leaves the input window open.
+  scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: -40 }));
+  act(() => {
+    while (frames.length) frames.shift()!(now);
+  });
+  // The reply grows above the reader while the offset is stationary.
+  glyphTop = 88;
+  act(() => resize([], {} as ResizeObserver));
+  expect(scroller.scrollTop).toBe(40);
+  unmount();
+});
+
+it("ignores the restored native offset when a cached tab returns", () => {
+  const remember = vi.fn();
+  const following = { current: false };
+  function Probe({ visible }: { visible: boolean }) {
+    useReplyReflowAnchor(scroller, visible, following, remember);
+    return null;
+  }
+  const root = createRoot(host);
+  act(() => root.render(createElement(Probe, { visible: true })));
+  act(() => frames.shift()!(0));
+  act(() => root.render(createElement(Probe, { visible: false })));
+  // Activation restores a cached offset before this hook runs again; its
+  // scroll event arrives after the hook has re-attached.
+  scroller.scrollTop = 60;
+  act(() => root.render(createElement(Probe, { visible: true })));
+  scroller.dispatchEvent(new Event("scroll"));
+  act(() => {
+    while (frames.length) frames.shift()!(0);
+  });
+  act(() => resize([], {} as ResizeObserver));
+  expect(scroller.scrollTop).toBe(0);
+  act(() => root.unmount());
+});
+
+it("resolves the saved character after its text merges into the same node", () => {
+  let merged = false;
+  vi.mocked(Range.prototype.getBoundingClientRect).mockImplementation(
+    function (this: Range) {
+      return {
+        top:
+          glyphTop -
+          scroller.scrollTop +
+          (merged && this.startOffset === 3 ? 250 : 0),
+      } as DOMRect;
+    },
+  );
+  const prefix = document.createTextNode("Earlier ");
+  text.parentNode!.insertBefore(prefix, text);
+  const { unmount } = mount();
+  act(() => frames.shift()!(0));
+  // Word-fade cleanup merges the text into the surviving node. Its old
+  // offset now names a different glyph even though it is still connected.
+  prefix.remove();
+  text.textContent = "Earlier A visible reply";
+  merged = true;
+  act(() => resize([], {} as ResizeObserver));
+  expect(scroller.scrollTop).toBe(0);
+  unmount();
+});
+
 it("keeps the reader's character while a hidden tab rewraps and returns", () => {
   const remember = vi.fn();
   const following = { current: false };
