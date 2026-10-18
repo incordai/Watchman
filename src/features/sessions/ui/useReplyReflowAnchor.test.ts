@@ -43,7 +43,8 @@ beforeEach(() => {
   glyphTop = 48;
   caretAt = () => true;
   vi.spyOn(Range.prototype, "getBoundingClientRect").mockImplementation(
-    () => ({ top: glyphTop - scroller.scrollTop }) as DOMRect,
+    () =>
+      ({ top: glyphTop - scroller.scrollTop, width: 8, height: 16 }) as DOMRect,
   );
   Object.defineProperty(scroller, "clientWidth", { get: () => width });
   scroller.getBoundingClientRect = () =>
@@ -205,6 +206,8 @@ it("resolves the saved character after its text merges into the same node", () =
   vi.mocked(Range.prototype.getBoundingClientRect).mockImplementation(
     function (this: Range) {
       return {
+        width: 8,
+        height: 16,
         top:
           glyphTop -
           scroller.scrollTop +
@@ -223,6 +226,63 @@ it("resolves the saved character after its text merges into the same node", () =
   merged = true;
   act(() => resize([], {} as ResizeObserver));
   expect(scroller.scrollTop).toBe(0);
+  unmount();
+});
+
+it("bookmarks a painted character, not a space that collapses after wrapping", () => {
+  const whitespace = document.createTextNode(" ");
+  text.parentNode!.insertBefore(whitespace, text);
+  vi.mocked(Range.prototype.getBoundingClientRect).mockImplementation(
+    function (this: Range) {
+      if (this.startContainer === whitespace && width === 100)
+        return { top: 0, width: 0, height: 0 } as DOMRect;
+      return {
+        top: glyphTop - scroller.scrollTop,
+        width: 8,
+        height: 16,
+      } as DOMRect;
+    },
+  );
+  Object.defineProperty(document, "caretRangeFromPoint", {
+    configurable: true,
+    value: (x: number, y: number) => {
+      const range = document.createRange();
+      if (y === 32) range.selectNodeContents(scroller);
+      else if (y === 48 && x === width * 0.25) {
+        range.setStart(whitespace, 0);
+        range.setEnd(whitespace, 1);
+      } else {
+        range.setStart(text, 3);
+        range.setEnd(text, 4);
+      }
+      return range;
+    },
+  });
+  const { unmount } = mount();
+  act(() => frames.shift()!(0));
+  width = 100;
+  glyphTop = 148;
+  act(() => resize([], {} as ResizeObserver));
+  expect(scroller.scrollTop).toBe(100);
+  unmount();
+});
+
+it("does not take another observer's queued correction as the reader's new place", () => {
+  const { unmount } = mount();
+  act(() => frames.shift()!(0));
+  width = 100;
+  glyphTop = 148;
+  act(() => resize([], {} as ResizeObserver));
+  expect(scroller.scrollTop).toBe(100);
+  // A queued correction from another layout observer is not user input and
+  // must not replace the character retained across a divider drag.
+  scroller.scrollTop = 130;
+  scroller.dispatchEvent(new Event("scroll"));
+  act(() => {
+    while (frames.length) frames.shift()!(0);
+  });
+  act(() => resize([], {} as ResizeObserver));
+  expect(scroller.scrollTop).toBe(100);
   unmount();
 });
 
