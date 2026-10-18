@@ -149,12 +149,33 @@ describe("the game bar", () => {
     expect(saved("pointer")).not.toBeNull();
   });
 
-  it("shows restart and back as icons on a phone, and as words on a wider screen", () => {
+  it("keeps the score, difficulty and actions on one line, the actions as named icons", () => {
     play("steerer");
-    for (const name of ["Restart this game", "Back to work"]) {
-      const action = host.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!;
-      expect(action.querySelector("svg")?.getAttribute("class")).toContain("sm:hidden");
-      expect(action.querySelector("span.max-sm\\:hidden")?.textContent).toMatch(/restart|back to work/);
+    const bar = host.querySelector<HTMLElement>("[data-game-bar]")!;
+    expect(bar.className).not.toMatch(/flex-wrap|grid-cols/);
+    // The colours no longer sit in the bar; they live in the settings menu.
+    expect(bar.textContent).not.toMatch(/colour|b&w|pick/);
+    for (const name of ["Game settings", "Restart this game", "Back to work"]) {
+      const action = bar.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!;
+      expect(action.querySelector("svg")).not.toBeNull();
+      expect(action.textContent?.trim()).toBe("");
+      expect(action.title).not.toBe("");
     }
+  });
+
+  it("keeps the colours in the settings menu, and remembers the one chosen", () => {
+    play("steerer");
+    const settings = () => host.querySelector<HTMLButtonElement>('button[aria-label="Game settings"]')!;
+    expect(document.querySelector('[role="dialog"][aria-label="Game settings"]')).toBeNull();
+    act(() => settings().click());
+    const menu = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Game settings"]')!;
+    expect(menu.textContent).toMatch(/colour.*b&w.*pick/);
+    expect(settings().getAttribute("aria-expanded")).toBe("true");
+    const mono = [...menu.querySelectorAll<HTMLButtonElement>('button[role="radio"]')].find((b) =>
+      b.textContent?.includes("b&w"),
+    )!;
+    act(() => mono.click());
+    expect(mono.getAttribute("aria-checked")).toBe("true");
+    expect(JSON.parse(localStorage.getItem("watchman.arcadeColours")!).mode).toBe("mono");
   });
 });

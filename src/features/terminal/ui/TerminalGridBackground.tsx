@@ -33,7 +33,8 @@ import {
   loadArcadeSave,
   resumeArcadeGame,
 } from "../arcade/arcadeSaves";
-import { ArrowLeft, RotateCcw } from "../../../shared/ui/icons";
+import { ArrowLeft, RotateCcw, Settings } from "../../../shared/ui/icons";
+import { Popover } from "../../../shared/ui/Popover";
 import { CodePuzzle } from "./CodePuzzle";
 
 type SlideInfo = Pick<GridGame, "id" | "label" | "playLabel" | "lives">;
@@ -69,8 +70,11 @@ const BUBBLE_EASE = 0.2;
 const FRAME_MS = 33;
 /** How often a game in play is saved (`arcade/arcadeSaves.ts`), besides on leaving. */
 const AUTOSAVE_MS = 3_000;
-/** The colour modes as the top bar names them. */
+/** The colour modes as the settings menu names them. */
 const COLOUR_LABEL: Record<ArcadeColourMode, string> = { colour: "colour", mono: "b&w", pick: "pick" };
+/** A square icon button in the game bar; larger where a finger, not a pointer, presses it. */
+const ICON_ACTION =
+  "flex size-7 cursor-pointer items-center justify-center border border-content/20 bg-background-base/70 text-content/70 hover:border-content/40 hover:text-content [@media(hover:none)]:size-9";
 
 const HEADING: Record<string, { x: number; y: number }> = {
   ArrowUp: { x: 0, y: -1 },
@@ -245,6 +249,9 @@ export function TerminalGridBackground() {
   const coloursRef = useRef(colours);
   coloursRef.current = colours;
   const paletteRef = useRef<string[]>([]);
+  /** The game bar's settings menu (colours), anchored to its icon. */
+  const settingsRef = useRef<HTMLButtonElement>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   /** A finger on a canvas game: where it last steered from, and whether it has swiped. */
   const touchRef = useRef<{ id: number; x: number; y: number; moved: boolean } | null>(null);
 
@@ -555,6 +562,7 @@ export function TerminalGridBackground() {
     // Kept before letting go: releasing hands the board back to its idle brain.
     if (board) keepArcadeGame(board.game.id, board.arcade);
     board?.arcade.releaseControl();
+    setSettingsOpen(false);
     scoreRef.current = 0;
     setScore(0);
     setPlaying(false);
@@ -730,9 +738,13 @@ export function TerminalGridBackground() {
 
       {playing && onCode ? null : playing ? (
         <>
-        {/* Three across where there is room; on a phone the cells wrap instead of overlapping. */}
-        <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 px-3 py-2 font-mono text-[11px] tracking-[0.14em] text-content/50 sm:grid sm:grid-cols-3">
-          <span>
+        {/* One line at every width, a narrow pane or a phone alike: the score on the left,
+            the difficulty, the settings menu and the two actions on the right. */}
+        <div
+          data-game-bar
+          className="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-center justify-between gap-2 px-3 py-2 font-mono text-[11px] tracking-[0.14em] text-content/50"
+        >
+          <span className="min-w-0 truncate whitespace-nowrap">
             score {score}
             {game.lives ? (
               <span className="ml-3 text-content/35">
@@ -740,8 +752,7 @@ export function TerminalGridBackground() {
               </span>
             ) : null}
           </span>
-          <div className="pointer-events-auto flex flex-col items-center gap-1">
-          <div className="flex justify-center gap-1">
+          <div className="pointer-events-auto flex shrink-0 items-center gap-1">
             {ARCADE_MODES.map((id) => {
               const on = mode === id;
               return (
@@ -762,93 +773,111 @@ export function TerminalGridBackground() {
                 </button>
               );
             })}
-          </div>
-          {/* How every game is coloured (arcade/arcadeColourMode.ts), remembered on this machine. */}
-          <div className="flex items-center justify-center gap-1" role="group" aria-label="Game colours">
-            {ARCADE_COLOUR_MODES.map((id) => {
-              const on = colours.mode === id;
-              const label = (
-                <>
-                  {COLOUR_LABEL[id]}
-                  {id === "pick" && hexRgb(colours.picked) ? (
-                    <span
-                      aria-hidden
-                      className="ml-1.5 inline-block size-2 align-middle"
-                      style={{ backgroundColor: colours.picked }}
-                    />
-                  ) : null}
-                </>
-              );
-              const style = `cursor-pointer border px-2 py-0.5 ${
-                on
-                  ? "border-content/40 bg-content/10 text-content"
-                  : "border-content/10 text-content/40 hover:border-content/25 hover:text-content/70"
-              }`;
-              if (id !== "pick") {
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    tabIndex={-1}
-                    aria-pressed={on}
-                    onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => pickColours({ ...colours, mode: id })}
-                    className={style}
-                  >
-                    {label}
-                  </button>
-                );
-              }
-              // A label around the colour input: a click opens the system colour picker.
-              return (
-                <label key={id} className={`relative ${style}`}>
-                  {label}
-                  <input
-                    type="color"
-                    tabIndex={-1}
-                    aria-label="Pick the games' colour"
-                    defaultValue={pickerStart(colours)}
-                    onClick={() => pickColours({ ...colours, mode: "pick" })}
-                    onChange={(event) => pickColours({ mode: "pick", picked: event.target.value })}
-                    className="absolute inset-0 cursor-pointer opacity-0"
-                  />
-                </label>
-              );
-            })}
-          </div>
-          </div>
-          {/* A phone's bar has no room for words: the two actions are icons there, with their names kept for screen readers. */}
-          <div className="flex justify-end gap-1.5">
+            {/* The actions are icons at every width, so the bar never wraps; their names are the
+                tooltip and what a screen reader says. */}
+            <button
+              ref={settingsRef}
+              type="button"
+              tabIndex={-1}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => setSettingsOpen((open) => !open)}
+              aria-label="Game settings"
+              aria-haspopup="dialog"
+              aria-expanded={settingsOpen}
+              title="Game settings"
+              className={`${ICON_ACTION} ml-1 ${settingsOpen ? "border-content/40 bg-content/10 text-content" : ""}`}
+            >
+              <Settings aria-hidden className="size-4" />
+            </button>
             <button
               type="button"
               tabIndex={-1}
               onMouseDown={(event) => event.preventDefault()}
               onClick={restart}
               aria-label="Restart this game"
-              title="Drop this game's save and start over"
-              className="pointer-events-auto flex cursor-pointer items-center border border-content/20 bg-background-base/70 px-2 py-1 text-content/70 hover:border-content/40 hover:text-content max-sm:p-2"
+              title="Restart: drop this game's save and start over"
+              className={ICON_ACTION}
             >
-              <RotateCcw aria-hidden className="size-4 sm:hidden" />
-              <span className="max-sm:hidden">
-                <span className="text-content/35">[</span> restart{" "}
-                <span className="text-content/35">]</span>
-              </span>
+              <RotateCcw aria-hidden className="size-4" />
             </button>
             <button
               type="button"
               tabIndex={-1}
               onClick={releaseControl}
               aria-label="Back to work"
-              className="pointer-events-auto flex cursor-pointer items-center border border-content/20 bg-background-base/70 px-2 py-1 text-content/70 hover:border-content/40 hover:text-content max-sm:p-2"
+              title="Back to work"
+              className={ICON_ACTION}
             >
-              <ArrowLeft aria-hidden className="size-4 sm:hidden" />
-              <span className="max-sm:hidden">
-                <span className="text-content/35">[</span> back to work{" "}
-                <span className="text-content/35">]</span>
-              </span>
+              <ArrowLeft aria-hidden className="size-4" />
             </button>
           </div>
         </div>
+        {settingsOpen ? (
+          // How every game is coloured (arcade/arcadeColourMode.ts), remembered on this machine.
+          <Popover
+            anchor={settingsRef}
+            align="end"
+            onDismiss={() => setSettingsOpen(false)}
+            role="dialog"
+            aria-label="Game settings"
+            className="min-w-44 p-1 font-mono text-[11px] tracking-[0.14em]"
+          >
+            <div className="px-2 pb-1 pt-1.5 text-content/40">colours</div>
+            <div role="radiogroup" aria-label="Game colours" className="flex flex-col">
+              {ARCADE_COLOUR_MODES.map((id) => {
+                const on = colours.mode === id;
+                const row = `flex w-full cursor-pointer items-center gap-2 px-2 py-1.5 text-left ${
+                  on ? "bg-content/10 text-content" : "text-content/60 hover:bg-content/5 hover:text-content"
+                }`;
+                const content = (
+                  <>
+                    <span aria-hidden className="w-2 text-content/60">
+                      {on ? "•" : ""}
+                    </span>
+                    <span className="flex-1">{COLOUR_LABEL[id]}</span>
+                    {id === "pick" && hexRgb(colours.picked) ? (
+                      <span
+                        aria-hidden
+                        className="inline-block size-2.5 border border-content/20"
+                        style={{ backgroundColor: colours.picked }}
+                      />
+                    ) : null}
+                  </>
+                );
+                if (id !== "pick") {
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      role="radio"
+                      aria-checked={on}
+                      onClick={() => pickColours({ ...colours, mode: id })}
+                      className={row}
+                    >
+                      {content}
+                    </button>
+                  );
+                }
+                // A label around the colour input: a click opens the system colour picker.
+                return (
+                  <label key={id} className={`relative ${row}`}>
+                    {content}
+                    <input
+                      type="color"
+                      role="radio"
+                      aria-checked={on}
+                      aria-label="Pick the games' colour"
+                      defaultValue={pickerStart(colours)}
+                      onClick={() => pickColours({ ...colours, mode: "pick" })}
+                      onChange={(event) => pickColours({ mode: "pick", picked: event.target.value })}
+                      className="absolute inset-0 cursor-pointer opacity-0"
+                    />
+                  </label>
+                );
+              })}
+            </div>
+          </Popover>
+        ) : null}
         {/* Where there is no hover there are no arrow keys either: say what a finger does. */}
         <div className="pointer-events-none absolute inset-x-0 bottom-3 z-10 hidden text-center font-mono text-[10px] tracking-[0.14em] text-content/40 [@media(hover:none)]:block">
           {GRID_GAMES[slide.index]?.touchLabel}
