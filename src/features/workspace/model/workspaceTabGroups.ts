@@ -182,6 +182,25 @@ export function filterTabsForProject(
   });
 }
 
+/**
+ * The tab the workspace shows for `activeTabId`. A stale id (its tab was
+ * closed or moved to another window) falls back within the selected
+ * project, never to another project's tab, which the title bar would not
+ * even list for this project. Called from App.tsx for `activeTab`.
+ */
+export function resolveActiveTab(
+  tabs: WorkspaceTab[],
+  sessions: Session[],
+  activeTabId: string,
+  projectCwd: string,
+): WorkspaceTab | undefined {
+  return (
+    tabs.find((tab) => tab.id === activeTabId) ??
+    filterTabsForProject(tabs, sessions, projectCwd)[0] ??
+    tabs[0]
+  );
+}
+
 export type WorkspaceTabCloseScope = "project" | "workspace";
 
 export type WorkspaceTabClosePlan =

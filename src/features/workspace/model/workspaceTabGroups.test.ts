@@ -19,6 +19,7 @@ import {
   openAddToChatSessionPane,
   planWorkspaceTabClose,
   replaceGroupInTabOrder,
+  resolveActiveTab,
   switchSessionInTab,
   workspaceTabProject,
   focusedWorkspaceTabCwd,
@@ -271,6 +272,34 @@ describe("filterTabsForProject", () => {
     expect(
       filterTabsForProject(tabs, sessions, "/tmp/beta").map((tab) => tab.id),
     ).toEqual(["t2", "t3"]);
+  });
+});
+
+describe("resolveActiveTab", () => {
+  const tabs = [tab("t1", "s1"), tab("t2", "s2"), tab("t3", "s3")];
+  const sessions = [
+    session("s1", "/tmp/alpha"),
+    session("s2", "/tmp/beta"),
+    session("s3", "/tmp/beta"),
+  ];
+
+  it("shows the active tab while it is open", () => {
+    expect(resolveActiveTab(tabs, sessions, "t3", "/tmp/beta")?.id).toBe("t3");
+  });
+
+  it("falls back within the selected project when the active tab is gone", () => {
+    expect(
+      resolveActiveTab(tabs, sessions, "closed-tab", "/tmp/beta")?.id,
+    ).toBe("t2");
+  });
+
+  it("uses the first tab only when the project has none open", () => {
+    expect(
+      resolveActiveTab(tabs, sessions, "closed-tab", "/tmp/gamma")?.id,
+    ).toBe("t1");
+    expect(resolveActiveTab([], sessions, "closed-tab", "/tmp/beta")).toBe(
+      undefined,
+    );
   });
 });
 

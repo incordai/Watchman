@@ -412,6 +412,7 @@ import {
   filterTabsForProject,
   findOpenSessionTab,
   planWorkspaceTabClose,
+  resolveActiveTab,
   switchSessionInTab,
   workspaceTabCwd,
   workspaceTabWorktree,
@@ -1765,7 +1766,7 @@ function Workspace({
     });
   }, []);
 
-  const activeTab = tabs.find((t) => t.id === activeTabId) ?? tabs[0];
+  const activeTab = resolveActiveTab(tabs, sessions, activeTabId, projectCwd);
   const active =
     sessions.find((session) => session.id === activeTab?.focusedId) ??
     sessions.find(
