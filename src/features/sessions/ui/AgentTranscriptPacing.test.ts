@@ -39,9 +39,9 @@ function tool(id: string): Block {
   };
 }
 
-function render(blocks: Block[]) {
+function render(blocks: Block[], busy = true, visible = true) {
   act(() =>
-    root.render(createElement(AgentTranscript, { blocks, busy: true })),
+    root.render(createElement(AgentTranscript, { blocks, busy, visible })),
   );
 }
 
@@ -76,4 +76,58 @@ it("paces a burst of tool calls so each enters after the one before it", () => {
 
   act(() => vi.advanceTimersByTime(480));
   expect(stages()).toEqual(["settled", "entering", "entering", "entering"]);
+});
+
+it("does not replay or play in tool calls when their tab comes back", () => {
+  const head: Block[] = [
+    { id: "user", role: "user", text: "Review the diff" },
+    { id: "intro", role: "assistant", text: "Checking the repo first." },
+    tool("first"),
+  ];
+  const burst = [...head, tool("second"), tool("third")];
+  render(head);
+  render(burst);
+  expect(stages()).toEqual(["settled", "entering", "waiting"]);
+
+  // Leaving cuts the entrances short; they must not start over on return.
+  render(burst, true, false);
+  expect(stages()).toEqual(["settled", "settled", "settled"]);
+
+  // Steps that ran while the tab was hidden land just after it returns.
+  render(burst);
+  render([...burst, tool("fourth"), tool("fifth")]);
+  expect(stages()).toEqual([
+    "settled",
+    "settled",
+    "settled",
+    "settled",
+    "settled",
+  ]);
+
+  // Once caught up, a step you watch arrive still enters.
+  act(() => vi.advanceTimersByTime(1_000));
+  render([...burst, tool("fourth"), tool("fifth"), tool("sixth")]);
+  expect(stages().at(-1)).toBe("entering");
+});
+
+it("does not fold or unfold a turn's status line as its tab hides and returns", () => {
+  const running: Block[] = [
+    { id: "user", role: "user", text: "Review the diff" },
+    { id: "intro", role: "assistant", text: "Checking the repo first." },
+    tool("first"),
+  ];
+  const animating = () =>
+    container.querySelectorAll(
+      '[data-fold-state="closing"], [data-fold-state="opening"]',
+    ).length;
+  render(running);
+  const rows = container.querySelectorAll("[data-fold-state]").length;
+  expect(rows).toBeGreaterThan(0);
+  // The live status line hides with its tab. Nobody watches that change, and
+  // opening it again on return would push the whole reply down the screen.
+  render(running, true, false);
+  expect(animating()).toBe(0);
+  render(running);
+  expect(animating()).toBe(0);
+  expect(container.querySelectorAll("[data-fold-state]").length).toBe(rows);
 });
