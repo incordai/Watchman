@@ -97,6 +97,18 @@ it("keeps the reader's character in place when a narrower pane rewraps the reply
   unmount();
 });
 
+it("keeps a visible character anchored when the first probe lands between paragraphs", () => {
+  caretAt = (y) => y !== 32;
+  const { remember, unmount } = mount();
+  act(() => frames.shift()!(0));
+  width = 100;
+  glyphTop = 148;
+  act(() => resize([], {} as ResizeObserver));
+  expect(scroller.scrollTop).toBe(100);
+  expect(remember).toHaveBeenCalledWith(scroller);
+  unmount();
+});
+
 it("keeps the reader's character while a hidden tab rewraps and returns", () => {
   const remember = vi.fn();
   const following = { current: false };
