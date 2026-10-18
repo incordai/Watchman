@@ -1952,11 +1952,6 @@ function SidebarComponent({
               onOpenFile={openChange}
               onOpenAllChanges={onOpenAllChanges ?? (() => {})}
               onOpenCommit={onOpenCommit ?? (() => {})}
-              worktreeActivity={
-                worktreeAgents
-                  ? { agents: worktreeAgents, activeSessionId, onSelectAgent, actions: worktreeActions }
-                  : undefined
-              }
             />
           </div>
         ) : null}

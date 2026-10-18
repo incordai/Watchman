@@ -120,6 +120,31 @@ export function worktreeCommitMessage(
   return titles.length === 1 ? titles[0]! : `${titles[0]}\n\n${titles.map((t) => `- ${t}`).join("\n")}`;
 }
 
+/**
+ * Whether another agent is at work (in a turn, or waiting on the user) in the
+ * project's main checkout, so a new agent there needs a worktree of its own to
+ * keep out of its files. A lone agent edits the project folder directly; one
+ * working in its own worktree touches nothing in the main checkout.
+ * Called by App.tsx `autoWorktreeFor`, which feeds the composer's automatic
+ * worktree choice (sessions/ui/Composer.tsx).
+ */
+export function mainCheckoutInUse(
+  sessions: readonly Session[],
+  session: Pick<Session, "id" | "cwd">,
+): boolean {
+  const project = pathKey(session.cwd);
+  return sessions.some(
+    (other) =>
+      other.id !== session.id &&
+      !other.inboxAsk &&
+      !other.worktreeRemoved &&
+      !other.worktreeCwd &&
+      !other.worktreePreparing &&
+      pathKey(other.cwd) === project &&
+      (!!other.busy || sessionNeedsInput(other)),
+  );
+}
+
 const STATE_ORDER: Record<WorktreeAgentState, number> = { waiting: 0, running: 1, idle: 2 };
 
 /**

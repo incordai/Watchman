@@ -4255,7 +4255,7 @@ function OrchestratorSetting() {
   );
 }
 
-/** Whether a new agent in a Git project starts in a worktree of its own. */
+/** Whether a second agent in a Git project starts in a worktree of its own. */
 function AutoWorktreeSetting() {
   const on = useSyncExternalStore(subscribeAutoWorktree, loadAutoWorktree);
   const clean = useSyncExternalStore(
@@ -4269,10 +4269,10 @@ function AutoWorktreeSetting() {
     >
       <Row
         id="auto-worktree"
-        label="New agents get their own worktree"
-        description="An agent you start in a Git project works in a worktree and branch of its own, made when you send its first message. Pick Current checkout in the composer to work in the project folder instead. Automations and the Orchestrator keep their own choice."
+        label="A second agent gets its own worktree"
+        description="An agent working alone edits the project folder directly. An agent you start while another is working (or waiting on you) in the project folder gets a worktree and branch of its own, made when you send its first message. Pick Current checkout in the composer to keep it in the project folder. Automations and the Orchestrator keep their own choice."
       >
-        <Toggle label="New agents get their own worktree" on={on} onChange={saveAutoWorktree} />
+        <Toggle label="A second agent gets its own worktree" on={on} onChange={saveAutoWorktree} />
       </Row>
       <Row
         id="clean-finished-worktrees"

@@ -629,7 +629,9 @@ export function Composer({
     workspaceMode,
     worktreeBase,
   ]);
-  // A new agent starts in a worktree of its own (Settings → Worktrees). The
+  // A new agent starts in a worktree of its own (Settings → Worktrees) when
+  // the caller says so: App.tsx asks for one only while another agent is at
+  // work in the project folder (worktreeActivity.ts `mainCheckoutInUse`). The
   // current branch is known only in a Git repository, so any other folder
   // keeps the current checkout.
   useEffect(() => {

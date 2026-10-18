@@ -241,8 +241,8 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   {
     id: "auto-worktree",
     section: "worktrees",
-    label: "New agents get their own worktree",
-    keywords: "git worktree automatic isolate parallel agents same code current checkout",
+    label: "A second agent gets its own worktree",
+    keywords: "git worktree automatic isolate parallel agents same code current checkout new",
   },
   {
     id: "clean-finished-worktrees",
@@ -946,7 +946,11 @@ export function subscribeLiveAgentsEnabled(onStoreChange: () => void) {
 
 const AUTO_WORKTREE_KEY = "watchman.autoWorktree";
 
-/** A new agent in a Git project starts in a worktree of its own unless the user picks the current checkout. */
+/**
+ * A new agent in a Git project starts in a worktree of its own while another
+ * agent is at work in the project folder (worktreeActivity.ts
+ * `mainCheckoutInUse`), unless the user picks the current checkout.
+ */
 export const AUTO_WORKTREE_DEFAULT = true;
 
 /** Fired on `window` when the automatic-worktree setting flips. */

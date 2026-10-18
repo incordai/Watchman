@@ -3,6 +3,7 @@ import { newSession, type Session } from "../../sessions/model/session";
 import {
   agentFiles,
   agentsByWorktree,
+  mainCheckoutInUse,
   worktreeAgentsFromSessions,
   worktreeCommitMessage,
   type WorktreeAgent,
@@ -122,8 +123,41 @@ describe("worktreeAgentsFromSessions", () => {
   });
 });
 
+describe("mainCheckoutInUse", () => {
+  const draft = newSession("claude", "D:/repo");
+
+  it("lets an agent working alone edit the project folder directly", () => {
+    expect(mainCheckoutInUse([draft], draft)).toBe(false);
+    // Another conversation that is done with its turn is not at work.
+    expect(mainCheckoutInUse([draft, started("D:/repo")], draft)).toBe(false);
+  });
+
+  it("asks for a worktree while another agent works, or waits on the user, in the project folder", () => {
+    expect(mainCheckoutInUse([draft, started("d:/Repo", { busy: true })], draft)).toBe(true);
+    const asking = started("D:/repo", {
+      pendingQuestion: { id: "q1", questions: [] } as unknown as Session["pendingQuestion"],
+    });
+    expect(mainCheckoutInUse([draft, asking], draft)).toBe(true);
+  });
+
+  it("ignores agents in their own worktree, in another project, or with a deleted worktree", () => {
+    const others = [
+      started("D:/repo", { busy: true, worktreeCwd: "D:/repo-worktrees/a" }),
+      started("D:/repo", { busy: true, worktreePreparing: true }),
+      started("D:/other", { busy: true }),
+      started("D:/repo", { busy: true, worktreeRemoved: true }),
+    ];
+    expect(mainCheckoutInUse([draft, ...others], draft)).toBe(false);
+  });
+
+  it("does not count the new agent itself", () => {
+    const self = { ...draft, busy: true };
+    expect(mainCheckoutInUse([self], self)).toBe(false);
+  });
+});
+
 describe("agentsByWorktree", () => {
-  const trees = [{ path: "D:/repo" }, { path: "D:/repo-worktrees/a" }, { path: "D:/repo/.inner" }];
+  const trees =[{ path: "D:/repo" }, { path: "D:/repo-worktrees/a" }, { path: "D:/repo/.inner" }];
 
   it("files each agent under the deepest worktree holding its folder, matching paths case-insensitively on Windows", () => {
     const byTree = agentsByWorktree(trees, [

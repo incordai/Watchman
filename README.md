@@ -37,7 +37,7 @@ This is very early and you should expect bugs.
 
 ### Worktrees
 
-Several agents can work on the same project at once without touching each other's files. Each new agent in a Git project gets its own worktree when you send its first message: a separate checkout in `<project>-worktrees/` on its own `mc/…` branch. Your main checkout stays as it was. To work in the main checkout instead, pick "Current checkout" in the composer before sending, or turn off **Settings → Worktrees → New agents get their own worktree**.
+Several agents can work on the same project at once without touching each other's files. An agent working alone edits the project folder directly. When you start another agent while one is already working (or waiting on you) in the project folder, the new one gets its own worktree when you send its first message: a separate checkout in `<project>-worktrees/` on its own `mc/…` branch, so the two never edit the same files. To keep it in the project folder anyway, pick "Current checkout" in the composer before sending, or turn off **Settings → Worktrees → A second agent gets its own worktree**.
 
 You can watch the work as it happens. While an agent is working or waiting on you, its worktree appears as a card under the project in the left rail. Every worktree also has a card in the Worktrees section of the Sessions tab and the Changes panel. A card shows the branch, the lines changed, and each agent working there: its provider, what it is doing, how long it has been at it, and the files it has edited. A pulsing cursor marks the file it is writing now. Click an agent to open its conversation.
 

@@ -521,6 +521,7 @@ import {
 import { syncDockBadge } from "../features/notifications/model/dockBadge";
 import { liveAgentsFromSessions } from "../features/sessions/model/liveAgents";
 import {
+  mainCheckoutInUse,
   worktreeAgentsFromSessions,
   worktreeCommitMessage,
   type WorktreeActions,
@@ -11608,10 +11609,13 @@ function Workspace({
     onWorkspaceModeChange,
     onWorktreeBaseChange,
     // Agents the user starts; automations bring their own checkout choice.
+    // Only a second agent gets a worktree: one working alone edits the
+    // project folder directly.
     autoWorktreeFor: (session: Session) =>
       autoWorktree &&
       !session.automationId &&
-      !currentCheckoutChosen.current.has(session.id),
+      !currentCheckoutChosen.current.has(session.id) &&
+      mainCheckoutInUse(sessions, session),
     onManageWorktrees: () => openSettings("worktrees"),
     onModelChange,
     onModelSettingsChange,

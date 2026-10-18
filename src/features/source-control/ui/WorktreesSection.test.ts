@@ -45,11 +45,20 @@ describe("WorktreesSection", () => {
     container.remove();
   });
 
-  it("shows a Git project's main checkout on its own, and nothing outside Git", async () => {
+  it("shows nothing for a project that has only its main checkout, or outside Git", async () => {
+    // One agent editing the project folder directly is not a worktree.
     worktrees = [tree("/repo", "main", true)];
-    await act(async () => root.render(createElement(WorktreesSection, { cwd: "/repo", enabled: true, agents: [] })));
-    expect(container.querySelectorAll("[data-worktree-row]")).toHaveLength(1);
-    expect(container.textContent).toContain("main checkout");
+    await act(async () =>
+      root.render(
+        createElement(WorktreesSection, {
+          cwd: "/repo",
+          enabled: true,
+          agents: [{ sessionId: "s1", workCwd: "/repo", projectCwd: "/repo", title: "Fix", harness: "claude", state: "running", files: [] }],
+        }),
+      ),
+    );
+    expect(container.querySelector('section[aria-label="Worktrees"]')).toBeNull();
+    expect(container.textContent).toBe("");
 
     worktrees = [];
     await act(async () => root.render(createElement(WorktreesSection, { cwd: "/notes", enabled: true, agents: [] })));
