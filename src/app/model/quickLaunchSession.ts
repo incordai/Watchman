@@ -21,6 +21,20 @@ import {
 } from "../../features/workspace/model/layout";
 import type { SubmissionAcceptance } from "./submissionAcceptance";
 
+/**
+ * Whether a session another session starts through the app CLI gets a
+ * workspace tab. It waits in the sidebar, under its caller, until the user
+ * opens it; only an explicit split or a reveal puts it in the workspace.
+ * Called from App.tsx (the app CLI's `start`), whose result is `openTab`
+ * below. The floating composer (useQuickComposerLaunches) always opens one.
+ */
+export function appLaunchOpensTab(
+  launch: Pick<QuickLaunch, "reveal">,
+  placement?: { direction: SplitDir; besideSessionId: string },
+): boolean {
+  return !!placement || !!launch.reveal;
+}
+
 /** Complete the workspace handoff before the receiver acknowledges the launch. */
 export async function acceptQuickLaunch(
   launch: QuickLaunch,
@@ -51,6 +65,10 @@ export async function acceptQuickLaunch(
     ) => SubmissionAcceptance;
   },
   placement?: { direction: SplitDir; besideSessionId: string },
+  /** Off for a session that waits in the sidebar until the user opens it,
+   * such as one an /operator thread starts without asking to reveal it
+   * (App.tsx, the app CLI's `start`). */
+  openTab = true,
 ): Promise<void> {
   // Rehydrate image previews in this webview; the floating panel sends paths.
   const attachments = await prepareAttachments(launch.attachments ?? []);
@@ -92,8 +110,8 @@ export async function acceptQuickLaunch(
       : tab.id;
     if (!tabId) throw new Error("The target pane is unavailable");
     workspace.updateSessions((sessions) => [...sessions, session]);
-    if (!placement) workspace.appendTab(tab, launch.cwd);
-    if (launch.reveal) {
+    if (!placement && openTab) workspace.appendTab(tab, launch.cwd);
+    if (launch.reveal && (placement || openTab)) {
       // The title bar filters tabs by this project. Select it before the tab.
       workspace.setProjectCwd(launch.cwd);
       workspace.setRecents(rememberProject(launch.cwd));

@@ -16,7 +16,7 @@ import {
   type WorkspaceTab,
 } from "../../features/workspace/model/layout";
 import { filterTabsForProject } from "../../features/workspace/model/workspaceTabGroups";
-import { acceptQuickLaunch } from "./quickLaunchSession";
+import { acceptQuickLaunch, appLaunchOpensTab } from "./quickLaunchSession";
 import {
   submitAfterProjectSync,
   type SubmissionAcceptance,
@@ -169,6 +169,55 @@ it("leaves the selected project, recents, and active tab unchanged for backgroun
   expect(workspace.setProjectCwd).not.toHaveBeenCalled();
   expect(workspace.setRecents).not.toHaveBeenCalled();
   expect(workspace.revealTab).not.toHaveBeenCalled();
+});
+
+it("starts a session without a workspace tab when asked, even if revealed", async () => {
+  const { state, oldTab, request, commit, workspace } = setup(true);
+  await acceptQuickLaunch(request, "operator-launch", workspace, undefined, false);
+  expect(state.sessions.map((session) => session.id)).toContain(
+    "operator-launch",
+  );
+  expect(commit).toHaveBeenCalledOnce();
+  expect(workspace.appendTab).not.toHaveBeenCalled();
+  expect(state.tabs).toEqual([oldTab]);
+  expect(workspace.revealTab).not.toHaveBeenCalled();
+  expect(workspace.setProjectCwd).not.toHaveBeenCalled();
+});
+
+it("keeps an app CLI launch in the sidebar unless it is revealed or split", async () => {
+  const quiet = setup();
+  await acceptQuickLaunch(
+    quiet.request,
+    "started-quietly",
+    quiet.workspace,
+    undefined,
+    appLaunchOpensTab(quiet.request),
+  );
+  expect(quiet.state.sessions.map((session) => session.id)).toContain(
+    "started-quietly",
+  );
+  expect(quiet.commit).toHaveBeenCalledOnce();
+  expect(quiet.state.tabs).toEqual([quiet.oldTab]);
+
+  const shown = setup(true);
+  await acceptQuickLaunch(
+    shown.request,
+    "started-shown",
+    shown.workspace,
+    undefined,
+    appLaunchOpensTab(shown.request),
+  );
+  expect(shown.state.tabs.flatMap((tab) => leafIds(tab.layout))).toContain(
+    "started-shown",
+  );
+  expect(shown.workspace.revealTab).toHaveBeenCalledOnce();
+
+  expect(
+    appLaunchOpensTab(
+      { reveal: false },
+      { direction: "right", besideSessionId: "caller" },
+    ),
+  ).toBe(true);
 });
 
 it("starts the first turn in the mode picked in the floating composer", async () => {
