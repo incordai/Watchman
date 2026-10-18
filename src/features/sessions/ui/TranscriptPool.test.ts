@@ -232,3 +232,21 @@ it("evicts oversized transcript data even when its visible DOM is small", () => 
   expect(pool.getSnapshot().map((entry) => entry.id)).toEqual(["next"]);
   expect(unmounts).toContain("large");
 });
+
+it("keeps six heavy revisits warm under the default budget", () => {
+  const pool = new TranscriptPool();
+  const ids = Array.from({ length: 6 }, (_, index) => `heavy-${index}`);
+  for (const id of ids) {
+    render(pool, id);
+    const fragment = document.createDocumentFragment();
+    for (let token = 0; token < 5000; token++) {
+      const span = document.createElement("span");
+      span.textContent = `token${token}`;
+      fragment.append(span);
+    }
+    probe(id)!.append(fragment);
+  }
+  for (const id of ids) render(pool, id);
+  expect(mounts).toHaveLength(6);
+  expect(unmounts).toHaveLength(0);
+});

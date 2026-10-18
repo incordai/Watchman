@@ -58,6 +58,7 @@ import {
 import { rehypeHardBreaks } from "./hardBreaks";
 import { rehypeWordFade, usePacedText, useWordFading } from "./wordFade";
 import { TranscriptVisibility } from "./transcriptVisibility";
+import { usePacedReveal } from "../../settings/model/displayPrefs";
 
 const MERMAID_BASE_CONFIG = {
   startOnLoad: false,
@@ -657,7 +658,9 @@ export const AgentMarkdown = memo(function AgentMarkdown({
   );
   const remoteMedia = !!allowRemoteMedia;
   const visible = useContext(TranscriptVisibility);
-  const paced = usePacedText(text, !!streaming, visible);
+  // With smooth reveal off, received text shows at once (no backlog to pace).
+  const smoothReveal = usePacedReveal();
+  const paced = usePacedText(text, !!streaming, visible && smoothReveal);
   const fading = useWordFading(!!streaming || paced.revealing);
   // Spans stay while words are fading so a word already on screen keeps its
   // element. Dropping one mid-fade would remount it and fade it again. Once

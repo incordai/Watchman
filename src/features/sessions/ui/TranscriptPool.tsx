@@ -12,7 +12,8 @@ import { estimateRetainedBytes } from "../data/sessionCache";
 /** Transcripts kept mounted after their pane closes, so a revisit skips the rebuild. */
 export const TRANSCRIPT_POOL_LIMIT = 12;
 // Count alone lets twelve code-heavy conversations retain enormous DOM trees.
-export const TRANSCRIPT_POOL_NODE_LIMIT = 20_000;
+// Six code-heavy histories fit without cycling through eviction on each visit.
+export const TRANSCRIPT_POOL_NODE_LIMIT = 80_000;
 export const TRANSCRIPT_POOL_DATA_LIMIT = 16 * 1024 * 1024;
 
 type PooledProps = { visible?: boolean; parked?: boolean; blocks?: object[] };

@@ -44,8 +44,30 @@ function flushPaint() {
   });
 }
 
+let observed: Element[] = [];
+
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  observed = [];
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(private callback: (entries: ResizeObserverEntry[]) => void) {}
+      observe(target: Element) {
+        observed.push(target);
+        const rect = target.getBoundingClientRect();
+        this.callback([
+          {
+            target,
+            borderBoxSize: [{ inlineSize: rect.width, blockSize: rect.height }],
+            contentRect: rect,
+          } as unknown as ResizeObserverEntry,
+        ]);
+      }
+      unobserve() {}
+      disconnect() {}
+    },
+  );
   mockLocalStorage();
   localStorage.setItem("watchman.tabAnimationsEnabled", "1");
   vi.useFakeTimers();
@@ -312,5 +334,68 @@ describe.each(["workspace", "file"] as const)("%s tab open motion", (kind) => {
     expect(
       container.querySelector('[aria-label="Close third"]'),
     ).not.toBeNull();
+  });
+});
+
+describe("title bar tab measurement", () => {
+  it("keeps observing each tab across title bar renders instead of re-attaching", () => {
+    const render = (activeId: string) =>
+      act(() =>
+        root.render(
+          createElement(TitleBar, {
+            tabs: ["first", "second", "third"].map(workspaceTab),
+            activeId,
+            cwd: "/project",
+            onToggleSidebar: vi.fn(),
+            onNew: vi.fn(),
+            onSelect: vi.fn(),
+            onClose: vi.fn(),
+            onCloseMany: vi.fn(),
+            onReorder: vi.fn(),
+          }),
+        ),
+      );
+    render("first");
+    const initial = observed.length;
+    expect(initial).toBeGreaterThan(0);
+    render("second");
+    render("third");
+    expect(observed.length).toBe(initial);
+  });
+
+  it("measures a tab from its observer, not by reading layout while mounting", () => {
+    const rect = vi.mocked(HTMLElement.prototype.getBoundingClientRect);
+    observed = [];
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe(target: Element) {
+          observed.push(target);
+        }
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    rect.mockClear();
+    act(() =>
+      root.render(
+        createElement(TitleBar, {
+          tabs: ["first", "second"].map(workspaceTab),
+          activeId: "first",
+          cwd: "/project",
+          onToggleSidebar: vi.fn(),
+          onNew: vi.fn(),
+          onSelect: vi.fn(),
+          onClose: vi.fn(),
+          onCloseMany: vi.fn(),
+          onReorder: vi.fn(),
+        }),
+      ),
+    );
+    const tabs = new Set(observed);
+    expect(tabs.size).toBeGreaterThan(0);
+    expect(rect.mock.contexts.some((element) => tabs.has(element as Element))).toBe(
+      false,
+    );
   });
 });

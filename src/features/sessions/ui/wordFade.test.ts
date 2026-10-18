@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentMarkdown } from "./AgentMarkdown";
 import { TranscriptVisibility } from "./transcriptVisibility";
+import { savePacedReveal } from "../../settings/model/displayPrefs";
 import { revealEnd, usePacedText, WORD_FADE_MS } from "./wordFade";
 
 describe("revealEnd", () => {
@@ -190,6 +191,17 @@ describe("paced streaming", () => {
     expect(shown().length).toBeLessThan(reply.length);
     paint(reply, false);
     expect(shown()).toBe(reply);
+  });
+
+  it("shows received text at once when smooth reveal is turned off", () => {
+    savePacedReveal(false);
+    try {
+      render("", true);
+      render(reply, true);
+      expect(shown()).toBe(reply);
+    } finally {
+      savePacedReveal(true);
+    }
   });
 
   it("removes fade spans without remounting formatted reply elements", () => {

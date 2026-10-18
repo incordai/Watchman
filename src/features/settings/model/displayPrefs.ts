@@ -60,6 +60,15 @@ export const saveShowRemainingUsage = showRemainingUsage.save;
 export const subscribeShowRemainingUsage = showRemainingUsage.subscribe;
 export const useShowRemainingUsage = showRemainingUsage.useFlag;
 
+/** Streaming replies are let out a word at a time (off: shown as received). */
+export const PACED_REVEAL_KEY = "watchman.pacedReveal";
+export const PACED_REVEAL_CHANGE_EVENT = "watchman:pacedrevealchange";
+const pacedReveal = flagStore(PACED_REVEAL_KEY, true, PACED_REVEAL_CHANGE_EVENT);
+/** Read by features/sessions/ui/AgentMarkdown.tsx; toggled in Settings, Chat. */
+export const loadPacedReveal = pacedReveal.load;
+export const savePacedReveal = pacedReveal.save;
+export const usePacedReveal = pacedReveal.useFlag;
+
 /** Account emails stay blurred until clicked. */
 export const loadMaskEmails = maskEmails.load;
 export const saveMaskEmails = maskEmails.save;

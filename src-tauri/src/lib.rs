@@ -3,6 +3,7 @@ use tauri::Manager;
 mod account_identity;
 mod automations;
 mod azure_devops;
+mod background_work;
 mod browser;
 mod chat_background;
 mod chat_workspace;

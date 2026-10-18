@@ -1,0 +1,109 @@
+// @vitest-environment happy-dom
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { useReplyReflowAnchor } from "./useReplyReflowAnchor";
+
+let frames: FrameRequestCallback[];
+let resize: ResizeObserverCallback;
+let host: HTMLDivElement;
+let scroller: HTMLDivElement;
+let text: Text;
+let width: number;
+let glyphTop: number;
+let caretDescriptor: PropertyDescriptor | undefined;
+/** Where `caretRangeFromPoint` finds text; null finds only the gap between paragraphs. */
+let caretAt: ((y: number) => boolean) | null;
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  frames = [];
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+    frames.push(callback);
+    return frames.length;
+  });
+  vi.stubGlobal("cancelAnimationFrame", vi.fn());
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(callback: ResizeObserverCallback) {
+        resize = callback;
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  host = document.createElement("div");
+  scroller = document.createElement("div");
+  scroller.innerHTML =
+    '<div><div data-chat-message-role="assistant">A visible reply</div></div>';
+  document.body.append(host, scroller);
+  text = scroller.querySelector("[data-chat-message-role]")!.firstChild as Text;
+  width = 200;
+  glyphTop = 48;
+  caretAt = () => true;
+  vi.spyOn(Range.prototype, "getBoundingClientRect").mockImplementation(
+    () => ({ top: glyphTop - scroller.scrollTop }) as DOMRect,
+  );
+  Object.defineProperty(scroller, "clientWidth", { get: () => width });
+  scroller.getBoundingClientRect = () =>
+    ({ top: 0, left: 0, width, height: 200 }) as DOMRect;
+  caretDescriptor = Object.getOwnPropertyDescriptor(
+    document,
+    "caretRangeFromPoint",
+  );
+  Object.defineProperty(document, "caretRangeFromPoint", {
+    configurable: true,
+    value: (_x: number, y: number) => {
+      const range = document.createRange();
+      if (caretAt?.(y)) {
+        range.setStart(text, 3);
+        range.setEnd(text, 4);
+      } else range.selectNodeContents(scroller);
+      return range;
+    },
+  });
+});
+
+afterEach(() => {
+  host.remove();
+  scroller.remove();
+  if (caretDescriptor)
+    Object.defineProperty(document, "caretRangeFromPoint", caretDescriptor);
+  else Reflect.deleteProperty(document, "caretRangeFromPoint");
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+function mount(following = { current: false }) {
+  const remember = vi.fn();
+  function Probe() {
+    useReplyReflowAnchor(scroller, true, following, remember);
+    return null;
+  }
+  const root = createRoot(host);
+  act(() => root.render(createElement(Probe)));
+  return { remember, unmount: () => act(() => root.unmount()) };
+}
+
+it("keeps the reader's character in place when a narrower pane rewraps the reply", () => {
+  const { remember, unmount } = mount();
+  act(() => frames.shift()!(0));
+  width = 100;
+  glyphTop = 148;
+  act(() => resize([], {} as ResizeObserver));
+  expect(scroller.scrollTop).toBe(100);
+  expect(remember).toHaveBeenCalledWith(scroller);
+  unmount();
+});
+
+it("leaves a transcript that follows the newest output alone", () => {
+  const { remember, unmount } = mount({ current: true });
+  act(() => frames.shift()!(0));
+  width = 100;
+  glyphTop = 148;
+  act(() => resize([], {} as ResizeObserver));
+  expect(scroller.scrollTop).toBe(0);
+  expect(remember).not.toHaveBeenCalled();
+  unmount();
+});

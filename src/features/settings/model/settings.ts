@@ -403,6 +403,12 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     keywords: "scroll position sticky message",
   },
   {
+    id: "paced-reveal",
+    section: "chat",
+    label: "Smooth text reveal",
+    keywords: "streaming pacing immediate latency performance animation",
+  },
+  {
     id: "session-interactive",
     section: "chat",
     label: "Interactive replies in sessions",

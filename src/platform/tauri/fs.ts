@@ -139,7 +139,7 @@ export type GitDiffStats = {
 };
 
 export function gitDiffStats(cwd: string): Promise<GitDiffStats> {
-  return invoke<GitDiffStats>("git_diff_stats", { cwd });
+  return readGit<GitDiffStats>("git_diff_stats", cwd);
 }
 
 export type GitChangedFile = {
@@ -167,29 +167,42 @@ export type GitDiffIndex = {
   headPushed: boolean;
 };
 
-const pendingDiffIndexes = new Map<string, Promise<GitDiffIndex>>();
+const pendingGitReads = new Map<string, Promise<unknown>>();
+let gitReadEpoch = 0;
 
 /**
- * One in-flight status read per checkout: the changes panel, its poll and the
- * title bar often ask at once. `notifyGitChanged` drops the shared request so
- * a reader after a local mutation never gets a pre-mutation index.
+ * One in-flight read per command and checkout: the changes panel, its poll
+ * and the title bar often ask at once. A read that was started before a local
+ * mutation (`notifyGitChanged`) reads again rather than resolving, or failing,
+ * with the pre-mutation state, for its original callers too.
  */
-export function gitDiffIndex(cwd: string): Promise<GitDiffIndex> {
-  const pending = pendingDiffIndexes.get(cwd);
-  if (pending) return pending;
-  const request = invoke<GitDiffIndex>("git_diff_index", { cwd }).finally(
-    () => {
-      if (pendingDiffIndexes.get(cwd) === request)
-        pendingDiffIndexes.delete(cwd);
-    },
-  );
-  pendingDiffIndexes.set(cwd, request);
+function readGit<T>(command: string, cwd: string): Promise<T> {
+  const key = `${command}\0${cwd}`;
+  const pending = pendingGitReads.get(key);
+  if (pending) return pending as Promise<T>;
+  const epoch = gitReadEpoch;
+  const request = invoke<T>(command, { cwd })
+    .then(
+      (result) => (epoch === gitReadEpoch ? result : readGit<T>(command, cwd)),
+      (error) => {
+        if (epoch !== gitReadEpoch) return readGit<T>(command, cwd);
+        throw error;
+      },
+    )
+    .finally(() => {
+      if (pendingGitReads.get(key) === request) pendingGitReads.delete(key);
+    });
+  pendingGitReads.set(key, request);
   return request;
+}
+
+export function gitDiffIndex(cwd: string): Promise<GitDiffIndex> {
+  return readGit<GitDiffIndex>("git_diff_index", cwd);
 }
 
 /** File list and counts only, for diff content views that do not need sync data. */
 export function gitDiffFiles(cwd: string): Promise<GitDiffIndex> {
-  return invoke<GitDiffIndex>("git_diff_files", { cwd });
+  return readGit<GitDiffIndex>("git_diff_files", cwd);
 }
 
 export type GitFileDiff = {
@@ -400,10 +413,14 @@ export function isCheckoutBlockedByChanges(message: string): boolean {
 const GIT_CHANGED = "watchman-git-changed";
 
 /** Tell git UIs (diff pane, branch picker) to reload after a local git mutation. */
-export function notifyGitChanged() {
-  // A request started before a mutation may finish after it. New readers
-  // need a fresh index; the older promise can still serve its original caller.
-  pendingDiffIndexes.clear();
+export function notifyGitChanged({ invalidatePending = true } = {}) {
+  // Publishing an index that was just read is not a mutation
+  // (GitChangesPanel.tsx useDiffIndex). Every real mutation invalidates both
+  // new readers and original callers still awaiting old data (readGit).
+  if (invalidatePending) {
+    gitReadEpoch++;
+    pendingGitReads.clear();
+  }
   window.dispatchEvent(new Event(GIT_CHANGED));
 }
 

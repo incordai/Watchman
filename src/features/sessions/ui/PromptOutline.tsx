@@ -119,7 +119,9 @@ export function PromptOutline({
     });
   }, [measure]);
 
+  // A hidden tab's outline measures nothing until it is shown again.
   useEffect(() => {
+    if (!visible) return;
     const scroller =
       mountedScroller ?? scope.current?.querySelector<HTMLElement>(SCROLLER);
     if (!scroller) return;
@@ -138,10 +140,10 @@ export function PromptOutline({
         frame.current = null;
       }
     };
-  }, [mountedScroller, schedule, scope]);
+  }, [mountedScroller, schedule, scope, visible]);
 
   useEffect(() => {
-    schedule();
+    if (visible) schedule();
   }, [schedule, blocks, visible]);
 
   const cancelOpen = () => {

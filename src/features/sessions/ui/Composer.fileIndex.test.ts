@@ -39,12 +39,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function render(enabled: boolean) {
+async function render(enabled: boolean, focused = false) {
   await act(async () =>
     root.render(
       createElement(Composer, {
         enabled,
-        focused: false,
+        focused,
         harness: "claude",
         model: "claude-sonnet",
         runtimeMode: "supervised",
@@ -60,6 +60,15 @@ async function render(enabled: boolean) {
     ),
   );
 }
+
+it("focuses a newly focused pane's composer without scrolling the workspace", async () => {
+  const focus = vi.spyOn(HTMLTextAreaElement.prototype, "focus");
+  await render(true, true);
+  expect(focus).toHaveBeenCalled();
+  for (const call of focus.mock.calls)
+    expect(call[0]).toEqual({ preventScroll: true });
+  focus.mockRestore();
+});
 
 it("does not hold the project listing while its tab is inactive", async () => {
   await render(false);

@@ -58,6 +58,69 @@ it("does not rebuild an unchanged visible transcript when its parent updates", (
   expect(renders.count).toBe(0);
 });
 
+it("renders a hidden transcript once more when its closed pane parks it", () => {
+  const blocks: Block[] = [{ id: "u", role: "user", text: "Hello" }];
+  act(() =>
+    root.render(createElement(AgentTranscript, { blocks, visible: false })),
+  );
+  renders.count = 0;
+  act(() =>
+    root.render(
+      createElement(AgentTranscript, { blocks, visible: false, parked: true }),
+    ),
+  );
+  expect(renders.count).toBeGreaterThan(0);
+});
+
+it("paints the opening turns first, then warms the rest one at a time", async () => {
+  vi.useFakeTimers();
+  try {
+    const blocks: Block[] = Array.from({ length: 20 }, (_, index): Block[] => [
+      { id: `u${index}`, role: "user", text: `Question ${index}` },
+      { id: `a${index}`, role: "assistant", text: `Answer ${index}` },
+    ]).flat();
+    await act(async () =>
+      root.render(createElement(AgentTranscript, { blocks, visible: true })),
+    );
+    expect(container.querySelectorAll("[data-transcript-turn]")).toHaveLength(
+      3,
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    expect(container.querySelectorAll("[data-transcript-turn]")).toHaveLength(
+      4,
+    );
+    for (let index = 0; index < 20; index++)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50);
+      });
+    expect(container.querySelectorAll("[data-transcript-turn]")).toHaveLength(
+      20,
+    );
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("marks assistant replies for the reader anchor", () => {
+  act(() =>
+    root.render(
+      createElement(AgentTranscript, {
+        blocks: [
+          { id: "u", role: "user", text: "Hello" },
+          { id: "a", role: "assistant", text: "The reply" },
+        ],
+        visible: true,
+      }),
+    ),
+  );
+  expect(
+    container.querySelector('[data-chat-message-role="assistant"]')
+      ?.textContent,
+  ).toContain("The reply");
+});
+
 it("still renders a visible transcript whose blocks changed", () => {
   const blocks: Block[] = [{ id: "u", role: "user", text: "Hello" }];
   act(() =>

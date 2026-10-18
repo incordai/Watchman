@@ -59,7 +59,10 @@ describe("transcript first paint", () => {
     );
     expect(renderedTurns()).toBe(3);
 
-    await vi.waitFor(() => expect(renderedTurns()).toBe(20));
+    // The window warms one turn per frame, so allow for all seventeen.
+    await vi.waitFor(() => expect(renderedTurns()).toBe(20), {
+      timeout: 5000,
+    });
     expect(container.textContent).toContain("Load earlier messages");
   });
 
@@ -79,7 +82,9 @@ describe("transcript first paint", () => {
       get: () => renderedTurns() * 100,
     });
 
-    await vi.waitFor(() => expect(renderedTurns()).toBe(20));
+    await vi.waitFor(() => expect(renderedTurns()).toBe(20), {
+      timeout: 5000,
+    });
     expect(scroller.scrollTop).toBe(2000);
   });
 

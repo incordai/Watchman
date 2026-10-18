@@ -654,7 +654,7 @@ function TitleBarComponent({
   onSelectProject,
 }: Props) {
   const tabIds = tabs.map((tab) => tab.id);
-  const { displayed, setTabNode, finishMotion } = useTabCloseMotion(tabs);
+  const { displayed, tabNodeRef, finishMotion } = useTabCloseMotion(tabs);
   const externalTabDrop = useMemo<ReorderExternalDrop<string> | undefined>(
     () =>
       onPlaceOnPane
@@ -1031,9 +1031,7 @@ function TitleBarComponent({
               const tab = entry.item;
               const shell = (
                 <div
-                  ref={(el) => {
-                    if (!entry.closing) setTabNode(tab.id, el);
-                  }}
+                  ref={entry.closing ? undefined : tabNodeRef(tab.id)}
                   className={
                     entry.closing || entry.opening
                       ? "relative flex h-full w-full min-w-0 overflow-hidden items-center"

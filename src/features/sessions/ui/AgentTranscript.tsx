@@ -84,6 +84,7 @@ import {
 } from "../model/session";
 import { HarnessIcon } from "./HarnessIcon";
 import { TranscriptVisibility } from "./transcriptVisibility";
+import { useReplyReflowAnchor } from "./useReplyReflowAnchor";
 import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll";
 import { useTranscriptLayout } from "../hooks/useTranscriptLayout";
 import { useTranscriptAnchor } from "../hooks/useTranscriptAnchor";
@@ -482,6 +483,10 @@ function AgentTranscriptComponent({
   }, [scrollerEl, setShowJump, visible]);
 
   useTurnScrollAnchor(scrollerEl, visible, stickToBottom);
+  const rememberScroll = useCallback((el: HTMLElement) => {
+    distanceFromBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight;
+  }, []);
+  useReplyReflowAnchor(scrollerEl, visible, stickToBottom, rememberScroll);
 
   const turns = groupTurns(blocks, managed);
   const firstVisibleTurn = Math.max(0, turns.length - visibleTurnCount);
@@ -527,12 +532,26 @@ function AgentTranscriptComponent({
     );
   }, [visibleTurnCount, turns.length]);
 
+  const initialTurns = Math.min(INITIAL_TURNS, turns.length);
   useEffect(() => {
+    if (!visible || visibleTurnCount >= initialTurns) return;
+    // Paint the opening window first, then warm one historical turn at a
+    // time. Expanding all twenty at once forced one large synchronous layout.
     // Interruptible, so switching away before it finishes costs nothing.
-    startTransition(() =>
-      setVisibleTurnCount((count) => Math.max(count, INITIAL_TURNS)),
-    );
-  }, []);
+    let timer = 0;
+    const frame = requestAnimationFrame(() => {
+      timer = window.setTimeout(() => {
+        if (stickToBottom.current)
+          startTransition(() =>
+            setVisibleTurnCount((count) => Math.min(initialTurns, count + 1)),
+          );
+      }, 16);
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+    };
+  }, [initialTurns, visible, visibleTurnCount]);
 
   const prepareToPrepend = useCallback(() => {
     const el = scroller.current;
@@ -1030,7 +1049,13 @@ export const AgentTranscript = memo(
     );
   },
   (previous, next) => {
-    if (previous.visible === false && next.visible === false) return true;
+    // A hidden pane closing parks its transcript; that must still render.
+    if (
+      previous.visible === false &&
+      next.visible === false &&
+      previous.parked === next.parked
+    )
+      return true;
     const keys = Object.keys(next) as (keyof Props)[];
     return (
       keys.length === Object.keys(previous).length &&
@@ -1697,6 +1722,9 @@ const TranscriptBlock = memo(function TranscriptBlock({
   return (
     <div
       data-selectable-agent-response={block.streaming ? undefined : block.id}
+      // The reader anchor (./useReplyReflowAnchor.ts) holds a character
+      // inside this element through reflow.
+      data-chat-message-role="assistant"
       className={`min-w-0 pb-1 text-content ${embedded ? "" : "px-4"} ${underLine ? "pt-1" : "pt-3"}`}
     >
       <AssistantText
