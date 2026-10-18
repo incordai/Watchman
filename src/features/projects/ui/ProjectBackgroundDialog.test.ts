@@ -1,5 +1,7 @@
 // @vitest-environment happy-dom
 
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -150,4 +152,61 @@ describe("project background dialog", () => {
       document.querySelector('[aria-label="Project background effect: Haze"]'),
     ).not.toBeNull();
   });
+
+  it("fades a plain image preview toward the bottom like the chat pane", async () => {
+    saveProjectChatBackgroundSettings("/work/alpha", {
+      path: "/backgrounds/alpha.png",
+      emptyOpacity: 0.35,
+      sessionOpacity: 0.55,
+      scope: "empty",
+      effect: "none",
+    });
+    await act(async () =>
+      root.render(
+        createElement(ProjectBackgroundDialog, {
+          project: "/work/alpha",
+          name: "Alpha",
+          onClose: vi.fn(),
+        }),
+      ),
+    );
+
+    const preview = document.querySelector<HTMLImageElement>(
+      '[role="dialog"] img',
+    )!;
+    expect(preview.getAttribute("src")).toContain("alpha.png");
+    // The shipped stylesheet masks the preview with the same fade the empty
+    // chat pane uses for a plain image.
+    const masks = shippedRules()
+      .filter((rule) =>
+        rule.selectors.some((selector) => {
+          try {
+            return preview.matches(selector);
+          } catch {
+            return false;
+          }
+        }),
+      )
+      .flatMap((rule) => [...rule.body.matchAll(/(?:^|[;\s])mask-image:\s*([^;]+)/g)])
+      .map((match) => match[1].trim());
+    expect(masks).toContain("var(--chat-background-image-fade-mask)");
+    const paneMask = shippedRules().find((rule) =>
+      rule.selectors.includes(".chat-pane-background::before"),
+    );
+    expect(paneMask?.body).toMatch(
+      /(?:^|[;\s])mask-image:\s*var\(--chat-background-image-fade-mask\)/,
+    );
+  });
 });
+
+/** Rules of the shipped stylesheet, comments stripped, one level deep. */
+function shippedRules(): { selectors: string[]; body: string }[] {
+  const css = readFileSync(
+    resolve(process.cwd(), "src/styles/index.css"),
+    "utf8",
+  ).replace(/\/\*[\s\S]*?\*\//g, "");
+  return [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((match) => ({
+    selectors: match[1].split(",").map((part) => part.trim()),
+    body: match[2],
+  }));
+}
