@@ -579,6 +579,9 @@ export type PendingHarnessSwitch = {
   fromSettings: Record<string, string>;
   fromProviderSessionId?: string;
   fromProviderAccountId?: string;
+  /** The outgoing account hit its usage limit, so it cannot write a recap;
+   * the handoff brief is built from the transcript alone. */
+  skipOutgoingRecap?: boolean;
 };
 
 export const HARNESS_LABEL: Record<HarnessId, string> = {

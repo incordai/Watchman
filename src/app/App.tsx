@@ -253,6 +253,7 @@ import {
   appendUser,
   appendSteerUser,
   bindHarnessSession,
+  transferHarnessSessionAccount,
   cancelHarnessTurn,
   canCompactHarnessContext,
   canRewindHarnessLastTurn,
@@ -305,6 +306,7 @@ import {
   HANDOFF_TITLE,
   handoffTurnCard,
   isPreparingHandoff,
+  pendingComposerSwitch,
   pendingHandoff,
   planComposerSwitch,
   sessionChildHarnesses,
@@ -438,6 +440,7 @@ import { shouldGenerateSessionTitle } from "../features/sessions/model/sessionTi
 import {
   DEFAULT_PROVIDER_ACCOUNT_ID,
   providerAccountExists,
+  sameProviderAccountId,
   selectedProviderAccountId,
   supportsProviderAccounts,
   type ProviderAccountProvider,
@@ -481,6 +484,7 @@ import {
 import {
   USAGE_LIMIT_RESUME_GRACE_MS,
   usageLimitResumeDue,
+  withUsageLimitAccount,
 } from "../features/sessions/model/usageLimit";
 import {
   fetchClaudeRateLimits,
@@ -2533,11 +2537,21 @@ function Workspace({
     [insertBesideActive],
   );
 
+  // Set once `onUsageLimitAccountChange` is defined further down.
+  const usageLimitAccountChangeRef = useRef<
+    ((sessionId: string, accountId: string) => Promise<void>) | null
+  >(null);
   const onSelectProviderAccount = useCallback(
     (provider: ProviderAccountProvider, accountId: string) => {
       if (!active || active.harness !== provider) return;
       const currentId = active.providerAccountId ?? DEFAULT_PROVIDER_ACCOUNT_ID;
       if (currentId === accountId) return;
+
+      // A limited session continues in place under the selected account.
+      if (active.usageLimit && !active.busy) {
+        void usageLimitAccountChangeRef.current?.(active.id, accountId);
+        return;
+      }
 
       if (active.blocks.length === 0 && !active.busy) {
         setSessions((current) =>
@@ -6670,10 +6684,7 @@ function Workspace({
           ? submittedText
           : composeNoteMessage(noteCard, promptText));
 
-      const pendingSwitch =
-        current.pendingSwitch && current.pendingSwitch.from !== current.harness
-          ? current.pendingSwitch
-          : null;
+      const pendingSwitch = pendingComposerSwitch(current);
 
       if (current.busy && !pendingSwitch) {
         if (
@@ -8469,6 +8480,81 @@ function Workspace({
     },
     [onSubmit, onUsageLimitDismiss],
   );
+
+  /**
+   * Continue a usage-limited session under another account of its provider,
+   * picked in the usage-limit notice (UsageLimitAccountPicker) or the account
+   * menu (`onSelectProviderAccount`). The native transcript is copied to that
+   * account first (`transferHarnessSessionAccount`), so the same provider
+   * session resumes; if the copy fails, the next turn starts a new thread
+   * from a handoff brief (`withUsageLimitAccount`).
+   */
+  const usageLimitSwitching = useRef(new Set<string>());
+  const onUsageLimitAccountChange = useCallback(
+    async (sessionId: string, accountId: string) => {
+      const session = sessionsRef.current.find(
+        (entry) => entry.id === sessionId,
+      );
+      if (
+        !session?.usageLimit ||
+        session.busy ||
+        !supportsProviderAccounts(session.harness) ||
+        !providerAccountExists(session.harness, accountId) ||
+        sameProviderAccountId(session.providerAccountId, accountId) ||
+        usageLimitSwitching.current.has(sessionId)
+      )
+        return;
+      let carried = false;
+      if (session.providerSessionId) {
+        usageLimitSwitching.current.add(sessionId);
+        try {
+          await transferHarnessSessionAccount({
+            harness: session.harness,
+            threadId: sessionId,
+            providerSessionId: session.providerSessionId,
+            cwd: sessionWorkCwd(session),
+            fromAccountId: session.providerAccountId,
+            toAccountId: accountId,
+            blocks: session.blocks,
+          });
+          carried = true;
+        } catch (error) {
+          console.warn(
+            "Could not carry the conversation to the other account; continuing from a handoff",
+            error,
+          );
+        } finally {
+          usageLimitSwitching.current.delete(sessionId);
+        }
+        const latest = sessionsRef.current.find(
+          (entry) => entry.id === sessionId,
+        );
+        // The user moved on while the transcript was copied.
+        if (
+          !latest?.usageLimit ||
+          latest.busy ||
+          latest.providerSessionId !== session.providerSessionId ||
+          !sameProviderAccountId(
+            latest.providerAccountId,
+            session.providerAccountId,
+          )
+        )
+          return;
+      }
+      const switchAccount = (sessions: Session[]) =>
+        sessions.map((entry) =>
+          entry.id === sessionId
+            ? withUsageLimitAccount(entry, accountId, carried)
+            : entry,
+        );
+      // The resume below reads the ref, so it must see the new account now.
+      sessionsRef.current = switchAccount(sessionsRef.current);
+      setSessions(switchAccount);
+      onUsageLimitResume(sessionId);
+    },
+    [onUsageLimitResume],
+  );
+  usageLimitAccountChangeRef.current = onUsageLimitAccountChange;
 
   const [usageLimitTick, setUsageLimitTick] = useState(0);
   useEffect(() => {
@@ -11544,6 +11630,7 @@ function Workspace({
     onUsageLimitResume,
     onUsageLimitResumeAtReset,
     onUsageLimitDismiss,
+    onUsageLimitAccountChange,
     onInboxCardDismiss,
     onLinkedWorkItemUpdateCardDismiss,
     onNoteCardDismiss,

@@ -1,6 +1,38 @@
 import { formatResetDuration } from "../../providers/model/rateLimits";
 import type { Session } from "./session";
 
+/**
+ * Point a usage-limited session at another account of its provider. When its
+ * native transcript was carried to that account
+ * (src-tauri/src/provider_session_transfer.rs), the same provider session
+ * resumes there. Otherwise the next turn starts a new provider thread from a
+ * handoff brief (`pendingComposerSwitch` in ./handoff.ts); the limited
+ * account cannot be asked for a recap. Called from App.tsx
+ * (`onUsageLimitAccountChange`).
+ */
+export function withUsageLimitAccount(
+  session: Session,
+  accountId: string,
+  carried: boolean,
+): Session {
+  if (carried) return { ...session, providerAccountId: accountId };
+  return {
+    ...session,
+    providerAccountId: accountId,
+    providerSessionId: undefined,
+    pendingSwitch: {
+      ...(session.pendingSwitch ?? {
+        from: session.harness,
+        fromModel: session.model,
+        fromSettings: session.modelSettings,
+        fromProviderSessionId: session.providerSessionId,
+        fromProviderAccountId: session.providerAccountId,
+      }),
+      skipOutgoingRecap: true,
+    },
+  };
+}
+
 /** Providers can still refuse right at the reset; give them a moment. */
 export const USAGE_LIMIT_RESUME_GRACE_MS = 30_000;
 

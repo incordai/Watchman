@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Clock, Gauge, Play, X } from "../../../shared/ui/icons";
 import type { UsageLimit } from "../model/session";
 import { formatUsageLimitReset } from "../model/usageLimit";
@@ -11,11 +11,14 @@ export function UsageLimitNotice({
   onResume,
   onResumeAtReset,
   onDismiss,
+  accountPicker,
 }: {
   limit: UsageLimit;
   onResume?: () => void;
   onResumeAtReset?: (enabled: boolean) => void;
   onDismiss?: () => void;
+  /** Offers the provider's other accounts (UsageLimitAccountPicker). */
+  accountPicker?: ReactNode;
 }) {
   const [now, setNow] = useState(Date.now);
   const waiting = limit.resetsAt != null && limit.resetsAt > now;
@@ -38,6 +41,7 @@ export function UsageLimitNotice({
               ? `Resets ${formatUsageLimitReset(limit.resetsAt, now)}`
               : "Limit has reset"}
         </span>
+        {accountPicker}
         {!waiting ? (
           <button type="button" onClick={onResume} className={BUTTON}>
             <Play className="size-3.5" />

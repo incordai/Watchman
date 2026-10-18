@@ -183,6 +183,7 @@ export {
   stopHarnessSession,
   forgetHarnessSession,
   bindHarnessSession,
+  transferHarnessSessionAccount,
   refreshHarnessCatalogs,
   generateHarnessTitle,
   generateHarnessCommitMessage,

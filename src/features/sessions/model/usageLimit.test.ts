@@ -4,7 +4,9 @@ import {
   formatUsageLimitReset,
   USAGE_LIMIT_RESUME_GRACE_MS,
   usageLimitResumeDue,
+  withUsageLimitAccount,
 } from "./usageLimit";
+import { pendingComposerSwitch, shouldAskOutgoingAgent } from "./handoff";
 
 function limited(patch: Partial<Session> = {}): Session {
   return {
@@ -44,5 +46,54 @@ describe("formatUsageLimitReset", () => {
     expect(formatUsageLimitReset(today, now)).toMatch(/ · in 1h 16m$/);
     const tomorrow = new Date(2026, 8, 26, 3, 16).getTime();
     expect(formatUsageLimitReset(tomorrow, now)).toMatch(/26.* · in 4h 42m$/);
+  });
+});
+
+describe("withUsageLimitAccount", () => {
+  it("keeps the provider session when the transcript was carried over", () => {
+    const original = limited({
+      providerSessionId: "thread-1",
+      providerAccountId: "personal",
+    });
+    const next = withUsageLimitAccount(original, "work", true);
+    expect(next.providerAccountId).toBe("work");
+    expect(next.providerSessionId).toBe("thread-1");
+    expect(next.pendingSwitch).toBeUndefined();
+    // Nothing to hand off: the same provider thread resumes on the new account.
+    expect(pendingComposerSwitch(next)).toBeNull();
+  });
+
+  it("hands off to a new provider session without asking the limited account", () => {
+    const original = limited({
+      providerSessionId: "thread-1",
+      providerAccountId: "personal",
+      blocks: [
+        {
+          id: "edit",
+          role: "tool",
+          text: "Edit src/app.ts",
+          tool: { title: "Edit src/app.ts", kind: "edit" },
+        },
+      ],
+    });
+    const next = withUsageLimitAccount(original, "work", false);
+    expect(next.providerAccountId).toBe("work");
+    expect(next.providerSessionId).toBeUndefined();
+    expect(next.pendingSwitch).toMatchObject({
+      from: "codex",
+      fromProviderSessionId: "thread-1",
+      fromProviderAccountId: "personal",
+      skipOutgoingRecap: true,
+    });
+    // Same provider, different account: the next turn still hands off...
+    expect(pendingComposerSwitch(next)).toBe(next.pendingSwitch);
+    // ...from the transcript, since the limited account cannot answer.
+    expect(shouldAskOutgoingAgent(next)).toBe(false);
+    expect(
+      shouldAskOutgoingAgent({
+        ...next,
+        pendingSwitch: { ...next.pendingSwitch!, skipOutgoingRecap: undefined },
+      }),
+    ).toBe(true);
   });
 });

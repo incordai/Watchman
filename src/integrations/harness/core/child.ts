@@ -313,6 +313,24 @@ export function writeChild(sessionId: string, line: string): Promise<void> {
   return invoke("harness_write", { sessionId, line });
 }
 
+/** Copy a native conversation into another account's home, so that account
+ * resumes the same provider session id. Backed by
+ * src-tauri/src/provider_session_transfer.rs; called by
+ * `transferHarnessSessionAccount` in ./registry.ts. */
+export function transferProviderSession(
+  provider: "claude" | "codex",
+  fromAccountId: string | undefined,
+  toAccountId: string | undefined,
+  providerSessionId: string,
+): Promise<void> {
+  return invoke("provider_session_transfer", {
+    provider,
+    fromAccountId,
+    toAccountId,
+    providerSessionId,
+  });
+}
+
 export function killChild(sessionId: string): Promise<void> {
   livePid.delete(sessionId);
   pendingExit.delete(sessionId);

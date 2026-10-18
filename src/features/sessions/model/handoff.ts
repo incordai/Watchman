@@ -2,6 +2,7 @@ import { isEditTool } from "../../../integrations/harness/core/preview";
 import { compactCiRepairContext } from "../../inbox/model/ciRepair";
 import { limitSection } from "../../../shared/lib/jsonText";
 import { displayPath } from "../../../shared/lib/paths";
+import { sameProviderAccountId } from "../../providers/model/providerAccounts";
 import {
   HARNESS_TITLE,
   type Block,
@@ -118,6 +119,26 @@ export function sessionChildHarnesses(session: Session): HarnessId[] {
   const last = lastHandoffBlock(session.blocks)?.handoff;
   if (last?.status === "preparing") ids.add(last.from);
   return [...ids];
+}
+
+/**
+ * The switch the next turn must hand off. An account switch also retires the
+ * old provider thread, even within one provider (a usage-limited session
+ * moved to another account, `withUsageLimitAccount` in ./usageLimit.ts).
+ * Read by the submit path in App.tsx.
+ */
+export function pendingComposerSwitch(
+  session: Session,
+): PendingHarnessSwitch | null {
+  const pending = session.pendingSwitch;
+  return pending &&
+    (pending.from !== session.harness ||
+      !sameProviderAccountId(
+        pending.fromProviderAccountId,
+        session.providerAccountId,
+      ))
+    ? pending
+    : null;
 }
 
 /** Session as of the end of this turn, so a later turn is not in the recap. */
@@ -239,6 +260,7 @@ export function hasSessionEdits(session: Session): boolean {
 }
 
 export function shouldAskOutgoingAgent(session: Session): boolean {
+  if (session.pendingSwitch?.skipOutgoingRecap) return false;
   const liveId =
     session.pendingSwitch?.fromProviderSessionId ?? session.providerSessionId;
   return !!liveId && hasSessionEdits(session);

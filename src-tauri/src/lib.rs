@@ -39,6 +39,7 @@ mod pasteboard;
 mod pi_usage;
 mod project_logo;
 mod provider_keys;
+mod provider_session_transfer;
 mod pty;
 #[cfg(target_os = "macos")]
 mod quick_composer;
@@ -582,6 +583,7 @@ pub fn run() {
             harness_updates::harness_update_check_claim,
             harness_updates::harness_update,
             harness::provider_account_remove,
+            provider_session_transfer::provider_session_transfer,
             provider_keys::provider_account_key_set,
             provider_keys::provider_account_key_status,
             provider_keys::provider_account_key_delete,
