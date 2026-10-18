@@ -7,6 +7,7 @@ import {
   scheduleHarnessFlush,
   type ScheduledFlush,
 } from "./model/harnessFlush";
+import { shortcutRecorderActive } from "./model/shortcutRecorder";
 import {
   handleAgentApp,
   type AppSessionListing,
@@ -11153,8 +11154,7 @@ function Workspace({
     const onKey = (e: KeyboardEvent) => {
       // The Quick Composer recorder owns the next key combination, including
       // bindings that the workspace would normally handle in capture phase.
-      if (document.querySelector('[data-shortcut-recorder-active="true"]'))
-        return;
+      if (shortcutRecorderActive()) return;
       // Never act on a chord while an IME is composing: tabCommand and the
       // editor guards already do, and the app shortcut resolver does too, so
       // this keeps the whole handler consistent for whatever is added next.
