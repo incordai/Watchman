@@ -133,7 +133,7 @@ export function namedWorktreeBranch(fragment: string): string | null {
  */
 export const OTHER_TOOL_IDLE_MS = 2 * 60 * 60_000;
 
-/** Where Claude Code puts the worktrees it makes for its agents, inside the project. */
+/** Where another agent tool keeps the worktrees it makes for its agents, inside the project. */
 const OTHER_TOOL_WORKTREE_DIR = "/.claude/worktrees/";
 
 /**
