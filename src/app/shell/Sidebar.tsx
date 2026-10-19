@@ -1,4 +1,5 @@
 import { NO_BRANCH_LABEL } from "../../features/source-control/model/worktrees";
+import { IncordMark } from "../../shared/ui/IncordLogo";
 import {
   type WorktreeFocus,
   inWorktreeFocus,
@@ -11,7 +12,6 @@ import {
   Archive,
   Brain,
   Globe,
-  Chatting,
   Check,
   ChevronDown,
   ChevronRight,
@@ -19,8 +19,9 @@ import {
   CircleDashed,
   CircleDot,
   Clock,
-  FileScript,
   Folder,
+  Bot,
+  Building,
   GitBranch,
   GitPullRequest,
   Inbox,
@@ -40,7 +41,6 @@ import {
   useCallback,
   useEffect,
   useId,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -184,13 +184,6 @@ const TAB_LABELS: Record<SidebarTab, string> = {
   inbox: "Inbox",
   files: "Explorer",
   changes: "Changes",
-};
-
-const COMPACT_TAB_ICONS: Record<SidebarTab, typeof PanelLeft> = {
-  sessions: Chatting,
-  inbox: Inbox,
-  files: FileScript,
-  changes: GitBranch,
 };
 
 function projectPathBusy(
@@ -683,100 +676,8 @@ function SidebarComponent({
     !settingsOpen &&
     inProject;
   const sidebarVisible = open && sidebarAvailable;
-  // With the sidebar collapsed beside the compact rail, its tab shortcuts
-  // open the sidebar temporarily until the user clicks away.
-  const drawerMode = compactRailVisible && !open;
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const drawerRef = useRef<HTMLDivElement>(null);
-  const drawerVisible = drawerMode && drawerOpen && sidebarAvailable;
-  // A dismissed drawer stays mounted while it slides shut. Anything that takes
-  // its place (the pinned sidebar, another view) drops it at once.
-  const [drawerMounted, setDrawerMounted] = useState(false);
-  const drawerClosing =
-    drawerMounted && !drawerVisible && drawerMode && sidebarAvailable;
-  const drawerRendered = drawerVisible || drawerClosing;
-  const drawerAnimation = useRef<Animation | null>(null);
-  const panelOpen = open || drawerVisible;
-  const gitStatuses = useGitFileStatuses(gitRoot, panelOpen && tab === "files");
-  const changeStats = useProjectDiffStats(gitRoot, panelOpen);
-
-  useEffect(() => {
-    if (!drawerMode || !sidebarAvailable) setDrawerOpen(false);
-  }, [drawerMode, sidebarAvailable]);
-
-  useEffect(() => {
-    if (drawerVisible) setDrawerMounted(true);
-    else if (!drawerClosing) setDrawerMounted(false);
-  }, [drawerVisible, drawerClosing]);
-
-  // Grow the drawer's width so the workspace is pushed along with it. A
-  // reversal mid-slide starts from wherever the width currently is.
-  useLayoutEffect(() => {
-    const drawer = drawerRef.current;
-    if (!drawerRendered || !drawer) {
-      drawerAnimation.current = null;
-      return;
-    }
-    const full =
-      drawer.firstElementChild instanceof HTMLElement
-        ? drawer.firstElementChild.offsetWidth
-        : 0;
-    const from = drawerAnimation.current
-      ? drawer.getBoundingClientRect().width
-      : drawerClosing
-        ? full
-        : 0;
-    drawerAnimation.current?.cancel();
-    drawerAnimation.current = null;
-    const reduceMotion = window.matchMedia?.(
-      "(prefers-reduced-motion: reduce)",
-    ).matches;
-    if (typeof drawer.animate !== "function" || reduceMotion) {
-      if (drawerClosing) setDrawerMounted(false);
-      return;
-    }
-    const animation = drawer.animate(
-      [{ width: `${from}px` }, { width: `${drawerClosing ? 0 : full}px` }],
-      drawerClosing
-        ? {
-            duration: 160,
-            easing: "cubic-bezier(0.4, 0, 1, 1)",
-            fill: "forwards",
-          }
-        : { duration: 200, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
-    );
-    drawerAnimation.current = animation;
-    animation.onfinish = () => {
-      if (drawerAnimation.current !== animation) return;
-      drawerAnimation.current = null;
-      if (drawerClosing) setDrawerMounted(false);
-    };
-  }, [drawerRendered, drawerClosing]);
-
-  useEffect(() => {
-    if (!drawerVisible) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
-      setDrawerOpen(false);
-    };
-    // The rail's own shortcuts toggle the drawer, and menus opened from it
-    // stay usable; anything else dismisses it.
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target;
-      const el = target instanceof Element ? target : null;
-      if (drawerRef.current?.contains(el)) return;
-      if (el?.closest("[data-compact-project-rail],[data-popover-side]")) {
-        return;
-      }
-      setDrawerOpen(false);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    window.addEventListener("pointerdown", onPointerDown);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("pointerdown", onPointerDown);
-    };
-  }, [drawerVisible]);
+  const gitStatuses = useGitFileStatuses(gitRoot, open && tab === "files");
+  const changeStats = useProjectDiffStats(gitRoot, open);
 
   useEffect(() => {
     setSessionListLimit(LIST_PAGE_SIZE);
@@ -1295,7 +1196,6 @@ function SidebarComponent({
       return;
     }
     setSelectedSessionIds(new Set());
-    setDrawerOpen(false);
     onSelectSession(sessionId);
   };
 
@@ -1437,19 +1337,8 @@ function SidebarComponent({
     onTabChange(itemId);
   };
 
-  const onCompactTabPick = (itemId: SidebarTab) => {
-    if (drawerMode) {
-      setDrawerOpen(!(drawerVisible && tab === itemId));
-    }
-    onTabChange(itemId);
-  };
-
   const changeAdditions = changeStats?.additions ?? 0;
   const changeDeletions = changeStats?.deletions ?? 0;
-  const hasChanges = (changeStats?.files ?? 0) > 0;
-  const hasUnseenFinished = listedSessions.some((session) =>
-    unseenFinishedIds.has(session.id),
-  );
   const hasChangeStats = changeAdditions > 0 || changeDeletions > 0;
   const changesLabel = hasChangeStats
     ? [
@@ -1647,7 +1536,7 @@ function SidebarComponent({
         {tab === "sessions" && worktreeAgents && gitRoot && gitRoot !== "~" ? (
           <WorktreesSection
             cwd={gitRoot}
-            enabled={panelOpen}
+            enabled={open}
             agents={worktreeAgents}
             activeSessionId={activeSessionId}
             onSelectAgent={onSelectAgent}
@@ -1944,7 +1833,7 @@ function SidebarComponent({
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
             <SourceControl
               cwd={gitRoot}
-              enabled={panelOpen}
+              enabled={open}
               textHarness={textHarness}
               selectedPath={selectedDiffPath}
               selectedKind={selectedDiffKind}
@@ -2077,20 +1966,7 @@ function SidebarComponent({
         <CompactProjectRail
           cwd={cwd}
           recents={recents}
-          busy={projectPathBusy(busyProjectPaths, cwd)}
-          tabs={visibleTabs}
-          activeTab={tab}
-          tabShown={panelOpen}
-          changesLabel={changesLabel}
-          changeAdditions={changeAdditions}
-          changeDeletions={changeDeletions}
-          hasChanges={hasChanges}
-          hasUnseenFinished={hasUnseenFinished}
           inboxUnseen={inboxUnseen}
-          onSelectProject={onSelectProject}
-          onOpenProject={onOpenProject}
-          onRemoveProject={onRemoveProject}
-          onTabChange={onCompactTabPick}
           onSearch={onSearch}
           searchActive={searchActive}
           onOpenInbox={onOpenInbox}
@@ -2106,7 +1982,6 @@ function SidebarComponent({
           networkActive={networkActive}
           onOpenChat={onOpenChat}
           chatActive={chatActive}
-          spaceActive={spaceSelection !== null}
           onOpenSettings={onOpenSettings}
           onTogglePanel={onToggleProjectRail}
           onLeaveActive={onGoBack}
@@ -2164,19 +2039,6 @@ function SidebarComponent({
         />
       ) : null}
       {sidebarVisible ? sidebarContent : null}
-      {drawerRendered ? (
-        // Pinned to the right edge, so the sidebar slides in as the width grows.
-        <div
-          ref={drawerRef}
-          data-sidebar-drawer={drawerClosing ? "closing" : "open"}
-          inert={drawerClosing || undefined}
-          className={`flex shrink-0 justify-end overflow-hidden ${
-            drawerClosing ? "pointer-events-none" : ""
-          }`}
-        >
-          {sidebarContent}
-        </div>
-      ) : null}
     </div>
     </>
   );
@@ -2368,23 +2230,15 @@ function SidebarProjectPicker({
   );
 }
 
+/**
+ * The collapsed rail: the same menu as the full one (ProjectRail.tsx), as
+ * icons, under Incord's turbine. Nothing about a project: that stays in the
+ * second panel, as it does with the full rail open.
+ */
 function CompactProjectRail({
   cwd,
   recents,
-  busy,
-  tabs,
-  activeTab,
-  tabShown,
-  changesLabel,
-  changeAdditions,
-  changeDeletions,
-  hasChanges,
-  hasUnseenFinished,
   inboxUnseen,
-  onSelectProject,
-  onOpenProject,
-  onRemoveProject,
-  onTabChange,
   onSearch,
   searchActive,
   onOpenInbox,
@@ -2400,7 +2254,6 @@ function CompactProjectRail({
   onOpenChat,
   networkActive,
   chatActive,
-  spaceActive = false,
   onOpenSettings,
   onTogglePanel,
   onLeaveActive,
@@ -2408,21 +2261,7 @@ function CompactProjectRail({
 }: {
   cwd: string;
   recents: RecentProject[];
-  busy: boolean;
-  tabs: SidebarTab[];
-  activeTab: SidebarTab;
-  tabShown: boolean;
-  changesLabel: string;
-  changeAdditions: number;
-  changeDeletions: number;
-  hasChanges: boolean;
-  /** A session here finished a reply the user has not opened. */
-  hasUnseenFinished: boolean;
   inboxUnseen: boolean;
-  onSelectProject?: (path: string) => void;
-  onOpenProject?: () => void;
-  onRemoveProject?: Props["onRemoveProject"];
-  onTabChange: (tab: SidebarTab) => void;
   onSearch?: () => void;
   searchActive: boolean;
   onOpenInbox?: () => void;
@@ -2438,7 +2277,6 @@ function CompactProjectRail({
   onOpenChat?: () => void;
   networkActive: boolean;
   chatActive: boolean;
-  spaceActive?: boolean;
   onOpenSettings?: () => void;
   onTogglePanel?: () => void;
   onLeaveActive?: () => void;
@@ -2450,19 +2288,6 @@ function CompactProjectRail({
   const inboxTrigger = useRef<HTMLElement | null>(null);
   const action = (active: boolean, open?: () => void) =>
     active && onLeaveActive ? onLeaveActive : open;
-  const workspaceActive =
-    !searchActive &&
-    !inboxActive &&
-    !notesActive &&
-    !automationsActive &&
-    !memoryActive &&
-    !networkActive &&
-    !chatActive &&
-    !spaceActive;
-  const openWorkspaceTab = (nextTab: SidebarTab) => {
-    if (!workspaceActive) onLeaveActive?.();
-    onTabChange(nextTab);
-  };
   const railTooltip = useRailTooltip();
 
   return (
@@ -2489,58 +2314,16 @@ function CompactProjectRail({
         data-compact-rail-actions
         className="flex w-full shrink-0 flex-col items-center gap-1.5 py-1.5"
       >
+        {/* Incord's turbine, as at the top of the full rail (ProjectRail.tsx), spinning while hovered. */}
+        <span className="group/logo grid size-8 place-items-center text-content" aria-label="Incord" role="img">
+          <IncordMark className="size-6 group-hover/logo:animate-spin group-hover/logo:[animation-duration:1.4s] motion-reduce:animate-none" />
+        </span>
         <CompactRailAction
           label="Expand projects"
           tooltip={false}
           icon={PanelLeft}
           onClick={onTogglePanel}
         />
-        {onSelectProject ? (
-          <SearchableProjectPickerWithMenu
-            cwd={cwd}
-            recents={recents}
-            busy={busy}
-            compact
-            className="w-full justify-center"
-            onSelectProject={onSelectProject}
-            onOpenProject={onOpenProject}
-            onRemoveProject={onRemoveProject}
-            onOpenNotificationSettings={onOpenNotificationSettings}
-          />
-        ) : null}
-        <div
-          role="tablist"
-          aria-label="Workspace"
-          aria-orientation="vertical"
-          className="flex flex-col items-center gap-1.5"
-        >
-          {tabs.map((itemId) => (
-            <CompactRailAction
-              key={itemId}
-              tab
-              label={
-                itemId === "changes"
-                  ? changesLabel
-                  : itemId === "sessions" && hasUnseenFinished
-                    ? "Sessions, new replies"
-                    : TAB_LABELS[itemId]
-              }
-              tipLabel={TAB_LABELS[itemId]}
-              diff={
-                itemId === "changes"
-                  ? { additions: changeAdditions, deletions: changeDeletions }
-                  : undefined
-              }
-              icon={COMPACT_TAB_ICONS[itemId]}
-              active={workspaceActive && tabShown && activeTab === itemId}
-              dot={
-                (itemId === "changes" && hasChanges) ||
-                (itemId === "sessions" && hasUnseenFinished)
-              }
-              onClick={() => openWorkspaceTab(itemId)}
-            />
-          ))}
-        </div>
         <CompactRailAction
           label="Search"
           shortcut={`${MOD}K`}
@@ -2600,6 +2383,11 @@ function CompactProjectRail({
             onClick={action(chatActive, onOpenChat)}
           />
         ) : null}
+        {/* The full rail's lists, which need its width: each opens the rail, where its list is. */}
+        <span aria-hidden className="my-0.5 h-px w-5 bg-stroke" />
+        <CompactRailAction label="Projects" icon={Folder} onClick={onTogglePanel} />
+        <CompactRailAction label="Agents" icon={Bot} onClick={onTogglePanel} />
+        <CompactRailAction label="Companies" icon={Building} onClick={onTogglePanel} />
       </div>
       <div className="min-h-2 flex-1" />
       <div className="flex w-full flex-col items-center gap-1 py-1.5">

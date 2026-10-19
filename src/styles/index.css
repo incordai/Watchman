@@ -3336,3 +3336,29 @@ html.theme-light .btw-burst {
     var(--color-background-base)
   );
 }
+
+/*
+ * Every icon in a control grows a little and tips while the control is
+ * hovered (or focused from the keyboard), across the app; a row that is not
+ * itself a control opts in with `data-icon-hover` (the rail's section
+ * headers, app/shell/RailSection.tsx). Only the app's own
+ * icons (`data-icon`, shared/ui/icons.tsx), never drawings such as the git
+ * graph or a mascot; an icon already turned or scaled by its own classes
+ * (an open chevron, a spinner) keeps its own transform. Off under reduced
+ * motion and on touch screens.
+ */
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  :is(button, a[href], summary, [role="button"], [role="menuitem"], [role="tab"], [role="option"], [data-icon-hover])
+    svg[data-icon]:not([class*="rotate-"]):not([class*="scale-"]):not([class*="animate-"]) {
+    transition:
+      scale 200ms ease-out,
+      rotate 200ms ease-out;
+  }
+  :is(button, a[href], summary, [role="button"], [role="menuitem"], [role="tab"], [role="option"], [data-icon-hover]):is(:hover, :focus-visible):not(:disabled, [aria-disabled="true"])
+    > svg[data-icon]:not([class*="rotate-"]):not([class*="scale-"]):not([class*="animate-"]),
+  :is(button, a[href], summary, [role="button"], [role="menuitem"], [role="tab"], [role="option"], [data-icon-hover]):is(:hover, :focus-visible):not(:disabled, [aria-disabled="true"])
+    > :not(button, a, [role="button"]) > svg[data-icon]:not([class*="rotate-"]):not([class*="scale-"]):not([class*="animate-"]) {
+    scale: 1.15;
+    rotate: -6deg;
+  }
+}

@@ -20,7 +20,10 @@ import {
   UnfoldVertical,
   type IconComponent,
 } from "../../shared/ui/icons";
-import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+
+/** The collapsed strip's width (`w-12`, Sidebar.tsx `CompactProjectRail`): where the rail slides out from. */
+const RAIL_STRIP_PX = 48;
 import { useDragResize } from "../../shared/hooks/useDragResize";
 import { useLockOverscroll } from "../../shared/hooks/useLockOverscroll";
 import { useProjectDiffStats } from "../../features/source-control/hooks/useProjectDiffStats";
@@ -81,7 +84,8 @@ import {
 import { LiveAgentsPreview } from "../../features/sessions/ui/LiveAgentsPreview";
 import { ProjectLogoIcon } from "../../features/projects/ui/ProjectLogoIcon";
 import { ProjectMascot } from "../../features/projects/ui/ProjectMascot";
-import { RAIL_ICON_HOVER, RailAction, RailSearch } from "./RailAction";
+import { RailAction } from "./RailAction";
+import { IncordMark } from "../../shared/ui/IncordLogo";
 import { RailList, RailSectionHeader } from "./RailSection";
 import { DevModeSlot, TabVisitNav } from "./TitleBar";
 import { SidebarUpdateFooter } from "./SidebarUpdate";
@@ -215,6 +219,39 @@ export function ProjectRail({
     initial: loadProjectRailWidth(),
     onCommit: saveProjectRailWidth,
   });
+  // Opening the rail (from the collapsed strip, Sidebar.tsx `CompactProjectRail`,
+  // or its toggle) slides it out from the strip's width to its own. Not on the
+  // first draw, not on a phone, not under reduced motion.
+  const navRef = useRef<HTMLElement | null>(null);
+  const setNavRef = useCallback(
+    (el: HTMLElement | null) => {
+      navRef.current = el;
+      resize.setPaneRef(el as HTMLDivElement | null);
+    },
+    [resize.setPaneRef],
+  );
+  const wasVisible = useRef(visible);
+  useLayoutEffect(() => {
+    const opened = visible && !wasVisible.current;
+    wasVisible.current = visible;
+    const nav = navRef.current;
+    if (!opened || !nav || phone || typeof nav.animate !== "function") return;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    const full = nav.getBoundingClientRect().width;
+    nav.style.overflow = "hidden";
+    const slide = nav.animate(
+      [
+        { width: `${RAIL_STRIP_PX}px`, opacity: 0.6 },
+        { width: `${full}px`, opacity: 1 },
+      ],
+      { duration: 240, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+    );
+    const done = () => {
+      nav.style.overflow = "";
+    };
+    slide.onfinish = done;
+    slide.oncancel = done;
+  }, [visible, phone]);
   const [railOrder, setRailOrder] = useState(loadProjectRailOrder);
   const [pinnedPaths, setPinnedPaths] = useState(loadPinnedProjects);
   const [groupLabels, setGroupLabels] = useState(loadTabGroupLabels);
@@ -265,6 +302,15 @@ export function ProjectRail({
   const lockOverscroll = useLockOverscroll<HTMLDivElement>();
   const scrollRef = useRef<HTMLDivElement>(null);
   const [menuFolded, setMenuFolded] = useState(loadRailMenuFolded);
+  const foldMenu = (folded: boolean) => {
+    saveRailMenuFolded(folded);
+    setMenuFolded(folded);
+  };
+  // Opening a project folds the menu away, so the projects have the room (not on a phone, which has no menu here).
+  const selectProject = (path: string) => {
+    if (!phone && !menuFolded) foldMenu(true);
+    onSelectProject(path);
+  };
   const groupLogos = useTabGroupLogos();
   const muteStatuses = new Map<string, string | null>();
   for (const project of notificationProjects.projects) {
@@ -380,7 +426,7 @@ export function ProjectRail({
     () => (worktreeAgents ? { agents: worktreeAgents, activeSessionId, onSelectAgent } : null),
     [worktreeAgents, activeSessionId, onSelectAgent],
   );
-  // The menu's pages, drawn as rows, or as one row of icons while folded.
+  // Search and the pages, drawn as rows, or as one row of icons while folded.
   const menuItems: Array<{
     label: string;
     icon: IconComponent;
@@ -388,8 +434,10 @@ export function ProjectRail({
     onOpenContextMenu?: (x: number, y: number) => void;
     active: boolean;
     dot?: boolean;
+    shortcut?: string;
     ariaLabel: string;
   }> = [
+    { label: "Search", icon: Search, onClick: onSearch, active: searchActive, shortcut: `${MOD}K`, ariaLabel: `Search (${MOD}K)` },
     {
       label: "Inbox",
       icon: Inbox,
@@ -413,7 +461,7 @@ export function ProjectRail({
   return (
     <RailWorktreeContext.Provider value={worktreeActivity}>
     <nav
-      ref={resize.setPaneRef}
+      ref={setNavRef}
       aria-label="Projects"
       className={`sidebar-glass relative shrink-0 flex-col border-r border-stroke ${visible ? "flex" : "hidden"}`}
     >
@@ -448,38 +496,23 @@ export function ProjectRail({
       ) : (
         <>
           {phone ? null : (
-          <div className="flex shrink-0 flex-col gap-px px-2 pb-2 pt-0.5">
-            <div className="flex items-center gap-1">
-              <div className="min-w-0 flex-1">
-                <RailSearch
-                  label="Search"
-                  icon={Search}
-                  onClick={onSearch}
-                  active={searchActive}
-                  shortcut={`${MOD}K`}
-                  ariaLabel={`Search (${MOD}K)`}
-                />
+          <div className="flex shrink-0 flex-col px-2 pb-2 pt-0.5">
+            {/* Incord's brand as the Incord dashboard draws it (its App.tsx top bar): the mark,
+                spinning while hovered, beside "Incord" over "Watchman". Then the
+                button that shows or hides the menu. */}
+            <div className="mb-1.5 flex h-11 items-center gap-1">
+              <div className="group/logo flex min-w-0 flex-1 items-center gap-2.5 px-1.5 text-content">
+                <IncordMark className="size-7 shrink-0 group-hover/logo:animate-spin group-hover/logo:[animation-duration:1.4s] motion-reduce:animate-none" />
+                <span className="flex min-w-0 flex-col leading-[1.05]">
+                  <span className="truncate text-[19px] font-bold tracking-[-0.5px]">Incord</span>
+                  <span className="mt-[3px] truncate text-[9.5px] font-semibold uppercase tracking-[0.1em] text-content/45">
+                    Watchman
+                  </span>
+                </span>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  saveRailMenuFolded(!menuFolded);
-                  setMenuFolded(!menuFolded);
-                }}
-                aria-expanded={!menuFolded}
-                aria-label={menuFolded ? "Show the menu" : "Fold the menu"}
-                title={menuFolded ? "Show the menu" : "Fold the menu"}
-                className="group/rail grid size-8 shrink-0 place-items-center rounded-md text-content/50 hover:bg-content/10 hover:text-content"
-              >
-                {menuFolded ? (
-                  <UnfoldVertical className={`size-4 opacity-70 ${RAIL_ICON_HOVER}`} strokeWidth={1.75} />
-                ) : (
-                  <FoldVertical className={`size-4 opacity-70 ${RAIL_ICON_HOVER}`} strokeWidth={1.75} />
-                )}
-              </button>
+              <MenuFoldButton folded={menuFolded} onToggle={() => foldMenu(!menuFolded)} />
             </div>
-            <div className="mt-0.5" />
-            {/* The menu, or folded to one row of its icons: the two swap with a quick slide. */}
+            {/* Unfolded: Search and the pages as rows. */}
             <div
               className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out motion-reduce:transition-none ${
                 menuFolded ? "grid-rows-[0fr] opacity-0" : "grid-rows-[1fr] opacity-100"
@@ -492,38 +525,16 @@ export function ProjectRail({
                 ))}
               </div>
             </div>
+            {/* Folded: the same, in the same order, as icons on one line that share the rail's width. */}
             <div
               className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out motion-reduce:transition-none ${
                 menuFolded ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"
               }`}
               inert={!menuFolded || undefined}
             >
-              <div className="flex min-h-0 flex-wrap items-center gap-0.5 overflow-hidden">
-                {menuItems.map(({ label, icon: Icon, onClick, active, dot, ariaLabel, onOpenContextMenu }) => (
-                  <button
-                    key={label}
-                    type="button"
-                    onClick={onClick}
-                    onContextMenu={
-                      onOpenContextMenu
-                        ? (event) => {
-                            event.preventDefault();
-                            onOpenContextMenu(event.clientX, event.clientY);
-                          }
-                        : undefined
-                    }
-                    aria-label={ariaLabel}
-                    aria-current={active ? "page" : undefined}
-                    title={label}
-                    className={`group/rail relative grid size-8 place-items-center rounded-md ${
-                      active ? "bg-selection text-content" : "text-content/50 hover:bg-content/10 hover:text-content"
-                    }`}
-                  >
-                    <Icon className={`size-4 opacity-70 ${RAIL_ICON_HOVER}`} strokeWidth={1.75} />
-                    {dot ? (
-                      <span aria-hidden className="absolute right-1 top-1 size-1.5 rounded-full bg-accent" />
-                    ) : null}
-                  </button>
+              <div className="flex min-h-0 items-center gap-0.5 overflow-hidden">
+                {menuItems.map(({ shortcut: _shortcut, ...item }) => (
+                  <FoldedMenuIcon key={item.label} {...item} />
                 ))}
               </div>
             </div>
@@ -571,7 +582,7 @@ export function ProjectRail({
                   chatActive ||
                   spaceSelection !== null
                 }
-                onSelect={onSelectProject}
+                onSelect={selectProject}
                 onTogglePin={toggleProjectPin}
                 onContextMenu={onProjectContextMenu}
                 onOpenMenu={projectMenu.open}
@@ -610,7 +621,7 @@ export function ProjectRail({
                         chatActive ||
                         spaceSelection !== null
                       }
-                      onSelect={onSelectProject}
+                      onSelect={selectProject}
                       onTogglePin={toggleProjectPin}
                       onContextMenu={onProjectContextMenu}
                       onOpenMenu={projectMenu.open}
@@ -659,7 +670,7 @@ export function ProjectRail({
                 chatActive ||
                 spaceSelection !== null
               }
-              onSelect={onSelectProject}
+              onSelect={selectProject}
               onTogglePin={toggleProjectPin}
               onContextMenu={onProjectContextMenu}
               onOpenMenu={projectMenu.open}
@@ -819,6 +830,76 @@ function ProjectSection({
         ))}
       </div>
     </div>
+  );
+}
+
+/** Hides the rail's menu to its icon row, or shows it again; beside the logo. */
+function MenuFoldButton({ folded, onToggle }: { folded: boolean; onToggle: () => void }) {
+  const Icon = folded ? UnfoldVertical : FoldVertical;
+  const label = folded ? "Show" : "Hide";
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-expanded={!folded}
+      aria-label={label}
+      title={label}
+      className="grid size-8 shrink-0 place-items-center rounded-md text-content/50 hover:bg-content/10 hover:text-content"
+    >
+      <Icon className="size-4 opacity-70" strokeWidth={1.75} />
+    </button>
+  );
+}
+
+/**
+ * One icon of the folded menu. The icons share the rail's width on one line,
+ * shrinking as it narrows; the hovered (or focused) one widens and slides its
+ * name out while the others shrink to make room.
+ */
+function FoldedMenuIcon({
+  label,
+  icon: Icon,
+  onClick,
+  onOpenContextMenu,
+  active,
+  dot,
+  ariaLabel,
+}: {
+  label: string;
+  icon: IconComponent;
+  onClick?: () => void;
+  onOpenContextMenu?: (x: number, y: number) => void;
+  active: boolean;
+  dot?: boolean;
+  ariaLabel: string;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      onContextMenu={
+        onOpenContextMenu
+          ? (event) => {
+              event.preventDefault();
+              onOpenContextMenu(event.clientX, event.clientY);
+            }
+          : undefined
+      }
+      aria-label={ariaLabel}
+      aria-current={active ? "page" : undefined}
+      className={`group/rail relative flex h-8 min-w-0 max-w-8 flex-1 items-center justify-center overflow-hidden rounded-md px-2 transition-[max-width] duration-200 ease-out hover:max-w-40 hover:flex-none focus-visible:max-w-40 focus-visible:flex-none motion-reduce:transition-none ${
+        active ? "bg-selection text-content" : "text-content/50 hover:bg-content/10 hover:text-content"
+      }`}
+    >
+      <Icon className="size-4 shrink-0 opacity-70" strokeWidth={1.75} />
+      <span
+        aria-hidden
+        className="max-w-0 shrink-0 overflow-hidden whitespace-nowrap text-[12px] font-medium opacity-0 transition-[max-width,opacity,margin] duration-200 ease-out group-hover/rail:ml-1.5 group-hover/rail:max-w-32 group-hover/rail:opacity-100 group-focus-visible/rail:ml-1.5 group-focus-visible/rail:max-w-32 group-focus-visible/rail:opacity-100 motion-reduce:transition-none"
+      >
+        {label}
+      </span>
+      {dot ? <span aria-hidden className="absolute right-1 top-1 size-1.5 rounded-full bg-accent" /> : null}
+    </button>
   );
 }
 

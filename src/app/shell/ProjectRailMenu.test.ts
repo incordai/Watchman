@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ProjectRail } from "./ProjectRail";
 import { RAIL_LIST_ROWS } from "./RailSection";
+import { loadRailMenuFolded } from "../../features/settings/model/settings";
 
 vi.mock("./SidebarUpdate", () => ({ SidebarUpdateFooter: () => null }));
 
@@ -55,23 +56,46 @@ it("folds the menu to one row of icons, keeps it folded on the next launch, and 
   expect(rows!.hasAttribute("inert")).toBe(false);
   expect(icons!.hasAttribute("inert")).toBe(true);
 
-  act(() => button("Fold the menu").click());
+  act(() => button("Hide").click());
   expect(rows!.hasAttribute("inert")).toBe(true);
   expect(icons!.hasAttribute("inert")).toBe(false);
-  // Each page is still one click away, as an icon.
-  expect(icons!.querySelectorAll("button[title]").length).toBeGreaterThanOrEqual(5);
+  // Search and each page are still one click away, as icons on a single line that never wraps,
+  // in the unfolded menu's own order, Search first; Show sits beside the logo, where Hide was.
+  const line = icons!.firstElementChild as HTMLElement;
+  expect(line.className).not.toContain("flex-wrap");
+  const names = (el: Element) => [...el.querySelectorAll("button")].map((b) => b.getAttribute("aria-label"));
+  const folded = names(line);
+  expect(folded).toEqual(names(rows!));
+  expect(folded[0]).toMatch(/^Search/);
+  expect(host.textContent).toContain("Incord");
+  // Each shrinks with the rail, and carries its name to slide out on hover.
+  for (const b of line.querySelectorAll("button")) {
+    expect(b.className).toContain("min-w-0");
+    expect(b.textContent).not.toBe("");
+  }
 
   act(() => root.unmount());
   root = createRoot(host);
   render();
   expect(wrappers()[1]!.hasAttribute("inert")).toBe(false);
 
-  act(() => button("Show the menu").click());
+  act(() => button("Show").click());
   expect(wrappers()[0]!.hasAttribute("inert")).toBe(false);
 });
 
+it("folds the menu when a project is opened, and still opens the project", () => {
+  const opened: string[] = [];
+  render({ recents: [project(1)], onSelectProject: (path) => opened.push(path) });
+  // The project's row (its button is named after the project; the click lands on the row around it).
+  const row = [...host.querySelectorAll<HTMLButtonElement>("nav button")].find((b) => b.getAttribute("aria-label")?.startsWith("p1"))!;
+  act(() => row.click());
+  expect(opened).toEqual(["/work/p1"]);
+  expect(wrappers()[0]!.hasAttribute("inert")).toBe(true);
+  expect(loadRailMenuFolded()).toBe(true);
+});
+
 it("keeps Inbox's new-items dot on its folded icon", () => {
-  localStorage.setItem("watchman.railMenuFolded", "true");
+  localStorage.setItem("watchman.railMenuFolded", "1");
   render({ inboxUnseen: true });
   const inbox = wrappers()[1]!.querySelector('button[aria-label="Inbox, new items"]');
   expect(inbox?.querySelector("span.rounded-full")).not.toBeNull();

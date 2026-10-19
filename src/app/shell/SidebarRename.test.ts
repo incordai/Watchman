@@ -1404,46 +1404,29 @@ describe("collapsed rail Inbox actions", () => {
       ),
     ).toEqual([
       "Expand projects",
-      "Switch project, current project project",
-      "Sessions",
-      "Explorer",
-      "Changes",
       "Search",
       "Inbox",
       "Notes",
       "Automations",
+      "Projects",
+      "Agents",
+      "Companies",
       "Settings",
     ]);
-    const workspaceTabs = rail.querySelector<HTMLElement>(
-      '[role="tablist"][aria-label="Workspace"]',
-    )!;
-    expect(workspaceTabs).not.toBeNull();
-    expect(
-      Array.from(workspaceTabs.querySelectorAll('[role="tab"]'), (button) =>
-        button.getAttribute("aria-label"),
-      ),
-    ).toEqual(["Sessions", "Explorer", "Changes"]);
-    const sessionsTab = workspaceTabs.querySelector<HTMLButtonElement>(
-      '[aria-label="Sessions"]',
-    )!;
-    expect(sessionsTab.getAttribute("aria-selected")).toBe("true");
-    expect(sessionsTab.querySelector("span")).toBeNull();
-    expect(
-      container.querySelectorAll('[role="tablist"][aria-label="Workspace"]'),
-    ).toHaveLength(1);
-    act(() =>
-      workspaceTabs
-        .querySelector<HTMLButtonElement>('[aria-label="Explorer"]')!
-        .click(),
-    );
-    expect(props.onTabChange).toHaveBeenCalledWith("files");
+    // Projects, Agents and Companies open the full rail, where their lists are.
+    for (const label of ["Projects", "Agents", "Companies"]) {
+      act(() => rail.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.click());
+    }
+    expect(props.onToggleProjectRail).toHaveBeenCalledTimes(3);
+    vi.mocked(props.onToggleProjectRail!).mockClear();
+    // Only the menu: the workspace's tabs stay in the second panel, project or no project.
+    expect(rail.querySelector('[role="tablist"]')).toBeNull();
     expect(
       container.querySelector('button[aria-label="Inbox"]')?.closest("nav"),
     ).toBe(rail);
-    const projectPicker = rail.querySelector<HTMLButtonElement>(
-      'button[aria-label^="Switch project"]',
-    )!;
-    expect(projectPicker.className).toContain("size-8");
+    // Incord's turbine heads the strip, as it heads the full rail; no project picker here.
+    expect(rail.querySelector('[role="img"][aria-label="Incord"] svg')).not.toBeNull();
+    expect(rail.querySelector('button[aria-label^="Switch project"]')).toBeNull();
     expect(
       Array.from(rail.querySelectorAll("button")).every((button) =>
         button.className.includes("size-8"),
@@ -1454,14 +1437,6 @@ describe("collapsed rail Inbox actions", () => {
         (button) => !button.className.includes("transition"),
       ),
     ).toBe(true);
-    expect(projectPicker.querySelector("svg, img")).not.toBeNull();
-    expect(projectPicker.querySelector("span")).toBeNull();
-    expect(
-      container.querySelectorAll('button[aria-label^="Switch project"]'),
-    ).toHaveLength(1);
-
-    act(() => projectPicker.click());
-    expect(projectSearchInput()).not.toBeNull();
 
     act(() =>
       rail
@@ -1473,129 +1448,8 @@ describe("collapsed rail Inbox actions", () => {
     expect(props.onToggleProjectRail).toHaveBeenCalledOnce();
   });
 
-  it("marks the Sessions tab while a listed session has an unseen reply", async () => {
-    props.projectRailOpen = false;
-    props.onSelectProject = vi.fn();
-    props.onOpenProject = vi.fn();
-    props.unseenFinishedIds = new Set(["session-1"]);
-    await act(async () => render());
-
-    const workspaceTabs = container.querySelector<HTMLElement>(
-      "[data-compact-project-rail] [role=\"tablist\"][aria-label=\"Workspace\"]",
-    )!;
-    const sessionsTab = workspaceTabs.querySelector<HTMLButtonElement>(
-      '[role="tab"][aria-label^="Sessions"]',
-    )!;
-    expect(sessionsTab.getAttribute("aria-label")).toBe(
-      "Sessions, new replies",
-    );
-    expect(sessionsTab.querySelector("span.bg-accent")).not.toBeNull();
-
-    // An id that belongs to no listed session leaves the tab plain.
-    props.unseenFinishedIds = new Set(["elsewhere"]);
-    await act(async () => render());
-    expect(sessionsTab.getAttribute("aria-label")).toBe("Sessions");
-    expect(sessionsTab.querySelector("span.bg-accent")).toBeNull();
-  });
-
-  it("slides the collapsed sidebar open until dismissed from the compact tabs", async () => {
-    // happy-dom animations never finish, so drive them by hand.
-    const animations: { keyframes: Keyframe[]; animation: Animation }[] = [];
-    vi.spyOn(HTMLElement.prototype, "animate").mockImplementation(
-      (keyframes) => {
-        const animation = {
-          cancel: vi.fn(),
-          onfinish: null,
-        } as unknown as Animation;
-        animations.push({ keyframes: keyframes as Keyframe[], animation });
-        return animation;
-      },
-    );
-    const finish = () =>
-      act(() => {
-        const { animation } = animations.at(-1)!;
-        animation.onfinish?.call(animation, new Event("finish") as never);
-      });
-    props.open = false;
-    props.projectRailOpen = false;
-    props.onSelectProject = vi.fn();
-    props.onOpenProject = vi.fn();
-    props.onTabChange = vi.fn((tab) => {
-      props = { ...props, tab };
-      render();
-    });
-    await act(async () => render());
-
-    const drawer = () =>
-      container.querySelector<HTMLElement>("[data-sidebar-drawer]");
-    const compactTab = (label: string) =>
-      container.querySelector<HTMLButtonElement>(
-        `[data-compact-project-rail] [role="tab"][aria-label="${label}"]`,
-      )!;
-    // A dismissed drawer slides shut before it unmounts.
-    const expectDrawerDismissed = () => {
-      expect(drawer()?.dataset.sidebarDrawer).toBe("closing");
-      expect(drawer()?.inert).toBe(true);
-      expect(animations.at(-1)!.keyframes.at(-1)).toEqual({ width: "0px" });
-      finish();
-      expect(drawer()).toBeNull();
-    };
-    expect(drawer()).toBeNull();
-    expect(compactTab("Sessions").getAttribute("aria-selected")).toBe("false");
-
-    act(() => compactTab("Explorer").click());
-    expect(props.onTabChange).toHaveBeenLastCalledWith("files");
-    expect(drawer()?.dataset.sidebarDrawer).toBe("open");
-    // It pushes the workspace like the pinned sidebar, growing from nothing.
-    expect(drawer()?.className).not.toContain("absolute");
-    expect(drawer()?.querySelector("aside")?.className).toContain("body-glass");
-    expect(animations).toHaveLength(1);
-    expect(animations[0].keyframes[0]).toEqual({ width: "0px" });
-    expect(compactTab("Explorer").getAttribute("aria-selected")).toBe("true");
-
-    act(() => compactTab("Sessions").click());
-    expect(drawer()?.contains(card())).toBe(true);
-    // Switching tabs keeps the drawer open without replaying the slide.
-    expect(animations).toHaveLength(1);
-
-    act(() => compactTab("Sessions").click());
-    expectDrawerDismissed();
-
-    // Reopening mid-slide reverses the running animation.
-    act(() => compactTab("Sessions").click());
-    act(() => compactTab("Sessions").click());
-    const closing = animations.at(-1)!.animation;
-    act(() => compactTab("Sessions").click());
-    expect(closing.cancel).toHaveBeenCalled();
-    expect(drawer()?.dataset.sidebarDrawer).toBe("open");
-
-    pressKey(document.body, "Escape");
-    expectDrawerDismissed();
-
-    act(() => compactTab("Sessions").click());
-    act(() => {
-      document.body.dispatchEvent(
-        new PointerEvent("pointerdown", { bubbles: true }),
-      );
-    });
-    expectDrawerDismissed();
-
-    act(() => compactTab("Sessions").click());
-    act(() => card().click());
-    expect(props.onSelectSession).toHaveBeenCalledWith("session-1");
-    expectDrawerDismissed();
-
-    // Pinning the sidebar open replaces the drawer at once.
-    act(() => compactTab("Sessions").click());
-    props.open = true;
-    act(() => render());
-    expect(drawer()).toBeNull();
-  });
-
-  it.each([
-    ["compact rail", true],
-    ["sidebar header", false],
-  ])(
+  // The collapsed strip has no project picker (it mirrors the rail's menu); the header's is the one.
+  it.each([["sidebar header", false]])(
     "deletes a project from the %s picker while the rail is hidden",
     async (_, compact) => {
       props.projectRailOpen = false;
@@ -1642,6 +1496,7 @@ describe("collapsed rail Inbox actions", () => {
 
   it("opens the active picker project's menu from the keyboard", async () => {
     props.projectRailOpen = false;
+    props.compactProjectRail = false;
     props.recents = [{ path: "/workspace/other", openedAt: 1 }];
     props.onSelectProject = vi.fn();
     props.onOpenProject = vi.fn();
@@ -1671,6 +1526,7 @@ describe("collapsed rail Inbox actions", () => {
 
   it("opens a Tab-focused picker row's menu rather than the highlighted one", async () => {
     props.projectRailOpen = false;
+    props.compactProjectRail = false;
     props.recents = [{ path: "/workspace/other", openedAt: 1 }];
     props.onSelectProject = vi.fn();
     props.onOpenProject = vi.fn();
@@ -1703,6 +1559,7 @@ describe("collapsed rail Inbox actions", () => {
 
   it("shows a rename from the picker menu in the open picker", async () => {
     props.projectRailOpen = false;
+    props.compactProjectRail = false;
     props.recents = [{ path: "/workspace/other", openedAt: 1 }];
     props.onSelectProject = vi.fn();
     props.onOpenProject = vi.fn();
@@ -1730,23 +1587,6 @@ describe("collapsed rail Inbox actions", () => {
     expect(row().textContent).toContain("Client site");
   });
 
-  it("marks the compact Changes shortcut when the working tree has changes", async () => {
-    vi.mocked(useProjectDiffStats).mockReturnValue({
-      files: 1,
-      additions: 3,
-      deletions: 0,
-    });
-    props.projectRailOpen = false;
-    props.onSelectProject = vi.fn();
-    props.onOpenProject = vi.fn();
-    await act(async () => render());
-
-    const changes = container.querySelector<HTMLButtonElement>(
-      'button[aria-label="Changes +3"]',
-    )!;
-    expect(changes).not.toBeNull();
-    expect(changes.querySelector("span.bg-accent")).not.toBeNull();
-  });
 
   it("shows an instant tooltip for compact rail shortcuts", async () => {
     vi.mocked(useProjectDiffStats).mockReturnValue({
@@ -1784,8 +1624,8 @@ describe("collapsed rail Inbox actions", () => {
       `Search${search.getAttribute("aria-label")!.slice("Search (".length, -1)}`,
     );
 
-    hover(rail.querySelector('button[aria-label="Changes +12 -4"]')!);
-    expect(tooltip()?.textContent).toBe("Changes+12-4");
+    hover(rail.querySelector('button[aria-label="Automations"]')!);
+    expect(tooltip()?.textContent).toBe("Automations");
 
     // A click steps the tooltip aside until the pointer moves on.
     act(() => {
@@ -1795,8 +1635,8 @@ describe("collapsed rail Inbox actions", () => {
 
     hover(rail.querySelector('button[aria-label="Expand projects"]')!);
     expect(tooltip()).toBeNull();
-    hover(rail.querySelector('button[aria-label^="Switch project"]')!);
-    expect(tooltip()?.textContent).toBe("project");
+    hover(rail.querySelector('button[aria-label="Inbox"]')!);
+    expect(tooltip()?.textContent).toBe("Inbox");
 
     // Leaving the rail (React derives pointerleave from pointerout).
     act(() => {

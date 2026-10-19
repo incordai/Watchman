@@ -138,11 +138,13 @@ function wrap(icon: IconSvgElement, name: string) {
     { strokeWidth = 1.75, ...props }: IconProps,
     ref: Ref<SVGSVGElement>,
   ) {
+    // `data-icon` marks the app's own icons for the hover in styles/index.css.
     return (
       <HugeiconsIcon
         ref={ref}
         icon={icon}
         strokeWidth={strokeWidth}
+        data-icon=""
         {...props}
       />
     );
