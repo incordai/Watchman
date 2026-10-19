@@ -21,7 +21,7 @@ import {
   saveTurns,
   type MemoryChat,
 } from "../model/chatMemory";
-import { buildChatPrompt, plainChatTurns, recentHistory } from "../model/chatPrompt";
+import { buildChatPrompt, plainChatTurns, recentHistory, STOPPED_MARK } from "../model/chatPrompt";
 import {
   localModelAvailable,
   localModelLoaded,
@@ -72,7 +72,7 @@ import { TeamChat } from "./TeamChat";
 import { loadProfile, profileBlock, profileSnapshot } from "../../profile/model/userProfile";
 import { ProfileCard } from "../../profile/ui/ProfileForm";
 import { useUserProfile } from "../../profile/ui/ProfilePage";
-import { clearError, reasonText, reportError } from "../../notifications/model/errorNotices";
+import { clearError, reasonText, reportError, reportInfo } from "../../notifications/model/errorNotices";
 import { acknowledgeSend, readReplyAloud } from "../../voice/model/readAloud";
 import type { ChatTarget } from "../model/chatTarget";
 import { ChatSidebar, type SidebarChat } from "./ChatSidebar";
@@ -116,9 +116,9 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
   const split = usePhoneSplit();
   const [memoryChats, setMemoryChats] = useState<MemoryChat[]>([]);
   const [busy, setBusy] = useState(false);
-  /** The last save to memory failed: the turns it left unsaved can be saved again. */
-  const [saveFailed, setSaveFailed] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
+  // Every notice goes to a notification card, never into the chat window
+  // (notifications/model/errorNotices.ts): `info` cards for what is not a failure.
+  const notify = (thing: string, title: string, detail = "") => reportInfo(errorKey(thing), title, detail);
   const [confirm, setConfirm] = useState<PendingConfirm | null>(null);
   /** The reply as it streams in; stored once it is finished, not on every token. */
   const [live, setLive] = useState<{ id: string; text: string } | null>(null);
@@ -289,10 +289,7 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
     if (!pending.length) return;
     // No engine id for this agent or company yet: its turns stay unsaved, and
     // go in once it is registered (the view says why in an error card).
-    if (!scope.save) {
-      setSaveFailed(true);
-      return;
-    }
+    if (!scope.save) return;
     try {
       await saveTurns(chat.id, pending, scope.save);
       const savedIds = new Set(pending.map((m) => m.id));
@@ -304,11 +301,16 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
           })),
         ),
       );
-      setSaveFailed(false);
       clearError(errorKey("save-memory"));
     } catch (reason) {
-      setSaveFailed(true);
-      reportError(errorKey("save-memory"), "Couldn't save the chat to memory", reasonText(reason));
+      // The card offers the retry: the latest copy of the chat, so turns added since are saved too.
+      reportError(errorKey("save-memory"), "Couldn't save the chat to memory", reasonText(reason), {
+        label: "Save again",
+        run: () => {
+          const latest = store.load().chats.find((c) => c.id === chat.id);
+          if (latest) void saveToMemory(latest);
+        },
+      });
     }
   };
 
@@ -351,7 +353,9 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
     // Research, interactive pieces, memory or instructions added.
     const local = harness === "local";
     if (local && researchOn && scope.chatWindow) {
-      setNotice("Incord Mini answers from what it knows: Research needs Claude, Codex or agy.");
+      notify("research-local", "Incord Mini answers from what it knows", "Research needs Claude, Codex or agy.");
+    } else {
+      clearError(errorKey("research-local"));
     }
     const withResearch = researchOn && scope.chatWindow && !local;
     const format = interactiveOn && !local ? INTERACTIVE_FORMAT : undefined;
@@ -384,8 +388,9 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
               ? await recallChatMemory(text, recallTimer.signal, scope.recall[0])
               : await recallAcross(text, scope.recall, recallTimer.signal);
           memory = (await chatTopicMemory(hits, chatId)).lines;
+          clearError(errorKey("recall"));
         } catch {
-          setNotice("Memory recall didn't answer in time, so this reply doesn't draw on past chats.");
+          notify("recall", "This reply doesn't draw on past chats", "Memory recall didn't answer in time.");
         } finally {
           window.clearTimeout(timer);
         }
@@ -402,7 +407,7 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
       try {
         // The first reply after a start or 10 idle minutes loads the model first.
         if (local && (await localModelLoaded()) === false) {
-          setNotice("Starting Incord Mini on this PC: this first reply takes about 20 seconds longer.");
+          notify("model-start", "Starting Incord Mini on this PC", "This first reply takes about 20 seconds longer.");
         }
         // Its own empty folder: chat never runs an AI in a project or in home.
         const cwd = await chatWorkspaceDir();
@@ -435,7 +440,8 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
               signal: controller.signal,
               timeoutMs: REPLY_TIMEOUT_MS,
               onProgress: setResearchProgress,
-              onMemoryError: setNotice,
+              onMemoryError: (message: string) =>
+                reportError(errorKey("research-memory"), "Research couldn't use memory", message),
               // Searched and read on this machine when it has a reader: no model tokens.
               reader,
             });
@@ -444,7 +450,7 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
             if (found.findings.length) findings = findingsBlock(found.findings);
           } catch (reason) {
             if (controller.signal.aborted) throw reason;
-            setNotice(`Research failed, answering without it: ${reasonText(reason)}`);
+            reportError(errorKey("research"), "Research failed, answering without it", reasonText(reason));
           }
           setResearchProgress({ stage: "answering" });
         }
@@ -518,7 +524,7 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
         void readReplyAloud({ reply: replySpeech(said), harness, cwd }).catch(() => undefined);
       } catch (reason) {
         if (controller.signal.aborted) {
-          setReply(streamed ? `${streamed}\n\n_(stopped)_` : "_(stopped)_");
+          setReply(streamed ? `${streamed}\n\n${STOPPED_MARK}` : STOPPED_MARK);
         } else {
           setReply(streamed);
           reportError(errorKey("reply"), "No reply", reasonText(reason));
@@ -528,6 +534,8 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
         setLive(null);
         setBusy(false);
         setResearchProgress(null);
+        // The model has started (or failed to): its starting card no longer applies.
+        clearError(errorKey("model-start"));
         const latest = store.load().chats.find((c) => c.id === chatId);
         if (latest) {
           // What the reply used, kept on the message that asked for it.
@@ -613,7 +621,6 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
     });
   };
 
-  const unsaved = activeChat?.messages.some((m) => !m.saved && m.text.trim()) && !busy;
   // A reply's tappable choices send as the user would.
   const replyActions: ReplyActions = { send, busy };
 
@@ -716,30 +723,10 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
           )}
         </div>
 
-        {saveFailed && unsaved && activeChat ? (
-          <p className="flex shrink-0 items-center gap-3 px-5 pb-2 text-[11.5px] text-content/45">
-            <span className="min-w-0 flex-1">Not saved to memory</span>
-            <button
-              type="button"
-              onClick={() => void saveToMemory(activeChat)}
-              className="h-6 shrink-0 rounded-md border border-content/15 px-2 hover:bg-content/10 hover:text-content"
-            >
-              Save again
-            </button>
-          </p>
-        ) : null}
         {profile.status === "none" && !profileDismissed ? (
           <div className="shrink-0 px-3 pb-2">
             <ProfileCard onClose={() => setProfileDismissed(true)} onSaved={() => setProfileDismissed(false)} />
           </div>
-        ) : null}
-        {notice ? (
-          <p className="flex shrink-0 items-center gap-3 px-5 pb-2 text-[11.5px] text-content/45">
-            <span className="min-w-0 flex-1">{notice}</span>
-            <button type="button" onClick={() => setNotice(null)} className="shrink-0 hover:text-content">
-              Dismiss
-            </button>
-          </p>
         ) : null}
 
         <div className="shrink-0 p-1.5 pt-0">

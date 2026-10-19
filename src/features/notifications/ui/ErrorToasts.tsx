@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { LAYER } from "../../../shared/lib/layers";
 import { useNoticeLayer } from "../../../app/mobile/noticeLayer";
-import { AlertCircle, X } from "../../../shared/ui/icons";
+import { AlertCircle, Info, X } from "../../../shared/ui/icons";
 import {
   dismissError,
   loadErrorNotices,
@@ -39,14 +39,22 @@ export function ErrorToasts() {
 }
 
 function ErrorToast({ notice }: { notice: ErrorNotice }) {
+  const info = notice.tone === "info";
   return (
     <article
       data-notice
-      role="alert"
-      className="approval-toast pointer-events-auto overflow-hidden rounded-xl border border-red-400/25 bg-background-base/95 shadow-xl backdrop-blur-xl"
+      data-notice-tone={info ? "info" : "error"}
+      role={info ? "status" : "alert"}
+      className={`approval-toast pointer-events-auto overflow-hidden rounded-xl border bg-background-base/95 shadow-xl backdrop-blur-xl ${
+        info ? "border-content/15" : "border-red-400/25"
+      }`}
     >
       <div className="flex items-start gap-2.5 px-3.5 py-3">
-        <AlertCircle className="mt-0.5 size-4 shrink-0 text-red-400" strokeWidth={1.75} />
+        {info ? (
+          <Info className="mt-0.5 size-4 shrink-0 text-content/55" strokeWidth={1.75} />
+        ) : (
+          <AlertCircle className="mt-0.5 size-4 shrink-0 text-red-400" strokeWidth={1.75} />
+        )}
         <div className="min-w-0 flex-1">
           <p className="text-[13px] font-semibold leading-snug text-content">
             {notice.title}
@@ -58,6 +66,15 @@ function ErrorToast({ notice }: { notice: ErrorNotice }) {
             <p className="mt-1 line-clamp-3 break-words text-[12px] leading-relaxed text-content/60 select-text">
               {notice.detail}
             </p>
+          ) : null}
+          {notice.action ? (
+            <button
+              type="button"
+              onClick={notice.action.run}
+              className="mt-2 h-6 rounded-md border border-content/15 px-2 text-[12px] text-content/70 hover:bg-content/10 hover:text-content"
+            >
+              {notice.action.label}
+            </button>
           ) : null}
         </div>
         <button

@@ -1,7 +1,9 @@
 /*
  * Errors are said in notification cards, never on the page (the owner's rule,
- * 2026-09-29). A page reports what failed under a stable key and clears the
- * key when the same thing next succeeds, so:
+ * 2026-09-29), and so is every other notice a page has for the owner (2026-10-18:
+ * "nothing should be in the chat window"): those are `info` cards. A page
+ * reports under a stable key and clears the key when the same thing next
+ * succeeds, or when its notice no longer applies, so:
  *
  *   - a read that fails on every poll is ONE card, counting its repeats, not a
  *     stack of copies;
@@ -21,6 +23,15 @@ export interface ErrorNotice {
   count: number;
   /** When it last failed, epoch ms. */
   at: number;
+  /** `info` for a notice that is not a failure (a model starting, a step skipped); errors otherwise. */
+  tone?: "info";
+  /** One thing the owner can do about it from the card, e.g. "Save again". */
+  action?: NoticeAction;
+}
+
+export interface NoticeAction {
+  label: string;
+  run: () => void;
 }
 
 let notices: readonly ErrorNotice[] = [];
@@ -35,12 +46,26 @@ const emit = () => {
 };
 
 /** Says that something failed. Repeats of the same key update one card. */
-export function reportError(key: string, title: string, detail: string): void {
+export function reportError(key: string, title: string, detail: string, action?: NoticeAction): void {
+  report(key, title, detail, undefined, action);
+}
+
+/**
+ * Says something the owner should know that is not a failure, as a card of
+ * its own. The page clears it with `clearError(key)` once it no longer applies.
+ */
+export function reportInfo(key: string, title: string, detail = "", action?: NoticeAction): void {
+  report(key, title, detail, "info", action);
+}
+
+function report(key: string, title: string, detail: string, tone: "info" | undefined, action?: NoticeAction): void {
   const at = Date.now();
   const existing = notices.some((n) => n.key === key);
+  const fields = { title, detail, at, ...(tone ? { tone } : {}), ...(action ? { action } : {}) };
+  // A repeat replaces the card's fields whole, so a tone or action it no longer has goes too.
   notices = existing
-    ? notices.map((n) => (n.key === key ? { ...n, title, detail, count: n.count + 1, at } : n))
-    : [...notices, { key, title, detail, count: 1, at }];
+    ? notices.map((n) => (n.key === key ? { key, count: n.count + 1, ...fields } : n))
+    : [...notices, { key, count: 1, ...fields }];
   emit();
 }
 

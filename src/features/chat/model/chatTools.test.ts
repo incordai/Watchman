@@ -39,6 +39,21 @@ describe("what Incord Mini, the small local model, is sent", () => {
     expect(sent).not.toMatch(/helpful, knowledgeable assistant|cannot run tools|Markdown|memory|Reply as the Assistant/);
   });
 
+  it("never shows the model a reply the owner stopped as something it said", () => {
+    const history = [
+      turn(0),
+      { id: "m1", role: "assistant" as const, text: "_(stopped)_", at: 1 },
+      { id: "m2", role: "user" as const, text: "why is rust good?", at: 2 },
+      { id: "m3", role: "assistant" as const, text: "Rust is fast\n\n_(stopped)_", at: 3 },
+    ];
+    expect(plainChatTurns(history, "go on")).toEqual([
+      { role: "user", content: "turn 0" },
+      { role: "user", content: "why is rust good?" },
+      { role: "assistant", content: "Rust is fast" },
+      { role: "user", content: "go on" },
+    ]);
+  });
+
   it("keeps the latest turns that fit, starting with the user's", () => {
     const history = Array.from({ length: 12 }, (_, i) => turn(i, 990));
     const turns = plainChatTurns(history, "next");

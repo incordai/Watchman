@@ -51,6 +51,9 @@ export function recentHistory(messages: ChatMessage[], budget = HISTORY_CHARS): 
   return kept;
 }
 
+/** Ends a reply the owner stopped (written by `chat/ui/ChatPage.tsx`); on its own, the whole reply. */
+export const STOPPED_MARK = "_(stopped)_";
+
 /**
  * What a small local model is sent: the latest turns of the chat and the new
  * message, as they are, with no instructions, memory, profile or format rules
@@ -58,13 +61,22 @@ export function recentHistory(messages: ChatMessage[], budget = HISTORY_CHARS): 
  * long prompt. The list starts and ends with the user, as chat models expect.
  * Called by the Chat window (`chat/ui/ChatPage.tsx`) for the local model only;
  * every other model gets `buildChatPrompt`.
+ *
+ * A reply the owner stopped is not something the model said: its mark is cut,
+ * and one stopped before any text is left out, so the model is never shown a
+ * "(stopped)" of its own to continue from.
  */
 export function plainChatTurns(
   history: ChatMessage[],
   message: string,
   budget = LOCAL_HISTORY_CHARS,
 ): { role: "user" | "assistant"; content: string }[] {
-  const turns = recentHistory(history, budget).map((m) => ({ role: m.role, content: m.text.trim() }));
+  const turns = recentHistory(history, budget)
+    .map((m) => ({
+      role: m.role,
+      content: (m.role === "assistant" ? m.text.replace(STOPPED_MARK, "") : m.text).trim(),
+    }))
+    .filter((t) => t.content);
   while (turns[0]?.role === "assistant") turns.shift();
   return [...turns, { role: "user", content: message.trim() }];
 }

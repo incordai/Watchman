@@ -4,6 +4,7 @@ import {
   dismissError,
   loadErrorNotices,
   reportError,
+  reportInfo,
   resetErrorNoticesForTests,
   subscribeErrorNotices,
 } from "./errorNotices";
@@ -17,6 +18,25 @@ describe("error notices", () => {
     const cards = loadErrorNotices();
     expect(cards).toHaveLength(1);
     expect(cards[0]).toMatchObject({ count: 2, detail: "timed out" });
+  });
+
+  it("carries a notice that is not a failure as an info card, cleared like any other", () => {
+    reportInfo("chat:model-start", "Starting Incord Mini on this PC", "About 20 seconds longer.");
+    expect(loadErrorNotices()[0]).toMatchObject({ key: "chat:model-start", tone: "info" });
+    clearError("chat:model-start");
+    expect(loadErrorNotices()).toEqual([]);
+  });
+
+  it("keeps a card's action, and a repeat replaces the card's kind and action whole", () => {
+    const run = vi.fn();
+    reportError("chat:save-memory", "Couldn't save the chat to memory", "offline", { label: "Save again", run });
+    const card = loadErrorNotices()[0]!;
+    expect(card.action?.label).toBe("Save again");
+    card.action!.run();
+    expect(run).toHaveBeenCalledOnce();
+    reportInfo("chat:save-memory", "Saving later", "");
+    expect(loadErrorNotices()[0]).toMatchObject({ tone: "info", count: 2 });
+    expect(loadErrorNotices()[0]!.action).toBeUndefined();
   });
 
   it("shows the newest failure first", () => {
