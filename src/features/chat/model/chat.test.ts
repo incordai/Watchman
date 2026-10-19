@@ -156,20 +156,15 @@ describe("chat prompt", () => {
     expect(messageAt).toBeGreaterThan(historyAt);
   });
 
-  it("swaps the plain-Markdown advice for the interactive pieces' rules when given", () => {
-    const plain = buildChatPrompt({ history: [], message: "hi", memory: [] });
-    expect(plain).toContain("Use Markdown where it helps");
-    const rich = buildChatPrompt({ history: [], message: "hi", memory: [], format: "Write ```openui-lang blocks." });
-    expect(rich).toContain("Write ```openui-lang blocks.");
-    expect(rich).not.toContain("Use Markdown where it helps");
-    expect(rich.indexOf("openui-lang")).toBeLessThan(rich.indexOf("User: hi"));
+  it("asks for plain Markdown, before the conversation", () => {
+    const prompt = buildChatPrompt({ history: [], message: "hi", memory: [] });
+    expect(prompt).toContain("Use Markdown where it helps");
+    expect(prompt.indexOf("Use Markdown where it helps")).toBeLessThan(prompt.indexOf("User: hi"));
   });
 
-  it("asks for web pages as full links in every format, so they can be opened and show their icon", () => {
-    for (const format of [undefined, "Write ```openui-lang blocks."]) {
-      const prompt = buildChatPrompt({ history: [], message: "new movies?", memory: [], format });
-      expect(prompt).toContain("Markdown link with its full address");
-      expect(prompt).toContain("never as a bare domain");
-    }
+  it("asks for web pages as full links, so they can be opened and show their icon", () => {
+    const prompt = buildChatPrompt({ history: [], message: "new movies?", memory: [] });
+    expect(prompt).toContain("Markdown link with its full address");
+    expect(prompt).toContain("never as a bare domain");
   });
 });

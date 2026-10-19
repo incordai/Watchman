@@ -308,7 +308,6 @@ import {
   loadCloseToTray,
   loadCollapsedProjectRailMode,
   loadComposerRunner,
-  loadSessionInteractive,
   loadChatAgentTools,
   loadDiffViewer,
   loadFileTabMode,
@@ -332,7 +331,6 @@ import {
   saveCloseToTray,
   saveCollapsedProjectRailMode,
   saveComposerRunner,
-  saveSessionInteractive,
   saveChatAgentTools,
   saveDiffViewer,
   saveFileTabMode,
@@ -1057,7 +1055,6 @@ function ChatPage() {
   const [diffViewer, setDiffViewer] = useState<DiffViewer>(loadDiffViewer);
   const [formatOnSave, setFormatOnSave] = useState(loadFormatOnSave);
   const [composerRunner, setComposerRunner] = useState(loadComposerRunner);
-  const [sessionInteractive, setSessionInteractive] = useState(loadSessionInteractive);
   const [chatAgentTools, setChatAgentTools] = useState(loadChatAgentTools);
   const [gridArcadeEnabled, setGridArcadeEnabled] = useState(
     loadGridArcadeEnabled,
@@ -1106,11 +1103,6 @@ function ChatPage() {
   const onComposerRunner = (next: boolean) => {
     saveComposerRunner(next);
     setComposerRunner(next);
-  };
-
-  const onSessionInteractive = (next: boolean) => {
-    saveSessionInteractive(next);
-    setSessionInteractive(next);
   };
 
   const onChatAgentTools = (next: boolean) => {
@@ -1164,17 +1156,6 @@ function ChatPage() {
             label="Smooth text reveal"
             on={pacedRevealOn}
             onChange={savePacedReveal}
-          />
-        </Row>
-        <Row
-          id="session-interactive"
-          label="Interactive replies in sessions"
-          description="Claude and Codex may end a turn with a small drawn summary (a checklist, a table) and buttons for the next step, as replies in Chat do. Their code and tool work stay the same. Takes effect for sessions started after the change."
-        >
-          <Toggle
-            label="Interactive replies in sessions"
-            on={sessionInteractive}
-            onChange={onSessionInteractive}
           />
         </Row>
       </Group>

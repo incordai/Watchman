@@ -1,8 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { AgentTranscript } from "../../../sessions/ui/AgentTranscript";
-import { AssistantTextContext } from "../../../sessions/ui/assistantText";
-import { renderInteractiveReply } from "../../../chat/ui/InteractiveReply";
-import { ReplyActionsContext, type ReplyActions } from "../../../chat/ui/interactiveLibrary";
 import { Composer } from "../../../sessions/ui/Composer";
 import { DEFAULT_RUNTIME_MODE, type HarnessId } from "../../../sessions/model/session";
 import { ENGINE_API } from "../../../../config/engineApi";
@@ -128,25 +125,19 @@ export function ProxyChat({
       .finally(() => setSending(false));
     return true;
   };
-  const replyActions: ReplyActions = { send, busy: sending || working, cwd: project };
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="min-h-0 flex-1">
-        {/* The proxy's replies draw interactive pieces as every chat's do (chat/ui/InteractiveReply.tsx); a choice sends to the proxy. */}
-        <ReplyActionsContext.Provider value={replyActions}>
-          <AssistantTextContext.Provider value={renderInteractiveReply}>
-            <AgentTranscript
-              blocks={blocks}
-              busy={working}
-              cwd={project}
-              harness={harness}
-              model={model}
-              modelSettings={modelSettings}
-              onApproval={() => undefined}
-            />
-          </AssistantTextContext.Provider>
-        </ReplyActionsContext.Provider>
+        <AgentTranscript
+          blocks={blocks}
+          busy={working}
+          cwd={project}
+          harness={harness}
+          model={model}
+          modelSettings={modelSettings}
+          onApproval={() => undefined}
+        />
       </div>
       {waiting.length > 0 ? (
         <section aria-label="Waiting on you" className="flex max-h-[45%] shrink-0 flex-col gap-2 overflow-y-auto px-3 pb-2">

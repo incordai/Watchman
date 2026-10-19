@@ -1,4 +1,4 @@
-import { Check, Globe, WandSparkles, X } from "../../../shared/ui/icons";
+import { Check, Globe, X } from "../../../shared/ui/icons";
 
 const ROW =
   "flex w-full items-start gap-2.5 rounded-lg px-2 py-2 text-left text-content hover:bg-content/10";
@@ -26,29 +26,6 @@ export function ResearchMenuItem({ on, onToggle }: { on: boolean; onToggle: () =
         {on ? <Check className="mt-0.5 size-3.5 shrink-0 text-accent" /> : null}
       </button>
     </>
-  );
-}
-
-/** The + menu's Interactive replies switch, under Research. */
-export function InteractiveMenuItem({ on, onToggle }: { on: boolean; onToggle: () => void }) {
-  return (
-    <button
-      type="button"
-      role="menuitemcheckbox"
-      aria-checked={on}
-      onMouseDown={(e) => e.preventDefault()}
-      onClick={onToggle}
-      className={ROW}
-    >
-      <WandSparkles className="mt-0.5 size-4 shrink-0 text-accent/80" />
-      <span className="min-w-0 flex-1">
-        <span className="block text-[13px]">Interactive replies</span>
-        <span className="block truncate text-[11px] leading-4 text-content/45">
-          Steps, tables, checklists, quizzes and choices you can tap
-        </span>
-      </span>
-      {on ? <Check className="mt-0.5 size-3.5 shrink-0 text-accent" /> : null}
-    </button>
   );
 }
 

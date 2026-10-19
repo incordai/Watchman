@@ -433,12 +433,6 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     keywords: "streaming pacing immediate latency performance animation",
   },
   {
-    id: "session-interactive",
-    section: "chat",
-    label: "Interactive replies in sessions",
-    keywords: "openui buttons choices checklist summary claude codex agent",
-  },
-  {
     id: "chat-agent-tools",
     section: "chat",
     label: "Let the agent use its own tools",
@@ -844,19 +838,6 @@ export function saveComposerRunner(value: boolean) {
   window.dispatchEvent(
     new CustomEvent<boolean>(COMPOSER_RUNNER_CHANGE_EVENT, { detail: value }),
   );
-}
-
-const SESSION_INTERACTIVE_KEY = "watchman.sessionInteractive";
-
-/** Coding sessions may end a turn with an interactive piece (sessions/model/sessionInteractive.ts). */
-export const SESSION_INTERACTIVE_DEFAULT = true;
-
-export function loadSessionInteractive(): boolean {
-  return readFlag(SESSION_INTERACTIVE_KEY) ?? SESSION_INTERACTIVE_DEFAULT;
-}
-
-export function saveSessionInteractive(value: boolean) {
-  writeFlag(SESSION_INTERACTIVE_KEY, value);
 }
 
 const CHAT_AGENT_TOOLS_KEY = "watchman.chatAgentTools";

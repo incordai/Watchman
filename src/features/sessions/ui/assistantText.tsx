@@ -7,10 +7,10 @@ export type AssistantTextLinks = { cwd?: string; onOpenFile?: OpenFileFn };
 
 /**
  * Draws an assistant reply some other way than Markdown; null leaves it to
- * Markdown. Provided around a transcript by chat/ui/ChatPage.tsx and
- * sessions/ui/SessionPane.tsx (interactive replies, chat/ui/InteractiveReply.tsx);
- * read by `AssistantText` below, which AgentTranscript.tsx's `TranscriptBlock`
- * uses for every assistant reply.
+ * Markdown. The place a transcript's own reply components plug in: nothing
+ * provides one at present, so every reply is Markdown. Read by `AssistantText`
+ * below, which AgentTranscript.tsx's `TranscriptBlock` uses for every
+ * assistant reply.
  */
 export type AssistantTextRenderer = (text: string, streaming: boolean, links: AssistantTextLinks) => ReactNode | null;
 

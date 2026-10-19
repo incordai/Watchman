@@ -3,11 +3,9 @@ import {
   memo,
   useCallback,
   useEffect,
-  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
-  type ComponentProps,
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from "react";
@@ -48,9 +46,6 @@ import {
 import { sessionHasBtwThreads, supportsBtwHarness } from "../model/btw";
 import { BtwSheet, useBtwConversation } from "./BtwSheet";
 import { AgentTranscript } from "./AgentTranscript";
-import { AssistantTextContext } from "./assistantText";
-import { renderInteractiveReply } from "../../chat/ui/InteractiveReply";
-import { ReplyActionsContext, type ReplyActions } from "../../chat/ui/interactiveLibrary";
 import { PooledTranscript, type TranscriptPool } from "./TranscriptPool";
 import { TranscriptFind } from "./TranscriptFind";
 import {
@@ -216,25 +211,6 @@ type Props = {
   /** Keeps this transcript mounted after the pane closes. */
   transcriptPool?: TranscriptPool;
 };
-
-/**
- * The pooled transcript with the reply contexts it reads. TranscriptPool
- * (./TranscriptPool.tsx) clones this element with `visible`/`parked` when the
- * pane closes and reads its `blocks` to size it, so the transcript's props must
- * sit on this element rather than on a provider wrapped around it.
- */
-function SessionTranscript({
-  replyActions,
-  ...props
-}: ComponentProps<typeof AgentTranscript> & { replyActions: ReplyActions }) {
-  return (
-    <ReplyActionsContext.Provider value={replyActions}>
-      <AssistantTextContext.Provider value={renderInteractiveReply}>
-        <AgentTranscript {...props} />
-      </AssistantTextContext.Provider>
-    </ReplyActionsContext.Provider>
-  );
-}
 
 export const SessionPane = memo(function SessionPane({
   session,
@@ -519,17 +495,6 @@ export const SessionPane = memo(function SessionPane({
     return () => window.removeEventListener(ADD_TO_CHAT_EVENT, onAdd);
   }, [addSelectionToChat, addToChatTarget]);
   const workCwd = sessionWorkCwd(session);
-  // Interactive replies (chat/ui/InteractiveReply.tsx): a choice the agent
-  // offered at the end of its turn is sent back as the user's next message,
-  // through the same `onSubmit` as the composer (App.tsx submitSession).
-  const replyActions = useMemo<ReplyActions>(
-    () => ({
-      send: (text) => onSubmit(session.id, text, []) !== false,
-      busy: !!session.busy,
-      cwd: workCwd,
-    }),
-    [onSubmit, session.id, session.busy, workCwd],
-  );
   const showDeckProjectPicker = isEmpty && !looksLikeProject(session.cwd);
   const dockComposer =
     !draftBlock && (!isEmpty || inSplit || !!session.inboxAsk);
@@ -811,8 +776,7 @@ export const SessionPane = memo(function SessionPane({
                 sessionId={session.id}
                 onMouseDown={focusPane}
               >
-                <SessionTranscript
-                  replyActions={replyActions}
+                <AgentTranscript
                   blocks={session.blocks}
                   busy={!!session.busy}
                   visible={visible}

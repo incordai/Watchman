@@ -34,7 +34,7 @@ function preamble(agentTools: boolean): string {
     "like [IMDb release calendar](https://www.imdb.com/calendar/), never as a bare domain."
   );
 }
-/** How a reply is written when no richer `format` is given. */
+/** How a reply is written. */
 const MARKDOWN_FORMAT = "Use Markdown where it helps (lists, code blocks).";
 
 /** The latest turns that fit in `budget` characters, oldest first. */
@@ -94,11 +94,6 @@ export function buildChatPrompt(opts: {
   instructions?: string;
   /** Research mode: what the research workers found on the web for this message. */
   findings?: string;
-  /**
-   * How to write the reply, in place of plain Markdown: the interactive pieces'
-   * rules (chat/ui/interactiveLibrary.tsx `INTERACTIVE_FORMAT`), when on.
-   */
-  format?: string;
   /** Tools the reply may ask Watchman to use: web search (webTool.ts `WEB_TOOL_RULES`), when on. */
   tools?: string;
   /** The agent runs with its own web tools (chatTools.ts `agentTools`), so the prompt says it may use them. */
@@ -106,7 +101,7 @@ export function buildChatPrompt(opts: {
   /** How much of the conversation to send back; HISTORY_CHARS unless the model's prompt is small. */
   historyChars?: number;
 }): string {
-  const parts = [preamble(opts.agentTools === true), opts.format?.trim() || MARKDOWN_FORMAT];
+  const parts = [preamble(opts.agentTools === true), MARKDOWN_FORMAT];
   if (opts.tools?.trim()) parts.push(opts.tools.trim());
   if (opts.who?.trim()) parts.push(opts.who.trim());
   if (opts.instructions?.trim()) {

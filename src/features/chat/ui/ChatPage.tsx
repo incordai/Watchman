@@ -32,8 +32,7 @@ import { chatTopicMemory } from "../model/chatTopics";
 import { sessionTopicId } from "../../memory/model/topicMemory";
 import { chatWorkspaceDir } from "../model/chatWorkspace";
 import { findingsBlock, research, researchStatus, type ResearchProgress } from "../model/research";
-import { InteractiveMenuItem, ResearchChip, ResearchMenuItem } from "./ChatResearch";
-import { replySpeech } from "../model/replySegments";
+import { ResearchChip, ResearchMenuItem } from "./ChatResearch";
 import { LOCAL_READER_NAME, localWebReader, newTally, webReaderAvailable } from "../model/webReader";
 import {
   MetricsMeter,
@@ -47,9 +46,6 @@ import {
 import { WEB_TOOL_RULES, mayBeSearchRequest, runSearches, searchRequests } from "../model/webTool";
 import type { TurnMetrics, TurnMetricsPart } from "../../sessions/model/session";
 import type { ResearchUsage } from "../model/research";
-import { AssistantTextContext } from "../../sessions/ui/assistantText";
-import { renderInteractiveReply } from "./InteractiveReply";
-import { INTERACTIVE_FORMAT, ReplyActionsContext, type ReplyActions } from "./interactiveLibrary";
 import { CHAT_WINDOW_SCOPE, type ChatScope } from "../model/chatScope";
 import {
   addWorkspace,
@@ -94,8 +90,6 @@ const messageId = () => `m${Date.now().toString(36)}${Math.random().toString(36)
 
 // Who the window talks to survives closing and reopening Chat within one run.
 let rememberedTarget: ChatTarget = null;
-// So does whether replies may draw interactive pieces (on until switched off).
-let rememberedInteractive = true;
 
 
 /**
@@ -131,8 +125,6 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
   // Research mode: small models of the chat's provider search the web first.
   const [researchOn, setResearchOn] = useState(false);
   const [researchProgress, setResearchProgress] = useState<ResearchProgress | null>(null);
-  // Interactive replies: the model may draw steps, tables, quizzes, choices…
-  const [interactiveOn, setInteractiveOnState] = useState(rememberedInteractive);
   // Who is asking: the profile card shows while none is saved, closed for
   // this chat only — a new or another chat asks again until the name is given.
   const profile = useUserProfile();
@@ -147,14 +139,6 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
           close();
         }}
       />
-      <InteractiveMenuItem
-        on={interactiveOn}
-        onToggle={() => {
-          rememberedInteractive = !interactiveOn;
-          setInteractiveOnState(rememberedInteractive);
-          close();
-        }}
-      />
     </>
   );
   const plusChip = (
@@ -162,18 +146,6 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
       <ChatTargetChip target={target} onClear={() => setTarget(null)} />
       <ResearchChip on={researchOn} onClear={() => setResearchOn(false)} />
     </>
-  );
-  // An agent's, company's or department's chat: interactive replies alone
-  // (the Proxy target and Research are the Chat window's own).
-  const spacePlusMenu = (close: () => void) => (
-    <InteractiveMenuItem
-      on={interactiveOn}
-      onToggle={() => {
-        rememberedInteractive = !interactiveOn;
-        setInteractiveOnState(rememberedInteractive);
-        close();
-      }}
-    />
   );
 
   const harness = state.harness;
@@ -358,7 +330,6 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
       clearError(errorKey("research-local"));
     }
     const withResearch = researchOn && scope.chatWindow && !local;
-    const format = interactiveOn && !local ? INTERACTIVE_FORMAT : undefined;
     abort.current = controller;
     setBusy(true);
     setLive({ id: reply.id, text: "" });
@@ -496,7 +467,6 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
           topic,
           who,
           instructions: scope.instructions,
-          format,
           agentTools: tools.agentTools,
         };
         // A plain reply may search the web itself, on this machine; Research plans its own searches.
@@ -520,8 +490,8 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
         setReply(said);
         clearError(errorKey("reply"));
         // Chat answers through its own call, not a session turn, so it is
-        // read aloud here (when the owner turned that on) — its words, not its pieces' code.
-        void readReplyAloud({ reply: replySpeech(said), harness, cwd }).catch(() => undefined);
+        // read aloud here (when the owner turned that on).
+        void readReplyAloud({ reply: said, harness, cwd }).catch(() => undefined);
       } catch (reason) {
         if (controller.signal.aborted) {
           setReply(streamed ? `${streamed}\n\n${STOPPED_MARK}` : STOPPED_MARK);
@@ -621,9 +591,6 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
     });
   };
 
-  // A reply's tappable choices send as the user would.
-  const replyActions: ReplyActions = { send, busy };
-
   return (
     <div className="flex min-h-0 min-w-0 flex-1">
       {split.scrim}
@@ -695,24 +662,20 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
       >
         <div className="min-h-0 flex-1">
           {activeChat ? (
-            <ReplyActionsContext.Provider value={replyActions}>
-              <AssistantTextContext.Provider value={renderInteractiveReply}>
-                <AgentTranscript
-                  blocks={blocks}
-                  busy={busy}
-                  // The web search and Research steps, on the reply's own live line.
-                  liveStatus={
-                    busy && researchProgress
-                      ? researchStatus(researchProgress, findModel(model)?.name ?? model)
-                      : undefined
-                  }
-                  cwd="~"
-                  harness={harness}
-                  model={model}
-                  modelSettings={state.modelSettings}
-                />
-              </AssistantTextContext.Provider>
-            </ReplyActionsContext.Provider>
+            <AgentTranscript
+              blocks={blocks}
+              busy={busy}
+              // The web search and Research steps, on the reply's own live line.
+              liveStatus={
+                busy && researchProgress
+                  ? researchStatus(researchProgress, findModel(model)?.name ?? model)
+                  : undefined
+              }
+              cwd="~"
+              harness={harness}
+              model={model}
+              modelSettings={state.modelSettings}
+            />
           ) : (
             <div className="grid h-full place-items-center px-6">
               <div className="max-w-md text-center">
@@ -755,7 +718,7 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
             onModelSettingsChange={(settings) => reportStorage(commit((s) => ({ ...s, modelSettings: settings })))}
             onRuntimeModeChange={() => undefined}
             onSubmit={(text) => send(text)}
-            plusMenu={scope.chatWindow ? plusMenu : spacePlusMenu}
+            plusMenu={scope.chatWindow ? plusMenu : undefined}
             plusChip={scope.chatWindow ? plusChip : undefined}
           />
         </div>
