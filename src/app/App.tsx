@@ -7,6 +7,11 @@ import {
   scheduleHarnessFlush,
   type ScheduledFlush,
 } from "./model/harnessFlush";
+import {
+  applyHarnessBatches,
+  chooseSessionAccount,
+  updateSessionState,
+} from "./model/sessionState";
 import { shortcutRecorderActive } from "./model/shortcutRecorder";
 import {
   handleAgentApp,
@@ -249,7 +254,6 @@ import {
 } from "../features/terminal/model/terminalTab";
 import {
   applyHarnessEvent,
-  applyHarnessEvents,
   appendUser,
   appendSteerUser,
   bindHarnessSession,
@@ -1572,15 +1576,8 @@ function Workspace({
     const batches = harnessQueued.current;
     if (batches.size === 0) return;
     harnessQueued.current = new Map();
-    const prev = sessionsRef.current;
-    const next = prev.map((session) => {
-      const events = batches.get(session.id);
-      return events ? applyHarnessEvents(session, events) : session;
-    });
-    if (!next.some((session, index) => session !== prev[index])) return;
-    sessionsRef.current = next;
-    syncDockBadge(next);
-    setSessions(next);
+    const next = applyHarnessBatches(sessionsRef, setSessions, batches);
+    if (next) syncDockBadge(next);
   }, []);
 
   const stopSessionForRemoval = useCallback(
@@ -1608,17 +1605,12 @@ function Workspace({
     (sessionId: string, event: HarnessEvent) => {
       const queued = harnessQueued.current.get(sessionId) ?? [];
       harnessQueued.current.delete(sessionId);
-      const events = [...queued, event];
-      const prev = sessionsRef.current;
-      const next = prev.map((session) =>
-        session.id === sessionId
-          ? applyHarnessEvents(session, events)
-          : session,
+      const next = applyHarnessBatches(
+        sessionsRef,
+        setSessions,
+        new Map([[sessionId, [...queued, event]]]),
       );
-      if (!next.some((session, index) => session !== prev[index])) return;
-      sessionsRef.current = next;
-      syncDockBadge(next);
-      setSessions(next);
+      if (next) syncDockBadge(next);
     },
     [],
   );
@@ -2544,24 +2536,23 @@ function Workspace({
   >(null);
   const onSelectProviderAccount = useCallback(
     (provider: ProviderAccountProvider, accountId: string) => {
-      if (!active || active.harness !== provider) return;
-      const currentId = active.providerAccountId ?? DEFAULT_PROVIDER_ACCOUNT_ID;
+      // The latest snapshot, not the render's: a stream may have changed the
+      // session since this callback was created.
+      const current = sessionsRef.current.find(
+        (session) => session.id === active?.id,
+      );
+      if (!current || current.harness !== provider) return;
+      const currentId = current.providerAccountId ?? DEFAULT_PROVIDER_ACCOUNT_ID;
       if (currentId === accountId) return;
 
       // A limited session continues in place under the selected account.
-      if (active.usageLimit && !active.busy) {
-        void usageLimitAccountChangeRef.current?.(active.id, accountId);
+      if (current.usageLimit && !current.busy) {
+        void usageLimitAccountChangeRef.current?.(current.id, accountId);
         return;
       }
 
-      if (active.blocks.length === 0 && !active.busy) {
-        setSessions((current) =>
-          current.map((session) =>
-            session.id === active.id
-              ? { ...session, providerAccountId: accountId }
-              : session,
-          ),
-        );
+      if (current.blocks.length === 0 && !current.busy) {
+        chooseSessionAccount(sessionsRef, setSessions, current.id, accountId);
         return;
       }
 
@@ -2569,21 +2560,24 @@ function Workspace({
       // pinned to its account and open a clean one for the selected profile.
       const session = {
         ...newSession(
-          active.harness,
-          active.cwd,
-          active.model,
-          active.runtimeMode,
-          active.modelSettings,
+          current.harness,
+          current.cwd,
+          current.model,
+          current.runtimeMode,
+          current.modelSettings,
         ),
         providerAccountId: accountId,
       };
       const tab = newTab(session.id);
-      setSessions((current) => [...current, session]);
-      appendTab(tab, active.cwd);
+      updateSessionState(sessionsRef, setSessions, (sessions) => [
+        ...sessions,
+        session,
+      ]);
+      appendTab(tab, current.cwd);
       setActiveTabId(tab.id);
       setComposerFocused(true);
     },
-    [active, appendTab],
+    [active?.id, appendTab],
   );
 
   const onOpenWhatsNew = useCallback((version: string) => {
