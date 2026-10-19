@@ -8,7 +8,7 @@ import {
   worktreeCommitMessage,
   type WorktreeAgent,
 } from "./worktreeActivity";
-import { finishedAgentWorktrees, type Worktree } from "./worktrees";
+import { finishedAgentWorktrees, OTHER_TOOL_IDLE_MS, type Worktree } from "./worktrees";
 
 const tree = (path: string, extra: Partial<Worktree> = {}): Worktree => ({
   path,
@@ -76,6 +76,42 @@ describe("finishedAgentWorktrees", () => {
   it("does not count a conversation whose worktree was already removed", () => {
     const detached = { cwd: "D:/repo", worktreeCwd: "D:/w/done", worktreeRemoved: true };
     expect(finishedAgentWorktrees([tree("D:/w/done")], [detached])).toHaveLength(1);
+  });
+
+  describe("another tool's agent worktree", () => {
+    const now = 1_800_000_000_000;
+    const main = tree("D:/Projects/Chat", { isMain: true, branch: "main", merged: undefined });
+    const theirs = (name: string, idleMs: number | undefined, extra: Partial<Worktree> = {}) =>
+      tree(`D:/Projects/Chat/.claude/worktrees/${name}`, {
+        branch: `worktree-${name}`,
+        lastActive: idleMs === undefined ? undefined : now - idleMs,
+        ...extra,
+      });
+
+    it("goes once its work is in, nothing is uncommitted and it has sat untouched long enough", () => {
+      const done = theirs("agent-done", OTHER_TOOL_IDLE_MS);
+      expect(finishedAgentWorktrees([main, done], [], now)).toEqual([done]);
+    });
+
+    it("stays while it may still be in use or could lose work", () => {
+      const keep = [
+        // Just made: clean and level with the main branch, like a finished one.
+        theirs("agent-new", 60_000),
+        theirs("agent-almost", OTHER_TOOL_IDLE_MS - 1),
+        theirs("agent-unknown-age", undefined),
+        theirs("agent-dirty", OTHER_TOOL_IDLE_MS, { dirty: true }),
+        theirs("agent-unmerged", OTHER_TOOL_IDLE_MS, { merged: false }),
+        theirs("agent-detached", OTHER_TOOL_IDLE_MS, { branch: null }),
+        theirs("agent-chat", OTHER_TOOL_IDLE_MS, { sessionIds: ["s1"], unarchivedSessionIds: ["s1"] }),
+        // Same age and state, but made by hand somewhere else.
+        tree("D:/Projects/Chat-review", { branch: "review", lastActive: now - OTHER_TOOL_IDLE_MS }),
+      ];
+      expect(finishedAgentWorktrees([main, ...keep], [], now)).toEqual([]);
+    });
+
+    it("needs the main checkout to know whose folder it is in", () => {
+      expect(finishedAgentWorktrees([theirs("agent-done", OTHER_TOOL_IDLE_MS)], [], now)).toEqual([]);
+    });
   });
 });
 

@@ -17,8 +17,14 @@ export type Worktree = {
   missing: boolean;
   dirty: boolean | null;
   unpushed: number | null;
-  /** Its commit is already in the main checkout's branch. Absent for the main checkout or when Git could not tell. */
+  /**
+   * Its work is already in the main checkout's branch: merged, or brought in
+   * by a squash, cherry-pick or rebase. Absent for the main checkout or when
+   * Git could not tell.
+   */
   merged?: boolean;
+  /** When Git last touched this worktree (ms): a checkout, commit or staged change. Absent for the main checkout. */
+  lastActive?: number;
   sessionIds: string[];
   /** Saved conversations here that are not archived, open in a tab or not: the worktree is still in use. */
   unarchivedSessionIds?: string[];
@@ -121,25 +127,53 @@ export function namedWorktreeBranch(fragment: string): string | null {
 }
 
 /**
- * The worktrees Watchman made for an agent that can go with nothing lost: no
- * uncommitted change, its commit already in the main checkout's branch, and
- * no conversation working there except archived ones — counting saved
+ * How long another tool's agent worktree must sit untouched before it counts
+ * as finished: Watchman cannot see that tool's agents, and one just started
+ * is clean and level with the main branch like a finished one.
+ */
+export const OTHER_TOOL_IDLE_MS = 2 * 60 * 60_000;
+
+/** Where Claude Code puts the worktrees it makes for its agents, inside the project. */
+const OTHER_TOOL_WORKTREE_DIR = "/.claude/worktrees/";
+
+/**
+ * Whether an agent made this worktree: Watchman (an `mc/` branch, not the
+ * Orchestrator's `mc/orch-`, which it removes itself), or another agent tool
+ * in its own folder of the project, untouched for `OTHER_TOOL_IDLE_MS`.
+ */
+function agentMade(tree: Worktree, mainPath: string | undefined, now: number): boolean {
+  if (tree.branch?.startsWith("mc/")) return !tree.branch.startsWith("mc/orch-");
+  return (
+    !!tree.branch &&
+    !!mainPath &&
+    pathKey(tree.path).startsWith(pathKey(mainPath) + OTHER_TOOL_WORKTREE_DIR) &&
+    tree.lastActive !== undefined &&
+    now - tree.lastActive >= OTHER_TOOL_IDLE_MS
+  );
+}
+
+/**
+ * The worktrees an agent made that can go with nothing lost: no uncommitted
+ * change, its work already in the main checkout's branch, and no
+ * conversation working there except archived ones — counting saved
  * conversations that are not open in a tab, which can be reopened at any
- * time. Worktrees the user made by hand and the Orchestrator's own (it
- * removes those itself) are never picked, nor any Git could not vouch for.
+ * time. Worktrees the user made by hand are never picked, nor any Git could
+ * not vouch for. Read by the cleanup sweep in App.tsx, which removes each
+ * through `git_worktree_remove` (worktrees.rs).
  */
 export function finishedAgentWorktrees(
   trees: readonly Worktree[],
   sessions: readonly Pick<Session, "cwd" | "worktreeCwd" | "worktreeRemoved">[],
+  now: number = Date.now(),
 ): Worktree[] {
+  const mainPath = trees.find((tree) => tree.isMain)?.path;
   return trees.filter(
     (tree) =>
       !tree.isMain &&
       !tree.locked &&
       !tree.missing &&
       !tree.prunable &&
-      !!tree.branch?.startsWith("mc/") &&
-      !tree.branch.startsWith("mc/orch-") &&
+      agentMade(tree, mainPath, now) &&
       tree.dirty === false &&
       tree.merged === true &&
       // Unknown (an older engine of this app) counts as in use.

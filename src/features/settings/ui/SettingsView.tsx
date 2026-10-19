@@ -4277,7 +4277,7 @@ function AutoWorktreeSetting() {
       <Row
         id="clean-finished-worktrees"
         label="Remove finished worktrees"
-        description="An agent's worktree is removed once its branch is merged into the project's checked-out branch, it has no uncommitted changes, and no conversation open here works in it. Worktrees you made yourself are never removed."
+        description="An agent's worktree is removed once its work is in the project's checked-out branch (merged, squashed or cherry-picked), it has no uncommitted changes, and no conversation open here works in it. Worktrees another agent tool left in the project's .claude/worktrees folder go the same way once untouched for two hours. Worktrees you made yourself are never removed."
       >
         <Toggle
           label="Remove finished worktrees"

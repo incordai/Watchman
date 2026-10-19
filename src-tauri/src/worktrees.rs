@@ -19,11 +19,18 @@ pub struct Worktree {
     pub missing: bool,
     pub dirty: Option<bool>,
     pub unpushed: Option<u64>,
-    /// A linked worktree whose commit is already in the main checkout's
-    /// branch: nothing on it would be lost by removing it. `None` for the
-    /// main checkout, or when Git could not tell.
+    /// A linked worktree whose work is already in the main checkout's
+    /// branch, merged or brought in by a squash, cherry-pick or rebase
+    /// (`work_merged`): nothing on it would be lost by removing it. `None`
+    /// for the main checkout, or when Git could not tell.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub merged: Option<bool>,
+    /// When Git last touched this linked worktree (ms): a checkout, commit or
+    /// staged change. Lets the cleanup in App.tsx leave alone a worktree
+    /// another tool's agent may still be using. `None` for the main checkout,
+    /// or when it could not be read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_active: Option<u64>,
     pub session_ids: Vec<String>,
     /// The saved conversations here that are not archived: someone may come
     /// back to them, open in a tab or not, so the worktree is still in use.
@@ -79,6 +86,48 @@ fn is_ancestor(root: &Path, commit: &str, target: &str) -> Option<bool> {
         Some(1) => Some(false),
         _ => None,
     }
+}
+
+/// Whether a worktree's work is in `target`: its commit is, or every file its
+/// branch changed since leaving `target` already has the branch's content
+/// there — work brought in by a squash, cherry-pick or rebase, which
+/// `is_ancestor` cannot see. `None` when Git could not answer. Read by
+/// `git_worktrees` for the finished-worktree cleanup (worktrees.ts
+/// `finishedAgentWorktrees`).
+fn work_merged(root: &Path, commit: &str, target: &str) -> Option<bool> {
+    if is_ancestor(root, commit, target)? {
+        return Some(true);
+    }
+    let base = git(root, &["merge-base", target, commit]).ok()?;
+    let files = |from: &str| {
+        git(root, &["diff", "--name-only", "-z", "--no-renames", from, commit])
+            .ok()
+            .map(|text| {
+                text.split('\0')
+                    .filter(|file| !file.is_empty())
+                    .map(str::to_owned)
+                    .collect::<std::collections::HashSet<_>>()
+            })
+    };
+    let changed = files(base.trim())?;
+    let still_different = files(target)?;
+    Some(changed.is_disjoint(&still_different))
+}
+
+/// When Git last wrote a linked worktree's own state (its index, HEAD or
+/// HEAD log, under `<common dir>/worktrees/<name>`), in ms. The folder's
+/// `.git` file names that place.
+fn last_active(path: &Path) -> Option<u64> {
+    let link = std::fs::read_to_string(path.join(".git")).ok()?;
+    let admin = PathBuf::from(link.strip_prefix("gitdir:")?.trim());
+    let admin = if admin.is_absolute() { admin } else { path.join(admin) };
+    ["index", "HEAD", "logs/HEAD"]
+        .iter()
+        .filter_map(|name| std::fs::metadata(admin.join(name)).and_then(|m| m.modified()).ok())
+        .max()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|d| d.as_millis() as u64)
 }
 
 fn parse_worktrees(text: &str) -> Vec<Worktree> {
@@ -202,7 +251,10 @@ pub fn git_worktrees(cwd: String, store: State<'_, SessionStore>) -> Result<Work
                 .and_then(|count| count.trim().parse().ok());
         }
         if !tree.is_main && !tree.head.is_empty() && !main_head.is_empty() {
-            tree.merged = is_ancestor(&main_path, &tree.head, &main_head);
+            tree.merged = work_merged(&main_path, &tree.head, &main_head);
+        }
+        if !tree.is_main && !tree.missing {
+            tree.last_active = last_active(path);
         }
     }
     Ok(Worktrees {
@@ -862,8 +914,58 @@ fn check_removal(root: &Path, path: &Path, force: bool, has_terminals: bool) -> 
     Ok(())
 }
 
+/// Unlinks every link in a worktree that Git does not track before the
+/// worktree is removed: chiefly a Windows junction, such as a `node_modules`
+/// pointed at the main checkout's. Git for Windows deletes through a junction
+/// and empties the folder it points at, with or without `--force`. Tracked
+/// symlinks are Git's own, and it removes them as links. Unlinking leaves the
+/// target alone (`remove_dir` on a junction drops only the link).
+fn unlink_untracked_links(path: &Path) -> Result<(), String> {
+    let tracked: std::collections::HashSet<String> = git(path, &["ls-files", "-z"])?
+        .split('\0')
+        .filter(|file| !file.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let mut pending = vec![path.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(&dir).map_err(|e| e.to_string())? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            if entry.file_name() == ".git" {
+                continue;
+            }
+            let entry_path = entry.path();
+            let meta = std::fs::symlink_metadata(&entry_path).map_err(|e| e.to_string())?;
+            // A junction is a symlink here too: both are name-surrogate reparse points.
+            if meta.file_type().is_symlink() {
+                let relative = path_to_js(entry_path.strip_prefix(path).unwrap_or(&entry_path));
+                if !tracked.contains(&relative) {
+                    std::fs::remove_file(&entry_path)
+                        .or_else(|_| std::fs::remove_dir(&entry_path))
+                        .map_err(|e| format!("Could not unlink {relative} before removing the worktree: {e}"))?;
+                }
+            } else if meta.is_dir() {
+                pending.push(entry_path);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Every worktree removal goes through here: the card's merge and discard,
+/// Settings, the finished-worktree cleanup (App.tsx) and the Orchestrator
+/// (`git_orchestration_worktree_remove`), all via `remove_with_sessions`.
 fn remove(root: &Path, path: &Path, force: bool) -> Result<(), String> {
     let tree = removal_target(root, path)?;
+    let tree_path = Path::new(&tree.path);
+    if tree_path.is_dir() {
+        // Refuse before unlinking anything, so a refused removal changes nothing.
+        if !force
+            && !git(tree_path, &["status", "--porcelain", "--untracked-files=normal"])?.is_empty()
+        {
+            return Err("This worktree has uncommitted or untracked changes.".into());
+        }
+        unlink_untracked_links(tree_path)?;
+    }
     let mut args = vec!["worktree", "remove"];
     if force {
         args.push("--force");
@@ -1215,6 +1317,105 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn work_squashed_or_cherry_picked_into_the_main_branch_counts_as_merged() {
+        let repo = repo();
+        let root = repo.0.join("repo");
+        git_checked(&root, &["config", "user.name", "Test"]).unwrap();
+        git_checked(&root, &["config", "user.email", "test@example.com"]).unwrap();
+        let commit = |dir: &Path, file: &str, text: &str| {
+            std::fs::write(dir.join(file), text).unwrap();
+            git_checked(dir, &["add", file]).unwrap();
+            git_checked(dir, &["commit", "-m", file]).unwrap();
+        };
+        let head = |dir: &Path| git(dir, &["rev-parse", "HEAD"]).unwrap().trim().to_string();
+        let tree = create(&root, "worktree-agent-1", "main", false).unwrap();
+        let path = Path::new(&tree.path);
+        commit(path, "a", "agent one");
+        commit(path, "b", "agent two");
+        commit(&root, "c", "main moved on");
+        assert_eq!(work_merged(&root, &head(path), &head(&root)), Some(false));
+
+        // The owner brings both commits in as one squashed commit.
+        git_checked(&root, &["merge", "--squash", "worktree-agent-1"]).unwrap();
+        git_checked(&root, &["commit", "-m", "squashed"]).unwrap();
+        assert_eq!(is_ancestor(&root, &head(path), &head(&root)), Some(false));
+        assert_eq!(work_merged(&root, &head(path), &head(&root)), Some(true));
+        assert!(last_active(path).is_some());
+        assert_eq!(last_active(&root), None, "the main checkout has no linked state");
+
+        // More work on the branch that is not in the main branch: not finished.
+        commit(path, "a", "agent three");
+        assert_eq!(work_merged(&root, &head(path), &head(&root)), Some(false));
+    }
+
+    /// A link to `target` at `link`: a junction on Windows (what an agent makes
+    /// for `node_modules`), a symlink elsewhere.
+    fn link_dir(target: &Path, link: &Path) {
+        #[cfg(windows)]
+        {
+            // mklink reads a forward slash as a switch.
+            let native = |path: &Path| path.to_string_lossy().replace('/', "\\");
+            let mut command = Command::new("cmd");
+            let status = command
+                .arg("/C")
+                .arg("mklink")
+                .arg("/J")
+                .arg(native(link))
+                .arg(native(target))
+                .output()
+                .unwrap()
+                .status;
+            assert!(status.success(), "mklink /J failed");
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link).unwrap();
+    }
+
+    #[test]
+    fn removing_a_worktree_leaves_the_folder_a_junction_in_it_points_at() {
+        let repo = repo();
+        let root = repo.0.join("repo");
+        std::fs::write(root.join(".gitignore"), "node_modules\n").unwrap();
+        git_checked(&root, &["add", ".gitignore"]).unwrap();
+        git_checked(
+            &root,
+            &["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "ignore"],
+        )
+        .unwrap();
+        let shared = repo.0.join("shared-node-modules");
+        std::fs::create_dir_all(shared.join("pkg")).unwrap();
+        std::fs::write(shared.join("pkg").join("index.js"), "keep me").unwrap();
+        let tree = create(&root, "worktree-agent-2", "main", false).unwrap();
+        let path = Path::new(&tree.path);
+        link_dir(&shared, &path.join("node_modules"));
+        assert!(path.join("node_modules").join("pkg").join("index.js").exists());
+
+        remove(&root, path, false).unwrap();
+
+        assert!(!path.exists(), "the worktree is gone");
+        assert_eq!(
+            std::fs::read_to_string(shared.join("pkg").join("index.js")).unwrap(),
+            "keep me",
+            "the folder the junction pointed at is untouched"
+        );
+    }
+
+    #[test]
+    fn a_refused_removal_unlinks_nothing() {
+        let repo = repo();
+        let root = repo.0.join("repo");
+        let shared = repo.0.join("shared");
+        std::fs::create_dir_all(&shared).unwrap();
+        std::fs::write(shared.join("notes.txt"), "shared").unwrap();
+        let tree = create(&root, "worktree-agent-3", "main", false).unwrap();
+        let path = Path::new(&tree.path);
+        // Not ignored: what it links to shows as untracked files.
+        link_dir(&shared, &path.join("linked"));
+        assert!(remove(&root, path, false).is_err());
+        assert!(std::fs::symlink_metadata(path.join("linked")).is_ok());
     }
 
     #[test]

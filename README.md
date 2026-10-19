@@ -59,7 +59,7 @@ When an agent is done, finish its worktree from its card:
 
 Both keep the branch and the conversations, and are off while an agent there is still working. Git needs your name and email (`git config --global user.name` and `user.email`) before Merge can commit.
 
-Finished worktrees also clean themselves up: Watchman removes an agent's worktree once its work is merged, nothing is uncommitted, and no conversation that isn't archived still uses it. It checks your recent projects shortly after launch, every ten minutes, and when the window regains focus. Turn this off with **Settings → Worktrees → Remove finished worktrees**.
+Finished worktrees also clean themselves up: Watchman removes an agent's worktree once its work is in the branch your main checkout has out (merged, squashed or cherry-picked), nothing is uncommitted, and no conversation that isn't archived still uses it. Worktrees another agent tool left in the project's `.claude/worktrees/` folder go the same way once Git has not touched them for two hours, since Watchman cannot see that tool's agents. Before removing a worktree, Watchman unlinks any junction or symlink in it that Git does not track, so a shared `node_modules` it points at is never emptied. Branches are always kept. It checks your recent projects shortly after launch, every ten minutes, and when the window regains focus. Turn this off with **Settings → Worktrees → Remove finished worktrees**.
 
 ### Agent access to Watchman
 

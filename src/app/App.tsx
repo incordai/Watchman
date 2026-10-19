@@ -5056,8 +5056,10 @@ function Workspace({
     };
   }, [onRemoveWorktree]);
 
-  // Finished agent worktrees go on their own (Settings → Worktrees): merged,
-  // clean, and no open conversation working there. Recent projects are swept
+  // Finished agent worktrees go on their own (Settings → Worktrees): work in
+  // the main branch, clean, and no open conversation working there; another
+  // tool's agent worktrees also untouched for a while (worktrees.ts
+  // `finishedAgentWorktrees`). Recent projects are swept
   // shortly after launch, every ten minutes, and when the window regains
   // focus; one sweep at a time, and a worktree that cannot go yet (a file or
   // terminal still open in it) is simply tried again next time.
