@@ -36,6 +36,8 @@ import {
 import { ArrowLeft, RotateCcw, Settings } from "../../../shared/ui/icons";
 import { Popover } from "../../../shared/ui/Popover";
 import { CodePuzzle } from "./CodePuzzle";
+import { KaiSprite } from "./KaiSprite";
+import { useKaiGameMood } from "./useKaiGameMood";
 
 type SlideInfo = Pick<GridGame, "id" | "label" | "playLabel" | "lives">;
 
@@ -75,6 +77,10 @@ const COLOUR_LABEL: Record<ArcadeColourMode, string> = { colour: "colour", mono:
 /** A square icon button in the game bar; larger where a finger, not a pointer, presses it. */
 const ICON_ACTION =
   "flex size-7 cursor-pointer items-center justify-center border border-content/20 bg-background-base/70 text-content/70 hover:border-content/40 hover:text-content [@media(hover:none)]:size-9";
+/** Kai's height, in px, in the game bar: no taller than its icon buttons, so the bar keeps its line. */
+const KAI_BAR_SIZE = 24;
+/** Kai's height, in px, inside the "take a rest" button. */
+const KAI_BUTTON_SIZE = 20;
 
 const HEADING: Record<string, { x: number; y: number }> = {
   ArrowUp: { x: 0, y: -1 },
@@ -260,6 +266,8 @@ export function TerminalGridBackground() {
 
   const onCode = slide.index === CODE_SLIDE;
   const game = SLIDES[slide.index] ?? SLIDES[0]!;
+  /** Kai beside the game's status: the "take a rest" button idle, the game bar in play. */
+  const kai = useKaiGameMood(playing, score, lives);
 
   useEffect(() => {
     const root = rootRef.current;
@@ -744,14 +752,17 @@ export function TerminalGridBackground() {
           data-game-bar
           className="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-center justify-between gap-2 px-3 py-2 font-mono text-[11px] tracking-[0.14em] text-content/50"
         >
-          <span className="min-w-0 truncate whitespace-nowrap">
-            score {score}
-            {game.lives ? (
-              <span className="ml-3 text-content/35">
-                {lives > 0 ? "•".repeat(lives) : "game over"}
-              </span>
-            ) : null}
-          </span>
+          <div className="flex min-w-0 items-center gap-2">
+            <KaiSprite animation={kai} size={KAI_BAR_SIZE} />
+            <span className="min-w-0 truncate whitespace-nowrap">
+              score {score}
+              {game.lives ? (
+                <span className="ml-3 text-content/35">
+                  {lives > 0 ? "•".repeat(lives) : "game over"}
+                </span>
+              ) : null}
+            </span>
+          </div>
           <div className="pointer-events-auto flex shrink-0 items-center gap-1">
             {ARCADE_MODES.map((id) => {
               const on = mode === id;
@@ -894,6 +905,7 @@ export function TerminalGridBackground() {
               onClick={takeControl}
               className="pointer-events-none flex cursor-pointer items-center gap-2 border border-content/25 bg-background-base/80 px-3 py-1.5 font-mono text-[11px] tracking-[0.16em] text-content/85 shadow-lg backdrop-blur-sm group-hover:pointer-events-auto [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:py-2.5 hover:border-content/45 hover:bg-content/10 hover:text-content"
             >
+              <KaiSprite animation={kai} size={KAI_BUTTON_SIZE} />
               <span className="text-content/40">[</span>
               take a rest
               <span className="text-content/25">·</span>

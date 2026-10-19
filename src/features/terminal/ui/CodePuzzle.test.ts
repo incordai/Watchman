@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CODE_PUZZLES,
   PUZZLE_CHEERS,
@@ -97,6 +97,53 @@ it("has the buddy react to each move", () => {
   act(() => pieceButton(puzzle.answer).click());
   expect(PUZZLE_CHEERS as readonly string[]).toContain(buddyLine());
   expect(host.textContent).toContain("+1");
+});
+
+describe("Kai as the buddy", () => {
+  /** Kai beside the buddy's line, by what he is doing. */
+  const buddyKai = () =>
+    host
+      .querySelector("[data-buddy-line]")
+      ?.parentElement?.querySelector('[role="img"]')
+      ?.getAttribute("aria-label");
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    // Kai's own frames are not under test here; hold them so none land outside act.
+    vi.stubGlobal("requestAnimationFrame", () => 1);
+    vi.stubGlobal("cancelAnimationFrame", () => undefined);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it("is Kai, not a project mascot", () => {
+    render();
+    expect(buddyKai()).toBe("Kai, meditating");
+    expect(host.querySelector('svg[viewBox="0 0 8 8"]')).toBeNull();
+  });
+
+  it("thinks over a wrong piece, waves at the right one, and settles after each line", () => {
+    render();
+    const puzzle = shownPuzzle();
+    act(() => pieceButton(puzzle.decoys[0]!).click());
+    expect(buddyKai()).toBe("Kai, thinking");
+    act(() => void vi.advanceTimersByTime(1_300));
+    expect(buddyKai()).toBe("Kai, meditating");
+    act(() => pieceButton(puzzle.answer).click());
+    expect(PUZZLE_CHEERS as readonly string[]).toContain(buddyLine());
+    expect(buddyKai()).toBe("Kai, waving");
+    act(() => void vi.advanceTimersByTime(1_300));
+    expect(buddyKai()).toBe("Kai, meditating");
+  });
+
+  it("is Kai in the idle preview too", () => {
+    act(() => root.render(createElement(CodePuzzle, { active: false, onExit: () => {} })));
+    expect(host.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe("Kai, meditating");
+    expect(host.querySelector('svg[viewBox="0 0 8 8"]')).toBeNull();
+  });
 });
 
 it("goes back to work from its own button", () => {

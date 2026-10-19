@@ -6,10 +6,6 @@ import {
   type PointerEvent,
 } from "react";
 import { createPortal } from "react-dom";
-import {
-  MASCOT_GRID,
-  PROJECT_MASCOTS,
-} from "../../projects/model/projectMascots";
 import { HARNESSES, type HarnessId } from "../../sessions/model/session";
 import { HarnessIcon } from "../../sessions/ui/HarnessIcon";
 import {
@@ -27,6 +23,8 @@ import {
   type CodePuzzle as Puzzle,
   type LanguageFilter,
 } from "../arcade/codePuzzles";
+import type { KaiAnimation } from "../arcade/spritePet";
+import { KaiSprite } from "./KaiSprite";
 
 /**
  * The code puzzle slide of the empty-session game strip
@@ -39,9 +37,10 @@ import {
  * which the window's native file drop takes over on Windows. Escape is handled
  * by the strip, which calls `onExit`.
  *
- * A pixel buddy (one of the project mascots, projectMascots.ts) talks the
- * player through it in the arcade games' speech-bubble voice, and a solved
- * puzzle hands over a provider logo, like the logos the games chase.
+ * Kai (KaiSprite.tsx) is the buddy who talks the player through it in the
+ * arcade games' speech-bubble voice: he waves as he says hello or cheers, thinks
+ * over a wrong piece, and meditates in between. A solved puzzle hands over a
+ * provider logo, like the logos the games chase.
  */
 
 const FILTERS: readonly LanguageFilter[] = ["All", ...CODE_LANGUAGES];
@@ -61,12 +60,17 @@ type Press = {
   moved: boolean;
 };
 
-/** How long, in ms, the buddy's mouth moves after a new line. */
+/** How long, in ms, Kai acts out a new line before he settles again. */
 const TALK_MS = 1200;
-/** One mouth frame, in ms. */
-const TALK_FRAME_MS = 160;
+/** Kai's height, in px, beside his line: the idle preview, and the puzzle in play. */
+const KAI_SMALL = 20;
+const KAI_LARGE = 32;
 
-type Buddy = { mascot: number; harness: HarnessId };
+/** How Kai says a line: a wave to greet or cheer, a think over a wrong piece. */
+type TalkPose = Extract<KaiAnimation, "wave" | "review">;
+
+/** The provider logo this puzzle pays out when solved. */
+type Buddy = { harness: HarnessId };
 
 function deckFor(filter: LanguageFilter): Puzzle[] {
   return shuffled(puzzlesFor(filter));
@@ -74,12 +78,11 @@ function deckFor(filter: LanguageFilter): Puzzle[] {
 
 function newBuddy(): Buddy {
   return {
-    mascot: Math.floor(Math.random() * PROJECT_MASCOTS.length),
     harness: HARNESSES[Math.floor(Math.random() * HARNESSES.length)]!,
   };
 }
 
-/** The buddy, mouth open on the talk frame, with its line in a bubble. */
+/** Kai, acting out his line while `talking` and meditating otherwise, with the line in a bubble. */
 function PuzzleBuddy({
   buddy,
   line,
@@ -89,22 +92,15 @@ function PuzzleBuddy({
 }: {
   buddy: Buddy;
   line: string;
-  talking: boolean;
+  /** The pose he says the line in, or null once he has said it. */
+  talking: TalkPose | null;
   /** Show the provider logo it just earned. */
   reward: boolean;
   small?: boolean;
 }) {
-  const mascot = PROJECT_MASCOTS[buddy.mascot] ?? PROJECT_MASCOTS[0]!;
   return (
     <div className="flex items-center gap-2">
-      <svg
-        viewBox={`0 0 ${MASCOT_GRID} ${MASCOT_GRID}`}
-        shapeRendering="crispEdges"
-        className={`${small ? "size-5" : "size-8"} shrink-0 fill-accent`}
-        aria-hidden
-      >
-        <path d={talking ? mascot.talkPath : mascot.restPath} />
-      </svg>
+      <KaiSprite animation={talking ?? "idle"} size={small ? KAI_SMALL : KAI_LARGE} />
       <span
         data-buddy-line
         aria-live="polite"
@@ -143,32 +139,23 @@ export function CodePuzzle({
   const [buddy, setBuddy] = useState<Buddy>(newBuddy);
   const [line, setLine] = useState(() => pickLine(PUZZLE_OPENERS));
   const [lineAt, setLineAt] = useState(0);
-  const [talkFrame, setTalkFrame] = useState(false);
+  const [pose, setPose] = useState<TalkPose>("wave");
+  const [talking, setTalking] = useState(false);
   const slotRef = useRef<HTMLSpanElement>(null);
   const pressRef = useRef<Press | null>(null);
 
-  const say = useCallback((next: string) => {
+  const say = useCallback((next: string, nextPose: TalkPose = "wave") => {
     setLine(next);
+    setPose(nextPose);
     setLineAt((count) => count + 1);
   }, []);
 
-  // A new line opens the buddy's mouth for a moment, frame by frame.
+  // A new line has Kai act it out for a moment, then settle.
   useEffect(() => {
     if (!lineAt) return;
-    let open = true;
-    setTalkFrame(true);
-    const frames = window.setInterval(() => {
-      open = !open;
-      setTalkFrame(open);
-    }, TALK_FRAME_MS);
-    const stop = window.setTimeout(() => {
-      window.clearInterval(frames);
-      setTalkFrame(false);
-    }, TALK_MS);
-    return () => {
-      window.clearInterval(frames);
-      window.clearTimeout(stop);
-    };
+    setTalking(true);
+    const stop = window.setTimeout(() => setTalking(false), TALK_MS);
+    return () => window.clearTimeout(stop);
   }, [lineAt]);
 
   const show = useCallback(
@@ -206,7 +193,7 @@ export function CodePuzzle({
     } else {
       setStatus("wrong");
       setWrongPiece(piece);
-      say(pickLine(PUZZLE_NUDGES));
+      say(pickLine(PUZZLE_NUDGES), "review");
     }
   };
 
@@ -274,7 +261,7 @@ export function CodePuzzle({
     return (
       <div className="absolute inset-0 overflow-hidden px-8 pt-7" aria-hidden>
         <div className="mb-2 opacity-60">
-          <PuzzleBuddy buddy={buddy} line={line} talking={false} reward={false} small />
+          <PuzzleBuddy buddy={buddy} line={line} talking={null} reward={false} small />
         </div>
         <pre className="font-mono text-[11px] leading-5 text-content/25">
           {puzzle.lines.map((line, i) => {
@@ -360,7 +347,7 @@ export function CodePuzzle({
           <PuzzleBuddy
             buddy={buddy}
             line={line}
-            talking={talkFrame}
+            talking={talking ? pose : null}
             reward={status === "solved"}
           />
         </div>
