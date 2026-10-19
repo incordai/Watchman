@@ -629,7 +629,6 @@ describe("orchestration composer and card", () => {
       requests: {},
     });
     const submit = vi.fn();
-    const approve = vi.fn();
     const reply = vi.fn();
     const open = vi.fn();
     const noop = () => {};
@@ -666,7 +665,6 @@ describe("orchestration composer and card", () => {
             onQueuedMessageEditingChange: noop,
             onSteerQueuedMessage: noop,
             onResumeQueue: noop,
-            onApproval: approve,
             onQuestionReply: reply,
             onOpenFile: noop,
             onOpenDiff: noop,

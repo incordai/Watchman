@@ -13,7 +13,7 @@ import { inFlightRefs, workspaceFromResumed } from "../../sessions/model/inFligh
 
 import { historyWithLiveSessions, summaryFromSession } from "../../sessions/data/sessionHistory";
 import { liveAgentsFromSessions } from "../../sessions/model/liveAgents";
-import { hiddenApprovalNotices } from "../../notifications/model/approvalToast";
+import { approvalNotices } from "../../notifications/model/approvalToast";
 
 const context = {
   key: "github:github.com:/acme/app/pull/42",
@@ -108,7 +108,11 @@ describe("inbox sessions", () => {
     expect(liveAgentsFromSessions([session], new Set([session.id]))).toEqual(
       [],
     );
-    expect(hiddenApprovalNotices([session], "", [], true)).toEqual([]);
+    // Its permission request is still answerable: a card is the only place
+    // any session's request is answered (`approvalToast.ts`).
+    expect(
+      approvalNotices([session], "", [], true).map((notice) => notice.requestId),
+    ).toEqual([7]);
   });
 
   it("omits Ask from workspace snapshots and restart recovery", () => {

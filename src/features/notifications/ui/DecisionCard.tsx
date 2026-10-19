@@ -40,8 +40,9 @@ const CLOCK_MS = 1000;
 const RUNNING_OUT = 0.1;
 
 const BUTTON = "rounded-md px-2.5 py-1 text-[11px] font-medium disabled:cursor-default disabled:opacity-40";
-const PRIMARY = `${BUTTON} bg-content text-background-base hover:bg-content/80`;
-const SECONDARY = `${BUTTON} bg-content/10 text-content/75 hover:bg-content/20`;
+/** A decision's answers; also the session approval cards' (`sessions/ui/ApprovalToasts.tsx`). */
+export const PRIMARY = `${BUTTON} bg-content text-background-base hover:bg-content/80`;
+export const SECONDARY = `${BUTTON} bg-content/10 text-content/75 hover:bg-content/20`;
 
 function age(createdAt: number, nowSecs: number): string {
   if (!createdAt) return "";

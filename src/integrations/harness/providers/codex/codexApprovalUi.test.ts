@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QuestionForm } from "../../../../features/sessions/ui/QuestionForm";
 import { ApprovalToasts } from "../../../../features/sessions/ui/ApprovalToasts";
 import { AgentTranscript } from "../../../../features/sessions/ui/AgentTranscript";
-import { hiddenApprovalNotices } from "../../../../features/notifications/model/approvalToast";
+import { approvalNotices } from "../../../../features/notifications/model/approvalToast";
 import { useInputNotifications } from "../../../../features/notifications/hooks/useInputNotifications";
 import {
   newSession,
@@ -65,11 +65,10 @@ describe("Codex requests reach the chat and notifications", () => {
         Fragment,
         null,
         createElement(InputNotifications, { session }),
+        // As the session pane renders it: the request read-only, answered on its card.
         createElement(AgentTranscript, {
           blocks: session.blocks,
           busy: true,
-          onApproval: (id, decision) =>
-            codexAdapter.respondApproval(session.id, id, decision),
         }),
         session.pendingQuestion
           ? createElement(QuestionForm, {
@@ -81,7 +80,7 @@ describe("Codex requests reach the chat and notifications", () => {
             })
           : null,
         createElement(ApprovalToasts, {
-          notices: hiddenApprovalNotices([session], "other", [], false),
+          notices: approvalNotices([session], "other", [], false),
           onFocusSession: () => undefined,
           onApproval: (sessionId, id, decision) =>
             codexAdapter.respondApproval(sessionId, id, decision),
@@ -225,8 +224,15 @@ describe("Codex requests reach the chat and notifications", () => {
         }),
       ),
     );
-    expect(container.textContent).toContain("Allow");
-    expect(document.querySelector(".approval-toast")).not.toBeNull();
+    // The transcript records the request without a way to answer it there.
+    expect(
+      Array.from(container.querySelectorAll("button")).some(
+        (b) => b.textContent?.trim() === "Allow",
+      ),
+    ).toBe(false);
+    expect(document.querySelector(".approval-toast")?.textContent).toContain(
+      "git status --short",
+    );
     expect(invoke).toHaveBeenCalledWith(
       "show_notification",
       expect.objectContaining({

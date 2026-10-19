@@ -24,7 +24,6 @@ import { SessionReview } from "./SessionReview";
 import { PromptOutline } from "./PromptOutline";
 import {
   canCompactHarnessContext,
-  type ApprovalDecision,
   type UserQuestionReply,
 } from "../../../integrations/harness";
 import {
@@ -169,11 +168,6 @@ type Props = {
   onOpenLinkedWorkItem?: (item: LinkedWorkItem, sessionId: string) => void;
   onArchiveSession?: (sessionId: string, archived: boolean) => Promise<boolean>;
   onDeleteSession?: (sessionId: string) => Promise<boolean>;
-  onApproval: (
-    sessionId: string,
-    requestId: number,
-    decision: ApprovalDecision,
-  ) => void;
   onQuestionReply: (
     sessionId: string,
     requestId: number,
@@ -288,7 +282,6 @@ export const SessionPane = memo(function SessionPane({
   onOpenLinkedWorkItem,
   onArchiveSession,
   onDeleteSession,
-  onApproval,
   onQuestionReply,
   onQuestionInteraction,
   onOpenFile,
@@ -358,11 +351,6 @@ export const SessionPane = memo(function SessionPane({
         ),
       } as CSSProperties)
     : undefined;
-  const approve = useCallback(
-    (requestId: number, decision: ApprovalDecision) =>
-      onApproval(session.id, requestId, decision),
-    [onApproval, session.id],
-  );
   const replyQuestion = useCallback(
     (requestId: number, reply: UserQuestionReply) =>
       onQuestionReply(session.id, requestId, reply),
@@ -834,7 +822,9 @@ export const SessionPane = memo(function SessionPane({
                   modelSettings={session.modelSettings}
                   pendingQuestion={!!session.pendingQuestion}
                   backgroundTasks={session.backgroundTasks}
-                  onApproval={session.worktreeRemoved ? undefined : approve}
+                  // No approval handler: the transcript shows a permission
+                  // request read-only, and it is answered on its card
+                  // (`ApprovalToasts.tsx`, fed by `approvalToast.ts`).
                   onAddToChat={addSelectionToChat}
                   onSaveNote={notesEnabled ? saveNote : undefined}
                   onSendDraft={

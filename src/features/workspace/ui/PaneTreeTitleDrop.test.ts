@@ -113,7 +113,6 @@ describe("pane to title tab dragging", () => {
       onQueuedMessageEditingChange: noop,
       onSteerQueuedMessage: noop,
       onResumeQueue: noop,
-      onApproval: noop,
       onQuestionReply: noop,
       onOpenFile: noop,
       onOpenDiff: noop,

@@ -16,10 +16,7 @@ import {
   useExternalPaneDrop,
   type TitleTabDropPosition,
 } from "../model/paneDrop";
-import type {
-  ApprovalDecision,
-  UserQuestionReply,
-} from "../../../integrations/harness";
+import type { UserQuestionReply } from "../../../integrations/harness";
 import type { EditorNavigationTarget } from "../../search/model/search";
 import {
   layoutLeaves,
@@ -133,11 +130,6 @@ type Shared = {
   onOpenLinkedWorkItem?: (item: LinkedWorkItem, sessionId: string) => void;
   onArchiveSession?: (sessionId: string, archived: boolean) => Promise<boolean>;
   onDeleteSession?: (sessionId: string) => Promise<boolean>;
-  onApproval: (
-    sessionId: string,
-    requestId: number,
-    decision: ApprovalDecision,
-  ) => void;
   onQuestionReply: (
     sessionId: string,
     requestId: number,
@@ -259,7 +251,6 @@ function PaneTreeComponent({
   onOpenLinkedWorkItem,
   onArchiveSession,
   onDeleteSession,
-  onApproval,
   onQuestionReply,
   onQuestionInteraction,
   onOpenFile,
@@ -532,7 +523,6 @@ function PaneTreeComponent({
                 onOpenLinkedWorkItem={onOpenLinkedWorkItem}
                 onArchiveSession={onArchiveSession}
                 onDeleteSession={onDeleteSession}
-                onApproval={onApproval}
                 onQuestionReply={onQuestionReply}
                 onQuestionInteraction={onQuestionInteraction}
                 onOpenFile={onOpenFile}

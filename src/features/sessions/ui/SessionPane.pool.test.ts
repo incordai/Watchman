@@ -99,7 +99,6 @@ async function render(pool: TranscriptPool, open: boolean) {
               onQueuedMessageEditingChange: noop,
               onSteerQueuedMessage: noop,
               onResumeQueue: noop,
-              onApproval: noop,
               onQuestionReply: noop,
               onOpenFile: noop,
               onOpenDiff: noop,

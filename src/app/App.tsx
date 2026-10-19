@@ -531,7 +531,7 @@ import {
   type WorktreeActions,
 } from "../features/source-control/model/worktreeActivity";
 import { judgeMerge } from "../features/source-control/model/mergeJudge";
-import { hiddenApprovalNotices } from "../features/notifications/model/approvalToast";
+import { approvalNotices } from "../features/notifications/model/approvalToast";
 import { useSessionReminders } from "../features/notifications/hooks/useSessionReminders";
 import { ReminderNotices } from "../features/sessions/ui/ReminderNotices";
 import { useUnseenFinishedSessions } from "../features/sessions/hooks/useUnseenFinishedSessions";
@@ -2062,8 +2062,10 @@ function Workspace({
     [sessions],
   );
 
-  const hiddenApprovalToasts = useMemo(
-    () => hiddenApprovalNotices(sessions, activeTabId, tabs, composerFocused),
+  // Every session's permission request is answered on its card, never in the
+  // transcript (`SessionPane.tsx` passes the transcript no approval handler).
+  const approvalToasts = useMemo(
+    () => approvalNotices(sessions, activeTabId, tabs, composerFocused),
     [sessions, activeTabId, tabs, composerFocused],
   );
   const [reminderNoticesHeight, setReminderNoticesHeight] = useState(0);
@@ -11636,7 +11638,6 @@ function Workspace({
     onOpenLinkedWorkItem,
     onArchiveSession: onArchiveHistorySession,
     onDeleteSession: onDeleteHistorySession,
-    onApproval,
     onQuestionReply,
     onQuestionInteraction,
     onOpenFile,
@@ -12375,7 +12376,7 @@ function Workspace({
             onHeightChange={setHarnessUpdateHeight}
           />
           <ApprovalToasts
-            notices={hiddenApprovalToasts}
+            notices={approvalToasts}
             topOffset={
               12 +
               (reminderNoticesHeight ? reminderNoticesHeight + 8 : 0) +

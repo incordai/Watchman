@@ -60,18 +60,26 @@ function visibleRequests() {
   );
 }
 
-it("hides muted project approval popups while another project's controls remain usable", async () => {
+it("hides a muted project's question but never its approval, which is answered only on the card", async () => {
   updateNotificationPreferences(["local:/projects/private"], {
     mutedUntil: null,
   });
-  act(() => render([notice("private"), notice("work")]));
-  expect(visibleRequests()).toHaveLength(1);
-  expect(visibleRequests()[0]).toContain("Request work");
-  const allow = [...document.querySelectorAll("button")].find(
+  act(() =>
+    render([
+      notice("private", "question", 1),
+      notice("private", "approval", 2),
+      notice("work"),
+    ]),
+  );
+  expect(visibleRequests()).toHaveLength(2);
+  expect(visibleRequests()[0]).toContain("Request private");
+  expect(visibleRequests()[0]).toContain("Approval");
+  expect(visibleRequests()[1]).toContain("Request work");
+  const allow = [...document.querySelectorAll("button")].filter(
     (item) => item.textContent === "Allow",
-  )!;
-  act(() => allow.click());
-  expect(onApproval).toHaveBeenCalledWith("work", 1, "allow");
+  );
+  act(() => allow[0].click());
+  expect(onApproval).toHaveBeenCalledWith("private", 2, "allow");
 });
 
 it("immediately hides an existing question when its notification category is disabled", async () => {
@@ -85,14 +93,14 @@ it("immediately hides an existing question when its notification category is dis
   expect(visibleRequests()).toHaveLength(0);
 });
 
-it("does not replay a mounted approval after its path is resumed", async () => {
+it("does not replay a mounted question after its path is resumed", async () => {
   let now = 1_800_000_000_000;
   vi.spyOn(Date, "now").mockImplementation(() => now);
   const ids = ["local:/projects/work"];
   updateNotificationPreferences(ids, {
     mutedUntil: null,
   });
-  await act(async () => render([notice("work")]));
+  await act(async () => render([notice("work", "question")]));
   expect(visibleRequests()).toHaveLength(0);
   now += 1000;
   act(() =>
@@ -102,7 +110,7 @@ it("does not replay a mounted approval after its path is resumed", async () => {
   );
   expect(visibleRequests()).toHaveLength(0);
   now += 1;
-  await act(async () => render([notice("work", "approval", 2)]));
+  await act(async () => render([notice("work", "question", 2)]));
   expect(visibleRequests()).toHaveLength(1);
 });
 

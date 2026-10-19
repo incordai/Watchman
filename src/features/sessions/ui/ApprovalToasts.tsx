@@ -1,12 +1,13 @@
-import { CircleAlert } from "../../../shared/ui/icons";
 import { useState } from "react";
 import { createPortal } from "react-dom";
 import { allowsProjectNotification } from "../../notifications/model/notificationPreferences";
 import { knownNotificationProject } from "../../notifications/model/notificationProjects";
 import { useProjectNotificationPreferences } from "../../notifications/hooks/useProjectNotificationPreferences";
+import { PRIMARY, SECONDARY } from "../../notifications/ui/DecisionCard";
 import type { ApprovalDecision } from "../../../integrations/harness";
 import type { PendingApprovalNotice } from "../../notifications/model/approvalToast";
 import { LAYER } from "../../../shared/lib/layers";
+import { projectName } from "../../../shared/lib/paths";
 import { useNoticeLayer } from "../../../app/mobile/noticeLayer";
 import {
   HARNESS_TITLE,
@@ -28,6 +29,15 @@ type Props = {
   ) => void;
 };
 
+/**
+ * Sessions' permission requests and clarifying questions as cards, in the
+ * same family as the proxy's decision cards (`notifications/ui/DecisionCard.tsx`,
+ * shown by `IncordCardToasts.tsx`). Which requests get a card is decided by
+ * `notifications/model/approvalToast.ts` approvalNotices; `App.tsx` mounts it
+ * with its `onApproval`, the one handler that answers a session's request.
+ * Over the page on the desktop, in the footer's tray on a phone
+ * (`app/mobile/noticeLayer.ts`).
+ */
 export function ApprovalToasts({
   notices,
   onFocusSession,
@@ -35,7 +45,6 @@ export function ApprovalToasts({
   topOffset = 12,
 }: Props) {
   useProjectNotificationPreferences();
-  // Over the page on the desktop, in the footer's tray on a phone.
   const layer = useNoticeLayer();
   if (notices.length === 0 || !layer) return null;
 
@@ -45,20 +54,33 @@ export function ApprovalToasts({
       style={{ zIndex: LAYER.toast, top: topOffset }}
       className="pointer-events-none fixed right-3 flex w-[min(360px,calc(100vw-24px))] flex-col gap-2"
     >
-      {notices.map((notice) => (
-        <ProjectApprovalToast
-          key={`${notice.sessionId}:${notice.kind}:${notice.requestId}`}
-          notice={notice}
-          onFocusSession={onFocusSession}
-          onApproval={onApproval}
-        />
-      ))}
+      {notices.map((notice) => {
+        const key = `${notice.sessionId}:${notice.kind}:${notice.requestId}`;
+        // A permission request is answered only here, so the owner's
+        // notification switches never hide it; they still quiet a question,
+        // whose form stays in the transcript.
+        return notice.kind === "approval" ? (
+          <ApprovalToastCard
+            key={key}
+            notice={notice}
+            onFocusSession={onFocusSession}
+            onApproval={onApproval}
+          />
+        ) : (
+          <ProjectQuestionToast
+            key={key}
+            notice={notice}
+            onFocusSession={onFocusSession}
+            onApproval={onApproval}
+          />
+        );
+      })}
     </div>,
     layer,
   );
 }
 
-function ProjectApprovalToast(props: {
+function ProjectQuestionToast(props: {
   notice: Notice;
   onFocusSession: Props["onFocusSession"];
   onApproval: Props["onApproval"];
@@ -93,47 +115,57 @@ function ApprovalToastCard({
   const { session, label, requestId } = notice;
   const title = sessionDisplayTitle(session.title, session.harness);
   const harness = HARNESS_TITLE[session.harness];
-
-  const openSession = () => onFocusSession(session.id);
+  const detail = notice.block?.tool?.detail?.trim();
 
   return (
     <article
       data-notice
-      className="approval-toast pointer-events-auto overflow-hidden rounded-xl border border-content/20 border-dashed bg-content/10 shadow-xl backdrop-blur-xl"
+      className="approval-toast pointer-events-auto shrink-0 overflow-hidden rounded-xl border border-content/20 border-dashed bg-content/10 shadow-xl backdrop-blur-xl"
       role="status"
     >
       <button
         type="button"
-        onClick={openSession}
+        onClick={() => onFocusSession(session.id)}
         className="flex w-full flex-col gap-2 px-3.5 py-3 text-left hover:bg-content/5"
       >
-        <span className="flex items-center gap-2">
+        <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[10.5px] font-semibold uppercase tracking-wide">
+          <span className="text-content/55">
+            {notice.kind === "question" ? "Question" : "Approval"}
+          </span>
+          <span className="rounded bg-amber-400/15 px-1.5 py-0.5 text-amber-300">
+            Your call
+          </span>
+          <span className="ml-auto font-normal normal-case tracking-normal text-content/40">
+            {[harness, projectName(session.cwd)].join(" · ")}
+          </span>
+        </span>
+        <span className="flex min-w-0 items-center gap-2">
           <HarnessIcon harness={session.harness} className="size-4 shrink-0" />
           <span className="min-w-0 flex-1 truncate text-[13px] font-semibold leading-snug text-content">
             {title}
-          </span>
-          <span className="flex shrink-0 items-center gap-1 text-[11px] text-amber-400">
-            <CircleAlert className="size-3.5" strokeWidth={1.75} />
-            <span>{notice.kind === "question" ? "Question" : "Approval"}</span>
           </span>
         </span>
         <span className="line-clamp-3 text-[12px] leading-relaxed text-content/70">
           {label}
         </span>
-        <span className="text-[11px] text-content/40">{harness}</span>
+        {detail && detail !== label ? (
+          <span className="block max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-md bg-black/30 px-2.5 py-2 font-mono text-[11.5px] leading-relaxed text-content/85 select-text">
+            {detail}
+          </span>
+        ) : null}
       </button>
       {notice.kind === "question" ? null : (
-        <div className="flex gap-2 border-t border-stroke px-3.5 py-2.5">
+        <div className="flex flex-wrap gap-1.5 border-t border-stroke px-3.5 py-2.5">
           <button
             type="button"
-            className="flex-1 rounded-md bg-content px-2.5 py-1 text-[11px] font-medium text-background-base hover:bg-content/80"
+            className={PRIMARY}
             onClick={() => onApproval(session.id, requestId, "allow")}
           >
             Allow
           </button>
           <button
             type="button"
-            className="flex-1 rounded-md bg-content/10 px-2.5 py-1 text-[11px] font-medium text-content/70 hover:bg-content/20"
+            className={SECONDARY}
             onClick={() => onApproval(session.id, requestId, "deny")}
           >
             Deny
