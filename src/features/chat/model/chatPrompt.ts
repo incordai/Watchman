@@ -10,10 +10,12 @@ import type { ChatMessage } from "./chatStore";
 /** How much of the conversation goes back to the model, newest kept first. */
 export const HISTORY_CHARS = 24_000;
 /**
- * The same for Incord Mini, whose whole prompt must fit 4,096 tokens
- * (the engine's local model limit): about a quarter of that for the conversation.
+ * The same for Incord Mini, whose whole request must fit 4,096 tokens (the
+ * engine's local model limit) with room left for its reply. It is sent the
+ * conversation alone (`plainChatTurns`), so most of that is the chat itself;
+ * a chat that still does not fit gets the engine's own "too long" answer.
  */
-export const LOCAL_HISTORY_CHARS = 4_000;
+export const LOCAL_HISTORY_CHARS = 8_000;
 
 /** What the reply can do for itself: the agent's own web tools (chatTools.ts), or nothing. */
 const NO_TOOLS = "You cannot run tools or read files here; if something needs them, say so. ";
@@ -47,6 +49,24 @@ export function recentHistory(messages: ChatMessage[], budget = HISTORY_CHARS): 
     kept.unshift(m);
   }
   return kept;
+}
+
+/**
+ * What a small local model is sent: the latest turns of the chat and the new
+ * message, as they are, with no instructions, memory, profile or format rules
+ * added. A small model answers a plain conversation best and cannot follow a
+ * long prompt. The list starts and ends with the user, as chat models expect.
+ * Called by the Chat window (`chat/ui/ChatPage.tsx`) for the local model only;
+ * every other model gets `buildChatPrompt`.
+ */
+export function plainChatTurns(
+  history: ChatMessage[],
+  message: string,
+  budget = LOCAL_HISTORY_CHARS,
+): { role: "user" | "assistant"; content: string }[] {
+  const turns = recentHistory(history, budget).map((m) => ({ role: m.role, content: m.text.trim() }));
+  while (turns[0]?.role === "assistant") turns.shift();
+  return [...turns, { role: "user", content: message.trim() }];
 }
 
 export function buildChatPrompt(opts: {

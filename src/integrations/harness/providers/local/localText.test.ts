@@ -140,6 +140,17 @@ describe("a reply from Incord Mini", () => {
     expect(body.tools).toBeUndefined();
   });
 
+  it("sends the chat's own turns as they are when the Chat window gives them", async () => {
+    const asked = engineAnswering(200, completion("Lyon."));
+    const messages = [
+      { role: "user" as const, content: "Capital of France?" },
+      { role: "assistant" as const, content: "Paris." },
+      { role: "user" as const, content: "And the second city?" },
+    ];
+    await runLocalTextPrompt({ cwd: "", prompt: "built prompt that must not be sent", messages });
+    expect(JSON.parse(String(asked[0]!.init?.body)).messages).toEqual(messages);
+  });
+
   it("waits out the engine's own 300 s, even when the caller would give up sooner", async () => {
     vi.useFakeTimers();
     let aborted = false;

@@ -43,6 +43,13 @@ export type TextPromptInput = {
    */
   research?: boolean;
   prompt: string;
+  /**
+   * The conversation as plain turns, for a provider that takes them as they
+   * are (the local model, `providers/local/localText.ts`). Set by the Chat
+   * window (`chat/ui/ChatPage.tsx`) in place of a built prompt; providers that
+   * read only `prompt` ignore it.
+   */
+  messages?: readonly { role: "user" | "assistant"; content: string }[];
   timeoutMs?: number;
   signal?: AbortSignal;
   onEvent?: (event: HarnessEvent) => void;

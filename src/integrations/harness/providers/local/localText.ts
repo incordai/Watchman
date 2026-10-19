@@ -111,14 +111,21 @@ export function completionText(body: unknown): string {
   return typeof content === "string" ? content : "";
 }
 
-/** One reply from the local model: the whole prompt as one user message, no tools. */
+/**
+ * One reply from the local model, no tools. It gets the conversation as plain
+ * turns when the caller gives them (the Chat window does: a small model is
+ * sent the chat itself, nothing added), else the prompt as one user message.
+ */
 export async function runLocalTextPrompt(input: TextPromptInput): Promise<string> {
+  const messages = input.messages?.length
+    ? input.messages
+    : [{ role: "user" as const, content: input.prompt }];
   const response = await fetchEngine(CHAT_PATH, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       model: LOCAL_NATIVE_MODEL,
-      messages: [{ role: "user", content: input.prompt }],
+      messages,
       max_tokens: LOCAL_MAX_TOKENS,
     }),
     signal: input.signal,

@@ -21,7 +21,7 @@ import {
   saveTurns,
   type MemoryChat,
 } from "../model/chatMemory";
-import { buildChatPrompt, LOCAL_HISTORY_CHARS, recentHistory } from "../model/chatPrompt";
+import { buildChatPrompt, plainChatTurns, recentHistory } from "../model/chatPrompt";
 import {
   localModelAvailable,
   localModelLoaded,
@@ -346,8 +346,9 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
     // Research is the Chat window's own (its + menu); interactive replies are
     // every chat's, the Chat window's and each agent's, company's and
     // department's alike. Fixed for this reply.
-    // Incord Mini has no web access and a 4,096-token prompt: no Research, no
-    // interactive pieces (their rules alone would fill it), a short history.
+    // Incord Mini is a small model with no tools and a 4,096-token window: it
+    // gets the conversation itself (chatPrompt.ts plainChatTurns), with no
+    // Research, interactive pieces, memory or instructions added.
     const local = harness === "local";
     if (local && researchOn && scope.chatWindow) {
       setNotice("Incord Mini answers from what it knows: Research needs Claude, Codex or agy.");
@@ -373,18 +374,21 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
       // the engine answers quickly; otherwise answer with the topic alone.
       const topic = await sessionTopicId(chatId);
       let memory: string[] = [];
-      const recallTimer = new AbortController();
-      const timer = window.setTimeout(() => recallTimer.abort(), RECALL_TIMEOUT_MS);
-      try {
-        const hits =
-          scope.recall.length === 1
-            ? await recallChatMemory(text, recallTimer.signal, scope.recall[0])
-            : await recallAcross(text, scope.recall, recallTimer.signal);
-        memory = (await chatTopicMemory(hits, chatId)).lines;
-      } catch {
-        setNotice("Memory recall didn't answer in time, so this reply doesn't draw on past chats.");
-      } finally {
-        window.clearTimeout(timer);
+      // Recall only feeds the built prompt, which the local model is not sent.
+      if (!local) {
+        const recallTimer = new AbortController();
+        const timer = window.setTimeout(() => recallTimer.abort(), RECALL_TIMEOUT_MS);
+        try {
+          const hits =
+            scope.recall.length === 1
+              ? await recallChatMemory(text, recallTimer.signal, scope.recall[0])
+              : await recallAcross(text, scope.recall, recallTimer.signal);
+          memory = (await chatTopicMemory(hits, chatId)).lines;
+        } catch {
+          setNotice("Memory recall didn't answer in time, so this reply doesn't draw on past chats.");
+        } finally {
+          window.clearTimeout(timer);
+        }
       }
 
       let streamed = "";
@@ -446,6 +450,8 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
         }
         // One call of the picked model, its use recorded as one step. `holdSearch`:
         // the reply may be a search request (webTool.ts), not shown while it may be.
+        // The local model is sent the chat as plain turns instead of a built prompt.
+        const plainTurns = local ? plainChatTurns(history, text) : undefined;
         const ask = async (prompt: string, holdSearch: boolean): Promise<string> => {
           const meter = new MetricsMeter();
           streamed = "";
@@ -458,6 +464,7 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
               intent: "plan",
               research: tools.agentTools,
               prompt,
+              messages: plainTurns,
               timeoutMs: REPLY_TIMEOUT_MS,
               signal: controller.signal,
               onEvent: (event: HarnessEvent) => {
@@ -485,7 +492,6 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
           instructions: scope.instructions,
           format,
           agentTools: tools.agentTools,
-          historyChars: local ? LOCAL_HISTORY_CHARS : undefined,
         };
         // A plain reply may search the web itself, on this machine; Research plans its own searches.
         const webTool = tools.webTool;

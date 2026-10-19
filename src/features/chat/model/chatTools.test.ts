@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildChatPrompt, LOCAL_HISTORY_CHARS } from "./chatPrompt";
+import { buildChatPrompt, LOCAL_HISTORY_CHARS, plainChatTurns } from "./chatPrompt";
 import { chatToolPlan } from "./chatTools";
 
 describe("what the chat prompt tells the agent it can do", () => {
@@ -17,20 +17,35 @@ describe("what the chat prompt tells the agent it can do", () => {
     expect(prompt).not.toContain("with your own tools");
   });
 
-  it("sends Incord Mini only the latest turns that fit its small prompt", () => {
-    const turn = (i: number) => ({
-      id: `m${i}`,
-      role: i % 2 ? ("assistant" as const) : ("user" as const),
-      text: `turn ${i} ${"x".repeat(990)}`,
-      at: i,
-    });
-    const history = Array.from({ length: 12 }, (_, i) => turn(i));
-    const local = buildChatPrompt({ ...base, history, historyChars: LOCAL_HISTORY_CHARS });
-    const full = buildChatPrompt({ ...base, history });
-    expect(local).toContain("turn 11 ");
-    expect(local).not.toContain("turn 4 ");
-    expect(full).toContain("turn 0 ");
-    expect(local.length).toBeLessThan(LOCAL_HISTORY_CHARS + 2_000);
+});
+
+describe("what Incord Mini, the small local model, is sent", () => {
+  const turn = (i: number, size = 0) => ({
+    id: `m${i}`,
+    role: i % 2 ? ("assistant" as const) : ("user" as const),
+    text: `turn ${i} ${"x".repeat(size)}`,
+    at: i,
+  });
+
+  it("is sent the conversation itself, with nothing added to it", () => {
+    const turns = plainChatTurns([turn(0), turn(1)], "  and now?  ");
+    expect(turns).toEqual([
+      { role: "user", content: "turn 0" },
+      { role: "assistant", content: "turn 1" },
+      { role: "user", content: "and now?" },
+    ]);
+    // None of the large model's prompt: no preamble, rules, memory or profile.
+    const sent = JSON.stringify(turns);
+    expect(sent).not.toMatch(/helpful, knowledgeable assistant|cannot run tools|Markdown|memory|Reply as the Assistant/);
+  });
+
+  it("keeps the latest turns that fit, starting with the user's", () => {
+    const history = Array.from({ length: 12 }, (_, i) => turn(i, 990));
+    const turns = plainChatTurns(history, "next");
+    expect(turns.at(-2)!.content).toMatch(/^turn 11 /);
+    expect(turns.some((t) => t.content.startsWith("turn 0 "))).toBe(false);
+    expect(turns[0]!.role).toBe("user");
+    expect(turns.reduce((n, t) => n + t.content.length, 0)).toBeLessThan(LOCAL_HISTORY_CHARS + 1_000);
   });
 });
 
