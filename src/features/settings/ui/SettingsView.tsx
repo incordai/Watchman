@@ -365,6 +365,9 @@ import { loadSoundsEnabled, playCue, saveSoundsEnabled } from "../model/sounds";
 import { GuardsPage } from "../../memory/ui/GuardsPage";
 import { RulesPage } from "../../memory/ui/RulesPage";
 import { VoicePage } from "../../voice/ui/VoicePage";
+import { NotificationVoiceSetting, useNotificationVoice } from "../../voice/ui/NotificationVoiceSetting";
+import { PetPicker } from "./PetPicker";
+import { saveNotifySpeak } from "../../voice/model/voicePreferences";
 import { ProfilePage } from "../../profile/ui/ProfilePage";
 import { PhonesPage } from "../../phones/ui/PhonesPage";
 import { TeamSettingsPage } from "../../team/ui/TeamSettingsPage";
@@ -800,6 +803,27 @@ function GeneralPage({
   const [quickComposerError, setQuickComposerError] = useState<string | null>(
     null,
   );
+  const notificationVoice = useNotificationVoice();
+  // Whether Watchman starts with the computer (src-tauri/src/autostart.rs); null until read.
+  const [autostart, setAutostart] = useState<boolean | null>(null);
+  const [autostartError, setAutostartError] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    invoke<boolean>("autostart_enabled").then(
+      (on) => live && setAutostart(on),
+      (error: unknown) => live && setAutostartError(String(error)),
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+  const onAutostart = (next: boolean) => {
+    setAutostartError(null);
+    invoke("autostart_set", { on: next }).then(
+      () => setAutostart(next),
+      (error: unknown) => setAutostartError(String(error)),
+    );
+  };
 
   // The user may flip the switch in System Settings and come back: re-read
   // the OS state whenever the window regains focus while the toggle is on.
@@ -897,6 +921,24 @@ function GeneralPage({
             onChange={onNotificationsEnabled}
           />
         </Row>
+        <Row
+          id="spoken-notifications"
+          label="Spoken notifications"
+          description="Say notifications out loud in their own voice: an agent finishing in another session, a question, an approval request, a decision, a proxy reply, inbox and PR activity, a reminder, an update. Only the main line is said. While a voice is in use (hands-free, or a reply being read), only the ping plays."
+        >
+          <Toggle
+            label="Spoken notifications"
+            on={notificationVoice.notifySpeak}
+            onChange={saveNotifySpeak}
+          />
+        </Row>
+        <Row
+          id="notification-voice"
+          label="Notification voice"
+          description="Who says notifications: the Incord engine's own voice or this computer's, apart from the one that reads replies."
+        >
+          <NotificationVoiceSetting />
+        </Row>
       </Group>
 
       <Group
@@ -963,6 +1005,21 @@ function GeneralPage({
             label="Working agents"
             on={liveAgentsEnabled}
             onChange={onLiveAgentsEnabled}
+          />
+        </Row>
+        <Row
+          id="autostart"
+          label="Start with your computer"
+          description={
+            autostartError ??
+            "Open Watchman quietly when you sign in to this computer, so agents, reminders and your phone's link are back after a restart."
+          }
+        >
+          <Toggle
+            label="Start with your computer"
+            on={autostart === true}
+            disabled={autostart === null}
+            onChange={onAutostart}
           />
         </Row>
         {IS_WIN && (
@@ -2191,6 +2248,13 @@ function AppearancePage({ appearance }: { appearance: AppearanceSettings }) {
             value={appearance.accentColor}
             onChange={appearance.onAccentColor}
           />
+        </Row>
+        <Row
+          id="pet"
+          label="Pet"
+          description="Runs along the chat box while an agent works, keeps you company on breaks and helps with the code puzzle. More pets are on the way."
+        >
+          <PetPicker />
         </Row>
       </Group>
 

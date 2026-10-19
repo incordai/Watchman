@@ -1,25 +1,21 @@
 import { describe, expect, it, vi } from "vitest";
 import { firstSentences, speakableText } from "./speakable";
-import { SPOKEN_WORD_LIMIT, spokenApproval, spokenCard, spokenReply } from "./spokenReply";
+import { NOTIFICATION_WORD_LIMIT, SPOKEN_WORD_LIMIT, spokenApproval, spokenCard, spokenReply } from "./spokenReply";
 
 describe("spokenCard", () => {
-  it("says the card's title and the proxy's note, and where to answer", () => {
-    expect(
-      spokenCard({
-        title: "Merge `mc/fix` into main",
-        detail: "3 files changed",
-        proxyNote: "Both worktrees touched `src/app.ts`.",
-        pinRequired: false,
-      }),
-    ).toBe(
-      "Incord needs your decision: Merge mc/fix into main. Both worktrees touched src/app.ts. Approve or dismiss it on screen.",
-    );
+  it("says only the card's title", () => {
+    expect(spokenCard({ title: "Merge `mc/fix` into main" })).toBe("Merge mc/fix into main.");
   });
 
-  it("says a PIN card is answered in the console", () => {
-    expect(
-      spokenCard({ title: "Delete memory", detail: "", proxyNote: "", pinRequired: true }),
-    ).toBe("Incord needs your decision: Delete memory. It needs your PIN: answer it in the Incord console.");
+  it("says only the first sentence of a long title, cut short", () => {
+    const title = `Approve the change. ${"The proxy explains at length why. ".repeat(5)}`;
+    expect(spokenCard({ title })).toBe("Approve the change.");
+    const words = Array.from({ length: 30 }, (_, i) => `word${i}`).join(" ");
+    expect(spokenCard({ title: words }).split(" ")).toHaveLength(NOTIFICATION_WORD_LIMIT);
+  });
+
+  it("calls a card without a title a decision notification", () => {
+    expect(spokenCard({ title: "  " })).toBe("You have a decision notification.");
   });
 });
 
@@ -93,18 +89,19 @@ describe("spokenReply", () => {
 });
 
 describe("spokenApproval", () => {
-  it("says exactly what is asked, path and all, and where to answer", () => {
+  it("says what is asked, path and all, and nothing more", () => {
     expect(spokenApproval("Claude", { title: "Run `rm -rf /tmp/build/out.log`" })).toBe(
-      "Claude is asking to: Run rm -rf /tmp/build/out.log. Approve or deny it on screen.",
+      "Claude is asking to: Run rm -rf /tmp/build/out.log.",
     );
   });
 
-  it("says when the proxy passed the request back, and why", () => {
-    expect(
-      spokenApproval("Claude", { title: "Run `npm publish`" }, { why: "**Publishing** is outside its rules." }),
-    ).toBe(
-      "The proxy passed this one to you. Publishing is outside its rules. Claude is asking to: Run npm publish. Approve or deny it on screen.",
-    );
+  it("says only the main line when the proxy passed the request back", () => {
+    expect(spokenApproval("Claude", { title: "Run `npm publish`" }, true)).toBe("Claude is asking to: Run npm publish.");
+  });
+
+  it("calls a request without a title a proxy notification when the proxy passed it back", () => {
+    expect(spokenApproval("Claude", { title: "" }, true)).toBe("You have a proxy notification.");
+    expect(spokenApproval("Claude", { title: "" })).toBe("You have an approval request from Claude.");
   });
 
   it("names the file a write would change", () => {
@@ -113,6 +110,6 @@ describe("spokenApproval", () => {
         title: "Write file",
         preview: { kind: "write", path: "src/config.ts" },
       }),
-    ).toBe("Codex is asking to: Write file, on src/config.ts. Approve or deny it on screen.");
+    ).toBe("Codex is asking to: Write file, on src/config.ts.");
   });
 });

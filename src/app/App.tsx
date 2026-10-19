@@ -1642,11 +1642,12 @@ function Workspace({
           if (!session || session.worktreeRemoved) return;
           respondHarnessApproval(session.harness, sessionId, requestId, decision);
         },
-        // The proxy handed the request back: now it is the owner's to hear.
-        onOwnerDecides: (sessionId, event, why) => {
+        // The proxy handed the request back: now it is the owner's to hear,
+        // in whichever session it is.
+        onOwnerDecides: (sessionId, event) => {
           const session = sessionsRef.current.find((s) => s.id === sessionId);
-          if (!session || sessionId !== activeSessionIdRef.current) return;
-          void readApprovalAloud(session.harness, event, { why }).catch(() => undefined);
+          if (!session) return;
+          void readApprovalAloud(session.harness, event, true).catch(() => undefined);
         },
       }),
     [],

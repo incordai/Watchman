@@ -138,10 +138,11 @@ function clearWindowMs(speed: number): number {
 }
 
 describe("the jump game at Kai's size", () => {
-  it("draws Kai far bigger than the old 16 px mascot, and jumps him in proportion", () => {
-    expect(RUNNER_SIZE).toBeGreaterThanOrEqual(36);
-    // About 2.75 of his heights, as the old mascot's 44 px was of its 16.
-    expect(GAME_JUMP_PEAK / RUNNER_SIZE).toBeCloseTo(44.4 / 16, 1);
+  it("draws Kai far bigger than the old 16 px mascot, and jumps him lower in proportion", () => {
+    expect(RUNNER_SIZE).toBeGreaterThanOrEqual(43);
+    // About 1.5 of his heights, where the old mascot's 44 px was 2.75 of its 16:
+    // a jump in proportion climbed far above the box.
+    expect(GAME_JUMP_PEAK / RUNNER_SIZE).toBeCloseTo(1.5, 1);
   });
 
   it("leaves as long a moment to jump a cactus as the old 16 px mascot had", () => {

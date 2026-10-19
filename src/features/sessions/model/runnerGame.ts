@@ -13,19 +13,24 @@ import { mascotPath } from "../../projects/model/projectMascots";
 import {
   COIN_SIZE,
   RUNNER_HALF,
+  LIFT_SCALE,
   RUNNER_HIT_INSET,
-  RUNNER_SCALE,
   RUNNER_SIZE,
 } from "./composerRunner";
 
 /**
- * px/s² pulling the mascot back to the ledge, and its take-off speed. Both
- * grow with Kai's size (`RUNNER_SCALE`), so a jump still lasts about 0.44 s
- * and still peaks about 2.75 times his height; the bugs come at the same
- * speeds, so the moment to jump is as wide as it was.
+ * A jump's pace against the 16 px mascot's: below 1 it rises and falls more
+ * slowly to the same height, so the lower jump still leaves as long a moment
+ * to clear a cactus.
  */
-export const GAME_GRAVITY = 1800 * RUNNER_SCALE;
-export const GAME_JUMP_SPEED = 400 * RUNNER_SCALE;
+const JUMP_PACE = 0.85;
+/**
+ * px/s² pulling the mascot back to the ledge, and its take-off speed. Both
+ * grow by `LIFT_SCALE`, so a jump peaks about 1.5 times Kai's height, and
+ * `JUMP_PACE` stretches it to about 0.52 s; the bugs come at the same speeds.
+ */
+export const GAME_GRAVITY = 1800 * LIFT_SCALE * JUMP_PACE ** 2;
+export const GAME_JUMP_SPEED = 400 * LIFT_SCALE * JUMP_PACE;
 /** How high a jump takes the mascot's feet, in px. */
 export const GAME_JUMP_PEAK = (GAME_JUMP_SPEED * GAME_JUMP_SPEED) / (2 * GAME_GRAVITY);
 /** How fast the bugs come at the start, the most they reach, and how fast they get there (px/s per second played). */
@@ -40,7 +45,7 @@ const FIRST_GAP_SHARE = 0.6;
 /** How often a coin hangs over a bug, worth the jump anyway. */
 const COIN_CHANCE = 0.35;
 /** A coin's centre above the ledge: over Kai's head, so only a jump takes it. */
-export const GAME_COIN_HEIGHT = 34 * RUNNER_SCALE;
+export const GAME_COIN_HEIGHT = 34 * LIFT_SCALE;
 export const COIN_POINTS = 25;
 /** One point for each this many px run. */
 const PX_PER_POINT = 10;

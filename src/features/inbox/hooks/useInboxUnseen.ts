@@ -56,7 +56,9 @@ import {
   inboxNotificationProject,
   rememberNotificationProjects,
 } from "../../notifications/model/notificationProjects";
+import { readNotificationAloud } from "../../voice/model/notificationSpeech";
 import {
+  allowsProjectNotification,
   allowsProjectNotificationIndicator,
   loadNotificationPreferences,
   subscribeNotificationPreferences,
@@ -247,10 +249,18 @@ export function useInboxActivity(
         const visibleKeys = new Set(visible.map(inboxItemKey));
         // The whole batch is observed even when every cue is suppressed. At most
         // one eligible project chimes; muted projects cannot consume that slot.
-        for (const item of changed) {
-          if (selfAuthoredKeys.has(inboxItemKey(item))) continue;
-          if (!visibleKeys.has(inboxItemKey(item))) continue;
+        const eligible = changed.filter(
+          (item) => !selfAuthoredKeys.has(inboxItemKey(item)) && visibleKeys.has(inboxItemKey(item)),
+        );
+        for (const item of eligible) {
           if (playCue("inboxUnseen", inboxNotificationSubject(item))) break;
+        }
+        // The same one item said aloud, when spoken notifications are on: its title only.
+        const spoken = eligible.find((item) => allowsProjectNotification(inboxNotificationSubject(item)));
+        if (spoken) {
+          void readNotificationAloud("inbox", spoken.title, `inbox:${inboxItemKey(spoken)}:${spoken.updatedAt}`).catch(
+            () => undefined,
+          );
         }
         const entries = seenEntries(visible);
         entriesRef.current = entries;

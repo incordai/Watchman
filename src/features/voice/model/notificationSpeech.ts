@@ -1,0 +1,73 @@
+import { isSpeaking, speak } from "./speech";
+import { spokenCard, spokenNotification, type SpokenNotificationKind } from "./spokenReply";
+import { loadVoicePreferences } from "./voicePreferences";
+
+/*
+ * Notifications said aloud, in their own voice (Settings › General › Alerts).
+ * Kept apart from readAloud.ts, which reads replies through the agents'
+ * harnesses, so the notification and sound modules that call this stay light.
+ */
+
+/**
+ * The voice mode (VoiceMode.tsx) is open: replies are spoken whether or not
+ * the owner turned reading aloud on in Settings (readAloud.ts), and
+ * notifications are not. Set by voice/ui/VoiceButton.tsx.
+ */
+let voiceModeOpen = false;
+export function setVoiceModeOpen(open: boolean) {
+  voiceModeOpen = open;
+}
+export const isVoiceModeOpen = () => voiceModeOpen;
+
+/**
+ * Says a notification's words in the notifications' own voice, when the
+ * owner turned spoken notifications on. Never while a voice is in use
+ * (hands-free open, or anything being said): it would talk over it, and the
+ * notification's ping (notifications.ts, sounds.ts) still plays beside this.
+ */
+export function speakNotification(words: string): Promise<void> {
+  const prefs = loadVoicePreferences();
+  if (!prefs.notifySpeak || voiceModeOpen || isSpeaking()) return Promise.resolve();
+  return speak(words, {
+    voiceName: prefs.notifySpeechVoice || undefined,
+    lang: prefs.language || undefined,
+    source: prefs.notifySource,
+    engineVoice: prefs.notifyEngineVoice,
+  });
+}
+
+/** Notifications already said, by key, so a re-render or a re-fetch does not say one twice. */
+const spokenKeys = new Set<string>();
+
+/**
+ * Says a notification's main line (`line`; its kind's name when empty), once
+ * per `key`. The callers, one per kind of notification, check the project's
+ * notification rules first:
+ *   finished, question, approval in another session — notifications/model/notifications.ts `speakSession`
+ *   proxy replies — notifications/ui/IncordCardToasts.tsx
+ *   inbox activity — inbox/hooks/useInboxUnseen.ts
+ *   a linked PR or issue's activity, an update — settings/model/sounds.ts
+ *   reminders — notifications/hooks/useSessionReminders.ts
+ * Decision cards come through `readCardAloud` below, and approvals in the
+ * open session through readAloud.ts `readApprovalAloud`.
+ */
+export async function readNotificationAloud(
+  kind: SpokenNotificationKind,
+  line: string,
+  key: string,
+): Promise<void> {
+  if (spokenKeys.has(key)) return;
+  spokenKeys.add(key);
+  await speakNotification(spokenNotification(kind, line));
+}
+
+/**
+ * Says an Incord decision card's title once. Called by
+ * notifications/ui/IncordCardToasts.tsx for the card in front.
+ */
+export async function readCardAloud(card: { token: string; title: string }): Promise<void> {
+  const key = `card:${card.token}`;
+  if (spokenKeys.has(key)) return;
+  spokenKeys.add(key);
+  await speakNotification(spokenCard(card));
+}

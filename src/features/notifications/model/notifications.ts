@@ -6,6 +6,8 @@ import {
   type NotificationSubject,
 } from "./notificationPreferences";
 import { knownNotificationProject } from "./notificationProjects";
+import { readNotificationAloud } from "../../voice/model/notificationSpeech";
+import { usesProxyReview } from "../../memory/model/proxyReview";
 
 const KEY = "watchman.notifications";
 
@@ -273,6 +275,7 @@ async function announceSession(
     category: finished ? "agentFinished" : "agentInput",
     occurredAt,
   };
+  speakSession(session, event, sessionVisible, subject);
   const sent = await notifyProjectSession(
     session,
     event,
@@ -280,6 +283,42 @@ async function announceSession(
     subject,
   );
   if (!sent) playCue(finished ? "turnFinished" : "inputRequested", subject);
+}
+
+/**
+ * Says a session's notification aloud when the owner turned that on
+ * (voice/model/readAloud.ts). The session on screen speaks for itself: its
+ * reply is read by `readReplyAloud` and its approvals by `readApprovalAloud`
+ * (both from App.tsx), so only its questions are said here. An approval the
+ * proxy reviews is said only if the proxy hands it back (App.tsx
+ * `onOwnerDecides`).
+ */
+function speakSession(
+  session: Session,
+  event: NotificationEvent,
+  sessionVisible: boolean,
+  subject: NotificationSubject,
+) {
+  if (!allowsProjectNotification(subject)) return;
+  if (sessionVisible && (event === "finished" || event.kind === "approval")) return;
+  if (event !== "finished" && event.kind === "approval" && usesProxyReview(session.harness, session.runtimeMode)) return;
+  const name = sessionDisplayTitle(session.title, session.harness);
+  if (event === "finished") {
+    void readNotificationAloud("finished", `${name} is done`, `finished:${session.id}:${subject.occurredAt}`);
+    return;
+  }
+  const key = `${event.kind}:${session.id}:${event.requestId}`;
+  if (event.kind === "question") {
+    const question = session.pendingQuestion?.requestId === event.requestId ? session.pendingQuestion : undefined;
+    const prompt = question?.title || question?.questions[0]?.prompt;
+    void readNotificationAloud("question", prompt ? `${name} asks: ${prompt}` : "", key);
+    return;
+  }
+  const pending = session.blocks.find(
+    (block) => block.approval?.requestId === event.requestId && !block.approval.decided,
+  );
+  const what = pending?.tool?.title || pending?.text;
+  void readNotificationAloud("approval", what ? `${name} needs approval to: ${what}` : "", key);
 }
 
 /** Notification ids for the Incord engine's cards and replies; a click focuses Watchman (`App.tsx`). */

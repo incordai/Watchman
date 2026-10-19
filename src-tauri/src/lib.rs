@@ -1,6 +1,7 @@
 use tauri::Manager;
 
 mod account_identity;
+mod autostart;
 mod automations;
 mod azure_devops;
 mod background_work;
@@ -364,6 +365,15 @@ pub fn run() {
                 for window in app.webview_windows().values() {
                     let _ = window.hide();
                 }
+            } else if autostart::launched_at_login() {
+                // Started with the computer (autostart.rs): open quietly, to the
+                // tray on Windows (tray.rs reopens it), minimized elsewhere.
+                if let Some(window) = app.get_webview_window("main") {
+                    #[cfg(target_os = "windows")]
+                    let _ = window.hide();
+                    #[cfg(not(target_os = "windows"))]
+                    let _ = window.minimize();
+                }
             }
             Ok(())
         })
@@ -371,6 +381,8 @@ pub fn run() {
             menu::dispatch(app, event.id().as_ref());
         })
         .invoke_handler(tauri::generate_handler![
+            autostart::autostart_enabled,
+            autostart::autostart_set,
             control::control_enable,
             control::control_disable,
             control::control_reply,

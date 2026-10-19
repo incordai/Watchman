@@ -873,8 +873,10 @@ describe("settings search", () => {
     expect(
       options().map((item) => item.querySelector("span")!.textContent),
     ).toEqual([
+      "Notification voice",
       "Notifications",
       "Project notifications",
+      "Spoken notifications",
       "Claude Code hooks",
       "General",
       "Inbox",

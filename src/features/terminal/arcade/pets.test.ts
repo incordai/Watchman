@@ -1,0 +1,51 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { PETS, PET_CHANGE_EVENT, loadPet, petSheetStyle, savePet, subscribePet } from "./pets";
+
+let kept: Map<string, string>;
+const events = new EventTarget();
+
+beforeEach(() => {
+  kept = new Map();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => kept.get(key) ?? null,
+    setItem: (key: string, value: string) => void kept.set(key, value),
+  });
+  vi.stubGlobal("window", events);
+});
+afterEach(() => vi.unstubAllGlobals());
+
+describe("pets", () => {
+  it("starts with Kai, and falls back to him when the stored pet is gone", () => {
+    expect(loadPet().id).toBe("kai");
+    kept.set("watchman.pet", "retired-pet");
+    expect(loadPet().id).toBe("kai");
+  });
+
+  it("keeps a picked pet and tells the screens drawing it", () => {
+    const heard = vi.fn();
+    const off = subscribePet(heard);
+    savePet("kai");
+    off();
+    expect(kept.get("watchman.pet")).toBe("kai");
+    expect(heard).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores a pet that is not on the list", () => {
+    const heard = vi.fn();
+    events.addEventListener(PET_CHANGE_EVENT, heard);
+    savePet("ghost");
+    events.removeEventListener(PET_CHANGE_EVENT, heard);
+    expect(kept.has("watchman.pet")).toBe(false);
+    expect(heard).not.toHaveBeenCalled();
+  });
+
+  it("draws each pet from its own sheet, which ships with the app", () => {
+    for (const pet of PETS) {
+      expect(petSheetStyle(pet).backgroundImage).toBe(`url(${pet.sheetUrl})`);
+      const file = pet.sheetUrl.replace(/^.*\/sprites\//, "sprites/");
+      expect(existsSync(join(process.cwd(), "public", file))).toBe(true);
+    }
+  });
+});

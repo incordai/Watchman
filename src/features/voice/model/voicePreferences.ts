@@ -1,7 +1,7 @@
 /*
  * The owner's voice choices, kept on this machine: which language to expect,
  * whether a last spoken "send" sends the message, and whether replies are
- * read aloud, in which voice.
+ * read aloud, in which voice, and whether notifications are spoken, in theirs.
  */
 
 const LANGUAGE_KEY = "watchman.voice.language";
@@ -11,6 +11,10 @@ const READ_ALOUD_KEY = "watchman.voice.readAloud";
 const SPEECH_VOICE_KEY = "watchman.voice.speechVoice";
 const VOICE_SOURCE_KEY = "watchman.voice.source";
 const ENGINE_VOICE_KEY = "watchman.voice.engineVoice";
+const NOTIFY_SPEAK_KEY = "watchman.voice.notify";
+const NOTIFY_SOURCE_KEY = "watchman.voice.notifySource";
+const NOTIFY_ENGINE_VOICE_KEY = "watchman.voice.notifyEngineVoice";
+const NOTIFY_SPEECH_VOICE_KEY = "watchman.voice.notifySpeechVoice";
 
 /** Who speaks replies: the Incord engine's voice, or this computer's own. */
 export type VoiceSource = "engine" | "system";
@@ -29,7 +33,7 @@ export interface VoicePreferences {
   spokenSend: boolean;
   /** Hands-free: how long a pause sends the message. */
   autoSendMs: number;
-  /** Speak the open session's replies and approval requests. Off by default. */
+  /** Speak the open session's replies. Off by default. */
   readAloud: boolean;
   /** A system voice by name, or "" for the system's default. */
   speechVoice: string;
@@ -37,6 +41,15 @@ export interface VoicePreferences {
   voiceSource: VoiceSource;
   /** An engine voice (engineSpeech.ts `fetchEngineVoices`), or "" for the engine's default. */
   engineVoice: string;
+  /**
+   * Say approval requests and decision cards aloud (readAloud.ts). Until the
+   * owner sets it, it follows `readAloud`, which used to cover them.
+   */
+  notifySpeak: boolean;
+  /** Notifications' own speaker and voices, apart from the replies'. */
+  notifySource: VoiceSource;
+  notifyEngineVoice: string;
+  notifySpeechVoice: string;
 }
 
 function read(key: string): string | null {
@@ -57,16 +70,22 @@ function write(key: string, value: string) {
 }
 
 export function loadVoicePreferences(): VoicePreferences {
+  const readAloud = read(READ_ALOUD_KEY) === "true";
+  const notifySpeak = read(NOTIFY_SPEAK_KEY);
   return {
     language: read(LANGUAGE_KEY) ?? "",
     spokenSend: read(SPOKEN_SEND_KEY) !== "false",
     autoSendMs: AUTO_SEND_CHOICES.some((c) => c.value === read(AUTO_SEND_KEY))
       ? Number(read(AUTO_SEND_KEY))
       : 2000,
-    readAloud: read(READ_ALOUD_KEY) === "true",
+    readAloud,
     speechVoice: read(SPEECH_VOICE_KEY) ?? "",
     voiceSource: read(VOICE_SOURCE_KEY) === "system" ? "system" : "engine",
     engineVoice: read(ENGINE_VOICE_KEY) ?? "",
+    notifySpeak: notifySpeak == null ? readAloud : notifySpeak === "true",
+    notifySource: read(NOTIFY_SOURCE_KEY) === "system" ? "system" : "engine",
+    notifyEngineVoice: read(NOTIFY_ENGINE_VOICE_KEY) ?? "",
+    notifySpeechVoice: read(NOTIFY_SPEECH_VOICE_KEY) ?? "",
   };
 }
 
@@ -77,6 +96,10 @@ export const saveReadAloud = (on: boolean) => write(READ_ALOUD_KEY, String(on));
 export const saveSpeechVoice = (name: string) => write(SPEECH_VOICE_KEY, name);
 export const saveVoiceSource = (source: VoiceSource) => write(VOICE_SOURCE_KEY, source);
 export const saveEngineVoice = (name: string) => write(ENGINE_VOICE_KEY, name);
+export const saveNotifySpeak = (on: boolean) => write(NOTIFY_SPEAK_KEY, String(on));
+export const saveNotifySource = (source: VoiceSource) => write(NOTIFY_SOURCE_KEY, source);
+export const saveNotifyEngineVoice = (name: string) => write(NOTIFY_ENGINE_VOICE_KEY, name);
+export const saveNotifySpeechVoice = (name: string) => write(NOTIFY_SPEECH_VOICE_KEY, name);
 
 /** The language the model is told: the owner's choice, else the system's. */
 export const dictationLanguage = () =>

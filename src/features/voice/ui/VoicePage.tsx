@@ -91,7 +91,7 @@ export function VoicePage() {
 
       <Card
         title="Replies"
-        description="Hear the open conversation's replies and approval requests. Long replies are summarized; code and paths are left on screen."
+        description="Hear the open conversation's replies. Long replies are summarized; code and paths are left on screen. Approval requests and decisions have their own voice, under Settings › General › Spoken notifications."
       >
         <SettingRow
           label="Read replies aloud"
@@ -176,8 +176,11 @@ export function VoicePage() {
   );
 }
 
-/** The Incord engine's voices; none while it has no speech model or cannot be reached. */
-function useEngineVoices(): string[] {
+/**
+ * The Incord engine's voices; none while it has no speech model or cannot be
+ * reached. Also used by NotificationVoiceSetting.tsx.
+ */
+export function useEngineVoices(): string[] {
   const [voices, setVoices] = useState<string[]>([]);
   useEffect(() => {
     let live = true;
@@ -192,8 +195,8 @@ function useEngineVoices(): string[] {
   return voices;
 }
 
-/** The system's voices, which some systems only list after a moment. */
-function useSpeechVoices(): string[] {
+/** The system's voices, which some systems only list after a moment. Also used by NotificationVoiceSetting.tsx. */
+export function useSpeechVoices(): string[] {
   const [voices, setVoices] = useState<string[]>(speechVoices);
   useEffect(() => {
     if (!speechAvailable()) return;

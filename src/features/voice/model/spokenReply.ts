@@ -1,5 +1,5 @@
 import type { ToolPreview } from "../../sessions/model/session";
-import { firstSentences, speakableText, wordCount } from "./speakable";
+import { firstSentences, sentences, speakableText, wordCount } from "./speakable";
 
 /** Past this many words a reply is summarized before it is spoken. */
 export const SPOKEN_WORD_LIMIT = 60;
@@ -42,42 +42,71 @@ export async function spokenReply(
   return firstSentences(clean, SPOKEN_WORD_LIMIT);
 }
 
+/** A notification is heard by its main line only, at most this many words; the rest is on screen. */
+export const NOTIFICATION_WORD_LIMIT = 16;
+
+/** The first sentence of `text`, spoken-clean with paths whole, cut to `NOTIFICATION_WORD_LIMIT` words, without its full stop. */
+function mainLine(text: string): string {
+  const first = sentences(speakableText(text, { keepPaths: true }))[0] ?? "";
+  const words = first.split(/\s+/).filter(Boolean);
+  const line = words.slice(0, NOTIFICATION_WORD_LIMIT).join(" ");
+  return line.replace(/[.!?:;,]$/, "");
+}
+
 /**
- * An approval is never summarized: it is built from the request itself, with
- * paths whole, so what is heard is exactly what is being asked for. It is
- * answered on screen, not by voice: a spoken "allow" would be sent as a
- * message, not as the approval.
+ * An approval request as a notification: its main line, never the proxy's
+ * reasoning or a summary. It is answered on screen, not by voice: a spoken
+ * "allow" would be sent as a message, not as the approval.
  */
 export function spokenApproval(
   agent: string,
   request: { title: string; preview?: ToolPreview },
-  /** Set when the memory proxy handed the request back: its reason, if it gave one. */
-  proxy?: { why?: string },
+  /** The memory proxy handed the request back to the owner. */
+  fromProxy = false,
 ): string {
-  const what = speakableText(request.title, { keepPaths: true }).replace(/[.!?]$/, "");
+  const what = mainLine(request.title);
+  if (!what) return fromProxy ? "You have a proxy notification." : `You have an approval request from ${agent}.`;
   const file = request.preview?.path ?? request.preview?.fileName;
   const on = file && !what.includes(file) ? `, on ${file}` : "";
-  const ask = `${agent} is asking to: ${what}${on}. Approve or deny it on screen.`;
-  if (!proxy) return ask;
-  const why = proxy.why ? firstSentences(speakableText(proxy.why, { keepPaths: true }), 30) : "";
-  return `The proxy passed this one to you.${why ? ` ${why}` : ""} ${ask}`;
+  return `${agent} is asking to: ${what}${on}.`;
+}
+
+/** Every kind of notification Watchman can say (readAloud.ts `readNotificationAloud`). */
+export type SpokenNotificationKind =
+  | "approval"
+  | "question"
+  | "finished"
+  | "decision"
+  | "proxy"
+  | "inbox"
+  | "activity"
+  | "update"
+  | "reminder";
+
+/** What a notification without a main line is called. */
+const UNTITLED: Record<SpokenNotificationKind, string> = {
+  approval: "You have an approval request.",
+  question: "You have a question notification.",
+  finished: "An agent has finished.",
+  decision: "You have a decision notification.",
+  proxy: "You have a proxy notification.",
+  inbox: "You have an inbox notification.",
+  activity: "You have an activity notification.",
+  update: "A Watchman update is available.",
+  reminder: "You have a reminder.",
+};
+
+/** A notification's main line, as heard; its kind's name when it has none. */
+export function spokenNotification(kind: SpokenNotificationKind, line = ""): string {
+  const main = mainLine(line);
+  return main ? `${main}.` : UNTITLED[kind];
 }
 
 /**
  * A decision card from Incord (the proxy's escalation, a guard confirmation,
- * an auditor finding). Said from the card itself, never summarized by a model:
- * the proxy's note says why it is the owner's, the detail says what it is.
+ * an auditor finding) as a notification: its title, never its detail or the
+ * proxy's note.
  */
-export function spokenCard(card: {
-  title: string;
-  detail: string;
-  proxyNote: string;
-  pinRequired: boolean;
-}): string {
-  const title = speakableText(card.title, { keepPaths: true }).replace(/[.!?]$/, "");
-  const body = firstSentences(speakableText(card.proxyNote || card.detail, { keepPaths: true }), 40);
-  const answer = card.pinRequired
-    ? "It needs your PIN: answer it in the Incord console."
-    : "Approve or dismiss it on screen.";
-  return [`Incord needs your decision: ${title}.`, body, answer].filter(Boolean).join(" ");
+export function spokenCard(card: { title: string }): string {
+  return spokenNotification("decision", card.title);
 }

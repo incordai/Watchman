@@ -9,7 +9,7 @@ import { fetchPendingCards, type OwnerCard } from "../../memory/model/ownerConso
 import { cardKind, cardMove, expiresIn, pastDeadline, timeLeftShare } from "../../memory/model/decisionCards";
 import { fetchProxyConfig, proxyWatches, type ProxyConfig } from "../../memory/model/proxy";
 import { raisedByWatchman } from "../../memory/model/proxyReview";
-import { readCardAloud } from "../../voice/model/readAloud";
+import { readCardAloud, readNotificationAloud } from "../../voice/model/notificationSpeech";
 import { allowsProjectNotification, type NotificationSubject } from "../model/notificationPreferences";
 import { knownNotificationProject } from "../model/notificationProjects";
 import { useProjectNotificationPreferences } from "../hooks/useProjectNotificationPreferences";
@@ -108,6 +108,10 @@ export function IncordCardToasts() {
       };
       setReplies((current) => [...current.filter((r) => r.id !== reply.id), reply].slice(-REPLIES_SHOWN));
       void announceIncord(reply.id, { title: "Watchman", subtitle: reply.title, body: reply.body }, null);
+      // Its own title only; one without is "a proxy notification".
+      void readNotificationAloud("proxy", typeof note.title === "string" ? note.title : "", reply.id).catch(
+        () => undefined,
+      );
     });
     const timer = window.setInterval(load, BACKSTOP_MS);
     return () => {

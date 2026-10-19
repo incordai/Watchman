@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
+import { petSheetStyle, type Pet } from "../arcade/pets";
+import { usePet } from "./usePet";
 import {
   KAI_ANIMATIONS,
-  KAI_SHEET_STYLE,
   frameIndex,
   frameRect,
   kaiBackgroundPosition,
@@ -86,8 +87,11 @@ export function KaiSprite({
   size,
   className = "",
   decorative = false,
+  pet: shown,
 }: {
   animation: KaiAnimation;
+  /** This pet instead of the picked one: the picker's previews (`settings/ui/PetPicker.tsx`). */
+  pet?: Pet;
   /** Display height in CSS pixels; the width follows the frame's shape. */
   size: number;
   className?: string;
@@ -96,16 +100,20 @@ export function KaiSprite({
 }) {
   const still = useReducedMotion();
   const index = useFrame(animation, still);
+  // The pet the owner picked (Settings › Appearance › Pet); Kai by default.
+  const picked = usePet();
+  const pet = shown ?? picked;
 
   return (
     <span
       {...(decorative
         ? { "aria-hidden": true }
-        : { role: "img", "aria-label": `Kai, ${KAI_ANIMATIONS[animation].label}` })}
+        : { role: "img", "aria-label": `${pet.name}, ${KAI_ANIMATIONS[animation].label}` })}
       data-kai-animation={animation}
+      data-pet={pet.id}
       className={`inline-block shrink-0 ${className}`}
       style={{
-        ...KAI_SHEET_STYLE,
+        ...petSheetStyle(pet),
         width: kaiWidth(size),
         height: size,
         backgroundPosition: kaiBackgroundPosition(frameRect(animation, index)),

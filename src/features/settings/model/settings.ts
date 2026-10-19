@@ -275,6 +275,24 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     keywords: "notify alert toast permission reminder background",
   },
   {
+    id: "autostart",
+    section: "general",
+    label: "Start with your computer",
+    keywords: "autostart login startup boot launch open at login run on start",
+  },
+  {
+    id: "spoken-notifications",
+    section: "general",
+    label: "Spoken notifications",
+    keywords: "voice speak read aloud tts approval decision proxy notification",
+  },
+  {
+    id: "notification-voice",
+    section: "general",
+    label: "Notification voice",
+    keywords: "voice speaker tts text to speech engine system notification",
+  },
+  {
     id: "notes",
     section: "general",
     label: "Notes",
@@ -329,6 +347,12 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     section: "appearance",
     label: "Accent color",
     keywords: "highlight bubble send button tint",
+  },
+  {
+    id: "pet",
+    section: "appearance",
+    label: "Pet",
+    keywords: "mascot character sprite kai runner buddy companion",
   },
   {
     id: "hue",

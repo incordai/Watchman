@@ -1,23 +1,88 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const speak = vi.fn(async (_text: string, _options?: unknown) => undefined);
-vi.mock("./speech", () => ({ speak: (text: string, options?: unknown) => speak(text, options) }));
+const voice = { speaking: false };
+vi.mock("./speech", () => ({
+  speak: (text: string, options?: unknown) => speak(text, options),
+  isSpeaking: () => voice.speaking,
+}));
 const summarize = vi.fn(async (_input: { prompt: string }) => "I fixed the bug. Shall I deploy it?");
 vi.mock("../../../integrations/harness/core/registry", () => ({
   runHarnessTextPrompt: (input: { prompt: string }) => summarize(input),
 }));
 vi.mock("../../../integrations/harness/core/textHarness", () => ({ pickTextHarness: (h: string) => h }));
-const prefs = { readAloud: false, speechVoice: "", language: "", voiceSource: "engine", engineVoice: "" };
+const prefs = {
+  readAloud: false,
+  speechVoice: "",
+  language: "",
+  voiceSource: "engine",
+  engineVoice: "af_heart",
+  notifySpeak: true,
+  notifySource: "engine",
+  notifyEngineVoice: "bm_george",
+  notifySpeechVoice: "",
+};
 vi.mock("./voicePreferences", () => ({ loadVoicePreferences: () => prefs }));
 
-import { readReplyAloud, setVoiceModeOpen, subscribePreparing } from "./readAloud";
+import { readApprovalAloud, readReplyAloud, setVoiceModeOpen, subscribePreparing } from "./readAloud";
+import { readCardAloud, readNotificationAloud } from "./notificationSpeech";
 
 const LONG_REPLY = Array.from({ length: 40 }, (_, i) => `Step ${i} of the change went through cleanly.`).join(" ");
 
 afterEach(() => {
   setVoiceModeOpen(false);
+  voice.speaking = false;
+  prefs.notifySpeak = true;
   speak.mockClear();
   summarize.mockClear();
+});
+
+describe("spoken notifications", () => {
+  it("says an approval's main line in the notifications' own voice", async () => {
+    await readApprovalAloud("claude", { title: "Run `npm test`" });
+    expect(speak).toHaveBeenCalledWith(
+      "Claude Code is asking to: Run npm test.",
+      expect.objectContaining({ source: "engine", engineVoice: "bm_george" }),
+    );
+  });
+
+  it("stays quiet, leaving only the ping, while hands-free is open", async () => {
+    setVoiceModeOpen(true);
+    await readApprovalAloud("claude", { title: "Run `npm test`" }, true);
+    await readCardAloud({ token: "hands-free", title: "Merge mc/fix" });
+    expect(speak).not.toHaveBeenCalled();
+  });
+
+  it("never talks over something already being said", async () => {
+    voice.speaking = true;
+    await readCardAloud({ token: "busy", title: "Merge mc/fix" });
+    expect(speak).not.toHaveBeenCalled();
+  });
+
+  it("stays quiet when spoken notifications are off, even with replies read aloud", async () => {
+    prefs.notifySpeak = false;
+    prefs.readAloud = true;
+    await readCardAloud({ token: "off", title: "Merge mc/fix" });
+    prefs.readAloud = false;
+    expect(speak).not.toHaveBeenCalled();
+  });
+
+  it("says any kind's main line, or its kind's name when it has none, once per key", async () => {
+    await readNotificationAloud("proxy", "", "proxy:1");
+    await readNotificationAloud("proxy", "", "proxy:1");
+    await readNotificationAloud("reminder", "Reminder: Fix the sidebar", "reminder:1");
+    expect(speak.mock.calls.map((call) => call[0])).toEqual([
+      "You have a proxy notification.",
+      "Reminder: Fix the sidebar.",
+    ]);
+  });
+
+  it("says a card without a title as a decision notification, once", async () => {
+    await readCardAloud({ token: "untitled", title: "" });
+    await readCardAloud({ token: "untitled", title: "" });
+    expect(speak).toHaveBeenCalledTimes(1);
+    expect(speak.mock.calls[0]![0]).toBe("You have a decision notification.");
+  });
 });
 
 describe("readReplyAloud", () => {

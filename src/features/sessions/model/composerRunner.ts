@@ -14,9 +14,16 @@ import { kaiWidth, type KaiAnimation } from "../../terminal/arcade/spritePet";
  */
 const FIRST_SIZE = 16;
 /** Kai's frame height on the ledge, in CSS px, and its width (his frame is 192 × 208). */
-export const RUNNER_SIZE = 36;
+export const RUNNER_SIZE = 43;
 export const RUNNER_WIDTH = kaiWidth(RUNNER_SIZE);
 export const RUNNER_SCALE = RUNNER_SIZE / FIRST_SIZE;
+/**
+ * How heights above the rim scale: the jumps, the hop away and the coins Kai
+ * jumps for (here and in `runnerGame.ts`). About half his own scale, so they
+ * rise about 1.5 of his heights where the 16 px mascot's rose 2.75: at his
+ * full scale they climbed far above the box.
+ */
+export const LIFT_SCALE = RUNNER_SCALE * 0.55;
 /** Kai's feet stop 10 of his frame's 208 px above its bottom edge: drawn this much lower, they meet the rim. */
 export const RUNNER_FOOT = Math.round((10 * RUNNER_SIZE) / 208);
 /** Kai's hitbox is his sprite less this much on each side: the hair and the Watchwheel's tips are a graze. */
@@ -32,7 +39,7 @@ const JUMP_MIN = 28;
 
 export const COIN_SIZE = 12;
 /** Coin center above the rim — high enough that Kai jumps into it. */
-export const COIN_HOVER = 42 * RUNNER_SCALE;
+export const COIN_HOVER = 42 * LIFT_SCALE;
 export const COIN_WIDTH = 8;
 /** Longer than the chevron hop so the takeoff reads instead of twitching. */
 export const COIN_JUMP_LEAD = 34;
@@ -45,7 +52,7 @@ export const COLLECT_POP_MS = 280;
 export const COLLECT_POP_PX = 16;
 
 export const EXIT_MS = 560;
-export const EXIT_PEAK = 44 * RUNNER_SCALE;
+export const EXIT_PEAK = 44 * LIFT_SCALE;
 /** Deep enough that the whole of Kai drops out of sight behind the rim. */
 export const EXIT_SINK = 20 * RUNNER_SCALE;
 const EXIT_APEX = 0.38;

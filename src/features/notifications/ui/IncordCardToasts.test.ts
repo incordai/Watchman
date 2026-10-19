@@ -21,7 +21,10 @@ vi.mock("../model/notifications", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../model/notifications")>();
   return { ...actual, announceIncord: vi.fn(async (id: string) => void announced.push(id)) };
 });
-vi.mock("../../voice/model/readAloud", () => ({ readCardAloud: vi.fn(async () => undefined) }));
+vi.mock("../../voice/model/notificationSpeech", () => ({
+  readCardAloud: vi.fn(async () => undefined),
+  readNotificationAloud: vi.fn(async () => undefined),
+}));
 
 import { setDecisionFooterSlot } from "../model/decisionFooterSlot";
 import { IncordCardToasts } from "./IncordCardToasts";

@@ -5,6 +5,7 @@ import {
   type NotificationSubject,
 } from "../../notifications/model/notificationPreferences";
 import { inboxNotificationProject } from "../../notifications/model/notificationProjects";
+import { readNotificationAloud } from "../../voice/model/notificationSpeech";
 
 const KEY = "watchman.sounds";
 const ENABLED_AT_KEY = "watchman.soundsEnabledAt";
@@ -161,11 +162,17 @@ export function announceLinkedActivity(
   ]);
   if (announcedLinkedActivities.has(key)) return;
   announcedLinkedActivities.add(key);
-  playCue("linkedActivity", {
+  const subject: NotificationSubject = {
     projectId: inboxNotificationProject({ ...card, provider: "github" }).id,
     category: card.kind === "pr" ? "pullRequests" : "issues",
     occurredAt: card.updatedAt,
-  });
+  };
+  playCue("linkedActivity", subject);
+  if (allowsProjectNotification(subject)) {
+    void readNotificationAloud("activity", card.title ? `New activity on ${card.title}` : "", `activity:${key}`).catch(
+      () => undefined,
+    );
+  }
 }
 
 /** One cue per available version, including a later probe of the same build. */
@@ -177,6 +184,7 @@ export function announceUpdateAvailable(version: string | null) {
   if (announcedUpdate === version) return;
   announcedUpdate = version;
   playCue("updateAvailable");
+  void readNotificationAloud("update", `Watchman ${version} is available`, `update:${version}`).catch(() => undefined);
 }
 
 /** Test helper: forget which notification cues already fired and the audio context. */

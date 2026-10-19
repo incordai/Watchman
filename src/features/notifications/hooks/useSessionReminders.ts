@@ -8,9 +8,11 @@ import {
 } from "../model/notifications";
 import { loadSoundsEnabled, SOUNDS_CHANGE_EVENT } from "../../settings/model/sounds";
 import {
+  allowsProjectNotification,
   getProjectNotificationRule,
   subscribeNotificationPreferences,
 } from "../model/notificationPreferences";
+import { readNotificationAloud } from "../../voice/model/notificationSpeech";
 import {
   knownNotificationProject,
 } from "../model/notificationProjects";
@@ -24,6 +26,29 @@ import {
   type SessionReminder,
 } from "../../sessions/model/sessionReminders";
 
+/**
+ * Says each reminder that fired since the last list aloud, when spoken
+ * notifications are on: the Rust reminder service (reminders.rs) shows the
+ * banner and tells the window with `REMINDERS_CHANGED`, which lists again.
+ * The first list (`seen` null) only learns which had fired already. Returns
+ * the fired ones, as `seen` for the next list.
+ */
+function speakFired(items: readonly SessionReminder[], seen: Set<string> | null): Set<string> {
+  const fired = items.filter((item) => item.firedAt !== null);
+  const keys = new Set(fired.map((item) => `${item.sessionId}:${item.dueAt}`));
+  if (seen) {
+    for (const item of fired) {
+      if (seen.has(`${item.sessionId}:${item.dueAt}`)) continue;
+      const project = knownNotificationProject(item.cwd);
+      if (project && !allowsProjectNotification({ projectId: project.id, category: "reminders", occurredAt: item.firedAt ?? undefined })) continue;
+      void readNotificationAloud("reminder", item.title ? `Reminder: ${item.title}` : "", `reminder:${item.sessionId}:${item.dueAt}`).catch(
+        () => undefined,
+      );
+    }
+  }
+  return keys;
+}
+
 export function useSessionReminders(
   onOpenSession: (sessionId: string) => Promise<void>,
   ensureSaved: (sessionIds: readonly string[]) => Promise<void>,
@@ -34,6 +59,8 @@ export function useSessionReminders(
   const [error, setError] = useState<string | null>(null);
   const [, refreshPolicy] = useReducer((revision: number) => revision + 1, 0);
   const revision = useRef(0);
+  /** Reminders already fired when last listed; null until the first list, whose fired ones are old news. */
+  const firedSeen = useRef<Set<string> | null>(null);
   const configurationRevision = useRef(0);
   const configurationQueue = useRef<Promise<void>>(Promise.resolve());
   const remindersRef = useRef(reminders);
@@ -82,6 +109,7 @@ export function useSessionReminders(
     try {
       const items = await listReminders();
       if (request !== revision.current) return;
+      firedSeen.current = speakFired(items, firedSeen.current);
       remindersRef.current = items;
       setItems(items);
       setNow(Date.now());

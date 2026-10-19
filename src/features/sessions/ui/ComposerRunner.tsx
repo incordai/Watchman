@@ -59,12 +59,13 @@ import {
 } from "../model/runnerGame";
 import { counter, pixelTextSvg } from "../model/pixelText";
 import {
-  KAI_SHEET_STYLE,
   frameIndex,
   frameRect,
   kaiBackgroundPosition,
   type KaiAnimation,
 } from "../../terminal/arcade/spritePet";
+import { petSheetStyle } from "../../terminal/arcade/pets";
+import { usePet } from "../../terminal/ui/usePet";
 
 type Props = {
   boxRef: RefObject<HTMLElement | null>;
@@ -86,11 +87,11 @@ const GEOMETRY_SAMPLE_MS = 100;
 const BUG_COLORS = { beetle: "#e5484d", cactus: "#46a758" } as const;
 const bugSvg = (kind: keyof typeof BUG_COLORS, size: number) =>
   `<svg viewBox="0 0 8 8" width="${size}" height="${size}" shape-rendering="crispEdges" fill="${BUG_COLORS[kind]}" aria-hidden="true"><path d="${BUG_PATHS[kind]}"/></svg>`;
-/** The invisible strip above the ledge a tap jumps from while playing, as tall as Kai's jump; the score sits at its top. */
+/** The invisible strip above the ledge a tap jumps from while playing, as tall as Kai's jump. */
 const PLAY_STRIP = Math.ceil(GAME_JUMP_PEAK + RUNNER_SIZE) + 4;
 /** The invisible tap target around the running Kai, a little bigger than his sprite. */
 const MASCOT_TAP = RUNNER_SIZE + 12;
-/** The hint's height above the ledge: over Kai's head. */
+/** The hint's height above the ledge, and the score's while playing: over Kai's head, under the coins. */
 const HINT_LIFT = RUNNER_SIZE + 14;
 /** The hint, in the pixel font (`model/pixelText.ts`), and what it says to a screen reader. */
 const HINT_KEYS = "SPACE TO PLAY";
@@ -174,6 +175,7 @@ export function ComposerRunner({
   const tapRef = useRef<HTMLDivElement>(null);
   const hintRef = useRef<HTMLDivElement>(null);
   const hudRef = useRef<HTMLDivElement>(null);
+  const pet = usePet();
   const busyRef = useRef(busy);
   const enabledRef = useRef(enabled);
   const onExitedRef = useRef(onExited);
@@ -386,8 +388,8 @@ export function ComposerRunner({
         hud.innerHTML = pixelTextSvg(text);
       }
       hud.style.opacity = dim ? "0.3" : "";
-      // Top right of the play strip: above the coins and the jump, out of the way.
-      hud.style.transform = `translate3d(${Math.round(track.left + track.width - RUNNER_INSET)}px, ${Math.round(track.top - PLAY_STRIP)}px, 0) translateX(-100%)`;
+      // Where the hint was, over the ledge's right end: low by the box, clear of Kai and the bugs.
+      hud.style.transform = `translate3d(${Math.round(track.left + track.width - RUNNER_INSET)}px, ${Math.round(track.top - HINT_LIFT)}px, 0) translateX(-100%)`;
     };
 
     // A phone has no Space: the hint there says to tap the mascot.
@@ -839,8 +841,8 @@ export function ComposerRunner({
           clipPath: "inset(0 0 var(--runner-clip, 0px) 0)",
         }}
       >
-        {/* Kai; `showKai` above picks his animation and steps the frames. */}
-        <div ref={kaiRef} className="size-full" style={KAI_SHEET_STYLE} />
+        {/* The picked pet (Kai by default); `showKai` above picks the animation and steps the frames. */}
+        <div ref={kaiRef} className="size-full" style={petSheetStyle(pet)} />
       </div>
       <div ref={starsRef} aria-hidden className="absolute inset-0" />
     </div>,

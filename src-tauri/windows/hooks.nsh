@@ -76,6 +76,12 @@ FunctionEnd
 ; uninstalls first does, and Watchman runs `setup` again when it next opens.
 !macro NSIS_HOOK_PREUNINSTALL
   nsExec::ExecToLog '"$INSTDIR\watchman-cli.exe" path remove'
+  ; Starting with the computer (src-tauri/src/autostart.rs) ends with the app.
+  ; An update reinstalls through the uninstaller too, so only a real
+  ; uninstall ($UpdateMode unset) removes it: the owner's choice survives updates.
+  ${If} $UpdateMode <> 1
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Watchman"
+  ${EndIf}
 !ifdef WATCHMAN_ENGINE_FILE
   nsExec::ExecToLog 'schtasks /Change /TN "${WATCHMAN_ENGINE_TASK}" /DISABLE'
   Pop $0
