@@ -7,9 +7,10 @@
  * row per animation, its frames left to right, unused cells transparent.
  * Every row is drawn to loop seamlessly, so `frameAt` simply wraps.
  *
- * Read by `ui/KaiSprite.tsx`, which paints the frame `frameAt` names; the
- * strip (`ui/TerminalGridBackground.tsx`, via `ui/useKaiGameMood.ts`) and the code
- * puzzle's buddy (`ui/CodePuzzle.tsx`) choose the animation.
+ * Read by `ui/KaiSprite.tsx` (the break strip's "take a rest" button and the
+ * code puzzle's buddy) and by the composer's runner
+ * (`sessions/ui/ComposerRunner.tsx`, which picks the animation with
+ * `sessions/model/composerRunner.ts` `runnerAnimation`).
  */
 
 /** The sheet's grid: 8 columns by 9 rows of equal frames. */
@@ -84,4 +85,32 @@ export function frameRect(animation: KaiAnimation, index: number): SourceRect {
 /** The sheet rectangle to draw `elapsedMs` into `animation`, looping. */
 export function frameAt(animation: KaiAnimation, elapsedMs: number): SourceRect {
   return frameRect(animation, frameIndex(animation, elapsedMs));
+}
+
+/** Kai's display width at `height` CSS px tall, keeping his frame's shape. */
+export function kaiWidth(height: number): number {
+  return Math.round((height * KAI_ATLAS.frameWidth) / KAI_ATLAS.frameHeight);
+}
+
+/**
+ * The CSS that shows the sheet scaled so one frame fills the element's box;
+ * `kaiBackgroundPosition` then picks the frame. Shared by `ui/KaiSprite.tsx`
+ * and the composer's runner (`sessions/ui/ComposerRunner.tsx`), which steps
+ * the frames from its own animation loop.
+ */
+export const KAI_SHEET_STYLE = {
+  backgroundImage: `url(${KAI_SHEET_URL})`,
+  backgroundSize: `${KAI_ATLAS.columns * 100}% ${KAI_ATLAS.rows * 100}%`,
+  backgroundRepeat: "no-repeat",
+  imageRendering: "pixelated",
+} as const;
+
+/**
+ * The background position that shows `rect`. A percentage position lines the
+ * sheet's p% up with the box's p%, so column c of n sits at c / (n - 1).
+ */
+export function kaiBackgroundPosition({ sx, sy, sw, sh }: SourceRect): string {
+  const x = (sx / (sw * (KAI_ATLAS.columns - 1))) * 100;
+  const y = (sy / (sh * (KAI_ATLAS.rows - 1))) * 100;
+  return `${x}% ${y}%`;
 }

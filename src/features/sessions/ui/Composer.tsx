@@ -2587,7 +2587,6 @@ export function Composer({
         {runnerLive && runnerEnabled ? (
           <ComposerRunner
             boxRef={boxRef}
-            cwd={cwd}
             busy={busy}
             enabled={enabled}
             onExited={() => setRunnerLive(false)}

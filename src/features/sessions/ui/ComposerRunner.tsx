@@ -1,7 +1,6 @@
 import {
   useEffect,
   useLayoutEffect,
-  useMemo,
   useRef,
   type RefObject,
 } from "react";
@@ -26,10 +25,13 @@ import {
   nextCoinDelay,
   obstacleFromRects,
   pickCoinX,
+  RUNNER_FOOT,
   RUNNER_INSET,
   RUNNER_SIZE,
+  RUNNER_WIDTH,
   poseAt,
   recoilAlong,
+  runnerAnimation,
   scaleTrackX,
   stepAlong,
   runnerTrack,
@@ -39,10 +41,12 @@ import {
   stunStars,
   type Coin,
   type Obstacle,
+  type RunnerState,
   type RunnerTrack,
 } from "../model/composerRunner";
 import {
   BUG_PATHS,
+  GAME_JUMP_PEAK,
   canRestart,
   gameScore,
   jump,
@@ -54,19 +58,16 @@ import {
   type RunnerGame,
 } from "../model/runnerGame";
 import { counter, pixelTextSvg } from "../model/pixelText";
-import { projectKey, projectName } from "../../../shared/lib/paths";
 import {
-  loadTabGroupColors,
-  loadTabGroupCustomColors,
-  loadTabGroupMascots,
-  resolveTabGroupColor,
-  resolveTabGroupMascot,
-} from "../../workspace/model/tabGroups";
-import { ProjectMascot } from "../../projects/ui/ProjectMascot";
+  KAI_SHEET_STYLE,
+  frameIndex,
+  frameRect,
+  kaiBackgroundPosition,
+  type KaiAnimation,
+} from "../../terminal/arcade/spritePet";
 
 type Props = {
   boxRef: RefObject<HTMLElement | null>;
-  cwd: string;
   busy: boolean;
   enabled?: boolean;
   onExited: () => void;
@@ -85,12 +86,12 @@ const GEOMETRY_SAMPLE_MS = 100;
 const BUG_COLORS = { beetle: "#e5484d", cactus: "#46a758" } as const;
 const bugSvg = (kind: keyof typeof BUG_COLORS, size: number) =>
   `<svg viewBox="0 0 8 8" width="${size}" height="${size}" shape-rendering="crispEdges" fill="${BUG_COLORS[kind]}" aria-hidden="true"><path d="${BUG_PATHS[kind]}"/></svg>`;
-/** The invisible strip above the ledge a tap jumps from while playing; the score sits at its top. */
-const PLAY_STRIP = 64;
-/** The invisible tap target around the running mascot, bigger than its 16 px sprite. */
-const MASCOT_TAP = 40;
-/** The hint's height above the ledge: over the mascot's head. */
-const HINT_LIFT = 30;
+/** The invisible strip above the ledge a tap jumps from while playing, as tall as Kai's jump; the score sits at its top. */
+const PLAY_STRIP = Math.ceil(GAME_JUMP_PEAK + RUNNER_SIZE) + 4;
+/** The invisible tap target around the running Kai, a little bigger than his sprite. */
+const MASCOT_TAP = RUNNER_SIZE + 12;
+/** The hint's height above the ledge: over Kai's head. */
+const HINT_LIFT = RUNNER_SIZE + 14;
 /** The hint, in the pixel font (`model/pixelText.ts`), and what it says to a screen reader. */
 const HINT_KEYS = "SPACE TO PLAY";
 const HINT_TAP = "TAP TO PLAY";
@@ -146,22 +147,28 @@ export function keysForGame(target: EventTarget | null, box: HTMLElement, front:
 }
 
 /**
- * Project pixel mascot running the composer's top ledge while a turn is live.
- * Space (in an empty chat box) or a tap on the mascot turns the run into a
- * jump game (`model/runnerGame.ts`): Space or ↑ jumps, a tap above the box
- * jumps, Esc or typing a message ends it, and so does the turn ending. A hint
- * over the ledge says how to start. Rendered by `Composer.tsx` while a turn
- * runs and the runner is on (Settings, `loadComposerRunner`).
+ * Kai (`terminal/arcade/spritePet.ts`) running the composer's top ledge while
+ * a turn is live. Space (in an empty chat box) or a tap on him turns the run
+ * into a jump game (`model/runnerGame.ts`): Space or ↑ jumps, a tap above the
+ * box jumps, Esc or typing a message ends it, and so does the turn ending. A
+ * hint over the ledge says how to start. Rendered by `Composer.tsx` while a
+ * turn runs and the runner is on (Settings, `loadComposerRunner`).
+ *
+ * His animation follows the run (`runnerAnimation`): running either way,
+ * jumping in the air and on the hop away, sad when he bonks the chevron or
+ * crashes in the game, meditating when reduced motion keeps him still. The
+ * frames are stepped here, in the runner's own animation loop, so they stop
+ * with it; `ui/KaiSprite.tsx` is the same art as a self-driven component.
  */
 export function ComposerRunner({
   boxRef,
-  cwd,
   busy,
   enabled = true,
   onExited,
 }: Props) {
   const layerRef = useRef<HTMLDivElement>(null);
   const spriteRef = useRef<HTMLDivElement>(null);
+  const kaiRef = useRef<HTMLDivElement>(null);
   const coinsRef = useRef<HTMLDivElement>(null);
   const starsRef = useRef<HTMLDivElement>(null);
   const tapRef = useRef<HTMLDivElement>(null);
@@ -175,29 +182,16 @@ export function ComposerRunner({
   enabledRef.current = enabled;
   onExitedRef.current = onExited;
 
-  const project = projectName(cwd);
-  const key = projectKey(cwd);
-  const appearance = useMemo(() => {
-    return {
-      name: resolveTabGroupMascot(key, loadTabGroupMascots()),
-      color: resolveTabGroupColor(
-        key,
-        loadTabGroupColors(),
-        loadTabGroupCustomColors(),
-        project,
-      ),
-    };
-  }, [key, project]);
-
   useLayoutEffect(() => {
     const layer = layerRef.current;
     const sprite = spriteRef.current;
+    const kai = kaiRef.current;
     const coinLayer = coinsRef.current;
     const starLayer = starsRef.current;
     const tap = tapRef.current;
     const hint = hintRef.current;
     const hud = hudRef.current;
-    if (!layer || !sprite || !coinLayer || !starLayer || !tap || !hint || !hud) return;
+    if (!layer || !sprite || !kai || !coinLayer || !starLayer || !tap || !hint || !hud) return;
 
     let along = 0;
     let facing: 1 | -1 = 1;
@@ -210,7 +204,6 @@ export function ComposerRunner({
     let exiting = false;
     let exitAt = 0;
     let frozenX = 0;
-    let frozenFacing: 1 | -1 = 1;
     let finished = false;
     let stunning = false;
     let stunAt = 0;
@@ -246,25 +239,47 @@ export function ComposerRunner({
     };
     showLayer(false);
 
+    /** Where Kai's frame starts: centred on `x`, his feet (not the frame's empty bottom) on the rim. */
+    const spriteLeft = (boxLeft: number, x: number) => boxLeft + x - RUNNER_WIDTH / 2;
+    const spriteTop = (boxTop: number, y: number) => boxTop - RUNNER_SIZE - y + 1 + RUNNER_FOOT;
+
     const placeSprite = (
       boxLeft: number,
       boxTop: number,
       x: number,
       y: number,
-      facing: 1 | -1,
       shakeX = 0,
       shakeY = 0,
     ) => {
       sprite.style.setProperty(
         "--runner-x",
-        `${Math.round(boxLeft + x - RUNNER_SIZE / 2 + shakeX)}px`,
+        `${Math.round(spriteLeft(boxLeft, x) + shakeX)}px`,
       );
       sprite.style.setProperty(
         "--runner-y",
-        `${Math.round(boxTop - RUNNER_SIZE - y + 1 + shakeY)}px`,
+        `${Math.round(spriteTop(boxTop, y) + shakeY)}px`,
       );
-      sprite.style.setProperty("--runner-facing", String(facing));
       sprite.style.setProperty("--runner-clip", `${spriteClipBottom(y)}px`);
+    };
+
+    // Kai's frame: which animation, since when, and the position last drawn,
+    // so the element is only written when the frame changes.
+    let kaiAnimation: KaiAnimation | null = null;
+    let kaiSince = 0;
+    let kaiPosition = "";
+    /** Shows the frame of `state`'s animation for `now`; held on its first frame under reduced motion. */
+    const showKai = (state: RunnerState, now: number) => {
+      const animation = runnerAnimation(state);
+      if (animation !== kaiAnimation) {
+        kaiAnimation = animation;
+        kaiSince = now;
+        kai.dataset.kaiAnimation = animation;
+      }
+      const index = reduced ? 0 : frameIndex(animation, now - kaiSince);
+      const position = kaiBackgroundPosition(frameRect(animation, index));
+      if (position === kaiPosition) return;
+      kaiPosition = position;
+      kai.style.backgroundPosition = position;
     };
 
     const hideStars = () => {
@@ -280,8 +295,8 @@ export function ComposerRunner({
       shakeX = 0,
       shakeY = 0,
     ) => {
-      const spriteLeft = boxLeft + x - RUNNER_SIZE / 2 + shakeX;
-      const spriteTop = boxTop - RUNNER_SIZE - y + 1 + shakeY;
+      const left = spriteLeft(boxLeft, x) + shakeX;
+      const top = spriteTop(boxTop, y) + shakeY;
       const poses = stunStars(elapsed);
       for (let i = 0; i < starEls.length; i++) {
         const el = starEls[i];
@@ -292,11 +307,11 @@ export function ComposerRunner({
         }
         el.style.setProperty(
           "--star-x",
-          `${Math.round(spriteLeft + star.dx)}px`,
+          `${Math.round(left + star.dx)}px`,
         );
         el.style.setProperty(
           "--star-y",
-          `${Math.round(spriteTop + star.dy)}px`,
+          `${Math.round(top + star.dy)}px`,
         );
         el.style.opacity = String(star.opacity);
       }
@@ -477,8 +492,8 @@ export function ComposerRunner({
     window.addEventListener("keydown", onKey, true);
     setPlaying(false);
 
-    /** One frame of the game: the mascot stands at its spot and the bugs come to it. */
-    const playFrame = (current: RunnerGame, dt: number, track: RunnerTrack) => {
+    /** One frame of the game: Kai stands at his spot and the bugs come to him. */
+    const playFrame = (current: RunnerGame, dt: number, track: RunnerTrack, now: number) => {
       current.x = standX(track.width);
       const step = stepGame(current, dt, track.width);
       if (step.crashed) {
@@ -495,7 +510,9 @@ export function ComposerRunner({
         hideStars();
       }
       drawPieces(track, current);
-      placeSprite(track.left, track.top, current.x, current.y, 1, shake.x, shake.y);
+      placeSprite(track.left, track.top, current.x, current.y, shake.x, shake.y);
+      // Sad from the crash until a jump starts the next game.
+      showKai({ exiting: false, hurt: current.over, airborne: current.y > 0.5, facing: 1, still: false }, now);
       placeTap(track.left, track.top - PLAY_STRIP, track.width, PLAY_STRIP);
       // An arcade counter: "HI 00085 00051", or just the score before there is a best.
       // A finished game's score blinks until the next jump starts another.
@@ -581,7 +598,7 @@ export function ComposerRunner({
 
       if (game) {
         if (busyRef.current) {
-          playFrame(game, dt, track);
+          playFrame(game, dt, track, now);
           return;
         }
         // The turn is over: the game ends with it, and the mascot hops away as always.
@@ -606,9 +623,7 @@ export function ComposerRunner({
         hideTap();
         placeHint(null);
         endStun();
-        const current = poseAt(along, facing, track.width, null, []);
-        frozenX = current.x;
-        frozenFacing = current.facing;
+        frozenX = poseAt(along, facing, track.width, null, []).x;
         for (const coin of coins) {
           if (coin.collectedAt == null) coin.collectedAt = now;
         }
@@ -617,7 +632,8 @@ export function ComposerRunner({
       if (exiting) {
         const t = reduced ? 1 : Math.min(1, (now - exitAt) / EXIT_MS);
         const y = reduced ? -EXIT_SINK : exitJumpY(t);
-        placeSprite(track.left, track.top, frozenX, y, frozenFacing);
+        placeSprite(track.left, track.top, frozenX, y);
+        showKai({ exiting: true, hurt: false, airborne: y > 0.5, facing: 1, still: reduced }, now);
         for (const coin of [...coins]) {
           const pop = Math.min(1, (now - (coin.collectedAt ?? now)) / COLLECT_POP_MS);
           coin.el.style.opacity = String(1 - pop);
@@ -743,14 +759,10 @@ export function ComposerRunner({
         }
       }
 
-      placeSprite(
-        track.left,
-        track.top,
-        pose.x,
-        pose.y,
-        pose.facing,
-        shake.x,
-        shake.y,
+      placeSprite(track.left, track.top, pose.x, pose.y, shake.x, shake.y);
+      showKai(
+        { exiting: false, hurt: stunning, airborne: pose.airborne, facing: pose.facing, still: reduced },
+        now,
       );
       // On a touch screen, around the sprite's centre so a tap on the mascot
       // starts the game. Not with a mouse: Space starts it there, and the
@@ -821,20 +833,14 @@ export function ComposerRunner({
         aria-hidden
         className="absolute top-0 left-0 origin-bottom drop-shadow-[0_1px_0_rgba(0,0,0,0.45)] will-change-transform"
         style={{
-          width: RUNNER_SIZE,
+          width: RUNNER_WIDTH,
           height: RUNNER_SIZE,
-          transform:
-            "translate3d(var(--runner-x, -64px), var(--runner-y, -64px), 0) scaleX(var(--runner-facing, 1))",
+          transform: "translate3d(var(--runner-x, -64px), var(--runner-y, -64px), 0)",
           clipPath: "inset(0 0 var(--runner-clip, 0px) 0)",
         }}
       >
-        <ProjectMascot
-          project={project}
-          name={appearance.name}
-          color={appearance.color}
-          className="size-4"
-          active
-        />
+        {/* Kai; `showKai` above picks his animation and steps the frames. */}
+        <div ref={kaiRef} className="size-full" style={KAI_SHEET_STYLE} />
       </div>
       <div ref={starsRef} aria-hidden className="absolute inset-0" />
     </div>,

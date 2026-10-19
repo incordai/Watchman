@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   BEST_KEY,
   COIN_POINTS,
+  GAME_COIN_HEIGHT,
+  GAME_JUMP_PEAK,
   GAME_MAX_SPEED,
   GAME_START_SPEED,
   RESTART_AFTER_MS,
@@ -10,12 +12,13 @@ import {
   hitsBug,
   jump,
   loadBest,
+  mascotBox,
   newGame,
   saveBest,
   stepGame,
   type RunnerGame,
 } from "./runnerGame";
-import { RUNNER_SIZE } from "./composerRunner";
+import { COIN_SIZE, RUNNER_SIZE } from "./composerRunner";
 
 const WIDTH = 600;
 const FRAME = 16;
@@ -34,7 +37,7 @@ function gapToBug(game: RunnerGame): number {
   const ahead = game.bugs.filter((bug) => bug.x + bug.size > game.x);
   if (!ahead.length) return Infinity;
   const bug = ahead[0];
-  return bug.x + (bug.size - bug.width) / 2 - (game.x + RUNNER_SIZE / 2 - 3);
+  return bug.x + (bug.size - bug.width) / 2 - mascotBox(game).right;
 }
 
 describe("the jump game", () => {
@@ -108,6 +111,51 @@ describe("the jump game", () => {
       stepGame(game, FRAME, WIDTH);
     }
     expect(game.speed).toBe(GAME_MAX_SPEED);
+  });
+});
+
+/**
+ * How long, in ms, the window is in which a jump clears one cactus coming at
+ * `speed`: the jump pressed at each gap from 0 to 200 px, one game each.
+ */
+function clearWindowMs(speed: number): number {
+  let cleared = 0;
+  for (let trigger = 0; trigger <= 200; trigger++) {
+    const game = newGame(WIDTH);
+    // Played long enough to have sped up to `speed` (4 px/s faster each second).
+    game.playedMs = ((speed - GAME_START_SPEED) / 4) * 1000;
+    game.nextBugIn = 0;
+    stepGame(game, 1, WIDTH, cactusOnly);
+    let jumped = false;
+    for (let t = 0; t < 10_000 && !game.over && game.bugs.length; t += 4) {
+      if (!jumped && gapToBug(game) <= trigger) jumped = jump(game);
+      game.nextBugIn = Infinity;
+      stepGame(game, 4, WIDTH, cactusOnly);
+    }
+    if (!game.over) cleared += 1;
+  }
+  return cleared ? ((cleared - 1) / speed) * 1000 : 0;
+}
+
+describe("the jump game at Kai's size", () => {
+  it("draws Kai far bigger than the old 16 px mascot, and jumps him in proportion", () => {
+    expect(RUNNER_SIZE).toBeGreaterThanOrEqual(36);
+    // About 2.75 of his heights, as the old mascot's 44 px was of its 16.
+    expect(GAME_JUMP_PEAK / RUNNER_SIZE).toBeCloseTo(44.4 / 16, 1);
+  });
+
+  it("leaves as long a moment to jump a cactus as the old 16 px mascot had", () => {
+    // Measured on the 16 px game before Kai: 247 ms at the start, 287 ms at full speed.
+    expect(clearWindowMs(GAME_START_SPEED)).toBeGreaterThanOrEqual(247 * 0.9);
+    expect(clearWindowMs(GAME_START_SPEED)).toBeLessThanOrEqual(247 * 1.25);
+    expect(clearWindowMs(GAME_MAX_SPEED)).toBeGreaterThanOrEqual(287 * 0.9);
+    expect(clearWindowMs(GAME_MAX_SPEED)).toBeLessThanOrEqual(287 * 1.25);
+  });
+
+  it("takes a coin only with a jump: standing, Kai's head stays under it, and a jump reaches it", () => {
+    const game = newGame(WIDTH);
+    expect(mascotBox(game).top).toBeLessThan(GAME_COIN_HEIGHT - COIN_SIZE / 2);
+    expect(GAME_JUMP_PEAK + RUNNER_SIZE).toBeGreaterThan(GAME_COIN_HEIGHT + COIN_SIZE / 2);
   });
 });
 

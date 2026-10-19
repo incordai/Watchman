@@ -76,6 +76,14 @@ describe("Kai on screen", () => {
     expect(kai().style.width).toBe("24px");
   });
 
+  it("is hidden from screen readers when decorative", () => {
+    act(() => root.render(createElement(KaiSprite, { animation: "idle", size: 20, decorative: true })));
+    const sprite = host.firstElementChild!;
+    expect(sprite.getAttribute("aria-hidden")).toBe("true");
+    expect(sprite.getAttribute("role")).toBeNull();
+    expect(sprite.getAttribute("aria-label")).toBeNull();
+  });
+
   it("plays the animation's row frame by frame and loops", () => {
     show("working"); // row 7, 6 frames at 10 fps
     expect(shownCell()).toEqual({ column: 0, row: 7 });

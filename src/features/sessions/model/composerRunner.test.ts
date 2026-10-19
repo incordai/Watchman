@@ -12,10 +12,14 @@ import {
   EXIT_PEAK,
   EXIT_SINK,
   JUMP_LEAD,
+  RUNNER_FOOT,
+  RUNNER_HALF,
   RUNNER_INSET,
   RUNNER_SIZE,
+  RUNNER_WIDTH,
   STAR_COUNT,
   coinCollected,
+  runnerAnimation,
   exitJumpY,
   hitsChevron,
   jumpHeight,
@@ -139,8 +143,11 @@ describe("composerRunner", () => {
     expect(exitJumpY(0.2)).toBeLessThan(EXIT_PEAK);
     expect(exitJumpY(0.9)).toBeLessThan(0);
     expect(spriteClipBottom(8)).toBe(0);
-    expect(spriteClipBottom(-4)).toBe(4);
-    expect(spriteClipBottom(-40)).toBe(16);
+    // What sank below the rim, with the empty strip under Kai's feet.
+    expect(spriteClipBottom(-4)).toBe(4 + RUNNER_FOOT);
+    expect(spriteClipBottom(-200)).toBe(RUNNER_SIZE);
+    // The hop away sinks deep enough to hide all of him.
+    expect(spriteClipBottom(exitJumpY(1))).toBe(RUNNER_SIZE);
   });
 
   it("ignores a control that is not sitting on the top border", () => {
@@ -178,7 +185,7 @@ describe("composerRunner", () => {
 
   it("crashes into the chevron only on the first approach", () => {
     const hurdle = { left: 80, right: 104, height: 40 };
-    const half = RUNNER_SIZE / 2;
+    const half = RUNNER_HALF;
 
     expect(hitsChevron(80 - half - 2, 0, 1, hurdle, false)).toBe(false);
     expect(hitsChevron(80 - half, 0, 1, hurdle, false)).toBe(true);
@@ -235,6 +242,24 @@ describe("composerRunner", () => {
         width: 384,
       }),
     ).toEqual({ left: 108, top: 168, width: 384 });
+  });
+
+  it("is Kai at a readable size, his width following his frame", () => {
+    expect(RUNNER_SIZE).toBeGreaterThanOrEqual(36);
+    expect(RUNNER_WIDTH).toBe(Math.round((RUNNER_SIZE * 192) / 208));
+    // He bumps with his body, narrower than his frame.
+    expect(RUNNER_HALF).toBeLessThan(RUNNER_WIDTH / 2);
+  });
+
+  it("picks Kai's animation from what the runner is doing", () => {
+    const base = { exiting: false, hurt: false, airborne: false, facing: 1 as const, still: false };
+    expect(runnerAnimation(base)).toBe("runRight");
+    expect(runnerAnimation({ ...base, facing: -1 })).toBe("runLeft");
+    expect(runnerAnimation({ ...base, airborne: true })).toBe("jump");
+    expect(runnerAnimation({ ...base, hurt: true })).toBe("failed");
+    expect(runnerAnimation({ ...base, hurt: true, airborne: true })).toBe("failed");
+    expect(runnerAnimation({ ...base, still: true })).toBe("idle");
+    expect(runnerAnimation({ ...base, exiting: true, hurt: true })).toBe("jump");
   });
 
   it("keeps relative position when the track width changes", () => {

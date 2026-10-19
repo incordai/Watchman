@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import {
   KAI_ANIMATIONS,
-  KAI_ATLAS,
-  KAI_SHEET_URL,
+  KAI_SHEET_STYLE,
   frameIndex,
   frameRect,
+  kaiBackgroundPosition,
+  kaiWidth,
   type KaiAnimation,
 } from "../arcade/spritePet";
 
@@ -17,9 +18,10 @@ import {
  * hidden and on unmount. Under `prefers-reduced-motion` Kai holds the first
  * frame of the animation, still.
  *
- * Shown by the break strip (`TerminalGridBackground.tsx`, the game bar and the
- * "take a rest" button, moods from `useKaiGameMood.ts`) and as the code
- * puzzle's buddy (`CodePuzzle.tsx`).
+ * Shown on the break strip's "take a rest" button (`TerminalGridBackground.tsx`)
+ * and as the code puzzle's buddy (`CodePuzzle.tsx`). The composer's runner
+ * (`sessions/ui/ComposerRunner.tsx`) draws Kai with the same sheet style but
+ * steps his frames from its own animation loop.
  */
 
 const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
@@ -83,33 +85,30 @@ export function KaiSprite({
   animation,
   size,
   className = "",
+  decorative = false,
 }: {
   animation: KaiAnimation;
   /** Display height in CSS pixels; the width follows the frame's shape. */
   size: number;
   className?: string;
+  /** Hidden from screen readers, where the text beside him already says what it is. */
+  decorative?: boolean;
 }) {
   const still = useReducedMotion();
   const index = useFrame(animation, still);
-  const { sx, sy, sw, sh } = frameRect(animation, index);
-  const { columns, rows, frameWidth, frameHeight } = KAI_ATLAS;
-  // A percentage position lines the sheet's p% up with the box's p%, so the
-  // frame at column c of n sits at c / (n - 1).
-  const x = (sx / (sw * (columns - 1))) * 100;
-  const y = (sy / (sh * (rows - 1))) * 100;
 
   return (
     <span
-      role="img"
-      aria-label={`Kai, ${KAI_ANIMATIONS[animation].label}`}
-      className={`inline-block shrink-0 bg-no-repeat ${className}`}
+      {...(decorative
+        ? { "aria-hidden": true }
+        : { role: "img", "aria-label": `Kai, ${KAI_ANIMATIONS[animation].label}` })}
+      data-kai-animation={animation}
+      className={`inline-block shrink-0 ${className}`}
       style={{
-        width: Math.round((size * frameWidth) / frameHeight),
+        ...KAI_SHEET_STYLE,
+        width: kaiWidth(size),
         height: size,
-        backgroundImage: `url(${KAI_SHEET_URL})`,
-        backgroundSize: `${columns * 100}% ${rows * 100}%`,
-        backgroundPosition: `${x}% ${y}%`,
-        imageRendering: "pixelated",
+        backgroundPosition: kaiBackgroundPosition(frameRect(animation, index)),
       }}
     />
   );

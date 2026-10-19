@@ -6,16 +6,28 @@
  * distance run and for coins taken; the best score is kept on this device.
  *
  * Pure: the component feeds it time and jumps, and draws what it holds. The
- * mascot, coin art and sizes are the idle runner's (`composerRunner.ts`).
+ * mascot is Kai; his sizes and the coin art are the idle runner's (`composerRunner.ts`).
  */
 
 import { mascotPath } from "../../projects/model/projectMascots";
-import { COIN_SIZE, COLLECT_X, RUNNER_SIZE } from "./composerRunner";
+import {
+  COIN_SIZE,
+  RUNNER_HALF,
+  RUNNER_HIT_INSET,
+  RUNNER_SCALE,
+  RUNNER_SIZE,
+} from "./composerRunner";
 
-/** px/s² pulling the mascot back to the ledge. */
-export const GAME_GRAVITY = 1800;
-/** Take-off speed: a jump peaks about 44 px up and lasts about 0.44 s. */
-export const GAME_JUMP_SPEED = 400;
+/**
+ * px/s² pulling the mascot back to the ledge, and its take-off speed. Both
+ * grow with Kai's size (`RUNNER_SCALE`), so a jump still lasts about 0.44 s
+ * and still peaks about 2.75 times his height; the bugs come at the same
+ * speeds, so the moment to jump is as wide as it was.
+ */
+export const GAME_GRAVITY = 1800 * RUNNER_SCALE;
+export const GAME_JUMP_SPEED = 400 * RUNNER_SCALE;
+/** How high a jump takes the mascot's feet, in px. */
+export const GAME_JUMP_PEAK = (GAME_JUMP_SPEED * GAME_JUMP_SPEED) / (2 * GAME_GRAVITY);
 /** How fast the bugs come at the start, the most they reach, and how fast they get there (px/s per second played). */
 export const GAME_START_SPEED = 150;
 export const GAME_MAX_SPEED = 300;
@@ -27,12 +39,11 @@ const GAP_SPREAD_S = 1.3;
 const FIRST_GAP_SHARE = 0.6;
 /** How often a coin hangs over a bug, worth the jump anyway. */
 const COIN_CHANCE = 0.35;
-export const GAME_COIN_HEIGHT = 34;
+/** A coin's centre above the ledge: over Kai's head, so only a jump takes it. */
+export const GAME_COIN_HEIGHT = 34 * RUNNER_SCALE;
 export const COIN_POINTS = 25;
 /** One point for each this many px run. */
 const PX_PER_POINT = 10;
-/** The mascot's hitbox is this much smaller than its sprite on each side: a graze is a clear. */
-const HIT_INSET = 3;
 /** Longest frame the game steps at once: a stalled tab doesn't teleport the bugs through the mascot. */
 const MAX_STEP_MS = 48;
 /** After a crash a jump restarts only once this has passed, so the tap that was a jump doesn't restart at once. */
@@ -127,10 +138,17 @@ export function canRestart(game: RunnerGame): boolean {
   return game.over && game.overForMs >= RESTART_AFTER_MS;
 }
 
-/** The mascot's hitbox: left, right, bottom and top, in ledge coordinates. */
-function mascotBox(game: RunnerGame) {
-  const half = RUNNER_SIZE / 2 - HIT_INSET;
-  return { left: game.x - half, right: game.x + half, bottom: game.y, top: game.y + RUNNER_SIZE - HIT_INSET };
+/**
+ * The mascot's hitbox: left, right, bottom and top, in ledge coordinates. Its
+ * sprite less `RUNNER_HIT_INSET` on each side (`composerRunner.ts`): a graze is a clear.
+ */
+export function mascotBox(game: RunnerGame) {
+  return {
+    left: game.x - RUNNER_HALF,
+    right: game.x + RUNNER_HALF,
+    bottom: game.y,
+    top: game.y + RUNNER_SIZE - RUNNER_HIT_INSET,
+  };
 }
 
 export function hitsBug(game: RunnerGame, bug: Bug): boolean {
@@ -139,8 +157,9 @@ export function hitsBug(game: RunnerGame, bug: Bug): boolean {
   return me.right > left && me.left < left + bug.width && me.bottom < bug.height;
 }
 
+/** A coin is taken when it touches the hitbox: Kai's whole width reaches for it, not just his middle. */
 function takesCoin(game: RunnerGame, coin: GameCoin): boolean {
-  if (coin.taken || Math.abs(coin.x - game.x) > COLLECT_X) return false;
+  if (coin.taken || Math.abs(coin.x - game.x) > RUNNER_HALF + COIN_SIZE / 2) return false;
   const me = mascotBox(game);
   return me.top >= coin.height - COIN_SIZE / 2 && me.bottom <= coin.height + COIN_SIZE / 2;
 }

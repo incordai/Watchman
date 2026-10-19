@@ -2,6 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
+import { RUNNER_SIZE, RUNNER_WIDTH } from "../model/composerRunner";
 import { ComposerRunner } from "./ComposerRunner";
 
 afterEach(() => {
@@ -39,7 +40,6 @@ it("keeps animating through transcript changes without measuring layout each fra
       root.render(
         createElement(ComposerRunner, {
           boxRef: { current: box },
-          cwd: "/work/project",
           busy: true,
           onExited: vi.fn(),
         }),
@@ -93,7 +93,6 @@ it("turns into a jump game from Space or a tap on the mascot, and back again", (
       root.render(
         createElement(ComposerRunner, {
           boxRef: { current: box },
-          cwd: "/work/project",
           busy,
           onExited: vi.fn(),
         }),
@@ -234,7 +233,7 @@ it("plays from a chat box that doesn't keep the cursor (the Chat page), but not 
   };
   try {
     act(() =>
-      root.render(createElement(ComposerRunner, { boxRef: { current: box }, cwd: "~", busy: true, onExited: vi.fn() })),
+      root.render(createElement(ComposerRunner, { boxRef: { current: box }, busy: true, onExited: vi.fn() })),
     );
     (document.activeElement as HTMLElement | null)?.blur();
     frames(1);
@@ -299,7 +298,7 @@ it("starts from a tap on the mascot on a touch screen, and a tap jumps", () => {
   try {
     act(() =>
       root.render(
-        createElement(ComposerRunner, { boxRef: { current: box }, cwd: "/work/project", busy: true, onExited: vi.fn() }),
+        createElement(ComposerRunner, { boxRef: { current: box }, busy: true, onExited: vi.fn() }),
       ),
     );
     frames(1);
@@ -310,10 +309,11 @@ it("starts from a tap on the mascot on a touch screen, and a tap jumps", () => {
     )!;
     const feet = () => Number.parseInt(sprite.style.getPropertyValue("--runner-y"), 10);
     expect(layer.querySelector('[role="note"]')?.getAttribute("aria-label")).toBe("Tap the mascot to play");
-    // The tap target sits on the mascot: centred on the sprite, 40 px square.
+    // The tap target sits on Kai: centred on the sprite, a little bigger than him.
     const spriteLeft = Number.parseInt(sprite.style.getPropertyValue("--runner-x"), 10);
-    expect(Number.parseInt(tap.style.left, 10)).toBe(spriteLeft + 8 - 20);
-    expect(tap.style.width).toBe("40px");
+    const tapSize = Number.parseInt(tap.style.width, 10);
+    expect(tapSize).toBeGreaterThan(RUNNER_SIZE);
+    expect(Math.abs(Number.parseInt(tap.style.left, 10) + tapSize / 2 - (spriteLeft + RUNNER_WIDTH / 2))).toBeLessThanOrEqual(1);
 
     tapOn(tap);
     frames(2);
@@ -363,7 +363,6 @@ it("stops animating while its pane is in a background tab", () => {
       root.render(
         createElement(ComposerRunner, {
           boxRef: { current: box },
-          cwd: "/work/project",
           busy: true,
           enabled,
           onExited,

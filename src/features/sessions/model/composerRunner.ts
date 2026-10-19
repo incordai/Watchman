@@ -1,8 +1,28 @@
-/** Pixel mascot that patrols the composer's top edge while a turn is in flight. */
+/**
+ * Kai (`terminal/arcade/spritePet.ts`), running the composer's top edge while
+ * a turn is in flight: drawn by `ui/ComposerRunner.tsx`, which also turns the
+ * run into the jump game (`runnerGame.ts`, which shares these sizes).
+ */
 
 import { mascotPath } from "../../projects/model/projectMascots";
+import { kaiWidth, type KaiAnimation } from "../../terminal/arcade/spritePet";
 
-export const RUNNER_SIZE = 16;
+/**
+ * The runner was first a 16 px mascot; the heights and hitboxes tuned for it
+ * scale with Kai by `RUNNER_SCALE`. Distances along the ledge and speeds do
+ * not, so the timing of a run and of the jump game stays what it was.
+ */
+const FIRST_SIZE = 16;
+/** Kai's frame height on the ledge, in CSS px, and its width (his frame is 192 × 208). */
+export const RUNNER_SIZE = 36;
+export const RUNNER_WIDTH = kaiWidth(RUNNER_SIZE);
+export const RUNNER_SCALE = RUNNER_SIZE / FIRST_SIZE;
+/** Kai's feet stop 10 of his frame's 208 px above its bottom edge: drawn this much lower, they meet the rim. */
+export const RUNNER_FOOT = Math.round((10 * RUNNER_SIZE) / 208);
+/** Kai's hitbox is his sprite less this much on each side: the hair and the Watchwheel's tips are a graze. */
+export const RUNNER_HIT_INSET = 3 * RUNNER_SCALE;
+/** Half the width Kai bumps into things with. */
+export const RUNNER_HALF = RUNNER_WIDTH / 2 - RUNNER_HIT_INSET;
 export const RUNNER_SPEED_PX = 160;
 export const RUNNER_INSET = 10;
 /** Start the jump this far before the obstacle, land the same distance after. */
@@ -11,8 +31,8 @@ const JUMP_CLEARANCE = 10;
 const JUMP_MIN = 28;
 
 export const COIN_SIZE = 12;
-/** Coin center above the rim — high enough that the mascot jumps into it. */
-export const COIN_HOVER = 42;
+/** Coin center above the rim — high enough that Kai jumps into it. */
+export const COIN_HOVER = 42 * RUNNER_SCALE;
 export const COIN_WIDTH = 8;
 /** Longer than the chevron hop so the takeoff reads instead of twitching. */
 export const COIN_JUMP_LEAD = 34;
@@ -25,8 +45,9 @@ export const COLLECT_POP_MS = 280;
 export const COLLECT_POP_PX = 16;
 
 export const EXIT_MS = 560;
-export const EXIT_PEAK = 44;
-export const EXIT_SINK = 20;
+export const EXIT_PEAK = 44 * RUNNER_SCALE;
+/** Deep enough that the whole of Kai drops out of sight behind the rim. */
+export const EXIT_SINK = 20 * RUNNER_SCALE;
 const EXIT_APEX = 0.38;
 
 /** First chevron hit this turn: knock-back, stars, then the mascot learns the hop. */
@@ -36,7 +57,10 @@ export const CRASH_STUN_MS = 560;
 export const CRASH_SHAKE_MS = 480;
 export const STAR_SIZE = 8;
 export const STAR_COUNT = 3;
-export const STAR_ORBIT = 11;
+/** Just outside Kai's hair. */
+export const STAR_ORBIT = Math.round(RUNNER_WIDTH / 2) - 2;
+/** The stars circle his head: this far down from the top of his frame. */
+const STAR_HEAD_Y = Math.round(RUNNER_SIZE * 0.2);
 /** One full star orbit. Longer than the old 280ms spin so it reads as a daze, not a blur. */
 export const STAR_SPIN_MS = 520;
 
@@ -234,7 +258,7 @@ export function hitsChevron(
   learned: boolean,
 ): boolean {
   if (learned || !obstacle || y > 0.5) return false;
-  const half = RUNNER_SIZE / 2;
+  const half = RUNNER_HALF;
   if (facing === 1) {
     return x + half >= obstacle.left && x - half < obstacle.right;
   }
@@ -275,8 +299,8 @@ export function stunStars(
   const fadeAt = CRASH_STUN_MS - 140;
   const opacity =
     elapsedMs < fadeAt ? 1 : Math.max(0, 1 - (elapsedMs - fadeAt) / 140);
-  const originX = (RUNNER_SIZE - STAR_SIZE) / 2;
-  const originY = (RUNNER_SIZE - STAR_SIZE) / 2 - 5;
+  const originX = (RUNNER_WIDTH - STAR_SIZE) / 2;
+  const originY = STAR_HEAD_Y - STAR_SIZE / 2;
   const angle = (elapsedMs / STAR_SPIN_MS) * Math.PI * 2;
   const stars: { dx: number; dy: number; opacity: number }[] = [];
   for (let i = 0; i < STAR_COUNT; i++) {
@@ -292,7 +316,7 @@ export function stunStars(
 
 export function coinCollected(pose: RunnerPose, coin: Coin): boolean {
   if (Math.abs(pose.x - coin.x) > COLLECT_X) return false;
-  const mascotTop = pose.y + RUNNER_SIZE;
+  const mascotTop = pose.y + RUNNER_SIZE - RUNNER_HIT_INSET;
   const mascotBottom = pose.y;
   const coinTop = coin.height + COIN_SIZE / 2;
   const coinBottom = coin.height - COIN_SIZE / 2;
@@ -344,10 +368,38 @@ export function exitJumpY(
   return peak + (-sink - peak) * u * u;
 }
 
-/** How many pixels to clip off the sprite bottom as it sinks behind the rim. */
-export function spriteClipBottom(y: number, size = RUNNER_SIZE): number {
+/**
+ * How many pixels to clip off the sprite bottom as it sinks behind the rim:
+ * what has gone below it, and the empty strip under Kai's feet (`foot`) with it.
+ */
+export function spriteClipBottom(y: number, size = RUNNER_SIZE, foot = RUNNER_FOOT): number {
   if (y >= 0) return 0;
-  return Math.min(size, Math.ceil(-y));
+  return Math.min(size, Math.ceil(foot - y));
+}
+
+/** What the runner is doing, for `runnerAnimation`. */
+export type RunnerState = {
+  /** The turn ended: the hop off the ledge. */
+  exiting: boolean;
+  /** Bonked the chevron, or crashed into a bug in the jump game. */
+  hurt: boolean;
+  airborne: boolean;
+  facing: 1 | -1;
+  /** Standing still: reduced motion keeps the runner from running. */
+  still: boolean;
+};
+
+/**
+ * Which of Kai's animations the runner shows (`ui/ComposerRunner.tsx`): a jump
+ * for the hop away and any time he is in the air, sad when hurt, meditating
+ * when he stands still, and otherwise running the way he faces.
+ */
+export function runnerAnimation(state: RunnerState): KaiAnimation {
+  if (state.exiting) return "jump";
+  if (state.hurt) return "failed";
+  if (state.airborne) return "jump";
+  if (state.still) return "idle";
+  return state.facing === 1 ? "runRight" : "runLeft";
 }
 
 /**
