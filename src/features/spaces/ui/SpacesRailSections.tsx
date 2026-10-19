@@ -1,5 +1,15 @@
 import { useState, type ReactNode } from "react";
-import { Bot, Building, ChevronDown, ChevronRight, Plus, Settings, Trash2 } from "../../../shared/ui/icons";
+import {
+  Bot,
+  Building,
+  ChevronDown,
+  ChevronRight,
+  Plus,
+  Settings,
+  Trash2,
+  type IconComponent,
+} from "../../../shared/ui/icons";
+import { RailList, RailSectionHeader } from "../../../app/shell/RailSection";
 import { forgetChatStore } from "../../chat/model/chatStore";
 import { ConfirmDialog, type PendingConfirm } from "../../team/ui/parts";
 import { applyConnectorPicks } from "./ConnectorToggles";
@@ -29,11 +39,14 @@ const same = (a: SpaceSelection | null, b: SpaceSelection) =>
  */
 export function SpacesRailSections({
   selection,
+  capped = true,
   onOpen,
   onManageCompanies,
   onOpenConnectors,
 }: {
   selection: SpaceSelection | null;
+  /** Each list shows five rows and scrolls past them; off in the phone's drawer, which lists everything. */
+  capped?: boolean;
   onOpen: (selection: SpaceSelection) => void;
   /** Opens Settings › Companies, where companies and departments are made. */
   onManageCompanies?: () => void;
@@ -44,6 +57,8 @@ export function SpacesRailSections({
   const [creatingAgent, setCreatingAgent] = useState(false);
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
   const [confirm, setConfirm] = useState<PendingConfirm | null>(null);
+  // The open chat's row is kept in view inside its list (RailSection.tsx `RailList`).
+  const focusKey = selection ? JSON.stringify(selection) : "";
 
   const toggle = (companyId: string) =>
     setOpen((prev) => {
@@ -56,7 +71,10 @@ export function SpacesRailSections({
   return (
     <>
       <Section
+        icon={Bot}
         label="Agents"
+        capped={capped}
+        focusKey={focusKey}
         action={
           <button
             type="button"
@@ -97,7 +115,10 @@ export function SpacesRailSections({
       </Section>
 
       <Section
+        icon={Building}
         label="Companies"
+        capped={capped}
+        focusKey={focusKey}
         action={
           onManageCompanies ? (
             <button
@@ -212,14 +233,30 @@ export function SpacesRailSections({
   );
 }
 
-function Section({ label, action, children }: { label: string; action: ReactNode; children: ReactNode }) {
+/** A section as the rail draws them (app/shell/RailSection.tsx): an icon header, then a five-row list. */
+function Section({
+  icon,
+  label,
+  action,
+  capped,
+  focusKey,
+  children,
+}: {
+  icon: IconComponent;
+  label: string;
+  action: ReactNode;
+  capped: boolean;
+  focusKey: string;
+  children: ReactNode;
+}) {
   return (
     <div className="mb-2 shrink-0">
-      <div className="flex items-center gap-1 px-3 pb-1.5 pt-1">
-        <span className="min-w-0 flex-1 truncate px-1 text-xs text-content/50">{label}</span>
+      <RailSectionHeader icon={icon} label={label}>
         {action}
-      </div>
-      <div className="flex flex-col gap-px px-2">{children}</div>
+      </RailSectionHeader>
+      <RailList capped={capped} focusKey={focusKey}>
+        {children}
+      </RailList>
     </div>
   );
 }
@@ -243,7 +280,12 @@ function Row({
         active ? "bg-selection-strong text-content" : "text-content opacity-65 hover:bg-content/5 hover:opacity-100"
       }`}
     >
-      <button type="button" onClick={onClick} className="flex min-w-0 flex-1 items-center gap-2 text-left">
+      <button
+        type="button"
+        onClick={onClick}
+        aria-current={active ? "true" : undefined}
+        className="flex min-w-0 flex-1 items-center gap-2 text-left"
+      >
         {icon}
         <span className="min-w-0 flex-1 truncate">{label}</span>
       </button>

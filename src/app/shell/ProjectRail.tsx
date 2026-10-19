@@ -15,6 +15,10 @@ import {
   Brain,
   Globe,
   MessageSquare,
+  Folder,
+  FoldVertical,
+  UnfoldVertical,
+  type IconComponent,
 } from "../../shared/ui/icons";
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { useDragResize } from "../../shared/hooks/useDragResize";
@@ -77,13 +81,18 @@ import {
 import { LiveAgentsPreview } from "../../features/sessions/ui/LiveAgentsPreview";
 import { ProjectLogoIcon } from "../../features/projects/ui/ProjectLogoIcon";
 import { ProjectMascot } from "../../features/projects/ui/ProjectMascot";
-import { RailAction, RailSearch } from "./RailAction";
+import { RAIL_ICON_HOVER, RailAction, RailSearch } from "./RailAction";
+import { RailList, RailSectionHeader } from "./RailSection";
 import { DevModeSlot, TabVisitNav } from "./TitleBar";
 import { SidebarUpdateFooter } from "./SidebarUpdate";
 import type { InstalledUpdate } from "../model/updateNotice";
 import { SettingsNav } from "./SettingsRail";
 import { Shimmer } from "../../shared/ui/Shimmer";
-import type { SettingsSectionId } from "../../features/settings/model/settings";
+import {
+  loadRailMenuFolded,
+  saveRailMenuFolded,
+  type SettingsSectionId,
+} from "../../features/settings/model/settings";
 import { InboxNotificationMenu } from "../../features/inbox/ui/InboxNotificationMenu";
 import { notificationMuteStatus } from "../../features/notifications/ui/notificationMuteActions";
 import { useProjectNotificationPreferences } from "../../features/notifications/hooks/useProjectNotificationPreferences";
@@ -255,6 +264,7 @@ export function ProjectRail({
   const menuTrigger = useRef<HTMLElement | null>(null);
   const lockOverscroll = useLockOverscroll<HTMLDivElement>();
   const scrollRef = useRef<HTMLDivElement>(null);
+  const [menuFolded, setMenuFolded] = useState(loadRailMenuFolded);
   const groupLogos = useTabGroupLogos();
   const muteStatuses = new Map<string, string | null>();
   for (const project of notificationProjects.projects) {
@@ -370,6 +380,36 @@ export function ProjectRail({
     () => (worktreeAgents ? { agents: worktreeAgents, activeSessionId, onSelectAgent } : null),
     [worktreeAgents, activeSessionId, onSelectAgent],
   );
+  // The menu's pages, drawn as rows, or as one row of icons while folded.
+  const menuItems: Array<{
+    label: string;
+    icon: IconComponent;
+    onClick?: () => void;
+    onOpenContextMenu?: (x: number, y: number) => void;
+    active: boolean;
+    dot?: boolean;
+    ariaLabel: string;
+  }> = [
+    {
+      label: "Inbox",
+      icon: Inbox,
+      onClick: onOpenInbox,
+      onOpenContextMenu: (x, y) => {
+        menuTrigger.current =
+          document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        projectMenu.close();
+        setInboxMenu({ x, y });
+      },
+      active: inboxActive,
+      dot: inboxUnseen,
+      ariaLabel: inboxUnseen ? "Inbox, new items" : "Inbox",
+    },
+    ...(notesEnabled ? [{ label: "Notes", icon: File, onClick: onOpenNotes, active: notesActive, ariaLabel: "Notes" }] : []),
+    { label: "Automations", icon: Zap, onClick: onOpenAutomations, active: automationsActive, ariaLabel: "Automations" },
+    ...(onOpenMemory ? [{ label: "Memory", icon: Brain, onClick: onOpenMemory, active: memoryActive, ariaLabel: "Memory" }] : []),
+    ...(onOpenNetwork ? [{ label: "Network", icon: Globe, onClick: onOpenNetwork, active: networkActive, ariaLabel: "Network" }] : []),
+    ...(onOpenChat ? [{ label: "Chat", icon: MessageSquare, onClick: onOpenChat, active: chatActive, ariaLabel: "Chat" }] : []),
+  ];
   return (
     <RailWorktreeContext.Provider value={worktreeActivity}>
     <nav
@@ -409,74 +449,84 @@ export function ProjectRail({
         <>
           {phone ? null : (
           <div className="flex shrink-0 flex-col gap-px px-2 pb-2 pt-0.5">
-            <RailSearch
-              label="Search"
-              icon={Search}
-              onClick={onSearch}
-              active={searchActive}
-              shortcut={`${MOD}K`}
-              ariaLabel={`Search (${MOD}K)`}
-            />
+            <div className="flex items-center gap-1">
+              <div className="min-w-0 flex-1">
+                <RailSearch
+                  label="Search"
+                  icon={Search}
+                  onClick={onSearch}
+                  active={searchActive}
+                  shortcut={`${MOD}K`}
+                  ariaLabel={`Search (${MOD}K)`}
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  saveRailMenuFolded(!menuFolded);
+                  setMenuFolded(!menuFolded);
+                }}
+                aria-expanded={!menuFolded}
+                aria-label={menuFolded ? "Show the menu" : "Fold the menu"}
+                title={menuFolded ? "Show the menu" : "Fold the menu"}
+                className="group/rail grid size-8 shrink-0 place-items-center rounded-md text-content/50 hover:bg-content/10 hover:text-content"
+              >
+                {menuFolded ? (
+                  <UnfoldVertical className={`size-4 opacity-70 ${RAIL_ICON_HOVER}`} strokeWidth={1.75} />
+                ) : (
+                  <FoldVertical className={`size-4 opacity-70 ${RAIL_ICON_HOVER}`} strokeWidth={1.75} />
+                )}
+              </button>
+            </div>
             <div className="mt-0.5" />
-            <RailAction
-              label="Inbox"
-              icon={Inbox}
-              onClick={onOpenInbox}
-              onOpenContextMenu={(x, y) => {
-                menuTrigger.current =
-                  document.activeElement instanceof HTMLElement
-                    ? document.activeElement
-                    : null;
-                projectMenu.close();
-                setInboxMenu({ x, y });
-              }}
-              active={inboxActive}
-              dot={inboxUnseen}
-              ariaLabel={inboxUnseen ? "Inbox, new items" : "Inbox"}
-            />
-            {notesEnabled ? (
-              <RailAction
-                label="Notes"
-                icon={File}
-                onClick={onOpenNotes}
-                active={notesActive}
-                ariaLabel="Notes"
-              />
-            ) : null}
-            <RailAction
-              label="Automations"
-              icon={Zap}
-              onClick={onOpenAutomations}
-              active={automationsActive}
-              ariaLabel="Automations"
-            />
-            {onOpenMemory ? (
-              <RailAction
-                label="Memory"
-                icon={Brain}
-                onClick={onOpenMemory}
-                active={memoryActive}
-                ariaLabel="Memory"
-              />
-            ) : null}
-            {onOpenNetwork ? (
-              <RailAction
-                label="Network"
-                icon={Globe}
-                onClick={onOpenNetwork}
-                active={networkActive}
-                ariaLabel="Network"
-              />
-            ) : null}
-            {onOpenChat ? (
-              <RailAction
-                label="Chat"
-                icon={MessageSquare}
-                onClick={onOpenChat}
-                active={chatActive}
-                ariaLabel="Chat"
-              />
-            ) : null}
+            {/* The menu, or folded to one row of its icons: the two swap with a quick slide. */}
+            <div
+              className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out motion-reduce:transition-none ${
+                menuFolded ? "grid-rows-[0fr] opacity-0" : "grid-rows-[1fr] opacity-100"
+              }`}
+              inert={menuFolded || undefined}
+            >
+              <div className="flex min-h-0 flex-col gap-px overflow-hidden">
+                {menuItems.map((item) => (
+                  <RailAction key={item.label} {...item} />
+                ))}
+              </div>
+            </div>
+            <div
+              className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out motion-reduce:transition-none ${
+                menuFolded ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"
+              }`}
+              inert={!menuFolded || undefined}
+            >
+              <div className="flex min-h-0 flex-wrap items-center gap-0.5 overflow-hidden">
+                {menuItems.map(({ label, icon: Icon, onClick, active, dot, ariaLabel, onOpenContextMenu }) => (
+                  <button
+                    key={label}
+                    type="button"
+                    onClick={onClick}
+                    onContextMenu={
+                      onOpenContextMenu
+                        ? (event) => {
+                            event.preventDefault();
+                            onOpenContextMenu(event.clientX, event.clientY);
+                          }
+                        : undefined
+                    }
+                    aria-label={ariaLabel}
+                    aria-current={active ? "page" : undefined}
+                    title={label}
+                    className={`group/rail relative grid size-8 place-items-center rounded-md ${
+                      active ? "bg-selection text-content" : "text-content/50 hover:bg-content/10 hover:text-content"
+                    }`}
+                  >
+                    <Icon className={`size-4 opacity-70 ${RAIL_ICON_HOVER}`} strokeWidth={1.75} />
+                    {dot ? (
+                      <span aria-hidden className="absolute right-1 top-1 size-1.5 rounded-full bg-accent" />
+                    ) : null}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
           )}
 
@@ -487,6 +537,20 @@ export function ProjectRail({
             }}
             className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-none pb-2"
           >
+            {/* Pinned, groups and the rest under one header, in a list of five rows that scrolls on its own (RailSection.tsx). */}
+            <div className="mb-2 shrink-0">
+            <RailSectionHeader icon={Folder} label="Projects">
+              <button
+                type="button"
+                title="Open project"
+                aria-label="Open project"
+                onClick={onOpenProject}
+                className="grid size-5 shrink-0 place-items-center rounded-md text-content/50 hover:bg-content/8 hover:text-content"
+              >
+                <Plus className="size-3.5" strokeWidth={1.75} />
+              </button>
+            </RailSectionHeader>
+            <RailList capped={!phone} focusKey={cwd}>
             {sections.pinned.length > 0 ? (
               <ProjectSection
                 label="Pinned"
@@ -520,12 +584,12 @@ export function ProjectRail({
             ) : null}
 
             {projectGroups.length > 0 ? (
-              <div className="mb-2 shrink-0">
+              <div className="shrink-0">
                 <ProjectSectionHeader
                   label="Groups"
                   onAddGroup={(x, y) => projectMenu.createGroup(x, y)}
                 />
-                <div className="flex flex-col gap-px px-2">
+                <div className="flex flex-col gap-px">
                   {groupedProjectSections.grouped.map(({ group, items }) => (
                     <ProjectGroupSection
                       key={group.id}
@@ -572,7 +636,7 @@ export function ProjectRail({
             ) : null}
 
             <ProjectSection
-              label="Projects"
+              label={sections.pinned.length > 0 || projectGroups.length > 0 ? "Others" : undefined}
               items={groupedProjectSections.ungrouped}
               muteStatuses={muteStatuses}
               emptyLabel={
@@ -580,7 +644,6 @@ export function ProjectRail({
                   ? "No projects yet"
                   : undefined
               }
-              onAdd={onOpenProject}
               cwd={cwd}
               busy={busy}
               statsEnabled={visible}
@@ -606,9 +669,12 @@ export function ProjectRail({
               groupLogos={groupLogos}
               groupMascots={groupMascots}
             />
+            </RailList>
+            </div>
             {onOpenSpace ? (
               <SpacesRailSections
                 selection={spaceSelection}
+                capped={!phone}
                 onOpen={onOpenSpace}
                 onManageCompanies={onManageCompanies}
                 onOpenConnectors={onOpenConnectors}
@@ -699,7 +765,8 @@ function ProjectSection({
   groupLogos,
   groupMascots,
 }: {
-  label: string;
+  /** A small label over the rows ("Pinned"); none for the plain project list under the Projects header. */
+  label?: string;
   items: RecentProject[];
   muteStatuses: ReadonlyMap<string, string | null>;
   emptyLabel?: string;
@@ -721,14 +788,14 @@ function ProjectSection({
   groupMascots: Record<string, string>;
 }) {
   return (
-    <div className="shrink-0 mb-2">
-      <ProjectSectionHeader label={label} onAdd={onAdd} />
+    <div className="shrink-0">
+      {label ? <ProjectSectionHeader label={label} onAdd={onAdd} /> : null}
       {items.length === 0 && emptyLabel ? (
-        <p className="px-4 pb-1 text-[11px] leading-tight text-content/40">
+        <p className="px-2 pb-1 text-[11px] leading-tight text-content/40">
           {emptyLabel}
         </p>
       ) : null}
-      <div className="flex flex-col gap-px px-2">
+      <div className="flex flex-col gap-px">
         {items.map((item) => (
           <ProjectCard
             key={item.path}
@@ -765,8 +832,8 @@ function ProjectSectionHeader({
   onAddGroup?: (x: number, y: number) => void;
 }) {
   return (
-    <div className="flex items-center gap-1 px-3 pb-1.5 pt-1">
-      <span className="min-w-0 flex-1 truncate px-1 text-xs text-content/50">
+    <div className="flex items-center gap-1 px-1 pb-1 pt-1.5">
+      <span className="min-w-0 flex-1 truncate px-1 text-xs text-content/40">
         {label}
       </span>
       {onAddGroup ? (

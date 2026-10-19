@@ -1029,6 +1029,17 @@ export function saveCloseToTray(value: boolean) {
   writeFlag(CLOSE_TO_TRAY_KEY, value);
 }
 
+const RAIL_MENU_FOLDED_KEY = "watchman.railMenuFolded";
+
+/** The rail's menu (Inbox to Chat) folded to one row of icons (app/shell/ProjectRail.tsx). */
+export function loadRailMenuFolded(): boolean {
+  return readFlag(RAIL_MENU_FOLDED_KEY) ?? false;
+}
+
+export function saveRailMenuFolded(value: boolean) {
+  writeFlag(RAIL_MENU_FOLDED_KEY, value);
+}
+
 const GRID_ARCADE_ENABLED_KEY = "watchman.gridArcadeEnabled";
 
 export const GRID_ARCADE_ENABLED_DEFAULT = true;

@@ -1,5 +1,14 @@
 import type { IconComponent } from "../../shared/ui/icons";
 
+/**
+ * A rail icon's hover: it grows a little and tips, inside an element with the
+ * `group/rail` class. Still under reduced motion. Used by every rail item
+ * here and by the section headers and folded menu (RailSection.tsx,
+ * ProjectRail.tsx).
+ */
+export const RAIL_ICON_HOVER =
+  "transition-transform duration-200 ease-out group-hover/rail:-rotate-6 group-hover/rail:scale-115 motion-reduce:transform-none motion-reduce:transition-none";
+
 type Props = {
   label: string;
   icon: IconComponent;
@@ -53,7 +62,7 @@ export function RailAction({
       }
       disabled={!onClick}
       aria-label={ariaLabel ?? label}
-      className={`relative flex w-full items-center gap-2 rounded-md px-2 h-8  text-left ${
+      className={`group/rail relative flex w-full items-center gap-2 rounded-md px-2 h-8  text-left ${
         active
           ? "bg-selection text-content"
           : "text-content/50 hover:bg-content/10 hover:text-content"
@@ -68,7 +77,7 @@ export function RailAction({
         </span>
       ) : null}
       <Icon
-        className={`size-4 shrink-0 opacity-70 ${badge != null ? "ml-4" : ""}`}
+        className={`size-4 shrink-0 opacity-70 ${RAIL_ICON_HOVER} ${badge != null ? "ml-4" : ""}`}
         strokeWidth={1.75}
       />
       <span className="min-w-0 flex-1 truncate text-sm font-medium leading-tight">
@@ -106,13 +115,13 @@ export function RailSearch({
       onClick={onClick}
       disabled={!onClick}
       aria-label={ariaLabel ?? label}
-      className={`relative flex w-full items-center gap-2 rounded-md border border-content/8 px-1.5 shadow-sm h-8 text-left ${
+      className={`group/rail relative flex w-full items-center gap-2 rounded-md border border-content/8 px-1.5 shadow-sm h-8 text-left ${
         active
           ? "bg-selection text-content"
           : "text-content/50 hover:bg-content/10 hover:text-content"
       } disabled:cursor-default disabled:opacity-40`}
     >
-      <Icon className="size-4 shrink-0 opacity-70" strokeWidth={1.75} />
+      <Icon className={`size-4 shrink-0 opacity-70 ${RAIL_ICON_HOVER}`} strokeWidth={1.75} />
       <span className="min-w-0 flex-1 truncate text-sm font-medium leading-tight">
         {label}
       </span>
