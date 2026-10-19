@@ -1,7 +1,7 @@
 """Kai: Watchman's chibi martial-arts hero, with the Watchman logo on his chest
 and the Watchwheel as his weapon (a halo when he meditates).
 
-Same 8x9 pet atlas as sprite-pet (1536x1872, 192x208 per frame). Shares the
+An 8x9 pet atlas (1536x1872, 192x208 per frame). Shares the
 canvas, the Watchwheel, the eyes and every pose with make_lumi2.py; only the
 character is new: spiky teal-blue hair, an orange headband, a navy gi with
 teal trim, a black undershirt, an orange belt, white wrist wraps, black shoes.

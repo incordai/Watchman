@@ -1,6 +1,6 @@
 """Lumi, Watchman's own chibi pixel character, with the Watchwheel, at double detail.
 
-Same 8x9 pet atlas as sprite-pet (1536x1872, 192x208 per frame, rows idle,
+An 8x9 pet atlas (1536x1872, 192x208 per frame, rows idle,
 run-right, run-left, wave, jump, failed, waiting, working, review). Each frame
 is drawn at 96x104 logical pixels and scaled 2x (nearest). Poses are written
 in half-units (K) so the timing and layout carry over from the first draft.
