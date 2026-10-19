@@ -99,6 +99,25 @@ fn init_with<R: tauri::Runtime>(
     Ok(())
 }
 
+/// Told to the app each time the window changes a saved session, so a device
+/// showing the desktop's sessions reads them again: the phone app
+/// (`src/app/mobile/desktopSessions.ts`) refreshes its session list and the
+/// sessions it has open. `runtime/mod.rs` forward_app_events hands it to
+/// `runtime/events.rs` topic "sessions", which carries it over the phone link
+/// (`runtime/link_local.rs`) and the LAN WebSocket (`runtime/ws.rs`).
+/// Payload `{sessionId, cwd}`, either of them null when not known.
+///
+/// Sent by the window's commands below. A device's own writes
+/// (`runtime/session_writes.rs` sessions.upsert / setArchived / setPinned)
+/// are not announced: that device already shows them, and an announcement
+/// would send every turn a phone saves straight back to it as a re-read.
+/// `session_delete`, which both share, announces either way.
+pub const CHANGED: &str = "watchman:sessions-changed";
+
+fn announce<R: tauri::Runtime>(app: &AppHandle<R>, session_id: Option<&str>, cwd: Option<&str>) {
+    let _ = app.emit(CHANGED, json!({ "sessionId": session_id, "cwd": cwd }));
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionUpsert {
@@ -213,10 +232,22 @@ pub struct SessionRecord {
 
 #[tauri::command(async)]
 pub fn session_upsert(
+    app: AppHandle,
     store: State<'_, SessionStore>,
     session: SessionUpsert,
 ) -> Result<SessionSummary, String> {
-    upsert_checked(&store, &session)
+    upsert_and_announce(&app, &store, &session)
+}
+
+/// The window's save: `upsert_checked`, then `CHANGED` for the devices.
+pub(crate) fn upsert_and_announce<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    store: &SessionStore,
+    session: &SessionUpsert,
+) -> Result<SessionSummary, String> {
+    let summary = upsert_checked(store, session)?;
+    announce(app, Some(&summary.id), Some(&summary.cwd));
+    Ok(summary)
 }
 
 /// `session_upsert`'s checks and write, shared with a device's
@@ -287,6 +318,7 @@ pub fn session_list_by_project(
 
 #[tauri::command(async)]
 pub fn session_rebase_project(
+    app: AppHandle,
     store: State<'_, SessionStore>,
     from_cwd: String,
     to_cwd: String,
@@ -295,7 +327,10 @@ pub fn session_rebase_project(
         return Err("project paths are required".into());
     }
     let conn = store.conn.lock().map_err(|_| "Session store is locked")?;
-    rebase_project(&conn, &from_cwd, &to_cwd).map_err(|error| error.to_string())
+    rebase_project(&conn, &from_cwd, &to_cwd).map_err(|error| error.to_string())?;
+    drop(conn);
+    announce(&app, None, Some(&to_cwd));
+    Ok(())
 }
 
 fn rebase_project(conn: &Connection, from_cwd: &str, to_cwd: &str) -> rusqlite::Result<()> {
@@ -528,40 +563,54 @@ pub fn session_delete(
         }
     }
     let _ = app.emit(crate::reminders::CHANGED, ());
+    announce(&app, Some(&session_id), None);
     Ok(())
 }
 
 #[tauri::command(async)]
 pub fn session_set_archived(
+    app: AppHandle,
     store: State<'_, SessionStore>,
     session_id: String,
     archived: bool,
 ) -> Result<(), String> {
     validate_id(&session_id, "session")?;
     let conn = store.conn.lock().map_err(|_| "Session store is locked")?;
-    set_archived(&conn, &session_id, archived).map_err(|e| e.to_string())
+    set_archived(&conn, &session_id, archived).map_err(|e| e.to_string())?;
+    drop(conn);
+    announce(&app, Some(&session_id), None);
+    Ok(())
 }
 
 #[tauri::command(async)]
 pub fn session_set_pinned(
+    app: AppHandle,
     store: State<'_, SessionStore>,
     session_id: String,
     pinned: bool,
 ) -> Result<(), String> {
     validate_id(&session_id, "session")?;
     let conn = store.conn.lock().map_err(|_| "Session store is locked")?;
-    set_pinned(&conn, &session_id, pinned).map_err(|e| e.to_string())
+    set_pinned(&conn, &session_id, pinned).map_err(|e| e.to_string())?;
+    drop(conn);
+    announce(&app, Some(&session_id), None);
+    Ok(())
 }
 
 #[tauri::command(async)]
 pub fn session_set_linked_work_item(
+    app: AppHandle,
     store: State<'_, SessionStore>,
     session_id: String,
     linked_work_item: Option<Value>,
 ) -> Result<(), String> {
     validate_id(&session_id, "session")?;
     let conn = store.conn.lock().map_err(|_| "Session store is locked")?;
-    set_linked_work_item(&conn, &session_id, linked_work_item.as_ref()).map_err(|e| e.to_string())
+    set_linked_work_item(&conn, &session_id, linked_work_item.as_ref())
+        .map_err(|e| e.to_string())?;
+    drop(conn);
+    announce(&app, Some(&session_id), None);
+    Ok(())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

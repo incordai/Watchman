@@ -109,6 +109,8 @@ fn failed(error: String) -> RpcError {
     RpcError::new(ErrorCode::Internal, error)
 }
 
+/// Not announced to other devices, unlike the window's `session_upsert`
+/// (`session_store.rs` CHANGED): the device that saved it already shows it.
 fn sessions_upsert(host: &dyn Host, session: SessionUpsert) -> Result<SessionSummary, RpcError> {
     session_store::upsert_checked(host.session_store()?, &session).map_err(invalid)
 }

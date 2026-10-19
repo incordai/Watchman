@@ -360,6 +360,10 @@ export const EVENT_TOPICS: Record<string, string> = {
   "pty-exit": "terminal",
   "watchman:automations-changed": "automations",
   "watchman:reminders-changed": "reminders",
+  // The desktop window saved or changed a session (`session_store.rs`
+  // CHANGED): the phone reads its list and open sessions again
+  // (`app/mobile/desktopSessions.ts`).
+  "watchman:sessions-changed": "sessions",
   // The memory engine's owner console stream and notification bus
   // (`engine.ts` PipedStream).
   "engine-owner-stream": "owner",

@@ -24,7 +24,10 @@ import type { LinkChannel, RelayClient } from "./relayClient";
  * session's first frame, so subscribing to "owner" is answered here, and this
  * socket sends a first request if the page has not. Desktop topics are asked
  * of the desktop, and asked again on every fresh session (after a reconnect),
- * since a session's subscriptions end with it.
+ * since a session's subscriptions end with it. What changed on the desktop
+ * while the link was down was never sent, so once a topic in RESYNC_EVENTS is
+ * subscribed again the page is handed that topic's "changed" event with
+ * `{resync: true}` and reads it all again (`app/mobile/desktopSessions.ts`).
  *
  * The bridge flushes what it queued on `onopen` and treats `onclose` as final:
  * so `onopen` fires on every (re)opened session, and `onclose` only once the
@@ -39,6 +42,15 @@ const CLOSED = 3;
 
 /** The first request on a session, so the engine starts its owner stream. */
 const OWNER_PRIMER = "/v1/owner/pending";
+
+/**
+ * Desktop topics whose event only says "this changed, read it again", by the
+ * event the page listens for (`web/bridge.ts` EVENT_TOPICS). Handed to the
+ * page after a reconnect, since changes made while the link was down are lost.
+ */
+const RESYNC_EVENTS: Record<string, string> = {
+  sessions: "watchman:sessions-changed",
+};
 
 type BridgeRequest = { id?: unknown; method?: unknown; params?: unknown };
 
@@ -63,6 +75,8 @@ export class LinkSocket implements BridgeSocket {
   private channel: LinkChannel | null = null;
   /** Whether the current session has carried a request yet. */
   private primed = false;
+  /** Whether a session was open before: the next one is a reconnect. */
+  private everOpened = false;
   private readonly desktopTopics = new Set<string>();
   private readonly unlisten: (() => void)[] = [];
 
@@ -126,11 +140,27 @@ export class LinkSocket implements BridgeSocket {
       }
     };
     this.readyState = OPEN;
+    const reconnected = this.everOpened;
+    this.everOpened = true;
     if (this.desktopTopics.size > 0) {
-      void this.desktop("events.subscribe", { topics: [...this.desktopTopics] }).catch(() => undefined);
+      const topics = [...this.desktopTopics];
+      void this.desktop("events.subscribe", { topics }).then(
+        (done) => {
+          if (done.ok !== false && reconnected && this.channel === channel) this.resync(topics);
+        },
+        () => undefined,
+      );
     }
     this.prime();
     this.onopen?.({});
+  }
+
+  /** Tells the page to read again what may have changed while the link was down (RESYNC_EVENTS). */
+  private resync(topics: string[]) {
+    for (const topic of topics) {
+      const event = RESYNC_EVENTS[topic];
+      if (event) this.deliver({ subscription: "", event, payload: { resync: true } });
+    }
   }
 
   /** Starts the engine's owner stream on this session if nothing else has. */

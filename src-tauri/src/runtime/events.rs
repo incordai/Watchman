@@ -1,6 +1,6 @@
 //! Live events for WebSocket subscribers: what the app already emits to its
-//! window (terminal output, automation and reminder changes), passed on to
-//! remote clients by topic.
+//! window (terminal output, automation, reminder and session changes), passed
+//! on to remote clients by topic.
 //!
 //! Each subscription has a bounded queue. A client that can't keep up is not
 //! allowed to grow memory: its subscription ends, the transport says so, and
@@ -20,6 +20,10 @@ pub const TOPICS: &[(&str, &[&str])] = &[
     ("terminal", &["pty-data", "pty-exit"]),
     ("automations", &["watchman:automations-changed"]),
     ("reminders", &["watchman:reminders-changed"]),
+    // The window saved, archived, pinned, moved or deleted a session
+    // (`session_store.rs` CHANGED): a phone reads its list and open sessions
+    // again (`src/app/mobile/desktopSessions.ts`).
+    ("sessions", &[crate::session_store::CHANGED]),
     // The memory engine's owner console stream, passed on by `engine.rs`
     // `forward_owner_stream` while someone listens.
     ("owner", &[super::engine::OWNER_STREAM_EVENT]),

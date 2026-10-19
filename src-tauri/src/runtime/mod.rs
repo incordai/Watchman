@@ -618,6 +618,49 @@ mod tests {
     }
 
     #[test]
+    fn a_session_the_window_saves_is_announced_to_sessions_subscribers() {
+        let app = tauri::test::mock_app();
+        let hub = Arc::new(events::Hub::default());
+        forward_app_events(app.handle(), hub.clone());
+        let (subscription, rx) = hub.subscribe(vec!["sessions".into()]).unwrap();
+        let store = crate::session_store::SessionStore::open_in_memory().unwrap();
+        let session = crate::session_store::SessionUpsert {
+            id: "desk-1".into(),
+            cwd: "/work/app".into(),
+            harness: "claude".into(),
+            model: "default".into(),
+            model_settings: serde_json::json!({}),
+            runtime_mode: "supervised".into(),
+            title: "Started on the desktop".into(),
+            provider_session_id: None,
+            provider_account_id: None,
+            blocks: serde_json::json!([{ "id": "b1", "role": "user", "text": "hello" }]),
+            context_used: None,
+            context_window: None,
+            branch: None,
+            worktree_cwd: None,
+            worktree_removed: false,
+            linked_work_item: None,
+            automation_id: None,
+            memory_link: None,
+        };
+
+        // As the window's `session_upsert` saves a new chat.
+        crate::session_store::upsert_and_announce(app.handle(), &store, &session).unwrap();
+
+        let event = rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("the save reaches a phone subscribed to sessions");
+        assert_eq!(event["subscription"], subscription.as_str());
+        assert_eq!(event["topic"], "sessions");
+        assert_eq!(event["event"], crate::session_store::CHANGED);
+        assert_eq!(
+            event["payload"],
+            serde_json::json!({ "sessionId": "desk-1", "cwd": "/work/app" })
+        );
+    }
+
+    #[test]
     fn the_owner_adds_a_device_from_the_cli_and_revokes_it() {
         use tungstenite::Message;
         let dir = live("devices-e2e");

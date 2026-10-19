@@ -87,6 +87,11 @@ import { ProviderSignInDialog } from "../features/sessions/ui/ProviderSignInDial
 import { TitleBar, type Tab as TitleTab } from "./shell/TitleBar";
 import { MenuBar } from "./shell/MenuBar";
 import { isPhoneMode } from "./mobile/phoneLayout";
+import {
+  desktopCopyToShow,
+  mayTakeDesktopCopy,
+  watchDesktopSessions,
+} from "./mobile/desktopSessions";
 import { PhoneFooter } from "./mobile/PhoneFooter";
 import { useRegisterPhoneList } from "./mobile/phoneSplit";
 import { FilePicker } from "../features/files/ui/FilePicker";
@@ -1089,21 +1094,31 @@ function Workspace({
   // (`projects.list`: the folders that have sessions): the window's own
   // recents live in the desktop window's storage, which a browser never sees.
   const [desktopFolders, setDesktopFolders] = useState<string[]>([]);
+  const desktopFoldersRef = useRef<string[]>([]);
+  // Read again when the desktop saves a chat in a project it had not listed
+  // (`mobile/desktopSessions.ts`, wired below refreshHistory).
+  const loadDesktopFolders = useCallback(
+    () =>
+      invoke<{ cwd: string }[]>("session_list_projects").then(
+        (projects) => {
+          const folders = projects.map((project) => project.cwd);
+          desktopFoldersRef.current = folders;
+          setDesktopFolders(folders);
+          clearError("projects:desktop-list");
+        },
+        (reason: unknown) =>
+          reportError(
+            "projects:desktop-list",
+            "Couldn't read the desktop's projects",
+            reasonText(reason),
+          ),
+      ),
+    [],
+  );
   useEffect(() => {
     if (!isWebClient()) return;
-    invoke<{ cwd: string }[]>("session_list_projects").then(
-      (projects) => {
-        setDesktopFolders(projects.map((project) => project.cwd));
-        clearError("projects:desktop-list");
-      },
-      (reason: unknown) =>
-        reportError(
-          "projects:desktop-list",
-          "Couldn't read the desktop's projects",
-          reasonText(reason),
-        ),
-    );
-  }, []);
+    void loadDesktopFolders();
+  }, [loadDesktopFolders]);
   useEffect(() => {
     // The desktop window reports its own crashes; reading them here would
     // mark them seen before it could (`crash_log_unseen` takes them).
@@ -2215,6 +2230,80 @@ function Workspace({
   useEffect(() => {
     void refreshHistory(sidebarCwd);
   }, [sidebarCwd, refreshHistory]);
+
+  // A browser on the bridge (the phone app) follows the desktop's sessions as
+  // they change there: the list on screen, the desktop's projects, and the
+  // sessions open here (`mobile/desktopSessions.ts`). The desktop window keeps
+  // its own state and needs none of this.
+  useEffect(() => {
+    if (!isWebClient()) return;
+    const refreshOpen = async (sessionId: string) => {
+      // A closed session reopens from the desktop's copy, not a stale one.
+      loadedSessionCache.current.delete(sessionId);
+      const guarded = () =>
+        removingSessionIds.current.has(sessionId) ||
+        switchingWorktrees.current.has(sessionId);
+      const before = sessionsRef.current.find((s) => s.id === sessionId);
+      if (
+        !before ||
+        !shouldPersistSession(before) ||
+        guarded() ||
+        !mayTakeDesktopCopy(
+          before,
+          lastPersisted.current.get(sessionId),
+          pendingPersist.current.has(sessionId),
+        )
+      )
+        return;
+      const stored = await readSession(sessionId).catch(() => null);
+      const next = desktopCopyToShow({
+        before,
+        current: sessionsRef.current.find((s) => s.id === sessionId),
+        stored,
+        savedFingerprint: lastPersisted.current.get(sessionId),
+        saving: pendingPersist.current.has(sessionId),
+      });
+      if (!next || guarded()) return;
+      if (
+        !next.worktreeRemoved &&
+        next.providerSessionId &&
+        next.providerSessionId !== before.providerSessionId &&
+        isLiveHarness(next.harness)
+      ) {
+        bindHarnessSession(
+          next.harness,
+          next.id,
+          next.providerSessionId,
+          sessionWorkCwd(next),
+          next.providerAccountId,
+          next.blocks,
+        );
+      }
+      // Already saved, as the desktop's own copy: the phone must not save it back.
+      lastPersisted.current.set(sessionId, persistFingerprint(next));
+      const updated = sessionsRef.current.map((s) =>
+        s.id === sessionId ? next : s,
+      );
+      sessionsRef.current = updated;
+      setSessions(updated);
+    };
+    return watchDesktopSessions({
+      refreshList: async (cwd) => {
+        const shown = sidebarCwdRef.current;
+        if (cwd && !sameProjectPath(cwd, shown)) return;
+        await refreshHistory(shown);
+      },
+      refreshProjects: async (cwd) => {
+        if (cwd && desktopFoldersRef.current.some((known) => sameProjectPath(known, cwd))) return;
+        await loadDesktopFolders();
+      },
+      refreshOpen: async (sessionId) => {
+        if (sessionId) return refreshOpen(sessionId);
+        loadedSessionCache.current.clear();
+        await Promise.all(sessionsRef.current.map((s) => refreshOpen(s.id)));
+      },
+    });
+  }, [refreshHistory, loadDesktopFolders]);
 
   useEffect(() => {
     if (!inboxViewOpen) return;
