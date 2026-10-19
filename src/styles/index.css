@@ -14,6 +14,21 @@
    Checked by src/styles/focusWithinVariant.test.ts. */
 @custom-variant group-focus-within (&:where(.group:focus-within *));
 
+/* On a touch screen, a field whose text is under 16px makes the phone's
+   browser zoom the whole page in when it is tapped, and the page stays zoomed
+   until it is pinched back (the owner hit it on every tap in the phone app).
+   Every field reads at 16px or more there instead; pinch zoom still works.
+   Left outside any layer on purpose, so it wins over the utility classes
+   that size each field. Checked by src/styles/touchFieldZoom.test.ts. */
+@media (hover: none) and (pointer: coarse) {
+  input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]),
+  textarea,
+  select,
+  [contenteditable="true"] {
+    font-size: max(16px, 1em);
+  }
+}
+
 @container settings (width < 560px) {
   .settings-row {
     flex-direction: column;
