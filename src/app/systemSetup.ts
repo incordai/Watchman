@@ -53,6 +53,32 @@ export async function runSystemSetup(): Promise<void> {
   if (IS_MAC) await askMicrophone();
 }
 
+/**
+ * Claude Code on the Incord mod by default, once (memory/model/claudeMod.ts
+ * `defaultClaudeToMod`). Its own once, apart from the setup above, so a
+ * Watchman installed before it still gets it. A failed switch stays on hooks
+ * and is said in an error card with the engine's reason.
+ */
+export async function runClaudeDeliveryDefault(): Promise<void> {
+  const [{ defaultClaudeToMod }, { reasonText, reportError }] = await Promise.all([
+    import("../features/memory/model/claudeMod"),
+    import("../features/notifications/model/errorNotices"),
+  ]);
+  try {
+    const outcome = await defaultClaudeToMod();
+    if (outcome.kind === "failed") {
+      reportError(
+        "providers:claude-delivery-default",
+        "Claude Code stays on its settings hooks",
+        `Watchman tried to switch it to the Incord mod and ${outcome.reason}. Switch in Settings › Providers.`,
+      );
+    }
+  } catch (reason) {
+    // The engine is not reachable yet: nothing was decided, and the next launch asks again.
+    console.warn("Watchman could not read the Claude Code connection:", reasonText(reason));
+  }
+}
+
 /** Asks for the microphone once, if the system has not been asked, and lets go of it at once. */
 async function askMicrophone(): Promise<void> {
   if (!navigator.mediaDevices?.getUserMedia) return;

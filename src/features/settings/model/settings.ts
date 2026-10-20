@@ -525,6 +525,12 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     keywords: "pretooluse settings.json block command notification",
   },
   {
+    id: "claude-delivery",
+    section: "providers",
+    label: "How agents reach Incord",
+    keywords: "incord mod plugin hooks memory guard claude code codex antigravity delivery",
+  },
+  {
     id: "project-notifications",
     section: "inbox",
     label: "Project notifications",

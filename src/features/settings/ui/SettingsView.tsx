@@ -409,6 +409,16 @@ import {
   type RemoveWorktree,
 } from "../../source-control/model/worktrees";
 import type { Session } from "../../sessions/model/session";
+import {
+  fetchClaudeMod,
+  setClaudeDelivery,
+  switchWorked,
+  type ClaudeDelivery,
+  type ClaudeModStatus,
+  type InstallStep,
+} from "../../memory/model/claudeMod";
+import { clearError, reasonText, reportError } from "../../notifications/model/errorNotices";
+import { ConfirmDialog } from "../../team/ui/parts";
 
 /**
  * The `data-setting-id` Settings should reveal when it opens: one of the ids in
@@ -3451,6 +3461,8 @@ function ProvidersPage({
         <ProviderKeysSettings />
       </div>
 
+      <ClaudeDeliverySetting />
+
       <Group title="Advanced">
         <Row
           id="claude-hooks"
@@ -3465,6 +3477,140 @@ function ProvidersPage({
         </Row>
       </Group>
     </>
+  );
+}
+
+const DELIVERY_OPTIONS: { value: ClaudeDelivery; label: string; confirm: string }[] = [
+  {
+    value: "mod",
+    label: "Incord mod",
+    confirm:
+      "The Incord mod will run Incord in Claude Code, and the settings.json hooks are taken out. A Claude Code your organisation manages does not run the mod.",
+  },
+  {
+    value: "hooks",
+    label: "Settings hooks",
+    confirm: "Claude Code will run Incord from its settings.json hooks, and the Incord mod stands down.",
+  },
+];
+
+/**
+ * How each provider reaches Incord's memory, rules and guard
+ * (memory/model/claudeMod.ts). Claude Code alone has a choice: the Incord mod
+ * (Watchman's default, set once by app/systemSetup.ts) or its settings hooks,
+ * switched after a confirmation and shown as the engine reports it, with one
+ * line per thing the switch changed. Every other provider has only hooks,
+ * which Incord's setup wires; the engine serves no route for them.
+ */
+function ClaudeDeliverySetting() {
+  const [status, setStatus] = useState<ClaudeModStatus | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [steps, setSteps] = useState<InstallStep[]>([]);
+  const [asking, setAsking] = useState<ClaudeDelivery | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    fetchClaudeMod()
+      .then((next) => {
+        setStatus(next);
+        setFailed(false);
+      })
+      .catch(() => setFailed(true));
+  }, []);
+
+  const choose = async (delivery: ClaudeDelivery) => {
+    setBusy(true);
+    try {
+      const change = await setClaudeDelivery(delivery);
+      setStatus(change.status);
+      setSteps(change.steps);
+      if (switchWorked(change)) clearError("providers:claude-delivery");
+      else reportError("providers:claude-delivery", "The switch did not fully apply", "See the lines under Claude Code in Settings › Providers.");
+    } catch (reason) {
+      reportError("providers:claude-delivery", "Couldn't switch the Claude Code connection", reasonText(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const asked = DELIVERY_OPTIONS.find((option) => option.value === asking);
+  const files = status
+    ? status.files.current
+      ? `Mod files up to date${status.files.version ? ` (v${status.files.version})` : ""}.`
+      : "Mod files not yet written by this version; they come with the next setup."
+    : "";
+  const profiles = (status?.profiles ?? [])
+    .map((p) =>
+      !p.installed
+        ? `${p.profile}: mod not installed.`
+        : p.current
+          ? `${p.profile}: mod installed${p.version ? ` (v${p.version})` : ""}.`
+          : `${p.profile}: an older mod (${p.version ? `v${p.version}` : "unknown"}), updated on the next setup.`,
+    )
+    .join(" ");
+
+  return (
+    <Group
+      id="claude-delivery"
+      title="How agents reach Incord"
+      description="How each provider runs Incord's memory, rules and guard."
+    >
+      <Row
+        label="Claude Code"
+        description={`The Incord mod hands Incord's memory to the model whole, without the agent having to ask; the settings hooks pass a long answer on only as a preview. One of the two runs, never both. A Claude Code your organisation manages does not run the mod, so choose the settings hooks there.${
+          status ? ` ${files}${profiles ? ` ${profiles}` : ""}` : ""
+        }`}
+      >
+        {status ? (
+          <Segmented
+            label="How Claude Code reaches Incord"
+            value={status.delivery}
+            options={DELIVERY_OPTIONS}
+            onChange={(next) => {
+              if (!busy && next !== status.delivery) setAsking(next);
+            }}
+          />
+        ) : (
+          <span className="text-[12px] text-content/45">{failed ? "Not available" : "Checking…"}</span>
+        )}
+      </Row>
+      {busy || steps.length > 0 ? (
+        <div className="border-b border-content/5 px-4 py-2.5 text-[12px] last:border-b-0">
+          {busy ? (
+            <p className="text-content/55">Switching…</p>
+          ) : (
+            <ul aria-label="What the switch did" className="flex flex-col gap-0.5">
+              {steps.map((s) => (
+                <li key={s.id} className={s.status === "failed" ? "text-red-400" : "text-content/55"}>
+                  {s.label}
+                  {s.status === "skipped" ? " (skipped)" : s.status === "failed" ? " (failed)" : ""}
+                  {s.detail ? `: ${s.detail}` : ""}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      ) : null}
+      <Row
+        label="Other providers"
+        description="Every other provider reaches Incord through its hooks, the only way it has. Incord's setup wires them each time it starts."
+      >
+        <span className="text-[12px] text-content/45">Hooks</span>
+      </Row>
+
+      {asked ? (
+        <ConfirmDialog
+          title={`Switch Claude Code to the ${asked.label}?`}
+          body={asked.confirm}
+          confirmLabel={`Use the ${asked.label}`}
+          onCancel={() => setAsking(null)}
+          onConfirm={() => {
+            setAsking(null);
+            void choose(asked.value);
+          }}
+        />
+      ) : null}
+    </Group>
   );
 }
 
