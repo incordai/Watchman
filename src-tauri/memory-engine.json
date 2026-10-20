@@ -83,7 +83,8 @@
       { "name": "GPU accelerator", "text": "embed: GPU warmed " },
       { "name": "Claude mod default (setup --claude-default)", "text": "the default, as nothing was chosen" },
       { "name": "Claude hooks kept where the mod failed", "text": "so these hooks keep running the engine" },
-      { "name": "Skill catalog and add route", "text": "a skill needs a body: the instructions the agent follows" }
+      { "name": "Skill catalog and add route", "text": "a skill needs a body: the instructions the agent follows" },
+      { "name": "Profile at session start", "text": "incord: profile request failed" }
     ]
   }
 }

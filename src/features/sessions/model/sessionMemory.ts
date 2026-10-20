@@ -310,10 +310,11 @@ export async function linkedTopicsMemory(
 
 /**
  * Who is asking (Settings › Profile, profile/model/userProfile.ts), for an
- * agent the engine's per-turn hooks don't reach: every agent but Claude Code
- * on its default account, whose hooks already put the same block first in
- * each turn — adding it here too would say it twice. Empty without a profile
- * or when it can't be read.
+ * agent the engine's hooks don't reach: every agent but Claude Code on its
+ * default account, whose session-start hook (or the Incord mod running it)
+ * already puts the same block first, once a session (engine
+ * `cli/hooks_session.rs` `profile_block`) — adding it here too would say it
+ * twice. Empty without a profile or when it can't be read.
  */
 async function whoIsAsking(session: Pick<Session, "harness" | "providerAccountId">): Promise<string> {
   if (engineCapturesSession(session)) return "";
