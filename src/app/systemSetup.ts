@@ -53,35 +53,41 @@ export async function runSystemSetup(): Promise<void> {
   if (IS_MAC) await askMicrophone();
 }
 
+const SETUP_ERROR_KEY = "engine:setup";
+
 /**
- * Claude Code on the Incord mod by default, once (memory/model/claudeMod.ts
- * `defaultClaudeToMod`). Its own once, apart from the setup above, so a
- * Watchman installed before it still gets it. A failed switch stays on hooks
- * and is said in an error card with the engine's reason. It waits for
- * Watchman's check of its engine to settle (account/model/engineHost.ts
- * `onceEngineSettled`): the first launch after an install replaces the
- * running engine as the window opens, and a read made then fails.
+ * Says when the engine's setup left an agent unconnected. Watchman runs that
+ * setup on every launch, an install or update included
+ * (src-tauri/src/memory_engine/host.rs `ensure`, memory-engine.json
+ * `commands.setup`): every agent's hooks, and Claude Code's Incord mod as the
+ * default. One error card names each failed step, and a later pass with none
+ * clears it; the full list stays in Settings › Account. From the main window
+ * only (main.tsx), so the card is raised once.
  */
-export async function runClaudeDeliveryDefault(): Promise<void> {
-  const [{ defaultClaudeToMod }, { reasonText, reportError }, { onceEngineSettled }] = await Promise.all([
-    import("../features/memory/model/claudeMod"),
-    import("../features/notifications/model/errorNotices"),
+export async function watchEngineSetup(): Promise<void> {
+  const [{ fetchEngineHostStatus, onEngineHostStatus, setupFailures }, { clearError, reportError }] = await Promise.all([
     import("../features/account/model/engineHost"),
+    import("../features/notifications/model/errorNotices"),
   ]);
-  await new Promise<void>((settled) => onceEngineSettled(settled));
-  try {
-    const outcome = await defaultClaudeToMod();
-    if (outcome.kind === "failed") {
-      reportError(
-        "providers:claude-delivery-default",
-        "Claude Code stays on its settings hooks",
-        `Watchman tried to switch it to the Incord mod and ${outcome.reason}. Switch in Settings › Providers.`,
-      );
+  const show = (status: Parameters<typeof setupFailures>[0]) => {
+    // Only a finished pass: the steps of one still running are partial.
+    if (status.stage !== "ready") return;
+    const failed = setupFailures(status);
+    if (failed.length === 0) {
+      clearError(SETUP_ERROR_KEY);
+      return;
     }
-  } catch (reason) {
-    // The engine is not reachable yet: nothing was decided, and the next launch asks again.
-    console.warn("Watchman could not read the Claude Code connection:", reasonText(reason));
-  }
+    reportError(
+      SETUP_ERROR_KEY,
+      failed.length === 1 ? "An agent was not fully connected to Incord" : `${failed.length} agent setup steps failed`,
+      `${failed.map((s) => `${s.label || s.step}: ${s.detail}`).join(" · ")}. Settings › Account lists every step.`,
+    );
+  };
+  void onEngineHostStatus(show).catch(() => undefined);
+  fetchEngineHostStatus().then(
+    (status) => status && show(status),
+    () => undefined,
+  );
 }
 
 /** Asks for the microphone once, if the system has not been asked, and lets go of it at once. */

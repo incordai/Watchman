@@ -3538,8 +3538,9 @@ function providerDescription(provider: ProviderHooks): string {
  * How each agent reaches Incord's memory, rules and guard. One row per agent
  * the engine lists (memory/model/providerHooks.ts), in its order, each turned
  * on or off; off asks first, since it disarms the guard for that agent.
- * Claude Code also chooses between the Incord mod (Watchman's default, set
- * once by app/systemSetup.ts) and its settings hooks (memory/model/claudeMod.ts),
+ * Claude Code also chooses between the Incord mod (Watchman's default, which
+ * the engine's launch setup applies until the owner chooses) and its settings
+ * hooks (memory/model/claudeMod.ts),
  * a choice the engine refuses while Claude Code is off. Every switch shows
  * the engine's status after it, with one line per thing it changed.
  */

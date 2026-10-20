@@ -89,6 +89,11 @@ export function parseEngineHostStatus(value: unknown): EngineHostStatus | null {
   };
 }
 
+/** The steps of the engine's setup that failed (app/systemSetup.ts `watchEngineSetup`, `AccountPage.tsx`). */
+export function setupFailures(status: EngineHostStatus): EngineSetupStep[] {
+  return status.steps.filter((s) => s.status === "failed");
+}
+
 /** How the stage reads in the card: its dot and its few words. */
 export function describeEngineHost(status: EngineHostStatus): { tone: "ok" | "warn" | "bad" | "off"; label: string } {
   switch (status.stage) {

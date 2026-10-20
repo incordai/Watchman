@@ -22,16 +22,24 @@ vi.mock("../features/notifications/model/notifications", () => ({
   },
 }));
 vi.mock("../platform/tauri/platform", () => ({ IS_MAC: false }));
-/** Runs what waits for the engine check to settle; set by the mocked `onceEngineSettled`. */
-let settle: (() => void) | null = null;
-vi.mock("../features/account/model/engineHost", () => ({
-  onceEngineSettled: (task: () => void) => {
-    settle = task;
-    return () => undefined;
-  },
+/** Sends a status as the desktop's `memory-engine-status` event would; set by the mocked listener. */
+let emit: ((status: unknown) => void) | null = null;
+vi.mock("../features/account/model/engineHost", async (actual) => {
+  const real = await actual<typeof import("../features/account/model/engineHost")>();
+  return {
+    ...real,
+    fetchEngineHostStatus: async () => null,
+    onEngineHostStatus: async (handler: (status: unknown) => void) => {
+      emit = (status) => handler(real.parseEngineHostStatus(status));
+      return () => undefined;
+    },
+  };
+});
+const cards = { reported: [] as Array<[string, string, string]>, cleared: [] as string[] };
+vi.mock("../features/notifications/model/errorNotices", () => ({
+  reportError: (key: string, title: string, detail: string) => void cards.reported.push([key, title, detail]),
+  clearError: (key: string) => void cards.cleared.push(key),
 }));
-const defaultClaudeToMod = vi.fn(async () => ({ kind: "settled" }));
-vi.mock("../features/memory/model/claudeMod", () => ({ defaultClaudeToMod }));
 
 let kept: Map<string, string>;
 
@@ -91,15 +99,26 @@ describe("the first launch's system setup", () => {
   });
 });
 
-describe("Claude Code on the mod at the first launch", () => {
-  it("asks only once Watchman's engine check has settled, not while it replaces the engine", async () => {
-    settle = null;
-    defaultClaudeToMod.mockClear();
-    const run = (await import("./systemSetup")).runClaudeDeliveryDefault();
-    await vi.waitFor(() => expect(settle).not.toBeNull());
-    expect(defaultClaudeToMod).not.toHaveBeenCalled();
-    settle!();
-    await run;
-    expect(defaultClaudeToMod).toHaveBeenCalledTimes(1);
+describe("the engine's launch setup, watched", () => {
+  const status = (stage: string, steps: Array<{ step: string; label: string; status: string; detail: string }>) => ({ stage, steps });
+  const modFailed = { step: "claude-plugin:.claude", label: "Claude mod (.claude)", status: "failed", detail: "marketplace add: JSON Parse error" };
+
+  it("names a step that failed once the pass is done, and clears the card on a clean pass", async () => {
+    emit = null;
+    cards.reported = [];
+    cards.cleared = [];
+    await (await import("./systemSetup")).watchEngineSetup();
+    await vi.waitFor(() => expect(emit).not.toBeNull());
+
+    emit!(status("provisioning", [modFailed]));
+    expect(cards.reported).toEqual([]);
+
+    emit!(status("ready", [{ step: "hooks:codex", label: "Codex hooks", status: "ok", detail: "wired" }, modFailed]));
+    expect(cards.reported).toEqual([
+      ["engine:setup", "An agent was not fully connected to Incord", "Claude mod (.claude): marketplace add: JSON Parse error. Settings › Account lists every step."],
+    ]);
+
+    emit!(status("ready", [{ step: "claude-plugin:.claude", label: "Claude mod (.claude)", status: "ok", detail: "installed" }]));
+    expect(cards.cleared).toEqual(["engine:setup"]);
   });
 });

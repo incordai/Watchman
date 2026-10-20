@@ -51,7 +51,7 @@
   "commands": {
     "serve": ["serve"],
     "install": ["install"],
-    "setup": ["setup", "--json"],
+    "setup": ["setup", "--json", "--claude-default", "mod"],
     "stop": ["stop", "--wait-secs", "{stop_wait_secs}"],
     "unsetup": ["unsetup"]
   },
@@ -80,7 +80,9 @@
     "features": { "darwin": ["owner_push", "gpu-metal"], "default": ["owner_push", "gpu"] },
     "markers": [
       { "name": "Web Push", "text": "owner: auto-provisioned a VAPID keypair for Web Push" },
-      { "name": "GPU accelerator", "text": "embed: GPU warmed " }
+      { "name": "GPU accelerator", "text": "embed: GPU warmed " },
+      { "name": "Claude mod default (setup --claude-default)", "text": "the default, as nothing was chosen" },
+      { "name": "Claude hooks kept where the mod failed", "text": "so these hooks keep running the engine" }
     ]
   }
 }

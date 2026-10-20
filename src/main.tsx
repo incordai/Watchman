@@ -235,10 +235,10 @@ function bootDesktop() {
       // The first time an installed Watchman opens: start with the computer,
       // notifications, the microphone (app/systemSetup.ts). Once, from the main window.
       if (!isWebClient() && !windowTransfer && getCurrentWebviewWindow().label === "main") {
-        void import("./app/systemSetup").then(({ runSystemSetup, runClaudeDeliveryDefault }) => {
+        void import("./app/systemSetup").then(({ runSystemSetup, watchEngineSetup }) => {
           void runSystemSetup();
-          // Claude Code on the Incord mod, once (Settings › Providers switches it back).
-          void runClaudeDeliveryDefault();
+          // An error card when the engine's launch setup left an agent unconnected.
+          void watchEngineSetup();
         });
       }
     },

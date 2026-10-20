@@ -42,6 +42,7 @@ import {
   fetchEngineHostStatus,
   onEngineHostStatus,
   repairEngineHost,
+  setupFailures,
   type EngineHostStatus,
 } from "../model/engineHost";
 import { hasMemoryPlan } from "../model/cloudAuth";
@@ -474,7 +475,7 @@ function EngineHostRows({ onSettled }: { onSettled: () => void }) {
       setAsking(false);
     }
   };
-  const failedSteps = status.steps.filter((s) => s.status === "failed").length;
+  const failedSteps = setupFailures(status).length;
 
   return (
     <>

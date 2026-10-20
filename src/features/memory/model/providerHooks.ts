@@ -11,9 +11,7 @@ import { engineJson, list, record } from "./memoryEngine";
  * for Claude Code it also takes out the Incord mod, and the hooks-or-mod
  * choice (./claudeMod.ts, refused with 409 while Claude Code is off) waits
  * until it is on again. Shown in Settings › Providers
- * (settings/ui/SettingsView.tsx `ClaudeDeliverySetting`); read by
- * ./claudeMod.ts `defaultClaudeToMod` so the one-time default never fights an
- * owner who turned Claude Code off.
+ * (settings/ui/SettingsView.tsx `ClaudeDeliverySetting`).
  */
 
 export interface ProviderHooks {
