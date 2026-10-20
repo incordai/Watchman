@@ -82,6 +82,8 @@ const BUILTIN: CatalogSkill = {
   scope: "builtin",
   source: "incord",
   enabled: true,
+  category: "coding",
+  categoryFrom: "guess",
   body: "---\nname: create-skill\n---\n\n# Create a Watchman skill\n",
 };
 
@@ -316,6 +318,8 @@ describe("the engine's skill catalog in the picker", () => {
     scope: "project",
     source: "agents",
     enabled: true,
+    category: "coding",
+    categoryFrom: "guess",
   };
   const personal: CatalogSkill = { ...project, description: "Personal review", path: personalPath, scope: "user" };
   const context = { harness: "claude", cwd: "/repo" } satisfies Parameters<typeof loadSkills>[0];

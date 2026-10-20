@@ -27,10 +27,20 @@ import {
   addSkill,
   fetchSkillStore,
   managedFor,
+  OTHER_CATEGORY,
+  setProjectCategories,
+  setSkillCategory,
   setSkillEnabled,
   type CatalogSkill,
   type ManagedSkill,
 } from "../model/skillStore";
+import { SearchableSelect } from "../../../shared/ui/SearchableSelect";
+import { looksLikeProject } from "../../projects/model/recents";
+
+/** A kind of work as the page shows it: `coding` → `Coding`. */
+function categoryLabel(category: string): string {
+  return category.slice(0, 1).toUpperCase() + category.slice(1);
+}
 
 /**
  * Every skill the agents load for this project, from the engine's one store
@@ -53,6 +63,10 @@ export function SkillsPage({
   const addSkillButton = useRef<HTMLButtonElement>(null);
   const [skills, setSkills] = useState<CatalogSkill[] | null>(null);
   const [managed, setManaged] = useState<ManagedSkill[]>([]);
+  const [categories, setCategories] = useState<string[]>([]);
+  const [projectCategories, setProjectCategoryList] = useState<string[]>([]);
+  /** What the last change to this project's kinds of work did, said under the picker. */
+  const [projectNote, setProjectNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [adding, setAdding] = useState(false);
@@ -146,6 +160,8 @@ export function SkillsPage({
         if (cancelled) return;
         setSkills(next.catalog);
         setManaged(next.managed);
+        setCategories(next.categories);
+        setProjectCategoryList(next.projectCategories);
         setError(null);
       })
       .catch((err: unknown) => {
@@ -178,6 +194,55 @@ export function SkillsPage({
       ),
     [needle, skills],
   );
+
+  // The kinds of work in the engine's order, this project's first; a
+  // category the engine named on a skill but not in its list still shows.
+  const groups = useMemo(() => {
+    const order = [
+      ...projectCategories,
+      ...categories.filter((c) => !projectCategories.includes(c)),
+    ];
+    for (const skill of filtered) {
+      if (!order.includes(skill.category)) order.push(skill.category);
+    }
+    return order
+      .map((category) => ({ category, skills: filtered.filter((s) => s.category === category) }))
+      .filter((group) => group.skills.length > 0);
+  }, [categories, filtered, projectCategories]);
+
+  const onCategory = (skill: CatalogSkill, category: string): void => {
+    if (category === skill.category) return;
+    setActionError(null);
+    void setSkillCategory(skill.name, category)
+      .then(notifySkillsChanged)
+      .catch((err: unknown) => {
+        setActionError(
+          `Could not move ${skill.name} to ${categoryLabel(category)}. ${err instanceof Error ? err.message : String(err)}`,
+        );
+      });
+  };
+
+  const onProjectCategory = (category: string): void => {
+    const next = projectCategories.includes(category)
+      ? projectCategories.filter((c) => c !== category)
+      : [...projectCategories, category];
+    setActionError(null);
+    void setProjectCategories(cwd, next)
+      .then((result) => {
+        setProjectCategoryList(result.categories);
+        setProjectNote(
+          result.categories.length === 0
+            ? "Every skill keeps its description in this project's Claude Code sessions."
+            : `Claude Code sessions here list ${result.nameOnly} other ${result.nameOnly === 1 ? "skill" : "skills"} by name only (${result.settings}).`,
+        );
+        notifySkillsChanged();
+      })
+      .catch((err: unknown) => {
+        setActionError(
+          `Could not save this project's kinds of work. ${err instanceof Error ? err.message : String(err)}`,
+        );
+      });
+  };
 
   const onToggle = (skill: CatalogSkill): void => {
     setActionError(null);
@@ -313,6 +378,45 @@ export function SkillsPage({
               </div>
             ) : null}
 
+            {looksLikeProject(cwd) && categories.length > 0 ? (
+              <div className="mb-4 rounded-lg border border-content/10 px-3 py-2.5">
+                <p className="text-[12px] text-content/70">
+                  This project's kinds of work
+                </p>
+                <p className="pb-2 text-[11px] text-content/45">
+                  Its Claude Code sessions show these skills in full and list
+                  the rest by name only, so they cost less context.
+                </p>
+                <div role="group" aria-label="This project's kinds of work" className="flex flex-wrap gap-1.5">
+                  {categories
+                    .filter((c) => c !== OTHER_CATEGORY)
+                    .map((category) => {
+                      const on = projectCategories.includes(category);
+                      return (
+                        <button
+                          key={category}
+                          type="button"
+                          aria-pressed={on}
+                          onClick={() => onProjectCategory(category)}
+                          className={`rounded-full border px-2.5 py-0.5 text-[12px] ${
+                            on
+                              ? "border-accent bg-accent/15 text-content"
+                              : "border-content/10 text-content/55 hover:bg-content/10"
+                          }`}
+                        >
+                          {categoryLabel(category)}
+                        </button>
+                      );
+                    })}
+                </div>
+                {projectNote ? (
+                  <p role="status" className="pt-2 text-[11px] text-content/50">
+                    {projectNote}
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
+
             {actionError ? (
               <p role="alert" className="pb-3 text-[12px] text-red-400">
                 {actionError}
@@ -326,15 +430,22 @@ export function SkillsPage({
             ) : skills == null ? (
               <p className="text-[12px] text-content/45">Loading skills…</p>
             ) : (
-              <div className="overflow-hidden rounded-lg border border-content/10">
+              <div className="space-y-4">
                 {filtered.length === 0 ? (
-                  <p className="px-3 py-3 text-[12px] text-content/45">
+                  <p className="rounded-lg border border-content/10 px-3 py-3 text-[12px] text-content/45">
                     {skills.length === 0
                       ? "No skills yet. Add skill creates a starter SKILL.md."
                       : "No matching skills"}
                   </p>
                 ) : (
-                  filtered.map((skill) => {
+                  groups.map(({ category, skills: inGroup }) => (
+                  <section key={category} aria-label={`${categoryLabel(category)} skills`}>
+                  <h3 className="pb-1.5 text-[11px] font-medium uppercase tracking-wide text-content/45">
+                    {categoryLabel(category)} · {inGroup.length}
+                    {projectCategories.includes(category) ? " · this project" : ""}
+                  </h3>
+                  <div className="overflow-hidden rounded-lg border border-content/10">
+                  {inGroup.map((skill) => {
                     const disabled = !skill.enabled;
                     const builtin = skill.scope === "builtin";
                     return (
@@ -365,6 +476,15 @@ export function SkillsPage({
                                 ? "Built-in"
                                 : "Project"}
                           </span>
+                          <SearchableSelect
+                            label={`Kind of work for ${skill.name}`}
+                            value={skill.category}
+                            options={categories.map((c) => ({ value: c, label: categoryLabel(c) }))}
+                            onChange={(next) => onCategory(skill, next)}
+                            variant="pill"
+                            searchable={false}
+                            align="end"
+                          />
                           <span className="w-20 shrink-0 truncate text-right font-sans text-[11px] text-content/40">
                             {skill.source}
                           </span>
@@ -437,7 +557,10 @@ export function SkillsPage({
                         </div>
                       </div>
                     );
-                  })
+                  })}
+                  </div>
+                  </section>
+                  ))
                 )}
               </div>
             )}

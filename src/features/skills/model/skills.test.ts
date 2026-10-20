@@ -263,6 +263,8 @@ describe("pickerSkills", () => {
         scope: "project",
         source: "agents",
         enabled: true,
+        category: "coding",
+        categoryFrom: "guess",
       },
       {
         name: "create-skill",
@@ -271,6 +273,8 @@ describe("pickerSkills", () => {
         scope: "builtin",
         source: "incord",
         enabled: true,
+        category: "coding",
+        categoryFrom: "guess",
         body: "# Create a Watchman skill",
       },
       {
@@ -280,6 +284,8 @@ describe("pickerSkills", () => {
         scope: "project",
         source: "cursor",
         enabled: true,
+        category: "coding",
+        categoryFrom: "guess",
       },
       {
         name: "hidden-one",
@@ -288,6 +294,8 @@ describe("pickerSkills", () => {
         scope: "project",
         source: "claude",
         enabled: false,
+        category: "coding",
+        categoryFrom: "guess",
       },
       {
         name: "mystery",
@@ -296,6 +304,8 @@ describe("pickerSkills", () => {
         scope: "user",
         source: "newtool",
         enabled: true,
+        category: "coding",
+        categoryFrom: "guess",
       },
     ]);
     expect(catalog.map((s) => s.name)).toEqual(["review-pr", "create-skill", "cursor-only", "mystery"]);

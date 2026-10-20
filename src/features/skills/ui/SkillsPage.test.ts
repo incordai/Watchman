@@ -11,6 +11,8 @@ const store = vi.hoisted(() => ({
   fetch: vi.fn(),
   enable: vi.fn(),
   add: vi.fn(),
+  category: vi.fn(),
+  project: vi.fn(),
 }));
 // The engine's one skill store (skills/model/skillStore.ts); SKILL.md files are
 // still read from disk through `invoke`.
@@ -19,6 +21,8 @@ vi.mock("../model/skillStore", async (actual) => ({
   fetchSkillStore: store.fetch,
   setSkillEnabled: store.enable,
   addSkill: store.add,
+  setSkillCategory: store.category,
+  setProjectCategories: store.project,
 }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/window", () => ({
@@ -36,6 +40,8 @@ const skills: CatalogSkill[] = [
     scope: "project",
     source: "agents",
     enabled: true,
+    category: "writing",
+    categoryFrom: "guess",
   },
   {
     name: "Personal guide",
@@ -44,6 +50,8 @@ const skills: CatalogSkill[] = [
     scope: "user",
     source: "agents",
     enabled: true,
+    category: "writing",
+    categoryFrom: "guess",
   },
   {
     name: "Other guide",
@@ -52,9 +60,17 @@ const skills: CatalogSkill[] = [
     scope: "user",
     source: "claude",
     enabled: true,
+    category: "coding",
+    categoryFrom: "guess",
   },
 ];
-const answer = (catalog: CatalogSkill[], managed: ManagedSkill[] = []): SkillStore => ({ catalog, managed });
+const CATEGORIES = ["design", "coding", "engineering", "testing", "writing", "research", "data", "other"];
+const answer = (catalog: CatalogSkill[], managed: ManagedSkill[] = [], projectCategories: string[] = []): SkillStore => ({
+  catalog,
+  managed,
+  categories: CATEGORIES,
+  projectCategories,
+});
 const markdown =
   "---\nname: guide\n---\n\n# Full instructions\n\nRead **everything**.\n\nLast paragraph.\n";
 let container: HTMLDivElement;
@@ -105,6 +121,8 @@ beforeEach(() => {
   store.fetch.mockReset().mockResolvedValue(answer(skills));
   store.enable.mockReset().mockResolvedValue(undefined);
   store.add.mockReset().mockResolvedValue("guide");
+  store.category.mockReset().mockResolvedValue(undefined);
+  store.project.mockReset().mockResolvedValue({ categories: [], nameOnly: 0, settings: "" });
   vi.mocked(invoke).mockReset();
   vi.mocked(invoke).mockImplementation(async (command) => {
     if (command === "read_text_file") return markdown;
@@ -570,6 +588,8 @@ describe("Settings skills from the engine's store", () => {
           scope: "builtin",
           source: "incord",
           enabled: true,
+          category: "writing",
+          categoryFrom: "guess",
           body: "# Create a Watchman skill\n",
         },
       ]),
@@ -585,7 +605,7 @@ describe("Settings skills from the engine's store", () => {
   it("edits one of Incord's own skills and saves it back to the engine", async () => {
     const managed: ManagedSkill = { slug: "ship-it", name: "ship-it", description: "Ship it", body: "Old steps", enabled: true };
     store.fetch.mockResolvedValue(
-      answer([{ name: "ship-it", description: "Ship it", path: "C:/Users/test/.claude/skills/ship-it/SKILL.md", scope: "user", source: "claude", enabled: true }], [managed]),
+      answer([{ name: "ship-it", description: "Ship it", path: "C:/Users/test/.claude/skills/ship-it/SKILL.md", scope: "user", source: "claude", enabled: true, category: "engineering", categoryFrom: "guess" }], [managed]),
     );
     await render();
     expect(container.textContent).toContain("Incord");
@@ -604,5 +624,52 @@ describe("Settings skills from the engine's store", () => {
     await render();
     await click("Personal guide");
     expect(Array.from(container.querySelectorAll("button")).some((b) => b.textContent === "Edit")).toBe(false);
+  });
+});
+
+describe("Settings skills by kind of work", () => {
+  const sections = () =>
+    Array.from(container.querySelectorAll("section"), (s) => s.getAttribute("aria-label"));
+
+  it("groups the skills by kind of work, this project's first", async () => {
+    await render();
+    expect(sections()).toEqual(["Coding skills", "Writing skills"]);
+    expect(container.querySelector('section[aria-label="Writing skills"] h3')?.textContent).toBe("Writing · 2");
+
+    store.fetch.mockResolvedValue(answer(skills, [], ["writing"]));
+    await click("Refresh skills");
+    expect(sections()).toEqual(["Writing skills", "Coding skills"]);
+    expect(container.querySelector('section[aria-label="Writing skills"] h3')?.textContent).toBe("Writing · 2 · this project");
+  });
+
+  it("moves a skill to another kind of work in the engine", async () => {
+    await render();
+    await click("Kind of work for Other guide: Coding");
+    const option = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]')).find((o) => o.textContent === "Testing");
+    expect(option, "the menu offers every kind of work").toBeDefined();
+    await act(async () => option!.click());
+    expect(store.category).toHaveBeenCalledWith("Other guide", "testing");
+  });
+
+  it("saves this project's kinds of work and says what it did to Claude Code", async () => {
+    store.project.mockResolvedValue({ categories: ["coding"], nameOnly: 3, settings: "D:/repo/.claude/settings.local.json" });
+    await render();
+    // What the engine answers once it has saved them.
+    store.fetch.mockResolvedValue(answer(skills, [], ["coding"]));
+    const coding = container.querySelector<HTMLButtonElement>('[aria-label="This project\'s kinds of work"] button:nth-child(2)')!;
+    expect(coding.textContent).toBe("Coding");
+    expect(coding.getAttribute("aria-pressed")).toBe("false");
+    expect(container.querySelector('[aria-label="This project\'s kinds of work"]')?.textContent).not.toContain("Other");
+    await act(async () => coding.click());
+    expect(store.project).toHaveBeenCalledWith("D:/repo", ["coding"]);
+    expect(coding.getAttribute("aria-pressed")).toBe("true");
+    expect(container.textContent).toContain("Claude Code sessions here list 3 other skills by name only (D:/repo/.claude/settings.local.json).");
+  });
+
+  it("says when the engine refuses a project's kinds of work", async () => {
+    store.project.mockRejectedValue(new Error("memory engine answered 409: settings.local.json could not be read as JSON"));
+    await render();
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="This project\'s kinds of work"] button')!.click());
+    expect(container.textContent).toContain("Could not save this project's kinds of work. memory engine answered 409");
   });
 });

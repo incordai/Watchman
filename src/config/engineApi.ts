@@ -150,10 +150,17 @@ export const ENGINE_API = {
      *   POST   skillEnable  ← { path, enabled } → { ok, changed } — hides or shows one catalog skill;
      *                          nothing on disk moves
      *   DELETE skills      ← { slug } — removes a managed skill
+     *   POST   skillCategory ← { name, category | null } → { ok, changed } — files a skill under a kind of work
+     *   POST   skillProject  ← { cwd, categories } → { ok, categories, name_only, settings } — the kinds of work a
+     *                          project does; its Claude Code sessions list every other skill by name only
+     * The GET also answers { categories: [...], project_categories: [...] }, and each catalog entry its
+     * { category, category_from: owner | skill | guess }.
      */
     skills: (cwd: string) => (cwd ? `/v1/memory/skills?cwd=${enc(cwd)}` : "/v1/memory/skills"),
     skillAdd: "/v1/memory/skills/add",
     skillEnable: "/v1/memory/skills/enable",
+    skillCategory: "/v1/memory/skills/category",
+    skillProject: "/v1/memory/skills/project",
   },
 
   /*
