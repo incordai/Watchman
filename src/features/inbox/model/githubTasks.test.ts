@@ -223,13 +223,13 @@ describe("dedupeInboxItems", () => {
         number: 10,
         updatedAt: "2026-08-27T10:00:00Z",
         projectPath: "/tmp/agent-terminal",
-        repo: "hardbeat920/watchman",
+        repo: "incordai/watchman",
       }),
       item({
         number: 10,
         updatedAt: "2026-08-27T10:00:00Z",
         projectPath: "/tmp/watchman",
-        repo: "HardBeat920/watchman",
+        repo: "incordai/watchman",
       }),
     ];
     const deduped = dedupeInboxItems(rows, [
@@ -239,7 +239,7 @@ describe("dedupeInboxItems", () => {
     expect(deduped).toHaveLength(1);
     expect(deduped[0]?.projectPath).toBe("/tmp/watchman");
     expect(inboxItemKey(deduped[0]!)).toBe(
-      "github:hardbeat920/watchman:issue:10",
+      "github:incordai/watchman:issue:10",
     );
   });
 
@@ -297,8 +297,8 @@ describe("groupProjectsByRepo", () => {
   it("fetches each GitHub remote once", () => {
     expect(
       groupProjectsByRepo([
-        { path: "/tmp/watchman", repo: "hardbeat920/watchman" },
-        { path: "/tmp/agent-terminal", repo: "HardBeat920/watchman" },
+        { path: "/tmp/watchman", repo: "incordai/watchman" },
+        { path: "/tmp/agent-terminal", repo: "incordai/watchman" },
         { path: "/tmp/docs", repo: "acme/docs" },
       ]).map((project) => project.path),
     ).toEqual(["/tmp/watchman", "/tmp/docs"]);

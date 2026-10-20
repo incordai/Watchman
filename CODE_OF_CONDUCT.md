@@ -1,9 +1,25 @@
 # Code of Conduct
 
-This project follows the [Contributor Covenant](https://www.contributor-covenant.org/version/2/1/code_of_conduct/).
+This project follows the
+[Contributor Covenant, version 2.1](https://www.contributor-covenant.org/version/2/1/code_of_conduct/).
 
-Be respectful. Harassment, insults, and bad-faith participation are not welcome.
+In short:
 
-The maintainer may warn, restrict, or ban anyone who makes this worse for others.
+- **Be respectful.** Disagree with ideas, not people. Assume good faith.
+- **Not welcome:** harassment, insults, personal or political attacks,
+  unwelcome sexual attention, publishing someone's private information, and
+  bad-faith participation.
+- **Where it applies:** issues, pull requests, reviews, discussions, and
+  anywhere you represent the project.
 
-Report conduct issues to the maintainer via GitHub, or privately if you prefer.
+## Enforcement
+
+The maintainers may remove comments, commits or other contributions that break
+this code, and may warn, restrict or ban anyone who makes the project worse for
+others.
+
+## Reporting
+
+Report a conduct issue to the maintainers through GitHub. If it needs to stay
+private, say so in your first message and it will be handled privately. Every
+report is read, and the reporter's identity is kept confidential.

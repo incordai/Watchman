@@ -112,7 +112,6 @@ it("refreshes an open note after an Operator write", async () => {
   expect(container.textContent).toContain("New text");
 });
 
-// https://github.com/hardbeat920/monocode/issues/591
 it("keeps a note's consecutive lines on their own lines", async () => {
   stored = { ...stored, body: "> first line\n> second line\n> third line" };
   await render();

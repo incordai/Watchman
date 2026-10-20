@@ -1,4 +1,7 @@
-# Contributing
+# Contributing to Watchman
+
+Thank you for helping. Watchman measures coding agents, so its own bar is that a
+change is shown to work, not assumed to work.
 
 Watchman is early and I’m the only maintainer, so small and focused lands much faster than large and ambitious. Past that, the door is open - bug reports and fixes are genuinely welcome.
 

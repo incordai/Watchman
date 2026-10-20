@@ -7660,8 +7660,8 @@ mod tests {
     #[test]
     fn pr_head_filter_qualifies_branch_with_repo_owner() {
         assert_eq!(
-            github_pr_head_filter("hardbeat920/monocode", "main").as_deref(),
-            Some("hardbeat920:main")
+            github_pr_head_filter("incordai/watchman", "main").as_deref(),
+            Some("incordai:main")
         );
     }
 
@@ -7671,24 +7671,24 @@ mod tests {
             "nameWithOwner": "EricRasputin/watchman-eric",
             "parent": {
                 "name": "watchman",
-                "owner": { "login": "hardbeat920" }
+                "owner": { "login": "incordai" }
             }
         }"#;
         assert_eq!(
             parse_github_repositories(json).unwrap(),
-            vec!["EricRasputin/watchman-eric", "hardbeat920/watchman"]
+            vec!["EricRasputin/watchman-eric", "incordai/watchman"]
         );
     }
 
     #[test]
     fn parse_github_repositories_keeps_a_normal_repo_single() {
         let json = r#"{
-            "nameWithOwner": "hardbeat920/monocode",
+            "nameWithOwner": "incordai/watchman",
             "parent": null
         }"#;
         assert_eq!(
             parse_github_repositories(json).unwrap(),
-            vec!["hardbeat920/monocode"]
+            vec!["incordai/watchman"]
         );
     }
 
@@ -7829,8 +7829,8 @@ mod tests {
     #[test]
     fn split_github_repo_reads_owner_and_name() {
         assert_eq!(
-            split_github_repo(" hardbeat920/watchman ").unwrap(),
-            ("hardbeat920".into(), "watchman".into())
+            split_github_repo(" incordai/watchman ").unwrap(),
+            ("incordai".into(), "watchman".into())
         );
         assert!(split_github_repo("watchman").is_err());
         assert!(split_github_repo("acme/web extra").is_err());
