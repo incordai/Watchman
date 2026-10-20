@@ -318,6 +318,7 @@ export function PickerBar({
   project,
   label,
   fixer,
+  harnesses = ENGINE_HARNESSES,
   onChange,
   onSettingsChange,
 }: {
@@ -327,6 +328,8 @@ export function PickerBar({
   project: string;
   /** Names the main model when a second one sits beside it. */
   label?: string;
+  /** What the built-in can run on; the engine's agent CLIs unless it says more. */
+  harnesses?: readonly HarnessId[];
   fixer?: { model: string; onChange: (model: string) => void };
   onChange: (harness: HarnessId, model: string) => void;
   onSettingsChange: (settings: Record<string, string>) => void;
@@ -341,7 +344,7 @@ export function PickerBar({
           model={model}
           values={modelSettings}
           project={project || undefined}
-          allowedHarnesses={ENGINE_HARNESSES}
+          allowedHarnesses={harnesses}
           onChange={onChange}
           onSettingsChange={onSettingsChange}
         />

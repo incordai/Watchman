@@ -1,5 +1,5 @@
 import type { HarnessId } from "../../sessions/model/session";
-import { nativeModelId } from "../../sessions/model/models";
+import { DEFAULT_MODEL_ID, modelsFor, nativeModelId } from "../../sessions/model/models";
 import { sameProject } from "../../memory/model/proxy";
 
 /*
@@ -32,7 +32,15 @@ const CHANGE_EVENT = "watchman:builtin-setups";
 /** The agent CLIs the Incord engine can run its built-ins on. */
 export const ENGINE_HARNESSES: readonly HarnessId[] = ["claude", "codex", "antigravity"];
 
-const ENGINE_AGENT: Partial<Record<HarnessId, string>> = { antigravity: "agy" };
+/**
+ * What the title job can run on: those CLIs, or the engine's own model on this
+ * PC (`local`, the engine's agent `engine` — `incord-memory-service`
+ * title_job.rs) — enough for one-line titles, offline, with nothing billed.
+ * The proxy and the auditor read files and reason at length, so they keep the CLIs.
+ */
+export const JOBS_HARNESSES: readonly HarnessId[] = [...ENGINE_HARNESSES, "local"];
+
+const ENGINE_AGENT: Partial<Record<HarnessId, string>> = { antigravity: "agy", local: "engine" };
 
 /** The engine's name for a harness's CLI. */
 export const engineAgent = (harness: HarnessId) => ENGINE_AGENT[harness] ?? harness;
@@ -96,8 +104,19 @@ export function findBuiltinSetup(kind: BuiltinSetupKind, project: string) {
 }
 
 /** The harness an engine agent name runs on; an agent Watchman cannot drive shows as the first engine CLI. */
-export function harnessForAgent(agent: string): HarnessId {
-  return ENGINE_HARNESSES.find((harness) => engineAgent(harness) === agent) ?? ENGINE_HARNESSES[0]!;
+export function harnessForAgent(agent: string, among: readonly HarnessId[] = ENGINE_HARNESSES): HarnessId {
+  return among.find((harness) => engineAgent(harness) === agent) ?? among[0]!;
+}
+
+/**
+ * The picker's choice for what the engine has the title job set to, for a
+ * machine with no record of its own: the harness, and the catalogue model the
+ * engine's model name is — else that harness's default.
+ */
+export function jobsChoice(agent: string, model: string): { harness: HarnessId; model: string } {
+  const harness = harnessForAgent(agent, JOBS_HARNESSES);
+  const known = modelsFor(harness).find((m) => nativeModelId(m) === model);
+  return { harness, model: known?.id ?? DEFAULT_MODEL_ID[harness] };
 }
 
 /**
@@ -147,7 +166,7 @@ export function mergeEngineSetups(local: readonly BuiltinSetup[], engine: Engine
       return {
         kind,
         project,
-        harness: record?.harness ?? harnessForAgent(source.agent),
+        harness: record?.harness ?? harnessForAgent(source.agent, kind === "jobs" ? JOBS_HARNESSES : ENGINE_HARNESSES),
         model: record?.model ?? source.model,
         ...(record?.fixerModel ? { fixerModel: record.fixerModel } : {}),
         modelSettings: record?.modelSettings ?? {},

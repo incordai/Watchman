@@ -1,10 +1,13 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it } from "vitest";
 import {
+  ENGINE_HARNESSES,
   engineAgent,
   findBuiltinSetup,
   forgetBuiltinSetup,
   harnessForAgent,
+  JOBS_HARNESSES,
+  jobsChoice,
   loadBuiltinSetups,
   mergeEngineSetups,
   recordBuiltinSetup,
@@ -68,6 +71,24 @@ describe("builtin setups", () => {
     expect(harnessForAgent("agy")).toBe("antigravity");
     expect(harnessForAgent("codex")).toBe("codex");
     expect(harnessForAgent("something-else")).toBe("claude");
+  });
+
+  it("offers the engine's own model to the title job only", () => {
+    expect(engineAgent("local")).toBe("engine");
+    expect(JOBS_HARNESSES).toContain("local");
+    expect(ENGINE_HARNESSES).not.toContain("local");
+    expect(harnessForAgent("engine", JOBS_HARNESSES)).toBe("local");
+    // The proxy and auditor never read an engine agent as the local model.
+    expect(harnessForAgent("engine")).toBe("claude");
+  });
+
+  it("shows the title job's engine setting when this machine has no record of it", () => {
+    expect(jobsChoice("engine", "incord-mini")).toEqual({ harness: "local", model: "local:incord-mini" });
+    expect(jobsChoice("engine", "")).toEqual({ harness: "local", model: "local:incord-mini" });
+    expect(jobsChoice("agy", "gemini-3.8-flash-high")).toEqual({
+      harness: "antigravity",
+      model: "antigravity:gemini-3.8-flash-high",
+    });
   });
 });
 

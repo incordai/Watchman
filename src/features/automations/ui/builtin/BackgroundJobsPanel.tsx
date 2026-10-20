@@ -14,6 +14,8 @@ import {
   engineAgent,
   engineModel,
   findBuiltinSetup,
+  JOBS_HARNESSES,
+  jobsChoice,
   recordBuiltinSetup,
 } from "../../model/builtinSetups";
 import {
@@ -115,12 +117,16 @@ export function BackgroundJobsPanel({
       .then((state) => {
         if (!alive) return;
         const local = findBuiltinSetup("jobs", "");
+        // This machine's record of the choice, else what the engine is set to —
+        // so a job set to the engine's own model shows it, not a default CLI.
         const start: Draft = {
           ...fresh(),
           settings: state.settings,
           ...(local
             ? { harness: local.harness, model: local.model, modelSettings: local.modelSettings }
-            : {}),
+            : state.settings.agent
+              ? jobsChoice(state.settings.agent, state.settings.local_model)
+              : {}),
         };
         setLocks(state.locks);
         setStatus(state.status);
@@ -261,6 +267,7 @@ export function BackgroundJobsPanel({
             model={draft.model}
             modelSettings={draft.modelSettings}
             project=""
+            harnesses={JOBS_HARNESSES}
             onChange={(harness, model) => patch({ harness, model })}
             onSettingsChange={(modelSettings) => patch({ modelSettings })}
           />
