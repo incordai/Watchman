@@ -88,7 +88,10 @@
       { "name": "Skill categories and project lists", "text": "could not be read as JSON, so it was left as it is" },
       { "name": "Skill index and get tools", "text": "grouped by kind of work (design, coding, engineering, testing, writing, research, data, other)" },
       { "name": "Approvals kept out of topics", "text": "topics: approval log rows taken out of topics" },
-      { "name": "Live work topics", "text": "topics: a request started new work" }
+      { "name": "Live work topics", "text": "topics: a request started new work" },
+      { "name": "How we work here, at session start", "text": "## How we work in this project" },
+      { "name": "Practices learned from the owner", "text": "practices: learned from the owner" },
+      { "name": "Lessons with each request", "text": "What is already known about this request" }
     ]
   }
 }
