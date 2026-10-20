@@ -1,5 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { IS_WIN } from "../../../platform/tauri/platform";
+import type { ApprovalDecision } from "../../../integrations/harness/core/types";
+import type { OwnerCard } from "../../memory/model/ownerConsole";
+import type { UserQuestionOption } from "../../sessions/model/userQuestion";
+import type { WorkState } from "../../voice/ui/blob/WorkBlob";
 
 /*
  * The floating bar Watchman minimizes to (src-tauri/src/minibar.rs). A
@@ -8,19 +12,76 @@ import { IS_WIN } from "../../../platform/tauri/platform";
  */
 
 const ENABLED_KEY = "watchman.minimizeToBar";
-const POSITION_KEY = "watchman.minibarPosition";
+/** The bar's bottom-centre point; it stays put while popups grow the bar upward. */
+const POSITION_KEY = "watchman.minibarAnchor";
 export const MINIMIZE_TO_BAR_CHANGE_EVENT = "watchman:minimize-to-bar-change";
 
 /** The workspace window's status for the bar, and the bar asking for it on load. */
 export const MINIBAR_STATUS_EVENT = "minibar:status";
 export const MINIBAR_HELLO_EVENT = "minibar:hello";
 
+/** The bar's answers to its popups, applied by the workspace window that sent them. */
+export const MINIBAR_ANSWER_EVENT = "minibar:answer";
+
+/**
+ * Voice mode on the bar (`hooks/useVoiceOnBar.ts`, from voice/ui/VoiceMode.tsx):
+ * its state (null once it ends), the voice level while it moves, and the bar's
+ * buttons back.
+ */
+export const MINIBAR_VOICE_EVENT = "minibar:voice";
+export const MINIBAR_VOICE_LEVEL_EVENT = "minibar:voice-level";
+export const MINIBAR_VOICE_COMMAND_EVENT = "minibar:voice-command";
+
+export type BarVoice = {
+  state: WorkState;
+  /** What it is doing, in words, for a screen reader. */
+  status: string;
+  muted: boolean;
+  /** A reply is being spoken: a tap on the blob interrupts it. */
+  speaking: boolean;
+};
+
+export type BarVoiceCommand = "toggle-mic" | "end" | "interrupt";
+
+/** A session's approval or question waiting on the owner (`hooks/useMinimizeToBar.ts`). */
+export type BarAsk = {
+  key: string;
+  sessionId: string;
+  requestId: number;
+  kind: "approval" | "question";
+  /** The session's title. */
+  session: string;
+  /** What it asks: the tool to approve, or the question. */
+  text: string;
+  /** The command or the rest of the request, when there is more than `text`. */
+  detail?: string;
+  /** A question with one single-choice part: its options, each answered in one tap. */
+  options?: UserQuestionOption[];
+};
+
+/** One of Incord's decision cards, and whether the proxy watches its project (`IncordCardToasts.tsx`). */
+export type BarCard = { card: OwnerCard; proxyWatching: boolean };
+
+/** The proxy answered or asked the owner something. */
+export type BarReply = { id: string; title: string; body: string };
+
 export type MinibarStatus = {
   /** Sessions with a turn running. */
   working: number;
   /** A question or an approval is waiting on the owner. */
   attention: boolean;
+  /** What pops up above the bar: the sessions' asks, Incord's cards and the proxy's replies. */
+  asks: BarAsk[];
+  cards: BarCard[];
+  replies: BarReply[];
 };
+
+export type MinibarAnswer =
+  | { kind: "approval"; sessionId: string; requestId: number; decision: ApprovalDecision }
+  | { kind: "question"; sessionId: string; requestId: number; optionId: string }
+  /** A card the bar answered with the engine itself: the workspace drops it and reloads. */
+  | { kind: "card-done"; token: string }
+  | { kind: "reply-dismissed"; id: string };
 
 /** On by default where it is built (Windows); elsewhere a minimized window behaves as the system does. */
 export function loadMinimizeToBar(): boolean {
@@ -42,7 +103,7 @@ export function saveMinimizeToBar(value: boolean) {
   window.dispatchEvent(new Event(MINIMIZE_TO_BAR_CHANGE_EVENT));
 }
 
-/** Where the owner last left the bar, in physical px; null until they move it. */
+/** Where the owner last left the bar (its bottom centre, physical px); null until they move it. */
 export function loadBarPosition(): { x: number; y: number } | null {
   try {
     const raw = JSON.parse(localStorage.getItem(POSITION_KEY) ?? "null") as { x?: unknown; y?: unknown } | null;
@@ -69,4 +130,9 @@ export function goToBar(): Promise<void> {
 /** Brings the workspace back and closes the bar. */
 export function restoreFromBar(): Promise<void> {
   return invoke("minibar_restore");
+}
+
+/** Sizes the bar's window to its content (logical px); it grows upward from the pill. */
+export function fitBar(width: number, height: number): Promise<void> {
+  return invoke("minibar_fit", { width, height });
 }

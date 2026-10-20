@@ -7,6 +7,7 @@ import type { DictationState } from "../model/dictation";
 import { subscribePreparing } from "../model/readAloud";
 import { isSpeaking, speechLevel, stopSpeaking, subscribeSpeaking } from "../model/speech";
 import { voiceColours, voiceModeView } from "../model/voiceMode";
+import { useVoiceOnBar } from "../../minibar/hooks/useVoiceOnBar";
 import { WorkBlob } from "./blob/WorkBlob";
 
 /**
@@ -104,6 +105,12 @@ export function VoiceMode({
     stopSpeaking();
     setInterrupted(true);
   };
+  // While Watchman is minimized to its floating bar, the blob rides on the bar.
+  useVoiceOnBar(
+    { state: view.state, status: view.status, muted, speaking },
+    () => (live.current.speaking ? speechLevel() : live.current.muted ? 0 : live.current.micLevel()),
+    { "toggle-mic": onToggleMic, end: onEnd, interrupt },
+  );
   const micLabel = muted ? "Unmute the microphone" : "Mute the microphone";
   const phone = isPhoneMode();
   // The blob alone, in chat and in code sessions alike (the owner's call): no

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { GripVertical } from "../../../shared/ui/icons";
@@ -6,33 +6,62 @@ import { IncordMark } from "../../../shared/ui/IncordLogo";
 import {
   MINIBAR_HELLO_EVENT,
   MINIBAR_STATUS_EVENT,
+  MINIBAR_VOICE_EVENT,
+  fitBar,
   restoreFromBar,
   saveBarPosition,
+  type BarVoice as BarVoiceState,
   type MinibarStatus,
 } from "../model/minibar";
+import { BarPopups, barPopups } from "./BarPopups";
+import { BarVoice } from "./BarVoice";
+
+/** The bar's window width with popups above the pill, in logical px. */
+const POPUP_WIDTH = 380;
+/** Without popups: as narrow as the bar goes (minibar.rs keeps it to the pill's own width). */
+const PILL_WIDTH = 0;
+
+const IDLE: MinibarStatus = { working: 0, attention: false, asks: [], cards: [], replies: [] };
 
 /**
  * The floating bar Watchman minimizes to (`minibar.html`, opened by
  * src-tauri/src/minibar.rs): Incord's turbine (turning while agents work),
  * the name, how many sessions are working and a dot when one waits on the
  * owner. The grip drags it (its place is kept for next time); anywhere else
- * brings Watchman back. Its status comes from the hidden workspace window
- * (hooks/useMinimizeToBar.ts), which it asks for on load.
+ * brings Watchman back. Above it pop up what waits on the owner, answered in
+ * place (BarPopups.tsx), and the voice blob while voice mode is on
+ * (BarVoice.tsx); the window grows upward to hold them (`fitBar`). Its status
+ * comes from the hidden workspace window (hooks/useMinimizeToBar.ts) and its
+ * voice from VoiceMode (hooks/useVoiceOnBar.ts), which it asks for on load.
  */
 export function MiniBar() {
-  const [status, setStatus] = useState<MinibarStatus>({ working: 0, attention: false });
+  const [status, setStatus] = useState<MinibarStatus>(IDLE);
+  const [voice, setVoice] = useState<BarVoiceState | null>(null);
+  const [answered, setAnswered] = useState<ReadonlySet<string>>(new Set());
+  const [setAside, setSetAside] = useState<ReadonlySet<string>>(new Set());
+  const content = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     let live = true;
     const stops: Array<() => void> = [];
     const keep = (stop: () => void) => (live ? stops.push(stop) : stop());
-    void listen<MinibarStatus>(MINIBAR_STATUS_EVENT, (event) => setStatus(event.payload))
-      .then((stop) => {
-        keep(stop);
-        void emit(MINIBAR_HELLO_EVENT);
-      }, () => undefined);
+    const listening = [
+      listen<MinibarStatus>(MINIBAR_STATUS_EVENT, (event) => {
+        setStatus({ ...IDLE, ...event.payload });
+        // The workspace's word is final: what it applied is gone from here, and
+        // an answer it turned down (already decided, say) shows its popup again.
+        setAnswered(new Set());
+      }),
+      listen<BarVoiceState | null>(MINIBAR_VOICE_EVENT, (event) => setVoice(event.payload)),
+    ].map((pending) => pending.then(keep));
+    // Asked once both are heard, so neither answer is missed.
+    void Promise.all(listening).then(() => emit(MINIBAR_HELLO_EVENT), () => undefined);
     void getCurrentWindow()
-      .onMoved(({ payload }) => saveBarPosition(payload.x, payload.y))
+      .onMoved(async ({ payload }) => {
+        // Kept as the bar's bottom centre, which stays put while popups grow it upward.
+        const size = await getCurrentWindow().outerSize();
+        saveBarPosition(payload.x + size.width / 2, payload.y + size.height);
+      })
       .then(keep, () => undefined);
     return () => {
       live = false;
@@ -40,10 +69,33 @@ export function MiniBar() {
     };
   }, []);
 
+  const popups = useMemo(() => barPopups(status, answered, setAside), [status, answered, setAside]);
+  const hasPopups = Boolean(popups.ask || popups.card || popups.replies.length > 0 || popups.more > 0);
+
+  // The window takes the size of what it holds, growing upward from the pill.
+  useEffect(() => {
+    const el = content.current;
+    if (!el) return;
+    const fit = () => void fitBar(hasPopups ? POPUP_WIDTH : PILL_WIDTH, Math.ceil(el.offsetHeight)).catch(() => undefined);
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [hasPopups]);
+
+  const add = (id: string) => (prev: ReadonlySet<string>) => new Set(prev).add(id);
   const label = status.working > 0 ? `${status.working} working` : "idle";
   return (
-    <div className="flex h-screen w-screen items-center p-1">
-      <div className="flex h-full w-full items-center gap-1 rounded-full border border-stroke bg-background-base/80 pr-3 text-content shadow-lg">
+    <div ref={content} className="fixed inset-x-0 bottom-0 flex flex-col items-center gap-2 p-1">
+      {hasPopups ? (
+        <BarPopups
+          popups={popups}
+          onAnswered={(id) => setAnswered(add(id))}
+          onSetAside={(id) => setSetAside(add(id))}
+        />
+      ) : null}
+      {voice ? <BarVoice voice={voice} /> : null}
+      <div className="flex h-10 w-[292px] shrink-0 items-center gap-1 rounded-full border border-stroke bg-background-base/80 pr-3 text-content shadow-lg">
         <div
           data-tauri-drag-region
           title="Drag to move"

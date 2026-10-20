@@ -10,7 +10,8 @@
 use std::sync::Mutex;
 
 use tauri::{
-    AppHandle, Manager, PhysicalPosition, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder,
 };
 
 pub(crate) const LABEL: &str = "minibar";
@@ -24,27 +25,59 @@ const BOTTOM_GAP: f64 = 24.0;
 static HIDDEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// Where the bar opens: bottom centre of `area` (a monitor's work area,
-/// physical px), unless the owner moved it before (`saved`, physical px).
+/// physical px), unless the owner moved it before (`saved`: the bar's
+/// bottom-centre point, physical px, which stays put as the bar grows for its
+/// popups).
 fn bar_position(
     area_pos: (i32, i32),
     area_size: (u32, u32),
     scale: f64,
     saved: Option<(i32, i32)>,
 ) -> (i32, i32) {
-    if let Some(saved) = saved {
-        return saved;
-    }
     let width = (WIDTH * scale).round() as i32;
     let height = (HEIGHT * scale).round() as i32;
+    if let Some((anchor_x, anchor_y)) = saved {
+        return (anchor_x - width / 2, anchor_y - height);
+    }
     let gap = (BOTTOM_GAP * scale).round() as i32;
     let x = area_pos.0 + (area_size.0 as i32 - width) / 2;
     let y = area_pos.1 + area_size.1 as i32 - height - gap;
     (x, y)
 }
 
-/// Hides `window` and shows the bar, at `x`/`y` (physical px) when the owner
-/// placed it before. Async: building a window from a sync command can
-/// deadlock on Windows.
+/// The bar's new bounds (physical px: x, y, width, height) for content of
+/// `want` (logical px), keeping its bottom-centre point where it is so the
+/// pill stays put while popups grow above it. Never taller than the work area
+/// `area` (position, size) and never off its edges.
+fn fit_bounds(
+    pos: (i32, i32),
+    size: (u32, u32),
+    scale: f64,
+    want: (f64, f64),
+    area: Option<((i32, i32), (u32, u32))>,
+) -> (i32, i32, u32, u32) {
+    let mut width = (want.0.max(WIDTH) * scale).round() as u32;
+    let mut height = (want.1.max(HEIGHT) * scale).round() as u32;
+    if let Some((_, area_size)) = area {
+        width = width.min(area_size.0);
+        height = height.min(area_size.1);
+    }
+    let centre = pos.0 + size.0 as i32 / 2;
+    let bottom = pos.1 + size.1 as i32;
+    let mut x = centre - width as i32 / 2;
+    let mut y = bottom - height as i32;
+    if let Some((area_pos, area_size)) = area {
+        let right = area_pos.0 + area_size.0 as i32 - width as i32;
+        let lowest = area_pos.1 + area_size.1 as i32 - height as i32;
+        x = x.clamp(area_pos.0, right);
+        y = y.clamp(area_pos.1, lowest);
+    }
+    (x, y, width, height)
+}
+
+/// Hides `window` and shows the bar, its bottom centre at `x`/`y` (physical
+/// px) when the owner placed it before. Async: building a window from a sync
+/// command can deadlock on Windows.
 #[tauri::command]
 pub async fn minibar_show(
     app: AppHandle,
@@ -127,6 +160,45 @@ pub async fn minibar_restore(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// Resizes the bar to its content, `width` x `height` logical px, growing
+/// upward from where its pill sits (`fit_bounds`). Called by the bar's page
+/// (`src/features/minibar/ui/MiniBar.tsx`) as popups come and go above the pill.
+#[tauri::command]
+pub async fn minibar_fit(window: WebviewWindow, width: f64, height: f64) -> Result<(), String> {
+    if window.label() != LABEL {
+        return Err("Only the bar fits itself.".into());
+    }
+    if !(width.is_finite() && height.is_finite()) {
+        return Err("The bar's size must be a number.".into());
+    }
+    let scale = window.scale_factor().map_err(|e| e.to_string())?;
+    let pos = window.outer_position().map_err(|e| e.to_string())?;
+    let size = window.outer_size().map_err(|e| e.to_string())?;
+    let area = window.current_monitor().ok().flatten().map(|m| {
+        let area = m.work_area();
+        (
+            (area.position.x, area.position.y),
+            (area.size.width, area.size.height),
+        )
+    });
+    let (x, y, w, h) = fit_bounds(
+        (pos.x, pos.y),
+        (size.width, size.height),
+        scale,
+        (width, height),
+        area,
+    );
+    if (w, h) == (size.width, size.height) && (x, y) == (pos.x, pos.y) {
+        return Ok(());
+    }
+    window
+        .set_size(PhysicalSize::new(w, h))
+        .map_err(|e| e.to_string())?;
+    window
+        .set_position(PhysicalPosition::new(x, y))
+        .map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -146,9 +218,59 @@ mod tests {
 
     #[test]
     fn reopens_where_the_owner_left_it() {
+        // The saved point is the bar's bottom centre.
         assert_eq!(
-            bar_position((0, 0), (1920, 1040), 1.0, Some((40, 50))),
-            (40, 50)
+            bar_position((0, 0), (1920, 1040), 1.0, Some((400, 900))),
+            (250, 852)
+        );
+        assert_eq!(
+            bar_position((0, 0), (2880, 1560), 1.5, Some((600, 1350))),
+            (375, 1278)
+        );
+    }
+
+    #[test]
+    fn grows_upward_and_wider_keeping_the_pill_in_place() {
+        let area = Some(((0, 0), (1920, 1040)));
+        // The 300x48 pill at (810, 968) grows to 380x300 for a card above it.
+        assert_eq!(
+            fit_bounds((810, 968), (300, 48), 1.0, (380.0, 300.0), area),
+            (770, 716, 380, 300)
+        );
+        // And shrinks back to the pill once the card is answered.
+        assert_eq!(
+            fit_bounds((770, 716), (380, 300), 1.0, (300.0, 48.0), area),
+            (810, 968, 300, 48)
+        );
+        // Never smaller than the pill.
+        assert_eq!(
+            fit_bounds((810, 968), (300, 48), 1.0, (10.0, 10.0), area),
+            (810, 968, 300, 48)
+        );
+    }
+
+    #[test]
+    fn stays_on_the_screen_when_it_grows() {
+        let area = Some(((0, 0), (1920, 1040)));
+        // Near the top: the popups push the window down to the screen's top edge.
+        assert_eq!(
+            fit_bounds((810, 10), (300, 48), 1.0, (380.0, 300.0), area),
+            (770, 0, 380, 300)
+        );
+        // In the left corner: kept inside the left edge.
+        assert_eq!(
+            fit_bounds((0, 968), (300, 48), 1.0, (380.0, 300.0), area),
+            (0, 716, 380, 300)
+        );
+        // Taller than the screen: capped at its height.
+        assert_eq!(
+            fit_bounds((810, 968), (300, 48), 1.0, (380.0, 5000.0), area),
+            (770, 0, 380, 1040)
+        );
+        // At 150% the logical size scales.
+        assert_eq!(
+            fit_bounds((0, 1000), (450, 72), 1.5, (380.0, 100.0), None),
+            (-60, 922, 570, 150)
         );
     }
 

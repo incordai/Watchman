@@ -15,6 +15,7 @@ import { knownNotificationProject } from "../model/notificationProjects";
 import { useProjectNotificationPreferences } from "../hooks/useProjectNotificationPreferences";
 import { announceIncord } from "../model/notifications";
 import { useDecisionFooterSlot } from "../model/decisionFooterSlot";
+import { publishBarCards, setBarCardHandlers } from "../../minibar/model/barCards";
 import { DecisionCard, MinimizeButton, TimeoutBar } from "./DecisionCard";
 
 const BACKSTOP_MS = 30_000;
@@ -143,6 +144,24 @@ export function IncordCardToasts() {
   const tuckedCards = visible.filter((card) => tucked.has(card.token));
   const shownReplies = replies.filter((reply) => !tucked.has(reply.id));
   const tuckedReplies = replies.filter((reply) => tucked.has(reply.id));
+
+  // The floating bar shows them too while the workspace is minimized to it, and answers through here.
+  useEffect(() => {
+    publishBarCards({ cards: visible.map((card) => ({ card, proxyWatching: watching(card) })), replies });
+  });
+  useEffect(() => {
+    setBarCardHandlers({
+      onCardDone: (token) => {
+        hide(token);
+        load();
+      },
+      onReplyDismissed: (id) => setReplies((current) => current.filter((r) => r.id !== id)),
+    });
+    return () => {
+      setBarCardHandlers(null);
+      publishBarCards({ cards: [], replies: [] });
+    };
+  }, [load]);
 
   // A card that becomes the owner's call is announced once, and read aloud once when that is on.
   const ownerTokens = visible

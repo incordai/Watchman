@@ -506,6 +506,7 @@ pub fn run() {
             game_window::open_game_window,
             minibar::minibar_show,
             minibar::minibar_restore,
+            minibar::minibar_fit,
             web_reader::web_reader_status,
             web_reader::web_search,
             web_reader::web_page_text,

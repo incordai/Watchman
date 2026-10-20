@@ -2058,8 +2058,6 @@ function Workspace({
   activeSessionIdRef.current = activeSessionId;
 
   useInputNotifications(sessions, activeSessionId);
-  // Minimized, the window goes to the floating bar and keeps it told how the sessions stand.
-  useMinimizeToBar(sessions);
 
   // Cache the OS decision so a turn ending later can skip a denied banner.
   useEffect(() => {
@@ -9643,6 +9641,10 @@ function Workspace({
     },
     [],
   );
+
+  // Minimized, the window goes to the floating bar, keeps it told how the
+  // sessions stand, and takes the approvals and answers given on it.
+  useMinimizeToBar(sessions, { onApproval, onQuestionReply });
 
   const onQuestionInteraction = useCallback(
     (sessionId: string, requestId: number) => {
