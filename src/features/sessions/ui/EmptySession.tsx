@@ -13,19 +13,59 @@ import {
 } from "../../settings/model/settings";
 import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll";
 import { TerminalGridBackground } from "../../terminal/ui/TerminalGridBackground";
+import {
+  closeGameWindow,
+  isGameWindowOpen,
+  subscribeGameWindow,
+} from "../../game-window/model/gameWindow";
 
 type Props = {
   cwd: string;
+  /** The session shown; its tab names the game while one is played here. */
+  sessionId?: string;
   composer?: ReactNode;
   hasChatBackground?: boolean;
 };
 
-export function EmptySession({ cwd, composer, hasChatBackground }: Props) {
+/**
+ * Stands where the strip was while the game window is open
+ * (`game-window/model/gameWindow.ts`), so the same game never runs twice.
+ */
+function GameWindowNote() {
+  return (
+    <div
+      data-game-window-note
+      className="pointer-events-none absolute inset-x-0 top-0 z-0 flex h-16 items-center justify-center gap-2 font-mono text-[11px] tracking-[0.14em] text-content/40"
+    >
+      <span>playing in its own window</span>
+      <span className="text-content/25">·</span>
+      <button
+        type="button"
+        onClick={() => {
+          void closeGameWindow().catch((error: unknown) => {
+            console.warn("Could not close the game window", error);
+          });
+        }}
+        title="Close the game window; the game is saved and comes back here"
+        className="pointer-events-auto cursor-pointer text-content/60 underline-offset-4 hover:text-content hover:underline"
+      >
+        bring it back
+      </button>
+    </div>
+  );
+}
+
+export function EmptySession({ cwd, sessionId, composer, hasChatBackground }: Props) {
   const lockOverscroll = useLockOverscroll<HTMLDivElement>();
   const arcadeEnabled = useSyncExternalStore(
     subscribeGridArcadeEnabled,
     loadGridArcadeEnabled,
     () => true,
+  );
+  const gameWindowOpen = useSyncExternalStore(
+    subscribeGameWindow,
+    isGameWindowOpen,
+    () => false,
   );
   const getProjectLabel = () =>
     looksLikeProject(cwd)
@@ -49,7 +89,13 @@ export function EmptySession({ cwd, composer, hasChatBackground }: Props) {
       ref={lockOverscroll}
       className="@container relative flex h-full min-h-0 overflow-y-auto overscroll-none"
     >
-      {arcadeEnabled && !hasChatBackground ? <TerminalGridBackground /> : null}
+      {arcadeEnabled && !hasChatBackground ? (
+        gameWindowOpen ? (
+          <GameWindowNote />
+        ) : (
+          <TerminalGridBackground sessionId={sessionId} />
+        )
+      ) : null}
       {composer ? (
         // Same box as the docked composer (max-w-4xl, p-1.5), so the input
         // keeps its width when the first message docks it. The spacers center

@@ -3,6 +3,7 @@ import {
   ChevronLeft,
   ChevronRight,
   DashboardSquare,
+  Gamepad,
   Inbox,
   Menu,
   PanelLeft,
@@ -21,9 +22,14 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
+import {
+  playingGameIn,
+  subscribePlayingGames,
+} from "../../features/terminal/arcade/arcadePlaying";
 import { basename } from "../../platform/tauri/fs";
 import { looksLikeProject } from "../../features/projects/model/recents";
 import type { HarnessId } from "../../features/sessions/model/session";
@@ -61,6 +67,11 @@ export type Tab = {
   /** Other conversation titles in this tab, focused session omitted. */
   more: string[];
   sessionCount: number;
+  /**
+   * The tab's sessions, focused first. One playing a game in its empty pane
+   * (`features/terminal/arcade/arcadePlaying.ts`) names that game in the tab.
+   */
+  sessionIds?: string[];
   harnesses: HarnessId[];
   /** Harnesses with an in-flight turn in this tab. */
   busyHarnesses: HarnessId[];
@@ -291,8 +302,18 @@ function TitleTabItem({
   onContextMenu: (id: string, event: ReactMouseEvent<HTMLDivElement>) => void;
   itemRef?: (el: HTMLDivElement | null) => void;
 }) {
-  const { headline, meta, tooltip } = tabCopy(tab);
+  const copy = tabCopy(tab);
   const fileIcon = tab.files[0];
+  // While a game is played in one of the tab's empty panes, the tab is named
+  // after it; the session's own title is untouched.
+  const game = useSyncExternalStore(
+    subscribePlayingGames,
+    () => playingGameIn(tab.sessionIds),
+    () => null,
+  );
+  const headline = game ? game.label : copy.headline;
+  const meta = copy.meta;
+  const tooltip = game ? `Playing ${game.label} · ${copy.tooltip}` : copy.tooltip;
   const accessibleTooltip =
     (tab.doneHarnesses?.length ?? 0) > 0
       ? `${tooltip} · Response complete`
@@ -348,7 +369,18 @@ function TitleTabItem({
             : "text-content/50 hover:bg-content/5 hover:text-content"
         }`}
       >
-        {tab.harnesses.length > 0 ? (
+        {game ? (
+          <Gamepad
+            data-tab-game={game.id}
+            aria-hidden
+            className={`size-3.5 shrink-0 ${
+              active ? "text-content" : "text-content/55"
+            }`}
+            strokeWidth={1.75}
+          />
+        ) : null}
+        {/* Another pane's turn still shows beside the game: it is news. */}
+        {game && !tab.busyHarnesses.length && !tab.doneHarnesses?.length ? null : tab.harnesses.length > 0 ? (
           <TabHarnesses
             harnesses={tab.harnesses}
             busyHarnesses={tab.busyHarnesses}

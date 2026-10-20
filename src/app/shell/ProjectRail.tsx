@@ -87,6 +87,7 @@ import { ProjectMascot } from "../../features/projects/ui/ProjectMascot";
 import { RailAction } from "./RailAction";
 import { IncordMark } from "../../shared/ui/IncordLogo";
 import { RailList, RailSectionHeader } from "./RailSection";
+import { useRailFlip } from "./useRailFlip";
 import { DevModeSlot, TabVisitNav } from "./TitleBar";
 import { SidebarUpdateFooter } from "./SidebarUpdate";
 import type { InstalledUpdate } from "../model/updateNotice";
@@ -343,6 +344,22 @@ export function ProjectRail({
       })),
     };
   }, [projectGroupAssignments, projectGroups, sections.projects]);
+  // Which project sits in which section, ignoring order within a section: a
+  // change here (a pin, an unpin, a group assignment) glides (useRailFlip.ts),
+  // while a drag within a section keeps its own motion.
+  const railListRef = useRef<HTMLDivElement>(null);
+  const railLayout = useMemo(() => {
+    const members = (items: RecentProject[]) =>
+      items.map((item) => item.path).sort().join("\0");
+    return [
+      `pinned:${members(sections.pinned)}`,
+      ...groupedProjectSections.grouped
+        .map(({ group, items }) => `group:${group.id}:${members(items)}`)
+        .sort(),
+      `others:${members(groupedProjectSections.ungrouped)}`,
+    ].join("\n");
+  }, [groupedProjectSections, sections.pinned]);
+  useRailFlip(railListRef, railLayout);
   const busy = useMemo(() => {
     const set = new Set<string>();
     for (const path of busyPaths ?? []) set.add(path);
@@ -561,7 +578,7 @@ export function ProjectRail({
                 <Plus className="size-3.5" strokeWidth={1.75} />
               </button>
             </RailSectionHeader>
-            <RailList capped={!phone} focusKey={cwd}>
+            <RailList capped={!phone} focusKey={cwd} listRef={railListRef}>
             {sections.pinned.length > 0 ? (
               <ProjectSection
                 label="Pinned"
@@ -799,7 +816,7 @@ function ProjectSection({
   groupMascots: Record<string, string>;
 }) {
   return (
-    <div className="shrink-0">
+    <div className="shrink-0" data-rail-section={pinned ? "pinned" : "others"}>
       {label ? <ProjectSectionHeader label={label} onAdd={onAdd} /> : null}
       {items.length === 0 && emptyLabel ? (
         <p className="px-2 pb-1 text-[11px] leading-tight text-content/40">
@@ -913,7 +930,7 @@ function ProjectSectionHeader({
   onAddGroup?: (x: number, y: number) => void;
 }) {
   return (
-    <div className="flex items-center gap-1 px-1 pb-1 pt-1.5">
+    <div data-rail-label={label} className="flex items-center gap-1 px-1 pb-1 pt-1.5">
       <span className="min-w-0 flex-1 truncate px-1 text-xs text-content/40">
         {label}
       </span>
@@ -1166,6 +1183,7 @@ function ProjectCard({
     <>
     <div
       ref={(el) => sortable.setItemRef(item.path, el)}
+      data-project-path={item.path}
       data-selected={selected || undefined}
       className={`reorder-item project-reorder-item group relative flex touch-none items-stretch rounded-md px-2 h-8 ${
         selected

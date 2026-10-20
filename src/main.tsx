@@ -40,15 +40,40 @@ performance.mark("watchman:bootstrap");
 const phone = isPhoneMode();
 if (isWebClient()) followLayoutChanges(phone);
 
+/** The startup screen's arcade backdrop (`app/BootSplashGame.tsx`) while it is mounted. */
+let splashGame: ReactDOM.Root | null = null;
+
+/**
+ * Plays the arcade's attract mode behind the startup screen's wheel
+ * (index.html `#boot-splash-game`). Loaded only for the screen, and only in a
+ * visible window that is not a phone's, without reduced motion (the component
+ * checks that too); `dismissBootSplash` unmounts it with the screen.
+ */
+function showSplashGame() {
+  const layer = document.getElementById("boot-splash-game");
+  if (!layer || phone || document.hidden) return;
+  if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+  void import("./app/BootSplashGame").then(({ BootSplashGame }) => {
+    // The app may have come up while the chunk loaded.
+    if (!layer.isConnected || document.getElementById("boot-splash")?.dataset.dismissed === "1") return;
+    splashGame = ReactDOM.createRoot(layer);
+    splashGame.render(<BootSplashGame />);
+  });
+}
+
 function dismissBootSplash() {
   const splash = document.getElementById("boot-splash");
   if (!splash || splash.dataset.dismissed === "1") return;
   splash.dataset.dismissed = "1";
   const fade = () => {
-    // The window's native glass; a phone has none to switch on.
+    // The window's native glass; a phone has none to switch on. The desktop
+    // window turned it on at boot (`bootDesktop`), so this call is a no-op there.
     if (!phone) activateWindowAppearance();
     splash.classList.add("boot-splash-out");
     window.setTimeout(() => {
+      // Its frame loop and observers stop with it.
+      splashGame?.unmount();
+      splashGame = null;
       splash.remove();
       performance.mark("watchman:ui-ready");
       performance.measure("watchman:navigation-to-ui", {
@@ -58,7 +83,7 @@ function dismissBootSplash() {
     }, 180);
   };
   // useLayoutEffect runs before paint. Two frames later the app is on
-  // screen, so the fade reveals UI instead of the desktop blur.
+  // screen, so the fade reveals the UI, not an empty window.
   requestAnimationFrame(() => {
     requestAnimationFrame(fade);
   });
@@ -137,6 +162,7 @@ function bootDesktop() {
   const appLoaded = import("./app/App");
 
   initAppearance();
+  showSplashGame();
   initSounds();
   // In a browser the page menu is the browser's own, so only the desktop
   // webview hides it.

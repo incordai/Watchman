@@ -12,6 +12,7 @@ import {
 } from "../model/projectGroups";
 import { savePinnedProjects } from "../model/recents";
 import { ProjectRail } from "../../../app/shell/ProjectRail";
+import { RAIL_FLIP_DURATION_MS } from "../../../app/shell/useRailFlip";
 import { useProjectDiffStats } from "../../source-control/hooks/useProjectDiffStats";
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -108,7 +109,8 @@ it("renders assigned projects in persistent collapsible groups", async () => {
 
   expect(button("personal")).toBeDefined();
   expect(button("client")).toBeDefined();
-  expect(sectionLabels()).toEqual(["Pinned", "Groups", "Projects"]);
+  // One Projects header over the whole list; Pinned and Groups are labels inside it (ProjectRail.tsx).
+  expect(sectionLabels()).toEqual(["Projects", "Pinned", "Groups"]);
 
   const group = container.querySelector<HTMLElement>(
     '[data-project-group="clients"]',
@@ -216,6 +218,8 @@ it("creates, styles, assigns, and deletes a group from the rail", async () => {
   expect(loadProjectGroups()).toEqual([]);
   expect(loadProjectGroupAssignments()).toEqual({});
   expect(button("personal")).toBeDefined();
+  // The Groups label fades out where it stood (app/shell/useRailFlip.ts), then is gone.
+  await act(() => new Promise((resolve) => setTimeout(resolve, RAIL_FLIP_DURATION_MS)));
   expect(sectionLabels()).toEqual(["Projects"]);
   expect(
     document.querySelector('button[aria-label="New project group"]'),

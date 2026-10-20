@@ -33,7 +33,10 @@ import {
   loadArcadeSave,
   resumeArcadeGame,
 } from "../arcade/arcadeSaves";
-import { ArrowLeft, RotateCcw, Settings } from "../../../shared/ui/icons";
+import { setPlayingGame, type PlayingGame } from "../arcade/arcadePlaying";
+import { openGameWindow } from "../../game-window/model/gameWindow";
+import { isWebClient } from "../../../platform/web/mode";
+import { ArrowLeft, ExternalLink, RotateCcw, Settings } from "../../../shared/ui/icons";
 import { Popover } from "../../../shared/ui/Popover";
 import { CodePuzzle } from "./CodePuzzle";
 import { KaiSprite } from "./KaiSprite";
@@ -230,7 +233,41 @@ function drawGhost(
   ctx.restore();
 }
 
-export function TerminalGridBackground() {
+/** The slide showing the game `id`, or the first slide when there is none. */
+function slideOf(id: string | undefined): number {
+  const index = SLIDES.findIndex((slide) => slide.id === id);
+  return index < 0 ? 0 : index;
+}
+
+type Props = {
+  /**
+   * The session whose empty pane holds the strip (`sessions/ui/EmptySession.tsx`).
+   * While a game is played, its tab names that game (`arcade/arcadePlaying.ts`).
+   */
+  sessionId?: string;
+  /**
+   * Set in the game window (`game-window/ui/GameWindow.tsx`): the board fills
+   * the window, plays `initialGame` from the start, never slides on its own,
+   * and Escape pauses it there instead of handing back to a strip.
+   */
+  detached?: { initialGame: string };
+  /** Called with the game on show, whenever that changes. */
+  onGameShown?: (game: PlayingGame) => void;
+  /**
+   * Set behind the startup screen (`app/BootSplashGame.tsx`): attract mode
+   * only, filling its parent. No controls, no slide dots and no slider, so
+   * nothing takes control (no game is started, resumed or saved), and only
+   * the first board (pac-man) runs: the screen is gone long before a slide
+   * would move on.
+   */
+  backdrop?: boolean;
+};
+
+export function TerminalGridBackground({ sessionId, detached, onGameShown, backdrop = false }: Props) {
+  const isDetached = detached != null;
+  /** Read by the frame loop, which is set up once. */
+  const backdropRef = useRef(backdrop);
+  backdropRef.current = backdrop;
   const rootRef = useRef<HTMLDivElement>(null);
   const canvasRefs = useRef<(HTMLCanvasElement | null)[]>([]);
   const boardsRef = useRef<Board[] | null>(null);
@@ -242,10 +279,10 @@ export function TerminalGridBackground() {
   const [score, setScore] = useState(0);
   const [lives, setLives] = useState(3);
   const [mode, setMode] = useState<ArcadeMode>("mid");
-  const [slide, setSlide] = useState<{ index: number; dir: 1 | -1 }>({
-    index: 0,
+  const [slide, setSlide] = useState<{ index: number; dir: 1 | -1 }>(() => ({
+    index: slideOf(detached?.initialGame),
     dir: 1,
-  });
+  }));
   const [hovered, setHovered] = useState(false);
   /** How the games are coloured (top bar), and the palette that paints them. */
   const [colours, setColours] = useState<ArcadeColours>(loadArcadeColours);
@@ -444,8 +481,9 @@ export function TerminalGridBackground() {
         const board = boards[i];
         if (!board) continue;
         // A live game only ticks the board you're on; idle keeps neighbours
-        // moving so a slide doesn't reveal a frozen frame.
-        if (controlled && i !== current) continue;
+        // moving so a slide doesn't reveal a frozen frame. A backdrop never
+        // slides, so it only ticks the board on show.
+        if ((controlled || backdropRef.current) && i !== current) continue;
         board.arcade.step(dt);
         paint(board, width, height);
       }
@@ -532,6 +570,8 @@ export function TerminalGridBackground() {
     const active = document.activeElement;
     if (active instanceof HTMLElement) active.blur();
   }, [mode, syncHud]);
+  const takeControlRef = useRef(takeControl);
+  takeControlRef.current = takeControl;
 
   /** Restart: this game's save is dropped and a fresh one begins. Other games keep theirs. */
   const restart = useCallback(() => {
@@ -571,6 +611,54 @@ export function TerminalGridBackground() {
     setPlaying(false);
   }, []);
 
+  /**
+   * Moves the game to its own window (`src-tauri/src/game_window.rs`): let go
+   * here first, which saves it, so the window resumes this very game.
+   */
+  const detach = useCallback(() => {
+    const id = SLIDES[indexRef.current]?.id;
+    if (!id) return;
+    releaseControl();
+    void openGameWindow(id).catch((error: unknown) => {
+      console.warn("Could not open the game window", error);
+    });
+  }, [releaseControl]);
+
+  // The game window plays its game from the start; after the boards exist,
+  // and again when StrictMode builds them a second time.
+  const initialGame = detached?.initialGame;
+  useEffect(() => {
+    if (initialGame !== undefined) takeControlRef.current();
+  }, [initialGame]);
+
+  // The game window's page has nothing else to focus: coming back to the
+  // window puts the keys back on the game.
+  useEffect(() => {
+    if (!isDetached) return;
+    const onFocus = () => {
+      const root = rootRef.current;
+      const active = document.activeElement;
+      if (!root || !playingRef.current) return;
+      if (active instanceof Node && root.contains(active)) return;
+      root.focus();
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [isDetached]);
+
+  // Names the game in this session's tab while it is played (display only).
+  const gameId = game.id;
+  const gameLabel = game.label;
+  useEffect(() => {
+    if (!sessionId || !playing) return;
+    setPlayingGame(sessionId, { id: gameId, label: gameLabel });
+    return () => setPlayingGame(sessionId, null);
+  }, [sessionId, playing, gameId, gameLabel]);
+
+  useEffect(() => {
+    onGameShown?.({ id: gameId, label: gameLabel });
+  }, [onGameShown, gameId, gameLabel]);
+
   /** A game with a pointer (chess) takes a click or tap as the grid cell under it. */
   const pointAt = useCallback((clientX: number, clientY: number) => {
     const arcade = boardsRef.current?.[indexRef.current]?.arcade;
@@ -591,7 +679,7 @@ export function TerminalGridBackground() {
   }, []);
 
   useEffect(() => {
-    if (playing || hovered || SLIDES.length < 2) return;
+    if (isDetached || backdrop || playing || hovered || SLIDES.length < 2) return;
 
     const id = window.setInterval(() => {
       if (document.hidden) return;
@@ -600,7 +688,7 @@ export function TerminalGridBackground() {
       );
     }, SLIDE_HOLD_MS);
     return () => window.clearInterval(id);
-  }, [playing, hovered, slide.index]);
+  }, [isDetached, backdrop, playing, hovered, slide.index]);
 
   useEffect(() => {
     if (!playing) return;
@@ -703,12 +791,17 @@ export function TerminalGridBackground() {
         playing
           ? // A finger on a canvas game steers it instead of scrolling the page.
             `absolute inset-0 z-20 overflow-hidden bg-background-base outline-none ${onCode ? "" : "touch-none select-none"}`
-          : "group pointer-events-auto absolute inset-x-0 top-0 z-0 h-48"
+          : isDetached
+            ? "group absolute inset-0 overflow-hidden bg-background-base outline-none"
+            : backdrop
+              ? // No background of its own: whatever is behind it (the startup glass) shows through.
+                "absolute inset-0 overflow-hidden"
+              : "group pointer-events-auto absolute inset-x-0 top-0 z-0 h-48"
       }
     >
       <div
         className={
-          playing
+          playing || isDetached || backdrop
             ? "absolute inset-0 overflow-hidden"
             : "absolute inset-0 overflow-hidden [mask-image:linear-gradient(to_bottom,#000_65%,transparent_100%)]"
         }
@@ -739,10 +832,10 @@ export function TerminalGridBackground() {
         </div>
       </div>
 
-      {playing && onCode ? null : playing ? (
+      {(playing && onCode) || backdrop ? null : playing ? (
         <>
         {/* One line at every width, a narrow pane or a phone alike: the score on the left,
-            the difficulty, the settings menu and the two actions on the right. */}
+            the difficulty, the settings menu and the actions on the right. */}
         <div
           data-game-bar
           className="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-center justify-between gap-2 px-3 py-2 font-mono text-[11px] tracking-[0.14em] text-content/50"
@@ -803,12 +896,25 @@ export function TerminalGridBackground() {
             >
               <RotateCcw aria-hidden className="size-4" />
             </button>
+            {!isDetached && !isWebClient() ? (
+              <button
+                type="button"
+                tabIndex={-1}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={detach}
+                aria-label="Play in its own window"
+                title="Detach: play in its own window"
+                className={ICON_ACTION}
+              >
+                <ExternalLink aria-hidden className="size-4" />
+              </button>
+            ) : null}
             <button
               type="button"
               tabIndex={-1}
               onClick={releaseControl}
-              aria-label="Back to work"
-              title="Back to work"
+              aria-label={isDetached ? "Stop playing" : "Back to work"}
+              title={isDetached ? "Stop playing" : "Back to work"}
               className={ICON_ACTION}
             >
               <ArrowLeft aria-hidden className="size-4" />
@@ -888,14 +994,19 @@ export function TerminalGridBackground() {
         </>
       ) : (
         <>
-          {/* Shown on hover; a touch screen has no hover, so there it always shows. */}
-          <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center opacity-0 transition-opacity duration-200 group-hover:opacity-100 [@media(hover:none)]:opacity-100">
+          {/* Shown on hover; a touch screen has no hover, so there it always shows,
+              and so does the game window, which has nothing else to click. */}
+          <div
+            className={`pointer-events-none absolute inset-0 z-10 grid place-items-center transition-opacity duration-200 ${
+              isDetached ? "opacity-100" : "opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100"
+            }`}
+          >
             <button
               type="button"
               tabIndex={-1}
               onMouseDown={(event) => event.preventDefault()}
               onClick={takeControl}
-              className="pointer-events-none flex cursor-pointer items-center gap-2 border border-content/25 bg-background-base/80 px-3 py-1.5 font-mono text-[11px] tracking-[0.16em] text-content/85 shadow-lg backdrop-blur-sm group-hover:pointer-events-auto [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:py-2.5 hover:border-content/45 hover:bg-content/10 hover:text-content"
+              className={`${isDetached ? "pointer-events-auto" : "pointer-events-none"} flex cursor-pointer items-center gap-2 border border-content/25 bg-background-base/80 px-3 py-1.5 font-mono text-[11px] tracking-[0.16em] text-content/85 shadow-lg backdrop-blur-sm group-hover:pointer-events-auto [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:py-2.5 hover:border-content/45 hover:bg-content/10 hover:text-content`}
             >
               {/* Decorative here: the button's own text says what it does. */}
               <KaiSprite animation="idle" size={KAI_BUTTON_SIZE} decorative />

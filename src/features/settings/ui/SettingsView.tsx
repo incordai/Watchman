@@ -131,6 +131,10 @@ import {
   NEW_THREAD_BACKGROUND_EFFECT_DEFAULT,
   type NewThreadBackgroundEffect,
   type TranscriptLayout,
+  BACKGROUND_DOTS_DEFAULT,
+  loadBackgroundDots,
+  saveBackgroundDots,
+  subscribeBackgroundDots,
 } from "../model/appearance";
 import {
   pickAndSaveChatBackground,
@@ -2136,6 +2140,7 @@ function useAppearanceSettings(
     if (chatBackgroundPath) void onClearChatBackground();
     onUiScale(Math.round(UI_SCALE_DEFAULT * 100));
     onCollapsedProjectRailMode(COLLAPSED_PROJECT_RAIL_MODE_DEFAULT);
+    saveBackgroundDots(BACKGROUND_DOTS_DEFAULT);
   }, [
     chatBackgroundPath,
     onBlur,
@@ -2197,6 +2202,10 @@ function useAppearanceSettings(
 function AppearancePage({ appearance }: { appearance: AppearanceSettings }) {
   const percent = Math.round(appearance.opacity * 100);
   const glassDisabled = useColorScheme() === "light";
+  const backgroundDots = useSyncExternalStore(
+    subscribeBackgroundDots,
+    loadBackgroundDots,
+  );
 
   return (
     <>
@@ -2236,6 +2245,22 @@ function AppearancePage({ appearance }: { appearance: AppearanceSettings }) {
           description="Runs along the chat box while an agent works, keeps you company on breaks and helps with the code puzzle. More pets are on the way."
         >
           <PetPicker />
+        </Row>
+        <Row
+          id="background-dots"
+          label="Background dots"
+          description="A faint grid of dots over the window in the accent color. Moving dots spring away from the pointer."
+        >
+          <Segmented
+            label="Background dots"
+            value={backgroundDots}
+            options={[
+              { value: "off", label: "Off" },
+              { value: "still", label: "Still" },
+              { value: "moving", label: "Moving" },
+            ]}
+            onChange={saveBackgroundDots}
+          />
         </Row>
       </Group>
 

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { IconComponent } from "../../shared/ui/icons";
 
 /**
@@ -36,18 +36,24 @@ export function RailSectionHeader({
  * A section's rows, scrolling past `RAIL_LIST_ROWS` (unless `capped` is off:
  * the phone's drawer lists everything). The wheel passes on to the rail once
  * the list reaches its end. When `focusKey` changes, the current row
- * (`aria-current="true"`) is scrolled into view inside the list.
+ * (`aria-current="true"`) is scrolled into view inside the list. `listRef`
+ * hands the scrolling element to its owner (the project rail animates moves
+ * between its sections, `useRailFlip.ts`); it is positioned, so what that
+ * places over the rows scrolls and clips with them.
  */
 export function RailList({
   children,
   capped = true,
   focusKey,
+  listRef,
 }: {
   children: ReactNode;
   capped?: boolean;
   focusKey?: string;
+  listRef?: RefObject<HTMLDivElement | null>;
 }) {
-  const ref = useRef<HTMLDivElement>(null);
+  const ownRef = useRef<HTMLDivElement>(null);
+  const ref = listRef ?? ownRef;
   // Rows hidden above or below: that edge fades out, so a longer list reads as one to scroll.
   const [more, setMore] = useState({ above: false, below: false });
   useEffect(() => {
@@ -86,7 +92,7 @@ export function RailList({
       ref={ref}
       data-more-above={more.above || undefined}
       data-more-below={more.below || undefined}
-      className="flex flex-col gap-px overflow-y-auto overscroll-auto px-2"
+      className="relative flex flex-col gap-px overflow-y-auto overscroll-auto px-2"
       style={
         capped
           ? {

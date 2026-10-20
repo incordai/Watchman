@@ -31,6 +31,7 @@ const CHAT_BACKGROUND_SCOPE_KEY = "watchman.chatBackgroundScope";
 const NEW_THREAD_BACKGROUND_EFFECT_KEY = "watchman.newThreadBackgroundEffect";
 const CHANGES_VIEW_KEY = "watchman.changesView";
 const SHOW_EXCLUDED_FILES_KEY = "watchman.showExcludedFiles";
+const BACKGROUND_DOTS_KEY = "watchman.backgroundDots";
 let chatBackgroundRevision = Date.now();
 let nativeGlassReady = false;
 let glassFadeTimer: number | undefined;
@@ -125,7 +126,8 @@ export const THEME_DARK_LIGHTNESS_DEFAULT = 9;
 
 export const SIDEBAR_OPACITY_MIN = 0.15;
 export const SIDEBAR_OPACITY_MAX = 1;
-export const SIDEBAR_OPACITY_DEFAULT = 0.85;
+/** See-through by default, liquid-glass style (styles/index.css); the owner can firm it up in Appearance. */
+export const SIDEBAR_OPACITY_DEFAULT = 0.6;
 
 export const SIDEBAR_BLUR_MIN = 1;
 export const SIDEBAR_BLUR_MAX = 64;
@@ -866,4 +868,47 @@ export function subscribeShowExcludedFiles(onStoreChange: () => void) {
   window.addEventListener(SHOW_EXCLUDED_FILES_CHANGE_EVENT, onStoreChange);
   return () =>
     window.removeEventListener(SHOW_EXCLUDED_FILES_CHANGE_EVENT, onStoreChange);
+}
+
+/**
+ * The dot grid over the window (app/shell/DotGridBackdrop.tsx): off, still
+ * dots only, or dots that move away from the pointer.
+ */
+export type BackgroundDots = "off" | "still" | "moving";
+
+export const BACKGROUND_DOTS_DEFAULT: BackgroundDots = "moving";
+
+/** Fired on `window` whenever the background dots setting changes (detail: BackgroundDots). */
+export const BACKGROUND_DOTS_CHANGE_EVENT = "watchman:backgrounddotschange";
+
+export function loadBackgroundDots(): BackgroundDots {
+  try {
+    const raw = localStorage.getItem(BACKGROUND_DOTS_KEY);
+    return raw === "off" || raw === "still" || raw === "moving"
+      ? raw
+      : BACKGROUND_DOTS_DEFAULT;
+  } catch {
+    return BACKGROUND_DOTS_DEFAULT;
+  }
+}
+
+export function saveBackgroundDots(value: BackgroundDots) {
+  try {
+    localStorage.setItem(BACKGROUND_DOTS_KEY, value);
+  } catch {
+    // private mode / quota
+  }
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(
+    new CustomEvent<BackgroundDots>(BACKGROUND_DOTS_CHANGE_EVENT, {
+      detail: value,
+    }),
+  );
+}
+
+export function subscribeBackgroundDots(onStoreChange: () => void) {
+  if (typeof window === "undefined") return () => {};
+  window.addEventListener(BACKGROUND_DOTS_CHANGE_EVENT, onStoreChange);
+  return () =>
+    window.removeEventListener(BACKGROUND_DOTS_CHANGE_EVENT, onStoreChange);
 }

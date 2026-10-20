@@ -62,6 +62,7 @@ import Folder01Icon from "@hugeicons/core-free-icons/Folder01Icon";
 import FolderAddIcon from "@hugeicons/core-free-icons/FolderAddIcon";
 import FolderOpenIcon from "@hugeicons/core-free-icons/FolderOpenIcon";
 import FolderTreeIcon from "@hugeicons/core-free-icons/FolderTreeIcon";
+import GameController01Icon from "@hugeicons/core-free-icons/GameController01Icon";
 import GaugeIcon from "@hugeicons/core-free-icons/GaugeIcon";
 import GitBranchIcon from "@hugeicons/core-free-icons/GitBranchIcon";
 import GitCompareIcon from "@hugeicons/core-free-icons/GitCompareIcon";
@@ -239,6 +240,7 @@ export const FolderOpen = wrap(FolderOpenIcon, "FolderOpen");
 export const Eye = wrap(ViewIcon, "Eye");
 export const FolderPlus = wrap(FolderAddIcon, "FolderPlus");
 export const FolderTree = wrap(FolderTreeIcon, "FolderTree");
+export const Gamepad = wrap(GameController01Icon, "Gamepad");
 export const Gauge = wrap(GaugeIcon, "Gauge");
 export const ChartBreakoutSquare = wrap(
   ChartBreakoutSquareIcon,

@@ -80,6 +80,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { Sidebar } from "./shell/Sidebar";
+import { DotGridBackdrop } from "./shell/DotGridBackdrop";
 import { ApprovalToasts } from "../features/sessions/ui/ApprovalToasts";
 import { HarnessUpdateNotice } from "../features/providers/ui/HarnessUpdateNotice";
 import { WhatsNewDialog } from "./shell/WhatsNewDialog";
@@ -994,6 +995,7 @@ function titleTabsEqual(a: TitleTab[], b: TitleTab[]): boolean {
       tab.project === other.project &&
       tab.title === other.title &&
       tab.sessionCount === other.sessionCount &&
+      (tab.sessionIds ?? []).join("\u0000") === (other.sessionIds ?? []).join("\u0000") &&
       tab.dirty === other.dirty &&
       tab.more.join("\u0000") === other.more.join("\u0000") &&
       tab.harnesses.join("\u0000") === other.harnesses.join("\u0000") &&
@@ -11850,11 +11852,14 @@ function Workspace({
   return (
     <OrchestrationActions.Provider value={orchestrationActions}>
       <OrchestrationWorkers.Provider value={orchestrationWorkers}>
+        {/* `isolate`: the dot backdrop (z-index -1) sits above this shell's
+            own background but behind every panel in it. */}
         <div
-          className={`flex h-full flex-col text-content ${
+          className={`isolate flex h-full flex-col text-content ${
             HAS_NATIVE_GLASS ? "bg-background-base/40" : "bg-background-base"
           }`}
         >
+          <DotGridBackdrop />
           {compactTitleBar ? workspaceTitleBar : null}
           <div className="flex min-h-0 min-w-0 flex-1">
             <Sidebar
@@ -11986,7 +11991,6 @@ function Workspace({
               onDismissPhoneDrawer={closePhoneDrawers}
             />
 
-            <div className="pixel-grid-backdrop" aria-hidden="true" />
             <div className="body-glass flex min-h-0 min-w-0 flex-1 flex-col">
               <div
                 className={
@@ -12664,6 +12668,7 @@ function toTitleTab(
     title: focused ? conversationTitle(focused) : "",
     more,
     sessionCount: tabSessions.length,
+    sessionIds: ordered.map((session) => session.id),
     harnesses,
     busyHarnesses,
     doneHarnesses,

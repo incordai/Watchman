@@ -86,8 +86,11 @@
         background: var(--color-background-base);
       }
 
-      /* Opaque cover until React paints. The logo is in HTML so it is
-         visible during the Dock bounce, before the bundle runs. */
+      /* The startup screen, over the page until React paints. The logo is in
+         HTML so it is visible during the Dock bounce, before the bundle runs.
+         Opaque in the theme's colour until main.tsx turns the window glass on
+         (`activateWindowAppearance`, which sets `has-native-glass` in the dark
+         theme), then clear, so the glass shows behind the wheel. */
       #boot-splash {
         position: fixed;
         inset: 0;
@@ -99,8 +102,19 @@
         transition: opacity 0.16s ease;
       }
 
+      html.has-native-glass:not(.theme-light) #boot-splash {
+        background: transparent;
+      }
+
       #boot-splash.boot-splash-out {
         opacity: 0;
+      }
+
+      /* Behind the wheel: main.tsx mounts the arcade's attract mode here
+         (`src/app/BootSplashGame.tsx`) once the bundle runs. */
+      #boot-splash-game {
+        position: absolute;
+        inset: 0;
       }
 
       /* The wheel turns while the app starts, at the Incord dashboard's own
@@ -109,8 +123,9 @@
          reduced motion on showed a still logo that looked stuck (the owner
          asked for it to move, as the voice blob does, `blob.css`). */
       #boot-splash img {
-        width: 72px;
-        height: 72px;
+        position: relative;
+        width: 112px;
+        height: 112px;
         object-fit: contain;
         display: block;
         animation: boot-splash-spin 1.5s linear infinite;
@@ -125,6 +140,7 @@
   </head>
   <body>
     <div id="boot-splash" aria-hidden="true">
+      <div id="boot-splash-game"></div>
       <img src="/watchman.png" alt="" />
     </div>
     <div id="root"></div>

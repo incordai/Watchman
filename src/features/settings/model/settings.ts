@@ -355,6 +355,12 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     keywords: "mascot character sprite kai runner buddy companion",
   },
   {
+    id: "background-dots",
+    section: "appearance",
+    label: "Background dots",
+    keywords: "dots grid pixels background hover effect pattern motion",
+  },
+  {
     id: "hue",
     section: "appearance",
     label: "Hue",

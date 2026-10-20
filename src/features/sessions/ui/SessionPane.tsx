@@ -754,6 +754,7 @@ export const SessionPane = memo(function SessionPane({
             ) : (
               <EmptySession
                 cwd={session.cwd}
+                sessionId={session.id}
                 hasChatBackground={Boolean(
                   projectBackground || globalBackgroundPath,
                 )}

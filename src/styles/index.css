@@ -419,57 +419,66 @@ html.has-native-glass:not(.theme-light) .sidebar-glass {
     var(--motion-ease-out);
 }
 
-/* The pixel grid across the whole window (App.tsx, beside the main column):
-   the same 6px cells on a 7px pitch, outlined in the content colour, that the
-   empty session's arcade draws (TerminalGridBackground.tsx), only fainter. It
-   lies over every panel (sidebar, session list, title bar) but under popovers
-   and dialogs (z-50) and takes no pointer events. The colour is a faint fill
-   of the accent shown through a mask of one cell's outline, and its hue
-   drifts between orange and red-orange with a slight flicker. The drift is a
-   filter animation, which the compositor runs without repainting the page. */
-.pixel-grid-backdrop {
+/* The dot grid across the whole window (app/shell/DotGridBackdrop.tsx, the
+   first child of the app shell in App.tsx). It is a background: z-index -1
+   in the shell's own stacking context (the shell is `isolate`), so it lies
+   above the shell's background but behind every panel, title bar, menu and
+   dialog, and shows softly through the translucent glass panels (opaque
+   panels, as in the light theme, hide it). It takes no pointer events; the
+   component follows the pointer from the window. The resting dots are this
+   div: the accent at 5% shown through a mask of one dot per tile. The
+   component sets the tile (--dot-grid-tile, --dot-grid-pitch) and where it
+   starts (--dot-grid-x/y) from model/dotGrid.ts, so the mask's dots are the
+   model's dots. No canvas covers the window and no CSS filter is used:
+   either kept the window's native glass from showing. */
+.dot-grid-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 40;
+  z-index: -1;
   pointer-events: none;
-  background: color-mix(
-    in srgb,
-    var(--color-accent) var(--pixel-grid-strength, 3.5%),
-    transparent
-  );
-  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='7'%3E%3Crect x='0.5' y='0.5' width='5' height='5' fill='none' stroke='%23000'/%3E%3C/svg%3E");
-  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='7'%3E%3Crect x='0.5' y='0.5' width='5' height='5' fill='none' stroke='%23000'/%3E%3C/svg%3E");
-  -webkit-mask-size: 7px 7px;
-  mask-size: 7px 7px;
-  animation: pixel-grid-hue 6s ease-in-out infinite;
+  background: color-mix(in srgb, var(--color-accent) 5%, transparent);
+  -webkit-mask-image: var(--dot-grid-tile);
+  mask-image: var(--dot-grid-tile);
+  -webkit-mask-size: var(--dot-grid-pitch) var(--dot-grid-pitch);
+  mask-size: var(--dot-grid-pitch) var(--dot-grid-pitch);
+  -webkit-mask-position: var(--dot-grid-x, 0px) var(--dot-grid-y, 0px);
+  mask-position: var(--dot-grid-x, 0px) var(--dot-grid-y, 0px);
 }
 
-@keyframes pixel-grid-hue {
-  0%,
-  28%,
-  39%,
-  41%,
-  44%,
-  64%,
-  100% {
-    filter: hue-rotate(0deg);
-  }
-  25%,
-  42%,
-  80% {
-    filter: hue-rotate(-25deg);
-  }
-  32%,
-  40%,
-  58% {
-    filter: hue-rotate(-20deg);
-  }
+/* While dots near the pointer move, the small canvas below draws every dot
+   in its square, and the mask gets a hole of exactly that square
+   (--dot-hole-x/y/size), so no dot is drawn twice. */
+.dot-grid-backdrop[data-hole] {
+  -webkit-mask-image: var(--dot-grid-tile), linear-gradient(black, black);
+  mask-image: var(--dot-grid-tile), linear-gradient(black, black);
+  -webkit-mask-size:
+    var(--dot-grid-pitch) var(--dot-grid-pitch),
+    var(--dot-hole-size) var(--dot-hole-size);
+  mask-size:
+    var(--dot-grid-pitch) var(--dot-grid-pitch),
+    var(--dot-hole-size) var(--dot-hole-size);
+  -webkit-mask-position:
+    var(--dot-grid-x, 0px) var(--dot-grid-y, 0px),
+    var(--dot-hole-x) var(--dot-hole-y);
+  mask-position:
+    var(--dot-grid-x, 0px) var(--dot-grid-y, 0px),
+    var(--dot-hole-x) var(--dot-hole-y);
+  -webkit-mask-repeat: repeat, no-repeat;
+  mask-repeat: repeat, no-repeat;
+  -webkit-mask-composite: source-out;
+  mask-composite: subtract;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .pixel-grid-backdrop {
-    animation: none;
-  }
+/* The dots near the pointer: a small canvas (sized and moved by the
+   component) in the accent colour, which it reads from `color`. Behind the
+   panels like the div, and above it (it comes after it). */
+.dot-grid-pointer {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: -1;
+  pointer-events: none;
+  color: var(--color-accent);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1409,6 +1418,23 @@ html.has-native-glass.glass-body:not(.theme-light) .body-glass {
     var(--color-background-base) calc(var(--sidebar-opacity) * 100%),
     transparent
   );
+}
+
+/* Liquid glass on the see-through surfaces (dark theme, native glass): light
+   catching the pane's top and leading edges, and a soft sheen fading down
+   from the top. Drawn in the content colour, never a fixed white, and with no
+   filter, which would hide the window's glass. After the two rules above so
+   their `background` shorthand doesn't reset the sheen. */
+html.has-native-glass:not(.theme-light) .sidebar-glass,
+html.has-native-glass.glass-body:not(.theme-light) .body-glass {
+  background-image: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--color-content) 5%, transparent),
+    transparent 40%
+  );
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--color-content) 10%, transparent),
+    inset 1px 0 0 color-mix(in srgb, var(--color-content) 4%, transparent);
 }
 
 textarea,

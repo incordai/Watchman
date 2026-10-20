@@ -17,6 +17,7 @@ mod crash_log;
 mod cursor_store;
 mod external_editor;
 mod fs;
+mod game_window;
 mod gitlab;
 mod harness;
 mod harness_updates;
@@ -278,7 +279,7 @@ fn set_dock_badge(
 
 // Async so the window is built off the main thread. Building it from a sync
 // command deadlocks WebView2 on Windows and leaves the new window blank
-// (upstream MonoCode #908).
+// (upstream Watchman #908).
 #[tauri::command]
 async fn open_new_window(app: tauri::AppHandle) -> Result<(), String> {
     window::open_new_window(&app)
@@ -501,6 +502,7 @@ pub fn run() {
             link_preview::fetch_link_preview,
             social_login::social_login_open,
             browser::browser_open,
+            game_window::open_game_window,
             web_reader::web_reader_status,
             web_reader::web_search,
             web_reader::web_page_text,

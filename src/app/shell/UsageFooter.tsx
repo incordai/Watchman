@@ -316,7 +316,11 @@ export function UsageFooter({
   return (
     <footer
       aria-label={ariaLabel}
-      className="flex h-7 shrink-0 items-center gap-1.5 overflow-x-auto border-t border-stroke px-3 text-[11px] text-content/55"
+      // The app's own surface (`.body-glass`, styles/index.css), as the panels above it. The dot
+      // backdrop stops at its top edge and ignores the pointer over it (`data-usage-footer`,
+      // read by app/shell/DotGridBackdrop.tsx).
+      data-usage-footer
+      className="body-glass flex h-7 shrink-0 items-center gap-1.5 overflow-x-auto border-t border-stroke px-3 text-[11px] text-content/55"
     >
       {session?.harness === "pi" ? (
         <PiUsage key={`${session.id}:${session.model}`} model={session.model} now={now} />
