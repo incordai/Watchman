@@ -112,6 +112,25 @@ export const ENGINE_API = {
      * Finding, Done, Touched.
      */
     session: (sessionId: string) => `/v1/memory/session?session_id=${enc(sessionId)}`,
+    /*
+     * A project's topics, for the Memory › Topics page (engine `topics_api.rs`):
+     *   GET   topics     ?project&kind=subject|session|all&for&limit&dormant=0
+     *                     → { project, topics: [{ id, label, summary, items, session, dormant, … }] }, in the engine's order
+     *   PATCH topic      ← { project, label } → { topic } — the owner's name; the engine never renames it after
+     *   GET   proposals  → { proposals: [{ from, into, from_label, into_label, similarity, reason, state, at_ms }] }
+     *   POST  decide     ← { project, from, into, accept } → { proposal }; 409 decided already, 404 no such pair
+     * One topic's linked items: `topicInProject` above.
+     */
+    topics: (query: string) => `/v1/memory/topics?${query}`,
+    topicRename: (id: string) => `/v1/memory/topics/${enc(id)}`,
+    topicProposals: (project: string) => `/v1/memory/topics/proposals?project=${enc(project)}`,
+    topicDecide: "/v1/memory/topics/proposals/decide",
+    /*
+     * How Claude Code runs the engine: its settings hooks or the Incord mod (engine `claude_mod_api.rs`):
+     *   GET  → { delivery: "hooks"|"mod", files: { dir, version, current }, profiles: [{ profile, dir, installed, version, current }] }
+     *   POST ← { delivery } → the same, plus { ok, steps: [{ id, label, status: ok|skipped|failed, detail }] }
+     */
+    claudeMod: "/v1/memory/claude-mod",
   },
 
   /*
