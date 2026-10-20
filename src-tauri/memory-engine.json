@@ -92,7 +92,8 @@
       { "name": "How we work here, at session start", "text": "## How we work in this project" },
       { "name": "Practices learned from the owner", "text": "practices: learned from the owner" },
       { "name": "Lessons with each request", "text": "What is already known about this request" },
-      { "name": "Agent edits credited to their session", "text": "Incord edit check on this write" }
+      { "name": "Agent edits credited to their session", "text": "Incord edit check on this write" },
+      { "name": "Coding sessions moved out of personal", "text": "sessions: a session filed under personal moved to its project" }
     ]
   }
 }
