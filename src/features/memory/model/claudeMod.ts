@@ -1,5 +1,6 @@
 import { ENGINE_API } from "../../../config/engineApi";
 import { engineJson, list, record } from "./memoryEngine";
+import { fetchProviders } from "./providerHooks";
 
 /*
  * How Claude Code runs the engine's memory, rules and guard (engine
@@ -11,7 +12,8 @@ import { engineJson, list, record } from "./memoryEngine";
  * (settings/ui/SettingsView.tsx `ClaudeDeliverySetting`); defaulted to the mod
  * once by app/systemSetup.ts `runClaudeDeliveryDefault`. Claude Code is the
  * only provider with a choice: every other one reaches the engine through
- * hooks its setup wires, and the engine has no route for them.
+ * hooks its setup wires. Whether an agent runs Incord at all is
+ * ./providerHooks.ts; while Claude Code is off there, a switch here is refused.
  */
 
 /** `hooks`: Claude Code's settings.json runs the engine (the default). `mod`: the Incord mod does. */
@@ -73,8 +75,8 @@ export async function fetchClaudeMod(): Promise<ClaudeModStatus> {
 
 export type DeliveryChange = { ok: boolean; status: ClaudeModStatus; steps: InstallStep[] };
 
-/** The switch worked only when the engine says so and no step failed. */
-export function switchWorked(change: DeliveryChange): boolean {
+/** A switch worked only when the engine says so and no step failed (this one, or ./providerHooks.ts on/off). */
+export function switchWorked(change: { ok: boolean; steps: InstallStep[] }): boolean {
   return change.ok && change.steps.every((step) => step.status !== "failed");
 }
 
@@ -117,12 +119,28 @@ function deliveryChosen(): boolean {
   }
 }
 
+/**
+ * The owner turned Incord off for Claude Code (./providerHooks.ts), where the
+ * engine refuses a delivery switch. An engine without the providers route
+ * has no such choice, so a failed read is not "off"; an unreachable engine
+ * fails the status read that follows instead.
+ */
+async function claudeTurnedOff(): Promise<boolean> {
+  try {
+    return (await fetchProviders()).some((p) => p.id === "claude" && !p.on);
+  } catch {
+    return false;
+  }
+}
+
 /** What the one-time default came to. */
 export type DefaultOutcome =
   /** Asked before, or chosen by the owner: nothing done. */
   | { kind: "settled" }
   /** Already on the mod. */
   | { kind: "already" }
+  /** The owner turned Incord off for Claude Code: nothing done, asked again on a launch after it is on. */
+  | { kind: "off" }
   | { kind: "switched"; change: DeliveryChange }
   /** The engine refused or a step failed: left on hooks, not tried again. */
   | { kind: "failed"; change: DeliveryChange | null; reason: string };
@@ -133,6 +151,7 @@ export type DefaultOutcome =
  */
 export async function defaultClaudeToMod(): Promise<DefaultOutcome> {
   if (deliveryChosen()) return { kind: "settled" };
+  if (await claudeTurnedOff()) return { kind: "off" };
   const current = await fetchClaudeMod();
   if (current.delivery === "mod") {
     markDeliveryChosen();

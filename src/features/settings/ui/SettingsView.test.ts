@@ -24,6 +24,8 @@ import {
   HARNESS_TITLE,
 } from "../../sessions/model/session";
 import { saveMaskEmails, saveShowRemainingUsage } from "../model/displayPrefs";
+import { fetchProviders, setProviderHooks, type ProviderHooks } from "../../memory/model/providerHooks";
+import { fetchClaudeMod } from "../../memory/model/claudeMod";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(async () => undefined),
@@ -37,6 +39,20 @@ vi.mock("@tauri-apps/api/window", () => ({
 }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ ask: vi.fn(async () => true) }));
+// The Incord engine is not running under test: the agent list and Claude Code's
+// connection answer what each test sets (Settings › Providers, "How agents reach Incord").
+vi.mock("../../memory/model/providerHooks", async (actual) => ({
+  ...(await actual<typeof import("../../memory/model/providerHooks")>()),
+  fetchProviders: vi.fn(async () => []),
+  setProviderHooks: vi.fn(),
+}));
+vi.mock("../../memory/model/claudeMod", async (actual) => ({
+  ...(await actual<typeof import("../../memory/model/claudeMod")>()),
+  fetchClaudeMod: vi.fn(async () => {
+    throw new Error("memory engine not running");
+  }),
+  setClaudeDelivery: vi.fn(),
+}));
 vi.mock("../../../integrations/harness/core/availability", () => ({
   isHarnessAvailable: (id: string) => id === "claude" || id === "cursor",
   hasProbedHarnessAvailability: () => true,
@@ -101,6 +117,9 @@ beforeEach(() => {
   root = createRoot(container);
   onSelectSection = vi.fn();
   vi.mocked(invoke).mockReset().mockResolvedValue(undefined);
+  vi.mocked(fetchProviders).mockReset().mockResolvedValue([]);
+  vi.mocked(setProviderHooks).mockReset();
+  vi.mocked(fetchClaudeMod).mockReset().mockRejectedValue(new Error("memory engine not running"));
 });
 
 afterEach(async () => {
@@ -806,6 +825,80 @@ describe("settings pages", () => {
         ).toBe(true);
       }
     }
+  });
+});
+
+describe("how agents reach Incord", () => {
+  const agent = (id: string, label: string, extra: Partial<ProviderHooks> = {}): ProviderHooks => ({
+    id,
+    label,
+    installed: true,
+    on: true,
+    wired: [`C:/h/.${id}/hooks.json`],
+    delivery: null,
+    ...extra,
+  });
+  const claudeStatus = {
+    delivery: "hooks" as const,
+    files: { dir: "C:/h/.incord/claude-plugin", version: "0.1.0", current: true },
+    profiles: [],
+  };
+  const rowOf = (label: string) =>
+    [...container.querySelectorAll<HTMLElement>(".settings-row")].find(
+      (row) => row.querySelector(".font-medium")?.textContent === label,
+    );
+  const deliveryButtons = () =>
+    [...container.querySelectorAll<HTMLButtonElement>('[aria-label="How Claude Code reaches Incord"] button')];
+
+  it("lists every agent the engine names and asks before turning one off", async () => {
+    vi.mocked(fetchClaudeMod).mockResolvedValue(claudeStatus);
+    vi.mocked(fetchProviders).mockResolvedValue([
+      agent("claude", "Claude Code hooks", { delivery: "hooks" }),
+      agent("codex", "Codex hooks"),
+      agent("windsurf", "Windsurf hooks", { installed: false, wired: [] }),
+    ]);
+    vi.mocked(setProviderHooks).mockResolvedValue({
+      ok: true,
+      provider: agent("codex", "Codex hooks", { on: false, wired: [] }),
+      steps: [{ id: "unwire", label: "Hooks removed", status: "ok", detail: "backed up" }],
+    });
+    await render("providers");
+
+    expect(rowOf("Codex hooks")?.textContent).toContain("C:/h/.codex/hooks.json");
+    expect(rowOf("Windsurf hooks")?.textContent).toContain("Not on this computer");
+    expect(deliveryButtons().every((button) => !button.disabled)).toBe(true);
+
+    const codex = rowOf("Codex hooks")!.querySelector<HTMLButtonElement>('[role="switch"]')!;
+    await act(async () => codex.click());
+    expect(setProviderHooks).not.toHaveBeenCalled();
+    const confirm = [...document.body.querySelectorAll("button")].find((b) => b.textContent === "Turn off");
+    expect(confirm).toBeDefined();
+    await act(async () => confirm!.click());
+
+    expect(setProviderHooks).toHaveBeenCalledWith("codex", false);
+    expect(codex.getAttribute("aria-checked")).toBe("false");
+    expect(container.textContent).toContain("Hooks removed: backed up");
+  });
+
+  it("greys out the hooks-or-mod choice while Claude Code is off, and turns it on without asking", async () => {
+    vi.mocked(fetchClaudeMod).mockResolvedValue(claudeStatus);
+    vi.mocked(fetchProviders).mockResolvedValue([agent("claude", "Claude Code hooks", { on: false, wired: [], delivery: "hooks" })]);
+    vi.mocked(setProviderHooks).mockResolvedValue({
+      ok: true,
+      provider: agent("claude", "Claude Code hooks", { delivery: "hooks" }),
+      steps: [],
+    });
+    await render("providers");
+
+    expect(deliveryButtons()).toHaveLength(2);
+    expect(deliveryButtons().every((button) => button.disabled)).toBe(true);
+
+    const claude = rowOf("Claude Code hooks")!.querySelector<HTMLButtonElement>('[role="switch"]')!;
+    await act(async () => claude.click());
+    expect(setProviderHooks).toHaveBeenCalledWith("claude", true);
+    expect(deliveryButtons().every((button) => !button.disabled)).toBe(true);
+    // The mod comes back with Claude Code, so its status is read again.
+    expect(fetchClaudeMod).toHaveBeenCalledTimes(2);
   });
 });
 

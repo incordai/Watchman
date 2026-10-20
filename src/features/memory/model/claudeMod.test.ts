@@ -4,11 +4,20 @@ const sent: Array<{ path: string; init?: { json?: unknown } }> = [];
 let answer: unknown = {};
 /** What the engine answers a GET and a POST, when they differ; an Error is thrown. */
 let reads: unknown = null;
+/** What the engine's agent list answers, when it should differ from `reads`. */
+let providers: unknown = null;
 vi.mock("./memoryEngine", async (actual) => ({
   ...(await actual<typeof import("./memoryEngine")>()),
   engineJson: vi.fn(async (path: string, init?: { json?: unknown }) => {
     sent.push({ path, init });
-    const reply = init?.json === undefined && reads !== null ? reads : answer;
+    const reply =
+      init?.json !== undefined
+        ? answer
+        : path === "/v1/memory/providers" && providers !== null
+          ? providers
+          : reads !== null
+            ? reads
+            : answer;
     if (reply instanceof Error) throw reply;
     return reply;
   }),
@@ -21,6 +30,7 @@ beforeEach(() => {
   sent.length = 0;
   answer = {};
   reads = null;
+  providers = null;
   kept = new Map();
   vi.stubGlobal("localStorage", {
     getItem: (key: string) => kept.get(key) ?? null,
@@ -59,6 +69,23 @@ describe("Claude Code on the mod by default, once", () => {
   it("decides nothing while the engine cannot be reached, and asks on the next launch", async () => {
     reads = new Error("memory engine answered 503");
     await expect(defaultClaudeToMod()).rejects.toThrow("503");
+    reads = { delivery: "hooks" };
+    answer = { ok: true, delivery: "mod", steps: [] };
+    expect((await defaultClaudeToMod()).kind).toBe("switched");
+  });
+
+  it("leaves a Claude Code the owner turned off alone, and switches it on a launch after it is on", async () => {
+    reads = { delivery: "hooks" };
+    providers = { providers: [{ id: "codex", on: true }, { id: "claude", on: false, delivery: "hooks" }] };
+    expect((await defaultClaudeToMod()).kind).toBe("off");
+    expect(posts()).toHaveLength(0);
+    providers = { providers: [{ id: "claude", on: true, delivery: "hooks" }] };
+    answer = { ok: true, delivery: "mod", steps: [] };
+    expect((await defaultClaudeToMod()).kind).toBe("switched");
+  });
+
+  it("still defaults on an engine with no agent list", async () => {
+    providers = new Error("memory engine answered 404");
     reads = { delivery: "hooks" };
     answer = { ok: true, delivery: "mod", steps: [] };
     expect((await defaultClaudeToMod()).kind).toBe("switched");

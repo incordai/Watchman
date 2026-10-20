@@ -528,7 +528,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     id: "claude-delivery",
     section: "providers",
     label: "How agents reach Incord",
-    keywords: "incord mod plugin hooks memory guard claude code codex antigravity delivery",
+    keywords: "incord mod plugin hooks memory guard claude code codex antigravity cursor windsurf opencode agents on off delivery",
   },
   {
     id: "project-notifications",

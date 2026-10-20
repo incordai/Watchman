@@ -24,6 +24,7 @@ import {
 } from "../../../shared/ui/icons";
 import {
   createContext,
+  Fragment,
   useCallback,
   useContext,
   useEffect,
@@ -417,6 +418,7 @@ import {
   type ClaudeModStatus,
   type InstallStep,
 } from "../../memory/model/claudeMod";
+import { fetchProviders, setProviderHooks, type ProviderHooks } from "../../memory/model/providerHooks";
 import { clearError, reasonText, reportError } from "../../notifications/model/errorNotices";
 import { ConfirmDialog } from "../../team/ui/parts";
 
@@ -3480,6 +3482,30 @@ function ProvidersPage({
   );
 }
 
+/** The Claude Code hooks-or-mod row's key among `SwitchSteps` rows; agent rows use the engine's ids. */
+const DELIVERY_ROW = "claude-delivery";
+
+/** What one switch changed, line by line, or that it is still running. */
+function SwitchStepsList({ steps = [], switching = false }: { steps?: InstallStep[]; switching?: boolean }) {
+  return (
+    <div className="border-b border-content/5 px-4 py-2.5 text-[12px] last:border-b-0">
+      {switching ? (
+        <p className="text-content/55">Switching…</p>
+      ) : (
+        <ul aria-label="What the switch did" className="flex flex-col gap-0.5">
+          {steps.map((s) => (
+            <li key={s.id} className={s.status === "failed" ? "text-red-400" : "text-content/55"}>
+              {s.label}
+              {s.status === "skipped" ? " (skipped)" : s.status === "failed" ? " (failed)" : ""}
+              {s.detail ? `: ${s.detail}` : ""}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 const DELIVERY_OPTIONS: { value: ClaudeDelivery; label: string; confirm: string }[] = [
   {
     value: "mod",
@@ -3494,45 +3520,98 @@ const DELIVERY_OPTIONS: { value: ClaudeDelivery; label: string; confirm: string 
   },
 ];
 
+/** What the last switch in the card changed, shown under the row it came from. */
+type SwitchSteps = { row: string; steps: InstallStep[] };
+
+/** One agent's row: what the engine reports, and the files Incord is wired into. */
+function providerDescription(provider: ProviderHooks): string {
+  if (!provider.on) {
+    return "Off: Incord's memory, rules and guard do not run in this agent, and setup leaves it alone. Its own hooks are untouched.";
+  }
+  if (!provider.installed) return "Not on this computer. Incord's setup wires it once it is.";
+  return provider.wired.length > 0
+    ? `Wired in ${provider.wired.join(", ")}.`
+    : "On, but no file holds Incord's entries yet; the next setup wires it.";
+}
+
 /**
- * How each provider reaches Incord's memory, rules and guard
- * (memory/model/claudeMod.ts). Claude Code alone has a choice: the Incord mod
- * (Watchman's default, set once by app/systemSetup.ts) or its settings hooks,
- * switched after a confirmation and shown as the engine reports it, with one
- * line per thing the switch changed. Every other provider has only hooks,
- * which Incord's setup wires; the engine serves no route for them.
+ * How each agent reaches Incord's memory, rules and guard. One row per agent
+ * the engine lists (memory/model/providerHooks.ts), in its order, each turned
+ * on or off; off asks first, since it disarms the guard for that agent.
+ * Claude Code also chooses between the Incord mod (Watchman's default, set
+ * once by app/systemSetup.ts) and its settings hooks (memory/model/claudeMod.ts),
+ * a choice the engine refuses while Claude Code is off. Every switch shows
+ * the engine's status after it, with one line per thing it changed.
  */
 function ClaudeDeliverySetting() {
   const [status, setStatus] = useState<ClaudeModStatus | null>(null);
   const [failed, setFailed] = useState(false);
-  const [steps, setSteps] = useState<InstallStep[]>([]);
+  const [providers, setProviders] = useState<ProviderHooks[] | null>(null);
+  const [providersFailed, setProvidersFailed] = useState(false);
+  const [changed, setChanged] = useState<SwitchSteps | null>(null);
   const [asking, setAsking] = useState<ClaudeDelivery | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [turningOff, setTurningOff] = useState<ProviderHooks | null>(null);
+  /** The row a switch is running for; one at a time. */
+  const [busy, setBusy] = useState<string | null>(null);
 
-  useEffect(() => {
+  const readClaudeMod = () =>
     fetchClaudeMod()
       .then((next) => {
         setStatus(next);
         setFailed(false);
       })
       .catch(() => setFailed(true));
+
+  useEffect(() => {
+    void readClaudeMod();
+    fetchProviders()
+      .then((next) => {
+        setProviders(next);
+        setProvidersFailed(false);
+      })
+      .catch(() => setProvidersFailed(true));
   }, []);
 
   const choose = async (delivery: ClaudeDelivery) => {
-    setBusy(true);
+    setBusy(DELIVERY_ROW);
     try {
       const change = await setClaudeDelivery(delivery);
       setStatus(change.status);
-      setSteps(change.steps);
+      setChanged({ row: DELIVERY_ROW, steps: change.steps });
+      setProviders((list) =>
+        list?.map((p) => (p.id === "claude" ? { ...p, delivery: change.status.delivery } : p)) ?? null,
+      );
       if (switchWorked(change)) clearError("providers:claude-delivery");
       else reportError("providers:claude-delivery", "The switch did not fully apply", "See the lines under Claude Code in Settings › Providers.");
     } catch (reason) {
       reportError("providers:claude-delivery", "Couldn't switch the Claude Code connection", reasonText(reason));
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   };
 
+  const turn = async (provider: ProviderHooks, on: boolean) => {
+    setBusy(provider.id);
+    const errorKey = `providers:hooks-${provider.id}`;
+    try {
+      const change = await setProviderHooks(provider.id, on);
+      const next = change.provider;
+      if (next) setProviders((list) => list?.map((p) => (p.id === next.id ? next : p)) ?? null);
+      setChanged({ row: provider.id, steps: change.steps });
+      // Claude Code's mod goes and comes with it.
+      if (provider.id === "claude") void readClaudeMod();
+      if (switchWorked(change)) clearError(errorKey);
+      else reportError(errorKey, `${provider.label} did not fully switch`, `See the lines under ${provider.label} in Settings › Providers.`);
+    } catch (reason) {
+      reportError(errorKey, `Couldn't turn ${provider.label} ${on ? "on" : "off"}`, reasonText(reason));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const claude = providers?.find((p) => p.id === "claude") ?? null;
+  // While the engine has said nothing about Claude Code, its own route decides.
+  const claudeOff = claude !== null && !claude.on;
   const asked = DELIVERY_OPTIONS.find((option) => option.value === asking);
   const files = status
     ? status.files.current
@@ -3549,54 +3628,97 @@ function ClaudeDeliverySetting() {
     )
     .join(" ");
 
-  return (
-    <Group
-      id="claude-delivery"
-      title="How agents reach Incord"
-      description="How each provider runs Incord's memory, rules and guard."
-    >
+  const stepsFor = (row: string) =>
+    busy === row ? (
+      <SwitchStepsList switching />
+    ) : changed?.row === row && changed.steps.length > 0 ? (
+      <SwitchStepsList steps={changed.steps} />
+    ) : null;
+
+  const deliveryRow = (
+    <>
       <Row
-        label="Claude Code"
-        description={`The Incord mod hands Incord's memory to the model whole, without the agent having to ask; the settings hooks pass a long answer on only as a preview. One of the two runs, never both. A Claude Code your organisation manages does not run the mod, so choose the settings hooks there.${
-          status ? ` ${files}${profiles ? ` ${profiles}` : ""}` : ""
-        }`}
+        label="Claude Code runs Incord through"
+        description={
+          claudeOff
+            ? "Turn Claude Code on above to choose between the Incord mod and its settings hooks."
+            : `The Incord mod hands Incord's memory to the model whole, without the agent having to ask; the settings hooks pass a long answer on only as a preview. One of the two runs, never both. A Claude Code your organisation manages does not run the mod, so choose the settings hooks there.${
+                status ? ` ${files}${profiles ? ` ${profiles}` : ""}` : ""
+              }`
+        }
       >
         {status ? (
           <Segmented
             label="How Claude Code reaches Incord"
             value={status.delivery}
             options={DELIVERY_OPTIONS}
+            disabled={claudeOff || busy !== null}
             onChange={(next) => {
-              if (!busy && next !== status.delivery) setAsking(next);
+              if (next !== status.delivery) setAsking(next);
             }}
           />
         ) : (
           <span className="text-[12px] text-content/45">{failed ? "Not available" : "Checking…"}</span>
         )}
       </Row>
-      {busy || steps.length > 0 ? (
-        <div className="border-b border-content/5 px-4 py-2.5 text-[12px] last:border-b-0">
-          {busy ? (
-            <p className="text-content/55">Switching…</p>
-          ) : (
-            <ul aria-label="What the switch did" className="flex flex-col gap-0.5">
-              {steps.map((s) => (
-                <li key={s.id} className={s.status === "failed" ? "text-red-400" : "text-content/55"}>
-                  {s.label}
-                  {s.status === "skipped" ? " (skipped)" : s.status === "failed" ? " (failed)" : ""}
-                  {s.detail ? `: ${s.detail}` : ""}
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
+      {stepsFor(DELIVERY_ROW)}
+    </>
+  );
+
+  return (
+    <Group
+      id="claude-delivery"
+      title="How agents reach Incord"
+      description="Whether each agent runs Incord's memory, rules and guard, as Incord reports it."
+    >
+      {providers ? (
+        providers.map((provider) => (
+          <Fragment key={provider.id}>
+            <Row label={provider.label} description={providerDescription(provider)}>
+              <Toggle
+                label={provider.label}
+                on={provider.on}
+                disabled={busy !== null}
+                onChange={(on) => {
+                  if (on) void turn(provider, true);
+                  else setTurningOff(provider);
+                }}
+              />
+            </Row>
+            {stepsFor(provider.id)}
+            {provider.id === "claude" ? deliveryRow : null}
+          </Fragment>
+        ))
       ) : null}
-      <Row
-        label="Other providers"
-        description="Every other provider reaches Incord through its hooks, the only way it has. Incord's setup wires them each time it starts."
-      >
-        <span className="text-[12px] text-content/45">Hooks</span>
-      </Row>
+      {/* Claude Code's own route answers even when the list leaves it out. */}
+      {providers && !claude ? deliveryRow : null}
+      {!providers ? (
+        <>
+          {deliveryRow}
+          <Row label="Other agents">
+            <span className="text-[12px] text-content/45">
+              {providersFailed ? "Not available" : "Checking…"}
+            </span>
+          </Row>
+        </>
+      ) : null}
+
+      {turningOff ? (
+        <ConfirmDialog
+          title={`Turn off ${turningOff.label}?`}
+          body={`Incord's memory, rules and guard stop running in this agent, so nothing guards what it does. Only Incord's own entries are taken out of its files, each file backed up first; its own hooks stay.${
+            turningOff.id === "claude" ? " The Incord mod is taken out too." : ""
+          } It stays off across launches until you turn it on here.`}
+          confirmLabel="Turn off"
+          danger
+          onCancel={() => setTurningOff(null)}
+          onConfirm={() => {
+            const provider = turningOff;
+            setTurningOff(null);
+            void turn(provider, false);
+          }}
+        />
+      ) : null}
 
       {asked ? (
         <ConfirmDialog
@@ -4568,17 +4690,21 @@ function Segmented<T extends string>({
   options,
   onChange,
   optionIdPrefix,
+  disabled = false,
 }: {
   label: string;
   value: T;
   options: { value: T; label: string }[];
   onChange: (value: T) => void;
   optionIdPrefix?: string;
+  /** Greyed out, and no option can be chosen. */
+  disabled?: boolean;
 }) {
   return (
     <div
       role="radiogroup"
       aria-label={label}
+      aria-disabled={disabled || undefined}
       className="inline-grid max-w-full shrink-0 gap-0.5 rounded-md border border-content/10 p-0.5 text-[12px]"
       style={{
         gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))`,
@@ -4595,8 +4721,9 @@ function Segmented<T extends string>({
           type="button"
           role="radio"
           aria-checked={value === option.value}
+          disabled={disabled}
           onClick={() => onChange(option.value)}
-          className={`min-w-0 rounded-[5px] px-2.5 py-1 ${
+          className={`min-w-0 rounded-[5px] px-2.5 py-1 disabled:cursor-not-allowed disabled:opacity-40 ${
             value === option.value
               ? "bg-selection text-content"
               : "text-content/50 hover:text-content"

@@ -131,6 +131,15 @@ export const ENGINE_API = {
      *   POST ← { delivery } → the same, plus { ok, steps: [{ id, label, status: ok|skipped|failed, detail }] }
      */
     claudeMod: "/v1/memory/claude-mod",
+    /*
+     * Whether each agent runs Incord (engine providers routes), in the engine's order:
+     *   GET  providers         → { providers: [{ id, label, installed, on, wired: [path], delivery? (claude only) }] }
+     *   POST providers/{id}/hooks ← { on } → { provider, ok, steps: [{ id, label, status, detail }] }; 404 unknown id
+     * Off backs up and removes only Incord's entries; off for Claude Code also removes the mod,
+     * and `claudeMod` answers 409 until it is on again.
+     */
+    providers: "/v1/memory/providers",
+    providerHooks: (id: string) => `/v1/memory/providers/${enc(id)}/hooks`,
   },
 
   /*
