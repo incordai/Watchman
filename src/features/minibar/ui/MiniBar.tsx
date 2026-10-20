@@ -14,7 +14,7 @@ import {
   type MinibarStatus,
 } from "../model/minibar";
 import { BarPopups, barPopups } from "./BarPopups";
-import { BarVoice } from "./BarVoice";
+import { BarVoiceBlob, BarVoiceControls } from "./BarVoice";
 
 /** The bar's window width with popups above the pill, in logical px. */
 const POPUP_WIDTH = 380;
@@ -29,8 +29,10 @@ const IDLE: MinibarStatus = { working: 0, attention: false, asks: [], cards: [],
  * the name, how many sessions are working and a dot when one waits on the
  * owner. The grip drags it (its place is kept for next time); anywhere else
  * brings Watchman back. Above it pop up what waits on the owner, answered in
- * place (BarPopups.tsx), and the voice blob while voice mode is on
- * (BarVoice.tsx); the window grows upward to hold them (`fitBar`). Its status
+ * place (BarPopups.tsx); while voice mode is on its blob floats on the bar's
+ * top edge and its buttons sit in the bar (BarVoice.tsx). The window grows
+ * upward to hold them (`fitBar`), and its pill size is minibar.rs's
+ * WIDTH x HEIGHT less this page's padding. Its status
  * comes from the hidden workspace window (hooks/useMinimizeToBar.ts) and its
  * voice from VoiceMode (hooks/useVoiceOnBar.ts), which it asks for on load.
  */
@@ -94,14 +96,19 @@ export function MiniBar() {
           onSetAside={(id) => setSetAside(add(id))}
         />
       ) : null}
-      {voice ? <BarVoice voice={voice} /> : null}
-      <div className="flex h-10 w-[292px] shrink-0 items-center gap-1 rounded-full border border-stroke bg-background-base/80 pr-3 text-content shadow-lg">
+      {/* Floating on the bar: it overlaps the pill's top edge (the gap and 12px more). */}
+      {voice ? (
+        <div className="-mb-5 flex justify-center">
+          <BarVoiceBlob voice={voice} />
+        </div>
+      ) : null}
+      <div className="flex h-11 w-[322px] shrink-0 items-center gap-1 rounded-xl border border-stroke bg-background-base/80 pr-2 text-content shadow-lg">
         <div
           data-tauri-drag-region
           title="Drag to move"
-          className="grid h-full w-7 shrink-0 cursor-grab place-items-center rounded-l-full text-content/35 hover:text-content/60"
+          className="grid h-full w-8 shrink-0 cursor-grab place-items-center rounded-l-xl text-content/35 hover:text-content/60"
         >
-          <GripVertical aria-hidden className="pointer-events-none size-3.5" />
+          <GripVertical aria-hidden className="pointer-events-none size-4" />
         </div>
         <button
           type="button"
@@ -111,16 +118,17 @@ export function MiniBar() {
         >
           {/* Always turning: slowly at rest, faster while agents work. */}
           <IncordMark
-            className={`size-5 shrink-0 animate-spin motion-reduce:animate-none ${
+            className={`size-[22px] shrink-0 animate-spin motion-reduce:animate-none ${
               status.working > 0 ? "[animation-duration:1.4s]" : "[animation-duration:6s]"
             }`}
           />
-          <span className="text-[13px] font-semibold tracking-tight">Watchman</span>
-          <span className="min-w-0 truncate text-[11px] text-content/55">{label}</span>
+          <span className="text-[14px] font-semibold tracking-tight">Watchman</span>
+          <span className="min-w-0 truncate text-[12px] text-content/55">{label}</span>
           {status.attention ? (
-            <span aria-hidden className="ml-auto size-2 shrink-0 rounded-full bg-accent" />
+            <span aria-hidden className="ml-auto mr-1 size-[9px] shrink-0 rounded-full bg-accent" />
           ) : null}
         </button>
+        {voice ? <BarVoiceControls voice={voice} /> : null}
       </div>
     </div>
   );

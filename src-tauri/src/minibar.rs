@@ -15,9 +15,10 @@ use tauri::{
 };
 
 pub(crate) const LABEL: &str = "minibar";
-/// The bar's size in logical px (the page draws a rounded pill inside it).
-const WIDTH: f64 = 300.0;
-const HEIGHT: f64 = 48.0;
+/// The bar's size in logical px: the page's 322x44 pill (MiniBar.tsx) and its
+/// 4px padding all round.
+const WIDTH: f64 = 330.0;
+const HEIGHT: f64 = 52.0;
 /// Its default distance from the bottom of the screen's work area, in logical px.
 const BOTTOM_GAP: f64 = 24.0;
 
@@ -206,13 +207,13 @@ mod tests {
     #[test]
     fn opens_bottom_centre_of_the_work_area() {
         // A 1920x1040 work area (taskbar below) at 100% scale.
-        assert_eq!(bar_position((0, 0), (1920, 1040), 1.0, None), (810, 968));
+        assert_eq!(bar_position((0, 0), (1920, 1040), 1.0, None), (795, 964));
         // At 150% the bar and its gap scale with the screen.
-        assert_eq!(bar_position((0, 0), (2880, 1560), 1.5, None), (1215, 1452));
+        assert_eq!(bar_position((0, 0), (2880, 1560), 1.5, None), (1192, 1446));
         // A second monitor to the right.
         assert_eq!(
             bar_position((1920, 0), (1920, 1040), 1.0, None),
-            (2730, 968)
+            (2715, 964)
         );
     }
 
@@ -221,31 +222,31 @@ mod tests {
         // The saved point is the bar's bottom centre.
         assert_eq!(
             bar_position((0, 0), (1920, 1040), 1.0, Some((400, 900))),
-            (250, 852)
+            (235, 848)
         );
         assert_eq!(
             bar_position((0, 0), (2880, 1560), 1.5, Some((600, 1350))),
-            (375, 1278)
+            (353, 1272)
         );
     }
 
     #[test]
     fn grows_upward_and_wider_keeping_the_pill_in_place() {
         let area = Some(((0, 0), (1920, 1040)));
-        // The 300x48 pill at (810, 968) grows to 380x300 for a card above it.
+        // The 330x52 bar at (795, 964) grows to 380x300 for a card above it.
         assert_eq!(
-            fit_bounds((810, 968), (300, 48), 1.0, (380.0, 300.0), area),
+            fit_bounds((795, 964), (330, 52), 1.0, (380.0, 300.0), area),
             (770, 716, 380, 300)
         );
-        // And shrinks back to the pill once the card is answered.
+        // And shrinks back to the bar once the card is answered.
         assert_eq!(
-            fit_bounds((770, 716), (380, 300), 1.0, (300.0, 48.0), area),
-            (810, 968, 300, 48)
+            fit_bounds((770, 716), (380, 300), 1.0, (330.0, 52.0), area),
+            (795, 964, 330, 52)
         );
-        // Never smaller than the pill.
+        // Never smaller than the bar.
         assert_eq!(
-            fit_bounds((810, 968), (300, 48), 1.0, (10.0, 10.0), area),
-            (810, 968, 300, 48)
+            fit_bounds((795, 964), (330, 52), 1.0, (10.0, 10.0), area),
+            (795, 964, 330, 52)
         );
     }
 
