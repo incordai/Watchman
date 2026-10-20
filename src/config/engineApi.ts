@@ -140,6 +140,20 @@ export const ENGINE_API = {
      */
     providers: "/v1/memory/providers",
     providerHooks: (id: string) => `/v1/memory/providers/${enc(id)}/hooks`,
+    /*
+     * Skills: the ONE store, as rules have theirs (engine `skills_api.rs`, `skills/catalog.rs`):
+     *   GET    skills?cwd   → { managed: [{ slug, name, description, body, enabled, surfaces }],
+     *                          catalog: [{ name, description, path, scope: project|user|builtin, source, enabled, body? }] }
+     *                          (catalog: what an agent loads for cwd, hidden ones last with enabled false)
+     *   POST   skillAdd     ← { name, description, body } → { ok, slug } — adds or replaces one managed
+     *                          skill and writes it to every agent
+     *   POST   skillEnable  ← { path, enabled } → { ok, changed } — hides or shows one catalog skill;
+     *                          nothing on disk moves
+     *   DELETE skills      ← { slug } — removes a managed skill
+     */
+    skills: (cwd: string) => (cwd ? `/v1/memory/skills?cwd=${enc(cwd)}` : "/v1/memory/skills"),
+    skillAdd: "/v1/memory/skills/add",
+    skillEnable: "/v1/memory/skills/enable",
   },
 
   /*

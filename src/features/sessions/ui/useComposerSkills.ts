@@ -4,7 +4,6 @@ import {
   SKILLS_CHANGE_EVENT,
   hasNativeCommands,
   subscribeSkills,
-  mergeCatalog,
   peekSkills,
   skillCatalogKey,
   type Skill,
@@ -60,10 +59,8 @@ export function useComposerSkills(input: {
     [input.executionCwd, input.harness, input.sessionId],
   );
   const contextKey = skillCatalogKey(context);
-  const fallback = useMemo<Skill[]>(
-    () => (hasNativeCommands(input.harness) ? [] : mergeCatalog([])),
-    [input.harness],
-  );
+  // Nothing until the engine's catalog arrives (skills/model/skillStore.ts).
+  const fallback = useMemo<Skill[]>(() => [], []);
   const currentToken = useRef<ComposerSkillContextToken | null>(null);
   currentToken.current = nextComposerSkillContextToken(
     currentToken.current,

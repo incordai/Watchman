@@ -4,8 +4,11 @@ const mocks = vi.hoisted(() => ({
   discoverPiSkills: vi.fn(),
   discoverOmpCommands: vi.fn(),
   subscribe: vi.fn(),
-  listSkills: vi.fn(),
+  fetchSkillStore: vi.fn(),
+  addSkill: vi.fn(),
   readTextFile: vi.fn(),
+  createPath: vi.fn(),
+  writeTextFile: vi.fn(),
 }));
 
 vi.mock("../../../integrations/harness/core/registry", () => ({
@@ -28,26 +31,28 @@ vi.mock("../../../integrations/harness/core/registry", () => ({
 }));
 
 vi.mock("../../../platform/tauri/fs", () => ({
-  createPath: vi.fn(),
-  homeDir: vi.fn(),
-  listSkills: mocks.listSkills,
+  createPath: mocks.createPath,
   readTextFile: mocks.readTextFile,
-  writeTextFile: vi.fn(),
+  writeTextFile: mocks.writeTextFile,
+}));
+
+vi.mock("./skillStore", () => ({
+  fetchSkillStore: mocks.fetchSkillStore,
+  addSkill: mocks.addSkill,
 }));
 
 import {
-  loadDisabledSkillPaths,
-  saveDisabledSkillPaths,
   SKILLS_CHANGE_EVENT,
-  BUILTIN_CREATE_SKILL,
+  applySkillsToTurn,
+  createBlankSkill,
   invalidateSkills,
   loadSkills,
+  notifySkillsChanged,
   peekSkills,
   skillCatalogKey,
   subscribeSkills,
-  applySkillsToTurn,
 } from "./skills";
-import type { DiscoveredSkill } from "../../../platform/tauri/fs";
+import type { CatalogSkill } from "./skillStore";
 import type { PiSkillCommand } from "../../../integrations/harness/providers/pi/piSkills";
 
 function piSkill(name: string): PiSkillCommand {
@@ -69,6 +74,19 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+/** The engine's built-in skill, as `GET /v1/memory/skills` lists it. */
+const BUILTIN: CatalogSkill = {
+  name: "create-skill",
+  description: "Create a Watchman skill as a SKILL.md in .agents/skills.",
+  path: "builtin:create-skill",
+  scope: "builtin",
+  source: "incord",
+  enabled: true,
+  body: "---\nname: create-skill\n---\n\n# Create a Watchman skill\n",
+};
+
+const store = (catalog: CatalogSkill[]) => ({ catalog, managed: [] });
+
 beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-08-29T12:00:00Z"));
@@ -84,13 +102,17 @@ beforeEach(() => {
     },
   ]);
   mocks.subscribe.mockReset();
-  mocks.listSkills.mockReset();
+  mocks.fetchSkillStore.mockReset();
+  mocks.addSkill.mockReset();
+  mocks.readTextFile.mockReset();
+  mocks.createPath.mockReset();
+  mocks.writeTextFile.mockReset();
   mocks.discoverPiSkills.mockResolvedValue([piSkill("architect")]);
-  mocks.listSkills.mockResolvedValue([]);
+  mocks.fetchSkillStore.mockResolvedValue(store([BUILTIN]));
 });
 
 describe("provider-aware skill catalog", () => {
-  it("uses Pi discovery without adding Watchman's built-in row", async () => {
+  it("uses Pi discovery and never asks the engine", async () => {
     const catalog = await loadSkills({ harness: "pi", cwd: "/repo/" });
 
     expect(mocks.discoverPiSkills).toHaveBeenCalledWith("/repo");
@@ -100,7 +122,7 @@ describe("provider-aware skill catalog", () => {
         ...piSkill("architect"),
       },
     ]);
-    expect(catalog).not.toContainEqual(BUILTIN_CREATE_SKILL);
+    expect(mocks.fetchSkillStore).not.toHaveBeenCalled();
   });
 
   it("uses OMP native discovery and leaves commands and arguments out of skill injection", async () => {
@@ -113,7 +135,7 @@ describe("provider-aware skill catalog", () => {
       { kind: "native", source: "omp", name: "workflow" },
     ]);
     expect(mocks.discoverOmpCommands).toHaveBeenCalledWith(context);
-    expect(mocks.listSkills).not.toHaveBeenCalled();
+    expect(mocks.fetchSkillStore).not.toHaveBeenCalled();
     await expect(
       applySkillsToTurn("/workflow foo /create-skill", context),
     ).resolves.toBe("/workflow foo /create-skill");
@@ -166,7 +188,7 @@ describe("provider-aware skill catalog", () => {
     expect(unsubscribe).toHaveBeenCalledOnce();
   });
 
-  it("keeps the last OMP inventory on discovery failure without falling back to injected files", async () => {
+  it("keeps the last OMP inventory on discovery failure without falling back to the engine's skills", async () => {
     const context = { harness: "omp" as const, cwd: "/repo" };
     await loadSkills(context);
     vi.advanceTimersByTime(30_001);
@@ -178,14 +200,22 @@ describe("provider-aware skill catalog", () => {
     ]);
     invalidateSkills();
     await expect(loadSkills(context)).resolves.toEqual([]);
-    expect(mocks.listSkills).not.toHaveBeenCalled();
+    expect(mocks.fetchSkillStore).not.toHaveBeenCalled();
   });
 
-  it("keeps filesystem discovery and the built-in row for non-Pi providers", async () => {
+  it("reads every other provider's skills from the engine, its built-in skill included", async () => {
     const catalog = await loadSkills({ harness: "claude", cwd: "/repo" });
 
-    expect(mocks.listSkills).toHaveBeenCalledWith("/repo", []);
-    expect(catalog).toContainEqual(BUILTIN_CREATE_SKILL);
+    expect(mocks.fetchSkillStore).toHaveBeenCalledWith("/repo");
+    expect(catalog).toContainEqual({
+      kind: "builtin",
+      name: "create-skill",
+      description: BUILTIN.description,
+      invocation: "create-skill",
+      scope: "builtin",
+      source: "watchman",
+      body: BUILTIN.body,
+    });
     expect(mocks.discoverPiSkills).not.toHaveBeenCalled();
   });
 
@@ -276,263 +306,115 @@ describe("provider-aware skill catalog", () => {
   });
 });
 
-describe("file skill visibility preferences", () => {
-  const path = "/repo/.agents/skills/review/SKILL.md";
-  let storage: Map<string, string>;
+describe("the engine's skill catalog in the picker", () => {
+  const projectPath = "/repo/.agents/skills/review/SKILL.md";
+  const personalPath = "/home/user/.agents/skills/review/SKILL.md";
+  const project: CatalogSkill = {
+    name: "review",
+    description: "Project review",
+    path: projectPath,
+    scope: "project",
+    source: "agents",
+    enabled: true,
+  };
+  const personal: CatalogSkill = { ...project, description: "Personal review", path: personalPath, scope: "user" };
+  const context = { harness: "claude", cwd: "/repo" } satisfies Parameters<typeof loadSkills>[0];
 
   beforeEach((): void => {
-    storage = new Map();
-    vi.stubGlobal("localStorage", {
-      getItem: (key: string): string | null => storage.get(key) ?? null,
-      setItem: (key: string, value: string): void => {
-        storage.set(key, value);
-      },
-    });
     vi.stubGlobal("window", new EventTarget());
-    mocks.listSkills.mockResolvedValue([
-      {
-        name: "review",
-        description: "Review changes",
-        path,
-        source: "agents",
-        scope: "project",
-      },
-    ]);
+    mocks.readTextFile.mockImplementation(async (path: string) =>
+      path === projectPath ? "Project review instructions" : path === personalPath ? "Personal review instructions" : "",
+    );
   });
   afterEach((): void => {
     vi.unstubAllGlobals();
   });
 
-  it("removes a hidden file from a cached catalog and restores it", async (): Promise<void> => {
-    const context = { harness: "claude", cwd: "/repo" } satisfies Parameters<
-      typeof loadSkills
-    >[0];
-    expect(
-      (await loadSkills(context)).some((skill) => skill.name === "review"),
-    ).toBe(true);
-    saveDisabledSkillPaths([path]);
-    expect(await loadSkills(context)).toEqual([BUILTIN_CREATE_SKILL]);
-    saveDisabledSkillPaths([]);
-    expect(
-      (await loadSkills(context)).some((skill) => skill.name === "review"),
-    ).toBe(true);
+  it("offers only the skills the engine has not hidden, and injects only theirs", async (): Promise<void> => {
+    // The engine settled the name: the project's copy is hidden, so the
+    // personal one runs, and the hidden one is listed last, disabled.
+    mocks.fetchSkillStore.mockResolvedValue(store([personal, BUILTIN, { ...project, enabled: false }]));
+    const skills = await loadSkills(context);
+    expect(skills.filter((s) => s.name === "review")).toMatchObject([{ path: personalPath, scope: "user" }]);
+
+    const turn = await applySkillsToTurn("/review inspect this", context);
+    expect(turn).toContain("Personal review instructions");
+    expect(turn).not.toContain("Project review instructions");
   });
 
-  it("does not inject hidden skill content into a submitted turn", async (): Promise<void> => {
-    saveDisabledSkillPaths([path]);
-    const result = await applySkillsToTurn("/review inspect this", {
-      harness: "claude",
-      cwd: "/repo",
-    });
-    expect(result).toBe("/review inspect this");
+  it("sends the built-in skill's text from the engine, with no file to read", async (): Promise<void> => {
+    const turn = await applySkillsToTurn("/create-skill make one", context);
+    expect(turn).toContain("# Create a Watchman skill");
+    expect(mocks.readTextFile).not.toHaveBeenCalled();
   });
 
-  it("leaves provider-owned native catalogs intact", async (): Promise<void> => {
-    saveDisabledSkillPaths([path]);
-    expect(await loadSkills({ harness: "pi", cwd: "/repo" })).toMatchObject([
-      { name: "architect", kind: "native" },
-    ]);
+  it("drops a hidden skill once the engine says so", async (): Promise<void> => {
+    mocks.fetchSkillStore.mockResolvedValue(store([project, BUILTIN]));
+    expect((await loadSkills(context)).some((s) => s.name === "review")).toBe(true);
+
+    mocks.fetchSkillStore.mockResolvedValue(store([BUILTIN, { ...project, enabled: false }]));
+    // Cached until something changes…
+    expect((await loadSkills(context)).some((s) => s.name === "review")).toBe(true);
+    // …and a change asks the engine again.
+    notifySkillsChanged();
+    expect((await loadSkills(context)).some((s) => s.name === "review")).toBe(false);
+    expect(await applySkillsToTurn("/review inspect this", context)).toBe("/review inspect this");
   });
 
-  it("notifies open views only after persistence succeeds", (): void => {
+  it("tells open views about a change", (): void => {
     const listener = vi.fn();
     window.addEventListener(SKILLS_CHANGE_EVENT, listener);
-    saveDisabledSkillPaths([path]);
-    expect(loadDisabledSkillPaths()).toEqual([path]);
-    expect(listener).toHaveBeenCalledTimes(1);
-    vi.stubGlobal("localStorage", {
-      setItem: (): never => {
-        throw new Error("quota");
-      },
-    });
-    expect(() => saveDisabledSkillPaths([])).toThrow(
-      "Could not save skill preferences",
-    );
+    notifySkillsChanged();
     expect(listener).toHaveBeenCalledTimes(1);
   });
 
-  it("tolerates malformed and mixed stored preferences", (): void => {
-    storage.set("watchman.disabledSkillPaths", "invalid json");
-    expect(loadDisabledSkillPaths()).toEqual([]);
-    storage.set(
-      "watchman.disabledSkillPaths",
-      JSON.stringify([path, null, 42]),
-    );
-    expect(loadDisabledSkillPaths()).toEqual([path]);
+  it("does not restore an old catalog when a read finishes after a change", async (): Promise<void> => {
+    const pending = deferred<ReturnType<typeof store>>();
+    mocks.fetchSkillStore.mockReturnValueOnce(pending.promise);
+    const oldRead = loadSkills(context);
+
+    notifySkillsChanged();
+    mocks.fetchSkillStore.mockResolvedValueOnce(store([personal]));
+    await loadSkills(context);
+
+    pending.resolve(store([project]));
+    await oldRead;
+    expect(peekSkills(context)?.find((s) => s.name === "review")).toMatchObject({ path: personalPath });
   });
 
-  it("does not restore an old catalog when a scan finishes after hiding a skill", async (): Promise<void> => {
-    const projectPath = "/repo/.agents/skills/review/SKILL.md";
-    const personalPath = "/home/user/.agents/skills/review/SKILL.md";
-    const projectSkill: DiscoveredSkill = {
-      name: "review",
-      description: "Project review",
-      path: projectPath,
-      source: "agents",
-      scope: "project",
-    };
-    const personalSkill: DiscoveredSkill = {
-      name: "review",
-      description: "Personal review",
-      path: personalPath,
-      source: "agents",
-      scope: "user",
-    };
-
-    const pending = deferred<DiscoveredSkill[]>();
-    mocks.listSkills.mockReturnValueOnce(pending.promise);
-    const context = { harness: "claude", cwd: "/repo" } satisfies Parameters<
-      typeof loadSkills
-    >[0];
-
-    // 1. Start discovery while project skill is enabled
-    const oldScan = loadSkills(context);
-
-    // 2. Disable the project winner during the scan
-    saveDisabledSkillPaths([projectPath]);
-
-    // 3. Complete a fresh scan that selects the personal file fallback
-    mocks.listSkills.mockResolvedValueOnce([personalSkill]);
+  it("offers nothing, rather than a stale list, when the engine does not answer after a change", async (): Promise<void> => {
+    mocks.fetchSkillStore.mockResolvedValueOnce(store([project]));
     await loadSkills(context);
-    expect(peekSkills(context)?.find((s) => s.name === "review")).toMatchObject({
-      name: "review",
-      path: personalPath,
-      scope: "user",
-    });
+    notifySkillsChanged();
+    mocks.fetchSkillStore.mockRejectedValueOnce(new Error("memory engine answered 503"));
+    await expect(loadSkills(context)).resolves.toEqual([]);
+  });
+});
 
-    // 4. Resolve older scan with the obsolete project candidate
-    pending.resolve([projectSkill]);
-    await oldScan;
-
-    // Assert that the personal fallback remains active
-    expect(peekSkills(context)?.find((s) => s.name === "review")).toMatchObject({
-      name: "review",
-      path: personalPath,
-      scope: "user",
-    });
-
-    // 5. Cover re-enabling during a scan:
-    const reEnablePending = deferred<DiscoveredSkill[]>();
-    mocks.listSkills.mockReturnValueOnce(reEnablePending.promise);
-    const inFlightPersonalScan = loadSkills(context, { refresh: true });
-
-    // Re-enable project winner during the scan
-    saveDisabledSkillPaths([]);
-
-    // Complete fresh scan returning restored project winner
-    mocks.listSkills.mockResolvedValueOnce([projectSkill]);
-    await loadSkills(context);
-    expect(peekSkills(context)?.find((s) => s.name === "review")).toMatchObject({
-      name: "review",
-      path: projectPath,
-      scope: "project",
-    });
-
-    // Resolve the in-flight older scan
-    reEnablePending.resolve([personalSkill]);
-    await inFlightPersonalScan;
-
-    // Assert that project winner remains active
-    expect(peekSkills(context)?.find((s) => s.name === "review")).toMatchObject({
-      name: "review",
-      path: projectPath,
-      scope: "project",
-    });
+describe("adding a skill", () => {
+  beforeEach((): void => {
+    vi.stubGlobal("window", new EventTarget());
+  });
+  afterEach((): void => {
+    vi.unstubAllGlobals();
   });
 
-  it("falls back to same-name personal skill when project skill is disabled, and injects its content", async (): Promise<void> => {
-    const projectSkillPath = "/repo/.agents/skills/review/SKILL.md";
-    const personalSkillPath = "/home/user/.agents/skills/review/SKILL.md";
-    const context = { harness: "claude", cwd: "/repo" } satisfies Parameters<
-      typeof loadSkills
-    >[0];
-
-    mocks.listSkills.mockImplementation(
-      async (_cwd: string, disabled?: readonly string[] | null) => {
-        const disabledSet = new Set(disabled ?? []);
-        if (!disabledSet.has(projectSkillPath)) {
-          return [
-            {
-              name: "review",
-              description: "Project review",
-              path: projectSkillPath,
-              source: "agents",
-              scope: "project",
-            },
-          ];
-        }
-        if (!disabledSet.has(personalSkillPath)) {
-          return [
-            {
-              name: "review",
-              description: "Personal review",
-              path: personalSkillPath,
-              source: "agents",
-              scope: "user",
-            },
-          ];
-        }
-        return [];
-      },
-    );
-
-    mocks.readTextFile.mockImplementation(async (targetPath: string) => {
-      if (targetPath === projectSkillPath) return "Project review instructions";
-      if (targetPath === personalSkillPath) return "Personal review instructions";
-      return "";
+  it("gives a personal skill to the engine, which writes it to every agent", async (): Promise<void> => {
+    mocks.addSkill.mockResolvedValue("ship-it");
+    await expect(createBlankSkill({ cwd: "/repo", name: "Ship It", scope: "user" })).resolves.toBeNull();
+    expect(mocks.addSkill).toHaveBeenCalledWith({
+      name: "ship-it",
+      description: "Ship It. Use when the user asks to ship it.",
+      body: "# Ship It\n\n## Instructions\n\nDescribe the steps the agent should follow.",
     });
+    expect(mocks.writeTextFile).not.toHaveBeenCalled();
+  });
 
-    // 1. With neither disabled, project file wins
-    const initialSkills = await loadSkills(context);
-    const initialReview = initialSkills.find((s) => s.name === "review");
-    expect(initialReview).toMatchObject({
-      name: "review",
-      path: projectSkillPath,
-      scope: "project",
-    });
-    const initialTurn = await applySkillsToTurn("/review inspect this", context);
-    expect(initialTurn).toContain("Project review instructions");
-
-    // 2. Disabling only the project file makes the personal file the active result
-    saveDisabledSkillPaths([projectSkillPath]);
-    const fallbackSkills = await loadSkills(context);
-    const fallbackReview = fallbackSkills.find((s) => s.name === "review");
-    expect(fallbackReview).toMatchObject({
-      name: "review",
-      path: personalSkillPath,
-      scope: "user",
-    });
-    const fallbackTurn = await applySkillsToTurn("/review inspect this", context);
-    expect(fallbackTurn).toContain("Personal review instructions");
-    expect(fallbackTurn).not.toContain("Project review instructions");
-
-    // 3. Re-enabling the project file restores it as the winner
-    saveDisabledSkillPaths([]);
-    const restoredSkills = await loadSkills(context);
-    const restoredReview = restoredSkills.find((s) => s.name === "review");
-    expect(restoredReview).toMatchObject({
-      name: "review",
-      path: projectSkillPath,
-      scope: "project",
-    });
-    const restoredTurn = await applySkillsToTurn("/review inspect this", context);
-    expect(restoredTurn).toContain("Project review instructions");
-
-    // 4. Disabling lower-priority candidate does not affect enabled winner
-    saveDisabledSkillPaths([personalSkillPath]);
-    const winnerSkills = await loadSkills(context);
-    const winnerReview = winnerSkills.find((s) => s.name === "review");
-    expect(winnerReview).toMatchObject({
-      name: "review",
-      path: projectSkillPath,
-      scope: "project",
-    });
-
-    // 5. Disabling both files removes that file skill from the active catalog
-    saveDisabledSkillPaths([projectSkillPath, personalSkillPath]);
-    const disabledSkills = await loadSkills(context);
-    expect(disabledSkills.find((s) => s.name === "review")).toBeUndefined();
-    const disabledTurn = await applySkillsToTurn("/review inspect this", context);
-    expect(disabledTurn).toBe("/review inspect this");
+  it("writes a project skill into the project's .agents/skills, and opens it", async (): Promise<void> => {
+    const path = await createBlankSkill({ cwd: "/repo", name: "lint", scope: "project" });
+    expect(path).toBe("/repo/.agents/skills/lint/SKILL.md");
+    expect(mocks.createPath).toHaveBeenCalledWith("/repo", ".agents/skills/lint", true);
+    expect(mocks.writeTextFile).toHaveBeenCalledWith(path, expect.stringContaining("name: lint"));
+    expect(mocks.addSkill).not.toHaveBeenCalled();
   });
 });

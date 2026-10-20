@@ -2011,7 +2011,9 @@ export function Composer({
                     void skillCatalog
                       .refresh({ refresh: true })
                       .catch(() => undefined);
-                    onOpenFile?.(path);
+                    // A project skill is a file to fill in; a personal one is
+                    // the engine's, edited in Settings › Skills.
+                    if (path) onOpenFile?.(path);
                     el?.focus();
                   })
                   .catch((err: unknown) => {

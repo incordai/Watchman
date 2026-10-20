@@ -17,16 +17,26 @@ import {
 import { MarkdownSource } from "../../sessions/ui/AgentMarkdown";
 import { SkillDocumentPreview } from "./SkillDocumentPreview";
 import { copyText } from "../../../platform/tauri/clipboard";
-import { listSkills, readTextFile, type DiscoveredSkill } from "../../../platform/tauri/fs";
+import { readTextFile } from "../../../platform/tauri/fs";
 import {
   createBlankSkill,
-  invalidateSkills,
-  loadDisabledSkillPaths,
-  saveDisabledSkillPaths,
+  notifySkillsChanged,
   SKILLS_CHANGE_EVENT,
 } from "../model/skills";
+import {
+  addSkill,
+  fetchSkillStore,
+  managedFor,
+  setSkillEnabled,
+  type CatalogSkill,
+  type ManagedSkill,
+} from "../model/skillStore";
 
-/** Inspect and manage file skills without modifying provider-owned catalogs. */
+/**
+ * Every skill the agents load for this project, from the engine's one store
+ * (../model/skillStore.ts), as Rules and Guards come from theirs: shown or
+ * hidden there, added there, and the engine's own skills edited there.
+ */
 export function SkillsPage({
   cwd,
   header,
@@ -41,20 +51,20 @@ export function SkillsPage({
   const filterInput = useRef<HTMLInputElement>(null);
   const closePreview = useRef<HTMLButtonElement>(null);
   const addSkillButton = useRef<HTMLButtonElement>(null);
-  const [skills, setSkills] = useState<DiscoveredSkill[] | null>(null);
+  const [skills, setSkills] = useState<CatalogSkill[] | null>(null);
+  const [managed, setManaged] = useState<ManagedSkill[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
-  const [disabledPaths, setDisabledPaths] = useState<string[]>(() =>
-    loadDisabledSkillPaths(),
-  );
   const [actionError, setActionError] = useState<string | null>(null);
-  const [previewSkill, setPreviewSkill] = useState<DiscoveredSkill | null>(
+  const [previewSkill, setPreviewSkill] = useState<CatalogSkill | null>(
     null,
   );
+  /** The engine skill being edited in the side panel. */
+  const [editing, setEditing] = useState<ManagedSkill | null>(null);
   const [previewText, setPreviewText] = useState<string | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [previewMode, setPreviewMode] = useMarkdownMode(
@@ -63,13 +73,14 @@ export function SkillsPage({
   const previewOpen = previewSkill !== null;
 
   const onPreview = (
-    skill: DiscoveredSkill,
+    skill: CatalogSkill,
     trigger: "name" | "icon",
   ): void => {
     previewOpener.current = `${trigger}:${skill.path}`;
     if (previewSkill?.path !== skill.path) {
       setPreviewText(null);
       setPreviewError(null);
+      setEditing(null);
     }
     setPreviewSkill(skill);
   };
@@ -106,6 +117,11 @@ export function SkillsPage({
     setPreviewText(null);
     setPreviewError(null);
     if (!previewSkill) return;
+    // A built-in skill has no file: the engine sends its text.
+    if (previewSkill.body !== undefined) {
+      setPreviewText(previewSkill.body);
+      return;
+    }
     void readTextFile(previewSkill.path)
       .then((text) => {
         if (!cancelled) setPreviewText(text);
@@ -124,17 +140,19 @@ export function SkillsPage({
 
   useEffect(() => {
     let cancelled = false;
-    setSkills(null);
     setError(null);
-    listSkills(cwd)
+    fetchSkillStore(cwd)
       .then((next) => {
         if (cancelled) return;
-        setSkills(next);
+        setSkills(next.catalog);
+        setManaged(next.managed);
         setError(null);
       })
       .catch((err: unknown) => {
         if (cancelled) return;
-        setError(err instanceof Error ? err.message : String(err));
+        setError(
+          `Could not read the skills from Incord. ${err instanceof Error ? err.message : String(err)}`,
+        );
       });
     return () => {
       cancelled = true;
@@ -142,7 +160,7 @@ export function SkillsPage({
   }, [cwd, reload]);
 
   useEffect(() => {
-    const onChange = (): void => setDisabledPaths(loadDisabledSkillPaths());
+    const onChange = (): void => setReload((value) => value + 1);
     window.addEventListener(SKILLS_CHANGE_EVENT, onChange);
     return () => window.removeEventListener(SKILLS_CHANGE_EVENT, onChange);
   }, []);
@@ -161,16 +179,32 @@ export function SkillsPage({
     [needle, skills],
   );
 
-  const onToggle = (path: string, enabled: boolean): void => {
-    const next = enabled
-      ? disabledPaths.filter((item) => item !== path)
-      : [...disabledPaths, path];
-    try {
-      saveDisabledSkillPaths(next);
-      setActionError(null);
-    } catch {
-      setActionError("Could not save the skill preference. Try again.");
-    }
+  const onToggle = (skill: CatalogSkill): void => {
+    setActionError(null);
+    void setSkillEnabled(skill.path, !skill.enabled)
+      .then(notifySkillsChanged)
+      .catch((err: unknown) => {
+        setActionError(
+          `Could not ${skill.enabled ? "hide" : "show"} ${skill.name}. ${err instanceof Error ? err.message : String(err)}`,
+        );
+      });
+  };
+
+  const onSaveManaged = (skill: ManagedSkill): void => {
+    setBusy(true);
+    setActionError(null);
+    void addSkill({ name: skill.name, description: skill.description, body: skill.body })
+      .then(() => {
+        setEditing(null);
+        setPreviewSkill(null);
+        notifySkillsChanged();
+      })
+      .catch((err: unknown) => {
+        setActionError(
+          `Could not save ${skill.name}. ${err instanceof Error ? err.message : String(err)}`,
+        );
+      })
+      .finally(() => setBusy(false));
   };
 
   const onReveal = (path: string): void => {
@@ -193,12 +227,7 @@ export function SkillsPage({
     setBusy(true);
     setCreateError(null);
     void createBlankSkill({ cwd, name, scope })
-      .then(() => {
-        invalidateSkills();
-        window.dispatchEvent(new Event(SKILLS_CHANGE_EVENT));
-        setAdding(false);
-        setReload((value) => value + 1);
-      })
+      .then(() => setAdding(false))
       .catch((err: unknown) => {
         setCreateError(err instanceof Error ? err.message : String(err));
       })
@@ -241,11 +270,7 @@ export function SkillsPage({
                   aria-label="Refresh skills"
                   title="Rescan skill folders"
                   disabled={skills === null && !error}
-                  onClick={() => {
-                    invalidateSkills();
-                    window.dispatchEvent(new Event(SKILLS_CHANGE_EVENT));
-                    setReload((value) => value + 1);
-                  }}
+                  onClick={notifySkillsChanged}
                   className="grid size-6 shrink-0 place-items-center rounded-md text-content/45 hover:bg-content/10 hover:text-content"
                 >
                   <RefreshCw className="size-3.5" strokeWidth={1.75} />
@@ -310,7 +335,8 @@ export function SkillsPage({
                   </p>
                 ) : (
                   filtered.map((skill) => {
-                    const disabled = disabledPaths.includes(skill.path);
+                    const disabled = !skill.enabled;
+                    const builtin = skill.scope === "builtin";
                     return (
                       <div
                         key={skill.path}
@@ -332,9 +358,11 @@ export function SkillsPage({
                           </button>
                           <span className="shrink-0 rounded-full bg-content/10 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-content/60">
                             {skill.scope === "user"
-                              ? "Personal"
-                              : skill.scope === "builtin"
-                                ? "Watchman"
+                              ? managedFor(skill, managed)
+                                ? "Incord"
+                                : "Personal"
+                              : builtin
+                                ? "Built-in"
                                 : "Project"}
                           </span>
                           <span className="w-20 shrink-0 truncate text-right font-sans text-[11px] text-content/40">
@@ -343,9 +371,9 @@ export function SkillsPage({
                           <button
                             type="button"
                             role="switch"
-                            aria-label={`Include ${skill.name} in Watchman catalog`}
+                            aria-label={`Use ${skill.name}`}
                             aria-checked={!disabled}
-                            onClick={() => onToggle(skill.path, disabled)}
+                            onClick={() => onToggle(skill)}
                             className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${disabled ? "bg-content/20" : "bg-accent"}`}
                           >
                             <span
@@ -384,24 +412,28 @@ export function SkillsPage({
                               aria-hidden="true"
                             />
                           </button>
-                          <button
-                            type="button"
-                            aria-label={`Copy path of ${skill.name}`}
-                            title="Copy path"
-                            onClick={() => onCopyPath(skill.path)}
-                            className="grid size-5 shrink-0 place-items-center rounded text-content/40 hover:bg-content/10 hover:text-content"
-                          >
-                            <Copy className="size-3" strokeWidth={1.75} />
-                          </button>
-                          <button
-                            type="button"
-                            aria-label={`Reveal ${skill.name} in file explorer`}
-                            title="Reveal in file manager"
-                            onClick={() => onReveal(skill.path)}
-                            className="grid size-5 shrink-0 place-items-center rounded text-content/40 hover:bg-content/10 hover:text-content"
-                          >
-                            <FolderOpen className="size-3" strokeWidth={1.75} />
-                          </button>
+                          {builtin ? null : (
+                            <>
+                              <button
+                                type="button"
+                                aria-label={`Copy path of ${skill.name}`}
+                                title="Copy path"
+                                onClick={() => onCopyPath(skill.path)}
+                                className="grid size-5 shrink-0 place-items-center rounded text-content/40 hover:bg-content/10 hover:text-content"
+                              >
+                                <Copy className="size-3" strokeWidth={1.75} />
+                              </button>
+                              <button
+                                type="button"
+                                aria-label={`Reveal ${skill.name} in file explorer`}
+                                title="Reveal in file manager"
+                                onClick={() => onReveal(skill.path)}
+                                className="grid size-5 shrink-0 place-items-center rounded text-content/40 hover:bg-content/10 hover:text-content"
+                              >
+                                <FolderOpen className="size-3" strokeWidth={1.75} />
+                              </button>
+                            </>
+                          )}
                         </div>
                       </div>
                     );
@@ -411,12 +443,13 @@ export function SkillsPage({
             )}
 
             <p className="pt-3 text-[12px] text-content/40">
-              Hidden skills stay on disk and are excluded from Watchman's
-              file-skill catalog. Provider-managed skills and native commands
-              are unaffected. Skills live in{" "}
-              <span className="font-sans">.agents/skills</span> for this project
-              and <span className="font-sans">~/.agents/skills</span> for you
-              personally; harness folders are also picked up.
+              Incord keeps this list for every agent, as it keeps the rules and
+              guards. A personal skill you add here is Incord's: it writes it
+              to every agent and you edit it here. A project skill lives in{" "}
+              <span className="font-sans">.agents/skills</span> in the project.
+              Hiding a skill leaves it out of Watchman's skill picker and moves
+              nothing on disk, so an agent that reads its folder itself still
+              has it. Native commands are unaffected.
             </p>
           </div>
         </div>
@@ -445,7 +478,25 @@ export function SkillsPage({
               <p className="select-text break-all text-[11px] text-content/50">
                 {previewSkill.path}
               </p>
-              <div className="flex justify-end">
+              {editing ? (
+                <ManagedSkillForm
+                  skill={editing}
+                  busy={busy}
+                  onChange={setEditing}
+                  onCancel={() => setEditing(null)}
+                  onSave={onSaveManaged}
+                />
+              ) : null}
+              <div className="flex items-center justify-end gap-2">
+                {!editing && managedFor(previewSkill, managed) ? (
+                  <button
+                    type="button"
+                    className="rounded-md border border-content/10 px-2.5 py-1 text-[12px] text-content/70 hover:bg-content/10"
+                    onClick={() => setEditing(managedFor(previewSkill, managed))}
+                  >
+                    Edit
+                  </button>
+                ) : null}
                 <MarkdownModeToggle
                   mode={previewMode}
                   onChange={setPreviewMode}
@@ -480,5 +531,65 @@ export function SkillsPage({
         ) : null}
       </div>
     </div>
+  );
+}
+
+/** Editing one of Incord's own skills: its description and instructions, saved back to the engine. */
+function ManagedSkillForm({
+  skill,
+  busy,
+  onChange,
+  onCancel,
+  onSave,
+}: {
+  skill: ManagedSkill;
+  busy: boolean;
+  onChange: (next: ManagedSkill) => void;
+  onCancel: () => void;
+  onSave: (skill: ManagedSkill) => void;
+}): ReactNode {
+  return (
+    <form
+      aria-label={`Edit ${skill.name}`}
+      className="space-y-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        onSave(skill);
+      }}
+    >
+      <label className="block space-y-1">
+        <span className="text-[11px] text-content/50">Description: what it does and when to use it</span>
+        <input
+          value={skill.description}
+          onChange={(event) => onChange({ ...skill, description: event.target.value })}
+          className="w-full rounded-md border border-content/10 bg-transparent px-2 py-1 text-[12px] text-content outline-none focus:border-content/25"
+        />
+      </label>
+      <label className="block space-y-1">
+        <span className="text-[11px] text-content/50">Instructions</span>
+        <textarea
+          value={skill.body}
+          rows={12}
+          onChange={(event) => onChange({ ...skill, body: event.target.value })}
+          className="w-full resize-y rounded-md border border-content/10 bg-transparent px-2 py-1 font-mono text-[12px] text-content outline-none focus:border-content/25"
+        />
+      </label>
+      <div className="flex justify-end gap-2">
+        <button
+          type="button"
+          onClick={onCancel}
+          className="rounded-md px-2.5 py-1 text-[12px] text-content/60 hover:bg-content/10"
+        >
+          Cancel
+        </button>
+        <button
+          type="submit"
+          disabled={busy || !skill.body.trim()}
+          className="rounded-md bg-content px-2.5 py-1 text-[12px] font-medium text-background-base hover:bg-content/80 disabled:opacity-40"
+        >
+          Save
+        </button>
+      </div>
+    </form>
   );
 }

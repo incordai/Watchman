@@ -140,13 +140,11 @@ it("asks the desktop where its agents are, and never hands it the tab's paths", 
   void internals.invoke("harness_resolve_claude");
   void internals.invoke("harness_resolve_agy");
   void internals.invoke("harness_runtime_binary_paths", { paths: { codex: "/phone/codex" } });
-  void internals.invoke("list_skills", { cwd: "/r", disabledPaths: null });
   void internals.invoke("control_load", { leadId: "s1" });
   expect(socket.sent.map(({ method, params }) => [method, params])).toEqual([
     ["agents.locate", { agent: "claude" }],
     ["agents.locate", { agent: "agy" }],
     ["agents.binaryPaths", {}],
-    ["skills.list", { cwd: "/r", disabledPaths: null }],
     ["orchestration.load", { leadId: "s1" }],
   ]);
   // The tab is the desktop's page: no update of its own, and nothing sent.
@@ -162,7 +160,7 @@ it("asks the desktop where its agents are, and never hands it the tab's paths", 
   await expect(
     internals.invoke("harness_exec", { command: "/bin/sh", args: ["--version"] }),
   ).rejects.toMatch(/isn't an agent/);
-  expect(socket.sent).toHaveLength(5);
+  expect(socket.sent).toHaveLength(4);
 });
 
 it("keeps a tab's helper agents apart from the window's, both ways", async () => {

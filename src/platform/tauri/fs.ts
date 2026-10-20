@@ -98,35 +98,6 @@ export function listDir(path: string): Promise<FsEntry[]> {
   return invoke<FsEntry[]>("list_dir", { path });
 }
 
-export type DiscoveredSkill = {
-  name: string;
-  description: string;
-  path: string;
-  scope: "project" | "user" | "builtin";
-  source:
-    | "agents"
-    | "claude"
-    | "cursor"
-    | "codex"
-    | "opencode"
-    | "pi"
-    | "omp"
-    | "fx"
-    | "grok"
-    | "hermes"
-    | "antigravity"
-    | "watchman";
-};
-
-export function listSkills(
-  cwd: string,
-  disabledPaths?: readonly string[] | null,
-): Promise<DiscoveredSkill[]> {
-  return invoke<DiscoveredSkill[]>("list_skills", {
-    cwd,
-    disabledPaths: disabledPaths ?? null,
-  });
-}
 
 export function listProjectFiles(cwd: string): Promise<ProjectFile[]> {
   return invoke<ProjectFile[]>("list_project_files", { cwd });

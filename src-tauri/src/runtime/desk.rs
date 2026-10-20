@@ -1,9 +1,9 @@
 //! What a device asks about the desktop it reaches: its home folder, which
-//! agent programs are installed there, the project's skills, reminders, a
-//! saved orchestration run, whether each integration and provider account is
-//! connected, and GitHub's issues. Each method calls the code the window's
-//! own command calls (`lib.rs` `home_dir`, `harness.rs` `harness_resolve_*`,
-//! `skills.rs` `list_skills`, `reminders.rs` `reminder_list`, `control.rs`
+//! agent programs are installed there, reminders, a saved orchestration run,
+//! whether each integration and provider account is connected, and GitHub's
+//! issues. (The project's skills come from the engine, through `engine.rs`.)
+//! Each method calls the code the window's own command calls (`lib.rs`
+//! `home_dir`, `harness.rs` `harness_resolve_*`, `reminders.rs` `reminder_list`, `control.rs`
 //! `control_load`, the `*_status` commands of `linear.rs`, `jira.rs`,
 //! `gitlab.rs` and `azure_devops.rs`, `fs.rs` `git_github_*`,
 //! `provider_keys.rs`, `account_identity.rs`, `rate_limits.rs`
@@ -29,11 +29,9 @@ use serde_json::Value;
 use tauri::Manager;
 
 use super::actions::app;
-use super::code::outside_data_dir;
 use super::rpc::{method, write_method, ErrorCode, Host, Method, NoParams, RpcError};
 use crate::harness::{self, HarnessHost};
 use crate::reminders::Reminder;
-use crate::skills::DiscoveredSkill;
 
 pub fn all() -> Vec<Method> {
     vec![
@@ -52,11 +50,6 @@ pub fn all() -> Vec<Method> {
             "agents.binaryPaths",
             "The agent paths the desktop's window chose at start, by agent; empty before it has.",
             agents_binary_paths,
-        ),
-        method(
-            "skills.list",
-            "The skills the project at {cwd} can use, without {disabledPaths?}.",
-            skills_list,
         ),
         method(
             "reminders.list",
@@ -204,18 +197,6 @@ fn agents_binary_paths(host: &dyn Host, _: NoParams) -> Result<HashMap<String, S
         .and_then(|app| app.try_state::<HarnessHost>())
         .map(|harness| harness.active_binary_paths())
         .unwrap_or_default())
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct Skills {
-    cwd: String,
-    disabled_paths: Option<Vec<String>>,
-}
-
-fn skills_list(host: &dyn Host, params: Skills) -> Result<Vec<DiscoveredSkill>, RpcError> {
-    outside_data_dir(host, &crate::fs::expand_home(&params.cwd))?;
-    crate::skills::list_skills(params.cwd, params.disabled_paths).map_err(failed)
 }
 
 fn reminders_list(host: &dyn Host, _: NoParams) -> Result<Vec<Reminder>, RpcError> {
@@ -539,29 +520,4 @@ mod tests {
         }
     }
 
-    #[test]
-    fn lists_a_projects_skills_but_not_in_the_runtimes_own_folder() {
-        let project = crate::test_dir::TestDir::new("desk-skills");
-        let skill = project.path().join(".agents/skills/greet");
-        std::fs::create_dir_all(&skill).unwrap();
-        std::fs::write(
-            skill.join("SKILL.md"),
-            "---\nname: greet\ndescription: Say hello\n---\nHello.\n",
-        )
-        .unwrap();
-        let mut host = TestHost::new();
-        let cwd = project.path().to_string_lossy().to_string();
-        let skills = call(&host, "skills.list", json!({ "cwd": cwd })).unwrap();
-        let names: Vec<&str> = skills
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|skill| skill["name"].as_str().unwrap())
-            .collect();
-        assert!(names.contains(&"greet"), "{skills}");
-
-        host.data_dir = project.path().to_path_buf();
-        let refused = call(&host, "skills.list", json!({ "cwd": cwd }));
-        assert_eq!(refused.unwrap_err().code, ErrorCode::Forbidden);
-    }
 }

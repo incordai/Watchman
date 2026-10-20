@@ -241,7 +241,6 @@ export const ROUTES: Record<string, Route> = {
     method: "checkpoints.apply",
     params: pick("sessionId", "fromCwd", "toCwd"),
   },
-  list_skills: { method: "skills.list", params: pick("cwd", "disabledPaths") },
   reminder_list: { method: "reminders.list" },
   control_load: { method: "orchestration.load", params: pick("leadId") },
   linear_status: { method: "linear.status" },

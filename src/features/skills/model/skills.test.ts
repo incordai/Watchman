@@ -12,13 +12,12 @@ vi.mock("../../../integrations/harness/core/registry", () => ({
 
 import { describe, expect, it, vi } from "vitest";
 import {
-  BUILTIN_CREATE_SKILL,
   applySkillsToTurn,
   blankSkillMarkdown,
   injectSkillPrompt,
   isValidSkillName,
   isNativeCommandPrompt,
-  mergeCatalog,
+  pickerSkills,
   rankSkills,
   replaceSlashToken,
   skillNamesInText,
@@ -66,6 +65,17 @@ describe("native command composer behavior", () => {
     expect(isNativeCommandPrompt("/review foo", "claude")).toBe(false);
   });
 });
+
+/** The engine's built-in skill as the picker carries it (skillStore.ts catalog). */
+const CREATE_SKILL: Skill = {
+  kind: "builtin",
+  name: "create-skill",
+  description: "the engine's",
+  invocation: "create-skill",
+  scope: "builtin",
+  source: "watchman",
+  body: "# Create a Watchman skill",
+};
 
 const review: Skill = {
   kind: "file",
@@ -243,29 +253,25 @@ describe("injectSkillPrompt", () => {
   });
 });
 
-describe("mergeCatalog", () => {
-  it("lets .agents win, then Watchman create-skill, then provider skills", () => {
-    const catalog = mergeCatalog([
+describe("pickerSkills", () => {
+  it("keeps the engine's winners in its order, and leaves hidden skills out", () => {
+    const catalog = pickerSkills([
       {
         name: "review-pr",
         description: "from agents",
         path: "/p/.agents/skills/review-pr/SKILL.md",
         scope: "project",
         source: "agents",
-      },
-      {
-        name: "review-pr",
-        description: "from claude",
-        path: "/p/.claude/skills/review-pr/SKILL.md",
-        scope: "project",
-        source: "claude",
+        enabled: true,
       },
       {
         name: "create-skill",
-        description: "claude native",
-        path: "/home/.claude/skills/create-skill/SKILL.md",
-        scope: "user",
-        source: "claude",
+        description: "the engine's",
+        path: "builtin:create-skill",
+        scope: "builtin",
+        source: "incord",
+        enabled: true,
+        body: "# Create a Watchman skill",
       },
       {
         name: "cursor-only",
@@ -273,23 +279,35 @@ describe("mergeCatalog", () => {
         path: "/p/.cursor/skills/cursor-only/SKILL.md",
         scope: "project",
         source: "cursor",
+        enabled: true,
+      },
+      {
+        name: "hidden-one",
+        description: "hidden",
+        path: "/p/.claude/skills/hidden-one/SKILL.md",
+        scope: "project",
+        source: "claude",
+        enabled: false,
+      },
+      {
+        name: "mystery",
+        description: "from a folder this build does not know",
+        path: "/p/.new/skills/mystery/SKILL.md",
+        scope: "user",
+        source: "newtool",
+        enabled: true,
       },
     ]);
-    expect(catalog.find((s) => s.name === "review-pr")?.description).toBe(
-      "from agents",
-    );
-    expect(catalog.find((s) => s.name === "create-skill")).toEqual(
-      BUILTIN_CREATE_SKILL,
-    );
-    expect(catalog.find((s) => s.name === "cursor-only")?.source).toBe(
-      "cursor",
-    );
+    expect(catalog.map((s) => s.name)).toEqual(["review-pr", "create-skill", "cursor-only", "mystery"]);
+    expect(catalog[1]).toEqual(CREATE_SKILL);
+    expect(catalog.find((s) => s.name === "cursor-only")).toMatchObject({ kind: "file", source: "cursor" });
+    expect(catalog.find((s) => s.name === "mystery")).toMatchObject({ kind: "file", source: "agents" });
   });
 });
 
 describe("rankSkills", () => {
   it("puts create-skill first when the query is empty", () => {
-    const ranked = rankSkills([native, review, BUILTIN_CREATE_SKILL], "");
+    const ranked = rankSkills([native, review, CREATE_SKILL], "");
     expect(ranked.map((s) => s.name)).toEqual([
       "create-skill",
       "cursor-only",
@@ -298,7 +316,7 @@ describe("rankSkills", () => {
   });
 
   it("fuzzy-matches names ahead of descriptions", () => {
-    const ranked = rankSkills([native, review, BUILTIN_CREATE_SKILL], "rev");
+    const ranked = rankSkills([native, review, CREATE_SKILL], "rev");
     expect(ranked[0]?.name).toBe("review-pr");
   });
 
@@ -317,7 +335,7 @@ describe("rankSkills", () => {
   });
 
   it("gives the built-in row its exact invocation", () => {
-    expect(BUILTIN_CREATE_SKILL.invocation).toBe("create-skill");
+    expect(CREATE_SKILL.invocation).toBe("create-skill");
   });
 
   it("keeps every Pi result when the composer removes the default cap", () => {

@@ -5,9 +5,21 @@ import { invoke } from "@tauri-apps/api/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SkillsPage } from "./SkillsPage";
 import { SettingsView } from "../../settings/ui/SettingsView";
-import type { DiscoveredSkill } from "../../../platform/tauri/fs";
-import { loadDisabledSkillPaths, saveDisabledSkillPaths } from "../model/skills";
+import type { CatalogSkill, ManagedSkill, SkillStore } from "../model/skillStore";
 
+const store = vi.hoisted(() => ({
+  fetch: vi.fn(),
+  enable: vi.fn(),
+  add: vi.fn(),
+}));
+// The engine's one skill store (skills/model/skillStore.ts); SKILL.md files are
+// still read from disk through `invoke`.
+vi.mock("../model/skillStore", async (actual) => ({
+  ...(await actual<typeof import("../model/skillStore")>()),
+  fetchSkillStore: store.fetch,
+  setSkillEnabled: store.enable,
+  addSkill: store.add,
+}));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: () => ({
@@ -16,13 +28,14 @@ vi.mock("@tauri-apps/api/window", () => ({
   }),
 }));
 
-const skills: DiscoveredSkill[] = [
+const skills: CatalogSkill[] = [
   {
     name: "Project guide",
     description: "Project instructions",
     path: "D:/repo/.agents/skills/guide/SKILL.md",
     scope: "project",
     source: "agents",
+    enabled: true,
   },
   {
     name: "Personal guide",
@@ -30,6 +43,7 @@ const skills: DiscoveredSkill[] = [
     path: "C:/Users/test/.agents/skills/guide/SKILL.md",
     scope: "user",
     source: "agents",
+    enabled: true,
   },
   {
     name: "Other guide",
@@ -37,8 +51,10 @@ const skills: DiscoveredSkill[] = [
     path: "C:/Users/test/.claude/skills/guide/SKILL.md",
     scope: "user",
     source: "claude",
+    enabled: true,
   },
 ];
+const answer = (catalog: CatalogSkill[], managed: ManagedSkill[] = []): SkillStore => ({ catalog, managed });
 const markdown =
   "---\nname: guide\n---\n\n# Full instructions\n\nRead **everything**.\n\nLast paragraph.\n";
 let container: HTMLDivElement;
@@ -86,9 +102,11 @@ function deferred<T>() {
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   localStorage.clear();
+  store.fetch.mockReset().mockResolvedValue(answer(skills));
+  store.enable.mockReset().mockResolvedValue(undefined);
+  store.add.mockReset().mockResolvedValue("guide");
   vi.mocked(invoke).mockReset();
   vi.mocked(invoke).mockImplementation(async (command) => {
-    if (command === "list_skills") return skills;
     if (command === "read_text_file") return markdown;
     throw new Error(`Unexpected command: ${command}`);
   });
@@ -163,22 +181,21 @@ describe("Settings skill preview", () => {
     "restores focus to %s after refreshing the list",
     async (label) => {
       await render();
-      const opener = await click(label);
-      const reload = deferred<DiscoveredSkill[]>();
-      vi.mocked(invoke).mockImplementationOnce(() => reload.promise);
+      await click(label);
+      const reload = deferred<SkillStore>();
+      store.fetch.mockImplementationOnce(() => reload.promise);
       await click("Refresh skills");
-      expect(opener.isConnected).toBe(false);
-      await act(async () => reload.resolve(skills));
-      const replacement = button(label);
+      await act(async () => reload.resolve(answer(skills)));
+      const current = button(label);
       await click("Close skill preview");
-      expect(document.activeElement === replacement).toBe(true);
+      expect(document.activeElement === current).toBe(true);
     },
   );
 
   it("returns focus to the filter if the preview opener disappears after refresh", async () => {
     await render();
     await click("Project guide");
-    vi.mocked(invoke).mockResolvedValueOnce([skills[2]]);
+    store.fetch.mockResolvedValueOnce(answer([skills[2]]));
     await click("Refresh skills");
     await click("Close skill preview");
     expect(document.activeElement?.getAttribute("aria-label")).toBe(
@@ -493,8 +510,8 @@ describe("Settings skill preview", () => {
     }
   });
 
-  it("opens a disabled personal skill by name and shows the full Markdown and source without changing its preference", async () => {
-    saveDisabledSkillPaths([skills[1].path]);
+  it("opens a hidden personal skill by name and shows the full Markdown and source without changing it", async () => {
+    store.fetch.mockResolvedValue(answer([skills[0], { ...skills[1], enabled: false }, skills[2]]));
     await render();
     await click("Personal guide");
 
@@ -510,15 +527,82 @@ describe("Settings skill preview", () => {
     await click("Source");
     expect(dialog.querySelector("pre")?.textContent).toBe(markdown);
     expect(button("Source").getAttribute("aria-selected")).toBe("true");
-    expect(loadDisabledSkillPaths()).toEqual([skills[1].path]);
+    expect(store.enable).not.toHaveBeenCalled();
     expect(
       container
-        .querySelector(
-          '[aria-label="Include Personal guide in Watchman catalog"]',
-        )
+        .querySelector('[aria-label="Use Personal guide"]')
         ?.getAttribute("aria-checked"),
     ).toBe("false");
     expect(button("Copy path of Personal guide")).toBeDefined();
     expect(button("Reveal Personal guide in file explorer")).toBeDefined();
+  });
+});
+
+describe("Settings skills from the engine's store", () => {
+  it("hides a skill in the engine and reads the list again", async () => {
+    await render();
+    expect(store.fetch).toHaveBeenCalledWith("D:/repo");
+    store.fetch.mockResolvedValue(answer([{ ...skills[0], enabled: false }, skills[1], skills[2]]));
+    await click("Use Project guide");
+    expect(store.enable).toHaveBeenCalledWith(skills[0].path, false);
+    expect(store.fetch).toHaveBeenCalledTimes(2);
+    expect(container.querySelector('[aria-label="Use Project guide"]')?.getAttribute("aria-checked")).toBe("false");
+
+    await click("Use Project guide");
+    expect(store.enable).toHaveBeenLastCalledWith(skills[0].path, true);
+  });
+
+  it("says when the engine refuses, and keeps the switch as it was", async () => {
+    await render();
+    store.enable.mockRejectedValueOnce(new Error("memory engine answered 500"));
+    await click("Use Project guide");
+    expect(container.textContent).toContain("Could not hide Project guide. memory engine answered 500");
+    expect(container.querySelector('[aria-label="Use Project guide"]')?.getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("shows a built-in skill's text from the engine, with no file to read or reveal", async () => {
+    store.fetch.mockResolvedValue(
+      answer([
+        {
+          name: "create-skill",
+          description: "Create a skill",
+          path: "builtin:create-skill",
+          scope: "builtin",
+          source: "incord",
+          enabled: true,
+          body: "# Create a Watchman skill\n",
+        },
+      ]),
+    );
+    await render();
+    expect(container.textContent).toContain("Built-in");
+    await click("create-skill");
+    expect(document.querySelector('[aria-label="Skill preview"] h1')?.textContent).toBe("Create a Watchman skill");
+    expect(invoke).not.toHaveBeenCalled();
+    expect(container.querySelector('[aria-label="Reveal create-skill in file explorer"]')).toBeNull();
+  });
+
+  it("edits one of Incord's own skills and saves it back to the engine", async () => {
+    const managed: ManagedSkill = { slug: "ship-it", name: "ship-it", description: "Ship it", body: "Old steps", enabled: true };
+    store.fetch.mockResolvedValue(
+      answer([{ name: "ship-it", description: "Ship it", path: "C:/Users/test/.claude/skills/ship-it/SKILL.md", scope: "user", source: "claude", enabled: true }], [managed]),
+    );
+    await render();
+    expect(container.textContent).toContain("Incord");
+    await click("ship-it");
+    await click("Edit");
+    const body = container.querySelector<HTMLTextAreaElement>('form[aria-label="Edit ship-it"] textarea')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(body, "New steps");
+      body.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click("Save");
+    expect(store.add).toHaveBeenCalledWith({ name: "ship-it", description: "Ship it", body: "New steps" });
+  });
+
+  it("offers no Edit for a skill the engine does not keep", async () => {
+    await render();
+    await click("Personal guide");
+    expect(Array.from(container.querySelectorAll("button")).some((b) => b.textContent === "Edit")).toBe(false);
   });
 });

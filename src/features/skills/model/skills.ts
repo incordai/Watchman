@@ -1,10 +1,7 @@
 import {
   createPath,
-  homeDir,
-  listSkills,
   readTextFile,
   writeTextFile,
-  type DiscoveredSkill,
 } from "../../../platform/tauri/fs";
 import { invalidateProjectFiles } from "../../files/model/fileIndex";
 import { joinPath } from "../../../shared/lib/paths";
@@ -13,11 +10,7 @@ import { isMarkdownBlockquotePosition } from "../../sessions/model/quoteDraft";
 import type { HarnessId } from "../../sessions/model/session";
 import { getHarness } from "../../../integrations/harness/core/registry";
 import type { NativeCommand } from "../../../integrations/harness/core/nativeCommands";
-import {
-  CREATE_SKILL_BODY,
-  CREATE_SKILL_DESCRIPTION,
-  CREATE_SKILL_NAME,
-} from "./createSkill";
+import { addSkill, fetchSkillStore, type CatalogSkill } from "./skillStore";
 
 export {
   rankSkills,
@@ -26,39 +19,18 @@ export {
   type SlashToken,
 } from "./slashCommands";
 
-const DISABLED_SKILL_PATHS_KEY = "watchman.disabledSkillPaths";
-
-/** Fired on `window` when a skill is enabled or disabled in Settings. */
+/** Fired on `window` when a skill is added, shown or hidden in Settings. */
 export const SKILLS_CHANGE_EVENT = "watchman:skills-change";
 
-export function loadDisabledSkillPaths(): string[] {
-  try {
-    const raw = localStorage.getItem(DISABLED_SKILL_PATHS_KEY);
-    const parsed: unknown = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed)
-      ? parsed.filter((path): path is string => typeof path === "string")
-      : [];
-  } catch {
-    // private mode / quota
-    return [];
-  }
-}
-
-export function saveDisabledSkillPaths(paths: string[]): void {
-  try {
-    localStorage.setItem(DISABLED_SKILL_PATHS_KEY, JSON.stringify(paths));
-  } catch {
-    throw new Error("Could not save skill preferences");
-  }
-  // The composer catalog caches per context; drop it so the next picker or
-  // prompt sees the change immediately.
+/**
+ * After a skill was added, shown or hidden in the engine: drop every cached
+ * catalog so the next picker or prompt reads the engine again, and tell the
+ * open views.
+ */
+export function notifySkillsChanged(): void {
   invalidateSkills();
   if (typeof window === "undefined") return;
   window.dispatchEvent(new Event(SKILLS_CHANGE_EVENT));
-}
-
-function disabledSkillPathSet(): Set<string> {
-  return new Set(loadDisabledSkillPaths());
 }
 
 export type SkillScope = "project" | "user" | "builtin";
@@ -89,10 +61,16 @@ export type FileSkill = SkillCommon & {
   source: SkillSource;
 };
 
+/**
+ * A command built into Watchman (`/btw`, `/compact`, …; sessions/model), or a
+ * skill the engine ships (`create-skill`), which comes with its whole text.
+ */
 export type BuiltinSkill = SkillCommon & {
   kind: "builtin";
   scope: "builtin";
   source: "watchman";
+  /** An engine skill's SKILL.md; app commands have none. */
+  body?: string;
 };
 
 export type NativeSkill = NativeCommand & {
@@ -100,15 +78,6 @@ export type NativeSkill = NativeCommand & {
 };
 
 export type Skill = FileSkill | BuiltinSkill | NativeSkill;
-
-export const BUILTIN_CREATE_SKILL: BuiltinSkill = {
-  kind: "builtin",
-  name: CREATE_SKILL_NAME,
-  description: CREATE_SKILL_DESCRIPTION,
-  invocation: CREATE_SKILL_NAME,
-  scope: "builtin",
-  source: "watchman",
-};
 
 const SKILL_NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const SKILL_TOKEN_RE =
@@ -284,10 +253,11 @@ function startCatalogLoad(
         entry.retryAt = Date.now() + NATIVE_SKILL_RETRY_MS;
         return entry.skills ?? [];
       }
-      const fallback = mergeCatalog([]);
-      entry.skills = fallback;
+      // The engine did not answer: the last list it gave, or none, until a
+      // rescan or a change asks again.
+      entry.skills ??= [];
       entry.loadedAt = Date.now();
-      return fallback;
+      return entry.skills;
     })
     .finally(() => {
       if (
@@ -311,38 +281,56 @@ async function loadCatalog(context: SkillCatalogContext): Promise<Skill[]> {
       ...command,
     }));
   }
-  const disabledPaths = loadDisabledSkillPaths();
-  const discovered = await listSkills(context.cwd, disabledPaths);
-  const disabled = disabledSkillPathSet();
-  return mergeCatalog(discovered.filter((skill) => !disabled.has(skill.path)));
+  const { catalog } = await fetchSkillStore(context.cwd);
+  return pickerSkills(catalog);
 }
 
-export function mergeCatalog(discovered: DiscoveredSkill[]): Skill[] {
+const FILE_SOURCES: readonly SkillSource[] = [
+  "agents",
+  "claude",
+  "cursor",
+  "codex",
+  "opencode",
+  "pi",
+  "omp",
+  "fx",
+  "grok",
+  "hermes",
+  "antigravity",
+];
+
+/**
+ * The engine's catalog as the picker offers it: the skills that are not
+ * hidden, in the engine's order. It has already settled which of two
+ * same-name skills wins (skillStore.ts), so this only reshapes.
+ */
+export function pickerSkills(catalog: CatalogSkill[]): Skill[] {
   const out = new Map<string, Skill>();
-  const add = (skill: Skill) => {
-    if (!skill.name || out.has(skill.name)) return;
-    out.set(skill.name, skill);
-  };
-  for (const skill of discovered) {
-    if (skill.source === "agents") add(asSkill(skill));
-  }
-  add(BUILTIN_CREATE_SKILL);
-  for (const skill of discovered) {
-    if (skill.source !== "agents") add(asSkill(skill));
+  for (const skill of catalog) {
+    if (!skill.enabled || !skill.name || out.has(skill.name)) continue;
+    if (skill.scope === "builtin") {
+      out.set(skill.name, {
+        kind: "builtin",
+        name: skill.name,
+        description: skill.description,
+        invocation: skill.name,
+        scope: "builtin",
+        source: "watchman",
+        ...(skill.body !== undefined ? { body: skill.body } : {}),
+      });
+      continue;
+    }
+    out.set(skill.name, {
+      kind: "file",
+      name: skill.name,
+      description: skill.description,
+      invocation: skill.name,
+      path: skill.path,
+      scope: skill.scope,
+      source: FILE_SOURCES.find((s) => s === skill.source) ?? "agents",
+    });
   }
   return [...out.values()];
-}
-
-function asSkill(skill: DiscoveredSkill): FileSkill {
-  return {
-    kind: "file",
-    name: skill.name,
-    description: skill.description,
-    invocation: skill.name,
-    path: skill.path,
-    scope: skill.scope === "user" ? "user" : "project",
-    source: skill.source === "watchman" ? "watchman" : skill.source,
-  };
 }
 
 export function skillNamesInText(text: string): string[] {
@@ -473,7 +461,9 @@ export function warmNativeSkills(
 export async function readSkillBody(
   skill: FileSkill | BuiltinSkill,
 ): Promise<string> {
-  if (skill.kind === "builtin") return CREATE_SKILL_BODY;
+  if (skill.kind === "builtin") {
+    return skill.body ?? `Skill "${skill.name}" has no text to send.`;
+  }
   try {
     return await readTextFile(skill.path);
   } catch {
@@ -518,24 +508,38 @@ description: ${title}. Use when the user asks to ${words}.
 `;
 }
 
+/**
+ * A starter skill. A personal one is the engine's (`skillStore.ts`
+ * `addSkill`): it keeps it and writes it to every agent, and it is edited in
+ * Settings › Skills — no file path is returned, since the engine rewrites its
+ * copies. A project one is a file in the project's `.agents/skills`, part of
+ * the repository, which the engine's catalog lists like any other; its path is
+ * returned to open.
+ */
 export async function createBlankSkill(input: {
   cwd: string;
   name: string;
   scope: "project" | "user";
-}): Promise<string> {
+}): Promise<string | null> {
   const name = slugSkillName(input.name);
   if (!isValidSkillName(name)) {
     throw new Error("Use a lowercase name with letters, numbers, and hyphens.");
   }
-  const root =
-    input.scope === "user" || !looksLikeProject(input.cwd)
-      ? await homeDir()
-      : input.cwd;
+  if (input.scope === "user" || !looksLikeProject(input.cwd)) {
+    const title = titleFromSkillName(name);
+    await addSkill({
+      name,
+      description: `${title}. Use when the user asks to ${name.replace(/-/g, " ")}.`,
+      body: `# ${title}\n\n## Instructions\n\nDescribe the steps the agent should follow.`,
+    });
+    notifySkillsChanged();
+    return null;
+  }
   const relative = `.agents/skills/${name}`;
-  await createPath(root, relative, true);
-  const path = joinPath(root, `${relative}/SKILL.md`);
+  await createPath(input.cwd, relative, true);
+  const path = joinPath(input.cwd, `${relative}/SKILL.md`);
   await writeTextFile(path, blankSkillMarkdown(name));
-  invalidateSkills({ cwd: input.cwd });
+  notifySkillsChanged();
   invalidateProjectFiles(input.cwd);
   return path;
 }

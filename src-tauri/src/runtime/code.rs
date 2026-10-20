@@ -121,7 +121,7 @@ fn failed(error: String) -> RpcError {
 /// `runtime.json` there holds the owner token, so a device that read it would
 /// be the owner. Both are resolved first, so neither `..` nor a link gets
 /// round it. A path that doesn't resolve has nothing to read, and the read
-/// itself says so. Also used by `desk.rs` `skills.list`.
+/// itself says so.
 pub(super) fn outside_data_dir(host: &dyn Host, path: &Path) -> Result<(), RpcError> {
     let (Ok(wanted), Ok(private)) = (
         std::fs::canonicalize(path),

@@ -10,7 +10,6 @@ import {
   type GitDiffIndex,
   gitHeadMessage,
   isCheckoutBlockedByChanges,
-  listSkills,
   pickFolders,
   resolveProjectLocation,
 } from "./fs";
@@ -72,26 +71,6 @@ describe("isCheckoutBlockedByChanges", () => {
   it("ignores unrelated git errors", () => {
     expect(isCheckoutBlockedByChanges("Branch missing not found")).toBe(false);
     expect(isCheckoutBlockedByChanges("Not a git repository")).toBe(false);
-  });
-});
-
-describe("listSkills", () => {
-  it("invokes list_skills with cwd and disabledPaths", async () => {
-    vi.mocked(invoke).mockResolvedValueOnce([]);
-    await listSkills("/repo", ["/repo/.agents/skills/review/SKILL.md"]);
-    expect(invoke).toHaveBeenCalledWith("list_skills", {
-      cwd: "/repo",
-      disabledPaths: ["/repo/.agents/skills/review/SKILL.md"],
-    });
-  });
-
-  it("passes null when disabledPaths is omitted", async () => {
-    vi.mocked(invoke).mockResolvedValueOnce([]);
-    await listSkills("/repo");
-    expect(invoke).toHaveBeenCalledWith("list_skills", {
-      cwd: "/repo",
-      disabledPaths: null,
-    });
   });
 });
 

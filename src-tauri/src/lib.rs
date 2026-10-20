@@ -52,7 +52,6 @@ mod reminders;
 pub mod runtime;
 mod search;
 mod session_store;
-mod skills;
 mod social_login;
 mod terminal_agents;
 mod terminal_history;
@@ -569,7 +568,6 @@ pub fn run() {
             fs::omp_active_assistant_texts,
             fs::claude_shell_commands,
             fs::write_text_file,
-            skills::list_skills,
             search::search_project,
             search::cancel_project_search,
             cursor_store::cursor_tool_calls,
