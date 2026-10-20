@@ -19,12 +19,14 @@ export default defineConfig(async ({ mode }) => {
     clearScreen: false,
     build: {
       rollupOptions: {
-        // The quick composer panel and the game window (`src-tauri/src/game_window.rs`)
-        // load their own pages so they do not boot the whole workspace.
+        // The quick composer panel, the game window (`src-tauri/src/game_window.rs`) and
+        // the minimized bar (`src-tauri/src/minibar.rs`) load their own pages so they do
+        // not boot the whole workspace.
         input: {
           main: "index.html",
           quickComposer: "quick-composer.html",
           game: "game.html",
+          minibar: "minibar.html",
         },
       },
     },

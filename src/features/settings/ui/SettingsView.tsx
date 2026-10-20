@@ -369,6 +369,7 @@ import { RulesPage } from "../../memory/ui/RulesPage";
 import { VoicePage } from "../../voice/ui/VoicePage";
 import { NotificationVoiceSetting, useNotificationVoice } from "../../voice/ui/NotificationVoiceSetting";
 import { PetPicker } from "./PetPicker";
+import { loadMinimizeToBar, saveMinimizeToBar } from "../../minibar/model/minibar";
 import { saveNotifySpeak } from "../../voice/model/voicePreferences";
 import { ProfilePage } from "../../profile/ui/ProfilePage";
 import { PhonesPage } from "../../phones/ui/PhonesPage";
@@ -806,6 +807,11 @@ function GeneralPage({
     null,
   );
   const notificationVoice = useNotificationVoice();
+  const [minimizeToBar, setMinimizeToBar] = useState(loadMinimizeToBar);
+  const onMinimizeToBar = (next: boolean) => {
+    saveMinimizeToBar(next);
+    setMinimizeToBar(next);
+  };
   // Whether Watchman starts with the computer (src-tauri/src/autostart.rs); null until read.
   const [autostart, setAutostart] = useState<boolean | null>(null);
   const [autostartError, setAutostartError] = useState<string | null>(null);
@@ -1034,6 +1040,19 @@ function GeneralPage({
               label="Close to tray"
               on={closeToTray}
               onChange={onCloseToTray}
+            />
+          </Row>
+        )}
+        {IS_WIN && (
+          <Row
+            id="minimize-to-bar"
+            label="Minimize to a floating bar"
+            description="Minimizing hides Watchman into a small bar that floats on your screen, showing how many agents are working and a dot when one needs you. Click it to come back; drag its grip to move it."
+          >
+            <Toggle
+              label="Minimize to a floating bar"
+              on={minimizeToBar}
+              onChange={onMinimizeToBar}
             />
           </Row>
         )}

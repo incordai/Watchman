@@ -18,6 +18,7 @@ mod cursor_store;
 mod external_editor;
 mod fs;
 mod game_window;
+mod minibar;
 mod gitlab;
 mod harness;
 mod harness_updates;
@@ -503,6 +504,8 @@ pub fn run() {
             social_login::social_login_open,
             browser::browser_open,
             game_window::open_game_window,
+            minibar::minibar_show,
+            minibar::minibar_restore,
             web_reader::web_reader_status,
             web_reader::web_search,
             web_reader::web_page_text,

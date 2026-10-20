@@ -20,7 +20,7 @@ pub const QUICK_COMPOSER_LABEL: &str = "quick-composer";
 pub const QUICK_COMPOSER_GIT_LABEL: &str = "quick-composer-git";
 /// The labels a workspace window has: the first window (tauri.conf.json),
 /// `open_session_window`'s visible ones, and its hidden quick sessions.
-const MAIN_LABEL: &str = "main";
+pub(crate) const MAIN_LABEL: &str = "main";
 const WINDOW_PREFIX: &str = "window-";
 const QUICK_SESSION_PREFIX: &str = "quick-session-";
 static ALLOW_EXIT: AtomicBool = AtomicBool::new(false);

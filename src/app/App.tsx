@@ -81,6 +81,7 @@ import {
 } from "react";
 import { Sidebar } from "./shell/Sidebar";
 import { DotGridBackdrop } from "./shell/DotGridBackdrop";
+import { useMinimizeToBar } from "../features/minibar/hooks/useMinimizeToBar";
 import { ApprovalToasts } from "../features/sessions/ui/ApprovalToasts";
 import { HarnessUpdateNotice } from "../features/providers/ui/HarnessUpdateNotice";
 import { WhatsNewDialog } from "./shell/WhatsNewDialog";
@@ -2057,6 +2058,8 @@ function Workspace({
   activeSessionIdRef.current = activeSessionId;
 
   useInputNotifications(sessions, activeSessionId);
+  // Minimized, the window goes to the floating bar and keeps it told how the sessions stand.
+  useMinimizeToBar(sessions);
 
   // Cache the OS decision so a turn ending later can skip a denied banner.
   useEffect(() => {
