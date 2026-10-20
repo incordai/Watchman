@@ -15,6 +15,7 @@ import {
   resolvePiBinary,
 } from "./child";
 import { isLiveHarness } from "./registry";
+import { localModelAvailable } from "../providers/local/localText";
 import {
   emitHarnessAvailability,
   harnessAvailabilityProbedAt,
@@ -83,7 +84,7 @@ export function probeHarnessAvailability(
   if (!options?.force && lastProbe > 0 && Date.now() - lastProbe < PROBE_TTL_MS) {
     return Promise.resolve();
   }
-  inflight = Promise.all(
+  const clis = Promise.all(
     HARNESSES.map(async (id) => {
       if (!isLiveHarness(id)) return [id, false] as const;
       if (id === "cursor") {
@@ -182,10 +183,15 @@ export function probeHarnessAvailability(
       }
       return [id, false] as const;
     }),
-  )
-    .then((entries) => {
+  );
+  // Incord Mini is the memory engine's own model, not a CLI on this PATH: the
+  // engine says whether it can run it. Asked here so every picker knows — the
+  // background jobs offered it, and their picker hid it as "not installed".
+  inflight = Promise.all([clis, localModelAvailable().catch(() => false)])
+    .then(([entries, local]) => {
       const next = {} as HarnessAvailability;
       for (const [id, ok] of entries) next[id] = ok;
+      next.local = local;
       setHarnessAvailability(next);
       emitHarnessAvailability();
     })

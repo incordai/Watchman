@@ -19,7 +19,7 @@ let availability: HarnessAvailability = {
   fx: false,
   hermes: false,
   antigravity: false,
-  // Not probed here: the Chat window asks the engine (providers/local/localText.ts localModelAvailable).
+  // Probed by asking the engine (`availability.ts`, providers/local/localText.ts localModelAvailable).
   local: false,
 };
 let version = 0;
