@@ -22,6 +22,16 @@ vi.mock("../features/notifications/model/notifications", () => ({
   },
 }));
 vi.mock("../platform/tauri/platform", () => ({ IS_MAC: false }));
+/** Runs what waits for the engine check to settle; set by the mocked `onceEngineSettled`. */
+let settle: (() => void) | null = null;
+vi.mock("../features/account/model/engineHost", () => ({
+  onceEngineSettled: (task: () => void) => {
+    settle = task;
+    return () => undefined;
+  },
+}));
+const defaultClaudeToMod = vi.fn(async () => ({ kind: "settled" }));
+vi.mock("../features/memory/model/claudeMod", () => ({ defaultClaudeToMod }));
 
 let kept: Map<string, string>;
 
@@ -78,5 +88,18 @@ describe("the first launch's system setup", () => {
     await setup();
     warn.mockRestore();
     expect(notifications.saved).toEqual([true]);
+  });
+});
+
+describe("Claude Code on the mod at the first launch", () => {
+  it("asks only once Watchman's engine check has settled, not while it replaces the engine", async () => {
+    settle = null;
+    defaultClaudeToMod.mockClear();
+    const run = (await import("./systemSetup")).runClaudeDeliveryDefault();
+    await vi.waitFor(() => expect(settle).not.toBeNull());
+    expect(defaultClaudeToMod).not.toHaveBeenCalled();
+    settle!();
+    await run;
+    expect(defaultClaudeToMod).toHaveBeenCalledTimes(1);
   });
 });

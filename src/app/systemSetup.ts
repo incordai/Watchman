@@ -57,13 +57,18 @@ export async function runSystemSetup(): Promise<void> {
  * Claude Code on the Incord mod by default, once (memory/model/claudeMod.ts
  * `defaultClaudeToMod`). Its own once, apart from the setup above, so a
  * Watchman installed before it still gets it. A failed switch stays on hooks
- * and is said in an error card with the engine's reason.
+ * and is said in an error card with the engine's reason. It waits for
+ * Watchman's check of its engine to settle (account/model/engineHost.ts
+ * `onceEngineSettled`): the first launch after an install replaces the
+ * running engine as the window opens, and a read made then fails.
  */
 export async function runClaudeDeliveryDefault(): Promise<void> {
-  const [{ defaultClaudeToMod }, { reasonText, reportError }] = await Promise.all([
+  const [{ defaultClaudeToMod }, { reasonText, reportError }, { onceEngineSettled }] = await Promise.all([
     import("../features/memory/model/claudeMod"),
     import("../features/notifications/model/errorNotices"),
+    import("../features/account/model/engineHost"),
   ]);
+  await new Promise<void>((settled) => onceEngineSettled(settled));
   try {
     const outcome = await defaultClaudeToMod();
     if (outcome.kind === "failed") {
