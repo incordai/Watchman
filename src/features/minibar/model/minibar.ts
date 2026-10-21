@@ -91,8 +91,10 @@ export type MinibarAnswer =
 export type LiveAgent = { sessionId: string; cwd: string; doing: string };
 
 /** The Claude Code sessions at work outside Watchman, but for `skip` (Watchman's own). */
-export function agentsLive(skip: string[]): Promise<LiveAgent[]> {
-  return invoke<LiveAgent[]>("agents_live", { skip });
+export async function agentsLive(skip: string[]): Promise<LiveAgent[]> {
+  const agents = await invoke<unknown>("agents_live", { skip });
+  // Anything but a list (an older backend, a mock) is no agents, never a broken bar.
+  return Array.isArray(agents) ? (agents as LiveAgent[]) : [];
 }
 
 /**

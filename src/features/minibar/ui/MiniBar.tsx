@@ -153,7 +153,7 @@ export function MiniBar() {
               busy ? "[animation-duration:1.4s]" : "[animation-duration:6s]"
             }`}
           />
-          <span className="text-[14px] font-semibold tracking-tight">Watchman</span>
+          <span className="font-brand text-[12px] uppercase">Watchman</span>
           <span className="min-w-0 truncate text-[12px] text-content/55">{label}</span>
           {status.attention ? (
             <span aria-hidden className="ml-auto mr-1 size-[9px] shrink-0 rounded-full bg-accent" />

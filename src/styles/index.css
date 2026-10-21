@@ -115,6 +115,17 @@
   --font-sans:
     "Inter Variable", "InterVariable", "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen,
     Ubuntu, Cantarell, "Fira Sans", "Droid Sans", "Helvetica Neue", sans-serif;
+  /* The wordmark: "Incord" in the sidebar, "Watchman" on the floating bar. */
+  --font-brand: "Zen Dots", var(--font-sans);
+}
+
+/* Zen Dots (SIL Open Font License, ../assets/fonts/ZenDots-OFL.txt): the
+   nearest free face to the Incord dashboard's wordmark font, which is licensed
+   for personal use only. Like that one, it is set in capitals. */
+@font-face {
+  font-family: "Zen Dots";
+  src: url("../assets/fonts/ZenDots-Regular.ttf") format("truetype");
+  font-display: swap;
 }
 
 :root {

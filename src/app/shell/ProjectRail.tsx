@@ -521,7 +521,7 @@ export function ProjectRail({
               <div className="group/logo flex min-w-0 flex-1 items-center gap-2.5 px-1.5 text-content">
                 <IncordMark className="size-7 shrink-0 group-hover/logo:animate-spin group-hover/logo:[animation-duration:1.4s] motion-reduce:animate-none" />
                 <span className="flex min-w-0 flex-col leading-[1.05]">
-                  <span className="truncate text-[19px] font-bold tracking-[-0.5px]">Incord</span>
+                  <span className="truncate font-brand text-[17px] uppercase tracking-[-0.5px]">Incord</span>
                   <span className="mt-[3px] truncate text-[9.5px] font-semibold uppercase tracking-[0.1em] text-content/45">
                     Watchman
                   </span>
