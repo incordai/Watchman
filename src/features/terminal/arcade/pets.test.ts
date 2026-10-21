@@ -1,7 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { PETS, PET_CHANGE_EVENT, allPets, loadPet, petSheetStyle, savePet, setDownloadedPets, subscribePet } from "./pets";
+import {
+  PETS,
+  PET_CHANGE_EVENT,
+  allPets,
+  loadPet,
+  loadPetSize,
+  petPx,
+  petSheetStyle,
+  savePet,
+  savePetSize,
+  setDownloadedPets,
+  subscribePet,
+} from "./pets";
 
 let kept: Map<string, string>;
 const events = new EventTarget();
@@ -56,6 +68,17 @@ describe("pets", () => {
     expect(allPets()).toEqual(PETS);
     expect(loadPet().id).toBe("kai");
     expect(heard).toHaveBeenCalledTimes(3);
+  });
+
+  it("draws the pet at the owner's size: Large unless they chose another", () => {
+    expect(loadPetSize().id).toBe("large");
+    expect(petPx(43)).toBe(56);
+    savePetSize("extra-large");
+    expect(petPx(20)).toBe(32);
+    savePetSize("normal");
+    expect(petPx(43)).toBe(43);
+    savePetSize("giant");
+    expect(loadPetSize().id).toBe("normal");
   });
 
   it("draws each pet from its own sheet, which ships with the app", () => {

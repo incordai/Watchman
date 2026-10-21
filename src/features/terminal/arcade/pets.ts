@@ -75,6 +75,46 @@ export function subscribePet(listener: () => void) {
   return () => window.removeEventListener(PET_CHANGE_EVENT, listener);
 }
 
+/**
+ * How big the pet is drawn, the owner's choice in Settings › Pet: every place
+ * that shows it multiplies its size by `scale` — the code puzzle and the break
+ * strip at once, the runner and its jump game (`sessions/model/composerRunner.ts`
+ * `RUNNER_SIZE`, which its hitboxes and jumps follow) from the next start.
+ */
+export const PET_SIZES = [
+  { id: "normal", label: "Normal", scale: 1 },
+  { id: "large", label: "Large", scale: 1.3 },
+  { id: "extra-large", label: "Extra large", scale: 1.6 },
+] as const;
+export type PetSize = (typeof PET_SIZES)[number];
+
+const SIZE_KEY = "watchman.petSize";
+/** The owner asked for the pets to be bigger than the first ones were. */
+const DEFAULT_SIZE: PetSize = PET_SIZES[1];
+
+export function loadPetSize(): PetSize {
+  let id: string | null = null;
+  try {
+    id = localStorage.getItem(SIZE_KEY);
+  } catch {
+    // Storage unavailable: the default size.
+  }
+  return PET_SIZES.find((size) => size.id === id) ?? DEFAULT_SIZE;
+}
+
+export function savePetSize(id: string) {
+  if (!PET_SIZES.some((size) => size.id === id)) return;
+  try {
+    localStorage.setItem(SIZE_KEY, id);
+  } catch {
+    // Storage unavailable: the choice lasts for this run only.
+  }
+  window.dispatchEvent(new Event(PET_CHANGE_EVENT));
+}
+
+/** `base` px at the owner's pet size. */
+export const petPx = (base: number) => Math.round(base * loadPetSize().scale);
+
 /** `KAI_SHEET_STYLE` with `pet`'s sheet: one frame fills the element, `kaiBackgroundPosition` picks it. */
 export function petSheetStyle(pet: Pet) {
   return { ...KAI_SHEET_STYLE, backgroundImage: `url(${pet.sheetUrl})` };

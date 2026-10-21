@@ -1,5 +1,10 @@
 import { useEffect, useSyncExternalStore } from "react";
-import { allPets, loadPet, PETS, subscribePet, type Pet } from "../arcade/pets";
+import { allPets, loadPet, loadPetSize, PETS, subscribePet, type Pet, type PetSize } from "../arcade/pets";
+
+/** The owner's pet size (Settings › Pet), kept up to date as they change it. */
+export function usePetSize(): PetSize {
+  return useSyncExternalStore(subscribePet, loadPetSize, loadPetSize);
+}
 import { refreshDownloadedPets } from "../arcade/petGallery";
 
 const petId = () => loadPet().id;

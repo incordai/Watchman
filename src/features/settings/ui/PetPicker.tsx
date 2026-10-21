@@ -1,9 +1,9 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { allPets, savePet, subscribePet } from "../../terminal/arcade/pets";
+import { allPets, PET_SIZES, savePet, savePetSize, subscribePet } from "../../terminal/arcade/pets";
 import { downloadPet, fetchPetGallery, removePet, type GalleryPet } from "../../terminal/arcade/petGallery";
 import { KaiSprite } from "../../terminal/ui/KaiSprite";
-import { usePet } from "../../terminal/ui/usePet";
+import { usePet, usePetSize } from "../../terminal/ui/usePet";
 import { isWebClient } from "../../../platform/web/mode";
 import { clearError, reasonText, reportError } from "../../notifications/model/errorNotices";
 import { playCue } from "../model/sounds";
@@ -19,8 +19,26 @@ import galleryConfig from "../../../../src-tauri/pet-gallery.json";
 export function PetPicker() {
   const picked = usePet();
   const pets = useSyncExternalStore(subscribePet, allPets, allPets);
+  const size = usePetSize();
   return (
     <div className="flex flex-col items-end gap-3">
+      <div role="radiogroup" aria-label="Pet size" className="flex items-center gap-1.5">
+        <span className="mr-1 text-[12px] text-content/55" title="The runner above the chat box changes size the next time Watchman starts.">
+          Size
+        </span>
+        {PET_SIZES.map((option) => (
+          <button
+            key={option.id}
+            type="button"
+            role="radio"
+            aria-checked={option.id === size.id}
+            className={`btn btn-xs ${option.id === size.id ? "btn-primary" : "btn-ghost"}`}
+            onClick={() => savePetSize(option.id)}
+          >
+            {option.label}
+          </button>
+        ))}
+      </div>
       <div role="radiogroup" aria-label="Pet" className="flex flex-wrap justify-end gap-2">
         {pets.map((pet) => {
           const on = pet.id === picked.id;

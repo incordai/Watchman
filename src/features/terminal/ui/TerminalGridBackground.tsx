@@ -40,6 +40,7 @@ import { ArrowLeft, ExternalLink, RotateCcw, Settings } from "../../../shared/ui
 import { Popover } from "../../../shared/ui/Popover";
 import { CodePuzzle } from "./CodePuzzle";
 import { KaiSprite } from "./KaiSprite";
+import { usePetSize } from "./usePet";
 
 type SlideInfo = Pick<GridGame, "id" | "label" | "playLabel" | "lives">;
 
@@ -79,7 +80,7 @@ const COLOUR_LABEL: Record<ArcadeColourMode, string> = { colour: "colour", mono:
 /** A square icon button in the game bar; larger where a finger, not a pointer, presses it. */
 const ICON_ACTION =
   "flex size-7 cursor-pointer items-center justify-center border border-content/20 bg-background-base/70 text-content/70 hover:border-content/40 hover:text-content [@media(hover:none)]:size-9";
-/** Kai's height, in px, meditating inside the "take a rest" button. */
+/** Kai's height, in px, meditating inside the "take a rest" button, at Normal pet size. */
 const KAI_BUTTON_SIZE = 20;
 
 const HEADING: Record<string, { x: number; y: number }> = {
@@ -257,6 +258,7 @@ type Props = {
 
 export function TerminalGridBackground({ sessionId, detached, onGameShown }: Props) {
   const isDetached = detached != null;
+  const petSize = usePetSize();
   const rootRef = useRef<HTMLDivElement>(null);
   const canvasRefs = useRef<(HTMLCanvasElement | null)[]>([]);
   const boardsRef = useRef<Board[] | null>(null);
@@ -994,7 +996,7 @@ export function TerminalGridBackground({ sessionId, detached, onGameShown }: Pro
               className={`${isDetached ? "pointer-events-auto" : "pointer-events-none"} flex cursor-pointer items-center gap-2 border border-content/25 bg-background-base/80 px-3 py-1.5 font-mono text-[11px] tracking-[0.16em] text-content/85 shadow-lg backdrop-blur-sm group-hover:pointer-events-auto [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:py-2.5 hover:border-content/45 hover:bg-content/10 hover:text-content`}
             >
               {/* Decorative here: the button's own text says what it does. */}
-              <KaiSprite animation="idle" size={KAI_BUTTON_SIZE} decorative />
+              <KaiSprite animation="idle" size={Math.round(KAI_BUTTON_SIZE * petSize.scale)} decorative />
               <span className="text-content/40">[</span>
               take a rest
               <span className="text-content/25">·</span>

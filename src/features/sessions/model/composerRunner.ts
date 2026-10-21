@@ -6,6 +6,7 @@
 
 import { mascotPath } from "../../projects/model/projectMascots";
 import { kaiWidth, type KaiAnimation } from "../../terminal/arcade/spritePet";
+import { petPx } from "../../terminal/arcade/pets";
 
 /**
  * The runner was first a 16 px mascot; the heights and hitboxes tuned for it
@@ -13,8 +14,13 @@ import { kaiWidth, type KaiAnimation } from "../../terminal/arcade/spritePet";
  * not, so the timing of a run and of the jump game stays what it was.
  */
 const FIRST_SIZE = 16;
-/** Kai's frame height on the ledge, in CSS px, and its width (his frame is 192 × 208). */
-export const RUNNER_SIZE = 43;
+/**
+ * The pet's frame height on the ledge, in CSS px, at the owner's pet size
+ * (Settings › Pet, `terminal/arcade/pets.ts` `petPx`; 43 px at Normal), and its
+ * width (a frame is 192 × 208). Read when the app starts: everything below and
+ * in `runnerGame.ts` follows it, so the hitboxes and jumps fit the pet drawn.
+ */
+export const RUNNER_SIZE = petPx(43);
 export const RUNNER_WIDTH = kaiWidth(RUNNER_SIZE);
 export const RUNNER_SCALE = RUNNER_SIZE / FIRST_SIZE;
 /**

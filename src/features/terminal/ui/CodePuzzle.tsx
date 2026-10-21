@@ -25,6 +25,7 @@ import {
 } from "../arcade/codePuzzles";
 import type { KaiAnimation } from "../arcade/spritePet";
 import { KaiSprite } from "./KaiSprite";
+import { usePetSize } from "./usePet";
 
 /**
  * The code puzzle slide of the empty-session game strip
@@ -62,7 +63,7 @@ type Press = {
 
 /** How long, in ms, Kai acts out a new line before he settles again. */
 const TALK_MS = 1200;
-/** Kai's height, in px, beside his line: the idle preview, and the puzzle in play. */
+/** Kai's height, in px, beside his line at Normal pet size: the idle preview, and the puzzle in play. */
 const KAI_SMALL = 20;
 const KAI_LARGE = 32;
 
@@ -98,9 +99,10 @@ function PuzzleBuddy({
   reward: boolean;
   small?: boolean;
 }) {
+  const petSize = usePetSize();
   return (
     <div className="flex items-center gap-2">
-      <KaiSprite animation={talking ?? "idle"} size={small ? KAI_SMALL : KAI_LARGE} />
+      <KaiSprite animation={talking ?? "idle"} size={Math.round((small ? KAI_SMALL : KAI_LARGE) * petSize.scale)} />
       <span
         data-buddy-line
         aria-live="polite"
