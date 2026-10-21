@@ -87,6 +87,19 @@ let windowFocused =
 
 export function setWindowFocused(focused: boolean) {
   windowFocused = focused;
+  // Back in the window: the floating bar has closed.
+  if (focused) onFloatingBar = false;
+}
+
+/**
+ * The window is minimized to the floating bar (minibar/hooks/useMinimizeToBar.ts),
+ * which shows the approvals, questions, cards and replies in full: an OS
+ * banner then only repeats it, so none is sent until the window is back.
+ */
+let onFloatingBar = false;
+
+export function setOnFloatingBar(on: boolean) {
+  onFloatingBar = on;
 }
 
 /**
@@ -99,13 +112,16 @@ export function shouldNotify({
   permission,
   windowFocused,
   sessionVisible,
+  onBar = false,
 }: {
   enabled: boolean;
   permission: NotificationPermission;
   windowFocused: boolean;
   sessionVisible: boolean;
+  /** Minimized to the floating bar, which already shows it ([`setOnFloatingBar`]). */
+  onBar?: boolean;
 }): boolean {
-  if (!enabled || (windowFocused && sessionVisible)) return false;
+  if (!enabled || onBar || (windowFocused && sessionVisible)) return false;
   return permission === "granted" || permission === "prompt";
 }
 
@@ -346,6 +362,7 @@ export async function announceIncord(
     windowFocused,
     // The card is on screen whenever the window is.
     sessionVisible: true,
+    onBar: onFloatingBar,
   });
   if (banner) {
     try {
@@ -376,6 +393,7 @@ async function notifyProjectSession(
     permission,
     windowFocused,
     sessionVisible,
+    onBar: onFloatingBar,
   });
   if (!decision) return false;
   const { title, subtitle, body } = notificationText(session, event);

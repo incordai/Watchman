@@ -3,7 +3,7 @@ import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { isWebClient } from "../../../platform/web/mode";
 import type { ApprovalDecision } from "../../../integrations/harness/core/types";
-import { pendingInputNotifications } from "../../notifications/model/notifications";
+import { pendingInputNotifications, setOnFloatingBar } from "../../notifications/model/notifications";
 import { HARNESS_TITLE, sessionDisplayTitle, type Session } from "../../sessions/model/session";
 import {
   isHiddenTool,
@@ -176,7 +176,8 @@ export function useMinimizeToBar(sessions: readonly Session[], handlers: BarAskH
     void win
       .onResized(async () => {
         if (!loadMinimizeToBar()) return;
-        if (await win.isMinimized()) await goToBar().catch(() => undefined);
+        // On the bar, its popups stand in for the OS banners until the window is back.
+        if (await win.isMinimized()) await goToBar().then(() => setOnFloatingBar(true), () => undefined);
       })
       .then(keep, () => undefined);
     void listen(MINIBAR_HELLO_EVENT, () => send(true)).then(keep, () => undefined);

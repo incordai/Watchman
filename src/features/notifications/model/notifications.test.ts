@@ -102,6 +102,12 @@ describe("shouldNotify", () => {
     ).toBe(false);
   });
 
+  it("stays quiet on the floating bar, whose popups already show it in full", () => {
+    const away = { enabled: true, permission: "granted" as const, windowFocused: false, sessionVisible: false };
+    expect(shouldNotify(away)).toBe(true);
+    expect(shouldNotify({ ...away, onBar: true })).toBe(false);
+  });
+
   it("fires for a session that is not on screen even when focused", () => {
     expect(
       shouldNotify({
