@@ -944,26 +944,32 @@ html.theme-light .watchman-sparkles {
   }
 }
 
-/* The light running along the Incord wordmark's centre line (shared/ui/IncordLogo.tsx),
-   in the wordmark's own units: in at the I, out past the D, then a rest. */
-.incord-wordmark-beam {
-  animation: incord-wordmark-beam 3.2s cubic-bezier(0.45, 0, 0.25, 1) infinite;
+/* The light through each gap of the Incord wordmark (shared/ui/IncordLogo.tsx), as
+   the owner's design runs it: a dash 40% of the gap's length crosses it in the
+   first sixth of 3s, each gap starting half a second after the one before. The
+   glow is in the wordmark's own units, about 1px at sidebar size. */
+.incord-cut {
+  stroke-dasharray: 40 140;
+  stroke-dashoffset: 40;
+  animation: incord-cut-light 3s linear infinite;
+  filter: drop-shadow(0 0 6px #ff7a1a);
 }
 
-@keyframes incord-wordmark-beam {
+@keyframes incord-cut-light {
   0% {
-    transform: translateX(0);
+    stroke-dashoffset: 40;
   }
-  70%,
+  16.6%,
   100% {
-    transform: translateX(784px);
+    stroke-dashoffset: -100;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .incord-wordmark-beam {
+  .incord-cut {
     animation: none;
-    opacity: 0;
+    stroke-dasharray: none;
+    opacity: 0.8;
   }
 }
 

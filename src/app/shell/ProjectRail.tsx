@@ -515,13 +515,13 @@ export function ProjectRail({
           {phone ? null : (
           <div className="flex shrink-0 flex-col px-2 pb-2 pt-0.5">
             {/* Incord's brand: the dashboard's mark (its App.tsx top bar), spinning while
-                hovered, beside the owner's INCORD wordmark, its centre line lit orange, over
-                "Watchman". Then the button that shows or hides the menu. */}
+                hovered, beside the owner's INCORD wordmark, an orange light running through
+                its letters' gaps, over "Watchman". Then the button that shows or hides the menu. */}
             <div className="mb-1.5 flex h-11 items-center gap-1">
               <div className="group/logo flex min-w-0 flex-1 items-center gap-2.5 px-1.5 text-content">
                 <IncordMark className="size-7 shrink-0 group-hover/logo:animate-spin group-hover/logo:[animation-duration:1.4s] motion-reduce:animate-none" />
                 <span className="flex min-w-0 flex-col leading-[1.05]">
-                  <IncordWordmark className="h-[19px] w-[101px] max-w-full shrink-0" />
+                  <IncordWordmark className="h-[19px] w-[120px] max-w-full shrink-0" />
                   <span className="mt-[3px] truncate text-[9.5px] font-semibold uppercase tracking-[0.1em] text-content/45">
                     Watchman
                   </span>

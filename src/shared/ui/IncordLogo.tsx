@@ -1,5 +1,3 @@
-import { useId } from "react";
-
 /**
  * Incord's turbine mark, the same path the Incord dashboard draws (its
  * `components/Logo.tsx`), so the apps read as one product. In the text colour
@@ -17,73 +15,58 @@ export function IncordMark({ className = "" }: { className?: string }) {
   );
 }
 
-/** The wordmark's letters, I N C O R D, each 100 units tall, from the owner's "Incord Wordmark" design. */
+/**
+ * The wordmark's letters, I N C O R D, 100 units tall, as the owner's "INCORD
+ * wordmark" design draws them: each letter with a piece cut off by a gap. The
+ * gaps are 6 units, not the design's 3, so they still show at sidebar size.
+ */
 const LETTERS: ReadonlyArray<readonly [x: number, d: string]> = [
-  [0, "M6,0 H24 V94 L18,100 H0 V6 Z"],
-  [40, "M0,8 L8,0 H26 L74,64 V0 H100 V92 L92,100 H74 L26,36 V100 H0 Z"],
-  [156, "M14,0 H100 L88,24 H26 V76 H88 L100,100 H14 L0,86 V14 Z"],
-  [272, "M14,0 H86 L100,14 V86 L86,100 H14 L0,86 V14 Z M26,24 V76 H74 V24 Z"],
-  [388, "M0,8 L8,0 H86 L100,14 V48 L90,58 L100,100 H74 L66,62 H26 V100 H0 Z M26,24 V40 H74 V24 Z"],
-  [504, "M0,8 L8,0 H80 L100,20 V80 L80,100 H0 Z M26,24 V76 H66 L74,68 V32 L66,24 Z"],
+  [0, "M0,0 H29 V12 H0 Z M0,18 H29 V100 H0 Z"],
+  [37, "M0,0 H86 A28,28 0 0 1 112.4,22 L123.6,78 H94.6 L86.2,36 A12,12 0 0 0 74,26 H27 V100 H0 Z M95.8,84 H124.8 L128,100 H99 Z"],
+  [169, "M28,0 H68 V26 H40 A13,13 0 0 0 27,39 V74 H119 V100 H0 V28 A28,28 0 0 1 28,0 Z M74,0 H88 V26 H74 Z"],
+  [306, "M0,74 V28 A28,28 0 0 1 28,0 H91 A28,28 0 0 1 119,28 V72 A28,28 0 0 1 91,100 H46 V74 H92 V26 H40 A13,13 0 0 0 27,39 V74 Z M27,74 H40 V100 H27 Z"],
+  [442, "M0,78 V28 A28,28 0 0 1 28,0 H88 V50 H119 V100 H88 V74 H61 V26 H27 V78 Z M0,84 H27 V100 H0 Z"],
+  [578, "M0,0 H72 V26 H27 V74 H92 V26 H119 V72 A28,28 0 0 1 91,100 H0 Z M78,0 H92 V26 H78 Z"],
 ];
 
-/** Incord's orange, whatever accent the owner picked for the rest of the app. */
-const ORANGE = "hsl(24 94% 58%)";
+/** Each letter's gap, I to D, as the line a light runs along: x1, y1, x2, y2. */
+const CUTS: ReadonlyArray<readonly [number, number, number, number]> = [
+  [0, 15, 29, 15],
+  [132.2, 81, 161.2, 81],
+  [240, 0, 240, 26],
+  [349, 74, 349, 100],
+  [442, 81, 469, 81],
+  [653, 0, 653, 26],
+];
 
 /**
- * "INCORD" as the owner's wordmark design draws it: slanted 12°, a slice cut
- * through the middle of every letter. The slice is a real gap (a mask), so
- * whatever is behind shows through it, and an orange line lies in it with a
- * glowing light running along (`incord-wordmark-beam` in styles/index.css;
- * still with reduced motion), both kept within the word: the owner asked for
- * no line outside the letters, so the design's side ticks are left out. The
- * slice is 9 units, not the design's 5, so the line still shows at sidebar
- * size, where the wordmark is 19px tall. Letters in the text colour of
- * wherever it sits.
+ * "INCORD" as the owner's wordmark design draws it, letters in the text colour
+ * of wherever it sits. An orange light runs through each letter's gap in turn,
+ * I to D, half a second apart (`incord-cut` in styles/index.css; with reduced
+ * motion the gaps glow still). Shown at the top of the project rail
+ * (app/shell/ProjectRail.tsx).
  */
 export function IncordWordmark({ className = "" }: { className?: string }) {
-  // React's ids carry ":" or "«»", which do not survive inside url(#…).
-  const id = `incord-wordmark-${useId().replace(/[^A-Za-z0-9_-]/g, "")}`;
-  const slice = `${id}-slice`;
-  const beam = `${id}-beam`;
-  const glow = `${id}-glow`;
-  const word = `${id}-word`;
   return (
-    <svg viewBox="-24 -10 640 120" role="img" aria-label="Incord" className={className}>
-      <defs>
-        <mask id={slice} maskUnits="userSpaceOnUse" x="-80" y="-20" width="780" height="140">
-          <rect x="-80" y="-20" width="780" height="140" fill="white" />
-          <rect x="-4" y="44" width="612" height="9" fill="black" />
-        </mask>
-        {/* The word's own width, I to D: the line and its light never leave it. */}
-        <clipPath id={word}>
-          <rect x="0" y="-20" width="604" height="140" />
-        </clipPath>
-        <linearGradient id={beam}>
-          <stop offset="0" stopColor={ORANGE} stopOpacity="0" />
-          <stop offset="0.45" stopColor={ORANGE} />
-          <stop offset="0.5" stopColor="#ffe2c4" />
-          <stop offset="0.55" stopColor={ORANGE} />
-          <stop offset="1" stopColor={ORANGE} stopOpacity="0" />
-        </linearGradient>
-        <filter id={glow} x="-20%" y="-200%" width="140%" height="500%">
-          <feGaussianBlur stdDeviation="5" />
-        </filter>
-      </defs>
-      <g transform="skewX(-12)">
-        <g fill="currentColor" fillRule="evenodd" mask={`url(#${slice})`}>
-          {LETTERS.map(([x, d]) => (
-            <path key={x} transform={`translate(${x},0)`} d={d} />
-          ))}
-        </g>
-        {/* The centre line through the slice, and the light running along it, within the word. */}
-        <g clipPath={`url(#${word})`}>
-          <rect x="0" y="46.5" width="604" height="4" fill={ORANGE} opacity="0.4" />
-          <g className="incord-wordmark-beam">
-            <rect x="-180" y="40" width="180" height="17" fill={`url(#${beam})`} opacity="0.7" filter={`url(#${glow})`} />
-            <rect x="-180" y="45.5" width="180" height="6" fill={`url(#${beam})`} />
-          </g>
-        </g>
+    <svg viewBox="-6 -6 709 112" role="img" aria-label="Incord" className={className}>
+      <g fill="currentColor" fillRule="evenodd">
+        {LETTERS.map(([x, d]) => (
+          <path key={x} transform={`translate(${x},0)`} d={d} />
+        ))}
+      </g>
+      <g fill="none" stroke="#FF7A1A" strokeWidth="3" strokeLinecap="butt">
+        {CUTS.map(([x1, y1, x2, y2], i) => (
+          <line
+            key={i}
+            className="incord-cut"
+            pathLength={100}
+            x1={x1}
+            y1={y1}
+            x2={x2}
+            y2={y2}
+            style={{ animationDelay: `${i * 0.5}s` }}
+          />
+        ))}
       </g>
     </svg>
   );
