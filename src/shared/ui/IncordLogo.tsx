@@ -32,12 +32,14 @@ const ORANGE = "hsl(24 94% 58%)";
 
 /**
  * "INCORD" as the owner's wordmark design draws it: slanted 12°, a slice cut
- * through the middle of every letter, ticks out to either side. The slice is
- * a real gap (a mask), so whatever is behind shows through it, and an orange
- * line lies in it with a glowing light running along (`incord-wordmark-beam`
- * in styles/index.css; still with reduced motion). The slice is 9 units, not
- * the design's 5, so the line still shows at sidebar size, where the
- * wordmark is 19px tall. Letters in the text colour of wherever it sits.
+ * through the middle of every letter. The slice is a real gap (a mask), so
+ * whatever is behind shows through it, and an orange line lies in it with a
+ * glowing light running along (`incord-wordmark-beam` in styles/index.css;
+ * still with reduced motion), both kept within the word: the owner asked for
+ * no line outside the letters, so the design's side ticks are left out. The
+ * slice is 9 units, not the design's 5, so the line still shows at sidebar
+ * size, where the wordmark is 19px tall. Letters in the text colour of
+ * wherever it sits.
  */
 export function IncordWordmark({ className = "" }: { className?: string }) {
   // React's ids carry ":" or "«»", which do not survive inside url(#…).
@@ -45,13 +47,18 @@ export function IncordWordmark({ className = "" }: { className?: string }) {
   const slice = `${id}-slice`;
   const beam = `${id}-beam`;
   const glow = `${id}-glow`;
+  const word = `${id}-word`;
   return (
-    <svg viewBox="-60 -10 724 120" role="img" aria-label="Incord" className={className}>
+    <svg viewBox="-24 -10 640 120" role="img" aria-label="Incord" className={className}>
       <defs>
         <mask id={slice} maskUnits="userSpaceOnUse" x="-80" y="-20" width="780" height="140">
           <rect x="-80" y="-20" width="780" height="140" fill="white" />
           <rect x="-4" y="44" width="612" height="9" fill="black" />
         </mask>
+        {/* The word's own width, I to D: the line and its light never leave it. */}
+        <clipPath id={word}>
+          <rect x="0" y="-20" width="604" height="140" />
+        </clipPath>
         <linearGradient id={beam}>
           <stop offset="0" stopColor={ORANGE} stopOpacity="0" />
           <stop offset="0.45" stopColor={ORANGE} />
@@ -69,13 +76,13 @@ export function IncordWordmark({ className = "" }: { className?: string }) {
             <path key={x} transform={`translate(${x},0)`} d={d} />
           ))}
         </g>
-        {/* The centre line: the ticks and a faint line through the slice, and the light running along it. */}
-        <rect x="-60" y="46" width="48" height="5" fill={ORANGE} opacity="0.7" />
-        <rect x="616" y="46" width="48" height="5" fill={ORANGE} opacity="0.7" />
-        <rect x="-4" y="46.5" width="612" height="4" fill={ORANGE} opacity="0.4" />
-        <g className="incord-wordmark-beam">
-          <rect x="-60" y="40" width="180" height="17" fill={`url(#${beam})`} opacity="0.7" filter={`url(#${glow})`} />
-          <rect x="-60" y="45.5" width="180" height="6" fill={`url(#${beam})`} />
+        {/* The centre line through the slice, and the light running along it, within the word. */}
+        <g clipPath={`url(#${word})`}>
+          <rect x="0" y="46.5" width="604" height="4" fill={ORANGE} opacity="0.4" />
+          <g className="incord-wordmark-beam">
+            <rect x="-180" y="40" width="180" height="17" fill={`url(#${beam})`} opacity="0.7" filter={`url(#${glow})`} />
+            <rect x="-180" y="45.5" width="180" height="6" fill={`url(#${beam})`} />
+          </g>
         </g>
       </g>
     </svg>
