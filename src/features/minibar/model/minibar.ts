@@ -70,6 +70,8 @@ export type MinibarStatus = {
   working: number;
   /** What the busy session is doing now ("Thinking", "Editing"…), when one is; "" otherwise. */
   doing: string;
+  /** Claude's ids for the sessions Watchman runs, left out of `agentsLive` so none counts twice. */
+  own: string[];
   /** A question or an approval is waiting on the owner. */
   attention: boolean;
   /** What pops up above the bar: the sessions' asks, Incord's cards and the proxy's replies. */
@@ -85,17 +87,31 @@ export type MinibarAnswer =
   | { kind: "card-done"; token: string }
   | { kind: "reply-dismissed"; id: string };
 
+/** A Claude Code session at work outside Watchman, in a terminal or an editor (src-tauri/src/agents_live.rs). */
+export type LiveAgent = { sessionId: string; cwd: string; doing: string };
+
+/** The Claude Code sessions at work outside Watchman, but for `skip` (Watchman's own). */
+export function agentsLive(skip: string[]): Promise<LiveAgent[]> {
+  return invoke<LiveAgent[]>("agents_live", { skip });
+}
+
 /**
  * The bar's word beside its name: voice mode at work (listening aside) says
- * what it is doing, then the busy session what it is doing, several busy ones
- * how many; voice mode at rest says it is listening; nothing at all, idle.
+ * what it is doing; then one busy agent — a session in Watchman or a Claude
+ * Code chat outside it (`outside`) — what it is doing, several how many; voice
+ * mode at rest says it is listening; nothing at all, idle.
  */
-export function barLabel(status: Pick<MinibarStatus, "working" | "doing">, voice: BarVoice | null): string {
+export function barLabel(
+  status: Pick<MinibarStatus, "working" | "doing">,
+  voice: BarVoice | null,
+  outside: readonly LiveAgent[] = [],
+): string {
   // "Speaking — tap to interrupt": the blob itself says the rest.
   const said = voice?.status.split(" — ")[0]?.trim() ?? "";
   if (voice && voice.state !== "idle" && said) return said;
-  if (status.working === 1) return status.doing || "Working";
-  if (status.working > 1) return `${status.working} working`;
+  const working = status.working + outside.length;
+  if (working === 1) return (status.working === 1 ? status.doing : outside[0]?.doing) || "Working";
+  if (working > 1) return `${working} working`;
   return said || "Idle";
 }
 

@@ -7,11 +7,13 @@ import {
   MINIBAR_HELLO_EVENT,
   MINIBAR_STATUS_EVENT,
   MINIBAR_VOICE_EVENT,
+  agentsLive,
   barLabel,
   fitBar,
   restoreFromBar,
   saveBarPosition,
   type BarVoice as BarVoiceState,
+  type LiveAgent,
   type MinibarStatus,
 } from "../model/minibar";
 import { BarPopups, barPopups } from "./BarPopups";
@@ -21,14 +23,17 @@ import { BarVoiceBlob, BarVoiceControls } from "./BarVoice";
 const POPUP_WIDTH = 380;
 /** Without popups: as narrow as the bar goes (minibar.rs keeps it to the pill's own width). */
 const PILL_WIDTH = 0;
+/** How often the bar looks for agents at work outside Watchman. */
+const OUTSIDE_MS = 1500;
 
-const IDLE: MinibarStatus = { working: 0, doing: "", attention: false, asks: [], cards: [], replies: [] };
+const IDLE: MinibarStatus = { working: 0, doing: "", own: [], attention: false, asks: [], cards: [], replies: [] };
 
 /**
  * The floating bar Watchman minimizes to (`minibar.html`, opened by
  * src-tauri/src/minibar.rs): Incord's turbine (turning while agents work),
  * the name, what is going on (`barLabel`: voice mode's state, what the busy
- * session is doing, or how many are working) and a dot when one waits on the
+ * agent is doing — in Watchman or a Claude Code chat outside it, which it
+ * polls for (`agentsLive`) — or how many are working) and a dot when one waits on the
  * owner. The grip drags it (its place is kept for next time); anywhere else
  * brings Watchman back. Above it pop up what waits on the owner, answered in
  * place (BarPopups.tsx); while voice mode is on its blob floats on the bar's
@@ -43,7 +48,10 @@ export function MiniBar() {
   const [voice, setVoice] = useState<BarVoiceState | null>(null);
   const [answered, setAnswered] = useState<ReadonlySet<string>>(new Set());
   const [setAside, setSetAside] = useState<ReadonlySet<string>>(new Set());
+  const [outside, setOutside] = useState<LiveAgent[]>([]);
   const content = useRef<HTMLDivElement | null>(null);
+  const own = useRef<string[]>([]);
+  own.current = status.own;
 
   useEffect(() => {
     let live = true;
@@ -73,6 +81,26 @@ export function MiniBar() {
     };
   }, []);
 
+  // Claude Code chats at work in a terminal or an editor, for as long as the bar is up.
+  useEffect(() => {
+    let live = true;
+    let asking = false;
+    const look = () => {
+      if (asking) return;
+      asking = true;
+      agentsLive(own.current)
+        .then((agents) => live && setOutside((prev) => (JSON.stringify(prev) === JSON.stringify(agents) ? prev : agents)))
+        .catch(() => undefined)
+        .finally(() => (asking = false));
+    };
+    look();
+    const timer = window.setInterval(look, OUTSIDE_MS);
+    return () => {
+      live = false;
+      window.clearInterval(timer);
+    };
+  }, []);
+
   const popups = useMemo(() => barPopups(status, answered, setAside), [status, answered, setAside]);
   const hasPopups = Boolean(popups.ask || popups.card || popups.replies.length > 0 || popups.more > 0);
 
@@ -88,8 +116,8 @@ export function MiniBar() {
   }, [hasPopups]);
 
   const add = (id: string) => (prev: ReadonlySet<string>) => new Set(prev).add(id);
-  const label = barLabel(status, voice);
-  const busy = status.working > 0 || (voice != null && voice.state !== "idle");
+  const label = barLabel(status, voice, outside);
+  const busy = status.working + outside.length > 0 || (voice != null && voice.state !== "idle");
   return (
     <div ref={content} className="fixed inset-x-0 bottom-0 flex flex-col items-center gap-2 p-1">
       {hasPopups ? (

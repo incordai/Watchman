@@ -102,6 +102,7 @@ export function minibarStatus(sessions: readonly Session[]): Omit<MinibarStatus,
   return {
     working: busy.length,
     doing: busy.length === 1 ? sessionDoing(busy[0]!) : "",
+    own: sessions.flatMap((session) => (session.harness === "claude" && session.providerSessionId ? [session.providerSessionId] : [])),
     attention: asks.length > 0,
     asks,
   };

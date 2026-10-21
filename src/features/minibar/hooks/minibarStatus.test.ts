@@ -60,6 +60,15 @@ describe("the floating bar's status", () => {
     expect(minibarStatus([session()]).doing).toBe("");
   });
 
+  it("names the Claude sessions it runs, so a chat outside is never counted twice", () => {
+    const own = minibarStatus([
+      session({ providerSessionId: "c-1" }),
+      session({ harness: "codex", providerSessionId: "x-1" }),
+      session(),
+    ]).own;
+    expect(own).toEqual(["c-1"]);
+  });
+
   it("raises its dot while an approval or a question waits on the owner, and lowers it once answered", () => {
     const waiting = session({ blocks: [{ id: "a", role: "tool", text: "Run npm test", approval: { requestId: 1 } }] });
     expect(minibarStatus([waiting]).attention).toBe(true);

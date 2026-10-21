@@ -42,6 +42,16 @@ describe("the bar's word beside its name", () => {
     expect(barLabel({ working: 3, doing: "" }, null)).toBe("3 working");
   });
 
+  it("counts a Claude Code chat at work outside Watchman, saying what it is doing", async () => {
+    const { barLabel } = await model();
+    const away = (doing: string) => ({ sessionId: doing, cwd: "D:\\work", doing });
+    expect(barLabel(none, null, [away("Running a command")])).toBe("Running a command");
+    expect(barLabel(none, voice("idle", "Listening"), [away("Typing")])).toBe("Typing");
+    expect(barLabel({ working: 1, doing: "Editing" }, null, [away("Typing")])).toBe("2 working");
+    expect(barLabel(none, null, [away("Typing"), away("Reading")])).toBe("2 working");
+    expect(barLabel(none, voice("thinking", "Thinking"), [away("Typing")])).toBe("Thinking");
+  });
+
   it("is idle only when nothing is going on, and listening while voice mode waits", async () => {
     const { barLabel } = await model();
     expect(barLabel(none, null)).toBe("Idle");

@@ -1,6 +1,7 @@
 use tauri::Manager;
 
 mod account_identity;
+mod agents_live;
 mod autostart;
 mod automations;
 mod azure_devops;
@@ -506,6 +507,7 @@ pub fn run() {
             minibar::minibar_show,
             minibar::minibar_restore,
             minibar::minibar_fit,
+            agents_live::agents_live,
             web_reader::web_reader_status,
             web_reader::web_search,
             web_reader::web_page_text,
