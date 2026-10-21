@@ -26,6 +26,7 @@ vi.mock("../../voice/model/notificationSpeech", () => ({
   readNotificationAloud: vi.fn(async () => undefined),
 }));
 
+import { engineJson } from "../../memory/model/memoryEngine";
 import { setDecisionFooterSlot } from "../model/decisionFooterSlot";
 import { IncordCardToasts } from "./IncordCardToasts";
 
@@ -68,6 +69,42 @@ async function mount() {
   // Let both reads settle and the announcement effect run.
   await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
 }
+
+describe("what the cards ask the engine for", () => {
+  /** The owner stream, as the phone's piped one or the browser's would deliver it. */
+  class FakeStream {
+    static open: FakeStream[] = [];
+    listeners = new Map<string, () => void>();
+    constructor(readonly url: string) {
+      FakeStream.open.push(this);
+    }
+    addEventListener(type: string, listener: () => void) {
+      this.listeners.set(type, listener);
+    }
+    close() {}
+    emit(type: string) {
+      this.listeners.get(type)?.();
+    }
+  }
+
+  it("reads the cards once for a burst of card events, and leaves the proxy's setup to the backstop", async () => {
+    FakeStream.open = [];
+    vi.stubGlobal("EventSource", FakeStream);
+    engine.pending = [];
+    await mount();
+    const calls = () => vi.mocked(engineJson).mock.calls.map(([path]) => path);
+    const before = calls().length;
+
+    const owner = FakeStream.open.find((s) => s.url.endsWith("/v1/owner/stream"))!;
+    await act(async () => {
+      for (let i = 0; i < 5; i++) owner.emit(i % 2 ? "decided" : "pending");
+    });
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 600)));
+
+    const after = calls().slice(before);
+    expect(after).toEqual(["/v1/owner/pending"]);
+  });
+});
 
 describe("decision cards over the app", () => {
   it("shows a terminal agent's card with no Proxy or Auditor set up here, as the owner's call", async () => {

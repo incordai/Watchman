@@ -19,6 +19,8 @@ import { publishBarCards, setBarCardHandlers } from "../../minibar/model/barCard
 import { DecisionCard, MinimizeButton, TimeoutBar } from "./DecisionCard";
 
 const BACKSTOP_MS = 30_000;
+/** Card events this close together are one burst, read once after the last of them. */
+const CARD_BURST_MS = 400;
 /** The proxy's latest replies kept on screen; older ones drop off. */
 const REPLIES_SHOWN = 3;
 /** Cards waiting behind the front one that peek out above it; the rest are only counted. */
@@ -72,11 +74,16 @@ export function IncordCardToasts() {
       return next;
     });
 
-  const load = useCallback(() => {
+  const loadCards = useCallback(() => {
     fetchPendingCards()
       .then(setCards)
       // An unreachable engine leaves the last cards up; the engine's own card says why.
       .catch(() => undefined);
+  }, []);
+  // The proxy's setup changes in Settings, rarely: read at the start and on the
+  // backstop, not on every card event — on a phone each read is a trip over the
+  // relay, which refuses a link that sends too much (`rate_limited`).
+  const loadProxy = useCallback(() => {
     fetchProxyConfig()
       .then(setProxy)
       // Unread, the last known setup stands; at first that is "no proxy", every card the owner's.
@@ -87,11 +94,18 @@ export function IncordCardToasts() {
   // Nobody sees a server's hidden window, and its engine may want a key the
   // window doesn't hold (`serving.ts`), so it watches nothing there.
   useEffect(() => unlessServing(() => {
-    load();
+    loadCards();
+    loadProxy();
+    // A busy agent raises cards in bursts; the cards are read once per burst.
+    let burst: number | undefined;
+    const cardsChanged = () => {
+      window.clearTimeout(burst);
+      burst = window.setTimeout(loadCards, CARD_BURST_MS);
+    };
     const supported = typeof EventSource !== "undefined";
     const stream = supported ? new EventSource(`${MEMORY_ENGINE_ORIGIN}${ENGINE_API.owner.stream}`) : null;
-    stream?.addEventListener("pending", load);
-    stream?.addEventListener("decided", load);
+    stream?.addEventListener("pending", cardsChanged);
+    stream?.addEventListener("decided", cardsChanged);
     // The engine's notification bus carries the proxy's replies; live arrivals only.
     const bus = supported ? new EventSource(`${MEMORY_ENGINE_ORIGIN}${ENGINE_API.owner.notifications}`) : null;
     bus?.addEventListener("notification", (event) => {
@@ -114,13 +128,17 @@ export function IncordCardToasts() {
         () => undefined,
       );
     });
-    const timer = window.setInterval(load, BACKSTOP_MS);
+    const timer = window.setInterval(() => {
+      loadCards();
+      loadProxy();
+    }, BACKSTOP_MS);
     return () => {
       stream?.close();
       bus?.close();
       window.clearInterval(timer);
+      window.clearTimeout(burst);
     };
-  }), [load]);
+  }), [loadCards, loadProxy]);
 
   const nowSecs = Math.floor(Date.now() / 1000);
   const hide = (token: string) => setHidden((prev) => new Set(prev).add(token));
@@ -153,7 +171,7 @@ export function IncordCardToasts() {
     setBarCardHandlers({
       onCardDone: (token) => {
         hide(token);
-        load();
+        loadCards();
       },
       onReplyDismissed: (id) => setReplies((current) => current.filter((r) => r.id !== id)),
     });
@@ -161,7 +179,7 @@ export function IncordCardToasts() {
       setBarCardHandlers(null);
       publishBarCards({ cards: [], replies: [] });
     };
-  }, [load]);
+  }, [loadCards]);
 
   // A card that becomes the owner's call is announced once, and read aloud once when that is on.
   const ownerTokens = visible
@@ -280,7 +298,7 @@ export function IncordCardToasts() {
                     className="pointer-events-auto"
                     onDone={() => {
                       hide(front.token);
-                      load();
+                      loadCards();
                     }}
                     onExpired={() => hide(front.token)}
                     onMinimize={() => tuck(front.token)}
