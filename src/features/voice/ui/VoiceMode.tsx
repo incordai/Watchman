@@ -8,6 +8,7 @@ import { subscribePreparing } from "../model/readAloud";
 import { isSpeaking, speechLevel, stopSpeaking, subscribeSpeaking } from "../model/speech";
 import { voiceColours, voiceModeView } from "../model/voiceMode";
 import { useVoiceOnBar } from "../../minibar/hooks/useVoiceOnBar";
+import { GlassBackdrop } from "../../../app/shell/GlassBackdrop";
 import { WorkBlob } from "./blob/WorkBlob";
 
 /**
@@ -136,9 +137,8 @@ export function VoiceMode({
       aria-label={micLabel}
       title={micLabel}
       aria-pressed={!muted}
-      className={`grid shrink-0 place-items-center rounded-full transition-colors ${big ? "size-14" : "size-9"} ${
-        muted ? "bg-content/10 text-content/70 hover:bg-content/15" : "primary-action"
-      }`}
+      // The app's glass button (`.btn`, styles/index.css), round: brighter while it listens.
+      className={`btn ${muted ? "" : "btn-primary"} rounded-full p-0 ${big ? "size-14" : "size-9"}`}
     >
       {muted ? (
         <MicOff className={big ? "size-5" : "size-4"} strokeWidth={2} />
@@ -147,7 +147,7 @@ export function VoiceMode({
       )}
     </button>
   );
-  const iconButton = "grid size-7 shrink-0 place-items-center rounded-md text-content/55 hover:bg-content/10 hover:text-content";
+  const iconButton = "btn btn-ghost btn-sm btn-icon";
 
   return createPortal(
     <div
@@ -157,7 +157,8 @@ export function VoiceMode({
       // focused panel button would take the next Space as a press.
       onMouseDown={keepFocus}
       style={{ zIndex: LAYER.popover }}
-      className={`fixed overflow-hidden rounded-2xl border border-stroke bg-background-base shadow-2xl ${
+      // Glass, as the app's other popups: what is behind shows through, blurred (GlassBackdrop).
+      className={`fixed isolate overflow-hidden rounded-2xl border border-content/10 text-content shadow-2xl ${
         minimised ? "" : phone ? "w-[min(260px,calc(100vw-2rem))]" : "w-[min(312px,calc(100vw-2rem))]"
       } ${
         // A phone's screen is small: the panel sits in its middle, the pill
@@ -169,6 +170,8 @@ export function VoiceMode({
           : "top-12 right-4"
       }`}
     >
+      <GlassBackdrop />
+      <div className="relative z-[1]">
       {minimised ? (
         <div className="flex items-center gap-2 p-2">
           <div
@@ -230,6 +233,7 @@ export function VoiceMode({
           <div className="relative z-40 flex justify-center px-4 pt-2 pb-4">{micButton(true)}</div>
         </>
       )}
+      </div>
     </div>,
     document.body,
   );
