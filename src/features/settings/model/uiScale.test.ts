@@ -1,7 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
+  defaultUiScale,
+  loadUiScale,
   normalizeUiScale,
+  phoneViewport,
+  saveUiScale,
   UI_SCALE_DEFAULT,
+  UI_SCALE_PHONE_DEFAULT,
   UI_SCALE_MAX,
   UI_SCALE_MIN,
   UI_SCALE_PERCENTS,
@@ -43,6 +48,36 @@ describe("ui scale", () => {
     expect(uiScaleCommand({ key: "0", code: "Digit0" })).toBe("zoom-reset");
     expect(uiScaleCommand({ key: "0", code: "Numpad0" })).toBe("zoom-reset");
     expect(uiScaleCommand({ key: "p", code: "KeyP" })).toBeNull();
+  });
+
+  it("starts a phone larger until the owner picks a scale, which then wins", () => {
+    const kept = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => kept.get(key) ?? null,
+      setItem: (key: string, value: string) => void kept.set(key, value),
+    });
+    try {
+      expect(loadUiScale(true)).toBe(UI_SCALE_PHONE_DEFAULT);
+      expect(loadUiScale(false)).toBe(UI_SCALE_DEFAULT);
+      expect(UI_SCALE_PERCENTS).toContain(Math.round(UI_SCALE_PHONE_DEFAULT * 100));
+      saveUiScale(0.9);
+      expect(loadUiScale(true)).toBe(0.9);
+      expect(defaultUiScale(true)).toBe(UI_SCALE_PHONE_DEFAULT);
+      expect(defaultUiScale(false)).toBe(UI_SCALE_DEFAULT);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("scales a phone by narrowing its viewport, by the side it is held on", () => {
+    const iphone = { width: 390, height: 844 };
+    expect(phoneViewport(1, iphone, false)).toBe("width=device-width, initial-scale=1.0, viewport-fit=cover");
+    expect(phoneViewport(1.2, iphone, false)).toBe("width=325, initial-scale=1.2, viewport-fit=cover");
+    // iOS keeps reporting the upright size when the phone is turned.
+    expect(phoneViewport(1.2, iphone, true)).toBe("width=703, initial-scale=1.2, viewport-fit=cover");
+    expect(phoneViewport(1.2, { width: 844, height: 390 }, true)).toBe(
+      "width=703, initial-scale=1.2, viewport-fit=cover",
+    );
   });
 
   it("lists every supported percent step", () => {

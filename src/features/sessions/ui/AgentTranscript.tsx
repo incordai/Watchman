@@ -36,6 +36,7 @@ import { GeneratedImage } from "./GeneratedImage";
 import { WatchmanSparkles } from "./WatchmanSparkles";
 import { OrchestratorConstellation } from "./OrchestratorConstellation";
 import { PlanStepsBurst } from "./PlanStepsBurst";
+import { useInterruptConfirm } from "./useInterruptConfirm";
 import { FilePreview } from "../../files/ui/FilePreview";
 import { FileTypeIcon } from "../../files/ui/FileTypeIcon";
 import { ToolDiffPreview } from "./ToolDiffPreview";
@@ -3889,10 +3890,12 @@ function ApprovalControls({
   block: Block;
   onApproval?: (requestId: number, decision: ApprovalDecision) => void;
 }) {
+  const interrupt = useInterruptConfirm();
   const approval = block.approval;
   if (!approval || approval.decided || !onApproval) return null;
   return (
     <div className="mt-1.5 flex gap-2">
+      {interrupt.dialog}
       <button
         type="button"
         className="btn btn-primary btn-xs"
@@ -3903,7 +3906,7 @@ function ApprovalControls({
       <button
         type="button"
         className="btn btn-xs"
-        onClick={() => onApproval(approval.requestId, "deny")}
+        onClick={() => interrupt.ask("deny", () => onApproval(approval.requestId, "deny"))}
       >
         Deny
       </button>

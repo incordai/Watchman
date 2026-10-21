@@ -23,6 +23,13 @@ vi.mock("../../../integrations/harness/core/availability", () => ({
   probeHarnessAvailability: async () => {},
   subscribeHarnessAvailability: () => () => {},
 }));
+let phone = false;
+vi.mock("../../../app/mobile/phoneLayout", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../app/mobile/phoneLayout")>()),
+  isPhoneMode: () => phone,
+}));
+// The card where the desktop shows it; on a phone it goes into the footer tray.
+vi.mock("../../../app/mobile/noticeLayer", () => ({ useNoticeLayer: () => document.body }));
 vi.mock("./ModelPicker", () => ({ ModelPicker: () => null }));
 vi.mock("./SessionReview", () => ({ SessionReview: () => null }));
 
@@ -188,6 +195,39 @@ describe("a session's permission request with no proxy answering it", () => {
       expect(container.textContent).toContain("git push");
     },
   );
+
+  it("on a phone, asks before Deny and denies only when the owner confirms; Allow is not asked", async () => {
+    phone = true;
+    try {
+      await act(async () => root.render(createElement(App)));
+      await act(async () => cardButton("Deny")!.click());
+      expect(onApproval).not.toHaveBeenCalled();
+      expect(document.body.textContent).toContain("Deny this request?");
+
+      const named = (label: string) =>
+        [...document.querySelectorAll("button")].filter((b) => b.textContent?.trim() === label);
+      await act(async () => named("Cancel")[0]!.click());
+      expect(onApproval).not.toHaveBeenCalled();
+      expect(card()).not.toBeNull();
+
+      await act(async () => cardButton("Deny")!.click());
+      await act(async () => named("Deny").at(-1)!.click());
+      expect(onApproval.mock.calls).toEqual([["s1", REQUEST, "deny"]]);
+    } finally {
+      phone = false;
+    }
+  });
+
+  it("on a phone, Allow answers at once", async () => {
+    phone = true;
+    try {
+      await act(async () => root.render(createElement(App)));
+      await act(async () => cardButton("Allow")!.click());
+      expect(onApproval.mock.calls).toEqual([["s1", REQUEST, "allow"]]);
+    } finally {
+      phone = false;
+    }
+  });
 
   it("drops the card when the request is answered elsewhere", async () => {
     await act(async () => root.render(createElement(App)));

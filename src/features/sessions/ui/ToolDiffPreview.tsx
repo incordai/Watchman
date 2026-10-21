@@ -3,6 +3,7 @@ import type { ToolPreview } from "../model/session";
 import { FilePreview } from "../../files/ui/FilePreview";
 import { Popover } from "../../../shared/ui/Popover";
 import { X } from "../../../shared/ui/icons";
+import { isPhoneMode } from "../../../app/mobile/phoneLayout";
 
 type Props = {
   preview: ToolPreview;
@@ -13,9 +14,19 @@ type Props = {
   onOpenFile?: (path: string) => void;
   className?: string;
   children: ReactNode;
+  /** Phone behaviour; defaults to this page load's layout. */
+  phone?: boolean;
 };
 
-/** A quiet file chip that reveals the tool's own edit, independent of git. */
+/**
+ * A quiet file chip that reveals the tool's own edit, independent of git.
+ *
+ * On the desktop the edit shows on hover or focus and a click opens the file.
+ * On a phone (`app/mobile/phoneLayout.ts`) there is no hover, and a touch
+ * anywhere else (a scroll) used to close it: there a tap shows the edit, the
+ * chip says Show or Hide, and it stays until Hide or the chip is tapped again.
+ * Opening the file is its own button in the edit's header.
+ */
 export function ToolDiffPreview({
   preview,
   label,
@@ -25,6 +36,7 @@ export function ToolDiffPreview({
   onOpenFile,
   className,
   children,
+  phone = isPhoneMode(),
 }: Props) {
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -83,27 +95,35 @@ export function ToolDiffPreview({
         type="button"
         className={`${className ?? ""} focus-visible:outline-2 focus-visible:outline-accent/60`}
         aria-label={
-          onOpen
-            ? `Open ${label}`
-            : `Preview ${preview.contentOnly ? "written content" : "changes"}: ${label}`
+          phone
+            ? `${open ? "Hide" : "Show"} ${preview.contentOnly ? "written content" : "changes"}: ${label}`
+            : onOpen
+              ? `Open ${label}`
+              : `Preview ${preview.contentOnly ? "written content" : "changes"}: ${label}`
         }
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? id : undefined}
         onPointerEnter={(event) => {
-          if (event.pointerType === "touch") return;
+          if (phone || event.pointerType === "touch") return;
           hovered.current = true;
           clearTimer();
           timer.current = setTimeout(() => setOpen(true), 300);
         }}
         onPointerLeave={() => {
+          if (phone) return;
           hovered.current = false;
           scheduleClose();
         }}
-        onFocus={show}
-        onBlur={scheduleClose}
+        onFocus={phone ? undefined : show}
+        onBlur={phone ? undefined : scheduleClose}
         onClick={(event) => {
           event.stopPropagation();
+          if (phone) {
+            if (open) dismiss();
+            else show();
+            return;
+          }
           dismiss();
           onOpen?.();
         }}
@@ -120,6 +140,9 @@ export function ToolDiffPreview({
         }}
       >
         {children}
+        {phone ? (
+          <span className="shrink-0 font-sans text-[12px] text-accent">{open ? "Hide" : "Show"}</span>
+        ) : null}
       </button>
       {open ? (
         <Popover
@@ -132,17 +155,20 @@ export function ToolDiffPreview({
           width={460}
           maxHeight={280}
           className="overflow-auto overscroll-contain"
-          onDismiss={(reason) => dismiss(reason === "escape")}
+          onDismiss={(reason) => {
+            if (phone && reason === "outside") return;
+            dismiss(reason === "escape");
+          }}
           onPointerEnter={() => {
             hovered.current = true;
             clearTimer();
           }}
           onPointerLeave={() => {
             hovered.current = false;
-            scheduleClose();
+            if (!phone) scheduleClose();
           }}
           onFocus={show}
-          onBlur={scheduleClose}
+          onBlur={phone ? undefined : scheduleClose}
           onKeyDown={(event) => {
             if (event.key !== "Tab" || !event.shiftKey) return;
             const first = surface.current?.querySelector(
@@ -154,17 +180,38 @@ export function ToolDiffPreview({
             }
           }}
         >
-          <div className="flex items-center gap-2 border-b border-stroke px-2.5 py-1.5 font-sans text-[11px] text-content/50">
-            <span className="min-w-0 flex-1">{description}</span>
-            <button
-              type="button"
-              aria-label="Close preview"
-              className="shrink-0 rounded p-0.5 hover:bg-content/8 hover:text-content"
-              onClick={() => dismiss(true)}
-            >
-              <X className="size-3" />
-            </button>
-          </div>
+          {phone ? (
+            <div className="flex items-center gap-2 border-b border-stroke px-2.5 py-1.5 font-sans text-[13px] text-content/60">
+              <span className="min-w-0 flex-1">{description}</span>
+              {onOpen ? (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    dismiss();
+                    onOpen();
+                  }}
+                >
+                  Open file
+                </button>
+              ) : null}
+              <button type="button" className="btn btn-sm" onClick={() => dismiss(true)}>
+                Hide
+              </button>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2 border-b border-stroke px-2.5 py-1.5 font-sans text-[11px] text-content/50">
+              <span className="min-w-0 flex-1">{description}</span>
+              <button
+                type="button"
+                aria-label="Close preview"
+                className="shrink-0 rounded p-0.5 hover:bg-content/8 hover:text-content"
+                onClick={() => dismiss(true)}
+              >
+                <X className="size-3" />
+              </button>
+            </div>
+          )}
           <FilePreview
             preview={preview}
             status={status}

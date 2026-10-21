@@ -148,7 +148,7 @@ import {
   applyUiScale,
   loadUiScale,
   saveUiScale,
-  UI_SCALE_DEFAULT,
+  defaultUiScale,
   zoomInUiScale,
   zoomOutUiScale,
 } from "../features/settings/model/uiScale";
@@ -11370,8 +11370,8 @@ function Workspace({
           const next = saveUiScale(zoomOutUiScale(loadUiScale()));
           void applyUiScale(next);
         } else {
-          saveUiScale(UI_SCALE_DEFAULT);
-          void applyUiScale(UI_SCALE_DEFAULT);
+          saveUiScale(defaultUiScale());
+          void applyUiScale(defaultUiScale());
         }
         return;
       }
@@ -11651,8 +11651,8 @@ function Workspace({
         void applyUiScale(next);
       }),
       listen("zoom_reset", () => {
-        saveUiScale(UI_SCALE_DEFAULT);
-        void applyUiScale(UI_SCALE_DEFAULT);
+        saveUiScale(defaultUiScale());
+        void applyUiScale(defaultUiScale());
       }),
     ];
     return () => {
@@ -12065,8 +12065,8 @@ function Workspace({
                       void applyUiScale(next);
                     }}
                     onZoomReset={() => {
-                      saveUiScale(UI_SCALE_DEFAULT);
-                      void applyUiScale(UI_SCALE_DEFAULT);
+                      saveUiScale(defaultUiScale());
+                      void applyUiScale(defaultUiScale());
                     }}
                   />
                 ) : null}

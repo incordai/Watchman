@@ -194,6 +194,7 @@ import {
   type SessionFolder,
 } from "../model/sessionFolders";
 import { SessionFolderPicker } from "./SessionFolderPicker";
+import { useInterruptConfirm } from "./useInterruptConfirm";
 import type { LastTurnRecall } from "../model/editLastTurn";
 
 type Props = {
@@ -2696,6 +2697,7 @@ export function ComposerAction({
   onSend: () => void;
   onStop: () => void;
 }) {
+  const interrupt = useInterruptConfirm();
   if (disabled) {
     return (
       <button
@@ -2721,15 +2723,18 @@ export function ComposerAction({
         <ArrowUp className="size-3.5" strokeWidth={2.25} />
       </button>
     ) : (
-      <button
-        type="button"
-        title="Stop"
-        aria-label="Stop"
-        onClick={onStop}
-        className="grid size-6.5 place-items-center rounded-md bg-white text-black hover:bg-white/90"
-      >
-        <Square className="size-2.5 fill-current" strokeWidth={0} />
-      </button>
+      <>
+        <button
+          type="button"
+          title="Stop"
+          aria-label="Stop"
+          onClick={() => interrupt.ask("stop", onStop)}
+          className="grid size-6.5 place-items-center rounded-md bg-white text-black hover:bg-white/90"
+        >
+          <Square className="size-2.5 fill-current" strokeWidth={0} />
+        </button>
+        {interrupt.dialog}
+      </>
     );
   }
 

@@ -146,7 +146,7 @@ import {
   loadUiScale,
   saveUiScale,
   subscribeUiScale,
-  UI_SCALE_DEFAULT,
+  defaultUiScale,
   UI_SCALE_PERCENTS,
 } from "../model/uiScale";
 import {
@@ -2169,7 +2169,7 @@ function useAppearanceSettings(
     onChatBackgroundScope(CHAT_BACKGROUND_SCOPE_DEFAULT);
     onNewThreadBackgroundEffect(NEW_THREAD_BACKGROUND_EFFECT_DEFAULT);
     if (chatBackgroundPath) void onClearChatBackground();
-    onUiScale(Math.round(UI_SCALE_DEFAULT * 100));
+    onUiScale(Math.round(defaultUiScale() * 100));
     onCollapsedProjectRailMode(COLLAPSED_PROJECT_RAIL_MODE_DEFAULT);
     saveBackgroundDots(BACKGROUND_DOTS_DEFAULT);
   }, [

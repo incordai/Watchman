@@ -12,6 +12,11 @@ vi.mock("../../voice/ui/VoiceButton", () => ({
   VoiceButton: ({ onSend }: { onSend?: () => void }) =>
     createElement("button", { type: "button", "aria-label": "Voice send", onClick: () => onSend?.() }),
 }));
+let phone = false;
+vi.mock("../../../app/mobile/phoneLayout", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../app/mobile/phoneLayout")>()),
+  isPhoneMode: () => phone,
+}));
 vi.mock("../../source-control/hooks/useProjectBranches", () => ({
   useProjectBranchesState: () => ({
     branches: {
@@ -63,6 +68,65 @@ describe("ComposerAction", () => {
     const typed = renderAction(true, true, false);
     expect(typed).toContain('aria-label="Stop"');
     expect(typed).not.toContain('aria-label="Send"');
+  });
+});
+
+describe("ComposerAction Stop on a phone", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    phone = false;
+    vi.unstubAllGlobals();
+  });
+
+  const button = (name: string) =>
+    [...document.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.getAttribute("aria-label") === name || b.textContent?.trim() === name,
+    );
+
+  function stopWith(onStop: () => void) {
+    act(() =>
+      root.render(
+        createElement(ComposerAction, { busy: true, hasValue: false, onSend: vi.fn(), onStop }),
+      ),
+    );
+    act(() => button("Stop")!.click());
+  }
+
+  it("asks first, and stops only when the owner says Stop", () => {
+    phone = true;
+    const onStop = vi.fn();
+    stopWith(onStop);
+    expect(onStop).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("Stop the agent?");
+
+    act(() => button("Cancel")!.click());
+    expect(onStop).not.toHaveBeenCalled();
+    expect(document.body.textContent).not.toContain("Stop the agent?");
+
+    act(() => button("Stop")!.click());
+    const confirm = [...document.querySelectorAll<HTMLButtonElement>("button")].filter(
+      (b) => b.textContent?.trim() === "Stop",
+    );
+    act(() => confirm.at(-1)!.click());
+    expect(onStop).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops at once on the desktop", () => {
+    const onStop = vi.fn();
+    stopWith(onStop);
+    expect(onStop).toHaveBeenCalledTimes(1);
+    expect(document.body.textContent).not.toContain("Stop the agent?");
   });
 });
 

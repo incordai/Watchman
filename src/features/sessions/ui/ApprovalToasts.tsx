@@ -15,6 +15,7 @@ import {
   type Session,
 } from "../model/session";
 import { HarnessIcon } from "./HarnessIcon";
+import { useInterruptConfirm } from "./useInterruptConfirm";
 
 type Notice = PendingApprovalNotice & { session: Session };
 
@@ -116,6 +117,7 @@ function ApprovalToastCard({
   const title = sessionDisplayTitle(session.title, session.harness);
   const harness = HARNESS_TITLE[session.harness];
   const detail = notice.block?.tool?.detail?.trim();
+  const interrupt = useInterruptConfirm();
 
   return (
     <article
@@ -166,12 +168,13 @@ function ApprovalToastCard({
           <button
             type="button"
             className={SECONDARY}
-            onClick={() => onApproval(session.id, requestId, "deny")}
+            onClick={() => interrupt.ask("deny", () => onApproval(session.id, requestId, "deny"))}
           >
             Deny
           </button>
         </div>
       )}
+      {interrupt.dialog}
     </article>
   );
 }

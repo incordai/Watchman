@@ -229,3 +229,58 @@ describe("tool diff popovers", () => {
     },
   );
 });
+
+describe("tool diff on a phone", () => {
+  function renderPhone() {
+    const onOpen = vi.fn();
+    act(() =>
+      root.render(
+        createElement(ToolDiffPreview, {
+          preview,
+          label: "notes.md",
+          status: "accepted",
+          onOpen,
+          phone: true,
+          children: "notes.md",
+        }),
+      ),
+    );
+    return { trigger: container.querySelector("button")!, onOpen };
+  }
+  const named = (text: string) =>
+    [...dialog()!.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === text);
+
+  it("shows the edit on a tap, keeps it through a touch elsewhere, and hides it on Hide or a second tap", () => {
+    const { trigger, onOpen } = renderPhone();
+    expect(trigger.textContent).toContain("Show");
+    act(() => trigger.focus());
+    expect(dialog()).toBeNull();
+
+    act(() => trigger.click());
+    expect(dialog()?.textContent).toContain("after");
+    expect(trigger.textContent).toContain("Hide");
+    expect(onOpen).not.toHaveBeenCalled();
+
+    // A scroll begins with a touch outside the edit; it used to close it.
+    act(() => document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })));
+    advance(1000);
+    expect(dialog()).not.toBeNull();
+
+    act(() => named("Hide")!.click());
+    expect(dialog()).toBeNull();
+    expect(trigger.textContent).toContain("Show");
+
+    act(() => trigger.click());
+    expect(dialog()).not.toBeNull();
+    act(() => trigger.click());
+    expect(dialog()).toBeNull();
+  });
+
+  it("opens the file only from its own button", () => {
+    const { trigger, onOpen } = renderPhone();
+    act(() => trigger.click());
+    act(() => named("Open file")!.click());
+    expect(onOpen).toHaveBeenCalledOnce();
+    expect(dialog()).toBeNull();
+  });
+});
