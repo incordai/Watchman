@@ -22,6 +22,34 @@ afterEach(() => vi.unstubAllGlobals());
 
 const model = () => import("./minibar");
 
+describe("the bar's word beside its name", () => {
+  const voice = (state: "idle" | "thinking" | "running" | "writing", status: string) => ({ state, status, muted: false, speaking: state === "running" });
+  const none = { working: 0, doing: "" };
+
+  it("says what voice mode is doing while it works, never idle", async () => {
+    const { barLabel } = await model();
+    expect(barLabel(none, voice("thinking", "Thinking"))).toBe("Thinking");
+    expect(barLabel(none, voice("running", "Speaking — tap to interrupt"))).toBe("Speaking");
+    expect(barLabel(none, voice("writing", "Writing what you said"))).toBe("Writing what you said");
+    expect(barLabel({ working: 1, doing: "Editing" }, voice("thinking", "Thinking"))).toBe("Thinking");
+  });
+
+  it("says what the busy session is doing, or how many are busy", async () => {
+    const { barLabel } = await model();
+    expect(barLabel({ working: 1, doing: "Typing" }, null)).toBe("Typing");
+    expect(barLabel({ working: 1, doing: "Typing" }, voice("idle", "Listening"))).toBe("Typing");
+    expect(barLabel({ working: 1, doing: "" }, null)).toBe("Working");
+    expect(barLabel({ working: 3, doing: "" }, null)).toBe("3 working");
+  });
+
+  it("is idle only when nothing is going on, and listening while voice mode waits", async () => {
+    const { barLabel } = await model();
+    expect(barLabel(none, null)).toBe("Idle");
+    expect(barLabel(none, voice("idle", "Listening"))).toBe("Listening");
+    expect(barLabel(none, voice("idle", "Muted"))).toBe("Muted");
+  });
+});
+
 describe("the floating bar", () => {
   it("is on by default and remembers being turned off", async () => {
     const { loadMinimizeToBar, saveMinimizeToBar } = await model();

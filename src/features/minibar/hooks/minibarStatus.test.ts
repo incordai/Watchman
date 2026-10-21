@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { newSession, type Session } from "../../sessions/model/session";
+import { newSession, type Block, type Session } from "../../sessions/model/session";
 import type { UserQuestion } from "../../sessions/model/userQuestion";
 import { applyBarAnswer, barAsks, minibarStatus } from "./useMinimizeToBar";
 
@@ -31,6 +31,33 @@ describe("the floating bar's status", () => {
   it("counts the sessions with a turn running", () => {
     expect(minibarStatus([session({ busy: true }), session({ busy: true }), session()]).working).toBe(2);
     expect(minibarStatus([session()]).working).toBe(0);
+  });
+
+  it("says what the one busy session is doing, from its latest step", () => {
+    const asked = { id: "u", role: "user" as const, text: "Fix the build" };
+    const busy = (...blocks: Block[]) => session({ busy: true, blocks: [asked, ...blocks] });
+    const tool = (kind: string, status: string): Block => ({ id: `t-${kind}`, role: "tool", text: "x", tool: { kind, title: "x", status } });
+
+    expect(minibarStatus([busy()]).doing).toBe("Thinking");
+    expect(minibarStatus([busy({ id: "r", role: "reasoning", text: "The import is wrong" })]).doing).toBe("Thinking");
+    expect(minibarStatus([busy({ id: "a", role: "assistant", text: "The build fails because", streaming: true })]).doing).toBe("Typing");
+    expect(minibarStatus([busy(tool("execute", "in_progress"))]).doing).toBe("Running a command");
+    expect(minibarStatus([busy(tool("edit", "in_progress"))]).doing).toBe("Editing");
+    expect(minibarStatus([busy(tool("read", "in_progress"))]).doing).toBe("Reading");
+    // A step done and nothing new yet: working out the next one.
+    expect(minibarStatus([busy(tool("execute", "completed"))]).doing).toBe("Thinking");
+    expect(minibarStatus([busy({ ...tool("execute", "pending"), approval: { requestId: 3 } })]).doing).toBe("Waiting for you");
+  });
+
+  it("reads only the running turn, and says nothing for several busy sessions or none", () => {
+    const earlier: Block[] = [
+      { id: "u0", role: "user", text: "Earlier" },
+      { id: "a0", role: "assistant", text: "Done before" },
+      { id: "u1", role: "user", text: "Now this" },
+    ];
+    expect(minibarStatus([session({ busy: true, blocks: earlier })]).doing).toBe("Thinking");
+    expect(minibarStatus([session({ busy: true }), session({ busy: true })]).doing).toBe("");
+    expect(minibarStatus([session()]).doing).toBe("");
   });
 
   it("raises its dot while an approval or a question waits on the owner, and lowers it once answered", () => {

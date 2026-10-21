@@ -7,6 +7,7 @@ import {
   MINIBAR_HELLO_EVENT,
   MINIBAR_STATUS_EVENT,
   MINIBAR_VOICE_EVENT,
+  barLabel,
   fitBar,
   restoreFromBar,
   saveBarPosition,
@@ -21,12 +22,13 @@ const POPUP_WIDTH = 380;
 /** Without popups: as narrow as the bar goes (minibar.rs keeps it to the pill's own width). */
 const PILL_WIDTH = 0;
 
-const IDLE: MinibarStatus = { working: 0, attention: false, asks: [], cards: [], replies: [] };
+const IDLE: MinibarStatus = { working: 0, doing: "", attention: false, asks: [], cards: [], replies: [] };
 
 /**
  * The floating bar Watchman minimizes to (`minibar.html`, opened by
  * src-tauri/src/minibar.rs): Incord's turbine (turning while agents work),
- * the name, how many sessions are working and a dot when one waits on the
+ * the name, what is going on (`barLabel`: voice mode's state, what the busy
+ * session is doing, or how many are working) and a dot when one waits on the
  * owner. The grip drags it (its place is kept for next time); anywhere else
  * brings Watchman back. Above it pop up what waits on the owner, answered in
  * place (BarPopups.tsx); while voice mode is on its blob floats on the bar's
@@ -86,7 +88,8 @@ export function MiniBar() {
   }, [hasPopups]);
 
   const add = (id: string) => (prev: ReadonlySet<string>) => new Set(prev).add(id);
-  const label = status.working > 0 ? `${status.working} working` : "idle";
+  const label = barLabel(status, voice);
+  const busy = status.working > 0 || (voice != null && voice.state !== "idle");
   return (
     <div ref={content} className="fixed inset-x-0 bottom-0 flex flex-col items-center gap-2 p-1">
       {hasPopups ? (
@@ -116,10 +119,10 @@ export function MiniBar() {
           aria-label={`Open Watchman, ${label}${status.attention ? ", something needs you" : ""}`}
           className="flex h-full min-w-0 flex-1 items-center gap-2 text-left"
         >
-          {/* Always turning: slowly at rest, faster while agents work. */}
+          {/* Always turning: slowly at rest, faster while agents or voice mode work. */}
           <IncordMark
             className={`size-[22px] shrink-0 animate-spin motion-reduce:animate-none ${
-              status.working > 0 ? "[animation-duration:1.4s]" : "[animation-duration:6s]"
+              busy ? "[animation-duration:1.4s]" : "[animation-duration:6s]"
             }`}
           />
           <span className="text-[14px] font-semibold tracking-tight">Watchman</span>

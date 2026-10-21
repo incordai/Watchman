@@ -68,6 +68,8 @@ export type BarReply = { id: string; title: string; body: string };
 export type MinibarStatus = {
   /** Sessions with a turn running. */
   working: number;
+  /** What the busy session is doing now ("Thinking", "Editing"…), when one is; "" otherwise. */
+  doing: string;
   /** A question or an approval is waiting on the owner. */
   attention: boolean;
   /** What pops up above the bar: the sessions' asks, Incord's cards and the proxy's replies. */
@@ -82,6 +84,20 @@ export type MinibarAnswer =
   /** A card the bar answered with the engine itself: the workspace drops it and reloads. */
   | { kind: "card-done"; token: string }
   | { kind: "reply-dismissed"; id: string };
+
+/**
+ * The bar's word beside its name: voice mode at work (listening aside) says
+ * what it is doing, then the busy session what it is doing, several busy ones
+ * how many; voice mode at rest says it is listening; nothing at all, idle.
+ */
+export function barLabel(status: Pick<MinibarStatus, "working" | "doing">, voice: BarVoice | null): string {
+  // "Speaking — tap to interrupt": the blob itself says the rest.
+  const said = voice?.status.split(" — ")[0]?.trim() ?? "";
+  if (voice && voice.state !== "idle" && said) return said;
+  if (status.working === 1) return status.doing || "Working";
+  if (status.working > 1) return `${status.working} working`;
+  return said || "Idle";
+}
 
 /** On by default where it is built (Windows); elsewhere a minimized window behaves as the system does. */
 export function loadMinimizeToBar(): boolean {

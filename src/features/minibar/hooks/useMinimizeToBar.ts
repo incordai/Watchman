@@ -5,6 +5,16 @@ import { isWebClient } from "../../../platform/web/mode";
 import type { ApprovalDecision } from "../../../integrations/harness/core/types";
 import { pendingInputNotifications } from "../../notifications/model/notifications";
 import { HARNESS_TITLE, sessionDisplayTitle, type Session } from "../../sessions/model/session";
+import {
+  isHiddenTool,
+  isProseBlock,
+  isThinkingBlock,
+  isToolBlock,
+  needsApproval,
+  toolCallState,
+  toolCategory,
+  type ActivityWorkKind,
+} from "../../sessions/model/transcriptActivity";
 import { buildQuestionReply, isOtherOption, type UserQuestionReply } from "../../sessions/model/userQuestion";
 import { applyBarCardAnswer, barCards, subscribeBarCards } from "../model/barCards";
 import {
@@ -53,11 +63,45 @@ export function barAsks(sessions: readonly Session[]): BarAsk[] {
   });
 }
 
-/** The bar's status from the sessions: how many are working, and what waits on the owner. */
+/** A running tool, in the bar's words, by the kind of work it is. */
+const TOOL_DOING: Record<ActivityWorkKind, string> = {
+  edit: "Editing",
+  run: "Running a command",
+  research: "Reading",
+  agent: "Running an agent",
+  other: "Working",
+};
+
+/**
+ * What a session's running turn is doing now, from its latest step: waiting
+ * on the owner, a tool still running, typing its reply, or thinking (also
+ * between steps, and before the first one arrives).
+ */
+export function sessionDoing(session: Session): string {
+  if (session.pendingQuestion) return "Waiting for you";
+  // The running turn: everything after the owner's last message.
+  let start = session.blocks.length;
+  while (start > 0 && session.blocks[start - 1]!.role !== "user") start--;
+  const turn = session.blocks.slice(start);
+  if (turn.some(needsApproval)) return "Waiting for you";
+  for (let i = turn.length - 1; i >= 0; i--) {
+    const block = turn[i]!;
+    if (isToolBlock(block) && !isHiddenTool(block)) {
+      return toolCallState(block) === "pending" ? TOOL_DOING[toolCategory(block)] : "Thinking";
+    }
+    if (isProseBlock(block)) return "Typing";
+    if (isThinkingBlock(block)) return "Thinking";
+  }
+  return "Thinking";
+}
+
+/** The bar's status from the sessions: how many are working and on what, and what waits on the owner. */
 export function minibarStatus(sessions: readonly Session[]): Omit<MinibarStatus, "cards" | "replies"> {
   const asks = barAsks(sessions);
+  const busy = sessions.filter((session) => session.busy);
   return {
-    working: sessions.filter((session) => session.busy).length,
+    working: busy.length,
+    doing: busy.length === 1 ? sessionDoing(busy[0]!) : "",
     attention: asks.length > 0,
     asks,
   };
