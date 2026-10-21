@@ -10,6 +10,8 @@ const engine = vi.hoisted(() => ({
   runs: 0,
   /** What a run leaves in the engine's status. */
   ranStatus: null as unknown,
+  /** The engine's reason for not running now, when it refuses. */
+  refusal: null as string | null,
 }));
 
 vi.mock("../../../memory/model/backgroundAgents", async (importOriginal) => {
@@ -24,8 +26,10 @@ vi.mock("../../../memory/model/backgroundAgents", async (importOriginal) => {
       return actual.parseJobs({ settings: body });
     },
     runJobsNow: async () => {
+      if (engine.refusal) return { started: false as const, reason: engine.refusal };
       engine.runs += 1;
       engine.body = { ...(engine.body as object), status: engine.ranStatus };
+      return { started: true as const };
     },
     // The real wait, reading the engine above, without the clock.
     awaitJobsRun: (before: number | null) => actual.awaitJobsRun(before, read, async () => undefined),
@@ -45,6 +49,7 @@ beforeEach(() => {
   engine.saved = [];
   engine.runs = 0;
   engine.ranStatus = null;
+  engine.refusal = null;
 });
 
 afterEach(() => {
@@ -121,6 +126,17 @@ it("runs the job now and says what the run did", async () => {
   expect(container.textContent).toContain("Ran: 30 titled.");
   expect(container.textContent).toContain("5,522 titled");
   expect(runButton()?.textContent).toBe("Run now");
+});
+
+it("says at once why the engine will not run now, and waits on nothing", async () => {
+  await open({ settings: { ...settings, max_calls_per_hour: 30 }, env_locks: {}, status: status(1_000, 5_492) });
+  engine.refusal = "This hour's 30 model calls are used — it can run again in 42 min, or raise Model calls per hour";
+  await act(async () => runButton()!.click());
+
+  expect(engine.runs).toBe(0);
+  expect(container.textContent).toContain("it can run again in 42 min");
+  expect(runButton()?.textContent).toBe("Run now");
+  expect(runButton()?.disabled).toBe(false);
 });
 
 it("does not run while the job is off", async () => {

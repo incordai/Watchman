@@ -236,8 +236,13 @@ export function BackgroundJobsPanel({
     setRunning(true);
     setMessage(null);
     try {
-      await runJobsNow();
+      const answer = await runJobsNow();
       clearError("jobs:run");
+      if (!answer.started) {
+        // Not an error: the engine says why it will not run now (the hour's calls spent, say).
+        if (mounted.current) setMessage(answer.reason);
+        return;
+      }
       const after = await awaitJobsRun(before);
       if (!mounted.current) return;
       if (!after) {

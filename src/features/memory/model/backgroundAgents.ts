@@ -150,14 +150,29 @@ export function jobsBody(settings: JobsSettings): Record<string, unknown> {
 export const fetchJobs = async () => parseJobs(await engineJson(ENGINE_API.settings.jobs));
 export const saveJobs = async (settings: JobsSettings) =>
   parseJobs(await engineJson(ENGINE_API.settings.jobs, { json: jobsBody(settings) }));
+/** What `runJobsNow` got: a run started, or the engine's reason it will not start one now. */
+export type RunNowAnswer = { started: true } | { started: false; reason: string };
+
+/** The engine's refusals of a run (off, already running, the hour's calls spent), and their reason. */
+const RUN_REFUSED = /^memory engine answered (?:409|429): (.+)$/s;
+
 /**
  * Runs the title job now (`POST /v1/memory/settings/jobs/run`). It only starts
  * the run: what it did shows in the status `fetchJobs` reads once it is done.
- * Refused, with the engine's reason, while the jobs are off or already running.
+ * The engine refuses, with its reason, while the jobs are off, a run is
+ * already going or the hour's model calls are spent; anything else throws.
  */
-export const runJobsNow = async () => {
-  await engineJson(ENGINE_API.settings.jobsRun, { json: {} });
-};
+export async function runJobsNow(): Promise<RunNowAnswer> {
+  try {
+    await engineJson(ENGINE_API.settings.jobsRun, { json: {} });
+    return { started: true };
+  } catch (error) {
+    const refused = error instanceof Error ? RUN_REFUSED.exec(error.message) : null;
+    if (!refused) throw error;
+    const reason = refused[1]!.trim();
+    return { started: false, reason: reason.charAt(0).toUpperCase() + reason.slice(1) };
+  }
+}
 
 /** How often, and how long, `awaitJobsRun` looks; a run of 30 titles on the engine's own model took under 3 minutes. */
 const RUN_POLL_MS = 4_000;
