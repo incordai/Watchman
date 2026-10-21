@@ -32,7 +32,7 @@ vi.mock("../../../memory/model/backgroundAgents", async (importOriginal) => {
       return { started: true as const };
     },
     // The real wait, reading the engine above, without the clock.
-    awaitJobsRun: (before: number | null) => actual.awaitJobsRun(before, read, async () => undefined),
+    awaitJobsRun: (stillWanted: () => boolean) => actual.awaitJobsRun(stillWanted, read, async () => undefined),
   };
 });
 

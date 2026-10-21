@@ -243,21 +243,21 @@ export function BackgroundJobsPanel({
         if (mounted.current) setMessage(answer.reason);
         return;
       }
-      const after = await awaitJobsRun(before);
-      if (!mounted.current) return;
-      if (!after) {
-        setMessage("Still running. The result shows here when it ends.");
-      } else {
-        setStatus(after);
-        const titled = after.titledTotal !== null && titledBefore !== null ? after.titledTotal - titledBefore : null;
-        setMessage(
-          after.state === "failing" && after.lastFailMs === after.lastRunMs
+      // Until the engine says the run has ended, however long it takes.
+      const after = await awaitJobsRun(() => mounted.current);
+      if (!after || !mounted.current) return;
+      setStatus(after);
+      const recorded = after.lastRunMs !== null && after.lastRunMs > (before ?? 0);
+      const titled = after.titledTotal !== null && titledBefore !== null ? after.titledTotal - titledBefore : null;
+      setMessage(
+        !recorded
+          ? "The run ended without calling the model."
+          : after.state === "failing" && after.lastFailMs === after.lastRunMs
             ? "The run failed. See Last failure."
             : titled !== null
               ? `Ran: ${titled.toLocaleString()} titled.`
               : "Ran.",
-        );
-      }
+      );
     } catch (reason) {
       reportError("jobs:run", "Couldn't run background jobs", reasonText(reason));
     } finally {

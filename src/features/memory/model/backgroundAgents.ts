@@ -55,6 +55,8 @@ export interface JobsStatus {
   lastError: string;
   titledTotal: number | null;
   pending: number | null;
+  /** A run is asked for or going now. */
+  running: boolean;
 }
 
 export interface JobsState {
@@ -93,6 +95,7 @@ function parseJobsStatus(value: unknown): JobsStatus | null {
     lastError: str(s.last_error),
     titledTotal: optNum(s.titled_total),
     pending: optNum(s.pending),
+    running: s.running === true,
   };
 }
 
@@ -174,25 +177,26 @@ export async function runJobsNow(): Promise<RunNowAnswer> {
   }
 }
 
-/** How often, and how long, `awaitJobsRun` looks; a run of 30 titles on the engine's own model took under 3 minutes. */
-const RUN_POLL_MS = 4_000;
-const RUN_WAIT_MS = 10 * 60_000;
+/** How often the panel asks the engine whether the run has ended: the screen's refresh, not a time the job keeps. */
+const REFRESH_MS = 3_000;
 
 /**
- * After `runJobsNow`: the job's status once a run newer than `before` (the
- * `lastRunMs` read before asking) is recorded, or null if none lands in time.
- * A read that fails is retried at the next look.
+ * After `runJobsNow`: the job's status once the engine says the run has ended
+ * (`running` false), however long it takes — no time limit of its own. A read
+ * that fails (the engine restarting) is asked again. Null only when
+ * `stillWanted` turns false: the panel closed.
  */
 export async function awaitJobsRun(
-  before: number | null,
+  stillWanted: () => boolean,
   read: () => Promise<JobsState> = fetchJobs,
   wait: (ms: number) => Promise<void> = (ms) => new Promise((done) => setTimeout(done, ms)),
-  { everyMs = RUN_POLL_MS, timeoutMs = RUN_WAIT_MS } = {},
 ): Promise<JobsStatus | null> {
-  for (let waited = 0; waited < timeoutMs; waited += everyMs) {
-    await wait(everyMs);
+  while (stillWanted()) {
+    await wait(REFRESH_MS);
+    // Closed while waiting: ask the engine nothing more.
+    if (!stillWanted()) break;
     const status = await read().then((state) => state.status, () => null);
-    if (status?.lastRunMs != null && status.lastRunMs > (before ?? 0)) return status;
+    if (status && !status.running) return status;
   }
   return null;
 }

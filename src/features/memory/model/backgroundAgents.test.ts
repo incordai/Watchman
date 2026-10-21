@@ -114,6 +114,7 @@ describe("background jobs settings", () => {
       lastError: "claude exited 1",
       titledTotal: 42,
       pending: 7,
+      running: false,
     });
     expect(parseJobs({ ...jobsResponse, status: { state: "dreaming" } }).status?.state).toBe("unknown");
   });
@@ -180,29 +181,37 @@ describe("switching the auditor for one project", () => {
 });
 
 describe("waiting for a run asked for now", () => {
-  const ran = (lastRunMs: number | null) => parseJobs({ ...jobsResponse, status: { state: "ok", last_run_ms: lastRunMs } });
+  const job = (lastRunMs: number, running: boolean) =>
+    parseJobs({ ...jobsResponse, status: { state: "ok", last_run_ms: lastRunMs, running } });
   const instant = async () => undefined;
+  const always = () => true;
 
-  it("answers once a run newer than the ask is recorded, past a read that failed", async () => {
-    const reads = [ran(1_000), Promise.reject(new Error("engine restarting")), ran(2_000)];
+  it("waits as long as the engine says the run is going, past a read that failed", async () => {
+    const reads = [job(1_000, true), Promise.reject(new Error("engine restarting")), job(1_000, true), job(2_000, false)];
     let n = 0;
     const read = () => Promise.resolve(reads[n++]!);
-    const status = await awaitJobsRun(1_000, read, instant, { everyMs: 1, timeoutMs: 10 });
+    const status = await awaitJobsRun(always, read, instant);
     expect(status?.lastRunMs).toBe(2_000);
-    expect(n).toBe(3);
+    expect(status?.running).toBe(false);
+    expect(n).toBe(4);
   });
 
-  it("gives up when no run lands in time", async () => {
+  it("has no time limit of its own: it stops only when the panel no longer wants it", async () => {
     let n = 0;
     const read = async () => {
       n += 1;
-      return ran(1_000);
+      return job(1_000, true);
     };
-    expect(await awaitJobsRun(1_000, read, instant, { everyMs: 2, timeoutMs: 10 })).toBeNull();
-    expect(n).toBe(5);
+    let open = true;
+    const waiting = awaitJobsRun(() => open, read, async () => {
+      if (n === 50) open = false;
+    });
+    expect(await waiting).toBeNull();
+    expect(n).toBe(50);
   });
 
-  it("counts any run as new when none was recorded before", async () => {
-    expect((await awaitJobsRun(null, async () => ran(5), instant, { everyMs: 1, timeoutMs: 5 }))?.lastRunMs).toBe(5);
+  it("reads running from the engine, and an engine that does not say as not running", () => {
+    expect(job(1, true).status?.running).toBe(true);
+    expect(parseJobs({ ...jobsResponse, status: { state: "ok" } }).status?.running).toBe(false);
   });
 });
