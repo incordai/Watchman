@@ -150,6 +150,37 @@ export function jobsBody(settings: JobsSettings): Record<string, unknown> {
 export const fetchJobs = async () => parseJobs(await engineJson(ENGINE_API.settings.jobs));
 export const saveJobs = async (settings: JobsSettings) =>
   parseJobs(await engineJson(ENGINE_API.settings.jobs, { json: jobsBody(settings) }));
+/**
+ * Runs the title job now (`POST /v1/memory/settings/jobs/run`). It only starts
+ * the run: what it did shows in the status `fetchJobs` reads once it is done.
+ * Refused, with the engine's reason, while the jobs are off or already running.
+ */
+export const runJobsNow = async () => {
+  await engineJson(ENGINE_API.settings.jobsRun, { json: {} });
+};
+
+/** How often, and how long, `awaitJobsRun` looks; a run of 30 titles on the engine's own model took under 3 minutes. */
+const RUN_POLL_MS = 4_000;
+const RUN_WAIT_MS = 10 * 60_000;
+
+/**
+ * After `runJobsNow`: the job's status once a run newer than `before` (the
+ * `lastRunMs` read before asking) is recorded, or null if none lands in time.
+ * A read that fails is retried at the next look.
+ */
+export async function awaitJobsRun(
+  before: number | null,
+  read: () => Promise<JobsState> = fetchJobs,
+  wait: (ms: number) => Promise<void> = (ms) => new Promise((done) => setTimeout(done, ms)),
+  { everyMs = RUN_POLL_MS, timeoutMs = RUN_WAIT_MS } = {},
+): Promise<JobsStatus | null> {
+  for (let waited = 0; waited < timeoutMs; waited += everyMs) {
+    await wait(everyMs);
+    const status = await read().then((state) => state.status, () => null);
+    if (status?.lastRunMs != null && status.lastRunMs > (before ?? 0)) return status;
+  }
+  return null;
+}
 
 /* ── Code auditor ─────────────────────────────────────────────────────────── */
 

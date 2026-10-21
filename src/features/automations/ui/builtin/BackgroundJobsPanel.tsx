@@ -1,11 +1,13 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { LoaderCircle } from "../../../../shared/ui/icons";
 import type { HarnessId } from "../../../sessions/model/session";
 import { Switch } from "../../../memory/ui/Switch";
 import {
+  awaitJobsRun,
   fetchJobs,
   jobsOn,
   parseJobs,
+  runJobsNow,
   saveJobs,
   type JobsSettings,
   type JobsStatus,
@@ -49,11 +51,15 @@ const MAX_CALLS_PER_HOUR = 600;
 
 const when = (ms: number | null) => (ms ? new Date(ms).toLocaleString() : "never");
 
-/** What the engine recorded about the job's runs, or nothing from an engine that does not say. */
-function JobsStatusRows({ status }: { status: JobsStatus | null }) {
+/**
+ * What the engine recorded about the job's runs, or nothing from an engine that
+ * does not say; `runNow` heads it.
+ */
+function JobsStatusRows({ status, runNow }: { status: JobsStatus | null; runNow: ReactNode }) {
   if (!status) return null;
   return (
     <Section title="Runs">
+      {runNow}
       <Row label="Last title written" hint={status.state === "never" ? "It has not run yet." : undefined}>
         <span className="text-[12px] text-content/70">{when(status.lastOkMs)}</span>
       </Row>
@@ -108,7 +114,16 @@ export function BackgroundJobsPanel({
   const [status, setStatus] = useState<JobsStatus | null>(null);
   const [unavailable, setUnavailable] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [running, setRunning] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  // A run outlives the panel being closed; its answer then goes nowhere.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (isNew) return;
@@ -213,6 +228,51 @@ export function BackgroundJobsPanel({
     }
   };
 
+  // The engine runs what it has saved, so a run waits for unsaved changes.
+  const runBlocked = !on ? "Switch the job on first." : dirty ? "Save first: a run uses the saved model." : null;
+  const runNow = async () => {
+    const before = status?.lastRunMs ?? null;
+    const titledBefore = status?.titledTotal ?? null;
+    setRunning(true);
+    setMessage(null);
+    try {
+      await runJobsNow();
+      clearError("jobs:run");
+      const after = await awaitJobsRun(before);
+      if (!mounted.current) return;
+      if (!after) {
+        setMessage("Still running. The result shows here when it ends.");
+      } else {
+        setStatus(after);
+        const titled = after.titledTotal !== null && titledBefore !== null ? after.titledTotal - titledBefore : null;
+        setMessage(
+          after.state === "failing" && after.lastFailMs === after.lastRunMs
+            ? "The run failed. See Last failure."
+            : titled !== null
+              ? `Ran: ${titled.toLocaleString()} titled.`
+              : "Ran.",
+        );
+      }
+    } catch (reason) {
+      reportError("jobs:run", "Couldn't run background jobs", reasonText(reason));
+    } finally {
+      if (mounted.current) setRunning(false);
+    }
+  };
+  const runNowRow = isNew ? null : (
+    <Row label="Run now" hint={runBlocked ?? "Instead of waiting for the interval."}>
+      <button
+        type="button"
+        className={ACTION_OUTLINE}
+        disabled={running || runBlocked !== null}
+        onClick={() => void runNow()}
+      >
+        {running ? <LoaderCircle className="size-3.5 animate-spin" /> : null}
+        {running ? "Running…" : "Run now"}
+      </button>
+    </Row>
+  );
+
   const lockedNote = Object.entries(locks)
     .filter(([, locked]) => locked)
     .map(([field]) => field);
@@ -274,7 +334,7 @@ export function BackgroundJobsPanel({
         </div>
       </section>
 
-      <JobsStatusRows status={status} />
+      <JobsStatusRows status={status} runNow={runNowRow} />
 
       <Section title="Pace">
         <Row label="Titles per cycle" hint="Model calls per cycle for titling.">

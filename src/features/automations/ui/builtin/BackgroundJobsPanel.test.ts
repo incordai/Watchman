@@ -4,18 +4,31 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { parseJobs } from "../../../memory/model/backgroundAgents";
 
-const engine = vi.hoisted(() => ({ body: {} as unknown, saved: [] as unknown[] }));
+const engine = vi.hoisted(() => ({
+  body: {} as unknown,
+  saved: [] as unknown[],
+  runs: 0,
+  /** What a run leaves in the engine's status. */
+  ranStatus: null as unknown,
+}));
 
 vi.mock("../../../memory/model/backgroundAgents", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../../memory/model/backgroundAgents")>();
+  const read = async () => actual.parseJobs(engine.body);
   return {
     ...actual,
-    fetchJobs: async () => actual.parseJobs(engine.body),
+    fetchJobs: read,
     saveJobs: async (settings: Parameters<typeof actual.saveJobs>[0]) => {
       const body = actual.jobsBody(settings);
       engine.saved.push(body);
       return actual.parseJobs({ settings: body });
     },
+    runJobsNow: async () => {
+      engine.runs += 1;
+      engine.body = { ...(engine.body as object), status: engine.ranStatus };
+    },
+    // The real wait, reading the engine above, without the clock.
+    awaitJobsRun: (before: number | null) => actual.awaitJobsRun(before, read, async () => undefined),
   };
 });
 
@@ -30,6 +43,8 @@ beforeEach(() => {
   document.body.append(container);
   root = createRoot(container);
   engine.saved = [];
+  engine.runs = 0;
+  engine.ranStatus = null;
 });
 
 afterEach(() => {
@@ -84,6 +99,47 @@ it("shows the engine's hourly call cap and saves a change to it", async () => {
 it("shows the cap read-only when an environment variable pins it", async () => {
   await open({ settings: { ...settings, max_calls_per_hour: 30 }, env_locks: { max_calls_per_hour: true } });
   expect(hourly()?.disabled).toBe(true);
+});
+
+const runButton = () => Array.from(container.querySelectorAll("button")).find((b) => /^(Run now|Running…)$/.test(b.textContent ?? ""));
+const status = (lastRunMs: number, titledTotal: number) => ({
+  state: "ok",
+  last_run_ms: lastRunMs,
+  last_ok_ms: lastRunMs,
+  titled_total: titledTotal,
+  pending: 2250,
+});
+
+it("runs the job now and says what the run did", async () => {
+  await open({ settings: { ...settings, max_calls_per_hour: 30 }, env_locks: {}, status: status(1_000, 5_492) });
+  engine.ranStatus = status(2_000, 5_522);
+  const run = runButton();
+  expect(run?.disabled).toBe(false);
+  await act(async () => run!.click());
+
+  expect(engine.runs).toBe(1);
+  expect(container.textContent).toContain("Ran: 30 titled.");
+  expect(container.textContent).toContain("5,522 titled");
+  expect(runButton()?.textContent).toBe("Run now");
+});
+
+it("does not run while the job is off", async () => {
+  await open({ settings: { ...settings, mode: "off" }, env_locks: {}, status: status(1_000, 0) });
+  expect(runButton()?.disabled).toBe(true);
+  expect(container.textContent).toContain("Switch the job on first.");
+});
+
+it("does not run with unsaved changes: the engine runs what it has saved", async () => {
+  await open({ settings: { ...settings, max_calls_per_hour: 30 }, env_locks: {}, status: status(1_000, 0) });
+  expect(runButton()?.disabled).toBe(false);
+  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+  await act(async () => {
+    setValue.call(hourly(), "12");
+    hourly()!.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(runButton()?.disabled).toBe(true);
+  expect(container.textContent).toContain("Save first");
+  expect(engine.runs).toBe(0);
 });
 
 it("shows no cap for an engine that has none", async () => {

@@ -94,7 +94,8 @@
       { "name": "Lessons with each request", "text": "What is already known about this request" },
       { "name": "Agent edits credited to their session", "text": "Incord edit check on this write" },
       { "name": "Coding sessions moved out of personal", "text": "sessions: a session filed under personal moved to its project" },
-      { "name": "Work topics named after their request", "text": "is what the owner asked for" }
+      { "name": "Work topics named after their request", "text": "is what the owner asked for" },
+      { "name": "Background jobs run now, and on time after a restart", "text": "title job: running now, as asked" }
     ]
   }
 }

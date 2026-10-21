@@ -3,6 +3,7 @@ import {
   auditBody,
   auditOnFor,
   auditPerFolder,
+  awaitJobsRun,
   jobsBody,
   jobsModel,
   jobsOn,
@@ -175,5 +176,33 @@ describe("switching the auditor for one project", () => {
   it("refuses rather than switch every folder on an engine without the switch", () => {
     expect(withFolderAudit(parseAudit(auditResponse).settings, auditResponse.settings.folders[0]!, false)).toBeNull();
     expect(withFolderAudit(perFolder, "D:\\Projects\\elsewhere", false)).toBeNull();
+  });
+});
+
+describe("waiting for a run asked for now", () => {
+  const ran = (lastRunMs: number | null) => parseJobs({ ...jobsResponse, status: { state: "ok", last_run_ms: lastRunMs } });
+  const instant = async () => undefined;
+
+  it("answers once a run newer than the ask is recorded, past a read that failed", async () => {
+    const reads = [ran(1_000), Promise.reject(new Error("engine restarting")), ran(2_000)];
+    let n = 0;
+    const read = () => Promise.resolve(reads[n++]!);
+    const status = await awaitJobsRun(1_000, read, instant, { everyMs: 1, timeoutMs: 10 });
+    expect(status?.lastRunMs).toBe(2_000);
+    expect(n).toBe(3);
+  });
+
+  it("gives up when no run lands in time", async () => {
+    let n = 0;
+    const read = async () => {
+      n += 1;
+      return ran(1_000);
+    };
+    expect(await awaitJobsRun(1_000, read, instant, { everyMs: 2, timeoutMs: 10 })).toBeNull();
+    expect(n).toBe(5);
+  });
+
+  it("counts any run as new when none was recorded before", async () => {
+    expect((await awaitJobsRun(null, async () => ran(5), instant, { everyMs: 1, timeoutMs: 5 }))?.lastRunMs).toBe(5);
   });
 });

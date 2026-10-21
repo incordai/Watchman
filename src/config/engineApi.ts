@@ -205,6 +205,8 @@ export const ENGINE_API = {
   settings: {
     projects: "/v1/memory/settings/projects",
     jobs: "/v1/memory/settings/jobs",
+    /** POST: run the title job now instead of at the end of its wait. */
+    jobsRun: "/v1/memory/settings/jobs/run",
     audit: "/v1/memory/settings/audit",
     embed: "/v1/memory/settings/embed",
   },
