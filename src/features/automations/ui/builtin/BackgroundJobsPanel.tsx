@@ -75,15 +75,20 @@ function JobsStatusRows({ status, runNow }: { status: JobsStatus | null; runNow:
           </span>
         </Row>
       ) : null}
-      {status.state === "failing" || status.lastError ? (
-        <Row label="Last failure" hint={status.lastError || undefined}>
-          <span className={`text-[12px] ${status.state === "failing" ? "text-red-400" : "text-content/55"}`}>
-            {when(status.lastFailMs)}
-          </span>
-        </Row>
-      ) : null}
     </Section>
   );
+}
+
+/**
+ * A failure is a popup while the job is failing, never a box kept on the
+ * page: it goes once a run works again, and one long past is not shown.
+ */
+function noteFailing(status: JobsStatus | null) {
+  if (status?.state === "failing") {
+    reportError("jobs:failing", "Background jobs are failing", status.lastError || "The model did not answer.");
+  } else {
+    clearError("jobs:failing");
+  }
 }
 
 /**
@@ -145,6 +150,7 @@ export function BackgroundJobsPanel({
         };
         setLocks(state.locks);
         setStatus(state.status);
+        noteFailing(state.status);
         setInitial(start);
         setDraft(start);
         clearError("jobs:load");
@@ -213,6 +219,7 @@ export function BackgroundJobsPanel({
       const saved = { ...draft, settings: next.settings };
       setLocks(next.locks);
       setStatus(next.status);
+      noteFailing(next.status);
       setInitial(saved);
       setDraft(saved);
       setMessage(isNew ? "Title job created." : "Saved.");
@@ -247,13 +254,14 @@ export function BackgroundJobsPanel({
       const after = await awaitJobsRun(() => mounted.current);
       if (!after || !mounted.current) return;
       setStatus(after);
+      noteFailing(after);
       const recorded = after.lastRunMs !== null && after.lastRunMs > (before ?? 0);
       const titled = after.titledTotal !== null && titledBefore !== null ? after.titledTotal - titledBefore : null;
       setMessage(
         !recorded
           ? "The run ended without calling the model."
           : after.state === "failing" && after.lastFailMs === after.lastRunMs
-            ? "The run failed. See Last failure."
+            ? "The run failed."
             : titled !== null
               ? `Ran: ${titled.toLocaleString()} titled.`
               : "Ran.",

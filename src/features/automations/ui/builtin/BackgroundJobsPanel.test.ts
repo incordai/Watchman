@@ -3,6 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { parseJobs } from "../../../memory/model/backgroundAgents";
+import { loadErrorNotices, resetErrorNoticesForTests } from "../../../notifications/model/errorNotices";
 
 const engine = vi.hoisted(() => ({
   body: {} as unknown,
@@ -137,6 +138,23 @@ it("says at once why the engine will not run now, and waits on nothing", async (
   expect(container.textContent).toContain("it can run again in 42 min");
   expect(runButton()?.textContent).toBe("Run now");
   expect(runButton()?.disabled).toBe(false);
+});
+
+it("puts a failure in a popup while the job fails, never in a box on the page", async () => {
+  resetErrorNoticesForTests();
+  const old = { ...status(5_000, 10), last_fail_ms: 1_000, last_error: "codex was not run" };
+  await open({ settings: { ...settings, max_calls_per_hour: 30 }, env_locks: {}, status: old });
+  expect(container.textContent).not.toContain("Last failure");
+  expect(container.textContent).not.toContain("codex was not run");
+  expect(loadErrorNotices()).toHaveLength(0);
+
+  act(() => root.unmount());
+  root = createRoot(container);
+  const failing = { ...old, state: "failing", last_fail_ms: 6_000, last_run_ms: 6_000, last_error: "the model did not answer" };
+  await open({ settings: { ...settings, max_calls_per_hour: 30 }, env_locks: {}, status: failing });
+  expect(container.textContent).not.toContain("Last failure");
+  expect(loadErrorNotices().map((n) => n.detail)).toEqual(["the model did not answer"]);
+  resetErrorNoticesForTests();
 });
 
 it("does not run while the job is off", async () => {
