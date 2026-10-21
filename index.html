@@ -110,13 +110,6 @@
         opacity: 0;
       }
 
-      /* Behind the wheel: main.tsx mounts the arcade's attract mode here
-         (`src/app/BootSplashGame.tsx`) once the bundle runs. */
-      #boot-splash-game {
-        position: absolute;
-        inset: 0;
-      }
-
       /* The wheel turns while the app starts, at the Incord dashboard's own
          loader speed (its `spin 1.5s linear infinite`). It turns with reduced
          motion too: it is the only sign the app is loading, and a phone with
@@ -140,7 +133,6 @@
   </head>
   <body>
     <div id="boot-splash" aria-hidden="true">
-      <div id="boot-splash-game"></div>
       <img src="/watchman.png" alt="" />
     </div>
     <div id="root"></div>

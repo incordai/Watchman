@@ -253,21 +253,10 @@ type Props = {
   detached?: { initialGame: string };
   /** Called with the game on show, whenever that changes. */
   onGameShown?: (game: PlayingGame) => void;
-  /**
-   * Set behind the startup screen (`app/BootSplashGame.tsx`): attract mode
-   * only, filling its parent. No controls, no slide dots and no slider, so
-   * nothing takes control (no game is started, resumed or saved), and only
-   * the first board (pac-man) runs: the screen is gone long before a slide
-   * would move on.
-   */
-  backdrop?: boolean;
 };
 
-export function TerminalGridBackground({ sessionId, detached, onGameShown, backdrop = false }: Props) {
+export function TerminalGridBackground({ sessionId, detached, onGameShown }: Props) {
   const isDetached = detached != null;
-  /** Read by the frame loop, which is set up once. */
-  const backdropRef = useRef(backdrop);
-  backdropRef.current = backdrop;
   const rootRef = useRef<HTMLDivElement>(null);
   const canvasRefs = useRef<(HTMLCanvasElement | null)[]>([]);
   const boardsRef = useRef<Board[] | null>(null);
@@ -481,9 +470,8 @@ export function TerminalGridBackground({ sessionId, detached, onGameShown, backd
         const board = boards[i];
         if (!board) continue;
         // A live game only ticks the board you're on; idle keeps neighbours
-        // moving so a slide doesn't reveal a frozen frame. A backdrop never
-        // slides, so it only ticks the board on show.
-        if ((controlled || backdropRef.current) && i !== current) continue;
+        // moving so a slide doesn't reveal a frozen frame.
+        if (controlled && i !== current) continue;
         board.arcade.step(dt);
         paint(board, width, height);
       }
@@ -679,7 +667,7 @@ export function TerminalGridBackground({ sessionId, detached, onGameShown, backd
   }, []);
 
   useEffect(() => {
-    if (isDetached || backdrop || playing || hovered || SLIDES.length < 2) return;
+    if (isDetached || playing || hovered || SLIDES.length < 2) return;
 
     const id = window.setInterval(() => {
       if (document.hidden) return;
@@ -688,7 +676,7 @@ export function TerminalGridBackground({ sessionId, detached, onGameShown, backd
       );
     }, SLIDE_HOLD_MS);
     return () => window.clearInterval(id);
-  }, [isDetached, backdrop, playing, hovered, slide.index]);
+  }, [isDetached, playing, hovered, slide.index]);
 
   useEffect(() => {
     if (!playing) return;
@@ -793,15 +781,12 @@ export function TerminalGridBackground({ sessionId, detached, onGameShown, backd
             `absolute inset-0 z-20 overflow-hidden bg-background-base outline-none ${onCode ? "" : "touch-none select-none"}`
           : isDetached
             ? "group absolute inset-0 overflow-hidden bg-background-base outline-none"
-            : backdrop
-              ? // No background of its own: whatever is behind it (the startup glass) shows through.
-                "absolute inset-0 overflow-hidden"
-              : "group pointer-events-auto absolute inset-x-0 top-0 z-0 h-48"
+            : "group pointer-events-auto absolute inset-x-0 top-0 z-0 h-48"
       }
     >
       <div
         className={
-          playing || isDetached || backdrop
+          playing || isDetached
             ? "absolute inset-0 overflow-hidden"
             : "absolute inset-0 overflow-hidden [mask-image:linear-gradient(to_bottom,#000_65%,transparent_100%)]"
         }
@@ -832,7 +817,7 @@ export function TerminalGridBackground({ sessionId, detached, onGameShown, backd
         </div>
       </div>
 
-      {(playing && onCode) || backdrop ? null : playing ? (
+      {playing && onCode ? null : playing ? (
         <>
         {/* One line at every width, a narrow pane or a phone alike: the score on the left,
             the difficulty, the settings menu and the actions on the right. */}
