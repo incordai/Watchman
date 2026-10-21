@@ -67,7 +67,7 @@ it("folds the menu to one row of icons, keeps it folded on the next launch, and 
   const folded = names(line);
   expect(folded).toEqual(names(rows!));
   expect(folded[0]).toMatch(/^Search/);
-  expect(host.textContent).toContain("Incord");
+  expect(host.querySelector('svg[role="img"][aria-label="Incord"]')).not.toBeNull();
   // Each shrinks with the rail, and carries its name to slide out on hover.
   for (const b of line.querySelectorAll("button")) {
     expect(b.className).toContain("min-w-0");

@@ -944,6 +944,29 @@ html.theme-light .watchman-sparkles {
   }
 }
 
+/* The light running along the Incord wordmark's centre line (shared/ui/IncordLogo.tsx),
+   in the wordmark's own units: in from the left tick, out past the right, then a rest. */
+.incord-wordmark-beam {
+  animation: incord-wordmark-beam 3.2s cubic-bezier(0.45, 0, 0.25, 1) infinite;
+}
+
+@keyframes incord-wordmark-beam {
+  0% {
+    transform: translateX(-180px);
+  }
+  70%,
+  100% {
+    transform: translateX(724px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .incord-wordmark-beam {
+    animation: none;
+    opacity: 0;
+  }
+}
+
 /*
  * Plan and Orchestrator turns share the /operator bloom and upward exit.
  * Numbered plan marks and a small agent network keep their own shapes and
