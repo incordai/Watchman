@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 import { emit, listen } from "@tauri-apps/api/event";
 import { Mic, MicOff, X } from "../../../shared/ui/icons";
 import { voiceColours } from "../../voice/model/voiceMode";
@@ -11,64 +11,117 @@ import {
 } from "../model/minibar";
 
 /** The blob's size on the bar, and how much it grows at full voice (as VoiceMode.tsx's pill). */
-export const BAR_BLOB = 44;
-const LEVEL_GROWTH = 0.22;
+export const BAR_BLOB = 72;
+const LEVEL_GROWTH = 0.18;
+
+/** The wave beside the blob: bars a side, their tallest height and the flat height at silence, in px. */
+const WAVE_BARS = 6;
+const WAVE_MAX = 34;
+const WAVE_MIN = 4;
+/** Each bar's share of the level, centre-out, so the wave peaks next to the blob. */
+const WAVE_SHAPE = [1, 0.82, 0.66, 0.5, 0.36, 0.24] as const;
+/** The least level drawn as voice; below it the wave lies flat. */
+const QUIET = 0.04;
 
 const send = (command: BarVoiceCommand) => void emit(MINIBAR_VOICE_COMMAND_EVENT, command).catch(() => undefined);
 
 /**
+ * The wave's bar heights at `level` (0..1) and time `t` (seconds), nearest the
+ * blob first: each bar follows the voice, trembling at its own pace so the wave
+ * moves like speech rather than as one block. Flat at silence.
+ */
+export function waveHeights(level: number, t: number, still = false): number[] {
+  const voice = level < QUIET ? 0 : Math.min(1, level);
+  return WAVE_SHAPE.slice(0, WAVE_BARS).map((share, i) => {
+    const tremble = still ? 1 : 0.62 + 0.38 * Math.abs(Math.sin(t * (7 + i * 1.7) + i * 1.3));
+    return Math.round(WAVE_MIN + (WAVE_MAX - WAVE_MIN) * voice * share * tremble);
+  });
+}
+
+/** One side of the wave; `side` mirrors it so both sides peak at the blob. */
+function Wave({ side, colour, bars }: { side: "left" | "right"; colour: string; bars: RefObject<(HTMLSpanElement | null)[]> }) {
+  const order = Array.from({ length: WAVE_BARS }, (_, i) => i);
+  return (
+    <div aria-hidden className={`flex items-center gap-[3px] ${side === "left" ? "flex-row-reverse" : ""}`} style={{ height: WAVE_MAX }}>
+      {order.map((i) => (
+        <span
+          key={i}
+          ref={(el) => {
+            bars.current[(side === "left" ? 0 : WAVE_BARS) + i] = el;
+          }}
+          className="w-[3px] rounded-full"
+          style={{ height: WAVE_MIN, background: colour, opacity: 0.9 }}
+        />
+      ))}
+    </div>
+  );
+}
+
+/**
  * Voice mode riding on the floating bar (ui/MiniBar.tsx) while the workspace
  * is minimized. The blob floats ON the bar — resting over its top edge, in no
- * box of its own — swelling with whoever is talking; a tap on it interrupts a
- * reply. Its microphone and end buttons sit inside the bar ([`BarVoiceControls`]).
- * The state and level come from VoiceMode (hooks/useVoiceOnBar.ts), which also
- * carries out the buttons.
+ * box of its own — swelling with whoever is talking, a wave on each side
+ * moving with the voice; a tap on it interrupts a reply. Its microphone and
+ * end buttons sit inside the bar ([`BarVoiceControls`]). The state and level
+ * come from VoiceMode (hooks/useVoiceOnBar.ts), which also carries out the
+ * buttons.
  */
 export function BarVoiceBlob({ voice }: { voice: BarVoiceState }) {
   const swell = useRef<HTMLDivElement | null>(null);
+  const bars = useRef<(HTMLSpanElement | null)[]>([]);
+  const level = useRef(0);
+  const colours = voiceColours(voice.state, voice.muted);
 
-  // Set on the element, not through React, so a level arriving many times a second costs no render.
+  // Set on the elements, not through React, so a level arriving many times a second costs no render.
   useEffect(() => {
     let live = true;
     let stop: (() => void) | null = null;
     void listen<number>(MINIBAR_VOICE_LEVEL_EVENT, ({ payload }) => {
-      const level = Number.isFinite(payload) ? Math.min(1, Math.max(0, payload)) : 0;
-      if (swell.current) swell.current.style.transform = `scale(${(1 + level * LEVEL_GROWTH).toFixed(3)})`;
+      level.current = Number.isFinite(payload) ? Math.min(1, Math.max(0, payload)) : 0;
+      if (swell.current) swell.current.style.transform = `scale(${(1 + level.current * LEVEL_GROWTH).toFixed(3)})`;
     }).then(
       (unlisten) => (live ? (stop = unlisten) : unlisten()),
       () => undefined,
     );
+    const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+    let frame = 0;
+    const draw = (now: number) => {
+      const heights = waveHeights(level.current, now / 1000, still);
+      bars.current.forEach((bar, i) => {
+        if (bar) bar.style.height = `${heights[i % WAVE_BARS]}px`;
+      });
+      frame = requestAnimationFrame(draw);
+    };
+    frame = requestAnimationFrame(draw);
     return () => {
       live = false;
       stop?.();
+      cancelAnimationFrame(frame);
     };
   }, []);
 
+  const colour = `rgb(${colours.ac})`;
   return (
-    <div
-      role="button"
-      tabIndex={-1}
-      aria-label={voice.speaking ? "Interrupt the reply" : voice.status}
-      title={voice.speaking ? "Tap to interrupt" : undefined}
-      onClick={() => voice.speaking && send("interrupt")}
-      data-bar-voice-blob=""
-      className="relative z-10 shrink-0 drop-shadow-lg"
-      style={{ width: BAR_BLOB + 4, height: BAR_BLOB + 4, cursor: voice.speaking ? "pointer" : "default" }}
-    >
-      <div ref={swell} className="h-full w-full transition-transform duration-75 will-change-transform">
-        <WorkBlob
-          state={voice.state}
-          status={voice.status}
-          size={BAR_BLOB}
-          readout={false}
-          colours={voiceColours(voice.state, voice.muted)}
-          steady
-          calm
-        />
+    <div className="relative z-10 flex items-center gap-2">
+      <Wave side="left" colour={colour} bars={bars} />
+      <div
+        role="button"
+        tabIndex={-1}
+        aria-label={voice.speaking ? "Interrupt the reply" : voice.status}
+        title={voice.speaking ? "Tap to interrupt" : undefined}
+        onClick={() => voice.speaking && send("interrupt")}
+        data-bar-voice-blob=""
+        className="relative shrink-0"
+        style={{ width: BAR_BLOB + 4, height: BAR_BLOB + 4, cursor: voice.speaking ? "pointer" : "default" }}
+      >
+        <div ref={swell} className="h-full w-full transition-transform duration-75 will-change-transform">
+          <WorkBlob state={voice.state} status={voice.status} size={BAR_BLOB} readout={false} clip={false} glow={false} colours={colours} steady calm />
+        </div>
+        <span role="status" className="sr-only">
+          {voice.status}
+        </span>
       </div>
-      <span role="status" className="sr-only">
-        {voice.status}
-      </span>
+      <Wave side="right" colour={colour} bars={bars} />
     </div>
   );
 }

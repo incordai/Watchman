@@ -96,9 +96,9 @@ export function MiniBar() {
           onSetAside={(id) => setSetAside(add(id))}
         />
       ) : null}
-      {/* Floating on the bar: it overlaps the pill's top edge (the gap and 12px more). */}
+      {/* Floating on the bar: it rests over the pill's top edge (the gap and 10px more). */}
       {voice ? (
-        <div className="-mb-5 flex justify-center">
+        <div className="-mb-[18px] flex justify-center">
           <BarVoiceBlob voice={voice} />
         </div>
       ) : null}

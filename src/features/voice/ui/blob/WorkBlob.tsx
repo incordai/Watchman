@@ -67,6 +67,7 @@ export function WorkBlob({
   colours,
   steady = false,
   clip = true,
+  glow = true,
 }: {
   state: WorkState;
   /** An agent's own palette, worn while idle (blob.css `.incord-blob-agent`). */
@@ -75,6 +76,8 @@ export function WorkBlob({
   steady?: boolean;
   /** Without a readout, cut the glow at the blob's own box; off to let its holder cut it. */
   clip?: boolean;
+  /** The soft light around the blob; off where it floats over the desktop (the floating bar). */
+  glow?: boolean;
   /** The line under the blob; the caller owns it. */
   status: string;
   size?: number;
@@ -192,7 +195,7 @@ export function WorkBlob({
         } as CSSProperties
       }
     >
-      <div className="incord-blob-aura" />
+      {glow ? <div className="incord-blob-aura" /> : null}
       <div className="incord-blob-body" ref={body}>
         <div className="incord-blob-face" ref={face}>
           <span className="incord-blob-eye incord-blob-eye-l" />
