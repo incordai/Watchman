@@ -7,6 +7,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("@tauri-apps/api/webview", () => ({
   getCurrentWebview: () => ({ onDragDropEvent: async () => () => {} }),
 }));
+// Voice's own send: a stand-in that sends what is in the box, as a spoken phrase ending does.
+vi.mock("../../voice/ui/VoiceButton", () => ({
+  VoiceButton: ({ onSend }: { onSend?: () => void }) =>
+    createElement("button", { type: "button", "aria-label": "Voice send", onClick: () => onSend?.() }),
+}));
 vi.mock("../../source-control/hooks/useProjectBranches", () => ({
   useProjectBranchesState: () => ({
     branches: {
@@ -184,6 +189,55 @@ describe("Composer question focus", () => {
     const textarea = container.querySelector("textarea")!;
     await typeInto(textarea, "/btw ");
     expect(textarea.value).toBe("/btw ");
+  });
+
+  describe("a spoken message", () => {
+    const say = async (text: string) => {
+      const textarea = container.querySelector("textarea")!;
+      await typeInto(textarea, text);
+      await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Voice send"]')!.click());
+      return textarea;
+    };
+
+    it("is a side question while the agent works, leaving its turn alone", async () => {
+      const onBtwCommand = vi.fn(() => true);
+      const onSubmit = vi.fn();
+      await renderComposer(undefined, vi.fn(), true, 0, undefined, onBtwCommand, onSubmit);
+      const textarea = await say("what are you changing in the router");
+      expect(onBtwCommand).toHaveBeenCalledWith("what are you changing in the router");
+      expect(onSubmit).not.toHaveBeenCalled();
+      expect(textarea.value).toBe("");
+    });
+
+    it("goes to the agent as a message when it is not working", async () => {
+      const onBtwCommand = vi.fn(() => true);
+      const onSubmit = vi.fn();
+      await renderComposer(undefined, vi.fn(), false, 0, undefined, onBtwCommand, onSubmit);
+      await say("add a test for it");
+      expect(onBtwCommand).not.toHaveBeenCalled();
+      expect(onSubmit).toHaveBeenCalledWith("add a test for it", [], expect.anything());
+    });
+
+    it("is sent as a message when the agent has no side questions", async () => {
+      const onBtwCommand = vi.fn(() => false);
+      const onSubmit = vi.fn();
+      await renderComposer(undefined, vi.fn(), true, 0, undefined, onBtwCommand, onSubmit);
+      await say("stop after this file");
+      expect(onBtwCommand).toHaveBeenCalledWith("stop after this file");
+      expect(onSubmit).toHaveBeenCalledWith("stop after this file", [], expect.anything());
+    });
+
+    it("leaves typed messages to a working agent as they were", async () => {
+      const onBtwCommand = vi.fn(() => true);
+      const onSubmit = vi.fn();
+      await renderComposer(undefined, vi.fn(), true, 0, "also check the tests", onBtwCommand, onSubmit);
+      const textarea = container.querySelector("textarea")!;
+      await act(async () =>
+        textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })),
+      );
+      expect(onBtwCommand).not.toHaveBeenCalled();
+      expect(onSubmit).toHaveBeenCalled();
+    });
   });
 
   it("keeps the draft when onBtwCommand rejects the command", async () => {

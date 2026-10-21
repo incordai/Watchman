@@ -1457,12 +1457,13 @@ export function Composer({
       if (pasteFlightRef.current === joined) pasteFlightRef.current = null;
     });
   };
-  const submit = (value: string) => {
+  /** `spoken`: sent by voice (VoiceButton), which a working agent takes as a side question. */
+  const submit = (value: string, spoken = false) => {
     if (disabled || worktreeRemoved || submitLockRef.current) return;
     // A new message interrupts a reply still being read out.
     stopSpeaking();
     submitLockRef.current = true;
-    void completeSubmit(value).finally(() => {
+    void completeSubmit(value, spoken).finally(() => {
       submitLockRef.current = false;
     });
   };
@@ -1486,7 +1487,7 @@ export function Composer({
     syncHasValue(next, attachmentsRef.current);
     syncTokensFromTextarea(el);
   };
-  const completeSubmit = async (submittedValue: string) => {
+  const completeSubmit = async (submittedValue: string, spoken = false) => {
     let pending = pasteFlightRef.current;
     const generation = pasteGenerationRef.current;
     while (pending) {
@@ -1523,16 +1524,22 @@ export function Composer({
     }
     const folderCommand = consumeSessionFolderCommand(value);
     const btwCommand = consumeBtwCommand(value);
-    if (
-      btwCommand.matched &&
-      onBtwCommand &&
+    // Spoken while the agent works: a side question (`/btw`), which answers
+    // beside the turn instead of breaking into it. An agent with no side
+    // questions (BTW_HARNESSES) gets it as a message, as before.
+    const spokenAside = spoken && busy && value.trim() !== "";
+    const asideAccepted =
+      (btwCommand.matched || spokenAside) &&
+      onBtwCommand != null &&
       attachmentsRef.current.length === 0 &&
       !inboxCard &&
       !noteCard &&
       !handoffCard
-    ) {
-      const accepted = onBtwCommand(btwCommand.text);
-      if (accepted === false) return;
+        ? onBtwCommand(btwCommand.matched ? btwCommand.text : value) !== false
+        : null;
+    // A typed `/btw` the side sheet turned down stays in the box; a spoken one is sent below.
+    if (asideAccepted === false && btwCommand.matched) return;
+    if (asideAccepted) {
       pasteGenerationRef.current += 1;
       if (ref.current) {
         ref.current.value = "";
@@ -2572,7 +2579,7 @@ export function Composer({
                 disabled={disabled || worktreeRemoved}
                 busy={busy}
                 onText={insertDictation}
-                onSend={() => submit(ref.current?.value ?? "")}
+                onSend={() => submit(ref.current?.value ?? "", true)}
               />
               <ComposerAction
                 busy={busy}
