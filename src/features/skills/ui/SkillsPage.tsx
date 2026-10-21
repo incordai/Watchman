@@ -347,7 +347,7 @@ export function SkillsPage({
                   aria-label={adding ? "Close skill form" : "Add skill"}
                   ref={addSkillButton}
                   disabled={busy}
-                  className="rounded-md border border-content/10 px-2.5 py-1 text-[12px] text-content/70 hover:bg-content/10 disabled:opacity-40"
+                  className="btn btn-sm"
                   onClick={() => {
                     setAdding((value) => !value);
                     setCreateError(null);
@@ -614,7 +614,7 @@ export function SkillsPage({
                 {!editing && managedFor(previewSkill, managed) ? (
                   <button
                     type="button"
-                    className="rounded-md border border-content/10 px-2.5 py-1 text-[12px] text-content/70 hover:bg-content/10"
+                    className="btn btn-sm"
                     onClick={() => setEditing(managedFor(previewSkill, managed))}
                   >
                     Edit
@@ -701,14 +701,14 @@ function ManagedSkillForm({
         <button
           type="button"
           onClick={onCancel}
-          className="rounded-md px-2.5 py-1 text-[12px] text-content/60 hover:bg-content/10"
+          className="btn btn-sm"
         >
           Cancel
         </button>
         <button
           type="submit"
           disabled={busy || !skill.body.trim()}
-          className="rounded-md bg-content px-2.5 py-1 text-[12px] font-medium text-background-base hover:bg-content/80 disabled:opacity-40"
+          className="btn btn-primary btn-sm"
         >
           Save
         </button>

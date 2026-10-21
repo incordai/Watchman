@@ -86,7 +86,7 @@ export function PlanPreview({
                   type="button"
                   title="Open in pane"
                   aria-label="Open plan in pane"
-                  className="flex h-6 shrink-0 items-center gap-1 rounded-md bg-content/8 px-2 font-sans text-[11px] text-content/70 hover:bg-content/12 hover:text-content"
+                  className="btn btn-xs font-sans"
                   onClick={onOpen}
                 >
                   <PanelRight className="size-3" strokeWidth={1.75} />
@@ -99,9 +99,7 @@ export function PlanPreview({
                     type="button"
                     title="Build this plan"
                     disabled={buildDisabled}
-                    className={`flex h-6 shrink-0 items-center gap-1 bg-content px-2 font-sans text-[11px] text-background-base hover:bg-content/90 disabled:cursor-not-allowed disabled:opacity-40 ${
-                      harness ? "rounded-l-md" : "rounded-md"
-                    }`}
+                    className={`btn btn-primary btn-xs font-sans ${harness ? "rounded-r-none" : ""}`}
                     onClick={() => onBuild()}
                   >
                     <Play className="size-3" strokeWidth={1.75} />

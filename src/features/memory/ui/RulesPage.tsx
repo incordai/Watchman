@@ -30,8 +30,8 @@ import {
   TOOLBAR_BUTTON,
 } from "./settingsList";
 
-const FILLED_BUTTON =
-  "rounded-md bg-content px-2.5 py-1 text-[12px] font-medium text-background-base hover:bg-content/80 disabled:opacity-40";
+/** The page's main action: the app's button (`.btn`, styles/index.css). */
+const FILLED_BUTTON = "btn btn-primary btn-sm";
 
 const actionLabel = (key: string) =>
   RULE_ACTIONS.find((a) => a.key === key)?.label ?? key;

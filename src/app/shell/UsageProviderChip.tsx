@@ -651,7 +651,7 @@ function SwitchSuggestion({
       </div>
       <button
         type="button"
-        className="h-7 shrink-0 rounded-md bg-content px-2.5 text-[11px] font-medium text-background-base transition-transform duration-150 hover:bg-content/85 active:scale-[0.97]"
+        className="btn btn-primary btn-sm"
         onClick={onSwitch}
       >
         Switch
@@ -723,7 +723,7 @@ function AddProviderAccount({
       </label>
       <button
         type="submit"
-        className="mt-3 inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg bg-content px-3 text-[11px] font-medium text-background-base hover:bg-content/85 disabled:cursor-default disabled:opacity-45"
+        className="btn btn-primary mt-3 w-full"
         disabled={running || !label.trim()}
       >
         {running ? (
@@ -1056,14 +1056,14 @@ function BankedResetRow({
           <div className="flex shrink-0 gap-1">
             <button
               type="button"
-              className="h-6 rounded-md px-2 text-[10px] text-content/50 hover:bg-content/10 hover:text-content"
+              className="btn btn-ghost btn-xs"
               onClick={onCancel}
             >
               Cancel
             </button>
             <button
               type="button"
-              className="h-6 rounded-md bg-content px-2.5 text-[10px] font-medium text-background-base transition-transform duration-150 ease-out active:scale-[0.97]"
+              className="btn btn-primary btn-xs"
               onClick={onUse}
             >
               Confirm

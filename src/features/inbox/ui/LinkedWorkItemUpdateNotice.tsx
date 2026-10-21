@@ -279,7 +279,7 @@ export function LinkedWorkItemUpdateNotice({
           <button
             type="button"
             title={agentLabel}
-            className="min-w-0 flex-1 truncate whitespace-nowrap rounded-md bg-content px-2 py-1 font-medium text-background-base hover:bg-content/90"
+            className="btn btn-primary btn-xs min-w-0 flex-1 truncate"
             onClick={() => {
               onAcknowledge();
               onAddToChat(linkedWorkItemActivityPrompt(card));
@@ -290,7 +290,7 @@ export function LinkedWorkItemUpdateNotice({
           <button
             type="button"
             title={openLabel}
-            className="min-w-0 flex-1 truncate whitespace-nowrap rounded-md bg-content/10 px-2 py-1 font-medium hover:bg-content/15"
+            className="btn btn-xs min-w-0 flex-1 truncate"
             onClick={openActivity}
           >
             {openLabel}

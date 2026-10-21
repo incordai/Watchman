@@ -811,7 +811,7 @@ export function BtwSheet({
                 <button
                   type="button"
                   onClick={btw.retry}
-                  className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-2 text-[11px] font-medium text-red-100/80 transition-colors hover:bg-red-200/10 hover:text-red-50 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-red-200/60"
+                  className="btn btn-xs"
                 >
                   <RefreshCw className="size-3" strokeWidth={1.75} />
                   Retry

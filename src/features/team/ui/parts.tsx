@@ -9,14 +9,10 @@ import { clearError, reportError } from "../../notifications/model/errorNotices"
 export const INPUT =
   "h-8 w-full min-w-0 rounded-md border border-content/10 bg-transparent px-2.5 text-[12.5px] text-content placeholder:text-content/35 focus:border-accent/60 focus:outline-none";
 
-export const SECONDARY_BUTTON =
-  "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-content/15 px-3 text-[12px] text-content/80 hover:border-content/30 hover:bg-content/10 hover:text-content disabled:pointer-events-none disabled:opacity-40";
-
-export const PRIMARY_BUTTON =
-  "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md bg-content px-3 text-[12px] font-medium text-background-base hover:bg-content/80 disabled:pointer-events-none disabled:opacity-40";
-
-export const DANGER_BUTTON =
-  "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-red-400/30 px-3 text-[12px] text-red-400 hover:bg-red-400/10 disabled:pointer-events-none disabled:opacity-40";
+/** The team pages' actions: the app's buttons (`.btn`, styles/index.css). */
+export const SECONDARY_BUTTON = "btn btn-sm";
+export const PRIMARY_BUTTON = "btn btn-primary btn-sm";
+export const DANGER_BUTTON = "btn btn-danger btn-sm";
 
 /** A titled group: a heading, a sentence, then its rows in one bordered card. */
 export function Card({

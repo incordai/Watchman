@@ -236,14 +236,14 @@ export function CreateWorktreeDialog({
             type="button"
             disabled={busy}
             onClick={onCancel}
-            className="rounded-md px-3 py-1.5 text-[12px] hover:bg-content/8 active:scale-[0.97]"
+            className="btn btn-sm"
           >
             Cancel
           </button>
           <button
             type="submit"
             disabled={busy || !name.trim()}
-            className="inline-flex items-center gap-1.5 rounded-md bg-content px-3 py-1.5 text-[12px] font-medium text-background-base disabled:opacity-40 active:scale-[0.97]"
+            className="btn btn-primary btn-sm"
           >
             {busy && <Loader className="size-3.5 animate-spin" />}
             {busy && phase ? phase : "Create worktree"}

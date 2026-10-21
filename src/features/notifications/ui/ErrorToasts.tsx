@@ -71,7 +71,7 @@ function ErrorToast({ notice }: { notice: ErrorNotice }) {
             <button
               type="button"
               onClick={notice.action.run}
-              className="mt-2 h-6 rounded-md border border-content/15 px-2 text-[12px] text-content/70 hover:bg-content/10 hover:text-content"
+              className="btn btn-xs mt-2"
             >
               {notice.action.label}
             </button>

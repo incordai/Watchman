@@ -179,7 +179,7 @@ export function QuestionForm({ prompt, onReply, onInteraction }: Props) {
           <button
             type="submit"
             disabled={!ready}
-            className="h-6 rounded-md bg-content px-2.5 text-[11px] font-medium text-background-base hover:bg-content/80 disabled:opacity-40"
+            className="btn btn-primary btn-xs"
           >
             Continue
           </button>

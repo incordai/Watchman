@@ -4185,7 +4185,7 @@ function ProviderAccountEditor({
           type="button"
           disabled={working}
           onClick={onCancel}
-          className="flex h-6 shrink-0 items-center rounded-[4.5px] bg-content/[0.05] px-2.5 text-[11px] text-content/45 transition-transform duration-150 hover:bg-content/10 hover:text-content active:scale-[0.97] disabled:opacity-40"
+          className="btn btn-xs"
         >
           Cancel
         </button>
@@ -4196,7 +4196,7 @@ function ProviderAccountEditor({
             !editor.label.trim() ||
             (withApiKey && !editor.apiKey.trim())
           }
-          className="ml-1 flex h-6 shrink-0 items-center gap-1.5 rounded-[4.5px] bg-content px-2.5 text-[11px] font-medium text-background-base transition-transform duration-150 hover:bg-content/85 active:scale-[0.97] disabled:cursor-default disabled:opacity-40"
+          className="btn btn-primary btn-xs ml-1"
         >
           {working ? <Loader className="size-3 animate-spin" /> : null}
           {withApiKey

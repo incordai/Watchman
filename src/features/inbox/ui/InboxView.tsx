@@ -203,13 +203,11 @@ import { inboxAskKey } from "../model/inboxAsk";
 const MIN_WIDTH = 240;
 const MAX_WIDTH = 420;
 
-// One height for the whole detail action row; `border` is inside it, so the
-// outline variant lines up with the filled and ghost ones.
-const ACTION = "inline-flex items-center gap-1.5 rounded-md px-3 text-[12px]";
-const ACTION_FILLED = `${ACTION} h-6.5 bg-content text-background-base hover:bg-content/80`;
-const ACTION_OUTLINE = `${ACTION} h-7 border border-content/15 text-content/80 hover:bg-content/5`;
-const ACTION_PANEL_HEADER = `${ACTION} h-6.5 text-content/70 hover:bg-content/10 hover:text-content`;
-const ACTION_GHOST = `${ACTION} h-7 text-content/70 hover:bg-content/10 hover:text-content`;
+// The detail view's actions: the app's buttons (`.btn`, styles/index.css), one height for the row.
+const ACTION_FILLED = "btn btn-primary btn-sm";
+const ACTION_OUTLINE = "btn btn-sm";
+const ACTION_PANEL_HEADER = "btn btn-ghost btn-sm";
+const ACTION_GHOST = "btn btn-ghost btn-sm";
 const DEFAULT_WIDTH = 280;
 const LINKED_PANEL_MIN_WIDTH = 360;
 const LINKED_PANEL_DEFAULT_WIDTH = 520;
@@ -1751,13 +1749,13 @@ export function GithubPrActions({
           ref={mergeGroup}
           role="group"
           aria-label="Merge pull request"
-          className="inline-flex h-7 overflow-hidden rounded-md bg-content text-background-base"
+          className="inline-flex"
         >
           <button
             type="button"
             disabled={busy}
             onClick={(event) => askToRun(mergeAction, event.currentTarget)}
-            className={`inline-flex items-center gap-1.5 px-3 text-[12px] font-medium hover:bg-background-base/10 disabled:cursor-default disabled:opacity-40 ${PR_ACTION_PRESS}`}
+            className={`btn btn-primary btn-sm rounded-r-none ${PR_ACTION_PRESS}`}
           >
             <GitMerge className="size-3.5" strokeWidth={1.75} />
             {selectedMerge?.action === "merge"
@@ -1772,7 +1770,7 @@ export function GithubPrActions({
             aria-expanded={mergeMenuOpen}
             disabled={busy}
             onClick={() => setMergeMenuOpen((open) => !open)}
-            className={`grid w-7 place-items-center border-l border-background-base/20 hover:bg-background-base/10 disabled:cursor-default disabled:opacity-40 ${PR_ACTION_PRESS}`}
+            className={`btn btn-primary btn-sm btn-icon rounded-l-none border-l-0 ${PR_ACTION_PRESS}`}
           >
             <ChevronDown className="size-3" strokeWidth={1.75} />
           </button>
@@ -1909,7 +1907,7 @@ export function GithubPrActions({
               type="button"
               disabled={busy}
               onClick={dismissConfirmation}
-              className={`h-7 rounded-md px-3 text-[12px] text-content/65 hover:bg-content/8 hover:text-content disabled:cursor-default disabled:opacity-40 ${PR_ACTION_PRESS}`}
+              className={`btn btn-sm ${PR_ACTION_PRESS}`}
             >
               Cancel
             </button>
@@ -1917,15 +1915,7 @@ export function GithubPrActions({
               type="button"
               disabled={busy}
               onClick={() => void runAction()}
-              className={`inline-flex h-7 items-center gap-1.5 rounded-md px-3 text-[12px] font-medium disabled:cursor-default disabled:opacity-60 ${
-                confirmation.action === "close"
-                  ? "bg-rose-500/20 text-rose-700 hover:bg-rose-500/30 dark:text-rose-300"
-                  : confirmation.action === "merge" ||
-                      confirmation.action === "squash" ||
-                      confirmation.action === "rebase"
-                    ? "bg-emerald-500/20 text-emerald-700 hover:bg-emerald-500/30 dark:text-emerald-300"
-                    : "bg-content text-background-base hover:bg-content/80"
-              } ${PR_ACTION_PRESS}`}
+              className={`btn btn-primary btn-sm ${confirmation.action === "close" ? "btn-danger" : ""} ${PR_ACTION_PRESS}`}
             >
               {busy ? (
                 <LoaderCircle

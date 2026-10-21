@@ -211,7 +211,7 @@ export function InboxCommentForm({
           <button
             type="submit"
             disabled={!canPost}
-            className="inline-flex h-7 items-center rounded-md bg-content px-3 text-[12px] text-background-base hover:bg-content/80 disabled:cursor-default disabled:opacity-40"
+            className="btn btn-primary btn-sm"
           >
             {posting ? "Posting..." : replyTo ? "Reply" : "Comment"}
           </button>

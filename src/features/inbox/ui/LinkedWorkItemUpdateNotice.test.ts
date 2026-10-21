@@ -221,9 +221,9 @@ describe("linked work item update notice", () => {
       ),
     ).not.toBeNull();
     expect(button("Open PR").classList.contains("truncate")).toBe(true);
-    expect(button("Address with agent").classList).toContain(
-      "whitespace-nowrap",
-    );
+    // Never wraps: the app's button keeps its label on one line (`.btn`, styles/index.css).
+    expect(button("Address with agent").classList).toContain("btn");
+    expect(button("Address with agent").classList).toContain("truncate");
     act(() => button("Open PR").click());
     expect(onAcknowledge).toHaveBeenCalledTimes(1);
     expect(onOpenDiscussion).toHaveBeenCalledTimes(1);

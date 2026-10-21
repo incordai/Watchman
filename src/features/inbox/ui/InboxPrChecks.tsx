@@ -564,7 +564,7 @@ export function InboxPrChecks({
           title="Retry loading checks"
           aria-label="Retry loading checks"
           onClick={onRefresh}
-          className="inline-flex h-7 items-center gap-1.5 rounded-md border border-content/15 px-3 text-[12px] text-content/80 hover:bg-content/5"
+          className="btn btn-sm"
         >
           <RefreshCw className="size-3.5" strokeWidth={1.75} />
           Retry

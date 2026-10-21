@@ -283,9 +283,10 @@ describe("InboxDetail layout", () => {
     expect(markup).toContain("text-[18px]");
     expect(markup).not.toContain("Related thread");
     expect(markup).not.toContain("Review Watchman Pull Request");
-    expect(reviewButton).toContain("h-6.5");
-    expect(reviewButton).toContain("hover:bg-content/10");
-    expect(reviewButton).not.toContain("h-6.5 bg-content/10");
+    // The row's one height, and no fill until hovered: the app's ghost button (`.btn`, styles/index.css).
+    expect(reviewButton).toContain("btn-sm");
+    expect(reviewButton).toContain("btn-ghost");
+    expect(reviewButton).not.toContain("btn-primary");
     expect(fixedHeader).toContain("pr-[34px]");
   });
 

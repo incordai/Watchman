@@ -20,10 +20,9 @@ import { reasonText, reportError } from "../../../notifications/model/errorNotic
  * pill selects, so a built-in reads as one more automation.
  */
 
-export const ACTION_FILLED =
-  "inline-flex h-6.5 items-center gap-1.5 rounded-md bg-content px-3 text-[12px] font-medium text-background-base hover:bg-content/80 disabled:cursor-default disabled:opacity-40";
-export const ACTION_OUTLINE =
-  "inline-flex h-7 items-center gap-1.5 rounded-md border border-content/15 px-3 text-[12px] text-content/80 hover:border-content/30 hover:bg-content/10 hover:text-content disabled:cursor-default disabled:opacity-40";
+/** The panels' main and other actions: the app's buttons (`.btn` in styles/index.css). */
+export const ACTION_FILLED = "btn btn-primary btn-sm";
+export const ACTION_OUTLINE = "btn btn-sm";
 
 export function PanelShell({
   title,

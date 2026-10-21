@@ -162,10 +162,9 @@ type Props = {
   onOpenSession: (sessionId: string) => void | Promise<void>;
 };
 
-const ACTION =
-  "inline-flex items-center gap-1.5 rounded-md px-3 text-[12px] disabled:cursor-default disabled:opacity-40";
-const ACTION_FILLED = `${ACTION} h-6.5 bg-content font-medium text-background-base hover:bg-content/80`;
-const ACTION_OUTLINE = `${ACTION} h-7 border border-content/15 text-content/80 hover:border-content/30 hover:bg-content/10 hover:text-content`;
+/** The page's main and other actions: the app's buttons (`.btn`, styles/index.css). */
+const ACTION_FILLED = "btn btn-primary btn-sm";
+const ACTION_OUTLINE = "btn btn-sm";
 
 let rememberedAutomationId: string | null = null;
 let rememberedBuiltin: BuiltinSelection | null = null;

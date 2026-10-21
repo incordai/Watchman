@@ -80,14 +80,14 @@ export function RemoveProjectDialog({ name, path, onCancel, onConfirm }: Props) 
             ref={cancelRef}
             type="button"
             onClick={onCancel}
-            className="rounded-md px-3 py-1.5 text-[12px] text-content/70 hover:bg-content/8 hover:text-content"
+            className="btn btn-sm"
           >
             Cancel
           </button>
           <button
             type="button"
             onClick={onConfirm}
-            className="rounded-md bg-red-500/20 px-3 py-1.5 text-[12px] font-medium text-red-300 hover:bg-red-500/30"
+            className="btn btn-danger btn-sm"
           >
             Delete
           </button>

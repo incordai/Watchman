@@ -56,14 +56,14 @@ export function OpenBrowserDialog({ onClose }: { onClose: () => void }) {
           <button
             type="button"
             onClick={onClose}
-            className="rounded-md px-3 py-1.5 hover:bg-content/8 active:scale-[0.97]"
+            className="btn btn-sm"
           >
             Cancel
           </button>
           <button
             type="submit"
             disabled={!url.trim() || opening}
-            className="inline-flex items-center gap-1.5 rounded-md bg-content px-3 py-1.5 text-[12px] font-medium text-background-base disabled:opacity-40 active:scale-[0.97]"
+            className="btn btn-primary btn-sm"
           >
             {opening ? "Opening…" : "Open"}
           </button>

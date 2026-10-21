@@ -497,8 +497,7 @@ export function OrchestrationPreview({
       ),
     });
   };
-  const secondary =
-    "flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[11px] text-content/50 hover:bg-content/8 hover:text-content disabled:opacity-35";
+  const secondary = "btn btn-sm";
   const field =
     "w-full rounded-md border border-content/12 bg-background-base/40 px-2 py-1.5 text-[12px] leading-5 text-content outline-none placeholder:text-content/35 focus:border-content/30";
   const fieldLabel = "mb-1 block text-[11px] leading-tight text-content/45";
@@ -551,7 +550,7 @@ export function OrchestrationPreview({
           )}
           {!run && ["ready", "starting"].includes(proposal.status) && (
             <button
-              className="flex h-7 items-center gap-1.5 rounded-md bg-content px-2.5 text-[11px] font-medium text-background-base hover:bg-content/80 disabled:opacity-40"
+              className="btn btn-primary btn-sm"
               disabled={!editable}
               onClick={() =>
                 void perform(() => actions!.confirm(proposal.leadId, block.id))

@@ -720,11 +720,7 @@ function ChangedFiles({
             type="button"
             disabled={!canCommit}
             onClick={() => void commit(false)}
-            className={`flex h-7 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-l-md text-[12px] font-medium ${
-              canCommit
-                ? "bg-content text-background-base"
-                : "bg-content/40 text-background-base"
-            }`}
+            className="btn btn-primary btn-sm min-w-0 flex-1 rounded-r-none"
           >
             <Check className="size-3.5" strokeWidth={2} />
             {amend ? "Amend Commit" : "Commit"}
@@ -737,11 +733,7 @@ function ChangedFiles({
             aria-expanded={menuOpen}
             disabled={!canOpenMenu}
             onClick={() => setMenuOpen((open) => !open)}
-            className={`grid h-7 w-7 shrink-0 place-items-center rounded-r-md border-l border-background-base/10 ${
-              canCommit
-                ? "bg-content text-background-base hover:bg-content/80"
-                : "bg-content/40 text-background-base hover:bg-content"
-            } disabled:pointer-events-none aria-expanded:bg-content aria-expanded:text-background-base`}
+            className="btn btn-primary btn-sm btn-icon rounded-l-none border-l-0 disabled:pointer-events-none"
           >
             <ChevronDown className="size-3.5" strokeWidth={2} />
           </button>
