@@ -1,0 +1,8 @@
+{
+  "$comment": "The optional pet gallery (src-tauri/src/pets.rs): a repository apart from Watchman, of third-party pets the owner chooses to download. Watchman ships only Kai. `base` is the repository's raw files, `catalog` its list of pets under it.",
+  "base": "https://raw.githubusercontent.com/incordai/watchman-pets/main",
+  "catalog": "catalog.json",
+  "repository": "https://github.com/incordai/watchman-pets",
+  "user_agent": "Watchman",
+  "timeout_secs": 60
+}

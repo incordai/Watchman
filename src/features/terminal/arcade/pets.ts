@@ -19,6 +19,7 @@ export type Pet = {
   sheetUrl: string;
 };
 
+/** The pets Watchman ships: Kai alone. Others come from the pet gallery, by choice (`petGallery.ts`). */
 export const PETS: readonly Pet[] = [
   {
     id: "kai",
@@ -27,6 +28,23 @@ export const PETS: readonly Pet[] = [
     sheetUrl: KAI_SHEET_URL,
   },
 ];
+
+/**
+ * Every pet the owner can pick: Watchman's own, then those downloaded to this
+ * machine from the gallery (`petGallery.ts` `refreshDownloadedPets`). One list
+ * until the downloads change, so a store can hold it.
+ */
+let all: readonly Pet[] = PETS;
+
+export function allPets(): readonly Pet[] {
+  return all;
+}
+
+/** Replaces the downloaded pets, telling everything that shows a pet. */
+export function setDownloadedPets(pets: readonly Pet[]) {
+  all = [...PETS, ...pets.filter((pet) => !PETS.some((own) => own.id === pet.id))];
+  window.dispatchEvent(new Event(PET_CHANGE_EVENT));
+}
 
 const KEY = "watchman.pet";
 export const PET_CHANGE_EVENT = "watchman:pet-change";
@@ -39,11 +57,11 @@ export function loadPet(): Pet {
   } catch {
     // Storage unavailable: the default pet.
   }
-  return PETS.find((pet) => pet.id === id) ?? PETS[0]!;
+  return allPets().find((pet) => pet.id === id) ?? PETS[0]!;
 }
 
 export function savePet(id: string) {
-  if (!PETS.some((pet) => pet.id === id)) return;
+  if (!allPets().some((pet) => pet.id === id)) return;
   try {
     localStorage.setItem(KEY, id);
   } catch {

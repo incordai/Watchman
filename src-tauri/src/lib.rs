@@ -37,6 +37,7 @@ mod menu;
 mod notes;
 mod notifications;
 mod oauth_loopback;
+mod pets;
 mod open_files;
 mod orch_runs;
 mod pasteboard;
@@ -408,6 +409,10 @@ pub fn run() {
             notifications::request_notification_permission,
             notifications::show_notification,
             notifications::open_notification_settings,
+            pets::pet_gallery,
+            pets::pet_install,
+            pets::pets_installed,
+            pets::pet_remove,
             reminders::reminder_list,
             reminders::reminder_set,
             reminders::reminder_clear,

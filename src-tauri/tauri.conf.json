@@ -36,7 +36,8 @@
         "scope": [
           "$APPDATA/backgrounds/**",
           "$APPDATA/project-logos/**",
-          "$APPDATA/note-assets/**"
+          "$APPDATA/note-assets/**",
+          "$APPDATA/pets/**"
         ]
       }
     }
