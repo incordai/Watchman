@@ -33,8 +33,8 @@ const collapsedTrees = new Set<string>();
  * The project's working copies and the agents in each, live: a card per
  * worktree with its branch and changed lines, and inside it every agent at
  * work there — what it is doing, for how long, and whether it needs you.
- * Shown, main checkout first, only while a Git project has a worktree beside
- * its main checkout. Rendered by the Sessions tab only (app/shell/Sidebar.tsx);
+ * Shown, main checkout first, while a Git project has a worktree beside its
+ * main checkout or an agent at work in it. Rendered by the Sessions tab only (app/shell/Sidebar.tsx);
  * the Changes tab lists edited files and nothing else.
  */
 export function WorktreesSection({
@@ -77,10 +77,11 @@ export function WorktreesSection({
     return () => window.clearInterval(id);
   }, [ticking]);
 
-  // Only worth a section when there is a worktree beside the main checkout:
-  // a project with just its own folder (not Git, not listed yet, or one agent
-  // editing the folder directly) has nothing to tell apart.
-  if (trees.length < 2) return null;
+  // Shown while there is a worktree beside the main checkout, OR an agent at
+  // work in the project: the owner looks for running agents in the Sessions
+  // bar, and the project rail no longer lists them (2026-10-22). A project
+  // with just its own folder and nobody working in it has nothing to show.
+  if (trees.length < 2 && inProject.length === 0) return null;
 
   return (
     <section

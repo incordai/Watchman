@@ -77,10 +77,10 @@ import {
 } from "../../features/projects/model/projectGroups";
 import type { LiveAgent } from "../../features/sessions/model/liveAgents";
 import type { WorktreeAgent } from "../../features/source-control/model/worktreeActivity";
-import {
-  RailProjectWorktrees,
-  RailWorktreeContext,
-} from "../../features/source-control/ui/RailWorktrees";
+// The project's working copies and their running agents are shown in the
+// Sessions bar (`Sidebar.tsx` → `WorktreesSection`), not under the project
+// here: the owner looks for running agents there (2026-10-22).
+import { RailWorktreeContext } from "../../features/source-control/ui/RailWorktrees";
 import { LiveAgentsPreview } from "../../features/sessions/ui/LiveAgentsPreview";
 import { ProjectLogoIcon } from "../../features/projects/ui/ProjectLogoIcon";
 import { ProjectMascot } from "../../features/projects/ui/ProjectMascot";
@@ -1302,7 +1302,6 @@ function ProjectCard({
         )}
       </button>
     </div>
-    <RailProjectWorktrees projectPath={item.path} enabled={diffEnabled} />
     </>
   );
 }

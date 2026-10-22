@@ -45,8 +45,10 @@ describe("WorktreesSection", () => {
     container.remove();
   });
 
-  it("shows nothing for a project that has only its main checkout, or outside Git", async () => {
-    // One agent editing the project folder directly is not a worktree.
+  it("shows the main checkout's running agent, and nothing for an idle main-only project or outside Git", async () => {
+    // The Sessions bar is where running agents are looked for, and the project
+    // rail no longer lists them (the owner, 2026-10-22): one agent at work in
+    // the main checkout is shown here.
     worktrees = [tree("/repo", "main", true)];
     await act(async () =>
       root.render(
@@ -57,7 +59,10 @@ describe("WorktreesSection", () => {
         }),
       ),
     );
-    expect(container.querySelector('section[aria-label="Worktrees"]')).toBeNull();
+    expect(container.querySelector('section[aria-label="Worktrees"]')).not.toBeNull();
+
+    // Nobody at work and no second worktree: nothing to show.
+    await act(async () => root.render(createElement(WorktreesSection, { cwd: "/repo", enabled: true, agents: [] })));
     expect(container.textContent).toBe("");
 
     worktrees = [];
