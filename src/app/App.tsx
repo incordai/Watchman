@@ -11039,6 +11039,13 @@ function Workspace({
     setChatViewOpen(returnView.chat);
     setSpaceSelection(returnView.space);
     setSettingsOpen(false);
+    // On a phone Settings is left from its drawer (ProjectRail SettingsNav's
+    // back); that drawer must close with it, or the page behind comes back
+    // with the project menu still over it. Only the footer menu stays.
+    if (isPhoneMode()) {
+      setProjectRailOpen(false);
+      setSessionSidebarOpen(false);
+    }
   }, []);
 
   const onSelectSettingsSection = useCallback((section: SettingsSectionId) => {
@@ -11098,6 +11105,10 @@ function Workspace({
   );
 
   const onRailBack = useCallback(() => {
+    // On a phone, back leaves the page with only its footer menu. The drawer
+    // the back was pressed in stayed open: the close-on-page-change effect
+    // below only closes it on the way away from the workspace, not back to it.
+    if (isPhoneMode()) closePhoneDrawers();
     if (settingsOpen) {
       onCloseSettings();
       return;
@@ -11136,6 +11147,7 @@ function Workspace({
     }
     onVisitBack();
   }, [
+    closePhoneDrawers,
     onCloseSettings,
     onVisitBack,
     searchViewOpen,
