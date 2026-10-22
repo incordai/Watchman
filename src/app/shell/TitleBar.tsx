@@ -749,7 +749,9 @@ function TitleBarComponent({
     el.scrollBy({ left: direction * amount, behavior: "smooth" });
   }, []);
   const activeTabRef = useRef<HTMLDivElement | null>(null);
-  const canDrag = tabs.length > 1;
+  // Not on a phone: a finger swiping the strip began a tab drag, which fought
+  // the scroll and swallowed the tap.
+  const canDrag = tabs.length > 1 && !isPhoneMode();
 
   useEffect(() => {
     if (sortable.draggingId) return;
@@ -1075,8 +1077,8 @@ function TitleBarComponent({
                     entry.closing || entry.opening
                       ? "relative flex h-full w-full min-w-0 overflow-hidden items-center"
                       : phone
-                        ? // Two tabs to the screen, the rest a swipe away.
-                          "relative flex h-full w-[calc(50%-2px)] shrink-0 cursor-default items-center"
+                        ? // One tab fills the bar, two share it, more are a swipe away.
+                          "relative flex h-full min-w-[calc(50%-2px)] flex-1 cursor-default items-center"
                         : "relative flex h-full w-56 min-w-28 shrink cursor-default items-center"
                   }
                   data-title-tab-id={entry.closing ? undefined : tab.id}
@@ -1142,7 +1144,9 @@ function TitleBarComponent({
           </div>
         </div>
 
-        {!IS_MAC && !IS_WIN ? (
+        {/* Not on a phone: its browser is neither, and the window's title
+            beside the tab that already names it took half the bar. */}
+        {!IS_MAC && !IS_WIN && !phone ? (
           <div className="flex min-w-0 flex-1 items-center justify-center px-4">
             <span className="pointer-events-none truncate text-[11.5px] font-medium text-content/40 select-none">
               {systemTitle}

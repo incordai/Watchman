@@ -5,6 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const phone = vi.hoisted(() => ({ on: true, openList: vi.fn() }));
 vi.mock("./WindowControls", () => ({ WindowControls: () => null }));
+// A phone's browser is neither a Mac nor Windows: the case that showed the window title.
+vi.mock("../../platform/tauri/platform", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../platform/tauri/platform")>()),
+  IS_MAC: false,
+  IS_WIN: false,
+}));
 vi.mock("../mobile/phoneLayout", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../mobile/phoneLayout")>()),
   isPhoneMode: () => phone.on,
@@ -60,16 +66,24 @@ function bar(onSelect = vi.fn()) {
 const tabButton = (id: string) => container.querySelector<HTMLElement>(`[data-title-tab-id="${id}"] button`)!;
 
 describe("the title bar on a phone", () => {
-  it("gives each tab half the strip, so two fit and the rest are a swipe away", () => {
+  it("lets the tabs fill the bar — at least half each, the rest a swipe away — with no second title beside them", () => {
     bar();
     const slot = container.querySelector(`[data-title-tab-id="first"]`)!;
-    expect(slot.className).toContain("w-[calc(50%-2px)]");
-    expect(slot.className).toContain("shrink-0");
+    expect(slot.className).toContain("flex-1");
+    expect(slot.className).toContain("min-w-[calc(50%-2px)]");
+    // The window title, which repeated the open tab's name and took half the bar.
+    expect(container.querySelector(".justify-center.px-4")).toBeNull();
   });
 
   it("slides the menu in on a tap of the tab already open, and still switches on any other", () => {
     const onSelect = bar();
-    act(() => tabButton("first").click());
+    // A real touch: the press, then the tap. A tab drag starting on the press swallowed the tap.
+    act(() => {
+      container
+        .querySelector(`[data-title-tab-id="first"] > div`)!
+        .dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerType: "touch" }));
+      tabButton("first").click();
+    });
     expect(phone.openList).toHaveBeenCalledTimes(1);
     expect(onSelect).not.toHaveBeenCalled();
 
@@ -81,6 +95,7 @@ describe("the title bar on a phone", () => {
     phone.on = false;
     const onSelect = bar();
     expect(container.querySelector(`[data-title-tab-id="first"]`)!.className).toContain("w-56");
+    expect(container.querySelector(".justify-center.px-4")).not.toBeNull();
     act(() => tabButton("first").click());
     expect(phone.openList).not.toHaveBeenCalled();
     expect(onSelect).toHaveBeenCalledWith("first");
