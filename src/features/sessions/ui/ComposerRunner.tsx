@@ -46,7 +46,6 @@ import {
 } from "../model/composerRunner";
 import {
   BUG_PATHS,
-  GAME_JUMP_PEAK,
   canRestart,
   gameScore,
   jump,
@@ -87,9 +86,7 @@ const GEOMETRY_SAMPLE_MS = 100;
 const BUG_COLORS = { beetle: "#e5484d", cactus: "#46a758" } as const;
 const bugSvg = (kind: keyof typeof BUG_COLORS, size: number) =>
   `<svg viewBox="0 0 8 8" width="${size}" height="${size}" shape-rendering="crispEdges" fill="${BUG_COLORS[kind]}" aria-hidden="true"><path d="${BUG_PATHS[kind]}"/></svg>`;
-/** The invisible strip above the ledge a tap jumps from while playing, as tall as Kai's jump. */
-const PLAY_STRIP = Math.ceil(GAME_JUMP_PEAK + RUNNER_SIZE) + 4;
-/** The invisible tap target around the running Kai, a little bigger than his sprite. */
+/** The invisible tap target around Kai, running or playing, a little bigger than his sprite. */
 const MASCOT_TAP = RUNNER_SIZE + 12;
 /** The hint's height above the ledge, and the score's while playing: over Kai's head, under the coins. */
 const HINT_LIFT = RUNNER_SIZE + 14;
@@ -150,8 +147,8 @@ export function keysForGame(target: EventTarget | null, box: HTMLElement, front:
 /**
  * Kai (`terminal/arcade/spritePet.ts`) running the composer's top ledge while
  * a turn is live. Space (in an empty chat box) or a tap on him turns the run
- * into a jump game (`model/runnerGame.ts`): Space or ↑ jumps, a tap above the
- * box jumps, Esc or typing a message ends it, and so does the turn ending. A
+ * into a jump game (`model/runnerGame.ts`): Space or ↑ jumps, a tap on him
+ * jumps, Esc or typing a message ends it, and so does the turn ending. A
  * hint over the ledge says how to start. Rendered by `Composer.tsx` while a
  * turn runs and the runner is on (Settings, `loadComposerRunner`).
  *
@@ -399,7 +396,7 @@ export function ComposerRunner({
     liveRunners.push(layer);
     const front = () => frontRunner() === layer;
 
-    /** The invisible tap target: around the running mascot, or, while playing, the strip above the ledge. */
+    /** The invisible tap target, always just around the mascot. */
     const placeTap = (left: number, top: number, width: number, height: number) => {
       tap.style.display = "";
       tap.style.left = `${Math.round(left)}px`;
@@ -515,7 +512,16 @@ export function ComposerRunner({
       placeSprite(track.left, track.top, current.x, current.y, shake.x, shake.y);
       // Sad from the crash until a jump starts the next game.
       showKai({ exiting: false, hurt: current.over, airborne: current.y > 0.5, facing: 1, still: false }, now);
-      placeTap(track.left, track.top - PLAY_STRIP, track.width, PLAY_STRIP);
+      // Only around the pet, as while it just runs: a tap on it jumps, and
+      // everything else — the transcript above the box — stays clickable and
+      // scrollable. A strip the box's width and the jump's height used to sit
+      // over the terminal's bottom and take every click and scroll (2026-10-22).
+      placeTap(
+        track.left + current.x - MASCOT_TAP / 2,
+        track.top - current.y - RUNNER_SIZE / 2 - MASCOT_TAP / 2,
+        MASCOT_TAP,
+        MASCOT_TAP,
+      );
       // An arcade counter: "HI 00085 00051", or just the score before there is a best.
       // A finished game's score blinks until the next jump starts another.
       const high = Math.max(best, score);

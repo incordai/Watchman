@@ -318,8 +318,12 @@ it("starts from a tap on the mascot on a touch screen, and a tap jumps", () => {
     tapOn(tap);
     frames(2);
     expect(layer.dataset.playing).toBe("true");
-    // Playing, the whole strip above the box is the tap target.
-    expect(tap.style.width).toBe("360px");
+    // Playing, the tap target stays on Kai: the transcript above the box stays
+    // clickable and scrollable (the owner, 2026-10-22: a box-wide strip there
+    // covered the bottom of the terminal).
+    expect(tap.style.width).toBe(`${tapSize}px`);
+    const playingLeft = Number.parseInt(sprite.style.getPropertyValue("--runner-x"), 10);
+    expect(Math.abs(Number.parseInt(tap.style.left, 10) + tapSize / 2 - (playingLeft + RUNNER_WIDTH / 2))).toBeLessThanOrEqual(1);
     const ground = feet();
     tapOn(tap);
     frames(8);
