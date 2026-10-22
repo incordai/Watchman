@@ -169,6 +169,7 @@ import { SidebarUpdateFooter } from "./SidebarUpdate";
 import { SourceControl } from "../../features/source-control/ui/SourceControl";
 import { GithubStarPrompt } from "./GithubStarPrompt";
 import type { SpaceSelection } from "../../features/spaces/model/spaces";
+import { PhoneRailMenus } from "../mobile/PhoneRailMenus";
 
 const MIN_WIDTH = 260;
 const MAX_WIDTH = 560;
@@ -1427,7 +1428,9 @@ function SidebarComponent({
         </>
       ) : (
         <>
-          {titleBarAbove ? null : (
+          {/* Not on a phone: its panel button opened the project rail as a
+              second drawer beside this one; the phone has PhoneRailMenus. */}
+          {titleBarAbove || phone ? null : (
             <div
               className="flex h-10 shrink-0 select-none items-center border-b border-stroke pr-1.5"
               data-tauri-drag-region="deep"
@@ -1470,6 +1473,19 @@ function SidebarComponent({
               networkActive={networkActive}
               chatActive={chatActive}
               inboxUnseen={inboxUnseen}
+              phoneMenus={
+                phone
+                  ? {
+                      agents: liveAgents ?? [],
+                      activeSessionId,
+                      onSelectAgent,
+                      spaceSelection,
+                      onOpenSpace,
+                      onManageCompanies,
+                      onOpenConnectors,
+                    }
+                  : undefined
+              }
             />
           ) : null}
           {!compactRailVisible ? (
@@ -2098,10 +2114,13 @@ function SidebarProjectPicker({
   networkActive = false,
   chatActive = false,
   inboxUnseen = false,
+  phoneMenus,
 }: {
   cwd: string;
   recents: RecentProject[];
   busy: boolean;
+  /** On a phone: the icons get their own line and the menus go below it (`PhoneRailMenus`). */
+  phoneMenus?: Omit<ComponentProps<typeof PhoneRailMenus>, "project">;
   onSelectProject: (path: string) => void;
   onOpenProject?: () => void;
   onRemoveProject?: Props["onRemoveProject"];
@@ -2127,22 +2146,26 @@ function SidebarProjectPicker({
     null,
   );
   const inboxTrigger = useRef<HTMLElement | null>(null);
+  const picker = (
+    <SearchableProjectPickerWithMenu
+      cwd={cwd}
+      recents={recents}
+      busy={busy}
+      className="flex-1"
+      onSelectProject={onSelectProject}
+      onOpenProject={onOpenProject}
+      onRemoveProject={onRemoveProject}
+      onOpenNotificationSettings={onOpenNotificationSettings}
+    />
+  );
   return (
+    <>
     <div
-      className="flex h-9 items-center gap-0.5 border-b border-stroke px-2"
+      className={`flex items-center gap-0.5 border-b border-stroke px-2 ${phoneMenus ? "h-10 justify-between" : "h-9"}`}
       data-tauri-drag-region="deep"
     >
-      <SearchableProjectPickerWithMenu
-        cwd={cwd}
-        recents={recents}
-        busy={busy}
-        className="flex-1"
-        onSelectProject={onSelectProject}
-        onOpenProject={onOpenProject}
-        onRemoveProject={onRemoveProject}
-        onOpenNotificationSettings={onOpenNotificationSettings}
-      />
-      <div className="ml-auto flex items-center">
+      {phoneMenus ? null : picker}
+      <div className={phoneMenus ? "flex w-full items-center justify-between" : "ml-auto flex items-center"}>
         {onNew ? (
           <IconButton label={`New tab (${MOD}T)`} onClick={onNew}>
             <Plus className="size-3.5" strokeWidth={1.75} />
@@ -2227,6 +2250,8 @@ function SidebarProjectPicker({
         />
       ) : null}
     </div>
+    {phoneMenus ? <PhoneRailMenus project={picker} {...phoneMenus} /> : null}
+    </>
   );
 }
 

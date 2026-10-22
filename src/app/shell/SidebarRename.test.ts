@@ -141,6 +141,56 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe("the phone drawer's top", () => {
+  const buttons = () => [...document.querySelectorAll<HTMLButtonElement>("button")];
+  const named = (text: string) => buttons().find((b) => b.textContent?.trim().startsWith(text));
+  const back = () => buttons().find((b) => (b.getAttribute("aria-label") ?? "").startsWith("Back"));
+
+  function drawer(phone: boolean) {
+    props = {
+      ...props,
+      phone,
+      recents: [{ path: "/workspace/project", openedAt: Date.now() }],
+      projectRailOpen: false,
+      compactProjectRail: false,
+      onSelectProject: vi.fn(),
+      onOpenProject: vi.fn(),
+      onToggleProjectRail: vi.fn(),
+      onSearch: vi.fn(),
+      liveAgents: [
+        {
+          id: "session-1",
+          cwd: "/workspace/project",
+          title: "Fix the quote check",
+          harness: "codex",
+          activity: "Editing rules.rs",
+          needsApproval: false,
+          done: false,
+        },
+      ],
+      onSelectAgent: vi.fn(),
+      onOpenSpace: vi.fn(),
+    };
+    act(() => render());
+  }
+
+  it("on a phone has the Project, Agent and Company menus and no row that opens the rail as a second drawer", () => {
+    drawer(true);
+    expect(back()).toBeUndefined();
+    expect(named("Agent")).toBeDefined();
+    expect(named("Company")).toBeDefined();
+    act(() => named("Agent")!.click());
+    act(() => named("Fix the quote check")!.click());
+    expect(props.onSelectAgent).toHaveBeenCalledWith("session-1");
+  });
+
+  it("on the desktop keeps its back/forward row and no phone menus", () => {
+    drawer(false);
+    expect(back()).toBeDefined();
+    expect(named("Agent")).toBeUndefined();
+  });
+});
+
 describe("project rail visibility", () => {
   it("keeps the mounted rail and its scroll state when collapsed", async () => {
     props = {
