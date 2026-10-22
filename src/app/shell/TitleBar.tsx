@@ -367,7 +367,7 @@ function TitleTabItem({
           if (tab.previewFileId) onPinFile?.(tab.previewFileId);
         }}
         className={`relative flex h-7.5 min-w-0 flex-1 cursor-default items-center gap-1.5 self-center rounded-md px-2 text-left ${
-          closable ? "pr-7" : "pr-2.5"
+          closable ? (isPhoneMode() ? "pr-9" : "pr-7") : "pr-2.5"
         } ${
           active
             ? "bg-selection text-content"
@@ -443,9 +443,13 @@ function TitleTabItem({
             e.stopPropagation();
             onClose(tab.id);
           }}
-          className="absolute right-1 top-1/2 grid size-5 -translate-y-1/2 place-items-center rounded text-content/50 opacity-0 hover:bg-content/10 hover:text-content group-hover:opacity-100"
+          // A phone has no hover to reveal it: there it always shows, and is
+          // big enough for a finger.
+          className={`absolute right-1 top-1/2 grid -translate-y-1/2 place-items-center rounded text-content/50 hover:bg-content/10 hover:text-content ${
+            isPhoneMode() ? "size-7 opacity-100" : "size-5 opacity-0 group-hover:opacity-100"
+          }`}
         >
-          <X className="size-3" strokeWidth={1.75} />
+          <X className={isPhoneMode() ? "size-4" : "size-3"} strokeWidth={1.75} />
         </button>
       ) : null}
     </div>
@@ -923,12 +927,6 @@ function TitleBarComponent({
   // (`app/mobile/PhoneFooter.tsx`) opens the projects and sessions, so the
   // desktop's spacer and sidebar toggles stay out of its title bar.
   const phone = isPhoneMode();
-  // On a phone a tap on the tab already open slides the page's list in, as
-  // the menu button does: the tab names the project the list belongs to.
-  const openPhoneList = usePhoneListOpener();
-  const selectTab = phone
-    ? (id: string) => (id === activeId && openPhoneList ? openPhoneList() : onSelect(id))
-    : onSelect;
   const showCurrentProject = looksLikeProject(cwd);
   // Until a project is picked, the rail and the sidebar hide, so nothing
   // project-scoped is actionable and the window controls need room.
@@ -1108,7 +1106,7 @@ function TitleBarComponent({
                     }
                     canDrag={!entry.closing && canDrag}
                     sortable={sortable}
-                    onSelect={selectTab}
+                    onSelect={onSelect}
                     onClose={onClose}
                     onPinFile={onPinFile}
                     onContextMenu={(tabId, event) =>
