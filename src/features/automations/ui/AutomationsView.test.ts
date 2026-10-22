@@ -35,6 +35,12 @@ beforeEach(() => {
     setItem: (key: string, value: string) => storage.set(key, value),
     removeItem: (key: string) => storage.delete(key),
   });
+  // The view reads the proxy and jobs settings from the engine on mount; this
+  // test is about the automation list, so the engine answers "not here".
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response("{}", { status: 503 })),
+  );
   notifyAutomationsChanged();
   invoke.mockReset();
   container = document.createElement("div");
