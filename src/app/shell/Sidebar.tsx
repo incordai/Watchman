@@ -1198,6 +1198,10 @@ function SidebarComponent({
     }
     setSelectedSessionIds(new Set());
     onSelectSession(sessionId);
+    // On a phone the drawer slides away once a session is picked, as it does
+    // for a file or a change: picking one already in the open tab changes no
+    // tab, so App's tab-change close never fired and the drawer stayed over it.
+    if (phone) onDismissPhoneDrawer?.();
   };
 
   // Cards are memoized. Their handlers go through one stable set that calls

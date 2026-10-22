@@ -184,6 +184,16 @@ describe("the phone drawer's top", () => {
     expect(props.onSelectAgent).toHaveBeenCalledWith("session-1");
   });
 
+  it("on a phone slides the drawer away once a session is picked, even the one already open", () => {
+    drawer(true);
+    const onDismissPhoneDrawer = vi.fn();
+    props = { ...props, onDismissPhoneDrawer };
+    act(() => render());
+    act(() => card().click());
+    expect(props.onSelectSession).toHaveBeenCalledWith("session-1");
+    expect(onDismissPhoneDrawer).toHaveBeenCalledTimes(1);
+  });
+
   it("on the desktop keeps its back/forward row and no phone menus", () => {
     drawer(false);
     expect(back()).toBeDefined();

@@ -75,6 +75,13 @@ describe("the title bar on a phone", () => {
     expect(container.querySelector(".justify-center.px-4")).toBeNull();
   });
 
+  it("lets a finger on a tab swipe the strip sideways", () => {
+    bar();
+    const item = tabButton("second").parentElement!;
+    expect(item.className).toContain("touch-pan-x");
+    expect(item.className).not.toContain("touch-none");
+  });
+
   it("slides the menu in on a tap of the tab already open, and still switches on any other", () => {
     const onSelect = bar();
     // A real touch: the press, then the tap. A tab drag starting on the press swallowed the tap.
@@ -96,6 +103,7 @@ describe("the title bar on a phone", () => {
     const onSelect = bar();
     expect(container.querySelector(`[data-title-tab-id="first"]`)!.className).toContain("w-56");
     expect(container.querySelector(".justify-center.px-4")).not.toBeNull();
+    expect(tabButton("first").parentElement!.className).toContain("touch-none");
     act(() => tabButton("first").click());
     expect(phone.openList).not.toHaveBeenCalled();
     expect(onSelect).toHaveBeenCalledWith("first");

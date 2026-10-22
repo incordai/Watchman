@@ -325,7 +325,12 @@ function TitleTabItem({
         sortable.setItemRef(tab.id, el);
         itemRef?.(el);
       }}
-      className="reorder-item tab-motion group @container relative flex h-full cursor-default touch-none items-center self-stretch min-w-0 w-full"
+      // `touch-none` keeps a desktop drag from scrolling the page. On a phone,
+      // where tabs are not dragged, it left no finger room to swipe the strip:
+      // the tabs cover all of it.
+      className={`reorder-item tab-motion group @container relative flex h-full cursor-default ${
+        isPhoneMode() ? "touch-pan-x" : "touch-none"
+      } items-center self-stretch min-w-0 w-full`}
       data-tauri-drag-region="false"
       onContextMenu={(event) => {
         event.preventDefault();
