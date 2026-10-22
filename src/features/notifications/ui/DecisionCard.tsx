@@ -180,8 +180,13 @@ export function DecisionCard({
           <MinimizeButton onMinimize={onMinimize} />
         </span>
       ) : null}
-      <div className={`flex flex-col gap-2 py-3 pl-3.5 ${onMinimize ? "pr-10" : "pr-3.5"}`}>
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[10.5px] font-semibold uppercase tracking-wide">
+      {/* Even on both sides. Only the top row makes room for the minimise
+          button: reserving it down the whole card left the title, command and
+          text with almost three times the space on the right. */}
+      <div className="flex flex-col gap-2 px-3.5 py-3">
+        <div
+          className={`flex flex-wrap items-center gap-x-2 gap-y-1 text-[10.5px] font-semibold uppercase tracking-wide ${onMinimize ? "pr-7" : ""}`}
+        >
           <span className={SEVERITY_TONE[Math.min(5, Math.max(1, card.severity))]}>Sev {card.severity || "?"}</span>
           <span className="text-content/55">{cardKind(card)}</span>
           <span

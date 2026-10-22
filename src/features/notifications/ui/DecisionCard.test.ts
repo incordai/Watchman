@@ -57,6 +57,25 @@ function render(fields: Record<string, unknown>, onDone = vi.fn(), proxyWatching
   return onDone;
 }
 
+/**
+ * EVEN ON BOTH SIDES. The body kept 40px on the right for the minimise button
+ * and 14px on the left, so every line had almost three times the space on the
+ * right (the owner, 2026-10-22). Only the top row, beside the button, keeps room.
+ */
+it("pads a minimisable card evenly, leaving room for the button only in its top row", () => {
+  act(() =>
+    root.render(
+      createElement(DecisionCard, { card: card({}), proxyWatching: true, onDone: vi.fn(), onMinimize: vi.fn() }),
+    ),
+  );
+  const title = container.querySelector("h3")!;
+  const body = title.parentElement!;
+  expect(body.className).toContain("px-3.5");
+  expect(body.className).not.toMatch(/\bpr-10\b/);
+  const topRow = body.firstElementChild as HTMLElement;
+  expect(topRow.className).toContain("pr-7");
+});
+
 const button = (label: string) =>
   [...container.querySelectorAll("button")].find((b) => b.textContent?.trim() === label || b.textContent?.startsWith(label));
 
