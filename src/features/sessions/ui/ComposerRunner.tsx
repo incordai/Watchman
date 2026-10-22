@@ -64,7 +64,7 @@ import {
   type KaiAnimation,
 } from "../../terminal/arcade/spritePet";
 import { petSheetStyle } from "../../terminal/arcade/pets";
-import { usePet } from "../../terminal/ui/usePet";
+import { usePet, usePetSize } from "../../terminal/ui/usePet";
 
 type Props = {
   boxRef: RefObject<HTMLElement | null>;
@@ -87,9 +87,11 @@ const BUG_COLORS = { beetle: "#e5484d", cactus: "#46a758" } as const;
 const bugSvg = (kind: keyof typeof BUG_COLORS, size: number) =>
   `<svg viewBox="0 0 8 8" width="${size}" height="${size}" shape-rendering="crispEdges" fill="${BUG_COLORS[kind]}" aria-hidden="true"><path d="${BUG_PATHS[kind]}"/></svg>`;
 /** The invisible tap target around Kai, running or playing, a little bigger than his sprite. */
-const MASCOT_TAP = RUNNER_SIZE + 12;
+// Functions, not constants: the pet's size can change while the app runs
+// (`model/composerRunner.ts` `applyPetSize`).
+const mascotTapPx = () => RUNNER_SIZE + 12;
 /** The hint's height above the ledge, and the score's while playing: over Kai's head, under the coins. */
-const HINT_LIFT = RUNNER_SIZE + 14;
+const hintLiftPx = () => RUNNER_SIZE + 14;
 /** The hint, in the pixel font (`model/pixelText.ts`), and what it says to a screen reader. */
 const HINT_KEYS = "SPACE TO PLAY";
 const HINT_TAP = "TAP TO PLAY";
@@ -173,6 +175,9 @@ export function ComposerRunner({
   const hintRef = useRef<HTMLDivElement>(null);
   const hudRef = useRef<HTMLDivElement>(null);
   const pet = usePet();
+  // Re-rendered on a new pet size so the sprite's frame (below) is redrawn at
+  // it; the frame loop reads the live sizes from `composerRunner.ts`.
+  usePetSize();
   const busyRef = useRef(busy);
   const enabledRef = useRef(enabled);
   const onExitedRef = useRef(onExited);
@@ -386,7 +391,7 @@ export function ComposerRunner({
       }
       hud.style.opacity = dim ? "0.3" : "";
       // Where the hint was, over the ledge's right end: low by the box, clear of Kai and the bugs.
-      hud.style.transform = `translate3d(${Math.round(track.left + track.width - RUNNER_INSET)}px, ${Math.round(track.top - HINT_LIFT)}px, 0) translateX(-100%)`;
+      hud.style.transform = `translate3d(${Math.round(track.left + track.width - RUNNER_INSET)}px, ${Math.round(track.top - hintLiftPx())}px, 0) translateX(-100%)`;
     };
 
     // A phone has no Space: the hint there says to tap the mascot.
@@ -414,7 +419,7 @@ export function ComposerRunner({
       const shown = track && box && (touch || keysForGame(document.activeElement ?? document.body, box, front()));
       hint.style.display = shown ? "" : "none";
       if (!shown) return;
-      hint.style.transform = `translate3d(${Math.round(track.left + track.width - RUNNER_INSET)}px, ${Math.round(track.top - HINT_LIFT)}px, 0) translateX(-100%)`;
+      hint.style.transform = `translate3d(${Math.round(track.left + track.width - RUNNER_INSET)}px, ${Math.round(track.top - hintLiftPx())}px, 0) translateX(-100%)`;
     };
 
     const setPlaying = (on: boolean) => {
@@ -517,10 +522,10 @@ export function ComposerRunner({
       // scrollable. A strip the box's width and the jump's height used to sit
       // over the terminal's bottom and take every click and scroll (2026-10-22).
       placeTap(
-        track.left + current.x - MASCOT_TAP / 2,
-        track.top - current.y - RUNNER_SIZE / 2 - MASCOT_TAP / 2,
-        MASCOT_TAP,
-        MASCOT_TAP,
+        track.left + current.x - mascotTapPx() / 2,
+        track.top - current.y - RUNNER_SIZE / 2 - mascotTapPx() / 2,
+        mascotTapPx(),
+        mascotTapPx(),
       );
       // An arcade counter: "HI 00085 00051", or just the score before there is a best.
       // A finished game's score blinks until the next jump starts another.
@@ -777,10 +782,10 @@ export function ComposerRunner({
       // target would take clicks meant for what the mascot runs over.
       if (touch) {
         placeTap(
-          track.left + pose.x - MASCOT_TAP / 2,
-          track.top - pose.y - RUNNER_SIZE / 2 - MASCOT_TAP / 2,
-          MASCOT_TAP,
-          MASCOT_TAP,
+          track.left + pose.x - mascotTapPx() / 2,
+          track.top - pose.y - RUNNER_SIZE / 2 - mascotTapPx() / 2,
+          mascotTapPx(),
+          mascotTapPx(),
         );
       } else hideTap();
       placeHint(track);

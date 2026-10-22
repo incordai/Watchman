@@ -16,6 +16,7 @@ import {
   LIFT_SCALE,
   RUNNER_HIT_INSET,
   RUNNER_SIZE,
+  onRunnerSize,
 } from "./composerRunner";
 
 /**
@@ -29,10 +30,10 @@ const JUMP_PACE = 0.85;
  * grow by `LIFT_SCALE`, so a jump peaks about 1.5 times Kai's height, and
  * `JUMP_PACE` stretches it to about 0.52 s; the bugs come at the same speeds.
  */
-export const GAME_GRAVITY = 1800 * LIFT_SCALE * JUMP_PACE ** 2;
-export const GAME_JUMP_SPEED = 400 * LIFT_SCALE * JUMP_PACE;
+export let GAME_GRAVITY = 0;
+export let GAME_JUMP_SPEED = 0;
 /** How high a jump takes the mascot's feet, in px. */
-export const GAME_JUMP_PEAK = (GAME_JUMP_SPEED * GAME_JUMP_SPEED) / (2 * GAME_GRAVITY);
+export let GAME_JUMP_PEAK = 0;
 /** How fast the bugs come at the start, the most they reach, and how fast they get there (px/s per second played). */
 export const GAME_START_SPEED = 150;
 export const GAME_MAX_SPEED = 300;
@@ -45,7 +46,15 @@ const FIRST_GAP_SHARE = 0.6;
 /** How often a coin hangs over a bug, worth the jump anyway. */
 const COIN_CHANCE = 0.35;
 /** A coin's centre above the ledge: over Kai's head, so only a jump takes it. */
-export const GAME_COIN_HEIGHT = 34 * LIFT_SCALE;
+export let GAME_COIN_HEIGHT = 0;
+// Recomputed with the runner's sizes whenever the owner changes the pet size
+// (`composerRunner.ts` `applyPetSize`), so the jump fits the pet drawn now.
+onRunnerSize(() => {
+  GAME_GRAVITY = 1800 * LIFT_SCALE * JUMP_PACE ** 2;
+  GAME_JUMP_SPEED = 400 * LIFT_SCALE * JUMP_PACE;
+  GAME_JUMP_PEAK = (GAME_JUMP_SPEED * GAME_JUMP_SPEED) / (2 * GAME_GRAVITY);
+  GAME_COIN_HEIGHT = 34 * LIFT_SCALE;
+});
 export const COIN_POINTS = 25;
 /** One point for each this many px run. */
 const PX_PER_POINT = 10;

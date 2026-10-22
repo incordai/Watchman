@@ -78,8 +78,8 @@ export function subscribePet(listener: () => void) {
 /**
  * How big the pet is drawn, the owner's choice in Settings › Pet: every place
  * that shows it multiplies its size by `scale` — the code puzzle and the break
- * strip at once, the runner and its jump game (`sessions/model/composerRunner.ts`
- * `RUNNER_SIZE`, which its hitboxes and jumps follow) from the next start.
+ * strip, the runner and its jump game (`sessions/model/composerRunner.ts`
+ * `applyPetSize`, which its hitboxes and jumps follow), all at once.
  */
 export const PET_SIZES = [
   { id: "normal", label: "Normal", scale: 1 },

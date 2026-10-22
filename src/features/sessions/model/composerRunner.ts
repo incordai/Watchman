@@ -6,7 +6,7 @@
 
 import { mascotPath } from "../../projects/model/projectMascots";
 import { kaiWidth, type KaiAnimation } from "../../terminal/arcade/spritePet";
-import { petPx } from "../../terminal/arcade/pets";
+import { petPx, subscribePet } from "../../terminal/arcade/pets";
 
 /**
  * The runner was first a 16 px mascot; the heights and hitboxes tuned for it
@@ -17,25 +17,31 @@ const FIRST_SIZE = 16;
 /**
  * The pet's frame height on the ledge, in CSS px, at the owner's pet size
  * (Settings › Pet, `terminal/arcade/pets.ts` `petPx`; 43 px at Normal), and its
- * width (a frame is 192 × 208). Read when the app starts: everything below and
- * in `runnerGame.ts` follows it, so the hitboxes and jumps fit the pet drawn.
+ * width (a frame is 192 × 208). Everything below and in `runnerGame.ts`
+ * follows it, so the hitboxes and jumps fit the pet drawn.
+ *
+ * LIVE, not fixed at start: these were read once when the app loaded, so a
+ * new size in Settings reached the runner only after a restart while every
+ * other pet changed at once (2026-10-22). `applyPetSize` sets them all and runs
+ * again on every pet change; ES module bindings make the new values what every
+ * importer reads next.
  */
-export const RUNNER_SIZE = petPx(43);
-export const RUNNER_WIDTH = kaiWidth(RUNNER_SIZE);
-export const RUNNER_SCALE = RUNNER_SIZE / FIRST_SIZE;
+export let RUNNER_SIZE = 0;
+export let RUNNER_WIDTH = 0;
+export let RUNNER_SCALE = 0;
 /**
  * How heights above the rim scale: the jumps, the hop away and the coins Kai
  * jumps for (here and in `runnerGame.ts`). About half his own scale, so they
  * rise about 1.5 of his heights where the 16 px mascot's rose 2.75: at his
  * full scale they climbed far above the box.
  */
-export const LIFT_SCALE = RUNNER_SCALE * 0.55;
+export let LIFT_SCALE = 0;
 /** Kai's feet stop 10 of his frame's 208 px above its bottom edge: drawn this much lower, they meet the rim. */
-export const RUNNER_FOOT = Math.round((10 * RUNNER_SIZE) / 208);
+export let RUNNER_FOOT = 0;
 /** Kai's hitbox is his sprite less this much on each side: the hair and the Watchwheel's tips are a graze. */
-export const RUNNER_HIT_INSET = 3 * RUNNER_SCALE;
+export let RUNNER_HIT_INSET = 0;
 /** Half the width Kai bumps into things with. */
-export const RUNNER_HALF = RUNNER_WIDTH / 2 - RUNNER_HIT_INSET;
+export let RUNNER_HALF = 0;
 export const RUNNER_SPEED_PX = 160;
 export const RUNNER_INSET = 10;
 /** Start the jump this far before the obstacle, land the same distance after. */
@@ -45,7 +51,7 @@ const JUMP_MIN = 28;
 
 export const COIN_SIZE = 12;
 /** Coin center above the rim — high enough that Kai jumps into it. */
-export const COIN_HOVER = 42 * LIFT_SCALE;
+export let COIN_HOVER = 0;
 export const COIN_WIDTH = 8;
 /** Longer than the chevron hop so the takeoff reads instead of twitching. */
 export const COIN_JUMP_LEAD = 34;
@@ -58,9 +64,9 @@ export const COLLECT_POP_MS = 280;
 export const COLLECT_POP_PX = 16;
 
 export const EXIT_MS = 560;
-export const EXIT_PEAK = 44 * LIFT_SCALE;
+export let EXIT_PEAK = 0;
 /** Deep enough that the whole of Kai drops out of sight behind the rim. */
-export const EXIT_SINK = 20 * RUNNER_SCALE;
+export let EXIT_SINK = 0;
 const EXIT_APEX = 0.38;
 
 /** First chevron hit this turn: knock-back, stars, then the mascot learns the hop. */
@@ -71,9 +77,35 @@ export const CRASH_SHAKE_MS = 480;
 export const STAR_SIZE = 8;
 export const STAR_COUNT = 3;
 /** Just outside Kai's hair. */
-export const STAR_ORBIT = Math.round(RUNNER_WIDTH / 2) - 2;
+export let STAR_ORBIT = 0;
 /** The stars circle his head: this far down from the top of his frame. */
-const STAR_HEAD_Y = Math.round(RUNNER_SIZE * 0.2);
+let STAR_HEAD_Y = 0;
+
+/** Runs after every recompute: `runnerGame.ts` derives its jump from these. */
+const sizeListeners: Array<() => void> = [];
+export function onRunnerSize(listener: () => void) {
+  sizeListeners.push(listener);
+  listener();
+}
+
+/** Sets every size above from the owner's current pet size. */
+export function applyPetSize() {
+  RUNNER_SIZE = petPx(43);
+  RUNNER_WIDTH = kaiWidth(RUNNER_SIZE);
+  RUNNER_SCALE = RUNNER_SIZE / FIRST_SIZE;
+  LIFT_SCALE = RUNNER_SCALE * 0.55;
+  RUNNER_FOOT = Math.round((10 * RUNNER_SIZE) / 208);
+  RUNNER_HIT_INSET = 3 * RUNNER_SCALE;
+  RUNNER_HALF = RUNNER_WIDTH / 2 - RUNNER_HIT_INSET;
+  COIN_HOVER = 42 * LIFT_SCALE;
+  EXIT_PEAK = 44 * LIFT_SCALE;
+  EXIT_SINK = 20 * RUNNER_SCALE;
+  STAR_ORBIT = Math.round(RUNNER_WIDTH / 2) - 2;
+  STAR_HEAD_Y = Math.round(RUNNER_SIZE * 0.2);
+  for (const listener of sizeListeners) listener();
+}
+applyPetSize();
+if (typeof window !== "undefined") subscribePet(applyPetSize);
 /** One full star orbit. Longer than the old 280ms spin so it reads as a daze, not a blur. */
 export const STAR_SPIN_MS = 520;
 
