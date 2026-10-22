@@ -298,6 +298,12 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     label: "Notes",
     keywords: "notebook markdown rail scratchpad",
   },
+  {
+    id: "autosave",
+    section: "general",
+    label: "Autosave",
+    keywords: "save files automatically editor",
+  },
   ...(IS_MAC
     ? [
         {

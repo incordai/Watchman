@@ -286,6 +286,9 @@ type Props = {
   onOpenMemory?: () => void;
   onOpenNetwork?: () => void;
   onOpenChat?: () => void;
+  /** Passed to the project rail's icon row (`ProjectRail.tsx`). */
+  onOpenBrowser?: () => void;
+  onNewAgentTerminal?: () => void;
   onGoToFile?: () => void;
   searchActive?: boolean;
   inboxActive?: boolean;
@@ -396,6 +399,8 @@ function SidebarComponent({
   onOpenMemory,
   onOpenNetwork,
   onOpenChat,
+  onOpenBrowser,
+  onNewAgentTerminal,
   onGoToFile,
   searchActive = false,
   inboxActive = false,
@@ -2037,6 +2042,8 @@ function SidebarComponent({
           onOpenNetwork={onOpenNetwork}
           networkActive={networkActive}
           onOpenChat={onOpenChat}
+          onOpenBrowser={onOpenBrowser}
+          onNewAgentTerminal={onNewAgentTerminal}
           chatActive={chatActive}
           spaceSelection={spaceSelection}
           onOpenSpace={onOpenSpace}

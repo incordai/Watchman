@@ -87,7 +87,6 @@ import { HarnessUpdateNotice } from "../features/providers/ui/HarnessUpdateNotic
 import { WhatsNewDialog } from "./shell/WhatsNewDialog";
 import { ProviderSignInDialog } from "../features/sessions/ui/ProviderSignInDialog";
 import { TitleBar, type Tab as TitleTab } from "./shell/TitleBar";
-import { MenuBar } from "./shell/MenuBar";
 import { isPhoneMode } from "./mobile/phoneLayout";
 import {
   desktopCopyToShow,
@@ -4078,14 +4077,6 @@ function Workspace({
     },
     [activeTabId],
   );
-
-  const onShowSourceControl = useCallback(() => {
-    setSidebarTab("changes");
-  }, []);
-
-  const onToggleChanges = useCallback(() => {
-    onShowSourceControl();
-  }, [onShowSourceControl]);
 
   const onReorderTabs = useCallback(
     (ids: string[], movedId?: string) => {
@@ -11975,6 +11966,8 @@ function Workspace({
               onOpenMemory={onOpenMemory}
               onOpenNetwork={onOpenNetwork}
               onOpenChat={onOpenChat}
+              onOpenBrowser={() => setBrowserDialogOpen(true)}
+              onNewAgentTerminal={() => setTerminalAgentDialogOpen(true)}
               onGoToFile={onGoToFile}
               searchActive={searchViewOpen}
               inboxActive={inboxViewOpen}
@@ -12047,41 +12040,10 @@ function Workspace({
                   undefined
                 }
               >
-                {!IS_MAC && !phone ? (
-                  <MenuBar
-                    onNew={onNew}
-                    onNewTerminal={onNewTerminal}
-                    onOpenBrowser={() => setBrowserDialogOpen(true)}
-                    onNewAgentTerminal={() => setTerminalAgentDialogOpen(true)}
-                    onToggleTerminal={onToggleProjectTerminal}
-                    onGoToFile={onGoToFile}
-                    onToggleSidebar={onToggleSidebar}
-                    onToggleSessionSidebar={onToggleSessionSidebar}
-                    onShowSourceControl={onToggleChanges}
-                    onCloseCurrentTab={
-                      activeTabId ? () => onCloseTab(activeTabId) : undefined
-                    }
-                    onCloseOtherTabs={onCloseOtherTabs}
-                    onCloseAllTabs={onCloseAllTabs}
-                    onPickProject={pickProject}
-                    onFindInProject={onFindInProject}
-                    onSearch={onOpenSearch}
-                    onOpenInbox={onOpenInbox}
-                    onOpenNotes={notesEnabled ? onOpenNotes : undefined}
-                    onZoomIn={() => {
-                      const next = saveUiScale(zoomInUiScale(loadUiScale()));
-                      void applyUiScale(next);
-                    }}
-                    onZoomOut={() => {
-                      const next = saveUiScale(zoomOutUiScale(loadUiScale()));
-                      void applyUiScale(next);
-                    }}
-                    onZoomReset={() => {
-                      saveUiScale(defaultUiScale());
-                      void applyUiScale(defaultUiScale());
-                    }}
-                  />
-                ) : null}
+                {/* No Alt-key menu bar on Windows (owner, 2026-10-22): a stray Alt
+                    popped a second bar over the tabs. Its items live elsewhere —
+                    shortcuts, the rail's Browser and Agent Terminal, Settings'
+                    Autosave and Check for updates. */}
                 {compactTitleBar ? null : workspaceTitleBar}
 
                 <main className="relative flex min-h-0 min-w-0 flex-1">

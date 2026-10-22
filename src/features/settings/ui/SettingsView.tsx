@@ -363,6 +363,9 @@ import {
   type ModelControls,
   type SettingsSearchResult,
   type SettingsSectionId,
+  loadAutosave,
+  saveAutosave,
+  subscribeAutosave,
 } from "../model/settings";
 import { loadSoundsEnabled, playCue, saveSoundsEnabled } from "../model/sounds";
 import { GuardsPage } from "../../memory/ui/GuardsPage";
@@ -997,6 +1000,13 @@ function GeneralPage({
           description="A global markdown notebook on the project rail. Save a finished turn from the transcript, then mention it later with @note or add it to chat."
         >
           <Toggle label="Notes" on={notesEnabled} onChange={onNotesEnabled} />
+        </Row>
+        <Row
+          id="autosave"
+          label="Autosave"
+          description="Save edited files automatically. This used to be only in the Alt-key menu bar, which has been removed."
+        >
+          <AutosaveToggle />
         </Row>
         {IS_MAC && (
           <Row
@@ -4861,6 +4871,12 @@ function NotificationsBlocked() {
       ) : null}
     </span>
   );
+}
+
+/** The Autosave switch, live: the same setting the editor reads (`model/settings.ts`). */
+function AutosaveToggle() {
+  const on = useSyncExternalStore(subscribeAutosave, loadAutosave, loadAutosave);
+  return <Toggle label="Autosave" on={on} onChange={(next) => void saveAutosave(next)} />;
 }
 
 function Toggle({
