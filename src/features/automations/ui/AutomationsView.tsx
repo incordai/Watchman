@@ -117,7 +117,13 @@ import {
   type BuiltinId,
   type BuiltinSelection,
 } from "./builtin/builtins";
-import { fetchProxyConfig, pausedProxyProjects, saveProxyConfig, withProjectProxy } from "../../memory/model/proxy";
+import {
+  decisionFor,
+  fetchProxyConfig,
+  proxyOnFor,
+  saveProxyConfig,
+  withProjectProxy,
+} from "../../memory/model/proxy";
 import {
   fetchAudit,
   fetchJobs,
@@ -308,13 +314,18 @@ function AutomationsContent({
         clearError("automations:proxy-list");
         setEngineBuiltins((e) => ({
           ...e,
+          // Each project's own mode and model: none is shared with another.
           proxy: {
-            on: config.mode !== "off",
-            trigger: proxyTriggerLabel(config.mode, config.autoMaxSeverity),
-            agent: config.agent,
-            model: config.model,
-            projects: proxyProjects(config),
-            off: pausedProxyProjects(config),
+            projects: proxyProjects(config).map((project) => {
+              const decision = decisionFor(config, project);
+              return {
+                project,
+                on: proxyOnFor(config, project),
+                trigger: proxyTriggerLabel(decision.mode, decision.autoMaxSeverity),
+                agent: decision.agent,
+                model: decision.model,
+              };
+            }),
           },
         }));
       },
@@ -362,9 +373,9 @@ function AutomationsContent({
   // job is install-wide. An engine that can only switch every project at once
   // is told so and left as it was, never switched for all of them.
   const toggleBuiltin = async (row: BuiltinRow, enabled: boolean) => {
-    const remember = () => {
+    const remember = (trigger?: string) => {
       const record = findBuiltinSetup(row.id, row.project);
-      if (record) recordBuiltinSetup({ ...record, enabled });
+      if (record) recordBuiltinSetup({ ...record, enabled, ...(trigger ? { trigger } : {}) });
     };
     try {
       if (row.id === "proxy") {
@@ -372,8 +383,8 @@ function AutomationsContent({
         const next = withProjectProxy(fresh, row.project, enabled);
         if (!next) throw new Error(PER_PROJECT_UNSUPPORTED("proxy"));
         await saveProxyConfig(fresh, next);
-        updateBuiltinKind("proxy", { trigger: proxyTriggerLabel(next.mode, next.autoMaxSeverity) });
-        remember();
+        const decision = decisionFor(next, row.project);
+        remember(proxyTriggerLabel(decision.mode, decision.autoMaxSeverity));
       } else if (row.id === "auditor") {
         const fresh = (await fetchAudit()).settings;
         const next = withFolderAudit(fresh, row.project, enabled);

@@ -15,7 +15,7 @@ import {
   togglePick,
 } from "./decisionCards";
 import type { CardQuestion } from "./ownerConsole";
-import { proxyWatches, type ProxyBrief } from "./proxy";
+import { proxyWatches, SAFE_DECISION, type ProxyBrief } from "./proxy";
 
 const question = (header: string, multiSelect = false): CardQuestion => ({
   question: `${header}?`,
@@ -72,23 +72,30 @@ describe("whose move it is", () => {
 });
 
 describe("whether the proxy watches a card's project", () => {
-  const brief = (project: string, paused: boolean | null) => ({ project, paused }) as ProxyBrief;
+  const brief = (project: string, paused: boolean | null, mode: string | null = "recommend") =>
+    ({ project, paused, decision: mode === null ? null : { ...SAFE_DECISION, mode } }) as ProxyBrief;
 
-  it("watches a briefed project by name or folder while it is on", () => {
-    const config = { mode: "recommend", briefs: [brief("Chat", false)] };
+  it("watches a briefed project by name or folder while its own mode is on", () => {
+    const config = { briefs: [brief("Chat", false)] };
     expect(proxyWatches(config, "D:/Projects/Chat")).toBe(true);
     expect(proxyWatches(config, "D:\\Projects\\Chat\\")).toBe(true);
   });
 
-  it("does not watch an unbriefed project, a paused one, an empty one, or anything while off", () => {
-    expect(proxyWatches({ mode: "decide", briefs: [brief("Chat", false)] }, "D:/Projects/ball-game")).toBe(false);
-    expect(proxyWatches({ mode: "decide", briefs: [brief("Chat", true)] }, "D:/Projects/Chat")).toBe(false);
-    expect(proxyWatches({ mode: "decide", briefs: [brief("Chat", false)] }, "  ")).toBe(false);
-    expect(proxyWatches({ mode: "off", briefs: [brief("Chat", false)] }, "D:/Projects/Chat")).toBe(false);
+  it("does not watch an unbriefed project, a paused one, an empty one, or one whose own mode is off", () => {
+    expect(proxyWatches({ briefs: [brief("Chat", false, "decide")] }, "D:/Projects/ball-game")).toBe(false);
+    expect(proxyWatches({ briefs: [brief("Chat", true, "decide")] }, "D:/Projects/Chat")).toBe(false);
+    expect(proxyWatches({ briefs: [brief("Chat", false, "decide")] }, "  ")).toBe(false);
+    expect(proxyWatches({ briefs: [brief("Chat", false, "off")] }, "D:/Projects/Chat")).toBe(false);
   });
 
-  it("watches a project on an engine that switches only for every project at once", () => {
-    expect(proxyWatches({ mode: "recommend", briefs: [brief("Chat", null)] }, "D:/Projects/Chat")).toBe(true);
+  it("does not watch a project whose decision was never set, however another project is set", () => {
+    const config = { briefs: [brief("Chat", false, null), brief("ball-game", false, "decide")] };
+    expect(proxyWatches(config, "D:/Projects/Chat")).toBe(false);
+    expect(proxyWatches(config, "D:/Projects/ball-game")).toBe(true);
+  });
+
+  it("watches a project on an engine without the per-project switch", () => {
+    expect(proxyWatches({ briefs: [brief("Chat", null)] }, "D:/Projects/Chat")).toBe(true);
   });
 });
 

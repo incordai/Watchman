@@ -1,18 +1,23 @@
 import { describe, expect, it } from "vitest";
 import {
+  briefDecision,
+  decisionFor,
   forwardAllOn,
+  mergeDecision,
   nextRoadmapId,
   parseProxyConfig,
-  pausedProxyProjects,
   proxyConfigBody,
   proxyOnFor,
   proxyPerProject,
+  proxyWatches,
   removals,
+  SAFE_DECISION,
   sameProject,
   withProjectProxy,
 } from "./proxy";
 
 // Shape captured from the running engine; each brief carries engine bookkeeping.
+// The root's decision fields are the old install-wide setup, which decides nothing now.
 const response = {
   agent: "claude",
   auto_max_severity: 5,
@@ -20,6 +25,7 @@ const response = {
   mode: "decide",
   model: "haiku",
   source: "cli",
+  rules: ["Never push to main."],
   briefs: [
     {
       project: "incode",
@@ -34,6 +40,16 @@ const response = {
       synopsis: "An agent loop.",
       prd_at: 1,
       roadmap: [{ id: "r1", title: "Loop", status: "doing", note: "", at: 1 }],
+      decision: {
+        mode: "decide",
+        auto_max_severity: 3,
+        source: "cli",
+        agent: "codex",
+        model: "gpt-5",
+        effort: "high",
+        rules: ["Ask before deploying."],
+        set_at: 7,
+      },
     },
     {
       project: "D:/Projects/app",
@@ -45,9 +61,9 @@ const response = {
       synopsis: "",
       prd_at: 0,
       roadmap: [],
+      decision: null,
     },
   ],
-  rules: ["Never push to main."],
 };
 
 describe("proxy config", () => {
@@ -57,10 +73,48 @@ describe("proxy config", () => {
 
   it("reads the owner-facing fields", () => {
     const config = parseProxyConfig(response);
-    expect(config.mode).toBe("decide");
-    expect(config.autoMaxSeverity).toBe(5);
     expect(config.briefs[0]).toMatchObject({ project: "incode", handoff: true, watchAgent: false });
     expect(config.briefs[1].watchAgent).toBe(true);
+  });
+
+  it("reads each project's own decision, and none from the old install-wide fields", () => {
+    const [incode, app] = parseProxyConfig(response).briefs;
+    expect(incode.decision).toEqual({
+      mode: "decide",
+      autoMaxSeverity: 3,
+      source: "cli",
+      agent: "codex",
+      model: "gpt-5",
+      effort: "high",
+      rules: ["Ask before deploying."],
+      extra: { set_at: 7 },
+    });
+    expect(app.decision).toBeNull();
+    // Never set: the safe start, not the root's "decide" or its rules.
+    expect(briefDecision(app)).toEqual(SAFE_DECISION);
+    expect(SAFE_DECISION).toMatchObject({ mode: "off", autoMaxSeverity: 4, source: "cli", agent: "claude", model: "", effort: "", rules: [] });
+  });
+
+  it("reads a brief without the field, as from an older engine, as never set", () => {
+    const { decision: _unused, ...older } = response.briefs[1];
+    expect(parseProxyConfig({ briefs: [older] }).briefs[0].decision).toBeNull();
+  });
+
+  it("reads a decision as the engine does: unknown mode off, ceiling 1 to 5, cli unless service, claude when blank", () => {
+    const read = (decision: unknown) => parseProxyConfig({ briefs: [{ project: "p", decision }] }).briefs[0].decision;
+    expect(read({ mode: "", auto_max_severity: 0, source: "x", agent: "" })).toMatchObject({
+      mode: "off",
+      autoMaxSeverity: 4,
+      source: "cli",
+      agent: "claude",
+    });
+    expect(read({ mode: "bogus", auto_max_severity: 9, source: "service" })).toMatchObject({
+      mode: "off",
+      autoMaxSeverity: 5,
+      source: "service",
+    });
+    expect(read({ auto_max_severity: 1 })?.autoMaxSeverity).toBe(1);
+    expect(read({ mode: " Decide " })?.mode).toBe("decide");
   });
 
   it("reads the product document apart from the engine's bookkeeping", () => {
@@ -75,7 +129,7 @@ describe("removals", () => {
   const saved = parseProxyConfig(response);
 
   it("names nothing for an ordinary edit", () => {
-    const next = { ...saved, rules: [...saved.rules, "Ask before deploying."] };
+    const next = { ...saved, briefs: saved.briefs.map((b) => ({ ...b, about: "Edited." })) };
     expect(removals(saved, next)).toEqual([]);
   });
 
@@ -83,23 +137,46 @@ describe("removals", () => {
     const next = { ...saved, briefs: saved.briefs.slice(0, 1) };
     expect(removals(saved, next)).toEqual(["D:/Projects/app"]);
   });
-
-  it("names the rules only when the last one goes", () => {
-    expect(removals(saved, { ...saved, rules: [] })).toEqual(["rules"]);
-    const none = { ...saved, rules: [] };
-    expect(removals(none, none)).toEqual([]);
-  });
 });
 
-describe("severity ceiling", () => {
-  it("reads an unset ceiling as the engine's default of 4", () => {
-    expect(parseProxyConfig({ mode: "decide" }).autoMaxSeverity).toBe(4);
-    expect(parseProxyConfig({ auto_max_severity: 0 }).autoMaxSeverity).toBe(4);
+describe("the decision a save writes", () => {
+  const shown = {
+    mode: "recommend",
+    autoMaxSeverity: 2,
+    source: "cli",
+    agent: "claude",
+    model: "sonnet",
+    effort: "",
+    rules: ["Keep it small."],
+  };
+  const saved = parseProxyConfig(response).briefs[0].decision!;
+
+  it("writes only the parts changed on screen over the engine's copy", () => {
+    const next = mergeDecision(saved, shown, (part) => part === "mode");
+    expect(next).toEqual({ ...saved, mode: "recommend" });
+    const model = mergeDecision(saved, shown, (part) => part === "model");
+    expect(model).toMatchObject({ mode: "decide", agent: "claude", model: "sonnet", effort: "", extra: { set_at: 7 } });
   });
 
-  it("keeps a stored ceiling within 1 to 5", () => {
-    expect(parseProxyConfig({ auto_max_severity: 1 }).autoMaxSeverity).toBe(1);
-    expect(parseProxyConfig({ auto_max_severity: 9 }).autoMaxSeverity).toBe(5);
+  it("writes everything shown for a project never set, from the safe start", () => {
+    expect(mergeDecision(null, shown, () => false)).toEqual({ ...shown, extra: {} });
+  });
+
+  it("goes back to the engine whole, as the brief's own decision", () => {
+    const config = parseProxyConfig(response);
+    const app = { ...config.briefs[1], decision: mergeDecision(null, shown, () => false) };
+    const body = proxyConfigBody({ ...config, briefs: [config.briefs[0], app] });
+    expect((body.briefs as Record<string, unknown>[])[1].decision).toEqual({
+      mode: "recommend",
+      auto_max_severity: 2,
+      source: "cli",
+      agent: "claude",
+      model: "sonnet",
+      effort: "",
+      rules: ["Keep it small."],
+    });
+    // The old install-wide fields travel back as they came.
+    expect(body).toMatchObject({ mode: "decide", auto_max_severity: 5, rules: ["Never push to main."] });
   });
 });
 
@@ -147,11 +224,12 @@ describe("forwardAllOn", () => {
 
 describe("switching the proxy for one project", () => {
   // An engine with the per-project switch sends `paused` on every brief.
+  // "incode" decides on its own setup; "D:/Projects/app" was never set.
   const perProject = parseProxyConfig({
     ...response,
-    mode: "recommend",
     briefs: response.briefs.map((b) => ({ ...b, paused: false })),
   });
+  const [incode, app] = perProject.briefs;
 
   it("knows whether the engine can switch per project, and keeps its flag on save", () => {
     expect(proxyPerProject(parseProxyConfig(response))).toBe(false);
@@ -161,20 +239,37 @@ describe("switching the proxy for one project", () => {
     );
   });
 
-  it("turns off ONE project and leaves the other running", () => {
-    const next = withProjectProxy(perProject, "incode", false)!;
-    expect(next.mode).toBe("recommend");
-    expect(proxyOnFor(next, "incode")).toBe(false);
-    expect(proxyOnFor(next, "D:/Projects/app")).toBe(true);
-    expect(pausedProxyProjects(next)).toEqual(["incode"]);
+  it("is on in a project by its own mode, whatever the old install-wide mode says", () => {
+    expect(proxyOnFor(perProject, "incode")).toBe(true);
+    // Never set: off, though the root still says "decide".
+    expect(proxyOnFor(perProject, "D:/Projects/app")).toBe(false);
+    expect(proxyWatches(perProject, "D:\\Projects\\app")).toBe(false);
+    expect(proxyOnFor(perProject, "not-watched")).toBe(false);
+    expect(decisionFor(perProject, "D:/Projects/app")).toEqual(SAFE_DECISION);
+    expect(decisionFor(perProject, "incode").mode).toBe("decide");
   });
 
-  it("turns one project on from off everywhere without waking the others", () => {
-    const allOff = { ...perProject, mode: "off" };
-    const next = withProjectProxy(allOff, "D:/Projects/app", true)!;
-    expect(next.mode).toBe("recommend");
-    expect(proxyOnFor(next, "D:/Projects/app")).toBe(true);
+  it("turns off ONE project, keeping its decision, and leaves the other as it was", () => {
+    const next = withProjectProxy(perProject, "incode", false)!;
     expect(proxyOnFor(next, "incode")).toBe(false);
+    expect(next.briefs[0].decision).toEqual(incode.decision);
+    expect(next.briefs[1]).toBe(app);
+    expect(next.extra).toEqual(perProject.extra);
+  });
+
+  it("turns one project on in its own mode without touching any other project", () => {
+    const next = withProjectProxy(perProject, "D:/Projects/app", true)!;
+    expect(proxyOnFor(next, "D:/Projects/app")).toBe(true);
+    expect(next.briefs[1].decision).toEqual({ ...SAFE_DECISION, mode: "recommend" });
+    expect(next.briefs[0]).toBe(incode);
+    // The old install-wide fields are not how it was turned on.
+    expect(proxyConfigBody(next)).toMatchObject({ mode: "decide", auto_max_severity: 5 });
+  });
+
+  it("turns a paused project back on in the mode it had", () => {
+    const off = withProjectProxy(perProject, "incode", false)!;
+    const back = withProjectProxy(off, "incode", true)!;
+    expect(back.briefs[0]).toMatchObject({ paused: false, decision: incode.decision });
   });
 
   it("refuses rather than switch every project on an engine without the switch", () => {

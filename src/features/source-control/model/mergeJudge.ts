@@ -5,7 +5,7 @@ import {
   watchOwnerConsole,
 } from "../../memory/model/proxyReview";
 import { fetchPendingCards } from "../../memory/model/ownerConsole";
-import { fetchProxyConfig } from "../../memory/model/proxy";
+import { fetchProxyConfig, proxyWatches } from "../../memory/model/proxy";
 import { projectName } from "../../../shared/lib/paths";
 import type { MergeReview } from "./worktrees";
 
@@ -87,8 +87,8 @@ export interface MergeJudgeDeps {
   wait?: typeof awaitProxyVerdict;
   settle?: typeof settleProxyCard;
   pending?: typeof fetchPendingCards;
-  /** The proxy's mode ("off", "recommend", "decide"). */
-  mode?: () => Promise<string>;
+  /** Whether the proxy acts in this project (`proxy.ts` proxyWatches). */
+  watches?: (project: string) => Promise<boolean>;
   watch?: () => void;
 }
 
@@ -110,13 +110,14 @@ export async function judgeMerge(
   const wait = deps.wait ?? awaitProxyVerdict;
   const settle = deps.settle ?? settleProxyCard;
   const pending = deps.pending ?? fetchPendingCards;
-  const mode = deps.mode ?? (async () => (await fetchProxyConfig()).mode);
+  const watches = deps.watches ?? (async (project: string) => proxyWatches(await fetchProxyConfig(), project));
 
-  // A proxy that is off never reviews the card, and an unreviewed card is not
-  // shown to the owner either: ask the owner here instead of waiting forever.
+  // A proxy that is off in this project never reviews the card, and an
+  // unreviewed card is not shown to the owner either: ask the owner here
+  // instead of waiting forever. Each project has its own mode.
   try {
-    if ((await mode()) === "off")
-      return { kind: "unavailable", why: "the proxy is off (Automations › Proxy)" };
+    if (!(await watches(input.project)))
+      return { kind: "unavailable", why: "the proxy is off for this project (Automations › Proxy)" };
   } catch (error) {
     return { kind: "unavailable", why: `the memory engine could not be reached (${errorText(error)})` };
   }

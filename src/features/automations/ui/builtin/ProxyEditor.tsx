@@ -4,28 +4,32 @@ import type { RecentProject } from "../../../projects/model/recents";
 import type { HarnessId } from "../../../sessions/model/session";
 import { Switch } from "../../../memory/ui/Switch";
 import {
-  DEFAULT_AUTO_MAX_SEVERITY,
+  briefDecision,
   fetchForwardAll,
   fetchProxyConfig,
   forwardAllOn,
+  mergeDecision,
   PRD_MAX_CHARS,
   PROXY_MODES,
   proxyOnFor,
   proxyPerProject,
+  SAFE_DECISION,
   sameProject,
   saveProxyConfig,
   setForwardAll,
   type ProxyBrief,
   type ProxyConfig,
+  type ProxyDecision,
   type RoadmapItem,
 } from "../../../memory/model/proxy";
 import {
   engineAgent,
+  engineChoice,
   engineModel,
   findBuiltinSetup,
   forgetBuiltinSetup,
   recordBuiltinSetup,
-  updateBuiltinKind,
+  type BuiltinSetup,
 } from "../../model/builtinSetups";
 import { PROXY_GUIDELINES } from "../../model/engineGuidelines";
 import { ToggleSwitch } from "../ToggleSwitch";
@@ -43,7 +47,6 @@ import {
   Row,
   SaveNote,
   SectionTitle,
-  SharedNote,
   TriggerLine,
 } from "./panelParts";
 import { ProjectDocs } from "./ProjectDocs";
@@ -71,15 +74,13 @@ interface Draft {
   handoff: boolean;
   watchAgent: boolean;
   approveEverything: boolean;
-  /** The proxy is switched off for this project alone (`ProxyBrief.paused`). */
+  /** The proxy is switched off for this project, its mode kept (`ProxyBrief.paused`). */
   paused: boolean;
-  /** Whether the engine can switch the proxy for one project (`proxyPerProject`). */
-  perProject: boolean;
+  // This project's own decision (`ProxyBrief.decision`): how far the proxy may
+  // go here, on which model, under which standing rules.
   harness: HarnessId;
   model: string;
   modelSettings: Record<string, string>;
-  // Kept once by the engine for every project the proxy watches: off is off
-  // everywhere, and otherwise it says how far the proxy may go.
   mode: string;
   autoMaxSeverity: number;
   rules: string[];
@@ -90,7 +91,10 @@ const SEVERITY_OPTIONS = [1, 2, 3, 4, 5].map((n) => ({ value: String(n), label: 
 const PROMPT_FIELD =
   "block w-full resize-y bg-transparent px-3 pt-1 pb-2 text-[13px] leading-relaxed text-content outline-none select-text placeholder:text-content/35";
 
-/** A new proxy, filled from the automation defaults: nothing is read from the engine. */
+/**
+ * A new proxy, filled from the automation defaults: nothing is read from the
+ * engine. Its decision is the engine's safe start, off, until the owner sets one.
+ */
 function newDraft(defaults: BuiltinDefaults): Draft {
   return {
     project: defaults.project,
@@ -104,13 +108,35 @@ function newDraft(defaults: BuiltinDefaults): Draft {
     watchAgent: false,
     approveEverything: false,
     paused: false,
-    perProject: false,
     harness: defaults.harness,
     model: defaults.model,
     modelSettings: {},
-    mode: "recommend",
-    autoMaxSeverity: DEFAULT_AUTO_MAX_SEVERITY,
-    rules: [],
+    mode: SAFE_DECISION.mode,
+    autoMaxSeverity: SAFE_DECISION.autoMaxSeverity,
+    rules: SAFE_DECISION.rules,
+  };
+}
+
+/**
+ * The model in the picker's terms: this machine's record of it while that is
+ * still what the engine runs in the project, else the engine's own choice. A
+ * project never set shows the record, or the defaults.
+ */
+function decisionModel(
+  decision: ProxyDecision | null,
+  local: BuiltinSetup | null,
+): Pick<Draft, "harness" | "model" | "modelSettings"> | null {
+  const recordStands =
+    local !== null &&
+    (decision === null ||
+      (engineAgent(local.harness) === decision.agent && engineModel(local.model) === decision.model));
+  if (local && recordStands) {
+    return { harness: local.harness, model: local.model, modelSettings: local.modelSettings };
+  }
+  if (!decision) return null;
+  return {
+    ...engineChoice(decision.agent, decision.model),
+    modelSettings: decision.effort ? { effort: decision.effort } : {},
   };
 }
 
@@ -159,7 +185,7 @@ export function ProxyEditor({
       .then(([config, fwd]) => {
         if (!alive) return;
         const brief = config.briefs.find((b) => b.project === project) ?? null;
-        const local = findBuiltinSetup("proxy", project);
+        const decision = brief ? briefDecision(brief) : SAFE_DECISION;
         const start: Draft = {
           ...newDraft(defaults),
           project,
@@ -173,13 +199,10 @@ export function ProxyEditor({
           watchAgent: brief?.watchAgent ?? false,
           approveEverything: forwardAllOn(fwd, project),
           paused: brief?.paused === true,
-          perProject: proxyPerProject(config),
-          ...(local
-            ? { harness: local.harness, model: local.model, modelSettings: local.modelSettings }
-            : {}),
-          mode: config.mode,
-          autoMaxSeverity: config.autoMaxSeverity,
-          rules: config.rules,
+          ...decisionModel(brief?.decision ?? null, findBuiltinSetup("proxy", project)),
+          mode: decision.mode,
+          autoMaxSeverity: decision.autoMaxSeverity,
+          rules: decision.rules,
         };
         if (start.mode !== "off") setLastActiveMode(start.mode);
         setInitial(start);
@@ -213,8 +236,8 @@ export function ProxyEditor({
   };
   const prdTooLong = draft.prd.length > PRD_MAX_CHARS;
   const canSave = draft.project !== "" && draft.model !== "" && !prdTooLong && (isNew || dirty);
-  // This project's proxy: the shared mode on, and this project not switched off.
-  const on = draft.mode !== "off" && !(draft.perProject && draft.paused);
+  // This project's proxy: its own mode on, and the project not switched off.
+  const on = draft.mode !== "off" && !draft.paused;
 
   const save = async () => {
     setSaving(true);
@@ -230,6 +253,22 @@ export function ProxyEditor({
       // An engine with no brief yet cannot say; one that keeps a sent switch
       // will, and one without it drops the field, which changes nothing.
       const perProject = fresh.briefs.length === 0 || proxyPerProject(fresh);
+      const changed = <K extends keyof Draft>(key: K) =>
+        isNew || JSON.stringify(draft[key]) !== JSON.stringify(initial[key]);
+      const decision = mergeDecision(
+        existing?.decision ?? null,
+        {
+          mode: draft.mode,
+          autoMaxSeverity: draft.autoMaxSeverity,
+          rules: draft.rules.map((r) => r.trim()).filter(Boolean),
+          source: "cli",
+          agent: engineAgent(draft.harness),
+          model: engineModel(draft.model),
+          effort: draft.modelSettings.effort ?? "",
+        },
+        (part) =>
+          part === "model" ? changed("harness") || changed("model") || changed("modelSettings") : changed(part),
+      );
       const brief: ProxyBrief = {
         // The engine's own bookkeeping on this brief travels back untouched.
         extra: existing?.extra ?? {},
@@ -250,41 +289,14 @@ export function ProxyEditor({
         handoff: draft.handoff,
         watchAgent: draft.watchAgent,
         paused: perProject ? draft.paused : null,
+        decision,
       };
-      const changed = <K extends keyof Draft>(key: K) =>
-        isNew || JSON.stringify(draft[key]) !== JSON.stringify(initial[key]);
-      const mode = changed("mode") ? draft.mode : fresh.mode;
-      // Turning the shared mode on from this project wakes THIS project only:
-      // every other one stays off, as it was a moment ago.
-      const wakeOnlyThis = perProject && fresh.mode === "off" && mode !== "off";
-      const briefs = [
-        ...fresh.briefs
-          .filter((b) => b.project !== draft.project)
-          .map((b) => (wakeOnlyThis ? { ...b, paused: true } : b)),
-        brief,
-      ];
-      const rules = draft.rules.map((r) => r.trim()).filter(Boolean);
-      const modelChanged = changed("harness") || changed("model") || changed("modelSettings");
       const next: ProxyConfig = {
         ...fresh,
-        // The brief keeps its place in the engine's list.
-        briefs: existing ? fresh.briefs.map((b) => briefs.find((n) => n.project === b.project) ?? b) : briefs,
-        mode,
-        autoMaxSeverity: changed("autoMaxSeverity") ? draft.autoMaxSeverity : fresh.autoMaxSeverity,
-        // A new setup adds its rules to the ones already standing.
-        rules: isNew
-          ? [...fresh.rules, ...rules.filter((r) => !fresh.rules.includes(r))]
-          : changed("rules")
-            ? rules
-            : fresh.rules,
-        ...(modelChanged
-          ? {
-              source: "cli",
-              agent: engineAgent(draft.harness),
-              model: engineModel(draft.model),
-              effort: draft.modelSettings.effort ?? "",
-            }
-          : {}),
+        // Only this project's brief changes, and it keeps its place in the engine's list.
+        briefs: existing
+          ? fresh.briefs.map((b) => (b.project === draft.project ? brief : b))
+          : [...fresh.briefs, brief],
       };
       await saveProxyConfig(fresh, next);
       if (draft.approveEverything !== initial.approveEverything) {
@@ -297,20 +309,13 @@ export function ProxyEditor({
         model: draft.model,
         modelSettings: draft.modelSettings,
         enabled: proxyOnFor(next, draft.project),
-        trigger: proxyTriggerLabel(next.mode, next.autoMaxSeverity),
-      });
-      // The mode is one setting for every project, so every proxy card shows
-      // it; whether each is on is its own, unless this engine cannot say.
-      updateBuiltinKind("proxy", {
-        ...(perProject ? {} : { enabled: next.mode !== "off" }),
-        trigger: proxyTriggerLabel(next.mode, next.autoMaxSeverity),
+        trigger: proxyTriggerLabel(decision.mode, decision.autoMaxSeverity),
       });
       const saved = {
         ...draft,
-        rules: next.rules,
-        mode: next.mode,
-        autoMaxSeverity: next.autoMaxSeverity,
-        perProject: proxyPerProject(next),
+        rules: decision.rules,
+        mode: decision.mode,
+        autoMaxSeverity: decision.autoMaxSeverity,
       };
       setInitial(saved);
       setDraft(saved);
@@ -351,16 +356,10 @@ export function ProxyEditor({
     <EditorFrame
       title="Proxy"
       enabled={on}
-      enabledLabel={draft.perProject || isNew ? "the proxy for this project" : "the proxy for every project"}
+      enabledLabel="the proxy for this project"
       onEnabledChange={(next) => {
-        if (draft.perProject || isNew) {
-          // This project only; the shared mode comes on if it was off.
-          patch({ paused: !next, ...(next && draft.mode === "off" ? { mode: lastActiveMode } : {}) });
-          return;
-        }
-        // An engine that can only switch every project at once.
-        if (!next && on) setLastActiveMode(draft.mode);
-        patch({ mode: next ? lastActiveMode : "off" });
+        // This project only; its own mode comes on if it was off.
+        patch({ paused: !next, ...(next && draft.mode === "off" ? { mode: lastActiveMode } : {}) });
       }}
       project={draft.project}
       isNew={isNew}
@@ -461,9 +460,6 @@ export function ProxyEditor({
             </li>
           </ul>
         </div>
-        <p className="mt-2 px-1 text-[11px] text-content/35">
-          The mode and severity limit are shared by every project the proxy watches.
-        </p>
       </section>
 
       <section>
@@ -495,9 +491,8 @@ export function ProxyEditor({
             />
           </label>
           <div className="border-t border-content/8 px-3 pt-2.5 pb-2">
-            <span className="flex items-baseline gap-2 text-[11px] text-content/45">
-              <span className="mr-auto">Standing rules: added to every decision</span>
-              <SharedNote />
+            <span className="block text-[11px] text-content/45">
+              Standing rules: added to every decision in this project
             </span>
             {draft.rules.length > 0 ? (
               <ul className="mt-1 space-y-0.5">
@@ -542,7 +537,7 @@ export function ProxyEditor({
       </section>
 
       <section>
-        <SectionTitle aside={<SharedNote />}>Model</SectionTitle>
+        <SectionTitle>Model</SectionTitle>
         <div className="mt-3 rounded-md border border-content/10 pt-2">
           <PickerBar
             harness={draft.harness}

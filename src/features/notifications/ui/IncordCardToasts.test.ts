@@ -40,7 +40,8 @@ beforeEach(() => {
   // A machine where no Proxy or Auditor was ever created in Watchman.
   localStorage.clear();
   announced.length = 0;
-  engine.proxy = { mode: "recommend", briefs: [{ project: "Chat", paused: false }] };
+  // The proxy is on in "Chat" by that project's own mode.
+  engine.proxy = { briefs: [{ project: "Chat", paused: false, decision: { mode: "recommend" } }] };
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);

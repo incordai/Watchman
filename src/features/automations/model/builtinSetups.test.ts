@@ -94,11 +94,14 @@ describe("builtin setups", () => {
 
 describe("the list from the engine", () => {
   const engineProxy = { on: true, trigger: "Recommends on decisions", agent: "codex", model: "gpt-5" };
+  const proxyProjects = (...projects: string[]) => ({
+    projects: projects.map((project) => ({ ...engineProxy, project })),
+  });
   const engineAuditor = { on: false, trigger: "Hourly audit", agent: "claude", model: "opus" };
 
   it("gives each project's row its own switch, under the engine's master switch", () => {
     const rows = mergeEngineSetups([], {
-      proxy: { ...engineProxy, projects: ["ball-game", "Chat"], off: ["ball-game"] },
+      proxy: { projects: [{ ...engineProxy, project: "ball-game", on: false }, { ...engineProxy, project: "Chat" }] },
       auditor: { ...engineAuditor, on: true, folders: ["D:/a", "D:/b"], off: ["D:/b"] },
       jobs: null,
     });
@@ -110,9 +113,26 @@ describe("the list from the engine", () => {
     ]);
   });
 
+  it("shows each proxy project's own mode and model, not one shared by all", () => {
+    const rows = mergeEngineSetups([], {
+      proxy: {
+        projects: [
+          { project: "D:/a", on: true, trigger: "Decides up to severity 2", agent: "agy", model: "gemini" },
+          { project: "D:/b", on: false, trigger: "Off", agent: "claude", model: "" },
+        ],
+      },
+      auditor: null,
+      jobs: null,
+    });
+    expect(rows.map((r) => [r.project, r.enabled, r.trigger, r.harness, r.model])).toEqual([
+      ["D:/a", true, "Decides up to severity 2", "antigravity", "gemini"],
+      ["D:/b", false, "Off", "claude", ""],
+    ]);
+  });
+
   it("lists every project the engine has a proxy or auditor for, with its switch", () => {
     const rows = mergeEngineSetups([], {
-      proxy: { ...engineProxy, projects: ["C:\\Projects\\a", "C:\\Projects\\b"], off: [] },
+      proxy: proxyProjects("C:\\Projects\\a", "C:\\Projects\\b"),
       auditor: { ...engineAuditor, folders: ["C:\\Projects\\a"], off: [] },
       jobs: null,
     });
@@ -126,7 +146,7 @@ describe("the list from the engine", () => {
 
   it("keeps this machine's model for a project it recorded, and drops a local proxy the engine no longer has", () => {
     const rows = mergeEngineSetups([proxy("C:/Projects/a"), proxy("C:/Projects/gone")], {
-      proxy: { ...engineProxy, projects: ["C:\\Projects\\a"], off: [] },
+      proxy: proxyProjects("C:\\Projects\\a"),
       auditor: { ...engineAuditor, folders: [], off: [] },
       jobs: null,
     });

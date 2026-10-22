@@ -60,7 +60,7 @@ interface ProxyReply {
 export function IncordCardToasts() {
   useProjectNotificationPreferences();
   const [cards, setCards] = useState<OwnerCard[]>([]);
-  const [proxy, setProxy] = useState<Pick<ProxyConfig, "mode" | "briefs">>({ mode: "off", briefs: [] });
+  const [proxy, setProxy] = useState<Pick<ProxyConfig, "briefs">>({ briefs: [] });
   const [replies, setReplies] = useState<ProxyReply[]>([]);
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
   /** Cards and replies the owner minimized, one by one: each waits in the footer as its own chip. */

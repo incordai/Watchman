@@ -74,7 +74,7 @@ export function ProxyChat({
   const [cards, setCards] = useState<OwnerCard[]>([]);
   /** Cards whose deadline passed while shown: the engine takes no answer to them now. */
   const [expired, setExpired] = useState<ReadonlySet<string>>(new Set());
-  const [proxy, setProxy] = useState<Pick<ProxyConfig, "mode" | "briefs">>({ mode: "off", briefs: [] });
+  const [proxy, setProxy] = useState<Pick<ProxyConfig, "briefs">>({ briefs: [] });
   const [sending, setSending] = useState(false);
   const [mode, setMode] = useState<"prd" | "ask">("prd");
 

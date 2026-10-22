@@ -257,11 +257,6 @@ export function GuidelineBlock({ guideline }: { guideline: EngineGuideline }) {
   );
 }
 
-/** "Shared by every project", beside a section whose settings the engine keeps once. */
-export const SharedNote = () => (
-  <span className="text-[11px] text-content/40">shared by every project</span>
-);
-
 /** One trigger, as a sentence of pills: the automation editor's trigger row. */
 export function TriggerLine({ icon, children }: { icon: ReactNode; children: ReactNode }) {
   return (

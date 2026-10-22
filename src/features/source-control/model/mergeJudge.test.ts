@@ -2,6 +2,14 @@ import { describe, expect, it, vi } from "vitest";
 import { judgeMerge, mergeCardDetail, mergeSummary, type MergeJudgeDeps } from "./mergeJudge";
 import type { MergeReview } from "./worktrees";
 import type { OwnerCard } from "../../memory/model/ownerConsole";
+import { parseProxyConfig, type ProxyConfig } from "../../memory/model/proxy";
+
+// The engine's proxy setup, for the one test that leaves `watches` to read it.
+const engineConfig = vi.hoisted(() => vi.fn<() => Promise<ProxyConfig>>());
+vi.mock("../../memory/model/proxy", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../memory/model/proxy")>()),
+  fetchProxyConfig: engineConfig,
+}));
 
 const review = (over: Partial<MergeReview> = {}): MergeReview => ({
   branch: "mc/score",
@@ -36,7 +44,7 @@ const deps = (over: Partial<MergeJudgeDeps> = {}): Required<MergeJudgeDeps> => (
   wait: vi.fn(async () => ({ verb: "approve", note: "", reason: "", by: "proxy" })),
   settle: vi.fn(async () => ({})),
   pending: vi.fn(async () => []),
-  mode: vi.fn(async () => "decide"),
+  watches: vi.fn(async () => true),
   watch: vi.fn(),
   ...over,
 });
@@ -120,13 +128,34 @@ describe("judgeMerge", () => {
     ]);
   });
 
-  it("asks the owner straight away when the proxy is off, raising no card", async () => {
-    const d = deps({ mode: vi.fn(async () => "off") });
+  it("asks the owner straight away when the proxy is off in this project, raising no card", async () => {
+    const d = deps({ watches: vi.fn(async () => false) });
     await expect(judgeMerge(input(), d)).resolves.toEqual({
       kind: "unavailable",
-      why: "the proxy is off (Automations › Proxy)",
+      why: "the proxy is off for this project (Automations › Proxy)",
     });
+    expect(d.watches).toHaveBeenCalledWith("D:/game");
     expect(d.raise).not.toHaveBeenCalled();
+  });
+
+  it("goes by the merge's own project's mode, not another project's", async () => {
+    engineConfig.mockResolvedValue(
+      parseProxyConfig({
+        briefs: [
+          { project: "D:/game", paused: false, decision: { mode: "recommend" } },
+          { project: "D:/other", paused: false, decision: { mode: "off" } },
+        ],
+      }),
+    );
+    const engineDeps = { ...deps(), watches: undefined };
+    await expect(judgeMerge(input(), engineDeps)).resolves.toEqual({ kind: "approved", by: "proxy" });
+    for (const project of ["D:/other", "D:/unbriefed"]) {
+      await expect(judgeMerge({ ...input(), project }, engineDeps)).resolves.toEqual({
+        kind: "unavailable",
+        why: "the proxy is off for this project (Automations › Proxy)",
+      });
+    }
+    expect(engineDeps.raise).toHaveBeenCalledTimes(1);
   });
 
   it("leaves the decision to the owner in the app when no proxy can answer, saying why", async () => {

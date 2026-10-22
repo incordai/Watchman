@@ -109,32 +109,40 @@ export function harnessForAgent(agent: string, among: readonly HarnessId[] = ENG
 }
 
 /**
- * The picker's choice for what the engine has the title job set to, for a
+ * The picker's choice for what the engine has a built-in set to, for a
  * machine with no record of its own: the harness, and the catalogue model the
  * engine's model name is — else that harness's default.
  */
-export function jobsChoice(agent: string, model: string): { harness: HarnessId; model: string } {
-  const harness = harnessForAgent(agent, JOBS_HARNESSES);
+export function engineChoice(
+  agent: string,
+  model: string,
+  among: readonly HarnessId[] = ENGINE_HARNESSES,
+): { harness: HarnessId; model: string } {
+  const harness = harnessForAgent(agent, among);
   const known = modelsFor(harness).find((m) => nativeModelId(m) === model);
   return { harness, model: known?.id ?? DEFAULT_MODEL_ID[harness] };
 }
 
+/** `engineChoice` for the title job, which may also run on the engine's own model. */
+export const jobsChoice = (agent: string, model: string) => engineChoice(agent, model, JOBS_HARNESSES);
+
+/** One briefed project's proxy as the engine keeps it: its own switch, mode and model. */
+export interface EngineProxyProject {
+  project: string;
+  on: boolean;
+  trigger: string;
+  agent: string;
+  model: string;
+}
+
 /**
- * What the Incord engine itself says is set up: the proxy's briefed projects
- * and the auditor's folders — each switched on or off per project, under the
- * one master switch (`on`) the engine keeps for all of them — and the
- * install-wide title job. `null` for a kind the engine could not be asked about.
+ * What the Incord engine itself says is set up: the proxy's briefed projects,
+ * each with its own setup; the auditor's folders, each switched on or off
+ * under the one master switch (`on`) the engine keeps for all of them; and
+ * the install-wide title job. `null` for a kind the engine could not be asked about.
  */
 export interface EngineBuiltins {
-  proxy: {
-    on: boolean;
-    trigger: string;
-    agent: string;
-    model: string;
-    projects: readonly string[];
-    /** Projects whose proxy is switched off while `on` stays on for the rest. */
-    off: readonly string[];
-  } | null;
+  proxy: { projects: readonly EngineProxyProject[] } | null;
   auditor: {
     on: boolean;
     trigger: string;
@@ -177,7 +185,7 @@ export function mergeEngineSetups(local: readonly BuiltinSetup[], engine: Engine
 
   return [
     ...(engine.proxy
-      ? fromEngine("proxy", engine.proxy, engine.proxy.projects)
+      ? engine.proxy.projects.flatMap((p) => fromEngine("proxy", p, [p.project]))
       : local.filter((s) => s.kind === "proxy")),
     ...(engine.auditor
       ? fromEngine("auditor", engine.auditor, engine.auditor.folders)
