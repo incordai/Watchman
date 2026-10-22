@@ -916,6 +916,12 @@ function TitleBarComponent({
   // (`app/mobile/PhoneFooter.tsx`) opens the projects and sessions, so the
   // desktop's spacer and sidebar toggles stay out of its title bar.
   const phone = isPhoneMode();
+  // On a phone a tap on the tab already open slides the page's list in, as
+  // the menu button does: the tab names the project the list belongs to.
+  const openPhoneList = usePhoneListOpener();
+  const selectTab = phone
+    ? (id: string) => (id === activeId && openPhoneList ? openPhoneList() : onSelect(id))
+    : onSelect;
   const showCurrentProject = looksLikeProject(cwd);
   // Until a project is picked, the rail and the sidebar hide, so nothing
   // project-scoped is actionable and the window controls need room.
@@ -1048,10 +1054,11 @@ function TitleBarComponent({
             }
           }}
         >
-          {tabOverflow.left ? (
+          {/* A phone swipes the strip; the arrows only covered the next tab. */}
+          {tabOverflow.left && !phone ? (
             <TabStripChevron side="left" onClick={() => scrollTabsBy(-1)} />
           ) : null}
-          {tabOverflow.right ? (
+          {tabOverflow.right && !phone ? (
             <TabStripChevron side="right" onClick={() => scrollTabsBy(1)} />
           ) : null}
           <div
@@ -1067,7 +1074,10 @@ function TitleBarComponent({
                   className={
                     entry.closing || entry.opening
                       ? "relative flex h-full w-full min-w-0 overflow-hidden items-center"
-                      : "relative flex h-full w-56 min-w-28 shrink cursor-default items-center"
+                      : phone
+                        ? // Two tabs to the screen, the rest a swipe away.
+                          "relative flex h-full w-[calc(50%-2px)] shrink-0 cursor-default items-center"
+                        : "relative flex h-full w-56 min-w-28 shrink cursor-default items-center"
                   }
                   data-title-tab-id={entry.closing ? undefined : tab.id}
                   data-tab-slot-id={entry.closing ? undefined : tab.id}
@@ -1091,7 +1101,7 @@ function TitleBarComponent({
                     }
                     canDrag={!entry.closing && canDrag}
                     sortable={sortable}
-                    onSelect={onSelect}
+                    onSelect={selectTab}
                     onClose={onClose}
                     onPinFile={onPinFile}
                     onContextMenu={(tabId, event) =>
