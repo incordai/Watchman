@@ -58,6 +58,7 @@ import {
   saveSidebarTabOrder,
   type SidebarTabId,
 } from "../../features/settings/model/appearance";
+import { isTabletMode } from "../mobile/phoneLayout";
 import { formatInteger } from "../../shared/lib/numbers";
 import { type GitFileDiffKind, type GitHistoryCommit } from "../../platform/tauri/fs";
 import { IS_MAC, MOD } from "../../platform/tauri/platform";
@@ -1981,9 +1982,13 @@ function SidebarComponent({
   );
 
   const anyVisible = railVisible || compactRailVisible || sidebarVisible;
+  // A tablet docks the session list beside the page; the project rail still
+  // slides over it (`phoneLayout.ts` isTabletMode).
+  const docked = phone && isTabletMode() && sidebarVisible && !railVisible && !compactRailVisible;
+  const drawer = phone && !docked;
   return (
     <>
-    {phone && anyVisible ? (
+    {drawer && anyVisible ? (
       <button
         type="button"
         aria-label="Close menu"
@@ -1992,9 +1997,9 @@ function SidebarComponent({
       />
     ) : null}
     <div
-      data-phone-drawer={phone || undefined}
+      data-phone-drawer={drawer || undefined}
       className={`flex h-full shrink-0 ${anyVisible ? "" : "hidden"} ${
-        phone ? "phone-drawer" : ""
+        drawer ? "phone-drawer" : docked ? "phone-docked" : ""
       }`}
     >
       {compactRailVisible ? (

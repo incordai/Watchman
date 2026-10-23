@@ -88,7 +88,7 @@ import { HarnessUpdateNotice } from "../features/providers/ui/HarnessUpdateNotic
 import { WhatsNewDialog } from "./shell/WhatsNewDialog";
 import { ProviderSignInDialog } from "../features/sessions/ui/ProviderSignInDialog";
 import { TitleBar, type Tab as TitleTab } from "./shell/TitleBar";
-import { isPhoneMode } from "./mobile/phoneLayout";
+import { isPhoneMode, isTabletMode } from "./mobile/phoneLayout";
 import {
   desktopCopyToShow,
   mayTakeDesktopCopy,
@@ -11319,7 +11319,8 @@ function Workspace({
 
   const closePhoneDrawers = useCallback(() => {
     setProjectRailOpen(false);
-    setSessionSidebarOpen(false);
+    // A tablet keeps the session list docked beside the workspace (`isTabletMode`).
+    if (!isTabletMode()) setSessionSidebarOpen(false);
   }, []);
 
   const onOpenArchivedSession = useCallback(
@@ -12030,6 +12031,14 @@ function Workspace({
   useEffect(() => {
     if (phone) closePhoneDrawers();
   }, [activeTabId, closePhoneDrawers, phone, settingsSection]);
+  // A TABLET (`phoneLayout.ts` isTabletMode, the owner, 2026-10-23): the
+  // session list is docked beside the workspace whenever a project is open and
+  // the projects menu is not out; other pages show their own docked list.
+  const tablet = isTabletMode();
+  useEffect(() => {
+    if (!tablet) return;
+    setSessionSidebarOpen(phoneSurface === "workspace" && !projectRailOpen && looksLikeProject(sidebarCwd));
+  }, [tablet, phoneSurface, projectRailOpen, sidebarCwd]);
   // A project picked in the rail: show its sessions.
   const phoneProjectRef = useRef(sidebarCwd);
   useEffect(() => {
