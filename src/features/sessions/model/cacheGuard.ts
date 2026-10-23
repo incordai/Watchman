@@ -126,7 +126,8 @@ export function restartPrompt(
   const cut = (said: string) =>
     said.length > RESTART_TEXT_CHARS ? `${said.slice(0, RESTART_TEXT_CHARS)}…` : said;
   const fence = "=".repeat(8);
-  const unfenced = (said: string) => said.split(fence).join("=".repeat(7));
+  // Every run as long as the fence collapses, so no run can rebuild it.
+  const unfenced = (said: string) => said.replace(/={8,}/g, "=".repeat(7));
   const recent = session.blocks
     .filter((b) => (b.role === "user" || b.role === "assistant") && typeof b.text === "string" && b.text.trim())
     .slice(-RESTART_RECENT)
