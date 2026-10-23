@@ -392,6 +392,8 @@ export const EVENT_TOPICS: Record<string, string> = {
   // Which sessions have a turn running on the desktop (`sessions_live.rs`),
   // shown live on the phone (`app/mobile/liveSessions.ts`).
   "watchman:sessions-live": "sessions",
+  // A running turn's newest blocks, live (`app/mobile/sessionStream.ts`).
+  "watchman:session-stream": "sessions",
   // The memory engine's owner console stream and notification bus
   // (`engine.ts` PipedStream).
   "engine-owner-stream": "owner",

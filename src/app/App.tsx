@@ -98,6 +98,7 @@ import {
   usePublishLiveSessions,
   withDesktopLive,
 } from "./mobile/liveSessions";
+import { mergeStreamed, useReceiveStream, useStreamTurns } from "./mobile/sessionStream";
 import {
   isAgentDeath,
   MAX_RESUMES,
@@ -2343,6 +2344,22 @@ function Workspace({
   // phone saves and refreshes from stays as the desktop stored it.
   usePublishLiveSessions(sessions, !isWebClient());
   const desktopLive = useDesktopLiveSessions(isWebClient());
+  // And the running turn itself, live (`mobile/sessionStream.ts`): the window
+  // streams its newest blocks, the phone merges them into the session it has
+  // open, marked saved so they are never sent back.
+  useStreamTurns(sessions, !isWebClient());
+  useReceiveStream(isWebClient(), ({ sessionId, blocks }) => {
+    const current = sessionsRef.current.find((s) => s.id === sessionId);
+    if (!current) return;
+    const next = mergeStreamed(current, blocks);
+    if (next === current) return;
+    if (lastPersisted.current.get(sessionId) === persistFingerprint(current)) {
+      lastPersisted.current.set(sessionId, persistFingerprint(next));
+    }
+    const updated = sessionsRef.current.map((s) => (s.id === sessionId ? next : s));
+    sessionsRef.current = updated;
+    setSessions(updated);
+  });
   const paneSessions = useMemo(
     () => withDesktopLive(sessions, desktopLive),
     [sessions, desktopLive],

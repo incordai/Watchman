@@ -24,7 +24,12 @@ pub const TOPICS: &[(&str, &[&str])] = &[
     // (`session_store.rs` CHANGED): a phone reads its list and open sessions
     // again (`src/app/mobile/desktopSessions.ts`).
     // Which sessions have a turn running on the desktop (`sessions_live.rs`).
-    ("sessions", &[crate::session_store::CHANGED, crate::sessions_live::CHANGED]),
+    // And a running turn's newest blocks as they arrive, sent by the window
+    // (`src/app/mobile/sessionStream.ts`), so a phone shows the turn live.
+    (
+        "sessions",
+        &[crate::session_store::CHANGED, crate::sessions_live::CHANGED, "watchman:session-stream"],
+    ),
     // The memory engine's owner console stream, passed on by `engine.rs`
     // `forward_owner_stream` while someone listens.
     ("owner", &[super::engine::OWNER_STREAM_EVENT]),
