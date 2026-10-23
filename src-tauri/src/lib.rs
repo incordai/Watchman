@@ -375,8 +375,14 @@ pub fn run() {
                 if let Some(window) = app.get_webview_window("main") {
                     #[cfg(target_os = "windows")]
                     let _ = window.hide();
+                    // The window starts hidden (it waits for memory,
+                    // `memory_engine/ready_window.rs`): shown, then minimized,
+                    // so it is in the dock.
                     #[cfg(not(target_os = "windows"))]
-                    let _ = window.minimize();
+                    {
+                        let _ = window.show();
+                        let _ = window.minimize();
+                    }
                 }
             }
             Ok(())

@@ -18,6 +18,7 @@
 
 pub mod config;
 pub mod host;
+mod ready_window;
 pub mod supervisor;
 
 use std::io::{BufRead, BufReader, Read, Write};
@@ -78,6 +79,32 @@ pub fn init(app: &tauri::AppHandle) {
         running: AtomicBool::new(false),
     });
     spawn_pass(app.clone());
+    // The window waits for memory (`ready_window.rs`); a build with no engine
+    // has nothing to wait for. Not when it opens quietly on purpose: a server,
+    // or a start with the computer (`lib.rs` setup keeps those out of sight).
+    if crate::runtime::serve::options().is_some() || crate::autostart::launched_at_login() {
+        return;
+    }
+    let limit = Duration::from_secs(cfg.timeouts.start_secs);
+    let every = Duration::from_millis(cfg.timeouts.poll_ms);
+    let ready = move || {
+        bundled_engine(cfg).is_none()
+            || healthy(
+                &format!("{}{}", cfg.origin(), cfg.health_path),
+                Duration::from_millis(cfg.timeouts.health_ms),
+                &cfg.binary,
+                crate::runtime::engine::engine_key(),
+            )
+    };
+    ready_window::show_when_ready(app.clone(), ready, limit, every, move |app| {
+        if let Some(host) = app.try_state::<EngineHost>() {
+            let note = format!("Memory did not answer within {} s; Watchman opened without it.", limit.as_secs());
+            let mut status = host.status.lock().unwrap_or_else(|p| p.into_inner());
+            if !status.problems.contains(&note) {
+                status.problems.insert(0, note);
+            }
+        }
+    });
 }
 
 /// Run one pass on its own thread, unless one is running.
