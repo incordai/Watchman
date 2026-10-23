@@ -20,6 +20,7 @@ import {
 } from "../features/agent-app/model/agentApp";
 import { submitWithSettlement } from "./model/managedSubmission";
 import { createLateApprovalResumer } from "./model/lateApprovals";
+import { createReplyAsks, raiseReplyAsk } from "./model/replyAsks";
 import { claimDelivery, fetchDecidedCards } from "../features/memory/model/ownerConsole";
 import {
   submitAfterProjectSync,
@@ -8297,6 +8298,24 @@ function Workspace({
     const timer = window.setInterval(() => {
       // An unreachable engine is tried again on the next tick.
       resume().catch(() => undefined);
+    }, LATE_APPROVAL_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // A question an agent ends its reply with becomes a decision card the proxy
+  // or the owner answers, from any device; the answer is the agent's next
+  // message (`model/replyAsks.ts`). On the desktop that runs the agents.
+  useEffect(() => {
+    if (isWebClient()) return;
+    const pass = createReplyAsks({
+      raise: raiseReplyAsk,
+      fetchDecided: fetchDecidedCards,
+      sessions: () => sessionsRef.current,
+      submit: (id, prompt, requestId) =>
+        submitSessionRef.current(id, prompt, [], { appRequestId: requestId }),
+    });
+    const timer = window.setInterval(() => {
+      pass().catch(() => undefined);
     }, LATE_APPROVAL_POLL_MS);
     return () => window.clearInterval(timer);
   }, []);

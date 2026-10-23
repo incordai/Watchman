@@ -5,10 +5,10 @@ import type { Session } from "./session";
  * are told to ask with their question tool, which opens a card the owner,
  * their console and their proxy can all answer; a reply that still ends with
  * a question to the owner raised no card and was easy to miss. When a turn
- * ends that way, the composer offers the options the reply lists, or Yes and
- * No, and a tap sends the choice as the next message.
+ * ends that way, the question and the options the reply lists, or Yes and No,
+ * become a decision card the proxy or the owner answers
+ * (`src/app/model/replyAsks.ts`).
  *
- * Shown by `ui/ReplyChoices.tsx` above the composer in `SessionPane.tsx`.
  * Sibling: a question asked with the tool is drawn by the harness's own
  * question form (`providers/claude/claude.ts` AskUserQuestion) and is not
  * this.
