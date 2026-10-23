@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Session } from "./session";
-import { coldSend, compactDue, COMPACT_BEFORE_MS, LARGE_CONTEXT_TOKENS } from "./cacheGuard";
+import { cacheLabel, coldSend, compactDue, COMPACT_BEFORE_MS, LARGE_CONTEXT_TOKENS } from "./cacheGuard";
 import {
   cacheTtlFromUsage,
   turnMetricsFromResult,
@@ -36,6 +36,14 @@ describe("the cache's lifetime comes from the agent's own report", () => {
       turnMetricsFromResult({ usage: { input_tokens: 5, iterations: [{ cache_creation: written }] } })?.cacheTtlMs,
     ).toBe(HOUR);
     expect(turnMetricsFromResult({ usage: { input_tokens: 5 } })?.cacheTtlMs).toBeUndefined();
+  });
+});
+
+describe("the cache's state is always shown when known", () => {
+  it("warm with the minutes left, then cold; nothing for an agent that does not say", () => {
+    expect(cacheLabel(session(HOUR, 1000), 1000 + 18 * 60_000)).toBe("Cache warm · 42 min left");
+    expect(cacheLabel(session(HOUR, 1000), 1000 + HOUR)).toBe("Cache cold");
+    expect(cacheLabel(session(undefined, 1000), 1000)).toBeNull();
   });
 });
 

@@ -54,6 +54,15 @@ export function cacheState(session: Session, now: number): CacheState | null {
   return { ttlMs, lastUsedAt, expiresAt, expired: now >= expiresAt, contextTokens };
 }
 
+/** The cache's state in a few words, always shown when known (the owner, 2026-10-23: "where is the cache warm/cold"). */
+export function cacheLabel(session: Session, now: number): string | null {
+  const state = cacheState(session, now);
+  if (!state) return null;
+  if (state.expired) return "Cache cold";
+  const minutes = Math.max(1, Math.ceil((state.expiresAt - now) / 60_000));
+  return `Cache warm · ${minutes} min left`;
+}
+
 /** The warning to show before the next message, or null: the cache expired on a large context. */
 export function coldSend(session: Session, now: number): { idleMinutes: number; tokens: number } | null {
   const state = cacheState(session, now);

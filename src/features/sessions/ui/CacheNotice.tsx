@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Session } from "../model/session";
-import { coldSend } from "../model/cacheGuard";
+import { cacheLabel, coldSend } from "../model/cacheGuard";
 
 /*
  * Said above the composer before a message goes to a session whose cache has
@@ -16,7 +16,14 @@ export function CacheNotice({ session, onCompact }: { session: Session; onCompac
     return () => window.clearInterval(timer);
   }, []);
   const cold = coldSend(session, now);
-  if (!cold) return null;
+  if (!cold) {
+    const label = cacheLabel(session, now);
+    return label ? (
+      <div className="mb-1 px-1 text-[11px] text-muted-foreground" aria-live="polite">
+        {label}
+      </div>
+    ) : null;
+  }
   const hours = cold.idleMinutes >= 120 ? `${Math.floor(cold.idleMinutes / 60)} hours` : `${cold.idleMinutes} minutes`;
   return (
     <div
