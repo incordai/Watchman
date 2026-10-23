@@ -1,4 +1,5 @@
-import { emit, listen } from "@tauri-apps/api/event";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef } from "react";
 import type { Block, Session } from "../../features/sessions/model/session";
 
@@ -87,7 +88,11 @@ export function useStreamTurns(sessions: readonly Session[], enabled: boolean): 
           const key = JSON.stringify(blocks);
           if (sent.current.get(now.id) === key) return;
           sent.current.set(now.id, key);
-          void emit(SESSION_STREAM, { sessionId: now.id, blocks }).catch(() => undefined);
+          // Through Rust (`sessions_live.rs` session_stream_push): an event
+          // the window emits itself never reached the phone.
+          void invoke("session_stream_push", { sessionId: now.id, blocks }).catch(() => {
+            sent.current.delete(now.id);
+          });
         }, STREAM_EVERY_MS),
       );
     }

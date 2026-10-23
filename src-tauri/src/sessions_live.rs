@@ -57,6 +57,29 @@ pub fn sessions_live_set<R: tauri::Runtime>(app: AppHandle<R>, ids: Vec<String>)
     Ok(())
 }
 
+/// A running turn's newest blocks, sent by the window
+/// (`src/app/mobile/sessionStream.ts` useStreamTurns) and announced from here.
+pub const STREAM: &str = "watchman:session-stream";
+
+/// The window hands over a running session's newest blocks; announced from
+/// Rust so the runtime forwards them to the phone (topic "sessions",
+/// `runtime/events.rs`). An event emitted by the window's own JavaScript was
+/// never forwarded: a probe on 2026-10-23 saw no event at all in 60 s of a
+/// live turn. Same path as [`sessions_live_set`], whose events do arrive.
+#[tauri::command]
+pub fn session_stream_push<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    session_id: String,
+    blocks: serde_json::Value,
+) -> Result<(), String> {
+    crate::session_store::validate_id(&session_id, "session")?;
+    if !blocks.is_array() {
+        return Err("blocks must be a list".into());
+    }
+    let _ = app.emit(STREAM, json!({ "sessionId": session_id, "blocks": blocks }));
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

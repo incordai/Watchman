@@ -28,7 +28,7 @@ pub const TOPICS: &[(&str, &[&str])] = &[
     // (`src/app/mobile/sessionStream.ts`), so a phone shows the turn live.
     (
         "sessions",
-        &[crate::session_store::CHANGED, crate::sessions_live::CHANGED, "watchman:session-stream"],
+        &[crate::session_store::CHANGED, crate::sessions_live::CHANGED, crate::sessions_live::STREAM],
     ),
     // The memory engine's owner console stream, passed on by `engine.rs`
     // `forward_owner_stream` while someone listens.

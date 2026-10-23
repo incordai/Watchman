@@ -521,6 +521,7 @@ pub fn run() {
             minibar::minibar_fit,
             agents_live::agents_live,
             sessions_live::sessions_live_set,
+            sessions_live::session_stream_push,
             web_reader::web_reader_status,
             web_reader::web_search,
             web_reader::web_page_text,
