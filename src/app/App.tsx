@@ -89,6 +89,7 @@ import { WhatsNewDialog } from "./shell/WhatsNewDialog";
 import { ProviderSignInDialog } from "../features/sessions/ui/ProviderSignInDialog";
 import { TitleBar, type Tab as TitleTab } from "./shell/TitleBar";
 import { isPhoneMode, isTabletMode } from "./mobile/phoneLayout";
+import { firstProject } from "./mobile/firstProject";
 import {
   desktopCopyToShow,
   mayTakeDesktopCopy,
@@ -6073,6 +6074,17 @@ function Workspace({
       workspaceNavigation.selectProject,
     ],
   );
+
+  // A PHONE WITH NO PROJECT YET opens the desktop's most recently used one, as
+  // a tap in the Projects panel would (`mobile/firstProject.ts`): a newly
+  // paired phone otherwise opened on that panel instead of a session. Once.
+  const firstProjectPicked = useRef(false);
+  useEffect(() => {
+    if (!isWebClient() || firstProjectPicked.current || desktopFolders.length === 0) return;
+    firstProjectPicked.current = true;
+    const first = firstProject([projectCwd, sidebarCwdRef.current], desktopFolders);
+    if (first) onSelectProject(first);
+  }, [desktopFolders, onSelectProject, projectCwd]);
 
   const pickProject = useCallback(async () => {
     // Several folders can be taken at once; each opens as its own project, and
