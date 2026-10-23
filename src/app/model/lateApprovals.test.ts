@@ -27,6 +27,15 @@ function card(over: Record<string, unknown> = {}): OwnerCard {
   });
 }
 
+describe("lateApprovalPrompt", () => {
+  // The owner was told "the owner approved it" for a card the proxy decided.
+  it("names who approved, as the card records it", () => {
+    expect(lateApprovalPrompt(card({ decided_by: "proxy" }))).toMatch(/^Your proxy approved it after you stopped waiting: Run `npm publish`\./);
+    expect(lateApprovalPrompt(card({ decided_by: "owner" }))).toMatch(/^The owner approved it after/);
+    expect(lateApprovalPrompt(card({ decided_by: "" }))).toMatch(/^It was approved after/);
+  });
+});
+
 function session(over: Partial<Session> = {}): Session {
   return { id: "w1", cwd: "D:/Projects/X", blocks: [], providerSessionId: "cli-123", ...over } as Session;
 }

@@ -56,6 +56,13 @@ export function cacheState(session: Session, now: number): CacheState | null {
 
 /** The cache's state in a few words, always shown when known (the owner, 2026-10-23: "where is the cache warm/cold"). */
 export function cacheLabel(session: Session, now: number): string | null {
+  // A running turn is using the cache, so it is warm. Measured 2026-10-23: the
+  // one session with a reported lifetime was running nearly all the time, and
+  // the label, hidden while busy, never showed.
+  if (session.busy) {
+    const reported = session.blocks.some((block) => block.role === "user" && block.turnMetrics?.cacheTtlMs);
+    return reported ? "Cache warm · in use" : null;
+  }
   const state = cacheState(session, now);
   if (!state) return null;
   if (state.expired) return "Cache cold";

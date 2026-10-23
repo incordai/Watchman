@@ -19,10 +19,20 @@ import { sessionDraftBlock, type Session } from "../../features/sessions/model/s
  * `send`, whose refusals (busy, a draft, an orchestration worker) these mirror.
  */
 
-/** The prompt that hands an approval to its agent. */
-export function lateApprovalPrompt(card: Pick<OwnerCard, "title">): string {
+/**
+ * The prompt that hands an approval to its agent, naming who gave it as the
+ * card records it (`decided_by`): the owner (2026-10-23) was told "the owner
+ * approved it" for what the proxy had decided.
+ */
+export function lateApprovalPrompt(card: Pick<OwnerCard, "title" | "decidedBy">): string {
   const what = card.title.trim() || "the action you were waiting on";
-  return `The owner approved it after you stopped waiting: ${what}. Go ahead and do it now, then carry on with the task.`;
+  const approved =
+    card.decidedBy === "owner"
+      ? "The owner approved it"
+      : card.decidedBy === "proxy"
+        ? "Your proxy approved it"
+        : "It was approved";
+  return `${approved} after you stopped waiting: ${what}. Go ahead and do it now, then carry on with the task.`;
 }
 
 /** The request id the resume prompt is sent under, so a second send is recognised. */

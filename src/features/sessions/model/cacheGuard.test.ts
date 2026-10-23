@@ -44,6 +44,9 @@ describe("the cache's state is always shown when known", () => {
     expect(cacheLabel(session(HOUR, 1000), 1000 + 18 * 60_000)).toBe("Cache warm · 42 min left");
     expect(cacheLabel(session(HOUR, 1000), 1000 + HOUR)).toBe("Cache cold");
     expect(cacheLabel(session(undefined, 1000), 1000)).toBeNull();
+    // While a turn runs it uses the cache: shown as warm, not hidden.
+    expect(cacheLabel(session(HOUR, 1000, { busy: true }), 1000 + 2 * HOUR)).toBe("Cache warm · in use");
+    expect(cacheLabel(session(undefined, 1000, { busy: true }), 1000)).toBeNull();
   });
 });
 
