@@ -132,7 +132,8 @@ export function restartPrompt(
     .filter((b) => (b.role === "user" || b.role === "assistant") && typeof b.text === "string" && b.text.trim())
     .slice(-RESTART_RECENT)
     .map((b) => `[${b.role === "user" ? "earlier request" : "earlier reply"}]\n${unfenced(cut(b.text!.trim()))}`);
-  const title = unfenced(session.title?.trim() || "the previous session");
+  // The title sits outside the fence: one line, so it cannot start a line of its own.
+  const title = unfenced((session.title ?? "").replace(/\s+/g, " ").trim() || "the previous session");
   return [
     `This continues "${title}" in a fresh session: its cache had expired after ${cold.idleMinutes} idle minutes, ` +
       `so going on there would have re-read about ${Math.round(cold.tokens / 1000)}K tokens at full price. ` +
