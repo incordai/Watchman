@@ -8024,6 +8024,8 @@ function Workspace({
   submitAfterProjectSyncRef.current = submitSession;
   // Interactive callers use the immediate result to clear their composer. The
   // queued-launch receiver uses submitSession to await the actual acceptance.
+  /** Sessions a cold cache already restarted once (`onSubmit`). */
+  const coldRestarted = useRef(new Set<string>());
   const onSubmit = useCallback(
     (...args: Parameters<Submit>): boolean => {
       // Reject before async preparation can make the composer clear its draft.
@@ -8032,9 +8034,15 @@ function Workspace({
       // message to a session whose cache went cold on a large context starts a
       // fresh session in the same place, carrying where it left off, instead of
       // re-reading the whole context at full price.
+      // Once per session: a message sent to the old session after its restart
+      // means the owner chose to stay, and goes through.
       const target = sessionsRef.current.find((session) => session.id === args[0]);
-      const cold = target && !target.busy ? restartsCold(target, Date.now(), args[3]) : null;
+      const cold =
+        target && !target.busy && !coldRestarted.current.has(target.id)
+          ? restartsCold(target, Date.now(), args[3])
+          : null;
       if (target && cold) {
+        coldRestarted.current.add(target.id);
         void launchQuickSessionRef
           .current(
             {
