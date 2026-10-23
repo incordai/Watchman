@@ -77,6 +77,55 @@ export function coldSend(session: Session, now: number): { idleMinutes: number; 
   return { idleMinutes: Math.floor((now - state.lastUsedAt) / 60_000), tokens: state.contextTokens };
 }
 
+/** The old session's last exchanges a restart carries, each cut to RESTART_TEXT_CHARS. */
+const RESTART_RECENT = 6;
+const RESTART_TEXT_CHARS = 1500;
+
+/**
+ * Whether the owner's message to `session` goes to a fresh session instead
+ * (the owner, 2026-10-23: "compact, else restart"): its cache went cold on a
+ * large context (`coldSend`), so going on there re-reads all of it at full
+ * price. Never for a message Watchman sends on the session's behalf (an
+ * approval, an answer, a managed turn), an orchestration worker or an
+ * automation's session, which must stay where they are.
+ */
+export function restartsCold(
+  session: Session,
+  now: number,
+  sent: { appRequestId?: string; managed?: boolean } = {},
+): { idleMinutes: number; tokens: number } | null {
+  if (sent.appRequestId || sent.managed || session.orchestrationLeadId || session.automationId) return null;
+  return coldSend(session, now);
+}
+
+/**
+ * The fresh session's first message: where it continues from, the old
+ * session's last exchanges, then the owner's message. The project's session
+ * record and handoff reach the new agent on their own, at its start.
+ */
+export function restartPrompt(
+  session: Pick<Session, "title" | "blocks">,
+  text: string,
+  cold: { idleMinutes: number; tokens: number },
+): string {
+  const cut = (said: string) =>
+    said.length > RESTART_TEXT_CHARS ? `${said.slice(0, RESTART_TEXT_CHARS)}…` : said;
+  const recent = session.blocks
+    .filter((b) => (b.role === "user" || b.role === "assistant") && typeof b.text === "string" && b.text.trim())
+    .slice(-RESTART_RECENT)
+    .map((b) => `${b.role === "user" ? "Owner" : "Agent"}: ${cut(b.text!.trim())}`);
+  const title = session.title?.trim() || "the previous session";
+  return [
+    `This continues "${title}" in a fresh session: its cache had expired after ${cold.idleMinutes} idle minutes, ` +
+      `so going on there would have re-read about ${Math.round(cold.tokens / 1000)}K tokens at full price. ` +
+      "This project's session record and handoff are in your start context; read them first.",
+    recent.length ? `Its last exchanges:\n\n${recent.join("\n\n")}` : "",
+    `The owner's message:\n${text}`,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
 /**
  * Whether to compact `session` now, before its cache expires; `done` holds the
  * idle spells already compacted (by their last turn's end), so it is once each.

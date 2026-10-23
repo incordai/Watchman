@@ -113,7 +113,7 @@ import {
   type ResumeLog,
 } from "../features/sessions/model/agentWatch";
 import { fetchProxyConfig, watchesAgent } from "../features/memory/model/proxy";
-import { compactDue } from "../features/sessions/model/cacheGuard";
+import { compactDue, restartPrompt, restartsCold } from "../features/sessions/model/cacheGuard";
 import {
   OLDER_BLOCKS_LOADED,
   type OlderBlocksLoaded,
@@ -8028,6 +8028,39 @@ function Workspace({
     (...args: Parameters<Submit>): boolean => {
       // Reject before async preparation can make the composer clear its draft.
       if (workspaceNavigation.isSwitching(args[0])) return false;
+      // COMPACT, ELSE RESTART (`cacheGuard.ts` restartsCold): the owner's
+      // message to a session whose cache went cold on a large context starts a
+      // fresh session in the same place, carrying where it left off, instead of
+      // re-reading the whole context at full price.
+      const target = sessionsRef.current.find((session) => session.id === args[0]);
+      const cold = target && !target.busy ? restartsCold(target, Date.now(), args[3]) : null;
+      if (target && cold) {
+        void launchQuickSessionRef
+          .current(
+            {
+              prompt: restartPrompt(target, args[1], cold),
+              cwd: target.cwd,
+              harness: target.harness,
+              model: target.model,
+              modelSettings: target.modelSettings,
+              runtimeMode: target.runtimeMode,
+              attachments: args[2],
+              // The same worktree, not a new one (`quickWorkspace.ts`).
+              ...(target.worktreeCwd ? { worktreeCwd: target.worktreeCwd } : {}),
+              reveal: true,
+            },
+            `cold-restart:${target.id}:${Date.now()}`,
+          )
+          .catch((error: unknown) =>
+            reportError(
+              "cold-restart",
+              "Couldn't start a fresh session",
+              `${error instanceof Error ? error.message : String(error)}. Your message was not sent; send it again to continue in this session.`,
+            ),
+          );
+        acknowledgeSend(sessionAcknowledgement(args[3]));
+        return true;
+      }
       const result = submitSession(...args);
       // Hands-free says it heard, by name, while the agent works.
       if (result !== false) acknowledgeSend(sessionAcknowledgement(args[3]));
@@ -9698,32 +9731,26 @@ function Workspace({
 
   // THE CACHE GUARD's compact-before-expiry (`cacheGuard.ts`): an idle
   // session whose hour-long cache is about to run out is compacted while the
-  // compaction is still a cache read, once per idle spell, in projects whose
-  // proxy brief has the idle watch on. On the desktop that runs the agents.
+  // compaction is still a cache read, once per idle spell, in every project
+  // (the owner, 2026-10-23: "compact, else restart"; it was only where the
+  // proxy brief had the idle watch on). One that went cold anyway restarts on
+  // the next message (`onSubmit`). On the desktop that runs the agents.
   const compactedSpells = useRef(new Set<string>());
   useEffect(() => {
     if (isWebClient()) return;
     const done = compactedSpells.current;
     const timer = window.setInterval(() => {
-      const due = sessionsRef.current
-        .map((session) => ({ session, spell: compactDue(session, Date.now(), done) }))
-        .filter((d): d is { session: Session; spell: string } => d.spell != null);
-      if (!due.length) return;
-      void fetchProxyConfig().then(
-        (config) => {
-          for (const { session, spell } of due) {
-            done.add(spell);
-            if (!watchesAgent(config, [session.memoryLink?.project, session.cwd])) continue;
-            enqueueHarnessEvent(session.id, {
-              type: "status",
-              text: "Compacting before this session's cache expires, so your next message starts small.",
-            });
-            flushHarnessEvents();
-            onCompactContext(session.id);
-          }
-        },
-        () => undefined,
-      );
+      for (const session of sessionsRef.current) {
+        const spell = compactDue(session, Date.now(), done);
+        if (spell == null) continue;
+        done.add(spell);
+        enqueueHarnessEvent(session.id, {
+          type: "status",
+          text: "Compacting before this session's cache expires, so your next message starts small.",
+        });
+        flushHarnessEvents();
+        onCompactContext(session.id);
+      }
     }, 60_000);
     return () => window.clearInterval(timer);
   }, [enqueueHarnessEvent, flushHarnessEvents, onCompactContext]);

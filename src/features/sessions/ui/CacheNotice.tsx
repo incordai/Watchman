@@ -5,7 +5,9 @@ import { cacheLabel, coldSend } from "../model/cacheGuard";
 /*
  * Said above the composer before a message goes to a session whose cache has
  * expired on a large context (`cacheGuard.ts` coldSend): the next message
- * re-reads all of it at full price. "Compact first" shrinks it before it does.
+ * starts a fresh session (`App.tsx` onSubmit, `restartsCold`) rather than
+ * re-read all of it at full price. "Compact first" shrinks it and keeps the
+ * conversation here.
  * Shown by `SessionPane.tsx`; its own minute clock, so it appears when the
  * cache runs out even while nothing else redraws the pane.
  */
@@ -31,8 +33,9 @@ export function CacheNotice({ session, onCompact }: { session: Session; onCompac
       className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm"
     >
       <span className="min-w-0 flex-1 text-foreground">
-        Idle {hours}: this session's cache has expired, so your next message re-reads about{" "}
-        {Math.round(cold.tokens / 1000)}K tokens at full price.
+        Idle {hours}: this session's cache has expired. Going on here would re-read about{" "}
+        {Math.round(cold.tokens / 1000)}K tokens at full price, so your next message starts a fresh session
+        that carries on from where this one left off. Compact first to stay in this one.
       </span>
       <button
         type="button"

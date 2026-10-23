@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { Session } from "./session";
-import { cacheLabel, coldSend, compactDue, COMPACT_BEFORE_MS, LARGE_CONTEXT_TOKENS } from "./cacheGuard";
+import {
+  cacheLabel,
+  coldSend,
+  compactDue,
+  COMPACT_BEFORE_MS,
+  LARGE_CONTEXT_TOKENS,
+  restartPrompt,
+  restartsCold,
+} from "./cacheGuard";
 import {
   cacheTtlFromUsage,
   turnMetricsFromResult,
@@ -82,5 +90,38 @@ describe("compacting before an hour-long cache expires", () => {
     expect(due(session(5 * 60_000, 180_000), 5 * 60_000)).toBeNull();
     expect(due(session(HOUR, 10_000), HOUR)).toBeNull();
     expect(due(session(HOUR, 180_000, { context: { used: 180_000, compacted: true } } as never), HOUR)).toBeNull();
+  });
+});
+
+describe("compact, else restart: a cold session's next message goes to a fresh one", () => {
+  const big = LARGE_CONTEXT_TOKENS + 10_000;
+  const cold = 1000 + HOUR + 20 * 60_000;
+
+  it("restarts only the owner's own message to a session gone cold on a large context", () => {
+    expect(restartsCold(session(HOUR, big), cold)).toEqual({ idleMinutes: 80, tokens: big });
+    expect(restartsCold(session(HOUR, big), 1000 + 10 * 60_000)).toBeNull(); // still warm
+    expect(restartsCold(session(HOUR, 10_000), cold)).toBeNull(); // small: cheap to re-read
+    // What Watchman sends for the session stays there: approvals, answers, managed turns.
+    expect(restartsCold(session(HOUR, big), cold, { appRequestId: "late-approval:t" })).toBeNull();
+    expect(restartsCold(session(HOUR, big), cold, { managed: true })).toBeNull();
+    expect(restartsCold(session(HOUR, big, { orchestrationLeadId: "lead" }), cold)).toBeNull();
+    expect(restartsCold(session(HOUR, big, { automationId: "auto-1" }), cold)).toBeNull();
+  });
+
+  it("carries where the old session left off, then the message", () => {
+    const old = {
+      title: "Fix the relay",
+      blocks: [
+        { id: "u1", role: "user", text: "why does it drop?" },
+        { id: "a1", role: "assistant", text: "the pacer starves" },
+        { id: "t1", role: "tool", text: "ignored" },
+      ],
+    } as unknown as Session;
+    const prompt = restartPrompt(old, "now fix it", { idleMinutes: 80, tokens: 120_000 });
+    expect(prompt).toContain('This continues "Fix the relay" in a fresh session');
+    expect(prompt).toContain("about 120K tokens");
+    expect(prompt).toContain("Owner: why does it drop?\n\nAgent: the pacer starves");
+    expect(prompt).not.toContain("ignored");
+    expect(prompt.endsWith("The owner's message:\nnow fix it")).toBe(true);
   });
 });
