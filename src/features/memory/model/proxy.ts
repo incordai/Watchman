@@ -305,6 +305,14 @@ export function proxyWatches(config: Pick<ProxyConfig, "briefs">, project: strin
 }
 
 /**
+ * Whether a project's brief has its idle watch on (`watchAgent`), named by its
+ * engine project id or its folder (`agentWatch.ts`, wired in `App.tsx`).
+ */
+export function watchesAgent(config: Pick<ProxyConfig, "briefs">, names: readonly (string | undefined)[]): boolean {
+  return config.briefs.some((b) => b.watchAgent && names.some((name) => !!name && sameProject(b.project, name)));
+}
+
+/**
  * The config with the proxy switched on or off for ONE project, every other
  * project untouched. Off keeps the project's decision for when it comes back;
  * on from an off mode starts it in `onMode`. Null when this engine cannot
