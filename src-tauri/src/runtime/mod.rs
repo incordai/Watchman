@@ -662,6 +662,32 @@ mod tests {
         );
     }
 
+    /// A RUNNING TURN REACHES THE PHONE. The window hands its newest blocks to
+    /// `session_stream_push`; a phone subscribed to "sessions" must receive
+    /// them, whole, as `watchman:session-stream`. (Emitted from the window's
+    /// own JavaScript, they never arrived: a live probe saw nothing in 60 s.)
+    #[test]
+    fn a_running_turn_streams_to_a_phone_subscribed_to_sessions() {
+        let app = tauri::test::mock_app();
+        let hub = Arc::new(events::Hub::default());
+        forward_app_events(app.handle(), hub.clone());
+        let (subscription, rx) = hub.subscribe(vec!["sessions".into()]).unwrap();
+        let blocks = serde_json::json!([{ "id": "b9", "role": "assistant", "text": "working on it" }]);
+
+        crate::sessions_live::session_stream_push(app.handle().clone(), "desk-1".into(), blocks.clone()).unwrap();
+
+        let event = rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("the running turn reaches a phone subscribed to sessions");
+        assert_eq!(event["subscription"], subscription.as_str());
+        assert_eq!(event["event"], crate::sessions_live::STREAM);
+        assert_eq!(event["payload"], serde_json::json!({ "sessionId": "desk-1", "blocks": blocks }));
+        assert!(
+            crate::sessions_live::session_stream_push(app.handle().clone(), "../x".into(), blocks).is_err(),
+            "a bad session id is refused"
+        );
+    }
+
     #[test]
     fn the_owner_adds_a_device_from_the_cli_and_revokes_it() {
         use tungstenite::Message;
