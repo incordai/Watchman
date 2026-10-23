@@ -230,6 +230,8 @@ type Props = {
   /** Shown beside the +: what the + menu has chosen for this box. */
   plusChip?: ReactNode;
   context?: ContextUsage;
+  /** The prompt cache, as a circle beside the context meter: red warm, blue cold (`cacheGuard.ts` cacheDot). */
+  cache?: { warm: boolean; label: string } | null;
   compactSupported?: boolean;
   quoteRequest?: QuoteRequest;
   initialDraft?: string;
@@ -527,6 +529,7 @@ export function Composer({
   plusMenu,
   plusChip,
   context,
+  cache = null,
   compactSupported = false,
   quoteRequest,
   initialDraft,
@@ -2137,6 +2140,15 @@ export function Composer({
                 </>
               )}
               <div className="ml-auto flex shrink-0 items-center">
+                {cache ? (
+                  <span
+                    role="img"
+                    aria-label={cache.label}
+                    title={cache.label}
+                    data-cache={cache.warm ? "warm" : "cold"}
+                    className={`mr-1.5 size-2.5 shrink-0 rounded-full ${cache.warm ? "bg-red-400" : "bg-sky-400"}`}
+                  />
+                ) : null}
                 <ContextMeter
                   usage={context}
                   onCompact={

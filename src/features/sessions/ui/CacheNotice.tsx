@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Session } from "../model/session";
-import { cacheLabel, coldSend } from "../model/cacheGuard";
+import { coldSend } from "../model/cacheGuard";
 
 /*
  * Said above the composer before a message goes to a session whose cache has
@@ -11,21 +11,21 @@ import { cacheLabel, coldSend } from "../model/cacheGuard";
  * Shown by `SessionPane.tsx`; its own minute clock, so it appears when the
  * cache runs out even while nothing else redraws the pane.
  */
-export function CacheNotice({ session, onCompact }: { session: Session; onCompact: () => void }) {
+/** The time now, to the minute: the cache's state changes when it runs out, with nothing else to redraw. */
+export function useMinuteClock(): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 60_000);
     return () => window.clearInterval(timer);
   }, []);
+  return now;
+}
+
+/** The warm or cold state itself is the composer's circle (`cacheGuard.ts` cacheDot); this is only the warning. */
+export function CacheNotice({ session, onCompact }: { session: Session; onCompact: () => void }) {
+  const now = useMinuteClock();
   const cold = coldSend(session, now);
-  if (!cold) {
-    const label = cacheLabel(session, now);
-    return label ? (
-      <div className="mb-1 px-1 text-[11px] text-muted-foreground" aria-live="polite">
-        {label}
-      </div>
-    ) : null;
-  }
+  if (!cold) return null;
   const hours = cold.idleMinutes >= 120 ? `${Math.floor(cold.idleMinutes / 60)} hours` : `${cold.idleMinutes} minutes`;
   return (
     <div

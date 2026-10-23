@@ -70,6 +70,16 @@ export function cacheLabel(session: Session, now: number): string | null {
   return `Cache warm · ${minutes} min left`;
 }
 
+/**
+ * The cache as the composer's circle shows it, beside the context meter
+ * (`ui/Composer.tsx`): warm (red) or cold (blue), with `cacheLabel`'s words
+ * for its tooltip (the owner, 2026-10-23). Null when the state is not known.
+ */
+export function cacheDot(session: Session, now: number): { warm: boolean; label: string } | null {
+  const label = cacheLabel(session, now);
+  return label ? { warm: label.startsWith("Cache warm"), label } : null;
+}
+
 /** The warning to show before the next message, or null: the cache expired on a large context. */
 export function coldSend(session: Session, now: number): { idleMinutes: number; tokens: number } | null {
   const state = cacheState(session, now);

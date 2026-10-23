@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Session } from "./session";
 import {
+  cacheDot,
   cacheLabel,
   coldSend,
   compactDue,
@@ -55,6 +56,10 @@ describe("the cache's state is always shown when known", () => {
     // While a turn runs it uses the cache: shown as warm, not hidden.
     expect(cacheLabel(session(HOUR, 1000, { busy: true }), 1000 + 2 * HOUR)).toBe("Cache warm · in use");
     expect(cacheLabel(session(undefined, 1000, { busy: true }), 1000)).toBeNull();
+    // The composer's circle (the owner, 2026-10-23): red warm, blue cold, the words in its tooltip.
+    expect(cacheDot(session(HOUR, 1000), 1000 + 18 * 60_000)).toEqual({ warm: true, label: "Cache warm · 42 min left" });
+    expect(cacheDot(session(HOUR, 1000), 1000 + HOUR)).toEqual({ warm: false, label: "Cache cold" });
+    expect(cacheDot(session(undefined, 1000), 1000)).toBeNull();
   });
 });
 

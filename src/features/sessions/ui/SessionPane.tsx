@@ -47,7 +47,8 @@ import { sessionHasBtwThreads, supportsBtwHarness } from "../model/btw";
 import { BtwSheet, useBtwConversation } from "./BtwSheet";
 import { AgentTranscript } from "./AgentTranscript";
 import { OlderBlocks } from "./OlderBlocks";
-import { CacheNotice } from "./CacheNotice";
+import { CacheNotice, useMinuteClock } from "./CacheNotice";
+import { cacheDot } from "../model/cacheGuard";
 import { PooledTranscript, type TranscriptPool } from "./TranscriptPool";
 import { TranscriptFind } from "./TranscriptFind";
 import {
@@ -502,6 +503,7 @@ export const SessionPane = memo(function SessionPane({
     !draftBlock && (!isEmpty || inSplit || !!session.inboxAsk);
   const composerDockMotion = useComposerDockMotion(dockComposer);
   const draftRef = useRef<string | undefined>(getComposerDraft(session.id));
+  const cacheNow = useMinuteClock();
   const composer = (
     <>
     <CacheNotice session={session} onCompact={() => onCompactContext(session.id)} />
@@ -529,6 +531,7 @@ export const SessionPane = memo(function SessionPane({
       hideBranchPicker={!!session.inboxAsk || managed}
       hideTopBar={!!session.inboxAsk}
       context={session.context}
+      cache={cacheDot(session, cacheNow)}
       quoteRequest={quoteRequest}
       initialDraft={
         draftRef.current ??
