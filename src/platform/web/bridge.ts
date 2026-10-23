@@ -233,6 +233,9 @@ export const ROUTES: Record<string, Route> = {
   session_set_archived: { method: "sessions.setArchived", params: pick("sessionId", "archived") },
   session_set_pinned: { method: "sessions.setPinned", params: pick("sessionId", "pinned") },
   session_delete: { method: "sessions.delete", params: pick("sessionId") },
+  // A Chat conversation the phone runs, live on the desktop and other phones
+  // (`runtime/chats.rs`, `features/chat/model/chatStream.ts`).
+  chat_stream_push: { method: "chats.push", params: pick("chat", "origin") },
   session_checkpoint_ensure: { method: "checkpoints.ensure", params: pick("sessionId", "cwd") },
   session_checkpoint_prepare: {
     method: "checkpoints.prepare",
@@ -394,6 +397,9 @@ export const EVENT_TOPICS: Record<string, string> = {
   "watchman:sessions-live": "sessions",
   // A running turn's newest blocks, live (`app/mobile/sessionStream.ts`).
   "watchman:session-stream": "sessions",
+  // A Chat conversation as it changes, its reply live, from whichever device
+  // runs it (`features/chat/model/chatStream.ts`).
+  "watchman:chat-stream": "chats",
   // The memory engine's owner console stream and notification bus
   // (`engine.ts` PipedStream).
   "engine-owner-stream": "owner",

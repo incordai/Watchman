@@ -47,6 +47,7 @@ import { WEB_TOOL_RULES, mayBeSearchRequest, runSearches, searchRequests } from 
 import type { TurnMetrics, TurnMetricsPart } from "../../sessions/model/session";
 import type { ResearchUsage } from "../model/research";
 import { CHAT_WINDOW_SCOPE, type ChatScope } from "../model/chatScope";
+import { mergeChat, usePushChat, useReceiveChats } from "../model/chatStream";
 import {
   addWorkspace,
   CHAT_HARNESSES,
@@ -208,6 +209,28 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
   const activeChat = state.chats.find((c) => c.id === activeChatId) ?? null;
   const homeWorkspaceId = state.workspaces[0]?.id;
 
+  // LIVE ON EVERY DEVICE (`model/chatStream.ts`): the chat this page last ran
+  // is pushed while its reply runs and once as it ends; what another device
+  // runs is merged in as it arrives, but never into the chat running here.
+  const [runningChatId, setRunningChatId] = useState<string | null>(null);
+  const runningChat = state.chats.find((c) => c.id === runningChatId) ?? null;
+  usePushChat(scope.storeKey, runningChat, live, busy);
+  useReceiveChats(scope.storeKey, (incoming) => {
+    if (busy && incoming.id === runningChatId) return;
+    reportStorage(
+      commit((s) =>
+        upsertChat(
+          s,
+          mergeChat(
+            s.chats.find((c) => c.id === incoming.id),
+            incoming,
+            s.workspaces[0]?.id ?? s.activeWorkspaceId,
+          ),
+        ),
+      ),
+    );
+  });
+
   const sidebarChats: SidebarChat[] = useMemo(() => {
     const local = state.chats.filter((c) => c.workspaceId === state.activeWorkspaceId);
     const known = new Set(state.chats.map((c) => c.id));
@@ -331,6 +354,7 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
     }
     const withResearch = researchOn && scope.chatWindow && !local;
     abort.current = controller;
+    setRunningChatId(chatId);
     setBusy(true);
     setLive({ id: reply.id, text: "" });
     // Hands-free says it heard, by name, while the answer is made.

@@ -55,6 +55,7 @@ pub mod runtime;
 mod search;
 mod session_store;
 mod sessions_live;
+mod chats_live;
 mod social_login;
 mod terminal_agents;
 mod terminal_history;
@@ -522,6 +523,7 @@ pub fn run() {
             agents_live::agents_live,
             sessions_live::sessions_live_set,
             sessions_live::session_stream_push,
+            chats_live::chat_stream_push,
             web_reader::web_reader_status,
             web_reader::web_search,
             web_reader::web_page_text,

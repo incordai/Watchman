@@ -4,6 +4,7 @@
 
 mod actions;
 mod agents;
+mod chats;
 pub mod cli;
 mod code;
 pub mod client;
@@ -94,6 +95,7 @@ fn all_methods() -> Vec<rpc::Method> {
     all.extend(agents::all());
     all.extend(session_writes::all());
     all.extend(link_phones::all());
+    all.extend(chats::all());
     all
 }
 
@@ -685,6 +687,52 @@ mod tests {
         assert!(
             crate::sessions_live::session_stream_push(app.handle().clone(), "../x".into(), blocks).is_err(),
             "a bad session id is refused"
+        );
+    }
+
+    /// A CHAT IS LIVE BOTH WAYS. The window pushes the chat it runs with
+    /// `chat_stream_push`; a phone pushes its own with `chats.push`, which
+    /// announces it the same way (`chats_live::push`). Either way the window
+    /// hears it as an app event and a phone subscribed to "chats" receives it.
+    /// `chats.push` changes what other devices show, so a read-only device is
+    /// refused it.
+    #[test]
+    fn a_chat_streams_both_ways_between_the_window_and_a_phone() {
+        use tauri::Listener;
+        let app = tauri::test::mock_app();
+        let hub = Arc::new(events::Hub::default());
+        forward_app_events(app.handle(), hub.clone());
+        let (_subscription, rx) = hub.subscribe(vec!["chats".into()]).unwrap();
+        let (window_tx, window_rx) = std::sync::mpsc::channel::<String>();
+        app.listen_any(crate::chats_live::STREAM, move |event| {
+            let _ = window_tx.send(event.payload().to_string());
+        });
+        let chat = |text: &str| {
+            serde_json::json!({ "id": "wchat-live1", "title": "t", "messages": [{ "id": "m1", "role": "assistant", "text": text, "at": 1 }] })
+        };
+        let wait = std::time::Duration::from_secs(5);
+
+        // Desktop to phone: the window's command.
+        crate::chats_live::chat_stream_push(app.handle().clone(), chat("from the desk"), "page-desk".into()).unwrap();
+        let event = rx.recv_timeout(wait).expect("the window's chat reaches a phone subscribed to chats");
+        assert_eq!(event["event"], crate::chats_live::STREAM);
+        assert_eq!(event["payload"]["origin"], "page-desk");
+        assert_eq!(event["payload"]["chat"]["messages"][0]["text"], "from the desk");
+        window_rx.recv_timeout(wait).expect("and the window hears its own push, which it skips by origin");
+
+        // Phone to desktop: what `chats.push` announces.
+        crate::chats_live::push(app.handle(), &chat("from the phone"), "page-phone").unwrap();
+        let heard: serde_json::Value =
+            serde_json::from_str(&window_rx.recv_timeout(wait).expect("the phone's chat reaches the window")).unwrap();
+        assert_eq!(heard["origin"], "page-phone");
+        assert_eq!(heard["chat"]["messages"][0]["text"], "from the phone");
+        let event = rx.recv_timeout(wait).expect("and every other phone subscribed to chats");
+        assert_eq!(event["payload"]["chat"]["messages"][0]["text"], "from the phone");
+
+        let registry = rpc::Registry::new(all_methods()).unwrap();
+        assert!(
+            registry.writes("chats.push", &serde_json::json!({})),
+            "a read-only device may not push a chat"
         );
     }
 
