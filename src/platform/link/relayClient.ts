@@ -1,3 +1,4 @@
+import { FramePacer } from "./framePacer";
 import type { LinkKey } from "./seal";
 import { LinkSession, ResponseAssembler, SessionError, type Assembled, type Message } from "./session";
 
@@ -159,6 +160,8 @@ export class LinkChannel {
 
 export class RelayClient {
   private socket: SocketLike | null = null;
+  /** Keeps this socket under the relay's frame limit (`framePacer.ts`). */
+  private pacer: FramePacer | null = null;
   private state: LinkState = { kind: "connecting" };
   private readonly timing: RelayTiming;
   private readonly random: () => number;
@@ -272,7 +275,7 @@ export class RelayClient {
   }
 
   private sendFrame(frame: Record<string, unknown>) {
-    if (this.socket?.readyState === 1) this.socket.send(JSON.stringify(frame));
+    if (this.socket?.readyState === 1) this.pacer?.push(JSON.stringify(frame));
   }
 
   /** Sends `open` for `engine` and gives it OPEN_TIMEOUT_MS to be answered. */
@@ -316,6 +319,10 @@ export class RelayClient {
     this.setState({ kind: "connecting" });
     const socket = this.options.connect(this.options.url);
     this.socket = socket;
+    this.pacer?.clear();
+    this.pacer = new FramePacer((text) => {
+      if (socket.readyState === 1) socket.send(text);
+    });
     socket.onopen = () => {
       this.lastHeard = Date.now();
       // A browser WebSocket cannot send headers: the token is the first frame.
@@ -336,6 +343,8 @@ export class RelayClient {
   private onClose(code: number, reason: string) {
     this.clearTimers();
     this.socket = null;
+    this.pacer?.clear();
+    this.pacer = null;
     this.dropChannel(`The link dropped: ${reason}.`);
     if (this.stopped || this.state.kind === "signed-out") return;
     if (code === CLOSE.badToken || code === CLOSE.revoked) {
