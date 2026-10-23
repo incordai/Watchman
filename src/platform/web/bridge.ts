@@ -33,11 +33,20 @@ type Route = {
   result?: (value: unknown) => unknown;
   /**
    * The method an older desktop serves instead, asked when it answers that it
-   * has no `method` (`runtime/rpc.rs` dispatch: "no method <name>"). The
-   * hosted phone app meets desktops of every version.
+   * has no `method` (`runtime/rpc.rs` dispatch: "no method <name>"), with
+   * `fallbackParams` (its own, stricter, params). The hosted phone app meets
+   * desktops of every version.
    */
   fallback?: string;
+  fallbackParams?: (args: Args) => unknown;
 };
+
+/**
+ * A session comes to the phone in pieces of at most this much, newest first:
+ * a whole answer must fit one frame of the engine's desktop socket (768 KiB,
+ * `link/local.rs` MAX_LOCAL_FRAME), and a small first piece shows at once.
+ */
+const SESSION_PAGE_BYTES = 256 * 1024;
 
 export class WebUnsupported extends Error {}
 
@@ -103,11 +112,15 @@ export const ROUTES: Record<string, Route> = {
   // the link (`runtime/session_pages.rs`). Older parts: session_get_older.
   session_get: {
     method: "sessions.getTail",
-    params: pick("sessionId"),
+    params: (args) => ({ sessionId: args.sessionId, maxBytes: SESSION_PAGE_BYTES }),
     missingIsNull: true,
     fallback: "sessions.get",
+    fallbackParams: pick("sessionId"),
   },
-  session_get_older: { method: "sessions.getOlder", params: pick("sessionId", "before") },
+  session_get_older: {
+    method: "sessions.getOlder",
+    params: (args) => ({ sessionId: args.sessionId, before: args.before, maxBytes: SESSION_PAGE_BYTES }),
+  },
   pty_spawn: {
     method: "terminals.open",
     params: (args) => {
@@ -608,7 +621,8 @@ export function createBridge(options: BridgeOptions) {
     if (command === "harness_kill") startedAgents.delete(String(args.sessionId));
     const answer = await call(method, params, route.missingIsNull).catch((error: unknown) => {
       if (route.fallback && error === `no method ${method}`) {
-        return call(route.fallback, params, route.missingIsNull);
+        const older = route.fallbackParams ? route.fallbackParams(args) : params;
+        return call(route.fallback, older, route.missingIsNull);
       }
       throw error;
     });

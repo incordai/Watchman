@@ -61,8 +61,8 @@ it("passes each command's arguments as its method's params", async () => {
     ["terminals.open", { id: "t1", cwd: "/w", cols: 80, rows: 24 }],
     ["notes.upsert", { id: "n", title: "x", body: "y" }],
     ["worktrees.remove", { cwd: "/r", path: "/r-wt", force: false, keepSessions: null }],
-    // The newest part only: a whole large session cannot cross the link (issue 35).
-    ["sessions.getTail", { sessionId: "s1" }],
+    // The newest part only, small enough for one frame of the link (issue 35).
+    ["sessions.getTail", { sessionId: "s1", maxBytes: 256 * 1024 }],
     ["worktrees.stamp", { cwd: "/r" }],
     ["worktrees.mergeReview", { cwd: "/r", path: "/r-wt" }],
     ["worktrees.merge", { cwd: "/r", path: "/r-wt", expectedHead: "abc" }],
@@ -93,8 +93,9 @@ it("reads a whole session from a desktop too old to send its newest part", async
   expect(socket.sent.map((m) => m.method)).toEqual(["sessions.getTail"]);
   socket.reply({ id: "w1", ok: false, error: { code: "method_not_found", message: "no method sessions.getTail" } });
   await flush();
+  // The old method takes only the id: it refuses any field it does not know.
   expect(socket.sent.map((m) => [m.method, m.params])).toEqual([
-    ["sessions.getTail", { sessionId: "s1" }],
+    ["sessions.getTail", { sessionId: "s1", maxBytes: 256 * 1024 }],
     ["sessions.get", { sessionId: "s1" }],
   ]);
   socket.reply({ id: "w2", ok: true, result: { id: "s1", blocks: [] } });
