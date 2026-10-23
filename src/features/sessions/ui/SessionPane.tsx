@@ -47,6 +47,8 @@ import { sessionHasBtwThreads, supportsBtwHarness } from "../model/btw";
 import { BtwSheet, useBtwConversation } from "./BtwSheet";
 import { AgentTranscript } from "./AgentTranscript";
 import { OlderBlocks } from "./OlderBlocks";
+import { ReplyChoices } from "./ReplyChoices";
+import { pendingReplyQuestion } from "../model/replyQuestion";
 import { PooledTranscript, type TranscriptPool } from "./TranscriptPool";
 import { TranscriptFind } from "./TranscriptFind";
 import {
@@ -501,7 +503,16 @@ export const SessionPane = memo(function SessionPane({
     !draftBlock && (!isEmpty || inSplit || !!session.inboxAsk);
   const composerDockMotion = useComposerDockMotion(dockComposer);
   const draftRef = useRef<string | undefined>(getComposerDraft(session.id));
+  // A decision the agent asked in prose, offered as buttons (issue 31).
+  const replyAsk = session.inboxAsk ? null : pendingReplyQuestion(session);
   const composer = (
+    <>
+    {replyAsk ? (
+      <ReplyChoices
+        ask={replyAsk}
+        onChoose={(choice) => onSubmit(session.id, choice, [])}
+      />
+    ) : null}
     <Composer
       key={session.id}
       disabled={workspaceSwitchingSessionId === session.id}
@@ -642,6 +653,7 @@ export const SessionPane = memo(function SessionPane({
       }}
       onEditingLastTurnChange={setEditingLastTurn}
     />
+    </>
   );
 
   return (
