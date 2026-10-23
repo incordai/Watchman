@@ -7,7 +7,6 @@ import {
   MoreHorizontal,
   Pin,
   PinOff,
-  File,
   Plus,
   Search,
   Settings,
@@ -15,8 +14,6 @@ import {
   Brain,
   Globe,
   MessageSquare,
-  AppWindow,
-  Terminal,
   Folder,
   FoldVertical,
   UnfoldVertical,
@@ -123,8 +120,7 @@ type Props = {
   searchActive?: boolean;
   onOpenInbox?: () => void;
   inboxActive?: boolean;
-  notesEnabled?: boolean;
-  onOpenNotes?: () => void;
+  /** Notes is open; its button is in the Workspace header (`Sidebar.tsx` WorkspaceTitleActions). */
   notesActive?: boolean;
   onOpenAutomations?: () => void;
   automationsActive?: boolean;
@@ -133,9 +129,6 @@ type Props = {
   onOpenNetwork?: () => void;
   networkActive?: boolean;
   onOpenChat?: () => void;
-  /** The web browser and a terminal running an agent: in this row because the Alt menu bar that held them is gone. */
-  onOpenBrowser?: () => void;
-  onNewAgentTerminal?: () => void;
   chatActive?: boolean;
   /** The agent, company or department whose chat is open, if any. */
   spaceSelection?: SpaceSelection | null;
@@ -183,8 +176,6 @@ export function ProjectRail({
   searchActive = false,
   onOpenInbox,
   inboxActive = false,
-  notesEnabled = true,
-  onOpenNotes,
   notesActive = false,
   onOpenAutomations,
   automationsActive = false,
@@ -193,8 +184,6 @@ export function ProjectRail({
   onOpenNetwork,
   networkActive = false,
   onOpenChat,
-  onOpenBrowser,
-  onNewAgentTerminal,
   chatActive = false,
   spaceSelection = null,
   onOpenSpace,
@@ -476,15 +465,12 @@ export function ProjectRail({
       dot: inboxUnseen,
       ariaLabel: inboxUnseen ? "Inbox, new items" : "Inbox",
     },
-    ...(notesEnabled ? [{ label: "Notes", icon: File, onClick: onOpenNotes, active: notesActive, ariaLabel: "Notes" }] : []),
+    // Notes, Browser and Agent Terminal are in the Workspace header beside
+    // search and + (`Sidebar.tsx` WorkspaceTitleActions), not in this row.
     { label: "Automations", icon: Zap, onClick: onOpenAutomations, active: automationsActive, ariaLabel: "Automations" },
     ...(onOpenMemory ? [{ label: "Memory", icon: Brain, onClick: onOpenMemory, active: memoryActive, ariaLabel: "Memory" }] : []),
     ...(onOpenNetwork ? [{ label: "Network", icon: Globe, onClick: onOpenNetwork, active: networkActive, ariaLabel: "Network" }] : []),
     ...(onOpenChat ? [{ label: "Chat", icon: MessageSquare, onClick: onOpenChat, active: chatActive, ariaLabel: "Chat" }] : []),
-    ...(onOpenBrowser ? [{ label: "Browser", icon: AppWindow, onClick: onOpenBrowser, active: false, ariaLabel: "Open Browser" }] : []),
-    ...(onNewAgentTerminal
-      ? [{ label: "Agent Terminal", icon: Terminal, onClick: onNewAgentTerminal, active: false, ariaLabel: "New Agent Terminal" }]
-      : []),
   ];
   return (
     <RailWorktreeContext.Provider value={worktreeActivity}>

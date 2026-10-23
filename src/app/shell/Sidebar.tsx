@@ -9,9 +9,12 @@ import { SidebarWorktreeSwitcher } from "../../features/source-control/ui/Sideba
 import { OrchestrationSidebarAgents } from "../../features/orchestration/ui/OrchestrationSidebarAgents";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
+  AppWindow,
   Archive,
   Brain,
+  File as FileIcon,
   Globe,
+  Terminal,
   Check,
   ChevronDown,
   ChevronRight,
@@ -1425,7 +1428,14 @@ function SidebarComponent({
                 </span>
               )}
             </div>
-            <WorkspaceTitleActions onSearch={onGoToFile} onNew={onNew} />
+            <WorkspaceTitleActions
+              onOpenNotes={notesEnabled ? onOpenNotes : undefined}
+              notesActive={notesActive}
+              onOpenBrowser={onOpenBrowser}
+              onNewAgentTerminal={onNewAgentTerminal}
+              onSearch={onGoToFile}
+              onNew={onNew}
+            />
           </div>
           <div
             role="tablist"
@@ -2032,8 +2042,6 @@ function SidebarComponent({
           searchActive={searchActive}
           onOpenInbox={onOpenInbox}
           inboxActive={inboxActive}
-          notesEnabled={notesEnabled}
-          onOpenNotes={onOpenNotes}
           notesActive={notesActive}
           onOpenAutomations={onOpenAutomations}
           automationsActive={automationsActive}
@@ -2042,8 +2050,6 @@ function SidebarComponent({
           onOpenNetwork={onOpenNetwork}
           networkActive={networkActive}
           onOpenChat={onOpenChat}
-          onOpenBrowser={onOpenBrowser}
-          onNewAgentTerminal={onNewAgentTerminal}
           chatActive={chatActive}
           spaceSelection={spaceSelection}
           onOpenSpace={onOpenSpace}
@@ -2542,19 +2548,49 @@ function CompactRailAction({
   );
 }
 
+/**
+ * The Workspace header's buttons. Notes, Browser and Agent Terminal live here,
+ * beside Go to File and New session, not in the rail's row of pages
+ * (`ProjectRail.tsx` menuItems), which they crowded (the owner, 2026-10-23).
+ * Both show only while the rail does (`railVisible`); with it hidden, the
+ * compact header keeps its own set.
+ */
 function WorkspaceTitleActions({
+  onOpenNotes,
+  notesActive = false,
+  onOpenBrowser,
+  onNewAgentTerminal,
   onSearch,
   onNew,
 }: {
+  onOpenNotes?: () => void;
+  notesActive?: boolean;
+  onOpenBrowser?: () => void;
+  onNewAgentTerminal?: () => void;
   onSearch?: () => void;
   onNew?: () => void;
 }) {
-  if (!onSearch && !onNew) return null;
+  if (!onOpenNotes && !onOpenBrowser && !onNewAgentTerminal && !onSearch && !onNew) return null;
   return (
     <div
       className="flex shrink-0 items-center gap-0.5"
       data-tauri-drag-region="false"
     >
+      {onOpenNotes ? (
+        <IconButton label="Notes" active={notesActive} onClick={onOpenNotes}>
+          <FileIcon className="size-3.5" strokeWidth={1.75} />
+        </IconButton>
+      ) : null}
+      {onOpenBrowser ? (
+        <IconButton label="Open Browser" onClick={onOpenBrowser}>
+          <AppWindow className="size-3.5" strokeWidth={1.75} />
+        </IconButton>
+      ) : null}
+      {onNewAgentTerminal ? (
+        <IconButton label="New Agent Terminal" onClick={onNewAgentTerminal}>
+          <Terminal className="size-3.5" strokeWidth={1.75} />
+        </IconButton>
+      ) : null}
       {onSearch ? (
         <IconButton label={`Go to File (${MOD}P)`} onClick={onSearch}>
           <Search className="size-3.5" strokeWidth={1.75} />

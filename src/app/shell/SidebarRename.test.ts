@@ -1380,6 +1380,38 @@ describe("sidebar session reminders", () => {
   });
 });
 
+describe("workspace header actions", () => {
+  // The owner, 2026-10-23: the rail's row of pages was crowded; Notes, Browser
+  // and Agent Terminal belong beside the Workspace header's search and +.
+  it("puts Notes, Browser and Agent Terminal beside search and +, not in the rail", async () => {
+    props.projectRailOpen = true;
+    props.onSelectProject = vi.fn();
+    props.onOpenProject = vi.fn();
+    props.onGoToFile = vi.fn();
+    props.onNew = vi.fn();
+    props.onOpenNotes = vi.fn();
+    props.onOpenBrowser = vi.fn();
+    props.onNewAgentTerminal = vi.fn();
+    await act(async () => render());
+
+    const goToFile = container.querySelector<HTMLButtonElement>('button[aria-label^="Go to File"]')!;
+    const header = goToFile.parentElement!;
+    const labels = [...header.querySelectorAll("button")].map((b) => b.getAttribute("aria-label"));
+    expect(labels.slice(0, 3)).toEqual(["Notes", "Open Browser", "New Agent Terminal"]);
+    const rail = container.querySelector('nav[aria-label="Projects"]')!;
+    for (const label of ["Notes", "Open Browser", "New Agent Terminal"]) {
+      expect(rail.querySelector(`button[aria-label="${label}"]`)).toBeNull();
+    }
+
+    act(() => header.querySelector<HTMLButtonElement>('button[aria-label="Notes"]')!.click());
+    act(() => header.querySelector<HTMLButtonElement>('button[aria-label="Open Browser"]')!.click());
+    act(() => header.querySelector<HTMLButtonElement>('button[aria-label="New Agent Terminal"]')!.click());
+    expect(props.onOpenNotes).toHaveBeenCalledTimes(1);
+    expect(props.onOpenBrowser).toHaveBeenCalledTimes(1);
+    expect(props.onNewAgentTerminal).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("collapsed rail Inbox actions", () => {
   it("restores the hidden rail layout when compact mode is disabled", async () => {
     props.projectRailOpen = false;
