@@ -83,6 +83,31 @@ it("answers null where the window would, and rejects with the message otherwise"
   await expect(failed).rejects.toBe("Invalid note id");
 });
 
+it("reads a whole session from a desktop too old to send its newest part", async () => {
+  const socket = fakeSocket();
+  const { internals } = createBridge({ connect: () => socket, token: "t" });
+  await flush();
+  socket.open();
+  const read = internals.invoke("session_get", { sessionId: "s1" });
+  await flush();
+  expect(socket.sent.map((m) => m.method)).toEqual(["sessions.getTail"]);
+  socket.reply({ id: "w1", ok: false, error: { code: "method_not_found", message: "no method sessions.getTail" } });
+  await flush();
+  expect(socket.sent.map((m) => [m.method, m.params])).toEqual([
+    ["sessions.getTail", { sessionId: "s1" }],
+    ["sessions.get", { sessionId: "s1" }],
+  ]);
+  socket.reply({ id: "w2", ok: true, result: { id: "s1", blocks: [] } });
+  await expect(read).resolves.toEqual({ id: "s1", blocks: [] });
+
+  // Any other failure is the answer: no second read.
+  const failed = internals.invoke("session_get", { sessionId: "s2" });
+  await flush();
+  socket.reply({ id: "w3", ok: false, error: { code: "internal", message: "store locked" } });
+  await expect(failed).rejects.toBe("store locked");
+  expect(socket.sent).toHaveLength(3);
+});
+
 it("refuses a command it can't carry, and says so", async () => {
   const socket = fakeSocket();
   const onUnsupported = vi.fn();

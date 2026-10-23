@@ -31,6 +31,12 @@ type Route = {
   missingIsNull?: boolean;
   /** The command's answer, from the method's when they differ. */
   result?: (value: unknown) => unknown;
+  /**
+   * The method an older desktop serves instead, asked when it answers that it
+   * has no `method` (`runtime/rpc.rs` dispatch: "no method <name>"). The
+   * hosted phone app meets desktops of every version.
+   */
+  fallback?: string;
 };
 
 export class WebUnsupported extends Error {}
@@ -99,6 +105,7 @@ export const ROUTES: Record<string, Route> = {
     method: "sessions.getTail",
     params: pick("sessionId"),
     missingIsNull: true,
+    fallback: "sessions.get",
   },
   session_get_older: { method: "sessions.getOlder", params: pick("sessionId", "before") },
   pty_spawn: {
@@ -599,7 +606,12 @@ export function createBridge(options: BridgeOptions) {
     }
     const method = typeof route.method === "function" ? route.method(args) : route.method;
     if (command === "harness_kill") startedAgents.delete(String(args.sessionId));
-    const answer = await call(method, params, route.missingIsNull);
+    const answer = await call(method, params, route.missingIsNull).catch((error: unknown) => {
+      if (route.fallback && error === `no method ${method}`) {
+        return call(route.fallback, params, route.missingIsNull);
+      }
+      throw error;
+    });
     if (command === "harness_spawn") startedAgents.add(String(args.sessionId));
     return route.result ? route.result(answer) : answer;
   };
