@@ -309,6 +309,12 @@ export type TurnMetrics = {
   /** Provider-normalized share of input served from cache, as a percentage. */
   cacheHitPercent?: number;
   /**
+   * How long the cache this turn wrote lives, in ms, as the provider reported
+   * it (Claude: `usage.cache_creation`). Absent when it wrote none or the
+   * provider does not say; the cache guard (`cacheGuard.ts`) acts only on it.
+   */
+  cacheTtlMs?: number;
+  /**
    * What this turn cost at the provider's API list price, as the provider
    * reports it (a subscription is billed differently; this is the equivalent).
    */

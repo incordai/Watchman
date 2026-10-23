@@ -1211,12 +1211,30 @@ function contextUsedFromUsage(usage: Record<string, unknown> | null): number {
   );
 }
 
+/**
+ * How long the cache a request wrote lives, from the CLI's own report
+ * (`usage.cache_creation`: `ephemeral_1h_input_tokens` /
+ * `ephemeral_5m_input_tokens`). Undefined when the request wrote no cache: a
+ * turn served wholly from cache says nothing about its lifetime. Read by the
+ * cache guard (`features/sessions/model/cacheGuard.ts`).
+ */
+export function cacheTtlFromUsage(usage: Record<string, unknown> | null): number | undefined {
+  const written = asRecord(usage?.cache_creation);
+  if (!written) return undefined;
+  if (numberField(written, "ephemeral_1h_input_tokens") > 0) return 60 * 60_000;
+  if (numberField(written, "ephemeral_5m_input_tokens") > 0) return 5 * 60_000;
+  return undefined;
+}
+
 /** Aggregate token accounting for the completed Claude turn. */
 export function turnMetricsFromResult(
   rec: Record<string, unknown>,
 ): TurnMetrics | undefined {
   const usage = asRecord(rec.usage);
   if (!usage) return undefined;
+  const iterations = Array.isArray(usage.iterations) ? usage.iterations : [];
+  const cacheTtlMs =
+    cacheTtlFromUsage(usage) ?? cacheTtlFromUsage(asRecord(iterations[iterations.length - 1]));
   const inputTokens = numberField(usage, "input_tokens");
   const outputTokens = numberField(usage, "output_tokens");
   const cacheReadTokens = numberField(usage, "cache_read_input_tokens");
@@ -1243,6 +1261,7 @@ export function turnMetricsFromResult(
     ...(cacheReported && cacheableInput
       ? { cacheHitPercent: (cacheReadTokens / cacheableInput) * 100 }
       : {}),
+    ...(cacheTtlMs ? { cacheTtlMs } : {}),
     ...cost,
   };
 }

@@ -111,6 +111,7 @@ import {
   type ResumeLog,
 } from "../features/sessions/model/agentWatch";
 import { fetchProxyConfig, watchesAgent } from "../features/memory/model/proxy";
+import { compactDue } from "../features/sessions/model/cacheGuard";
 import {
   OLDER_BLOCKS_LOADED,
   type OlderBlocksLoaded,
@@ -9658,6 +9659,38 @@ function Workspace({
     },
     [enqueueHarnessEvent, flushHarnessEvents],
   );
+
+  // THE CACHE GUARD's compact-before-expiry (`cacheGuard.ts`): an idle
+  // session whose hour-long cache is about to run out is compacted while the
+  // compaction is still a cache read, once per idle spell, in projects whose
+  // proxy brief has the idle watch on. On the desktop that runs the agents.
+  const compactedSpells = useRef(new Set<string>());
+  useEffect(() => {
+    if (isWebClient()) return;
+    const done = compactedSpells.current;
+    const timer = window.setInterval(() => {
+      const due = sessionsRef.current
+        .map((session) => ({ session, spell: compactDue(session, Date.now(), done) }))
+        .filter((d): d is { session: Session; spell: string } => d.spell != null);
+      if (!due.length) return;
+      void fetchProxyConfig().then(
+        (config) => {
+          for (const { session, spell } of due) {
+            done.add(spell);
+            if (!watchesAgent(config, [session.memoryLink?.project, session.cwd])) continue;
+            enqueueHarnessEvent(session.id, {
+              type: "status",
+              text: "Compacting before this session's cache expires, so your next message starts small.",
+            });
+            flushHarnessEvents();
+            onCompactContext(session.id);
+          }
+        },
+        () => undefined,
+      );
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, [enqueueHarnessEvent, flushHarnessEvents, onCompactContext]);
 
   const onStop = useCallback(
     (sessionId: string, managed = false) => {

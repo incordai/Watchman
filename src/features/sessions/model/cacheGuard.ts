@@ -1,0 +1,75 @@
+import type { Session } from "./session";
+
+/*
+ * The cache guard, for every agent that reports how long its cache lives
+ * (today Claude: `claudeProtocol.ts` cacheTtlFromUsage). An agent that does
+ * not say gets nothing here: the lifetime is read from the agent's own usage
+ * report, never assumed (the owner's condition for this feature).
+ *
+ * A provider's prompt cache lives a fixed time after the last request that
+ * used it. A session left idle past that sends its whole context again at full
+ * price with the next message. So:
+ *  - coming back to an expired cache with a large context, the composer says
+ *    so before the message goes, and offers to compact first
+ *    (`ui/CacheNotice.tsx` in `SessionPane.tsx`);
+ *  - in a project whose proxy brief has the idle watch on, an idle session
+ *    whose cache lasts an hour is compacted just before it expires, once per
+ *    idle spell, so the next message starts small (`App.tsx`).
+ *
+ * Not here yet: keeping a cache warm with pings, which needs its own window.
+ */
+
+/** Below this the re-read is cheap and nothing is said. */
+export const LARGE_CONTEXT_TOKENS = 50_000;
+/** Compacting this long before the cache expires keeps the compaction a cache read. */
+export const COMPACT_BEFORE_MS = 5 * 60_000;
+/** Compacting ahead pays only for a cache that lasts long; a 5-minute one ends every pause. */
+export const COMPACT_MIN_TTL_MS = 60 * 60_000;
+
+export type CacheState = {
+  ttlMs: number;
+  /** When the last turn ended: every request restarts the cache's lifetime. */
+  lastUsedAt: number;
+  expiresAt: number;
+  expired: boolean;
+  contextTokens: number;
+};
+
+/** Where `session`'s cache stands at `now`, or null when it cannot be known. */
+export function cacheState(session: Session, now: number): CacheState | null {
+  if (session.busy) return null;
+  let ttlMs: number | undefined;
+  let lastUsedAt: number | undefined;
+  for (let i = session.blocks.length - 1; i >= 0 && (ttlMs == null || lastUsedAt == null); i -= 1) {
+    const block = session.blocks[i]!;
+    if (block.role !== "user") continue;
+    if (lastUsedAt == null && block.startedAt != null && block.durationMs != null) {
+      lastUsedAt = block.startedAt + block.durationMs;
+    }
+    if (ttlMs == null && block.turnMetrics?.cacheTtlMs) ttlMs = block.turnMetrics.cacheTtlMs;
+  }
+  const contextTokens = session.context?.used ?? 0;
+  if (ttlMs == null || lastUsedAt == null || contextTokens <= 0) return null;
+  const expiresAt = lastUsedAt + ttlMs;
+  return { ttlMs, lastUsedAt, expiresAt, expired: now >= expiresAt, contextTokens };
+}
+
+/** The warning to show before the next message, or null: the cache expired on a large context. */
+export function coldSend(session: Session, now: number): { idleMinutes: number; tokens: number } | null {
+  const state = cacheState(session, now);
+  if (!state?.expired || state.contextTokens < LARGE_CONTEXT_TOKENS || session.context?.compacted) return null;
+  return { idleMinutes: Math.floor((now - state.lastUsedAt) / 60_000), tokens: state.contextTokens };
+}
+
+/**
+ * Whether to compact `session` now, before its cache expires; `done` holds the
+ * idle spells already compacted (by their last turn's end), so it is once each.
+ */
+export function compactDue(session: Session, now: number, done: ReadonlySet<string>): string | null {
+  const state = cacheState(session, now);
+  if (!state || state.expired || state.ttlMs < COMPACT_MIN_TTL_MS) return null;
+  if (state.contextTokens < LARGE_CONTEXT_TOKENS || session.context?.compacted) return null;
+  if (now < state.expiresAt - COMPACT_BEFORE_MS) return null;
+  const spell = `${session.id}:${state.lastUsedAt}`;
+  return done.has(spell) ? null : spell;
+}

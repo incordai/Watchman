@@ -262,6 +262,7 @@ function mergeTurnMetrics(
     ...(event.cacheHitPercent != null
       ? { cacheHitPercent: event.cacheHitPercent }
       : {}),
+    ...(event.cacheTtlMs != null ? { cacheTtlMs: event.cacheTtlMs } : {}),
     ...turnCost(session, userIndex, event),
   };
   const blocks = session.blocks.slice();

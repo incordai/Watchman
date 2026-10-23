@@ -48,6 +48,7 @@ import { BtwSheet, useBtwConversation } from "./BtwSheet";
 import { AgentTranscript } from "./AgentTranscript";
 import { OlderBlocks } from "./OlderBlocks";
 import { ReplyChoices } from "./ReplyChoices";
+import { CacheNotice } from "./CacheNotice";
 import { pendingReplyQuestion } from "../model/replyQuestion";
 import { PooledTranscript, type TranscriptPool } from "./TranscriptPool";
 import { TranscriptFind } from "./TranscriptFind";
@@ -507,6 +508,7 @@ export const SessionPane = memo(function SessionPane({
   const replyAsk = session.inboxAsk ? null : pendingReplyQuestion(session);
   const composer = (
     <>
+    <CacheNotice session={session} onCompact={() => onCompactContext(session.id)} />
     {replyAsk ? (
       <ReplyChoices
         ask={replyAsk}

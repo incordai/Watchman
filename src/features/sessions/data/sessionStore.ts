@@ -1057,6 +1057,7 @@ function sanitizeTurnMetrics(value: unknown): TurnMetrics | undefined {
     ...(number("cacheHitPercent") != null
       ? { cacheHitPercent: number("cacheHitPercent") }
       : {}),
+    ...(number("cacheTtlMs") != null ? { cacheTtlMs: number("cacheTtlMs") } : {}),
     ...(number("costUsd") != null ? { costUsd: number("costUsd") } : {}),
     // The running total and its provider session must survive a restart:
     // the next turn's cost is measured from them.
