@@ -21,6 +21,8 @@ struct Fake {
     /// answers, leaves it down).
     start_brings_up: bool,
     failed_setup_step: bool,
+    /// What the running engine says it is (`exe_sha256`); `None`: an engine that does not say.
+    running_sha: Option<String>,
 }
 
 impl Fake {
@@ -107,6 +109,9 @@ impl Ops for Fake {
         self.call("write_stamp");
         *self.stamp.borrow_mut() = Some(stamp.clone());
         Ok(())
+    }
+    fn running_sha256(&self, _wait_secs: u64) -> Option<String> {
+        self.running_sha.clone()
     }
 }
 
@@ -233,6 +238,38 @@ fn an_older_watchman_engine_is_replaced_after_an_upgrade() {
         fake.calls()
     );
     assert_eq!(*fake.stamp.borrow(), Some(ours()));
+}
+
+/// AN UPDATE IS NOT ANOTHER ENGINE (measured 2026-10-23): the installer
+/// replaced the engine and restarted it without the stamp; Watchman stopped its
+/// own new engine while it opened its stores, left two to repair and the window
+/// ~20 s without an engine. The engine says which binary it is: the one shipped
+/// is kept running and stamped, never stopped.
+#[test]
+fn the_engine_an_update_already_started_is_kept_and_stamped_not_restarted() {
+    let older = Stamp { engine: ours().engine, sha256: "b".repeat(64) };
+    let fake = Fake {
+        up: RefCell::new(true),
+        stamp: RefCell::new(Some(older.clone())),
+        running_sha: Some(ours().sha256),
+        start_brings_up: true,
+        ..Fake::default()
+    };
+    run(&fake, Some(ours()));
+    assert!(!fake.calls().contains(&"stop"), "the running engine is ours: {:?}", fake.calls());
+    assert!(!fake.calls().contains(&"install"), "{:?}", fake.calls());
+    assert_eq!(*fake.stamp.borrow(), Some(ours()));
+
+    // An engine that says it is another binary is still replaced.
+    let other = Fake {
+        up: RefCell::new(true),
+        stamp: RefCell::new(Some(older)),
+        running_sha: Some("c".repeat(64)),
+        start_brings_up: true,
+        ..Fake::default()
+    };
+    run(&other, Some(ours()));
+    assert!(other.calls().starts_with(&["register", "stop", "install"]), "{:?}", other.calls());
 }
 
 #[test]

@@ -287,24 +287,41 @@ impl SystemOps<'_> {
 /// cloud box's engine wants its key on every route, this one too, so it goes
 /// the way the runtime's engine calls send it (`runtime/engine.rs` `with_key`).
 fn healthy(url: &str, timeout: Duration, service: &str, key: Option<&str>) -> bool {
+    health_body(url, timeout, key)
+        .map(|body| {
+            body.get("ok").and_then(|v| v.as_bool()) == Some(true)
+                && body.get("service").and_then(|v| v.as_str()) == Some(service)
+        })
+        .unwrap_or(false)
+}
+
+/// The engine's health answer at `url`, or `None` when it does not answer.
+fn health_body(url: &str, timeout: Duration, key: Option<&str>) -> Option<serde_json::Value> {
     let agent = ureq::AgentBuilder::new().timeout(timeout).build();
-    match crate::runtime::engine::with_key(agent.get(url), key).call() {
-        Ok(response) => response
-            .into_string()
-            .ok()
-            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-            .map(|body| {
-                body.get("ok").and_then(|v| v.as_bool()) == Some(true)
-                    && body.get("service").and_then(|v| v.as_str()) == Some(service)
-            })
-            .unwrap_or(false),
-        Err(_) => false,
-    }
+    let response = crate::runtime::engine::with_key(agent.get(url), key).call().ok()?;
+    serde_json::from_str(&response.into_string().ok()?).ok()
 }
 
 impl Ops for SystemOps<'_> {
     fn engine_up(&self) -> bool {
         self.health()
+    }
+
+    fn running_sha256(&self, wait_secs: u64) -> Option<String> {
+        let url = format!("{}{}", self.cfg.origin(), self.cfg.health_path);
+        let deadline = Instant::now() + Duration::from_secs(wait_secs);
+        loop {
+            let sha = health_body(
+                &url,
+                Duration::from_millis(self.cfg.timeouts.health_ms),
+                crate::runtime::engine::engine_key(),
+            )
+            .and_then(|body| body.get("exe_sha256").and_then(|v| v.as_str()).map(str::to_string));
+            if sha.is_some() || Instant::now() >= deadline {
+                return sha;
+            }
+            std::thread::sleep(Duration::from_millis(self.cfg.timeouts.poll_ms));
+        }
     }
 
     fn wait_up(&self, secs: u64) -> bool {

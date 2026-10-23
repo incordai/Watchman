@@ -110,6 +110,10 @@ impl EngineStatus {
 /// The most `install` output lines kept for the window.
 pub const OUTPUT_LINES: usize = 40;
 
+/// How long `ensure` waits for a running engine to say which binary it is: it
+/// reads its own file in the background after it starts (`self_identity.rs`).
+const IDENTITY_WAIT_SECS: u64 = 10;
+
 /// The actions `ensure` takes. Each blocks until done.
 pub trait Ops {
     /// Whether an engine answers its health check now.
@@ -129,6 +133,12 @@ pub trait Ops {
     ) -> Result<(), String>;
     fn read_stamp(&self) -> Option<Stamp>;
     fn write_stamp(&self, stamp: &Stamp) -> Result<(), String>;
+    /// The running engine's own SHA-256, as its health check reports it
+    /// (`exe_sha256`), waiting up to `wait_secs` for it to be read after its
+    /// start. `None`: it does not say (an engine from before it did).
+    fn running_sha256(&self, _wait_secs: u64) -> Option<String> {
+        None
+    }
 }
 
 /// Bring Watchman's engine up and wire the agents. `bundled` is the stamp of
@@ -190,6 +200,20 @@ pub fn ensure(
     }
 
     let mut up = ops.engine_up();
+    // THE INSTALLER ALREADY STARTED THIS VERY ENGINE. An update replaces the
+    // engine and restarts it without this stamp, which only a start below
+    // writes; taking it for "another engine" stopped it while it was still
+    // opening its stores and started it again (measured 2026-10-23: two stores
+    // left to repair, the window ~20 s without an engine). The engine says
+    // which binary it is (`exe_sha256`): the one shipped is kept, and stamped.
+    if up
+        && ops.read_stamp().as_ref() != Some(&bundled)
+        && ops.running_sha256(IDENTITY_WAIT_SECS).as_deref() == Some(bundled.sha256.as_str())
+    {
+        if let Err(e) = ops.write_stamp(&bundled) {
+            status.problems.push(format!("Watchman could not record which engine is running: {e}"));
+        }
+    }
     if up && ops.read_stamp().as_ref() != Some(&bundled) {
         set(
             status,
