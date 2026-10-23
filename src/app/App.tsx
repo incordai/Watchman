@@ -93,6 +93,15 @@ import {
   mayTakeDesktopCopy,
   watchDesktopSessions,
 } from "./mobile/desktopSessions";
+import {
+  useDesktopLiveSessions,
+  usePublishLiveSessions,
+  withDesktopLive,
+} from "./mobile/liveSessions";
+import {
+  OLDER_BLOCKS_LOADED,
+  type OlderBlocksLoaded,
+} from "../features/sessions/ui/OlderBlocks";
 import { PhoneFooter } from "./mobile/PhoneFooter";
 import { useRegisterPhoneList } from "./mobile/phoneSplit";
 import { FilePicker } from "../features/files/ui/FilePicker";
@@ -508,6 +517,8 @@ import {
   getSession,
   readSession,
   repairSession,
+  keepLoadedOlder,
+  withOlderBlocks,
   applySessionRepair,
   listLinkedSessions,
   listSessionsByProject,
@@ -2259,14 +2270,16 @@ function Workspace({
       )
         return;
       const stored = await readSession(sessionId).catch(() => null);
-      const next = desktopCopyToShow({
+      const copy = desktopCopyToShow({
         before,
         current: sessionsRef.current.find((s) => s.id === sessionId),
         stored,
         savedFingerprint: lastPersisted.current.get(sessionId),
         saving: pendingPersist.current.has(sessionId),
       });
-      if (!next || guarded()) return;
+      if (!copy || guarded()) return;
+      // The copy is the newest part again; keep the older pages loaded here.
+      const next = keepLoadedOlder(before, copy);
       if (
         !next.worktreeRemoved &&
         next.providerSessionId &&
@@ -2307,6 +2320,36 @@ function Workspace({
       },
     });
   }, [refreshHistory, loadDesktopFolders]);
+
+  // The window reports its running turns; the phone draws them as running
+  // (`mobile/liveSessions.ts`). Only the panes get the shown copy: the state the
+  // phone saves and refreshes from stays as the desktop stored it.
+  usePublishLiveSessions(sessions, !isWebClient());
+  const desktopLive = useDesktopLiveSessions(isWebClient());
+  const paneSessions = useMemo(
+    () => withDesktopLive(sessions, desktopLive),
+    [sessions, desktopLive],
+  );
+
+  // The phone's "Show older" (`OlderBlocks.tsx`): the older page goes in front
+  // of the session it was asked for, unless the session moved on meanwhile.
+  // Already the desktop's, so it is marked saved: nothing to send back.
+  useEffect(() => {
+    const onLoaded = (event: Event) => {
+      const { sessionId, before, page } = (event as CustomEvent<OlderBlocksLoaded>).detail;
+      const current = sessionsRef.current.find((s) => s.id === sessionId);
+      if (!current || current.olderBlocks !== before) return;
+      const next = withOlderBlocks(current, page);
+      if (lastPersisted.current.get(sessionId) === persistFingerprint(current)) {
+        lastPersisted.current.set(sessionId, persistFingerprint(next));
+      }
+      const updated = sessionsRef.current.map((s) => (s.id === sessionId ? next : s));
+      sessionsRef.current = updated;
+      setSessions(updated);
+    };
+    window.addEventListener(OLDER_BLOCKS_LOADED, onLoaded);
+    return () => window.removeEventListener(OLDER_BLOCKS_LOADED, onLoaded);
+  }, []);
 
   useEffect(() => {
     if (!inboxViewOpen) return;
@@ -4248,7 +4291,12 @@ function Workspace({
           }
           return loaded;
         })
-        .catch(() => null);
+        .catch((error: unknown) => {
+          // A tap that opens nothing must say why: on the phone the read
+          // crosses the link and can fail (issue 35).
+          reportError(`open-session:${sessionId}`, "Couldn't open this session", reasonText(error));
+          return null;
+        });
       sessionLoads.current.set(sessionId, loading);
       void loading.then(() => {
         if (sessionLoads.current.get(sessionId) === loading) {
@@ -12106,7 +12154,7 @@ function Workspace({
                                   tab.id === activeTabId && !inboxViewOpen
                                 }
                                 layout={tab.layout}
-                                sessions={sessions}
+                                sessions={paneSessions}
                                 editorPanes={[
                                   ...tab.editorPanes,
                                   ...(tab.terminalPanes ?? []),

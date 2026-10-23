@@ -111,7 +111,26 @@ fn failed(error: String) -> RpcError {
 
 /// Not announced to other devices, unlike the window's `session_upsert`
 /// (`session_store.rs` CHANGED): the device that saved it already shows it.
-fn sessions_upsert(host: &dyn Host, session: SessionUpsert) -> Result<SessionSummary, RpcError> {
+///
+/// A device that was sent the session in part (`session_pages.rs`) says how
+/// many older blocks it was not sent, `olderBlocks`; its save is made whole
+/// from the stored session first, so it never drops history it never had.
+fn sessions_upsert(host: &dyn Host, mut params: serde_json::Value) -> Result<SessionSummary, RpcError> {
+    let older = params
+        .as_object_mut()
+        .and_then(|fields| fields.remove("olderBlocks"))
+        .and_then(|n| n.as_u64())
+        .unwrap_or(0) as usize;
+    let mut session: SessionUpsert = serde_json::from_value(params).map_err(|e| invalid(e.to_string()))?;
+    validate_id(&session.id, "session").map_err(invalid)?;
+    let stored = {
+        let conn = host.session_store()?.lock_conn().map_err(failed)?;
+        session_store::get_session(&conn, &session.id).map_err(|e| failed(e.to_string()))?
+    };
+    if let Some(stored) = stored {
+        let blocks = stored.blocks.as_array().map_or(&[][..], Vec::as_slice);
+        session.blocks = super::session_pages::complete_partial(blocks, session.blocks, older);
+    }
     session_store::upsert_checked(host.session_store()?, &session).map_err(invalid)
 }
 

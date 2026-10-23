@@ -46,6 +46,7 @@ import {
 import { sessionHasBtwThreads, supportsBtwHarness } from "../model/btw";
 import { BtwSheet, useBtwConversation } from "./BtwSheet";
 import { AgentTranscript } from "./AgentTranscript";
+import { OlderBlocks } from "./OlderBlocks";
 import { PooledTranscript, type TranscriptPool } from "./TranscriptPool";
 import { TranscriptFind } from "./TranscriptFind";
 import {
@@ -772,6 +773,9 @@ export const SessionPane = memo(function SessionPane({
             )
           ) : (
             <>
+              {session.olderBlocks ? (
+                <OlderBlocks sessionId={session.id} olderBlocks={session.olderBlocks} />
+              ) : null}
               <PooledTranscript
                 pool={transcriptPool}
                 sessionId={session.id}

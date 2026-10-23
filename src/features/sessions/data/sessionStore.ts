@@ -90,6 +90,8 @@ type SessionRecord = {
   linkedWorkItem?: LinkedWorkItem | null;
   automationId?: string | null;
   memoryLink?: SessionMemoryLink | null;
+  /** Sent to a device in part: how many older blocks were left out (`session_pages.rs`). */
+  olderBlocks?: number;
   createdAt: number;
   updatedAt: number;
 };
@@ -113,6 +115,8 @@ type SessionUpsertPayload = {
   linkedWorkItem?: LinkedWorkItem;
   automationId?: string;
   memoryLink?: SessionMemoryLink;
+  /** The device holds the session in part: the desktop puts these older blocks back on save. */
+  olderBlocks?: number;
 };
 
 /** Only real chats belong in project history — blank tabs stay ephemeral. */
@@ -165,6 +169,7 @@ function persistableMeta(
       ? { automationId: session.automationId }
       : {}),
     ...(memoryLink ? { memoryLink } : {}),
+    ...(session.olderBlocks ? { olderBlocks: session.olderBlocks } : {}),
   };
 }
 
@@ -406,6 +411,60 @@ export async function readSession(sessionId: string): Promise<Session | null> {
     sessionId,
   });
   return record ? recordToSession(record) : null;
+}
+
+/**
+ * The phone's "Show older": the blocks before the `before`th of a session it
+ * holds in part, and how many remain before those
+ * (`src-tauri/src/runtime/session_pages.rs` sessions.getOlder).
+ */
+export async function readOlderBlocks(
+  sessionId: string,
+  before: number,
+): Promise<{ blocks: Block[]; olderBlocks: number }> {
+  const page = await invoke<{ blocks?: unknown[]; olderBlocks?: number }>("session_get_older", {
+    sessionId,
+    before,
+  });
+  const blocks = (Array.isArray(page?.blocks) ? page.blocks : [])
+    .map((block) => sanitizeBlock(block as Block, { hydrate: true }))
+    .filter((block): block is Block => block != null);
+  const olderBlocks = typeof page?.olderBlocks === "number" ? page.olderBlocks : 0;
+  return { blocks, olderBlocks };
+}
+
+/** `session` with an older page in front; blocks it already holds are not doubled. */
+export function withOlderBlocks(
+  session: Session,
+  page: { blocks: Block[]; olderBlocks: number },
+): Session {
+  const held = new Set(session.blocks.map((block) => block.id));
+  const { olderBlocks: _left, ...rest } = session;
+  return {
+    ...rest,
+    blocks: [...page.blocks.filter((block) => !held.has(block.id)), ...session.blocks],
+    ...(page.olderBlocks > 0 ? { olderBlocks: page.olderBlocks } : {}),
+  };
+}
+
+/**
+ * The desktop's newer copy of a session the phone holds in part, keeping the
+ * older pages the phone already loaded: the copy comes newest first again, and
+ * taking it as it is would drop what "Show older" brought in. Blocks before
+ * the copy's first block are kept when the two line up on that block's id.
+ */
+export function keepLoadedOlder(current: Session, stored: Session): Session {
+  const held = current.olderBlocks ?? 0;
+  if ((stored.olderBlocks ?? 0) <= held) return stored;
+  const first = stored.blocks[0]?.id;
+  const cut = first ? current.blocks.findIndex((block) => block.id === first) : -1;
+  if (cut <= 0) return stored;
+  const { olderBlocks: _sent, ...rest } = stored;
+  return {
+    ...rest,
+    blocks: [...current.blocks.slice(0, cut), ...stored.blocks],
+    ...(held > 0 ? { olderBlocks: held } : {}),
+  };
 }
 
 export async function getSession(sessionId: string): Promise<Session | null> {
@@ -1235,6 +1294,7 @@ function recordToSession(record: SessionRecord): Session {
       ? { automationId: record.automationId }
       : {}),
     ...(memoryLink ? { memoryLink } : {}),
+    ...(record.olderBlocks ? { olderBlocks: record.olderBlocks } : {}),
     ...(contextFromRecord(record) ?? {}),
   };
 }

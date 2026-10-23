@@ -93,11 +93,14 @@ export const ROUTES: Record<string, Route> = {
   session_list_projects: { method: "projects.list" },
   automations_list: { method: "automations.list" },
   session_list_by_project: { method: "sessions.list", params: pick("cwd") },
+  // The newest part of a session, never the whole: a large one cannot cross
+  // the link (`runtime/session_pages.rs`). Older parts: session_get_older.
   session_get: {
-    method: "sessions.get",
+    method: "sessions.getTail",
     params: pick("sessionId"),
     missingIsNull: true,
   },
+  session_get_older: { method: "sessions.getOlder", params: pick("sessionId", "before") },
   pty_spawn: {
     method: "terminals.open",
     params: (args) => {
@@ -253,6 +256,9 @@ export const ROUTES: Record<string, Route> = {
     params: pick("cwd", "repo", "kind", "assignedToMe", "state", "search", "limit"),
   },
   session_list_linked: { method: "sessions.listLinked" },
+  // The window has no such command: it knows its own running turns. The phone
+  // asks which sessions the desktop is running (`app/mobile/liveSessions.ts`).
+  sessions_live: { method: "sessions.live" },
   automation_runs_list: { method: "automations.runs", params: pick("automationId") },
   provider_keys_status: { method: "providers.keysStatus", params: pick("provider") },
   provider_account_identity: {
@@ -363,6 +369,9 @@ export const EVENT_TOPICS: Record<string, string> = {
   // CHANGED): the phone reads its list and open sessions again
   // (`app/mobile/desktopSessions.ts`).
   "watchman:sessions-changed": "sessions",
+  // Which sessions have a turn running on the desktop (`sessions_live.rs`),
+  // shown live on the phone (`app/mobile/liveSessions.ts`).
+  "watchman:sessions-live": "sessions",
   // The memory engine's owner console stream and notification bus
   // (`engine.ts` PipedStream).
   "engine-owner-stream": "owner",

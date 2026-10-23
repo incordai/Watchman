@@ -61,7 +61,8 @@ it("passes each command's arguments as its method's params", async () => {
     ["terminals.open", { id: "t1", cwd: "/w", cols: 80, rows: 24 }],
     ["notes.upsert", { id: "n", title: "x", body: "y" }],
     ["worktrees.remove", { cwd: "/r", path: "/r-wt", force: false, keepSessions: null }],
-    ["sessions.get", { sessionId: "s1" }],
+    // The newest part only: a whole large session cannot cross the link (issue 35).
+    ["sessions.getTail", { sessionId: "s1" }],
     ["worktrees.stamp", { cwd: "/r" }],
     ["worktrees.mergeReview", { cwd: "/r", path: "/r-wt" }],
     ["worktrees.merge", { cwd: "/r", path: "/r-wt", expectedHead: "abc" }],

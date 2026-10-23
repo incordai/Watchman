@@ -33,6 +33,11 @@ pub fn all() -> Vec<Method> {
             sessions_get,
         ),
         method(
+            "sessions.live",
+            "Ids of the sessions with a turn running on this computer now.",
+            sessions_live,
+        ),
+        method(
             "sessions.listLinked",
             "Sessions linked to an issue or pull request, in every project.",
             sessions_list_linked,
@@ -216,6 +221,11 @@ fn sessions_list(host: &dyn Host, params: ProjectFolder) -> Result<Vec<SessionSu
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct SessionId {
     session_id: String,
+}
+
+/// `sessions_live.rs` current: what the window last reported running.
+fn sessions_live(_: &dyn Host, _: NoParams) -> Result<Vec<String>, RpcError> {
+    Ok(crate::sessions_live::current())
 }
 
 fn sessions_get(host: &dyn Host, params: SessionId) -> Result<SessionRecord, RpcError> {

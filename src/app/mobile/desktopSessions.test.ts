@@ -94,6 +94,14 @@ function desktopEnd(socket: FakeSocket, key: LinkKey, sid: string, rows: Map<str
           ? { k: "res", id, ok: true, result: fullRecord(row) }
           : { k: "res", id, ok: false, error: { code: "not_found", message: "no such session" } };
       }
+      // What the phone reads a session with (`runtime/session_pages.rs`): a
+      // session this small comes whole, nothing older left out.
+      case "sessions.getTail": {
+        const row = rows.get(String(params.sessionId));
+        return row
+          ? { k: "res", id, ok: true, result: { ...fullRecord(row), olderBlocks: 0 } }
+          : { k: "res", id, ok: false, error: { code: "not_found", message: "no such session" } };
+      }
       default:
         return { k: "res", id, ok: false, error: { code: "not_found", message: `no method ${String(req.method)}` } };
     }

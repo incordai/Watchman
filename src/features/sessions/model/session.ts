@@ -512,6 +512,12 @@ export type Session = {
   /** Project / working directory for this session. */
   cwd: string;
   blocks: Block[];
+  /**
+   * The phone holds only the newest part of a large session: how many older
+   * blocks the desktop did not send (`src-tauri/src/runtime/session_pages.rs`).
+   * "Show older" loads them; a save puts them back on the desktop.
+   */
+  olderBlocks?: number;
   /** True while a harness turn is in flight. */
   busy?: boolean;
   /**

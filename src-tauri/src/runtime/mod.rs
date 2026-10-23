@@ -20,6 +20,7 @@ pub mod phone_access;
 pub mod rpc;
 pub mod serve;
 mod server;
+mod session_pages;
 mod session_writes;
 pub mod user_path;
 mod web;
@@ -85,6 +86,7 @@ impl Host for AppHost {
 /// Every method this Watchman serves: the reads, then what changes things.
 fn all_methods() -> Vec<rpc::Method> {
     let mut all = methods::all();
+    all.extend(session_pages::all());
     all.extend(actions::all());
     all.extend(code::all());
     all.extend(desk::all());

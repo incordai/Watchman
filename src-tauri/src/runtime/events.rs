@@ -23,7 +23,8 @@ pub const TOPICS: &[(&str, &[&str])] = &[
     // The window saved, archived, pinned, moved or deleted a session
     // (`session_store.rs` CHANGED): a phone reads its list and open sessions
     // again (`src/app/mobile/desktopSessions.ts`).
-    ("sessions", &[crate::session_store::CHANGED]),
+    // Which sessions have a turn running on the desktop (`sessions_live.rs`).
+    ("sessions", &[crate::session_store::CHANGED, crate::sessions_live::CHANGED]),
     // The memory engine's owner console stream, passed on by `engine.rs`
     // `forward_owner_stream` while someone listens.
     ("owner", &[super::engine::OWNER_STREAM_EVENT]),
