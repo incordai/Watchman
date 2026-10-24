@@ -114,7 +114,8 @@ import {
   type ResumeLog,
 } from "../features/sessions/model/agentWatch";
 import { fetchProxyConfig, watchesAgent } from "../features/memory/model/proxy";
-import { compactDue, restartPrompt, restartsCold } from "../features/sessions/model/cacheGuard";
+import { expiryAction, restartPrompt, restartsCold } from "../features/sessions/model/cacheGuard";
+import { clearAtExpiry } from "../features/sessions/model/memoryHandoff";
 import {
   OLDER_BLOCKS_LOADED,
   type OlderBlocksLoaded,
@@ -714,6 +715,7 @@ import {
   loadNotesEnabled,
   loadDiffViewer,
   loadFollowUpBehavior,
+  loadCacheExpiryAction,
   loadKeybindingOverrides,
   loadSettingsSection,
   keybindingPressed,
@@ -9765,21 +9767,109 @@ function Workspace({
     [enqueueHarnessEvent, flushHarnessEvents],
   );
 
-  // THE CACHE GUARD's compact-before-expiry (`cacheGuard.ts`): an idle
-  // session whose hour-long cache is about to run out is compacted while the
-  // compaction is still a cache read, once per idle spell, in every project
-  // (the owner, 2026-10-23: "compact, else restart"; it was only where the
-  // proxy brief had the idle watch on). One that went cold anyway restarts on
-  // the next message (`onSubmit`). On the desktop that runs the agents.
-  const compactedSpells = useRef(new Set<string>());
+  // THE CACHE GUARD's handoff and clear (the owner, 2026-10-24: "we run
+  // handoff from memory, not from Watchman"): before an idle session's cache
+  // expires, its agent writes a handoff while that is still a cache read,
+  // memory stores it (`memoryHandoff.ts`), and only once memory gives it back
+  // is the agent's conversation forgotten. The next message then starts a
+  // fresh conversation that the handoff reaches from memory: the engine's
+  // session start, and `sessionMemory.ts` once memoryPrimed forgets this
+  // session. A handoff that does not land compacts instead, so nothing is
+  // cleared unsaved. Run by the timer below.
+  const onClearAtExpiry = useCallback(
+    (sessionId: string) => {
+      const current = sessionsRef.current.find((session) => session.id === sessionId);
+      if (!current || current.busy || current.worktreeRemoved || isPreparingHandoff(current)) return;
+      const gen = (turnGen.current.get(sessionId) ?? 0) + 1;
+      turnGen.current.set(sessionId, gen);
+      const settle = (busy: boolean, patch: Partial<Session> = {}) => {
+        const next = sessionsRef.current.map((session) =>
+          session.id === sessionId ? { ...session, ...patch, busy } : session,
+        );
+        sessionsRef.current = next;
+        syncDockBadge(next);
+        setSessions(next);
+      };
+      enqueueHarnessEvent(sessionId, {
+        type: "status",
+        text: "Saving a handoff to memory before this session's cache expires…",
+      });
+      flushHarnessEvents();
+      settle(true);
+      void (async () => {
+        const outcome = await clearAtExpiry({
+          cwd: current.cwd,
+          providerSessionId: current.providerSessionId,
+          ask: (prompt) =>
+            requestOutgoingHandoff({
+              harness: current.harness,
+              sessionId,
+              cwd: sessionWorkCwd(current),
+              model: current.model,
+              modelSettings: current.modelSettings,
+              providerAccountId: supportsProviderAccounts(current.harness)
+                ? (current.providerAccountId ?? selectedProviderAccountId(current.harness, current.cwd))
+                : undefined,
+              userRequest: "",
+              prompt,
+            }),
+          forget: async () => {
+            const latest = sessionsRef.current.find((session) => session.id === sessionId) ?? current;
+            for (const harness of sessionChildHarnesses(latest)) {
+              await forgetHarnessSession(harness, sessionId);
+            }
+          },
+          current: () => turnGen.current.get(sessionId) === gen,
+        });
+        if (outcome === "stale") return;
+        if (outcome === "compact") {
+          enqueueHarnessEvent(sessionId, {
+            type: "status",
+            text: "The handoff did not reach memory, so this session is compacted instead and keeps its context.",
+          });
+          flushHarnessEvents();
+          settle(false);
+          onCompactContext(sessionId);
+          return;
+        }
+        memoryPrimed.current.forget(sessionId);
+        enqueueHarnessEvent(sessionId, {
+          type: "status",
+          text: "Context cleared · handoff saved to memory. Your next message starts a fresh conversation from it.",
+        });
+        flushHarnessEvents();
+        settle(false, {
+          providerSessionId: undefined,
+          context: undefined,
+          pendingSwitch: undefined,
+          cacheClearedAt: Date.now(),
+        });
+      })();
+    },
+    [enqueueHarnessEvent, flushHarnessEvents, onCompactContext],
+  );
+
+  // THE CACHE GUARD's timer (`cacheGuard.ts` expiryAction): an idle session
+  // whose hour-long cache is about to run out gets the owner's setting
+  // (Settings → General → Before the cache expires), once per idle spell, in
+  // every project: handoff and clear (`onClearAtExpiry`, the default), or
+  // compact while the compaction is still a cache read (the owner,
+  // 2026-10-23: "compact, else restart"). One that went cold anyway restarts
+  // on the next message (`onSubmit`). On the desktop that runs the agents.
+  const expirySpells = useRef(new Set<string>());
   useEffect(() => {
     if (isWebClient()) return;
-    const done = compactedSpells.current;
+    const done = expirySpells.current;
     const timer = window.setInterval(() => {
+      const setting = loadCacheExpiryAction();
       for (const session of sessionsRef.current) {
-        const spell = compactDue(session, Date.now(), done);
-        if (spell == null) continue;
-        done.add(spell);
+        const due = expiryAction(session, Date.now(), done, setting);
+        if (due == null) continue;
+        done.add(due.spell);
+        if (due.action === "clear" && isLiveHarness(session.harness)) {
+          onClearAtExpiry(session.id);
+          continue;
+        }
         enqueueHarnessEvent(session.id, {
           type: "status",
           text: "Compacting before this session's cache expires, so your next message starts small.",
@@ -9789,7 +9879,7 @@ function Workspace({
       }
     }, 60_000);
     return () => window.clearInterval(timer);
-  }, [enqueueHarnessEvent, flushHarnessEvents, onCompactContext]);
+  }, [enqueueHarnessEvent, flushHarnessEvents, onClearAtExpiry, onCompactContext]);
 
   const onStop = useCallback(
     (sessionId: string, managed = false) => {

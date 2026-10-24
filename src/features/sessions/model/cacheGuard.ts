@@ -11,9 +11,10 @@ import type { Session } from "./session";
  *  - coming back to an expired cache with a large context, the composer says
  *    so before the message goes, and offers to compact first
  *    (`ui/CacheNotice.tsx` in `SessionPane.tsx`);
- *  - in a project whose proxy brief has the idle watch on, an idle session
- *    whose cache lasts an hour is compacted just before it expires, once per
- *    idle spell, so the next message starts small (`App.tsx`).
+ *  - an idle session's cache about to expire, once per idle spell, gets the
+ *    owner's setting (`expiryAction`, run by `App.tsx`): its handoff saved to
+ *    memory and its context cleared (`memoryHandoff.ts`), or a compaction, so
+ *    the next message starts small.
  *
  * Not here yet: keeping a cache warm with pings, which needs its own window.
  */
@@ -46,8 +47,8 @@ export const CACHE_TTL_MS = 60 * 60_000;
  * at each response of the main agent (`core/apply.ts`, on `message.completed`
  * and `context`; subagents are routed apart), with the last finished turn's end
  * as the floor (its `turn.complete`). Null before any request, and after a
- * compaction until the next turn (cache-tax `session.compact`: not cold, just
- * waiting for the first turn after it).
+ * compaction or a clear until the next turn (cache-tax `session.compact`: not
+ * cold, just waiting for the first turn after it).
  */
 function cacheTimes(session: Session): { ttlMs: number; lastUsedAt: number } | null {
   if (session.context?.compacted) return null;
@@ -63,6 +64,7 @@ function cacheTimes(session: Session): { ttlMs: number; lastUsedAt: number } | n
   }
   const lastUsedAt = Math.max(session.cacheUsedAt ?? -Infinity, runningSince ?? -Infinity, finishedAt ?? -Infinity);
   if (!Number.isFinite(lastUsedAt) || lastUsedAt <= 0) return null;
+  if (session.cacheClearedAt != null && lastUsedAt <= session.cacheClearedAt) return null;
   return { ttlMs: CACHE_TTL_MS, lastUsedAt };
 }
 
@@ -97,12 +99,44 @@ export function cacheLabel(session: Session, now: number): string | null {
 
 /**
  * The cache as the composer's circle shows it, beside the context meter
- * (`ui/Composer.tsx`): warm (red) or cold (blue), with `cacheLabel`'s words
- * for its tooltip (the owner, 2026-10-23). Null when the state is not known.
+ * (`ui/CacheMeter.tsx` in `ui/Composer.tsx`): warm (red) or cold (blue), and
+ * on hover the same two-line popup as the context meter (the owner,
+ * 2026-10-24): `cacheLabel`'s words, then the model and the last request.
+ * Null when the state is not known.
  */
-export function cacheDot(session: Session, now: number): { warm: boolean; label: string } | null {
+export function cacheDot(
+  session: Session,
+  now: number,
+  model?: string,
+): { warm: boolean; label: string; detail: string } | null {
+  const times = cacheTimes(session);
   const label = cacheLabel(session, now);
-  return label ? { warm: label.startsWith("Cache warm"), label } : null;
+  if (!times || !label) return null;
+  const ago = Math.floor(Math.max(0, now - times.lastUsedAt) / 60_000);
+  const last = ago < 1 ? "last request just now" : `last request ${ago} min ago`;
+  return { warm: label.startsWith("Cache warm"), label, detail: [model?.trim(), last].filter(Boolean).join(" · ") };
+}
+
+/**
+ * What to do with `session` now that its cache is about to expire
+ * (`compactDue`), under the owner's setting (Settings → General → Before the
+ * cache expires): "clear" saves a handoff to memory and clears the context
+ * (App.tsx `onClearAtExpiry`), "compact" compacts it. A session that must stay
+ * where it is (an orchestration worker, an automation's session, an Inbox
+ * question; the same set `restartsCold` leaves alone) compacts instead of
+ * clearing. Null when nothing is due; `spell` marks it done for this idle spell.
+ */
+export function expiryAction(
+  session: Session,
+  now: number,
+  done: ReadonlySet<string>,
+  setting: "handoff" | "compact" | "off",
+): { spell: string; action: "clear" | "compact" } | null {
+  if (setting === "off") return null;
+  const spell = compactDue(session, now, done);
+  if (spell == null) return null;
+  const stays = !!(session.orchestrationLeadId || session.automationId || session.inboxAsk);
+  return { spell, action: setting === "handoff" && !stays ? "clear" : "compact" };
 }
 
 /** The warning to show before the next message, or null: the cache expired on a large context. */

@@ -94,6 +94,11 @@ export const ENGINE_API = {
     lessonWrite: "/v1/memory/lesson_write",
     /** → { handoff: { at, text } | null } — the project's last saved session, as Incord recorded it. */
     handoff: (cwd: string) => `/v1/memory/handoff?cwd=${enc(cwd)}`,
+    /**
+     * ← { cwd | project, text, session_id? } → { ok, project, kept } — stores the project's newest
+     * handoff (engine `api/handoff_api.rs` post_handoff); `kept` is false when a newer one is held.
+     */
+    handoffSave: "/v1/memory/handoff",
     /** A text's topics in the project `cwd` belongs to. */
     topicsFor: (cwd: string, text: string) =>
       `/v1/memory/topics_for?cwd=${enc(cwd)}&text=${enc(text)}`,

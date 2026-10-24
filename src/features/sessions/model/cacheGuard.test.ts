@@ -6,6 +6,7 @@ import {
   coldSend,
   compactDue,
   COMPACT_BEFORE_MS,
+  expiryAction,
   LARGE_CONTEXT_TOKENS,
   restartPrompt,
   restartsCold,
@@ -81,10 +82,51 @@ describe("the cache's state is always shown when known", () => {
     // What acts on the state (the warning, the compaction) never sees a running turn.
     expect(coldSend(session(HOUR, 60_000, { busy: true, cacheUsedAt: 0 }), 3 * HOUR)).toBeNull();
     // The composer's circle (the owner, 2026-10-23): red warm, blue cold, the words in its tooltip.
-    expect(cacheDot(session(HOUR, 1000), 1000 + 18 * 60_000)).toEqual({ warm: true, label: "Cache warm · 42 min left" });
-    expect(cacheDot(session(HOUR, 1000), 1000 + HOUR)).toEqual({ warm: false, label: "Cache cold" });
-    expect(cacheDot(session(undefined, 1000), 1000)).toEqual({ warm: true, label: "Cache warm · 60 min left" });
+    // On hover, the context meter's two lines (the owner, 2026-10-24): the state, then the model and the last request.
+    expect(cacheDot(session(HOUR, 1000), 1000 + 18 * 60_000, "Claude Opus 5.5")).toEqual({
+      warm: true,
+      label: "Cache warm · 42 min left",
+      detail: "Claude Opus 5.5 · last request 18 min ago",
+    });
+    expect(cacheDot(session(HOUR, 1000), 1000 + HOUR)).toEqual({ warm: false, label: "Cache cold", detail: "last request 60 min ago" });
+    expect(cacheDot(session(undefined, 1000), 1000, "GPT-5.4")).toEqual({
+      warm: true,
+      label: "Cache warm · 60 min left",
+      detail: "GPT-5.4 · last request just now",
+    });
     expect(cacheDot(session(undefined, 1000, { blocks: [] } as Partial<Session>), 1000)).toBeNull();
+  });
+
+  it("shows nothing after a clear until the fresh conversation's first request", () => {
+    const cleared = session(HOUR, 1000, { cacheClearedAt: 5000 } as Partial<Session>);
+    expect(cacheLabel(cleared, 6000)).toBeNull();
+    expect(cacheDot(cleared, 6000)).toBeNull();
+    expect(cacheLabel({ ...cleared, cacheUsedAt: 7000 }, 8000)).toBe("Cache warm · 60 min left");
+  });
+});
+
+describe("before an idle cache expires, the owner's setting decides", () => {
+  // A large idle context whose hour-long cache was last used at 1000: due 2 minutes before it expires.
+  const due = 1000 + HOUR - 2 * 60_000;
+  const idle = (extra: Partial<Session> = {}) => session(HOUR, LARGE_CONTEXT_TOKENS, extra);
+  const none = new Set<string>();
+
+  it("hands off and clears by default, compacts, or does nothing", () => {
+    expect(expiryAction(idle(), due, none, "handoff")).toEqual({ spell: "s:1000", action: "clear" });
+    expect(expiryAction(idle(), due, none, "compact")).toEqual({ spell: "s:1000", action: "compact" });
+    expect(expiryAction(idle(), due, none, "off")).toBeNull();
+  });
+
+  it("only when due, and once per idle spell", () => {
+    expect(expiryAction(idle(), due - COMPACT_BEFORE_MS, none, "handoff")).toBeNull();
+    expect(expiryAction(idle(), due, new Set(["s:1000"]), "handoff")).toBeNull();
+    expect(expiryAction(idle({ busy: true }), due, none, "handoff")).toBeNull();
+  });
+
+  it("compacts a session that must stay where it is instead of clearing it", () => {
+    for (const stays of [{ orchestrationLeadId: "lead" }, { automationId: "auto" }, { inboxAsk: { id: "ask" } }]) {
+      expect(expiryAction(idle(stays as Partial<Session>), due, none, "handoff")).toEqual({ spell: "s:1000", action: "compact" });
+    }
   });
 });
 

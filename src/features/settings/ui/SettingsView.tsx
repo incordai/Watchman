@@ -317,6 +317,7 @@ import {
   loadDiffViewer,
   loadFileTabMode,
   loadFollowUpBehavior,
+  loadCacheExpiryAction,
   loadFormatOnSave,
   loadGridArcadeEnabled,
   loadLiveAgentsEnabled,
@@ -340,6 +341,7 @@ import {
   saveDiffViewer,
   saveFileTabMode,
   saveFollowUpBehavior,
+  saveCacheExpiryAction,
   saveFormatOnSave,
   saveGridArcadeEnabled,
   saveLiveAgentsEnabled,
@@ -360,6 +362,7 @@ import {
   type DiffViewer,
   type FileTabMode,
   type FollowUpBehavior,
+  type CacheExpiryAction,
   type ModelControls,
   type SettingsSearchResult,
   type SettingsSectionId,
@@ -827,6 +830,12 @@ function GeneralPage({
     saveMinimizeToBar(next);
     setMinimizeToBar(next);
   };
+  const [cacheExpiryAction, setCacheExpiryAction] =
+    useState<CacheExpiryAction>(loadCacheExpiryAction);
+  const onCacheExpiryAction = (next: CacheExpiryAction) => {
+    saveCacheExpiryAction(next);
+    setCacheExpiryAction(next);
+  };
   // Whether Watchman starts with the computer (src-tauri/src/autostart.rs); null until read.
   const [autostart, setAutostart] = useState<boolean | null>(null);
   const [autostartError, setAutostartError] = useState<string | null>(null);
@@ -1035,6 +1044,22 @@ function GeneralPage({
             label="Working agents"
             on={liveAgentsEnabled}
             onChange={onLiveAgentsEnabled}
+          />
+        </Row>
+        <Row
+          id="cache-expiry"
+          label="Before the cache expires"
+          description="5 minutes before an idle agent session's prompt cache runs out: save a handoff to memory and clear the context, so your next message starts fresh from it; or compact the context; or do nothing."
+        >
+          <Segmented
+            label="Before the cache expires"
+            value={cacheExpiryAction}
+            options={[
+              { value: "handoff", label: "Handoff + clear" },
+              { value: "compact", label: "Compact" },
+              { value: "off", label: "Off" },
+            ]}
+            onChange={onCacheExpiryAction}
           />
         </Row>
         <Row

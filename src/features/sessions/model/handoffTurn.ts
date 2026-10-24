@@ -18,6 +18,8 @@ export async function requestOutgoingHandoff(input: {
   modelSettings?: Record<string, string>;
   providerAccountId?: string;
   userRequest: string;
+  /** Asks for something other than a switch recap: the memory handoff before a clear (`memoryHandoff.ts`). */
+  prompt?: string;
 }): Promise<string> {
   let brief = "";
   const timer = setTimeout(() => {
@@ -32,7 +34,7 @@ export async function requestOutgoingHandoff(input: {
       modelSettings: input.modelSettings,
       providerAccountId: input.providerAccountId,
       runtimeMode: "supervised",
-      text: buildOutgoingHandoffPrompt(input.userRequest),
+      text: input.prompt ?? buildOutgoingHandoffPrompt(input.userRequest),
       onEvent: (event) => {
         if (event.type === "message.delta") {
           brief = mergeStream(brief, event.text);

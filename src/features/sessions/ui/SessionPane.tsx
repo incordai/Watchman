@@ -531,7 +531,7 @@ export const SessionPane = memo(function SessionPane({
       hideBranchPicker={!!session.inboxAsk || managed}
       hideTopBar={!!session.inboxAsk}
       context={session.context}
-      cache={cacheDot(session, cacheNow)}
+      cache={cacheDot(session, cacheNow, resolveModel(session.harness, session.model).name)}
       quoteRequest={quoteRequest}
       initialDraft={
         draftRef.current ??

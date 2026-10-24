@@ -469,6 +469,12 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     keywords: "queue steer interrupt send while running",
   },
   {
+    id: "cache-expiry",
+    section: "general",
+    label: "Before the cache expires",
+    keywords: "cache prompt cache expire cold warm handoff clear compact auto 55 minutes cost",
+  },
+  {
     id: "model-controls",
     section: "chat",
     label: "Model controls",
@@ -692,6 +698,8 @@ const COMPOSER_RUNNER_KEY = "watchman.composerRunner";
 
 const FOLLOW_UP_BEHAVIOR_KEY = "watchman.followUpBehavior";
 
+const CACHE_EXPIRY_ACTION_KEY = "watchman.cacheExpiryAction";
+
 const COMPOSER_EFFORT_VISIBLE_KEY = "watchman.composerEffortVisible";
 
 const MODEL_CONTROLS_KEY = "watchman.modelControls";
@@ -720,6 +728,35 @@ export function loadFollowUpBehavior(): FollowUpBehavior {
 export function saveFollowUpBehavior(value: FollowUpBehavior) {
   try {
     localStorage.setItem(FOLLOW_UP_BEHAVIOR_KEY, value);
+  } catch {
+    // private mode / quota
+  }
+}
+
+/**
+ * What an idle session does just before its prompt cache expires
+ * (`cacheGuard.ts` expiryAction, run by App.tsx's cache-guard timer): save a
+ * handoff to memory and clear the context, compact it, or nothing (the owner,
+ * 2026-10-24: handoff and clear by default).
+ */
+export type CacheExpiryAction = "handoff" | "compact" | "off";
+
+export const CACHE_EXPIRY_ACTION_DEFAULT: CacheExpiryAction = "handoff";
+
+export function loadCacheExpiryAction(): CacheExpiryAction {
+  try {
+    const raw = localStorage.getItem(CACHE_EXPIRY_ACTION_KEY);
+    return raw === "handoff" || raw === "compact" || raw === "off"
+      ? raw
+      : CACHE_EXPIRY_ACTION_DEFAULT;
+  } catch {
+    return CACHE_EXPIRY_ACTION_DEFAULT;
+  }
+}
+
+export function saveCacheExpiryAction(value: CacheExpiryAction) {
+  try {
+    localStorage.setItem(CACHE_EXPIRY_ACTION_KEY, value);
   } catch {
     // private mode / quota
   }

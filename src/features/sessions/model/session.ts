@@ -546,12 +546,18 @@ export type Session = {
   /** Context-window level reported by the harness. Absent until it reports. */
   context?: ContextUsage;
   /**
-   * Epoch ms of the agent's last request that reported usage: each one renews
-   * the provider's prompt cache (`cacheGuard.ts`). Set by `core/apply.ts` on a
-   * `context` reading; kept in memory only, so a reloaded session falls back to
-   * its turns' times.
+   * Epoch ms of the agent's last response: each one renews the provider's
+   * prompt cache (`cacheGuard.ts`). Set by `core/apply.ts` on a `context`
+   * reading and on `message.completed`; kept in memory only, so a reloaded
+   * session falls back to its turns' times.
    */
   cacheUsedAt?: number;
+  /**
+   * Epoch ms the agent's context was cleared after its handoff reached memory
+   * (App.tsx `onClearAtExpiry`): the old cache is gone, so `cacheGuard.ts`
+   * shows nothing until the fresh conversation's first request.
+   */
+  cacheClearedAt?: number;
   /**
    * Composer switched providers, but the previous child is still live.
    * Handoff runs on the next send, not on picker change.

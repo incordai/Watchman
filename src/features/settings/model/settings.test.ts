@@ -27,6 +27,9 @@ import {
   loadFormatOnSave,
   loadFileTabMode,
   loadFollowUpBehavior,
+  loadCacheExpiryAction,
+  saveCacheExpiryAction,
+  CACHE_EXPIRY_ACTION_DEFAULT,
   loadGridArcadeEnabled,
   loadLiveAgentsEnabled,
   loadNotesEnabled,
@@ -66,6 +69,7 @@ const FORMAT_ON_SAVE_KEY = "watchman.formatOnSave";
 const AUTOSAVE_KEY = "watchman.autosave";
 const FILE_TAB_MODE_KEY = "watchman.fileTabMode";
 const FOLLOW_UP_BEHAVIOR_KEY = "watchman.followUpBehavior";
+const CACHE_EXPIRY_ACTION_KEY = "watchman.cacheExpiryAction";
 const TAB_ANIMATIONS_KEY = "watchman.tabAnimationsEnabled";
 const COLLAPSED_PROJECT_RAIL_MODE_KEY = "watchman.collapsedProjectRailMode";
 
@@ -88,6 +92,30 @@ describe("follow-up behavior setting", () => {
   it("ignores unknown stored values", () => {
     localStorage.setItem(FOLLOW_UP_BEHAVIOR_KEY, "interrupt");
     expect(loadFollowUpBehavior()).toBe("steer");
+  });
+});
+
+describe("before-the-cache-expires setting", () => {
+  beforeEach(mockLocalStorage);
+  afterEach(() => {
+    localStorage.removeItem(CACHE_EXPIRY_ACTION_KEY);
+  });
+
+  it("hands off and clears by default (the owner, 2026-10-24)", () => {
+    expect(CACHE_EXPIRY_ACTION_DEFAULT).toBe("handoff");
+    expect(loadCacheExpiryAction()).toBe("handoff");
+  });
+
+  it("persists compact and off", () => {
+    saveCacheExpiryAction("compact");
+    expect(loadCacheExpiryAction()).toBe("compact");
+    saveCacheExpiryAction("off");
+    expect(loadCacheExpiryAction()).toBe("off");
+  });
+
+  it("ignores unknown stored values", () => {
+    localStorage.setItem(CACHE_EXPIRY_ACTION_KEY, "restart");
+    expect(loadCacheExpiryAction()).toBe("handoff");
   });
 });
 
