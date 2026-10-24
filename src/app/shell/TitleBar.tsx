@@ -1,5 +1,7 @@
 import {
+  AppWindow,
   CheckCircle,
+  File as FileIcon,
   ChevronLeft,
   ChevronRight,
   DashboardSquare,
@@ -112,6 +114,10 @@ type Props = {
   onOpenSettings?: () => void;
   onOpenInbox?: () => void;
   onOpenNotes?: () => void;
+  /** Notes is the open page: its button shows as active. */
+  notesActive?: boolean;
+  onOpenBrowser?: () => void;
+  onNewAgentTerminal?: () => void;
   onClose: (id: string) => void;
   onCloseMany: (ids: string[], fallbackId: string) => void;
   /** Closes the given tabs, keeping the active one as a blank session. */
@@ -554,6 +560,61 @@ export function IconButton({
   );
 }
 
+/**
+ * The workspace's buttons: Notes, Browser, Agent Terminal, Go to File and New
+ * session, the same set wherever they show (the owner, 2026-10-24: "the menu
+ * should be the same when I minimise the workspace, it only shows 2"). Used by
+ * the Workspace header while the rail shows (`Sidebar.tsx`) and by this title
+ * bar while it is collapsed (`TitleBar` trailingControls). A button whose
+ * handler is missing is left out.
+ */
+export function WorkspaceTitleActions({
+  onOpenNotes,
+  notesActive = false,
+  onOpenBrowser,
+  onNewAgentTerminal,
+  onSearch,
+  onNew,
+}: {
+  onOpenNotes?: () => void;
+  notesActive?: boolean;
+  onOpenBrowser?: () => void;
+  onNewAgentTerminal?: () => void;
+  onSearch?: () => void;
+  onNew?: () => void;
+}) {
+  if (!onOpenNotes && !onOpenBrowser && !onNewAgentTerminal && !onSearch && !onNew) return null;
+  return (
+    <div className="flex shrink-0 items-center gap-0.5" data-tauri-drag-region="false">
+      {onOpenNotes ? (
+        <IconButton label="Notes" active={notesActive} onClick={onOpenNotes}>
+          <FileIcon className="size-3.5" strokeWidth={1.75} />
+        </IconButton>
+      ) : null}
+      {onOpenBrowser ? (
+        <IconButton label="Open Browser" onClick={onOpenBrowser}>
+          <AppWindow className="size-3.5" strokeWidth={1.75} />
+        </IconButton>
+      ) : null}
+      {onNewAgentTerminal ? (
+        <IconButton label="New Agent Terminal" onClick={onNewAgentTerminal}>
+          <Terminal className="size-3.5" strokeWidth={1.75} />
+        </IconButton>
+      ) : null}
+      {onSearch ? (
+        <IconButton label={`Go to File (${MOD}P)`} onClick={onSearch}>
+          <Search className="size-3.5" strokeWidth={1.75} />
+        </IconButton>
+      ) : null}
+      {onNew ? (
+        <IconButton label={`New session (${MOD}T)`} onClick={onNew}>
+          <Plus className="size-3.5" strokeWidth={1.75} />
+        </IconButton>
+      ) : null}
+    </div>
+  );
+}
+
 export function DevModeLabel() {
   if (!import.meta.env.DEV) return null;
   return (
@@ -682,6 +743,9 @@ function TitleBarComponent({
   onOpenSettings,
   onOpenInbox,
   onOpenNotes,
+  notesActive = false,
+  onOpenBrowser,
+  onNewAgentTerminal,
   onClose,
   onCloseMany,
   onCloseAll,
@@ -958,14 +1022,14 @@ function TitleBarComponent({
               </IconButton>
             ) : null}
             {railClosed && !projectless ? (
-              <>
-                <IconButton label={`Go to File (${MOD}P)`} onClick={onGoToFile}>
-                  <Search className="size-3.5" strokeWidth={1.75} />
-                </IconButton>
-                <IconButton label={`New session (${MOD}T)`} onClick={onNew}>
-                  <Plus className="size-3.5" strokeWidth={1.75} />
-                </IconButton>
-              </>
+              <WorkspaceTitleActions
+                onOpenNotes={onOpenNotes}
+                notesActive={notesActive}
+                onOpenBrowser={onOpenBrowser}
+                onNewAgentTerminal={onNewAgentTerminal}
+                onSearch={onGoToFile}
+                onNew={onNew}
+              />
             ) : null}
             {!projectRailOpen && !showCurrentProject && onOpenSettings ? (
               <IconButton label={`Settings (${MOD},)`} onClick={onOpenSettings}>

@@ -130,6 +130,11 @@ it("turns into a jump game from Space or a tap on the mascot, and back again", (
     expect(layer.querySelector("button")).toBeNull();
     expect(hint.style.display).toBe("");
     expect(hud.style.display).toBe("none");
+    // Just above the input box (top 400), not floating at Kai's head height
+    // over the transcript (the owner, 2026-10-24): the 10 px hint ends 1-6 px above it.
+    const hintTop = Number(/translate3d\([^,]+,\s*(-?\d+)px/.exec(hint.style.transform)?.[1]);
+    expect(hintTop + 10).toBeLessThanOrEqual(399);
+    expect(hintTop + 10).toBeGreaterThanOrEqual(394);
 
     // Space in the empty chat box starts it, and types nothing.
     expect(key(" ")).toBe(true);

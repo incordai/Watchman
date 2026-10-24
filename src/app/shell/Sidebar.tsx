@@ -9,12 +9,9 @@ import { SidebarWorktreeSwitcher } from "../../features/source-control/ui/Sideba
 import { OrchestrationSidebarAgents } from "../../features/orchestration/ui/OrchestrationSidebarAgents";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
-  AppWindow,
   Archive,
   Brain,
-  File as FileIcon,
   Globe,
-  Terminal,
   Check,
   ChevronDown,
   ChevronRight,
@@ -154,7 +151,7 @@ import { ProjectRail } from "./ProjectRail";
 import { InboxNotificationMenu } from "../../features/inbox/ui/InboxNotificationMenu";
 import { RailAction } from "./RailAction";
 import { TerminalSpinner } from "../../features/sessions/ui/TerminalSpinner";
-import { DevModeSlot, IconButton, TabVisitNav } from "./TitleBar";
+import { DevModeSlot, IconButton, TabVisitNav, WorkspaceTitleActions } from "./TitleBar";
 import { ProjectSearch } from "../../features/projects/ui/ProjectSearch";
 import { Popover } from "../../shared/ui/Popover";
 import { SearchableProjectPicker } from "../../features/projects/ui/SearchableProjectPicker";
@@ -2550,63 +2547,6 @@ function CompactRailAction({
         />
       ) : null}
     </button>
-  );
-}
-
-/**
- * The Workspace header's buttons. Notes, Browser and Agent Terminal live here,
- * beside Go to File and New session, not in the rail's row of pages
- * (`ProjectRail.tsx` menuItems), which they crowded (the owner, 2026-10-23).
- * Both show only while the rail does (`railVisible`); with it hidden, the
- * compact header keeps its own set.
- */
-function WorkspaceTitleActions({
-  onOpenNotes,
-  notesActive = false,
-  onOpenBrowser,
-  onNewAgentTerminal,
-  onSearch,
-  onNew,
-}: {
-  onOpenNotes?: () => void;
-  notesActive?: boolean;
-  onOpenBrowser?: () => void;
-  onNewAgentTerminal?: () => void;
-  onSearch?: () => void;
-  onNew?: () => void;
-}) {
-  if (!onOpenNotes && !onOpenBrowser && !onNewAgentTerminal && !onSearch && !onNew) return null;
-  return (
-    <div
-      className="flex shrink-0 items-center gap-0.5"
-      data-tauri-drag-region="false"
-    >
-      {onOpenNotes ? (
-        <IconButton label="Notes" active={notesActive} onClick={onOpenNotes}>
-          <FileIcon className="size-3.5" strokeWidth={1.75} />
-        </IconButton>
-      ) : null}
-      {onOpenBrowser ? (
-        <IconButton label="Open Browser" onClick={onOpenBrowser}>
-          <AppWindow className="size-3.5" strokeWidth={1.75} />
-        </IconButton>
-      ) : null}
-      {onNewAgentTerminal ? (
-        <IconButton label="New Agent Terminal" onClick={onNewAgentTerminal}>
-          <Terminal className="size-3.5" strokeWidth={1.75} />
-        </IconButton>
-      ) : null}
-      {onSearch ? (
-        <IconButton label={`Go to File (${MOD}P)`} onClick={onSearch}>
-          <Search className="size-3.5" strokeWidth={1.75} />
-        </IconButton>
-      ) : null}
-      {onNew ? (
-        <IconButton label={`New session (${MOD}T)`} onClick={onNew}>
-          <Plus className="size-3.5" strokeWidth={1.75} />
-        </IconButton>
-      ) : null}
-    </div>
   );
 }
 

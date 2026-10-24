@@ -12205,6 +12205,9 @@ function Workspace({
       onOpenSettings={onOpenSettings}
       onOpenInbox={onOpenInbox}
       onOpenNotes={notesEnabled ? onOpenNotes : undefined}
+      notesActive={notesViewOpen}
+      onOpenBrowser={() => setBrowserDialogOpen(true)}
+      onNewAgentTerminal={() => setTerminalAgentDialogOpen(true)}
       onClose={onCloseTitleTab}
       onCloseMany={onCloseTabs}
       onCloseAll={onCloseEveryTab}

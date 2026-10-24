@@ -56,7 +56,7 @@ import {
   stepGame,
   type RunnerGame,
 } from "../model/runnerGame";
-import { counter, pixelTextSvg } from "../model/pixelText";
+import { counter, PIXEL_ROWS, pixelTextSvg } from "../model/pixelText";
 import {
   frameIndex,
   frameRect,
@@ -90,8 +90,22 @@ const bugSvg = (kind: keyof typeof BUG_COLORS, size: number) =>
 // Functions, not constants: the pet's size can change while the app runs
 // (`model/composerRunner.ts` `applyPetSize`).
 const mascotTapPx = () => RUNNER_SIZE + 12;
-/** The hint's height above the ledge, and the score's while playing: over Kai's head, under the coins. */
+/** The score's height above the ledge while playing: over Kai's head, under the coins. */
 const hintLiftPx = () => RUNNER_SIZE + 14;
+/** How far the "SPACE TO PLAY" hint's bottom sits above the input box. */
+export const HINT_GAP_PX = 3;
+
+/**
+ * Where the hint's top goes for a ledge whose top is `trackTop`: its bottom
+ * just above the input box, at the box's right end (the owner, 2026-10-24: it
+ * floated over the transcript at Kai's head height). The hint is pixel text of
+ * a fixed height (`pixelText.ts` PIXEL_ROWS at the default scale 2), so nothing
+ * is measured per frame. Desktop and phone share it: the phone's composer
+ * renders this same runner, with "TAP TO PLAY".
+ */
+export function hintTopPx(trackTop: number): number {
+  return trackTop - PIXEL_ROWS * 2 - HINT_GAP_PX;
+}
 /** The hint, in the pixel font (`model/pixelText.ts`), and what it says to a screen reader. */
 const HINT_KEYS = "SPACE TO PLAY";
 const HINT_TAP = "TAP TO PLAY";
@@ -419,7 +433,7 @@ export function ComposerRunner({
       const shown = track && box && (touch || keysForGame(document.activeElement ?? document.body, box, front()));
       hint.style.display = shown ? "" : "none";
       if (!shown) return;
-      hint.style.transform = `translate3d(${Math.round(track.left + track.width - RUNNER_INSET)}px, ${Math.round(track.top - hintLiftPx())}px, 0) translateX(-100%)`;
+      hint.style.transform = `translate3d(${Math.round(track.left + track.width - RUNNER_INSET)}px, ${Math.round(hintTopPx(track.top))}px, 0) translateX(-100%)`;
     };
 
     const setPlaying = (on: boolean) => {
