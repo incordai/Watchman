@@ -180,6 +180,22 @@ it("turns into a jump game from Space or a tap on the mascot, and back again", (
     frames(1);
     expect(layer.dataset.playing).toBe("false");
 
+    // A lost game nobody restarts goes back to the plain run after 5 s
+    // (the owner, 2026-10-24): never jump, so a bug hits Kai.
+    expect(key(" ")).toBe(true);
+    frames(2);
+    let lost = false;
+    for (let i = 0; i < 6000 && !lost; i++) {
+      frames(1);
+      lost = sprite.classList.contains("mascot-stunned");
+    }
+    expect(lost).toBe(true);
+    frames(Math.floor(4000 / 16));
+    expect(layer.dataset.playing).toBe("true");
+    frames(Math.ceil(1200 / 16));
+    expect(layer.dataset.playing).toBe("false");
+    expect(hud.style.display).toBe("none");
+
     // Playing when the turn ends: the game ends with it.
     expect(key(" ")).toBe(true);
     frames(2);

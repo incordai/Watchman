@@ -92,6 +92,8 @@ const bugSvg = (kind: keyof typeof BUG_COLORS, size: number) =>
 const mascotTapPx = () => RUNNER_SIZE + 12;
 /** The score's height above the ledge while playing: over Kai's head, under the coins. */
 const hintLiftPx = () => RUNNER_SIZE + 14;
+/** How long a lost game waits for a restart before the mascot goes back to running. */
+export const GAME_OVER_IDLE_MS = 5_000;
 /** How far the "SPACE TO PLAY" hint's bottom sits above the input box. */
 export const HINT_GAP_PX = 3;
 
@@ -623,6 +625,12 @@ export function ComposerRunner({
       }
       prevWidth = track.width;
 
+      if (game) {
+        // A lost game nobody restarts goes back to the plain run after a
+        // while, instead of waiting on the game-over screen for the rest of
+        // the turn (the owner, 2026-10-24).
+        if (game.over && game.overForMs >= GAME_OVER_IDLE_MS) stopGame();
+      }
       if (game) {
         if (busyRef.current) {
           playFrame(game, dt, track, now);
