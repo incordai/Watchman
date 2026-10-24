@@ -5,9 +5,10 @@ import type { Session } from "./session";
  * Point a usage-limited session at another account of its provider. When its
  * native transcript was carried to that account
  * (src-tauri/src/provider_session_transfer.rs), the same provider session
- * resumes there. Otherwise the next turn starts a new provider thread from a
- * handoff brief (`pendingComposerSwitch` in ./handoff.ts); the limited
- * account cannot be asked for a recap. Called from App.tsx
+ * resumes there. Otherwise the next turn starts a new provider thread
+ * (`pendingComposerSwitch` in ./handoff.ts) that reads the project's handoff
+ * from memory (`memoryHandoff.ts`); the limited account cannot be asked to
+ * write one. Called from App.tsx
  * (`onUsageLimitAccountChange`).
  */
 export function withUsageLimitAccount(

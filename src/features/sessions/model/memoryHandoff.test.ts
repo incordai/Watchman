@@ -12,13 +12,17 @@ vi.mock("../../memory/model/memoryEngine", async (actual) => ({
 import { ENGINE_API } from "../../../config/engineApi";
 import {
   clearAtExpiry,
+  FRESH_THREAD_HANDOFF_HEADING,
+  freshThreadHandoff,
   MEMORY_HANDOFF_MIN_CHARS,
   memoryHandoffLanded,
   memoryHandoffMarker,
   memoryHandoffPrompt,
   memoryHandoffText,
   memorySpace,
+  parseMemoryHandoff,
   saveMemoryHandoff,
+  writeMemoryHandoff,
 } from "./memoryHandoff";
 
 afterEach(() => {
@@ -46,6 +50,14 @@ describe("the handoff's marker, spelled as the engine reads it (hooks.rs space_f
       expect(prompt).toContain(section);
     }
     expect(prompt).toContain("do not call tools");
+  });
+
+  it("says why it is asked now, the same handoff for every occasion", () => {
+    expect(memoryHandoffPrompt("D:\\Projects\\watchman", "switch")).toContain("another agent");
+    expect(memoryHandoffPrompt("D:\\Projects\\watchman", "compact")).toContain("compacted");
+    for (const occasion of ["clear", "switch", "session", "compact"] as const) {
+      expect(memoryHandoffPrompt("D:\\Projects\\watchman", occasion)).toContain("\n[handoff project=watchman]\n");
+    }
   });
 });
 
@@ -143,6 +155,21 @@ describe("the handoff and clear before a cache expires", () => {
     }
   });
 
+  it("says why a handoff did not land, for every caller to show (switch, new session, compact)", async () => {
+    const ask = async () => reply;
+    await expect(writeMemoryHandoff({ cwd, ask, save: async () => true })).resolves.toEqual({ saved: true });
+    await expect(writeMemoryHandoff({ cwd, ask: async () => "no marker", save: async () => true })).resolves.toEqual({
+      saved: false,
+      reason: expect.stringContaining("[handoff project=watchman]"),
+    });
+    await expect(
+      writeMemoryHandoff({ cwd, ask, save: async () => Promise.reject(new Error("memory engine answered 500")) }),
+    ).resolves.toEqual({ saved: false, reason: "memory engine answered 500" });
+    const save = vi.fn(async () => true);
+    await expect(writeMemoryHandoff({ cwd, ask, save, current: () => false })).resolves.toMatchObject({ saved: false });
+    expect(save).not.toHaveBeenCalled();
+  });
+
   it("does nothing more when the owner acted on the session meanwhile", async () => {
     let live = true;
     const { input, outcome } = run({
@@ -155,5 +182,47 @@ describe("the handoff and clear before a cache expires", () => {
     await expect(outcome).resolves.toBe("stale");
     expect(input.save).not.toHaveBeenCalled();
     expect(input.forget).not.toHaveBeenCalled();
+  });
+});
+
+describe("a fresh thread gets its handoff FROM MEMORY (the owner, 2026-10-24: ONE system)", () => {
+  const cwd = "D:\\Projects\\watchman";
+  const stored = `[handoff project=watchman]\n${body}`;
+
+  it("reads the engine's answer, and treats `{handoff: null}` as none", () => {
+    expect(parseMemoryHandoff({ handoff: { at: 1_800_000_000, text: ` ${stored} `, session_id: "agent-1" } })).toEqual({
+      text: stored,
+      at: 1_800_000_000,
+      sessionId: "agent-1",
+    });
+    expect(parseMemoryHandoff({ handoff: null })).toBeNull();
+    expect(parseMemoryHandoff({ handoff: { at: 1, text: "  " } })).toBeNull();
+  });
+
+  it("gives the handoff memory holds, read with GET /v1/memory/handoff, and nothing Watchman wrote about the transcript", async () => {
+    engine.answers.push({ handoff: { at: 1_800_000_000, text: stored } });
+    const handed = await freshThreadHandoff({ cwd, from: "Claude Code", earlier: ["and the footer too"] });
+    expect(engine.calls.map((call) => call.path)).toEqual([ENGINE_API.memory.handoff(cwd)]);
+    expect(handed.problem).toBeUndefined();
+    expect(handed.text.startsWith(FRESH_THREAD_HANDOFF_HEADING)).toBe(true);
+    expect(handed.text).toContain(stored);
+    expect(handed.text).toContain("from Claude Code");
+    expect(handed.text).toContain("2027-01-15T08:00:00.000Z");
+    // The owner's own message after the switch, quoted as it was sent.
+    expect(handed.text).toContain("and the footer too");
+  });
+
+  it("says plainly when memory holds none, and when it could not be read", async () => {
+    engine.answers.push({ handoff: null });
+    const none = await freshThreadHandoff({ cwd, note: "The previous working copy was deleted." });
+    expect(none.text).toContain("holds no handoff for this project yet");
+    expect(none.text).toContain("The previous working copy was deleted.");
+    const unread = await freshThreadHandoff({
+      cwd,
+      read: async () => Promise.reject(new Error("the memory engine didn't answer within 15 s")),
+    });
+    expect(unread.problem).toBe("the memory engine didn't answer within 15 s");
+    expect(unread.text).toContain("could not be read");
+    expect(unread.text).not.toContain("holds no handoff");
   });
 });

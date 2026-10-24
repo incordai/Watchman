@@ -7,6 +7,13 @@ import {
 } from "../../features/source-control/model/worktreeFocus";
 import { SidebarWorktreeSwitcher } from "../../features/source-control/ui/SidebarWorktreeSwitcher";
 import { OrchestrationSidebarAgents } from "../../features/orchestration/ui/OrchestrationSidebarAgents";
+import {
+  engineOnlySessions,
+  useEngineSessions,
+  type EngineLinkedSession,
+  type EngineSessionRecord,
+} from "../../features/sessions/data/engineSessions";
+import { EngineSessionsSection } from "../../features/sessions/ui/EngineSessionsSection";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   Archive,
@@ -217,6 +224,13 @@ type Props = {
   activeSessionId?: string;
   /** Open tabs, including blank ones not yet in history. */
   openSessions?: readonly SessionSummary[];
+  /**
+   * Loaded sessions with the engine ids their memory link names, so an engine
+   * session Watchman already shows is listed once (`engineSessions.ts`).
+   */
+  linkedSessions?: readonly EngineLinkedSession[];
+  /** The project's engine sessions as read, for App.tsx to prefer their titles (`onEngineSessions`). */
+  onEngineSessions?: (records: readonly EngineSessionRecord[]) => void;
   status: "idle" | "error";
   /** First listing for this project has not arrived yet. */
   pending: boolean;
@@ -344,6 +358,8 @@ function SidebarComponent({
   approvalSessionIds,
   activeSessionId,
   openSessions = [],
+  linkedSessions = [],
+  onEngineSessions,
   status,
   pending,
   onSelectSession,
@@ -547,6 +563,27 @@ function SidebarComponent({
   ].sort(compareSessionSummaries);
   const filtersActive = hasActiveSessionFilters(sessionFilters);
   const searchNarrowed = Boolean(searchQuery.trim());
+  // THE PROJECT'S ENGINE SESSIONS (the owner, 2026-10-24: "ONE system"):
+  // every agent's session Incord memory kept for this project, read again
+  // when Watchman's own list changes. A session Watchman already lists shows
+  // once, as Watchman's; the rest show read-only below the list.
+  const engineRefresh = `${sessions.length}:${sessions.reduce(
+    (latest, session) => Math.max(latest, session.updatedAt),
+    0,
+  )}`;
+  const engineSessions = useEngineSessions(
+    cwd,
+    open && tab === "sessions",
+    engineRefresh,
+  );
+  useEffect(() => {
+    if (engineSessions.status === "ready") onEngineSessions?.(engineSessions.records);
+  }, [engineSessions, onEngineSessions]);
+  const engineOnly = engineOnlySessions(engineSessions.records, [
+    ...sessions,
+    ...openSessions,
+    ...linkedSessions,
+  ]);
   // Summaries for the whole project stay in `sessions` so filters still work.
   // Folders sit above the ungrouped list. Only a page of ungrouped cards
   // mounts; the sentinel below asks for the next page.
@@ -1858,6 +1895,13 @@ function SidebarComponent({
                     />
                   ) : null}
                 </ul>
+              )}
+              {pendingFirstLoad || narrowedByUser ? null : (
+                <EngineSessionsSection
+                  cwd={cwd}
+                  state={engineSessions}
+                  records={engineOnly}
+                />
               )}
             </div>
           )}

@@ -1,4 +1,3 @@
-import { buildOutgoingHandoffPrompt } from "./handoff";
 import {
   cancelHarnessTurn,
   respondHarnessApproval,
@@ -17,9 +16,12 @@ export async function requestOutgoingHandoff(input: {
   model: string;
   modelSettings?: Record<string, string>;
   providerAccountId?: string;
-  userRequest: string;
-  /** Asks for something other than a switch recap: the memory handoff before a clear (`memoryHandoff.ts`). */
-  prompt?: string;
+  /**
+   * What the agent is asked: the memory handoff (`memoryHandoff.ts`
+   * memoryHandoffPrompt), the one handoff every caller asks for (the owner,
+   * 2026-10-24: "ONE system").
+   */
+  prompt: string;
 }): Promise<string> {
   let brief = "";
   const timer = setTimeout(() => {
@@ -34,7 +36,7 @@ export async function requestOutgoingHandoff(input: {
       modelSettings: input.modelSettings,
       providerAccountId: input.providerAccountId,
       runtimeMode: "supervised",
-      text: input.prompt ?? buildOutgoingHandoffPrompt(input.userRequest),
+      text: input.prompt,
       onEvent: (event) => {
         if (event.type === "message.delta") {
           brief = mergeStream(brief, event.text);
@@ -58,7 +60,7 @@ export async function requestOutgoingHandoff(input: {
       },
     });
   } catch {
-    // Caller falls back to the deterministic packet.
+    // An empty reply: the caller (`memoryHandoff.ts` writeMemoryHandoff) says it did not land.
   } finally {
     clearTimeout(timer);
   }

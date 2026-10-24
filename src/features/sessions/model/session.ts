@@ -137,8 +137,13 @@ export type HandoffMeta = {
   from: HarnessId;
   to: HarnessId;
   status: HandoffStatus;
-  /** Inject this brief into prompts to `to` until that harness accepts a turn. */
+  /**
+   * The next turn to `to` carries the project's handoff from Incord memory
+   * (`memoryHandoff.ts` freshThreadHandoff) until that harness accepts a turn.
+   */
   pending?: boolean;
+  /** A plain fact for the fresh thread (the working copy moved), never a summary of the work. */
+  note?: string;
 };
 
 /** One persisted question/answer in a completed turn's side conversation. */
@@ -459,6 +464,15 @@ export type SessionMemoryLink = {
   sessions: string[];
   /** When memory was last read for this session, ms. */
   at: number;
+  /**
+   * The engine's title last given to this session (`sessionTitle.ts`
+   * engineTitleUpdate): the engine names a session once its title job has
+   * run, and Watchman's own title is only the placeholder until then (the
+   * owner, 2026-10-24: "ONE system").
+   */
+  engineTitle?: string;
+  /** The owner named this session (App.tsx onRenameHistorySession): no engine title replaces that. */
+  ownerTitle?: boolean;
 };
 
 /** The most engine session ids a session keeps a link to; the oldest go first. */

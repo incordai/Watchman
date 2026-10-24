@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { deleteRule, editRule, fetchRules } from "./guardRules";
-import { engineJson, fetchEngine } from "./memoryEngine";
+import { engineJson, fetchEngine, moveConversation } from "./memoryEngine";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -42,6 +42,34 @@ it("names a rule by its id to change or remove it", async () => {
     ["PATCH", { id: "r-verify", text: "GLOBAL RULE 1 — Verify, always" }],
     ["DELETE", { id: "r-backup" }],
   ]);
+});
+
+it("moves a conversation through the engine's refile route, by its session id", async () => {
+  // The engine's `/v1/memory/restamp` is gone (the owner, 2026-10-24); the
+  // re-file is `POST /v1/memory/projects/refile` (engine `api/refile_api.rs`).
+  const asked = engineAnswering(200, {
+    to_project: "watchman",
+    moved: [{ from: "chat", items: [], sessions: [{ session: "abc-1", turns: 4 }] }],
+    not_found: [],
+    failed: [],
+  });
+  await moveConversation("conv-abc-1", "watchman");
+  expect(asked).toHaveLength(1);
+  expect(asked[0].url.endsWith("/v1/memory/projects/refile")).toBe(true);
+  expect(asked[0].init?.method).toBe("POST");
+  expect(JSON.parse(String(asked[0].init?.body))).toEqual({ sessions: ["abc-1"], to_project: "watchman" });
+});
+
+it("says a conversation the engine did not move was not moved", async () => {
+  engineAnswering(200, { to_project: "watchman", moved: [], not_found: ["abc-1"], failed: [] });
+  await expect(moveConversation("conv-abc-1", "watchman")).rejects.toThrow("no conversation with this id");
+  engineAnswering(200, {
+    to_project: "watchman",
+    moved: [],
+    not_found: [],
+    failed: [{ session: "abc-1", from: "chat", error: "store locked" }],
+  });
+  await expect(moveConversation("conv-abc-1", "watchman")).rejects.toThrow("store locked");
 });
 
 it("keeps the engine's own reason when it refuses", async () => {

@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { appendReadyHandoff, buildDeterministicHandoff } from "../../sessions/model/handoff";
+import { appendReadyHandoff } from "../../sessions/model/handoff";
 import { notifyGitChanged } from "../../../platform/tauri/fs";
 import { isFilesystemTab, type FilePaneTab } from "../../workspace/model/layout";
 import { isEqualOrInside, pathKey } from "../../../shared/lib/paths";
@@ -318,6 +318,11 @@ export function detachSessionWorktree<T extends { cwd: string; worktreeCwd?: str
   };
 }
 
+/** The plain fact a session moved off a deleted working copy is told with its memory handoff. */
+export function worktreeMovedNote(path: string): string {
+  return `The previous working copy was deleted. This session's work now continues in ${path}. Recheck the files there before making changes.`;
+}
+
 /** Existing working copies stay bound; removed ones can be replaced in place. */
 export function sessionInWorktree(session: Session, tree: Worktree): Session {
   if (
@@ -327,11 +332,15 @@ export function sessionInWorktree(session: Session, tree: Worktree): Session {
     return session;
   const target =
     session.worktreeRemoved && !isBlankSession(session)
-      ? appendReadyHandoff(
+      ? // The new agent reads the project's handoff from memory on its first
+        // turn (`memoryHandoff.ts` freshThreadHandoff, App.tsx submit path);
+        // this line is the one fact Watchman adds, not a brief (the owner,
+        // 2026-10-24: "ONE system").
+        appendReadyHandoff(
           session,
           session.harness,
           session.harness,
-          `The previous working copy was deleted. Continue this conversation in ${tree.path}. Recheck the files before making changes.\n\n${buildDeterministicHandoff(session)}`,
+          worktreeMovedNote(tree.path),
         )
       : isBlankSession(session)
         ? session

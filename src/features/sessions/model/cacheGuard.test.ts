@@ -203,6 +203,13 @@ describe("compact, else restart: a cold session's next message goes to a fresh o
     expect(prompt.endsWith("The owner's message:\nnow fix it")).toBe(true);
   });
 
+  it("claims nothing the new agent may not have been given (the owner, 2026-10-24)", () => {
+    // Only Claude Code's session start injects the handoff; telling every agent
+    // it is "in your start context" was unbacked.
+    const prompt = restartPrompt({ title: "t", blocks: [] } as unknown as Session, "go", { idleMinutes: 80, tokens: 120_000 });
+    expect(prompt).not.toMatch(/start context|read them first/i);
+  });
+
   it("quotes the old text as history the agent cannot mistake for the owner's words", () => {
     const old = {
       title: "t",

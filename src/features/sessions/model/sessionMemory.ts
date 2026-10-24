@@ -195,7 +195,14 @@ export async function sessionMemory(
   const topics = mergeLinkTopics(linked, found);
   // The session ids are the session's own wherever its folder is filed: its
   // agents' records stay its history.
-  let link: SessionMemoryLink = { project: context.project, topics, sessions: previous?.sessions ?? [], at: now };
+  // Whose title the session wears (engineTitle, ownerTitle) is the session's own too.
+  let link: SessionMemoryLink = {
+    ...previous,
+    project: context.project,
+    topics,
+    sessions: previous?.sessions ?? [],
+    at: now,
+  };
   if (!engineCapturesSession(session)) link = linkMemorySession(link, `${SESSION_ID_PREFIX}${session.id}`);
   link = linkMemorySession(link, session.providerSessionId);
   // Watchman's own conversation has turns and no record; an agent's id has both.
@@ -255,6 +262,9 @@ export function planMemoryLink(
 ): SessionMemoryLink {
   const linked = previous?.project === found.project ? previous : undefined;
   return {
+    // Whose title the session wears stays, whatever project its plan read.
+    ...(previous?.engineTitle ? { engineTitle: previous.engineTitle } : {}),
+    ...(previous?.ownerTitle ? { ownerTitle: true } : {}),
     project: found.project,
     topics: mergeLinkTopics(linked?.topics ?? [], found.topics),
     sessions: linked?.sessions ?? [],

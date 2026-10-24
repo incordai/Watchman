@@ -6,6 +6,7 @@ import {
   detachSessionWorktree,
   assertWorktreeFilesClosed,
   worktreeSessionIds,
+  worktreeMovedNote,
   type Worktree,
 } from "./worktrees";
 
@@ -210,7 +211,11 @@ describe("sessions kept after worktree deletion", () => {
       expect(selected.title).toBe(source.title);
       expect(selected.blocks[0]).toEqual(source.blocks[0]);
       expect(selected.blocks.at(-1)?.handoff?.pending).toBe(true);
-      expect(selected.blocks.at(-1)?.text).toContain("Build feature");
+      // The new agent reads the handoff from memory; Watchman adds only the
+      // fact that the working copy moved, never a recap of the transcript
+      // (the owner, 2026-10-24: "ONE system").
+      expect(selected.blocks.at(-1)?.handoff?.note).toBe(worktreeMovedNote(path));
+      expect(JSON.stringify(selected.blocks.at(-1))).not.toContain("Build feature");
       expect(sessionWorkCwd(selected)).toBe(path);
       expect(selected.worktreeRemoved).toBeUndefined();
       expect(selected.providerSessionId).toBeUndefined();

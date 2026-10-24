@@ -205,12 +205,29 @@ export async function fetchConversationMessages(
   return messages;
 }
 
-/** Re-file a conversation into a project, in both the store and the graph. */
+/**
+ * Re-file a conversation into a project through the engine's refile route
+ * (`ENGINE_API.memory.refile`, engine `api/refile_api.rs`): the conversation is
+ * a captured session there, named by its id. The engine answers 200 for a
+ * session it could not find or could not move, naming it in `not_found` or
+ * `failed`, so that is thrown here: the caller (`GraphPage.tsx` moveTo) must
+ * not report a move that did not happen.
+ */
 export async function moveConversation(
   nodeId: string,
   project: string,
 ): Promise<void> {
-  await engineJson(ENGINE_API.memory.restamp, {
-    json: { conv_id: nodeId.replace(/^conv-/, ""), project },
-  });
+  const session = conversationId(nodeId);
+  const body = record(
+    await engineJson(ENGINE_API.memory.refile, {
+      json: { sessions: [session], to_project: project },
+    }),
+  );
+  const failed = list(body.failed).map(record).find((entry) => entry.session === session);
+  if (failed) {
+    throw new Error(typeof failed.error === "string" && failed.error ? failed.error : "the engine could not move it");
+  }
+  if (list(body.not_found).includes(session)) {
+    throw new Error("memory has no conversation with this id in another project");
+  }
 }

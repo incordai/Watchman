@@ -81,10 +81,13 @@ export const ENGINE_API = {
     search: "/v1/memory/search",
     messagesBatch: "/v1/memory/messages/batch",
     /**
-     * Gone from the engine, with no replacement yet: moving a conversation to
-     * another project answers 404 until the engine serves a re-file route.
+     * ← { item_ids?, sessions?, to_project } → { to_project, moved: [{ from, items, sessions }], not_found, failed }
+     * — moves memory items by id and captured sessions (whole conversations) by session id into
+     * `to_project` (an id, a name or a folder inside it), from the caller's other projects
+     * (engine `api/refile_api.rs` refile_memory). It replaced `/v1/memory/restamp` (the owner,
+     * 2026-10-24: "where the memory engine has an API, Watchman uses it").
      */
-    restamp: "/v1/memory/restamp",
+    refile: "/v1/memory/projects/refile",
     /**
      * ← { kind: issue|finding|decision|convention|fact|preference|todo, record: {…the kind's fields},
      *     agent_id?, session_id?, task_id? (≤128 chars each: who wrote it), cwd? | project? (id or name) }
@@ -117,6 +120,14 @@ export const ENGINE_API = {
      * Finding, Done, Touched.
      */
     session: (sessionId: string) => `/v1/memory/session?session_id=${enc(sessionId)}`,
+    /**
+     * → { project, sessions: [{ agent_session, workspace, project, title, touched (s), children, entries }] }:
+     * the project's session records, newest first, of every agent the engine captured, including
+     * those Watchman did not open (engine `api/session_api.rs` list_sessions). `project` (id or name)
+     * wins over `cwd`; `limit` defaults to 5 and is capped at 50 by the engine.
+     */
+    sessions: (by: { project: string } | { cwd: string }, limit: number) =>
+      `/v1/memory/sessions?${"project" in by ? `project=${enc(by.project)}` : `cwd=${enc(by.cwd)}`}&limit=${limit}`,
     /*
      * A project's topics, for the Memory › Topics page (engine `topics_api.rs`):
      *   GET   topics     ?project&kind=subject|session|all&for&limit&dormant=0

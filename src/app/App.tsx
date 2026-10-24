@@ -128,7 +128,12 @@ import {
 } from "../features/sessions/model/agentWatch";
 import { fetchProxyConfig, watchesAgent } from "../features/memory/model/proxy";
 import { expiryAction, restartPrompt, restartsCold } from "../features/sessions/model/cacheGuard";
-import { clearAtExpiry } from "../features/sessions/model/memoryHandoff";
+import {
+  clearAtExpiry,
+  freshThreadHandoff,
+  writeMemoryHandoff,
+  type MemoryHandoffWrite,
+} from "../features/sessions/model/memoryHandoff";
 import {
   OLDER_BLOCKS_LOADED,
   type OlderBlocksLoaded,
@@ -349,9 +354,8 @@ import { unlessServing } from "../platform/tauri/serving";
 import { newWorkspaceSession } from "./model/newWorkspaceSession";
 import {
   appendPreparingHandoff,
-  buildDeterministicHandoff,
+  appendReadyHandoff,
   buildHandoffComposerCard,
-  chooseHandoffBrief,
   completeHandoff,
   consumeHandoff,
   HANDOFF_TITLE,
@@ -365,7 +369,6 @@ import {
   shouldAskOutgoingAgent,
   type HandoffComposerCard,
   userMessagesAfterHandoff,
-  wrapHandoffPrompt,
 } from "../features/sessions/model/handoff";
 import { requestOutgoingHandoff } from "../features/sessions/model/handoffTurn";
 import {
@@ -487,7 +490,15 @@ import { OpenBrowserDialog } from "../features/browser/ui/OpenBrowserDialog";
 import { TerminalAgentDialog } from "../features/terminal/ui/TerminalAgentDialog";
 import type { TerminalAgentChoice } from "../features/workspace/model/layout";
 import { createSessionRemover } from "../features/sessions/model/sessionRemoval";
-import { shouldGenerateSessionTitle } from "../features/sessions/model/sessionTitle";
+import {
+  engineTitleUpdate,
+  shouldGenerateSessionTitle,
+} from "../features/sessions/model/sessionTitle";
+import {
+  engineIdsOf,
+  type EngineLinkedSession,
+  type EngineSessionRecord,
+} from "../features/sessions/data/engineSessions";
 import {
   DEFAULT_PROVIDER_ACCOUNT_ID,
   providerAccountExists,
@@ -1591,6 +1602,14 @@ function Workspace({
    * memory above, since a switch or a compaction loses it the same way.
    */
   const toolsPrimed = useRef(new MemoryPriming());
+  /**
+   * The memory handoff a session opened from another one's turn waits for
+   * (`onHandoff`): the source agent's write, by the new session's id. Its first
+   * turn awaits it before reading the handoff from memory (`submitSession`),
+   * so it never reads the project's older one while the new one is being
+   * written (the owner, 2026-10-24: "ONE system").
+   */
+  const handoffWrites = useRef(new Map<string, Promise<MemoryHandoffWrite>>());
   /** The admin request the owner is being asked about (`terminal.run_admin`). */
   const [adminAsk, setAdminAsk] = useState<{
     request: AdminRequest;
@@ -4891,9 +4910,15 @@ function Workspace({
       const open = sessionsRef.current.find(
         (session) => session.id === sessionId,
       );
+      // The owner's name stands: no engine title replaces it
+      // (`sessionTitle.ts` engineTitleUpdate, the memory link's `ownerTitle`).
+      const ownerNamed = (session: Session): Session =>
+        session.memoryLink
+          ? { ...session, memoryLink: { ...session.memoryLink, ownerTitle: true } }
+          : session;
       if (open) {
         const title = formatSessionTitle(open.harness, trimmed);
-        const updated = { ...open, title };
+        const updated = ownerNamed({ ...open, title });
         setSessions((prev) =>
           prev.map((session) => (session.id === sessionId ? updated : session)),
         );
@@ -4905,10 +4930,10 @@ function Workspace({
           void refreshHistory(sidebarCwd);
           return;
         }
-        const updated = {
+        const updated = ownerNamed({
           ...restored,
           title: formatSessionTitle(restored.harness, trimmed),
-        };
+        });
         const saved = await upsertSession(updated).catch(() => null);
         if (saved) {
           rememberLoadedSession(loadedSessionCache.current, updated);
@@ -4918,6 +4943,62 @@ function Workspace({
       void refreshHistory(sidebarCwd);
     },
     [invalidateLoadedSession, persistSession, refreshHistory, sidebarCwd],
+  );
+
+  // THE ENGINE'S TITLES (the owner, 2026-10-24: "ONE system"): the sidebar
+  // reads the project's engine sessions (`engineSessions.ts`); each one that
+  // is a Watchman session and has an engine title takes it over Watchman's
+  // placeholder (`sessionTitle.ts` engineTitleUpdate), in the open session or
+  // its stored copy. Each (session, title) pair is looked at once a run, so a
+  // stored session is not reloaded on every refresh.
+  const engineTitlesSeen = useRef(new Set<string>());
+  const onEngineSessions = useCallback(
+    (records: readonly EngineSessionRecord[]) => {
+      const titled = records.filter(
+        (entry) => entry.title && !engineTitlesSeen.current.has(`${entry.id}\n${entry.title}`),
+      );
+      if (!titled.length) return;
+      const recordFor = (session: EngineLinkedSession) =>
+        titled.find((entry) => engineIdsOf(session).includes(entry.id));
+      const changed: Session[] = [];
+      const next = sessionsRef.current.map((session) => {
+        const found = recordFor(session);
+        const update = found ? engineTitleUpdate(session, found.title) : null;
+        if (!update) return session;
+        const updated = { ...session, ...update };
+        changed.push(updated);
+        return updated;
+      });
+      if (changed.length) {
+        sessionsRef.current = next;
+        setSessions(next);
+        for (const session of changed) {
+          loadedSessionCache.current.delete(session.id);
+          persistSession(session);
+        }
+      }
+      const open = new Set(sessionsRef.current.map((session) => session.id));
+      const stored = history.filter((summary) => !open.has(summary.id) && recordFor(summary));
+      for (const entry of titled) engineTitlesSeen.current.add(`${entry.id}\n${entry.title}`);
+      if (!stored.length) return;
+      void (async () => {
+        let renamed = false;
+        for (const summary of stored) {
+          const found = recordFor(summary);
+          const restored = found ? await getSession(summary.id).catch(() => null) : null;
+          const update = restored && found ? engineTitleUpdate(restored, found.title) : null;
+          if (!restored || !update) continue;
+          const updated = { ...restored, ...update };
+          if (await upsertSession(updated).catch(() => null)) {
+            rememberLoadedSession(loadedSessionCache.current, updated);
+            lastPersisted.current.set(updated.id, persistFingerprint(updated));
+            renamed = true;
+          }
+        }
+        if (renamed) void refreshHistory(sidebarCwd);
+      })();
+    },
+    [history, persistSession, refreshHistory, sidebarCwd],
   );
 
   const checkOpenWorktreeFiles = useCallback((path: string) => {
@@ -7451,50 +7532,77 @@ function Workspace({
             ),
           );
         }
-        let wrap = handoffCard
-          ? {
-              from: handoffCard.from,
-              to: current.harness,
-              text: handoffCard.brief,
-            }
+        // THE ONE HANDOFF (the owner, 2026-10-24: "ONE system — where the
+        // memory engine has an API, Watchman uses it"): this turn starts a
+        // fresh thread that continues other work, so it carries the
+        // project's handoff from memory (`memoryHandoff.ts`), once. `from` is
+        // the agent the work comes from; `note` a plain fact, never a brief.
+        let wrap: { from: HarnessId; note?: string } | null = handoffCard
+          ? { from: handoffCard.from }
           : queuedHandoff;
+        if (handoffCard) {
+          // The source agent's write (`onHandoff`), so the read below gets it.
+          const writing = handoffWrites.current.get(sessionId);
+          if (writing) {
+            handoffWrites.current.delete(sessionId);
+            const written = await writing;
+            if (turnGen.current.get(sessionId) !== gen) return;
+            if (!written.saved) {
+              enqueueHarnessEvent(sessionId, {
+                type: "status",
+                text: `The handoff from ${HARNESS_TITLE[handoffCard.from]} did not reach memory (${written.reason}); this agent starts from the project's memory without it.`,
+              });
+              flushHarnessEvents();
+            }
+          }
+        }
         if (pendingSwitch) {
-          let agentText = "";
+          // The outgoing agent writes its handoff into memory while its cache
+          // is warm, before its thread is forgotten; the new agent reads it
+          // from there with its first turn below.
           if (
             shouldAskOutgoingAgent(current) &&
             isLiveHarness(pendingSwitch.from)
           ) {
-            try {
-              agentText = await requestOutgoingHandoff({
-                harness: pendingSwitch.from,
-                sessionId,
-                cwd: workCwd,
-                model: pendingSwitch.fromModel,
-                modelSettings: pendingSwitch.fromSettings,
-                providerAccountId: pendingSwitch.fromProviderAccountId,
-                userRequest: text,
+            const written = await writeMemoryHandoff({
+              cwd: current.cwd,
+              occasion: "switch",
+              providerSessionId: pendingSwitch.fromProviderSessionId,
+              ask: (prompt) =>
+                requestOutgoingHandoff({
+                  harness: pendingSwitch.from,
+                  sessionId,
+                  cwd: workCwd,
+                  model: pendingSwitch.fromModel,
+                  modelSettings: pendingSwitch.fromSettings,
+                  providerAccountId: pendingSwitch.fromProviderAccountId,
+                  prompt,
+                }),
+              current: () => turnGen.current.get(sessionId) === gen,
+            });
+            if (turnGen.current.get(sessionId) !== gen) return;
+            if (!written.saved) {
+              enqueueHarnessEvent(sessionId, {
+                type: "status",
+                text: `${HARNESS_TITLE[pendingSwitch.from]}'s handoff did not reach memory (${written.reason}); ${HARNESS_TITLE[current.harness]} starts from the project's memory without it.`,
               });
-            } catch {
-              agentText = "";
+              flushHarnessEvents();
             }
           }
-          if (turnGen.current.get(sessionId) !== gen) return;
-          const latest = sessionsRef.current.find((s) => s.id === sessionId);
-          const brief = chooseHandoffBrief(
-            agentText,
-            latest ?? current,
-            text,
-          );
           await forgetHarnessSession(pendingSwitch.from, sessionId);
           if (turnGen.current.get(sessionId) !== gen) return;
-          wrap = { from: pendingSwitch.from, to: current.harness, text: brief };
+          // A fresh thread, even on the same agent (an account switch): it is
+          // given the project's memory again with its first turn.
+          memoryPrimed.current.forget(sessionId);
+          toolsPrimed.current.forget(sessionId);
+          wrap = { from: pendingSwitch.from };
         }
 
-        const revealHandoff = (brief: string) => {
+        const revealHandoff = () => {
           setSessions((prev) =>
             prev.map((s) => {
               if (s.id !== sessionId || !isPreparingHandoff(s)) return s;
-              return { ...completeHandoff(s, brief), busy: true };
+              return { ...completeHandoff(s), busy: true };
             }),
           );
         };
@@ -7545,7 +7653,7 @@ function Workspace({
             (event.type === "session.started" ||
               event.type === "session.providerBound")
           ) {
-            revealHandoff(wrap.text);
+            revealHandoff();
           }
           nudgeOpenEditors(event, workCwd);
           // A lead's own turns are not checkpointed; its workers' are, since
@@ -7757,6 +7865,27 @@ function Workspace({
           const earlier = queuedHandoff
             ? userMessagesAfterHandoff(current)
             : [];
+          // The fresh thread's handoff, FROM MEMORY (`memoryHandoff.ts`
+          // freshThreadHandoff): it joins the `<incord_memory>` block the way
+          // the project's memory does, ahead of the owner's message. A native
+          // command owns its arguments, so it waits for the next chat turn.
+          if (wrap && !rawCommand) {
+            const handed = await freshThreadHandoff({
+              cwd: current.cwd,
+              ...(wrap.from !== current.harness ? { from: HARNESS_TITLE[wrap.from] } : {}),
+              ...(wrap.note ? { note: wrap.note } : {}),
+              earlier,
+            });
+            if (turnGen.current.get(sessionId) !== gen) return;
+            agentMemory = [handed.text, agentMemory].filter(Boolean).join("\n\n");
+            if (handed.problem) {
+              enqueueHarnessEvent(sessionId, {
+                type: "status",
+                text: `Couldn't read the project's handoff from memory (${handed.problem}); this agent continues without it.`,
+              });
+              flushHarnessEvents();
+            }
+          }
           if (
             editedResend &&
             canRewindHarnessLastTurn(current.harness)
@@ -7835,12 +7964,7 @@ function Workspace({
             inboxAskPrompt(
               rawCommand ? undefined : current.inboxAsk,
               wrap && !rawCommand
-                ? wrapHandoffPrompt(
-                    wrap.text,
-                    wrap.from,
-                    turnPrompt.trim() || CONTINUE_PROMPT,
-                    earlier,
-                  )
+                ? turnPrompt.trim() || CONTINUE_PROMPT
                 : turnPrompt,
             ),
           );
@@ -7914,14 +8038,12 @@ function Workspace({
           if (turnGen.current.get(sessionId) !== gen) return;
           if (wrap) {
             // Settle the ref too: the flush in `finally` rebuilds sessions from
-            // it, and a stale ref would drop the consumed flag and resend the
-            // recap with every later turn.
+            // it, and a stale ref would drop the consumed flag and read the
+            // memory handoff again with every later turn.
             sessionsRef.current = sessionsRef.current.map((s) => {
               if (s.id !== sessionId) return s;
-              const ready = isPreparingHandoff(s)
-                ? completeHandoff(s, wrap.text)
-                : s;
-              // A command owns its arguments; deliver the recap with the next chat prompt.
+              const ready = isPreparingHandoff(s) ? completeHandoff(s) : s;
+              // A command owns its arguments; the next chat turn carries the handoff.
               return rawCommand ? ready : consumeHandoff(ready);
             });
             setSessions(sessionsRef.current);
@@ -7930,7 +8052,7 @@ function Workspace({
         } catch (error: unknown) {
           recoverEditedResend();
           if (turnGen.current.get(sessionId) !== gen) return;
-          if (wrap) revealHandoff(wrap.text);
+          if (wrap) revealHandoff();
           const message =
             error instanceof Error
               ? error.message
@@ -8854,7 +8976,9 @@ function Workspace({
    * menu (`onSelectProviderAccount`). The native transcript is copied to that
    * account first (`transferHarnessSessionAccount`), so the same provider
    * session resumes; if the copy fails, the next turn starts a new thread
-   * from a handoff brief (`withUsageLimitAccount`).
+   * (`withUsageLimitAccount`) that reads the project's handoff from memory in
+   * the submit path (`memoryHandoff.ts`; the limited account cannot be asked
+   * to write a new one, so the newest one memory holds is what it gets).
    */
   const usageLimitSwitching = useRef(new Set<string>());
   const onUsageLimitAccountChange = useCallback(
@@ -9687,7 +9811,6 @@ function Workspace({
         handoffCard: buildHandoffComposerCard({
           from,
           to: harness,
-          brief: buildDeterministicHandoff(sliced),
           userRequest,
           files,
         }),
@@ -9695,9 +9818,72 @@ function Workspace({
         // records (sessionMemory.ts inheritedMemoryLink).
         memoryLink: inheritedMemoryLink(source),
       };
+      // THE ONE HANDOFF (the owner, 2026-10-24: "ONE system"): the source's
+      // agent, idle and on the thread that did the work, writes its handoff
+      // into memory now, while its cache is warm; the new session's first
+      // turn awaits that write and reads the handoff from memory
+      // (`handoffWrites`, `submitSession`). No brief of Watchman's own.
+      if (
+        !source.busy &&
+        from === source.harness &&
+        isLiveHarness(source.harness) &&
+        shouldAskOutgoingAgent(source) &&
+        !isPreparingHandoff(source)
+      ) {
+        const gen = (turnGen.current.get(sourceId) ?? 0) + 1;
+        turnGen.current.set(sourceId, gen);
+        const setSourceBusy = (busy: boolean) => {
+          const next = sessionsRef.current.map((entry) =>
+            entry.id === sourceId ? { ...entry, busy } : entry,
+          );
+          sessionsRef.current = next;
+          syncDockBadge(next);
+          setSessions(next);
+        };
+        enqueueHarnessEvent(sourceId, {
+          type: "status",
+          text: `Saving a handoff to memory for ${HARNESS_TITLE[harness]}…`,
+        });
+        flushHarnessEvents();
+        setSourceBusy(true);
+        handoffWrites.current.set(
+          session.id,
+          writeMemoryHandoff({
+            cwd: source.cwd,
+            occasion: "session",
+            providerSessionId: source.providerSessionId,
+            ask: (prompt) =>
+              requestOutgoingHandoff({
+                harness: source.harness,
+                sessionId: sourceId,
+                cwd,
+                model: source.model,
+                modelSettings: source.modelSettings,
+                providerAccountId: supportsProviderAccounts(source.harness)
+                  ? (source.providerAccountId ??
+                    selectedProviderAccountId(source.harness, source.cwd))
+                  : undefined,
+                prompt,
+              }),
+            current: () => turnGen.current.get(sourceId) === gen,
+          }).then((written) => {
+            if (turnGen.current.get(sourceId) === gen) {
+              enqueueHarnessEvent(sourceId, {
+                type: "status",
+                text: written.saved
+                  ? "Handoff saved to memory."
+                  : `The handoff did not reach memory (${written.reason}).`,
+              });
+              flushHarnessEvents();
+              setSourceBusy(false);
+            }
+            return written;
+          }),
+        );
+      }
       openSessionBeside(sourceId, session, source.cwd, true);
     },
-    [openSessionBeside],
+    [enqueueHarnessEvent, flushHarnessEvents, openSessionBeside],
   );
 
   const autoContinueKey = sessions
@@ -9729,7 +9915,11 @@ function Workspace({
   }, [autoContinueKey, onSubmit]);
 
   const onCompactContext = useCallback(
-    (sessionId: string) => {
+    /**
+     * `handoffTried`: the caller already asked for the memory handoff and it
+     * did not land (`onClearAtExpiry`), so it is not asked twice.
+     */
+    (sessionId: string, options?: { handoffTried?: boolean }) => {
       const current = sessionsRef.current.find(
         (session) => session.id === sessionId,
       );
@@ -9764,18 +9954,55 @@ function Workspace({
       syncDockBadge(started);
       setSessions(started);
 
+      const providerAccountId = supportsProviderAccounts(current.harness)
+        ? (current.providerAccountId ??
+          selectedProviderAccountId(current.harness, current.cwd))
+        : undefined;
       void (async () => {
         try {
+          // SAVE, THEN COMPACT (the owner, 2026-10-24: "ONE system"): the
+          // agent writes its handoff into memory first (`memoryHandoff.ts`
+          // writeMemoryHandoff), so the project's handoff is current whatever
+          // the compaction keeps. A compaction keeps the conversation, so a
+          // save that fails still compacts, and says so where the owner sees
+          // it.
+          if (
+            !options?.handoffTried &&
+            current.providerSessionId &&
+            isLiveHarness(current.harness)
+          ) {
+            const written = await writeMemoryHandoff({
+              cwd: current.cwd,
+              occasion: "compact",
+              providerSessionId: current.providerSessionId,
+              ask: (prompt) =>
+                requestOutgoingHandoff({
+                  harness: current.harness,
+                  sessionId,
+                  cwd: workCwd,
+                  model: current.model,
+                  modelSettings: current.modelSettings,
+                  providerAccountId,
+                  prompt,
+                }),
+              current: () => turnGen.current.get(sessionId) === gen,
+            });
+            if (turnGen.current.get(sessionId) !== gen) return;
+            enqueueHarnessEvent(sessionId, {
+              type: "status",
+              text: written.saved
+                ? "Handoff saved to memory · compacting context…"
+                : `The handoff did not reach memory (${written.reason}); compacting anyway, the conversation is kept.`,
+            });
+            flushHarnessEvents();
+          }
           await compactHarnessContext({
             harness: current.harness,
             sessionId,
             cwd: workCwd,
             model: current.model,
             modelSettings: current.modelSettings,
-            providerAccountId: supportsProviderAccounts(current.harness)
-              ? (current.providerAccountId ??
-                selectedProviderAccountId(current.harness, current.cwd))
-              : undefined,
+            providerAccountId,
             runtimeMode: current.runtimeMode,
             onEvent: (event) => {
               if (turnGen.current.get(sessionId) !== gen) return;
@@ -9818,8 +10045,8 @@ function Workspace({
   // memory stores it (`memoryHandoff.ts`), and only once memory gives it back
   // is the agent's conversation forgotten. The next message then starts a
   // fresh conversation that the handoff reaches from memory: the engine's
-  // session start, and `sessionMemory.ts` once memoryPrimed forgets this
-  // session. A handoff that does not land compacts instead, so nothing is
+  // session start, and the submit path's `freshThreadHandoff` for the pending
+  // divider appended here. A handoff that does not land compacts instead, so nothing is
   // cleared unsaved. Run by the timer below.
   const onClearAtExpiry = useCallback(
     (sessionId: string) => {
@@ -9855,7 +10082,6 @@ function Workspace({
               providerAccountId: supportsProviderAccounts(current.harness)
                 ? (current.providerAccountId ?? selectedProviderAccountId(current.harness, current.cwd))
                 : undefined,
-              userRequest: "",
               prompt,
             }),
           forget: async () => {
@@ -9874,7 +10100,7 @@ function Workspace({
           });
           flushHarnessEvents();
           settle(false);
-          onCompactContext(sessionId);
+          onCompactContext(sessionId, { handoffTried: true });
           return;
         }
         memoryPrimed.current.forget(sessionId);
@@ -9884,12 +10110,24 @@ function Workspace({
           text: "Context cleared · handoff saved to memory. Your next message starts a fresh conversation from it.",
         });
         flushHarnessEvents();
-        settle(false, {
-          providerSessionId: undefined,
-          context: undefined,
-          pendingSwitch: undefined,
-          cacheClearedAt: Date.now(),
-        });
+        // The divider marks the fresh thread, and its `pending` makes the
+        // next turn carry the handoff just saved, read back from memory
+        // (`memoryHandoff.ts` freshThreadHandoff, in the submit path).
+        const cleared = sessionsRef.current.map((session) =>
+          session.id === sessionId
+            ? {
+                ...appendReadyHandoff(session, session.harness, session.harness),
+                providerSessionId: undefined,
+                context: undefined,
+                pendingSwitch: undefined,
+                cacheClearedAt: Date.now(),
+                busy: false,
+              }
+            : session,
+        );
+        sessionsRef.current = cleared;
+        syncDockBadge(cleared);
+        setSessions(cleared);
       })();
     },
     [enqueueHarnessEvent, flushHarnessEvents, onCompactContext],
@@ -9948,8 +10186,10 @@ function Workspace({
         prev.map((s) => {
           if (s.id !== sessionId) return s;
           const stopped = stopStreaming(s);
+          // Stopped while the outgoing agent wrote its handoff: the next turn
+          // reads whatever memory holds (`memoryHandoff.ts`).
           const completed = isPreparingHandoff(stopped)
-            ? completeHandoff(stopped, buildDeterministicHandoff(stopped))
+            ? completeHandoff(stopped)
             : stopped;
           const ready = { ...completed, worktreePreparing: undefined };
           return ready.queuedMessages?.length
@@ -12475,6 +12715,8 @@ function Workspace({
               onRemoveProject={onRemoveProject}
               onNew={onNew}
               openSessions={openProjectSessions}
+              linkedSessions={sessions}
+              onEngineSessions={onEngineSessions}
               onNewTerminal={onNewTerminal}
               onSearch={onOpenSearch}
               onOpenInbox={onOpenInbox}

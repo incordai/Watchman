@@ -1,4 +1,5 @@
 import { extractJsonObject, limitSection } from "../../../shared/lib/jsonText";
+import { formatSessionTitle, type HarnessId, type SessionMemoryLink } from "./session";
 
 const MESSAGE_LIMIT = 8_000;
 const TITLE_LIMIT = 50;
@@ -108,6 +109,29 @@ export function parseGeneratedSessionTitle(
   const words = fallback.split(" ").filter(Boolean).length;
   if (words < 2 || words > 10) return null;
   return { title: fallback, workItem: null };
+}
+
+/**
+ * THE ENGINE'S TITLE WINS (the owner, 2026-10-24: "ONE system — where the
+ * memory engine has an API, Watchman uses it"): the engine titles every
+ * session it keeps (its session record's `title`, `engineSessions.ts`), so
+ * Watchman's own title (the first prompt's line, then THREAD_TITLE_PROMPT
+ * through the adapters' generateTitle) is only the placeholder until the
+ * engine has one. The new title and the link that remembers it, or null when
+ * nothing changes: no engine title, no memory link to remember it by, the
+ * owner named the session (`ownerTitle`), the engine's title is the one it
+ * already wears, or someone renamed it after the last engine title. Applied
+ * by App.tsx `onEngineSessions`.
+ */
+export function engineTitleUpdate(
+  session: { title: string; harness: HarnessId; memoryLink?: SessionMemoryLink },
+  engineTitle: string,
+): { title: string; memoryLink: SessionMemoryLink } | null {
+  const title = sanitizeThreadTitle(engineTitle);
+  const link = session.memoryLink;
+  if (!title || !link || link.ownerTitle || link.engineTitle === title) return null;
+  if (link.engineTitle && session.title !== formatSessionTitle(session.harness, link.engineTitle)) return null;
+  return { title: formatSessionTitle(session.harness, title), memoryLink: { ...link, engineTitle: title } };
 }
 
 /** Backwards-compatible title-only parser for callers that do not need metadata. */

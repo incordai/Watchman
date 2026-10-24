@@ -585,6 +585,25 @@ describe("sanitizeSessionForPersist", () => {
     });
   });
 
+  it("keeps a fresh thread's note with its pending divider, so a restart still tells the next agent", () => {
+    const session = newSession("claude", "/tmp/project");
+    session.blocks = [
+      {
+        id: "h1",
+        role: "handoff",
+        text: "",
+        handoff: { from: "claude", to: "claude", status: "ready", pending: true, note: " The working copy moved. " },
+      },
+    ];
+    expect(sanitizeSessionForPersist(session).blocks[0]?.handoff).toEqual({
+      from: "claude",
+      to: "claude",
+      status: "ready",
+      pending: true,
+      note: "The working copy moved.",
+    });
+  });
+
   it("keeps valid interjection chrome only on system blocks", () => {
     const session = newSession("pi", "/tmp/project");
     session.blocks = [

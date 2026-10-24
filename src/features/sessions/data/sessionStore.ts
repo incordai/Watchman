@@ -198,7 +198,19 @@ export function sanitizeMemoryLink(value: unknown): SessionMemoryLink | undefine
       )
     : [];
   const at = typeof link.at === "number" && Number.isFinite(link.at) && link.at > 0 ? Math.floor(link.at) : 0;
-  return { project: link.project, topics, sessions, at };
+  // Whose title the session wears (`sessionTitle.ts` engineTitleUpdate).
+  const engineTitle =
+    typeof link.engineTitle === "string" && link.engineTitle.trim()
+      ? link.engineTitle.trim().slice(0, 200)
+      : undefined;
+  return {
+    project: link.project,
+    topics,
+    sessions,
+    at,
+    ...(engineTitle ? { engineTitle } : {}),
+    ...(link.ownerTitle === true ? { ownerTitle: true } : {}),
+  };
 }
 
 export function sanitizeLinkedWorkItem(
@@ -1344,11 +1356,18 @@ function sanitizeHandoff(value: Block["handoff"]): HandoffMeta | undefined {
   if (!(HARNESSES as string[]).includes(value.to)) return undefined;
   if (!HANDOFF_STATUSES.includes(value.status)) return undefined;
   const interrupted = value.status === "preparing";
+  // The fact a fresh thread is told with the memory handoff (`handoff.ts`
+  // appendReadyHandoff), kept to one short paragraph.
+  const note =
+    typeof value.note === "string" && value.note.trim()
+      ? value.note.trim().slice(0, 600)
+      : undefined;
   return {
     from: value.from,
     to: value.to,
     status: "ready",
     pending: interrupted || !!value.pending,
+    ...(note ? { note } : {}),
   };
 }
 

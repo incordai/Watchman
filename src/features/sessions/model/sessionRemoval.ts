@@ -1,7 +1,6 @@
 import { stopStreaming } from "../../../integrations/harness/core/apply";
 import { forgetHarnessSession } from "../../../integrations/harness/core/registry";
 import {
-  buildDeterministicHandoff,
   completeHandoff,
   isPreparingHandoff,
   sessionChildHarnesses,
@@ -122,8 +121,11 @@ async function removeSession(
   let stopped = latest;
   if (latest) {
     stopped = latest.busy ? stopStreaming(latest) : latest;
+    // A handoff stopped while the outgoing agent wrote it: the next turn reads
+    // whatever memory holds (`memoryHandoff.ts`), never a brief of Watchman's
+    // own (the owner, 2026-10-24: "ONE system").
     if (isPreparingHandoff(stopped)) {
-      stopped = completeHandoff(stopped, buildDeterministicHandoff(stopped));
+      stopped = completeHandoff(stopped);
     }
     if (stopped.queuedMessages?.length) {
       stopped = { ...stopped, queueStatus: "paused" };

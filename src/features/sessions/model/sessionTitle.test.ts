@@ -1,9 +1,37 @@
 import { describe, expect, it } from "vitest";
 import {
   buildThreadTitlePrompt,
+  engineTitleUpdate,
   parseGeneratedSessionTitle,
   shouldGenerateSessionTitle,
 } from "./sessionTitle";
+import { formatSessionTitle, type SessionMemoryLink } from "./session";
+
+describe("the engine's title wins over Watchman's placeholder (the owner, 2026-10-24)", () => {
+  const link: SessionMemoryLink = { project: "watchman", topics: [], sessions: ["agent-1"], at: 1 };
+  const local = { title: formatSessionTitle("claude", "fix the relay pacer please"), harness: "claude" as const, memoryLink: link };
+
+  it("replaces the first-prompt or generated title with the engine's, and remembers it", () => {
+    expect(engineTitleUpdate(local, "  Relay pacer starvation ")).toEqual({
+      title: formatSessionTitle("claude", "Relay pacer starvation"),
+      memoryLink: { ...link, engineTitle: "Relay pacer starvation" },
+    });
+  });
+
+  it("follows a newer engine title, but never over the owner's name", () => {
+    const applied = { ...local, title: formatSessionTitle("claude", "Relay pacer"), memoryLink: { ...link, engineTitle: "Relay pacer" } };
+    expect(engineTitleUpdate(applied, "Relay pacer")).toBeNull();
+    expect(engineTitleUpdate(applied, "Relay pacer fix")?.title).toBe(formatSessionTitle("claude", "Relay pacer fix"));
+    expect(engineTitleUpdate({ ...local, memoryLink: { ...link, ownerTitle: true } }, "Relay pacer")).toBeNull();
+    // Renamed after the engine titled it: the rename stands.
+    expect(engineTitleUpdate({ ...applied, title: formatSessionTitle("claude", "My name") }, "Relay pacer fix")).toBeNull();
+  });
+
+  it("keeps the local title while the engine has none, or the session no memory link", () => {
+    expect(engineTitleUpdate(local, "   ")).toBeNull();
+    expect(engineTitleUpdate({ ...local, memoryLink: undefined }, "Relay pacer")).toBeNull();
+  });
+});
 
 describe("session title metadata", () => {
   it("asks the title pass for one optional work item", () => {

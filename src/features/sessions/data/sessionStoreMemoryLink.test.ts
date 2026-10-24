@@ -69,6 +69,15 @@ describe("a session's memory link", () => {
     });
   });
 
+  it("remembers whose title the session wears, so an engine title is given once and never over the owner's", () => {
+    expect(sanitizeMemoryLink({ ...link, engineTitle: " Relay pacer ", ownerTitle: true })).toEqual({
+      ...link,
+      engineTitle: "Relay pacer",
+      ownerTitle: true,
+    });
+    expect(sanitizeMemoryLink({ ...link, engineTitle: "  ", ownerTitle: "yes" })).toEqual(link);
+  });
+
   it("keeps only session ids memory could file under, no repeats, the newest up to the limit", () => {
     const sessions = ["s-old", "s-old", "../escape", "", 3, ...Array.from({ length: 10 }, (_, i) => `s-${i}`)];
     const clean = sanitizeMemoryLink({ project: "proj-w", topics: [], sessions, at: 1 });
