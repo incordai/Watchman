@@ -125,15 +125,31 @@ export function Spinner({ label }: { label: string }) {
 export function ConfirmDialog({
   title,
   body,
+  detail,
   confirmLabel,
+  cancelLabel = "Cancel",
   danger = false,
   requireText,
   onConfirm,
   onCancel,
+  children,
 }: {
   title: string;
   body: string;
+  /**
+   * Structured content under the body: the admin card's labelled quote,
+   * folder, warning, SHA-256 and command (`App.tsx`, `agentTools.ts`
+   * adminCard; security review, 2026-10-24), which one string cannot keep
+   * apart from Watchman's own words.
+   */
+  children?: ReactNode;
+  /**
+   * Exact text shown verbatim under the body, such as the command an agent
+   * asks to run as administrator (`App.tsx`, `agentTools.ts` terminal.run_admin).
+   */
+  detail?: string;
   confirmLabel: string;
+  cancelLabel?: string;
   danger?: boolean;
   requireText?: string;
   onConfirm: () => void;
@@ -145,6 +161,12 @@ export function ConfirmDialog({
     <Modal title={title} size="sm" onClose={onCancel}>
       <div className="space-y-3 px-5 pb-5">
         <p className="text-[12.5px] leading-relaxed text-content/65">{body}</p>
+        {children}
+        {detail ? (
+          <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-all rounded-md bg-content/5 px-3 py-2 font-mono text-[11.5px] leading-relaxed text-content/85">
+            {detail}
+          </pre>
+        ) : null}
         {requireText ? (
           <label className="block space-y-1.5">
             <span className="text-[11.5px] text-content/50">
@@ -155,7 +177,7 @@ export function ConfirmDialog({
         ) : null}
         <div className="flex justify-end gap-2 pt-1">
           <button type="button" className={SECONDARY_BUTTON} onClick={onCancel}>
-            Cancel
+            {cancelLabel}
           </button>
           <button
             type="button"

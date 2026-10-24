@@ -245,6 +245,120 @@ pub fn pty_status(host: State<'_, PtyHost>, id: String) -> Result<PtyStatus, Str
     }
 }
 
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ShellState {
+    /// Something other than the shell holds the terminal: what is typed
+    /// would reach that program, not the shell.
+    busy: bool,
+    /// The shell's current folder, where the OS reports it (Linux); `None`
+    /// elsewhere, and the caller must not assume one.
+    cwd: Option<String>,
+}
+
+/// Whether an agent may type a line into terminal `id` now, and the folder it
+/// would run in (`agentTools.ts` terminal.send, terminal.key). Security
+/// review, 2026-10-24: a guarded line typed while a program (an editor, a
+/// REPL, a `sudo` password prompt, a running script reading stdin) holds the
+/// terminal is read by that program, never by the shell the guard judged it
+/// for. `pty_status` cannot answer that: it treats any foreground process
+/// named like a shell as idle, and on Windows reports nothing. Kept apart from
+/// `pty_status`, which the title poll calls every second.
+#[tauri::command(async)]
+pub fn pty_shell_state(host: State<'_, PtyHost>, id: String) -> Result<ShellState, String> {
+    let live = host
+        .get(&id)
+        .ok_or_else(|| "Terminal is not running".to_string())?;
+    Ok(ShellState {
+        busy: shell_busy(&live),
+        cwd: shell_cwd(live.pid),
+    })
+}
+
+/// Unix: the shell is its session's leader (`setsid`), so its pid is its own
+/// process group's id; any other foreground group is a job it started. A
+/// foreground group that cannot be read counts as busy.
+#[cfg(unix)]
+fn shell_busy(live: &LivePty) -> bool {
+    let mut pgrp: libc::pid_t = 0;
+    let read = unsafe { libc::ioctl(live.master_fd, libc::TIOCGPGRP, &mut pgrp) } == 0;
+    foreground_is_busy(live.pid, read.then_some(pgrp))
+}
+
+/// Windows has no foreground group for a ConPTY, so: the shell (cmd or
+/// PowerShell) is busy while it has any child process. A program it runs, in
+/// the foreground or started in the background, is its child; an idle prompt
+/// has none. A process list that cannot be read counts as busy.
+#[cfg(windows)]
+fn shell_busy(live: &LivePty) -> bool {
+    process_parents().map_or(true, |processes| has_child(live.pid, &processes))
+}
+
+#[cfg(not(any(unix, windows)))]
+fn shell_busy(_live: &LivePty) -> bool {
+    true
+}
+
+#[cfg_attr(not(unix), allow(dead_code))]
+fn foreground_is_busy(shell_pid: u32, foreground_pgrp: Option<i32>) -> bool {
+    foreground_pgrp != Some(shell_pid as i32)
+}
+
+/// `processes` is (pid, parent pid). A pid of 0 is a shell whose id was never
+/// known, which counts as busy. Windows reuses pids, so a stale entry naming
+/// a reused pid as its parent can only make this say busy: a refusal, never a
+/// line typed into a program.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn has_child(shell_pid: u32, processes: &[(u32, u32)]) -> bool {
+    shell_pid == 0
+        || processes
+            .iter()
+            .any(|&(pid, parent)| parent == shell_pid && pid != shell_pid)
+}
+
+#[cfg(windows)]
+fn process_parents() -> std::io::Result<Vec<(u32, u32)>> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
+    };
+    unsafe {
+        let raw = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if raw == INVALID_HANDLE_VALUE {
+            return Err(std::io::Error::last_os_error());
+        }
+        let snapshot = OwnedHandle::from_raw_handle(raw);
+        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+        entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut processes = Vec::new();
+        let mut found = Process32FirstW(snapshot.as_raw_handle(), &mut entry);
+        while found != 0 {
+            processes.push((entry.th32ProcessID, entry.th32ParentProcessID));
+            found = Process32NextW(snapshot.as_raw_handle(), &mut entry);
+        }
+        Ok(processes)
+    }
+}
+
+/// The shell's current folder. Only Linux tells it (`/proc/<pid>/cwd`); the
+/// shells here do not emit OSC 7 by default, and macOS and Windows have no
+/// equivalent without asking the shell, so they report none.
+fn shell_cwd(pid: u32) -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        std::fs::read_link(format!("/proc/{pid}/cwd"))
+            .ok()
+            .map(|path| path.to_string_lossy().into_owned())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
 #[tauri::command]
 pub fn pty_kill(host: State<PtyHost>, id: String) -> Result<(), String> {
     if let Some(live) = host.remove(&id) {
@@ -867,5 +981,30 @@ mod tests {
         assert!(host.get("term").is_some());
         assert!(host.remove_if_pid("term", 42).is_some());
         assert!(host.get("term").is_none());
+    }
+}
+
+#[cfg(test)]
+mod shell_state_tests {
+    use super::*;
+
+    /// Security review, 2026-10-24. Fails if a terminal counts as free while
+    /// another process group holds it, or when its group cannot be read.
+    #[test]
+    fn only_the_shells_own_group_in_front_is_idle() {
+        assert!(!foreground_is_busy(4242, Some(4242)));
+        assert!(foreground_is_busy(4242, Some(5000)));
+        assert!(foreground_is_busy(4242, None));
+    }
+
+    /// Fails if a child of the shell (a running program) stops counting as
+    /// busy on Windows, or an unknown shell pid counts as idle.
+    #[test]
+    fn a_shell_with_a_child_process_is_busy() {
+        let idle = [(4, 0), (4242, 900), (77, 900)];
+        assert!(!has_child(4242, &idle));
+        let running = [(4242, 900), (5000, 4242)];
+        assert!(has_child(4242, &running));
+        assert!(has_child(0, &idle));
     }
 }

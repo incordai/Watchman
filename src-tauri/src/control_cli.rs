@@ -97,11 +97,71 @@ const APP_ACTIONS: [&str; 13] = [
     "notes.read",
     "notes.write",
 ];
-const APP_USAGE: &str = r#"Watchman app access — use in a thread enabled by /operator.
+/// Watchman's terminal and browser, which every Watchman-run agent may use
+/// without /operator (owner Ravi, 2026-10-24). `control.rs` request_grant lets
+/// these through on any active turn; the window runs them in
+/// `src/features/agent-app/model/agentTools.ts`, where a command typed into a
+/// terminal or run as administrator first passes the memory engine's guard
+/// (`agent_tools.rs`). Every agent is told about them by that file's
+/// `watchmanToolsInstructions`, sent from `src/app/App.tsx` submitSession.
+pub const TOOL_ACTIONS: [&str; 7] = [
+    "terminal.open",
+    "terminal.send",
+    "terminal.key",
+    "terminal.read",
+    "terminal.list",
+    "terminal.run_admin",
+    "browser.open",
+];
+/// How long the CLI waits for Watchman's reply: always longer than Watchman
+/// itself waits on the window (`control.rs` reply_timeout), so the agent gets
+/// Watchman's answer, even "timed out", rather than a dropped connection
+/// (finding 10, 2026-10-24).
+fn read_timeout(app_mode: bool, action: &str) -> Duration {
+    let namespace = if app_mode { "app" } else { "control" };
+    crate::control::reply_timeout(namespace, action) + Duration::from_secs(10)
+}
+const APP_USAGE: &str = r#"Watchman app access.
 
 Usage: {exe} app ACTION [--json JSON | --input FILE|-] [--request-id ID]
 
-Actions:
+Terminal and browser — every Watchman agent, during its turn:
+  terminal.open  {"cwd":"<path>","command":"npm run dev","title":"dev"}
+                  Open a terminal tab in this session's project, shown to the
+                  owner like any other. cwd defaults to this session's folder.
+                  command, if set, is typed in once the shell starts and first
+                  passes the memory guard, like your own shell calls. Returns id.
+  terminal.send  {"id":"...","text":"npm test"}
+                  Run one command line in a shell terminal you opened, while
+                  its shell is at its prompt (not while a program runs there):
+                  Ctrl-C, the line cleared, text typed and Enter pressed. One
+                  complete line: no control characters, no heredoc, no
+                  unclosed quote or bracket, no trailing \, |, && or ||. It
+                  passes the memory guard first; a refusal says why.
+  terminal.key   {"id":"...","key":"ctrl_c"}
+                  Press one key in a terminal you opened: ctrl_c (also while
+                  a program runs, to stop it), ctrl_d or escape (only at the
+                  shell's prompt). Nothing else.
+  terminal.read  {"id":"...","lines":200}
+                  The last lines of a terminal you opened, colors removed
+                  (1-2000, default 200).
+  terminal.list  {}  Terminals in this project: yours with id, cwd and
+                  running; the owner's by title only.
+  terminal.run_admin {"command":"...","reason":"why it needs admin","folder":"neutral"}
+                  Run one command (at most 4000 bytes) as administrator: a
+                  PowerShell command on Windows, sh elsewhere. folder
+                  "neutral" (default) runs it in the user's home folder;
+                  "project" runs it in cwd (default: this session's folder),
+                  and the owner is told project files it runs run elevated.
+                  It passes the memory guard, then the owner is asked in
+                  Watchman to allow it (2 minutes), then the OS shows its own
+                  admin prompt. Not interactive: it runs to the end (2
+                  minutes at most) and returns exitCode and output. A refusal
+                  at any step runs nothing.
+  browser.open   {"url":"http://localhost:5173"}
+                  Open an http or https address in Watchman's browser window.
+
+In a thread enabled by /operator:
   models.list    {}  Available providers, models, settings and permission modes.
   sessions.list  {}  Project sessions with IDs, busy status and hasDraft.
   sessions.read  {"sessionId":"...","before":"<turnId>","limit":3,"maxChars":1200}
@@ -317,7 +377,7 @@ fn send(action: &str, input: &Value, request_id: &str, app_mode: bool) -> Result
             ))
         })?;
     stream
-        .set_read_timeout(Some(Duration::from_secs(40)))
+        .set_read_timeout(Some(read_timeout(app_mode, action)))
         .map_err(|e| unsent(e.to_string()))?;
     stream
         .set_write_timeout(Some(Duration::from_secs(5)))
@@ -368,13 +428,13 @@ fn parse_args_for(args: &[String], app_mode: bool) -> Result<Parsed, String> {
     }
     let action = action.clone();
     let allowed = if app_mode {
-        APP_ACTIONS.contains(&action.as_str())
+        APP_ACTIONS.contains(&action.as_str()) || TOOL_ACTIONS.contains(&action.as_str())
     } else {
         ACTIONS.contains(&action.as_str())
     };
     if !allowed {
         let names = if app_mode {
-            APP_ACTIONS.join(", ")
+            [&TOOL_ACTIONS[..], &APP_ACTIONS[..]].concat().join(", ")
         } else {
             ACTIONS.join(", ")
         };
@@ -441,11 +501,126 @@ fn parse_args_for(args: &[String], app_mode: bool) -> Result<Parsed, String> {
     {
         return Err("App request IDs may contain only letters, digits, - and _".into());
     }
-    Ok(Parsed::Call(
-        action,
-        input.unwrap_or_else(|| json!({})),
-        request_id,
-    ))
+    let input = input.unwrap_or_else(|| json!({}));
+    if app_mode && TOOL_ACTIONS.contains(&action.as_str()) {
+        validate_tool(&action, &input)?;
+    }
+    Ok(Parsed::Call(action, input, request_id))
+}
+
+/// A tool call's fields, checked before anything is sent: an agent learns of
+/// a typo or a refused address at once, without a round trip to the window.
+/// The window checks again (`agentTools.ts`) and `browser.rs` normalize_url
+/// has the last word on addresses.
+fn validate_tool(action: &str, input: &Value) -> Result<(), String> {
+    let object = input.as_object().ok_or("Input must be a JSON object")?;
+    let (required, optional): (&[&str], &[&str]) = match action {
+        "terminal.open" => (&[], &["cwd", "command", "title"]),
+        "terminal.send" => (&["id", "text"], &[]),
+        "terminal.key" => (&["id", "key"], &[]),
+        "terminal.read" => (&["id"], &["lines"]),
+        "terminal.list" => (&[], &[]),
+        "terminal.run_admin" => (&["command", "reason"], &["cwd", "folder"]),
+        "browser.open" => (&["url"], &[]),
+        _ => return Err(format!("Unknown action: {action}")),
+    };
+    if let Some(unknown) = object
+        .keys()
+        .find(|key| !required.contains(&key.as_str()) && !optional.contains(&key.as_str()))
+    {
+        return Err(format!("Unknown {action} field: {unknown}"));
+    }
+    for key in required {
+        match object.get(*key) {
+            Some(Value::String(text)) if !text.trim().is_empty() => {}
+            _ => return Err(format!("{action} needs {key}, a non-empty string")),
+        }
+    }
+    for key in ["cwd", "command", "title"] {
+        if let Some(value) = object.get(key) {
+            if !value.as_str().is_some_and(|text| !text.trim().is_empty()) {
+                return Err(format!("{key} must be a non-empty string"));
+            }
+        }
+    }
+    // One whole line the guard can judge (security review, 2026-10-24): a
+    // control character could end it early, recall history or complete it,
+    // and run text the guard never saw. `agentTools.ts` guardedLine agrees.
+    // An admin command is not typed into a terminal, so it may span lines.
+    let typed: &[&str] = match action {
+        "terminal.send" => &["text"],
+        "terminal.open" => &["command"],
+        _ => &[],
+    };
+    for key in typed {
+        if object
+            .get(*key)
+            .and_then(Value::as_str)
+            .is_some_and(|text| text.chars().any(char::is_control))
+        {
+            return Err(format!(
+                "{key} must be one line with no control characters; use terminal.key for ctrl_c, ctrl_d or escape"
+            ));
+        }
+    }
+    if let Some(key) = object.get("key") {
+        if !key
+            .as_str()
+            .is_some_and(|key| ["ctrl_c", "ctrl_d", "escape"].contains(&key))
+        {
+            return Err("key must be one of: ctrl_c, ctrl_d, escape".into());
+        }
+    }
+    // `agent_tools.rs` ADMIN_COMMAND_MAX_BYTES: the elevated command line's cap.
+    if action == "terminal.run_admin"
+        && object.get("command").and_then(Value::as_str).is_some_and(|c| c.len() > 4000)
+    {
+        return Err("terminal.run_admin's command must be at most 4000 bytes".into());
+    }
+    // Finding 5, 2026-10-24: an admin run is in a neutral folder unless the
+    // agent says "project", which the owner's card then states; a cwd alone
+    // must not quietly move it into the project. `agentTools.ts` agrees.
+    if action == "terminal.run_admin" {
+        let folder = match object.get("folder") {
+            None => "neutral",
+            Some(value) => match value.as_str() {
+                Some(folder @ ("neutral" | "project")) => folder,
+                _ => return Err("folder must be \"neutral\" or \"project\"".into()),
+            },
+        };
+        if folder == "neutral" && object.contains_key("cwd") {
+            return Err("cwd needs \"folder\":\"project\"; a neutral run is in the user's home folder".into());
+        }
+    }
+    if let Some(lines) = object.get("lines") {
+        if !lines.as_u64().is_some_and(|n| (1..=2000).contains(&n)) {
+            return Err("lines must be a whole number from 1 to 2000".into());
+        }
+    }
+    if let Some(url) = object.get("url").and_then(Value::as_str) {
+        if !browser_address(url) {
+            return Err(
+                "Only http and https addresses open in Watchman's browser (no file:, javascript: or data:).".into(),
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Whether `url` names an http or https page: written with that scheme, or
+/// with none (`localhost:5173`, `example.com`). Any other scheme is refused.
+fn browser_address(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    if lower.starts_with("http://") || lower.starts_with("https://") {
+        return true;
+    }
+    let Some((head, rest)) = lower.split_once(':') else {
+        return true;
+    };
+    // `host:port` is an address with a port, not a scheme.
+    let port = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let is_port = !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit());
+    !head.is_empty() && !head.contains('/') && is_port
 }
 
 #[cfg(test)]
@@ -558,5 +733,144 @@ mod tests {
         assert!(denied.get("requestId").is_none());
         let uncertain = with_retry_hint(json!({"ok":false,"error":"timeout"}), "id-1");
         assert_eq!(uncertain["retryWith"], "--request-id id-1");
+    }
+
+    fn tool(action: &str, input: &str) -> Result<Parsed, String> {
+        parse_args_for(&args(&[action, "--json", input]), true)
+    }
+
+    /// Owner Ravi, 2026-10-24: the terminal and browser are app commands any
+    /// agent can name, and the help lists them, run_admin's owner step and its
+    /// non-interactive run included. Fails if TOOL_ACTIONS leaves the parser
+    /// or the usage text.
+    #[test]
+    fn tool_actions_parse_in_app_mode_and_are_documented() {
+        assert!(matches!(tool("terminal.list", "{}"), Ok(Parsed::Call(_, _, _))));
+        assert!(matches!(
+            tool("terminal.open", r#"{"command":"npm run dev","title":"dev"}"#),
+            Ok(Parsed::Call(_, _, _))
+        ));
+        assert!(matches!(
+            tool("terminal.send", r#"{"id":"t1","text":"ls -la"}"#),
+            Ok(Parsed::Call(_, _, _))
+        ));
+        assert!(matches!(
+            tool("terminal.key", r#"{"id":"t1","key":"ctrl_c"}"#),
+            Ok(Parsed::Call(_, _, _))
+        ));
+        assert!(matches!(tool("terminal.read", r#"{"id":"t1","lines":50}"#), Ok(Parsed::Call(_, _, _))));
+        assert!(matches!(
+            tool("terminal.run_admin", r#"{"command":"net stop x","reason":"restart the service"}"#),
+            Ok(Parsed::Call(_, _, _))
+        ));
+        for action in TOOL_ACTIONS {
+            assert!(app_help().contains(action), "{action}");
+            // The orchestration CLI never gains them.
+            assert!(parse_args(&args(&[action])).is_err(), "{action}");
+        }
+        assert!(app_help().contains("owner is asked"));
+        assert!(app_help().contains("Not interactive"));
+        assert!(app_help().contains("memory guard"));
+    }
+
+    /// Fails if `validate_tool` stops checking: a missing id, a blank text, an
+    /// unknown field, an out-of-range line count, a missing admin reason.
+    #[test]
+    fn tool_inputs_are_checked_before_sending() {
+        let missing_id = tool("terminal.send", r#"{"text":"ls"}"#).err().unwrap();
+        assert!(missing_id.contains("needs id"), "{missing_id}");
+        assert!(tool("terminal.read", "{}").is_err());
+        assert!(tool("terminal.send", r#"{"id":"t1","text":""}"#).is_err());
+        assert!(tool("terminal.send", r#"{"id":"t1","text":"   "}"#).is_err());
+        assert!(tool("terminal.send", r#"{"id":"t1","text":"ls","enter":false}"#).is_err());
+        assert!(tool("terminal.open", r#"{"shell":"bash"}"#).is_err());
+        assert!(tool("terminal.read", r#"{"id":"t1","lines":0}"#).is_err());
+        assert!(tool("terminal.read", r#"{"id":"t1","lines":5000}"#).is_err());
+        assert!(tool("terminal.run_admin", r#"{"command":"whoami"}"#).is_err());
+        assert!(tool("terminal.run_admin", r#"{"command":"whoami","reason":"  "}"#).is_err());
+        let huge = json!({"command": "x".repeat(4001), "reason": "r"}).to_string();
+        assert!(tool("terminal.run_admin", &huge).is_err());
+    }
+
+    /// Finding 5, 2026-10-24. Fails if a cwd alone moves an admin run into
+    /// the project, or if folder takes anything but neutral or project.
+    #[test]
+    fn an_admin_run_is_in_a_neutral_folder_unless_it_says_project() {
+        let call = |input: Value| tool("terminal.run_admin", &input.to_string());
+        assert!(call(json!({"command": "whoami", "reason": "r"})).is_ok());
+        assert!(call(json!({"command": "whoami", "reason": "r", "folder": "neutral"})).is_ok());
+        assert!(call(json!({"command": "whoami", "reason": "r", "folder": "project"})).is_ok());
+        assert!(call(json!({"command": "whoami", "reason": "r", "folder": "project", "cwd": "/p/sub"})).is_ok());
+        assert!(call(json!({"command": "whoami", "reason": "r", "cwd": "/p/sub"})).is_err());
+        assert!(call(json!({"command": "whoami", "reason": "r", "folder": "home"})).is_err());
+        assert!(call(json!({"command": "whoami", "reason": "r", "folder": true})).is_err());
+    }
+
+    /// Finding 10, 2026-10-24. Fails if Watchman stops waiting on the window
+    /// before the guard plus a shell's start (terminal.open) or the guard,
+    /// the owner's 2 minutes and the run (run_admin), or if the CLI gives up
+    /// before Watchman answers.
+    #[test]
+    fn replies_wait_longer_than_the_steps_behind_them() {
+        use crate::agent_tools::{ADMIN_RUN_TIMEOUT, GUARD_TIMEOUT, OWNER_ASK_WAIT, TERMINAL_START_WAIT};
+        use crate::control::reply_timeout;
+        assert!(reply_timeout("app", "terminal.open") > GUARD_TIMEOUT + TERMINAL_START_WAIT);
+        assert!(reply_timeout("app", "terminal.send") > GUARD_TIMEOUT);
+        assert!(reply_timeout("app", "terminal.run_admin") > GUARD_TIMEOUT + OWNER_ASK_WAIT + ADMIN_RUN_TIMEOUT);
+        for action in TOOL_ACTIONS {
+            assert!(read_timeout(true, action) > reply_timeout("app", action), "{action}");
+        }
+        assert!(read_timeout(false, "sessions.list") > reply_timeout("control", "sessions.list"));
+    }
+
+    /// Security review, 2026-10-24: the line a terminal runs is the line the
+    /// guard saw. Fails if `validate_tool` lets a fragment, a bare Enter, a
+    /// control character or a key outside ctrl_c/ctrl_d/escape through.
+    #[test]
+    fn a_terminal_only_gets_whole_guarded_lines_and_three_keys() {
+        for text in ["ls\r", "ls\nrm -rf /", "ls\t", "\u{1b}[A", "\r", "ab\u{7f}c", "x\u{9b}A"] {
+            let input = json!({"id": "t1", "text": text}).to_string();
+            assert!(tool("terminal.send", &input).is_err(), "{text:?}");
+        }
+        let command = json!({"command": "npm run dev\rrm -rf /"}).to_string();
+        assert!(tool("terminal.open", &command).is_err());
+        for key in ["enter", "tab", "up", "ctrl_r", "\r", ""] {
+            let input = json!({"id": "t1", "key": key}).to_string();
+            assert!(tool("terminal.key", &input).is_err(), "{key:?}");
+        }
+        for key in ["ctrl_c", "ctrl_d", "escape"] {
+            let input = json!({"id": "t1", "key": key}).to_string();
+            assert!(matches!(tool("terminal.key", &input), Ok(Parsed::Call(_, _, _))), "{key}");
+        }
+        // An admin command is never typed into a terminal; it may span lines.
+        let script = json!({"command": "net stop a\nnet start a", "reason": "restart"}).to_string();
+        assert!(matches!(tool("terminal.run_admin", &script), Ok(Parsed::Call(_, _, _))));
+    }
+
+    /// Fails if `browser_address` lets another scheme through.
+    #[test]
+    fn browser_open_takes_only_web_addresses() {
+        for url in [
+            "https://example.com",
+            "http://localhost:5173/app",
+            "localhost:3000",
+            "127.0.0.1:8080/x?y=1",
+            "example.com/path",
+        ] {
+            assert!(matches!(tool("browser.open", &json!({"url": url}).to_string()), Ok(Parsed::Call(_, _, _))), "{url}");
+        }
+        for url in [
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "JavaScript:alert(1)",
+            "data:text/html,<script>x</script>",
+            "mailto:a@b.c",
+            "ftp://example.com",
+            "C:\\Windows\\system.ini",
+        ] {
+            let error = tool("browser.open", &json!({"url": url}).to_string()).err();
+            assert!(error.is_some_and(|e| e.contains("Only http and https")), "{url}");
+        }
+        assert!(tool("browser.open", "{}").is_err());
     }
 }

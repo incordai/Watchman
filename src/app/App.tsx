@@ -18,6 +18,19 @@ import {
   type AppSessionListing,
   type AppSessionPlacement,
 } from "../features/agent-app/model/agentApp";
+import {
+  adminCard,
+  handleAgentTool,
+  isAgentToolAction,
+  watchmanToolsInstructions,
+  type AdminRequest,
+  type AdminResult,
+  type AgentTerminal,
+  type ShellState,
+} from "../features/agent-app/model/agentTools";
+import { readTerminalOutput } from "../features/terminal/model/terminalHistory";
+import { getPtyStatus, writePty } from "../platform/tauri/pty";
+import { ConfirmDialog } from "../features/team/ui/parts";
 import { submitWithSettlement } from "./model/managedSubmission";
 import { createLateApprovalResumer } from "./model/lateApprovals";
 import { createReplyAsks, raiseReplyAsk } from "./model/replyAsks";
@@ -169,7 +182,7 @@ import {
   loadProjectSidebarTab,
   saveProjectSidebarTab,
 } from "../features/settings/model/projectSidebarTab";
-import { HAS_NATIVE_GLASS, IS_MAC } from "../platform/tauri/platform";
+import { HAS_NATIVE_GLASS, IS_MAC, IS_WIN } from "../platform/tauri/platform";
 import {
   applyUiScale,
   loadUiScale,
@@ -1572,6 +1585,18 @@ function Workspace({
    * and after a compaction (`memoryPriming.ts`).
    */
   const memoryPrimed = useRef(new MemoryPriming());
+  /**
+   * When a session's agent is told about Watchman's terminal and browser
+   * (`agentTools.ts` watchmanToolsInstructions): on the same schedule as the
+   * memory above, since a switch or a compaction loses it the same way.
+   */
+  const toolsPrimed = useRef(new MemoryPriming());
+  /** The admin request the owner is being asked about (`terminal.run_admin`). */
+  const [adminAsk, setAdminAsk] = useState<{
+    request: AdminRequest;
+    answer: (allowed: boolean) => void;
+  } | null>(null);
+  const adminAskPending = useRef(false);
   const editedResends = useRef(createEditedResendCoordinator()).current;
   const lastPersisted = useRef(new Map<string, string>());
   const lastBoundProvider = useRef(new Map<string, string>());
@@ -1692,6 +1717,7 @@ function Workspace({
   const enqueueHarnessEvent = useCallback(
     (sessionId: string, event: HarnessEvent) => {
       memoryPrimed.current.observe(sessionId, event);
+      toolsPrimed.current.observe(sessionId, event);
       if (deliversImmediately(event)) {
         applyApprovalEvent(sessionId, event);
         if (event.type === "approval.requested") {
@@ -7819,6 +7845,25 @@ function Workspace({
             ),
           );
           sendText = withSessionMemory(sendText, agentMemory);
+          // Every agent Watchman runs is told it has Watchman's terminal and
+          // browser (owner Ravi, 2026-10-24), on the memory's schedule. Not a
+          // native command, an Inbox question or an orchestration's agents:
+          // `control.rs` request_grant gives those no tools.
+          if (
+            !rawCommand &&
+            !proposalDraft &&
+            !current.inboxAsk &&
+            !current.orchestrationLeadId &&
+            !orchestrator.run(sessionId) &&
+            toolsPrimed.current.needs(sessionId, current.harness)
+          ) {
+            const exe = await invoke<string>("app_cli_path").catch(() => null);
+            if (turnGen.current.get(sessionId) !== gen) return;
+            if (exe) {
+              sendText += `\n\n${watchmanToolsInstructions(`${shellPath(exe)} app`)}`;
+              toolsPrimed.current.mark(sessionId, current.harness);
+            }
+          }
           if (operatorCommand.matched) {
             const cli = `${shellPath(await invoke<string>("app_cli_path"))} app`;
             sendText += `\n\n<watchman_app>\nThe user's Operator command enables app access in this thread, including later turns without the command. You can start sessions, list and create project worktrees, choose a new session's checkout, read and continue other project sessions, save unsent drafts, organize session folders, and read or write saved notes through its local CLI. Run \`${cli} --help\` for exact commands and JSON fields, then use it as needed for the user's request. When reading another session, start with its latest two or three user/assistant exchanges. Request older exchanges with nextBefore or a larger excerpt only if needed. The CLI uses a session credential already in your environment; never print it. New sessions inherit this session's permission mode unless runtimeMode is set explicitly. For a new session with a draft, call sessions.start with its prompt and draft:true; do not submit a seed prompt. Sessions you start appear in the user's sidebar without opening; the user opens them when they want. Only set placement right or down, or reveal:true, when the user asks to see a session open or side by side. The returned ID can be used as besideSessionId to split its pane again or moved into a folder immediately. A normal sessions.start submits its prompt but returns after acceptance, so do not wait for that agent to finish before organizing it.\n</watchman_app>`;
@@ -9833,6 +9878,7 @@ function Workspace({
           return;
         }
         memoryPrimed.current.forget(sessionId);
+        toolsPrimed.current.forget(sessionId);
         enqueueHarnessEvent(sessionId, {
           type: "status",
           text: "Context cleared · handoff saved to memory. Your next message starts a fresh conversation from it.",
@@ -10463,7 +10509,114 @@ function Workspace({
             throw new Error("Request ID was already used with different input");
           return previous.promise;
         }
-        const promise = handleAgentApp(
+        // The terminal and browser (`agentTools.ts`): every agent's, guarded.
+        // Terminals are found in the project docks and in workspace tabs; the
+        // ones an agent opened go to its project's dock, beside the owner's.
+        const projectTerminalFiles = (projectPath: string): AgentTerminal[] => {
+          const files = [
+            ...projectTerminalsRef.current.flatMap((dock) =>
+              sameProjectPath(dock.projectPath, projectPath) ? dock.pane.files : [],
+            ),
+            ...tabsRef.current.flatMap((tab) =>
+              [...tab.editorPanes, ...(tab.terminalPanes ?? [])].flatMap(
+                (pane) => pane.files,
+              ),
+            ),
+          ];
+          const seen = new Set<string>();
+          return files
+            .filter(
+              (file) =>
+                file.terminal &&
+                sameProjectPath(file.projectCwd ?? file.cwd, projectPath) &&
+                !seen.has(file.id) &&
+                !!seen.add(file.id),
+            )
+            .map((file) => ({
+              id: file.id,
+              title: file.path,
+              cwd: file.cwd,
+              // Saved with the tab (`workspaceSnapshot.ts`), so a restart
+              // does not hand an agent's terminal to nobody, or the
+              // owner's to an agent (security review, 2026-10-24).
+              openedBy: file.openedBy,
+              agent: !!file.terminalAgent,
+            }));
+        };
+        const promise = isAgentToolAction(payload.action)
+          ? handleAgentTool(source, payload.action, payload.input, {
+              shell: IS_WIN ? "windows" : "posix",
+              openTerminal: (projectPath, cwd, title, openedBy) => {
+                const file = { ...newTerminalFile(cwd, title, projectPath), openedBy };
+                setProjectTerminals((prev) =>
+                  findProjectTerminal(prev, projectPath)
+                    ? mapProjectTerminal(prev, projectPath, (dock) =>
+                        addTerminalToDock(dock, file),
+                      )
+                    : [
+                        ...prev,
+                        createProjectTerminal(
+                          projectPath,
+                          file,
+                          lastDockSideRef.current ?? "bottom",
+                        ),
+                      ],
+                );
+                return file.id;
+              },
+              terminals: projectTerminalFiles,
+              running: (id) =>
+                getPtyStatus(id).then(
+                  () => true,
+                  () => false,
+                ),
+              shellState: (id) =>
+                invoke<ShellState>("pty_shell_state", { id }).then((state) => ({
+                  busy: state.busy !== false,
+                  cwd: state.cwd ?? null,
+                })),
+              write: (id, data) => writePty(id, data),
+              read: (id) => readTerminalOutput(id),
+              guard: (sessionId, cwd, command, cwdIsStart) =>
+                invoke<void>("agent_guard", {
+                  sessionId,
+                  cwd,
+                  command,
+                  cwdIsStart: !!cwdIsStart,
+                }),
+              resolveCwd: (cwd, roots) =>
+                invoke<string>("agent_resolve_cwd", { cwd, roots }),
+              openBrowser: (url) => invoke<void>("browser_open", { url }),
+              digest: (command) =>
+                invoke<string>("agent_command_digest", { command }),
+              askOwner: (request, signal) => {
+                // One card at a time: a second request is refused, not queued
+                // behind a card the owner may not have seen yet.
+                if (adminAskPending.current)
+                  return Promise.reject(
+                    new Error(
+                      "The owner is already being asked about another administrator command; try again shortly.",
+                    ),
+                  );
+                adminAskPending.current = true;
+                return new Promise<boolean>((resolve) => {
+                  let settled = false;
+                  const answer = (allowed: boolean) => {
+                    if (settled) return;
+                    settled = true;
+                    adminAskPending.current = false;
+                    setAdminAsk(null);
+                    resolve(allowed);
+                  };
+                  signal.addEventListener("abort", () => answer(false));
+                  setAdminAsk({ request, answer });
+                });
+              },
+              runAdmin: (command, cwd, approvedDigest) =>
+                invoke<AdminResult>("agent_run_admin", { command, cwd, approvedDigest }),
+              wait: (ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
+            })
+          : handleAgentApp(
           source,
           payload.requestId,
           payload.action,
@@ -12791,6 +12944,56 @@ function Workspace({
           {browserDialogOpen ? (
             <OpenBrowserDialog onClose={() => setBrowserDialogOpen(false)} />
           ) : null}
+
+          {/* An agent's terminal.run_admin, after the guard allowed it
+              (`agentTools.ts`): the owner sees the exact command and its
+              SHA-256, which `agent_tools.rs` checks again before elevating.
+              Closing the card is a Deny; no answer in 2 minutes is too.
+              Security review, 2026-10-24: `adminCard` orders it (the agent's
+              reason as a labelled quote, the canonical folder, the plain
+              warning, the SHA-256 above the command with its line and byte
+              counts), and its text was refused earlier if it held bidi,
+              zero-width or control characters. */}
+          {adminAsk ? (() => {
+            const [intro, ...parts] = adminCard(adminAsk.request);
+            return (
+              <ConfirmDialog
+                title="Run as administrator?"
+                body={intro.text}
+                confirmLabel="Allow"
+                cancelLabel="Deny"
+                danger
+                onConfirm={() => adminAsk.answer(true)}
+                onCancel={() => adminAsk.answer(false)}
+              >
+                {parts.map((part, index) =>
+                  part.kind === "quote" ? (
+                    <div key={index} className="space-y-1">
+                      <div className="text-[11.5px] font-medium text-content/55">{part.label}</div>
+                      <blockquote className="whitespace-pre-wrap break-words border-l-2 border-content/20 pl-3 text-[12.5px] italic leading-relaxed text-content/80">
+                        {part.text}
+                      </blockquote>
+                    </div>
+                  ) : part.kind === "warning" ? (
+                    <p key={index} className="rounded-md bg-amber-400/10 px-3 py-2 text-[12px] leading-relaxed text-amber-700 dark:text-amber-300">
+                      {part.text}
+                    </p>
+                  ) : part.kind === "code" ? (
+                    <div key={index} className="space-y-1">
+                      <div className="text-[11.5px] font-medium text-content/55">{part.label}</div>
+                      <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-all rounded-md bg-content/5 px-3 py-2 font-mono text-[11.5px] leading-relaxed text-content/85">
+                        {part.text}
+                      </pre>
+                    </div>
+                  ) : (
+                    <p key={index} className="break-all text-[12.5px] leading-relaxed text-content/65">
+                      {part.text}
+                    </p>
+                  ),
+                )}
+              </ConfirmDialog>
+            );
+          })() : null}
 
           {terminalAgentDialogOpen ? (
             <TerminalAgentDialog

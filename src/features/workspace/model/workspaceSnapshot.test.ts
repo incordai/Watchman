@@ -383,6 +383,30 @@ describe("collectWorkspaceSnapshot", () => {
     expect(files?.[1]?.terminal).toBe(true);
   });
 
+  // Security review, 2026-10-24. Fails if `sanitizeFile` drops which
+  // session's agent opened a terminal: after a restart the agent would lose
+  // its terminal and `agentTools.ts` would treat it as the owner's.
+  it("keeps which session's agent opened a terminal, and drops a forged one", () => {
+    const opened = { ...newTerminalFile("/tmp/a", "dev"), openedBy: "0b9c2f4e-1a2b-4c3d-8e9f-0123456789ab" };
+    const forged = { ...newTerminalFile("/tmp/a", "zsh"), openedBy: "x\" onload=\"" };
+    const owners = newTerminalFile("/tmp/a", "zsh");
+    const dock = createProjectTerminal("/tmp/a", opened);
+    dock.pane = { ...dock.pane, files: [opened, forged, owners] };
+    const snapshot = collectWorkspaceSnapshot(
+      [{ ...newTab("s1"), id: "t1" }],
+      [],
+      "t1",
+      "/tmp/a",
+      new Map(),
+      [dock],
+    );
+    const files = parseWorkspaceSnapshot(JSON.parse(JSON.stringify(snapshot)))?.projectTerminals[0]
+      ?.pane.files;
+    expect(files?.[0]?.openedBy).toBe("0b9c2f4e-1a2b-4c3d-8e9f-0123456789ab");
+    expect(files?.[1]?.openedBy).toBeUndefined();
+    expect(files?.[2]?.openedBy).toBeUndefined();
+  });
+
   it("stores the last dock side for new projects", () => {
     const term = newTerminalFile("/tmp/a", "zsh");
     const dock = createProjectTerminal("/tmp/a", term);

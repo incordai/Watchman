@@ -38,7 +38,7 @@
           "$APPDATA/backgrounds/**",
           "$APPDATA/project-logos/**",
           "$APPDATA/note-assets/**",
-          "$APPDATA/pets/**"
+          "$APPDATA/pets/*/spritesheet.webp"
         ]
       }
     }

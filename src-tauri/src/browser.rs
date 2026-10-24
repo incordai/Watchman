@@ -475,10 +475,15 @@ mod tests {
         let scope = config["app"]["security"]["assetProtocol"]["scope"]
             .as_array()
             .expect("an asset scope list");
+        // The pet picker's downloaded sheets (pets.rs, 2026-10-24): only the
+        // sheet file itself. `pets/<id>/` also holds `pet.json` and a
+        // half-written `.part`, which no window needs, so the scope names the
+        // one file rather than the whole folder.
         let allowed = [
             "$APPDATA/backgrounds/**",
             "$APPDATA/project-logos/**",
             "$APPDATA/note-assets/**",
+            "$APPDATA/pets/*/spritesheet.webp",
         ];
         assert!(!scope.is_empty());
         for entry in scope {
@@ -500,6 +505,7 @@ mod tests {
             "backgrounds/b.png",
             "project-logos/p.svg",
             "note-assets/n1/i.png",
+            "pets/kai/spritesheet.webp",
         ] {
             assert!(assets.is_allowed(base.join(shown)), "{shown} is not served");
         }
@@ -508,6 +514,9 @@ mod tests {
             "watchman.db",
             "terminal-history/t.txt",
             "chat-workspace/x",
+            "pets/kai/pet.json",
+            "pets/kai/spritesheet.part",
+            "pets/x/y/spritesheet.webp",
         ] {
             assert!(
                 !assets.is_allowed(base.join(private)),

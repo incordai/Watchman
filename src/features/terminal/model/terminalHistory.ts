@@ -133,6 +133,30 @@ export type HistoryTracker = {
 const open = new Map<string, () => Promise<void>>();
 
 /**
+ * Every open terminal's scrollback, read now. An agent's `terminal.read`
+ * (`agent-app/model/agentTools.ts`) reads what the owner sees, not the last
+ * save, which lags the screen by up to SAVE_MAX_WAIT_MS.
+ */
+const live = new Map<string, () => string | null>();
+
+/**
+ * A terminal's recent output as terminal input (with its escape sequences):
+ * the open view's scrollback, else the saved history, else null.
+ */
+export async function readTerminalOutput(id: string): Promise<string | null> {
+  const snapshot = live.get(id);
+  if (snapshot) {
+    try {
+      const text = snapshot();
+      if (text != null) return text;
+    } catch {
+      // The view is closing; its last save below is what it showed.
+    }
+  }
+  return loadTerminalHistory(id);
+}
+
+/**
  * Saves a terminal's history once its output settles, and on close. Failures
  * go to one error card for all terminals, and a later save that works clears it.
  */
@@ -189,6 +213,7 @@ export function trackTerminalHistory(
   };
 
   open.set(id, flush);
+  live.set(id, snapshot);
   return {
     touched() {
       if (closed) return;
@@ -201,6 +226,7 @@ export function trackTerminalHistory(
       if (closed) return;
       closed = true;
       if (open.get(id) === flush) open.delete(id);
+      if (live.get(id) === snapshot) live.delete(id);
       void flush();
     },
   };

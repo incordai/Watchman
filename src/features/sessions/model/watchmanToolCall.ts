@@ -18,6 +18,14 @@ const ACTION_LABELS: Record<string, string> = {
   "notes.list": "List notes",
   "notes.read": "Read a note",
   "notes.write": "Write a note",
+  // Every agent's terminal and browser (`agent-app/model/agentTools.ts`).
+  "terminal.open": "Open a terminal",
+  "terminal.send": "Run in a terminal",
+  "terminal.key": "Press a terminal key",
+  "terminal.read": "Read a terminal",
+  "terminal.list": "List terminals",
+  "terminal.run_admin": "Run as administrator",
+  "browser.open": "Open in the browser",
 };
 
 /** Conservatively parse one shell invocation; compound commands use the shell row. */

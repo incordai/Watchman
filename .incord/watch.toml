@@ -1,0 +1,10 @@
+# Watchman's own checks (GLOBAL RULE 22), run by the memory engine's watch loop
+# (incord-memory-service src/watch_checks.rs). A failing check becomes an audit
+# finding; the next passing run resolves it.
+
+[[check]]
+name = "the guard agent tools depend on answers"
+command = "node scripts/checks/agent-guard.mjs"
+every_minutes = 60
+timeout_secs = 60
+paths = ["src-tauri/src/agent_tools.rs", "src/features/agent-app/**", "scripts/checks/agent-guard.mjs"]

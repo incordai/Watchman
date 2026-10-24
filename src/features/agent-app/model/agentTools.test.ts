@@ -1,0 +1,611 @@
+// @vitest-environment happy-dom
+import { describe, expect, it, vi } from "vitest";
+import { newSession } from "../../sessions/model/session";
+import {
+  ADMIN_ASK_MS,
+  ADMIN_ELEVATED_FILES_WARNING,
+  AGENT_TOOL_ACTIONS,
+  adminCard,
+  adminTextProblem,
+  handleAgentTool,
+  incompleteLine,
+  isAgentToolAction,
+  lastLines,
+  plainTerminalText,
+  watchmanToolsInstructions,
+  type AdminRequest,
+  type AgentTerminal,
+  type AgentToolsHost,
+} from "./agentTools";
+
+/*
+ * `agentTools.ts`: the guarded terminal and browser every Watchman agent gets
+ * (owner Ravi, 2026-10-24). Each test names the line whose removal fails it.
+ */
+
+function fixture(terminals: AgentTerminal[] = []) {
+  const source = newSession("codex", "/tmp/project", "codex:test");
+  source.id = "s1";
+  source.providerSessionId = "provider-1";
+  source.title = "Fix the build";
+  const host: AgentToolsHost = {
+    shell: "posix",
+    openTerminal: vi.fn(() => "t-new"),
+    terminals: vi.fn(() => terminals),
+    running: vi.fn(async () => true),
+    shellState: vi.fn(async () => ({ busy: false, cwd: null })),
+    write: vi.fn(async () => {}),
+    read: vi.fn(async () => null),
+    guard: vi.fn(async () => {}),
+    // The real one resolves symlinks and `..` (`agent_tools.rs`
+    // agent_resolve_cwd); here: inside a root, or the neutral home.
+    resolveCwd: vi.fn(async (cwd: string | null, roots: string[]) => {
+      if (cwd === null) return "/home/me";
+      if (!roots.some((root) => cwd === root || cwd.startsWith(`${root}/`)))
+        throw new Error("cwd must be inside this session's project or worktree");
+      return cwd;
+    }),
+    openBrowser: vi.fn(async () => {}),
+    digest: vi.fn(async () => "d".repeat(64)),
+    askOwner: vi.fn(async () => true),
+    runAdmin: vi.fn(async () => ({ exitCode: 0, output: "ok", truncated: false })),
+    // Typing pauses pass at once; the owner's 2-minute timeout never fires
+    // unless a test says so.
+    wait: vi.fn((ms: number) =>
+      ms >= ADMIN_ASK_MS ? new Promise<void>(() => {}) : Promise.resolve(),
+    ),
+  };
+  return { source, host };
+}
+
+/** A terminal this session's agent opened. */
+const mine: AgentTerminal = { id: "t-mine", title: "dev", cwd: "/tmp/project", openedBy: "s1" };
+const owners: AgentTerminal = { id: "t-owner", title: "zsh", cwd: "/tmp/project" };
+const others: AgentTerminal = {
+  id: "t-other",
+  title: "dev",
+  cwd: "/tmp/project",
+  openedBy: "s2",
+};
+
+const POSIX_PREFIX = "\x03";
+const POSIX_LINE = (line: string) => `\x05\x15${line}\r`;
+
+describe("agent tools", () => {
+  it("names the same seven actions as the CLI", () => {
+    expect([...AGENT_TOOL_ACTIONS].sort()).toEqual(
+      [
+        "browser.open",
+        "terminal.key",
+        "terminal.list",
+        "terminal.open",
+        "terminal.read",
+        "terminal.run_admin",
+        "terminal.send",
+      ].sort(),
+    );
+    expect(isAgentToolAction("terminal.send")).toBe(true);
+    expect(isAgentToolAction("sessions.start")).toBe(false);
+  });
+
+  // Fails if terminal.send writes before (or without) `host.guard`.
+  it("asks the guard before typing, as the agent's own shell call", async () => {
+    const { source, host } = fixture([mine]);
+    await handleAgentTool(source, "terminal.send", { id: "t-mine", text: "npm test" }, host);
+    expect(host.guard).toHaveBeenCalledWith("provider-1", "/tmp/project", "npm test", true);
+    expect(host.write).toHaveBeenCalledWith("t-mine", POSIX_LINE("npm test"));
+    const guardOrder = vi.mocked(host.guard).mock.invocationCallOrder[0];
+    const writeOrder = vi.mocked(host.write).mock.invocationCallOrder[0];
+    expect(guardOrder).toBeLessThan(writeOrder);
+  });
+
+  // Fails if a guard refusal no longer stops the write.
+  it("writes nothing when the guard refuses, and passes on its reason", async () => {
+    const { source, host } = fixture([mine]);
+    host.guard = vi.fn(async () => {
+      throw new Error("The guard refused this: BLOCKED by Rule 4");
+    });
+    await expect(
+      handleAgentTool(source, "terminal.send", { id: "t-mine", text: "cat .env" }, host),
+    ).rejects.toThrow("BLOCKED by Rule 4");
+    expect(host.write).not.toHaveBeenCalled();
+  });
+
+  // Fails if an unreachable engine is treated as an allow anywhere here.
+  it("refuses when the engine is down, for typing and for a new terminal's command", async () => {
+    const { source, host } = fixture([mine]);
+    host.guard = vi.fn(async () => {
+      throw new Error("The memory engine is not answering. Nothing was run.");
+    });
+    await expect(
+      handleAgentTool(source, "terminal.send", { id: "t-mine", text: "ls" }, host),
+    ).rejects.toThrow("not answering");
+    await expect(
+      handleAgentTool(source, "terminal.open", { command: "npm run dev" }, host),
+    ).rejects.toThrow("not answering");
+    expect(host.write).not.toHaveBeenCalled();
+    // A refused command opens no tab at all.
+    expect(host.openTerminal).not.toHaveBeenCalled();
+  });
+
+  it("opens a terminal in the session's project and types its command once the shell runs", async () => {
+    const { source, host } = fixture();
+    host.running = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
+    const result = await handleAgentTool(
+      source,
+      "terminal.open",
+      { command: "npm run dev", title: "dev" },
+      host,
+    );
+    expect(host.openTerminal).toHaveBeenCalledWith("/tmp/project", "/tmp/project", "dev", "s1");
+    expect(host.write).toHaveBeenCalledWith("t-new", POSIX_LINE("npm run dev"));
+    expect(result).toEqual({ id: "t-new", cwd: "/tmp/project", commandSent: true });
+    await expect(
+      handleAgentTool(source, "terminal.open", { cwd: "/etc" }, host),
+    ).rejects.toThrow("inside this session's project");
+  });
+
+  // Security review, 2026-10-24 (finding 3). Fails if the folder is checked
+  // or used as the agent wrote it instead of as Rust resolved it.
+  it("guards, opens and reports the folder Rust resolved, not the agent's text", async () => {
+    const { source, host } = fixture();
+    host.resolveCwd = vi.fn(async () => "/tmp/project/real");
+    const result = await handleAgentTool(
+      source,
+      "terminal.open",
+      { cwd: "/tmp/project/link", command: "ls" },
+      host,
+    );
+    expect(host.resolveCwd).toHaveBeenCalledWith("/tmp/project/link", ["/tmp/project", "/tmp/project"]);
+    expect(host.guard).toHaveBeenCalledWith("provider-1", "/tmp/project/real", "ls");
+    expect(host.openTerminal).toHaveBeenCalledWith("/tmp/project", "/tmp/project/real", undefined, "s1");
+    expect(result).toMatchObject({ cwd: "/tmp/project/real" });
+    host.resolveCwd = vi.fn(async () => {
+      throw new Error("cwd must be inside this session's project or worktree (it resolves to /etc)");
+    });
+    await expect(
+      handleAgentTool(source, "terminal.open", { cwd: "/tmp/project/../../etc", command: "ls" }, host),
+    ).rejects.toThrow("resolves to /etc");
+    expect(host.openTerminal).toHaveBeenCalledTimes(1);
+  });
+
+  // Security review, 2026-10-24 (finding 1). Fails if `ownTerminal` lets an
+  // agent send to, press keys in or read the owner's terminal or another
+  // agent's, or if terminal.list shows more of the owner's than titles.
+  it("reaches only terminals this agent opened; the owner's are listed by title only", async () => {
+    const { source, host } = fixture([mine, owners, others]);
+    await expect(
+      handleAgentTool(source, "terminal.send", { text: "ls" }, host),
+    ).rejects.toThrow("id must be");
+    for (const id of ["t-owner", "t-other"]) {
+      await expect(
+        handleAgentTool(source, "terminal.send", { id, text: "ls" }, host),
+      ).rejects.toThrow("not a terminal you opened");
+      await expect(
+        handleAgentTool(source, "terminal.key", { id, key: "ctrl_c" }, host),
+      ).rejects.toThrow("not a terminal you opened");
+      await expect(
+        handleAgentTool(source, "terminal.read", { id }, host),
+      ).rejects.toThrow("not a terminal you opened");
+    }
+    expect(host.write).not.toHaveBeenCalled();
+    expect(host.read).not.toHaveBeenCalled();
+    expect(host.guard).not.toHaveBeenCalled();
+    const listed = (await handleAgentTool(source, "terminal.list", {}, host)) as {
+      terminals: { id: string }[];
+      ownerTerminals: unknown[];
+    };
+    expect(listed.terminals.map((entry) => entry.id)).toEqual(["t-mine"]);
+    expect(listed.ownerTerminals).toEqual(["zsh"]);
+    expect(JSON.stringify(listed)).not.toContain("t-owner");
+    expect(JSON.stringify(listed)).not.toContain("t-other");
+    await expect(
+      handleAgentTool(source, "terminal.send", { id: "t-mine", text: "ls", shell: "x" }, host),
+    ).rejects.toThrow("Unknown terminal.send fields");
+  });
+
+  // Security review, 2026-10-24 (finding 1). Fails if a line or a key other
+  // than ctrl_c is typed while a program holds the terminal, or if a stopped
+  // terminal is typed into.
+  it("types nothing while a program holds the terminal; only ctrl_c may stop it", async () => {
+    const { source, host } = fixture([mine]);
+    host.shellState = vi.fn(async () => ({ busy: true, cwd: null }));
+    await expect(
+      handleAgentTool(source, "terminal.send", { id: "t-mine", text: "y" }, host),
+    ).rejects.toThrow("A program is running");
+    for (const key of ["ctrl_d", "escape"])
+      await expect(
+        handleAgentTool(source, "terminal.key", { id: "t-mine", key }, host),
+      ).rejects.toThrow("A program is running");
+    expect(host.guard).not.toHaveBeenCalled();
+    expect(host.write).not.toHaveBeenCalled();
+    await handleAgentTool(source, "terminal.key", { id: "t-mine", key: "ctrl_c" }, host);
+    expect(vi.mocked(host.write).mock.calls).toEqual([["t-mine", "\x03"]]);
+
+    // Free at the guard, busy by the time it answered: still nothing typed.
+    const late = fixture([mine]);
+    late.host.shellState = vi
+      .fn()
+      .mockResolvedValueOnce({ busy: false, cwd: null })
+      .mockResolvedValue({ busy: true, cwd: null });
+    await expect(
+      handleAgentTool(late.source, "terminal.send", { id: "t-mine", text: "ls" }, late.host),
+    ).rejects.toThrow("A program is running");
+    expect(late.host.write).not.toHaveBeenCalled();
+
+    const gone = fixture([mine]);
+    gone.host.shellState = vi.fn(async () => {
+      throw new Error("Terminal is not running");
+    });
+    await expect(
+      handleAgentTool(gone.source, "terminal.send", { id: "t-mine", text: "ls" }, gone.host),
+    ).rejects.toThrow("not running");
+    expect(gone.host.write).not.toHaveBeenCalled();
+  });
+
+  // Finding 9, 2026-10-24. Fails if the shell's own folder (Linux) stops
+  // reaching the guard, or the starting folder stops being labelled as such.
+  it("guards a line in the shell's current folder, or labels the starting folder", async () => {
+    const { source, host } = fixture([mine]);
+    host.shellState = vi.fn(async () => ({ busy: false, cwd: "/tmp/project/sub" }));
+    await handleAgentTool(source, "terminal.send", { id: "t-mine", text: "ls" }, host);
+    expect(host.guard).toHaveBeenCalledWith("provider-1", "/tmp/project/sub", "ls", false);
+  });
+
+  // Security review, 2026-10-24. Fails if `guardedLine` lets a fragment, an
+  // empty line or a control character through, or if `enter` comes back.
+  it("never lets a fragment and a bare Enter run an unguarded line", async () => {
+    const { source, host } = fixture([mine]);
+    for (const input of [
+      { id: "t-mine", text: "rm -rf ", enter: false },
+      { id: "t-mine", text: "" },
+      { id: "t-mine", text: "   " },
+      { id: "t-mine", text: "\r" },
+      { id: "t-mine", text: "ls\nrm -rf /" },
+      { id: "t-mine", text: "ls\t" },
+      { id: "t-mine", text: "\x1b[A" },
+      { id: "t-mine", text: "x\x9bA" },
+      { id: "t-mine", text: "sudo !!" },
+      { id: "t-mine", text: "^ls^rm -rf /" },
+    ])
+      await expect(
+        handleAgentTool(source, "terminal.send", input, host),
+      ).rejects.toThrow();
+    await expect(
+      handleAgentTool(source, "terminal.open", { command: "npm run dev\rrm -rf /" }, host),
+    ).rejects.toThrow("control characters");
+    expect(host.guard).not.toHaveBeenCalled();
+    expect(host.write).not.toHaveBeenCalled();
+    expect(host.openTerminal).not.toHaveBeenCalled();
+  });
+
+  // Security review, 2026-10-24 (finding 2 and its addendum). Fails if
+  // `incompleteLine` lets through a line the shell would hold open and join
+  // to the next one, or refuses an ordinary complete one.
+  it("refuses a line the shell would not run on its own, before the guard", async () => {
+    const posixIncomplete = [
+      "echo a \\",
+      "echo a \\\\\\",
+      "ls |",
+      "ls | ",
+      "make &&",
+      "make ||",
+      "ls |&",
+      "echo 'unclosed",
+      'echo "unclosed',
+      "echo `date",
+      "echo $(date",
+      "echo $'it\\'s",
+      'echo "$(date"',
+      "(cd x",
+      "echo ${HOME",
+      "cat <<EOF",
+      "cat <<-EOF",
+      "cat << 'EOF'",
+      "if true; then echo a",
+      "for x in a b; do echo $x",
+      "while true; do",
+      "case $x in a) echo",
+      "{ echo a",
+      "f() {",
+    ];
+    for (const line of posixIncomplete)
+      expect(incompleteLine(line, "posix"), line).not.toBeNull();
+    const posixComplete = [
+      "npm test",
+      "echo a \\\\",
+      "echo 'a;b' $(id)",
+      'echo "it\'s $(date) `id`"',
+      "cat <<< 'text'",
+      "ls | wc -l",
+      "make && make test",
+      "npm run dev &",
+      "if true; then echo a; fi",
+      "for x in a b; do echo $x; done",
+      "case $x in a) echo a;; esac",
+      "{ echo a; }",
+      "f() { echo a; }",
+      "echo done if fi",
+      "(cd x && ls)",
+      "echo ${HOME}/x",
+      "find . -name '*.ts' -exec rm {} \\;",
+    ];
+    for (const line of posixComplete) expect(incompleteLine(line, "posix"), line).toBeNull();
+
+    const windowsIncomplete = [
+      "echo a ^",
+      "echo a ^^^",
+      "echo a `",
+      "dir |",
+      "Get-Item x,",
+      "if (1) {",
+      "echo (a",
+      'echo "unclosed',
+      "echo 'unclosed",
+      "<# comment",
+      "make &&",
+    ];
+    for (const line of windowsIncomplete)
+      expect(incompleteLine(line, "windows"), line).not.toBeNull();
+    for (const line of ["dir", "echo a ^^", 'echo "a`"b"', "Get-ChildItem | Select -First 3", "if (1) { echo a }", 'git commit -m "don\'t"'])
+      expect(incompleteLine(line, "windows"), line).toBeNull();
+
+    const { source, host } = fixture([mine]);
+    for (const text of ["echo 'a", "cat <<EOF", "ls |", "echo a \\"]) {
+      await expect(
+        handleAgentTool(source, "terminal.send", { id: "t-mine", text }, host),
+      ).rejects.toThrow("not a complete command line");
+    }
+    await expect(
+      handleAgentTool(source, "terminal.open", { command: "npm run dev &&" }, host),
+    ).rejects.toThrow("not a complete command line");
+    expect(host.guard).not.toHaveBeenCalled();
+    expect(host.write).not.toHaveBeenCalled();
+    expect(host.openTerminal).not.toHaveBeenCalled();
+  });
+
+  // Fails if `typeLine` stops sending Ctrl-C first, stops waiting after it,
+  // stops clearing the line, or sends more than the guarded text and Enter.
+  it("writes Ctrl-C, a pause, clear-line, exactly the guarded text, and Enter", async () => {
+    const posix = fixture([mine]);
+    await handleAgentTool(posix.source, "terminal.send", { id: "t-mine", text: "echo 'a;b' $(id)" }, posix.host);
+    expect(vi.mocked(posix.host.write).mock.calls).toEqual([
+      ["t-mine", POSIX_PREFIX],
+      ["t-mine", POSIX_LINE("echo 'a;b' $(id)")],
+    ]);
+    const cancelAt = vi.mocked(posix.host.write).mock.invocationCallOrder[0];
+    const pauseAt = vi.mocked(posix.host.wait).mock.invocationCallOrder[0];
+    const lineAt = vi.mocked(posix.host.write).mock.invocationCallOrder[1];
+    expect(cancelAt).toBeLessThan(pauseAt);
+    expect(pauseAt).toBeLessThan(lineAt);
+    expect(posix.host.wait).toHaveBeenCalledWith(100);
+    expect(posix.host.guard).toHaveBeenCalledWith("provider-1", "/tmp/project", "echo 'a;b' $(id)", true);
+
+    // Windows: Ctrl-C, then Escape alone, so the console cannot read it as Alt+first char.
+    const windows = fixture([mine]);
+    windows.host.shell = "windows";
+    await handleAgentTool(windows.source, "terminal.send", { id: "t-mine", text: "dir" }, windows.host);
+    expect(vi.mocked(windows.host.write).mock.calls).toEqual([
+      ["t-mine", "\x03"],
+      ["t-mine", "\x1b"],
+      ["t-mine", "dir\r"],
+    ]);
+  });
+
+  // Fails if `terminal.key` presses anything outside KEYS, or asks the guard.
+  it("presses only ctrl_c, ctrl_d and escape; no Enter, Tab or history keys", async () => {
+    const { source, host } = fixture([mine]);
+    for (const key of ["enter", "tab", "up", "ctrl_r", "\r", "\t", "\x1b[A", "toString", ""])
+      await expect(
+        handleAgentTool(source, "terminal.key", { id: "t-mine", key }, host),
+      ).rejects.toThrow("key must be one of");
+    expect(host.write).not.toHaveBeenCalled();
+    await handleAgentTool(source, "terminal.key", { id: "t-mine", key: "ctrl_c" }, host);
+    await handleAgentTool(source, "terminal.key", { id: "t-mine", key: "ctrl_d" }, host);
+    await handleAgentTool(source, "terminal.key", { id: "t-mine", key: "escape" }, host);
+    expect(vi.mocked(host.write).mock.calls).toEqual([
+      ["t-mine", "\x03"],
+      ["t-mine", "\x04"],
+      ["t-mine", "\x1b"],
+    ]);
+    expect(host.guard).not.toHaveBeenCalled();
+  });
+
+  it("types only into shells, not into an agent CLI's tab", async () => {
+    const { source, host } = fixture([{ ...mine, agent: true }]);
+    await expect(
+      handleAgentTool(source, "terminal.send", { id: "t-mine", text: "ls" }, host),
+    ).rejects.toThrow("agent CLI");
+    expect(host.write).not.toHaveBeenCalled();
+  });
+
+  // Fails if `plainTerminalText` stops removing escape sequences.
+  it("reads a terminal as plain text, colors and titles removed", async () => {
+    const raw =
+      "\x1b]0;title\x07\x1b[1;32mPASS\x1b[0m src/a.test.ts   \r\n" +
+      "\x1b[31mFAIL\x1b[39m src/b.test.ts\r\n\x1b[2K\x1b[1G$ \r\n\r\n";
+    const { source, host } = fixture([mine]);
+    host.read = vi.fn(async () => raw);
+    const result = (await handleAgentTool(
+      source,
+      "terminal.read",
+      { id: "t-mine", lines: 2 },
+      host,
+    )) as { output: string };
+    expect(result.output).toBe("FAIL src/b.test.ts\n$");
+    expect(result.output).not.toContain("\x1b");
+    expect(plainTerminalText(raw)).toContain("PASS src/a.test.ts");
+    expect(lastLines("a\nb\nc\n\n", 2)).toBe("b\nc");
+  });
+
+  it("opens only what the browser command is given, through the host", async () => {
+    const { source, host } = fixture();
+    await handleAgentTool(source, "browser.open", { url: "localhost:5173" }, host);
+    expect(host.openBrowser).toHaveBeenCalledWith("localhost:5173");
+  });
+
+  // Fails if run_admin asks the owner (or runs) after a guard refusal.
+  it("shows no card and runs nothing as administrator when the guard refuses", async () => {
+    const { source, host } = fixture();
+    host.guard = vi.fn(async () => {
+      throw new Error("The guard refused this: rm -rf");
+    });
+    await expect(
+      handleAgentTool(
+        source,
+        "terminal.run_admin",
+        { command: "rm -rf /", reason: "clean up" },
+        host,
+      ),
+    ).rejects.toThrow("refused");
+    expect(host.askOwner).not.toHaveBeenCalled();
+    expect(host.runAdmin).not.toHaveBeenCalled();
+  });
+
+  // Fails if a Deny no longer stops the run.
+  it("runs nothing when the owner denies", async () => {
+    const { source, host } = fixture();
+    host.askOwner = vi.fn(async () => false);
+    await expect(
+      handleAgentTool(
+        source,
+        "terminal.run_admin",
+        { command: "net stop spooler", reason: "restart printing" },
+        host,
+      ),
+    ).rejects.toThrow("did not allow");
+    expect(host.runAdmin).not.toHaveBeenCalled();
+  });
+
+  // Fails if an unanswered card counts as an Allow.
+  it("runs nothing when the owner does not answer in time, and dismisses the card", async () => {
+    const { source, host } = fixture();
+    let signal: AbortSignal | undefined;
+    host.askOwner = vi.fn((_request, s: AbortSignal) => {
+      signal = s;
+      return new Promise<boolean>(() => {});
+    });
+    host.wait = vi.fn(async () => {});
+    await expect(
+      handleAgentTool(
+        source,
+        "terminal.run_admin",
+        { command: "whoami", reason: "check rights" },
+        host,
+      ),
+    ).rejects.toThrow("did not allow");
+    expect(host.runAdmin).not.toHaveBeenCalled();
+    expect(signal?.aborted).toBe(true);
+  });
+
+  // Finding 5, 2026-10-24. Fails if an admin run defaults to the project, or
+  // a cwd alone moves it there without the card saying so.
+  it("runs as administrator in the neutral home folder unless the agent says project", async () => {
+    const { source, host } = fixture();
+    const command = `echo "a;b" $(whoami) \`id\``;
+    const result = await handleAgentTool(
+      source,
+      "terminal.run_admin",
+      { command, reason: "needs admin" },
+      host,
+    );
+    expect(host.askOwner).toHaveBeenCalledWith(
+      {
+        sessionId: "s1",
+        sessionTitle: "Fix the build",
+        command,
+        cwd: "/home/me",
+        folder: "neutral",
+        reason: "needs admin",
+        digest: "d".repeat(64),
+      },
+      expect.anything(),
+    );
+    expect(host.guard).toHaveBeenCalledWith("provider-1", "/home/me", command);
+    expect(host.runAdmin).toHaveBeenCalledWith(command, "/home/me", "d".repeat(64));
+    expect(result).toEqual({ exitCode: 0, output: "ok", truncated: false });
+
+    await handleAgentTool(
+      source,
+      "terminal.run_admin",
+      { command: "npm ci", reason: "global install", folder: "project" },
+      host,
+    );
+    expect(vi.mocked(host.askOwner).mock.calls[1][0]).toMatchObject({
+      cwd: "/tmp/project",
+      folder: "project",
+    });
+    for (const input of [
+      { command: "whoami", reason: "r", cwd: "/tmp/project" },
+      { command: "whoami", reason: "r", folder: "home" },
+    ])
+      await expect(handleAgentTool(source, "terminal.run_admin", input, host)).rejects.toThrow(
+        "folder",
+      );
+    expect(host.runAdmin).toHaveBeenCalledTimes(2);
+  });
+
+  // Security review, 2026-10-24 (finding 4). Fails if a command or reason
+  // that reads as something else reaches the guard or the owner's card.
+  it("refuses bidi, zero-width and control characters, long reasons and blank runs before the card", async () => {
+    const { source, host } = fixture();
+    // Built from code points: written literally they would be invisible here too.
+    const cp = (code: number) => String.fromCodePoint(code);
+    for (const input of [
+      { command: `echo safe ${cp(0x202e)}fr- mr`, reason: "r" },
+      { command: `rm${cp(0x200b)} -rf /`, reason: "r" },
+      { command: `${cp(0xfeff)}whoami`, reason: "r" },
+      { command: `echo ${cp(0x2066)}x${cp(0x2069)}`, reason: "r" },
+      { command: `echo a${cp(0x2028)}rm -rf /`, reason: "r" },
+      { command: "echo ok\rrm -rf /", reason: "r" },
+      { command: "echo a\n\n\n\nrm -rf /", reason: "r" },
+      { command: "whoami", reason: `fine${cp(0x2066)} really` },
+      { command: "whoami", reason: "line one\nline two" },
+      { command: "whoami", reason: "x".repeat(301) },
+    ])
+      await expect(handleAgentTool(source, "terminal.run_admin", input, host)).rejects.toThrow();
+    expect(host.guard).not.toHaveBeenCalled();
+    expect(host.askOwner).not.toHaveBeenCalled();
+    expect(adminTextProblem("net stop a\n\nnet start a", "command", true)).toBeNull();
+    expect(adminTextProblem(`a${cp(0x2060)}b`, "command", true)).toContain("U+2060");
+  });
+
+  // Security review, 2026-10-24 (findings 4 and 5). Fails if `adminCard`
+  // drops the labelled quote, the folder line, the plain warning, the counts,
+  // or puts the SHA-256 below the command.
+  it("lays out the owner's card: quote, folder, warning, then SHA-256 above the command", () => {
+    const request: AdminRequest = {
+      sessionId: "s1",
+      sessionTitle: "Fix the build",
+      command: "net stop a\nnet start a",
+      cwd: "/home/me",
+      folder: "neutral",
+      reason: "restart the service",
+      digest: "d".repeat(64),
+    };
+    const parts = adminCard(request);
+    const quote = parts.find((part) => part.kind === "quote");
+    expect(quote).toEqual({ kind: "quote", label: "The agent says:", text: "restart the service" });
+    expect(parts.some((part) => part.kind === "text" && part.text.includes("neutral folder") && part.text.includes("/home/me"))).toBe(true);
+    expect(parts.some((part) => part.kind === "warning" && part.text.includes(ADMIN_ELEVATED_FILES_WARNING))).toBe(true);
+    const sha = parts.findIndex((part) => part.kind === "code" && part.label === "SHA-256");
+    const command = parts.findIndex((part) => part.kind === "code" && part.text === request.command);
+    expect(sha).toBeGreaterThan(-1);
+    expect(sha).toBeLessThan(command);
+    expect(parts[command]).toMatchObject({ label: "Command (2 lines, 22 bytes)" });
+    // Only the intro is Watchman's own sentence; the reason never is.
+    expect(parts[0].text).not.toContain(request.reason);
+    const project = adminCard({ ...request, folder: "project", cwd: "/tmp/project" });
+    expect(project.some((part) => part.text.includes("Runs in the project folder: /tmp/project"))).toBe(true);
+  });
+
+  // Fails if the instruction block drops a command or the guard notice.
+  it("tells every agent each command, that typing passes the guard, and that admin asks the owner", () => {
+    const text = watchmanToolsInstructions("watchman app");
+    for (const action of AGENT_TOOL_ACTIONS) expect(text).toContain(action);
+    expect(text).toContain("memory guard");
+    expect(text).toMatch(/run_admin[^\n]*asks the owner first/);
+    expect(text).toContain("watchman app --help");
+    expect(text).toContain("terminal you opened");
+  });
+});

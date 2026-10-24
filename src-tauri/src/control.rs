@@ -13,6 +13,33 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 
 const APP_TURN_INACTIVE: &str = "Watchman app access is inactive. Use /operator once in this thread to enable it, then call the CLI during an active agent turn. Retrying this request now will not enable access.";
+/// The agent tools (`control_cli.rs` TOOL_ACTIONS) need no /operator, only a
+/// turn of this session that is running now.
+const TOOL_TURN_INACTIVE: &str = "Watchman's terminal and browser work only during an active agent turn of a Watchman session. Retrying this request now will not enable access.";
+/// How long a request waits for the window's answer. Finding 10, 2026-10-24:
+/// an agent tool's answer can take the guard's whole limit plus what follows
+/// it, and a reply cut off sooner reads to the agent as a timeout it retries
+/// while the first call still types or runs. So each waits longer than its
+/// own steps: terminal.open the guard and the shell's start, terminal.send
+/// the guard and the typing pauses, run_admin the guard, the owner's 2
+/// minutes and the 2-minute run. `control_cli.rs` read_timeout waits longer still.
+pub(crate) fn reply_timeout(namespace: &str, action: &str) -> Duration {
+    use crate::agent_tools::{
+        ADMIN_RUN_TIMEOUT, GUARD_TIMEOUT, OWNER_ASK_WAIT, TERMINAL_START_WAIT, TOOL_STEP_MARGIN,
+    };
+    let plain = Duration::from_secs(35);
+    if namespace != "app" {
+        return plain;
+    }
+    match action {
+        "terminal.run_admin" => {
+            GUARD_TIMEOUT + OWNER_ASK_WAIT + ADMIN_RUN_TIMEOUT + TOOL_STEP_MARGIN * 2
+        }
+        "terminal.open" => GUARD_TIMEOUT + TERMINAL_START_WAIT + TOOL_STEP_MARGIN,
+        "terminal.send" => GUARD_TIMEOUT + TOOL_STEP_MARGIN,
+        _ => plain,
+    }
+}
 
 #[derive(Clone)]
 struct Grant {
@@ -158,7 +185,12 @@ struct Event {
     input: Value,
 }
 
-fn request_grant(host: &Inner, namespace: &str, token: &str) -> Result<Grant, String> {
+/// The grant behind `token`, if it may make `action` now. An app action needs
+/// a /operator turn (`app_allowed`); an agent tool (terminal.*, browser.open)
+/// is every Watchman-run agent's (owner Ravi, 2026-10-24), so it needs only an
+/// active turn of the same session in the same window. Orchestration leads and
+/// workers get neither: their checkout is the run's (`control_authorize_turn`).
+fn request_grant(host: &Inner, namespace: &str, token: &str, action: &str) -> Result<Grant, String> {
     let grant = match namespace {
         "control" => host.grants.values().find(|grant| grant.token == token),
         "app" => host.app_grants.values().find(|grant| grant.token == token),
@@ -166,15 +198,20 @@ fn request_grant(host: &Inner, namespace: &str, token: &str) -> Result<Grant, St
     }
     .cloned()
     .ok_or("Connection revoked or unauthorized")?;
-    if namespace == "app"
-        && (host.grants.contains_key(&grant.session)
-            || host.workers.contains_key(&grant.session)
-            || !host
-                .active
-                .get(&grant.session)
-                .is_some_and(|turn| turn.window == grant.window && turn.app_allowed))
-    {
-        return Err(APP_TURN_INACTIVE.into());
+    if namespace == "app" {
+        let tool = crate::control_cli::TOOL_ACTIONS.contains(&action);
+        let orchestrated =
+            host.grants.contains_key(&grant.session) || host.workers.contains_key(&grant.session);
+        let turn = host
+            .active
+            .get(&grant.session)
+            .filter(|turn| turn.window == grant.window);
+        if tool && (orchestrated || turn.is_none()) {
+            return Err(TOOL_TURN_INACTIVE.into());
+        }
+        if !tool && (orchestrated || !turn.is_some_and(|turn| turn.app_allowed)) {
+            return Err(APP_TURN_INACTIVE.into());
+        }
     }
     Ok(grant)
 }
@@ -238,7 +275,7 @@ fn serve(mut stream: TcpStream, app: &AppHandle, inner: &Arc<Mutex<Inner>>) {
         let (tx, rx) = mpsc::channel();
         let grant = {
             let mut host = inner.lock().map_err(|_| "Control service unavailable")?;
-            let grant = request_grant(&host, &request.namespace, &request.token)?;
+            let grant = request_grant(&host, &request.namespace, &request.token, &request.action)?;
             if host.pending.len() >= 24 {
                 return Err("Too many pending control requests".into());
             }
@@ -251,6 +288,7 @@ fn serve(mut stream: TcpStream, app: &AppHandle, inner: &Arc<Mutex<Inner>>) {
             );
             grant
         };
+        let reply_timeout = reply_timeout(&request.namespace, &request.action);
         let event = Event {
             id: id.clone(),
             namespace: request.namespace,
@@ -263,7 +301,7 @@ fn serve(mut stream: TcpStream, app: &AppHandle, inner: &Arc<Mutex<Inner>>) {
         let result = if delivered.is_err() {
             Err("Watchman executor is unavailable".into())
         } else {
-            rx.recv_timeout(Duration::from_secs(35))
+            rx.recv_timeout(reply_timeout)
                 .map_err(|_| "Control request timed out. Retry with the same request ID.".into())
         };
         if let Ok(mut host) = inner.lock() {
@@ -272,7 +310,7 @@ fn serve(mut stream: TcpStream, app: &AppHandle, inner: &Arc<Mutex<Inner>>) {
         result
     })();
     let response = result.unwrap_or_else(|error| {
-        if error == APP_TURN_INACTIVE {
+        if error == APP_TURN_INACTIVE || error == TOOL_TURN_INACTIVE {
             json!({"ok": false, "error": error, "retryable": false})
         } else {
             json!({"ok": false, "error": error})
@@ -678,7 +716,7 @@ mod tests {
             },
         );
         assert!(matches!(
-            request_grant(&inner, "app", "app-token"),
+            request_grant(&inner, "app", "app-token", "sessions.list"),
             Err(error) if error == APP_TURN_INACTIVE
         ));
         inner.active.insert(
@@ -689,12 +727,50 @@ mod tests {
                 app_allowed: true,
             },
         );
-        assert!(request_grant(&inner, "app", "app-token").is_ok());
-        assert!(request_grant(&inner, "control", "app-token").is_err());
+        assert!(request_grant(&inner, "app", "app-token", "sessions.list").is_ok());
+        assert!(request_grant(&inner, "control", "app-token", "list").is_err());
         inner.active.get_mut("ordinary").unwrap().app_allowed = false;
-        assert!(request_grant(&inner, "app", "app-token").is_err());
+        assert!(request_grant(&inner, "app", "app-token", "sessions.list").is_err());
         inner.active.remove("ordinary");
-        assert!(request_grant(&inner, "app", "app-token").is_err());
+        assert!(request_grant(&inner, "app", "app-token", "sessions.list").is_err());
+    }
+    /// Owner Ravi, 2026-10-24: the terminal and browser are every agent's, so
+    /// they need an active turn but no /operator; the 13 app actions still do.
+    /// Fails if `request_grant` stops telling tool actions apart.
+    #[test]
+    fn agent_tools_need_an_active_turn_but_not_operator() {
+        let mut inner = Inner::default();
+        assert!(inner.prepare_app_grant("ordinary", "main", "/repo"));
+        let token = inner.app_grants["ordinary"].token.clone();
+        // No turn running: nothing, tools included.
+        assert!(matches!(
+            request_grant(&inner, "app", &token, "terminal.send"),
+            Err(error) if error == TOOL_TURN_INACTIVE
+        ));
+        inner.active.insert(
+            "ordinary".into(),
+            ActiveTurn {
+                window: "main".into(),
+                cwd: "/repo".into(),
+                app_allowed: false,
+            },
+        );
+        for action in crate::control_cli::TOOL_ACTIONS {
+            assert!(request_grant(&inner, "app", &token, action).is_ok(), "{action}");
+        }
+        for action in ["sessions.start", "notes.write", "models.list"] {
+            assert!(matches!(
+                request_grant(&inner, "app", &token, action),
+                Err(error) if error == APP_TURN_INACTIVE
+            ));
+        }
+        // A turn in another window is not this one.
+        inner.active.get_mut("ordinary").unwrap().window = "other".into();
+        assert!(request_grant(&inner, "app", &token, "browser.open").is_err());
+        // An orchestration's agents keep to the run's controls.
+        inner.active.get_mut("ordinary").unwrap().window = "main".into();
+        inner.workers.insert("ordinary".into(), "lead".into());
+        assert!(request_grant(&inner, "app", &token, "terminal.open").is_err());
     }
     #[test]
     fn app_token_survives_normal_turns_but_only_works_when_opted_in() {
@@ -709,7 +785,7 @@ mod tests {
                 app_allowed: false,
             },
         );
-        assert!(request_grant(&inner, "app", &token).is_err());
+        assert!(request_grant(&inner, "app", &token, "sessions.list").is_err());
         assert!(inner.prepare_app_grant("ordinary", "main", "/repo"));
         assert_eq!(inner.app_grants["ordinary"].token, token);
         inner.grants.insert(
@@ -723,14 +799,14 @@ mod tests {
         );
         assert!(!inner.prepare_app_grant("ordinary", "main", "/repo"));
         inner.active.get_mut("ordinary").unwrap().app_allowed = true;
-        assert!(request_grant(&inner, "app", &token).is_err());
+        assert!(request_grant(&inner, "app", &token, "sessions.list").is_err());
         inner.grants.remove("ordinary");
         assert!(inner.prepare_app_grant("ordinary", "main", "/repo"));
         assert_eq!(inner.app_grants["ordinary"].token, token);
         inner.active.get_mut("ordinary").unwrap().app_allowed = true;
-        assert!(request_grant(&inner, "app", &token).is_ok());
+        assert!(request_grant(&inner, "app", &token, "sessions.list").is_ok());
         inner.active.remove("ordinary");
-        assert!(request_grant(&inner, "app", &token).is_err());
+        assert!(request_grant(&inner, "app", &token, "sessions.list").is_err());
     }
     #[cfg(not(windows))]
     #[test]

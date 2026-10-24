@@ -77,6 +77,13 @@ export type FilePaneTab = {
   terminal?: boolean;
   /** A terminal agent's catalog id (terminal_agents.rs): the tab runs that CLI. */
   terminalAgent?: string;
+  /**
+   * The Watchman session whose agent opened this terminal (`agentTools.ts`
+   * terminal.open). Saved with the tab, so after a restart the agent still
+   * reaches only its own terminals; absent means the owner's (security
+   * review, 2026-10-24).
+   */
+  openedBy?: string;
   /** Foreground command when it isn't the shell. Live only — not persisted. */
   foreground?: string;
   /** Temporary tab: the next preview open in its pane replaces it. */

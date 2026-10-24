@@ -11,7 +11,8 @@
 //! Called from the window: `pet_gallery`, `pet_install`, `pets_installed` and
 //! `pet_remove` (`src/features/terminal/arcade/petGallery.ts`, shown by
 //! `src/features/settings/ui/PetPicker.tsx`). The sheets are read back through
-//! the asset protocol (`$APPDATA/pets/**` in tauri.conf.json).
+//! the asset protocol (`$APPDATA/pets/*/spritesheet.webp` in tauri.conf.json:
+//! the sheet alone, not `pet.json` or a `.part` file; 2026-10-24).
 
 use std::io::Read;
 use std::path::{Path, PathBuf};

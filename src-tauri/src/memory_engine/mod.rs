@@ -183,6 +183,52 @@ pub fn bundled_engine(cfg: &EngineConfig) -> Option<PathBuf> {
     path.is_file().then_some(path)
 }
 
+/// Whether the engine answers its health check now. Asked by `agent_tools.rs`
+/// `agent_guard` before it runs the guard: an engine that is down refuses
+/// the agent's command (owner Ravi, 2026-10-24: fail closed).
+pub(crate) fn engine_answering() -> bool {
+    let cfg = settings();
+    healthy(
+        &format!("{}{}", cfg.origin(), cfg.health_path),
+        Duration::from_millis(cfg.timeouts.health_ms),
+        &cfg.binary,
+        crate::runtime::engine::engine_key(),
+    )
+}
+
+/// The engine executable whose `hook pre-tool` is the guard
+/// (`agent_tools.rs`): the one shipped beside Watchman. Only a debug build
+/// (which ships none) may fall back to one on `PATH`.
+pub(crate) fn engine_cli() -> Option<PathBuf> {
+    let cfg = settings();
+    engine_cli_from(bundled_engine(cfg), cfg!(debug_assertions), || {
+        let name = cfg.file_name();
+        std::env::split_paths(&std::env::var_os("PATH")?)
+            .map(|dir| dir.join(&name))
+            .find(|path| path.is_file())
+    })
+}
+
+/// Security review, 2026-10-24: the guard decides what an agent may type, so
+/// a release build never takes it from `PATH`, where any folder earlier in the
+/// list could plant an "engine" that allows everything. Only a debug build
+/// may, and it says so on stderr.
+fn engine_cli_from(
+    bundled: Option<PathBuf>,
+    allow_path: bool,
+    on_path: impl FnOnce() -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    if bundled.is_some() || !allow_path {
+        return bundled;
+    }
+    let found = on_path()?;
+    eprintln!(
+        "warning: debug build using the memory engine on PATH as the agent guard: {}",
+        found.display()
+    );
+    Some(found)
+}
+
 /// Where `engine` is and its SHA-256.
 pub fn stamp_of(engine: &Path) -> Result<Stamp, String> {
     let mut file = std::fs::File::open(engine).map_err(|e| format!("{}: {e}", engine.display()))?;
@@ -449,6 +495,18 @@ impl Ops for SystemOps<'_> {
 mod tests {
     use super::*;
     use std::net::TcpListener;
+
+    /// Security review, 2026-10-24. Fails if a release build (allow_path
+    /// false) ever takes the guard from PATH, or if the bundled one loses.
+    #[test]
+    fn a_release_build_takes_the_guard_only_from_the_bundle() {
+        let bundled = PathBuf::from("/app/engine");
+        let planted = || Some(PathBuf::from("/tmp/evil/engine"));
+        assert_eq!(engine_cli_from(None, false, planted), None);
+        assert_eq!(engine_cli_from(Some(bundled.clone()), false, planted), Some(bundled.clone()));
+        assert_eq!(engine_cli_from(Some(bundled.clone()), true, planted), Some(bundled));
+        assert_eq!(engine_cli_from(None, true, planted), Some(PathBuf::from("/tmp/evil/engine")));
+    }
 
     /// An engine answering one health check, handing back what it was asked.
     fn engine(status: &str) -> (String, std::thread::JoinHandle<String>) {

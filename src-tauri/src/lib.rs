@@ -1,6 +1,7 @@
 use tauri::Manager;
 
 mod account_identity;
+mod agent_tools;
 mod agents_live;
 mod autostart;
 mod automations;
@@ -411,6 +412,10 @@ pub fn run() {
             control::control_authorize_turn,
             control::control_turn_finished,
             control::app_cli_path,
+            agent_tools::agent_guard,
+            agent_tools::agent_run_admin,
+            agent_tools::agent_command_digest,
+            agent_tools::agent_resolve_cwd,
             default_cwd,
             home_dir,
             notifications::notification_permission,
@@ -630,6 +635,7 @@ pub fn run() {
             pty::pty_write,
             pty::pty_resize,
             pty::pty_status,
+            pty::pty_shell_state,
             pty::pty_kill,
             pty::pty_kill_all,
             runtime::phone_access::phone_access_status,
