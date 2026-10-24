@@ -1035,6 +1035,19 @@ describe("applyHarnessEvent context", () => {
     expect(session.context).toEqual({ used: 12_000, window: 400_000 });
   });
 
+  it("stamps each usage reading as the cache's last use, and nothing else", () => {
+    let session = newSession("claude", "/repo");
+    const before = Date.now();
+    session = applyHarnessEvent(session, { type: "context", used: 12_000 });
+    expect(session.cacheUsedAt).toBeGreaterThanOrEqual(before);
+    expect(session.cacheUsedAt).toBeLessThanOrEqual(Date.now());
+    const stamped = session.cacheUsedAt;
+    // A window alone, or a reset, is not a request.
+    session = applyHarnessEvent(session, { type: "context", window: 400_000 });
+    session = applyHarnessEvent(session, { type: "context", reset: true });
+    expect(session.cacheUsedAt).toBe(stamped);
+  });
+
   it("leaves blocks alone", () => {
     const session = applyHarnessEvent(newSession("codex", "/repo"), {
       type: "context",

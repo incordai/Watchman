@@ -310,6 +310,43 @@ describe("reading the announcement", () => {
     expect(readSessionChange(null)).toEqual({ sessionId: null, cwd: null, resync: true });
   });
 
+  it("reads the running turns' tails after a resync's re-read, and only on a resync", async () => {
+    const calls: string[] = [];
+    let announce: ((payload: unknown) => void) | null = null;
+    let finishOpen: () => void = () => undefined;
+    const stop = watchDesktopSessions(
+      {
+        refreshList: async () => undefined,
+        refreshProjects: async () => undefined,
+        refreshOpen: (sessionId) =>
+          new Promise<void>((resolve) => {
+            calls.push(`open:${sessionId}`);
+            finishOpen = resolve;
+          }),
+        refreshStreams: async () => {
+          calls.push("streams");
+        },
+      },
+      async (handler) => {
+        announce = handler;
+        return () => undefined;
+      },
+    );
+    await vi.waitFor(() => expect(announce).not.toBeNull());
+    // An ordinary change re-reads the session and nothing else.
+    announce!({ sessionId: "a", cwd: PROJECT });
+    await vi.waitFor(() => expect(calls).toEqual(["open:a"]));
+    finishOpen();
+    // A resync: the tails come only once the re-read, which replaces the copy, is done.
+    announce!({ resync: true });
+    await vi.waitFor(() => expect(calls).toEqual(["open:a", "open:null"]));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(calls).not.toContain("streams");
+    finishOpen();
+    await vi.waitFor(() => expect(calls).toEqual(["open:a", "open:null", "streams"]));
+    stop();
+  });
+
   it("runs a burst of re-reads as one more after the one running, never two at once", async () => {
     const run = keyedCoalescer();
     let running = 0;

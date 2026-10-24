@@ -140,6 +140,9 @@ export function applyHarnessEvent(
     case "context":
       return {
         ...session,
+        // A usage reading comes from a request the agent just sent, which
+        // renewed its prompt cache (`cacheGuard.ts`), busy or not.
+        ...(event.used !== undefined && !event.reset ? { cacheUsedAt: Date.now() } : {}),
         // A boundary carries no level, so take any window it reports and mark
         // the held level stale rather than publish a number nobody sent. A reset
         // drops the window instead: the model changed.

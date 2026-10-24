@@ -39,4 +39,10 @@ describe("a running turn, streamed to the phone", () => {
     expect(readStreamed({ blocks: [] })).toBeNull();
     expect(readStreamed(null)).toBeNull();
   });
+
+  it("carries the desktop's last request time for the phone's cache circle, when it is one", () => {
+    expect(readStreamed({ sessionId: "s", blocks: [], cacheUsedAt: 1_700 })?.cacheUsedAt).toBe(1_700);
+    expect(readStreamed({ sessionId: "s", blocks: [], cacheUsedAt: "soon" })).toEqual({ sessionId: "s", blocks: [] });
+    expect(readStreamed({ sessionId: "s", blocks: [] })).toEqual({ sessionId: "s", blocks: [] });
+  });
 });

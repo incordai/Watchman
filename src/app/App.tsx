@@ -100,7 +100,7 @@ import {
   usePublishLiveSessions,
   withDesktopLive,
 } from "./mobile/liveSessions";
-import { mergeStreamed, useReceiveStream, useStreamTurns } from "./mobile/sessionStream";
+import { mergeStreamed, readStreamed, useReceiveStream, useStreamTurns, type StreamedTurn } from "./mobile/sessionStream";
 import {
   isAgentDeath,
   MAX_RESUMES,
@@ -2265,6 +2265,25 @@ function Workspace({
     void refreshHistory(sidebarCwd);
   }, [sidebarCwd, refreshHistory]);
 
+  // A running turn's newest blocks, merged into the session the phone has open
+  // and marked saved so they are never sent back (`mobile/sessionStream.ts`):
+  // from each live event, and from the tails read after a resync.
+  const applyStreamedTurn = useCallback(({ sessionId, blocks, cacheUsedAt }: StreamedTurn) => {
+    const current = sessionsRef.current.find((s) => s.id === sessionId);
+    if (!current) return;
+    const merged = mergeStreamed(current, blocks);
+    // The desktop's last request time, so the cache circle reads the same here.
+    const next =
+      cacheUsedAt !== undefined && cacheUsedAt > (merged.cacheUsedAt ?? -Infinity) ? { ...merged, cacheUsedAt } : merged;
+    if (next === current) return;
+    if (lastPersisted.current.get(sessionId) === persistFingerprint(current)) {
+      lastPersisted.current.set(sessionId, persistFingerprint(next));
+    }
+    const updated = sessionsRef.current.map((s) => (s.id === sessionId ? next : s));
+    sessionsRef.current = updated;
+    setSessions(updated);
+  }, []);
+
   // A browser on the bridge (the phone app) follows the desktop's sessions as
   // they change there: the list on screen, the desktop's projects, and the
   // sessions open here (`mobile/desktopSessions.ts`). The desktop window keeps
@@ -2338,8 +2357,15 @@ function Workspace({
         loadedSessionCache.current.clear();
         await Promise.all(sessionsRef.current.map((s) => refreshOpen(s.id)));
       },
+      refreshStreams: async () => {
+        const tails = await invoke<unknown>("session_stream_tails");
+        for (const raw of Array.isArray(tails) ? tails : []) {
+          const turn = readStreamed(raw);
+          if (turn) applyStreamedTurn(turn);
+        }
+      },
     });
-  }, [refreshHistory, loadDesktopFolders]);
+  }, [refreshHistory, loadDesktopFolders, applyStreamedTurn]);
 
   // The window reports its running turns; the phone draws them as running
   // (`mobile/liveSessions.ts`). Only the panes get the shown copy: the state the
@@ -2350,18 +2376,7 @@ function Workspace({
   // streams its newest blocks, the phone merges them into the session it has
   // open, marked saved so they are never sent back.
   useStreamTurns(sessions, !isWebClient());
-  useReceiveStream(isWebClient(), ({ sessionId, blocks }) => {
-    const current = sessionsRef.current.find((s) => s.id === sessionId);
-    if (!current) return;
-    const next = mergeStreamed(current, blocks);
-    if (next === current) return;
-    if (lastPersisted.current.get(sessionId) === persistFingerprint(current)) {
-      lastPersisted.current.set(sessionId, persistFingerprint(next));
-    }
-    const updated = sessionsRef.current.map((s) => (s.id === sessionId ? next : s));
-    sessionsRef.current = updated;
-    setSessions(updated);
-  });
+  useReceiveStream(isWebClient(), applyStreamedTurn);
   const paneSessions = useMemo(
     () => withDesktopLive(sessions, desktopLive),
     [sessions, desktopLive],

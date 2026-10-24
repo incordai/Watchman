@@ -282,6 +282,9 @@ export const ROUTES: Record<string, Route> = {
   // The window has no such command: it knows its own running turns. The phone
   // asks which sessions the desktop is running (`app/mobile/liveSessions.ts`).
   sessions_live: { method: "sessions.live" },
+  // Each running turn's newest blocks as last streamed, for a phone that
+  // rejoins in a quiet stretch (`app/mobile/desktopSessions.ts` refreshStreams).
+  session_stream_tails: { method: "sessions.streamTails" },
   automation_runs_list: { method: "automations.runs", params: pick("automationId") },
   provider_keys_status: { method: "providers.keysStatus", params: pick("provider") },
   provider_account_identity: {

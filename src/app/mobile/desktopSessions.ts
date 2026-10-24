@@ -78,6 +78,13 @@ export interface DesktopSessionReaders {
   refreshProjects(cwd: string | null): Promise<void>;
   /** One session the phone has open, or every one for null. */
   refreshOpen(sessionId: string | null): Promise<void>;
+  /**
+   * After a resync's re-read: each running turn's newest blocks as the desktop
+   * last streamed them. The saved copy has none of a running turn, and the
+   * desktop streams only on a change, so without this a reconnect in a quiet
+   * stretch showed nothing of the turn until its next step.
+   */
+  refreshStreams?(): Promise<void>;
 }
 
 /** How the page hears the announcement: Tauri's `listen`, carried by the bridge. */
@@ -103,7 +110,13 @@ export function watchDesktopSessions(
     // Archiving, pinning or deleting a session never adds a project.
     if (change.resync || change.cwd) run(`projects:${cwd ?? ""}`, () => readers.refreshProjects(cwd));
     const sessionId = change.resync ? null : change.sessionId;
-    if (change.resync || sessionId) run(`open:${sessionId ?? ""}`, () => readers.refreshOpen(sessionId));
+    if (change.resync || sessionId) {
+      run(`open:${sessionId ?? ""}`, async () => {
+        await readers.refreshOpen(sessionId);
+        // After the re-read, which would replace what came first.
+        if (change.resync) await readers.refreshStreams?.();
+      });
+    }
   }).then(
     (stop) => {
       if (stopped) stop();

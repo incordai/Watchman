@@ -676,16 +676,21 @@ mod tests {
         let (subscription, rx) = hub.subscribe(vec!["sessions".into()]).unwrap();
         let blocks = serde_json::json!([{ "id": "b9", "role": "assistant", "text": "working on it" }]);
 
-        crate::sessions_live::session_stream_push(app.handle().clone(), "desk-1".into(), blocks.clone()).unwrap();
+        crate::sessions_live::session_stream_push(app.handle().clone(), "desk-1".into(), blocks.clone(), Some(1_700.0))
+            .unwrap();
 
         let event = rx
             .recv_timeout(std::time::Duration::from_secs(5))
             .expect("the running turn reaches a phone subscribed to sessions");
         assert_eq!(event["subscription"], subscription.as_str());
         assert_eq!(event["event"], crate::sessions_live::STREAM);
-        assert_eq!(event["payload"], serde_json::json!({ "sessionId": "desk-1", "blocks": blocks }));
+        // With the agent's last request time, for the phone's cache circle.
+        assert_eq!(
+            event["payload"],
+            serde_json::json!({ "sessionId": "desk-1", "blocks": blocks, "cacheUsedAt": 1_700.0 })
+        );
         assert!(
-            crate::sessions_live::session_stream_push(app.handle().clone(), "../x".into(), blocks).is_err(),
+            crate::sessions_live::session_stream_push(app.handle().clone(), "../x".into(), blocks, None).is_err(),
             "a bad session id is refused"
         );
     }

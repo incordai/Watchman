@@ -25,7 +25,8 @@ const STREAM_TEXT_CHARS = 16_000;
 const STREAM_MAX_BYTES = 192 * 1024;
 const STREAM_EVERY_MS = 500;
 
-export type StreamedTurn = { sessionId: string; blocks: Block[] };
+/** `cacheUsedAt`: the agent's last request (`Session.cacheUsedAt`), so the phone's cache circle reads what the desktop's does. */
+export type StreamedTurn = { sessionId: string; blocks: Block[]; cacheUsedAt?: number };
 
 /** The newest blocks of `session` to stream: few, each text cut, the whole bounded. */
 export function streamTail(session: Pick<Session, "blocks">): Block[] {
@@ -65,7 +66,8 @@ export function readStreamed(payload: unknown): StreamedTurn | null {
   const blocks = value.blocks.filter(
     (b): b is Block => !!b && typeof b === "object" && typeof (b as Block).id === "string" && typeof (b as Block).role === "string",
   );
-  return { sessionId: value.sessionId, blocks };
+  const cacheUsedAt = typeof value.cacheUsedAt === "number" && Number.isFinite(value.cacheUsedAt) ? value.cacheUsedAt : undefined;
+  return { sessionId: value.sessionId, blocks, ...(cacheUsedAt !== undefined ? { cacheUsedAt } : {}) };
 }
 
 /** The desktop window: streams each running session's newest blocks as they change. */
@@ -90,7 +92,7 @@ export function useStreamTurns(sessions: readonly Session[], enabled: boolean): 
           sent.current.set(now.id, key);
           // Through Rust (`sessions_live.rs` session_stream_push): an event
           // the window emits itself never reached the phone.
-          void invoke("session_stream_push", { sessionId: now.id, blocks }).catch(() => {
+          void invoke("session_stream_push", { sessionId: now.id, blocks, cacheUsedAt: now.cacheUsedAt ?? null }).catch(() => {
             sent.current.delete(now.id);
           });
         }, STREAM_EVERY_MS),

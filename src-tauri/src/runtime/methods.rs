@@ -38,6 +38,11 @@ pub fn all() -> Vec<Method> {
             sessions_live,
         ),
         method(
+            "sessions.streamTails",
+            "Each running session's newest blocks, as last streamed: [{sessionId, blocks}].",
+            sessions_stream_tails,
+        ),
+        method(
             "sessions.listLinked",
             "Sessions linked to an issue or pull request, in every project.",
             sessions_list_linked,
@@ -226,6 +231,12 @@ struct SessionId {
 /// `sessions_live.rs` current: what the window last reported running.
 fn sessions_live(_: &dyn Host, _: NoParams) -> Result<Vec<String>, RpcError> {
     Ok(crate::sessions_live::current())
+}
+
+/// `sessions_live.rs` tails: read by a phone that rejoins mid-turn
+/// (`src/app/mobile/desktopSessions.ts` refreshStreams).
+fn sessions_stream_tails(_: &dyn Host, _: NoParams) -> Result<Vec<serde_json::Value>, RpcError> {
+    Ok(crate::sessions_live::tails())
 }
 
 fn sessions_get(host: &dyn Host, params: SessionId) -> Result<SessionRecord, RpcError> {

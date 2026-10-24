@@ -35,38 +35,56 @@ export type CacheState = {
   contextTokens: number;
 };
 
-/** Where `session`'s cache stands at `now`, or null when it cannot be known. */
-export function cacheState(session: Session, now: number): CacheState | null {
-  if (session.busy) return null;
+/**
+ * The cache's lifetime and when it was last renewed, busy or not: the latest of
+ * the agent's last request (`session.cacheUsedAt`), the running turn's start
+ * (its first request) and the last finished turn's end. Null when the agent
+ * reported no lifetime or nothing says when it was used.
+ */
+function cacheTimes(session: Session): { ttlMs: number; lastUsedAt: number } | null {
   let ttlMs: number | undefined;
-  let lastUsedAt: number | undefined;
-  for (let i = session.blocks.length - 1; i >= 0 && (ttlMs == null || lastUsedAt == null); i -= 1) {
+  let finishedAt: number | undefined;
+  let runningSince: number | undefined;
+  for (let i = session.blocks.length - 1; i >= 0 && (ttlMs == null || finishedAt == null); i -= 1) {
     const block = session.blocks[i]!;
     if (block.role !== "user") continue;
-    if (lastUsedAt == null && block.startedAt != null && block.durationMs != null) {
-      lastUsedAt = block.startedAt + block.durationMs;
+    if (finishedAt == null && block.startedAt != null) {
+      if (block.durationMs != null) finishedAt = block.startedAt + block.durationMs;
+      else if (session.busy && runningSince == null) runningSince = block.startedAt;
     }
     if (ttlMs == null && block.turnMetrics?.cacheTtlMs) ttlMs = block.turnMetrics.cacheTtlMs;
   }
-  const contextTokens = session.context?.used ?? 0;
-  if (ttlMs == null || lastUsedAt == null || contextTokens <= 0) return null;
-  const expiresAt = lastUsedAt + ttlMs;
-  return { ttlMs, lastUsedAt, expiresAt, expired: now >= expiresAt, contextTokens };
+  const lastUsedAt = Math.max(session.cacheUsedAt ?? -Infinity, runningSince ?? -Infinity, finishedAt ?? -Infinity);
+  if (ttlMs == null || !Number.isFinite(lastUsedAt)) return null;
+  return { ttlMs, lastUsedAt };
 }
 
-/** The cache's state in a few words, always shown when known (the owner, 2026-10-23: "where is the cache warm/cold"). */
+/**
+ * Where an idle `session`'s cache stands at `now`, or null when it cannot be
+ * known. Null while a turn runs: what reads this (the warning before a send,
+ * the compaction ahead of expiry) must never act on a running turn.
+ */
+export function cacheState(session: Session, now: number): CacheState | null {
+  if (session.busy) return null;
+  const times = cacheTimes(session);
+  const contextTokens = session.context?.used ?? 0;
+  if (!times || contextTokens <= 0) return null;
+  const expiresAt = times.lastUsedAt + times.ttlMs;
+  return { ...times, expiresAt, expired: now >= expiresAt, contextTokens };
+}
+
+/**
+ * The cache's state in a few words, always shown when known (the owner,
+ * 2026-10-23: "where is the cache warm/cold"). From the last request, running
+ * or not (the owner: "its job is to save money, not to care if the agent is
+ * running"): a turn waiting an hour on a build lets its cache go cold.
+ */
 export function cacheLabel(session: Session, now: number): string | null {
-  // A running turn is using the cache, so it is warm. Measured 2026-10-23: the
-  // one session with a reported lifetime was running nearly all the time, and
-  // the label, hidden while busy, never showed.
-  if (session.busy) {
-    const reported = session.blocks.some((block) => block.role === "user" && block.turnMetrics?.cacheTtlMs);
-    return reported ? "Cache warm · in use" : null;
-  }
-  const state = cacheState(session, now);
-  if (!state) return null;
-  if (state.expired) return "Cache cold";
-  const minutes = Math.max(1, Math.ceil((state.expiresAt - now) / 60_000));
+  const times = cacheTimes(session);
+  if (!times) return null;
+  const expiresAt = times.lastUsedAt + times.ttlMs;
+  if (now >= expiresAt) return "Cache cold";
+  const minutes = Math.max(1, Math.ceil((expiresAt - now) / 60_000));
   return `Cache warm · ${minutes} min left`;
 }
 

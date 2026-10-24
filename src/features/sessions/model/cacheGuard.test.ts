@@ -53,9 +53,26 @@ describe("the cache's state is always shown when known", () => {
     expect(cacheLabel(session(HOUR, 1000), 1000 + 18 * 60_000)).toBe("Cache warm · 42 min left");
     expect(cacheLabel(session(HOUR, 1000), 1000 + HOUR)).toBe("Cache cold");
     expect(cacheLabel(session(undefined, 1000), 1000)).toBeNull();
-    // While a turn runs it uses the cache: shown as warm, not hidden.
-    expect(cacheLabel(session(HOUR, 1000, { busy: true }), 1000 + 2 * HOUR)).toBe("Cache warm · in use");
+    // Running or not, it is the last REQUEST that renews the cache (the owner,
+    // 2026-10-23: "its job is to save money, not to care if the agent is running").
+    const t = 10 * HOUR;
+    expect(cacheLabel(session(HOUR, 1000, { busy: true, cacheUsedAt: t - 10 * 60_000 }), t)).toBe("Cache warm · 50 min left");
+    // A turn waiting on one long tool call sends nothing, and its cache goes cold.
+    expect(cacheLabel(session(HOUR, 1000, { busy: true, cacheUsedAt: t - 61 * 60_000 }), t)).toBe("Cache cold");
+    expect(cacheLabel(session(HOUR, 1000, { busy: true }), 1000 + 2 * HOUR)).toBe("Cache cold");
+    // A turn running with no reading yet: its start was its first request.
+    const running = session(HOUR, 1000, {
+      busy: true,
+      blocks: [
+        { id: "u0", role: "user", text: "old", startedAt: 0, durationMs: 1000, turnMetrics: { cacheTtlMs: HOUR } },
+        { id: "a0", role: "assistant", text: "ok" },
+        { id: "u1", role: "user", text: "now", startedAt: t - 5 * 60_000 },
+      ],
+    } as Partial<Session>);
+    expect(cacheLabel(running, t)).toBe("Cache warm · 55 min left");
     expect(cacheLabel(session(undefined, 1000, { busy: true }), 1000)).toBeNull();
+    // What acts on the state (the warning, the compaction) never sees a running turn.
+    expect(coldSend(session(HOUR, 60_000, { busy: true, cacheUsedAt: 0 }), 3 * HOUR)).toBeNull();
     // The composer's circle (the owner, 2026-10-23): red warm, blue cold, the words in its tooltip.
     expect(cacheDot(session(HOUR, 1000), 1000 + 18 * 60_000)).toEqual({ warm: true, label: "Cache warm · 42 min left" });
     expect(cacheDot(session(HOUR, 1000), 1000 + HOUR)).toEqual({ warm: false, label: "Cache cold" });
