@@ -173,7 +173,7 @@ import { SidebarUpdateFooter } from "./SidebarUpdate";
 import { SourceControl } from "../../features/source-control/ui/SourceControl";
 import { GithubStarPrompt } from "./GithubStarPrompt";
 import type { SpaceSelection } from "../../features/spaces/model/spaces";
-import { PhoneRailMenus } from "../mobile/PhoneRailMenus";
+import { LivePhoneRailMenus, PhoneRailMenus } from "../mobile/PhoneRailMenus";
 
 const MIN_WIDTH = 260;
 const MAX_WIDTH = 560;
@@ -2272,7 +2272,7 @@ function SidebarProjectPicker({
         />
       ) : null}
     </div>
-    {phoneMenus ? <PhoneRailMenus project={picker} {...phoneMenus} /> : null}
+    {phoneMenus ? <LivePhoneRailMenus project={picker} {...phoneMenus} /> : null}
     </>
   );
 }

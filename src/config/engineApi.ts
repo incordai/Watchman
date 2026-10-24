@@ -253,6 +253,13 @@ export const ENGINE_API = {
       `/v1/owner/wait?token=${enc(token)}&timeout_secs=${timeoutSecs}`,
     /** Server-sent events; an open stream counts as a watching console. */
     stream: "/v1/owner/stream",
+    /**
+     * Agents running in a terminal on this machine, live (engine `agent_live.rs`):
+     * GET → `{sessions: [{session, cwd, last_ms, items: [{at_ms, session, cwd,
+     * kind: "prompt"|"tool"|"reply", text}]}]}`, the most recently active first.
+     * Each new item is the stream's `agent_live` event.
+     */
+    terminalAgents: "/v1/agents/live",
     proxy: "/v1/owner/proxy",
     /**
      * The team's chat ("crew" in the engine, owner_feed.rs get/post_owner_team):
