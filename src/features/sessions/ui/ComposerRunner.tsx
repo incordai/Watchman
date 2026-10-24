@@ -508,8 +508,17 @@ export function ComposerRunner({
         startGame();
       }
     };
+    // Text going into the chat box ends the game, as a typed letter does on a
+    // desktop (`onKey`). A phone's keyboard reports its keys as "Unidentified",
+    // so there the game went on while the owner typed (2026-10-24); the box's
+    // own input event is what every keyboard sends.
+    const onInput = (event: Event) => {
+      const box = boxRef.current;
+      if (game && box && event.target instanceof Node && box.contains(event.target)) stopGame();
+    };
     tap.addEventListener("pointerdown", onTap);
     window.addEventListener("keydown", onKey, true);
+    window.addEventListener("input", onInput, true);
     setPlaying(false);
 
     /** One frame of the game: Kai stands at his spot and the bugs come to him. */
@@ -829,6 +838,7 @@ export function ComposerRunner({
       cancelAnimationFrame(raf);
       tap.removeEventListener("pointerdown", onTap);
       window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("input", onInput, true);
       liveRunners.splice(liveRunners.indexOf(layer), 1);
       stopGame();
       clearCoins();

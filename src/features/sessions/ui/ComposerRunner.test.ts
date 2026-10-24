@@ -380,6 +380,18 @@ it("starts from a tap on the mascot on a touch screen, and a tap jumps", () => {
     tapOn(tap);
     frames(8);
     expect(feet()).toBeLessThan(ground - 20);
+
+    // Typing a message ends the game here too, though a phone keyboard's keys
+    // read "Unidentified": the box's input event does it (the owner, 2026-10-24).
+    const textbox = document.createElement("textarea");
+    box.append(textbox);
+    act(() => void textbox.dispatchEvent(new KeyboardEvent("keydown", { key: "Unidentified", bubbles: true })));
+    frames(1);
+    expect(layer.dataset.playing).toBe("true");
+    textbox.value = "h";
+    act(() => void textbox.dispatchEvent(new Event("input", { bubbles: true })));
+    frames(1);
+    expect(layer.dataset.playing).toBe("false");
   } finally {
     act(() => root.unmount());
     host.remove();
