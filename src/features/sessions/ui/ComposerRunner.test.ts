@@ -61,6 +61,37 @@ it("keeps animating through transcript changes without measuring layout each fra
   }
 });
 
+it("lives inside the app root, so the app's menus and drawers layer over it", () => {
+  // #root is a stacking context (position: fixed); on <body> the runner's
+  // z-40 drew over the phone's sidebar menu (the owner, 2026-10-24).
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  vi.stubGlobal("requestAnimationFrame", () => 1);
+  vi.stubGlobal("cancelAnimationFrame", () => {});
+  const app = document.createElement("div");
+  app.id = "root";
+  document.body.append(app);
+  const drawer = document.createElement("aside");
+  drawer.className = "phone-drawer";
+  app.append(drawer);
+  const box = document.createElement("div");
+  box.dataset.composer = "";
+  app.append(box);
+  const host = document.createElement("div");
+  app.append(host);
+  const root = createRoot(host);
+  try {
+    act(() => root.render(createElement(ComposerRunner, { boxRef: { current: box }, busy: true, onExited: vi.fn() })));
+    const layer = document.querySelector<HTMLElement>("[data-composer-runner]");
+    expect(layer).not.toBeNull();
+    expect(layer!.parentElement).toBe(app);
+    expect(layer!.parentElement).toBe(drawer.parentElement);
+  } finally {
+    act(() => root.unmount());
+    app.remove();
+  }
+});
+
 it("turns into a jump game from Space or a tap on the mascot, and back again", () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("matchMedia", () => ({ matches: false }));

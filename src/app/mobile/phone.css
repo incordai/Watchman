@@ -24,6 +24,14 @@ html.is-phone #root {
     inset 0 1px 0 color-mix(in srgb, var(--color-content) 14%, transparent);
 }
 
+/* The composer's runner (Kai, `ComposerRunner.tsx`, in #root beside these)
+   under every phone layer from the footer up (30): it only runs the
+   composer's top edge, and at its desktop 40 it tied with .phone-scrim and
+   drew over open menus (the owner, 2026-10-24). */
+html.is-phone [data-composer-runner] {
+  z-index: 20;
+}
+
 /* The footer menu: the bottom of the app's column, home indicator inside it. */
 .phone-footer {
   position: relative;

@@ -841,6 +841,7 @@ export function ComposerRunner({
   return createPortal(
     <div
       ref={layerRef}
+      data-composer-runner=""
       className="pointer-events-none fixed inset-0 z-40 overflow-visible"
       style={{ display: "none" }}
     >
@@ -879,6 +880,17 @@ export function ComposerRunner({
       </div>
       <div ref={starsRef} aria-hidden className="absolute inset-0" />
     </div>,
-    document.body,
+    runnerHost(),
   );
+}
+
+/**
+ * Where the runner's layer lives: inside the app root, not on <body>. `#root`
+ * is `position: fixed` (`styles/index.css`), so it is a stacking context of
+ * its own and every menu, drawer and scrim in it is layered only within it;
+ * on <body> the runner's z-40 drew over all of them, the phone's sidebar menu
+ * included (the owner, 2026-10-24). Outside the app (tests) it is <body>.
+ */
+export function runnerHost(): HTMLElement {
+  return document.getElementById("root") ?? document.body;
 }
