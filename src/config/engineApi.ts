@@ -237,6 +237,8 @@ export const ENGINE_API = {
     findings: (cwd: string) => `/v1/memory/audit/findings?cwd=${enc(cwd)}`,
     findingAction: (id: string, action: "apply" | "dismiss") =>
       `/v1/memory/audit/findings/${enc(id)}/${action}`,
+    /** ← { cwd } → { cleared } — deletes only the resolved and withdrawn findings under `cwd`. */
+    clearSolved: "/v1/memory/audit/findings/clear_solved",
   },
 
   /* The owner console: feed, decision cards, the live stream, the proxy, and the owner's key. */

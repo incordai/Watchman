@@ -1,5 +1,37 @@
-import { describe, expect, it } from "vitest";
-import { parseCard, parseFeed, parseFindings, projectMatches } from "./ownerConsole";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const engine = vi.hoisted(() => ({ calls: [] as { path: string; init?: { json?: unknown } }[] }));
+vi.mock("./memoryEngine", async (actual) => ({
+  ...(await actual<typeof import("./memoryEngine")>()),
+  engineJson: vi.fn(async (path: string, init?: { json?: unknown }) => {
+    engine.calls.push({ path, init });
+    return { cleared: 2 };
+  }),
+}));
+
+import { clearSolvedFindings, findingTab, parseCard, parseFeed, parseFindings, projectMatches } from "./ownerConsole";
+
+afterEach(() => {
+  engine.calls = [];
+});
+
+describe("the Audit page's tabs", () => {
+  it("keeps solved findings apart from open ones and from those waiting on the owner", () => {
+    expect(["open", "disputed", "reaffirmed", "approved"].map(findingTab)).toEqual(["open", "open", "open", "open"]);
+    expect(findingTab("needs_human")).toBe("needs");
+    expect(findingTab("resolved")).toBe("solved");
+    expect(findingTab("withdrawn")).toBe("solved");
+    // A status this build does not know yet stays in sight.
+    expect(findingTab("reviewing")).toBe("open");
+  });
+
+  it("clears solved findings for one folder through their own route, never the clear-everything one", async () => {
+    await expect(clearSolvedFindings("D:/Projects/app")).resolves.toBe(2);
+    expect(engine.calls).toEqual([
+      { path: "/v1/memory/audit/findings/clear_solved", init: { json: { cwd: "D:/Projects/app" } } },
+    ]);
+  });
+});
 
 describe("projectMatches", () => {
   it("matches a path, its name, or a shared last segment", () => {

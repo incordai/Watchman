@@ -9,8 +9,11 @@ import { cardMove, isExpired } from "../../../memory/model/decisionCards";
 import { fetchProxyConfig, proxyWatches, type ProxyConfig } from "../../../memory/model/proxy";
 import {
   applyFinding,
+  clearSolvedFindings,
   dismissFinding,
   fetchFindings,
+  findingTab,
+  type FindingTab,
   fetchPendingCards,
   fetchProjectFeed,
   postToProxy,
@@ -211,16 +214,30 @@ export function ProxyChat({
   );
 }
 
+const FINDING_TABS: { tab: FindingTab; label: string; empty: string }[] = [
+  { tab: "open", label: "Open", empty: "Nothing open. New findings appear here as the auditor raises them." },
+  { tab: "needs", label: "Needs you", empty: "Nothing is waiting on you." },
+  { tab: "solved", label: "Solved", empty: "No solved findings." },
+];
+
 /**
- * The auditor's findings for one project, each with the auditor ↔ fixer
- * argument, and an open one answered in place: Allow applies the fix (the test
- * command decides whether it stays), Deny dismisses it. The engine takes no
- * written reply on a finding, so there is nothing to type here.
+ * The auditor's findings for one project in three tabs, so solved ones never
+ * mix with live work (the owner, 2026-10-24): Open (still argued), Needs you
+ * (`needs_human`) and Solved (resolved or withdrawn, which can be cleared).
+ * Each finding carries the auditor ↔ fixer argument, and an open one is
+ * answered in place: Allow applies the fix (the test command decides whether
+ * it stays), Deny dismisses it. The engine takes no written reply on a
+ * finding, so there is nothing to type here. Tabs: `ownerConsole.ts` findingTab.
  */
 export function AuditorChat({ folder, harness, model }: { folder: string; harness: HarnessId; model: string }) {
   const [findings, setFindings] = useState<Finding[]>([]);
   /** The last read failed: an empty list is then unknown, not "no findings". */
   const [unread, setUnread] = useState(false);
+  /** The tab the owner picked; until then, whatever waits on them, else the open ones. */
+  const [picked, setPicked] = useState<FindingTab | null>(null);
+  /** "Clear solved" asks once more before it deletes anything. */
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [clearing, setClearing] = useState(false);
 
   const load = useCallback(() => {
     fetchFindings(folder)
@@ -236,16 +253,65 @@ export function AuditorChat({ folder, harness, model }: { folder: string; harnes
   }, [folder]);
   useConsoleRefresh(load);
 
-  const transcript = useMemo(() => auditTranscript(findings), [findings]);
+  const byTab = useMemo(() => {
+    const groups: Record<FindingTab, Finding[]> = { open: [], needs: [], solved: [] };
+    for (const finding of findings) groups[findingTab(finding.status)].push(finding);
+    return groups;
+  }, [findings]);
+  const tab: FindingTab = picked ?? (byTab.needs.length > 0 ? "needs" : "open");
+  const transcript = useMemo(() => auditTranscript(byTab[tab]), [byTab, tab]);
+
+  const clearSolved = () => {
+    setClearing(true);
+    clearSolvedFindings(folder)
+      .then(() => {
+        clearError("auditor:clear");
+        load();
+      })
+      .catch((reason: unknown) =>
+        reportError("auditor:clear", "Couldn't clear the solved findings", reasonText(reason)),
+      )
+      .finally(() => {
+        setClearing(false);
+        setConfirmClear(false);
+      });
+  };
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div role="tablist" aria-label="Findings" className="flex shrink-0 items-center gap-1 px-5 pt-2 pb-1 text-[11px] text-content/45">
+        {FINDING_TABS.map(({ tab: option, label }) => (
+          <button
+            key={option}
+            type="button"
+            role="tab"
+            aria-selected={tab === option}
+            onClick={() => {
+              setPicked(option);
+              setConfirmClear(false);
+            }}
+            className={`h-6 rounded-md px-2 ${
+              tab === option ? "bg-selection text-content" : "hover:bg-content/5 hover:text-content"
+            }`}
+          >
+            {label} · {byTab[option].length}
+          </button>
+        ))}
+        {tab === "solved" && byTab.solved.length > 0 ? (
+          <button
+            type="button"
+            disabled={clearing}
+            onClick={() => (confirmClear ? clearSolved() : setConfirmClear(true))}
+            className="ml-auto h-6 rounded-md px-2 hover:bg-content/5 hover:text-content disabled:opacity-40"
+          >
+            {confirmClear ? `Delete ${byTab.solved.length} solved for good?` : "Clear solved"}
+          </button>
+        ) : null}
+      </div>
       <div className="min-h-0 flex-1">
-        {findings.length === 0 ? (
+        {byTab[tab].length === 0 ? (
           <p className="px-8 py-10 text-center text-[12px] text-content/45">
-            {unread
-              ? "Findings aren't available right now."
-              : "No findings for this project yet. They appear here as the auditor raises them."}
+            {unread ? "Findings aren't available right now." : FINDING_TABS.find((t) => t.tab === tab)!.empty}
           </p>
         ) : (
           <AgentTranscript

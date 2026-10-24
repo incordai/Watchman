@@ -272,6 +272,21 @@ export interface Finding {
 
 export const OPEN_FINDING_STATUSES = ["open", "disputed", "reaffirmed", "approved", "needs_human"];
 
+/** The tab a finding sits in on the Audit page (`ConsoleChat.tsx` AuditorChat). */
+export type FindingTab = "open" | "needs" | "solved";
+
+/**
+ * Open ones are still argued, "needs" waits on the owner, solved ones (fixed or
+ * withdrawn) are kept apart so they never mix with live work (the owner,
+ * 2026-10-24: "separate solved issues in a tab, not mixed all together"). A
+ * status this build does not know stays visible as open.
+ */
+export function findingTab(status: string): FindingTab {
+  if (status === "needs_human") return "needs";
+  if (status === "resolved" || status === "withdrawn") return "solved";
+  return "open";
+}
+
 export function parseFindings(body: unknown): Finding[] {
   return list(record(body).findings).map((raw) => {
     const f = record(raw);
@@ -309,3 +324,15 @@ const findingAction = async (id: string, action: "apply" | "dismiss") => {
 /** The fixer applies the fix; the test command decides whether it stays. */
 export const applyFinding = (id: string) => findingAction(id, "apply");
 export const dismissFinding = (id: string) => findingAction(id, "dismiss");
+
+/**
+ * Deletes the solved findings (resolved or withdrawn) under one folder and says
+ * how many went; open ones and those waiting on the owner stay. Its own engine
+ * route, never `findings/clear`: that one also drops needs-human findings, in
+ * every project, and an engine too old for this route answers 404 rather than
+ * reading the request as "clear everything".
+ */
+export async function clearSolvedFindings(folder: string): Promise<number> {
+  const body = record(await engineJson(ENGINE_API.audit.clearSolved, { json: { cwd: folder } }));
+  return num(body.cleared);
+}
