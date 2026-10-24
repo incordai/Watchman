@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   newSession,
   type Session,
@@ -24,6 +24,16 @@ function conversation(): Session {
 }
 
 describe("batched harness events", () => {
+  // A finished response and a usage reading stamp `cacheUsedAt` with the
+  // clock (`apply.ts`), so the batched and one-by-one runs compare at one
+  // frozen instant; with a running clock they differed by a few ms (2026-10-24).
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"], now: 1_800_000_000_000 });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("preserves mixed snapshots, repeated tokens, whitespace and message boundaries", () => {
     const events: HarnessEvent[] = [
       { type: "message.delta", text: " " },
