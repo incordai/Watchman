@@ -58,6 +58,11 @@ Desktop.ini
 # Local pre-edit backups written by the editor safety hook
 .backups/
 
+# The memory engine's machine-local state in any folder (PROJECT.md, approval
+# markers, handoff flags). Only the project's scheduled checks are shared.
+**/.incord/*
+!/.incord/watch.toml
+
 # The memory engine staged for bundling, and the installer values written
 # beside it (scripts/stage-engine.mjs)
 src-tauri/binaries/
