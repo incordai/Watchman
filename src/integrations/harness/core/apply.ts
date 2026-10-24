@@ -66,7 +66,10 @@ export function applyHarnessEvent(
     case "message.delta":
       return patchStreaming(session, "assistant", event.text, true);
     case "message.completed":
-      return finishRole(session, "assistant");
+      // A finished response means a request was just sent, which renews the
+      // prompt cache (`cacheGuard.ts`, as cache-tax stamps each request). Every
+      // agent sends this; only some send `context`.
+      return finishRole({ ...session, cacheUsedAt: Date.now() }, "assistant");
     case "image.generated":
       if (!("path" in event)) return session;
       return appendImage(session, event);

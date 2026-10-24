@@ -49,10 +49,16 @@ describe("the cache's lifetime comes from the agent's own report", () => {
 });
 
 describe("the cache's state is always shown when known", () => {
-  it("warm with the minutes left, then cold; nothing for an agent that does not say", () => {
+  it("warm with the minutes left, then cold, for every agent (cache-tax's fixed hour)", () => {
     expect(cacheLabel(session(HOUR, 1000), 1000 + 18 * 60_000)).toBe("Cache warm · 42 min left");
     expect(cacheLabel(session(HOUR, 1000), 1000 + HOUR)).toBe("Cache cold");
-    expect(cacheLabel(session(undefined, 1000), 1000)).toBeNull();
+    // An agent that reports no lifetime (Codex, Cursor, ...) gets the same hour
+    // (the owner, 2026-10-24: "fix it for all agents, not only Claude").
+    expect(cacheLabel(session(undefined, 1000), 1000 + 18 * 60_000)).toBe("Cache warm · 42 min left");
+    expect(cacheLabel(session(undefined, 1000), 1000 + HOUR)).toBe("Cache cold");
+    // Nothing before the first request, and nothing while compacted (cache-tax session.compact).
+    expect(cacheLabel(session(undefined, 1000, { blocks: [] } as Partial<Session>), 5000)).toBeNull();
+    expect(cacheLabel(session(HOUR, 1000, { context: { used: 1000, compacted: true } } as Partial<Session>), 2000)).toBeNull();
     // Running or not, it is the last REQUEST that renews the cache (the owner,
     // 2026-10-23: "its job is to save money, not to care if the agent is running").
     const t = 10 * HOUR;
@@ -70,13 +76,15 @@ describe("the cache's state is always shown when known", () => {
       ],
     } as Partial<Session>);
     expect(cacheLabel(running, t)).toBe("Cache warm · 55 min left");
-    expect(cacheLabel(session(undefined, 1000, { busy: true }), 1000)).toBeNull();
+    // Every agent, busy too: the same hour from its last request (cache-tax TTL_MS).
+    expect(cacheLabel(session(undefined, 1000, { busy: true }), 1000)).toBe("Cache warm · 60 min left");
     // What acts on the state (the warning, the compaction) never sees a running turn.
     expect(coldSend(session(HOUR, 60_000, { busy: true, cacheUsedAt: 0 }), 3 * HOUR)).toBeNull();
     // The composer's circle (the owner, 2026-10-23): red warm, blue cold, the words in its tooltip.
     expect(cacheDot(session(HOUR, 1000), 1000 + 18 * 60_000)).toEqual({ warm: true, label: "Cache warm · 42 min left" });
     expect(cacheDot(session(HOUR, 1000), 1000 + HOUR)).toEqual({ warm: false, label: "Cache cold" });
-    expect(cacheDot(session(undefined, 1000), 1000)).toBeNull();
+    expect(cacheDot(session(undefined, 1000), 1000)).toEqual({ warm: true, label: "Cache warm · 60 min left" });
+    expect(cacheDot(session(undefined, 1000, { blocks: [] } as Partial<Session>), 1000)).toBeNull();
   });
 });
 
@@ -88,8 +96,8 @@ describe("coming back to an expired cache", () => {
     expect(coldSend(session(HOUR, LARGE_CONTEXT_TOKENS - 1), 3 * HOUR)).toBeNull();
   });
 
-  it("is never said for an agent that did not report a lifetime, or while it works", () => {
-    expect(coldSend(session(undefined, 180_000), 10 * HOUR)).toBeNull();
+  it("is said for every agent's cold cache, and never while it works", () => {
+    expect(coldSend(session(undefined, 180_000), 10 * HOUR)).toEqual({ idleMinutes: 599, tokens: 180_000 });
     expect(coldSend(session(HOUR, 180_000, { busy: true }), 10 * HOUR)).toBeNull();
   });
 });

@@ -327,6 +327,7 @@ import { acknowledgeSend, readApprovalAloud, readReplyAloud } from "../features/
 import { sessionAcknowledgement } from "../features/voice/model/acknowledgements";
 import { IncordCardToasts } from "../features/notifications/ui/IncordCardToasts";
 import { ErrorToasts } from "../features/notifications/ui/ErrorToasts";
+import { GlobalTooltip } from "../shared/ui/GlobalTooltip";
 import { WebUnsupportedNotice } from "./web/WebUnsupportedNotice";
 import { PhoneSetup } from "./web/PhoneSetup";
 import { isWebClient } from "../platform/web/mode";
@@ -12733,6 +12734,7 @@ function Workspace({
           />
           <IncordCardToasts />
           <ErrorToasts />
+          <GlobalTooltip />
           <WebUnsupportedNotice />
           <PhoneSetup />
           <ReminderNotices

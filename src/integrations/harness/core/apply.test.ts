@@ -1048,6 +1048,16 @@ describe("applyHarnessEvent context", () => {
     expect(session.cacheUsedAt).toBe(stamped);
   });
 
+  it("stamps each finished response too, for an agent that sends no usage reading", () => {
+    let session = newSession("codex", "/repo");
+    session = applyHarnessEvent(session, { type: "message.delta", text: "done" });
+    expect(session.cacheUsedAt).toBeUndefined();
+    const before = Date.now();
+    session = applyHarnessEvent(session, { type: "message.completed" });
+    expect(session.cacheUsedAt).toBeGreaterThanOrEqual(before);
+    expect(session.cacheUsedAt).toBeLessThanOrEqual(Date.now());
+  });
+
   it("leaves blocks alone", () => {
     const session = applyHarnessEvent(newSession("codex", "/repo"), {
       type: "context",

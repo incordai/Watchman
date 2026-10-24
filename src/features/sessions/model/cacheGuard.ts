@@ -1,10 +1,9 @@
 import type { Session } from "./session";
 
 /*
- * The cache guard, for every agent that reports how long its cache lives
- * (today Claude: `claudeProtocol.ts` cacheTtlFromUsage). An agent that does
- * not say gets nothing here: the lifetime is read from the agent's own usage
- * report, never assumed (the owner's condition for this feature).
+ * The cache guard, for every agent: its cache lives `CACHE_TTL_MS` after the
+ * last request, as cache-tax counts it (the owner, 2026-10-24: "fix it for all
+ * agents, not only Claude"), whatever lifetime the agent reports.
  *
  * A provider's prompt cache lives a fixed time after the last request that
  * used it. A session left idle past that sends its whole context again at full
@@ -36,27 +35,35 @@ export type CacheState = {
 };
 
 /**
- * The cache's lifetime and when it was last renewed, busy or not: the latest of
- * the agent's last request (`session.cacheUsedAt`), the running turn's start
- * (its first request) and the last finished turn's end. Null when the agent
- * reported no lifetime or nothing says when it was used.
+ * How long a prompt cache lives after the request that used it: cache-tax's
+ * `TTL_MS` (github.com/blockmandev/cache-tax, hooks/register.ts), the same for
+ * every agent (the owner, 2026-10-24: "fix it for all agents, not only Claude").
+ */
+export const CACHE_TTL_MS = 60 * 60_000;
+
+/**
+ * When the cache was last renewed, as cache-tax keeps `lastRequestAt`: stamped
+ * at each response of the main agent (`core/apply.ts`, on `message.completed`
+ * and `context`; subagents are routed apart), with the last finished turn's end
+ * as the floor (its `turn.complete`). Null before any request, and after a
+ * compaction until the next turn (cache-tax `session.compact`: not cold, just
+ * waiting for the first turn after it).
  */
 function cacheTimes(session: Session): { ttlMs: number; lastUsedAt: number } | null {
-  let ttlMs: number | undefined;
+  if (session.context?.compacted) return null;
   let finishedAt: number | undefined;
   let runningSince: number | undefined;
-  for (let i = session.blocks.length - 1; i >= 0 && (ttlMs == null || finishedAt == null); i -= 1) {
+  for (let i = session.blocks.length - 1; i >= 0 && finishedAt == null; i -= 1) {
     const block = session.blocks[i]!;
-    if (block.role !== "user") continue;
-    if (finishedAt == null && block.startedAt != null) {
-      if (block.durationMs != null) finishedAt = block.startedAt + block.durationMs;
-      else if (session.busy && runningSince == null) runningSince = block.startedAt;
-    }
-    if (ttlMs == null && block.turnMetrics?.cacheTtlMs) ttlMs = block.turnMetrics.cacheTtlMs;
+    if (block.role !== "user" || block.startedAt == null) continue;
+    if (block.durationMs != null) finishedAt = block.startedAt + block.durationMs;
+    // A running turn sent its first request when it started: cache-tax stamps
+    // `lastRequestAt` as each request goes out (`turn.step`), not when it returns.
+    else if (session.busy && runningSince == null) runningSince = block.startedAt;
   }
   const lastUsedAt = Math.max(session.cacheUsedAt ?? -Infinity, runningSince ?? -Infinity, finishedAt ?? -Infinity);
-  if (ttlMs == null || !Number.isFinite(lastUsedAt)) return null;
-  return { ttlMs, lastUsedAt };
+  if (!Number.isFinite(lastUsedAt) || lastUsedAt <= 0) return null;
+  return { ttlMs: CACHE_TTL_MS, lastUsedAt };
 }
 
 /**
