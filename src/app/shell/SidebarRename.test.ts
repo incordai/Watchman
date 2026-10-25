@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { formatSessionTitle } from "../../features/sessions/model/session";
 import { formatReminderTime } from "../../features/sessions/model/sessionReminders";
 import { Sidebar } from "./Sidebar";
+import { saveProjectRailOrder } from "../../features/projects/model/recents";
 import { loadSessionFolders } from "../../features/sessions/model/sessionFolders";
 import { useProjectDiffStats } from "../../features/source-control/hooks/useProjectDiffStats";
 import { copyText } from "../../platform/tauri/clipboard";
@@ -224,6 +225,64 @@ describe("project rail visibility", () => {
     await act(async () => render());
     expect(container.querySelector('nav[aria-label="Projects"]')).toBe(rail);
     expect(rail?.scrollTop).toBe(37);
+  });
+});
+
+describe("project swipe navigation", () => {
+  // Opened most recently first, but the rail keeps the owner's own order.
+  const paths = ["/workspace/project", "/workspace/other", "/workspace/last"];
+
+  function swipeOver(target: Element, deltaX: number) {
+    const event = new WheelEvent("wheel", {
+      deltaX,
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      target.dispatchEvent(event);
+    });
+    return event;
+  }
+
+  beforeEach(() => {
+    saveProjectRailOrder(paths);
+    props = {
+      ...props,
+      recents: [
+        { path: paths[0], openedAt: 3 },
+        { path: paths[2], openedAt: 2 },
+        { path: paths[1], openedAt: 1 },
+      ],
+      onSelectProject: vi.fn((cwd: string) => {
+        props = { ...props, cwd };
+        render();
+      }),
+    };
+  });
+
+  it("steps to the next project in the rail's order, once per swipe", () => {
+    act(render);
+    const sidebar = container.querySelector("aside")!;
+    expect(swipeOver(sidebar, 80).defaultPrevented).toBe(true);
+    swipeOver(sidebar, 80);
+    expect(props.onSelectProject).toHaveBeenCalledExactlyOnceWith(paths[1]);
+  });
+
+  it("leaves a sideways scroll over the conversation search to the field", () => {
+    act(render);
+    const search = container.querySelector<HTMLInputElement>(
+      'input[placeholder="Search conversations..."]',
+    )!;
+    expect(swipeOver(search, 80).defaultPrevented).toBe(false);
+    expect(props.onSelectProject).not.toHaveBeenCalled();
+  });
+
+  it("does nothing without a way to switch projects", () => {
+    props = { ...props, onSelectProject: undefined };
+    act(render);
+    expect(
+      swipeOver(container.querySelector("aside")!, 80).defaultPrevented,
+    ).toBe(false);
   });
 });
 

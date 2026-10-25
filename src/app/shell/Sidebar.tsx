@@ -146,6 +146,7 @@ import { normalizeHex } from "../../shared/lib/colorUtils";
 import {
   collectRailProjects,
   looksLikeProject,
+  projectRailItems,
   sameProjectPath,
   type RecentProject,
 } from "../../features/projects/model/recents";
@@ -164,6 +165,7 @@ import { Popover } from "../../shared/ui/Popover";
 import { SearchableProjectPicker } from "../../features/projects/ui/SearchableProjectPicker";
 import { useRailTooltip } from "./RailTooltip";
 import { useProjectMenu } from "./useProjectMenu";
+import { useProjectSwipe } from "./useProjectSwipe";
 import { SessionFiltersMenu } from "../../features/sessions/ui/SessionFiltersMenu";
 import { LinkSessionWorkItemDialog } from "../../features/sessions/ui/LinkSessionWorkItemDialog";
 import { sessionReminderPresets } from "../../features/sessions/ui/sessionReminderPresets";
@@ -460,6 +462,21 @@ function SidebarComponent({
       rememberedWidth = next;
     },
   });
+  // A sideways two-finger swipe over the session sidebar steps to the
+  // neighbouring project, in the rail's order: the same order App.tsx
+  // `onNavigateProjectList` steps through from the keyboard (`useProjectSwipe.ts`).
+  const projectSwipeRef = useProjectSwipe(Boolean(onSelectProject), {
+    cwd,
+    projects: () => projectRailItems(recents, cwd).map((item) => item.path),
+    onSelectProject,
+  });
+  const setSidebarRef = useCallback(
+    (el: HTMLElement | null) => {
+      resize.setPaneRef(el);
+      projectSwipeRef(el);
+    },
+    [resize.setPaneRef, projectSwipeRef],
+  );
   const [tabOrder, setTabOrder] = useState<SidebarTab[]>(loadSidebarTabOrder);
   const [now, setNow] = useState(() => Date.now());
   const sessionsLock = useLockOverscroll<HTMLDivElement>();
@@ -1439,7 +1456,7 @@ function SidebarComponent({
 
   const sidebarContent = (
     <aside
-      ref={resize.setPaneRef}
+      ref={setSidebarRef}
       className="body-glass relative flex h-full min-h-0 shrink-0 flex-col border-r border-stroke"
     >
       {railVisible ? (
