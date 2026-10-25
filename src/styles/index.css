@@ -2990,14 +2990,11 @@ header[data-tauri-drag-region] button {
   }
 }
 
-/* Keep the original glass tint in dark mode. Light popovers use an opaque
-   surface so underlying content cannot show through. */
+/* The same glass in both themes (the owner, 2026-10-25: "if dark has glass
+   popups why not light, the style should be the same"): a faint tint of the
+   content colour over the blur `GlassBackdrop.tsx` gives every popover. */
 .popover-backdrop {
   background: color-mix(in srgb, var(--color-content) 2%, transparent);
-}
-
-html.theme-light .popover-backdrop {
-  background: var(--color-background-base);
 }
 
 /* Animate content only; its sibling glass stays still. Finish at `none` and

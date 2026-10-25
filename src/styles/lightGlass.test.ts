@@ -272,7 +272,7 @@ function surfaceAlpha(selector: string, theme: "dark" | "light", glass = true): 
   // A fresh body: happy-dom keeps a descendant's match results when only an
   // ancestor's class changes.
   const body = document.createElement("body");
-  body.innerHTML = `<div id="root"><div class="sidebar-glass"></div><div class="body-glass"></div></div>`;
+  body.innerHTML = `<div id="root"><div class="sidebar-glass"></div><div class="body-glass"></div><div class="popover-backdrop"></div></div>`;
   html.replaceChild(body, document.body);
   return alpha(background(selector));
 }
@@ -299,6 +299,12 @@ describe("glass in the light theme", () => {
     expect(surfaceAlpha(".sidebar-glass", "light", false)).toBe(1);
     expect(surfaceAlpha(".body-glass", "light", false)).toBe(1);
     expect(surfaceAlpha("html", "light", false)).toBe(1);
+  });
+
+  it("gives popovers the same glass in light as in dark (the owner, 2026-10-25)", () => {
+    const dark = surfaceAlpha(".popover-backdrop", "dark");
+    expect(dark).toBeLessThan(1);
+    expect(surfaceAlpha(".popover-backdrop", "light")).toBe(dark);
   });
 
   it("scopes no glass rule to the dark theme alone", () => {
