@@ -12614,8 +12614,12 @@ function Workspace({
     <OrchestrationActions.Provider value={orchestrationActions}>
       <OrchestrationWorkers.Provider value={orchestrationWorkers}>
         {/* `isolate`: the dot backdrop (z-index -1) sits above this shell's
-            own background but behind every panel in it. */}
+            own background but behind every panel in it. It also makes the
+            shell the stacking context of every drawer, scrim and footer in
+            it, so a layer that must sit among them portals in here
+            (`data-app-shell`, `ComposerRunner.tsx` runnerHost). */}
         <div
+          data-app-shell=""
           className={`isolate flex h-full flex-col text-content ${
             HAS_NATIVE_GLASS ? "bg-background-base/40" : "bg-background-base"
           }`}

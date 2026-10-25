@@ -61,9 +61,11 @@ it("keeps animating through transcript changes without measuring layout each fra
   }
 });
 
-it("lives inside the app root, so the app's menus and drawers layer over it", () => {
-  // #root is a stacking context (position: fixed); on <body> the runner's
-  // z-40 drew over the phone's sidebar menu (the owner, 2026-10-24).
+it("lives in the app shell, beside the app's menus and drawers, so they layer over it", () => {
+  // The shell (`App.tsx`, `isolate`) is the stacking context of the phone's
+  // side menu; on <body> or in #root around it the runner drew over the menu
+  // (the owner, 2026-10-24 and 2026-10-25). `ComposerRunnerLayers.test.ts`
+  // checks the painted order from the shipped styles.
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("matchMedia", () => ({ matches: false }));
   vi.stubGlobal("requestAnimationFrame", () => 1);
@@ -71,24 +73,57 @@ it("lives inside the app root, so the app's menus and drawers layer over it", ()
   const app = document.createElement("div");
   app.id = "root";
   document.body.append(app);
+  const shell = document.createElement("div");
+  shell.dataset.appShell = "";
+  app.append(shell);
   const drawer = document.createElement("aside");
   drawer.className = "phone-drawer";
-  app.append(drawer);
+  shell.append(drawer);
   const box = document.createElement("div");
   box.dataset.composer = "";
-  app.append(box);
+  shell.append(box);
   const host = document.createElement("div");
-  app.append(host);
+  shell.append(host);
   const root = createRoot(host);
   try {
     act(() => root.render(createElement(ComposerRunner, { boxRef: { current: box }, busy: true, onExited: vi.fn() })));
     const layer = document.querySelector<HTMLElement>("[data-composer-runner]");
     expect(layer).not.toBeNull();
-    expect(layer!.parentElement).toBe(app);
+    expect(layer!.parentElement).toBe(shell);
     expect(layer!.parentElement).toBe(drawer.parentElement);
   } finally {
     act(() => root.unmount());
     app.remove();
+  }
+});
+
+it("finds the app shell when it mounts with it (the app opened on a running turn)", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  vi.stubGlobal("requestAnimationFrame", () => 1);
+  vi.stubGlobal("cancelAnimationFrame", () => {});
+  const app = document.createElement("div");
+  app.id = "root";
+  document.body.append(app);
+  const box = document.createElement("div");
+  document.body.append(box);
+  const root = createRoot(app);
+  try {
+    act(() =>
+      root.render(
+        createElement(
+          "div",
+          { "data-app-shell": "" },
+          createElement(ComposerRunner, { boxRef: { current: box }, busy: true, onExited: vi.fn() }),
+        ),
+      ),
+    );
+    const layer = document.querySelector<HTMLElement>("[data-composer-runner]");
+    expect(layer?.parentElement).toBe(app.querySelector("[data-app-shell]"));
+  } finally {
+    act(() => root.unmount());
+    app.remove();
+    box.remove();
   }
 });
 

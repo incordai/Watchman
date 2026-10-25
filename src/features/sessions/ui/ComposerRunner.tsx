@@ -2,6 +2,7 @@ import {
   useEffect,
   useLayoutEffect,
   useRef,
+  useState,
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
@@ -201,6 +202,10 @@ export function ComposerRunner({
   busyRef.current = busy;
   enabledRef.current = enabled;
   onExitedRef.current = onExited;
+  // Looked up once mounted: a runner that mounts with the app (a turn already
+  // running when it opens) renders before the shell is in the document.
+  const [host, setHost] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => setHost(runnerHost()), []);
 
   useLayoutEffect(() => {
     const layer = layerRef.current;
@@ -844,10 +849,11 @@ export function ComposerRunner({
       clearCoins();
       showLayer(false);
     };
-  }, [boxRef]);
+  }, [boxRef, host]);
 
   useEffect(() => wakeRef.current(), [busy, enabled]);
 
+  if (!host) return null;
   return createPortal(
     <div
       ref={layerRef}
@@ -890,17 +896,27 @@ export function ComposerRunner({
       </div>
       <div ref={starsRef} aria-hidden className="absolute inset-0" />
     </div>,
-    runnerHost(),
+    host,
   );
 }
 
 /**
- * Where the runner's layer lives: inside the app root, not on <body>. `#root`
- * is `position: fixed` (`styles/index.css`), so it is a stacking context of
- * its own and every menu, drawer and scrim in it is layered only within it;
- * on <body> the runner's z-40 drew over all of them, the phone's sidebar menu
- * included (the owner, 2026-10-24). Outside the app (tests) it is <body>.
+ * Where the runner's layer lives: in the app shell (`App.tsx`, marked
+ * `data-app-shell`), beside the phone's side menu, its scrims and the footer.
+ * The shell is `isolate`, so it is the stacking context all of those are
+ * layered in, and only a layer inside it can sit under them: on <body>, and
+ * then in `#root` around the shell, the runner's z-index was compared with
+ * the shell as a whole (z-index auto) and Kai drew over the side menu at any
+ * value above 0 (the owner, 2026-10-24 and 2026-10-25). Inside, its z-40, or
+ * 20 on a phone (`app/mobile/phone.css`), ranks it under the footer (30), the
+ * scrims (40, 49) and the drawer (50), and over the transcript; popovers,
+ * dialogs and toasts portal to <body> (`shared/lib/layers.ts`), over the
+ * whole app. Outside the app (tests, other windows) it is `#root` or <body>.
  */
 export function runnerHost(): HTMLElement {
-  return document.getElementById("root") ?? document.body;
+  return (
+    document.querySelector<HTMLElement>("[data-app-shell]") ??
+    document.getElementById("root") ??
+    document.body
+  );
 }
