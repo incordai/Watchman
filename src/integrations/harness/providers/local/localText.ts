@@ -18,17 +18,31 @@ const CHAT_PATH = "/v1/memory/llm/chat/completions";
 /** The engine's name for the model; its catalogue entry is `local:incord-mini` in sessions/model/models.ts. */
 export const LOCAL_NATIVE_MODEL = "incord-mini";
 /**
- * A reply's length cap. Decoding runs at ~13–16 tokens a second, so 512 is
- * already ~35 s on top of reading the prompt (~40 tokens a second) and the
- * first load (~22 s).
+ * One request's length cap: the most the engine takes (its `MAX_MAX_TOKENS`).
+ * Measured, the model writes ~7.5 tokens a second on the GPU (~2.7 on the
+ * processor), so a full 2048 would take ~4.5 minutes; the engine ends a
+ * request itself before its 300 s answer clock runs out and says "length",
+ * and the reply is then continued by the next request (`LOCAL_MAX_ROUNDS`).
+ * With 512 a long answer was cut mid-list ("8. **Cloud") after 68.8 s.
  */
-export const LOCAL_MAX_TOKENS = 512;
+export const LOCAL_MAX_TOKENS = 2048;
+/**
+ * How many requests one reply may take — the first and its continuations —
+ * before it is ended with a note saying it reached the length limit.
+ */
+export const LOCAL_MAX_ROUNDS = 6;
 /**
  * The engine gives one request up to 300 s; waiting a little longer lets its
  * own error arrive rather than a bare timeout. A caller's shorter deadline
- * (the Chat window's, sized for the CLIs) is raised to this.
+ * (the Chat window's, sized for the CLIs) is raised to this. It bounds each
+ * request whole — the wait for the answer to start and the streamed reply —
+ * since `fetchEngine`'s own timer stops once the answer has started.
  */
 export const LOCAL_REPLY_TIMEOUT_MS = 310_000;
+/** Shown under a reply that was ended at the length limit rather than finished. */
+export const LENGTH_NOTE = "\n\n_(Incord Mini stopped here: the reply reached its length limit.)_";
+/** Shown under a reply the engine ended because the model began repeating itself. */
+export const LOOP_NOTE = "\n\n_(Incord Mini stopped here: it had started repeating itself.)_";
 const STATUS_TIMEOUT_MS = 3_000;
 
 /** The engine's model status, or null when the engine or the route is missing. */
@@ -84,11 +98,16 @@ async function refusal(response: Response): Promise<Error> {
   } catch {
     message = text.length <= 300 ? text.trim() : "";
   }
+  const after = Number(response.headers.get("retry-after"));
+  return explained(code, message, `The local model couldn't answer (${response.status})`, after);
+}
+
+/** The owner's words for an engine error `code`; `fallback` heads an unknown one. */
+function explained(code: unknown, message: string, fallback: string, retryAfter = NaN): Error {
   const detail = message ? `: ${message}` : "";
   switch (code) {
     case "model_busy": {
-      const after = Number(response.headers.get("retry-after"));
-      const seconds = Number.isFinite(after) && after > 0 ? after : BUSY_RETRY_SECONDS;
+      const seconds = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : BUSY_RETRY_SECONDS;
       return new Error(`Incord Mini is busy with other replies. Try again in ${seconds} seconds.`);
     }
     case "context_length_exceeded":
@@ -98,43 +117,211 @@ async function refusal(response: Response): Promise<Error> {
     case "model_unavailable":
       return new Error(`Incord Mini isn't available right now${detail}.`);
     case "timeout":
-      return new Error("Incord Mini didn't finish within 5 minutes. Try a shorter question.");
+      return new Error(TIMEOUT_MESSAGE);
     default:
-      return new Error(`The local model couldn't answer (${response.status})${detail}`);
+      return new Error(`${fallback}${detail}`);
   }
 }
 
+const TIMEOUT_MESSAGE = "Incord Mini didn't finish within 5 minutes. Try a shorter question.";
+
 /** The reply text of a chat completion, or "" when it carries none. */
 export function completionText(body: unknown): string {
-  const choice = Array.isArray(record(body).choices) ? (record(body).choices as unknown[])[0] : undefined;
-  const content = record(record(choice).message).content;
+  const content = record(record(firstChoice(body)).message).content;
   return typeof content === "string" ? content : "";
 }
 
+function firstChoice(body: unknown): unknown {
+  const choices = record(body).choices;
+  return Array.isArray(choices) ? choices[0] : undefined;
+}
+
+/** `promise`, or `signal`'s reason as soon as it aborts. */
+function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
 /**
- * One reply from the local model, no tools. It gets the conversation as plain
- * turns when the caller gives them (the Chat window does: a small model is
- * sent the chat itself, nothing added), else the prompt as one user message.
+ * The `data` of each server-sent event in `body`, as the event-stream format
+ * defines it: lines end in CRLF, LF or CR, `data:` loses one leading space,
+ * several `data` lines join with a newline, a blank line ends the event, and
+ * comments (`:`) and other fields are skipped. Bytes and lines may be split
+ * anywhere between reads — inside a character, a CRLF or a `data:` prefix. An
+ * event left unfinished when the stream ends is dropped, as the format says.
+ */
+export async function* serverSentData(
+  body: ReadableStream<Uint8Array>,
+  signal: AbortSignal,
+): AsyncGenerator<string> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let data: string[] = [];
+  let done = false;
+  try {
+    while (!done) {
+      const read = await abortable(reader.read(), signal);
+      done = read.done;
+      buffer += done ? decoder.decode() : decoder.decode(read.value, { stream: true });
+      for (;;) {
+        const end = /\r\n|\r|\n/.exec(buffer);
+        if (!end) break;
+        // A CR at the very end may be the first half of a CRLF still to come.
+        if (end[0] === "\r" && end.index === buffer.length - 1 && !done) break;
+        const line = buffer.slice(0, end.index);
+        buffer = buffer.slice(end.index + end[0].length);
+        if (line === "") {
+          if (data.length) yield data.join("\n");
+          data = [];
+        } else if (line === "data" || line.startsWith("data:")) {
+          const value = line.slice(5);
+          data.push(value.startsWith(" ") ? value.slice(1) : value);
+        }
+      }
+    }
+  } finally {
+    if (!done) await reader.cancel().catch(() => undefined);
+    reader.releaseLock();
+  }
+}
+
+/** How one request ended: the OpenAI `finish_reason`, and the engine's own (`incord_finish`). */
+type RoundEnd = { finishReason: string; incordFinish: string | null };
+
+/**
+ * Read one streamed answer, handing each piece of text to `emit` as it
+ * arrives. An engine without streaming answers one `chat.completion` instead,
+ * read whole.
+ */
+async function readAnswer(response: Response, signal: AbortSignal, emit: (text: string) => void): Promise<RoundEnd> {
+  const streamed = (response.headers.get("content-type") ?? "").includes("text/event-stream");
+  if (!streamed || !response.body) {
+    const body = await abortable(response.json() as Promise<unknown>, signal);
+    emit(completionText(body));
+    const finish = record(firstChoice(body)).finish_reason;
+    const incord = record(body).incord_finish;
+    return {
+      finishReason: typeof finish === "string" ? finish : "stop",
+      incordFinish: typeof incord === "string" ? incord : null,
+    };
+  }
+  let end: RoundEnd | null = null;
+  for await (const data of serverSentData(response.body, signal)) {
+    if (data === "[DONE]") return end ?? { finishReason: "stop", incordFinish: null };
+    let chunk: unknown;
+    try {
+      chunk = JSON.parse(data);
+    } catch {
+      throw new Error("Incord Mini sent part of its reply in a form Watchman can't read.");
+    }
+    const error = record(chunk).error;
+    if (error !== undefined) {
+      const said = typeof error === "string" ? error : String(record(error).message ?? "");
+      throw explained(record(error).code ?? null, said, "Incord Mini stopped part-way");
+    }
+    const choice = record(firstChoice(chunk));
+    const content = record(choice.delta).content;
+    if (typeof content === "string") emit(content);
+    if (typeof choice.finish_reason === "string") {
+      const incord = record(chunk).incord_finish;
+      end = { finishReason: choice.finish_reason, incordFinish: typeof incord === "string" ? incord : null };
+    }
+  }
+  if (end) return end;
+  throw new Error("The connection to Incord Mini was lost part-way through the reply.");
+}
+
+/**
+ * One request to the engine, streamed into `emit`, bounded whole by
+ * `boundMs`. The caller's `signal` stops it at any point with its own reason.
+ */
+async function askOnce(
+  messages: readonly { role: "user" | "assistant"; content: string }[],
+  input: TextPromptInput,
+  boundMs: number,
+  emit: (text: string) => void,
+): Promise<RoundEnd> {
+  const round = new AbortController();
+  const timer = setTimeout(() => round.abort(new Error(TIMEOUT_MESSAGE)), boundMs);
+  const stop = () => round.abort(input.signal?.reason);
+  if (input.signal?.aborted) stop();
+  else input.signal?.addEventListener("abort", stop, { once: true });
+  try {
+    const response = await fetchEngine(CHAT_PATH, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: LOCAL_NATIVE_MODEL, messages, max_tokens: LOCAL_MAX_TOKENS, stream: true }),
+      signal: round.signal,
+      timeoutMs: boundMs,
+    });
+    if (!response.ok) throw await refusal(response);
+    return await readAnswer(response, round.signal, emit);
+  } finally {
+    clearTimeout(timer);
+    input.signal?.removeEventListener("abort", stop);
+  }
+}
+
+/**
+ * One reply from the local model, no tools, streamed as it is written. It gets
+ * the conversation as plain turns when the caller gives them (the Chat window
+ * does: a small model is sent the chat itself, nothing added), else the prompt
+ * as one user message.
+ *
+ * NEVER CUT. A request that ends at its length ("length") is continued: the
+ * same turns plus the reply so far as an open assistant turn, which the engine
+ * carries on from (`incord-memory-service` local_model.rs). Up to
+ * `LOCAL_MAX_ROUNDS` requests; only past that, or when a continuation is
+ * refused, does the reply end with `LENGTH_NOTE`. Text already shown is never
+ * dropped. The returned reply is exactly what was streamed, notes included.
  */
 export async function runLocalTextPrompt(input: TextPromptInput): Promise<string> {
   const messages = input.messages?.length
     ? input.messages
     : [{ role: "user" as const, content: input.prompt }];
-  const response = await fetchEngine(CHAT_PATH, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      model: LOCAL_NATIVE_MODEL,
-      messages,
-      max_tokens: LOCAL_MAX_TOKENS,
-    }),
-    signal: input.signal,
-    timeoutMs: Math.max(input.timeoutMs ?? 0, LOCAL_REPLY_TIMEOUT_MS),
-  });
-  if (!response.ok) throw await refusal(response);
-  const text = completionText(await response.json());
-  if (!text.trim()) throw new Error("The local model answered with nothing.");
-  // The engine sends the reply whole, so it arrives as one piece.
-  input.onEvent?.({ type: "message.delta", text });
-  return text;
+  const boundMs = Math.max(input.timeoutMs ?? 0, LOCAL_REPLY_TIMEOUT_MS);
+  let reply = "";
+  const emit = (text: string) => {
+    if (!text) return;
+    reply += text;
+    input.onEvent?.({ type: "message.delta", text });
+  };
+  for (let round = 1; ; round += 1) {
+    const asked = round === 1 ? messages : [...messages, { role: "assistant" as const, content: reply }];
+    let end: RoundEnd;
+    try {
+      end = await askOnce(asked, input, boundMs, emit);
+    } catch (error) {
+      // A stop is a stop; the first request's failure is the reply's.
+      if (round === 1 || input.signal?.aborted) throw error;
+      // A continuation that fails (an engine from before continuations, a
+      // chat grown too long, a busy model) keeps everything already shown.
+      emit(LENGTH_NOTE);
+      return reply;
+    }
+    if (!reply.trim()) throw new Error("The local model answered with nothing.");
+    if (end.incordFinish === "loop") {
+      emit(LOOP_NOTE);
+      return reply;
+    }
+    if (end.finishReason !== "length") return reply;
+    if (round >= LOCAL_MAX_ROUNDS) {
+      emit(LENGTH_NOTE);
+      return reply;
+    }
+  }
 }

@@ -2,7 +2,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { runHarnessTextPrompt } from "../../core/registry";
 import type { HarnessEvent } from "../../core/types";
 import { localAdapter, ensureLocalRegistered } from "./localAdapter";
-import { localModelAvailable, localModelLoaded, runLocalTextPrompt } from "./localText";
+import {
+  LENGTH_NOTE,
+  LOCAL_MAX_ROUNDS,
+  LOCAL_REPLY_TIMEOUT_MS,
+  LOOP_NOTE,
+  localModelAvailable,
+  localModelLoaded,
+  runLocalTextPrompt,
+} from "./localText";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -179,10 +187,12 @@ describe("a reply from Incord Mini", () => {
     }
   });
 
-  it("asks for a short reply, so decoding at ~15 tokens a second stays well inside the deadline", async () => {
+  it("asks for the engine's whole budget, streamed, since the engine ends a request on its own clock", async () => {
     const asked = engineAnswering(200, completion("ok"));
     await runLocalTextPrompt({ cwd: "", prompt: "x" });
-    expect(JSON.parse(String(asked[0]!.init?.body)).max_tokens).toBe(512);
+    const body = JSON.parse(String(asked[0]!.init?.body));
+    expect(body.max_tokens).toBe(2048);
+    expect(body.stream).toBe(true);
   });
 
   it("says why when the engine refuses, in the engine's own words", async () => {
@@ -256,5 +266,190 @@ describe("a reply from Incord Mini", () => {
 
   it("refuses a coding turn rather than dropping it", async () => {
     await expect(localAdapter.sendTurn({} as never)).rejects.toThrow("Chat window only");
+  });
+});
+
+/** One streamed piece of text, as the engine sends it. */
+const piece = (content: string) =>
+  `data: ${JSON.stringify({ object: "chat.completion.chunk", choices: [{ index: 0, delta: { content }, finish_reason: null }] })}\n\n`;
+/** The closing chunk and `[DONE]`: `finish` is OpenAI's reason, `incord` the engine's own. */
+const closing = (finish: string, incord = finish) =>
+  `data: ${JSON.stringify({
+    object: "chat.completion.chunk",
+    choices: [{ index: 0, delta: {}, finish_reason: finish }],
+    usage: { prompt_tokens: 12, completion_tokens: 3, total_tokens: 15 },
+    incord_finish: incord,
+  })}\n\ndata: [DONE]\n\n`;
+
+/** A body sent in exactly these reads; `open` keeps it from ever ending. */
+function stream(reads: (string | Uint8Array)[], open = false): ReadableStream<Uint8Array> {
+  const bytes = new TextEncoder();
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const read of reads) controller.enqueue(typeof read === "string" ? bytes.encode(read) : read);
+      if (!open) controller.close();
+    },
+  });
+}
+
+const sse = (body: ReadableStream<Uint8Array>) =>
+  new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+
+/** The engine answering each request in turn with the next of `answers`, recording what it was asked. */
+function engineStreaming(...answers: (() => Response)[]) {
+  const asked: { messages: { role: string; content: string }[]; stream: boolean; max_tokens: number }[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (_url: string, init?: RequestInit) => {
+      asked.push(JSON.parse(String(init?.body)));
+      const answer = answers[asked.length - 1];
+      if (!answer) throw new Error(`asked ${asked.length} times; only ${answers.length} answers set`);
+      return answer();
+    }),
+  );
+  return asked;
+}
+
+/** Each byte of `text` as a read of its own: every boundary a network could split at. */
+const byteByByte = (text: string) => Array.from(new TextEncoder().encode(text), (b) => Uint8Array.of(b));
+
+describe("a streamed reply from Incord Mini", () => {
+  it("shows each piece as it is written, and returns exactly what was shown", async () => {
+    engineStreaming(() => sse(stream([piece("Hel"), piece("lo, "), piece("Ravi."), closing("stop")])));
+    const events: HarnessEvent[] = [];
+    const reply = await runLocalTextPrompt({ cwd: "", prompt: "hi", onEvent: (e) => events.push(e) });
+    expect(events).toEqual([
+      { type: "message.delta", text: "Hel" },
+      { type: "message.delta", text: "lo, " },
+      { type: "message.delta", text: "Ravi." },
+    ]);
+    expect(reply).toBe("Hello, Ravi.");
+  });
+
+  it("reads the stream however the network splits it: inside a character, a CRLF or a data: prefix", async () => {
+    const text = "Café ✓ — naïve 日本";
+    const body =
+      ": a comment the engine may send to keep the line open\r\n" +
+      piece(text).replace(/\n/g, "\r\n") +
+      // Two data lines are one event, joined by a newline: still one JSON chunk.
+      'data: {"choices":[{"index":0,\ndata: "delta":{"content":"!"},"finish_reason":null}]}\n\n' +
+      closing("stop");
+    for (const reads of [[body], byteByByte(body)]) {
+      engineStreaming(() => sse(stream(reads)));
+      const shown: string[] = [];
+      const reply = await runLocalTextPrompt({
+        cwd: "",
+        prompt: "x",
+        onEvent: (e) => e.type === "message.delta" && shown.push(e.text),
+      });
+      expect(reply).toBe(`${text}!`);
+      expect(shown.join("")).toBe(reply);
+    }
+  });
+
+  it("continues a reply that ran to its length, joining the pieces exactly", async () => {
+    const first = "Ways to store files:\n1. Local disk\n2. **Cl";
+    const asked = engineStreaming(
+      () => sse(stream([piece("Ways to store files:\n1. Local disk\n"), piece("2. **Cl"), closing("length")])),
+      () => sse(stream([piece("oud** storage"), piece("\n3. Tape"), closing("stop")])),
+    );
+    const shown: string[] = [];
+    const reply = await runLocalTextPrompt({
+      cwd: "",
+      prompt: "How can I store files?",
+      onEvent: (e) => e.type === "message.delta" && shown.push(e.text),
+    });
+    expect(reply).toBe("Ways to store files:\n1. Local disk\n2. **Cloud** storage\n3. Tape");
+    expect(shown.join("")).toBe(reply);
+    expect(asked).toHaveLength(2);
+    expect(asked[1]!.messages).toEqual([
+      { role: "user", content: "How can I store files?" },
+      { role: "assistant", content: first },
+    ]);
+    expect(asked.every((a) => a.stream && a.max_tokens === 2048)).toBe(true);
+  });
+
+  it("continues past the engine's own deadline, which it reports as length", async () => {
+    engineStreaming(
+      () => sse(stream([piece("Part one,"), closing("length", "deadline")])),
+      () => sse(stream([piece(" part two."), closing("stop")])),
+    );
+    expect(await runLocalTextPrompt({ cwd: "", prompt: "x" })).toBe("Part one, part two.");
+  });
+
+  it("ends with a one-line note only after its last allowed request still ran to length", async () => {
+    const asked = engineStreaming(
+      ...Array.from({ length: LOCAL_MAX_ROUNDS }, (_, i) => () => sse(stream([piece(`part ${i + 1}. `), closing("length")]))),
+    );
+    const shown: string[] = [];
+    const reply = await runLocalTextPrompt({
+      cwd: "",
+      prompt: "x",
+      onEvent: (e) => e.type === "message.delta" && shown.push(e.text),
+    });
+    expect(asked).toHaveLength(LOCAL_MAX_ROUNDS);
+    expect(reply).toBe(`part 1. part 2. part 3. part 4. part 5. part 6. ${LENGTH_NOTE}`);
+    expect(shown.at(-1)).toBe(LENGTH_NOTE);
+    expect(shown.join("")).toBe(reply);
+  });
+
+  it("says when the model started repeating itself, and asks no further", async () => {
+    const asked = engineStreaming(() => sse(stream([piece("again and again"), closing("stop", "loop")])));
+    expect(await runLocalTextPrompt({ cwd: "", prompt: "x" })).toBe(`again and again${LOOP_NOTE}`);
+    expect(asked).toHaveLength(1);
+  });
+
+  it("keeps everything shown when a continuation is refused, as an engine from before them refuses it", async () => {
+    engineStreaming(
+      () => sse(stream([piece("The first half"), closing("length")])),
+      () =>
+        new Response(
+          JSON.stringify({ error: { message: "the last message must be the user's", type: "invalid_request_error", code: null } }),
+          { status: 400 },
+        ),
+    );
+    expect(await runLocalTextPrompt({ cwd: "", prompt: "x" })).toBe(`The first half${LENGTH_NOTE}`);
+  });
+
+  it("says why when the engine fails part-way through the first request", async () => {
+    const failing = `data: ${JSON.stringify({ error: { message: "GPU fault while answering", type: "server_error", code: "model_unavailable" } })}\n\n`;
+    engineStreaming(() => sse(stream([piece("Half"), failing])));
+    await expect(runLocalTextPrompt({ cwd: "", prompt: "x" })).rejects.toThrow(
+      "Incord Mini isn't available right now: GPU fault while answering.",
+    );
+    // Ended with neither a closing chunk nor [DONE]: the connection went.
+    engineStreaming(() => sse(stream([piece("Half")])));
+    await expect(runLocalTextPrompt({ cwd: "", prompt: "x" })).rejects.toThrow("lost part-way");
+  });
+
+  it("stops at once when the owner stops it, mid-stream or mid-continuation", async () => {
+    for (const rounds of [1, 2]) {
+      const stop = new AbortController();
+      const asked = engineStreaming(
+        ...(rounds === 1 ? [] : [() => sse(stream([piece("Done part."), closing("length")]))]),
+        () => sse(stream([piece("still writ")], true)),
+      );
+      const reply = runLocalTextPrompt({
+        cwd: "",
+        prompt: "x",
+        signal: stop.signal,
+        onEvent: (e) => e.type === "message.delta" && e.text === "still writ" && stop.abort(new Error("stopped by the owner")),
+      });
+      await expect(reply).rejects.toThrow("stopped by the owner");
+      expect(asked).toHaveLength(rounds);
+    }
+  });
+
+  it("gives up on a request whose stream stalls past the engine's own 300 s", async () => {
+    vi.useFakeTimers();
+    try {
+      engineStreaming(() => sse(stream([], true)));
+      const reply = runLocalTextPrompt({ cwd: "", prompt: "x", timeoutMs: 180_000 });
+      const failed = expect(reply).rejects.toThrow("didn't finish within 5 minutes");
+      await vi.advanceTimersByTimeAsync(LOCAL_REPLY_TIMEOUT_MS);
+      await failed;
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
