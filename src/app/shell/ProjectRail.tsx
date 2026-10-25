@@ -891,11 +891,31 @@ function FoldedMenuIcon({
     <button
       type="button"
       onClick={onClick}
+      // Opens as the unfolded row does (`RailAction.tsx`): by right-click, the
+      // menu key or Shift+F10, focusing the icon so closing returns there.
       onContextMenu={
         onOpenContextMenu
           ? (event) => {
               event.preventDefault();
+              event.stopPropagation();
+              event.currentTarget.focus();
               onOpenContextMenu(event.clientX, event.clientY);
+            }
+          : undefined
+      }
+      onKeyDown={
+        onOpenContextMenu
+          ? (event) => {
+              if (
+                event.key !== "ContextMenu" &&
+                !(event.shiftKey && event.key === "F10")
+              )
+                return;
+              event.preventDefault();
+              event.stopPropagation();
+              event.currentTarget.focus();
+              const rect = event.currentTarget.getBoundingClientRect();
+              onOpenContextMenu(rect.left, rect.bottom);
             }
           : undefined
       }

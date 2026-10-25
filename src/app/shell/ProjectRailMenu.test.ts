@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, createElement, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProjectRail } from "./ProjectRail";
 import { RAIL_LIST_ROWS } from "./RailSection";
 import { loadRailMenuFolded } from "../../features/settings/model/settings";
@@ -99,6 +99,48 @@ it("keeps Inbox's new-items dot on its folded icon", () => {
   render({ inboxUnseen: true });
   const inbox = wrappers()[1]!.querySelector('button[aria-label="Inbox, new items"]');
   expect(inbox?.querySelector("span.rounded-full")).not.toBeNull();
+});
+
+describe.each([
+  ["unfolded row", false],
+  ["folded icon", true],
+])("the menu's Inbox %s", (_, folded) => {
+  it.each(["mouse", "ContextMenu", "Shift+F10"])(
+    "opens the Inbox menu via %s and returns focus to Inbox when it closes",
+    (input) => {
+      if (folded) localStorage.setItem("watchman.railMenuFolded", "1");
+      const onOpenInbox = vi.fn();
+      const onOpenNotificationSettings = vi.fn();
+      render({ onOpenInbox, onOpenNotificationSettings });
+      const inbox = wrappers()[folded ? 1 : 0]!.querySelector<HTMLButtonElement>(
+        'button[aria-label="Inbox"]',
+      )!;
+      // Focus starts elsewhere, as it does before a right-click.
+      act(() => button("Open project").focus());
+      act(() => {
+        inbox.dispatchEvent(
+          input === "mouse"
+            ? new MouseEvent("contextmenu", { bubbles: true, cancelable: true })
+            : new KeyboardEvent("keydown", {
+                bubbles: true,
+                cancelable: true,
+                key: input === "Shift+F10" ? "F10" : input,
+                shiftKey: input === "Shift+F10",
+              }),
+        );
+      });
+      const menu = document.querySelector('[role="menu"][aria-label="Inbox actions"]');
+      expect(menu).not.toBeNull();
+      const settings = [...menu!.querySelectorAll("button")].find((b) =>
+        b.textContent?.startsWith("Notification settings"),
+      )!;
+      act(() => settings.click());
+      expect(onOpenNotificationSettings).toHaveBeenCalledOnce();
+      expect(onOpenInbox).not.toHaveBeenCalled();
+      expect(document.querySelector('[role="menu"][aria-label="Inbox actions"]')).toBeNull();
+      expect(document.activeElement).toBe(inbox);
+    },
+  );
 });
 
 it("shows five project rows before the list scrolls, and lists everything in the phone's drawer", () => {
