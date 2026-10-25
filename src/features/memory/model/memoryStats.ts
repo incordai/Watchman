@@ -28,6 +28,8 @@ export interface MemoryStats {
   stampedCount: number;
   connectedPct: number;
   orphans: number;
+  /** Memories on the page with no date, from the same set as `stampedCount`. */
+  undated: number;
   density: number;
   newestTs: number;
 }
@@ -131,7 +133,12 @@ export function memoryStats(graph: MemoryGraph): MemoryStats {
     growth,
     stampedCount: stamped.length,
     connectedPct,
-    orphans: Math.max(0, graph.nodes.length - linkedCount),
+    // The same memories the bars count (`model.nodes`), never the raw export
+    // minus them: that mixed two sets and showed 960 orphans beside a "0 links"
+    // bar of 116 (the owner, 2026-10-25). The raw export also holds what the page
+    // hides (database files, nodes with no space).
+    orphans: nodes.length - linkedCount,
+    undated: nodes.length - stamped.length,
     density,
     newestTs: stamped.length ? stamped[stamped.length - 1] : 0,
   };

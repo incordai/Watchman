@@ -75,9 +75,16 @@ describe("memoryStats", () => {
     expect(stats.newestTs).toBe(300);
   });
 
-  it("counts raw nodes that never made it into a link as orphans", () => {
+  // The panel's figures agree with its own bars (the owner, 2026-10-25: 960
+  // orphans beside a "0 links" bar of 116). The node the page hides (no space)
+  // is no orphan of the page's memories.
+  it("counts orphans and undated memories among the memories the bars count", () => {
     expect(stats.connectedPct).toBe(100);
-    expect(stats.orphans).toBe(1);
+    expect(stats.orphans).toBe(stats.degreeBuckets.find((b) => b.label === "0")?.value);
+    expect(stats.orphans).toBe(0);
+    const shown = stats.degreeBuckets.reduce((sum, b) => sum + b.value, 0);
+    expect(stats.undated).toBe(shown - stats.stampedCount);
+    expect(stats.undated).toBe(4);
   });
 
   it("draws no curve and no ratios for an empty graph", () => {

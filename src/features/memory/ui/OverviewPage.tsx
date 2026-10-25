@@ -183,7 +183,7 @@ export function OverviewPage() {
                   />
                   <Stat
                     label="Undated"
-                    value={(stats.nodeCount - stats.stampedCount).toLocaleString()}
+                    value={stats.undated.toLocaleString()}
                   />
                 </div>
               </>
