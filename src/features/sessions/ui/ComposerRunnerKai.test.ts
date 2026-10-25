@@ -28,6 +28,11 @@ function rect(left: number, top: number, width: number, height: number) {
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  // The bugs and coins come at random (`runnerGame.ts` spawn, `composerRunner.ts`
+  // nextCoinDelay, pickCoinX), and a hop for a coin can land on any frame a
+  // test checks: fixed for every test here, so each run draws the same frames.
+  // Left random, two of these tests failed now and then (4 runs in 15).
+  vi.spyOn(Math, "random").mockReturnValue(0.3);
   media(false);
   now = 1000;
   vi.spyOn(performance, "now").mockReturnValue(now);
@@ -184,7 +189,9 @@ describe("Kai in the composer's runner", () => {
     expect(layer().dataset.playing).toBe("false");
     const after = x();
     frames(20);
-    expect(animation()).toMatch(/^run(Right|Left)$/);
+    // Running again — a hop for a coin is part of the run — and not the
+    // meditating or stunned pose a frozen Kai would show.
+    expect(animation()).toMatch(/^(run(Right|Left)|jump)$/);
     expect(Math.abs(x() - after)).toBeGreaterThan(20);
   });
 });
