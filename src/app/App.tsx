@@ -127,7 +127,7 @@ import {
   type ResumeLog,
 } from "../features/sessions/model/agentWatch";
 import { fetchProxyConfig, watchesAgent } from "../features/memory/model/proxy";
-import { expiryAction, restartPrompt, restartsCold } from "../features/sessions/model/cacheGuard";
+import { expirySweep, restartPrompt, restartsCold } from "../features/sessions/model/cacheGuard";
 import {
   clearAtExpiry,
   freshThreadHandoff,
@@ -10145,21 +10145,16 @@ function Workspace({
     if (isWebClient()) return;
     const done = expirySpells.current;
     const timer = window.setInterval(() => {
-      const setting = loadCacheExpiryAction();
-      for (const session of sessionsRef.current) {
-        const due = expiryAction(session, Date.now(), done, setting);
-        if (due == null) continue;
-        done.add(due.spell);
-        if (due.action === "clear" && isLiveHarness(session.harness)) {
-          onClearAtExpiry(session.id);
-          continue;
-        }
-        enqueueHarnessEvent(session.id, {
+      // The decision is `expirySweep`'s, tested there; this only carries it out.
+      const due = expirySweep(sessionsRef.current, Date.now(), done, loadCacheExpiryAction(), isLiveHarness);
+      for (const sessionId of due.clear) onClearAtExpiry(sessionId);
+      for (const sessionId of due.compact) {
+        enqueueHarnessEvent(sessionId, {
           type: "status",
           text: "Compacting before this session's cache expires, so your next message starts small.",
         });
         flushHarnessEvents();
-        onCompactContext(session.id);
+        onCompactContext(sessionId);
       }
     }, 60_000);
     return () => window.clearInterval(timer);

@@ -108,13 +108,21 @@ export function cacheDot(
   session: Session,
   now: number,
   model?: string,
-): { warm: boolean; label: string; detail: string } | null {
+  /** The owner's setting and whether the agent can hand off, for the popup's third line (`expiryPlan`). */
+  expiry?: { setting: "handoff" | "compact" | "off"; live: boolean },
+): { warm: boolean; label: string; detail: string; plan?: string } | null {
   const times = cacheTimes(session);
   const label = cacheLabel(session, now);
   if (!times || !label) return null;
   const ago = Math.floor(Math.max(0, now - times.lastUsedAt) / 60_000);
   const last = ago < 1 ? "last request just now" : `last request ${ago} min ago`;
-  return { warm: label.startsWith("Cache warm"), label, detail: [model?.trim(), last].filter(Boolean).join(" · ") };
+  const plan = expiry ? expiryPlan(session, now, expiry.setting, expiry.live) : null;
+  return {
+    warm: label.startsWith("Cache warm"),
+    label,
+    detail: [model?.trim(), last].filter(Boolean).join(" · "),
+    ...(plan ? { plan } : {}),
+  };
 }
 
 /**
@@ -137,6 +145,59 @@ export function expiryAction(
   if (spell == null) return null;
   const stays = !!(session.orchestrationLeadId || session.automationId || session.inboxAsk);
   return { spell, action: setting === "handoff" && !stays ? "clear" : "compact" };
+}
+
+/**
+ * One tick of the cache guard's minute timer (App.tsx): which sessions to hand
+ * off and clear now (`onClearAtExpiry`) and which to compact
+ * (`onCompactContext`). Each is marked in `done`, so an idle spell is acted on
+ * once. A clear needs an agent that can write the handoff (`isLive`); one that
+ * cannot is compacted instead. Pulled out of App.tsx so the timer's own
+ * decision is tested (the owner, 2026-10-25: it was never seen to clear).
+ */
+export function expirySweep(
+  sessions: readonly Session[],
+  now: number,
+  done: Set<string>,
+  setting: "handoff" | "compact" | "off",
+  isLive: (harness: Session["harness"]) => boolean,
+): { clear: string[]; compact: string[] } {
+  const out = { clear: [] as string[], compact: [] as string[] };
+  for (const session of sessions) {
+    const due = expiryAction(session, now, done, setting);
+    if (due == null) continue;
+    done.add(due.spell);
+    (due.action === "clear" && isLive(session.harness) ? out.clear : out.compact).push(session.id);
+  }
+  return out;
+}
+
+/**
+ * What the cache guard will do for `session`, in words, for the cache popup
+ * (`cacheDot`): when it hands off and clears (or compacts) if the session
+ * stays idle, or why it will not — so the owner can see the countdown is
+ * renewed by each request and when the clear is due (the owner, 2026-10-25:
+ * "it keeps changing the time and never clears anything"). Null when the
+ * cache's state is not known or it already went cold.
+ */
+export function expiryPlan(
+  session: Session,
+  now: number,
+  setting: "handoff" | "compact" | "off",
+  /** Can this agent write the handoff (`registry.ts` isLiveHarness)? Else it is compacted, as `expirySweep` does. */
+  live: boolean,
+  clock: (at: number) => string = (at) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+): string | null {
+  const times = cacheTimes(session);
+  if (!times || now >= times.lastUsedAt + times.ttlMs) return null;
+  if (setting === "off") return "Auto-clear is off (Settings → General)";
+  if (session.busy) return "Each request renews it while the agent works";
+  if ((session.context?.used ?? 0) < LARGE_CONTEXT_TOKENS) {
+    return `Left as is: under ${Math.round(LARGE_CONTEXT_TOKENS / 1000)}k tokens of context`;
+  }
+  const stays = !!(session.orchestrationLeadId || session.automationId || session.inboxAsk);
+  const verb = setting === "handoff" && !stays && live ? "Hands off and clears" : "Compacts";
+  return `${verb} at ${clock(times.lastUsedAt + times.ttlMs - COMPACT_BEFORE_MS)} if still idle`;
 }
 
 /** The warning to show before the next message, or null: the cache expired on a large context. */

@@ -67,9 +67,11 @@ import {
 } from "../model/quoteDraft";
 import { createNote, noteTitle } from "../../notes";
 import {
+  loadCacheExpiryAction,
   loadNotesEnabled,
   subscribeNotesEnabled,
 } from "../../settings/model/settings";
+import { isLiveHarness } from "../../../integrations/harness/core/registry";
 import { getComposerDraft, setComposerDraft } from "../model/draftCache";
 import { resolveModel } from "../model/models";
 import { isAstraModel } from "../model/astraWelcome";
@@ -531,7 +533,10 @@ export const SessionPane = memo(function SessionPane({
       hideBranchPicker={!!session.inboxAsk || managed}
       hideTopBar={!!session.inboxAsk}
       context={session.context}
-      cache={cacheDot(session, cacheNow, resolveModel(session.harness, session.model).name)}
+      cache={cacheDot(session, cacheNow, resolveModel(session.harness, session.model).name, {
+        setting: loadCacheExpiryAction(),
+        live: isLiveHarness(session.harness),
+      })}
       quoteRequest={quoteRequest}
       initialDraft={
         draftRef.current ??

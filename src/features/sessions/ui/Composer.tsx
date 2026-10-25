@@ -232,7 +232,7 @@ type Props = {
   plusChip?: ReactNode;
   context?: ContextUsage;
   /** The prompt cache, as a circle beside the context meter: red warm, blue cold (`cacheGuard.ts` cacheDot, `CacheMeter.tsx`). */
-  cache?: { warm: boolean; label: string; detail: string } | null;
+  cache?: { warm: boolean; label: string; detail: string; plan?: string } | null;
   compactSupported?: boolean;
   quoteRequest?: QuoteRequest;
   initialDraft?: string;

@@ -7,6 +7,8 @@ import {
   compactDue,
   COMPACT_BEFORE_MS,
   expiryAction,
+  expiryPlan,
+  expirySweep,
   LARGE_CONTEXT_TOKENS,
   restartPrompt,
   restartsCold,
@@ -127,6 +129,68 @@ describe("before an idle cache expires, the owner's setting decides", () => {
     for (const stays of [{ orchestrationLeadId: "lead" }, { automationId: "auto" }, { inboxAsk: { id: "ask" } }]) {
       expect(expiryAction(idle(stays as Partial<Session>), due, none, "handoff")).toEqual({ spell: "s:1000", action: "compact" });
     }
+  });
+});
+
+describe("the minute timer clears an idle session once, and never one that keeps working", () => {
+  const MIN = 60_000;
+  const live = () => true;
+  /** App.tsx's timer, a tick a minute from `from` to `to`: which minute each session was cleared or compacted at. */
+  const run = (at: (minute: number) => Session[], from: number, to: number, setting: "handoff" | "compact" | "off" = "handoff", isLive = live) => {
+    const done = new Set<string>();
+    const cleared: number[] = [];
+    const compacted: number[] = [];
+    for (let minute = from; minute <= to; minute += 1) {
+      const out = expirySweep(at(minute), minute * MIN, done, setting, isLive);
+      cleared.push(...out.clear.map(() => minute));
+      compacted.push(...out.compact.map(() => minute));
+    }
+    return { cleared, compacted };
+  };
+  // Works until minute 100 with a request every 3 minutes (each renews the
+  // cache: the countdown the owner saw restarting), then sits idle.
+  const LAST_REQUEST = 99;
+  const working = (minute: number) =>
+    session(HOUR, LARGE_CONTEXT_TOKENS, {
+      busy: minute < 100,
+      cacheUsedAt: Math.min(minute - (minute % 3), LAST_REQUEST) * MIN,
+    });
+
+  it("hands off and clears at the first tick 55 minutes into the idle spell, exactly once", () => {
+    const { cleared, compacted } = run((m) => [working(m)], 0, 240);
+    expect(cleared).toEqual([LAST_REQUEST + 55]);
+    expect(compacted).toEqual([]);
+  });
+
+  it("never while it keeps working, however long", () => {
+    expect(run((m) => [session(HOUR, LARGE_CONTEXT_TOKENS, { busy: true, cacheUsedAt: (m - (m % 3)) * MIN })], 0, 600).cleared).toEqual([]);
+  });
+
+  it("compacts under the compact setting or for an agent that cannot hand off, and does nothing when off", () => {
+    expect(run((m) => [working(m)], 0, 240, "compact").compacted).toEqual([LAST_REQUEST + 55]);
+    expect(run((m) => [working(m)], 0, 240, "handoff", () => false).compacted).toEqual([LAST_REQUEST + 55]);
+    const off = run((m) => [working(m)], 0, 240, "off");
+    expect([...off.cleared, ...off.compacted]).toEqual([]);
+  });
+
+  it("leaves a small context alone", () => {
+    const small = (m: number) => session(HOUR, LARGE_CONTEXT_TOKENS - 1, { busy: m < 100, cacheUsedAt: Math.min(m, LAST_REQUEST) * MIN });
+    expect(run((m) => [small(m)], 0, 240).cleared).toEqual([]);
+  });
+
+  it("says in the popup when it will act, or why it will not", () => {
+    const clock = (at: number) => `m${at / MIN}`;
+    const idleAt = (extra: Partial<Session> = {}) => session(HOUR, LARGE_CONTEXT_TOKENS, { cacheUsedAt: 99 * MIN, ...extra });
+    expect(expiryPlan(idleAt(), 120 * MIN, "handoff", true, clock)).toBe("Hands off and clears at m154 if still idle");
+    expect(expiryPlan(idleAt(), 120 * MIN, "compact", true, clock)).toBe("Compacts at m154 if still idle");
+    expect(expiryPlan(idleAt(), 120 * MIN, "handoff", false, clock)).toBe("Compacts at m154 if still idle");
+    expect(expiryPlan(idleAt({ busy: true }), 120 * MIN, "handoff", true, clock)).toBe("Each request renews it while the agent works");
+    expect(expiryPlan(idleAt({ context: { used: 1000 } } as Partial<Session>), 120 * MIN, "handoff", true, clock)).toBe(
+      "Left as is: under 50k tokens of context",
+    );
+    expect(expiryPlan(idleAt(), 120 * MIN, "off", true, clock)).toBe("Auto-clear is off (Settings → General)");
+    expect(expiryPlan(idleAt(), 200 * MIN, "handoff", true, clock)).toBeNull();
+    expect(cacheDot(idleAt(), 120 * MIN, "Opus", { setting: "handoff", live: true })?.plan).toMatch(/^Hands off and clears at .+ if still idle$/);
   });
 });
 
