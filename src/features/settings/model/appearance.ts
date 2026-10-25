@@ -1,6 +1,8 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { hslToRgb, isHexColor, type Rgb } from "../../../shared/lib/colorUtils";
 import { IS_LINUX, IS_MAC } from "../../../platform/tauri/platform";
+import { isWebClient } from "../../../platform/web/mode";
 import { readFlag, writeFlag } from "./storageFlags";
 import { applyUiScale, loadUiScale } from "./uiScale";
 import {
@@ -358,7 +360,11 @@ export function isLightScheme(): boolean {
 export function applyThemePreference(value: ThemePreference): ColorScheme {
   const next = resolveColorScheme(value);
   document.documentElement.classList.toggle("theme-light", next === "light");
-  if (nativeGlassReady) syncNativeGlass(next);
+  if (nativeGlassReady) {
+    syncWindowTheme(value);
+    // Glass stays as it is, but an opaque window is refilled in the new colour.
+    syncNativeGlass();
+  }
   window.dispatchEvent(
     new CustomEvent<ColorScheme>(SCHEME_CHANGE_EVENT, { detail: next }),
   );
@@ -396,14 +402,34 @@ function glassFadeMs(): number {
 }
 
 /**
- * `has-native-glass` follows the window, not the platform: Linux can turn glass
- * off in dark mode too. Whichever side moves second has to wait for the other,
- * or one of them shows through the gap - so entering glass settles the window
- * first, and leaving it fades the page first. A call that a newer one has
- * overtaken is dropped rather than left to settle last.
+ * The window's native glass tints by the window's own appearance, not the
+ * page's: Windows Acrylic and the macOS backdrop go dark in a dark OS, and
+ * light glass panes over them read grey. A chosen theme pins the window to it;
+ * "system" hands it back to the OS (`null`), which the page then follows too.
+ * A browser tab has no window to theme.
  */
-export function syncNativeGlass(scheme: ColorScheme) {
-  const enabled = scheme === "dark" && (!IS_LINUX || loadBodyGlass());
+function syncWindowTheme(preference: ThemePreference) {
+  if (isWebClient()) return;
+  try {
+    void getCurrentWindow()
+      .setTheme(preference === "system" ? null : preference)
+      .catch(() => undefined);
+  } catch {
+    // No Tauri window (tests, a bare page).
+  }
+}
+
+/**
+ * Glass in both themes (the owner, 2026-10-25: light mode lost its
+ * transparency). `has-native-glass` follows the window, not the platform or
+ * the theme: only Linux turns it off, with main pane glass. Whichever side
+ * moves second has to wait for the other, or one of them shows through the
+ * gap - so entering glass settles the window first, and leaving it fades the
+ * page first. A call that a newer one has overtaken is dropped rather than
+ * left to settle last.
+ */
+export function syncNativeGlass() {
+  const enabled = !IS_LINUX || loadBodyGlass();
   const root = document.documentElement;
   const generation = ++glassSyncGeneration;
   const setWindow = () =>
@@ -436,7 +462,8 @@ export function syncNativeGlass(scheme: ColorScheme) {
 /** Applies native transparency once the opaque launch cover can be removed. */
 export function activateWindowAppearance() {
   nativeGlassReady = true;
-  syncNativeGlass(isLightScheme() ? "light" : "dark");
+  syncWindowTheme(loadThemePreference());
+  syncNativeGlass();
 }
 
 /** Keeps the "system" preference in sync when the OS flips appearance. */

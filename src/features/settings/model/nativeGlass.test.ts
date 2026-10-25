@@ -1,6 +1,10 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { syncNativeGlass } from "./appearance";
+import {
+  activateWindowAppearance,
+  applyThemePreference,
+  syncNativeGlass,
+} from "./appearance";
 
 const platform = vi.hoisted(() => ({ isLinux: false }));
 vi.mock("../../../platform/tauri/platform", async (importOriginal) => ({
@@ -18,6 +22,12 @@ vi.mock("@tauri-apps/api/core", async (importOriginal) => ({
   invoke,
 }));
 
+const setTheme = vi.hoisted(() => vi.fn());
+vi.mock("@tauri-apps/api/window", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@tauri-apps/api/window")>()),
+  getCurrentWindow: () => ({ setTheme }),
+}));
+
 const BODY_GLASS_KEY = "watchman.bodyGlass";
 
 function hasGlass() {
@@ -27,6 +37,8 @@ function hasGlass() {
 beforeEach(() => {
   invoke.mockReset();
   invoke.mockResolvedValue(undefined);
+  setTheme.mockReset();
+  setTheme.mockResolvedValue(undefined);
   platform.isLinux = false;
   localStorage.clear();
   document.documentElement.className = "";
@@ -41,7 +53,7 @@ beforeEach(() => {
 
 describe("native glass", () => {
   it("turns glass on and marks the page translucent in dark mode", async () => {
-    syncNativeGlass("dark");
+    syncNativeGlass();
     await vi.waitFor(() => expect(hasGlass()).toBe(true));
     expect(invoke).toHaveBeenCalledWith(
       "set_window_glass_enabled",
@@ -49,20 +61,52 @@ describe("native glass", () => {
     );
   });
 
-  it("turns glass off and paints the page opaque in light mode", async () => {
-    syncNativeGlass("light");
-    expect(hasGlass()).toBe(false);
-    await vi.waitFor(() =>
-      expect(invoke).toHaveBeenCalledWith("set_window_glass_enabled", {
-        enabled: false,
-        background: expect.any(Object),
-      }),
+  // The owner, 2026-10-25: "When I change to the light colour, the
+  // transparency of the UI is gone."
+  it("keeps the window glass on in the light theme", async () => {
+    document.documentElement.classList.add("theme-light");
+    syncNativeGlass();
+    await vi.waitFor(() => expect(hasGlass()).toBe(true));
+    expect(invoke).toHaveBeenCalledWith(
+      "set_window_glass_enabled",
+      expect.objectContaining({ enabled: true }),
+    );
+    expect(invoke).not.toHaveBeenCalledWith(
+      "set_window_glass_enabled",
+      expect.objectContaining({ enabled: false }),
     );
   });
 
+  it("keeps glass on when the theme switches to light", async () => {
+    activateWindowAppearance();
+    await vi.waitFor(() => expect(hasGlass()).toBe(true));
+    invoke.mockClear();
+    applyThemePreference("light");
+    await vi.waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith(
+        "set_window_glass_enabled",
+        expect.objectContaining({ enabled: true }),
+      ),
+    );
+    expect(hasGlass()).toBe(true);
+  });
+
+  it("pins the window's own theme to a chosen one and frees it for system", () => {
+    activateWindowAppearance();
+    applyThemePreference("light");
+    expect(setTheme).toHaveBeenLastCalledWith("light");
+    applyThemePreference("dark");
+    expect(setTheme).toHaveBeenLastCalledWith("dark");
+    applyThemePreference("system");
+    expect(setTheme).toHaveBeenLastCalledWith(null);
+  });
+
   it("fills an opaque window with the themed colour, not a fixed light one", async () => {
+    platform.isLinux = true;
+    localStorage.setItem(BODY_GLASS_KEY, "0");
+    document.documentElement.classList.add("theme-light");
     document.documentElement.style.setProperty("--background-lightness", "20%");
-    syncNativeGlass("light");
+    syncNativeGlass();
     await vi.waitFor(() =>
       expect(invoke).toHaveBeenCalledWith("set_window_glass_enabled", {
         enabled: false,
@@ -74,7 +118,7 @@ describe("native glass", () => {
   it("keeps the dark theme opaque on Linux when main pane glass is off", async () => {
     platform.isLinux = true;
     localStorage.setItem(BODY_GLASS_KEY, "0");
-    syncNativeGlass("dark");
+    syncNativeGlass();
     expect(hasGlass()).toBe(false);
     await vi.waitFor(() =>
       expect(invoke).toHaveBeenCalledWith("set_window_glass_enabled", {
@@ -87,7 +131,7 @@ describe("native glass", () => {
   it("enables glass on Linux once main pane glass is on", async () => {
     platform.isLinux = true;
     localStorage.setItem(BODY_GLASS_KEY, "1");
-    syncNativeGlass("dark");
+    syncNativeGlass();
     await vi.waitFor(() => expect(hasGlass()).toBe(true));
     expect(invoke).toHaveBeenCalledWith(
       "set_window_glass_enabled",
@@ -102,7 +146,7 @@ describe("native glass", () => {
         settle = resolve;
       }),
     );
-    syncNativeGlass("dark");
+    syncNativeGlass();
     await Promise.resolve();
     expect(hasGlass()).toBe(false);
     settle();
@@ -112,12 +156,12 @@ describe("native glass", () => {
   it("fades the page opaque before the window stops being transparent", async () => {
     platform.isLinux = true;
     localStorage.setItem(BODY_GLASS_KEY, "1");
-    syncNativeGlass("dark");
+    syncNativeGlass();
     await vi.waitFor(() => expect(hasGlass()).toBe(true));
 
     invoke.mockClear();
     localStorage.setItem(BODY_GLASS_KEY, "0");
-    syncNativeGlass("dark");
+    syncNativeGlass();
     expect(hasGlass()).toBe(false);
     expect(invoke).not.toHaveBeenCalled();
     await vi.waitFor(() =>
@@ -131,14 +175,14 @@ describe("native glass", () => {
   it("drops a fade still owed to glass that is back on", async () => {
     platform.isLinux = true;
     localStorage.setItem(BODY_GLASS_KEY, "1");
-    syncNativeGlass("dark");
+    syncNativeGlass();
     await vi.waitFor(() => expect(hasGlass()).toBe(true));
 
     invoke.mockClear();
     localStorage.setItem(BODY_GLASS_KEY, "0");
-    syncNativeGlass("dark");
+    syncNativeGlass();
     localStorage.setItem(BODY_GLASS_KEY, "1");
-    syncNativeGlass("dark");
+    syncNativeGlass();
     await vi.waitFor(() => expect(hasGlass()).toBe(true));
     await new Promise((resolve) => setTimeout(resolve, 250));
     expect(invoke).toHaveBeenCalledTimes(1);
@@ -158,9 +202,9 @@ describe("native glass", () => {
 
     platform.isLinux = true;
     localStorage.setItem(BODY_GLASS_KEY, "1");
-    syncNativeGlass("dark");
+    syncNativeGlass();
     localStorage.setItem(BODY_GLASS_KEY, "0");
-    syncNativeGlass("dark");
+    syncNativeGlass();
     expect(hasGlass()).toBe(false);
 
     settle();
@@ -173,11 +217,14 @@ describe("native glass", () => {
   });
 
   it("still flips the page when the window call fails", async () => {
+    platform.isLinux = true;
+    localStorage.setItem(BODY_GLASS_KEY, "0");
     invoke.mockRejectedValue(new Error("no window"));
-    syncNativeGlass("light");
+    syncNativeGlass();
     await vi.waitFor(() => expect(hasGlass()).toBe(false));
+    localStorage.setItem(BODY_GLASS_KEY, "1");
     invoke.mockRejectedValue(new Error("no window"));
-    syncNativeGlass("dark");
+    syncNativeGlass();
     await vi.waitFor(() => expect(hasGlass()).toBe(true));
   });
 });

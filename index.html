@@ -89,7 +89,7 @@
       /* The startup screen, over the page until React paints. The logo is in
          HTML so it is visible during the Dock bounce, before the bundle runs.
          Opaque in the theme's colour until main.tsx turns the window glass on
-         (`activateWindowAppearance`, which sets `has-native-glass` in the dark
+         (`activateWindowAppearance`, which sets `has-native-glass` in either
          theme), then clear, so the glass shows behind the wheel. */
       #boot-splash {
         position: fixed;
@@ -102,7 +102,7 @@
         transition: opacity 0.16s ease;
       }
 
-      html.has-native-glass:not(.theme-light) #boot-splash {
+      html.has-native-glass #boot-splash {
         background: transparent;
       }
 

@@ -146,7 +146,10 @@ impl Rgb {
     }
 }
 
-/// Desktop blur goes on after the first UI paint and only in dark mode.
+/// Desktop blur goes on after the first UI paint, in both themes. The effect
+/// tints by the window's own theme, which the page pins to the app theme
+/// (`appearance.ts` syncWindowTheme), so Acrylic and the macOS backdrop match
+/// it; Linux has no system tint, only transparency.
 #[tauri::command]
 pub fn set_window_glass_enabled(window: WebviewWindow, enabled: bool, background: Rgb) {
     #[cfg(target_os = "macos")]

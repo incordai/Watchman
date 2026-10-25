@@ -184,6 +184,13 @@
   --selection-emphasis-strength: 20%;
   --background-lightness: var(--theme-dark-lightness);
   --content-lightness: 92%;
+  /* The glass panes over the window's native glass (`has-native-glass`), in
+     both themes: their alpha, and the edge light and sheen drawn on them. */
+  --glass-surface-opacity: var(--sidebar-opacity);
+  --glass-highlight: var(--color-content);
+  --glass-sheen-strength: 5%;
+  --glass-edge-strength: 10%;
+  --glass-side-strength: 4%;
   --link-color: #fdba74;
   --color-skill: #e8c547;
   --color-mention: var(--color-accent);
@@ -223,6 +230,15 @@ html {
 html.theme-light {
   --background-lightness: 97%;
   --content-lightness: 18%;
+  /* Light glass keeps the owner's Sidebar opacity but lifts it toward solid
+     (0.6 reads as 0.76), so dark text stays readable over a busy desktop.
+     Its edge light is white: the content colour is dark here and would draw
+     a shadow, not a highlight. */
+  --glass-surface-opacity: calc(0.4 + var(--sidebar-opacity) * 0.6);
+  --glass-highlight: #fff;
+  --glass-sheen-strength: 40%;
+  --glass-edge-strength: 70%;
+  --glass-side-strength: 30%;
   --link-color: hsl(21 90% 40%);
   --color-skill: #a07c10;
   --color-mention: #c2410c;
@@ -294,10 +310,11 @@ html:not(.is-mac) ::-webkit-scrollbar-corner {
 }
 
 /* Tint-less transparent rather than `transparent`, which browsers interpolate
-   through black and would dim the page on the way in and out of glass. */
-html.has-native-glass:not(.theme-light),
-html.has-native-glass:not(.theme-light) body,
-html.has-native-glass:not(.theme-light) #root {
+   through black and would dim the page on the way in and out of glass.
+   Both themes: the light theme is glass too (the owner, 2026-10-25). */
+html.has-native-glass,
+html.has-native-glass body,
+html.has-native-glass #root {
   background: color-mix(in srgb, var(--color-background-base) 0%, transparent);
 }
 
@@ -406,10 +423,11 @@ html.theme-light .sidebar-glass {
   background: var(--color-background-base);
 }
 
-html.has-native-glass:not(.theme-light) .sidebar-glass {
+/* After the light rule above, which it overrides at the same specificity. */
+html.has-native-glass .sidebar-glass {
   background: hsl(
     var(--theme-hue) var(--theme-saturation) var(--background-lightness) /
-      var(--sidebar-opacity)
+      var(--glass-surface-opacity)
   );
 }
 
@@ -435,7 +453,7 @@ html.has-native-glass:not(.theme-light) .sidebar-glass {
    in the shell's own stacking context (the shell is `isolate`), so it lies
    above the shell's background but behind every panel, title bar, menu and
    dialog, and shows softly through the translucent glass panels (opaque
-   panels, as in the light theme, hide it). It takes no pointer events; the
+   panels, with the window's glass off, hide it). It takes no pointer events; the
    component follows the pointer from the window. The resting dots are this
    div: the accent at 5% shown through a mask of one dot per tile. The
    component sets the tile (--dot-grid-tile, --dot-grid-pitch) and where it
@@ -1452,29 +1470,44 @@ html.has-user-accent .user-message-bubble[data-draft="true"] {
   }
 }
 
-html.has-native-glass.glass-body:not(.theme-light) .body-glass {
+html.has-native-glass.glass-body .body-glass {
   background: color-mix(
     in srgb,
-    var(--color-background-base) calc(var(--sidebar-opacity) * 100%),
+    var(--color-background-base) calc(var(--glass-surface-opacity) * 100%),
     transparent
   );
 }
 
-/* Liquid glass on the see-through surfaces (dark theme, native glass): light
-   catching the pane's top and leading edges, and a soft sheen fading down
-   from the top. Drawn in the content colour, never a fixed white, and with no
-   filter, which would hide the window's glass. After the two rules above so
-   their `background` shorthand doesn't reset the sheen. */
-html.has-native-glass:not(.theme-light) .sidebar-glass,
-html.has-native-glass.glass-body:not(.theme-light) .body-glass {
+/* Liquid glass on the see-through surfaces (native glass, either theme):
+   light catching the pane's top and leading edges, and a soft sheen fading
+   down from the top. Drawn in `--glass-highlight` (the content colour in the
+   dark theme, white in the light one), and with no filter, which would hide
+   the window's glass. After the two rules above so their `background`
+   shorthand doesn't reset the sheen. */
+html.has-native-glass .sidebar-glass,
+html.has-native-glass.glass-body .body-glass {
   background-image: linear-gradient(
     to bottom,
-    color-mix(in srgb, var(--color-content) 5%, transparent),
+    color-mix(
+      in srgb,
+      var(--glass-highlight) var(--glass-sheen-strength),
+      transparent
+    ),
     transparent 40%
   );
   box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--color-content) 10%, transparent),
-    inset 1px 0 0 color-mix(in srgb, var(--color-content) 4%, transparent);
+    inset 0 1px 0
+      color-mix(
+        in srgb,
+        var(--glass-highlight) var(--glass-edge-strength),
+        transparent
+      ),
+    inset 1px 0 0
+      color-mix(
+        in srgb,
+        var(--glass-highlight) var(--glass-side-strength),
+        transparent
+      );
 }
 
 textarea,

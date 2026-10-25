@@ -101,7 +101,6 @@ import {
   saveSidebarOpacity,
   saveThemeHue,
   saveThemeSaturation,
-  isLightScheme,
   saveTranscriptLayout,
   saveTranscriptAnchor,
   syncNativeGlass,
@@ -2102,7 +2101,7 @@ function useAppearanceSettings(
     applyBodyGlass(next);
     saveBodyGlass(next);
     setBodyGlass(next);
-    if (IS_LINUX) syncNativeGlass(isLightScheme() ? "light" : "dark");
+    if (IS_LINUX) syncNativeGlass();
   }, []);
 
   const onShowExcludedFiles = useCallback((next: boolean) => {
@@ -2267,7 +2266,7 @@ function useAppearanceSettings(
 
 function AppearancePage({ appearance }: { appearance: AppearanceSettings }) {
   const percent = Math.round(appearance.opacity * 100);
-  const glassDisabled = useColorScheme() === "light";
+  const lightTheme = useColorScheme() === "light";
   const backgroundDots = useSyncExternalStore(
     subscribeBackgroundDots,
     loadBackgroundDots,
@@ -2368,7 +2367,7 @@ function AppearancePage({ appearance }: { appearance: AppearanceSettings }) {
           id="dark-lightness"
           label="Dark-mode lightness"
           description={
-            glassDisabled
+            lightTheme
               ? "This only affects dark mode. Your dark-mode value is preserved."
               : "Base brightness of the dark theme. Lower values are darker; zero is true black."
           }
@@ -2380,18 +2379,14 @@ function AppearancePage({ appearance }: { appearance: AppearanceSettings }) {
             min={THEME_DARK_LIGHTNESS_MIN}
             max={THEME_DARK_LIGHTNESS_MAX}
             onChange={appearance.onDarkLightness}
-            disabled={glassDisabled}
+            disabled={lightTheme}
           />
         </Row>
       </Group>
 
       <Group
         title="Translucency"
-        description={
-          glassDisabled
-            ? "Light mode always uses an opaque window, so these are off. Your dark-mode values are preserved."
-            : "How much of the desktop shows through Watchman. Blur costs more to composite the higher it goes."
-        }
+        description="How much of the desktop shows through Watchman, in both themes. Blur costs more to composite the higher it goes."
       >
         <Row
           id="sidebar-opacity"
@@ -2405,7 +2400,6 @@ function AppearancePage({ appearance }: { appearance: AppearanceSettings }) {
             min={Math.round(SIDEBAR_OPACITY_MIN * 100)}
             max={Math.round(SIDEBAR_OPACITY_MAX * 100)}
             onChange={appearance.onOpacity}
-            disabled={glassDisabled}
           />
         </Row>
         <Row
@@ -2420,7 +2414,6 @@ function AppearancePage({ appearance }: { appearance: AppearanceSettings }) {
             min={SIDEBAR_BLUR_MIN}
             max={SIDEBAR_BLUR_MAX}
             onChange={appearance.onBlur}
-            disabled={glassDisabled}
           />
         </Row>
         <Row
@@ -2432,7 +2425,6 @@ function AppearancePage({ appearance }: { appearance: AppearanceSettings }) {
             label="Main pane glass"
             on={appearance.bodyGlass}
             onChange={appearance.onBodyGlass}
-            disabled={glassDisabled}
           />
         </Row>
       </Group>
