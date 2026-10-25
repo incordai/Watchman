@@ -158,14 +158,33 @@ describe("Kai in the composer's runner", () => {
     expect(hurt).toBe(true);
   });
 
-  it("meditates, still, under reduced motion", () => {
+  it("runs on his own under reduced motion too, and after a lost game", () => {
+    // The owner's phone has reduced motion on (5f5d69b): there Kai stood
+    // still, meditating, while the turn ran and after a lost game, though the
+    // game itself moved (the owner, 2026-10-25: "it does not auto run on
+    // idle"). The runner has its own switch in Settings for anyone who wants
+    // him gone.
     media(true);
     render(true);
+    textbox.focus();
     frames(1);
-    expect(animation()).toBe("idle");
-    expect(cell()).toEqual({ column: 0, row: 0 });
-    frames(40);
-    expect(animation()).toBe("idle");
-    expect(cell()).toEqual({ column: 0, row: 0 });
+    const x = () => Number.parseInt(kai().parentElement!.style.getPropertyValue("--runner-x"), 10);
+    const start = x();
+    frames(20);
+    expect(animation()).toBe("runRight");
+    expect(x()).toBeGreaterThan(start + 20);
+
+    // A lost game nobody restarts goes back to the run after 5 s.
+    space();
+    frames(2);
+    expect(layer().dataset.playing).toBe("true");
+    for (let i = 0; i < 600 && animation() !== "failed"; i++) frames(1);
+    expect(animation()).toBe("failed");
+    frames(Math.ceil(5200 / 16));
+    expect(layer().dataset.playing).toBe("false");
+    const after = x();
+    frames(20);
+    expect(animation()).toMatch(/^run(Right|Left)$/);
+    expect(Math.abs(x() - after)).toBeGreaterThan(20);
   });
 });

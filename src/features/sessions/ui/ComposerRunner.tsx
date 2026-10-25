@@ -14,7 +14,6 @@ import {
   COLLECT_POP_MS,
   COLLECT_POP_PX,
   EXIT_MS,
-  EXIT_SINK,
   STAR_COUNT,
   STAR_EDGE_PATH,
   STAR_FACE_PATH,
@@ -173,9 +172,15 @@ export function keysForGame(target: EventTarget | null, box: HTMLElement, front:
  *
  * His animation follows the run (`runnerAnimation`): running either way,
  * jumping in the air and on the hop away, sad when he bonks the chevron or
- * crashes in the game, meditating when reduced motion keeps him still. The
- * frames are stepped here, in the runner's own animation loop, so they stop
- * with it; `ui/KaiSprite.tsx` is the same art as a self-driven component.
+ * crashes in the game. The frames are stepped here, in the runner's own
+ * animation loop, so they stop with it; `ui/KaiSprite.tsx` is the same art as
+ * a self-driven component.
+ *
+ * He runs under reduced motion too, as the game always did: there he used to
+ * stand still, meditating, so on the owner's phone (reduced motion on, see
+ * 5f5d69b) he never ran by himself and stood still after a lost game (the
+ * owner, 2026-10-25: "it does not auto run on idle"). The runner has its own
+ * switch in Settings (`loadComposerRunner`) for anyone who wants him gone.
  */
 export function ComposerRunner({
   boxRef,
@@ -239,10 +244,7 @@ export function ComposerRunner({
     let cachedTrack: RunnerTrack | null = null;
     let cachedObstacle: Obstacle | null = null;
     const coins: LiveCoin[] = [];
-    const reduced = window.matchMedia(
-      "(prefers-reduced-motion: reduce)",
-    ).matches;
-    let learned = reduced;
+    let learned = false;
     const starEls = Array.from({ length: STAR_COUNT }, () => {
       const el = document.createElement("div");
       el.className = "absolute top-0 left-0";
@@ -292,7 +294,7 @@ export function ComposerRunner({
     let kaiAnimation: KaiAnimation | null = null;
     let kaiSince = 0;
     let kaiPosition = "";
-    /** Shows the frame of `state`'s animation for `now`; held on its first frame under reduced motion. */
+    /** Shows the frame of `state`'s animation for `now`. */
     const showKai = (state: RunnerState, now: number) => {
       const animation = runnerAnimation(state);
       if (animation !== kaiAnimation) {
@@ -300,7 +302,7 @@ export function ComposerRunner({
         kaiSince = now;
         kai.dataset.kaiAnimation = animation;
       }
-      const index = reduced ? 0 : frameIndex(animation, now - kaiSince);
+      const index = frameIndex(animation, now - kaiSince);
       const position = kaiBackgroundPosition(frameRect(animation, index));
       if (position === kaiPosition) return;
       kaiPosition = position;
@@ -657,11 +659,11 @@ export function ComposerRunner({
       if (busyRef.current) {
         if (exiting) {
           exiting = false;
-          learned = reduced;
+          learned = false;
           endStun();
         }
         finished = false;
-        if (!reduced && !stunning) {
+        if (!stunning) {
           const stepped = stepAlong(along, facing, dt, insetTrack);
           along = stepped.along;
           facing = stepped.facing;
@@ -679,10 +681,10 @@ export function ComposerRunner({
       }
 
       if (exiting) {
-        const t = reduced ? 1 : Math.min(1, (now - exitAt) / EXIT_MS);
-        const y = reduced ? -EXIT_SINK : exitJumpY(t);
+        const t = Math.min(1, (now - exitAt) / EXIT_MS);
+        const y = exitJumpY(t);
         placeSprite(track.left, track.top, frozenX, y);
-        showKai({ exiting: true, hurt: false, airborne: y > 0.5, facing: 1, still: reduced }, now);
+        showKai({ exiting: true, hurt: false, airborne: y > 0.5, facing: 1, still: false }, now);
         for (const coin of [...coins]) {
           const pop = Math.min(1, (now - (coin.collectedAt ?? now)) / COLLECT_POP_MS);
           coin.el.style.opacity = String(1 - pop);
@@ -753,7 +755,7 @@ export function ComposerRunner({
       }
       const hasLive = coins.some((coin) => coin.collectedAt == null);
 
-      if (!reduced && !stunning && !hasLive && now >= nextCoinAt) {
+      if (!stunning && !hasLive && now >= nextCoinAt) {
         const x = pickCoinX(track.width, pose.x, obstacle);
         if (x != null) {
           const el = document.createElement("div");
@@ -810,7 +812,7 @@ export function ComposerRunner({
 
       placeSprite(track.left, track.top, pose.x, pose.y, shake.x, shake.y);
       showKai(
-        { exiting: false, hurt: stunning, airborne: pose.airborne, facing: pose.facing, still: reduced },
+        { exiting: false, hurt: stunning, airborne: pose.airborne, facing: pose.facing, still: false },
         now,
       );
       // On a touch screen, around the sprite's centre so a tap on the mascot
