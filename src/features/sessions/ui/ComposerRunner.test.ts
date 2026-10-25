@@ -219,7 +219,18 @@ it("turns into a jump game from Space or a tap on the mascot, and back again", (
     frames(8);
     // Up the screen is a smaller y.
     expect(feet()).toBeLessThan(ground - 20);
+    // Rocket smoke where he left the ledge (the owner, 2026-10-25): showing,
+    // and staying down at the ledge (top 400) while he climbs away.
+    const puffs = Array.from(layer.querySelectorAll<HTMLElement>("[data-puff]"));
+    const shown = puffs.filter((puff) => Number(puff.style.opacity) > 0);
+    expect(shown.length).toBeGreaterThan(0);
+    for (const puff of shown) {
+      const y = Number.parseInt(puff.style.getPropertyValue("--puff-y"), 10);
+      expect(y).toBeGreaterThan(385);
+      expect(y).toBeLessThan(400);
+    }
     frames(40);
+    expect(puffs.every((puff) => puff.style.opacity === "0")).toBe(true);
     expect(feet()).toBe(ground);
     expect(Number(hud.dataset.text)).toBeGreaterThan(0);
 

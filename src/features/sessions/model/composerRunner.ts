@@ -359,6 +359,41 @@ export function stunStars(
   return stars;
 }
 
+/** A jump's rocket smoke (the owner, 2026-10-25): how many puffs, how big, and how long they last. */
+export const PUFF_COUNT = 4;
+export const PUFF_SIZE = 6;
+export const PUFF_MS = 420;
+
+/**
+ * The puffs of smoke a jump leaves under Kai's feet, `elapsedMs` after they
+ * left the ledge, like a rocket's exhaust: they burst out to both sides along
+ * the ledge, swell, rise a little and fade while he climbs away. Offsets are of
+ * each puff's centre from the takeoff spot (his feet's centre, on the ledge);
+ * up is negative. Empty once the smoke is gone. Drawn by `ComposerRunner.tsx`
+ * placePuffs, for every jump: the game's, and the run's hops for coins.
+ */
+export function takeoffPuffs(
+  elapsedMs: number,
+): { dx: number; dy: number; scale: number; opacity: number }[] {
+  if (elapsedMs < 0 || elapsedMs >= PUFF_MS) return [];
+  const t = elapsedMs / PUFF_MS;
+  // Fast out, then drifting: the burst of a rocket leaving the pad.
+  const ease = 1 - (1 - t) * (1 - t);
+  const puffs: { dx: number; dy: number; scale: number; opacity: number }[] = [];
+  for (let i = 0; i < PUFF_COUNT; i++) {
+    const side = i % 2 === 0 ? -1 : 1;
+    // Two puffs reach far along the ledge, two stay near his feet and rise more.
+    const far = i < 2;
+    puffs.push({
+      dx: Math.round(side * (2 + (far ? 14 : 6) * ease)),
+      dy: Math.round(-1 - (far ? 2 : 5) * ease),
+      scale: Math.round((0.6 + 0.7 * ease) * 100) / 100,
+      opacity: Math.round((1 - t) * 0.8 * 100) / 100,
+    });
+  }
+  return puffs;
+}
+
 export function coinCollected(pose: RunnerPose, coin: Coin): boolean {
   if (Math.abs(pose.x - coin.x) > COLLECT_X) return false;
   const mascotTop = pose.y + RUNNER_SIZE - RUNNER_HIT_INSET;

@@ -14,6 +14,8 @@ import {
   COLLECT_POP_MS,
   COLLECT_POP_PX,
   EXIT_MS,
+  PUFF_COUNT,
+  PUFF_SIZE,
   STAR_COUNT,
   STAR_EDGE_PATH,
   STAR_FACE_PATH,
@@ -38,6 +40,7 @@ import {
   spriteClipBottom,
   stunDone,
   stunShake,
+  takeoffPuffs,
   stunStars,
   type Coin,
   type Obstacle,
@@ -79,6 +82,8 @@ type LiveCoin = Coin & {
 };
 
 const COIN_SVG = `<svg viewBox="0 0 8 8" width="${COIN_SIZE}" height="${COIN_SIZE}" shape-rendering="crispEdges" fill="#e8b923" aria-hidden="true"><path class="composer-coin-face" d="${COIN_FACE_PATH}"/><path class="composer-coin-edge" d="${COIN_EDGE_PATH}"/></svg>`;
+/** One puff of a jump's rocket smoke (`model/composerRunner.ts` takeoffPuffs): a blocky pixel cloud. */
+const PUFF_SVG = `<svg viewBox="0 0 6 6" width="${PUFF_SIZE}" height="${PUFF_SIZE}" shape-rendering="crispEdges" fill="#e8e4dc" aria-hidden="true"><path d="M2 0h2v1h1v1h1v2h-1v1h-1v1h-2v-1h-1v-1h-1v-2h1v-1h1z"/></svg>`;
 const STAR_SVG = `<svg viewBox="0 0 8 8" width="${STAR_SIZE}" height="${STAR_SIZE}" shape-rendering="crispEdges" fill="#f4e27a" aria-hidden="true"><path class="composer-coin-face" d="${STAR_FACE_PATH}"/><path class="composer-coin-edge" d="${STAR_EDGE_PATH}"/></svg>`;
 const GEOMETRY_SAMPLE_MS = 100;
 
@@ -258,6 +263,48 @@ export function ComposerRunner({
       starLayer.append(el);
       return el;
     });
+    // A jump's rocket smoke, in the same effects layer as the stars.
+    const puffEls = Array.from({ length: PUFF_COUNT }, () => {
+      const el = document.createElement("div");
+      el.className = "absolute top-0 left-0";
+      el.dataset.puff = "";
+      el.style.width = `${PUFF_SIZE}px`;
+      el.style.height = `${PUFF_SIZE}px`;
+      el.style.opacity = "0";
+      el.style.transform =
+        "translate3d(var(--puff-x, -64px), var(--puff-y, -64px), 0) scale(var(--puff-scale, 1))";
+      el.innerHTML = PUFF_SVG;
+      starLayer.append(el);
+      return el;
+    });
+    let airborne = false;
+    let takeoffAt = -Infinity;
+    let takeoffX = 0;
+    /**
+     * Where Kai's feet are this frame, from the game or the run: the frame they
+     * leave the ledge starts a puff of smoke at the spot (`takeoffPuffs`), which
+     * stays behind on the ledge while he climbs, as a rocket's would.
+     */
+    const placePuffs = (boxLeft: number, boxTop: number, x: number, up: boolean, now: number) => {
+      if (up && !airborne) {
+        takeoffAt = now;
+        takeoffX = x;
+      }
+      airborne = up;
+      const poses = takeoffPuffs(now - takeoffAt);
+      for (let i = 0; i < puffEls.length; i++) {
+        const el = puffEls[i];
+        const puff = poses[i];
+        if (!puff) {
+          el.style.opacity = "0";
+          continue;
+        }
+        el.style.setProperty("--puff-x", `${Math.round(boxLeft + takeoffX + puff.dx - PUFF_SIZE / 2)}px`);
+        el.style.setProperty("--puff-y", `${Math.round(boxTop + puff.dy - PUFF_SIZE)}px`);
+        el.style.setProperty("--puff-scale", String(puff.scale));
+        el.style.opacity = String(puff.opacity);
+      }
+    };
 
     // Not `visibility: hidden`: the sprites' looping CSS animations would
     // keep running behind it.
@@ -547,6 +594,7 @@ export function ComposerRunner({
       }
       drawPieces(track, current);
       placeSprite(track.left, track.top, current.x, current.y, shake.x, shake.y);
+      placePuffs(track.left, track.top, current.x, current.y > 0.5, now);
       // Sad from the crash until a jump starts the next game.
       showKai({ exiting: false, hurt: current.over, airborne: current.y > 0.5, facing: 1, still: false }, now);
       // Only around the pet, as while it just runs: a tap on it jumps, and
@@ -811,6 +859,7 @@ export function ComposerRunner({
       }
 
       placeSprite(track.left, track.top, pose.x, pose.y, shake.x, shake.y);
+      placePuffs(track.left, track.top, pose.x, pose.airborne, now);
       showKai(
         { exiting: false, hurt: stunning, airborne: pose.airborne, facing: pose.facing, still: false },
         now,

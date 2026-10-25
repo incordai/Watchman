@@ -37,6 +37,9 @@ import {
   stunDone,
   stunShake,
   stunStars,
+  PUFF_COUNT,
+  PUFF_MS,
+  takeoffPuffs,
 } from "./composerRunner";
 
 const BOX = { left: 100, right: 500, top: 200, bottom: 320, width: 400 };
@@ -225,6 +228,24 @@ describe("composerRunner", () => {
     expect(spun[0].dx).not.toBe(start[0].dx);
     expect(stunStars(CRASH_STUN_MS - 1)[0].opacity).toBeLessThan(1);
     expect(stunStars(CRASH_STUN_MS)).toEqual([]);
+  });
+
+  it("puffs rocket smoke out to both sides of his feet at a jump, then lets it fade (the owner, 2026-10-25)", () => {
+    const start = takeoffPuffs(0);
+    expect(start).toHaveLength(PUFF_COUNT);
+    expect(start.some((puff) => puff.dx < 0) && start.some((puff) => puff.dx > 0)).toBe(true);
+    const later = takeoffPuffs(PUFF_MS / 2);
+    for (let i = 0; i < PUFF_COUNT; i++) {
+      // Out along the ledge, up a little, bigger and fainter as it drifts.
+      expect(Math.abs(later[i].dx)).toBeGreaterThan(Math.abs(start[i].dx));
+      expect(later[i].dy).toBeLessThan(start[i].dy);
+      expect(later[i].scale).toBeGreaterThan(start[i].scale);
+      expect(later[i].opacity).toBeLessThan(start[i].opacity);
+      // Never below the ledge, where the composer would cut it off.
+      expect(later[i].dy).toBeLessThan(0);
+    }
+    expect(takeoffPuffs(PUFF_MS)).toEqual([]);
+    expect(takeoffPuffs(-1)).toEqual([]);
   });
 
   it("runs on the review bar when it is sitting on the composer", () => {
