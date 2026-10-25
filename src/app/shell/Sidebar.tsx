@@ -8,12 +8,10 @@ import {
 import { SidebarWorktreeSwitcher } from "../../features/source-control/ui/SidebarWorktreeSwitcher";
 import { OrchestrationSidebarAgents } from "../../features/orchestration/ui/OrchestrationSidebarAgents";
 import {
-  engineOnlySessions,
   useEngineSessions,
   type EngineLinkedSession,
   type EngineSessionRecord,
 } from "../../features/sessions/data/engineSessions";
-import { EngineSessionsSection } from "../../features/sessions/ui/EngineSessionsSection";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   Archive,
@@ -227,8 +225,9 @@ type Props = {
   /** Open tabs, including blank ones not yet in history. */
   openSessions?: readonly SessionSummary[];
   /**
-   * Loaded sessions with the engine ids their memory link names, so an engine
-   * session Watchman already shows is listed once (`engineSessions.ts`).
+   * The running (loaded) sessions with their memory links: a session linked to
+   * Incord memory says so on its row, naming the engine session ids its work
+   * is kept under (`SessionCard` memorySessions).
    */
   linkedSessions?: readonly EngineLinkedSession[];
   /** The project's engine sessions as read, for App.tsx to prefer their titles (`onEngineSessions`). */
@@ -580,27 +579,29 @@ function SidebarComponent({
   ].sort(compareSessionSummaries);
   const filtersActive = hasActiveSessionFilters(sessionFilters);
   const searchNarrowed = Boolean(searchQuery.trim());
-  // THE PROJECT'S ENGINE SESSIONS (the owner, 2026-10-24: "ONE system"):
-  // every agent's session Incord memory kept for this project, read again
-  // when Watchman's own list changes. A session Watchman already lists shows
-  // once, as Watchman's; the rest show read-only below the list.
+  // THE ENGINE'S TITLES (the owner, 2026-10-24: "ONE system"): the
+  // project's engine session records, read again when Watchman's own list
+  // changes, only so App.tsx `onEngineSessions` can give a Watchman session
+  // the engine's title. Records of sessions Watchman did not open are not
+  // listed (the owner, 2026-10-25: they cannot be used).
   const engineRefresh = `${sessions.length}:${sessions.reduce(
     (latest, session) => Math.max(latest, session.updatedAt),
     0,
   )}`;
-  const engineSessions = useEngineSessions(
+  const engineRecords = useEngineSessions(
     cwd,
     open && tab === "sessions",
     engineRefresh,
   );
   useEffect(() => {
-    if (engineSessions.status === "ready") onEngineSessions?.(engineSessions.records);
-  }, [engineSessions, onEngineSessions]);
-  const engineOnly = engineOnlySessions(engineSessions.records, [
-    ...sessions,
-    ...openSessions,
-    ...linkedSessions,
-  ]);
+    if (engineRecords) onEngineSessions?.(engineRecords);
+  }, [engineRecords, onEngineSessions]);
+  // A running session's link to memory, by session id, for its row.
+  const memorySessionsById = new Map<string, readonly string[]>();
+  for (const linked of linkedSessions) {
+    const ids = linked.memoryLink?.sessions;
+    if (ids?.length) memorySessionsById.set(linked.id, ids);
+  }
   // Summaries for the whole project stay in `sessions` so filters still work.
   // Folders sit above the ungrouped list. Only a page of ungrouped cards
   // mounts; the sentinel below asks for the next page.
@@ -1334,6 +1335,7 @@ function SidebarComponent({
         busy={busySessionIds.has(session.id)}
         done={unseenFinishedIds.has(session.id)}
         linkedUpdate={linkedSessionUpdateIds.has(session.id)}
+        memorySessions={memorySessionsById.get(session.id)}
         needsApproval={approvalSessionIds.has(session.id)}
         dropTarget={isSessionDrop("session", session.id)}
         compact={compact}
@@ -1912,13 +1914,6 @@ function SidebarComponent({
                     />
                   ) : null}
                 </ul>
-              )}
-              {pendingFirstLoad || narrowedByUser ? null : (
-                <EngineSessionsSection
-                  cwd={cwd}
-                  state={engineSessions}
-                  records={engineOnly}
-                />
               )}
             </div>
           )}
@@ -2889,6 +2884,7 @@ const SessionCard = memo(function SessionCard({
   busy,
   done,
   linkedUpdate,
+  memorySessions,
   needsApproval,
   dropTarget,
   compact = false,
@@ -2910,6 +2906,11 @@ const SessionCard = memo(function SessionCard({
   busy: boolean;
   done: boolean;
   linkedUpdate: boolean;
+  /**
+   * The engine session ids this running session's work is kept under in
+   * Incord memory (`Session.memoryLink.sessions`, oldest first), when linked.
+   */
+  memorySessions?: readonly string[];
   needsApproval: boolean;
   dropTarget?: boolean;
   compact?: boolean;
@@ -2993,6 +2994,23 @@ const SessionCard = memo(function SessionCard({
     </span>
   );
 
+  // THE SESSION'S LINK TO MEMORY (the owner, 2026-10-25: "add the memory
+  // session link to the running session"). Watchman has no view that opens
+  // one engine session record (Memory opens on its overview, and the graph's
+  // conversation view opens only from a picked node), so the row says it is
+  // linked and names the engine ids, newest first; once the engine titles
+  // the session, that title is the row's (`sessionTitle.ts` engineTitleUpdate).
+  const memoryBadge = memorySessions?.length ? (
+    <span
+      role="img"
+      data-memory-link
+      title={`Linked to Incord memory · engine session ${[...memorySessions].reverse().join(", ")}`}
+      aria-label="Linked to memory"
+      className="flex shrink-0 items-center text-content/45"
+    >
+      <Brain className="size-3" strokeWidth={1.75} />
+    </span>
+  ) : null;
   const linkedWorkItem = session.linkedWorkItem;
   const linkedUpdateDot = linkedUpdate ? (
     <span
@@ -3270,6 +3288,7 @@ const SessionCard = memo(function SessionCard({
                 </span>
               </span>
               <span className="flex shrink-0 items-center gap-1.5">
+                {memoryBadge}
                 {linkedUpdateDot}
                 {status}
               </span>
@@ -3291,6 +3310,7 @@ const SessionCard = memo(function SessionCard({
             </span>
             {compact && !orchestrationExpanded ? (
               <span className="flex shrink-0 items-center gap-1.5">
+                {memoryBadge}
                 {linkedUpdateDot}
                 {status}
               </span>

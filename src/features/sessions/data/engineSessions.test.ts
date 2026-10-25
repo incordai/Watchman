@@ -11,7 +11,7 @@ vi.mock("../../memory/model/memoryEngine", async (actual) => ({
 }));
 
 import { ENGINE_API } from "../../../config/engineApi";
-import { engineOnlySessions, fetchEngineSessions, parseEngineSessions, watchmanSessionFor } from "./engineSessions";
+import { engineIdsOf, fetchEngineSessions, parseEngineSessions } from "./engineSessions";
 
 afterEach(() => {
   engine.paths = [];
@@ -49,29 +49,21 @@ describe("the project's sessions as memory keeps them (the owner, 2026-10-24: ON
     );
   });
 
-  it("reads each record's id, title, time and open lines first; a row without an id is skipped", () => {
-    const records = parseEngineSessions(listing);
-    expect(records.map((entry) => entry.id)).toEqual(["claude-term-1", "wsession-abc"]);
-    expect(records[0]).toMatchObject({
-      title: "Relay pacer starvation",
-      touchedAt: 1_800_000_000_000,
-      lines: [
-        { category: "Pending", line: "wire the retry" },
-        { category: "Done", line: "added the pacer test" },
-      ],
-    });
+  it("reads only each record's id and title, which is all the titles need; a row without an id is skipped", () => {
+    expect(parseEngineSessions(listing)).toEqual([
+      { id: "claude-term-1", title: "Relay pacer starvation" },
+      { id: "wsession-abc", title: "" },
+    ]);
   });
 
-  it("lists a session in both once, as Watchman's: by its agent id, its memory link or its own wsession id", () => {
-    const records = parseEngineSessions(listing);
-    const watchman = [{ id: "abc" }, { id: "other", providerSessionId: "codex-9", memoryLink: { sessions: ["claude-term-1"] } }];
-    expect(engineOnlySessions(records, watchman)).toEqual([]);
-    expect(watchmanSessionFor("claude-term-1", watchman)?.id).toBe("other");
-    // A session Watchman did not open stays, read-only.
-    expect(engineOnlySessions(records, [{ id: "abc" }]).map((entry) => entry.id)).toEqual(["claude-term-1"]);
+  it("knows a Watchman session by its wsession id, its agent's id and its memory link's ids", () => {
+    expect(engineIdsOf({ id: "abc" })).toEqual(["wsession-abc"]);
+    expect(
+      engineIdsOf({ id: "other", providerSessionId: "codex-9", memoryLink: { sessions: ["claude-term-1"] } }),
+    ).toEqual(["wsession-other", "codex-9", "claude-term-1"]);
   });
 
-  it("throws when the engine cannot answer, for the sidebar to say so", async () => {
+  it("throws when the engine cannot answer, so the read keeps its last records", async () => {
     engine.answer = new Error("memory engine answered 503");
     await expect(fetchEngineSessions("/srv/app")).rejects.toThrow("503");
   });
