@@ -175,6 +175,9 @@ it("turns into a jump game from Space or a tap on the mascot, and back again", (
     // A five-digit counter, drawn in pixels.
     expect(hud.dataset.text).toMatch(/^\d{5}$/);
     expect(hud.querySelector("svg")).not.toBeNull();
+    // Where the hint was, just above the input box — not up over the
+    // transcript (the owner, 2026-10-25): the same spot, to the pixel.
+    expect(hud.style.transform).toBe(hint.style.transform);
     const ground = feet();
 
     expect(key(" ")).toBe(true);

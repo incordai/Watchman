@@ -90,8 +90,6 @@ const bugSvg = (kind: keyof typeof BUG_COLORS, size: number) =>
 // Functions, not constants: the pet's size can change while the app runs
 // (`model/composerRunner.ts` `applyPetSize`).
 const mascotTapPx = () => RUNNER_SIZE + 12;
-/** The score's height above the ledge while playing: over Kai's head, under the coins. */
-const hintLiftPx = () => RUNNER_SIZE + 14;
 /** How long a lost game waits for a restart before the mascot goes back to running. */
 export const GAME_OVER_IDLE_MS = 5_000;
 /** How far the "SPACE TO PLAY" hint's bottom sits above the input box. */
@@ -103,7 +101,9 @@ export const HINT_GAP_PX = 3;
  * floated over the transcript at Kai's head height). The hint is pixel text of
  * a fixed height (`pixelText.ts` PIXEL_ROWS at the default scale 2), so nothing
  * is measured per frame. Desktop and phone share it: the phone's composer
- * renders this same runner, with "TAP TO PLAY".
+ * renders this same runner, with "TAP TO PLAY". The score takes the same spot
+ * while playing (`showHud`; the owner, 2026-10-25: it floated up at Kai's
+ * head height after the hint had moved down), in pixel text of the same height.
  */
 export function hintTopPx(trackTop: number): number {
   return trackTop - PIXEL_ROWS * 2 - HINT_GAP_PX;
@@ -406,8 +406,8 @@ export function ComposerRunner({
         hud.innerHTML = pixelTextSvg(text);
       }
       hud.style.opacity = dim ? "0.3" : "";
-      // Where the hint was, over the ledge's right end: low by the box, clear of Kai and the bugs.
-      hud.style.transform = `translate3d(${Math.round(track.left + track.width - RUNNER_INSET)}px, ${Math.round(track.top - hintLiftPx())}px, 0) translateX(-100%)`;
+      // Exactly where the hint sits (`placeHint`): just above the input box, at its right end.
+      hud.style.transform = `translate3d(${Math.round(track.left + track.width - RUNNER_INSET)}px, ${Math.round(hintTopPx(track.top))}px, 0) translateX(-100%)`;
     };
 
     // A phone has no Space: the hint there says to tap the mascot.
