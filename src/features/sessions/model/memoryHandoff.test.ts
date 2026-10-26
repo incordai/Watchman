@@ -20,10 +20,10 @@ import {
   memoryHandoffPrompt,
   memoryHandoffText,
   memorySpace,
-  parseMemoryHandoff,
   saveMemoryHandoff,
   writeMemoryHandoff,
 } from "./memoryHandoff";
+import { SESSION_PACKET_TOKENS } from "./sessionPacket";
 
 afterEach(() => {
   engine.calls = [];
@@ -185,44 +185,45 @@ describe("the handoff and clear before a cache expires", () => {
   });
 });
 
-describe("a fresh thread gets its handoff FROM MEMORY (the owner, 2026-10-24: ONE system)", () => {
+describe("a fresh thread gets THE SESSION'S packet from memory (the owner, 2026-10-25: engine packet only)", () => {
   const cwd = "D:\\Projects\\watchman";
-  const stored = `[handoff project=watchman]\n${body}`;
+  const packet = "## Session record\nOPEN: wire the sidebar mark\n\nHANDOFF (written just now):\n[handoff project=watchman] the route is in";
 
-  it("reads the engine's answer, and treats `{handoff: null}` as none", () => {
-    expect(parseMemoryHandoff({ handoff: { at: 1_800_000_000, text: ` ${stored} `, session_id: "agent-1" } })).toEqual({
-      text: stored,
-      at: 1_800_000_000,
-      sessionId: "agent-1",
-    });
-    expect(parseMemoryHandoff({ handoff: null })).toBeNull();
-    expect(parseMemoryHandoff({ handoff: { at: 1, text: "  " } })).toBeNull();
-  });
-
-  it("gives the handoff memory holds, read with GET /v1/memory/handoff, and nothing Watchman wrote about the transcript", async () => {
-    engine.answers.push({ handoff: { at: 1_800_000_000, text: stored } });
-    const handed = await freshThreadHandoff({ cwd, from: "Claude Code", earlier: ["and the footer too"] });
-    expect(engine.calls.map((call) => call.path)).toEqual([ENGINE_API.memory.handoff(cwd)]);
+  it("reads the session's own packet by its engine session, and carries only the owner's unanswered messages", async () => {
+    engine.answers.push({ packet, session_id: "claude-1", project: "watchman-4chw2e", record: true, handoff: true });
+    const handed = await freshThreadHandoff({ cwd, sessionId: "claude-1", from: "Claude Code", earlier: ["and the footer too"] });
+    expect(engine.calls.map((call) => call.path)).toEqual([
+      ENGINE_API.memory.sessionPacket({ sessionId: "claude-1", cwd }, SESSION_PACKET_TOKENS),
+    ]);
     expect(handed.problem).toBeUndefined();
     expect(handed.text.startsWith(FRESH_THREAD_HANDOFF_HEADING)).toBe(true);
-    expect(handed.text).toContain(stored);
+    expect(handed.text).toContain(packet);
+    expect(handed.text).toContain("engine session claude-1");
     expect(handed.text).toContain("from Claude Code");
-    expect(handed.text).toContain("2027-01-15T08:00:00.000Z");
-    // The owner's own message after the switch, quoted as it was sent.
+    // The owner's own message after the switch, quoted as it was sent: the only message it carries.
     expect(handed.text).toContain("and the footer too");
+    expect(handed.text).not.toContain("project's newest");
   });
 
-  it("says plainly when memory holds none, and when it could not be read", async () => {
-    engine.answers.push({ handoff: null });
-    const none = await freshThreadHandoff({ cwd, note: "The previous working copy was deleted." });
-    expect(none.text).toContain("holds no handoff for this project yet");
-    expect(none.text).toContain("The previous working copy was deleted.");
+  it("reads the folder's packet when the session has no engine session, and says it is the project's", async () => {
+    engine.answers.push({ packet, session_id: null, project: "watchman-4chw2e", record: true, handoff: true });
+    const handed = await freshThreadHandoff({ cwd, note: "The previous working copy was deleted." });
+    expect(engine.calls.map((call) => call.path)).toEqual([ENGINE_API.memory.sessionPacket({ cwd }, SESSION_PACKET_TOKENS)]);
+    expect(handed.text).toContain("project's newest");
+    expect(handed.text).toContain("The previous working copy was deleted.");
+  });
+
+  it("says plainly when memory could not be read, and holds no other text in its place", async () => {
     const unread = await freshThreadHandoff({
       cwd,
+      sessionId: "claude-1",
+      earlier: ["only this"],
       read: async () => Promise.reject(new Error("the memory engine didn't answer within 15 s")),
     });
     expect(unread.problem).toBe("the memory engine didn't answer within 15 s");
     expect(unread.text).toContain("could not be read");
-    expect(unread.text).not.toContain("holds no handoff");
+    expect(unread.text).not.toContain("holds nothing");
+    // The facts and the owner's own message, nothing else.
+    expect(unread.text.split("\n\n")).toEqual([FRESH_THREAD_HANDOFF_HEADING, expect.stringContaining("could not be read"), expect.stringContaining("only this")]);
   });
 });

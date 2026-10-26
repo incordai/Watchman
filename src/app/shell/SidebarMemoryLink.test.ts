@@ -12,6 +12,15 @@ vi.mock("../../features/memory/model/memoryEngine", async (actual) => ({
   ...(await actual<typeof import("../../features/memory/model/memoryEngine")>()),
   engineJson: vi.fn(async (path: string) => {
     engine.paths.push(path);
+    // The session's memory record (`GET /v1/memory/session/packet`), for the mark.
+    if (path.startsWith("/v1/memory/session/packet"))
+      return {
+        packet: "## Session record\nOPEN: give the relay its own pacer",
+        session_id: "claude-run-7",
+        project: "project-1",
+        record: true,
+        handoff: false,
+      };
     return {
       project: "project-1",
       sessions: [
@@ -115,9 +124,29 @@ describe("a running session's link to memory (the owner, 2026-10-25)", () => {
   it("marks the linked running session's row and names its engine session ids, newest first", async () => {
     await render();
     const badge = cardOf("linked").querySelector<HTMLElement>("[data-memory-link]");
-    expect(badge?.getAttribute("aria-label")).toBe("Linked to memory");
+    expect(badge?.getAttribute("aria-label")).toBe("Open this session's memory");
     expect(badge?.title).toBe("Linked to Incord memory · engine session claude-run-7, wsession-linked, claude-run-6");
     expect(cardOf("plain").querySelector("[data-memory-link]")).toBeNull();
+  });
+
+  it("opens the session's memory record from the mark: the engine's packet for its newest engine session", async () => {
+    await render();
+    engine.paths = [];
+    const badge = cardOf("linked").querySelector<HTMLButtonElement>("[data-memory-link]")!;
+    await act(async () => {
+      badge.click();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(engine.paths.filter((path) => path.startsWith("/v1/memory/session/packet"))).toEqual([
+      "/v1/memory/session/packet?session_id=claude-run-7&cwd=%2Fworkspace%2Fproject&budget_tokens=1500",
+    ]);
+    const record = document.body.querySelector<HTMLElement>("[data-session-memory]");
+    expect(record?.textContent).toContain("OPEN: give the relay its own pacer");
+    expect(record?.textContent).toContain("engine session claude-run-7");
+    // The click opens the record; it does not select the row.
+    expect(props.onSelectSession).not.toHaveBeenCalled();
   });
 
   it("hands the engine's records to App.tsx so a running session can wear the engine's title", async () => {

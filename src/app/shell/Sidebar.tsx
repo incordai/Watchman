@@ -166,6 +166,7 @@ import { useProjectMenu } from "./useProjectMenu";
 import { useProjectSwipe } from "./useProjectSwipe";
 import { SessionFiltersMenu } from "../../features/sessions/ui/SessionFiltersMenu";
 import { LinkSessionWorkItemDialog } from "../../features/sessions/ui/LinkSessionWorkItemDialog";
+import { SessionMemoryMark } from "../../features/sessions/ui/SessionMemoryMark";
 import { sessionReminderPresets } from "../../features/sessions/ui/sessionReminderPresets";
 import {
   formatReminderTime,
@@ -2995,21 +2996,12 @@ const SessionCard = memo(function SessionCard({
   );
 
   // THE SESSION'S LINK TO MEMORY (the owner, 2026-10-25: "add the memory
-  // session link to the running session"). Watchman has no view that opens
-  // one engine session record (Memory opens on its overview, and the graph's
-  // conversation view opens only from a picked node), so the row says it is
-  // linked and names the engine ids, newest first; once the engine titles
+  // session link to the running session"). The mark names the engine ids,
+  // newest first, and opens the session's memory record — the packet an agent
+  // taking it over is handed (`SessionMemoryMark.tsx`); once the engine titles
   // the session, that title is the row's (`sessionTitle.ts` engineTitleUpdate).
   const memoryBadge = memorySessions?.length ? (
-    <span
-      role="img"
-      data-memory-link
-      title={`Linked to Incord memory · engine session ${[...memorySessions].reverse().join(", ")}`}
-      aria-label="Linked to memory"
-      className="flex shrink-0 items-center text-content/45"
-    >
-      <Brain className="size-3" strokeWidth={1.75} />
-    </span>
+    <SessionMemoryMark cwd={session.cwd} sessions={memorySessions} />
   ) : null;
   const linkedWorkItem = session.linkedWorkItem;
   const linkedUpdateDot = linkedUpdate ? (

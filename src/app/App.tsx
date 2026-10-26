@@ -134,6 +134,7 @@ import {
   writeMemoryHandoff,
   type MemoryHandoffWrite,
 } from "../features/sessions/model/memoryHandoff";
+import { packetSessionId, readSessionMemory } from "../features/sessions/model/sessionPacket";
 import {
   OLDER_BLOCKS_LOADED,
   type OlderBlocksLoaded,
@@ -7828,7 +7829,14 @@ function Workspace({
             // Marked before the read so a second turn sent meanwhile doesn't
             // read it again; forgotten when the agent didn't get it.
             memoryPrimed.current.mark(sessionId, current.harness);
-            const found = await sessionMemory(prompt, current);
+            // A fresh thread's packet (below) already carries its session's
+            // record, so the memory block leaves that one out.
+            const found = await sessionMemory(
+              prompt,
+              current,
+              Date.now(),
+              wrap && !rawCommand ? packetSessionId(current) : undefined,
+            );
             if (turnGen.current.get(sessionId) !== gen) {
               memoryPrimed.current.forget(sessionId);
               return;
@@ -7865,13 +7873,17 @@ function Workspace({
           const earlier = queuedHandoff
             ? userMessagesAfterHandoff(current)
             : [];
-          // The fresh thread's handoff, FROM MEMORY (`memoryHandoff.ts`
-          // freshThreadHandoff): it joins the `<incord_memory>` block the way
-          // the project's memory does, ahead of the owner's message. A native
-          // command owns its arguments, so it waits for the next chat turn.
+          // The fresh thread's start, FROM MEMORY (`memoryHandoff.ts`
+          // freshThreadHandoff): THE SESSION'S packet — its record, its
+          // handoff, their topics, as the engine renders them — joins the
+          // `<incord_memory>` block ahead of the owner's message, with only
+          // the owner's own unanswered messages beside it and never the chat
+          // window's text (the owner, 2026-10-25: "engine packet only"). A
+          // native command owns its arguments, so it waits for the next turn.
           if (wrap && !rawCommand) {
             const handed = await freshThreadHandoff({
               cwd: current.cwd,
+              sessionId: packetSessionId(current),
               ...(wrap.from !== current.harness ? { from: HARNESS_TITLE[wrap.from] } : {}),
               ...(wrap.note ? { note: wrap.note } : {}),
               earlier,
@@ -7881,7 +7893,7 @@ function Workspace({
             if (handed.problem) {
               enqueueHarnessEvent(sessionId, {
                 type: "status",
-                text: `Couldn't read the project's handoff from memory (${handed.problem}); this agent continues without it.`,
+                text: `Couldn't read this session's memory (${handed.problem}); this agent continues without it.`,
               });
               flushHarnessEvents();
             }
@@ -8230,7 +8242,10 @@ function Workspace({
       // COMPACT, ELSE RESTART (`cacheGuard.ts` restartsCold): the owner's
       // message to a session whose cache went cold on a large context starts a
       // fresh session in the same place, carrying where it left off, instead of
-      // re-reading the whole context at full price.
+      // re-reading the whole context at full price. Coming back to a session
+      // later is the same case: its cache has gone cold by then.
+      // Where it left off is THE SESSION'S MEMORY from the engine
+      // (`sessionPacket.ts`), never its chat text (the owner, 2026-10-25).
       // Once per session: a message sent to the old session after its restart
       // means the owner chose to stay, and goes through.
       const target = sessionsRef.current.find((session) => session.id === args[0]);
@@ -8240,22 +8255,26 @@ function Workspace({
           : null;
       if (target && cold) {
         coldRestarted.current.add(target.id);
-        void launchQuickSessionRef
-          .current(
-            {
-              prompt: restartPrompt(target, args[1], cold),
-              cwd: target.cwd,
-              harness: target.harness,
-              model: target.model,
-              modelSettings: target.modelSettings,
-              runtimeMode: target.runtimeMode,
-              attachments: args[2],
-              // The same worktree, not a new one (`quickWorkspace.ts`).
-              ...(target.worktreeCwd ? { worktreeCwd: target.worktreeCwd } : {}),
-              reveal: true,
-            },
-            `cold-restart:${target.id}:${Date.now()}`,
-          )
+        void readSessionMemory({ cwd: target.cwd, sessionId: packetSessionId(target) })
+          .then((memory) => {
+            if (memory.problem)
+              console.warn("The cold restart could not read the session's memory:", memory.problem);
+            return launchQuickSessionRef.current(
+              {
+                prompt: restartPrompt(target, args[1], cold, memory),
+                cwd: target.cwd,
+                harness: target.harness,
+                model: target.model,
+                modelSettings: target.modelSettings,
+                runtimeMode: target.runtimeMode,
+                attachments: args[2],
+                // The same worktree, not a new one (`quickWorkspace.ts`).
+                ...(target.worktreeCwd ? { worktreeCwd: target.worktreeCwd } : {}),
+                reveal: true,
+              },
+              `cold-restart:${target.id}:${Date.now()}`,
+            );
+          })
           .catch((error: unknown) =>
             reportError(
               "cold-restart",

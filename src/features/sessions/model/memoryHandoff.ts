@@ -1,5 +1,6 @@
 import { ENGINE_API } from "../../../config/engineApi";
 import { engineJson, record } from "../../memory/model/memoryEngine";
+import { readSessionMemory, sessionPacketSection, type readSessionPacket } from "./sessionPacket";
 
 /*
  * THE ONE HANDOFF (the owner, 2026-10-24: "ONE system — where the memory
@@ -10,11 +11,14 @@ import { engineJson, record } from "../../memory/model/memoryEngine";
  *      still warm) and Watchman stores it in memory and reads it back
  *      (`writeMemoryHandoff` → `saveMemoryHandoff`);
  *   2. the next agent gets it FROM MEMORY: a fresh thread's first turn carries
- *      the project's newest handoff inside its `<incord_memory>` block
- *      (`freshThreadHandoff`, read by GET /v1/memory/handoff), once. Watchman
- *      writes no brief of its own; the only words it adds are facts it knows
- *      (the agent it continues from, a working copy that moved, the owner's
- *      own messages sent after the switch).
+ *      THE SESSION'S packet inside its `<incord_memory>` block — its record,
+ *      the handoff it wrote and their topics, as the engine renders them
+ *      (`freshThreadHandoff`, read by `sessionPacket.ts` readSessionPacket,
+ *      GET /v1/memory/session/packet), once — and never the chat window's
+ *      text (the owner, 2026-10-25: "engine packet only"). Watchman writes no
+ *      brief of its own; the only words it adds are facts it knows (the agent
+ *      it continues from, a working copy that moved, the owner's own messages
+ *      sent after the switch that no agent has answered).
  *
  * Writers, all in App.tsx: the submit path's agent switch (`pendingSwitch`,
  * also the usage-limit account switch), `onHandoff` (a new session from a
@@ -200,58 +204,33 @@ export async function writeMemoryHandoff(input: {
   }
 }
 
-/** The project's newest handoff as memory gives it (`GET /v1/memory/handoff`). `at` is in seconds. */
-export type MemoryHandoff = { text: string; at: number; sessionId?: string };
-
-/** A `GET /v1/memory/handoff` answer, or null when memory holds no handoff (`{handoff: null}`). */
-export function parseMemoryHandoff(body: unknown): MemoryHandoff | null {
-  const handoff = record(record(body).handoff);
-  const text = typeof handoff.text === "string" ? handoff.text.trim() : "";
-  if (!text) return null;
-  return {
-    text,
-    at: typeof handoff.at === "number" && Number.isFinite(handoff.at) ? handoff.at : 0,
-    ...(typeof handoff.session_id === "string" && handoff.session_id ? { sessionId: handoff.session_id } : {}),
-  };
-}
-
-/** Reads the newest handoff of the project `cwd` belongs to. Throws when the engine cannot be reached. */
-export async function readMemoryHandoff(cwd: string): Promise<MemoryHandoff | null> {
-  return parseMemoryHandoff(await engineJson(ENGINE_API.memory.handoff(cwd)));
-}
-
 /** Where a fresh thread's handoff goes in its `<incord_memory>` block (`sessionMemory.ts` withSessionMemory). */
-export const FRESH_THREAD_HANDOFF_HEADING = "## The handoff this work continues from";
+export const FRESH_THREAD_HANDOFF_HEADING = "## The session this work continues from";
 
 /**
  * The part of a fresh thread's `<incord_memory>` block that hands it the work:
- * the handoff memory holds, as memory holds it, under the facts Watchman knows
- * itself and no summary of its own. `from` is the agent the work comes from (a
- * switch), `note` a plain fact about the thread (the working copy moved),
- * `earlier` the owner's own messages sent after the switch that no agent has
- * answered yet.
+ * the session's packet as the engine renders it (`sessionPacket.ts`
+ * sessionPacketSection), under the facts Watchman knows itself and no summary
+ * of its own. `from` is the agent the work comes from (a switch), `note` a
+ * plain fact about the thread (the working copy moved), `earlier` the owner's
+ * own messages sent after the switch that no agent has answered yet — the only
+ * messages it carries; the chat window's text never.
  */
 export function freshThreadHandoffSection(input: {
-  handoff: MemoryHandoff | null;
-  /** Memory could not be read, which is not the same as holding no handoff. */
-  unreadable?: boolean;
+  /** The session's memory, or why it could not be read (`sessionPacket.ts` readSessionMemory). */
+  memory: Parameters<typeof sessionPacketSection>[0];
   from?: string;
   note?: string;
   earlier?: string[];
 }): string {
   const earlier = (input.earlier ?? []).map((text) => text.trim()).filter(Boolean);
-  const saved = input.handoff?.at ? ` (saved ${new Date(input.handoff.at * 1000).toISOString()})` : "";
   return [
     FRESH_THREAD_HANDOFF_HEADING,
     input.from
       ? `You continue this session's work from ${input.from}, which the owner switched away from. It is the same work, not a new task.`
       : "",
     input.note?.trim() ?? "",
-    input.handoff
-      ? `The project's newest handoff in Incord memory${saved}:\n${input.handoff.text}`
-      : input.unreadable
-        ? "Incord memory could not be read for the project's handoff: check the code, and ask the owner where the work stands if it is unclear."
-        : "Incord memory holds no handoff for this project yet: continue from the rest of this memory and the code.",
+    sessionPacketSection(input.memory),
     earlier.length ? `The owner also sent, after the switch and before this message:\n${earlier.join("\n\n")}` : "",
   ]
     .filter(Boolean)
@@ -259,22 +238,20 @@ export function freshThreadHandoffSection(input: {
 }
 
 /**
- * The handoff a fresh thread's first turn carries, read from memory now. A
- * read that fails still gives the facts (and says memory could not be read),
- * with the failure in `problem` for the caller to show the owner.
+ * The session memory a fresh thread's first turn carries, read from the
+ * engine now: by the session's own engine session (`sessionPacket.ts`
+ * packetSessionId, passed as `sessionId`), else the folder's. A read that
+ * fails still gives the facts and says memory could not be read, with the
+ * failure in `problem` for the caller to show the owner.
  */
 export async function freshThreadHandoff(input: {
   cwd: string;
+  sessionId?: string;
   from?: string;
   note?: string;
   earlier?: string[];
-  read?: typeof readMemoryHandoff;
+  read?: typeof readSessionPacket;
 }): Promise<{ text: string; problem?: string }> {
-  try {
-    const handoff = await (input.read ?? readMemoryHandoff)(input.cwd);
-    return { text: freshThreadHandoffSection({ ...input, handoff }) };
-  } catch (error: unknown) {
-    const problem = error instanceof Error ? error.message : String(error);
-    return { text: freshThreadHandoffSection({ ...input, handoff: null, unreadable: true }), problem };
-  }
+  const memory = await readSessionMemory(input);
+  return { text: freshThreadHandoffSection({ ...input, memory }), ...(memory.problem ? { problem: memory.problem } : {}) };
 }

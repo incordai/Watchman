@@ -166,6 +166,25 @@ describe("sessionMemory", () => {
     expect(found.text).not.toContain("first draft of the box");
   });
 
+  it("leaves out the record the turn's session packet already carries (memoryHandoff.ts freshThreadHandoff)", async () => {
+    const asked: string[] = [];
+    engine({
+      record: (id) => {
+        asked.push(id);
+        return json({ session: { agent_session: id, entries: [{ category: "Pending", line: `open in ${id}` }] } });
+      },
+    });
+    const found = await sessionMemory(
+      "continue",
+      reading({ project: "proj-w", topics: [], sessions: ["claude-old"], at: 1 }, { providerSessionId: "codex-now" }),
+      7,
+      "claude-old",
+    );
+    expect(asked).toEqual(["codex-now"]);
+    expect(found.text).toContain("open in codex-now");
+    expect(found.text).not.toContain("open in claude-old");
+  });
+
   it("registers a folder the engine has as no project, then reads its memory", async () => {
     let registered = false;
     const bodies: Record<string, unknown>[] = [];

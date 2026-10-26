@@ -121,6 +121,17 @@ export const ENGINE_API = {
      */
     session: (sessionId: string) => `/v1/memory/session?session_id=${enc(sessionId)}`,
     /**
+     * → { packet, session_id, project, tokens, record, handoff, warnings }: ONE
+     * session's memory, rendered as the engine's session-start packet renders
+     * it — its record (open items first), its handoff and their topics, capped
+     * and cut to `budget_tokens` (engine `api/session_api.rs`
+     * get_session_packet). By `sessionId`, that session's record and only the
+     * handoff it wrote; without one, the folder's newest, as the session-start
+     * hook reads it. Read by `sessionPacket.ts` readSessionPacket.
+     */
+    sessionPacket: (by: { sessionId?: string; cwd: string }, budgetTokens: number) =>
+      `/v1/memory/session/packet?${by.sessionId ? `session_id=${enc(by.sessionId)}&` : ""}cwd=${enc(by.cwd)}&budget_tokens=${budgetTokens}`,
+    /**
      * → { project, sessions: [{ agent_session, workspace, project, title, touched (s), children, entries }] }:
      * the project's session records, newest first, of every agent the engine captured, including
      * those Watchman did not open (engine `api/session_api.rs` list_sessions). `project` (id or name)
@@ -133,14 +144,18 @@ export const ENGINE_API = {
      *   GET   topics     ?project&kind=subject|session|all&for&limit&dormant=0
      *                     → { project, topics: [{ id, label, summary, items, session, dormant, … }] }, in the engine's order
      *   PATCH topic      ← { project, label } → { topic } — the owner's name; the engine never renames it after
-     *   GET   proposals  → { proposals: [{ from, into, from_label, into_label, similarity, reason, state, at_ms }] }
-     *   POST  decide     ← { project, from, into, accept } → { proposal }; 409 decided already, 404 no such pair
+     *   GET   merges     → { merges: [{ seq, from, into, from_label, into_label, score, reason, at_ms,
+     *                        decided_by, moved, undone_at_ms? }], count }, newest first — the engine merges
+     *                        topics automatically (engine `topic_tidy.rs` auto_merge)
+     *   POST  undo       ← { project, from } → { restored, topic, merged_into }; the pair is never merged
+     *                        automatically again; 404 nothing to undo, 409 the topic it went into was
+     *                        merged away since (undo that one first)
      * One topic's linked items: `topicInProject` above.
      */
     topics: (query: string) => `/v1/memory/topics?${query}`,
     topicRename: (id: string) => `/v1/memory/topics/${enc(id)}`,
-    topicProposals: (project: string) => `/v1/memory/topics/proposals?project=${enc(project)}`,
-    topicDecide: "/v1/memory/topics/proposals/decide",
+    topicMerges: (project: string) => `/v1/memory/topics/merges?project=${enc(project)}`,
+    topicUndoMerge: "/v1/memory/topics/merges/undo",
     /*
      * How Claude Code runs the engine: its settings hooks or the Incord mod (engine `claude_mod_api.rs`):
      *   GET  → { delivery: "hooks"|"mod", files: { dir, version, current }, profiles: [{ profile, dir, installed, version, current }] }

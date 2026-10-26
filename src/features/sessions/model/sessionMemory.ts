@@ -161,6 +161,12 @@ export async function sessionMemory(
   request: string,
   session: Pick<Session, "id" | "cwd" | "harness" | "providerAccountId" | "providerSessionId" | "memoryLink">,
   now: number = Date.now(),
+  /**
+   * The engine session whose record this turn already carries in the
+   * session's packet (`memoryHandoff.ts` freshThreadHandoff), left out of the
+   * records here so the agent is not given it twice.
+   */
+  carried?: string,
 ): Promise<SessionMemory> {
   const { cwd } = session;
   const previous = session.memoryLink;
@@ -206,7 +212,7 @@ export async function sessionMemory(
   if (!engineCapturesSession(session)) link = linkMemorySession(link, `${SESSION_ID_PREFIX}${session.id}`);
   link = linkMemorySession(link, session.providerSessionId);
   // Watchman's own conversation has turns and no record; an agent's id has both.
-  const recorded = link.sessions.filter((id) => !id.startsWith(SESSION_ID_PREFIX));
+  const recorded = link.sessions.filter((id) => !id.startsWith(SESSION_ID_PREFIX) && id !== carried);
   const [topicsRead, records, facts] = await Promise.all([
     // The request's own topics are already in the planner memory; the rest are read in full.
     linkedTopics(link, cwd, found, problems),

@@ -5,15 +5,15 @@ import { clearError, reasonText, reportError } from "../../notifications/model/e
 import { MEMORY_ENGINE_ORIGIN } from "../model/memoryEngine";
 import {
   STORE_NAMES,
-  decideTopicProposal,
   fetchRegistryProjects,
-  fetchTopicProposals,
+  fetchTopicMerges,
   fetchTopicView,
   fetchTopics,
   renameTopic,
+  undoTopicMerge,
   type RegistryProject,
   type TopicKind,
-  type TopicProposal,
+  type TopicMerge,
   type TopicRow,
   type TopicView,
 } from "../model/topics";
@@ -41,10 +41,10 @@ const quiet = `${button} bg-content/8 text-content/75 hover:bg-content/15 hover:
 /**
  * Topics: what a project's memory is about (model/topics.ts). Subjects by
  * default, sessions' own topics only when asked; dormant ones shown unless
- * hidden. A text ranks every topic by how much it is about it. The engine's
- * proposed merges wait at the top for the owner's Merge or Keep apart, and a
- * topic opens to its items by store and can be renamed in place. The project
- * is chosen in the Memory menu, under this page (MemoryView.tsx).
+ * hidden. A text ranks every topic by how much it is about it. The merges the
+ * engine made by itself are listed at the top, newest first, each with Undo,
+ * and a topic opens to its items by store and can be renamed in place. The
+ * project is chosen in the Memory menu, under this page (MemoryView.tsx).
  */
 export function TopicsPage() {
   const [projects, setProjects] = useState<RegistryProject[] | null>(null);
@@ -56,7 +56,7 @@ export function TopicsPage() {
   const [find, setFind] = useState("");
   // null while read, so "no topics" is never said before it is known.
   const [topics, setTopics] = useState<TopicRow[] | null>(null);
-  const [proposals, setProposals] = useState<TopicProposal[]>([]);
+  const [merges, setMerges] = useState<TopicMerge[]>([]);
   const [open, setOpen] = useState<string | null>(null);
   const openRef = useRef<string | null>(null);
   const [view, setView] = useState<TopicView | null>(null);
@@ -85,10 +85,7 @@ export function TopicsPage() {
 
   const load = useCallback(async () => {
     if (!project) return;
-    const [listed, proposed] = await Promise.allSettled([
-      fetchTopics(project, { kind, find, dormant }),
-      fetchTopicProposals(project),
-    ]);
+    const [listed, merged] = await Promise.allSettled([fetchTopics(project, { kind, find, dormant }), fetchTopicMerges(project)]);
     if (listed.status === "fulfilled") {
       setTopics(listed.value);
       clearError(ERROR.list);
@@ -96,8 +93,8 @@ export function TopicsPage() {
       setTopics([]);
       reportError(ERROR.list, "Couldn't read the topics", reasonText(listed.reason));
     }
-    // Proposals are extra: without them the list still stands.
-    setProposals(proposed.status === "fulfilled" ? proposed.value : []);
+    // The merge log is extra: without it the list still stands.
+    setMerges(merged.status === "fulfilled" ? merged.value : []);
   }, [project, kind, find, dormant]);
 
   useEffect(() => {
@@ -153,10 +150,7 @@ export function TopicsPage() {
     if (await change("Couldn't rename the topic", () => renameTopic(project, id, label))) setEditing(null);
   };
 
-  const decide = (p: TopicProposal, accept: boolean) =>
-    void change(accept ? "Couldn't merge the topics" : "Couldn't keep the topics apart", () =>
-      decideTopicProposal(project, p.from, p.into, accept),
-    );
+  const undo = (m: TopicMerge) => void change("Couldn't undo the merge", () => undoTopicMerge(project, m.from));
 
   const options = useMemo(
     () => (projects ?? []).map((p) => ({ value: p.id, label: p.name, keywords: p.id })),
@@ -166,6 +160,7 @@ export function TopicsPage() {
     const rows = topics ?? [];
     return { dormant: rows.filter((t) => t.dormant).length, unnamed: rows.filter((t) => !t.session && !t.summary).length };
   }, [topics]);
+  const standing = merges.filter((m) => !m.undone).length;
   const chosen = projects?.find((p) => p.id === project);
 
   return (
@@ -258,30 +253,33 @@ export function TopicsPage() {
           </label>
         </div>
 
-        {proposals.length > 0 ? (
-          <section aria-label="Proposed merges" className="flex flex-col gap-1">
+        {merges.length > 0 ? (
+          <section aria-label="Merged automatically" className="flex flex-col gap-1">
             <h3 className="text-[11px] font-semibold tracking-wider text-content/45 uppercase">
-              Proposed merges — {proposals.length}
+              Merged automatically — {standing}
             </h3>
-            {proposals.map((p) => (
+            {merges.map((m) => (
               <div
-                key={`${p.from}>${p.into}`}
-                className="flex flex-wrap items-center gap-2 border-b border-stroke py-2 text-[12.5px] text-content/85"
+                key={`${m.from}>${m.into}@${m.atMs}`}
+                className={`flex flex-wrap items-center gap-2 border-b border-stroke py-2 text-[12.5px] ${
+                  m.undone ? "text-content/45" : "text-content/85"
+                }`}
               >
                 <span className="min-w-0 flex-1">
-                  <b className="font-semibold">{p.fromLabel}</b> into <b className="font-semibold">{p.intoLabel}</b>
+                  <b className="font-semibold">{m.fromLabel}</b> into <b className="font-semibold">{m.intoLabel}</b>
                   <span className="text-content/50">
                     {" "}
-                    — {p.reason === "stray" ? "a small topic that belongs in a bigger one" : "the same subject twice"},{" "}
-                    {Math.round(p.similarity * 100)}% alike
+                    — {m.reason === "stray" ? "a small topic that belongs in a bigger one" : "the same subject twice"},{" "}
+                    {Math.round(m.score * 100)}% alike
                   </span>
                 </span>
-                <button type="button" disabled={busy} onClick={() => decide(p, true)} className={`${button} primary-action`}>
-                  Merge
-                </button>
-                <button type="button" disabled={busy} onClick={() => decide(p, false)} className={quiet}>
-                  Keep apart
-                </button>
+                {m.undone ? (
+                  <span className="shrink-0 text-[11.5px] text-content/45">Undone</span>
+                ) : (
+                  <button type="button" disabled={busy} onClick={() => undo(m)} className={quiet}>
+                    Undo
+                  </button>
+                )}
               </div>
             ))}
           </section>

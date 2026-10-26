@@ -5,9 +5,11 @@ import { engineJson, list, record } from "./memoryEngine";
  * A project's topics, as the engine keeps them (`topics_api.rs`, routes in
  * config/engineApi.ts `memory.topics…`): what its memory is ABOUT. Every
  * lesson, fact, handoff, run record, piece of code, session-record line and
- * finding joins the topics it is about. Merges are the owner's: the engine
- * only proposes them. A rename is the owner's too, and the engine never
- * renames that topic again. Shown by ui/TopicsPage.tsx.
+ * finding joins the topics it is about. The engine merges topics that are one
+ * subject by itself (engine `topic_tidy.rs` auto_merge, D18 of 2026-10-25),
+ * and the owner can undo any merge: undone, that pair is never merged
+ * automatically again. A rename is the owner's, and the engine never renames
+ * that topic again. Shown by ui/TopicsPage.tsx.
  */
 
 /** `subject`: what the work is about. `session`: one conversation's own topic. */
@@ -46,14 +48,19 @@ export interface TopicView {
   stores: { store: string; total: number; items: TopicItem[] }[];
 }
 
-export interface TopicProposal {
+export interface TopicMerge {
+  /** The topic merged away. */
   from: string;
   into: string;
   fromLabel: string;
   intoLabel: string;
-  similarity: number;
-  /** `duplicate`: one meaning, two topics. `stray`: an item or two that belongs in a bigger topic. */
+  /** How alike the two were, 0 to 1. */
+  score: number;
+  /** `duplicate`: one subject, two topics. `stray`: an item or two that belongs in a bigger topic. */
   reason: string;
+  atMs: number;
+  /** Undone by the owner: never made again. */
+  undone: boolean;
 }
 
 /** The engine's own names for its stores, in words. */
@@ -117,18 +124,20 @@ export function parseTopicView(body: unknown): TopicView {
   };
 }
 
-/** The merges still waiting on the owner. */
-export function parseProposals(body: unknown): TopicProposal[] {
-  return list(record(body).proposals)
+/** The merges the engine made by itself, in its order (newest first); a row without both topics is left out. */
+export function parseMerges(body: unknown): TopicMerge[] {
+  return list(record(body).merges)
     .map(record)
-    .filter((p) => str(p.from) && str(p.into) && (p.state === undefined || p.state === "open"))
-    .map((p) => ({
-      from: str(p.from),
-      into: str(p.into),
-      fromLabel: str(p.from_label) || str(p.from),
-      intoLabel: str(p.into_label) || str(p.into),
-      similarity: num(p.similarity),
-      reason: str(p.reason),
+    .filter((m) => str(m.from) && str(m.into))
+    .map((m) => ({
+      from: str(m.from),
+      into: str(m.into),
+      fromLabel: str(m.from_label) || str(m.from),
+      intoLabel: str(m.into_label) || str(m.into),
+      score: num(m.score),
+      reason: str(m.reason),
+      atMs: num(m.at_ms),
+      undone: typeof m.undone_at_ms === "number",
     }));
 }
 
@@ -165,8 +174,8 @@ export async function fetchTopicView(project: string, id: string): Promise<Topic
   return parseTopicView(await engineJson(ENGINE_API.memory.topicInProject(id, project, ITEMS_PER_STORE)));
 }
 
-export async function fetchTopicProposals(project: string): Promise<TopicProposal[]> {
-  return parseProposals(await engineJson(ENGINE_API.memory.topicProposals(project)));
+export async function fetchTopicMerges(project: string): Promise<TopicMerge[]> {
+  return parseMerges(await engineJson(ENGINE_API.memory.topicMerges(project)));
 }
 
 /** The owner's own name for a topic. */
@@ -175,9 +184,10 @@ export async function renameTopic(project: string, id: string, label: string): P
 }
 
 /**
- * Merge `from` into `into`, or keep them apart. A pair decided already (409)
- * or no longer proposed (404) is the engine's answer, said as it gave it.
+ * Undo the engine's merge of `from`: it is its own topic again, with the links
+ * it had. Nothing left to undo (404) or a topic it went into that was merged
+ * away since (409) is the engine's answer, said as it gave it.
  */
-export async function decideTopicProposal(project: string, from: string, into: string, accept: boolean): Promise<void> {
-  await engineJson(ENGINE_API.memory.topicDecide, { json: { project, from, into, accept } });
+export async function undoTopicMerge(project: string, from: string): Promise<void> {
+  await engineJson(ENGINE_API.memory.topicUndoMerge, { json: { project, from } });
 }

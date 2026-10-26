@@ -11,14 +11,15 @@ vi.mock("./memoryEngine", async (actual) => ({
 }));
 
 import {
-  decideTopicProposal,
+  fetchTopicMerges,
   fetchTopics,
-  parseProposals,
+  parseMerges,
   parseRegistryProjects,
   parseTopicView,
   parseTopics,
   renameTopic,
   topicsQuery,
+  undoTopicMerge,
 } from "./topics";
 
 beforeEach(() => {
@@ -76,14 +77,22 @@ describe("a project's topics", () => {
     ]);
   });
 
-  it("offers only the merges still open", () => {
-    const proposals = parseProposals({
-      proposals: [
-        { from: "t-1", into: "t-2", from_label: "One", into_label: "Two", similarity: 0.97, reason: "duplicate", state: "open" },
-        { from: "t-3", into: "t-4", state: "accepted" },
+  it("lists the merges the engine made, in its order, marking the undone ones", async () => {
+    answer = {
+      merges: [
+        { seq: 2, from: "t-3", into: "t-4", from_label: "Three", into_label: "Four", score: 0.61, reason: "stray", at_ms: 20 },
+        { seq: 1, from: "t-1", into: "t-2", score: 0.93, reason: "duplicate", at_ms: 10, undone_at_ms: 15 },
+        { from: "t-5" },
       ],
-    });
-    expect(proposals).toEqual([{ from: "t-1", into: "t-2", fromLabel: "One", intoLabel: "Two", similarity: 0.97, reason: "duplicate" }]);
+      count: 2,
+    };
+    const merges = await fetchTopicMerges("p 1");
+    expect(sent[0]?.path).toBe("/v1/memory/topics/merges?project=p%201");
+    expect(merges).toEqual([
+      { from: "t-3", into: "t-4", fromLabel: "Three", intoLabel: "Four", score: 0.61, reason: "stray", atMs: 20, undone: false },
+      { from: "t-1", into: "t-2", fromLabel: "t-1", intoLabel: "t-2", score: 0.93, reason: "duplicate", atMs: 10, undone: true },
+    ]);
+    expect(parseMerges({ merges: "nope" })).toEqual([]);
   });
 
   it("chooses among live projects, most recently active first", () => {
@@ -97,14 +106,11 @@ describe("a project's topics", () => {
     expect(projects.map((p) => p.id)).toEqual(["new", "old"]);
   });
 
-  it("renames with PATCH and decides a merge with the pair, in the project", async () => {
+  it("renames with PATCH and undoes a merge by the topic merged away, in the project", async () => {
     await renameTopic("p1", "t/1", "Worktrees");
     expect(sent[0]).toEqual({ path: "/v1/memory/topics/t%2F1", init: { method: "PATCH", json: { project: "p1", label: "Worktrees" } } });
-    await decideTopicProposal("p1", "t-1", "t-2", false);
-    expect(sent[1]).toEqual({
-      path: "/v1/memory/topics/proposals/decide",
-      init: { json: { project: "p1", from: "t-1", into: "t-2", accept: false } },
-    });
+    await undoTopicMerge("p1", "t-1");
+    expect(sent[1]).toEqual({ path: "/v1/memory/topics/merges/undo", init: { json: { project: "p1", from: "t-1" } } });
   });
 });
 
