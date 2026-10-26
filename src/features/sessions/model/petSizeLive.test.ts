@@ -5,7 +5,7 @@ import * as runner from "./composerRunner";
 import * as game from "./runnerGame";
 
 afterEach(() => {
-  savePetSize("large");
+  savePetSize("normal");
 });
 
 /**
@@ -15,17 +15,18 @@ afterEach(() => {
  * 2026-10-22). Picking a size now resizes the runner, its hitbox and the jump.
  */
 it("resizes the runner and its jump game as soon as the pet size changes", () => {
+  // Normal draws the runner at 56 px, the size Large used to (2026-10-26).
   savePetSize("normal");
-  expect(runner.RUNNER_SIZE).toBe(43);
+  expect(runner.RUNNER_SIZE).toBe(Math.round(43 * 1.3));
   const normalHalf = runner.RUNNER_HALF;
   const normalPeak = game.GAME_JUMP_PEAK;
 
   savePetSize("extra-large");
-  expect(runner.RUNNER_SIZE).toBe(Math.round(43 * 1.6));
+  expect(runner.RUNNER_SIZE).toBe(Math.round(43 * 2));
   expect(runner.RUNNER_HALF).toBeGreaterThan(normalHalf);
   expect(game.GAME_JUMP_PEAK).toBeGreaterThan(normalPeak);
 
   savePetSize("normal");
-  expect(runner.RUNNER_SIZE).toBe(43);
+  expect(runner.RUNNER_SIZE).toBe(Math.round(43 * 1.3));
   expect(game.GAME_JUMP_PEAK).toBeCloseTo(normalPeak);
 });

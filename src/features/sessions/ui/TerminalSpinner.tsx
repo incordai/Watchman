@@ -1,36 +1,24 @@
-import { useEffect, useState } from "react";
+import { IncordMark } from "../../../shared/ui/IncordLogo";
 
-const FRAMES = [
-  "⠋",
-  "⠙",
-  "⠹",
-  "⠸",
-  "⠼",
-  "⠴",
-  "⠦",
-  "⠧",
-  "⠇",
-  "⠏",
-] as const;
-
+/**
+ * The "working" mark: Incord's turbine (`IncordMark`) turning like a windmill
+ * (the owner, 2026-10-26: "our logo instead of those dots"). It replaced a
+ * braille dot spinner, so it keeps its callers' contract: sized by their
+ * `text-[…]` font size (the mark is 1em) and coloured by their text colour.
+ * Still under reduced motion.
+ *
+ * Shown wherever a session is working: the title bar tab (`TitleBar.tsx`
+ * `TabHarnesses`), session cards (`Sidebar.tsx`), worktrees, orchestration
+ * agents and the transcript.
+ */
 export function TerminalSpinner({
   className = "inline-block w-3.5 select-none text-center text-[11px] leading-none",
 }: {
   className?: string;
 }) {
-  const [frame, setFrame] = useState(0);
-
-  useEffect(() => {
-    const id = window.setInterval(
-      () => setFrame((n) => (n + 1) % FRAMES.length),
-      80,
-    );
-    return () => window.clearInterval(id);
-  }, []);
-
   return (
-    <span aria-hidden className={className}>
-      {FRAMES[frame]}
+    <span aria-hidden data-working-mark className={className}>
+      <IncordMark className="inline-block size-[1.15em] align-[-0.15em] motion-safe:animate-[spin_1.4s_linear_infinite]" />
     </span>
   );
 }

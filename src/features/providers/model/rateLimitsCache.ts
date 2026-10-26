@@ -7,6 +7,7 @@ import {
   type RateLimitProvider,
 } from "./rateLimits";
 import {
+  fetchAntigravityRateLimits,
   fetchClaudeRateLimits,
   fetchCodexRateLimits,
   fetchOpencodeGoRateLimits,
@@ -48,6 +49,7 @@ const idle: Record<RateLimitProvider, ProviderRateLimits> = {
   claude: idleRateLimits("claude"),
   codex: idleRateLimits("codex"),
   opencode: idleRateLimits("opencode"),
+  antigravity: idleRateLimits("antigravity"),
 };
 
 export function useCachedRateLimits(
@@ -99,7 +101,9 @@ export function loadRateLimits(
           ? await fetchClaudeRateLimits(accountId)
           : provider === "codex"
             ? await fetchCodexRateLimits(accountId)
-            : await fetchOpencodeGoRateLimits();
+            : provider === "antigravity"
+              ? await fetchAntigravityRateLimits()
+              : await fetchOpencodeGoRateLimits();
       publish(key, result);
       return result;
     } catch (error) {

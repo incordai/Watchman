@@ -46,6 +46,8 @@ import {
   type ProviderAccountProvider,
 } from "../../features/providers/model/providerAccounts";
 import { registerAccountFolder } from "../../features/providers/model/accountFolders";
+import { usageAccountFor } from "../../features/providers/model/usageProviders";
+import { rateLimitsForModel } from "../../features/providers/model/rateLimits";
 
 const CLOCK_MS = 30_000;
 
@@ -93,18 +95,28 @@ export function UsageFooter({
   const wantClaude = providers.includes("claude");
   const wantCodex = providers.includes("codex");
   const wantOpencode = providers.includes("opencode");
+  const wantAntigravity = providers.includes("antigravity");
   const [now, setNow] = useState(() => Date.now());
   const [refreshing, setRefreshing] = useState(false);
   const [, setAccountsVersion] = useState(0);
   const inflight = useRef<Promise<void> | null>(null);
-  const claudeAccountId =
-    session?.harness === "claude" && session.providerAccountId
-      ? session.providerAccountId
-      : selectedProviderAccountId("claude", project);
-  const codexAccountId =
-    session?.harness === "codex" && session.providerAccountId
-      ? session.providerAccountId
-      : selectedProviderAccountId("codex", project);
+  const claudeAccountId = usageAccountFor(
+    "claude",
+    session,
+    selectedProviderAccountId("claude", project),
+  );
+  const codexAccountId = usageAccountFor(
+    "codex",
+    session,
+    selectedProviderAccountId("codex", project),
+  );
+  // One account: agy keeps one sign-in per computer. Shown for the group the
+  // session's model draws from (`rateLimitsForModel`).
+  const antigravity = rateLimitsForModel(
+    useCachedRateLimits("antigravity"),
+    session?.harness === "antigravity" ? session.model : undefined,
+  );
+  const viaIncode = session?.harness === "incode";
   const claudeAccounts = providerAccounts("claude");
   const codexAccounts = providerAccounts("codex");
   const claudeAccountAvailable = providerAccountExists(
@@ -142,11 +154,13 @@ export function UsageFooter({
     if (wantCodex && codexAccountAvailable)
       void loadRateLimits("codex", codexAccountId);
     if (wantOpencode) void loadRateLimits("opencode");
+    if (wantAntigravity) void loadRateLimits("antigravity");
   }, [
     claudeAccountAvailable,
     claudeAccountId,
     codexAccountAvailable,
     codexAccountId,
+    wantAntigravity,
     wantClaude,
     wantCodex,
     wantOpencode,
@@ -161,6 +175,8 @@ export function UsageFooter({
     if (wantCodex && codexAccountAvailable)
       jobs.push(loadRateLimits("codex", codexAccountId, true));
     if (wantOpencode) jobs.push(loadRateLimits("opencode", "default", true));
+    if (wantAntigravity)
+      jobs.push(loadRateLimits("antigravity", "default", true));
     const run = Promise.allSettled(jobs)
       .then(() => undefined)
       .finally(() => {
@@ -174,6 +190,7 @@ export function UsageFooter({
     claudeAccountId,
     codexAccountAvailable,
     codexAccountId,
+    wantAntigravity,
     wantClaude,
     wantCodex,
     wantOpencode,
@@ -299,7 +316,27 @@ export function UsageFooter({
   );
 
   const showOpencodeChip = wantOpencode && opencode.status !== "unavailable";
-  const showUsage = wantClaude || wantCodex || showOpencodeChip;
+  const showUsage =
+    wantClaude || wantCodex || showOpencodeChip || wantAntigravity;
+  // An Incord Code session spends the usage of the CLI it runs on; say so.
+  const presentationFor = (
+    provider: RateLimitProvider,
+    detail?: string,
+  ) =>
+    viaIncode || detail
+      ? {
+          harness: provider,
+          label: HARNESS_TITLE[provider],
+          sourceLabel: [viaIncode ? "Used by this Incord Code session" : null, detail]
+            .filter(Boolean)
+            .join(" · "),
+        }
+      : undefined;
+  const antigravityGroup = antigravity.groups?.find(
+    (group) =>
+      group.session === antigravity.session &&
+      group.weekly === antigravity.weekly,
+  )?.label;
   const showTerminals = terminals.length > 0;
   const showTerminalButton = Boolean(onNewTerminal || onToggleProjectTerminal);
   const terminalLabel = projectTerminalActive
@@ -333,6 +370,7 @@ export function UsageFooter({
             <UsageProviderChip
               limits={claude}
               now={now}
+              presentation={presentationFor("claude")}
               accounts={claudeAccounts}
               accountId={claudeAccountId}
               onSelectAccount={(accountId) =>
@@ -349,6 +387,7 @@ export function UsageFooter({
             <UsageProviderChip
               limits={codex}
               now={now}
+              presentation={presentationFor("codex")}
               project={project}
               accounts={codexAccounts}
               accountId={codexAccountId}
@@ -363,6 +402,14 @@ export function UsageFooter({
           ) : null}
           {showOpencodeChip ? (
             <UsageProviderChip limits={opencode} now={now} project={project} />
+          ) : null}
+          {wantAntigravity ? (
+            <UsageProviderChip
+              limits={antigravity}
+              now={now}
+              project={project}
+              presentation={presentationFor("antigravity", antigravityGroup)}
+            />
           ) : null}
           <button
             type="button"

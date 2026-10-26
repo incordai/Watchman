@@ -9,6 +9,7 @@ import {
   formatWindowLabel,
   rateLimitWindowTooltip,
   type ProviderRateLimits,
+  type RateLimitGroup,
   type RateLimitResetCredit,
   type RateLimitWindow,
 } from "../../features/providers/model/rateLimits";
@@ -409,6 +410,10 @@ export function UsageProviderChip({
                 <EmptyUsageState limits={limits} loading={loading} />
               )}
 
+              {limits.groups && limits.groups.length > 1 ? (
+                <UsageGroups groups={limits.groups} now={now} />
+              ) : null}
+
               {suggestion && onSelectAccount ? (
                 <SwitchSuggestion
                   account={suggestion}
@@ -750,6 +755,35 @@ function usageWindows(limits: ProviderRateLimits): UsageWindowEntry[] {
       ? ({ key: "monthly", window: limits.monthly } as const)
       : null,
   ].filter((entry): entry is UsageWindowEntry => entry != null);
+}
+
+/** Every separately metered model group (Antigravity's), each with its windows. */
+function UsageGroups({
+  groups,
+  now,
+}: {
+  groups: RateLimitGroup[];
+  now: number;
+}) {
+  return (
+    <div className="mt-2.5 flex flex-col gap-2.5" data-usage-groups>
+      {groups.map((group) => (
+        <section key={group.label} aria-label={`${group.label} usage`}>
+          <h3 className="mb-1.5 px-1 text-[10px] font-medium uppercase tracking-wide text-content/40">
+            {group.label}
+          </h3>
+          <div className="flex flex-col gap-1.5">
+            {group.session ? (
+              <UsageWindowCard kind="session" window={group.session} now={now} />
+            ) : null}
+            {group.weekly ? (
+              <UsageWindowCard kind="weekly" window={group.weekly} now={now} />
+            ) : null}
+          </div>
+        </section>
+      ))}
+    </div>
+  );
 }
 
 function UsageWindowCard({

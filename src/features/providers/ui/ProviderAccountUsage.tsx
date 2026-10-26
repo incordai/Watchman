@@ -61,7 +61,11 @@ export function AccountStatusLabel({
   );
 }
 
-export function AccountUsageRefresh({ usage }: { usage: AccountUsage }) {
+export function AccountUsageRefresh({
+  usage,
+}: {
+  usage: Pick<AccountUsage, "refreshing" | "refresh">;
+}) {
   return (
     <button
       type="button"

@@ -1,6 +1,6 @@
 import { asRecord } from "../../../integrations/harness/providers/codex/codexProtocol";
 
-export type RateLimitProvider = "claude" | "codex" | "opencode";
+export type RateLimitProvider = "claude" | "codex" | "opencode" | "antigravity";
 
 export type RateLimitStatus =
   "idle" | "fetching" | "ok" | "error" | "unavailable";
@@ -45,6 +45,20 @@ export type ProviderRateLimits = {
    * has no subscription windows, so there is nothing to fetch or sign in to.
    */
   billing?: "apiKey";
+  /**
+   * Antigravity meters each group of models apart (Gemini; Claude and GPT),
+   * each with its own five-hour and weekly window. `session`/`weekly` above
+   * are then one group's: the session's model's ([`rateLimitsForModel`]), else
+   * the group closest to its limit.
+   */
+  groups?: RateLimitGroup[];
+};
+
+/** One separately metered group of models and its windows. */
+export type RateLimitGroup = {
+  label: string;
+  session: RateLimitWindow | null;
+  weekly: RateLimitWindow | null;
 };
 
 /** What an API-key account shows where a subscription shows its windows. */
@@ -319,6 +333,87 @@ export function parseClaudeOAuthUsage(body: string): ProviderRateLimits {
     error: null,
     status: "ok",
   };
+}
+
+/**
+ * Antigravity's quota as its own CLI prints it (`agy -p /quota`, read by
+ * `fetchAntigravityRateLimits`): one tab-separated row per window, `group`,
+ * `Weekly Limit Remaining` or `Five Hour Limit Remaining`, the percent
+ * REMAINING, and the UTC reset time. A window it does not name is skipped, and
+ * text with no row at all (signed out, an error) is reported as an error.
+ */
+export function parseAntigravityQuota(text: string): ProviderRateLimits {
+  const groups: RateLimitGroup[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    const [label, name, remaining, resets] = line.split("\t").map((cell) => cell.trim());
+    const minutes = /five hour/i.test(name ?? "")
+      ? SESSION_WINDOW_MINUTES
+      : /weekly/i.test(name ?? "")
+        ? WEEKLY_WINDOW_MINUTES
+        : null;
+    const left = Number.parseFloat(remaining ?? "");
+    if (!label || minutes == null || !Number.isFinite(left)) continue;
+    let group = groups.find((g) => g.label === label);
+    if (!group) {
+      group = { label, session: null, weekly: null };
+      groups.push(group);
+    }
+    const window: RateLimitWindow = {
+      usedPercent: clampUsedPercent(100 - left),
+      windowMinutes: minutes,
+      resetsAt: parseResetTimestamp(resets),
+    };
+    if (minutes === SESSION_WINDOW_MINUTES) group.session = window;
+    else group.weekly = window;
+  }
+  if (groups.length === 0) {
+    const said = text.trim().split(/\r?\n/)[0]?.trim();
+    return errorRateLimits("antigravity", said || "Antigravity reported no quota");
+  }
+  return withGroup(
+    {
+      provider: "antigravity",
+      session: null,
+      weekly: null,
+      monthly: null,
+      resetCredits: null,
+      updatedAt: Date.now(),
+      error: null,
+      status: "ok",
+      groups,
+    },
+    tightestGroup(groups),
+  );
+}
+
+/**
+ * `limits` as a session on `model` sees them: for Antigravity, the group whose
+ * label names the model's family (`gemini-…` in "Gemini Models", `claude-…` or
+ * `gpt-…` in "Claude and GPT models"), read from agy's own labels rather than
+ * a list kept here. Any other provider, or a model no group names, is unchanged.
+ */
+export function rateLimitsForModel(
+  limits: ProviderRateLimits,
+  model: string | undefined,
+): ProviderRateLimits {
+  if (!limits.groups || !model) return limits;
+  const id = model.toLowerCase();
+  const group = limits.groups.find((g) =>
+    g.label
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .some((word) => word.length > 2 && word !== "and" && word !== "models" && id.includes(word)),
+  );
+  return group ? withGroup(limits, group) : limits;
+}
+
+function tightestGroup(groups: RateLimitGroup[]): RateLimitGroup {
+  const used = (g: RateLimitGroup) => Math.max(g.session?.usedPercent ?? 0, g.weekly?.usedPercent ?? 0);
+  return groups.reduce((best, g) => (used(g) > used(best) ? g : best));
+}
+
+function withGroup(limits: ProviderRateLimits, group: RateLimitGroup): ProviderRateLimits {
+  return { ...limits, session: group.session, weekly: group.weekly };
 }
 
 type CodexWindowSnapshot = {

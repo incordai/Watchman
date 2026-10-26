@@ -178,6 +178,7 @@ import {
   type Worktree,
 } from "../features/source-control/model/worktrees";
 import { UsageFooter } from "./shell/UsageFooter";
+import { usageProvidersFor } from "../features/providers/model/usageProviders";
 import { useProjectBranches } from "../features/source-control/hooks/useProjectBranches";
 import { useInboxActivity } from "../features/inbox/hooks/useInboxUnseen";
 import {
@@ -473,6 +474,7 @@ import {
   filterTabsForProject,
   findOpenSessionTab,
   planWorkspaceTabClose,
+  sharedBarTabs,
   resolveActiveTab,
   switchSessionInTab,
   workspaceTabCwd,
@@ -1273,7 +1275,16 @@ function Workspace({
   const [sessionSidebarOpen, setSessionSidebarOpen] = useState(
     () => !isPhoneMode() && loadSessionSidebarOpen(),
   );
-  const tabCloseScope = "project" as const;
+  // The shared bar's scope (`deckProjectTabs`): any tab closes, a project's
+  // last one too, and the neighbour in the bar takes over, whatever its project.
+  const tabCloseScope = "workspace" as const;
+  // The projects opened in this window, in the order they were opened: their
+  // tabs make up the shared bar (`deckProjectTabs`, kept current further down).
+  const [openedProjects, setOpenedProjects] = useState<string[]>(() =>
+    projectCwd && projectCwd !== "~" ? [projectCwd] : [],
+  );
+  const openedProjectsRef = useRef(openedProjects);
+  openedProjectsRef.current = openedProjects;
   const currentProjectDock = findProjectTerminal(projectTerminals, projectCwd);
   const dockVisible = !!currentProjectDock?.open;
   const [filesSearchOpen, setFilesSearchOpen] = useState(false);
@@ -2065,16 +2076,11 @@ function Workspace({
     void refreshHarnessCatalogs([activeHarness]);
   }, [activeHarness]);
 
-  const usageProviders = useMemo(() => {
-    if (
-      active?.harness === "claude" ||
-      active?.harness === "codex" ||
-      active?.harness === "opencode"
-    ) {
-      return [active.harness];
-    }
-    return [];
-  }, [active?.harness]);
+  // The CLI's own usage, and for an Incord Code session its agent's CLI's.
+  const usageProviders = useMemo(
+    () => usageProvidersFor(active?.harness, active?.model),
+    [active?.harness, active?.model],
+  );
   const usageSession = useMemo(() => {
     if (!active) return undefined;
     return {
@@ -3385,12 +3391,18 @@ function Workspace({
       const current = tabsRef.current;
       const index = current.findIndex((t) => t.id === id);
       if (index < 0) return;
+      const bar = new Set(
+        sharedBarTabs(current, sessionsRef.current, openedProjectsRef.current, activeTabIdRef.current).map(
+          (tab) => tab.id,
+        ),
+      );
       const closePlan = planWorkspaceTabClose({
         tabs: current,
         sessions: sessionsRef.current,
         closingTabId: id,
         scope: tabCloseScope,
         worktreeOf: tabWorktreeOf,
+        shown: (tab) => bar.has(tab.id),
       });
       if (closePlan.action === "keep") return;
       const closing = current[index];
@@ -4053,27 +4065,22 @@ function Workspace({
     }
     return stats;
   }, [tabs, sessions, sidebarCwd, tabWorkspace, workspaceNavigation.revision]);
-  const deckProjectTabs = useMemo(() => {
-    // A projectless session belongs to no project, so it stands on its own
-    // rather than trailing the last project's tabs.
-    const active = tabs.find((tab) => tab.id === activeTabId);
-    if (active && !workspaceTabCwd(active, sessions)) return [active];
-    // Each worktree keeps its own tabs; the others stay open, just hidden.
-    const worktree = projectWorktree?.path ?? projectCwd;
-    return filterTabsForProject(tabs, sessions, projectCwd).filter((tab) => {
-      if (tab.id === activeTabId) return true;
-      const workspace = tabWorkspace(tab, sessions);
-      return !workspace || sameProjectPath(workspace, worktree);
-    });
-  }, [
-    activeTabId,
-    tabs,
-    sessions,
-    projectCwd,
-    projectWorktree?.path,
-    tabWorkspace,
-    workspaceNavigation.revision,
-  ]);
+  // ONE BAR FOR THE PROJECTS OPENED IN THIS WINDOW (the owner, 2026-10-26:
+  // opening Betting from incord-code "opens a separate page, not the same").
+  // A project joins when it becomes the current one; one never opened here
+  // keeps its tabs open but out of the bar (`sharedBarTabs`). Closing uses the
+  // bar's own scope (`tabCloseScope` "workspace"), so a project's last tab
+  // closes too — what the first attempt, showing every tab, could not do.
+  useEffect(() => {
+    if (!projectCwd || projectCwd === "~") return;
+    setOpenedProjects((prev) =>
+      prev.some((path) => sameProjectPath(path, projectCwd)) ? prev : [...prev, projectCwd],
+    );
+  }, [projectCwd]);
+  const deckProjectTabs = useMemo(
+    () => sharedBarTabs(tabs, sessions, openedProjects, activeTabId),
+    [tabs, sessions, openedProjects, activeTabId, workspaceNavigation.revision],
+  );
 
   const onNext = useCallback(() => {
     const index = deckProjectTabs.findIndex((t) => t.id === activeTabId);

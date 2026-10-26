@@ -183,6 +183,28 @@ export function filterTabsForProject(
 }
 
 /**
+ * The title bar's tabs: those of every project OPENED IN THIS WINDOW, side by
+ * side, plus the active tab (the owner, 2026-10-26: opening Betting from
+ * incord-code "opens a separate page, not the same"). A project never opened
+ * here keeps its tabs open but out of the bar; showing every tab instead
+ * surfaced them all at once. App.tsx `deckProjectTabs` passes `opened`, and
+ * closes with scope "workspace" ([`planWorkspaceTabClose`]) so any of these
+ * tabs, a project's last one included, closes.
+ */
+export function sharedBarTabs(
+  tabs: WorkspaceTab[],
+  sessions: Session[],
+  opened: readonly string[],
+  activeTabId: string,
+): WorkspaceTab[] {
+  return tabs.filter((tab) => {
+    if (tab.id === activeTabId) return true;
+    const cwd = workspaceTabCwd(tab, sessions);
+    return !!cwd && opened.some((path) => sameProjectPath(path, cwd));
+  });
+}
+
+/**
  * The tab the workspace shows for `activeTabId`. A stale id (its tab was
  * closed or moved to another window) falls back within the selected
  * project, never to another project's tab, which the title bar would not
@@ -213,6 +235,7 @@ export function planWorkspaceTabClose({
   closingTabId,
   scope,
   worktreeOf,
+  shown,
 }: {
   tabs: WorkspaceTab[];
   sessions: Session[];
@@ -221,6 +244,10 @@ export function planWorkspaceTabClose({
   /** When given, the next tab also has to share the closing tab's worktree,
    * so closing a tab never leaves the worktree on screen. */
   worktreeOf?: (tab: WorkspaceTab) => string | null;
+  /** Workspace scope: the tabs the bar shows (`sharedBarTabs`). The next tab
+   * is the nearest of them, so closing never jumps to a project the bar does
+   * not list; only when none is left does any tab take over. */
+  shown?: (tab: WorkspaceTab) => boolean;
 }): WorkspaceTabClosePlan {
   const closingIndex = tabs.findIndex((tab) => tab.id === closingTabId);
   if (closingIndex < 0) return { action: "keep" };
@@ -230,7 +257,10 @@ export function planWorkspaceTabClose({
 
   const globalTarget = remaining[Math.max(0, closingIndex - 1)] ?? remaining[0];
   if (scope === "workspace") {
-    return { action: "close", nextActiveTabId: globalTarget?.id };
+    const inBar = shown
+      ? (tabs.slice(0, closingIndex).reverse().find(shown) ?? tabs.slice(closingIndex + 1).find(shown))
+      : undefined;
+    return { action: "close", nextActiveTabId: (inBar ?? globalTarget)?.id };
   }
 
   const closingCwd = workspaceTabCwd(tabs[closingIndex], sessions);

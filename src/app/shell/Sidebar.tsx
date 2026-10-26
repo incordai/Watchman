@@ -1,5 +1,6 @@
 import { NO_BRANCH_LABEL } from "../../features/source-control/model/worktrees";
 import { IncordMark } from "../../shared/ui/IncordLogo";
+import { useThemeSwitch } from "./ThemeSwitch";
 import {
   type WorktreeFocus,
   inWorktreeFocus,
@@ -152,7 +153,6 @@ import { ColorPickerPopover, ColorSwatchRow } from "../../shared/ui/ColorPickerP
 import { ExplorerMenu, type ExplorerMenuItem } from "../../features/files/ui/ExplorerMenu";
 import { FileTree } from "../../features/files/ui/FileTree";
 import { HarnessIcon } from "../../features/sessions/ui/HarnessIcon";
-import { LiveAgentsPreview } from "../../features/sessions/ui/LiveAgentsPreview";
 import { ProjectRail } from "./ProjectRail";
 import { InboxNotificationMenu } from "../../features/inbox/ui/InboxNotificationMenu";
 import { RailAction } from "./RailAction";
@@ -1936,12 +1936,10 @@ function SidebarComponent({
         ) : null}
         {showSidebarFooter ? (
           <>
-            <LiveAgentsPreview
-              agents={liveAgents}
-              activeSessionId={activeSessionId}
-              onSelect={onSelectAgent}
-              bottomSpacing={compactRailVisible}
-            />
+            {/* No "Working" list on the desktop (the owner, 2026-10-26):
+                running sessions are tabs in the title bar, every project's
+                (`App.tsx` `deckProjectTabs`). The phone keeps its agents
+                menu (`phoneMenus` above). */}
             <SidebarUpdateFooter
               update={updateNotice}
               onOpenWhatsNew={onOpenWhatsNew}
@@ -2089,7 +2087,6 @@ function SidebarComponent({
           recents={recents}
           inboxUnseen={inboxUnseen}
           busyPaths={busyProjectPaths}
-          liveAgents={liveAgents}
           worktreeAgents={worktreeAgents}
           activeSessionId={activeSessionId}
           onSelectAgent={onSelectAgent}
@@ -2390,6 +2387,7 @@ function CompactProjectRail({
   const action = (active: boolean, open?: () => void) =>
     active && onLeaveActive ? onLeaveActive : open;
   const railTooltip = useRailTooltip();
+  const theme = useThemeSwitch();
 
   return (
     <nav
@@ -2492,6 +2490,10 @@ function CompactProjectRail({
       </div>
       <div className="min-h-2 flex-1" />
       <div className="flex w-full flex-col items-center gap-1 py-1.5">
+        {/* Light or dark, just above Settings while the rail is folded (the
+            owner, 2026-10-26), drawn as one of the rail's own buttons; the
+            full rail has it beside its logo (ProjectRail.tsx). */}
+        <CompactRailAction label={theme.label} icon={theme.icon} onClick={theme.toggle} />
         <CompactRailAction
           label="Settings"
           shortcut={`${MOD},`}

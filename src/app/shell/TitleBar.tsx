@@ -138,7 +138,15 @@ function sessionMeta(tab: Tab): string {
   return "";
 }
 
-export function tabCopy(tab: Tab): {
+/**
+ * A tab's text. `showProject` (the bar holds tabs of more than one project,
+ * `App.tsx` `deckProjectTabs`) leads its second line with the project, so a
+ * tab says whose it is without hovering.
+ */
+export function tabCopy(
+  tab: Tab,
+  { showProject = false }: { showProject?: boolean } = {},
+): {
   headline: string;
   meta: string;
   tooltip: string;
@@ -150,7 +158,7 @@ export function tabCopy(tab: Tab): {
   const untitled = "New session";
 
   let headline: string;
-  const metaParts: string[] = [];
+  const metaParts: string[] = showProject ? [project] : [];
 
   if (tab.multiPane) {
     if (tab.fileFocused && file) {
@@ -288,6 +296,7 @@ type SortableApi = ReturnType<typeof useAnimatedReorder>;
 function TitleTabItem({
   tab,
   active,
+  showProject = false,
   closable,
   canDrag,
   sortable,
@@ -299,6 +308,8 @@ function TitleTabItem({
 }: {
   tab: Tab;
   active: boolean;
+  /** The bar holds more than one project's tabs: name this tab's. */
+  showProject?: boolean;
   closable: boolean;
   canDrag: boolean;
   sortable: SortableApi;
@@ -308,7 +319,7 @@ function TitleTabItem({
   onContextMenu: (id: string, event: ReactMouseEvent<HTMLDivElement>) => void;
   itemRef?: (el: HTMLDivElement | null) => void;
 }) {
-  const copy = tabCopy(tab);
+  const copy = tabCopy(tab, { showProject });
   const fileIcon = tab.files[0];
   // While a game is played in one of the tab's empty panes, the tab is named
   // after it; the session's own title is untouched.
@@ -825,6 +836,8 @@ function TitleBarComponent({
   // Not on a phone: a finger swiping the strip began a tab drag, which fought
   // the scroll and swallowed the tap.
   const canDrag = tabs.length > 1 && !isPhoneMode();
+  // Tabs of more than one project share the bar: each names its own.
+  const manyProjects = new Set(tabs.map((tab) => tab.project.trim())).size > 1;
 
   useEffect(() => {
     if (sortable.draggingId) return;
@@ -1165,6 +1178,7 @@ function TitleBarComponent({
                   <TitleTabItem
                     tab={tab}
                     active={!entry.closing && tab.id === activeId}
+                    showProject={manyProjects}
                     closable={
                       !entry.closing && titleTabClosable(tab, tabs.length)
                     }

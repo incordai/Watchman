@@ -1,0 +1,43 @@
+import { describe, expect, it } from "vitest";
+import { usageAccountFor, usageProvidersFor } from "./usageProviders";
+
+describe("usageProvidersFor", () => {
+  it("shows a subscription CLI's own usage", () => {
+    expect(usageProvidersFor("claude", "claude:opus")).toEqual(["claude"]);
+    expect(usageProvidersFor("codex", "codex:gpt-5.6")).toEqual(["codex"]);
+    expect(usageProvidersFor("opencode", undefined)).toEqual(["opencode"]);
+    expect(usageProvidersFor("antigravity", "antigravity:gemini-3.8-flash")).toEqual(["antigravity"]);
+  });
+
+  // incode drives the same CLIs (incord-code `agent/registry.rs`): its agent
+  // ids are `claude-code`, `codex` and `antigravity`.
+  it("shows the usage of the CLI an Incord Code session runs on", () => {
+    expect(usageProvidersFor("incode", "incode:claude-code")).toEqual(["claude"]);
+    expect(usageProvidersFor("incode", "incode:codex")).toEqual(["codex"]);
+    expect(usageProvidersFor("incode", "incode:antigravity")).toEqual(["antigravity"]);
+  });
+
+  it("shows nothing for an agent with no subscription window", () => {
+    expect(usageProvidersFor("incode", "incode:my-api-model")).toEqual([]);
+    expect(usageProvidersFor("incode", undefined)).toEqual([]);
+    expect(usageProvidersFor("local", "local:incord-mini")).toEqual([]);
+    expect(usageProvidersFor("cursor", "cursor:auto")).toEqual([]);
+  });
+});
+
+describe("usageAccountFor", () => {
+  it("is the session's own account for that CLI's sessions", () => {
+    expect(usageAccountFor("claude", { harness: "claude", providerAccountId: "account-2" }, "picked")).toBe("account-2");
+  });
+
+  // incode starts its CLIs with no account folder (`incode.ts` spawnChild), so
+  // they sign in with the default one, whatever the project picked.
+  it("is the default account for an Incord Code session", () => {
+    expect(usageAccountFor("claude", { harness: "incode" }, "picked")).toBe("default");
+  });
+
+  it("is the project's pick otherwise", () => {
+    expect(usageAccountFor("codex", { harness: "claude" }, "picked")).toBe("picked");
+    expect(usageAccountFor("codex", undefined, "picked")).toBe("picked");
+  });
+});

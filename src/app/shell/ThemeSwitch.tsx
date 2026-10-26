@@ -3,12 +3,13 @@ import { applyThemePreference, saveThemePreference } from "../../features/settin
 import { Moon, Sun } from "../../shared/ui/icons";
 
 /**
- * Light or dark in one click, beside the full logo (the owner, 2026-10-26).
- * The same preference Settings › Appearance sets, applied the same way. A
- * "system" preference counts as the scheme it resolves to now, so the first
- * click always switches to the other one.
+ * Light or dark in one click (the owner, 2026-10-26). The same preference
+ * Settings › Appearance sets, applied the same way. A "system" preference
+ * counts as the scheme it resolves to now, so the first click always switches
+ * to the other one. Shared by the full rail's switch below and the folded
+ * rail's, which draws it as one of its own buttons (Sidebar.tsx).
  */
-export function ThemeSwitch() {
+export function useThemeSwitch() {
   const [light, setLight] = useState(() => document.documentElement.classList.contains("theme-light"));
   const toggle = () => {
     const next = light ? "dark" : "light";
@@ -16,7 +17,16 @@ export function ThemeSwitch() {
     saveThemePreference(next);
     setLight(next === "light");
   };
-  const label = light ? "Switch to dark" : "Switch to light";
+  return {
+    label: light ? "Switch to dark" : "Switch to light",
+    icon: light ? Moon : Sun,
+    toggle,
+  };
+}
+
+/** The switch beside the full logo (ProjectRail.tsx). */
+export function ThemeSwitch() {
+  const { label, icon: Icon, toggle } = useThemeSwitch();
   return (
     <button
       type="button"
@@ -26,7 +36,7 @@ export function ThemeSwitch() {
       onClick={toggle}
       className="grid size-7 shrink-0 place-items-center rounded-md text-content/55 transition-colors hover:bg-content/8 hover:text-content"
     >
-      {light ? <Moon className="size-4" /> : <Sun className="size-4" />}
+      <Icon className="size-4" />
     </button>
   );
 }

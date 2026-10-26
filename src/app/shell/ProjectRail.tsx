@@ -48,7 +48,6 @@ import {
   loadProjectRailOrder,
   projectRailSections,
   sameProjectPath,
-  savePinnedProjects,
   saveProjectRailOrder,
   subscribeProjectPathsChanged,
   syncProjectRailOrder,
@@ -74,13 +73,11 @@ import {
   updateProjectGroup,
   type ProjectGroup,
 } from "../../features/projects/model/projectGroups";
-import type { LiveAgent } from "../../features/sessions/model/liveAgents";
 import type { WorktreeAgent } from "../../features/source-control/model/worktreeActivity";
 // The project's working copies and their running agents are shown in the
 // Sessions bar (`Sidebar.tsx` → `WorktreesSection`), not under the project
 // here: the owner looks for running agents there (2026-10-22).
 import { RailWorktreeContext } from "../../features/source-control/ui/RailWorktrees";
-import { LiveAgentsPreview } from "../../features/sessions/ui/LiveAgentsPreview";
 import { ProjectLogoIcon } from "../../features/projects/ui/ProjectLogoIcon";
 import { ProjectMascot } from "../../features/projects/ui/ProjectMascot";
 import { RailAction } from "./RailAction";
@@ -140,7 +137,6 @@ type Props = {
   onSelectProject: (path: string) => void;
   onOpenProject: () => void;
   onRemoveProject?: (path: string, options: { purgeData: boolean }) => void;
-  liveAgents?: LiveAgent[];
   /** Every started agent with its working copy: shown as worktree cards under its project. */
   worktreeAgents?: readonly WorktreeAgent[];
   activeSessionId?: string;
@@ -194,7 +190,6 @@ export function ProjectRail({
   onSelectProject,
   onOpenProject,
   onRemoveProject,
-  liveAgents = [],
   worktreeAgents,
   activeSessionId,
   onSelectAgent,
@@ -372,12 +367,12 @@ export function ProjectRail({
     });
   }, [allProjects]);
 
-  useEffect(() => {
-    // Saving announces the change, which reloads `pinnedPaths`.
-    const pinned = loadPinnedProjects();
-    const next = pinned.filter((path) => allProjects.has(path));
-    if (next.length !== pinned.length) savePinnedProjects(next);
-  }, [allProjects]);
+  // PINS ARE PERMANENT, and as many as the owner likes. An effect here used to
+  // drop every pin not found in `allProjects` — keyed by `pathKey`, lower-case
+  // on Windows, while pins are saved as the path is written — so on Windows
+  // every load and every pin wiped the pins (the owner, 2026-10-26). Removing a
+  // project (Delete or Archive) unpins it already (`recents.ts` `dropFromRail`),
+  // and a pin whose project is not in the list is simply not shown.
 
   useEffect(() => {
     if (!projectMenu.isOpen) return;
@@ -708,15 +703,9 @@ export function ProjectRail({
               />
             ) : null}
           </div>
-          <LiveAgentsPreview
-            agents={liveAgents}
-            activeSessionId={activeSessionId}
-            onSelect={onSelectAgent}
-            groupLabels={groupLabels}
-            groupColors={groupColors}
-            groupCustomColors={groupCustomColors}
-            groupMascots={groupMascots}
-          />
+          {/* No "Working" list here (the owner, 2026-10-26): running sessions
+              are tabs in the title bar, every project's (`App.tsx`
+              `deckProjectTabs`). */}
           {phone ? null : (
             <>
               <SidebarUpdateFooter

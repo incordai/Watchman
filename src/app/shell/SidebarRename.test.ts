@@ -1562,6 +1562,8 @@ describe("collapsed rail Inbox actions", () => {
       "Projects",
       "Agents",
       "Companies",
+      // Light or dark, just above Settings while folded (the owner, 2026-10-26).
+      "Switch to light",
       "Settings",
     ]);
     // Projects, Agents and Companies open the full rail, where their lists are.
@@ -1879,7 +1881,10 @@ describe("collapsed rail Inbox actions", () => {
 });
 
 describe("sidebar working agents", () => {
-  it("shows the original working widget when the project rail is collapsed", () => {
+  // The owner crossed the Working panel out (2026-10-26): every project's
+  // agents are tabs in the one shared bar, so the sidebar draws no second list
+  // of them, folded or open.
+  it("draws no working-agents widget, with the project rail folded or open", () => {
     props.projectRailOpen = false;
     props.onSelectAgent = vi.fn();
     props.liveAgents = [
@@ -1905,25 +1910,8 @@ describe("sidebar working agents", () => {
       },
     ];
     act(() => render());
-
-    const preview = container.querySelector<HTMLElement>(
-      '[data-live-agents-preview="full"]',
-    )!;
-    expect(preview.querySelectorAll("[data-live-agent-card]")).toHaveLength(2);
-    expect(
-      preview.querySelector('[data-live-agent-card="agent-a"]')!.textContent,
-    ).toContain("alpha");
-    expect(
-      preview.querySelector('[data-live-agent-card="agent-b"]')!.textContent,
-    ).toContain("beta");
-    expect(preview.querySelector(".mascot-active")).not.toBeNull();
-
-    act(() =>
-      preview
-        .querySelector<HTMLButtonElement>('[data-live-agent-card="agent-b"]')!
-        .click(),
-    );
-    expect(props.onSelectAgent).toHaveBeenCalledExactlyOnceWith("agent-b");
+    expect(container.querySelector("[data-live-agents-preview]")).toBeNull();
+    expect(container.querySelector("[data-live-agent-card]")).toBeNull();
 
     props.projectRailOpen = true;
     act(() => render());

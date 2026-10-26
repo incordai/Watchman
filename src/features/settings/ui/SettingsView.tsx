@@ -257,7 +257,11 @@ import {
   accountUsageKey,
   useProviderAccountUsage,
 } from "../../providers/model/accountUsage";
-import { clearCachedRateLimits } from "../../providers/model/rateLimitsCache";
+import {
+  clearCachedRateLimits,
+  loadRateLimits,
+  useCachedRateLimits,
+} from "../../providers/model/rateLimitsCache";
 import {
   AccountStatusLabel,
   AccountUsageMeters,
@@ -3813,8 +3817,22 @@ type AccountEditor = {
  * `gemini:antigravity`), so a second account in another folder would sign in
  * as the first: there is no Add account. It signs in only from its own screen
  * (`/login`), so Sign in opens it in a Watchman terminal.
+ *
+ * Its usage is metered per model group, each with a five-hour and a weekly
+ * window (`fetchAntigravityRateLimits`, read from `agy -p /quota`): one row of
+ * meters per group.
  */
 function AntigravityAccount() {
+  const limits = useCachedRateLimits("antigravity");
+  const [refreshing, setRefreshing] = useState(false);
+  useEffect(() => {
+    void loadRateLimits("antigravity");
+  }, []);
+  const refresh = () => {
+    setRefreshing(true);
+    void loadRateLimits("antigravity", "default", true).finally(() => setRefreshing(false));
+  };
+  const now = Date.now();
   return (
     <div data-antigravity-account className="border-b border-content/5 last:border-b-0">
       <div className="flex items-center gap-4 px-4 py-3.5">
@@ -3824,9 +3842,13 @@ function AntigravityAccount() {
           </span>
           <div className="min-w-0">
             <div className="text-[13px] font-medium text-content">{HARNESS_TITLE.antigravity}</div>
-            <div className="mt-0.5 text-[11px] text-content/40">1 account · one sign-in per computer</div>
+            <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] text-content/40">
+              <span className="shrink-0">1 account ·</span>
+              <AccountStatusLabel status={accountStatus(limits, now)} className="min-w-0" />
+            </div>
           </div>
         </div>
+        <AccountUsageRefresh usage={{ refreshing, refresh }} />
         <button
           type="button"
           onClick={() => requestAgentTerminal({ id: "antigravity", label: "Antigravity" })}
@@ -3835,6 +3857,19 @@ function AntigravityAccount() {
           Sign in
         </button>
       </div>
+      {limits.groups?.map((group) => (
+        <div
+          key={group.label}
+          data-antigravity-usage-group
+          className="flex items-center gap-4 px-4 pb-3 pl-14"
+        >
+          <span className="min-w-0 flex-1 truncate text-[11px] text-content/55">{group.label}</span>
+          <AccountUsageMeters
+            limits={{ ...limits, session: group.session, weekly: group.weekly, monthly: null }}
+            now={now}
+          />
+        </div>
+      ))}
       <p className="border-t border-content/5 bg-content/[0.015] px-4 py-2 pl-14 text-[10.5px] leading-4 text-content/40">
         Opens Antigravity in a terminal. Type <code>/login</code> there to sign in or switch.
       </p>

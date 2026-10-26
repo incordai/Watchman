@@ -80,17 +80,22 @@ export function subscribePet(listener: () => void) {
  * that shows it multiplies its size by `scale` — the code puzzle and the break
  * strip, the runner and its jump game (`sessions/model/composerRunner.ts`
  * `applyPetSize`, which its hitboxes and jumps follow), all at once.
+ *
+ * Normal is the size Large used to be, and Large and Extra large go bigger
+ * (the owner, 2026-10-26: "make the normal the large size we have, and add
+ * more size in large and extra large"). The ids are unchanged, so a saved
+ * choice still loads.
  */
 export const PET_SIZES = [
-  { id: "normal", label: "Normal", scale: 1 },
-  { id: "large", label: "Large", scale: 1.3 },
-  { id: "extra-large", label: "Extra large", scale: 1.6 },
+  { id: "normal", label: "Normal", scale: 1.3 },
+  { id: "large", label: "Large", scale: 1.65 },
+  { id: "extra-large", label: "Extra large", scale: 2 },
 ] as const;
 export type PetSize = (typeof PET_SIZES)[number];
 
 const SIZE_KEY = "watchman.petSize";
-/** The owner asked for the pets to be bigger than the first ones were. */
-const DEFAULT_SIZE: PetSize = PET_SIZES[1];
+/** Normal: the size the pets were drawn at before the sizes moved up. */
+const DEFAULT_SIZE: PetSize = PET_SIZES[0];
 
 export function loadPetSize(): PetSize {
   let id: string | null = null;

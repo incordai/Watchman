@@ -3,6 +3,7 @@ import { homeDir } from "../../../platform/tauri/fs";
 import {
   apiKeyRateLimits,
   errorRateLimits,
+  parseAntigravityQuota,
   parseClaudeOAuthUsage,
   parseCodexRateLimits,
   parseOpencodeGoUsage,
@@ -11,6 +12,7 @@ import {
 } from "./rateLimits";
 import {
   killChild,
+  resolveAgyCliBinary,
   resolveCodexBinary,
   spawnChild,
   unwatchChild,
@@ -71,6 +73,57 @@ export async function fetchOpencodeGoRateLimits(): Promise<ProviderRateLimits> {
     "opencode",
     result.error?.trim() || "OpenCode Go usage unavailable",
   );
+}
+
+const AGY_USAGE_CHILD_ID = "watchman-agy-usage";
+/** `agy -p /quota` answered in ~3 s when measured; past this it is reported, not awaited. */
+const AGY_USAGE_TIMEOUT_MS = 30_000;
+let agyUsageQueue: Promise<unknown> = Promise.resolve();
+
+/**
+ * Antigravity's five-hour and weekly quota, per model group, from its own CLI:
+ * `agy -p /quota` prints them as tab-separated rows without starting a model
+ * turn (agy's changelog: read-only slash commands answer in print mode), parsed
+ * by `parseAntigravityQuota`. Read through agy itself, so its sign-in never
+ * leaves it. One account: agy keeps one sign-in per computer. Probes share
+ * one child id, so they run one at a time, like Codex's.
+ */
+export function fetchAntigravityRateLimits(): Promise<ProviderRateLimits> {
+  const run = agyUsageQueue.then(readAntigravityQuota);
+  agyUsageQueue = run.catch(() => undefined);
+  return run;
+}
+
+async function readAntigravityQuota(): Promise<ProviderRateLimits> {
+  let path: string;
+  try {
+    path = (await resolveAgyCliBinary()).path;
+  } catch {
+    return unavailableRateLimits("antigravity", "Antigravity CLI not found");
+  }
+  const out: string[] = [];
+  const err: string[] = [];
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await killChild(AGY_USAGE_CHILD_ID).catch(() => undefined);
+    const exited = new Promise<number | null>((resolve, reject) => {
+      watchChild(AGY_USAGE_CHILD_ID, (line) => out.push(line), resolve, (line) => err.push(line));
+      timer = setTimeout(() => reject(new Error("Antigravity usage timed out")), AGY_USAGE_TIMEOUT_MS);
+    });
+    await spawnChild(AGY_USAGE_CHILD_ID, path, ["-p", "/quota"], await homeDir(), undefined, "agy");
+    await exited;
+  } catch (error) {
+    return errorRateLimits("antigravity", error instanceof Error ? error.message : String(error));
+  } finally {
+    if (timer) clearTimeout(timer);
+    unwatchChild(AGY_USAGE_CHILD_ID);
+    await killChild(AGY_USAGE_CHILD_ID).catch(() => undefined);
+  }
+  const limits = parseAntigravityQuota([...out, ...err].join("\n"));
+  if (limits.status === "error" && /not logged in|sign in|log in|login/i.test(limits.error ?? "")) {
+    return unavailableRateLimits("antigravity", "Antigravity not signed in");
+  }
+  return limits;
 }
 
 export type CodexRateLimitResetOutcome =

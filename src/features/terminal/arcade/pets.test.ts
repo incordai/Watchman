@@ -70,14 +70,18 @@ describe("pets", () => {
     expect(heard).toHaveBeenCalledTimes(3);
   });
 
-  it("draws the pet at the owner's size: Large unless they chose another", () => {
-    expect(loadPetSize().id).toBe("large");
+  // Normal is the size Large used to be (56 px for a 43 px frame), and the two
+  // larger sizes go beyond it (the owner, 2026-10-26).
+  it("draws the pet at the owner's size: Normal unless they chose another", () => {
+    expect(loadPetSize().id).toBe("normal");
     expect(petPx(43)).toBe(56);
+    savePetSize("large");
+    expect(petPx(43)).toBe(71);
     savePetSize("extra-large");
-    expect(petPx(20)).toBe(32);
-    savePetSize("normal");
-    expect(petPx(43)).toBe(43);
+    expect(petPx(43)).toBe(86);
     savePetSize("giant");
+    expect(loadPetSize().id).toBe("extra-large");
+    kept.clear();
     expect(loadPetSize().id).toBe("normal");
   });
 
