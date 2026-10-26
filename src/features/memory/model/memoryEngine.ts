@@ -1,4 +1,5 @@
 import { ENGINE_API, ENGINE_ORIGIN } from "../../../config/engineApi";
+import { appLog } from "../../../shared/appLog";
 
 /**
  * The local Incord memory engine. Its address comes from the engine config, and
@@ -93,16 +94,27 @@ export async function engineJson(
   init?: RequestInit & { json?: unknown; timeoutMs?: number },
 ): Promise<unknown> {
   const { json, ...rest } = init ?? {};
-  const response = await fetchEngine(path, {
-    ...rest,
-    ...(json === undefined
-      ? {}
-      : {
-          method: rest.method ?? "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(json),
-        }),
-  });
+  const method = rest.method ?? (json === undefined ? "GET" : "POST");
+  let response: Response;
+  try {
+    response = await fetchEngine(path, {
+      ...rest,
+      ...(json === undefined
+        ? {}
+        : {
+            method,
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(json),
+          }),
+    });
+  } catch (error) {
+    // A call the caller cancelled is not a failure; one that never reached the
+    // engine is, and is the one a "Failed to fetch" card leaves nothing behind for.
+    if (!init?.signal?.aborted) {
+      appLog("engine.unreachable", `${method} ${path}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    throw error;
+  }
   if (!response.ok) {
     const text = await response.text().catch(() => "");
     let said = "";
@@ -112,6 +124,7 @@ export async function engineJson(
     } catch {
       said = text.length <= 300 ? text.trim() : "";
     }
+    appLog("engine.refused", `${method} ${path}: ${response.status}${said ? ` ${said}` : ""}`);
     throw new Error(`memory engine answered ${response.status}${said ? `: ${said}` : ""}`);
   }
   return response.json();

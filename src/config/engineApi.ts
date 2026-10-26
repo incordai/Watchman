@@ -171,6 +171,8 @@ export const ENGINE_API = {
      */
     providers: "/v1/memory/providers",
     providerHooks: (id: string) => `/v1/memory/providers/${enc(id)}/hooks`,
+    /** ← { dir } → { ok, added, steps }: record an account's config folder and install Incord into it (engine `agent_profiles`). */
+    providerProfiles: (id: string) => `/v1/memory/providers/${enc(id)}/profiles`,
     /*
      * Skills: the ONE store, as rules have theirs (engine `skills_api.rs`, `skills/catalog.rs`):
      *   GET    skills?cwd   → { managed: [{ slug, name, description, body, enabled, surfaces }],

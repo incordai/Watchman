@@ -113,6 +113,54 @@ export function planComposerSwitch(
   };
 }
 
+/** Context above which a new model in the same agent does not re-read the chat. */
+export const MODEL_SWITCH_CARRY_TOKENS = 20_000;
+
+/**
+ * What a model change inside the same agent does with the chat so far (the
+ * owner, 2026-10-25: "compact is the better option", and "those who do not
+ * support compaction, in that case handoff"). The prompt cache belongs to one
+ * model, so a new model resumed on the whole conversation re-reads all of it
+ * at full price. Above MODEL_SWITCH_CARRY_TOKENS the OLD model, which holds the
+ * chat in its warm cache, compacts it first, or hands it off to memory where
+ * the agent cannot compact; below that the re-read is cheap and nothing is
+ * lost by just switching. An agent switch is planComposerSwitch's, not this.
+ */
+export function modelSwitchCarry(
+  session: Pick<Session, "harness" | "model" | "providerSessionId" | "context">,
+  harness: HarnessId,
+  model: string,
+  canCompact: boolean,
+): "none" | "compact" | "handoff" {
+  if (harness !== session.harness || model === session.model) return "none";
+  if (!session.providerSessionId) return "none";
+  if ((session.context?.used ?? 0) <= MODEL_SWITCH_CARRY_TOKENS) return "none";
+  return canCompact ? "compact" : "handoff";
+}
+
+/**
+ * Carry the chat across a model change, as App.tsx onModelChange does: decide
+ * ([`modelSwitchCarry`]), log it, then compact or hand off. Called BEFORE the
+ * session takes the new model, so `compact` and `handoff` read the OLD model
+ * off it and run with the cache that holds the chat.
+ */
+export function carryChatAcrossModelChange(
+  session: Pick<Session, "id" | "harness" | "model" | "providerSessionId" | "context">,
+  harness: HarnessId,
+  model: string,
+  canCompact: boolean,
+  run: { compact: (sessionId: string) => unknown; handoff: (sessionId: string) => unknown; log: (event: string, detail: string) => void },
+): "none" | "compact" | "handoff" {
+  const carry = modelSwitchCarry(session, harness, model, canCompact);
+  run.log(
+    "session.model_change",
+    `session=${session.id} ${session.harness}:${session.model} -> ${harness}:${model} carry=${carry} used=${session.context?.used ?? 0}`,
+  );
+  if (carry === "compact") run.compact(session.id);
+  else if (carry === "handoff") run.handoff(session.id);
+  return carry;
+}
+
 export function sessionChildHarnesses(session: Session): HarnessId[] {
   const ids = new Set<HarnessId>([session.harness]);
   if (session.pendingSwitch) ids.add(session.pendingSwitch.from);

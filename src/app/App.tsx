@@ -135,6 +135,8 @@ import {
   type MemoryHandoffWrite,
 } from "../features/sessions/model/memoryHandoff";
 import { packetSessionId, readSessionMemory } from "../features/sessions/model/sessionPacket";
+import { appLog } from "../shared/appLog";
+import { registerAllAccountFolders } from "../features/providers/model/accountFolders";
 import {
   OLDER_BLOCKS_LOADED,
   type OlderBlocksLoaded,
@@ -364,6 +366,7 @@ import {
   isPreparingHandoff,
   pendingComposerSwitch,
   pendingHandoff,
+  carryChatAcrossModelChange,
   planComposerSwitch,
   sessionChildHarnesses,
   sessionThroughTurn,
@@ -934,6 +937,23 @@ function userTurnCards(
   };
 }
 
+/**
+ * What a model change runs to carry the chat (`handoff.ts`
+ * carryChatAcrossModelChange): the compact and handoff actions are defined
+ * after `onModelChange`, so it reaches them through refs, read at the moment
+ * of the change rather than when the runners are made.
+ */
+export function modelChangeRunners(
+  compact: { current: (sessionId: string) => unknown },
+  handoff: { current: (sessionId: string) => unknown },
+) {
+  return {
+    compact: (sessionId: string) => compact.current(sessionId),
+    handoff: (sessionId: string) => handoff.current(sessionId),
+    log: appLog,
+  };
+}
+
 function withHarnessChoice(
   session: Session,
   harness: HarnessId,
@@ -1182,6 +1202,13 @@ function Workspace({
     // mark them seen before it could (`crash_log_unseen` takes them).
     if (isWebClient()) return;
     void reportPastCrashes();
+  }, []);
+  useEffect(() => {
+    // Every named account's own folder gets Incord (`accountFolders.ts`): the
+    // accounts added before this existed, and any whose folder was set up by an
+    // older engine. Desktop only; the engine finds a done folder and leaves it.
+    if (isWebClient()) return;
+    void registerAllAccountFolders();
   }, []);
   const sidebarProjects = useMemo(
     () => mergeEngineProjects(recents, [...engineFolders, ...desktopFolders], archivedPaths),
@@ -6640,6 +6667,10 @@ function Workspace({
     setComposerFocused(false);
   }, []);
 
+  // Defined further down; a model change reaches them through these.
+  const compactRef = useRef<(sessionId: string) => boolean>(() => false);
+  const handoffAndClearRef = useRef<(sessionId: string) => void>(() => {});
+
   const onModelChange = useCallback(
     (sessionId: string, harness: HarnessId, model: string) => {
       const current = sessionsRef.current.find((s) => s.id === sessionId);
@@ -6653,6 +6684,16 @@ function Workspace({
       const modelSettings = preferredModelSettings(
         resolved,
         current.modelSettings,
+      );
+      // THE NEW MODEL DOES NOT RE-READ THE WHOLE CHAT (`handoff.ts`
+      // modelSwitchCarry). Started before the change below, so both read the
+      // OLD model off the session and run with the cache that holds the chat.
+      carryChatAcrossModelChange(
+        current,
+        harness,
+        resolved.id,
+        canCompactHarnessContext(harness),
+        modelChangeRunners(compactRef, handoffAndClearRef),
       );
       const plan = planComposerSwitch(current, harness);
       if (plan.kind === "empty") {
@@ -10029,12 +10070,14 @@ function Workspace({
             },
           });
           if (turnGen.current.get(sessionId) !== gen) return;
+          appLog("session.compacted", `session=${sessionId} model=${current.model} used_before=${current.context?.used ?? 0}`);
           enqueueHarnessEvent(sessionId, {
             type: "status",
             text: "Compacted context",
           });
         } catch (error: unknown) {
           if (turnGen.current.get(sessionId) !== gen) return;
+          appLog("session.compact_failed", `session=${sessionId} model=${current.model}: ${error instanceof Error ? error.message : String(error)}`);
           enqueueHarnessEvent(sessionId, {
             type: "session.error",
             message:
@@ -10057,8 +10100,9 @@ function Workspace({
     },
     [enqueueHarnessEvent, flushHarnessEvents],
   );
+  compactRef.current = onCompactContext;
 
-  // THE CACHE GUARD's handoff and clear (the owner, 2026-10-24: "we run
+  //THE CACHE GUARD's handoff and clear (the owner, 2026-10-24: "we run
   // handoff from memory, not from Watchman"): before an idle session's cache
   // expires, its agent writes a handoff while that is still a cache read,
   // memory stores it (`memoryHandoff.ts`), and only once memory gives it back
@@ -10151,6 +10195,7 @@ function Workspace({
     },
     [enqueueHarnessEvent, flushHarnessEvents, onCompactContext],
   );
+  handoffAndClearRef.current = onClearAtExpiry;
 
   // THE CACHE GUARD's timer (`cacheGuard.ts` expiryAction): an idle session
   // whose hour-long cache is about to run out gets the owner's setting

@@ -230,6 +230,7 @@ import {
   type ProviderAccountAuth,
   type ProviderAccountProvider,
 } from "../../providers/model/providerAccounts";
+import { registerAccountFolder } from "../../providers/model/accountFolders";
 import {
   removeProviderAccountCredentials,
   signInProviderAccountWithApiKey,
@@ -3866,10 +3867,13 @@ function ProviderAccountsSettings() {
           throw caught;
         }
         saveProviderAccount(account);
+        // Incord into the account's own folder, before its first session.
+        void registerAccountFolder(account);
       } else {
         const account = newProviderAccount(editor.provider, editor.label);
         await loginHarness(editor.provider, account.id);
         saveProviderAccount(account);
+        void registerAccountFolder(account);
       }
       setEditor(null);
     } catch (caught) {

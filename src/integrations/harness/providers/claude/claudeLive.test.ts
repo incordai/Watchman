@@ -30,6 +30,9 @@ function deferred() {
   return { promise, release };
 }
 
+const { appLog } = vi.hoisted(() => ({ appLog: vi.fn() }));
+vi.mock("../../../../shared/appLog", () => ({ appLog }));
+
 vi.mock("../../core/child", () => ({
   resolveClaudeBinary: async () => ({ path: "/fake/claude" }),
   spawnChild: async (_id: string, _path: string, args: string[]) => {
@@ -1030,6 +1033,31 @@ describe("claude context window", () => {
       { type: "context", used: 90_007 },
       { type: "context", used: 90_007, window: 200_000 },
     ]);
+  });
+
+  // A level with no window hides the composer's ring; the log names what
+  // decided it (2026-10-25: an Opus session showed no ring and nothing said why).
+  it("logs a turn whose level has no window, with the main loop's model and the ledger", async () => {
+    appLog.mockClear();
+    const { events, turn } = await startTurn("s1");
+    emit(multiModelResult(40_000, { "claude-x-1": 200_000, "claude-y-2": 1_000_000 }));
+    await turn;
+
+    const reading = readingEvents(events).at(-1);
+    expect(reading).toMatchObject({ type: "context" });
+    expect(reading && "window" in reading ? reading.window : undefined).toBeUndefined();
+    const logged = appLog.mock.calls.filter(([event]) => event === "claude.context_window_unknown");
+    expect(logged).toHaveLength(1);
+    expect(logged[0][1]).toContain('ledger=["claude-x-1","claude-y-2"]');
+    expect(logged[0][1]).toContain("used=");
+  });
+
+  it("logs nothing when the window is known", async () => {
+    appLog.mockClear();
+    const { turn } = await startTurn("s1");
+    emit(multiModelResult(40_000, { "claude-sonnet-5": 1_000_000 }));
+    await turn;
+    expect(appLog.mock.calls.filter(([event]) => event === "claude.context_window_unknown")).toEqual([]);
   });
 });
 

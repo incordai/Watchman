@@ -272,7 +272,7 @@ function surfaceAlpha(selector: string, theme: "dark" | "light", glass = true): 
   // A fresh body: happy-dom keeps a descendant's match results when only an
   // ancestor's class changes.
   const body = document.createElement("body");
-  body.innerHTML = `<div id="root"><div class="sidebar-glass"></div><div class="body-glass"></div><div class="popover-backdrop"></div></div>`;
+  body.innerHTML = `<div id="root"><div class="sidebar-glass"></div><div class="body-glass"></div><div class="popover-backdrop"></div><div data-composer-box></div></div>`;
   html.replaceChild(body, document.body);
   return alpha(background(selector));
 }
@@ -305,6 +305,16 @@ describe("glass in the light theme", () => {
     const dark = surfaceAlpha(".popover-backdrop", "dark");
     expect(dark).toBeLessThan(1);
     expect(surfaceAlpha(".popover-backdrop", "light")).toBe(dark);
+  });
+
+  // The owner, 2026-10-26: "make the input box a bit transparent". The light
+  // theme painted it solid; the dark one blurred the see-through window into a
+  // solid grey layer.
+  it("keeps the chat box see-through in both themes", () => {
+    expect(surfaceAlpha("[data-composer-box]", "light")).toBeLessThan(1);
+    const composer = readFileSync(resolve(ROOT, "src/features/sessions/ui/Composer.tsx"), "utf8");
+    const box = composer.slice(composer.indexOf("data-composer-box"), composer.indexOf("data-composer-box") + 600);
+    expect(box).not.toContain("backdrop-blur");
   });
 
   it("scopes no glass rule to the dark theme alone", () => {

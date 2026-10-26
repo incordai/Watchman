@@ -93,6 +93,7 @@ import { useTranscriptAnchor } from "../hooks/useTranscriptAnchor";
 import { useTranscriptSelection } from "../hooks/useTranscriptSelection";
 import type { TranscriptLayout } from "../../settings/model/appearance";
 import { AgentMarkdown } from "./AgentMarkdown";
+import { BtwInline } from "./BtwInline";
 import { AssistantText } from "./assistantText";
 import { TranscriptSelectionMenu } from "./TranscriptSelectionMenu";
 import { parseUserMessageLink } from "../model/linkPreview";
@@ -1093,6 +1094,9 @@ function AgentTranscriptComponent({
                     onHandoff ? (target) => onHandoff(target, turn) : undefined
                   }
                 />
+              ) : null}
+              {userBlock?.btwThreads?.length ? (
+                <BtwInline threads={userBlock.btwThreads} />
               ) : null}
             </div>
           );

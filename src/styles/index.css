@@ -1660,8 +1660,10 @@ html.is-resizing * {
   }
 }
 
+/* Mostly the page colour, a little of the window glass through it: the same
+   see-through box as the dark theme (the owner, 2026-10-26). */
 html.theme-light [data-composer-box] {
-  background: var(--color-background-base);
+  background: color-mix(in srgb, var(--color-background-base) 72%, transparent);
   box-shadow:
     0 6px 24px color-mix(in srgb, var(--color-content) 9%, transparent),
     0 2px 6px color-mix(in srgb, var(--color-content) 6%, transparent);

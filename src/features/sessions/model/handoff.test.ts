@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import * as handoff from "./handoff";
 import {
   appendPreparingHandoff,
@@ -251,5 +251,55 @@ describe("handoff composer card", () => {
         }),
       ),
     ).toEqual({ from: "cursor", to: "pi", kind: "handoff" });
+  });
+});
+
+// The owner, 2026-10-25: a new model in the same agent does not re-read the
+// whole chat. Above MODEL_SWITCH_CARRY_TOKENS the old model compacts it, or,
+// where the agent cannot compact, hands off to memory; below, it just switches.
+describe("modelSwitchCarry", () => {
+  const big = sessionWith([], {
+    harness: "claude",
+    model: "claude:opus",
+    providerSessionId: "conv-1",
+    context: { used: 80_176, window: 1_000_000 },
+  });
+
+  it("compacts a large chat with the old model when the agent can compact", () => {
+    expect(handoff.modelSwitchCarry(big, "claude", "claude:sonnet-5", true)).toBe("compact");
+  });
+
+  it("hands off to memory instead when the agent cannot compact", () => {
+    expect(handoff.modelSwitchCarry(big, "claude", "claude:sonnet-5", false)).toBe("handoff");
+  });
+
+  it("just switches a small chat, the same model, another agent, or a chat not begun", () => {
+    const small = { ...big, context: { used: handoff.MODEL_SWITCH_CARRY_TOKENS } };
+    expect(handoff.modelSwitchCarry(small, "claude", "claude:sonnet-5", true)).toBe("none");
+    expect(handoff.modelSwitchCarry(big, "claude", "claude:opus", true)).toBe("none");
+    expect(handoff.modelSwitchCarry(big, "codex", "codex:gpt-5.6-terra", true)).toBe("none");
+    expect(handoff.modelSwitchCarry({ ...big, providerSessionId: undefined }, "claude", "claude:sonnet-5", true)).toBe("none");
+  });
+
+  // What App.tsx onModelChange runs.
+  it("runs the compaction or the handoff it decided, and logs the change either way", () => {
+    const run = () => ({ compact: vi.fn(), handoff: vi.fn(), log: vi.fn() });
+
+    const compacting = run();
+    expect(handoff.carryChatAcrossModelChange(big, "claude", "claude:sonnet-5", true, compacting)).toBe("compact");
+    expect(compacting.compact).toHaveBeenCalledWith(big.id);
+    expect(compacting.handoff).not.toHaveBeenCalled();
+    expect(compacting.log.mock.calls[0][1]).toContain("claude:claude:opus -> claude:claude:sonnet-5 carry=compact used=80176");
+
+    const handing = run();
+    handoff.carryChatAcrossModelChange(big, "claude", "claude:sonnet-5", false, handing);
+    expect(handing.handoff).toHaveBeenCalledWith(big.id);
+    expect(handing.compact).not.toHaveBeenCalled();
+
+    const small = run();
+    handoff.carryChatAcrossModelChange({ ...big, context: { used: 5_000 } }, "claude", "claude:sonnet-5", true, small);
+    expect(small.compact).not.toHaveBeenCalled();
+    expect(small.handoff).not.toHaveBeenCalled();
+    expect(small.log).toHaveBeenCalledTimes(1);
   });
 });

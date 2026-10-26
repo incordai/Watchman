@@ -2,6 +2,7 @@ use tauri::Manager;
 
 mod account_identity;
 mod agent_tools;
+mod app_log;
 mod agents_live;
 mod autostart;
 mod automations;
@@ -322,6 +323,11 @@ pub fn run() {
         .setup(|app| {
             // First, so a panic anywhere after this is kept for the next launch.
             crash_log::install(app.path().app_data_dir()?);
+            app_log::install(app.path().app_data_dir()?);
+            app_log::line(
+                "app.start",
+                &format!("version={} os={}", app.package_info().version, std::env::consts::OS),
+            );
             // A second Watchman on the same app data would share its database
             // and its runtime.json; a server refuses before touching either.
             if runtime::serve::options().is_some() {
@@ -622,6 +628,7 @@ pub fn run() {
             harness_updates::harness_update_check_claim,
             harness_updates::harness_update,
             harness::provider_account_remove,
+            harness::provider_account_folder,
             provider_session_transfer::provider_session_transfer,
             provider_keys::provider_account_key_set,
             provider_keys::provider_account_key_status,
@@ -737,6 +744,7 @@ pub fn run() {
             terminal_history::terminal_history_save,
             terminal_history::terminal_history_retain,
             crash_log::crash_log_unseen,
+            app_log::app_log,
             project_logo::save_project_logo,
             project_logo::remove_project_logo,
             project_logo::forget_logo_file,
@@ -769,6 +777,7 @@ pub fn run() {
             event: tauri::WindowEvent::Destroyed,
             ..
         } => {
+            app_log::line("window.closed", &label);
             window::forget_quit_window(handle, &label);
             let other_window = window::workspace_windows(handle)
                 .iter()
@@ -792,6 +801,7 @@ pub fn run() {
             window::request_quit(handle);
         }
         tauri::RunEvent::Exit => {
+            app_log::line("app.exit", "");
             reap_harness_children(handle);
             runtime::stop(handle);
         }

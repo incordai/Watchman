@@ -171,10 +171,12 @@ describe("Composer question focus", () => {
       options?: { draft?: boolean },
     ) => boolean | void,
     onSubmit: (text: string, attachments: Attachment[]) => void = () => {},
+    steerable = false,
   ) {
     await act(async () =>
       root.render(
         createElement(Composer, {
+          steerable,
           focused: true,
           focusToken,
           harness: "claude",
@@ -271,6 +273,48 @@ describe("Composer question focus", () => {
       expect(onBtwCommand).toHaveBeenCalledWith("what are you changing in the router");
       expect(onSubmit).not.toHaveBeenCalled();
       expect(textarea.value).toBe("");
+    });
+
+    // The owner, 2026-10-25: "in case of Claude we don't need /btw". An agent
+    // that takes a message mid-turn hears it there, as the terminal does.
+    it("goes into the running turn when the agent takes messages mid-turn", async () => {
+      const onBtwCommand = vi.fn(() => true);
+      const onSubmit = vi.fn();
+      await renderComposer(undefined, vi.fn(), true, 0, undefined, onBtwCommand, onSubmit, true);
+      await say("also check the router tests");
+      expect(onBtwCommand).not.toHaveBeenCalled();
+      expect(onSubmit).toHaveBeenCalledWith("also check the router tests", [], expect.anything());
+    });
+
+    // The `/btw` sheet's composer is compact and busy while its side question
+    // runs; it started a second copy of the game beside the chat box's.
+    it("plays the game in the chat box only, never in a compact composer", async () => {
+      const show = async (compact: boolean) => {
+        await act(async () =>
+          root.render(
+            createElement(Composer, {
+              compact,
+              focused: false,
+              harness: "claude",
+              model: "claude-sonnet",
+              runtimeMode: "supervised",
+              executionCwd: "/repo",
+              hideProjectPicker: true,
+              hideBranchPicker: true,
+              onFocus: () => {},
+              onCwdChange: () => {},
+              onModelChange: () => {},
+              onRuntimeModeChange: () => {},
+              onSubmit: () => {},
+              busy: true,
+            }),
+          ),
+        );
+        return document.querySelector("[data-composer-runner]") != null;
+      };
+      expect(await show(false)).toBe(true);
+      await act(async () => root.render(createElement("div")));
+      expect(await show(true)).toBe(false);
     });
 
     it("goes to the agent as a message when it is not working", async () => {

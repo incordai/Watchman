@@ -6,6 +6,8 @@ import { MAX_ATTACHMENTS } from "../model/attachments";
 import { Composer } from "./Composer";
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
+/** Calls into the app other than its log (`shared/appLog.ts`), which reads no clipboard. */
+const nativeCalls = () => invoke.mock.calls.filter(([command]) => command !== "app_log");
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("@tauri-apps/api/webview", () => ({
@@ -351,7 +353,7 @@ it("leaves a whitespace-only paste to the webview", async () => {
 
   // A space or a newline is text a person meant to paste, not a lost paste.
   expect(event.defaultPrevented).toBe(false);
-  expect(invoke).not.toHaveBeenCalled();
+  expect(nativeCalls()).toEqual([]);
 });
 
 it("attaches a copied file even when the webview sees no text at all", async () => {
@@ -433,7 +435,7 @@ it("leaves a text paste to the webview without reading the native clipboard", as
 
   expect(event.defaultPrevented).toBe(false);
   // A real text paste must not cost a clipboard read at all.
-  expect(invoke).not.toHaveBeenCalled();
+  expect(nativeCalls()).toEqual([]);
   expect(alert()).toBeNull();
   expect(submit).not.toHaveBeenCalled();
 });

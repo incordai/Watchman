@@ -1,4 +1,5 @@
 import { nativeModelId } from "../../../../features/sessions/model/models";
+import { appLog } from "../../../../shared/appLog";
 import { sameProviderAccountId } from "../../../../features/providers/model/providerAccounts";
 import type {
   RuntimeMode,
@@ -1171,6 +1172,22 @@ function settleInlineAgentTask(live: Live, toolUseId: string): void {
   syncBackgroundWait(live);
 }
 
+/**
+ * The log line for a turn whose level arrived with no window, which hides the
+ * composer's ring (`ContextMeter.tsx`): the main loop's model it was matched by
+ * and the ledger's names, so the cause is read, not guessed (2026-10-25: an
+ * Opus session showed no ring and nothing said why). Null when nothing is missing.
+ */
+export function contextWindowUnknownDetail(
+  context: { used?: number; window?: number } | undefined,
+  rec: Record<string, unknown>,
+  model: string | undefined,
+): string | null {
+  if (!context?.used || context.window) return null;
+  const ledger = rec.modelUsage && typeof rec.modelUsage === "object" ? Object.keys(rec.modelUsage) : [];
+  return `model=${model ?? "-"} ledger=${JSON.stringify(ledger)} used=${context.used}`;
+}
+
 function handleResult(live: Live, rec: Record<string, unknown>): void {
   if (isSubagentMessage(rec)) return;
   if (isReplayedTaskNotificationResult(rec)) {
@@ -1182,6 +1199,11 @@ function handleResult(live: Live, rec: Record<string, unknown>): void {
   // conversation level. The next real turn will provide the fresh reading.
   if (!live.manualCompaction) {
     const context = contextFromResult(rec, { model: live.model });
+    // A level with no window hides the composer's ring (`ContextMeter.tsx`).
+    // Logged with what decided it, so the cause is read, not guessed
+    // (2026-10-25: an Opus session showed no ring and nothing said why).
+    const unknownWindow = contextWindowUnknownDetail(context, rec, live.model);
+    if (unknownWindow) appLog("claude.context_window_unknown", unknownWindow);
     if (context) {
       // A turn that compacted is the same case arriving without a request from
       // us: the summary was the last thing it did, so its result sizes the

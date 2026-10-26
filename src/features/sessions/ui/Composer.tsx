@@ -234,6 +234,8 @@ type Props = {
   /** The prompt cache, as a circle beside the context meter: red warm, blue cold (`cacheGuard.ts` cacheDot, `CacheMeter.tsx`). */
   cache?: { warm: boolean; label: string; detail: string; plan?: string } | null;
   compactSupported?: boolean;
+  /** The agent takes a message mid-turn (`canSteerHarness`), so voice sent while it works goes into the turn, not to `/btw`. */
+  steerable?: boolean;
   quoteRequest?: QuoteRequest;
   initialDraft?: string;
   draftResetToken?: number;
@@ -532,6 +534,7 @@ export function Composer({
   context,
   cache = null,
   compactSupported = false,
+  steerable = false,
   quoteRequest,
   initialDraft,
   draftResetToken,
@@ -1529,10 +1532,12 @@ export function Composer({
     }
     const folderCommand = consumeSessionFolderCommand(value);
     const btwCommand = consumeBtwCommand(value);
-    // Spoken while the agent works: a side question (`/btw`), which answers
-    // beside the turn instead of breaking into it. An agent with no side
-    // questions (BTW_HARNESSES) gets it as a message, as before.
-    const spokenAside = spoken && busy && value.trim() !== "";
+    // Spoken while the agent works: an agent that takes a message mid-turn
+    // (`steerable`: Claude, Codex, …) hears it in the turn, as the terminal and
+    // a typed message do (the owner, 2026-10-25: "in case of Claude we don't
+    // need /btw"). Only one that cannot gets it as a side question (`/btw`),
+    // and one with neither (BTW_HARNESSES) gets it as a message.
+    const spokenAside = spoken && busy && !steerable && value.trim() !== "";
     const asideAccepted =
       (btwCommand.matched || spokenAside) &&
       onBtwCommand != null &&
@@ -2058,7 +2063,10 @@ export function Composer({
           ref={boxRef}
           data-composer-box
           data-composer-editing={resendEdited ? "" : undefined}
-          className={`relative z-10 border bg-content/3 backdrop-blur-sm ${
+          // No backdrop blur: over the see-through window a blur renders as a
+          // solid grey layer, and nothing scrolls behind the box to blur
+          // (the owner, 2026-10-26: "make the input box a bit transparent").
+          className={`relative z-10 border bg-content/[0.04] ${
             resendEdited
               ? "edit-last-turn-composer rounded-lg"
               : "rounded-lg border-content/10 has-focus:border-content/20"
@@ -2599,7 +2607,9 @@ export function Composer({
             </div>
           </div>
         </div>
-        {runnerLive && runnerEnabled ? (
+        {/* The game belongs to the chat box: a compact composer (the `/btw`
+            sheet's, busy while its side question runs) started a second copy. */}
+        {runnerLive && runnerEnabled && !compact ? (
           <ComposerRunner
             boxRef={boxRef}
             busy={busy}

@@ -22,6 +22,7 @@ import { SessionReview } from "./SessionReview";
 import { PromptOutline } from "./PromptOutline";
 import {
   canCompactHarnessContext,
+  canSteerHarness,
   type UserQuestionReply,
 } from "../../../integrations/harness";
 import {
@@ -525,6 +526,7 @@ export const SessionPane = memo(function SessionPane({
       executionCwd={workCwd}
       sessionId={session.id}
       compactSupported={canCompactHarnessContext(session.harness)}
+      steerable={canSteerHarness(session.harness)}
       recents={recents}
       hideProjectPicker={
         !!session.inboxAsk ||

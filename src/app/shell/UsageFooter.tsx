@@ -45,6 +45,7 @@ import {
   subscribeProviderAccounts,
   type ProviderAccountProvider,
 } from "../../features/providers/model/providerAccounts";
+import { registerAccountFolder } from "../../features/providers/model/accountFolders";
 
 const CLOCK_MS = 30_000;
 
@@ -289,6 +290,8 @@ export function UsageFooter({
       const account = newProviderAccount(provider, label);
       await loginHarness(provider, account.id);
       saveProviderAccount(account);
+      // Incord into the account's own folder, before its first session.
+      void registerAccountFolder(account);
       selectAccount(provider, account.id);
       return account;
     },

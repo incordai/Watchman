@@ -639,6 +639,15 @@ pub fn harness_spawn(
     Ok(pid)
 }
 
+/// A named account's own config folder, made if missing: what its CLI runs with
+/// as `CODEX_HOME` / `CLAUDE_CONFIG_DIR`. The UI hands it to the memory engine,
+/// which installs Incord's hooks and memory into it
+/// (`features/providers/model/accountFolders.ts`). `None` for the default account.
+#[tauri::command]
+pub fn provider_account_folder(app: AppHandle, provider: String, account_id: String) -> Result<Option<String>, String> {
+    Ok(provider_account_dir(&app, &provider, Some(&account_id))?.map(|d| d.to_string_lossy().into_owned()))
+}
+
 pub(crate) fn provider_account_dir(
     app: &AppHandle,
     provider: &str,
