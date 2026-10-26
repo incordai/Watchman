@@ -10102,7 +10102,7 @@ function Workspace({
   );
   compactRef.current = onCompactContext;
 
-  //THE CACHE GUARD's handoff and clear (the owner, 2026-10-24: "we run
+  // THE CACHE GUARD's handoff and clear (the owner, 2026-10-24: "we run
   // handoff from memory, not from Watchman"): before an idle session's cache
   // expires, its agent writes a handoff while that is still a cache read,
   // memory stores it (`memoryHandoff.ts`), and only once memory gives it back
