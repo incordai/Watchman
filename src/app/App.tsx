@@ -137,6 +137,7 @@ import {
 import { packetSessionId, readSessionMemory } from "../features/sessions/model/sessionPacket";
 import { appLog } from "../shared/appLog";
 import { registerAllAccountFolders } from "../features/providers/model/accountFolders";
+import { OPEN_AGENT_TERMINAL_EVENT } from "../features/terminal/model/openAgentTerminal";
 import {
   OLDER_BLOCKS_LOADED,
   type OlderBlocksLoaded,
@@ -3166,6 +3167,16 @@ function Workspace({
     },
     [gitCwd, onOpenTerminal],
   );
+  // A page with no workspace of its own asks for one (`openAgentTerminal.ts`):
+  // Settings › Accounts opens Antigravity to sign in.
+  useEffect(() => {
+    const open = (event: Event) => {
+      const agent = (event as CustomEvent<TerminalAgentChoice>).detail;
+      if (agent?.id) onNewAgentTerminal(agent);
+    };
+    window.addEventListener(OPEN_AGENT_TERMINAL_EVENT, open);
+    return () => window.removeEventListener(OPEN_AGENT_TERMINAL_EVENT, open);
+  }, [onNewAgentTerminal]);
 
   const onNewTerminalInSession = useCallback(
     (sessionId: string) => {

@@ -5,6 +5,8 @@ import {
   type IconSvgElement,
 } from "@hugeicons/react";
 import Add01Icon from "@hugeicons/core-free-icons/Add01Icon";
+import Moon02Icon from "@hugeicons/core-free-icons/Moon02Icon";
+import Sun03Icon from "@hugeicons/core-free-icons/Sun03Icon";
 import AddSquareIcon from "@hugeicons/core-free-icons/AddSquareIcon";
 import AlertCircleIcon from "@hugeicons/core-free-icons/AlertCircleIcon";
 import AppWindowIcon from "@hugeicons/core-free-icons/AppWindowIcon";
@@ -183,6 +185,8 @@ const UnfoldVerticalIcon: IconSvgElement = [
 ];
 
 export const AlertCircle = wrap(AlertCircleIcon, "AlertCircle");
+export const Moon = wrap(Moon02Icon, "Moon");
+export const Sun = wrap(Sun03Icon, "Sun");
 export const AppWindow = wrap(AppWindowIcon, "AppWindow");
 export const Archive = wrap(Archive02Icon, "Archive");
 export const ArrowDownCircle = wrap(CircleArrowDown01Icon, "ArrowDownCircle");

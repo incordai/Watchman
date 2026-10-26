@@ -29,6 +29,14 @@ pub const CATALOG: &[TerminalAgent] = &[
         args: &[],
     },
     TerminalAgent {
+        // Its interactive screen is also where it signs in (`/login`): it has
+        // no sign-in subcommand, so Settings › Accounts opens it here.
+        id: "antigravity",
+        label: "Antigravity",
+        binaries: &["agy"],
+        args: &[],
+    },
+    TerminalAgent {
         id: "amp",
         label: "Amp",
         binaries: &["amp"],

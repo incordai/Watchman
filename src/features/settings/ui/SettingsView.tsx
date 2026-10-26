@@ -231,6 +231,7 @@ import {
   type ProviderAccountProvider,
 } from "../../providers/model/providerAccounts";
 import { registerAccountFolder } from "../../providers/model/accountFolders";
+import { requestAgentTerminal } from "../../terminal/model/openAgentTerminal";
 import {
   removeProviderAccountCredentials,
   signInProviderAccountWithApiKey,
@@ -3806,6 +3807,41 @@ type AccountEditor = {
   apiKey: string;
 };
 
+/**
+ * Antigravity in Accounts, with ONE account (the owner, 2026-10-26). It keeps
+ * its sign-in in a single system entry (Windows Credential Manager
+ * `gemini:antigravity`), so a second account in another folder would sign in
+ * as the first: there is no Add account. It signs in only from its own screen
+ * (`/login`), so Sign in opens it in a Watchman terminal.
+ */
+function AntigravityAccount() {
+  return (
+    <div data-antigravity-account className="border-b border-content/5 last:border-b-0">
+      <div className="flex items-center gap-4 px-4 py-3.5">
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+          <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-content/[0.05] ring-1 ring-inset ring-content/[0.06]">
+            <HarnessIcon harness="antigravity" className="size-4" />
+          </span>
+          <div className="min-w-0">
+            <div className="text-[13px] font-medium text-content">{HARNESS_TITLE.antigravity}</div>
+            <div className="mt-0.5 text-[11px] text-content/40">1 account · one sign-in per computer</div>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => requestAgentTerminal({ id: "antigravity", label: "Antigravity" })}
+          className="flex shrink-0 items-center gap-1.5 rounded-md border border-content/10 px-2.5 py-1 text-[12px] text-content/70 transition-transform duration-150 hover:bg-content/10 hover:text-content active:scale-[0.97]"
+        >
+          Sign in
+        </button>
+      </div>
+      <p className="border-t border-content/5 bg-content/[0.015] px-4 py-2 pl-14 text-[10.5px] leading-4 text-content/40">
+        Opens Antigravity in a terminal. Type <code>/login</code> there to sign in or switch.
+      </p>
+    </div>
+  );
+}
+
 function ProviderAccountsSettings() {
   const [version, setVersion] = useState(0);
   const [editor, setEditor] = useState<AccountEditor | null>(null);
@@ -4102,6 +4138,7 @@ function ProviderAccountsSettings() {
           </div>
         );
       })}
+      <AntigravityAccount />
       {error ? (
         <p
           className="border-t border-content/5 px-4 py-2.5 text-[11px] leading-4 text-red-400"
