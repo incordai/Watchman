@@ -1,19 +1,13 @@
 import { RefreshCw, Terminal } from "../../shared/ui/icons";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { HarnessIcon } from "../../features/sessions/ui/HarnessIcon";
 import { Popover, type PopoverDismissReason } from "../../shared/ui/Popover";
-import { consumeCodexRateLimitResetCredit } from "../../features/providers/model/rateLimitsFetch";
 import {
-  errorRateLimits,
-  unavailableRateLimits,
+  rateLimitsForModel,
+  type ProviderRateLimits,
   type RateLimitProvider,
 } from "../../features/providers/model/rateLimits";
-import {
-  getCachedRateLimits,
-  loadRateLimits,
-  setCachedRateLimits,
-  useCachedRateLimits,
-} from "../../features/providers/model/rateLimitsCache";
+import { useCachedRateLimits } from "../../features/providers/model/rateLimitsCache";
 import {
   HARNESS_LABEL,
   HARNESS_TITLE,
@@ -35,19 +29,16 @@ import {
   ProviderSignInPanel,
   type ProviderSignInState,
 } from "../../features/sessions/ui/ProviderSignInPanel";
+import type { ProviderAccountProvider } from "../../features/providers/model/providerAccounts";
 import {
-  newProviderAccount,
-  providerAccountExists,
-  providerAccounts,
-  saveProviderAccount,
-  selectProviderAccount,
-  selectedProviderAccountId,
-  subscribeProviderAccounts,
-  type ProviderAccountProvider,
-} from "../../features/providers/model/providerAccounts";
-import { registerAccountFolder } from "../../features/providers/model/accountFolders";
-import { usageAccountFor } from "../../features/providers/model/usageProviders";
-import { rateLimitsForModel } from "../../features/providers/model/rateLimits";
+  useAccountActions,
+  useAccountsVersion,
+  useCodexReset,
+  useProviderUsage,
+  useReconnect,
+  useUsageJobs,
+  useUsageTargets,
+} from "./useUsageLimits";
 
 const CLOCK_MS = 30_000;
 
@@ -59,23 +50,7 @@ export type UsageFooterSession = {
   providerAccountId?: string;
 };
 
-export function UsageFooter({
-  providers,
-  session,
-  project,
-  terminals = [],
-  terminalOpen = false,
-  onToggleTerminal,
-  onNewTerminal,
-  onToggleProjectTerminal,
-  projectTerminalActive = false,
-  projectTerminalOpen = false,
-  onSelectAccount,
-  onManageAccounts,
-}: {
-  providers: RateLimitProvider[];
-  session?: UsageFooterSession;
-  project?: string;
+type TerminalControls = {
   terminals?: RunningTerminal[];
   terminalOpen?: boolean;
   onToggleTerminal?: (fileId: string) => void;
@@ -86,377 +61,271 @@ export function UsageFooter({
   projectTerminalActive?: boolean;
   /** The dock is open: the button shows pressed. */
   projectTerminalOpen?: boolean;
+};
+
+/** An Incord Code session spends the usage of the CLI it runs on; say so. */
+function presentationFor(provider: RateLimitProvider, viaIncode: boolean, detail?: string) {
+  if (!viaIncode && !detail) return undefined;
+  return {
+    harness: provider,
+    label: HARNESS_TITLE[provider],
+    sourceLabel: [viaIncode ? "Used by this Incord Code session" : null, detail].filter(Boolean).join(" · "),
+  };
+}
+
+/** The Antigravity model group whose limits are shown, by its label. */
+function antigravityGroupLabel(limits: ProviderRateLimits): string | undefined {
+  return limits.groups?.find((group) => group.session === limits.session && group.weekly === limits.weekly)
+    ?.label;
+}
+
+function footerAriaLabel(usage: boolean, terminals: boolean, session: boolean): string | undefined {
+  if (usage) return "Provider usage";
+  if (terminals) return "Terminals";
+  return session ? "Session" : undefined;
+}
+
+/** Ticks every half minute, so reset times stay current. */
+function useClock(): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), CLOCK_MS);
+    return () => window.clearInterval(timer);
+  }, []);
+  return now;
+}
+
+export function UsageFooter({
+  providers,
+  session,
+  project,
+  onSelectAccount,
+  onManageAccounts,
+  ...terminalControls
+}: {
+  providers: RateLimitProvider[];
+  session?: UsageFooterSession;
+  project?: string;
   onSelectAccount?: (
     provider: ProviderAccountProvider,
     accountId: string,
   ) => void;
   onManageAccounts?: (provider: ProviderAccountProvider) => void;
-}) {
-  const wantClaude = providers.includes("claude");
-  const wantCodex = providers.includes("codex");
-  const wantOpencode = providers.includes("opencode");
-  const wantAntigravity = providers.includes("antigravity");
-  const [now, setNow] = useState(() => Date.now());
-  const [refreshing, setRefreshing] = useState(false);
-  const [, setAccountsVersion] = useState(0);
-  const inflight = useRef<Promise<void> | null>(null);
-  const claudeAccountId = usageAccountFor(
-    "claude",
-    session,
-    selectedProviderAccountId("claude", project),
-  );
-  const codexAccountId = usageAccountFor(
-    "codex",
-    session,
-    selectedProviderAccountId("codex", project),
-  );
+} & TerminalControls) {
+  const now = useClock();
+  useAccountsVersion();
+  const claude = useProviderUsage("claude", session, project);
+  const codex = useProviderUsage("codex", session, project);
+  const opencode = useCachedRateLimits("opencode");
   // One account: agy keeps one sign-in per computer. Shown for the group the
   // session's model draws from (`rateLimitsForModel`).
   const antigravity = rateLimitsForModel(
     useCachedRateLimits("antigravity"),
     session?.harness === "antigravity" ? session.model : undefined,
   );
+  const targets = useUsageTargets(providers, claude, codex);
+  const { refreshing, refresh, exclusive } = useUsageJobs(targets);
+
   const viaIncode = session?.harness === "incode";
-  const claudeAccounts = providerAccounts("claude");
-  const codexAccounts = providerAccounts("codex");
-  const claudeAccountAvailable = providerAccountExists(
-    "claude",
-    claudeAccountId,
-  );
-  const codexAccountAvailable = providerAccountExists("codex", codexAccountId);
-  const cachedClaude = useCachedRateLimits("claude", claudeAccountId);
-  const cachedCodex = useCachedRateLimits("codex", codexAccountId);
-  const opencode = useCachedRateLimits("opencode");
-  const claude = claudeAccountAvailable
-    ? cachedClaude
-    : unavailableRateLimits(
-        "claude",
-        "This conversation uses a removed account",
-      );
-  const codex = codexAccountAvailable
-    ? cachedCodex
-    : unavailableRateLimits(
-        "codex",
-        "This conversation uses a removed account",
-      );
-
-  useEffect(
-    () =>
-      subscribeProviderAccounts(() => setAccountsVersion((value) => value + 1)),
-    [],
-  );
-
-  // New accounts load once. Returning from Settings or focusing the window
-  // reads the shared snapshot without starting another provider request.
-  useEffect(() => {
-    if (wantClaude && claudeAccountAvailable)
-      void loadRateLimits("claude", claudeAccountId);
-    if (wantCodex && codexAccountAvailable)
-      void loadRateLimits("codex", codexAccountId);
-    if (wantOpencode) void loadRateLimits("opencode");
-    if (wantAntigravity) void loadRateLimits("antigravity");
-  }, [
-    claudeAccountAvailable,
-    claudeAccountId,
-    codexAccountAvailable,
-    codexAccountId,
-    wantAntigravity,
-    wantClaude,
-    wantCodex,
-    wantOpencode,
-  ]);
-
-  const refresh = useCallback(() => {
-    if (inflight.current) return inflight.current;
-    setRefreshing(true);
-    const jobs: Promise<unknown>[] = [];
-    if (wantClaude && claudeAccountAvailable)
-      jobs.push(loadRateLimits("claude", claudeAccountId, true));
-    if (wantCodex && codexAccountAvailable)
-      jobs.push(loadRateLimits("codex", codexAccountId, true));
-    if (wantOpencode) jobs.push(loadRateLimits("opencode", "default", true));
-    if (wantAntigravity)
-      jobs.push(loadRateLimits("antigravity", "default", true));
-    const run = Promise.allSettled(jobs)
-      .then(() => undefined)
-      .finally(() => {
-        inflight.current = null;
-        setRefreshing(false);
-      });
-    inflight.current = run;
-    return run;
-  }, [
-    claudeAccountAvailable,
-    claudeAccountId,
-    codexAccountAvailable,
-    codexAccountId,
-    wantAntigravity,
-    wantClaude,
-    wantCodex,
-    wantOpencode,
-  ]);
-
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), CLOCK_MS);
-    return () => window.clearInterval(timer);
-  }, []);
-
-  const consumeCodexReset = useCallback(
-    async (creditId?: string) => {
-      while (inflight.current) await inflight.current;
-      setRefreshing(true);
-      let outcome: Awaited<ReturnType<typeof consumeCodexRateLimitResetCredit>>;
-      const operation = (async () => {
-        try {
-          outcome = await consumeCodexRateLimitResetCredit(
-            creditId,
-            codexAccountId,
-          );
-          await loadRateLimits("codex", codexAccountId, true);
-        } catch (error) {
-          const message =
-            error instanceof Error
-              ? error.message
-              : "Could not use Codex reset";
-          setCachedRateLimits(
-            "codex",
-            codexAccountId,
-            errorRateLimits(
-              "codex",
-              message,
-              getCachedRateLimits("codex", codexAccountId),
-            ),
-          );
-          throw error;
-        }
-      })();
-      const tracked = operation.finally(() => {
-        inflight.current = null;
-        setRefreshing(false);
-      });
-      inflight.current = tracked.catch(() => undefined);
-      await tracked;
-      return outcome!;
-    },
-    [codexAccountId],
-  );
-
-  const reconnectProvider = useCallback(
-    async (provider: RateLimitProvider, accountId: string) => {
-      while (inflight.current) await inflight.current;
-      setRefreshing(true);
-      const operation = (async () => {
-        try {
-          await (accountId === "default"
-            ? loginHarness(provider)
-            : loginHarness(provider, accountId));
-          const value = await loadRateLimits(provider, accountId, true);
-          if (value.status !== "ok") {
-            throw new Error(
-              value.error ||
-                `${HARNESS_TITLE[provider]} sign-in could not be verified`,
-            );
-          }
-        } catch (error) {
-          const message =
-            error instanceof Error
-              ? error.message
-              : "Could not complete sign-in";
-          setCachedRateLimits(
-            provider,
-            accountId,
-            errorRateLimits(
-              provider,
-              message,
-              getCachedRateLimits(provider, accountId),
-            ),
-          );
-          throw error;
-        }
-      })();
-      const tracked = operation.finally(() => {
-        inflight.current = null;
-        setRefreshing(false);
-      });
-      inflight.current = tracked.catch(() => undefined);
-      await tracked;
-    },
-    [],
-  );
-
-  const reconnectClaude = useCallback(
-    () => reconnectProvider("claude", claudeAccountId),
-    [claudeAccountId, reconnectProvider],
-  );
-
-  const reconnectCodex = useCallback(
-    () => reconnectProvider("codex", codexAccountId),
-    [codexAccountId, reconnectProvider],
-  );
-
-  const selectAccount = useCallback(
-    (provider: ProviderAccountProvider, accountId: string) => {
-      selectProviderAccount(provider, project, accountId);
-      onSelectAccount?.(provider, accountId);
-    },
-    [onSelectAccount, project],
-  );
-
-  const addAccount = useCallback(
-    async (provider: ProviderAccountProvider, label: string) => {
-      const account = newProviderAccount(provider, label);
-      await loginHarness(provider, account.id);
-      saveProviderAccount(account);
-      // Incord into the account's own folder, before its first session.
-      void registerAccountFolder(account);
-      selectAccount(provider, account.id);
-      return account;
-    },
-    [selectAccount],
-  );
-
-  const showOpencodeChip = wantOpencode && opencode.status !== "unavailable";
+  const wantAntigravity = providers.includes("antigravity");
+  const showOpencodeChip = providers.includes("opencode") && opencode.status !== "unavailable";
   const showUsage =
-    wantClaude || wantCodex || showOpencodeChip || wantAntigravity;
-  // An Incord Code session spends the usage of the CLI it runs on; say so.
-  const presentationFor = (
-    provider: RateLimitProvider,
-    detail?: string,
-  ) =>
-    viaIncode || detail
-      ? {
-          harness: provider,
-          label: HARNESS_TITLE[provider],
-          sourceLabel: [viaIncode ? "Used by this Incord Code session" : null, detail]
-            .filter(Boolean)
-            .join(" · "),
-        }
-      : undefined;
-  const antigravityGroup = antigravity.groups?.find(
-    (group) =>
-      group.session === antigravity.session &&
-      group.weekly === antigravity.weekly,
-  )?.label;
-  const showTerminals = terminals.length > 0;
-  const showTerminalButton = Boolean(onNewTerminal || onToggleProjectTerminal);
-  const terminalLabel = projectTerminalActive
-    ? "Terminal"
-    : `New Terminal (${MOD}\`)`;
-  const onTerminalClick = projectTerminalActive
-    ? (onToggleProjectTerminal ?? onNewTerminal)
-    : (onNewTerminal ?? onToggleProjectTerminal);
-  const ariaLabel = showUsage || session?.harness === "pi"
-    ? "Provider usage"
-    : showTerminals || showTerminalButton
-      ? "Terminals"
-      : session
-        ? "Session"
-        : undefined;
+    providers.includes("claude") || providers.includes("codex") || showOpencodeChip || wantAntigravity;
+  const isPi = session?.harness === "pi";
+  const hasTerminalControls =
+    (terminalControls.terminals?.length ?? 0) > 0 ||
+    Boolean(terminalControls.onNewTerminal || terminalControls.onToggleProjectTerminal);
+
+  const usage = (
+    <>
+      <AccountUsageChips
+        claude={{ ...claude, shown: providers.includes("claude") }}
+        codex={{ ...codex, shown: providers.includes("codex") }}
+        now={now}
+        project={project}
+        viaIncode={viaIncode}
+        exclusive={exclusive}
+        onSelectAccount={onSelectAccount}
+        onManageAccounts={onManageAccounts}
+      />
+      <OtherUsageChips
+        opencode={showOpencodeChip ? opencode : null}
+        antigravity={wantAntigravity ? antigravity : null}
+        now={now}
+        project={project}
+        viaIncode={viaIncode}
+      />
+      <RefreshUsageButton refreshing={refreshing} onRefresh={() => void refresh()} />
+    </>
+  );
 
   return (
     <footer
-      aria-label={ariaLabel}
+      aria-label={footerAriaLabel(showUsage || isPi, hasTerminalControls, Boolean(session))}
       // The app's own surface (`.body-glass`, styles/index.css), as the panels above it. The dot
       // backdrop stops at its top edge and ignores the pointer over it (`data-usage-footer`,
       // read by app/shell/DotGridBackdrop.tsx).
       data-usage-footer
       className="body-glass flex h-7 shrink-0 items-center gap-1.5 overflow-x-auto border-t border-stroke px-3 text-[11px] text-content/55"
     >
-      {session?.harness === "pi" ? (
+      {isPi && session ? (
         <PiUsage key={`${session.id}:${session.model}`} model={session.model} now={now} />
       ) : showUsage ? (
-        <>
-          {wantClaude ? (
-            <UsageProviderChip
-              limits={claude}
-              now={now}
-              presentation={presentationFor("claude")}
-              accounts={claudeAccounts}
-              accountId={claudeAccountId}
-              onSelectAccount={(accountId) =>
-                selectAccount("claude", accountId)
-              }
-              onAddAccount={(label) => addAccount("claude", label)}
-              onManageAccounts={
-                onManageAccounts ? () => onManageAccounts("claude") : undefined
-              }
-              onReconnect={reconnectClaude}
-            />
-          ) : null}
-          {wantCodex ? (
-            <UsageProviderChip
-              limits={codex}
-              now={now}
-              presentation={presentationFor("codex")}
-              project={project}
-              accounts={codexAccounts}
-              accountId={codexAccountId}
-              onSelectAccount={(accountId) => selectAccount("codex", accountId)}
-              onAddAccount={(label) => addAccount("codex", label)}
-              onManageAccounts={
-                onManageAccounts ? () => onManageAccounts("codex") : undefined
-              }
-              onConsumeReset={consumeCodexReset}
-              onReconnect={reconnectCodex}
-            />
-          ) : null}
-          {showOpencodeChip ? (
-            <UsageProviderChip limits={opencode} now={now} project={project} />
-          ) : null}
-          {wantAntigravity ? (
-            <UsageProviderChip
-              limits={antigravity}
-              now={now}
-              project={project}
-              presentation={presentationFor("antigravity", antigravityGroup)}
-            />
-          ) : null}
-          <button
-            type="button"
-            className="grid size-4.5 shrink-0 place-items-center rounded text-content/40 hover:bg-content/10 hover:text-content disabled:opacity-50"
-            aria-label="Refresh usage"
-            title="Refresh usage"
-            disabled={refreshing}
-            onClick={() => void refresh()}
-          >
-            <RefreshCw
-              className={`size-2.5 ${refreshing ? "animate-spin" : ""}`}
-              strokeWidth={1.75}
-              aria-hidden
-            />
-          </button>
-        </>
+        usage
       ) : session ? (
         <SessionChip key={session.id ?? session.harness} session={session} />
       ) : null}
       <div className="ml-auto flex shrink-0 items-center gap-2">
         {/* Minimized decision cards wait here (`decisionFooterSlot.ts`). */}
         <span ref={setDecisionFooterSlot} className="flex items-center empty:hidden" />
-        {showTerminals ? (
-          <RunningTerminalChip
-            terminals={terminals}
-            open={terminalOpen}
-            onToggle={onToggleTerminal}
-          />
-        ) : showTerminalButton ? (
-          <button
-            type="button"
-            className={`inline-flex h-5 shrink-0 items-center gap-1.5 whitespace-nowrap rounded px-1.5 hover:bg-content/10 ${
-              projectTerminalOpen
-                ? "text-accent"
-                : "text-content/40 hover:text-content"
-            }`}
-            aria-label={terminalLabel}
-            aria-pressed={projectTerminalOpen}
-            title={terminalLabel}
-            onClick={onTerminalClick}
-          >
-            <Terminal className="size-3.5" strokeWidth={1.75} aria-hidden />
-            <span>Terminal</span>
-          </button>
-        ) : null}
+        <FooterTerminalControls {...terminalControls} />
       </div>
     </footer>
+  );
+}
+
+type ProviderUsage = ReturnType<typeof useProviderUsage>;
+
+/**
+ * Claude's and Codex's chips, each read for its account, with that account's
+ * actions: pick or add one, sign in again, and (Codex) spend a reset credit.
+ * The jobs run through the footer's one queue (`exclusive`, `useUsageJobs`).
+ */
+function AccountUsageChips({
+  claude,
+  codex,
+  now,
+  project,
+  viaIncode,
+  exclusive,
+  onSelectAccount,
+  onManageAccounts,
+}: {
+  claude: ProviderUsage & { shown: boolean };
+  codex: ProviderUsage & { shown: boolean };
+  now: number;
+  project?: string;
+  viaIncode: boolean;
+  exclusive: ReturnType<typeof useUsageJobs>["exclusive"];
+  onSelectAccount?: (provider: ProviderAccountProvider, accountId: string) => void;
+  onManageAccounts?: (provider: ProviderAccountProvider) => void;
+}) {
+  const consumeCodexReset = useCodexReset(exclusive, codex.accountId);
+  const reconnectClaude = useReconnect(exclusive, "claude", claude.accountId);
+  const reconnectCodex = useReconnect(exclusive, "codex", codex.accountId);
+  const { selectAccount, addAccount } = useAccountActions(project, onSelectAccount);
+  const manage = (provider: ProviderAccountProvider) =>
+    onManageAccounts ? () => onManageAccounts(provider) : undefined;
+  return (
+    <>
+      {claude.shown ? (
+        <UsageProviderChip
+          limits={claude.limits}
+          now={now}
+          presentation={presentationFor("claude", viaIncode)}
+          accounts={claude.accounts}
+          accountId={claude.accountId}
+          onSelectAccount={(accountId) => selectAccount("claude", accountId)}
+          onAddAccount={(label) => addAccount("claude", label)}
+          onManageAccounts={manage("claude")}
+          onReconnect={reconnectClaude}
+        />
+      ) : null}
+      {codex.shown ? (
+        <UsageProviderChip
+          limits={codex.limits}
+          now={now}
+          presentation={presentationFor("codex", viaIncode)}
+          project={project}
+          accounts={codex.accounts}
+          accountId={codex.accountId}
+          onSelectAccount={(accountId) => selectAccount("codex", accountId)}
+          onAddAccount={(label) => addAccount("codex", label)}
+          onManageAccounts={manage("codex")}
+          onConsumeReset={consumeCodexReset}
+          onReconnect={reconnectCodex}
+        />
+      ) : null}
+    </>
+  );
+}
+
+/** The providers read with no account of their own: OpenCode, and Antigravity's one sign-in. */
+function OtherUsageChips({
+  opencode,
+  antigravity,
+  now,
+  project,
+  viaIncode,
+}: {
+  opencode: ProviderRateLimits | null;
+  antigravity: ProviderRateLimits | null;
+  now: number;
+  project?: string;
+  viaIncode: boolean;
+}) {
+  return (
+    <>
+      {opencode ? <UsageProviderChip limits={opencode} now={now} project={project} /> : null}
+      {antigravity ? (
+        <UsageProviderChip
+          limits={antigravity}
+          now={now}
+          project={project}
+          presentation={presentationFor("antigravity", viaIncode, antigravityGroupLabel(antigravity))}
+        />
+      ) : null}
+    </>
+  );
+}
+
+function RefreshUsageButton({ refreshing, onRefresh }: { refreshing: boolean; onRefresh: () => void }) {
+  return (
+    <button
+      type="button"
+      className="grid size-4.5 shrink-0 place-items-center rounded text-content/40 hover:bg-content/10 hover:text-content disabled:opacity-50"
+      aria-label="Refresh usage"
+      title="Refresh usage"
+      disabled={refreshing}
+      onClick={onRefresh}
+    >
+      <RefreshCw className={`size-2.5 ${refreshing ? "animate-spin" : ""}`} strokeWidth={1.75} aria-hidden />
+    </button>
+  );
+}
+
+/** The footer's right side: the running terminals, or a button that opens one. */
+function FooterTerminalControls({
+  terminals = [],
+  terminalOpen = false,
+  onToggleTerminal,
+  onNewTerminal,
+  onToggleProjectTerminal,
+  projectTerminalActive = false,
+  projectTerminalOpen = false,
+}: TerminalControls) {
+  if (terminals.length > 0) {
+    return <RunningTerminalChip terminals={terminals} open={terminalOpen} onToggle={onToggleTerminal} />;
+  }
+  if (!onNewTerminal && !onToggleProjectTerminal) return null;
+  const label = projectTerminalActive ? "Terminal" : `New Terminal (${MOD}\`)`;
+  const onClick = projectTerminalActive
+    ? (onToggleProjectTerminal ?? onNewTerminal)
+    : (onNewTerminal ?? onToggleProjectTerminal);
+  return (
+    <button
+      type="button"
+      className={`inline-flex h-5 shrink-0 items-center gap-1.5 whitespace-nowrap rounded px-1.5 hover:bg-content/10 ${
+        projectTerminalOpen ? "text-accent" : "text-content/40 hover:text-content"
+      }`}
+      aria-label={label}
+      aria-pressed={projectTerminalOpen}
+      title={label}
+      onClick={onClick}
+    >
+      <Terminal className="size-3.5" strokeWidth={1.75} aria-hidden />
+      <span>Terminal</span>
+    </button>
   );
 }
 
