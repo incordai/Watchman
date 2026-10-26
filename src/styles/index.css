@@ -1959,6 +1959,59 @@ header[data-tauri-drag-region] button {
   unicode-bidi: isolate;
 }
 
+/* An agent's insight aside (InsightCard.tsx). Tinted with the accent and left
+   translucent, so the window glass shows through it in both themes, the same
+   way the code blocks above let it through. */
+.agent-markdown .insight-card {
+  margin-block: 16px;
+  padding: 10px 14px 12px;
+  border: 1px solid color-mix(in srgb, var(--color-accent) 26%, transparent);
+  border-radius: var(--radius-card);
+  background: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--color-accent) 9%, transparent),
+    color-mix(in srgb, var(--color-accent) 4%, transparent)
+  );
+  box-shadow: var(--shadow-surface);
+}
+
+.agent-markdown .insight-card-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+  color: color-mix(in srgb, var(--color-accent) 85%, var(--color-content));
+}
+
+.agent-markdown .insight-card-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.agent-markdown .insight-card[data-filling] .insight-card-icon {
+  animation: insight-card-filling 1.4s ease-in-out infinite;
+}
+
+@keyframes insight-card-filling {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-markdown .insight-card[data-filling] .insight-card-icon {
+    animation: none;
+  }
+}
+
+.agent-markdown .insight-card-body > * + * {
+  margin-top: 0.5rem;
+}
+
 .agent-markdown .markdown-code-shell [data-streamdown="code-block"] {
   margin-block: 0;
 }

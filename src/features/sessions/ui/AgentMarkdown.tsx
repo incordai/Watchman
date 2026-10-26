@@ -19,8 +19,10 @@ import {
   Block,
   CodeBlock,
   Streamdown,
+  StreamdownContext,
   defaultRehypePlugins,
   defaultRemarkPlugins,
+  detectTextDirection,
   useIsCodeFenceIncomplete,
   type BlockProps,
   type Components,
@@ -56,6 +58,8 @@ import {
   rehypeRestoreImageSources,
 } from "./documentImageSources";
 import { rehypeHardBreaks } from "./hardBreaks";
+import { InsightCard } from "./InsightCard";
+import { parseInsightBlocks, readInsightBlock } from "./insightBlocks";
 import { rehypeWordFade, usePacedText, useWordFading } from "./wordFade";
 import { TranscriptVisibility } from "./transcriptVisibility";
 import { usePacedReveal } from "../../settings/model/displayPrefs";
@@ -593,9 +597,22 @@ const MARKDOWN_COMPONENTS = {
  * selection no block boundary to stop at (#496). Keep the per-block direction
  * but put it on a real block box; index.css zeroes its margins so spacing still
  * comes from the block inside it.
+ *
+ * A block `parseInsightBlocks` made from an insight aside renders its body,
+ * rulers removed, inside an InsightCard, its direction taken from the body.
  */
-function DirectionalBlock({ dir, ...props }: BlockProps) {
-  const block = <Block {...props} />;
+function DirectionalBlock({ dir: blockDir, ...props }: BlockProps) {
+  const { isAnimating } = useContext(StreamdownContext);
+  const insight = readInsightBlock(props.content);
+  const dir =
+    insight && blockDir ? detectTextDirection(insight.body) : blockDir;
+  const block = insight ? (
+    <InsightCard closed={insight.closed} filling={isAnimating}>
+      <Block {...props} content={insight.body} />
+    </InsightCard>
+  ) : (
+    <Block {...props} />
+  );
   return dir ? (
     <div dir={dir} className="agent-markdown-block">
       {block}
@@ -733,6 +750,8 @@ export const AgentMarkdown = memo(function AgentMarkdown({
             // the existing reply. Remounting it there tore down code and media
             // and briefly collapsed the reply, clamping the scroll position.
             BlockComponent={DirectionalBlock}
+            // An insight aside is one block, rulers and all, so the card holds it whole.
+            parseMarkdownIntoBlocksFn={parseInsightBlocks}
             className={`agent-markdown min-w-0 font-sans text-sm leading-6 ${fading ? "word-fading" : ""} ${className ?? ""}`}
             components={MARKDOWN_COMPONENTS}
             controls={false}
