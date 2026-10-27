@@ -8,7 +8,6 @@ import { ask } from "@tauri-apps/plugin-dialog";
 import {
   ArrowDownCircle,
   Check,
-  ChevronDown,
   ExternalLink,
   FolderOpen,
   Globe,
@@ -23,7 +22,6 @@ import {
   X,
 } from "../../../shared/ui/icons";
 import {
-  createContext,
   Fragment,
   useCallback,
   useContext,
@@ -38,13 +36,23 @@ import {
   type ReactNode,
 } from "react";
 import { HarnessIcon } from "../../sessions/ui/HarnessIcon";
-import {
-  ColorPickerPopover,
-  ColorSwatchRow,
-} from "../../../shared/ui/ColorPickerPopover";
 import { Popover } from "../../../shared/ui/Popover";
 import { SecondaryButton } from "../../../shared/ui/SecondaryButton";
 import { JiraSettings } from "./JiraSettings";
+import {
+  AccentColorPicker,
+  AutosaveToggle,
+  Group,
+  NotificationsBlocked,
+  PageHeader,
+  RevealedSetting,
+  Row,
+  Segmented,
+  Select,
+  settingDomId,
+  Slider,
+  Toggle,
+} from "./settingsControls";
 import { GradientBlurBackground } from "./GradientBlurBackground";
 import { InboxProviderMark } from "../../inbox/ui/InboxProviderMark";
 import { RemoveProjectDialog } from "../../projects/ui/RemoveProjectDialog";
@@ -371,11 +379,8 @@ import {
   type ModelControls,
   type SettingsSearchResult,
   type SettingsSectionId,
-  loadAutosave,
-  saveAutosave,
-  subscribeAutosave,
 } from "../model/settings";
-import { loadSoundsEnabled, playCue, saveSoundsEnabled } from "../model/sounds";
+import { loadSoundsEnabled, saveSoundsEnabled } from "../model/sounds";
 import { GuardsPage } from "../../memory/ui/GuardsPage";
 import { RulesPage } from "../../memory/ui/RulesPage";
 import { VoicePage } from "../../voice/ui/VoicePage";
@@ -400,7 +405,6 @@ import {
 import {
   cachedNotificationPermission,
   loadNotificationsEnabled,
-  openNotificationSettings,
   probeNotificationPermission,
   requestNotificationPermission,
   saveNotificationsEnabled,
@@ -439,11 +443,6 @@ import { ConfirmDialog } from "../../team/ui/parts";
  * `SETTINGS_INDEX`. Inbox integrations pass their provider id.
  */
 export type SettingsAnchor = string;
-
-const settingDomId = (id: string) => `setting-${id}`;
-
-/** The row or group Settings just jumped to, so it can flash where you landed. */
-const RevealedSetting = createContext<string | null>(null);
 
 type Props = {
   section: SettingsSectionId;
@@ -4618,76 +4617,6 @@ function formatDate(value: number): string {
   }
 }
 
-function PageHeader({
-  title,
-  description,
-}: {
-  title: string;
-  description: string;
-}) {
-  return (
-    <header className="pb-4">
-      <h1 className="text-[20px] font-semibold leading-tight text-content">
-        {title}
-      </h1>
-      {description ? (
-        <p className="mt-1.5 max-w-xl text-[13px] leading-relaxed text-content/45">
-          {description}
-        </p>
-      ) : null}
-    </header>
-  );
-}
-
-/**
- * A titled card of related settings. Everything on a page lives in one, so a
- * page reads as a handful of topics instead of one long list of switches.
- */
-function Group({
-  id,
-  title,
-  description,
-  action,
-  children,
-}: {
-  /** Matches a `SETTINGS_INDEX` id when the whole card is the search target. */
-  id?: string;
-  title: ReactNode;
-  description?: string;
-  action?: ReactNode;
-  children: ReactNode;
-}) {
-  const revealed = useContext(RevealedSetting);
-  const flash = id != null && revealed === id;
-
-  return (
-    <section
-      id={id ? settingDomId(id) : undefined}
-      data-setting-id={id}
-      className="pt-8 first:pt-0"
-    >
-      <div className="flex items-end gap-4 pb-2.5">
-        <div className="min-w-0 flex-1">
-          <h2 className="text-[13px] font-semibold text-content">{title}</h2>
-          {description ? (
-            <p className="mt-1 text-[12px] leading-relaxed text-content/45">
-              {description}
-            </p>
-          ) : null}
-        </div>
-        {action ? <div className="shrink-0 pb-0.5">{action}</div> : null}
-      </div>
-      <div
-        className={`overflow-hidden rounded-xl border bg-content/3 transition-colors ${
-          flash ? "border-accent/60" : "border-content/10"
-        }`}
-      >
-        {children}
-      </div>
-    </section>
-  );
-}
-
 /**
  * Who runs the Orchestrator: Watchman, or the memory engine (M7,
  * `features/orchestration/engine`). Read when a plan starts, so a run keeps
@@ -4752,435 +4681,3 @@ function AutoWorktreeSetting() {
   );
 }
 
-function Row({
-  id,
-  label,
-  description,
-  children,
-}: {
-  /** Matches a `SETTINGS_INDEX` id so search can scroll here. */
-  id?: string;
-  label: ReactNode;
-  description?: string;
-  children?: ReactNode;
-}) {
-  const revealed = useContext(RevealedSetting);
-  const flash = id != null && revealed === id;
-
-  return (
-    <div
-      id={id ? settingDomId(id) : undefined}
-      data-setting-id={id}
-      className={`settings-row flex items-start gap-6 border-b border-content/5 px-4 py-3.5 transition-colors last:border-b-0 ${
-        flash ? "bg-accent/10" : ""
-      }`}
-    >
-      <div className="min-w-0 flex-1">
-        <div className="text-[13px] font-medium text-content">{label}</div>
-        {description ? (
-          <p className="mt-1 text-[12px] leading-relaxed text-content/45">
-            {description}
-          </p>
-        ) : null}
-      </div>
-      <div className="settings-row-control flex min-w-0 max-w-[60%] shrink-0 flex-wrap items-center justify-end gap-2">
-        {children}
-      </div>
-    </div>
-  );
-}
-
-function Segmented<T extends string>({
-  label,
-  value,
-  options,
-  onChange,
-  optionIdPrefix,
-  disabled = false,
-}: {
-  label: string;
-  value: T;
-  options: { value: T; label: string }[];
-  onChange: (value: T) => void;
-  optionIdPrefix?: string;
-  /** Greyed out, and no option can be chosen. */
-  disabled?: boolean;
-}) {
-  return (
-    <div
-      role="radiogroup"
-      aria-label={label}
-      aria-disabled={disabled || undefined}
-      className="inline-grid max-w-full shrink-0 gap-0.5 rounded-md border border-content/10 p-0.5 text-[12px]"
-      style={{
-        gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))`,
-      }}
-    >
-      {options.map((option) => (
-        <button
-          id={
-            optionIdPrefix
-              ? `${optionIdPrefix}-${option.value.toLowerCase()}`
-              : undefined
-          }
-          key={option.value}
-          type="button"
-          role="radio"
-          aria-checked={value === option.value}
-          disabled={disabled}
-          onClick={() => onChange(option.value)}
-          className={`min-w-0 rounded-[5px] px-2.5 py-1 disabled:cursor-not-allowed disabled:opacity-40 ${
-            value === option.value
-              ? "bg-selection text-content"
-              : "text-content/50 hover:text-content"
-          }`}
-        >
-          {option.label}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-function Slider({
-  label,
-  value,
-  display,
-  min,
-  max,
-  step = 1,
-  onChange,
-  disabled = false,
-}: {
-  label: string;
-  value: number;
-  display: string;
-  min: number;
-  max: number;
-  step?: number;
-  onChange: (value: number) => void;
-  disabled?: boolean;
-}) {
-  return (
-    <div
-      className={`flex w-56 max-w-full items-center gap-3 ${disabled ? "opacity-40" : ""}`}
-    >
-      <input
-        type="range"
-        min={min}
-        max={max}
-        step={step}
-        value={value}
-        aria-valuemin={min}
-        aria-valuemax={max}
-        aria-valuenow={value}
-        aria-label={label}
-        disabled={disabled}
-        className="sidebar-opacity-slider min-w-0 flex-1 disabled:cursor-not-allowed"
-        onChange={(event) => onChange(Number(event.target.value))}
-      />
-      <span className="w-10 shrink-0 text-right text-[12px] text-content tabular-nums">
-        {display}
-      </span>
-    </div>
-  );
-}
-
-const ACCENT_COLOR_PRESETS = [
-  "#4da3f5",
-  "#8b5cf6",
-  "#ec4899",
-  "#ef4444",
-  "#f59e0b",
-  "#10b981",
-] as const;
-
-function AccentColorPicker({
-  value,
-  onChange,
-}: {
-  value: string | null;
-  onChange: (value: string | null) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const root = useRef<HTMLDivElement>(null);
-  const colorIndex = value
-    ? ACCENT_COLOR_PRESETS.indexOf(
-        value as (typeof ACCENT_COLOR_PRESETS)[number],
-      )
-    : -1;
-  const presetIndex = value == null ? 0 : colorIndex >= 0 ? colorIndex + 1 : -1;
-
-  return (
-    <div ref={root} className="w-48">
-      <ColorSwatchRow
-        colors={["var(--color-content)", ...ACCENT_COLOR_PRESETS]}
-        labels={["Default", "Blue", "Violet", "Pink", "Red", "Orange", "Green"]}
-        colorIndex={presetIndex >= 0 ? presetIndex : undefined}
-        customColor={presetIndex < 0 ? (value ?? undefined) : undefined}
-        customPickerOpen={open}
-        onPickIndex={(index) => {
-          setOpen(false);
-          onChange(
-            index === 0
-              ? ACCENT_COLOR_DEFAULT
-              : (ACCENT_COLOR_PRESETS[index - 1] ?? ACCENT_COLOR_PRESETS[0]),
-          );
-        }}
-        onToggleCustom={() => setOpen((current) => !current)}
-      />
-      {open ? (
-        <Popover
-          anchor={root}
-          side="bottom"
-          align="end"
-          width={248}
-          onDismiss={() => setOpen(false)}
-          className="px-2 pb-2"
-        >
-          <ColorPickerPopover
-            value={value ?? ACCENT_COLOR_PRESETS[0]}
-            onChange={onChange}
-          />
-        </Popover>
-      ) : null}
-    </div>
-  );
-}
-
-/** macOS keeps the decision after the first prompt; only System Settings can flip it. Windows toasts are governed by Settings > Notifications. */
-function NotificationsBlocked() {
-  return (
-    <span className="flex items-center gap-2 text-[12px] text-content/45">
-      Permission needed
-      {IS_MAC || IS_WIN ? (
-        <button
-          type="button"
-          onClick={() => {
-            void openNotificationSettings().catch(() => {});
-          }}
-          className="rounded-md border border-content/10 px-2 py-1 text-content/70 hover:bg-content/10 hover:text-content"
-        >
-          Open System Settings
-        </button>
-      ) : null}
-    </span>
-  );
-}
-
-/** The Autosave switch, live: the same setting the editor reads (`model/settings.ts`). */
-function AutosaveToggle() {
-  const on = useSyncExternalStore(subscribeAutosave, loadAutosave, loadAutosave);
-  return <Toggle label="Autosave" on={on} onChange={(next) => void saveAutosave(next)} />;
-}
-
-function Toggle({
-  label,
-  on,
-  onChange,
-  disabled = false,
-}: {
-  label: string;
-  on: boolean;
-  onChange: (on: boolean) => void;
-  disabled?: boolean;
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-label={label}
-      aria-checked={on}
-      disabled={disabled}
-      onClick={() => {
-        onChange(!on);
-        playCue("switch");
-      }}
-      className={`relative h-5 w-9 shrink-0 rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
-        on ? "bg-accent" : "bg-content/20"
-      }`}
-    >
-      <span
-        className={`absolute top-0.5 size-4 rounded-full bg-white transition-[left] ${
-          on ? "left-4.5" : "left-0.5"
-        }`}
-      />
-    </button>
-  );
-}
-
-/** Theme-aware dropdown for a Settings row: a trigger button opening a Popover listbox. Used instead of a native select, whose option popup is OS-rendered and unreadable in dark mode on Windows/Linux. */
-function Select({
-  label,
-  value,
-  options,
-  onChange,
-  onOpen,
-}: {
-  label: string;
-  value: string;
-  options: { value: string; label: string; icon?: ReactNode }[];
-  onChange: (value: string) => void;
-  /** Runs each time the listbox opens. */
-  onOpen?: () => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const onOpenRef = useRef(onOpen);
-  onOpenRef.current = onOpen;
-  const [active, setActive] = useState(() =>
-    Math.max(
-      0,
-      options.findIndex((option) => option.value === value),
-    ),
-  );
-  const root = useRef<HTMLDivElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const activeOption = useRef<HTMLButtonElement>(null);
-  const listId = useId();
-  const selected = options.find((option) => option.value === value);
-  const activeId =
-    options[active] != null ? `${listId}-opt-${active}` : undefined;
-
-  useEffect(() => {
-    if (!open) return;
-    setActive(
-      Math.max(
-        0,
-        options.findIndex((option) => option.value === value),
-      ),
-    );
-  }, [open, value, options]);
-
-  useEffect(() => {
-    if (open) onOpenRef.current?.();
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
-    activeOption.current?.scrollIntoView({ block: "nearest" });
-  }, [active, open]);
-
-  const pick = (next: string) => {
-    onChange(next);
-    setOpen(false);
-    trigger.current?.focus();
-  };
-
-  const onMenuKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (e.key === "ArrowDown") {
-      e.preventDefault();
-      setActive((i) => Math.min(options.length - 1, i + 1));
-      return;
-    }
-    if (e.key === "ArrowUp") {
-      e.preventDefault();
-      setActive((i) => Math.max(0, i - 1));
-      return;
-    }
-    if (e.key === "Home") {
-      e.preventDefault();
-      setActive(0);
-      return;
-    }
-    if (e.key === "End") {
-      e.preventDefault();
-      setActive(options.length - 1);
-      return;
-    }
-    if (e.key === "Tab") {
-      const option = options[active];
-      if (option && option.value !== value) onChange(option.value);
-      setOpen(false);
-      trigger.current?.focus();
-      return;
-    }
-    if (e.key === "Enter") {
-      e.preventDefault();
-      const option = options[active];
-      if (option) pick(option.value);
-    }
-  };
-
-  return (
-    <div ref={root} className="relative max-w-52">
-      <button
-        type="button"
-        ref={trigger}
-        aria-label={`${label}: ${selected?.label ?? value}`}
-        aria-expanded={open}
-        aria-haspopup="listbox"
-        onClick={() => setOpen((prev) => !prev)}
-        className="flex w-full items-center justify-between gap-2 rounded-md border border-content/10 bg-content/5 px-2 py-1 text-left text-[12px] text-content outline-none hover:border-content/20"
-      >
-        <span className="flex min-w-0 flex-1 items-center gap-1.5">
-          {selected?.icon ? (
-            <span className="grid size-4 shrink-0 place-items-center">
-              {selected.icon}
-            </span>
-          ) : null}
-          <span className="min-w-0 truncate">
-            {selected ? selected.label : value}
-          </span>
-        </span>
-        <ChevronDown
-          className={`size-3.5 shrink-0 text-content/50 transition-transform ${open ? "rotate-180" : ""}`}
-          strokeWidth={1.75}
-        />
-      </button>
-      {open ? (
-        <Popover
-          anchor={root}
-          side="bottom"
-          align="end"
-          width={280}
-          maxHeight={320}
-          autoFocus
-          onDismiss={(reason) => {
-            setOpen(false);
-            if (reason === "escape") trigger.current?.focus();
-          }}
-          role="listbox"
-          aria-label={label}
-          aria-activedescendant={activeId}
-          tabIndex={-1}
-          onKeyDown={onMenuKey}
-          className="overflow-y-auto overscroll-contain p-1"
-        >
-          {options.map((option, index) => {
-            const isSelected = option.value === value;
-            const highlighted = index === active;
-            return (
-              <button
-                key={option.value}
-                ref={highlighted ? activeOption : undefined}
-                type="button"
-                id={`${listId}-opt-${index}`}
-                role="option"
-                tabIndex={-1}
-                aria-selected={isSelected}
-                onMouseDown={(e) => e.preventDefault()}
-                onMouseEnter={() => setActive(index)}
-                onClick={() => pick(option.value)}
-                className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] ${
-                  highlighted || isSelected
-                    ? "bg-selection text-content"
-                    : "text-content hover:bg-content/5"
-                }`}
-              >
-                {option.icon ? (
-                  <span className="grid size-4 shrink-0 place-items-center">
-                    {option.icon}
-                  </span>
-                ) : null}
-                <span className="min-w-0 flex-1 truncate">{option.label}</span>
-                {isSelected ? (
-                  <Check className="size-3.5 shrink-0" strokeWidth={2.25} />
-                ) : null}
-              </button>
-            );
-          })}
-        </Popover>
-      ) : null}
-    </div>
-  );
-}
