@@ -90,6 +90,8 @@ import { useProjectActions } from "./hooks/useProjectActions";
 import { useTabClosing } from "./hooks/useTabClosing";
 import { useSessionOpening } from "./hooks/useSessionOpening";
 import { useHandoffAndCompact } from "./hooks/useHandoffAndCompact";
+import { useUsageLimitResume } from "./hooks/useUsageLimitResume";
+import { useOpenBeside } from "./hooks/useOpenBeside";
 import {
   useHistorySessionActions,
   type LinkedWorkItemPanelState,
@@ -208,7 +210,6 @@ import {
 } from "../features/terminal/model/terminalTab";
 import {
   bindHarnessSession,
-  transferHarnessSessionAccount,
   cancelHarnessTurn,
   canCompactHarnessContext,
   forgetHarnessSession,
@@ -325,9 +326,6 @@ import {
 } from "../features/sessions/data/engineSessions";
 import {
   DEFAULT_PROVIDER_ACCOUNT_ID,
-  providerAccountExists,
-  sameProviderAccountId,
-  supportsProviderAccounts,
   type ProviderAccountProvider,
 } from "../features/providers/model/providerAccounts";
 import {
@@ -342,10 +340,8 @@ import {
   sessionWorkCwd,
   titleFromPrompt,
   type Attachment,
-  type Block,
   type HarnessId,
   type LinkedWorkItem,
-  type ModelTarget,
   type PlanBuildTarget,
   type RuntimeMode,
   type Session,
@@ -357,16 +353,6 @@ import {
   dequeueQueuedMessage,
   queuedMessageForSubmit,
 } from "../features/sessions/model/messageQueue";
-import {
-  USAGE_LIMIT_RESUME_GRACE_MS,
-  usageLimitResumeDue,
-  withUsageLimitAccount,
-} from "../features/sessions/model/usageLimit";
-import {
-  fetchClaudeRateLimits,
-  fetchCodexRateLimits,
-} from "../features/providers/model/rateLimitsFetch";
-import { exhaustedWindowResetAt } from "../features/providers/model/rateLimits";
 import {
   discardDraftSessionRecord,
   getSession,
@@ -432,11 +418,6 @@ import {
   recoverAutomationRuns,
 } from "../features/automations/model/automations";
 import { claimInboxAutomationRuns } from "../features/automations/model/automationEvents";
-import {
-  SECOND_OPINION_TITLE,
-  buildSecondOpinionRequest,
-  harnessForTurn,
-} from "../features/sessions/model/secondOpinion";
 
 import { PaneTree } from "../features/workspace/ui/PaneTree";
 import { SessionPane } from "../features/sessions/ui/SessionPane";
@@ -451,7 +432,6 @@ import type { InboxSessionPortal } from "../features/inbox/ui/InboxDiscussionPan
 import { MemoryView } from "../features/memory/ui/MemoryView";
 import { NetworkView } from "../features/network/ui/NetworkView";
 import { ChatView } from "../features/chat/ui/ChatView";
-import { inheritedMemoryLink } from "../features/sessions/model/sessionMemory";
 import { MemoryPriming } from "../features/sessions/model/memoryPriming";
 import { SpacesView } from "../features/spaces/ui/SpacesView";
 import type { SpaceSelection } from "../features/spaces/model/spaces";
@@ -4427,230 +4407,32 @@ function Workspace({
   // number of times, and a silent turn said, in projects whose brief has it on.
   useIdleWatch({ sessionsRef, deadAgentResume, agentResumes, enqueueHarnessEvent, flushHarnessEvents, onSubmit });
 
-  /**
-   * Continue a usage-limited session under another account of its provider,
-   * picked in the usage-limit notice (UsageLimitAccountPicker) or the account
-   * menu (`onSelectProviderAccount`). The native transcript is copied to that
-   * account first (`transferHarnessSessionAccount`), so the same provider
-   * session resumes; if the copy fails, the next turn starts a new thread
-   * (`withUsageLimitAccount`) that reads the project's handoff from memory in
-   * the submit path (`memoryHandoff.ts`; the limited account cannot be asked
-   * to write a new one, so the newest one memory holds is what it gets).
-   */
-  const usageLimitSwitching = useRef(new Set<string>());
-  const onUsageLimitAccountChange = useCallback(
-    async (sessionId: string, accountId: string) => {
-      const session = sessionsRef.current.find(
-        (entry) => entry.id === sessionId,
-      );
-      if (
-        !session?.usageLimit ||
-        session.busy ||
-        !supportsProviderAccounts(session.harness) ||
-        !providerAccountExists(session.harness, accountId) ||
-        sameProviderAccountId(session.providerAccountId, accountId) ||
-        usageLimitSwitching.current.has(sessionId)
-      )
-        return;
-      let carried = false;
-      if (session.providerSessionId) {
-        usageLimitSwitching.current.add(sessionId);
-        try {
-          await transferHarnessSessionAccount({
-            harness: session.harness,
-            threadId: sessionId,
-            providerSessionId: session.providerSessionId,
-            cwd: sessionWorkCwd(session),
-            fromAccountId: session.providerAccountId,
-            toAccountId: accountId,
-            blocks: session.blocks,
-          });
-          carried = true;
-        } catch (error) {
-          console.warn(
-            "Could not carry the conversation to the other account; continuing from a handoff",
-            error,
-          );
-        } finally {
-          usageLimitSwitching.current.delete(sessionId);
-        }
-        const latest = sessionsRef.current.find(
-          (entry) => entry.id === sessionId,
-        );
-        // The user moved on while the transcript was copied.
-        if (
-          !latest?.usageLimit ||
-          latest.busy ||
-          latest.providerSessionId !== session.providerSessionId ||
-          !sameProviderAccountId(
-            latest.providerAccountId,
-            session.providerAccountId,
-          )
-        )
-          return;
-      }
-      const switchAccount = (sessions: Session[]) =>
-        sessions.map((entry) =>
-          entry.id === sessionId
-            ? withUsageLimitAccount(entry, accountId, carried)
-            : entry,
-        );
-      // The resume below reads the ref, so it must see the new account now.
-      sessionsRef.current = switchAccount(sessionsRef.current);
-      setSessions(switchAccount);
-      onUsageLimitResume(sessionId);
-    },
-    [onUsageLimitResume],
-  );
+  // USAGE LIMITS (`hooks/useUsageLimitResume.ts`): another account for a
+  // usage-limited session, resuming at reset, and asking when it resets.
+  const onUsageLimitAccountChange = useUsageLimitResume({
+    sessions,
+    sessionsRef,
+    setSessions,
+    onUsageLimitResume,
+    usageResumingRef,
+    usageResetLookups,
+  });
   usageLimitAccountChangeRef.current = onUsageLimitAccountChange;
 
-  const [usageLimitTick, setUsageLimitTick] = useState(0);
-  useEffect(() => {
-    const now = Date.now();
-    const timers: number[] = [];
-    const scheduled = new Set<string>();
-    let nextCheck = Number.POSITIVE_INFINITY;
-    for (const session of sessions) {
-      const limit = session.usageLimit;
-      if (!limit?.resumeAtReset || limit.resetsAt == null) continue;
-      if (!usageLimitResumeDue(session, now)) {
-        nextCheck = Math.min(
-          nextCheck,
-          limit.resetsAt + USAGE_LIMIT_RESUME_GRACE_MS - now,
-        );
-        continue;
-      }
-      if (usageResumingRef.current.has(session.id)) continue;
-      usageResumingRef.current.add(session.id);
-      scheduled.add(session.id);
-      timers.push(
-        window.setTimeout(() => {
-          usageResumingRef.current.delete(session.id);
-          const latest = sessionsRef.current.find(
-            (entry) => entry.id === session.id,
-          );
-          if (latest && usageLimitResumeDue(latest, Date.now())) {
-            onUsageLimitResume(session.id);
-          }
-        }, 0),
-      );
-    }
-    if (Number.isFinite(nextCheck)) {
-      // Re-check every minute at most: timers drift while the machine sleeps.
-      timers.push(
-        window.setTimeout(
-          () => setUsageLimitTick((tick) => tick + 1),
-          Math.max(1_000, Math.min(nextCheck, 60_000)),
-        ),
-      );
-    }
-    return () => {
-      for (const timer of timers) window.clearTimeout(timer);
-      for (const id of scheduled) usageResumingRef.current.delete(id);
-    };
-  }, [onUsageLimitResume, sessions, usageLimitTick]);
-
-  // The stream does not always say when the limit resets; ask the provider.
-  useEffect(() => {
-    for (const session of sessions) {
-      const limit = session.usageLimit;
-      if (!limit || limit.resetsAt != null) continue;
-      if (usageResetLookups.current.has(limit)) continue;
-      const fetchLimits =
-        session.harness === "claude"
-          ? fetchClaudeRateLimits
-          : session.harness === "codex"
-            ? fetchCodexRateLimits
-            : undefined;
-      if (!fetchLimits) continue;
-      usageResetLookups.current.add(limit);
-      void fetchLimits(session.providerAccountId).then((limits) => {
-        const resetsAt = exhaustedWindowResetAt(limits);
-        if (resetsAt == null) return;
-        setSessions((prev) =>
-          prev.map((entry) =>
-            entry.id === session.id && entry.usageLimit === limit
-              ? { ...entry, usageLimit: { ...limit, resetsAt } }
-              : entry,
-          ),
-        );
-      });
-    }
-  }, [sessions]);
-
-  const openSessionBeside = useCallback(
-    (
-      sourceId: string,
-      session: Session,
-      cwd: string,
-      focusComposer = false,
-    ) => {
-      const nextSessions = [...sessionsRef.current, session];
-      sessionsRef.current = nextSessions;
-      setSessions(nextSessions);
-
-      const tab = tabsRef.current.find((entry) =>
-        leafIds(entry.layout).includes(sourceId),
-      );
-      if (tab) {
-        const nextTabs = tabsRef.current.map((entry) =>
-          entry.id === tab.id
-            ? {
-                ...entry,
-                layout: splitPane(entry.layout, sourceId, "right", session.id),
-                focusedId: session.id,
-                diffFocused: false,
-              }
-            : entry,
-        );
-        tabsRef.current = nextTabs;
-        setTabs(nextTabs);
-        if (tab.id !== activeTabIdRef.current) setActiveTabId(tab.id);
-      } else {
-        const nextTab = newTab(session.id);
-        appendTab(nextTab, cwd);
-        setActiveTabId(nextTab.id);
-      }
-
-      setProjectTerminalFocused(false);
-      setComposerFocused(focusComposer);
-    },
-    [appendTab],
-  );
-
-  const onSecondOpinion = useCallback(
-    (sourceId: string, target: ModelTarget, turn: Block[]) => {
-      const source = sessionsRef.current.find(
-        (session) => session.id === sourceId,
-      );
-      if (!source || source.worktreeRemoved) return;
-      const { harness, model, modelSettings } = target;
-      const cwd = sessionWorkCwd(source);
-      const from = harnessForTurn(source.blocks, turn, source.harness);
-      const request = buildSecondOpinionRequest({
-        from,
-        to: harness,
-        turn,
-        cwd,
-      });
-      const session = {
-        ...newSession(harness, source.cwd, model, source.runtimeMode),
-        worktreeCwd: source.worktreeCwd,
-        branch: source.branch,
-        modelSettings: mergeModelSettings(
-          resolveModel(harness, model),
-          modelSettings,
-        ),
-        title: formatSessionTitle(harness, SECOND_OPINION_TITLE),
-        // It starts from the source's memory: its topics and records, not
-        // only the turn it reviews (sessionMemory.ts inheritedMemoryLink).
-        memoryLink: inheritedMemoryLink(source),
-      };
-      openSessionBeside(sourceId, session, source.cwd);
-      onSubmit(session.id, request.prompt, [], request.options);
-    },
-    [onSubmit, openSessionBeside],
-  );
+  // OPENING BESIDE (`hooks/useOpenBeside.ts`): a session split beside its
+  // source, and a second opinion opened that way.
+  const { openSessionBeside, onSecondOpinion } = useOpenBeside({
+    sessionsRef,
+    setSessions,
+    tabsRef,
+    setTabs,
+    activeTabIdRef,
+    setActiveTabId,
+    appendTab,
+    setProjectTerminalFocused,
+    setComposerFocused,
+    onSubmit,
+  });
   // SIDE QUESTIONS (`hooks/useBtwThreads.ts`): a question beside a finished
   // turn, answered apart from the session's thread and saved on its turn.
   const { onBtwSubmit, onBtwModelChange, onBtwDelete, onBtwStop, onBtwRetry } =
