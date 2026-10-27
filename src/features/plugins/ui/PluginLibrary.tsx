@@ -1,0 +1,180 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { clearError, reasonText, reportError } from "../../notifications/model/errorNotices";
+import {
+  filterPlugins,
+  listOfficialPlugins,
+  pluginCategories,
+  runPluginAction,
+  type OfficialPlugin,
+  type PluginAction,
+} from "../model/pluginLibrary";
+
+/**
+ * Settings › Plugins: Claude Code plugins from Anthropic's official
+ * marketplace, to install, enable or disable, update and uninstall
+ * (`model/pluginLibrary.ts`, which drives Claude Code's own CLI through
+ * `src-tauri/src/claude_plugins.rs`). Partner plugins are marked with the
+ * repository they install from. They change Claude sessions only.
+ */
+export function PluginLibrary() {
+  const [plugins, setPlugins] = useState<OfficialPlugin[] | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [category, setCategory] = useState("");
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      setPlugins(await listOfficialPlugins());
+      setLoadError(null);
+    } catch (reason) {
+      setLoadError(reasonText(reason));
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const act = async (plugin: OfficialPlugin, action: PluginAction) => {
+    setBusy(plugin.name);
+    try {
+      await runPluginAction(plugin.name, action);
+      clearError(`plugins:${plugin.name}`);
+      await load();
+    } catch (reason) {
+      reportError(`plugins:${plugin.name}`, `Couldn't ${action} ${plugin.name}`, reasonText(reason));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const categories = useMemo(() => pluginCategories(plugins ?? []), [plugins]);
+  const shown = useMemo(() => filterPlugins(plugins ?? [], query, category), [plugins, query, category]);
+
+  return (
+    <section aria-label="Claude Code plugins" className="flex flex-col gap-3 text-[12px]">
+      <p className="text-content/70">
+        Plugins from Anthropic's official Claude Code marketplace. They add commands, skills and tools to Claude
+        sessions; Watchman installs them through Claude Code itself. Partner plugins come from the partner's own
+        repository, shown on each.
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="flex h-7 min-w-0 flex-1 items-center rounded-md border border-content/10 px-2 focus-within:border-content/20">
+          <input
+            type="search"
+            aria-label="Search plugins"
+            placeholder="Search plugins"
+            spellCheck={false}
+            className="min-w-0 flex-1 bg-transparent text-[12px] text-content outline-none placeholder:text-content/35"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+        </label>
+        <select
+          aria-label="Category"
+          className="h-7 rounded-md border border-content/10 bg-transparent px-2 text-[12px] text-content"
+          value={category}
+          onChange={(event) => setCategory(event.target.value)}
+        >
+          <option value="">All categories</option>
+          {categories.map((name) => (
+            <option key={name} value={name}>
+              {name}
+            </option>
+          ))}
+        </select>
+      </div>
+      {loadError ? (
+        <div className="flex items-center gap-2 text-content/70">
+          <span className="min-w-0 flex-1">Couldn't read the plugins: {loadError}</span>
+          <button type="button" className="btn btn-sm" onClick={() => void load()}>
+            Try again
+          </button>
+        </div>
+      ) : plugins === null ? (
+        <p className="text-content/45">Loading…</p>
+      ) : (
+        <ul className="flex flex-col gap-1.5">
+          {shown.map((plugin) => (
+            <li key={plugin.name} className="flex items-start gap-3 rounded-md border border-content/10 p-2">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="truncate font-medium text-content">{plugin.name}</span>
+                  {plugin.partnerRepo ? (
+                    <span
+                      className="rounded-full bg-content/10 px-1.5 text-[10px] text-content/60"
+                      title={`Installs from ${plugin.partnerRepo}`}
+                    >
+                      Partner
+                    </span>
+                  ) : null}
+                  {plugin.installed ? (
+                    <span className="rounded-full bg-accent/10 px-1.5 text-[10px] text-accent">
+                      {plugin.enabled ? "Installed" : "Installed · off"}
+                    </span>
+                  ) : null}
+                </div>
+                <div className="text-content/60">{plugin.description}</div>
+                <div className="mt-0.5 flex flex-wrap gap-x-2 text-[11px] text-content/45">
+                  {plugin.author ? <span>{plugin.author}</span> : null}
+                  {plugin.category ? <span>{plugin.category}</span> : null}
+                  {plugin.installCount ? <span>{plugin.installCount.toLocaleString()} installs</span> : null}
+                  {plugin.homepage ? (
+                    <button
+                      type="button"
+                      className="underline hover:text-content"
+                      onClick={() => void openUrl(plugin.homepage!)}
+                    >
+                      Homepage
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+              <div className="flex shrink-0 flex-wrap justify-end gap-1">
+                {plugin.installed ? (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={busy !== null}
+                      onClick={() => void act(plugin, plugin.enabled ? "disable" : "enable")}
+                    >
+                      {plugin.enabled ? "Disable" : "Enable"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={busy !== null}
+                      onClick={() => void act(plugin, "update")}
+                    >
+                      Update
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-danger"
+                      disabled={busy !== null}
+                      onClick={() => void act(plugin, "uninstall")}
+                    >
+                      Uninstall
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={busy !== null}
+                    onClick={() => void act(plugin, "install")}
+                  >
+                    {busy === plugin.name ? "Installing…" : "Install"}
+                  </button>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}

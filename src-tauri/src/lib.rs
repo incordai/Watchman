@@ -39,6 +39,7 @@ mod menu;
 mod notes;
 mod notifications;
 mod oauth_loopback;
+mod claude_plugins;
 mod pets;
 mod open_files;
 mod orch_runs;
@@ -428,6 +429,8 @@ pub fn run() {
             notifications::request_notification_permission,
             notifications::show_notification,
             notifications::open_notification_settings,
+            claude_plugins::claude_plugins_list,
+            claude_plugins::claude_plugin_action,
             pets::pet_gallery,
             pets::pet_install,
             pets::pets_installed,

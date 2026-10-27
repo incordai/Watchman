@@ -18,6 +18,7 @@ import {
   Building,
   Plug,
   Users,
+  Zap,
   type IconComponent,
 } from "../../shared/ui/icons";
 import { useLockOverscroll } from "../../shared/hooks/useLockOverscroll";
@@ -36,6 +37,7 @@ const SECTION_ICONS: Record<SettingsSectionId, IconComponent> = {
   voice: Mic,
   providers: Bot,
   skills: Sparkles,
+  plugins: Zap,
   guards: Shield,
   rules: ListBullet,
   account: UserCircle,

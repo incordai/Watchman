@@ -1976,7 +1976,8 @@ fn resolve_opencode() -> Option<PathBuf> {
 /// replaced: an abandoned `~/.local/bin/claude` silently wins over the one on
 /// their PATH, and the app then runs a different, older CLI than the terminal
 /// does — with features the newer one has simply absent.
-fn resolve_claude() -> Option<PathBuf> {
+/// Also how `claude_plugins.rs` finds the CLI it drives for the plugin library.
+pub(crate) fn resolve_claude() -> Option<PathBuf> {
     let home = dirs_home().map(PathBuf::from);
     let mut candidates: Vec<PathBuf> = Vec::new();
 

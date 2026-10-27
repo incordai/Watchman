@@ -27,6 +27,7 @@ export type SettingsSectionId =
   | "voice"
   | "providers"
   | "skills"
+  | "plugins"
   | "guards"
   | "rules"
   | "account"
@@ -130,6 +131,15 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     description:
       "Discover and manage file skills from project, personal, and harness folders.",
     keywords: "skill instructions prompt",
+  },
+  {
+    id: "plugins",
+    group: "agents",
+    label: "Plugins",
+    description:
+      "Install, update and remove Claude Code plugins from Anthropic's official marketplace.",
+    keywords:
+      "plugin claude code marketplace official install uninstall enable disable update extension",
   },
   {
     id: "guards",

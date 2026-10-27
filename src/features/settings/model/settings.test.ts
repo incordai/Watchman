@@ -679,6 +679,7 @@ describe("settings navigation", () => {
       "voice",
       "providers",
       "skills",
+      "plugins",
       "guards",
       "rules",
       "account",

@@ -51,7 +51,9 @@ pub fn agents_live(skip: Vec<String>) -> Vec<LiveAgent> {
     busy_sessions(&config, &skip, crate::runtime::discovery::pid_alive)
 }
 
-fn claude_config_dir() -> Option<PathBuf> {
+/// Claude Code's config folder: `CLAUDE_CONFIG_DIR`, else `~/.claude`. Also
+/// read by `claude_plugins.rs` for the official marketplace's catalog.
+pub(crate) fn claude_config_dir() -> Option<PathBuf> {
     match std::env::var_os("CLAUDE_CONFIG_DIR") {
         Some(path) if !path.is_empty() => Some(PathBuf::from(path)),
         _ => crate::dirs_home().map(|home| PathBuf::from(home).join(".claude")),
