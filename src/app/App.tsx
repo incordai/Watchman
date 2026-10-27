@@ -35,7 +35,6 @@ import {
 } from "react";
 import { Sidebar } from "./shell/Sidebar";
 import { DotGridBackdrop } from "./shell/DotGridBackdrop";
-import { useMinimizeToBar } from "../features/minibar/hooks/useMinimizeToBar";
 import { ApprovalToasts } from "../features/sessions/ui/ApprovalToasts";
 import { HarnessUpdateNotice } from "../features/providers/ui/HarnessUpdateNotice";
 import { WhatsNewDialog } from "./shell/WhatsNewDialog";
@@ -70,7 +69,6 @@ import {
   selectedCommitSha,
   toTitleTab,
 } from "./workspaceTabModel";
-import { nudgeWorkspace } from "./workspaceToolEvents";
 import { useCacheGuard } from "./hooks/useCacheGuard";
 import { useIdleWatch } from "./hooks/useIdleWatch";
 import { useSessionLaunch } from "./hooks/useSessionLaunch";
@@ -99,6 +97,7 @@ import { usePageNavigation } from "./hooks/usePageNavigation";
 import { useQueuedTurns } from "./hooks/useQueuedTurns";
 import { useAutomationRuns } from "./hooks/useAutomationRuns";
 import { usePlanActions } from "./hooks/usePlanActions";
+import { useTurnControls } from "./hooks/useTurnControls";
 import {
   useHistorySessionActions,
   type LinkedWorkItemPanelState,
@@ -134,7 +133,6 @@ import {
   saveProjectSidebarTab,
 } from "../features/settings/model/projectSidebarTab";
 import { HAS_NATIVE_GLASS, IS_MAC } from "../platform/tauri/platform";
-import { notifyGitChanged } from "../platform/tauri/fs";
 import {
   prefetchProjectFiles,
 } from "../features/files/model/fileIndex";
@@ -173,15 +171,10 @@ import {
   refreshHarnessCatalogs,
   registerBuiltinHarnesses,
   respondHarnessApproval,
-  respondHarnessQuestion,
-  keepHarnessQuestionOpen,
   startHarnessBridge,
   stopHarnessTextPrompts,
-  stopStreaming,
   pickTextHarness,
-  type ApprovalDecision,
   type HarnessEvent,
-  type UserQuestionReply,
 } from "../integrations/harness";
 import { supportsHarnessLogin } from "../integrations/harness/core/authSupport";
 import { createProxyReviewer } from "../features/sessions/model/proxyReviewer";
@@ -195,16 +188,8 @@ import { PhoneSetup } from "./web/PhoneSetup";
 import { isWebClient } from "../platform/web/mode";
 import { unlessServing } from "../platform/tauri/serving";
 import { newWorkspaceSession } from "./model/newWorkspaceSession";
-import {
-  completeHandoff,
-  isPreparingHandoff,
-  sessionChildHarnesses,
-} from "../features/sessions/model/handoff";
+import { sessionChildHarnesses } from "../features/sessions/model/handoff";
 import { createEditedResendCoordinator } from "../features/sessions/model/editLastTurn";
-import { notifyReviewChanged } from "../features/sessions/model/checkpoint";
-import {
-  nudgeWatchedFiles,
-} from "../features/files/model/fileWatch";
 import {
   type EditorNavigationTarget,
 } from "../features/search/model/search";
@@ -306,11 +291,6 @@ import {
   setWindowFocused,
 } from "../features/notifications/model/notifications";
 import { useInputNotifications } from "../features/notifications/hooks/useInputNotifications";
-import {
-  deferUnhandledEscape,
-  focusedBusyAgentSessionId,
-  shouldStopFocusedTurnOnEscape,
-} from "../features/workspace/model/tabKeys";
 import {
   canTabVisitBack,
   canTabVisitForward,
@@ -2986,140 +2966,28 @@ function Workspace({
     onCompactContext,
   });
 
-  const onStop = useCallback(
-    (sessionId: string, managed = false) => {
-      if (!managed) {
-        const stopping = orchestrator.stopForSession(sessionId);
-        if (stopping) {
-          void stopping.catch(console.error);
-          return;
-        }
-      }
-      const session = sessionsRef.current.find((s) => s.id === sessionId);
-      turnGen.current.set(sessionId, (turnGen.current.get(sessionId) ?? 0) + 1);
-      flushHarnessEvents();
-      if (session) {
-        for (const id of sessionChildHarnesses(session)) {
-          void cancelHarnessTurn(id, sessionId);
-        }
-      }
-      setSessions((prev) =>
-        prev.map((s) => {
-          if (s.id !== sessionId) return s;
-          const stopped = stopStreaming(s);
-          // Stopped while the outgoing agent wrote its handoff: the next turn
-          // reads whatever memory holds (`memoryHandoff.ts`).
-          const completed = isPreparingHandoff(stopped)
-            ? completeHandoff(stopped)
-            : stopped;
-          const ready = { ...completed, worktreePreparing: undefined };
-          return ready.queuedMessages?.length
-            ? { ...ready, queueStatus: "paused" }
-            : ready;
-        }),
-      );
-      if (session) {
-        notifyReviewChanged(sessionId);
-        nudgeWorkspace(sessionWorkCwd(session));
-        notifyGitChanged();
-        nudgeWatchedFiles();
-        window.setTimeout(() => nudgeWatchedFiles(), 150);
-      } else {
-        notifyReviewChanged(sessionId);
-      }
-    },
-    [flushHarnessEvents],
-  );
-
-  useEffect(() => {
-    const onEscape = (event: KeyboardEvent) => {
-      const target = event.target instanceof Element ? event.target : null;
-      const inTerminal = Boolean(target?.closest(".watchman-terminal"));
-      const activeTabId = activeTabIdRef.current;
-      const sessionId = focusedBusyAgentSessionId(
-        activeTabId,
-        tabsRef.current,
-        sessionsRef.current,
-        projectTerminalFocusedRef.current,
-      );
-      if (
-        !sessionId ||
-        !shouldStopFocusedTurnOnEscape(event, {
-          inTerminal,
-          focusedSessionBusy: true,
-        })
-      ) {
-        return;
-      }
-
-      // Other surfaces (drag/reorder included) can claim Escape later in the
-      // same keydown dispatch. Defer the destructive stop until every handler
-      // has had a chance to preventDefault, then verify focus did not move.
-      deferUnhandledEscape(event, () => {
-        const stillFocusedSessionId = focusedBusyAgentSessionId(
-          activeTabIdRef.current,
-          tabsRef.current,
-          sessionsRef.current,
-          projectTerminalFocusedRef.current,
-        );
-        if (
-          activeTabIdRef.current !== activeTabId ||
-          stillFocusedSessionId !== sessionId
-        ) {
-          return;
-        }
-        onStop(sessionId);
-      });
-    };
-    window.addEventListener("keydown", onEscape);
-    return () => window.removeEventListener("keydown", onEscape);
-  }, [onStop]);
-
-  const onApproval = useCallback(
-    (sessionId: string, requestId: number, decision: ApprovalDecision) => {
-      const session = sessionsRef.current.find((s) => s.id === sessionId);
-      if (!session || session.worktreeRemoved) return;
-      respondHarnessApproval(session.harness, sessionId, requestId, decision);
-    },
-    [],
-  );
-
-  const onQuestionReply = useCallback(
-    (sessionId: string, requestId: number, reply: UserQuestionReply) => {
-      const session = sessionsRef.current.find((s) => s.id === sessionId);
-      if (!session || session.worktreeRemoved) return;
-      respondHarnessQuestion(session.harness, sessionId, requestId, reply);
-    },
-    [],
-  );
-
-  // Minimized, the window goes to the floating bar, keeps it told how the
-  // sessions stand, and takes the approvals and answers given on it.
-  useMinimizeToBar(sessions, { onApproval, onQuestionReply });
-
-  const onQuestionInteraction = useCallback(
-    (sessionId: string, requestId: number) => {
-      const session = sessionsRef.current.find((s) => s.id === sessionId);
-      if (session && !session.worktreeRemoved)
-        keepHarnessQuestionOpen(session.harness, sessionId, requestId);
-    },
-    [],
-  );
-
-  const onOpenApprovalSession = useCallback(
-    (sessionId: string) => {
-      const parentId =
-        sessionsRef.current.find((session) => session.id === sessionId)
-          ?.orchestrationLeadId ?? orchestrator.forSession(sessionId)?.leadId;
-      if (parentId && parentId !== sessionId) {
-        setInspectedWorkerId(sessionId);
-        if (!focusOpenSession(parentId)) void onSelectHistorySession(parentId);
-      } else if (!focusOpenSession(sessionId)) {
-        void onSelectHistorySession(sessionId);
-      }
-    },
-    [focusOpenSession, onSelectHistorySession],
-  );
+  // STOPPING A TURN AND ANSWERING ITS ASKS (`hooks/useTurnControls.ts`): stop
+  // (Escape included), approvals and question replies (the floating bar's
+  // too), and opening the session an approval belongs to.
+  const {
+    onStop,
+    onApproval,
+    onQuestionReply,
+    onQuestionInteraction,
+    onOpenApprovalSession,
+  } = useTurnControls({
+    sessions,
+    sessionsRef,
+    setSessions,
+    turnGen,
+    flushHarnessEvents,
+    tabsRef,
+    activeTabIdRef,
+    projectTerminalFocusedRef,
+    setInspectedWorkerId,
+    focusOpenSession,
+    onSelectHistorySession,
+  });
 
   // THE ORCHESTRATION HOST (`hooks/useOrchestrationHost.ts`): the host the
   // orchestrator runs workers through, the agents' app and admin requests,
