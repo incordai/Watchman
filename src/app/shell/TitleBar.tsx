@@ -1,20 +1,9 @@
 import {
-  AppWindow,
-  CheckCircle,
-  File as FileIcon,
-  ChevronLeft,
-  ChevronRight,
   DashboardSquare,
-  Gamepad,
   Inbox,
-  Menu,
   PanelLeft,
-  Plus,
-  Search,
   Settings,
   StickyNote,
-  Terminal,
-  X,
 } from "../../shared/ui/icons";
 import {
   memo,
@@ -24,17 +13,10 @@ import {
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
   type MouseEvent as ReactMouseEvent,
-  type ReactNode,
+  type WheelEvent as ReactWheelEvent,
 } from "react";
-import {
-  playingGameIn,
-  subscribePlayingGames,
-} from "../../features/terminal/arcade/arcadePlaying";
-import { basename } from "../../platform/tauri/fs";
-import { looksLikeProject } from "../../features/projects/model/recents";
-import type { HarnessId } from "../../features/sessions/model/session";
+import { looksLikeProject, type RecentProject } from "../../features/projects/model/recents";
 import { CwdPicker } from "../../features/projects/ui/CwdPicker";
 import { useLockOverscroll } from "../../shared/hooks/useLockOverscroll";
 import {
@@ -43,57 +25,54 @@ import {
 } from "../../shared/hooks/useAnimatedReorder";
 import { useTabCloseMotion } from "../../features/workspace/hooks/useTabCloseMotion";
 import { TabWidthMotion } from "./ClosingTab";
-import { FileTypeIcon } from "../../features/files/ui/FileTypeIcon";
-import { HarnessIcon } from "../../features/sessions/ui/HarnessIcon";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { TerminalSpinner } from "../../features/sessions/ui/TerminalSpinner";
 import { WindowControls } from "./WindowControls";
 import { isPhoneMode } from "../mobile/phoneLayout";
-import { usePhoneListOpener } from "../mobile/phoneSplit";
 import { IS_MAC, IS_WIN, MOD, SHIFT } from "../../platform/tauri/platform";
-import type { RecentProject } from "../../features/projects/model/recents";
-import { ExplorerMenu, type ExplorerMenuItem } from "../../features/files/ui/ExplorerMenu";
+import { ExplorerMenu } from "../../features/files/ui/ExplorerMenu";
 import {
   paneDropFromPoint,
   setExternalPaneDrop,
   useExternalTitleTabDrop,
 } from "../../features/workspace/model/paneDrop";
 import type { PaneEdge } from "../../features/workspace/model/layout";
+import {
+  IconButton,
+  OverlayNav,
+  TabStripChevron,
+  TabVisitNav,
+  WorkspaceTitleActions,
+} from "./TitleBarControls";
+import { TitleTabItem } from "./TitleTabItem";
+import {
+  tabCopy,
+  tabStripOverflow,
+  titleTabClosable,
+  titleTabContextCloseIds,
+  titleTabMenuItems,
+  windowTitle,
+  type Tab,
+} from "./titleTabModel";
 
-export type Tab = {
-  id: string;
-  /** Project folder name, e.g. `agent-terminal`. */
-  project: string;
-  /** Focused conversation title; empty for a fresh session. */
-  title: string;
-  /** Other conversation titles in this tab, focused session omitted. */
-  more: string[];
-  sessionCount: number;
-  /**
-   * The tab's sessions, focused first. One playing a game in its empty pane
-   * (`features/terminal/arcade/arcadePlaying.ts`) names that game in the tab.
-   */
-  sessionIds?: string[];
-  harnesses: HarnessId[];
-  /** Harnesses with an in-flight turn in this tab. */
-  busyHarnesses: HarnessId[];
-  /** Harnesses with a finished response that has not been focused yet. */
-  doneHarnesses?: HarnessId[];
-  /** Open file basenames, active files first. */
-  files: string[];
-  /** Split layout with more than one pane in this tab. */
-  multiPane?: boolean;
-  /** Focus is on a file/terminal pane rather than a conversation pane. */
-  fileFocused?: boolean;
-  /** The sole pane is a fresh conversation with no user turn or open file. */
-  blank?: boolean;
-  /** Explicit tab group; absent means ungrouped. */
-  groupId?: string;
-  dirty?: boolean;
-  terminal?: boolean;
-  /** File id when the whole tab is one preview file; double-click pins it. */
-  previewFileId?: string;
-};
+// The title bar's public pieces, wherever they now live, under the one import
+// every page already uses.
+export {
+  DevModeLabel,
+  DevModeSlot,
+  IconButton,
+  OverlayNav,
+  TabVisitNav,
+  WorkspaceTitleActions,
+} from "./TitleBarControls";
+export {
+  tabCopy,
+  tabStripOverflow,
+  titleTabClosable,
+  titleTabContextCloseIds,
+  titleTabsCanCloseAll,
+  type Tab,
+  type TitleTabContextAction,
+} from "./titleTabModel";
 
 type Props = {
   tabs: Tab[];
@@ -132,951 +111,193 @@ type Props = {
   onSelectProject?: (path: string) => void;
 };
 
-function sessionMeta(tab: Tab): string {
-  if (tab.more.length === 1) return tab.more[0];
-  if (tab.sessionCount > 1) return `${tab.sessionCount} sessions`;
-  return "";
-}
+type TabMenuAt = { tabId: string; x: number; y: number };
 
 /**
- * A tab's text. `showProject` (the bar holds tabs of more than one project,
- * `App.tsx` `deckProjectTabs`) leads its second line with the project, so a
- * tab says whose it is without hovering.
+ * A tab dragged out of the strip onto a pane is placed beside it there
+ * (`paneDrop.ts`); the active tab is already on screen and stays put.
  */
-export function tabCopy(
-  tab: Tab,
-  { showProject = false }: { showProject?: boolean } = {},
-): {
-  headline: string;
-  meta: string;
-  tooltip: string;
-} {
-  const project = tab.project.trim() || "~";
-  const conversation = tab.title.trim();
-  const file = tab.files[0] ?? "";
-  const sessions = sessionMeta(tab);
-  const untitled = "New session";
-
-  let headline: string;
-  const metaParts: string[] = showProject ? [project] : [];
-
-  if (tab.multiPane) {
-    if (tab.fileFocused && file) {
-      headline = file;
-      if (conversation) metaParts.push(conversation);
-      else if (sessions) metaParts.push(sessions);
-    } else if (conversation) {
-      headline = conversation;
-      if (file) metaParts.push(file);
-      else if (sessions) metaParts.push(sessions);
-    } else if (file) {
-      headline = file;
-      if (sessions) metaParts.push(sessions);
-    } else {
-      headline = untitled;
-      if (sessions) metaParts.push(sessions);
-    }
-  } else {
-    headline = conversation || file || untitled;
-    if (sessions) metaParts.push(sessions);
-  }
-
-  const meta = metaParts.join(" · ");
-
-  const tooltipParts = [project];
-  if (conversation) tooltipParts.push(conversation);
-  tooltipParts.push(...tab.more);
-  if (tab.files.length > 0) tooltipParts.push(tab.files.join(", "));
-  if (tab.dirty) tooltipParts.push("Unsaved changes");
-
-  return { headline, meta, tooltip: tooltipParts.join(" · ") };
-}
-
-/** Which tab-strip edges still have overflow to scroll toward. */
-export function tabStripOverflow(
-  scrollLeft: number,
-  clientWidth: number,
-  scrollWidth: number,
-): { left: boolean; right: boolean } {
-  const maxScroll = scrollWidth - clientWidth;
-  if (maxScroll <= 1) return { left: false, right: false };
-  return {
-    left: scrollLeft > 1,
-    right: scrollLeft < maxScroll - 1,
-  };
-}
-
-export function titleTabClosable(tab: Tab, tabCount: number): boolean {
-  return tabCount > 1 || !tab.blank;
-}
-
-/** Close All has work unless the only tab left is already blank. */
-export function titleTabsCanCloseAll(tabs: readonly Tab[]): boolean {
-  return tabs.some((tab) => titleTabClosable(tab, tabs.length));
-}
-
-export type TitleTabContextAction = "others" | "right" | "left";
-
-/** Tab ids affected by a context-menu action relative to its clicked tab. */
-export function titleTabContextCloseIds(
-  tabs: readonly Tab[],
-  targetId: string,
-  action: TitleTabContextAction,
-): string[] {
-  const targetIndex = tabs.findIndex((tab) => tab.id === targetId);
-  if (targetIndex < 0) return [];
-  if (action === "left") {
-    return tabs.slice(0, targetIndex).map((tab) => tab.id);
-  }
-  if (action === "right") {
-    return tabs.slice(targetIndex + 1).map((tab) => tab.id);
-  }
-  return tabs.filter((tab) => tab.id !== targetId).map((tab) => tab.id);
-}
-
-function TabHarnesses({
-  harnesses,
-  busyHarnesses,
-  doneHarnesses,
-  dimmed,
-}: {
-  harnesses: HarnessId[];
-  busyHarnesses: HarnessId[];
-  doneHarnesses: HarnessId[];
-  dimmed: boolean;
-}) {
-  const shown = harnesses.slice(0, 3);
-  const extra = harnesses.length - shown.length;
-  const opacity = dimmed ? "opacity-55" : "opacity-100";
-  const busy = new Set(busyHarnesses);
-  const done = new Set(doneHarnesses);
-
-  return (
-    <span className="flex shrink-0 items-center">
-      {shown.map((harness, i) => {
-        const status = busy.has(harness)
-          ? "busy"
-          : done.has(harness)
-            ? "done"
-            : "idle";
-        return (
-          <span
-            key={harness}
-            data-harness-status={status}
-            className={`grid size-3.5 shrink-0 place-items-center ${
-              status === "done" ? "opacity-100" : opacity
-            } ${i > 0 ? "-ml-0.5" : ""}`}
-          >
-            {status === "busy" ? (
-              <TerminalSpinner className="inline-block w-3.5 select-none text-center text-[11px] leading-none text-accent" />
-            ) : status === "done" ? (
-              <CheckCircle
-                className="size-3.5 shrink-0 text-teal-400"
-                strokeWidth={2}
-              />
-            ) : (
-              <HarnessIcon harness={harness} className="size-3.5 shrink-0" />
-            )}
-          </span>
-        );
-      })}
-      {extra > 0 ? (
-        <span
-          className={`pl-0.5 text-[10px] leading-none ${dimmed ? "text-content/50" : "text-content"}`}
-        >
-          +{extra}
-        </span>
-      ) : null}
-    </span>
-  );
-}
-
-type SortableApi = ReturnType<typeof useAnimatedReorder>;
-
-function TitleTabItem({
-  tab,
-  active,
-  showProject = false,
-  closable,
-  canDrag,
-  sortable,
-  onSelect,
-  onClose,
-  onPinFile,
-  onContextMenu,
-  itemRef,
-}: {
-  tab: Tab;
-  active: boolean;
-  /** The bar holds more than one project's tabs: name this tab's. */
-  showProject?: boolean;
-  closable: boolean;
-  canDrag: boolean;
-  sortable: SortableApi;
-  onSelect: (id: string) => void;
-  onClose: (id: string) => void;
-  onPinFile?: (fileId: string) => void;
-  onContextMenu: (id: string, event: ReactMouseEvent<HTMLDivElement>) => void;
-  itemRef?: (el: HTMLDivElement | null) => void;
-}) {
-  const copy = tabCopy(tab, { showProject });
-  const fileIcon = tab.files[0];
-  // While a game is played in one of the tab's empty panes, the tab is named
-  // after it; the session's own title is untouched.
-  const game = useSyncExternalStore(
-    subscribePlayingGames,
-    () => playingGameIn(tab.sessionIds),
-    () => null,
-  );
-  const headline = game ? game.label : copy.headline;
-  const meta = copy.meta;
-  const tooltip = game ? `Playing ${game.label} · ${copy.tooltip}` : copy.tooltip;
-  const accessibleTooltip =
-    (tab.doneHarnesses?.length ?? 0) > 0
-      ? `${tooltip} · Response complete`
-      : tooltip;
-
-  return (
-    <div
-      ref={(el) => {
-        sortable.setItemRef(tab.id, el);
-        itemRef?.(el);
-      }}
-      // `touch-none` keeps a desktop drag from scrolling the page. On a phone,
-      // where tabs are not dragged, it left no finger room to swipe the strip:
-      // the tabs cover all of it.
-      className={`reorder-item tab-motion group @container relative flex h-full cursor-default ${
-        isPhoneMode() ? "touch-pan-x" : "touch-none"
-      } items-center self-stretch min-w-0 w-full`}
-      data-tauri-drag-region="false"
-      onContextMenu={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        onContextMenu(tab.id, event);
-      }}
-      onMouseDownCapture={(event) => {
-        if (event.button === 1) event.preventDefault();
-      }}
-      onAuxClick={(event) => {
-        if (event.button !== 1 || !closable) return;
-        event.preventDefault();
-        event.stopPropagation();
-        onClose(tab.id);
-      }}
-      onPointerDown={(event) => {
-        if (event.button !== 0) return;
-        if ((event.target as HTMLElement | null)?.closest("[data-no-drag]")) {
-          return;
+function usePaneTabDrop(
+  activeId: string,
+  onPlaceOnPane: Props["onPlaceOnPane"],
+): ReorderExternalDrop<string> | undefined {
+  return useMemo(() => {
+    if (!onPlaceOnPane) return undefined;
+    return {
+      onMove: (tabId, event) => {
+        if (tabId === activeId) {
+          setExternalPaneDrop(null);
+          return false;
         }
-        if (canDrag) sortable.onItemPointerDown(tab.id, event);
-      }}
-    >
-      <button
-        type="button"
-        title={accessibleTooltip}
-        aria-label={accessibleTooltip}
-        data-tauri-drag-region="false"
-        onClick={() => {
-          if (sortable.consumeClick()) return;
-          onSelect(tab.id);
-        }}
-        onDoubleClick={() => {
-          if (tab.previewFileId) onPinFile?.(tab.previewFileId);
-        }}
-        className={`relative flex h-7.5 min-w-0 flex-1 cursor-default items-center gap-1.5 self-center rounded-md px-2 text-left ${
-          closable ? (isPhoneMode() ? "pr-9" : "pr-7") : "pr-2.5"
-        } ${
-          active
-            ? "bg-selection text-content"
-            : "text-content/50 hover:bg-content/5 hover:text-content"
-        }`}
-      >
-        {game ? (
-          <Gamepad
-            data-tab-game={game.id}
-            aria-hidden
-            className={`size-3.5 shrink-0 ${
-              active ? "text-content" : "text-content/55"
-            }`}
-            strokeWidth={1.75}
-          />
-        ) : null}
-        {/* Another pane's turn still shows beside the game: it is news. */}
-        {game && !tab.busyHarnesses.length && !tab.doneHarnesses?.length ? null : tab.harnesses.length > 0 ? (
-          <TabHarnesses
-            harnesses={tab.harnesses}
-            busyHarnesses={tab.busyHarnesses}
-            doneHarnesses={tab.doneHarnesses ?? []}
-            dimmed={!active}
-          />
-        ) : tab.terminal || !fileIcon ? (
-          <Terminal
-            className={`size-3.5 shrink-0 ${
-              active ? "text-content" : "text-content/55"
-            }`}
-            strokeWidth={1.75}
-          />
-        ) : (
-          <span className={!active ? "opacity-55" : undefined}>
-            <FileTypeIcon name={fileIcon} isDir={false} size={14} />
-          </span>
-        )}
-        {/* Keep two-line tabs compact while leaving room for descenders. */}
-        <span className="flex min-w-0 flex-1 flex-col justify-center">
-          <span className="flex min-w-0 items-center gap-1">
-            <span
-              className={`min-w-0 truncate leading-tight ${tab.previewFileId ? "italic" : ""} ${
-                meta
-                  ? "text-[13px] @min-[11rem]:text-[10px] @min-[11rem]:font-medium"
-                  : "text-[13px]"
-              }`}
-            >
-              {headline}
-            </span>
-            {tab.dirty ? (
-              <span
-                className="size-1.5 shrink-0 rounded-full bg-content/70"
-                title="Unsaved changes"
-                aria-label="Unsaved changes"
-              />
-            ) : null}
-          </span>
-          {meta ? (
-            <span className="hidden min-w-0 truncate text-[10px] leading-tight text-content/45 @min-[11rem]:block">
-              {meta}
-            </span>
-          ) : null}
-        </span>
-      </button>
-      {closable ? (
-        <button
-          type="button"
-          title="Close Tab"
-          aria-label={`Close ${headline}`}
-          data-no-drag
-          data-tauri-drag-region="false"
-          onPointerDown={(event) => event.stopPropagation()}
-          onClick={(e) => {
-            e.stopPropagation();
-            onClose(tab.id);
-          }}
-          // A phone has no hover to reveal it: there it always shows, and is
-          // big enough for a finger.
-          className={`absolute right-1 top-1/2 grid -translate-y-1/2 place-items-center rounded text-content/50 hover:bg-content/10 hover:text-content ${
-            isPhoneMode() ? "size-7 opacity-100" : "size-5 opacity-0 group-hover:opacity-100"
-          }`}
-        >
-          <X className={isPhoneMode() ? "size-4" : "size-3"} strokeWidth={1.75} />
-        </button>
-      ) : null}
-    </div>
-  );
-}
-
-function TabStripChevron({
-  side,
-  onClick,
-}: {
-  side: "left" | "right";
-  onClick: () => void;
-}) {
-  const label = side === "left" ? "Scroll tabs left" : "Scroll tabs right";
-  const Icon = side === "left" ? ChevronLeft : ChevronRight;
-  return (
-    <button
-      type="button"
-      title={label}
-      aria-label={label}
-      data-tauri-drag-region="false"
-      onPointerDown={(event) => event.stopPropagation()}
-      onClick={onClick}
-      className={`absolute top-1/2 z-40 grid size-6.5 -translate-y-1/2 place-items-center rounded-md bg-content/10 backdrop-blur-xl text-content/70 hover:bg-content/15 hover:text-content ${
-        side === "left" ? "left-1" : "right-1"
-      }`}
-    >
-      <Icon className="size-3.5" strokeWidth={1.75} />
-    </button>
-  );
-}
-
-export function IconButton({
-  label,
-  active,
-  accent,
-  disabled,
-  onClick,
-  onOpenContextMenu,
-  children,
-}: {
-  label: string;
-  active?: boolean;
-  accent?: boolean;
-  disabled?: boolean;
-  onClick?: () => void;
-  onOpenContextMenu?: (x: number, y: number) => void;
-  children: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      title={label}
-      aria-label={label}
-      aria-pressed={active || accent}
-      aria-disabled={disabled}
-      data-tauri-drag-region="false"
-      onClick={() => {
-        if (disabled) return;
-        onClick?.();
-      }}
-      onContextMenu={
-        onOpenContextMenu
-          ? (event) => {
-              event.preventDefault();
-              event.stopPropagation();
-              if (disabled) return;
-              event.currentTarget.focus();
-              onOpenContextMenu(event.clientX, event.clientY);
-            }
-          : undefined
-      }
-      onKeyDown={
-        onOpenContextMenu
-          ? (event) => {
-              if (
-                event.key !== "ContextMenu" &&
-                !(event.shiftKey && event.key === "F10")
-              )
-                return;
-              event.preventDefault();
-              event.stopPropagation();
-              if (disabled) return;
-              event.currentTarget.focus();
-              const rect = event.currentTarget.getBoundingClientRect();
-              onOpenContextMenu(rect.left, rect.bottom);
-            }
-          : undefined
-      }
-      className={`grid size-6.5 place-items-center rounded-md ${
-        disabled
-          ? "text-content/25"
-          : accent
-            ? "text-accent hover:bg-content/10"
-            : active
-              ? "text-content hover:bg-content/10"
-              : "text-content/50 hover:bg-content/10 hover:text-content"
-      }`}
-    >
-      {children}
-    </button>
-  );
+        const over = paneDropFromPoint(event.clientX, event.clientY);
+        setExternalPaneDrop({ fromId: tabId, overId: over?.id ?? null, edge: over?.edge ?? "left" });
+        return over != null;
+      },
+      onDrop: (tabId, event) => {
+        if (tabId === activeId) return false;
+        const over = paneDropFromPoint(event.clientX, event.clientY);
+        if (!over) return false;
+        onPlaceOnPane(tabId, over.id, over.edge);
+        return true;
+      },
+      onEnd: () => setExternalPaneDrop(null),
+    };
+  }, [activeId, onPlaceOnPane]);
 }
 
 /**
- * The workspace's buttons: Notes, Browser, Agent Terminal, Go to File and New
- * session, the same set wherever they show (the owner, 2026-10-24: "the menu
- * should be the same when I minimise the workspace, it only shows 2"). Used by
- * the Workspace header while the rail shows (`Sidebar.tsx`) and by this title
- * bar while it is collapsed (`TitleBar` trailingControls). A button whose
- * handler is missing is left out.
+ * The strip's scrolling: which edges have more tabs to show, the arrows that
+ * scroll toward them, a vertical wheel scrolling sideways, and the active tab
+ * brought into view (not while a tab is dragged).
  */
-export function WorkspaceTitleActions({
-  onOpenNotes,
-  notesActive = false,
-  onOpenBrowser,
-  onNewAgentTerminal,
-  onSearch,
-  onNew,
-}: {
-  onOpenNotes?: () => void;
-  notesActive?: boolean;
-  onOpenBrowser?: () => void;
-  onNewAgentTerminal?: () => void;
-  onSearch?: () => void;
-  onNew?: () => void;
-}) {
-  if (!onOpenNotes && !onOpenBrowser && !onNewAgentTerminal && !onSearch && !onNew) return null;
-  return (
-    <div className="flex shrink-0 items-center gap-0.5" data-tauri-drag-region="false">
-      {onOpenNotes ? (
-        <IconButton label="Notes" active={notesActive} onClick={onOpenNotes}>
-          <FileIcon className="size-3.5" strokeWidth={1.75} />
-        </IconButton>
-      ) : null}
-      {onOpenBrowser ? (
-        <IconButton label="Open Browser" onClick={onOpenBrowser}>
-          <AppWindow className="size-3.5" strokeWidth={1.75} />
-        </IconButton>
-      ) : null}
-      {onNewAgentTerminal ? (
-        <IconButton label="New Agent Terminal" onClick={onNewAgentTerminal}>
-          <Terminal className="size-3.5" strokeWidth={1.75} />
-        </IconButton>
-      ) : null}
-      {onSearch ? (
-        <IconButton label={`Go to File (${MOD}P)`} onClick={onSearch}>
-          <Search className="size-3.5" strokeWidth={1.75} />
-        </IconButton>
-      ) : null}
-      {onNew ? (
-        <IconButton label={`New session (${MOD}T)`} onClick={onNew}>
-          <Plus className="size-3.5" strokeWidth={1.75} />
-        </IconButton>
-      ) : null}
-    </div>
+function useTabStrip(activeId: string, tabs: Tab[], draggingId: string | null) {
+  const lockOverscroll = useLockOverscroll<HTMLDivElement>();
+  const stripRef = useRef<HTMLDivElement | null>(null);
+  const activeTabRef = useRef<HTMLDivElement | null>(null);
+  const [overflow, setOverflow] = useState({ left: false, right: false });
+  const setStripRef = useCallback(
+    (el: HTMLDivElement | null) => {
+      stripRef.current = el;
+      lockOverscroll(el);
+    },
+    [lockOverscroll],
   );
+  const syncOverflow = useCallback(() => {
+    const el = stripRef.current;
+    const next = el ? tabStripOverflow(el.scrollLeft, el.clientWidth, el.scrollWidth) : { left: false, right: false };
+    setOverflow((prev) => (prev.left === next.left && prev.right === next.right ? prev : next));
+  }, []);
+  const scrollBy = useCallback((direction: -1 | 1) => {
+    const el = stripRef.current;
+    if (!el) return;
+    const amount = Math.max(el.clientWidth * 0.6, 112);
+    el.scrollBy({ left: direction * amount, behavior: "smooth" });
+  }, []);
+  const onWheel = useCallback((event: ReactWheelEvent<HTMLDivElement>) => {
+    const el = stripRef.current;
+    if (!el || el.scrollWidth <= el.clientWidth) return;
+    if (event.deltaX === 0 && event.deltaY !== 0) el.scrollLeft += event.deltaY;
+  }, []);
+
+  useEffect(() => {
+    if (draggingId) return;
+    activeTabRef.current?.scrollIntoView({ inline: "nearest", block: "nearest" });
+  }, [activeId, draggingId]);
+
+  useLayoutEffect(() => {
+    const el = stripRef.current;
+    if (!el) return;
+    syncOverflow();
+    el.addEventListener("scroll", syncOverflow, { passive: true });
+    const ro = new ResizeObserver(syncOverflow);
+    ro.observe(el);
+    return () => {
+      el.removeEventListener("scroll", syncOverflow);
+      ro.disconnect();
+    };
+  }, [syncOverflow]);
+
+  useLayoutEffect(() => {
+    syncOverflow();
+  }, [activeId, syncOverflow, tabs]);
+
+  return { setStripRef, activeTabRef, overflow, scrollBy, onWheel };
 }
 
-export function DevModeLabel() {
-  if (!import.meta.env.DEV) return null;
-  return (
-    <span
-      title="Development build"
-      className="mr-1 min-w-0 truncate rounded-md bg-skill/15 px-1.5 py-0.5 text-[10px] font-medium tracking-wide text-skill"
-    >
-      Development
-    </span>
-  );
+/** The window's and the document's title follow the active tab and the project. */
+function useWindowTitle(tabs: Tab[], activeId: string, cwd: string): string {
+  const activeTab = useMemo(() => tabs.find((t) => t.id === activeId), [activeId, tabs]);
+  const title = useMemo(() => windowTitle(activeTab, cwd), [activeTab, cwd]);
+  useEffect(() => {
+    document.title = title;
+    try {
+      void getCurrentWindow().setTitle(title);
+    } catch {}
+  }, [title]);
+  return title;
 }
 
-/** Flex spacer that keeps the Development badge next to the visit arrows. */
-export function DevModeSlot() {
-  return (
-    <div className="flex min-w-0 flex-1 items-center justify-end">
-      <DevModeLabel />
-    </div>
-  );
-}
-
-export function TabVisitNav({
-  canGoBack = false,
-  canGoForward = false,
-  onGoBack,
-  onGoForward,
-  onTogglePanel,
-  panelActive = false,
-  panelLabel = "Toggle Projects",
-}: {
-  canGoBack?: boolean;
-  canGoForward?: boolean;
-  onGoBack?: () => void;
-  onGoForward?: () => void;
-  onTogglePanel?: () => void;
-  panelActive?: boolean;
-  panelLabel?: string;
-}) {
-  return (
-    <div className="flex shrink-0 items-center">
-      <IconButton
-        label={`Back (${MOD}[)`}
-        disabled={!canGoBack}
-        onClick={onGoBack}
-      >
-        <ChevronLeft className="size-3.5" strokeWidth={1.75} />
-      </IconButton>
-      <IconButton
-        label={`Forward (${MOD}])`}
-        disabled={!canGoForward}
-        onClick={onGoForward}
-      >
-        <ChevronRight className="size-3.5" strokeWidth={1.75} />
-      </IconButton>
-      {onTogglePanel ? (
-        <IconButton
-          label={panelLabel}
-          active={panelActive}
-          onClick={onTogglePanel}
-        >
-          <PanelLeft className="size-3.5" strokeWidth={1.75} />
-        </IconButton>
-      ) : null}
-    </div>
-  );
-}
-
-/**
- * Back + rail toggle for overlay surfaces when the project rail is closed.
- * On a phone neither: the footer menu goes between pages, and the page's own
- * list slides in from the menu button here instead (`app/mobile/phoneSplit.tsx`).
- */
-export function OverlayNav({
-  onBack,
-  onToggleSidebar,
-}: {
-  onBack?: () => void;
-  onToggleSidebar?: () => void;
-}) {
-  const openPhoneList = usePhoneListOpener();
-  if (isPhoneMode()) {
-    return openPhoneList ? (
-      <div className="flex shrink-0 items-center px-1.5">
-        <IconButton label="Menu" onClick={openPhoneList}>
-          <Menu className="size-4" strokeWidth={1.75} />
-        </IconButton>
-      </div>
-    ) : null;
-  }
-  if (!onBack && !onToggleSidebar) return null;
-  return (
-    <div className="flex shrink-0 items-center px-1.5">
-      {onBack ? (
-        <IconButton label={`Back (${MOD}[)`} onClick={onBack}>
-          <ChevronLeft className="size-3.5" strokeWidth={1.75} />
-        </IconButton>
-      ) : null}
-      {onToggleSidebar ? (
-        <IconButton
-          label={`Toggle Sidebar (${MOD}B)`}
-          onClick={onToggleSidebar}
-        >
-          <PanelLeft className="size-3.5" strokeWidth={1.75} />
-        </IconButton>
-      ) : null}
-    </div>
-  );
-}
-
-function TitleBarComponent({
+/** Right-click on a tab: close it or its neighbours, or archive or delete its conversations. */
+function TitleTabMenu({
   tabs,
-  activeId,
-  cwd,
-  projectRailOpen = true,
-  sessionSidebarOpen = true,
-  compactRail = false,
-  canGoBack = false,
-  canGoForward = false,
-  onGoBack,
-  onGoForward,
-  onToggleSidebar,
-  onToggleSessionSidebar,
-  onSelect,
-  onNew,
-  onNewTerminal,
-  onOpenSettings,
-  onOpenInbox,
-  onOpenNotes,
-  notesActive = false,
-  onOpenBrowser,
-  onNewAgentTerminal,
+  menu,
+  onDismiss,
   onClose,
   onCloseMany,
   onCloseAll,
   onArchiveTab,
   onDeleteTab,
-  onReorder,
-  onPlaceOnPane,
-  onGoToFile,
-  onPinFile,
-  recents = [],
-  onSelectProject,
-}: Props) {
-  const tabIds = tabs.map((tab) => tab.id);
-  const { displayed, tabNodeRef, finishMotion } = useTabCloseMotion(tabs);
-  const externalTabDrop = useMemo<ReorderExternalDrop<string> | undefined>(
-    () =>
-      onPlaceOnPane
-        ? {
-            onMove: (tabId, event) => {
-              if (tabId === activeId) {
-                setExternalPaneDrop(null);
-                return false;
-              }
-              const over = paneDropFromPoint(event.clientX, event.clientY);
-              setExternalPaneDrop({
-                fromId: tabId,
-                overId: over?.id ?? null,
-                edge: over?.edge ?? "left",
-              });
-              return over != null;
-            },
-            onDrop: (tabId, event) => {
-              if (tabId === activeId) return false;
-              const over = paneDropFromPoint(event.clientX, event.clientY);
-              if (!over) return false;
-              onPlaceOnPane(tabId, over.id, over.edge);
-              return true;
-            },
-            onEnd: () => setExternalPaneDrop(null),
-          }
-        : undefined,
-    [activeId, onPlaceOnPane],
-  );
-  const sortable = useAnimatedReorder(tabIds, onReorder, "x", externalTabDrop);
-  const paneToTabDrop = useExternalTitleTabDrop();
-  const lockOverscroll = useLockOverscroll<HTMLDivElement>();
-  const tabStripRef = useRef<HTMLDivElement | null>(null);
-  const setTabStripRef = useCallback(
-    (el: HTMLDivElement | null) => {
-      tabStripRef.current = el;
-      lockOverscroll(el);
-    },
-    [lockOverscroll],
-  );
-  const [tabOverflow, setTabOverflow] = useState({ left: false, right: false });
-  const [tabMenu, setTabMenu] = useState<{
-    tabId: string;
-    x: number;
-    y: number;
-  } | null>(null);
-  const syncTabOverflow = useCallback(() => {
-    const el = tabStripRef.current;
-    const next = el
-      ? tabStripOverflow(el.scrollLeft, el.clientWidth, el.scrollWidth)
-      : { left: false, right: false };
-    setTabOverflow((prev) =>
-      prev.left === next.left && prev.right === next.right ? prev : next,
-    );
-  }, []);
-  const scrollTabsBy = useCallback((direction: -1 | 1) => {
-    const el = tabStripRef.current;
-    if (!el) return;
-    const amount = Math.max(el.clientWidth * 0.6, 112);
-    el.scrollBy({ left: direction * amount, behavior: "smooth" });
-  }, []);
-  const activeTabRef = useRef<HTMLDivElement | null>(null);
-  // Not on a phone: a finger swiping the strip began a tab drag, which fought
-  // the scroll and swallowed the tap.
-  const canDrag = tabs.length > 1 && !isPhoneMode();
-  // Tabs of more than one project share the bar: each names its own.
-  const manyProjects = new Set(tabs.map((tab) => tab.project.trim())).size > 1;
-
-  useEffect(() => {
-    if (sortable.draggingId) return;
-    activeTabRef.current?.scrollIntoView({
-      inline: "nearest",
-      block: "nearest",
-    });
-  }, [activeId, sortable.draggingId]);
-
-  useLayoutEffect(() => {
-    const el = tabStripRef.current;
-    if (!el) return;
-    syncTabOverflow();
-    el.addEventListener("scroll", syncTabOverflow, { passive: true });
-    const ro = new ResizeObserver(syncTabOverflow);
-    ro.observe(el);
-    return () => {
-      el.removeEventListener("scroll", syncTabOverflow);
-      ro.disconnect();
-    };
-  }, [syncTabOverflow]);
-
-  useLayoutEffect(() => {
-    syncTabOverflow();
-  }, [activeId, syncTabOverflow, tabs]);
-
-  const activeTab = useMemo(
-    () => tabs.find((t) => t.id === activeId),
-    [activeId, tabs],
-  );
-  const systemTitle = useMemo(() => {
-    const activeName = activeTab
-      ? activeTab.files[0]
-        ? basename(activeTab.files[0])
-        : activeTab.project
-      : "";
-    const project = cwd ? basename(cwd) : "";
-    if (activeName && project && activeName !== project) {
-      return `${activeName} — ${project} — Watchman`;
-    }
-    if (project) {
-      return `${project} — Watchman`;
-    }
-    return "Watchman";
-  }, [activeTab, cwd]);
-
-  useEffect(() => {
-    document.title = systemTitle;
-    try {
-      void getCurrentWindow().setTitle(systemTitle);
-    } catch {}
-  }, [systemTitle]);
-
-  const contextTab = tabMenu
-    ? tabs.find((tab) => tab.id === tabMenu.tabId)
-    : undefined;
-  const contextCloseIds = contextTab
-    ? {
-        others: titleTabContextCloseIds(tabs, contextTab.id, "others"),
-        right: titleTabContextCloseIds(tabs, contextTab.id, "right"),
-        left: titleTabContextCloseIds(tabs, contextTab.id, "left"),
-      }
-    : null;
-  const contextMenuItems: ExplorerMenuItem[] = contextTab
-    ? [
-        {
-          kind: "item",
-          id: "close",
-          label: "Close Tab",
-          shortcut: `${MOD}W`,
-          disabled: !titleTabClosable(contextTab, tabs.length),
-        },
-        { kind: "sep" },
-        {
-          kind: "item",
-          id: "others",
-          label: "Close Other Tabs",
-          disabled: contextCloseIds?.others.length === 0,
-        },
-        {
-          kind: "item",
-          id: "right",
-          label: "Close Tabs to the Right",
-          disabled: contextCloseIds?.right.length === 0,
-        },
-        {
-          kind: "item",
-          id: "left",
-          label: "Close Tabs to the Left",
-          disabled: contextCloseIds?.left.length === 0,
-        },
-        ...(onCloseAll
-          ? [
-              {
-                kind: "item" as const,
-                id: "all",
-                label: "Close All Tabs",
-                shortcut: `${MOD}${SHIFT}W`,
-                disabled: !titleTabsCanCloseAll(tabs),
-              },
-            ]
-          : []),
-        ...(contextTab.sessionCount > 0 && (onArchiveTab || onDeleteTab)
-          ? [
-              { kind: "sep" as const },
-              ...(onArchiveTab
-                ? [
-                    {
-                      kind: "item" as const,
-                      id: "archive",
-                      label: "Archive",
-                      description:
-                        contextTab.sessionCount > 1
-                          ? `All ${contextTab.sessionCount} conversations in this tab`
-                          : undefined,
-                    },
-                  ]
-                : []),
-              ...(onDeleteTab
-                ? [
-                    {
-                      kind: "item" as const,
-                      id: "delete",
-                      label: "Delete",
-                      description:
-                        contextTab.sessionCount > 1
-                          ? `Permanently delete all ${contextTab.sessionCount} conversations in this tab`
-                          : undefined,
-                      danger: true,
-                    },
-                  ]
-                : []),
-            ]
-          : []),
-      ]
-    : [];
-
-  const onPickTabMenu = (id: string) => {
-    if (!contextTab || !contextCloseIds) return;
-    setTabMenu(null);
-    if (id === "close") {
-      onClose(contextTab.id);
-      return;
-    }
-    if (id === "archive") {
-      onArchiveTab?.(contextTab.id);
-      return;
-    }
-    if (id === "delete") {
-      onDeleteTab?.(contextTab.id);
-      return;
-    }
-    if (id === "all") {
-      onCloseAll?.(tabIds);
-      return;
-    }
-    if (id === "others" || id === "right" || id === "left") {
-      onCloseMany(contextCloseIds[id], contextTab.id);
+}: Pick<Props, "tabs" | "onClose" | "onCloseMany" | "onCloseAll" | "onArchiveTab" | "onDeleteTab"> & {
+  menu: TabMenuAt;
+  onDismiss: () => void;
+}) {
+  const tab = tabs.find((t) => t.id === menu.tabId);
+  if (!tab) return null;
+  const pick = (id: string) => {
+    onDismiss();
+    if (id === "close") onClose(tab.id);
+    else if (id === "archive") onArchiveTab?.(tab.id);
+    else if (id === "delete") onDeleteTab?.(tab.id);
+    else if (id === "all") onCloseAll?.(tabs.map((t) => t.id));
+    else if (id === "others" || id === "right" || id === "left") {
+      onCloseMany(titleTabContextCloseIds(tabs, tab.id, id), tab.id);
     }
   };
-
-  const railClosed = !projectRailOpen;
-  // A phone has no window buttons to make room for, and its footer menu
-  // (`app/mobile/PhoneFooter.tsx`) opens the projects and sessions, so the
-  // desktop's spacer and sidebar toggles stay out of its title bar.
-  const phone = isPhoneMode();
-  const showCurrentProject = looksLikeProject(cwd);
-  // Until a project is picked, the rail and the sidebar hide, so nothing
-  // project-scoped is actionable and the window controls need room.
-  const projectless = !showCurrentProject;
-  // An open project is labeled in the sidebar, above Sessions / Explorer /
-  // Changes. Without a project that sidebar is gone, so the picker stays here.
-  // A phone picks its project from the footer's Projects and starts a
-  // session with +, so its bar has no project picker.
-  const showProjectButton =
-    railClosed && Boolean(onSelectProject) && !showCurrentProject && !phone;
-  const showTrailingActions =
-    (projectless &&
-      railClosed &&
-      Boolean(onOpenInbox || onOpenNotes || onOpenSettings)) ||
-    (railClosed && !projectless);
-  const trailingControls =
-    showTrailingActions || !IS_MAC ? (
-      <div className="flex h-full shrink-0 items-stretch">
-        {showTrailingActions ? (
-          <div className="flex items-center gap-0.5 px-2">
-            {projectless && railClosed && onOpenInbox ? (
-              <IconButton label="Inbox" onClick={onOpenInbox}>
-                <Inbox className="size-3.5" strokeWidth={1.75} />
-              </IconButton>
-            ) : null}
-            {projectless && railClosed && onOpenNotes ? (
-              <IconButton label="Notes" onClick={onOpenNotes}>
-                <StickyNote className="size-3.5" strokeWidth={1.75} />
-              </IconButton>
-            ) : null}
-            {railClosed && !projectless ? (
-              <WorkspaceTitleActions
-                onOpenNotes={onOpenNotes}
-                notesActive={notesActive}
-                onOpenBrowser={onOpenBrowser}
-                onNewAgentTerminal={onNewAgentTerminal}
-                onSearch={onGoToFile}
-                onNew={onNew}
-              />
-            ) : null}
-            {!projectRailOpen && !showCurrentProject && onOpenSettings ? (
-              <IconButton label={`Settings (${MOD},)`} onClick={onOpenSettings}>
-                <Settings className="size-3.5" strokeWidth={1.75} />
-              </IconButton>
-            ) : null}
-          </div>
-        ) : null}
-        {!IS_MAC ? <WindowControls /> : null}
-      </div>
-    ) : null;
-
-  // "deep" drags from anywhere in the subtree. The bare attribute only drags
-  // on a direct hit, which left every label and spacer dead. Tauri still
-  // exempts buttons, links and inputs on its own.
   return (
-    <header
-      className={`flex h-10 shrink-0 select-none items-stretch border-b border-stroke${
-        compactRail ? " body-glass" : ""
-      }`}
-      data-tauri-drag-region="deep"
-    >
+    <ExplorerMenu
+      x={menu.x}
+      y={menu.y}
+      width={244}
+      items={titleTabMenuItems(tabs, tab, {
+        closeAll: Boolean(onCloseAll),
+        archive: Boolean(onArchiveTab),
+        delete: Boolean(onDeleteTab),
+      })}
+      ariaLabel={`Tab actions for ${tabCopy(tab).headline}`}
+      onPick={pick}
+      onClose={onDismiss}
+    />
+  );
+}
+
+/** Where the title bar stands: no project, the rails folded, a phone. */
+type BarState = { phone: boolean; railClosed: boolean; projectless: boolean };
+
+/**
+ * Left of the tabs: the phone's menu, the folded rail's visit arrows, the
+ * sidebar toggles the rails would show, and the project picker without a project.
+ */
+function TitleBarLeading({
+  state,
+  compactRail,
+  sessionSidebarOpen,
+  showProjectButton,
+  ...props
+}: Pick<
+  Props,
+  | "canGoBack"
+  | "canGoForward"
+  | "onGoBack"
+  | "onGoForward"
+  | "onToggleSidebar"
+  | "onToggleSessionSidebar"
+  | "cwd"
+  | "recents"
+  | "onSelectProject"
+  | "onNewTerminal"
+> & { state: BarState; compactRail: boolean; sessionSidebarOpen: boolean; showProjectButton: boolean }) {
+  const { phone, railClosed, projectless } = state;
+  return (
+    <>
       {/* A phone's menu button for the session sidebar (`App.tsx` opens it). */}
       {phone ? <OverlayNav /> : null}
       {compactRail ? (
-        <div
-          data-compact-title-nav
-          className="flex shrink-0 items-center pl-[70px]"
-        >
+        <div data-compact-title-nav className="flex shrink-0 items-center pl-[70px]">
           <TabVisitNav
-            canGoBack={canGoBack}
-            canGoForward={canGoForward}
-            onGoBack={onGoBack}
-            onGoForward={onGoForward}
+            canGoBack={props.canGoBack}
+            canGoForward={props.canGoForward}
+            onGoBack={props.onGoBack}
+            onGoForward={props.onGoForward}
           />
         </div>
       ) : null}
@@ -1086,145 +307,227 @@ function TitleBarComponent({
         <>
           <div className="w-[78px] shrink-0" />
           <div className="flex shrink-0 items-center px-1.5">
-            <IconButton
-              label={`Toggle Sidebar (${MOD}B)`}
-              onClick={onToggleSidebar}
-            >
+            <IconButton label={`Toggle Sidebar (${MOD}B)`} onClick={props.onToggleSidebar}>
               <PanelLeft className="size-3.5" strokeWidth={1.75} />
             </IconButton>
           </div>
         </>
       ) : null}
-      {!sessionSidebarOpen && !projectless && onToggleSessionSidebar && !phone ? (
+      {!sessionSidebarOpen && !projectless && props.onToggleSessionSidebar && !phone ? (
         <div className="flex shrink-0 items-center px-1.5">
-          {IS_MAC && railClosed && !compactRail ? (
-            <div className="w-[70px] shrink-0" />
-          ) : null}
+          {IS_MAC && railClosed && !compactRail ? <div className="w-[70px] shrink-0" /> : null}
           <IconButton
             label={`Toggle Session Sidebar (${MOD}${SHIFT}B)`}
-            onClick={onToggleSessionSidebar}
+            onClick={props.onToggleSessionSidebar}
           >
             <DashboardSquare className="size-3.5" strokeWidth={1.75} />
           </IconButton>
         </div>
       ) : null}
-      {showProjectButton && onSelectProject ? (
+      {showProjectButton && props.onSelectProject ? (
         <CwdPicker
-          cwd={cwd}
-          recents={recents}
+          cwd={props.cwd}
+          recents={props.recents ?? []}
           placement="below"
-          onCwdChange={onSelectProject}
-          onNewTerminal={onNewTerminal}
+          onCwdChange={props.onSelectProject}
+          onNewTerminal={props.onNewTerminal}
           buttonClassName="flex h-full min-w-0 max-w-64 shrink items-center gap-2 px-6 text-left text-sm font-medium leading-tight"
         >
           <span className="min-w-0 truncate text-content/50">No project</span>
         </CwdPicker>
       ) : null}
+    </>
+  );
+}
 
-      <div
-        className={`flex min-w-0 flex-1 items-stretch${
-          showProjectButton ? " border-l border-stroke" : ""
-        }`}
-      >
-        <div
-          className="relative h-full min-w-0 flex-1 overflow-hidden"
-          onWheel={(event) => {
-            const el = tabStripRef.current;
-            if (!el || el.scrollWidth <= el.clientWidth) return;
-            if (event.deltaX === 0 && event.deltaY !== 0) {
-              el.scrollLeft += event.deltaY;
-            }
-          }}
-        >
-          {/* A phone swipes the strip; the arrows only covered the next tab. */}
-          {tabOverflow.left && !phone ? (
-            <TabStripChevron side="left" onClick={() => scrollTabsBy(-1)} />
+/**
+ * Right of the tabs while the rail is folded: the workspace's buttons with a
+ * project; Inbox, Notes and Settings without one. Then the window's own
+ * buttons, except on a Mac, whose traffic lights sit on the left.
+ */
+function TitleBarTrailing({
+  state,
+  ...props
+}: Pick<
+  Props,
+  | "onOpenInbox"
+  | "onOpenNotes"
+  | "notesActive"
+  | "onOpenSettings"
+  | "onOpenBrowser"
+  | "onNewAgentTerminal"
+  | "onGoToFile"
+  | "onNew"
+> & { state: BarState }) {
+  const { railClosed, projectless } = state;
+  const bare = projectless && railClosed;
+  const show = (bare && Boolean(props.onOpenInbox || props.onOpenNotes || props.onOpenSettings)) || (railClosed && !projectless);
+  if (!show && IS_MAC) return null;
+  return (
+    <div className="flex h-full shrink-0 items-stretch">
+      {show ? (
+        <div className="flex items-center gap-0.5 px-2">
+          {bare && props.onOpenInbox ? (
+            <IconButton label="Inbox" onClick={props.onOpenInbox}>
+              <Inbox className="size-3.5" strokeWidth={1.75} />
+            </IconButton>
           ) : null}
-          {tabOverflow.right && !phone ? (
-            <TabStripChevron side="right" onClick={() => scrollTabsBy(1)} />
+          {bare && props.onOpenNotes ? (
+            <IconButton label="Notes" onClick={props.onOpenNotes}>
+              <StickyNote className="size-3.5" strokeWidth={1.75} />
+            </IconButton>
           ) : null}
-          <div
-            ref={setTabStripRef}
-            data-title-tab-strip
-            className="scrollbar-none flex h-full min-w-0 cursor-default items-center gap-0.5 overflow-x-auto overflow-y-hidden overscroll-none pl-1.5 pr-2.5"
-          >
-            {displayed.map((entry) => {
-              const tab = entry.item;
-              const shell = (
-                <div
-                  ref={entry.closing ? undefined : tabNodeRef(tab.id)}
-                  className={
-                    entry.closing || entry.opening
-                      ? "relative flex h-full w-full min-w-0 overflow-hidden items-center"
-                      : phone
-                        ? // One tab fills the bar, two share it, more are a swipe away.
-                          "relative flex h-full min-w-[calc(50%-2px)] flex-1 cursor-default items-center"
-                        : "relative flex h-full w-56 min-w-28 shrink cursor-default items-center"
-                  }
-                  data-title-tab-id={entry.closing ? undefined : tab.id}
-                  data-tab-slot-id={entry.closing ? undefined : tab.id}
-                  data-tauri-drag-region="false"
-                >
-                  {!entry.closing && paneToTabDrop?.targetTabId === tab.id ? (
-                    <span
-                      data-pane-tab-drop-hint
-                      className={`pointer-events-none absolute inset-y-1 z-50 w-0.5 rounded-full bg-accent shadow-[0_0_8px_var(--color-accent)] ${
-                        paneToTabDrop.position === "before"
-                          ? "left-0"
-                          : "right-0"
-                      }`}
-                    />
-                  ) : null}
-                  <TitleTabItem
-                    tab={tab}
-                    active={!entry.closing && tab.id === activeId}
-                    showProject={manyProjects}
-                    closable={
-                      !entry.closing && titleTabClosable(tab, tabs.length)
-                    }
-                    canDrag={!entry.closing && canDrag}
-                    sortable={sortable}
-                    onSelect={onSelect}
-                    onClose={onClose}
-                    onPinFile={onPinFile}
-                    onContextMenu={(tabId, event) =>
-                      setTabMenu({
-                        tabId,
-                        x: event.clientX,
-                        y: event.clientY,
-                      })
-                    }
-                    itemRef={
-                      !entry.closing && tab.id === activeId
-                        ? (el) => {
-                            activeTabRef.current = el;
-                          }
-                        : undefined
-                    }
-                  />
-                </div>
-              );
-              if (entry.closing || entry.opening) {
-                return (
-                  <TabWidthMotion
-                    key={tab.id}
-                    phase={entry.closing ? "closing" : "opening"}
-                    width={entry.width}
-                    onFinish={() => finishMotion(tab.id)}
-                  >
-                    {shell}
-                  </TabWidthMotion>
-                );
-              }
-              return (
-                <div key={tab.id} className="contents">
-                  {shell}
-                </div>
-              );
-            })}
-          </div>
+          {railClosed && !projectless ? (
+            <WorkspaceTitleActions
+              onOpenNotes={props.onOpenNotes}
+              notesActive={props.notesActive}
+              onOpenBrowser={props.onOpenBrowser}
+              onNewAgentTerminal={props.onNewAgentTerminal}
+              onSearch={props.onGoToFile}
+              onNew={props.onNew}
+            />
+          ) : null}
+          {bare && props.onOpenSettings ? (
+            <IconButton label={`Settings (${MOD},)`} onClick={props.onOpenSettings}>
+              <Settings className="size-3.5" strokeWidth={1.75} />
+            </IconButton>
+          ) : null}
         </div>
+      ) : null}
+      {!IS_MAC ? <WindowControls /> : null}
+    </div>
+  );
+}
 
+type StripProps = Pick<Props, "tabs" | "activeId" | "onSelect" | "onClose" | "onPinFile" | "onReorder" | "onPlaceOnPane"> & {
+  phone: boolean;
+  onOpenMenu: (menu: TabMenuAt) => void;
+};
+
+function tabSlotClass(moving: boolean, phone: boolean): string {
+  if (moving) return "relative flex h-full w-full min-w-0 overflow-hidden items-center";
+  // One tab fills a phone's bar, two share it, more are a swipe away.
+  if (phone) return "relative flex h-full min-w-[calc(50%-2px)] flex-1 cursor-default items-center";
+  return "relative flex h-full w-56 min-w-28 shrink cursor-default items-center";
+}
+
+/** The scrolling strip of tabs, each sliding in and out as it opens and closes. */
+function TitleTabStrip({ tabs, activeId, phone, onOpenMenu, ...props }: StripProps) {
+  const { displayed, tabNodeRef, finishMotion } = useTabCloseMotion(tabs);
+  const externalTabDrop = usePaneTabDrop(activeId, props.onPlaceOnPane);
+  const sortable = useAnimatedReorder(tabs.map((tab) => tab.id), props.onReorder, "x", externalTabDrop);
+  const paneToTabDrop = useExternalTitleTabDrop();
+  const strip = useTabStrip(activeId, tabs, sortable.draggingId);
+  // Not on a phone: a finger swiping the strip began a tab drag, which fought
+  // the scroll and swallowed the tap.
+  const canDrag = tabs.length > 1 && !phone;
+  // Tabs of more than one project share the bar: each names its own.
+  const manyProjects = new Set(tabs.map((tab) => tab.project.trim())).size > 1;
+  const openMenu = (tabId: string, event: ReactMouseEvent<HTMLDivElement>) =>
+    onOpenMenu({ tabId, x: event.clientX, y: event.clientY });
+
+  return (
+    <div className="relative h-full min-w-0 flex-1 overflow-hidden" onWheel={strip.onWheel}>
+      {/* A phone swipes the strip; the arrows only covered the next tab. */}
+      {strip.overflow.left && !phone ? <TabStripChevron side="left" onClick={() => strip.scrollBy(-1)} /> : null}
+      {strip.overflow.right && !phone ? <TabStripChevron side="right" onClick={() => strip.scrollBy(1)} /> : null}
+      <div
+        ref={strip.setStripRef}
+        data-title-tab-strip
+        className="scrollbar-none flex h-full min-w-0 cursor-default items-center gap-0.5 overflow-x-auto overflow-y-hidden overscroll-none pl-1.5 pr-2.5"
+      >
+        {displayed.map((entry) => {
+          const tab = entry.item;
+          const live = !entry.closing;
+          const isActive = live && tab.id === activeId;
+          const shell = (
+            <div
+              ref={live ? tabNodeRef(tab.id) : undefined}
+              className={tabSlotClass(Boolean(entry.closing || entry.opening), phone)}
+              data-title-tab-id={live ? tab.id : undefined}
+              data-tab-slot-id={live ? tab.id : undefined}
+              data-tauri-drag-region="false"
+            >
+              {live && paneToTabDrop?.targetTabId === tab.id ? (
+                <span
+                  data-pane-tab-drop-hint
+                  className={`pointer-events-none absolute inset-y-1 z-50 w-0.5 rounded-full bg-accent shadow-[0_0_8px_var(--color-accent)] ${
+                    paneToTabDrop.position === "before" ? "left-0" : "right-0"
+                  }`}
+                />
+              ) : null}
+              <TitleTabItem
+                tab={tab}
+                active={isActive}
+                showProject={manyProjects}
+                closable={live && titleTabClosable(tab, tabs.length)}
+                canDrag={live && canDrag}
+                sortable={sortable}
+                onSelect={props.onSelect}
+                onClose={props.onClose}
+                onPinFile={props.onPinFile}
+                onContextMenu={openMenu}
+                itemRef={isActive ? (el) => void (strip.activeTabRef.current = el) : undefined}
+              />
+            </div>
+          );
+          if (entry.closing || entry.opening) {
+            return (
+              <TabWidthMotion
+                key={tab.id}
+                phase={entry.closing ? "closing" : "opening"}
+                width={entry.width}
+                onFinish={() => finishMotion(tab.id)}
+              >
+                {shell}
+              </TabWidthMotion>
+            );
+          }
+          return (
+            <div key={tab.id} className="contents">
+              {shell}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function TitleBarComponent(props: Props) {
+  const { tabs, activeId, cwd, projectRailOpen = true, compactRail = false } = props;
+  const [tabMenu, setTabMenu] = useState<TabMenuAt | null>(null);
+  const systemTitle = useWindowTitle(tabs, activeId, cwd);
+  // A phone has no window buttons to make room for, and its footer menu
+  // (`app/mobile/PhoneFooter.tsx`) opens the projects and sessions, so the
+  // desktop's spacer and sidebar toggles stay out of its title bar.
+  const phone = isPhoneMode();
+  // Until a project is picked, the rail and the sidebar hide, so nothing
+  // project-scoped is actionable and the window controls need room.
+  const state: BarState = { phone, railClosed: !projectRailOpen, projectless: !looksLikeProject(cwd) };
+  // An open project is labeled in the sidebar, above Sessions / Explorer /
+  // Changes. Without a project that sidebar is gone, so the picker stays here.
+  // A phone picks its project from the footer's Projects and starts a
+  // session with +, so its bar has no project picker.
+  const showProjectButton = state.railClosed && Boolean(props.onSelectProject) && state.projectless && !phone;
+
+  // "deep" drags from anywhere in the subtree. The bare attribute only drags
+  // on a direct hit, which left every label and spacer dead. Tauri still
+  // exempts buttons, links and inputs on its own.
+  return (
+    <header
+      className={`flex h-10 shrink-0 select-none items-stretch border-b border-stroke${compactRail ? " body-glass" : ""}`}
+      data-tauri-drag-region="deep"
+    >
+      <TitleBarLeading
+        {...props}
+        state={state}
+        compactRail={compactRail}
+        sessionSidebarOpen={props.sessionSidebarOpen ?? true}
+        showProjectButton={showProjectButton}
+      />
+      <div className={`flex min-w-0 flex-1 items-stretch${showProjectButton ? " border-l border-stroke" : ""}`}>
+        <TitleTabStrip {...props} phone={phone} onOpenMenu={setTabMenu} />
         {/* Not on a phone: its browser is neither, and the window's title
             beside the tab that already names it took half the bar. */}
         {!IS_MAC && !IS_WIN && !phone ? (
@@ -1234,19 +537,9 @@ function TitleBarComponent({
             </span>
           </div>
         ) : null}
-        {trailingControls}
+        <TitleBarTrailing {...props} state={state} />
       </div>
-      {tabMenu && contextTab ? (
-        <ExplorerMenu
-          x={tabMenu.x}
-          y={tabMenu.y}
-          width={244}
-          items={contextMenuItems}
-          ariaLabel={`Tab actions for ${tabCopy(contextTab).headline}`}
-          onPick={onPickTabMenu}
-          onClose={() => setTabMenu(null)}
-        />
-      ) : null}
+      {tabMenu ? <TitleTabMenu {...props} menu={tabMenu} onDismiss={() => setTabMenu(null)} /> : null}
     </header>
   );
 }
