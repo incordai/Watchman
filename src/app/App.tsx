@@ -22,9 +22,6 @@ import {
 import { invoke } from "@tauri-apps/api/core";
 import { orchestrator } from "../features/orchestration/model/orchestrator";
 import {
-  releaseOrchestrationWorker,
-} from "../features/orchestration/model/orchestrationWorkspace";
-import {
   OrchestrationActions,
   OrchestrationWorkers,
   type OrchestrationWorkerDetail,
@@ -73,7 +70,6 @@ import { appLog } from "../shared/appLog";
 import {
   confirmDiscardUnsaved,
   currentWorkspace,
-  filesInWorkspaceTabs,
   modelChangeRunners,
   openSessionIds,
   setsEqual,
@@ -101,6 +97,10 @@ import { useOrchestrationHost } from "./hooks/useOrchestrationHost";
 import { useWorkspaceKeys } from "./hooks/useWorkspaceKeys";
 import { useBtwThreads } from "./hooks/useBtwThreads";
 import { useWorktreeRemoval } from "./hooks/useWorktreeRemoval";
+import {
+  useHistorySessionActions,
+  type LinkedWorkItemPanelState,
+} from "./hooks/useHistorySessionActions";
 import type { Submit } from "./workspaceSubmit";
 import { registerAllAccountFolders } from "../features/providers/model/accountFolders";
 import { OPEN_AGENT_TERMINAL_EVENT } from "../features/terminal/model/openAgentTerminal";
@@ -123,7 +123,6 @@ import {
 import {
   listWorktrees,
   sessionInWorktree,
-  worktreeSessionIds,
   type Worktree,
 } from "../features/source-control/model/worktrees";
 import { UsageFooter } from "./shell/UsageFooter";
@@ -370,7 +369,6 @@ import {
 import { OpenBrowserDialog } from "../features/browser/ui/OpenBrowserDialog";
 import { TerminalAgentDialog } from "../features/terminal/ui/TerminalAgentDialog";
 import type { TerminalAgentChoice } from "../features/workspace/model/layout";
-import { createSessionRemover } from "../features/sessions/model/sessionRemoval";
 import { engineTitleUpdate } from "../features/sessions/model/sessionTitle";
 import {
   engineIdsOf,
@@ -441,9 +439,6 @@ import {
   rebaseProjectSessions,
   replaceInFlightSessions,
   saveWorkspaceSnapshot,
-  setSessionArchived,
-  setSessionLinkedWorkItem,
-  setSessionPinned,
   shouldPersistSession,
   upsertSession,
   type SessionSummary,
@@ -469,7 +464,6 @@ import {
   setWindowFocused,
 } from "../features/notifications/model/notifications";
 import { useInputNotifications } from "../features/notifications/hooks/useInputNotifications";
-import { archiveFocusedSession } from "../features/sessions/model/archiveShortcut";
 import {
   adjacentItemId,
   deferUnhandledEscape,
@@ -569,7 +563,6 @@ import {
 } from "../features/settings/model/settings";
 
 import {
-  mergeHistorySummary,
   mergeProjectHistorySummary,
   replaceProjectHistory,
   historyWithLiveSessions,
@@ -653,11 +646,6 @@ const AutomationsView = lazySurface(
   { suspense: false },
 );
 
-type LinkedWorkItemPanelState = {
-  item: LinkedWorkItem;
-  sessionId: string;
-  cwd: string;
-};
 
 
 // The workspace's pure session and tab helpers live in workspaceSessionModel.ts;
@@ -4637,470 +4625,61 @@ function Workspace({
       setStoredLinkedSessions,
     });
 
-  const onRemoveHistorySession = useCallback(
-    async (
-      sessionId: string,
-      mode: "archive" | "delete",
-      skipDeleteConfirm = false,
-    ): Promise<boolean> => {
-      if (
-        removingSessionIds.current.has(sessionId) ||
-        switchingWorktrees.current.has(sessionId) ||
-        deleteConfirmationPending.current
-      )
-        return false;
-      const open = sessionsRef.current.find(
-        (session) => session.id === sessionId,
-      );
-      const summary = history.find((entry) => entry.id === sessionId);
-      const seed = open ?? summary;
-      const label = seed
-        ? sessionDisplayTitle(seed.title, seed.harness)
-        : "this session";
-      removingSessionIds.current.add(sessionId);
-      let deleteWorktreePath: string | undefined;
-      if (mode === "delete" && !skipDeleteConfirm) {
-        deleteConfirmationPending.current = true;
-        let unusedWorktree: string | undefined;
-        if (seed?.worktreeCwd) {
-          try {
-            const { worktrees } = await listWorktrees(seed.cwd);
-            const tree = worktrees.find(
-              (entry) => pathKey(entry.path) === pathKey(seed.worktreeCwd!),
-            );
-            if (
-              tree &&
-              !tree.isMain &&
-              !tree.locked &&
-              tree.branch &&
-              worktreeSessionIds(tree, sessionsRef.current).every(
-                (id) => id === sessionId,
-              )
-            )
-              unusedWorktree = tree.path;
-          } catch {
-            // A failed lookup must never offer filesystem cleanup.
-          }
-        }
-        if (!unusedWorktree) {
-          deleteConfirmationPending.current = false;
-        } else {
-          const choice = await new Promise<SessionDeleteChoice>((resolve) => {
-            setSessionDeleteDialog({ title: label, unusedWorktree, resolve });
-          });
-          deleteConfirmationPending.current = false;
-          if (!choice.confirmed) {
-            removingSessionIds.current.delete(sessionId);
-            return false;
-          }
-          if (choice.deleteWorktree) deleteWorktreePath = unusedWorktree;
-        }
-      }
-      invalidateLoadedSession(sessionId);
-      pendingPersist.current.delete(sessionId);
-      try {
-        const remover = createSessionRemover({
-          mode,
-          scope: tabCloseScope,
-          replacement: {
-            harness: seed?.harness ?? "cursor",
-            cwd: seed?.cwd ?? sidebarCwd,
-            model: seed?.model,
-            runtimeMode: seed?.runtimeMode,
-            modelSettings: open?.modelSettings,
-          },
-          workspace: {
-            snapshot: () => ({
-              tabs: tabsRef.current,
-              sessions: sessionsRef.current,
-              activeTabId: activeTabIdRef.current,
-              dirtyFiles: dirtyFilesRef.current,
-            }),
-            apply: (change) => {
-              if (change.type === "stopped") {
-                const next = sessionsRef.current.map((session) =>
-                  session.id === sessionId ? change.session : session,
-                );
-                sessionsRef.current = next;
-                setSessions(next);
-                return;
-              }
-
-              if (change.type === "orchestrationReleased") {
-                const released = sessionsRef.current.map((session) =>
-                  releaseOrchestrationWorker(session, change.leadId),
-                );
-                sessionsRef.current = released;
-                setSessions(released);
-                for (const [id, cached] of loadedSessionCache.current) {
-                  if (
-                    releaseOrchestrationWorker(cached, change.leadId) !== cached
-                  )
-                    invalidateLoadedSession(id);
-                }
-                // Pending reads may still carry the deleted lead's ownership.
-                for (const id of sessionLoads.current.keys()) {
-                  invalidateLoadedSession(id);
-                }
-                for (const [id, pending] of pendingPersist.current) {
-                  pendingPersist.current.set(
-                    id,
-                    releaseOrchestrationWorker(pending, change.leadId),
-                  );
-                }
-                const releaseSummary = (entry: SessionSummary) =>
-                  entry.orchestrationLeadId === change.leadId
-                    ? { ...entry, orchestrationLeadId: undefined }
-                    : entry;
-                setHistory((current) => current.map(releaseSummary));
-                setStoredLinkedSessions((current) =>
-                  current.map(releaseSummary),
-                );
-                return;
-              }
-
-              const { removal } = change;
-              lastPersisted.current.delete(sessionId);
-              pendingPersist.current.delete(sessionId);
-              const closingFiles = filesInWorkspaceTabs(removal.closedTabs);
-              setDirtyFiles((current) => {
-                const next = new Set(current);
-                for (const file of closingFiles) next.delete(file.id);
-                return next;
-              });
-              sessionsRef.current = removal.sessions;
-              tabsRef.current = removal.tabs;
-              setSessions(removal.sessions);
-              setTabs(removal.tabs);
-              if (removal.activeTabId !== activeTabIdRef.current) {
-                activateTab(removal.activeTabId);
-              }
-              const activeTab = removal.tabs.find(
-                (tab) => tab.id === removal.activeTabId,
-              );
-              setComposerFocused(
-                removal.sessions.some(
-                  (session) => session.id === activeTab?.focusedId,
-                ),
-              );
-              if (change.mode === "archive") {
-                if (change.session && shouldPersistSession(change.session)) {
-                  rememberLoadedSession(
-                    loadedSessionCache.current,
-                    change.session,
-                  );
-                }
-                const archived =
-                  change.savedSummary ??
-                  summary ??
-                  (change.session && summaryFromSession(change.session));
-                if (archived) {
-                  setHistory((current) =>
-                    mergeHistorySummary(current, {
-                      ...archived,
-                      archived: true,
-                    }),
-                  );
-                }
-              } else {
-                setHistory((current) =>
-                  current.filter((entry) => entry.id !== sessionId),
-                );
-                void refreshHistory(sidebarCwd);
-              }
-            },
-          },
-          confirm: async (closedTabs, removalMode) => {
-            const files = filesInWorkspaceTabs(closedTabs);
-            const unsaved = files.some(
-              (file) =>
-                isFilesystemTab(file) && dirtyFilesRef.current.has(file.id),
-            );
-            if (
-              unsaved &&
-              !(await confirmDiscardUnsaved(
-                `${removalMode === "archive" ? "Archive" : "Delete"} this conversation with unsaved files?`,
-              ))
-            )
-              return false;
-            const terminals = files.filter((file) => file.terminal);
-            return (
-              terminals.length === 0 || (await confirmCloseTerminals(terminals))
-            );
-          },
-          stop: stopSessionForRemoval,
-        });
-        const removed = await remover.remove(sessionId);
-        if (removed && deleteWorktreePath && seed) {
-          try {
-            await onRemoveWorktree(seed.cwd, deleteWorktreePath, false);
-          } catch (error) {
-            void message(
-              `The session was deleted. Its worktree was kept.\n\n${String(error)}\n\nYou can manage it in Settings → Worktrees.`,
-              { title: "Watchman", kind: "warning" },
-            );
-          }
-        }
-        return removed;
-      } catch (error) {
-        const detail = error instanceof Error ? error.message : String(error);
-        void message(`Could not ${mode} this conversation.\n\n${detail}`, {
-          title: "Watchman",
-          kind: "error",
-        });
-        return false;
-      } finally {
-        removingSessionIds.current.delete(sessionId);
-      }
-    },
-    [
-      activateTab,
-      history,
-      invalidateLoadedSession,
-      refreshHistory,
-      sidebarCwd,
-      stopSessionForRemoval,
-      tabCloseScope,
-      onRemoveWorktree,
-    ],
-  );
-
-  const onArchiveHistorySession = useCallback(
-    async (sessionId: string, archived: boolean) => {
-      if (archived) return onRemoveHistorySession(sessionId, "archive");
-      if (removingSessionIds.current.has(sessionId)) return false;
-      try {
-        await setSessionArchived(sessionId, false);
-        setHistory((current) =>
-          current.map((entry) =>
-            entry.id === sessionId ? { ...entry, archived: false } : entry,
-          ),
-        );
-        return true;
-      } catch (error) {
-        void message(
-          `Could not unarchive this conversation.\n\n${String(error)}`,
-          {
-            title: "Watchman",
-            kind: "error",
-          },
-        );
-        return false;
-      }
-    },
-    [onRemoveHistorySession],
-  );
-
-  const onArchiveFocusedSession = useCallback(
-    (event: KeyboardEvent) => {
-      archiveFocusedSession(
-        event,
-        {
-          activeTabId: activeTabIdRef.current,
-          tabs: tabsRef.current,
-          sessions: sessionsRef.current,
-          projectTerminalFocused: projectTerminalFocusedRef.current,
-          surfaceOpen: Boolean(
-            searchViewOpenRef.current ||
-            inboxViewOpenRef.current ||
-            notesViewOpenRef.current ||
-            automationsViewOpenRef.current ||
-            memoryViewOpenRef.current ||
-            networkViewOpenRef.current ||
-            chatViewOpenRef.current ||
-            spaceViewOpenRef.current ||
-            settingsOpenRef.current ||
-            filePickerOpenRef.current ||
-            whatsNewVersionRef.current,
-          ),
-        },
-        (sessionId) => {
-          void onArchiveHistorySession(sessionId, true);
-        },
-      );
-    },
-    [onArchiveHistorySession],
-  );
-
-  const onPinHistorySession = useCallback(
-    async (sessionId: string, pinned: boolean) => {
-      const open = sessionsRef.current.find(
-        (session) => session.id === sessionId,
-      );
-      if (open && shouldPersistSession(open)) {
-        await upsertSession(open).catch(() => undefined);
-      }
-      await setSessionPinned(sessionId, pinned).catch(() => undefined);
-      setHistory((current) => {
-        const existing = current.find((entry) => entry.id === sessionId);
-        if (existing) {
-          return mergeProjectHistorySummary(current, { ...existing, pinned });
-        }
-        if (!open) return current;
-        return mergeProjectHistorySummary(current, {
-          ...summaryFromSession(open),
-          pinned,
-        });
-      });
-    },
-    [],
-  );
-
-  const onSetHistorySessionLinkedWorkItem = useCallback(
-    (sessionId: string, linkedWorkItem: LinkedWorkItem | undefined) => {
-      const previousLinkedWorkItem =
-        sessionsRef.current.find((session) => session.id === sessionId)
-          ?.linkedWorkItem ??
-        history.find((session) => session.id === sessionId)?.linkedWorkItem;
-      invalidateLoadedSession(sessionId);
-      loadedSessionCache.current.delete(sessionId);
-
-      const nextSessions = sessionsRef.current.map((session) =>
-        session.id === sessionId ? { ...session, linkedWorkItem } : session,
-      );
-      sessionsRef.current = nextSessions;
-      setSessions(nextSessions);
-      setHistory((current) =>
-        current.map((session) =>
-          session.id === sessionId ? { ...session, linkedWorkItem } : session,
-        ),
-      );
-      setStoredLinkedSessions((current) =>
-        linkedWorkItem
-          ? current.map((session) =>
-              session.id === sessionId
-                ? { ...session, linkedWorkItem }
-                : session,
-            )
-          : current.filter((session) => session.id !== sessionId),
-      );
-      setLinkedWorkItemPanels((current) => {
-        if (!current.has(sessionId)) return current;
-        const next = new Map(current);
-        next.delete(sessionId);
-        return next;
-      });
-
-      void setSessionLinkedWorkItem(sessionId, linkedWorkItem).catch(
-        (error) => {
-          const rolledBackSessions = sessionsRef.current.map((session) =>
-            session.id === sessionId &&
-            session.linkedWorkItem === linkedWorkItem
-              ? { ...session, linkedWorkItem: previousLinkedWorkItem }
-              : session,
-          );
-          sessionsRef.current = rolledBackSessions;
-          setSessions(rolledBackSessions);
-          setHistory((current) =>
-            current.map((session) =>
-              session.id === sessionId &&
-              session.linkedWorkItem === linkedWorkItem
-                ? { ...session, linkedWorkItem: previousLinkedWorkItem }
-                : session,
-            ),
-          );
-          setStoredLinkedSessions((current) =>
-            previousLinkedWorkItem
-              ? current.map((session) =>
-                  session.id === sessionId
-                    ? {
-                        ...session,
-                        linkedWorkItem: previousLinkedWorkItem,
-                      }
-                    : session,
-                )
-              : current.filter((session) => session.id !== sessionId),
-          );
-          void refreshHistory(sidebarCwd);
-          void message(
-            `Could not update this conversation's GitHub link.\n\n${String(error)}`,
-            { title: "Watchman", kind: "error" },
-          );
-        },
-      );
-    },
-    [history, invalidateLoadedSession, refreshHistory, sidebarCwd],
-  );
-
-  const onArchiveHistorySessions = useCallback(
-    async (sessionIds: readonly string[], archived: boolean) => {
-      for (const sessionId of sessionIds) {
-        if (!(await onArchiveHistorySession(sessionId, archived))) break;
-      }
-    },
-    [onArchiveHistorySession],
-  );
-
-  const onPinHistorySessions = useCallback(
-    async (sessionIds: readonly string[], pinned: boolean) => {
-      await Promise.all(
-        sessionIds.map((sessionId) => onPinHistorySession(sessionId, pinned)),
-      );
-    },
-    [onPinHistorySession],
-  );
-
-  const onDeleteWorktreeSessions = useCallback(
-    async (sessionIds: readonly string[]): Promise<boolean> => {
-      for (const sessionId of sessionIds) {
-        if (!(await onRemoveHistorySession(sessionId, "delete", true))) {
-          return false;
-        }
-      }
-      return true;
-    },
-    [onRemoveHistorySession],
-  );
-
-  const onDeleteHistorySession = useCallback(
-    (sessionId: string) => onRemoveHistorySession(sessionId, "delete"),
-    [onRemoveHistorySession],
-  );
-
-  const onDeleteHistorySessions = useCallback(
-    async (sessionIds: readonly string[]) => {
-      if (sessionIds.length === 0) return;
-      if (
-        !window.confirm(
-          `Delete ${sessionIds.length} selected conversations? This can’t be undone.`,
-        )
-      )
-        return;
-      for (const sessionId of sessionIds) {
-        if (!(await onRemoveHistorySession(sessionId, "delete", true))) break;
-      }
-    },
-    [onRemoveHistorySession],
-  );
-
-  const sessionIdsInTitleTab = useCallback((tabId: string): string[] => {
-    const tab = tabsRef.current.find((entry) => entry.id === tabId);
-    if (!tab) return [];
-    const openSessionIds = new Set(
-      sessionsRef.current.map((session) => session.id),
-    );
-    return leafIds(tab.layout).filter((id) => openSessionIds.has(id));
-  }, []);
-
-  const onArchiveTitleTab = useCallback(
-    (tabId: string) => {
-      const sessionIds = sessionIdsInTitleTab(tabId);
-      void onArchiveHistorySessions(sessionIds, true);
-    },
-    [onArchiveHistorySessions, sessionIdsInTitleTab],
-  );
-
-  const onDeleteTitleTab = useCallback(
-    (tabId: string) => {
-      const sessionIds = sessionIdsInTitleTab(tabId);
-      if (sessionIds.length === 1) {
-        void onDeleteHistorySession(sessionIds[0]);
-      } else if (sessionIds.length > 1) {
-        void onDeleteHistorySessions(sessionIds);
-      }
-    },
-    [onDeleteHistorySession, onDeleteHistorySessions, sessionIdsInTitleTab],
-  );
+  // SAVED-SESSION ACTIONS (`hooks/useHistorySessionActions.ts`): archiving,
+  // deleting and pinning conversations, and linking one to a work item.
+  const {
+    onArchiveHistorySession,
+    onArchiveFocusedSession,
+    onPinHistorySession,
+    onSetHistorySessionLinkedWorkItem,
+    onArchiveHistorySessions,
+    onPinHistorySessions,
+    onDeleteWorktreeSessions,
+    onDeleteHistorySession,
+    onDeleteHistorySessions,
+    onArchiveTitleTab,
+    onDeleteTitleTab,
+  } = useHistorySessionActions({
+    sessionsRef,
+    setSessions,
+    history,
+    setHistory,
+    setStoredLinkedSessions,
+    tabsRef,
+    setTabs,
+    activeTabIdRef,
+    activateTab,
+    setComposerFocused,
+    dirtyFilesRef,
+    setDirtyFiles,
+    removingSessionIds,
+    switchingWorktrees,
+    deleteConfirmationPending,
+    setSessionDeleteDialog,
+    pendingPersist,
+    lastPersisted,
+    loadedSessionCache,
+    sessionLoads,
+    invalidateLoadedSession,
+    stopSessionForRemoval,
+    onRemoveWorktree,
+    refreshHistory,
+    tabCloseScope,
+    sidebarCwd,
+    setLinkedWorkItemPanels,
+    projectTerminalFocusedRef,
+    searchViewOpenRef,
+    inboxViewOpenRef,
+    notesViewOpenRef,
+    automationsViewOpenRef,
+    memoryViewOpenRef,
+    networkViewOpenRef,
+    chatViewOpenRef,
+    spaceViewOpenRef,
+    settingsOpenRef,
+    filePickerOpenRef,
+    whatsNewVersionRef,
+  });
 
   const onFocusDir = useCallback(
     (dir: FocusDir) => {
