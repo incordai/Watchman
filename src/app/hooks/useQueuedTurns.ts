@@ -1,11 +1,13 @@
 import {
   useCallback,
+  useEffect,
   type Dispatch,
   type MutableRefObject,
   type SetStateAction,
 } from "react";
 import type { Session } from "../../features/sessions/model/session";
 import {
+  canDispatchQueuedHead,
   dequeueQueuedMessage,
   queuedMessageForSubmit,
 } from "../../features/sessions/model/messageQueue";
@@ -14,16 +16,20 @@ import type { HarnessEvent } from "../../integrations/harness";
 import type { useSessionLaunch } from "./useSessionLaunch";
 
 /*
- * TURNS WAITING TO BE SENT (`App.tsx` Workspace): the messages queued behind a
- * busy turn (deleted, edited, steered in now, or the paused queue resumed;
- * `messageQueue.ts`), and a turn a usage limit stopped (its card dismissed,
- * set to resume at the reset, or resumed now). `useUsageLimitResume.ts` is
- * the sibling that resumes at the reset and changes the account.
+ * TURNS WAITING TO BE SENT (`App.tsx` Workspace): the queue's head sent once
+ * the turn before it ends, the messages queued behind a busy turn (deleted,
+ * edited, steered in now, or the paused queue resumed; `messageQueue.ts`),
+ * and a turn a usage limit stopped (its card dismissed, set to resume at the
+ * reset, or resumed now). `useUsageLimitResume.ts` is the sibling that
+ * resumes at the reset and changes the account.
  */
 
 export type QueuedTurnsInput = {
+  sessions: Session[];
   sessionsRef: MutableRefObject<Session[]>;
   setSessions: Dispatch<SetStateAction<Session[]>>;
+  /** Sessions whose queue head is already scheduled to send. */
+  queueDispatchingRef: MutableRefObject<Set<string>>;
   enqueueHarnessEvent: (sessionId: string, event: HarnessEvent) => void;
   flushHarnessEvents: () => void;
   onSubmit: ReturnType<typeof useSessionLaunch>["onSubmit"];
@@ -31,12 +37,72 @@ export type QueuedTurnsInput = {
 
 export function useQueuedTurns(input: QueuedTurnsInput) {
   const {
+    sessions,
     sessionsRef,
     setSessions,
+    queueDispatchingRef,
     enqueueHarnessEvent,
     flushHarnessEvents,
     onSubmit,
   } = input;
+
+  useEffect(() => {
+    const timers: number[] = [];
+    const scheduled = new Set<string>();
+    for (const session of sessions) {
+      const queued = session.queuedMessages ?? [];
+      if (session.busy || queued.length === 0) continue;
+
+      if (session.queueStatus === "resuming") {
+        setSessions((prev) =>
+          prev.map((entry) =>
+            entry.id === session.id
+              ? { ...entry, queueStatus: "active" }
+              : entry,
+          ),
+        );
+        continue;
+      }
+      if (
+        !canDispatchQueuedHead(session) ||
+        queueDispatchingRef.current.has(session.id)
+      ) {
+        continue;
+      }
+
+      const next = queued[0];
+      if (!next) continue;
+      queueDispatchingRef.current.add(session.id);
+      scheduled.add(session.id);
+      timers.push(
+        window.setTimeout(() => {
+          queueDispatchingRef.current.delete(session.id);
+          const latest = sessionsRef.current.find(
+            (entry) => entry.id === session.id,
+          );
+          const head = latest?.queuedMessages?.[0];
+          if (
+            !latest ||
+            !head ||
+            head.id !== next.id ||
+            !canDispatchQueuedHead(latest)
+          ) {
+            return;
+          }
+          onSubmit(session.id, head.text, head.attachments, {
+            queuedMessageId: head.id,
+            noteCard: head.noteCard,
+            handoffCard: head.handoffCard,
+            intent: head.intent,
+          });
+        }, 0),
+      );
+    }
+    return () => {
+      for (const timer of timers) window.clearTimeout(timer);
+      for (const id of scheduled) queueDispatchingRef.current.delete(id);
+    };
+  }, [onSubmit, sessions]);
 
   const onDeleteQueuedMessage = useCallback(
     (sessionId: string, messageId: string) => {

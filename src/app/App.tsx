@@ -97,6 +97,8 @@ import { usePanePlacement } from "./hooks/usePanePlacement";
 import { useSessionTitles } from "./hooks/useSessionTitles";
 import { usePageNavigation } from "./hooks/usePageNavigation";
 import { useQueuedTurns } from "./hooks/useQueuedTurns";
+import { useAutomationRuns } from "./hooks/useAutomationRuns";
+import { usePlanActions } from "./hooks/usePlanActions";
 import {
   useHistorySessionActions,
   type LinkedWorkItemPanelState,
@@ -209,7 +211,6 @@ import {
 import {
   mergeModelSettings,
   resolveModel,
-  saveLastModelSettings,
 } from "../features/sessions/model/models";
 
 import { pathKey, projectName } from "../shared/lib/paths";
@@ -268,14 +269,10 @@ import {
   newSession,
   sessionWorkCwd,
   type HarnessId,
-  type PlanBuildTarget,
   type Session,
   type UsageLimit,
 } from "../features/sessions/model/session";
 
-import {
-  canDispatchQueuedHead,
-} from "../features/sessions/model/messageQueue";
 import {
   readSession,
   keepLoadedOlder,
@@ -325,12 +322,7 @@ import {
 import { warmNativeSkills } from "../features/skills/model/skills";
 import { nativeSkillContextForSession } from "../features/sessions/model/sessionSkills";
 import { loadNotes } from "../features/notes";
-import {
-  claimDueAutomations,
-  listAutomations,
-  recoverAutomationRuns,
-} from "../features/automations/model/automations";
-import { claimInboxAutomationRuns } from "../features/automations/model/automationEvents";
+import { listAutomations } from "../features/automations/model/automations";
 
 import { PaneTree } from "../features/workspace/ui/PaneTree";
 import { SessionPane } from "../features/sessions/ui/SessionPane";
@@ -2892,222 +2884,25 @@ function Workspace({
     workspaceNavigation,
   });
 
-  const automationRecoveryRef = useRef<Promise<void> | null>(null);
-  const automationRecoveryCutoffRef = useRef(Date.now());
-
   const appReceipts = useRef(
     new Map<string, { signature: string; promise: Promise<unknown> }>(),
   );
 
-  const ensureAutomationRecovery = useCallback(() => {
-    if (!automationRecoveryRef.current) {
-      const recovery = (async () => {
-        const pending = await recoverAutomationRuns(
-          automationRecoveryCutoffRef.current,
-        );
-        for (const item of pending) {
-          await launchAutomation(
-            item.automation,
-            item.run,
-            false,
-            item.run.prompt ?? item.automation.prompt,
-          ).catch(() => undefined);
-        }
-      })();
-      automationRecoveryRef.current = recovery.catch((error: unknown) => {
-        automationRecoveryRef.current = null;
-        throw error;
-      });
-    }
-    return automationRecoveryRef.current;
-  }, [launchAutomation]);
+  // RUNNING AUTOMATIONS (`hooks/useAutomationRuns.ts`): interrupted runs
+  // relaunched, due runs claimed, and runs an inbox item triggers.
+  const { onInboxAppeared } = useAutomationRuns({ launchAutomation });
 
-  useEffect(() => {
-    // The desktop runs automations. A browser on the bridge never recovers,
-    // claims or launches runs: it would start them a second time.
-    if (isWebClient()) return;
-    let disposed = false;
-    let evaluating = false;
-    const evaluate = async () => {
-      if (disposed || evaluating) return;
-      evaluating = true;
-      try {
-        await ensureAutomationRecovery();
-        const due = await claimDueAutomations();
-        for (const item of due) {
-          if (disposed) break;
-          void launchAutomation(item.automation, item.run).catch(
-            () => undefined,
-          );
-        }
-      } catch {
-        // Scheduling retries on the next tick; individual claimed runs record
-        // launch failures in launchAutomation.
-      } finally {
-        evaluating = false;
-      }
-    };
-    void evaluate();
-    const timer = window.setInterval(() => void evaluate(), 30_000);
-    const onVisible = () => {
-      if (document.visibilityState === "visible") void evaluate();
-    };
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      disposed = true;
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, [ensureAutomationRecovery, launchAutomation]);
+  // A PLAN IN THE TRANSCRIPT (`hooks/usePlanActions.ts`): editing a ready plan
+  // and building an approved one.
+  const { onUpdatePlan, onBuildPlan } = usePlanActions({
+    sessionsRef,
+    setSessions,
+    onSubmit,
+  });
 
-  const onInboxAppeared = useCallback(
-    (items: Parameters<typeof claimInboxAutomationRuns>[0]) => {
-      // Inbox-triggered runs are the desktop's to claim, as scheduled ones are.
-      if (isWebClient()) return;
-      void ensureAutomationRecovery()
-        .then(() => claimInboxAutomationRuns(items))
-        .then((due) => {
-          for (const item of due) {
-            void launchAutomation(
-              item.automation,
-              item.run,
-              false,
-              item.prompt,
-              item.linkedWorkItem,
-            ).catch(() => undefined);
-          }
-        })
-        .catch(() => undefined);
-    },
-    [ensureAutomationRecovery, launchAutomation],
-  );
-
-  const onUpdatePlan = useCallback(
-    (sessionId: string, blockId: string, text: string) => {
-      setSessions((prev) =>
-        prev.map((session) => {
-          if (session.id !== sessionId || session.busy) return session;
-          return {
-            ...session,
-            blocks: session.blocks.map((block) => {
-              if (
-                block.id !== blockId ||
-                block.role !== "plan" ||
-                block.plan?.status === "streaming" ||
-                block.plan?.status === "building" ||
-                block.plan?.status === "built"
-              ) {
-                return block;
-              }
-              const originalText = block.plan?.originalText ?? block.text;
-              return {
-                ...block,
-                text,
-                plan: {
-                  ...(block.plan ?? { status: "ready" as const }),
-                  status: "ready" as const,
-                  originalText,
-                  edited: text !== originalText,
-                },
-              };
-            }),
-          };
-        }),
-      );
-    },
-    [],
-  );
-
-  const onBuildPlan = useCallback(
-    (sessionId: string, blockId: string, target?: PlanBuildTarget) => {
-      const session = sessionsRef.current.find(
-        (entry) => entry.id === sessionId,
-      );
-      const block = session?.blocks.find((entry) => entry.id === blockId);
-      if (
-        !session ||
-        session.busy ||
-        block?.role !== "plan" ||
-        !!block.orchestration ||
-        !block.text.trim() ||
-        block.plan?.status === "streaming" ||
-        block.plan?.status === "building" ||
-        block.plan?.status === "built"
-      ) {
-        return;
-      }
-      if (target && session.modelSettings) {
-        saveLastModelSettings(session.modelSettings, "fill");
-      }
-      onSubmit(sessionId, "Build approved plan", [], {
-        intent: "build",
-        planBlockId: blockId,
-        buildTarget: target,
-      });
-    },
-    [onSubmit],
-  );
-
-  useEffect(() => {
-    const timers: number[] = [];
-    const scheduled = new Set<string>();
-    for (const session of sessions) {
-      const queued = session.queuedMessages ?? [];
-      if (session.busy || queued.length === 0) continue;
-
-      if (session.queueStatus === "resuming") {
-        setSessions((prev) =>
-          prev.map((entry) =>
-            entry.id === session.id
-              ? { ...entry, queueStatus: "active" }
-              : entry,
-          ),
-        );
-        continue;
-      }
-      if (
-        !canDispatchQueuedHead(session) ||
-        queueDispatchingRef.current.has(session.id)
-      ) {
-        continue;
-      }
-
-      const next = queued[0];
-      if (!next) continue;
-      queueDispatchingRef.current.add(session.id);
-      scheduled.add(session.id);
-      timers.push(
-        window.setTimeout(() => {
-          queueDispatchingRef.current.delete(session.id);
-          const latest = sessionsRef.current.find(
-            (entry) => entry.id === session.id,
-          );
-          const head = latest?.queuedMessages?.[0];
-          if (
-            !latest ||
-            !head ||
-            head.id !== next.id ||
-            !canDispatchQueuedHead(latest)
-          ) {
-            return;
-          }
-          onSubmit(session.id, head.text, head.attachments, {
-            queuedMessageId: head.id,
-            noteCard: head.noteCard,
-            handoffCard: head.handoffCard,
-            intent: head.intent,
-          });
-        }, 0),
-      );
-    }
-    return () => {
-      for (const timer of timers) window.clearTimeout(timer);
-      for (const id of scheduled) queueDispatchingRef.current.delete(id);
-    };
-  }, [onSubmit, sessions]);
-
-  // TURNS WAITING TO BE SENT (`hooks/useQueuedTurns.ts`): the queue behind a
-  // busy turn, and a turn a usage limit stopped.
+  // TURNS WAITING TO BE SENT (`hooks/useQueuedTurns.ts`): sending the queue's
+  // head when a turn ends, the queue behind a busy turn, and a turn a usage
+  // limit stopped.
   const {
     onDeleteQueuedMessage,
     onQueuedMessageEditingChange,
@@ -3118,8 +2913,10 @@ function Workspace({
     onUsageLimitResumeAtReset,
     onUsageLimitResume,
   } = useQueuedTurns({
+    sessions,
     sessionsRef,
     setSessions,
+    queueDispatchingRef,
     enqueueHarnessEvent,
     flushHarnessEvents,
     onSubmit,
