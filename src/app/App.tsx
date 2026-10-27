@@ -1,4 +1,4 @@
-import { acceptQuickLaunch, appLaunchOpensTab } from "./model/quickLaunchSession";
+import { appLaunchOpensTab } from "./model/quickLaunchSession";
 import { useWorkspaceNavigation } from "./hooks/useWorkspaceNavigation";
 import { useIdleSessionDetach } from "./hooks/useIdleSessionDetach";
 import {
@@ -16,7 +16,6 @@ import { shortcutRecorderActive } from "./model/shortcutRecorder";
 import {
   handleAgentApp,
   type AppSessionListing,
-  type AppSessionPlacement,
 } from "../features/agent-app/model/agentApp";
 import {
   adminCard,
@@ -32,9 +31,6 @@ import { readTerminalOutput } from "../features/terminal/model/terminalHistory";
 import { getPtyStatus, writePty } from "../platform/tauri/pty";
 import { ConfirmDialog } from "../features/team/ui/parts";
 import { submitWithSettlement } from "./model/managedSubmission";
-import { createLateApprovalResumer } from "./model/lateApprovals";
-import { createReplyAsks, raiseReplyAsk } from "./model/replyAsks";
-import { claimDelivery, fetchDecidedCards } from "../features/memory/model/ownerConsole";
 import {
   submitAfterProjectSync,
   type SubmissionAcceptance,
@@ -115,13 +111,12 @@ import {
 } from "./mobile/liveSessions";
 import { mergeStreamed, readStreamed, useReceiveStream, useStreamTurns, type StreamedTurn } from "./mobile/sessionStream";
 import { isAgentDeath, turnCompleted, type ResumeLog } from "../features/sessions/model/agentWatch";
-import { restartPrompt, restartsCold } from "../features/sessions/model/cacheGuard";
 import {
   freshThreadHandoff,
   writeMemoryHandoff,
   type MemoryHandoffWrite,
 } from "../features/sessions/model/memoryHandoff";
-import { packetSessionId, readSessionMemory } from "../features/sessions/model/sessionPacket";
+import { packetSessionId } from "../features/sessions/model/sessionPacket";
 import { appLog } from "../shared/appLog";
 import {
   confirmDiscardUnsaved,
@@ -152,6 +147,8 @@ import {
 import { nudgeOpenEditors, nudgeWorkspace, trackSessionEdits } from "./workspaceToolEvents";
 import { useCacheGuard } from "./hooks/useCacheGuard";
 import { useIdleWatch } from "./hooks/useIdleWatch";
+import { useSessionLaunch } from "./hooks/useSessionLaunch";
+import type { Submit, SubmitOptions } from "./workspaceSubmit";
 import { registerAllAccountFolders } from "../features/providers/model/accountFolders";
 import { OPEN_AGENT_TERMINAL_EVENT } from "../features/terminal/model/openAgentTerminal";
 import {
@@ -357,8 +354,7 @@ import {
 import { supportsHarnessLogin } from "../integrations/harness/core/authSupport";
 import { createProxyReviewer } from "../features/sessions/model/proxyReviewer";
 import { usesProxyReview } from "../features/memory/model/proxyReview";
-import { acknowledgeSend, readApprovalAloud, readReplyAloud } from "../features/voice/model/readAloud";
-import { sessionAcknowledgement } from "../features/voice/model/acknowledgements";
+import { readApprovalAloud, readReplyAloud } from "../features/voice/model/readAloud";
 import { IncordCardToasts } from "../features/notifications/ui/IncordCardToasts";
 import { ErrorToasts } from "../features/notifications/ui/ErrorToasts";
 import { GlobalTooltip } from "../shared/ui/GlobalTooltip";
@@ -382,7 +378,6 @@ import {
   sessionChildHarnesses,
   sessionThroughTurn,
   shouldAskOutgoingAgent,
-  type HandoffComposerCard,
   userMessagesAfterHandoff,
 } from "../features/sessions/model/handoff";
 import { requestOutgoingHandoff } from "../features/sessions/model/handoffTurn";
@@ -534,13 +529,11 @@ import {
   type Attachment,
   type Block,
   type BtwThread,
-  type ComposerTurnOptions,
   type HarnessId,
   type LinkedWorkItem,
   type ModelTarget,
   type PlanBuildTarget,
   type RuntimeMode,
-  type SecondOpinionMeta,
   type Session,
   type UsageLimit,
   type WorkspaceMode,
@@ -660,12 +653,7 @@ import {
   claimDueAutomations,
   listAutomations,
   recoverAutomationRuns,
-  updateAutomationRun,
-  type Automation,
-  type AutomationRun,
 } from "../features/automations/model/automations";
-import { useQuickComposerLaunches } from "../features/quick-composer/hooks/useQuickComposerLaunches";
-import type { QuickLaunch } from "../features/quick-composer/model/quickComposer";
 import { claimInboxAutomationRuns } from "../features/automations/model/automationEvents";
 import {
   SECOND_OPINION_TITLE,
@@ -716,7 +704,6 @@ import {
   type InboxItem,
 } from "../features/inbox/model/githubTasks";
 import {
-  linkedWorkItemFromAutomationEvent,
   linkedWorkItemFromInboxItem,
   resolveLinkedWorkItem,
 } from "../features/sessions/model/sessionWorkItem";
@@ -757,7 +744,6 @@ import {
   subscribeNotesEnabled,
   type CollapsedProjectRailMode,
   type SettingsSectionId,
-  type FollowUpBehavior,
 } from "../features/settings/model/settings";
 import {
   handleEditorFindKey,
@@ -855,42 +841,12 @@ const WORKTREE_SWEEP_EVERY_MS = 10 * 60_000;
 const WORKTREE_SWEEP_MIN_GAP_MS = 2 * 60_000;
 const WORKTREE_SWEEP_PROJECTS = 12;
 
-/** How often the engine is asked for approvals given after their agent stopped waiting. */
-const LATE_APPROVAL_POLL_MS = 15_000;
-
 type LinkedWorkItemPanelState = {
   item: LinkedWorkItem;
   sessionId: string;
   cwd: string;
 };
 
-type SubmitOptions = ComposerTurnOptions & {
-  ciRepair?: CiRepairRequest;
-  /** Saved alongside the user turn; does not replace the submitted prompt. */
-  ciContext?: string;
-  secondOpinion?: SecondOpinionMeta;
-  followUpBehavior?: FollowUpBehavior;
-  noteCard?: NoteComposerCard;
-  handoffCard?: HandoffComposerCard;
-  queuedMessageId?: string;
-  planBlockId?: string;
-  buildTarget?: PlanBuildTarget;
-  managed?: boolean;
-  orchestrationRetry?: OrchestrationProposal;
-  appRequestId?: string;
-  onSettled?: (outcome: ControlOutcome) => void;
-  /** Generate a fresh title even when this is not the session's first turn. */
-  refreshTitle?: boolean;
-  /** Internal guard for the retry after resolving a renamed project. */
-  projectLocationReady?: boolean;
-};
-
-type Submit = (
-  sessionId: string,
-  text: string,
-  attachments?: Attachment[],
-  options?: SubmitOptions,
-) => SubmissionAcceptance;
 
 // The workspace's pure session and tab helpers live in workspaceSessionModel.ts;
 // `modelChangeRunners` stays importable from here.
@@ -8092,348 +8048,46 @@ function Workspace({
   // Interactive callers use the immediate result to clear their composer. The
   // queued-launch receiver uses submitSession to await the actual acceptance.
   /** Sessions a cold cache already restarted once (`onSubmit`). */
-  const coldRestarted = useRef(new Set<string>());
-  const onSubmit = useCallback(
-    (...args: Parameters<Submit>): boolean => {
-      // Reject before async preparation can make the composer clear its draft.
-      if (workspaceNavigation.isSwitching(args[0])) return false;
-      // COMPACT, ELSE RESTART (`cacheGuard.ts` restartsCold): the owner's
-      // message to a session whose cache went cold on a large context starts a
-      // fresh session in the same place, carrying where it left off, instead of
-      // re-reading the whole context at full price. Coming back to a session
-      // later is the same case: its cache has gone cold by then.
-      // Where it left off is THE SESSION'S MEMORY from the engine
-      // (`sessionPacket.ts`), never its chat text (the owner, 2026-10-25).
-      // Once per session: a message sent to the old session after its restart
-      // means the owner chose to stay, and goes through.
-      const target = sessionsRef.current.find((session) => session.id === args[0]);
-      const cold =
-        target && !target.busy && !coldRestarted.current.has(target.id)
-          ? restartsCold(target, Date.now(), args[3])
-          : null;
-      if (target && cold) {
-        coldRestarted.current.add(target.id);
-        void readSessionMemory({ cwd: target.cwd, sessionId: packetSessionId(target) })
-          .then((memory) => {
-            if (memory.problem)
-              console.warn("The cold restart could not read the session's memory:", memory.problem);
-            return launchQuickSessionRef.current(
-              {
-                prompt: restartPrompt(target, args[1], cold, memory),
-                cwd: target.cwd,
-                harness: target.harness,
-                model: target.model,
-                modelSettings: target.modelSettings,
-                runtimeMode: target.runtimeMode,
-                attachments: args[2],
-                // The same worktree, not a new one (`quickWorkspace.ts`).
-                ...(target.worktreeCwd ? { worktreeCwd: target.worktreeCwd } : {}),
-                reveal: true,
-              },
-              `cold-restart:${target.id}:${Date.now()}`,
-            );
-          })
-          .catch((error: unknown) =>
-            reportError(
-              "cold-restart",
-              "Couldn't start a fresh session",
-              `${error instanceof Error ? error.message : String(error)}. Your message was not sent; send it again to continue in this session.`,
-            ),
-          );
-        acknowledgeSend(sessionAcknowledgement(args[3]));
-        return true;
-      }
-      const result = submitSession(...args);
-      // Hands-free says it heard, by name, while the agent works.
-      if (result !== false) acknowledgeSend(sessionAcknowledgement(args[3]));
-      if (typeof result === "boolean") return result;
-      // Deferred errors have already been displayed by submitAfterProjectSync.
-      void result.catch(() => undefined);
-      return true;
+  // STARTING WORK (`hooks/useSessionLaunch.ts`): the owner's message (with the
+  // cold-cache restart), automation runs, quick launches, and the engine's
+  // late approvals and reply asks.
+  const {
+    onSubmit,
+    launchAutomation,
+    launchQuickSessionRef,
+    submitSessionRef,
+    saveDraftRef,
+    ensureOpenSessionRef,
+  } = useSessionLaunch({
+    sessionsRef,
+    setSessions,
+    tabsRef,
+    setTabs,
+    setActiveTabId,
+    setComposerFocused,
+    setProjectCwd,
+    setRecents,
+    views: {
+      setSearchViewOpen,
+      setInboxViewOpen,
+      setNotesViewOpen,
+      setAutomationsViewOpen,
+      setMemoryViewOpen,
+      setNetworkViewOpen,
+      setChatViewOpen,
+      setSpaceSelection,
     },
-    [submitSession],
-  );
+    setSidebarTab,
+    appendTab,
+    focusOpenSession,
+    ensureOpenSession,
+    submitSession,
+    onSaveDraft,
+    workspaceNavigation,
+  });
 
-  const automationSessionReservations = useRef(new Set<string>());
   const automationRecoveryRef = useRef<Promise<void> | null>(null);
   const automationRecoveryCutoffRef = useRef(Date.now());
-
-  const launchAutomation = useCallback(
-    async (
-      automation: Automation,
-      run: AutomationRun,
-      reveal = false,
-      prompt = run.prompt ?? automation.prompt,
-      sourceWorkItem?: LinkedWorkItem,
-    ) => {
-      let reservationId: string | undefined;
-      let releaseAfterSettle = false;
-      const releaseReservation = () => {
-        if (!reservationId) return;
-        automationSessionReservations.current.delete(reservationId);
-        reservationId = undefined;
-      };
-      try {
-        const eventRun = run.trigger === "event";
-        const linkedWorkItem =
-          sourceWorkItem ?? linkedWorkItemFromAutomationEvent(run);
-        let session =
-          automation.reuseSession && automation.lastSessionId
-            ? sessionsRef.current.find(
-                (entry) =>
-                  entry.id === automation.lastSessionId &&
-                  entry.harness === automation.harness &&
-                  !entry.busy &&
-                  !entry.worktreeRemoved &&
-                  !automationSessionReservations.current.has(entry.id) &&
-                  (automation.workspaceMode === "current"
-                    ? entry.workspaceMode !== "worktree" &&
-                      !entry.worktreeCwd &&
-                      pathKey(entry.cwd) === pathKey(automation.cwd)
-                    : automation.workspaceMode === "existing"
-                      ? pathKey(sessionWorkCwd(entry)) ===
-                        pathKey(automation.worktreeCwd ?? "")
-                      : false),
-              )
-            : undefined;
-
-        if (!session) {
-          session = {
-            ...newSession(
-              automation.harness,
-              automation.cwd,
-              automation.model,
-              automation.runtimeMode,
-              automation.modelSettings,
-            ),
-            title: eventRun
-              ? HARNESS_LABEL[automation.harness]
-              : formatSessionTitle(automation.harness, automation.name),
-            automationId: automation.id,
-            ...(linkedWorkItem ? { linkedWorkItem } : {}),
-            ...(automation.workspaceMode === "worktree"
-              ? { workspaceMode: "worktree" as const, worktreeBase: "HEAD" }
-              : automation.workspaceMode === "existing" &&
-                  automation.worktreeCwd
-                ? { worktreeCwd: automation.worktreeCwd }
-                : {}),
-          };
-          const nextSessions = [...sessionsRef.current, session];
-          sessionsRef.current = nextSessions;
-          setSessions(nextSessions);
-          const tab = newTab(session.id);
-          appendTab(tab, automation.cwd);
-          if (reveal) {
-            setActiveTabId(tab.id);
-            setComposerFocused(false);
-          }
-        } else {
-          const stamped = {
-            ...session,
-            automationId: automation.id,
-            model: automation.model,
-            modelSettings: automation.modelSettings ?? {},
-            runtimeMode: automation.runtimeMode,
-            ...(linkedWorkItem ? { linkedWorkItem } : {}),
-          };
-          session = stamped;
-          const nextSessions = sessionsRef.current.map((entry) =>
-            entry.id === stamped.id ? stamped : entry,
-          );
-          sessionsRef.current = nextSessions;
-          setSessions(nextSessions);
-          if (reveal) {
-            focusOpenSession(session.id);
-          }
-        }
-
-        reservationId = session.id;
-        automationSessionReservations.current.add(session.id);
-
-        if (automation.sessionFolderId && looksLikeProject(automation.cwd)) {
-          saveSessionFolders(
-            automation.cwd,
-            placeSessionInFolder(
-              loadSessionFolders(automation.cwd),
-              session.id,
-              { kind: "existing", folderId: automation.sessionFolderId },
-            ),
-          );
-        }
-
-        if (reveal) {
-          setSearchViewOpen(false);
-          setInboxViewOpen(false);
-          setNotesViewOpen(false);
-          setAutomationsViewOpen(false);
-          setMemoryViewOpen(false);
-          setNetworkViewOpen(false);
-          setChatViewOpen(false);
-          setSpaceSelection(null);
-          setSidebarTab("sessions", session.cwd);
-        }
-
-        await updateAutomationRun(run.id, "running", {
-          sessionId: session.id,
-        });
-        // From here the settlement callback owns reservation cleanup, including
-        // a rejected submission that never starts an agent turn.
-        releaseAfterSettle = true;
-        await submitWithSettlement({
-          submit: (onSettled) =>
-            submitSession(session.id, prompt, [], {
-              refreshTitle: eventRun,
-              onSettled,
-            }),
-          rejectionMessage:
-            "The selected agent session could not start this run.",
-          onSettled: (outcome) => {
-            const status =
-              outcome.status === "completed"
-                ? "succeeded"
-                : outcome.status === "cancelled"
-                  ? "cancelled"
-                  : "failed";
-            void updateAutomationRun(run.id, status, {
-              sessionId: session.id,
-              ...(outcome.error ? { error: outcome.error } : {}),
-            })
-              .catch(() => undefined)
-              .finally(releaseReservation);
-          },
-        });
-      } catch (reason: unknown) {
-        await updateAutomationRun(run.id, "failed", {
-          error: reason instanceof Error ? reason.message : String(reason),
-        }).catch(() => undefined);
-        throw reason;
-      } finally {
-        if (!releaseAfterSettle) releaseReservation();
-      }
-    },
-    [appendTab, focusOpenSession, submitSession],
-  );
-
-  const launchQuickSession = useCallback(
-    (
-      launch: QuickLaunch,
-      deliveryId: string,
-      placement?: AppSessionPlacement,
-      openTab?: boolean,
-    ) =>
-      acceptQuickLaunch(launch, deliveryId, {
-        getSessions: () => sessionsRef.current,
-        updateSessions: (update) => {
-          sessionsRef.current = update(sessionsRef.current);
-          // Compose with submission's queued transcript updates.
-          setSessions(update);
-        },
-        appendTab,
-        placeSession: (sessionId, target, cwd) => {
-          const anchor = sessionsRef.current.find(
-            (session) => session.id === target.besideSessionId,
-          );
-          const tab = tabsRef.current.find((entry) =>
-            leafIds(entry.layout).includes(target.besideSessionId),
-          );
-          if (!anchor || !sameProjectPath(anchor.cwd, cwd) || !tab)
-            throw new Error("The target session must be open in this project");
-          const nextTabs = tabsRef.current.map((entry) =>
-            entry.id === tab.id
-              ? {
-                  ...entry,
-                  layout: splitPane(
-                    entry.layout,
-                    target.besideSessionId,
-                    target.direction,
-                    sessionId,
-                  ),
-                  focusedId: launch.reveal ? sessionId : entry.focusedId,
-                  diffFocused: launch.reveal ? false : entry.diffFocused,
-                }
-              : entry,
-          );
-          tabsRef.current = nextTabs;
-          setTabs(nextTabs);
-          return tab.id;
-        },
-        setProjectCwd,
-        setRecents,
-        revealTab: (id, cwd) => {
-          setActiveTabId(id);
-          setComposerFocused(false);
-          setSearchViewOpen(false);
-          setInboxViewOpen(false);
-          setNotesViewOpen(false);
-          setAutomationsViewOpen(false);
-          setMemoryViewOpen(false);
-          setNetworkViewOpen(false);
-          setChatViewOpen(false);
-          setSpaceSelection(null);
-          setSidebarTab("sessions", cwd);
-        },
-        submit: submitSession,
-        saveDraft: (id, prompt, attachments, requestId) =>
-          flushSync(() =>
-            onSaveDraft(id, prompt, attachments, requestId),
-          ),
-      }, placement, openTab),
-    [appendTab, submitSession, onSaveDraft],
-  );
-  useQuickComposerLaunches(launchQuickSession);
-  const launchQuickSessionRef = useRef(launchQuickSession);
-  launchQuickSessionRef.current = launchQuickSession;
-  const submitSessionRef = useRef(submitSession);
-  submitSessionRef.current = submitSession;
-  const saveDraftRef = useRef(onSaveDraft);
-  saveDraftRef.current = onSaveDraft;
-  const ensureOpenSessionRef = useRef(ensureOpenSession);
-  ensureOpenSessionRef.current = ensureOpenSession;
-
-  // A guarded action the owner approved after its agent stopped waiting: the
-  // agent is told to go ahead once its turn is over (`model/lateApprovals.ts`).
-  // Only sessions open in THIS window are resumed, so a window never drives a
-  // session another window runs; the engine's single claim settles the rest.
-  useEffect(() => {
-    if (isWebClient()) return;
-    const resume = createLateApprovalResumer({
-      fetchDecided: fetchDecidedCards,
-      findSession: async (card) =>
-        sessionsRef.current.find(
-          (session) => session.providerSessionId === card.sessionId,
-        )?.id ?? null,
-      openSession: (id) => ensureOpenSessionRef.current(id),
-      claim: claimDelivery,
-      submit: (id, prompt, requestId) =>
-        submitSessionRef.current(id, prompt, [], { appRequestId: requestId }),
-      report: (problem) =>
-        reportError("late-approval", "Couldn't resume the agent", problem),
-      nowSecs: () => Math.floor(Date.now() / 1000),
-    });
-    const timer = window.setInterval(() => {
-      // An unreachable engine is tried again on the next tick.
-      resume().catch(() => undefined);
-    }, LATE_APPROVAL_POLL_MS);
-    return () => window.clearInterval(timer);
-  }, []);
-
-  // A question an agent ends its reply with becomes a decision card the proxy
-  // or the owner answers, from any device; the answer is the agent's next
-  // message (`model/replyAsks.ts`). On the desktop that runs the agents.
-  useEffect(() => {
-    if (isWebClient()) return;
-    const pass = createReplyAsks({
-      raise: raiseReplyAsk,
-      fetchDecided: fetchDecidedCards,
-      sessions: () => sessionsRef.current,
-      submit: (id, prompt, requestId) =>
-        submitSessionRef.current(id, prompt, [], { appRequestId: requestId }),
-    });
-    const timer = window.setInterval(() => {
-      pass().catch(() => undefined);
-    }, LATE_APPROVAL_POLL_MS);
-    return () => window.clearInterval(timer);
-  }, []);
 
   const appReceipts = useRef(
     new Map<string, { signature: string; promise: Promise<unknown> }>(),
