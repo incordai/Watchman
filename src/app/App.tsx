@@ -92,13 +92,13 @@ import { useSessionOpening } from "./hooks/useSessionOpening";
 import { useHandoffAndCompact } from "./hooks/useHandoffAndCompact";
 import { useUsageLimitResume } from "./hooks/useUsageLimitResume";
 import { useOpenBeside } from "./hooks/useOpenBeside";
+import { useTerminalDock } from "./hooks/useTerminalDock";
 import {
   useHistorySessionActions,
   type LinkedWorkItemPanelState,
 } from "./hooks/useHistorySessionActions";
 import type { Submit } from "./workspaceSubmit";
 import { registerAllAccountFolders } from "../features/providers/model/accountFolders";
-import { OPEN_AGENT_TERMINAL_EVENT } from "../features/terminal/model/openAgentTerminal";
 import {
   OLDER_BLOCKS_LOADED,
   type OlderBlocksLoaded,
@@ -153,20 +153,15 @@ import {
   newFileTab,
   newPlanTab,
   newTab,
-  newTerminalFile,
-  newTerminalWorkspaceTab,
-  nextTerminalTitle,
   openChangesTab,
   openCommitTab,
   openEditorTab,
   openSessionChangesTab,
   pinEditorFile,
   openWorkspaceFile,
-  openTerminalTab,
   setSplitRatio,
   splitPane,
   surfacePanes,
-  updateTerminalTab,
   withSurfacePanes,
   type FilePaneTab,
   type FocusDir,
@@ -179,19 +174,8 @@ import {
 } from "./model/releaseNotes";
 import { mergeOrderedSubset, orderByIds } from "../shared/lib/reorder";
 import {
-  addTerminalToDock,
   applyDockGridStyle,
-  closeTerminalInDock,
-  createProjectTerminal,
   findProjectTerminal,
-  mapProjectTerminal,
-  nextDockTerminalTitle,
-  patchProjectTerminals,
-  reorderDockTerminals,
-  selectDockTerminal,
-  withDockOpen,
-  withDockSide,
-  withDockSize,
   type DockSide,
   type ProjectTerminalDock as ProjectTerminal,
 } from "../features/projects/model/projectTerminal";
@@ -200,14 +184,7 @@ import {
   insertTabBesideActive,
 } from "../features/workspace/model/tabGroups";
 import { type WindowTransferPayload } from "./model/windowTransfer";
-import {
-  confirmCloseTerminal,
-  confirmCloseTerminals,
-} from "../features/terminal/model/terminalClose";
-import {
-  listRunningTerminals,
-  type TerminalMetaPatch,
-} from "../features/terminal/model/terminalTab";
+import { listRunningTerminals } from "../features/terminal/model/terminalTab";
 import {
   bindHarnessSession,
   cancelHarnessTurn,
@@ -317,7 +294,6 @@ import {
 } from "../features/browser/model/designCapture";
 import { OpenBrowserDialog } from "../features/browser/ui/OpenBrowserDialog";
 import { TerminalAgentDialog } from "../features/terminal/ui/TerminalAgentDialog";
-import type { TerminalAgentChoice } from "../features/workspace/model/layout";
 import { engineTitleUpdate } from "../features/sessions/model/sessionTitle";
 import {
   engineIdsOf,
@@ -2523,317 +2499,47 @@ function Workspace({
     [activeTab, projectCwd, sessionDefaults?.cwd, sessionDefaults?.runtimeMode],
   );
 
-  const focusProjectTerminal = useCallback(() => {
-    setProjectTerminalFocused(true);
-    setComposerFocused(false);
-  }, []);
-
-  const openProjectTerminal = useCallback(
-    (cwd: string, agent?: TerminalAgentChoice) => {
-      const workdir = cwd || projectCwdRef.current;
-      const projectPath = projectCwdRef.current;
-      if (!looksLikeProject(projectPath)) return false;
-      setProjectTerminals((prev) => {
-        const existing = findProjectTerminal(prev, projectPath);
-        const file = newTerminalFile(
-          workdir,
-          existing ? nextDockTerminalTitle(existing, workdir) : undefined,
-          projectPath,
-          agent,
-        );
-        if (!existing) {
-          return [
-            ...prev,
-            createProjectTerminal(
-              projectPath,
-              file,
-              lastDockSideRef.current ?? "bottom",
-            ),
-          ];
-        }
-        return mapProjectTerminal(prev, projectPath, (dock) =>
-          addTerminalToDock(dock, file),
-        );
-      });
-      focusProjectTerminal();
-      return true;
-    },
-    [focusProjectTerminal],
-  );
-
-  const onOpenTerminal = useCallback(
-    (
-      cwd: string,
-      asWorkspaceTab = false,
-      occupySessionId?: string,
-      agent?: TerminalAgentChoice,
-    ) => {
-      const workdir = cwd || gitCwd;
-      if (openProjectTerminal(workdir, agent)) return;
-
-      if (asWorkspaceTab || !activeTab) {
-        const file = newTerminalFile(workdir, undefined, sidebarCwd, agent);
-        const tab = newTerminalWorkspaceTab(file);
-        appendTab(tab, sidebarCwd);
-        setActiveTabId(tab.id);
-        setComposerFocused(false);
-        return;
-      }
-
-      const occupying = sessionsRef.current.find(
-        (session) => session.id === (occupySessionId ?? activeTab.focusedId),
-      );
-      const occupyPaneId =
-        occupying && isBlankSession(occupying) ? occupying.id : undefined;
-      if (occupyPaneId && occupying) {
-        lastPersisted.current.delete(occupyPaneId);
-        void forgetHarnessSession(occupying.harness, occupyPaneId);
-        setSessions((prev) =>
-          prev.filter((session) => session.id !== occupyPaneId),
-        );
-      }
-
-      const file = newTerminalFile(
-        workdir,
-        nextTerminalTitle(activeTab, workdir),
-        sidebarCwd,
-        agent,
-      );
-      setTabs((prev) =>
-        prev.map((tab) =>
-          tab.id === activeTab.id
-            ? openTerminalTab(tab, file, occupyPaneId)
-            : tab,
-        ),
-      );
-      setComposerFocused(false);
-    },
-    [gitCwd, activeTab, appendTab, openProjectTerminal, sidebarCwd],
-  );
-
-  const onNewTerminal = useCallback(() => {
-    onOpenTerminal(gitCwd);
-  }, [gitCwd, onOpenTerminal]);
-
-  const onNewAgentTerminal = useCallback(
-    (agent: TerminalAgentChoice) => {
-      setTerminalAgentDialogOpen(false);
-      onOpenTerminal(gitCwd, false, undefined, agent);
-    },
-    [gitCwd, onOpenTerminal],
-  );
-  // A page with no workspace of its own asks for one (`openAgentTerminal.ts`):
-  // Settings › Accounts opens Antigravity to sign in.
-  useEffect(() => {
-    const open = (event: Event) => {
-      const agent = (event as CustomEvent<TerminalAgentChoice>).detail;
-      if (agent?.id) onNewAgentTerminal(agent);
-    };
-    window.addEventListener(OPEN_AGENT_TERMINAL_EVENT, open);
-    return () => window.removeEventListener(OPEN_AGENT_TERMINAL_EVENT, open);
-  }, [onNewAgentTerminal]);
-
-  const onNewTerminalInSession = useCallback(
-    (sessionId: string) => {
-      const session = sessionsRef.current.find(
-        (entry) => entry.id === sessionId,
-      );
-      if (session?.worktreeRemoved) return;
-      onOpenTerminal(
-        session ? sessionWorkCwd(session) : projectCwd,
-        false,
-        sessionId,
-      );
-    },
-    [onOpenTerminal, projectCwd],
-  );
-
-  const onToggleProjectTerminal = useCallback(() => {
-    if (!looksLikeProject(projectCwd)) return;
-    const dock = findProjectTerminal(projectTerminalsRef.current, projectCwd);
-    if (!dock) {
-      openProjectTerminal(gitCwd);
-      return;
-    }
-    const nextOpen = !dock.open;
-    setProjectTerminals((prev) =>
-      mapProjectTerminal(prev, projectCwd, (entry) =>
-        withDockOpen(entry, nextOpen),
-      ),
-    );
-    if (nextOpen) focusProjectTerminal();
-    else setProjectTerminalFocused(false);
-  }, [gitCwd, focusProjectTerminal, openProjectTerminal, projectCwd]);
-
-  const onHideProjectTerminal = useCallback(() => {
-    setProjectTerminals((prev) =>
-      mapProjectTerminal(prev, projectCwdRef.current, (dock) =>
-        withDockOpen(dock, false),
-      ),
-    );
-    setProjectTerminalFocused(false);
-  }, []);
-
-  const onProjectTerminalSide = useCallback((side: DockSide) => {
-    setLastDockSide(side);
-    setProjectTerminals((prev) =>
-      mapProjectTerminal(prev, projectCwdRef.current, (dock) =>
-        withDockSide(dock, side, {
-          width: window.innerWidth,
-          height: window.innerHeight,
-        }),
-      ),
-    );
-  }, []);
-
-  const onProjectTerminalSize = useCallback((size: number) => {
-    setProjectTerminals((prev) =>
-      mapProjectTerminal(prev, projectCwdRef.current, (dock) =>
-        withDockSize(dock, size, {
-          width: window.innerWidth,
-          height: window.innerHeight,
-        }),
-      ),
-    );
-  }, []);
-
-  const onSelectProjectTerminal = useCallback(
-    (fileId: string) => {
-      setProjectTerminals((prev) =>
-        mapProjectTerminal(prev, projectCwdRef.current, (dock) =>
-          selectDockTerminal(dock, fileId),
-        ),
-      );
-      focusProjectTerminal();
-    },
-    [focusProjectTerminal],
-  );
-
-  const onReorderProjectTerminals = useCallback((ids: string[]) => {
-    setProjectTerminals((prev) =>
-      mapProjectTerminal(prev, projectCwdRef.current, (dock) =>
-        reorderDockTerminals(dock, orderByIds(dock.pane.files, ids)),
-      ),
-    );
-  }, []);
-
-  const onCloseProjectTerminal = useCallback((fileId: string) => {
-    const dock = findProjectTerminal(
-      projectTerminalsRef.current,
-      projectCwdRef.current,
-    );
-    const file = dock?.pane.files.find((entry) => entry.id === fileId);
-    if (!file) return;
-    const finishClose = () => {
-      setProjectTerminals((prev) =>
-        mapProjectTerminal(prev, projectCwdRef.current, (entry) =>
-          closeTerminalInDock(entry, fileId),
-        ),
-      );
-    };
-    void confirmCloseTerminal(file).then((ok) => ok && finishClose());
-  }, []);
-
-  const onCloseOtherProjectTerminals = useCallback((fileId: string) => {
-    const projectPath = projectCwdRef.current;
-    const dock = findProjectTerminal(projectTerminalsRef.current, projectPath);
-    if (!dock?.pane.files.some((file) => file.id === fileId)) return;
-    const closingFiles = dock.pane.files.filter((file) => file.id !== fileId);
-    if (closingFiles.length === 0) return;
-    const closingIds = new Set(closingFiles.map((file) => file.id));
-
-    const finishClose = () => {
-      setProjectTerminals((prev) =>
-        mapProjectTerminal(prev, projectPath, (entry) => {
-          if (!entry.pane.files.some((file) => file.id === fileId)) {
-            return entry;
-          }
-          const files = entry.pane.files.filter(
-            (file) => !closingIds.has(file.id),
-          );
-          return {
-            ...entry,
-            pane: { ...entry.pane, files, activeFileId: fileId },
-          };
-        }),
-      );
-    };
-
-    void confirmCloseTerminals(closingFiles).then((ok) => ok && finishClose());
-  }, []);
-
-  const onTerminalMetaChange = useCallback(
-    (fileId: string, patch: TerminalMetaPatch) => {
-      setProjectTerminals((prev) => patchProjectTerminals(prev, fileId, patch));
-      setTabs((prev) =>
-        prev.map((tab) => updateTerminalTab(tab, fileId, patch)),
-      );
-    },
-    [],
-  );
-
-  const onToggleRunningTerminal = useCallback(
-    (fileId: string) => {
-      const dock = projectTerminalsRef.current.find((entry) =>
-        entry.pane.files.some((file) => file.id === fileId),
-      );
-      if (dock) {
-        if (dock.open) {
-          setProjectTerminals((prev) =>
-            mapProjectTerminal(prev, dock.projectPath, (entry) =>
-              withDockOpen(entry, false),
-            ),
-          );
-          setProjectTerminalFocused(false);
-          return;
-        }
-        setProjectTerminals((prev) =>
-          mapProjectTerminal(prev, dock.projectPath, (entry) =>
-            withDockOpen(selectDockTerminal(entry, fileId), true),
-          ),
-        );
-        focusProjectTerminal();
-        return;
-      }
-      for (const tab of tabsRef.current) {
-        for (const pane of tab.terminalPanes ?? []) {
-          if (!pane.files.some((file) => file.id === fileId)) continue;
-          const showing =
-            activeTabIdRef.current === tab.id &&
-            tab.focusedId === pane.id &&
-            pane.activeFileId === fileId;
-          if (showing) {
-            setComposerFocused(true);
-            setProjectTerminalFocused(false);
-            return;
-          }
-          setActiveTabId(tab.id);
-          setTabs((prev) =>
-            prev.map((entry) => {
-              if (entry.id !== tab.id) return entry;
-              return withSurfacePanes(
-                { ...entry, focusedId: pane.id },
-                "terminal",
-                (entry.terminalPanes ?? []).map((item) =>
-                  item.id === pane.id
-                    ? { ...item, activeFileId: fileId }
-                    : item,
-                ),
-              );
-            }),
-          );
-          setProjectTerminalFocused(false);
-          setComposerFocused(false);
-          return;
-        }
-      }
-    },
-    [focusProjectTerminal],
-  );
-
-  const onNewTerminalTab = useCallback(() => {
-    onOpenTerminal(gitCwd, true);
-  }, [gitCwd, onOpenTerminal]);
+  // TERMINALS (`hooks/useTerminalDock.ts`): the project's terminal dock and
+  // terminals in workspace tabs.
+  const {
+    focusProjectTerminal,
+    onOpenTerminal,
+    onNewTerminal,
+    onNewAgentTerminal,
+    onNewTerminalInSession,
+    onToggleProjectTerminal,
+    onHideProjectTerminal,
+    onProjectTerminalSide,
+    onProjectTerminalSize,
+    onSelectProjectTerminal,
+    onReorderProjectTerminals,
+    onCloseProjectTerminal,
+    onCloseOtherProjectTerminals,
+    onTerminalMetaChange,
+    onToggleRunningTerminal,
+    onNewTerminalTab,
+  } = useTerminalDock({
+    sessionsRef,
+    setSessions,
+    lastPersisted,
+    tabsRef,
+    setTabs,
+    activeTab,
+    activeTabIdRef,
+    setActiveTabId,
+    appendTab,
+    projectCwd,
+    projectCwdRef,
+    sidebarCwd,
+    gitCwd,
+    projectTerminalsRef,
+    setProjectTerminals,
+    lastDockSideRef,
+    setLastDockSide,
+    setProjectTerminalFocused,
+    setComposerFocused,
+    setTerminalAgentDialogOpen,
+  });
 
   // CLOSING TABS, FILES AND PANES (`hooks/useTabClosing.ts`): every close
   // and clear, confirming unsaved files and running terminals first.
