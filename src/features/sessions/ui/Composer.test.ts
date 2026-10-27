@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -286,14 +288,18 @@ describe("Composer question focus", () => {
       expect(onSubmit).toHaveBeenCalledWith("also check the router tests", [], expect.anything());
     });
 
-    // The `/btw` sheet's composer is compact and busy while its side question
-    // runs; it started a second copy of the game beside the chat box's.
-    it("plays the game in the chat box only, never in a compact composer", async () => {
-      const show = async (compact: boolean) => {
+    // The `/btw` sheet's composer is busy while its side question runs; it
+    // started a second copy of the game beside the session chat box's. That
+    // fix first turned the game off in every compact composer, which took it
+    // off the Chat page too (the owner, 2026-10-27: "chat page has the running
+    // game, now I don't see it"). Only the `/btw` box goes without.
+    it("plays the game in every chat box but the /btw sheet's", async () => {
+      const show = async (compact: boolean, runnerGame?: boolean) => {
         await act(async () =>
           root.render(
             createElement(Composer, {
               compact,
+              runnerGame,
               focused: false,
               harness: "claude",
               model: "claude-sonnet",
@@ -314,7 +320,12 @@ describe("Composer question focus", () => {
       };
       expect(await show(false)).toBe(true);
       await act(async () => root.render(createElement("div")));
-      expect(await show(true)).toBe(false);
+      expect(await show(true), "a compact box, as on the Chat page").toBe(true);
+      await act(async () => root.render(createElement("div")));
+      expect(await show(true, false)).toBe(false);
+      const btwSheet = readFileSync(resolve(process.cwd(), "src/features/sessions/ui/BtwSheet.tsx"), "utf8");
+      const btwComposer = btwSheet.slice(btwSheet.indexOf("<Composer"), btwSheet.indexOf("<Composer") + 400);
+      expect(btwComposer).toContain("runnerGame={false}");
     });
 
     it("goes to the agent as a message when it is not working", async () => {

@@ -205,6 +205,12 @@ type Props = {
   focusToken?: number;
   shell?: boolean;
   compact?: boolean;
+  /**
+   * The runner game while a reply is coming (`ComposerRunner.tsx`), when the
+   * setting is on. Off only for a box over another composer that already runs
+   * it: the `/btw` sheet (`BtwSheet.tsx`) sits on its session's chat box.
+   */
+  runnerGame?: boolean;
   placeholder?: string;
   inputAriaLabel?: string;
   disabled?: boolean;
@@ -512,6 +518,7 @@ export function Composer({
   hotkeys = false,
   shell = false,
   compact = false,
+  runnerGame = true,
   placeholder,
   inputAriaLabel,
   disabled = false,
@@ -2607,9 +2614,11 @@ export function Composer({
             </div>
           </div>
         </div>
-        {/* The game belongs to the chat box: a compact composer (the `/btw`
-            sheet's, busy while its side question runs) started a second copy. */}
-        {runnerLive && runnerEnabled && !compact ? (
+        {/* One game per chat box: the `/btw` sheet's box, busy while its side
+            question runs, would start a second copy over the session's, so it
+            passes `runnerGame={false}`. Other compact boxes (the Chat page)
+            keep theirs. */}
+        {runnerLive && runnerEnabled && runnerGame ? (
           <ComposerRunner
             boxRef={boxRef}
             busy={busy}

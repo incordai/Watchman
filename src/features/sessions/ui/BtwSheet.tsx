@@ -826,6 +826,7 @@ export function BtwSheet({
               <Composer
                 key={`${activeTabId}:${btw.seed.key}`}
                 compact
+                runnerGame={false}
                 enabled={visible && open}
                 disabled={!btw.canAsk}
                 focused={visible && open && !running}
