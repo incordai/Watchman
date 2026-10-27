@@ -2,9 +2,11 @@
  * Kai, the break games' pixel character: where each pose sits on his sprite
  * sheet and how fast it plays.
  *
- * The sheet (`public/sprites/kai/spritesheet.webp`, drawn by
- * `scripts/sprites/make_kai.py`) is an 8 × 9 atlas of 192 × 208 frames: one
- * row per animation, its frames left to right, unused cells transparent.
+ * Every pet's sheet is an 8 × 9 atlas of 192 × 208 frames: one row per
+ * animation, its frames left to right, unused cells transparent. Kai's is
+ * drawn by `scripts/sprites/make_kai.py`; the built-in pet's
+ * (`public/sprites/ravi/spritesheet.webp`) is packed from freehand art by
+ * `scripts/sprites/pack_pet.py`.
  * Every row is drawn to loop seamlessly, so `frameAt` simply wraps.
  *
  * Read by `ui/KaiSprite.tsx` (the break strip's "take a rest" button and the
@@ -55,8 +57,8 @@ export const KAI_ANIMATIONS: Readonly<Record<KaiAnimation, KaiAnimationSpec>> = 
   review: { row: 8, frames: 6, fps: 6, label: "thinking" },
 };
 
-/** Where the sheet is served, under the build's base path (the phone build has its own). */
-export const KAI_SHEET_URL = `${import.meta.env.BASE_URL}sprites/kai/spritesheet.webp`;
+/** Where the built-in pet's sheet is served, under the build's base path (the phone build has its own). */
+export const BUILT_IN_SHEET_URL = `${import.meta.env.BASE_URL}sprites/ravi/spritesheet.webp`;
 
 /** A frame's rectangle on the sheet, in sheet pixels. */
 export type SourceRect = { sx: number; sy: number; sw: number; sh: number };
@@ -99,7 +101,7 @@ export function kaiWidth(height: number): number {
  * the frames from its own animation loop.
  */
 export const KAI_SHEET_STYLE = {
-  backgroundImage: `url(${KAI_SHEET_URL})`,
+  backgroundImage: `url(${BUILT_IN_SHEET_URL})`,
   backgroundSize: `${KAI_ATLAS.columns * 100}% ${KAI_ATLAS.rows * 100}%`,
   backgroundRepeat: "no-repeat",
   imageRendering: "pixelated",

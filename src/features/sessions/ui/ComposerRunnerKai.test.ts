@@ -95,7 +95,7 @@ describe("Kai in the composer's runner", () => {
   it("is drawn from his sprite sheet at a readable size, not as a project mascot", () => {
     render(true);
     frames(1);
-    expect(kai().style.backgroundImage).toContain("sprites/kai/spritesheet.webp");
+    expect(kai().style.backgroundImage).toContain("sprites/ravi/spritesheet.webp");
     const sprite = kai().parentElement!;
     expect(sprite.style.width).toBe(`${RUNNER_WIDTH}px`);
     expect(sprite.style.height).toBe(`${RUNNER_SIZE}px`);

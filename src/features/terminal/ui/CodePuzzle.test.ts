@@ -119,9 +119,9 @@ describe("Kai as the buddy", () => {
     vi.useRealTimers();
   });
 
-  it("is Kai, not a project mascot", () => {
+  it("is the pet, not a project mascot", () => {
     render();
-    expect(buddyKai()).toBe("Kai, meditating");
+    expect(buddyKai()).toBe("Ravi, meditating");
     expect(host.querySelector('svg[viewBox="0 0 8 8"]')).toBeNull();
   });
 
@@ -129,19 +129,19 @@ describe("Kai as the buddy", () => {
     render();
     const puzzle = shownPuzzle();
     act(() => pieceButton(puzzle.decoys[0]!).click());
-    expect(buddyKai()).toBe("Kai, thinking");
+    expect(buddyKai()).toBe("Ravi, thinking");
     act(() => void vi.advanceTimersByTime(1_300));
-    expect(buddyKai()).toBe("Kai, meditating");
+    expect(buddyKai()).toBe("Ravi, meditating");
     act(() => pieceButton(puzzle.answer).click());
     expect(PUZZLE_CHEERS as readonly string[]).toContain(buddyLine());
-    expect(buddyKai()).toBe("Kai, waving");
+    expect(buddyKai()).toBe("Ravi, waving");
     act(() => void vi.advanceTimersByTime(1_300));
-    expect(buddyKai()).toBe("Kai, meditating");
+    expect(buddyKai()).toBe("Ravi, meditating");
   });
 
-  it("is Kai in the idle preview too", () => {
+  it("is the pet in the idle preview too", () => {
     act(() => root.render(createElement(CodePuzzle, { active: false, onExit: () => {} })));
-    expect(host.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe("Kai, meditating");
+    expect(host.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe("Ravi, meditating");
     expect(host.querySelector('svg[viewBox="0 0 8 8"]')).toBeNull();
   });
 });

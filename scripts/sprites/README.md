@@ -16,8 +16,23 @@ python make_kai.py <out-dir>
 ```
 
 It writes `spritesheet.png`, `spritesheet.webp` and `pet.json` to `<out-dir>`.
-Copy `spritesheet.webp` and `pet.json` over the ones in `public/sprites/kai/`.
+Kai no longer ships with the app; Ravi does (below).
 
 The sheet is an 8 x 9 atlas of 192 x 208 frames, one animation per row. If a
 row's frame count changes, update `KAI_ANIMATIONS` in
 `src/features/terminal/arcade/spritePet.ts` to match.
+
+## Packing freehand art
+
+`pack_pet.py` turns a sheet drawn off the grid into that atlas: it finds each
+figure by its transparent outline, scales them so the heads match, and lays
+the poses its `LAYOUT` names into the rows, feet on Kai's floor line. It reads
+the 6-row template Ravi is drawn in (6 standing, run, run, gestures, sitting,
+standing poses; 6/7/7/7/7/7 figures) and stops if a sheet does not match.
+
+```
+python pack_pet.py ravi/source.webp ../../public/sprites/ravi/spritesheet.webp
+```
+
+`ravi/source.webp` is Ravi's art as drawn; the app ships the packed sheet.
+`pets.test.ts` fails if a shipped sheet is not the atlas size.

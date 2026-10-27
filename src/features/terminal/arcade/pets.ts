@@ -1,4 +1,4 @@
-import { KAI_SHEET_STYLE, KAI_SHEET_URL } from "./spritePet";
+import { BUILT_IN_SHEET_URL, KAI_SHEET_STYLE } from "./spritePet";
 
 /**
  * The pets the owner can pick in Settings › Appearance › Pet. Every pet's
@@ -19,13 +19,17 @@ export type Pet = {
   sheetUrl: string;
 };
 
-/** The pets Watchman ships: Kai alone. Others come from the pet gallery, by choice (`petGallery.ts`). */
+/**
+ * The pets Watchman ships: Ravi alone, who replaced Kai (the owner,
+ * 2026-10-27). A choice saved as "kai" is no longer listed, so `loadPet`
+ * gives Ravi. Others come from the pet gallery, by choice (`petGallery.ts`).
+ */
 export const PETS: readonly Pet[] = [
   {
-    id: "kai",
-    name: "Kai",
-    description: "A martial-arts hero with the Watchwheel.",
-    sheetUrl: KAI_SHEET_URL,
+    id: "ravi",
+    name: "Ravi",
+    description: "Watchman's martial-arts hero and developer at Incord AI Ravikash.",
+    sheetUrl: BUILT_IN_SHEET_URL,
   },
 ];
 

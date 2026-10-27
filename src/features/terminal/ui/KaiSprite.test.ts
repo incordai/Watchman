@@ -68,8 +68,8 @@ function shownCell() {
 describe("Kai on screen", () => {
   it("is an image named for what he is doing, scaled from the whole sheet", () => {
     show("idle", 26);
-    expect(kai().getAttribute("aria-label")).toBe("Kai, meditating");
-    expect(kai().style.backgroundImage).toContain("sprites/kai/spritesheet.webp");
+    expect(kai().getAttribute("aria-label")).toBe("Ravi, meditating");
+    expect(kai().style.backgroundImage).toContain("sprites/ravi/spritesheet.webp");
     expect(kai().style.backgroundSize).toBe("800% 900%");
     expect(kai().style.imageRendering).toBe("pixelated");
     expect(kai().style.height).toBe("26px");
@@ -103,7 +103,7 @@ describe("Kai on screen", () => {
     expect(shownCell()).toEqual({ column: 3, row: 7 });
     show("jump");
     expect(shownCell()).toEqual({ column: 0, row: 4 });
-    expect(kai().getAttribute("aria-label")).toBe("Kai, jumping for joy");
+    expect(kai().getAttribute("aria-label")).toBe("Ravi, jumping for joy");
   });
 
   it("holds the first frame, still, when the system asks for less motion", () => {
