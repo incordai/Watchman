@@ -1,193 +1,48 @@
-import { NO_BRANCH_LABEL } from "../../features/source-control/model/worktrees";
-import { IncordMark } from "../../shared/ui/IncordLogo";
-import { useThemeSwitch } from "./ThemeSwitch";
-import {
-  type WorktreeFocus,
-  inWorktreeFocus,
-  useWorktreeFocus,
-} from "../../features/source-control/model/worktreeFocus";
 import { SidebarWorktreeSwitcher } from "../../features/source-control/ui/SidebarWorktreeSwitcher";
-import { OrchestrationSidebarAgents } from "../../features/orchestration/ui/OrchestrationSidebarAgents";
-import {
-  useEngineSessions,
-  type EngineLinkedSession,
-  type EngineSessionRecord,
-} from "../../features/sessions/data/engineSessions";
-import { openUrl } from "@tauri-apps/plugin-opener";
-import {
-  Archive,
-  Brain,
-  Globe,
-  Check,
-  ChevronDown,
-  ChevronRight,
-  CircleAlert,
-  CircleDashed,
-  CircleDot,
-  Clock,
-  Folder,
-  Bot,
-  Building,
-  GitBranch,
-  GitPullRequest,
-  Inbox,
-  ListFilter,
-  MessageSquare,
-  PanelLeft,
-  Pin,
-  Plus,
-  Search,
-  Share,
-  Settings,
-  StickyNote,
-  Zap,
-} from "../../shared/ui/icons";
-import {
-  memo,
-  useCallback,
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-  type ComponentProps,
-  type KeyboardEvent as ReactKeyboardEvent,
-  type MouseEvent as ReactMouseEvent,
-  type PointerEvent as ReactPointerEvent,
-  type ReactNode,
-} from "react";
-import {
-  loadSidebarTabOrder,
-  saveSidebarTabOrder,
-  type SidebarTabId,
-} from "../../features/settings/model/appearance";
+import { useEngineSessions } from "../../features/sessions/data/engineSessions";
+import { Settings } from "../../shared/ui/icons";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { loadSidebarTabOrder, saveSidebarTabOrder } from "../../features/settings/model/appearance";
 import { isTabletMode } from "../mobile/phoneLayout";
-import { formatInteger } from "../../shared/lib/numbers";
-import { type GitFileDiffKind, type GitHistoryCommit } from "../../platform/tauri/fs";
+import type { GitFileDiffKind } from "../../platform/tauri/fs";
 import { IS_MAC, MOD } from "../../platform/tauri/platform";
-import { copyText } from "../../platform/tauri/clipboard";
-import { resolveModel } from "../../features/sessions/model/models";
 import type { OpenFileFn } from "../../features/search/model/search";
-import { sessionDisplayTitle } from "../../features/sessions/model/session";
-import { nextUnseenFinishedSessions } from "../../features/sessions/model/sessionDone";
-import { orchestrationTaskLabel } from "../../features/orchestration/model/orchestrationSummary";
-import {
-  orderedSessionActionIds,
-  pruneSessionSelection,
-  toggleSessionSelection,
-} from "../../features/sessions/model/sessionSelection";
-import { paneDropFromPoint, setExternalPaneDrop } from "../../features/workspace/model/paneDrop";
-import type { PaneEdge } from "../../features/workspace/model/layout";
-import { suppressTextSelection } from "../../shared/lib/drag";
-import {
-  compareSessionSummaries,
-  filterSessionsByArchive,
-  filterSessionsByQuery,
-} from "../../features/sessions/data/sessionHistory";
-import {
-  addSessionToFolder,
-  applySessionListDrop,
-  buildSessionList,
-  createFolderWithSessions,
-  dissolveFolder,
-  folderAccent,
-  folderContaining,
-  folderShellFill,
-  loadPinnedSessionsCollapsed,
-  loadReminderSessionsCollapsed,
-  loadSessionFolders,
-  mergeFolderSessionSummaries,
-  pruneSessionFolders,
-  removeSessionFromFolder,
-  renameFolder,
-  reorderSessionFolders,
-  savePinnedSessionsCollapsed,
-  saveReminderSessionsCollapsed,
-  saveSessionFolders,
-  sessionListNavigationIds,
-  setFolderCollapsed,
-  setFolderColor,
-  setFolderCustomColor,
-  subscribeSessionFolders,
-  ungroupedSessions,
-  type SessionFolder,
-  type SessionListDropTarget,
-} from "../../features/sessions/model/sessionFolders";
-import { LIST_PAGE_SIZE, listWindowSize } from "../../shared/lib/listWindow";
-import {
-  filterSessionsByHarness,
-  filterSessionsByStatus,
-  filterSessionsByTime,
-  harnessesInSessions,
-  hasActiveSessionFilters,
-  loadSessionSidebarFilters,
-  saveSessionSidebarFilters,
-  type SessionSidebarFilters,
-} from "../../features/sessions/model/sessionFilters";
-import type { HarnessId, LinkedWorkItem } from "../../features/sessions/model/session";
-import type { LiveAgent } from "../../features/sessions/model/liveAgents";
-import type {
-  WorktreeActions,
-  WorktreeAgent,
-} from "../../features/source-control/model/worktreeActivity";
-import { WorktreesSection } from "../../features/source-control/ui/WorktreesSection";
-import type { SessionSummary } from "../../features/sessions/data/sessionStore";
-import type { SettingsSectionId } from "../../features/settings/model/settings";
-import type { InstalledUpdate } from "../model/updateNotice";
-import { TAB_GROUP_COLORS } from "../../features/workspace/model/tabGroups";
 import { useDragResize } from "../../shared/hooks/useDragResize";
 import { useGitFileStatuses } from "../../features/source-control/hooks/useGitFileStatuses";
-import { useLockOverscroll } from "../../shared/hooks/useLockOverscroll";
 import { useProjectDiffStats } from "../../features/source-control/hooks/useProjectDiffStats";
-import { useSortable } from "../../shared/hooks/useSortable";
 import { useAnimatedReorder } from "../../shared/hooks/useAnimatedReorder";
-import { normalizeHex } from "../../shared/lib/colorUtils";
-import {
-  collectRailProjects,
-  looksLikeProject,
-  projectRailItems,
-  sameProjectPath,
-  type RecentProject,
-} from "../../features/projects/model/recents";
-import { ColorPickerPopover, ColorSwatchRow } from "../../shared/ui/ColorPickerPopover";
-import { ExplorerMenu, type ExplorerMenuItem } from "../../features/files/ui/ExplorerMenu";
+import { looksLikeProject, projectRailItems, sameProjectPath } from "../../features/projects/model/recents";
 import { FileTree } from "../../features/files/ui/FileTree";
-import { HarnessIcon } from "../../features/sessions/ui/HarnessIcon";
 import { ProjectRail } from "./ProjectRail";
-import { InboxNotificationMenu } from "../../features/inbox/ui/InboxNotificationMenu";
 import { RailAction } from "./RailAction";
-import { TerminalSpinner } from "../../features/sessions/ui/TerminalSpinner";
-import { DevModeSlot, IconButton, TabVisitNav, WorkspaceTitleActions } from "./TitleBar";
+import { DevModeSlot, TabVisitNav, WorkspaceTitleActions } from "./TitleBar";
 import { ProjectSearch } from "../../features/projects/ui/ProjectSearch";
-import { Popover } from "../../shared/ui/Popover";
-import { SearchableProjectPicker } from "../../features/projects/ui/SearchableProjectPicker";
-import { useRailTooltip } from "./RailTooltip";
-import { useProjectMenu } from "./useProjectMenu";
 import { useProjectSwipe } from "./useProjectSwipe";
-import { SessionFiltersMenu } from "../../features/sessions/ui/SessionFiltersMenu";
-import { LinkSessionWorkItemDialog } from "../../features/sessions/ui/LinkSessionWorkItemDialog";
-import { SessionMemoryMark } from "../../features/sessions/ui/SessionMemoryMark";
-import { sessionReminderPresets } from "../../features/sessions/ui/sessionReminderPresets";
-import {
-  formatReminderTime,
-  reminderTime,
-  type SessionReminder,
-} from "../../features/sessions/model/sessionReminders";
-import { SessionsEmpty } from "../../features/sessions/ui/SessionsEmpty";
 import { SidebarUpdateFooter } from "./SidebarUpdate";
 import { SourceControl } from "../../features/source-control/ui/SourceControl";
 import { GithubStarPrompt } from "./GithubStarPrompt";
-import type { SpaceSelection } from "../../features/spaces/model/spaces";
-import { LivePhoneRailMenus, PhoneRailMenus } from "../mobile/PhoneRailMenus";
+import { CompactProjectRail } from "./CompactProjectRail";
+import { SidebarProjectPicker } from "./SidebarProjectPicker";
+import { DiffStat } from "./SidebarSessionCard";
+import { SessionsTab, SidebarMenus, useSessionsTab } from "./SidebarSessionsTab";
+import { hasProject, type SidebarProps, type SidebarTab } from "./sidebarProps";
+
+/*
+ * The second panel: the project's Workspace (its worktree, Sessions,
+ * Explorer and Changes), beside the project rail (`ProjectRail.tsx`) or its
+ * folded strip (`CompactProjectRail.tsx`). The Sessions tab lives in
+ * `SidebarSessionsTab.tsx`, its state in `useSidebarSessions.ts`, its list in
+ * `SidebarSessionList.tsx`, a card in `SidebarSessionCard.tsx`; what App.tsx
+ * passes in, in `sidebarProps.ts`. Rendered by App.tsx.
+ */
+
+type Props = SidebarProps;
 
 const MIN_WIDTH = 260;
 const MAX_WIDTH = 560;
 const DEFAULT_WIDTH = 260;
-const REMINDERS_COLOR = "#f59e0b";
 
 let rememberedWidth = DEFAULT_WIDTH;
-
-type SidebarTab = SidebarTabId;
 
 const TAB_LABELS: Record<SidebarTab, string> = {
   sessions: "Sessions",
@@ -207,252 +62,43 @@ function projectPathBusy(
   return false;
 }
 
-type Props = {
-  cwd: string;
-  /** Working copy for Changes / explorer git. Falls back to `cwd`. */
-  gitCwd?: string;
-  /** Branch identity shown for a worktree whose folder has a temporary name. */
-  explorerRootLabel?: string;
-  /** Open tabs per worktree path key, for the worktree switcher. */
-  worktreeTabStats?: ReadonlyMap<string, { tabs: number; busy: boolean }>;
-  onSelectWorkspace?: (focus?: WorktreeFocus) => void;
-  workspaceSwitchPending?: boolean;
-  workspaceSwitchError?: string;
-  open: boolean;
-  sessions: SessionSummary[];
-  busySessionIds: Set<string>;
-  approvalSessionIds: Set<string>;
-  activeSessionId?: string;
-  /** Open tabs, including blank ones not yet in history. */
-  openSessions?: readonly SessionSummary[];
-  /**
-   * The running (loaded) sessions with their memory links: a session linked to
-   * Incord memory says so on its row, naming the engine session ids its work
-   * is kept under (`SessionCard` memorySessions).
-   */
-  linkedSessions?: readonly EngineLinkedSession[];
-  /** The project's engine sessions as read, for App.tsx to prefer their titles (`onEngineSessions`). */
-  onEngineSessions?: (records: readonly EngineSessionRecord[]) => void;
-  status: "idle" | "error";
-  /** First listing for this project has not arrived yet. */
-  pending: boolean;
-  onSelectSession: (sessionId: string) => void;
-  onSessionNavigationOrder?: (ids: readonly string[]) => void;
-  onPrefetchSession?: (sessionId: string) => void;
-  onPlaceSessionOnPane?: (
-    sessionId: string,
-    targetId: string,
-    edge: PaneEdge,
-  ) => void;
-  onRenameSession?: (sessionId: string, title: string) => void;
-  onArchiveSession?: (sessionId: string, archived: boolean) => void;
-  onArchiveSessions?: (
-    sessionIds: readonly string[],
-    archived: boolean,
-  ) => void;
-  onPinSession?: (sessionId: string, pinned: boolean) => void;
-  onPinSessions?: (sessionIds: readonly string[], pinned: boolean) => void;
-  onSetSessionLinkedWorkItem?: (
-    sessionId: string,
-    item: LinkedWorkItem | undefined,
-  ) => void;
-  reminders?: readonly SessionReminder[];
-  onSetReminders?: (sessionIds: readonly string[], dueAt: number) => void;
-  onCancelReminders?: (sessionIds: readonly string[]) => void;
-  onDeleteSession?: (sessionId: string) => void;
-  onDeleteSessions?: (sessionIds: readonly string[]) => void;
-  onOpenFile: OpenFileFn;
-  onOpenTerminal?: (cwd: string) => void;
-  onFileMoved?: (from: string, to: string) => void;
-  onFileDeleted?: (path: string) => void;
-  tab: SidebarTab;
-  onTabChange: (tab: SidebarTab) => void;
-  filesSearchOpen: boolean;
-  onFilesSearchOpenChange: (open: boolean) => void;
-  onOpenFilesSearch?: () => void;
-  searchFocusToken?: number;
-  canGoBack?: boolean;
-  canGoForward?: boolean;
-  onGoBack?: () => void;
-  onGoForward?: () => void;
-  onOpenDiff?: (path: string, kind?: GitFileDiffKind, pin?: boolean) => void;
-  onOpenAllChanges?: (kind: GitFileDiffKind) => void;
-  onOpenCommit?: (commit: GitHistoryCommit, pin?: boolean) => void;
-  selectedDiffPath?: string;
-  selectedDiffKind?: GitFileDiffKind;
-  selectedCommitSha?: string;
-  textHarness?: HarnessId;
-  recents?: RecentProject[];
-  busyProjectPaths?: Iterable<string>;
-  liveAgents?: LiveAgent[];
-  /** Every started agent with the working copy it edits, for the Changes panel's Worktrees section. */
-  worktreeAgents?: readonly WorktreeAgent[];
-  /** Merge or discard a worktree from its card. */
-  worktreeActions?: WorktreeActions;
-  onSelectAgent?: (sessionId: string) => void;
-  onSelectProject?: (path: string) => void;
-  onOpenProject?: () => void;
-  onRemoveProject?: (path: string, options: { purgeData: boolean }) => void;
-  onNew?: () => string | void;
-  onNewTerminal?: () => void;
-  onSearch?: () => void;
-  onOpenInbox?: () => void;
-  onOpenInboxItem?: (item: LinkedWorkItem, sessionId: string) => void;
-  onOpenNotes?: () => void;
-  onOpenAutomations?: () => void;
-  onOpenMemory?: () => void;
-  onOpenNetwork?: () => void;
-  onOpenChat?: () => void;
-  /** Passed to the project rail's icon row (`ProjectRail.tsx`). */
-  onOpenBrowser?: () => void;
-  onNewAgentTerminal?: () => void;
-  onGoToFile?: () => void;
-  searchActive?: boolean;
-  inboxActive?: boolean;
-  notesActive?: boolean;
-  automationsActive?: boolean;
-  memoryActive?: boolean;
-  networkActive?: boolean;
-  chatActive?: boolean;
-  /** The agent, company or department whose chat is open, if any. */
-  spaceSelection?: SpaceSelection | null;
-  onOpenSpace?: (selection: SpaceSelection) => void;
-  onManageCompanies?: () => void;
-  onOpenConnectors?: () => void;
-  notesEnabled?: boolean;
-  onToggleProjectRail?: () => void;
-  projectRailOpen?: boolean;
-  compactProjectRail?: boolean;
-  titleBarAbove?: boolean;
-  unseenFinishedIds?: Set<string>;
-  inboxUnseen?: boolean;
-  /** Linked GitHub work changed after the session last advanced. */
-  linkedSessionUpdateIds?: ReadonlySet<string>;
-  settingsOpen?: boolean;
-  settingsSection?: SettingsSectionId;
-  onOpenSettings?: () => void;
-  onOpenNotificationSettings?: (projectPath?: string) => void;
-  onSelectSettingsSection?: (section: SettingsSectionId) => void;
-  onCloseSettings?: () => void;
-  updateNotice?: InstalledUpdate | null;
-  onOpenWhatsNew?: (version: string) => void;
-  onDismissUpdate?: () => void;
-  /**
-   * Phone mode (`app/mobile/phoneLayout.ts`): the rail and sidebar slide over
-   * the page as a drawer instead of sitting beside it, and a tap outside
-   * calls `onDismissPhoneDrawer`.
-   */
-  phone?: boolean;
-  onDismissPhoneDrawer?: () => void;
-};
+/** Another page is open over the workspace, or Settings: the sidebar steps aside for it. */
+function anotherPageOpen(p: Props): boolean {
+  const pages = [p.searchActive, p.inboxActive, p.notesActive, p.automationsActive, p.memoryActive, p.networkActive, p.chatActive];
+  return pages.some(Boolean) || Boolean(p.spaceSelection) || Boolean(p.settingsOpen);
+}
 
-function SidebarComponent({
-  cwd,
-  gitCwd,
-  explorerRootLabel,
-  worktreeTabStats,
-  onSelectWorkspace,
-  workspaceSwitchPending,
-  workspaceSwitchError,
-  open,
-  sessions,
-  busySessionIds,
-  approvalSessionIds,
-  activeSessionId,
-  openSessions = [],
-  linkedSessions = [],
-  onEngineSessions,
-  status,
-  pending,
-  onSelectSession,
-  onSessionNavigationOrder,
-  onPrefetchSession,
-  onPlaceSessionOnPane,
-  onRenameSession,
-  onArchiveSession,
-  onArchiveSessions,
-  onPinSession,
-  onPinSessions,
-  onSetSessionLinkedWorkItem,
-  reminders = [],
-  onSetReminders,
-  onCancelReminders,
-  onDeleteSession,
-  onDeleteSessions,
-  onOpenFile,
-  onOpenTerminal,
-  onFileMoved,
-  onFileDeleted,
-  tab,
-  onTabChange,
-  filesSearchOpen,
-  onFilesSearchOpenChange,
-  onOpenFilesSearch,
-  searchFocusToken = 0,
-  canGoBack = false,
-  canGoForward = false,
-  onGoBack,
-  onGoForward,
-  onOpenDiff,
-  onOpenAllChanges,
-  onOpenCommit,
-  selectedDiffPath,
-  selectedDiffKind,
-  selectedCommitSha,
-  textHarness,
-  recents = [],
-  busyProjectPaths,
-  liveAgents = [],
-  worktreeAgents,
-  worktreeActions,
-  onSelectAgent,
-  onSelectProject,
-  onOpenProject,
-  onRemoveProject,
-  onNew,
-  onSearch,
-  onOpenInbox,
-  onOpenInboxItem,
-  onOpenNotes,
-  onOpenAutomations,
-  onOpenMemory,
-  onOpenNetwork,
-  onOpenChat,
-  onOpenBrowser,
-  onNewAgentTerminal,
-  onGoToFile,
-  searchActive = false,
-  inboxActive = false,
-  notesActive = false,
-  automationsActive = false,
-  memoryActive = false,
-  networkActive = false,
-  chatActive = false,
-  spaceSelection = null,
-  onOpenSpace,
-  onManageCompanies,
-  onOpenConnectors,
-  notesEnabled = true,
-  onToggleProjectRail,
-  projectRailOpen = true,
-  compactProjectRail = true,
-  titleBarAbove = false,
-  unseenFinishedIds: unseenFinishedIdsProp,
-  inboxUnseen = false,
-  linkedSessionUpdateIds = new Set(),
-  settingsOpen = false,
-  settingsSection = "general",
-  onOpenSettings,
-  onOpenNotificationSettings,
-  onSelectSettingsSection,
-  onCloseSettings,
-  updateNotice = null,
-  onOpenWhatsNew,
-  onDismissUpdate,
-  phone = false,
-  onDismissPhoneDrawer,
-}: Props) {
-  const gitRoot = gitCwd || cwd;
+/**
+ * Which panels show. Settings live in the rail slot, so they keep it visible
+ * even when the project rail itself is collapsed. On a phone the rail is a
+ * drawer over the page, so it opens only when asked for (the footer's
+ * Settings, again). A blank session has no project to browse, so the shell
+ * stands alone until one is picked — whether or not the rail is open.
+ */
+function useSidebarLayout(p: Props) {
+  const phone = p.phone ?? false;
+  const showProjectRail = Boolean(p.onSelectProject && p.onOpenProject);
+  const railVisible = showProjectRail && ((p.projectRailOpen ?? true) || (Boolean(p.settingsOpen) && !phone));
+  // Keep the full rail mounted after its first reveal so reopening does not
+  // recreate every project row and restart their Git-stat subscriptions.
+  const railMounted = useRef(railVisible);
+  if (railVisible) railMounted.current = true;
+  const compactRailVisible = (p.compactProjectRail ?? true) && showProjectRail && !railVisible;
+  const sidebarVisible = p.open && !anotherPageOpen(p) && looksLikeProject(p.cwd);
+  const anyVisible = railVisible || compactRailVisible || sidebarVisible;
+  // A tablet docks the session list beside the page; the project rail still
+  // slides over it (`phoneLayout.ts` isTabletMode).
+  const docked = phone && isTabletMode() && sidebarVisible && !railVisible && !compactRailVisible;
+  return { phone, railVisible, railMounted: railMounted.current, compactRailVisible, sidebarVisible, anyVisible, docked, drawer: phone && !docked };
+}
+
+/**
+ * The panel's width, dragged and remembered for the session, and a sideways
+ * two-finger swipe over it stepping to the neighbouring project, in the rail's
+ * order: the same order App.tsx `onNavigateProjectList` steps through from the
+ * keyboard (`useProjectSwipe.ts`).
+ */
+function useSidebarFrame(p: Props) {
   const resize = useDragResize({
     min: MIN_WIDTH,
     max: () => Math.min(MAX_WIDTH, Math.floor(window.innerWidth * 0.5)),
@@ -462,246 +108,299 @@ function SidebarComponent({
       rememberedWidth = next;
     },
   });
-  // A sideways two-finger swipe over the session sidebar steps to the
-  // neighbouring project, in the rail's order: the same order App.tsx
-  // `onNavigateProjectList` steps through from the keyboard (`useProjectSwipe.ts`).
-  const projectSwipeRef = useProjectSwipe(Boolean(onSelectProject), {
-    cwd,
-    projects: () => projectRailItems(recents, cwd).map((item) => item.path),
-    onSelectProject,
+  const recents = p.recents ?? [];
+  const projectSwipeRef = useProjectSwipe(Boolean(p.onSelectProject), {
+    cwd: p.cwd,
+    projects: () => projectRailItems(recents, p.cwd).map((item) => item.path),
+    onSelectProject: p.onSelectProject,
   });
-  const setSidebarRef = useCallback(
+  const setRef = useCallback(
     (el: HTMLElement | null) => {
       resize.setPaneRef(el);
       projectSwipeRef(el);
     },
     [resize.setPaneRef, projectSwipeRef],
   );
-  const [tabOrder, setTabOrder] = useState<SidebarTab[]>(loadSidebarTabOrder);
-  const [now, setNow] = useState(() => Date.now());
-  const sessionsLock = useLockOverscroll<HTMLDivElement>();
-  const sessionsScrollRef = useRef<HTMLDivElement>(null);
-  const [sessionMenu, setSessionMenu] = useState<{
-    x: number;
-    y: number;
-    sessionId: string;
-  } | null>(null);
-  const [linkingSession, setLinkingSession] = useState<SessionSummary | null>(
-    null,
-  );
-  const [selectedSessionIds, setSelectedSessionIds] = useState<Set<string>>(
-    () => new Set(),
-  );
-  const contextSelectionRef = useRef(false);
-  const selectionAnchorRef = useRef<string | null>(null);
-  const [folderMenu, setFolderMenu] = useState<{
-    x: number;
-    y: number;
-    folderId: string;
-  } | null>(null);
-  const [renamingSessionId, setRenamingSessionId] = useState<string | null>(
-    null,
-  );
-  const [renamingFolderId, setRenamingFolderId] = useState<string | null>(null);
-  const [sessionFolders, setSessionFolders] = useState<SessionFolder[]>(() =>
-    loadSessionFolders(cwd),
-  );
-  const [pinnedSessionsCollapsed, setPinnedSessionsCollapsed] = useState(() =>
-    loadPinnedSessionsCollapsed(cwd),
-  );
-  const [reminderSessionsCollapsed, setReminderSessionsCollapsed] = useState(
-    () => loadReminderSessionsCollapsed(cwd),
-  );
-  const [sessionDrop, setSessionDrop] = useState<SessionListDropTarget | null>(
-    null,
-  );
-  const [sessionFilters, setSessionFilters] = useState(
-    loadSessionSidebarFilters,
-  );
-  const [filterMenu, setFilterMenu] = useState<{ x: number; y: number } | null>(
-    null,
-  );
-  const [searchQuery, setSearchQuery] = useState("");
-  const [sessionListLimit, setSessionListLimit] = useState(LIST_PAGE_SIZE);
-  const loadMoreRef = useRef<HTMLLIElement>(null);
-  const searchInputRef = useRef<HTMLInputElement>(null);
-  const pendingFolderSessionIds = useRef(new Set<string>());
-  const busyIdsRef = useRef(busySessionIds);
-  const focusedSessionIdRef = useRef(activeSessionId);
-  const unseenFinishedLocalRef = useRef<Set<string>>(new Set());
-  if (
-    busyIdsRef.current !== busySessionIds ||
-    focusedSessionIdRef.current !== activeSessionId
-  ) {
-    unseenFinishedLocalRef.current = nextUnseenFinishedSessions({
-      previousBusyIds: busyIdsRef.current,
-      busyIds: busySessionIds,
-      previousUnseenIds: unseenFinishedLocalRef.current,
-      focusedSessionId: activeSessionId,
-    });
-    busyIdsRef.current = busySessionIds;
-    focusedSessionIdRef.current = activeSessionId;
-  }
-  const unseenFinishedIds =
-    unseenFinishedIdsProp ?? unseenFinishedLocalRef.current;
-  // Revisits render straight from cache, so this is only ever true the first
-  // time a project is opened.
-  const pendingFirstLoad = pending && sessions.length === 0;
-  const focusedWorktree = useWorktreeFocus(cwd);
-  const listedSessions = mergeFolderSessionSummaries(
-    sessions,
-    openSessions,
-    sessionFolders,
-  ).filter(
-    (session) =>
-      !session.orchestrationLeadId && inWorktreeFocus(session, focusedWorktree),
-  );
-  const visibleSessions = [
-    ...filterSessionsByQuery(
-      filterSessionsByStatus(
-        filterSessionsByTime(
-          filterSessionsByHarness(
-            filterSessionsByArchive(
-              listedSessions,
-              sessionFilters.showArchived,
-            ),
-            sessionFilters.hiddenHarnesses,
-          ),
-          sessionFilters.time,
-          now,
-        ),
-        sessionFilters.status,
-        busySessionIds,
-        approvalSessionIds,
-        unseenFinishedIds,
-      ),
-      searchQuery,
-    ),
-  ].sort(compareSessionSummaries);
-  const filtersActive = hasActiveSessionFilters(sessionFilters);
-  const searchNarrowed = Boolean(searchQuery.trim());
-  // THE ENGINE'S TITLES (the owner, 2026-10-24: "ONE system"): the
-  // project's engine session records, read again when Watchman's own list
-  // changes, only so App.tsx `onEngineSessions` can give a Watchman session
-  // the engine's title. Records of sessions Watchman did not open are not
-  // listed (the owner, 2026-10-25: they cannot be used).
-  const engineRefresh = `${sessions.length}:${sessions.reduce(
-    (latest, session) => Math.max(latest, session.updatedAt),
-    0,
-  )}`;
-  const engineRecords = useEngineSessions(
-    cwd,
-    open && tab === "sessions",
-    engineRefresh,
-  );
+  return { resize, setRef };
+}
+
+/**
+ * THE ENGINE'S TITLES (the owner, 2026-10-24: "ONE system"): the project's
+ * engine session records, read again when Watchman's own list changes, only
+ * so App.tsx `onEngineSessions` can give a Watchman session the engine's
+ * title. Records of sessions Watchman did not open are not listed (the owner,
+ * 2026-10-25: they cannot be used).
+ */
+function useEngineTitles(p: Props) {
+  const refresh = `${p.sessions.length}:${p.sessions.reduce((latest, session) => Math.max(latest, session.updatedAt), 0)}`;
+  const records = useEngineSessions(p.cwd, p.open && p.tab === "sessions", refresh);
+  const { onEngineSessions } = p;
   useEffect(() => {
-    if (engineRecords) onEngineSessions?.(engineRecords);
-  }, [engineRecords, onEngineSessions]);
-  // A running session's link to memory, by session id, for its row.
-  const memorySessionsById = new Map<string, readonly string[]>();
-  for (const linked of linkedSessions) {
-    const ids = linked.memoryLink?.sessions;
-    if (ids?.length) memorySessionsById.set(linked.id, ids);
-  }
-  // Summaries for the whole project stay in `sessions` so filters still work.
-  // Folders sit above the ungrouped list. Only a page of ungrouped cards
-  // mounts; the sentinel below asks for the next page.
-  const reminderIds = new Set(reminders.map((reminder) => reminder.sessionId));
-  const reminderGroup = {
-    sessionIds: [...reminders]
-      .sort((a, b) => a.dueAt - b.dueAt)
-      .map((reminder) => reminder.sessionId),
-    collapsed: reminderSessionsCollapsed,
-  };
-  const ungroupedVisible = ungroupedSessions(
-    visibleSessions,
-    sessionFolders,
-  ).filter((session) => !reminderIds.has(session.id));
-  const activeUngroupedIndex = ungroupedVisible.findIndex(
-    (session) => session.id === activeSessionId,
-  );
-  const shownUngroupedCount = listWindowSize(
-    ungroupedVisible.length,
-    sessionListLimit,
-    activeUngroupedIndex,
-  );
-  const shownUngrouped = ungroupedVisible.slice(0, shownUngroupedCount);
-  const fullSessionListEntries = buildSessionList(
-    visibleSessions,
-    sessionFolders,
-    ungroupedVisible,
-    pinnedSessionsCollapsed,
-    reminderGroup,
-  );
-  const sessionListEntries = buildSessionList(
-    visibleSessions,
-    sessionFolders,
-    shownUngrouped,
-    pinnedSessionsCollapsed,
-    reminderGroup,
-  );
-  const sessionNavigationIds = sessionListNavigationIds(
-    fullSessionListEntries,
-    searchNarrowed,
-  );
-  const sessionNavigationKey = sessionNavigationIds.join("\0");
-  useEffect(() => {
-    onSessionNavigationOrder?.(sessionNavigationIds);
-  }, [onSessionNavigationOrder, sessionNavigationKey]);
-  useEffect(() => {
-    if (tab !== "sessions") {
-      selectionAnchorRef.current = null;
-      setSelectedSessionIds(new Set());
-      return;
-    }
-    const available = new Set(sessionNavigationIds);
-    if (
-      selectionAnchorRef.current &&
-      !available.has(selectionAnchorRef.current)
-    ) {
-      selectionAnchorRef.current = null;
-    }
-    setSelectedSessionIds((current) =>
-      pruneSessionSelection(current, available),
-    );
-  }, [cwd, tab, sessionNavigationKey]);
-  const hasMoreSessions = shownUngroupedCount < ungroupedVisible.length;
-  const sessionListKey = `${cwd}\0${sessionFilters.showArchived}\0${sessionFilters.time}\0${sessionFilters.hiddenHarnesses.join(",")}\0${sessionFilters.status.working}\0${sessionFilters.status.needsApproval}\0${sessionFilters.status.done}\0${searchQuery}`;
-  const sessionHarnesses = harnessesInSessions(sessions);
-  const narrowedByUser = searchNarrowed || filtersActive;
-  const visibleTabs = tabOrder.filter((itemId) => itemId !== "inbox");
-  const sortable = useAnimatedReorder(visibleTabs, (ids) => {
+    if (records) onEngineSessions?.(records);
+  }, [records, onEngineSessions]);
+}
+
+/** The Workspace tabs, in the owner's order (dragged, and kept); Inbox is a page of its own. */
+function useWorkspaceTabOrder() {
+  const [order, setOrder] = useState<SidebarTab[]>(loadSidebarTabOrder);
+  const visible = order.filter((itemId) => itemId !== "inbox");
+  const sortable = useAnimatedReorder(visible, (ids) => {
     let index = 0;
-    const next = tabOrder.map((itemId) =>
-      itemId === "inbox" ? itemId : ids[index++],
-    );
-    setTabOrder(next);
+    const next = order.map((itemId) => (itemId === "inbox" ? itemId : ids[index++]));
+    setOrder(next);
     saveSidebarTabOrder(next);
   });
-  const visibleFolderIds = sessionListEntries.flatMap((entry) =>
-    entry.kind === "folder" ? [entry.folder.id] : [],
+  return { visible, sortable };
+}
+
+function changesLabel(additions: number, deletions: number): string {
+  if (additions <= 0 && deletions <= 0) return "Changes";
+  return ["Changes", additions > 0 ? `+${additions}` : "", deletions > 0 ? `-${deletions}` : ""].filter(Boolean).join(" ");
+}
+
+function WorkspaceTabs({
+  tabs,
+  tab,
+  onTabChange,
+  changes,
+  className,
+}: {
+  tabs: ReturnType<typeof useWorkspaceTabOrder>;
+  tab: SidebarTab;
+  onTabChange: (tab: SidebarTab) => void;
+  changes: { additions: number; deletions: number };
+  className: string;
+}) {
+  const { additions, deletions } = changes;
+  const hasStats = additions > 0 || deletions > 0;
+  return (
+    <div role="tablist" aria-label="Workspace" className={className}>
+      {tabs.visible.map((itemId) => {
+        const isChanges = itemId === "changes";
+        return (
+          <div
+            key={itemId}
+            ref={(el) => tabs.sortable.setItemRef(itemId, el)}
+            className="reorder-item workspace-tab relative flex min-w-0 flex-1 touch-none items-stretch"
+            onPointerDown={(event) => {
+              if (event.button !== 0) return;
+              tabs.sortable.onItemPointerDown(itemId, event);
+            }}
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === itemId}
+              aria-label={isChanges ? changesLabel(additions, deletions) : undefined}
+              data-tauri-drag-region="false"
+              onClick={() => {
+                if (tabs.sortable.consumeClick()) return;
+                onTabChange(itemId);
+              }}
+              className={`flex h-6 min-w-0 flex-1 items-center justify-center self-center rounded-md px-2 text-[12px] leading-none ${
+                tab === itemId ? "bg-selection text-content" : "text-content/50"
+              }`}
+            >
+              {isChanges && hasStats ? (
+                <DiffStat additions={additions} deletions={deletions} />
+              ) : (
+                <span className="block truncate leading-label">{TAB_LABELS[itemId]}</span>
+              )}
+            </button>
+          </div>
+        );
+      })}
+    </div>
   );
-  const folderSortable = useSortable(
-    visibleFolderIds,
-    (ids) => {
-      setSessionFolders((current) => {
-        const next = reorderSessionFolders(current, ids);
-        if (next === current) return current;
-        saveSessionFolders(cwd, next);
-        return next;
-      });
-    },
-    { axis: "y" },
+}
+
+/** Beside the open rail: the project's worktree (or "Workspace") and the workspace's buttons. */
+function RailHeader({ p }: { p: Props }) {
+  return (
+    <div className="flex h-10 shrink-0 select-none items-center gap-1 border-b border-stroke pl-3 pr-1.5" data-tauri-drag-region="deep">
+      <div className="flex min-w-0 flex-1 items-center">
+        {hasProject(p.cwd) ? (
+          <SidebarWorktreeSwitcher
+            cwd={p.cwd}
+            tabStats={p.worktreeTabStats}
+            onSelect={p.onSelectWorkspace}
+            pending={p.workspaceSwitchPending}
+            switchError={p.workspaceSwitchError}
+          />
+        ) : (
+          <span className="min-w-0 truncate text-sm font-medium leading-tight">Workspace</span>
+        )}
+      </div>
+      <WorkspaceTitleActions
+        onOpenNotes={(p.notesEnabled ?? true) ? p.onOpenNotes : undefined}
+        notesActive={p.notesActive ?? false}
+        onOpenBrowser={p.onOpenBrowser}
+        onNewAgentTerminal={p.onNewAgentTerminal}
+        onSearch={p.onGoToFile}
+        onNew={p.onNew}
+      />
+    </div>
   );
-  const showProjectRail = Boolean(onSelectProject && onOpenProject);
-  // Settings live in the rail slot, so they keep it visible even when the
-  // project rail itself is collapsed. On a phone the rail is a drawer over the
-  // page, so it opens only when asked for (the footer's Settings, again).
-  const railVisible =
-    showProjectRail && (projectRailOpen || (settingsOpen && !phone));
-  // On a phone the drawer steps aside once it has opened something: a file
-  // from Explorer or search, a change from Changes. Opening a file keeps the
-  // tab, so App's tab-change close (App.tsx `closePhoneDrawers`) never fires.
+}
+
+/**
+ * The visit arrows without the open rail: not under the title bar, nor on a
+ * phone, whose panel button opened the rail as a second drawer beside this one.
+ */
+function SidebarVisitBar({ p }: { p: Props }) {
+  if (p.titleBarAbove || p.phone) return null;
+  return (
+    <div className="flex h-10 shrink-0 select-none items-center border-b border-stroke pr-1.5" data-tauri-drag-region="deep">
+      {IS_MAC ? <div className="w-[78px] shrink-0" /> : null}
+      <DevModeSlot />
+      <TabVisitNav
+        canGoBack={p.canGoBack ?? false}
+        canGoForward={p.canGoForward ?? false}
+        onGoBack={p.onGoBack}
+        onGoForward={p.onGoForward}
+        onTogglePanel={(p.compactProjectRail ?? true) ? undefined : p.onToggleProjectRail}
+      />
+    </div>
+  );
+}
+
+/** On a phone, the agents and companies menus go under the project picker. */
+function phoneMenus(p: Props) {
+  if (!p.phone) return undefined;
+  return {
+    agents: p.liveAgents ?? [],
+    activeSessionId: p.activeSessionId,
+    onSelectAgent: p.onSelectAgent,
+    spaceSelection: p.spaceSelection ?? null,
+    onOpenSpace: p.onOpenSpace,
+    onManageCompanies: p.onManageCompanies,
+    onOpenConnectors: p.onOpenConnectors,
+  };
+}
+
+/** The project picker and the pages, while neither rail is shown beside the panel. */
+function ProjectPickerSlot({ p, onSelectProject }: { p: Props; onSelectProject: (path: string) => void }) {
+  return (
+    <SidebarProjectPicker
+      cwd={p.cwd}
+      recents={p.recents ?? []}
+      busy={projectPathBusy(p.busyProjectPaths, p.cwd)}
+      onSelectProject={onSelectProject}
+      onOpenProject={p.onOpenProject}
+      onRemoveProject={p.onRemoveProject}
+      onNew={p.onNew}
+      onSearch={p.onSearch}
+      onOpenInbox={p.onOpenInbox}
+      onOpenNotificationSettings={p.onOpenNotificationSettings}
+      onOpenNotes={(p.notesEnabled ?? true) ? p.onOpenNotes : undefined}
+      onOpenAutomations={p.onOpenAutomations}
+      onOpenMemory={p.onOpenMemory}
+      onOpenNetwork={p.onOpenNetwork}
+      onOpenChat={p.onOpenChat}
+      searchActive={p.searchActive ?? false}
+      inboxActive={p.inboxActive ?? false}
+      notesActive={p.notesActive ?? false}
+      automationsActive={p.automationsActive ?? false}
+      memoryActive={p.memoryActive ?? false}
+      networkActive={p.networkActive ?? false}
+      chatActive={p.chatActive ?? false}
+      inboxUnseen={p.inboxUnseen ?? false}
+      phoneMenus={phoneMenus(p)}
+    />
+  );
+}
+
+/** Explorer: the project's files, or a search through them. */
+function FilesPanel({
+  p,
+  gitRoot,
+  gitStatuses,
+  openFile,
+  shown,
+}: {
+  p: Props;
+  gitRoot: string;
+  gitStatuses: ReturnType<typeof useGitFileStatuses>;
+  openFile: OpenFileFn;
+  shown: boolean;
+}) {
+  let body;
+  if (p.filesSearchOpen) {
+    body = (
+      <ProjectSearch
+        cwd={gitRoot}
+        focusToken={p.searchFocusToken ?? 0}
+        onOpenFile={openFile}
+        onClose={() => p.onFilesSearchOpenChange(false)}
+      />
+    );
+  } else if (hasProject(p.cwd)) {
+    body = (
+      <div className="flex min-h-0 flex-1 flex-col">
+        <FileTree
+          key={gitRoot}
+          cwd={gitRoot}
+          rootLabel={p.explorerRootLabel}
+          onOpenFile={openFile}
+          onOpenTerminal={p.onOpenTerminal}
+          onFileMoved={p.onFileMoved}
+          onFileDeleted={p.onFileDeleted}
+          onSearch={p.onOpenFilesSearch}
+          gitStatuses={gitStatuses}
+        />
+      </div>
+    );
+  } else {
+    body = <p className="px-3 py-2 text-[12px] text-content/50">No project folder</p>;
+  }
+  return <div className={`flex min-h-0 flex-1 flex-col overflow-hidden ${shown ? "" : "hidden"}`}>{body}</div>;
+}
+
+/**
+ * Under the panels while the rail is closed. No "Working" list on the desktop
+ * (the owner, 2026-10-26): running sessions are tabs in the title bar, every
+ * project's (`App.tsx` `deckProjectTabs`). The phone keeps its agents menu
+ * (`SidebarProjectPicker` phoneMenus).
+ */
+function SidebarFooter({ p }: { p: Props }) {
+  return (
+    <>
+      <SidebarUpdateFooter update={p.updateNotice ?? null} onOpenWhatsNew={p.onOpenWhatsNew} onDismissUpdate={p.onDismissUpdate} />
+      <div className="flex shrink-0 flex-col gap-px p-2 empty:hidden">
+        <GithubStarPrompt />
+        {(p.compactProjectRail ?? true) ? null : (
+          <RailAction label="Settings" icon={Settings} onClick={p.onOpenSettings} shortcut={`${MOD},`} ariaLabel={`Settings (${MOD},)`} />
+        )}
+      </div>
+    </>
+  );
+}
+
+function SidebarResizeHandle({ resize }: { resize: ReturnType<typeof useDragResize> }) {
+  return (
+    <div
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Resize sidebar"
+      aria-valuenow={resize.width}
+      aria-valuemin={MIN_WIDTH}
+      aria-valuemax={MAX_WIDTH}
+      className={`absolute inset-y-0 -right-px z-10 w-1.5 cursor-col-resize touch-none ${
+        resize.dragging ? "bg-content/15" : "hover:bg-content/10"
+      }`}
+      onPointerDown={resize.onPointerDown}
+      onDoubleClick={resize.onDoubleClick}
+    />
+  );
+}
+
+/**
+ * On a phone the drawer steps aside once it has opened something: a file
+ * from Explorer or search, a change from Changes. Opening a file keeps the
+ * tab, so App's tab-change close (App.tsx `closePhoneDrawers`) never fires.
+ */
+function usePhoneAwareOpeners(p: Props) {
+  const { phone = false, onDismissPhoneDrawer, onOpenFile, onOpenDiff } = p;
   const openFile = useCallback<OpenFileFn>(
     (path, navigation, options) => {
       if (phone) onDismissPhoneDrawer?.();
@@ -717,2892 +416,229 @@ function SidebarComponent({
     },
     [onDismissPhoneDrawer, onOpenDiff, onOpenFile, phone],
   );
-  // Keep the full rail mounted after its first reveal so reopening does not
-  // recreate every project row and restart their Git-stat subscriptions.
-  const railMounted = useRef(railVisible);
-  if (railVisible) railMounted.current = true;
-  const compactRailVisible =
-    compactProjectRail && showProjectRail && !railVisible;
-  const inProject = looksLikeProject(cwd);
-  const showSidebarFooter = !projectRailOpen;
-  // A blank session has no project to browse, so the shell stands alone until
-  // one is picked — whether or not the rail is open.
-  const sidebarAvailable =
-    !searchActive &&
-    !inboxActive &&
-    !notesActive &&
-    !automationsActive &&
-    !memoryActive &&
-    !networkActive &&
-    !chatActive &&
-    !spaceSelection &&
-    !settingsOpen &&
-    inProject;
-  const sidebarVisible = open && sidebarAvailable;
-  const gitStatuses = useGitFileStatuses(gitRoot, open && tab === "files");
-  const changeStats = useProjectDiffStats(gitRoot, open);
+  return { openFile, openChange };
+}
 
-  useEffect(() => {
-    setSessionListLimit(LIST_PAGE_SIZE);
-    const scroller = sessionsScrollRef.current;
-    if (scroller) scroller.scrollTop = 0;
-  }, [sessionListKey]);
+/**
+ * What the panel keeps whether or not it is shown: its width, the tab order,
+ * the Sessions tab's state (search, selection, folders, paging, and the list's
+ * keyboard order App.tsx walks), the Git counts and the engine's titles. A
+ * panel hidden by another page or toggled off comes back as it was.
+ */
+function useSidebarState(p: Props) {
+  const gitRoot = p.gitCwd || p.cwd;
+  const frame = useSidebarFrame(p);
+  const tabs = useWorkspaceTabOrder();
+  const sessions = useSessionsTab(p);
+  const openers = usePhoneAwareOpeners(p);
+  const changeStats = useProjectDiffStats(gitRoot, p.open);
+  const gitStatuses = useGitFileStatuses(gitRoot, p.open && p.tab === "files");
+  useEngineTitles(p);
+  return {
+    gitRoot,
+    frame,
+    tabs,
+    sessions,
+    openers,
+    gitStatuses,
+    changes: { additions: changeStats?.additions ?? 0, deletions: changeStats?.deletions ?? 0 },
+  };
+}
 
-  useEffect(() => {
-    if (tab !== "sessions" || !hasMoreSessions) return;
-    const sentinel = loadMoreRef.current;
-    const root = sessionsScrollRef.current;
-    if (!sentinel || !root) return;
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (!entry?.isIntersecting) return;
-        setSessionListLimit((current) => current + LIST_PAGE_SIZE);
-      },
-      { root, rootMargin: "240px" },
-    );
-    observer.observe(sentinel);
-    return () => observer.disconnect();
-  }, [tab, hasMoreSessions, shownUngroupedCount]);
+type SidebarState = ReturnType<typeof useSidebarState>;
 
-  useEffect(() => {
-    setSessionFolders(loadSessionFolders(cwd));
-    setPinnedSessionsCollapsed(loadPinnedSessionsCollapsed(cwd));
-    setReminderSessionsCollapsed(loadReminderSessionsCollapsed(cwd));
-    setRenamingFolderId(null);
-    setFolderMenu(null);
-    setSessionDrop(null);
-    pendingFolderSessionIds.current.clear();
-  }, [cwd]);
-
-  useEffect(
-    () =>
-      subscribeSessionFolders(cwd, () => {
-        setSessionFolders(loadSessionFolders(cwd));
-      }),
-    [cwd],
+/** The panel's top: beside the open rail its header and tabs; otherwise the visit bar, picker and tabs. */
+function PanelHeader({
+  p,
+  state,
+  railVisible,
+  compactRailVisible,
+}: {
+  p: Props;
+  state: SidebarState;
+  railVisible: boolean;
+  compactRailVisible: boolean;
+}) {
+  const tabBar = (className: string) => (
+    <WorkspaceTabs tabs={state.tabs} tab={p.tab} onTabChange={p.onTabChange} changes={state.changes} className={className} />
   );
-
-  useEffect(() => {
-    if (pending || status === "error") return;
-    const known = new Set(sessions.map((session) => session.id));
-    for (const session of openSessions) known.add(session.id);
-    if (activeSessionId) known.add(activeSessionId);
-    for (const id of pendingFolderSessionIds.current) {
-      known.add(id);
-      if (
-        sessions.some((session) => session.id === id) ||
-        openSessions.some((session) => session.id === id)
-      ) {
-        pendingFolderSessionIds.current.delete(id);
-      }
-    }
-    setSessionFolders((current) => {
-      const next = pruneSessionFolders(current, known);
-      if (next === current) return current;
-      saveSessionFolders(cwd, next);
-      return next;
-    });
-  }, [activeSessionId, cwd, openSessions, pending, sessions, status]);
-
-  useEffect(() => {
-    if (tab !== "sessions") return;
-    const id = window.setInterval(() => setNow(Date.now()), 30_000);
-    return () => window.clearInterval(id);
-  }, [tab]);
-
-  useEffect(() => {
-    if (tab !== "sessions") {
-      setFilterMenu(null);
-      setSearchQuery("");
-    }
-  }, [tab]);
-
-  useEffect(() => {
-    if (!sessionMenu && !folderMenu && !filterMenu) return;
-    const onScroll = () => {
-      closeSessionMenu();
-      setFolderMenu(null);
-      setFilterMenu(null);
-    };
-    const scrollParent = sessionsScrollRef.current ?? window;
-    scrollParent.addEventListener("scroll", onScroll, true);
-    return () => scrollParent.removeEventListener("scroll", onScroll, true);
-  }, [sessionMenu, folderMenu, filterMenu]);
-
-  useEffect(() => {
-    if (selectedSessionIds.size === 0) return;
-    const clear = () => {
-      selectionAnchorRef.current = null;
-      contextSelectionRef.current = false;
-      setSelectedSessionIds(new Set());
-      setSessionMenu(null);
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      clear();
-    };
-    // A pointer landing off the cards drops the selection; a menu acting on
-    // it stays open, and the cards handle their own clicks.
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target;
-      const el = target instanceof Element ? target : null;
-      if (el?.closest("[data-session-card],[data-popover-side]")) return;
-      clear();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    window.addEventListener("pointerdown", onPointerDown);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("pointerdown", onPointerDown);
-    };
-  }, [selectedSessionIds.size]);
-
-  const commitSessionFolders = (next: SessionFolder[]) => {
-    setSessionFolders(next);
-    saveSessionFolders(cwd, next);
-  };
-
-  const onNewInFolder = (folderId: string) => {
-    const sessionId = onNew?.();
-    if (!sessionId) return;
-    pendingFolderSessionIds.current.add(sessionId);
-    setSearchQuery("");
-    setSessionFolders((current) => {
-      const next = setFolderCollapsed(
-        addSessionToFolder(current, folderId, sessionId),
-        folderId,
-        false,
-      );
-      saveSessionFolders(cwd, next);
-      return next;
-    });
-  };
-
-  const menuSessionIds = sessionMenu
-    ? orderedSessionActionIds(
-        sessionMenu.sessionId,
-        selectedSessionIds,
-        sessionNavigationIds,
-      )
-    : [];
-  const menuSessions = menuSessionIds.flatMap((sessionId) => {
-    const session = listedSessions.find((entry) => entry.id === sessionId);
-    return session ? [session] : [];
-  });
-  const multipleMenuSessions = menuSessionIds.length > 1;
-  const menuReminderTimes = [
-    ...new Set(
-      reminders
-        .filter((reminder) => menuSessionIds.includes(reminder.sessionId))
-        .map((reminder) => reminder.dueAt),
-    ),
-  ];
-  const allMenuSessionsPinned =
-    menuSessions.length > 0 && menuSessions.every((session) => session.pinned);
-  const allMenuSessionsArchived =
-    menuSessions.length > 0 &&
-    menuSessions.every((session) => session.archived);
-  const menuSessionFolder =
-    menuSessionIds.length === 1
-      ? folderContaining(sessionFolders, menuSessionIds[0])
-      : undefined;
-  const anyMenuSessionFoldered = menuSessionIds.some((sessionId) =>
-    sessionFolders.some((folder) => folder.sessionIds.includes(sessionId)),
-  );
-  const canRemoveMenuSessionsFromFolders = multipleMenuSessions
-    ? anyMenuSessionFoldered
-    : !!menuSessionFolder;
-  const menuFolder = folderMenu
-    ? sessionFolders.find((folder) => folder.id === folderMenu.folderId)
-    : undefined;
-  const folderMenuItems: ExplorerMenuItem[] = [
-    { kind: "item", id: "rename", label: "Rename", shortcut: "F2" },
-    { kind: "sep" },
-    { kind: "item", id: "ungroup", label: "Ungroup" },
-  ];
-  const sessionMenuItems: ExplorerMenuItem[] = [
-    ...(onCancelReminders && menuReminderTimes.length > 0
-      ? [
-          {
-            kind: "item" as const,
-            id: "reminder:cancel",
-            label: "Cancel reminder",
-            description:
-              menuReminderTimes.length === 1
-                ? formatReminderTime(menuReminderTimes[0])
-                : "Multiple reminder times",
-          },
-          { kind: "sep" as const },
-        ]
-      : []),
-    ...(onPinSession || onPinSessions
-      ? [
-          {
-            kind: "item" as const,
-            id: "pin",
-            label: allMenuSessionsPinned ? "Unpin" : "Pin",
-          },
-        ]
-      : []),
-    ...(!multipleMenuSessions && onRenameSession
-      ? [
-          {
-            kind: "item" as const,
-            id: "rename",
-            label: "Rename",
-            shortcut: "F2",
-          },
-        ]
-      : []),
-    ...(!multipleMenuSessions
-      ? [
-          {
-            kind: "item" as const,
-            id: "copy-session-id",
-            label: "Copy session ID",
-            submenu: [
-              {
-                kind: "item" as const,
-                id: "copy-harness-session-id",
-                label: "Harness session ID",
-                disabled: !menuSessions[0]?.providerSessionId,
-              },
-              {
-                kind: "item" as const,
-                id: "copy-watchman-session-id",
-                label: "Watchman session ID",
-              },
-            ],
-          },
-        ]
-      : []),
-    ...(!multipleMenuSessions && onSetSessionLinkedWorkItem
-      ? [
-          {
-            kind: "item" as const,
-            id: "link-work-item",
-            label: menuSessions[0]?.linkedWorkItem
-              ? "Edit GitHub issue or PR link…"
-              : "Link GitHub issue or PR…",
-          },
-        ]
-      : []),
-    {
-      kind: "item",
-      id: "reminder",
-      label: "Remind me",
-      disabled: !onSetReminders,
-      submenu: sessionReminderPresets(),
-    },
-    { kind: "sep" as const },
-    { kind: "item" as const, id: "folder-new", label: "New folder" },
-    ...(sessionFolders.length > 0 ? [{ kind: "sep" as const }] : []),
-    ...sessionFolders.map((folder) => ({
-      kind: "item" as const,
-      id: `folder-add:${folder.id}`,
-      label: `Add to ${folder.name}`,
-      checked:
-        menuSessionIds.length > 0 &&
-        menuSessionIds.every((sessionId) =>
-          folder.sessionIds.includes(sessionId),
-        ),
-    })),
-    ...(canRemoveMenuSessionsFromFolders
-      ? [
-          {
-            kind: "item" as const,
-            id: "folder-remove",
-            label: multipleMenuSessions
-              ? "Remove from folders"
-              : "Remove from folder",
-          },
-        ]
-      : []),
-    ...(onArchiveSession ||
-    onArchiveSessions ||
-    onDeleteSession ||
-    onDeleteSessions
-      ? [
-          { kind: "sep" as const },
-          ...(onArchiveSession || onArchiveSessions
-            ? [
-                {
-                  kind: "item" as const,
-                  id: "archive",
-                  label: allMenuSessionsArchived ? "Unarchive" : "Archive",
-                },
-              ]
-            : []),
-          ...(onDeleteSession || onDeleteSessions
-            ? [
-                {
-                  kind: "item" as const,
-                  id: "delete",
-                  label: "Delete",
-                  shortcut: "⌫",
-                  danger: true,
-                },
-              ]
-            : []),
-        ]
-      : []),
-  ];
-
-  const onSessionContextMenu = (
-    sessionId: string,
-    e: ReactMouseEvent<HTMLDivElement>,
-  ) => {
-    e.preventDefault();
-    e.stopPropagation();
-    contextSelectionRef.current = !selectedSessionIds.has(sessionId);
-    if (contextSelectionRef.current) {
-      setSelectedSessionIds(new Set([sessionId]));
-    }
-    setFilterMenu(null);
-    setFolderMenu(null);
-    setSessionMenu({ x: e.clientX, y: e.clientY, sessionId });
-  };
-
-  const closeSessionMenu = () => {
-    setSessionMenu(null);
-    if (!contextSelectionRef.current) return;
-    contextSelectionRef.current = false;
-    selectionAnchorRef.current = null;
-    setSelectedSessionIds(new Set());
-  };
-
-  const onFolderContextMenu = (
-    folderId: string,
-    e: ReactMouseEvent<HTMLButtonElement>,
-  ) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setFilterMenu(null);
-    setSessionMenu(null);
-    setFolderMenu({ x: e.clientX, y: e.clientY, folderId });
-  };
-
-  const onSessionMenuPick = (id: string) => {
-    if (!sessionMenu) return;
-    const sessionId = sessionMenu.sessionId;
-    const sessionIds = menuSessionIds;
-    const providerSessionId = menuSessions[0]?.providerSessionId;
-    const archived = allMenuSessionsArchived;
-    const pinned = allMenuSessionsPinned;
-    closeSessionMenu();
-    if (id === "reminder:cancel") {
-      onCancelReminders?.(sessionIds);
-      return;
-    }
-    if (id.startsWith("reminder:")) {
-      const dueAt = reminderTime(id);
-      if (dueAt != null) {
-        setReminderSessionsCollapsed(false);
-        saveReminderSessionsCollapsed(cwd, false);
-        onSetReminders?.(sessionIds, dueAt);
-      }
-      return;
-    }
-    if (id === "pin") {
-      if (sessionIds.length > 1 && onPinSessions) {
-        onPinSessions(sessionIds, !pinned);
-      } else {
-        for (const id of sessionIds) onPinSession?.(id, !pinned);
-      }
-      return;
-    }
-    if (id === "rename") {
-      setRenamingSessionId(sessionId);
-      return;
-    }
-    if (id === "copy-harness-session-id" || id === "copy-watchman-session-id") {
-      const value =
-        id === "copy-harness-session-id" ? providerSessionId : sessionId;
-      if (value) {
-        void copyText(value).catch((error) => {
-          console.error("Failed to copy session ID:", error);
-        });
-      }
-      return;
-    }
-    if (id === "link-work-item") {
-      setLinkingSession(menuSessions[0] ?? null);
-      return;
-    }
-    if (id === "folder-new") {
-      const { folders, id: createdId } = createFolderWithSessions(
-        sessionFolders,
-        sessionIds,
-      );
-      if (!createdId) return;
-      commitSessionFolders(folders);
-      setRenamingFolderId(createdId);
-      return;
-    }
-    if (id.startsWith("folder-add:")) {
-      const folderId = id.slice("folder-add:".length);
-      const folders = sessionIds.reduce(
-        (current, id) => addSessionToFolder(current, folderId, id),
-        sessionFolders,
-      );
-      commitSessionFolders(setFolderCollapsed(folders, folderId, false));
-      return;
-    }
-    if (id === "folder-remove") {
-      commitSessionFolders(
-        sessionIds.reduce(
-          (current, id) => removeSessionFromFolder(current, id),
-          sessionFolders,
-        ),
-      );
-      return;
-    }
-    if (id === "archive") {
-      if (sessionIds.length > 1 && onArchiveSessions) {
-        onArchiveSessions(sessionIds, !archived);
-      } else {
-        for (const id of sessionIds) onArchiveSession?.(id, !archived);
-      }
-      return;
-    }
-    if (id === "delete") {
-      if (sessionIds.length > 1 && onDeleteSessions) {
-        onDeleteSessions(sessionIds);
-      } else {
-        for (const id of sessionIds) onDeleteSession?.(id);
-      }
-    }
-  };
-
-  const onFolderMenuPick = (id: string) => {
-    if (!folderMenu) return;
-    const folderId = folderMenu.folderId;
-    setFolderMenu(null);
-    if (id === "rename") {
-      setRenamingFolderId(folderId);
-      return;
-    }
-    if (id === "ungroup") {
-      commitSessionFolders(dissolveFolder(sessionFolders, folderId));
-    }
-  };
-
-  const onFolderColorChange = (colorIndex: number | null) => {
-    if (!folderMenu) return;
-    commitSessionFolders(
-      setFolderColor(sessionFolders, folderMenu.folderId, colorIndex),
-    );
-  };
-
-  const onFolderCustomColorChange = (color: string) => {
-    if (!folderMenu) return;
-    commitSessionFolders(
-      setFolderCustomColor(sessionFolders, folderMenu.folderId, color),
-    );
-  };
-
-  const onSessionListDrop = (
-    draggedId: string,
-    target: SessionListDropTarget,
-  ) => {
-    const { folders, createdId } = applySessionListDrop(
-      sessionFolders,
-      draggedId,
-      target,
-    );
-    if (folders === sessionFolders) return;
-    commitSessionFolders(folders);
-    if (createdId) setRenamingFolderId(createdId);
-  };
-
-  const isSessionDrop = (kind: "folder" | "session", id: string) =>
-    sessionDrop?.kind === kind && sessionDrop.id === id;
-
-  const onSessionCardSelect = (
-    sessionId: string,
-    event: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean },
-  ) => {
-    contextSelectionRef.current = false;
-    setSessionMenu(null);
-    if (event.shiftKey) {
-      const visibleIds = sessionListNavigationIds(
-        sessionListEntries,
-        searchNarrowed,
-      );
-      if (
-        selectionAnchorRef.current &&
-        !visibleIds.includes(selectionAnchorRef.current)
-      ) {
-        selectionAnchorRef.current = null;
-      }
-      const anchor = selectionAnchorRef.current ?? activeSessionId ?? sessionId;
-      const start = visibleIds.indexOf(anchor);
-      const end = visibleIds.indexOf(sessionId);
-      const range =
-        start < 0 || end < 0
-          ? [sessionId]
-          : visibleIds.slice(Math.min(start, end), Math.max(start, end) + 1);
-      selectionAnchorRef.current = start < 0 ? sessionId : anchor;
-      setSelectedSessionIds(
-        (current) =>
-          new Set(
-            event.ctrlKey || event.metaKey ? [...current, ...range] : range,
-          ),
-      );
-      return;
-    }
-    selectionAnchorRef.current = sessionId;
-    if (event.ctrlKey || event.metaKey) {
-      const next = toggleSessionSelection(selectedSessionIds, sessionId);
-      if (next.size === 0) selectionAnchorRef.current = null;
-      setSelectedSessionIds(next);
-      return;
-    }
-    setSelectedSessionIds(new Set());
-    onSelectSession(sessionId);
-    // On a phone the drawer slides away once a session is picked, as it does
-    // for a file or a change: picking one already in the open tab changes no
-    // tab, so App's tab-change close never fired and the drawer stayed over it.
-    if (phone) onDismissPhoneDrawer?.();
-  };
-
-  // Cards are memoized. Their handlers go through one stable set that calls
-  // the latest version, so a sidebar render no longer re-renders every card.
-  const cardHandlers = useRef({
-    onSessionCardSelect,
-    onOpenInboxItem,
-    onPrefetchSession,
-    onPlaceSessionOnPane,
-    onSessionListDrop,
-    onSessionContextMenu,
-    onArchiveSession,
-    setRenamingSessionId,
-    onDeleteSession,
-  });
-  cardHandlers.current = {
-    onSessionCardSelect,
-    onOpenInboxItem,
-    onPrefetchSession,
-    onPlaceSessionOnPane,
-    onSessionListDrop,
-    onSessionContextMenu,
-    onArchiveSession,
-    setRenamingSessionId,
-    onDeleteSession,
-  };
-  const cardActions = useMemo(
-    () => ({
-      select: (
-        sessionId: string,
-        event: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean },
-      ) => cardHandlers.current.onSessionCardSelect(sessionId, event),
-      openWorkItem: (item: LinkedWorkItem, sessionId: string) =>
-        cardHandlers.current.onOpenInboxItem?.(item, sessionId),
-      prefetch: (sessionId: string) =>
-        cardHandlers.current.onPrefetchSession?.(sessionId),
-      placeOnPane: (sessionId: string, targetId: string, edge: PaneEdge) =>
-        cardHandlers.current.onPlaceSessionOnPane?.(sessionId, targetId, edge),
-      listDrop: (draggedId: string, target: SessionListDropTarget) =>
-        cardHandlers.current.onSessionListDrop(draggedId, target),
-      contextMenu: (sessionId: string, e: ReactMouseEvent<HTMLDivElement>) =>
-        cardHandlers.current.onSessionContextMenu(sessionId, e),
-      archive: (sessionId: string, archived: boolean) =>
-        cardHandlers.current.onArchiveSession?.(sessionId, archived),
-      rename: (sessionId: string) =>
-        cardHandlers.current.setRenamingSessionId(sessionId),
-      delete: (sessionId: string) =>
-        cardHandlers.current.onDeleteSession?.(sessionId),
-    }),
-    [],
-  );
-
-  const renderSessionCard = (session: SessionSummary, compact = false) =>
-    renamingSessionId === session.id && onRenameSession ? (
-      <SessionRenameRow
-        session={session}
-        isActive={session.id === activeSessionId}
-        needsApproval={approvalSessionIds.has(session.id)}
-        onCommit={(title) => {
-          onRenameSession(session.id, title);
-          setRenamingSessionId(null);
-        }}
-        onCancel={() => setRenamingSessionId(null)}
-      />
-    ) : (
-      <SessionCard
-        session={session}
-        isActive={session.id === activeSessionId}
-        isSelected={selectedSessionIds.has(session.id)}
-        busy={busySessionIds.has(session.id)}
-        done={unseenFinishedIds.has(session.id)}
-        linkedUpdate={linkedSessionUpdateIds.has(session.id)}
-        memorySessions={memorySessionsById.get(session.id)}
-        needsApproval={approvalSessionIds.has(session.id)}
-        dropTarget={isSessionDrop("session", session.id)}
-        compact={compact}
-        now={now}
-        onSelect={cardActions.select}
-        onOpenWorkItem={onOpenInboxItem ? cardActions.openWorkItem : undefined}
-        onPrefetch={onPrefetchSession ? cardActions.prefetch : undefined}
-        onPlaceOnPane={
-          onPlaceSessionOnPane ? cardActions.placeOnPane : undefined
-        }
-        onListDrop={
-          reminderIds.has(session.id) ? undefined : cardActions.listDrop
-        }
-        onListDropTargetChange={setSessionDrop}
-        onContextMenu={cardActions.contextMenu}
-        onArchive={onArchiveSession ? cardActions.archive : undefined}
-        onRename={onRenameSession ? cardActions.rename : undefined}
-        onDelete={onDeleteSession ? cardActions.delete : undefined}
-      />
-    );
-
-  const onSessionFiltersChange = (next: SessionSidebarFilters) => {
-    setSessionFilters(next);
-    saveSessionSidebarFilters(next);
-  };
-
-  const onFilterButtonClick = (event: ReactMouseEvent<HTMLButtonElement>) => {
-    if (filterMenu) {
-      setFilterMenu(null);
-      return;
-    }
-    const rect = event.currentTarget.getBoundingClientRect();
-    setSessionMenu(null);
-    setFolderMenu(null);
-    setFilterMenu({
-      x: rect.right - 228,
-      y: rect.bottom + 2,
-    });
-  };
-
-  const sessionSearchInput = (
-    <input
-      ref={searchInputRef}
-      type="text"
-      value={searchQuery}
-      placeholder="Search conversations..."
-      aria-label="Search conversations"
-      spellCheck={false}
-      autoComplete="off"
-      autoCorrect="off"
-      autoCapitalize="off"
-      onChange={(event) => setSearchQuery(event.target.value)}
-      onKeyDown={(event) => {
-        if (event.key !== "Escape") return;
-        event.preventDefault();
-        event.stopPropagation();
-        if (searchQuery) {
-          setSearchQuery("");
-        }
-      }}
-      className="h-full w-full min-w-0 rounded-md bg-transparent py-0 pl-7 pr-2 text-[12px] text-content outline-none placeholder:text-content/35"
-    />
-  );
-
-  const onTabPick = (itemId: SidebarTab) => {
-    onTabChange(itemId);
-  };
-
-  const changeAdditions = changeStats?.additions ?? 0;
-  const changeDeletions = changeStats?.deletions ?? 0;
-  const hasChangeStats = changeAdditions > 0 || changeDeletions > 0;
-  const changesLabel = hasChangeStats
-    ? [
-        "Changes",
-        changeAdditions > 0 ? `+${changeAdditions}` : "",
-        changeDeletions > 0 ? `-${changeDeletions}` : "",
-      ]
-        .filter(Boolean)
-        .join(" ")
-    : "Changes";
-
-  const workspaceTabItems = visibleTabs.map((itemId) => {
-    const active = tab === itemId;
-    const isChangesTab = itemId === "changes";
+  if (railVisible) {
     return (
-      <div
-        key={itemId}
-        ref={(el) => sortable.setItemRef(itemId, el)}
-        className="reorder-item workspace-tab relative flex min-w-0 flex-1 touch-none items-stretch"
-        onPointerDown={(event) => {
-          if (event.button !== 0) return;
-          sortable.onItemPointerDown(itemId, event);
-        }}
-      >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={active}
-          aria-label={isChangesTab ? changesLabel : undefined}
-          data-tauri-drag-region="false"
-          onClick={() => {
-            if (sortable.consumeClick()) return;
-            onTabPick(itemId);
-          }}
-          className={`flex h-6 min-w-0 flex-1 items-center justify-center self-center rounded-md px-2 text-[12px] leading-none ${
-            active ? "bg-selection text-content" : "text-content/50"
-          }`}
-        >
-          {isChangesTab && hasChangeStats ? (
-            <DiffStat additions={changeAdditions} deletions={changeDeletions} />
-          ) : (
-            <span className="block truncate leading-label">
-              {TAB_LABELS[itemId]}
-            </span>
-          )}
-        </button>
-      </div>
-    );
-  });
-
-  const sidebarContent = (
-    <aside
-      ref={setSidebarRef}
-      className="body-glass relative flex h-full min-h-0 shrink-0 flex-col border-r border-stroke"
-    >
-      {railVisible ? (
-        <>
-          <div
-            className="flex h-10 shrink-0 select-none items-center gap-1 border-b border-stroke pl-3 pr-1.5"
-            data-tauri-drag-region="deep"
-          >
-            <div className="flex min-w-0 flex-1 items-center">
-              {cwd && cwd !== "~" ? (
-                <SidebarWorktreeSwitcher
-                  cwd={cwd}
-                  tabStats={worktreeTabStats}
-                  onSelect={onSelectWorkspace}
-                  pending={workspaceSwitchPending}
-                  switchError={workspaceSwitchError}
-                />
-              ) : (
-                <span className="min-w-0 truncate text-sm font-medium leading-tight">
-                  Workspace
-                </span>
-              )}
-            </div>
-            <WorkspaceTitleActions
-              onOpenNotes={notesEnabled ? onOpenNotes : undefined}
-              notesActive={notesActive}
-              onOpenBrowser={onOpenBrowser}
-              onNewAgentTerminal={onNewAgentTerminal}
-              onSearch={onGoToFile}
-              onNew={onNew}
-            />
-          </div>
-          <div
-            role="tablist"
-            aria-label="Workspace"
-            className="flex h-9 shrink-0 items-center gap-px border-b border-stroke px-2"
-          >
-            {workspaceTabItems}
-          </div>
-        </>
-      ) : (
-        <>
-          {/* Not on a phone: its panel button opened the project rail as a
-              second drawer beside this one; the phone has PhoneRailMenus. */}
-          {titleBarAbove || phone ? null : (
-            <div
-              className="flex h-10 shrink-0 select-none items-center border-b border-stroke pr-1.5"
-              data-tauri-drag-region="deep"
-            >
-              {IS_MAC ? <div className="w-[78px] shrink-0" /> : null}
-              <DevModeSlot />
-              <TabVisitNav
-                canGoBack={canGoBack}
-                canGoForward={canGoForward}
-                onGoBack={onGoBack}
-                onGoForward={onGoForward}
-                onTogglePanel={
-                  compactProjectRail ? undefined : onToggleProjectRail
-                }
-              />
-            </div>
-          )}
-          {onSelectProject && !compactRailVisible ? (
-            <SidebarProjectPicker
-              cwd={cwd}
-              recents={recents}
-              busy={projectPathBusy(busyProjectPaths, cwd)}
-              onSelectProject={onSelectProject}
-              onOpenProject={onOpenProject}
-              onRemoveProject={onRemoveProject}
-              onNew={onNew}
-              onSearch={onSearch}
-              onOpenInbox={onOpenInbox}
-              onOpenNotificationSettings={onOpenNotificationSettings}
-              onOpenNotes={notesEnabled ? onOpenNotes : undefined}
-              onOpenAutomations={onOpenAutomations}
-              onOpenMemory={onOpenMemory}
-              onOpenNetwork={onOpenNetwork}
-              onOpenChat={onOpenChat}
-              searchActive={searchActive}
-              inboxActive={inboxActive}
-              notesActive={notesActive}
-              automationsActive={automationsActive}
-              memoryActive={memoryActive}
-              networkActive={networkActive}
-              chatActive={chatActive}
-              inboxUnseen={inboxUnseen}
-              phoneMenus={
-                phone
-                  ? {
-                      agents: liveAgents ?? [],
-                      activeSessionId,
-                      onSelectAgent,
-                      spaceSelection,
-                      onOpenSpace,
-                      onManageCompanies,
-                      onOpenConnectors,
-                    }
-                  : undefined
-              }
-            />
-          ) : null}
-          {!compactRailVisible ? (
-            <div
-              role="tablist"
-              aria-label="Workspace"
-              className="flex h-9 shrink-0 items-center gap-px overflow-visible border-b border-stroke px-2"
-            >
-              {workspaceTabItems}
-            </div>
-          ) : null}
-        </>
-      )}
       <>
-        <div
-          className={`flex min-h-0 flex-1 flex-col overflow-hidden ${
-            tab === "files" ? "" : "hidden"
-          }`}
-        >
-          {filesSearchOpen ? (
-            <ProjectSearch
-              cwd={gitRoot}
-              focusToken={searchFocusToken}
-              onOpenFile={openFile}
-              onClose={() => onFilesSearchOpenChange(false)}
-            />
-          ) : cwd && cwd !== "~" ? (
-            <div className="flex min-h-0 flex-1 flex-col">
-              <FileTree
-                key={gitRoot}
-                cwd={gitRoot}
-                rootLabel={explorerRootLabel}
-                onOpenFile={openFile}
-                onOpenTerminal={onOpenTerminal}
-                onFileMoved={onFileMoved}
-                onFileDeleted={onFileDeleted}
-                onSearch={onOpenFilesSearch}
-                gitStatuses={gitStatuses}
-              />
-            </div>
-          ) : (
-            <p className="px-3 py-2 text-[12px] text-content/50">
-              No project folder
-            </p>
-          )}
-        </div>
-        {tab === "sessions" && cwd && cwd !== "~" ? (
-          <div className="flex h-9 shrink-0 items-center gap-1 border-b border-stroke px-2">
-            <div className="relative flex h-7 min-w-0 flex-1 items-center">
-              <Search className="pointer-events-none absolute left-2 size-3 shrink-0 opacity-50" />
-              {sessionSearchInput}
-            </div>
-            <SessionsHeaderButton
-              label="Filter sessions"
-              active={filtersActive}
-              open={!!filterMenu}
-              hasPopup
-              onClick={onFilterButtonClick}
-            >
-              <ListFilter className="size-3" strokeWidth={1.75} />
-            </SessionsHeaderButton>
-          </div>
-        ) : null}
-        {tab === "sessions" && worktreeAgents && gitRoot && gitRoot !== "~" ? (
-          <WorktreesSection
-            cwd={gitRoot}
-            enabled={open}
-            agents={worktreeAgents}
-            activeSessionId={activeSessionId}
-            onSelectAgent={onSelectAgent}
-            actions={worktreeActions}
-            className="border-b border-stroke pt-1"
-          />
-        ) : null}
-        <div
-          ref={(el) => {
-            sessionsLock(el);
-            sessionsScrollRef.current = el;
-          }}
-          className={`min-h-0 flex-1 overflow-y-auto overscroll-none ${
-            tab === "sessions" ? "" : "hidden"
-          }`}
-        >
-          {!cwd || cwd === "~" ? (
-            <p className="px-3 py-2 text-[12px] text-content/50">
-              No project folder
-            </p>
-          ) : (
-            <div>
-              {/*
-              A project's first load stays deliberately blank. The listing is
-              served from a covering index and resolves within a frame or two,
-              so a placeholder only ever flashed — reading as a glitch rather
-              than as progress. This is checked before the empty state so that
-              cannot claim "No sessions yet" before the rows have landed.
-            */}
-              {pendingFirstLoad ? null : status === "error" &&
-                sessions.length === 0 ? (
-                <p className="px-3 py-2 text-[12px] text-content/50">
-                  Couldn’t load sessions
-                </p>
-              ) : visibleSessions.length === 0 ? (
-                // A narrowed-down result is a transient answer to what the user
-                // just typed, so it stays a quiet line of text. Only the genuine
-                // "this project has nothing in it" case earns the illustration.
-                narrowedByUser ? (
-                  <p className="px-3 py-2 text-[12px] text-content/50">
-                    {searchNarrowed
-                      ? "No matching sessions"
-                      : "No sessions match these filters"}
-                  </p>
-                ) : (
-                  <SessionsEmpty message="Sessions you start will show up here" />
-                )
-              ) : (
-                <ul className="flex flex-col gap-0.5 p-1.5">
-                  {sessionListEntries.map((entry, index) => {
-                    if (entry.kind === "pinned" || entry.kind === "reminders") {
-                      const isReminders = entry.kind === "reminders";
-                      const expanded = searchNarrowed || !entry.collapsed;
-                      const beforeUngrouped =
-                        sessionListEntries[index + 1]?.kind === "session";
-                      return (
-                        <li
-                          key={`${entry.kind}-sessions`}
-                          data-pinned-sessions={isReminders ? undefined : ""}
-                          data-reminder-sessions={isReminders ? "" : undefined}
-                          className={`relative ${
-                            expanded || beforeUngrouped ? "mb-1.5" : ""
-                          }`}
-                        >
-                          <div className="overflow-hidden rounded-md bg-content/5">
-                            <FolderRow
-                              folder={
-                                isReminders
-                                  ? {
-                                      name: "Reminders",
-                                      customColor: REMINDERS_COLOR,
-                                    }
-                                  : { name: "Pinned" }
-                              }
-                              sessions={entry.sessions}
-                              expanded={expanded}
-                              dropTarget={false}
-                              busy={entry.sessions.some((session) =>
-                                busySessionIds.has(session.id),
-                              )}
-                              done={entry.sessions.some((session) =>
-                                unseenFinishedIds.has(session.id),
-                              )}
-                              needsApproval={entry.sessions.some((session) =>
-                                approvalSessionIds.has(session.id),
-                              )}
-                              groupIcon={
-                                isReminders ? (
-                                  <Clock
-                                    className="size-3.5"
-                                    strokeWidth={1.75}
-                                  />
-                                ) : (
-                                  <Pin
-                                    className="size-3.5 text-content"
-                                    strokeWidth={1.75}
-                                  />
-                                )
-                              }
-                              onToggle={() => {
-                                if (searchNarrowed) return;
-                                const collapsed = !entry.collapsed;
-                                if (isReminders) {
-                                  setReminderSessionsCollapsed(collapsed);
-                                  saveReminderSessionsCollapsed(cwd, collapsed);
-                                  return;
-                                }
-                                setPinnedSessionsCollapsed(collapsed);
-                                savePinnedSessionsCollapsed(cwd, collapsed);
-                              }}
-                            />
-                            {expanded ? (
-                              <ul className="flex flex-col gap-px p-1">
-                                {entry.sessions.map((session) => (
-                                  <li key={session.id}>
-                                    {renderSessionCard(session, true)}
-                                  </li>
-                                ))}
-                              </ul>
-                            ) : null}
-                          </div>
-                        </li>
-                      );
-                    }
-                    if (entry.kind === "folder") {
-                      const expanded =
-                        searchNarrowed || !entry.folder.collapsed;
-                      const shellFill = folderShellFill(
-                        entry.folder.colorIndex,
-                        entry.folder.customColor,
-                      );
-                      const folderIndex = visibleFolderIds.indexOf(
-                        entry.folder.id,
-                      );
-                      const beforeUngrouped =
-                        sessionListEntries[index + 1]?.kind === "session";
-                      const draggingFolder =
-                        folderSortable.draggingId === entry.folder.id;
-                      const showFolderDropStart =
-                        folderSortable.draggingId &&
-                        folderSortable.toIndex === folderIndex &&
-                        folderSortable.fromIndex !== null &&
-                        folderSortable.toIndex < folderSortable.fromIndex;
-                      const showFolderDropEnd =
-                        folderSortable.draggingId &&
-                        folderSortable.toIndex === folderIndex &&
-                        folderSortable.fromIndex !== null &&
-                        folderSortable.toIndex > folderSortable.fromIndex;
-                      return (
-                        <li
-                          key={entry.folder.id}
-                          ref={(el) =>
-                            folderSortable.setItemRef(entry.folder.id, el)
-                          }
-                          data-session-folder={entry.folder.id}
-                          className={`relative ${
-                            expanded || beforeUngrouped ? "mb-1.5" : ""
-                          } ${draggingFolder ? "opacity-40" : ""}`}
-                        >
-                          {showFolderDropStart ? (
-                            <div className="pointer-events-none absolute inset-x-1 top-0 z-20 h-0.5 rounded-full bg-accent" />
-                          ) : null}
-                          {showFolderDropEnd ? (
-                            <div className="pointer-events-none absolute inset-x-1 bottom-0 z-20 h-0.5 rounded-full bg-accent" />
-                          ) : null}
-                          <div
-                            className={`overflow-hidden rounded-md ${
-                              shellFill ? "" : "bg-content/5"
-                            }`}
-                            style={
-                              shellFill ? { background: shellFill } : undefined
-                            }
-                          >
-                            {renamingFolderId === entry.folder.id ? (
-                              <FolderRenameRow
-                                folder={entry.folder}
-                                memberCount={entry.sessions.length}
-                                dropTarget={isSessionDrop(
-                                  "folder",
-                                  entry.folder.id,
-                                )}
-                                onCommit={(name) => {
-                                  commitSessionFolders(
-                                    renameFolder(
-                                      sessionFolders,
-                                      entry.folder.id,
-                                      name,
-                                    ),
-                                  );
-                                  setRenamingFolderId(null);
-                                }}
-                                onCancel={() => setRenamingFolderId(null)}
-                              />
-                            ) : (
-                              <FolderRow
-                                folder={entry.folder}
-                                sessions={entry.sessions}
-                                expanded={expanded}
-                                dropTarget={isSessionDrop(
-                                  "folder",
-                                  entry.folder.id,
-                                )}
-                                busy={entry.sessions.some((session) =>
-                                  busySessionIds.has(session.id),
-                                )}
-                                done={entry.sessions.some((session) =>
-                                  unseenFinishedIds.has(session.id),
-                                )}
-                                needsApproval={entry.sessions.some((session) =>
-                                  approvalSessionIds.has(session.id),
-                                )}
-                                onPointerDown={(event) =>
-                                  folderSortable.onItemPointerDown(
-                                    entry.folder.id,
-                                    event,
-                                  )
-                                }
-                                onToggle={() => {
-                                  if (folderSortable.consumeClick()) return;
-                                  if (searchNarrowed) return;
-                                  commitSessionFolders(
-                                    setFolderCollapsed(
-                                      sessionFolders,
-                                      entry.folder.id,
-                                      !entry.folder.collapsed,
-                                    ),
-                                  );
-                                }}
-                                onContextMenu={(event) =>
-                                  onFolderContextMenu(entry.folder.id, event)
-                                }
-                                onRename={() =>
-                                  setRenamingFolderId(entry.folder.id)
-                                }
-                              />
-                            )}
-                            {expanded ? (
-                              <>
-                                <ul className="flex flex-col gap-px p-1">
-                                  {entry.sessions.map((session) => (
-                                    <li key={session.id}>
-                                      {renderSessionCard(session, true)}
-                                    </li>
-                                  ))}
-                                </ul>
-                                {onNew ? (
-                                  <div className="border-t border-stroke p-1">
-                                    <button
-                                      type="button"
-                                      data-no-drag
-                                      data-tauri-drag-region="false"
-                                      title="New session"
-                                      aria-label="New session"
-                                      onClick={() =>
-                                        onNewInFolder(entry.folder.id)
-                                      }
-                                      className="relative flex w-full items-center gap-1 rounded-md border border-transparent px-2.5 py-1.5 text-left text-content/45 hover:bg-content/10 hover:text-content"
-                                    >
-                                      <Plus
-                                        className="size-3 shrink-0"
-                                        strokeWidth={1.75}
-                                      />
-                                      <span className="text-[13px] font-semibold leading-snug">
-                                        New session
-                                      </span>
-                                    </button>
-                                  </div>
-                                ) : null}
-                              </>
-                            ) : null}
-                          </div>
-                        </li>
-                      );
-                    }
-                    return (
-                      <li key={entry.session.id}>
-                        {renderSessionCard(entry.session)}
-                      </li>
-                    );
-                  })}
-                  {hasMoreSessions ? (
-                    <li
-                      ref={loadMoreRef}
-                      aria-hidden
-                      className="h-px list-none"
-                    />
-                  ) : null}
-                </ul>
-              )}
-            </div>
-          )}
-        </div>
-        {tab === "changes" ? (
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            <SourceControl
-              cwd={gitRoot}
-              enabled={open}
-              textHarness={textHarness}
-              selectedPath={selectedDiffPath}
-              selectedKind={selectedDiffKind}
-              selectedSha={selectedCommitSha}
-              onOpenFile={openChange}
-              onOpenAllChanges={onOpenAllChanges ?? (() => {})}
-              onOpenCommit={onOpenCommit ?? (() => {})}
-            />
-          </div>
-        ) : null}
-        {showSidebarFooter ? (
-          <>
-            {/* No "Working" list on the desktop (the owner, 2026-10-26):
-                running sessions are tabs in the title bar, every project's
-                (`App.tsx` `deckProjectTabs`). The phone keeps its agents
-                menu (`phoneMenus` above). */}
-            <SidebarUpdateFooter
-              update={updateNotice}
-              onOpenWhatsNew={onOpenWhatsNew}
-              onDismissUpdate={onDismissUpdate}
-            />
-            <div className="flex shrink-0 flex-col gap-px p-2 empty:hidden">
-              <GithubStarPrompt />
-              {!compactProjectRail ? (
-                <RailAction
-                  label="Settings"
-                  icon={Settings}
-                  onClick={onOpenSettings}
-                  shortcut={`${MOD},`}
-                  ariaLabel={`Settings (${MOD},)`}
-                />
-              ) : null}
-            </div>
-          </>
-        ) : null}
+        <RailHeader p={p} />
+        {tabBar("flex h-9 shrink-0 items-center gap-px border-b border-stroke px-2")}
       </>
-      {sessionMenu ? (
-        <ExplorerMenu
-          x={sessionMenu.x}
-          y={sessionMenu.y}
-          items={sessionMenuItems}
-          ariaLabel={
-            multipleMenuSessions
-              ? `${menuSessionIds.length} selected session actions`
-              : "Session actions"
-          }
-          onPick={onSessionMenuPick}
-          onClose={closeSessionMenu}
-        />
-      ) : null}
-      {folderMenu ? (
-        <ExplorerMenu
-          x={folderMenu.x}
-          y={folderMenu.y}
-          items={folderMenuItems}
-          ariaLabel="Folder actions"
-          width={260}
-          header={
-            <FolderColorSwatches
-              colorIndex={menuFolder?.colorIndex}
-              customColor={menuFolder?.customColor}
-              onChange={onFolderColorChange}
-              onCustomChange={onFolderCustomColorChange}
-            />
-          }
-          onPick={onFolderMenuPick}
-          onClose={() => setFolderMenu(null)}
-        />
-      ) : null}
-      {filterMenu ? (
-        <SessionFiltersMenu
-          x={filterMenu.x}
-          y={filterMenu.y}
-          harnesses={sessionHarnesses}
-          filters={sessionFilters}
-          onChange={onSessionFiltersChange}
-          onClose={() => setFilterMenu(null)}
-        />
-      ) : null}
-      {linkingSession ? (
-        <LinkSessionWorkItemDialog
-          initial={linkingSession.linkedWorkItem}
-          sessionTitle={sessionDisplayTitle(
-            linkingSession.title,
-            linkingSession.harness,
-          )}
-          onSave={(item) => {
-            onSetSessionLinkedWorkItem?.(linkingSession.id, item);
-            setLinkingSession(null);
-          }}
-          onClose={() => setLinkingSession(null)}
-        />
-      ) : null}
-      <div
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="Resize sidebar"
-        aria-valuenow={resize.width}
-        aria-valuemin={MIN_WIDTH}
-        aria-valuemax={MAX_WIDTH}
-        className={`absolute inset-y-0 -right-px z-10 w-1.5 cursor-col-resize touch-none ${
-          resize.dragging ? "bg-content/15" : "hover:bg-content/10"
-        }`}
-        onPointerDown={resize.onPointerDown}
-        onDoubleClick={resize.onDoubleClick}
-      />
-    </aside>
-  );
-
-  const anyVisible = railVisible || compactRailVisible || sidebarVisible;
-  // A tablet docks the session list beside the page; the project rail still
-  // slides over it (`phoneLayout.ts` isTabletMode).
-  const docked = phone && isTabletMode() && sidebarVisible && !railVisible && !compactRailVisible;
-  const drawer = phone && !docked;
+    );
+  }
   return (
     <>
-    {drawer && anyVisible ? (
-      <button
-        type="button"
-        aria-label="Close menu"
-        className="phone-drawer-scrim"
-        onClick={onDismissPhoneDrawer}
-      />
-    ) : null}
-    <div
-      data-phone-drawer={drawer || undefined}
-      className={`flex h-full shrink-0 ${anyVisible ? "" : "hidden"} ${
-        drawer ? "phone-drawer" : docked ? "phone-docked" : ""
-      }`}
-    >
-      {compactRailVisible ? (
-        <CompactProjectRail
-          cwd={cwd}
-          recents={recents}
-          inboxUnseen={inboxUnseen}
-          onSearch={onSearch}
-          searchActive={searchActive}
-          onOpenInbox={onOpenInbox}
-          inboxActive={inboxActive}
-          onOpenNotificationSettings={onOpenNotificationSettings}
-          onOpenNotes={notesEnabled ? onOpenNotes : undefined}
-          notesActive={notesActive}
-          onOpenAutomations={onOpenAutomations}
-          automationsActive={automationsActive}
-          onOpenMemory={onOpenMemory}
-          memoryActive={memoryActive}
-          onOpenNetwork={onOpenNetwork}
-          networkActive={networkActive}
-          onOpenChat={onOpenChat}
-          chatActive={chatActive}
-          onOpenSettings={onOpenSettings}
-          onTogglePanel={onToggleProjectRail}
-          onLeaveActive={onGoBack}
-          titleBarAbove={titleBarAbove}
-        />
+      <SidebarVisitBar p={p} />
+      {p.onSelectProject && !compactRailVisible ? <ProjectPickerSlot p={p} onSelectProject={p.onSelectProject} /> : null}
+      {compactRailVisible ? null : tabBar("flex h-9 shrink-0 items-center gap-px overflow-visible border-b border-stroke px-2")}
+    </>
+  );
+}
+
+/** The panel itself: header and tabs, Explorer, Sessions, Changes, footer, menus and its resize edge. */
+function SidebarPanel(props: { p: Props; state: SidebarState; railVisible: boolean; compactRailVisible: boolean }) {
+  const { p, state } = props;
+  const { gitRoot, frame, sessions } = state;
+  return (
+    <aside ref={frame.setRef} className="body-glass relative flex h-full min-h-0 shrink-0 flex-col border-r border-stroke">
+      <PanelHeader {...props} />
+      <FilesPanel p={p} gitRoot={gitRoot} gitStatuses={state.gitStatuses} openFile={state.openers.openFile} shown={p.tab === "files"} />
+      <SessionsTab p={p} s={sessions} gitRoot={gitRoot} />
+      {p.tab === "changes" ? (
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          <SourceControl
+            cwd={gitRoot}
+            enabled={p.open}
+            textHarness={p.textHarness}
+            selectedPath={p.selectedDiffPath}
+            selectedKind={p.selectedDiffKind}
+            selectedSha={p.selectedCommitSha}
+            onOpenFile={state.openers.openChange}
+            onOpenAllChanges={p.onOpenAllChanges ?? (() => {})}
+            onOpenCommit={p.onOpenCommit ?? (() => {})}
+          />
+        </div>
       ) : null}
-      {railMounted.current && onSelectProject && onOpenProject ? (
-        <ProjectRail
-          visible={railVisible}
-          cwd={cwd}
-          recents={recents}
-          inboxUnseen={inboxUnseen}
-          busyPaths={busyProjectPaths}
-          worktreeAgents={worktreeAgents}
-          activeSessionId={activeSessionId}
-          onSelectAgent={onSelectAgent}
-          canGoBack={canGoBack}
-          canGoForward={canGoForward}
-          onGoBack={onGoBack}
-          onGoForward={onGoForward}
-          onSearch={onSearch}
-          searchActive={searchActive}
-          onOpenInbox={onOpenInbox}
-          inboxActive={inboxActive}
-          notesActive={notesActive}
-          onOpenAutomations={onOpenAutomations}
-          automationsActive={automationsActive}
-          onOpenMemory={onOpenMemory}
-          memoryActive={memoryActive}
-          onOpenNetwork={onOpenNetwork}
-          networkActive={networkActive}
-          onOpenChat={onOpenChat}
-          chatActive={chatActive}
-          spaceSelection={spaceSelection}
-          onOpenSpace={onOpenSpace}
-          onManageCompanies={onManageCompanies}
-          onOpenConnectors={onOpenConnectors}
-          onTogglePanel={onToggleProjectRail}
-          onSelectProject={onSelectProject}
-          onOpenProject={onOpenProject}
-          onRemoveProject={onRemoveProject}
-          settingsOpen={settingsOpen}
-          settingsSection={settingsSection}
-          onOpenSettings={onOpenSettings}
-          onOpenNotificationSettings={onOpenNotificationSettings}
-          onSelectSettingsSection={onSelectSettingsSection}
-          onCloseSettings={onCloseSettings}
-          updateNotice={updateNotice}
-          onOpenWhatsNew={onOpenWhatsNew}
-          onDismissUpdate={onDismissUpdate}
-          phone={phone}
-        />
+      {(p.projectRailOpen ?? true) ? null : <SidebarFooter p={p} />}
+      <SidebarMenus p={p} s={sessions} />
+      <SidebarResizeHandle resize={frame.resize} />
+    </aside>
+  );
+}
+
+/** The folded strip, given the sidebar's pages. */
+function CompactRailSlot({ p }: { p: Props }) {
+  return (
+    <CompactProjectRail
+      cwd={p.cwd}
+      recents={p.recents ?? []}
+      inboxUnseen={p.inboxUnseen ?? false}
+      onSearch={p.onSearch}
+      searchActive={p.searchActive ?? false}
+      onOpenInbox={p.onOpenInbox}
+      inboxActive={p.inboxActive ?? false}
+      onOpenNotificationSettings={p.onOpenNotificationSettings}
+      onOpenNotes={(p.notesEnabled ?? true) ? p.onOpenNotes : undefined}
+      notesActive={p.notesActive ?? false}
+      onOpenAutomations={p.onOpenAutomations}
+      automationsActive={p.automationsActive ?? false}
+      onOpenMemory={p.onOpenMemory}
+      memoryActive={p.memoryActive ?? false}
+      onOpenNetwork={p.onOpenNetwork}
+      networkActive={p.networkActive ?? false}
+      onOpenChat={p.onOpenChat}
+      chatActive={p.chatActive ?? false}
+      onOpenSettings={p.onOpenSettings}
+      onTogglePanel={p.onToggleProjectRail}
+      onLeaveActive={p.onGoBack}
+      titleBarAbove={p.titleBarAbove ?? false}
+    />
+  );
+}
+
+/** The full project rail, given the sidebar's pages, projects and Settings. */
+function ProjectRailSlot({
+  p,
+  visible,
+  phone,
+  onSelectProject,
+  onOpenProject,
+}: {
+  p: Props;
+  visible: boolean;
+  phone: boolean;
+  onSelectProject: (path: string) => void;
+  onOpenProject: () => void;
+}) {
+  return (
+    <ProjectRail
+      visible={visible}
+      cwd={p.cwd}
+      recents={p.recents ?? []}
+      inboxUnseen={p.inboxUnseen ?? false}
+      busyPaths={p.busyProjectPaths}
+      worktreeAgents={p.worktreeAgents}
+      activeSessionId={p.activeSessionId}
+      onSelectAgent={p.onSelectAgent}
+      canGoBack={p.canGoBack ?? false}
+      canGoForward={p.canGoForward ?? false}
+      onGoBack={p.onGoBack}
+      onGoForward={p.onGoForward}
+      onSearch={p.onSearch}
+      searchActive={p.searchActive ?? false}
+      onOpenInbox={p.onOpenInbox}
+      inboxActive={p.inboxActive ?? false}
+      notesActive={p.notesActive ?? false}
+      onOpenAutomations={p.onOpenAutomations}
+      automationsActive={p.automationsActive ?? false}
+      onOpenMemory={p.onOpenMemory}
+      memoryActive={p.memoryActive ?? false}
+      onOpenNetwork={p.onOpenNetwork}
+      networkActive={p.networkActive ?? false}
+      onOpenChat={p.onOpenChat}
+      chatActive={p.chatActive ?? false}
+      spaceSelection={p.spaceSelection ?? null}
+      onOpenSpace={p.onOpenSpace}
+      onManageCompanies={p.onManageCompanies}
+      onOpenConnectors={p.onOpenConnectors}
+      onTogglePanel={p.onToggleProjectRail}
+      onSelectProject={onSelectProject}
+      onOpenProject={onOpenProject}
+      onRemoveProject={p.onRemoveProject}
+      settingsOpen={p.settingsOpen ?? false}
+      settingsSection={p.settingsSection ?? "general"}
+      onOpenSettings={p.onOpenSettings}
+      onOpenNotificationSettings={p.onOpenNotificationSettings}
+      onSelectSettingsSection={p.onSelectSettingsSection}
+      onCloseSettings={p.onCloseSettings}
+      updateNotice={p.updateNotice ?? null}
+      onOpenWhatsNew={p.onOpenWhatsNew}
+      onDismissUpdate={p.onDismissUpdate}
+      phone={phone}
+    />
+  );
+}
+
+function SidebarComponent(p: Props) {
+  const layout = useSidebarLayout(p);
+  const state = useSidebarState(p);
+  const { onSelectProject, onOpenProject } = p;
+  return (
+    <>
+      {layout.drawer && layout.anyVisible ? (
+        <button type="button" aria-label="Close menu" className="phone-drawer-scrim" onClick={p.onDismissPhoneDrawer} />
       ) : null}
-      {sidebarVisible ? sidebarContent : null}
-    </div>
+      <div
+        data-phone-drawer={layout.drawer || undefined}
+        className={`flex h-full shrink-0 ${layout.anyVisible ? "" : "hidden"} ${
+          layout.drawer ? "phone-drawer" : layout.docked ? "phone-docked" : ""
+        }`}
+      >
+        {layout.compactRailVisible ? <CompactRailSlot p={p} /> : null}
+        {layout.railMounted && onSelectProject && onOpenProject ? (
+          <ProjectRailSlot
+            p={p}
+            visible={layout.railVisible}
+            phone={layout.phone}
+            onSelectProject={onSelectProject}
+            onOpenProject={onOpenProject}
+          />
+        ) : null}
+        {layout.sidebarVisible ? (
+          <SidebarPanel
+            p={p}
+            state={state}
+            railVisible={layout.railVisible}
+            compactRailVisible={layout.compactRailVisible}
+          />
+        ) : null}
+      </div>
     </>
   );
 }
 
 export const Sidebar = memo(SidebarComponent);
-
-/** Project picker whose rows open the shared project context menu. */
-function SearchableProjectPickerWithMenu({
-  onRemoveProject,
-  onOpenNotificationSettings,
-  ...pickerProps
-}: Omit<
-  ComponentProps<typeof SearchableProjectPicker>,
-  "onProjectContextMenu" | "projectMenuActive"
-> & {
-  onRemoveProject?: Props["onRemoveProject"];
-  onOpenNotificationSettings?: (projectPath?: string) => void;
-}) {
-  const projectMenu = useProjectMenu({
-    onRemoveProject,
-    onOpenNotificationSettings,
-  });
-  return (
-    <>
-      <SearchableProjectPicker
-        {...pickerProps}
-        onProjectContextMenu={projectMenu.open}
-        projectMenuActive={projectMenu.isActive}
-      />
-      {projectMenu.element}
-    </>
-  );
-}
-
-function SidebarProjectPicker({
-  cwd,
-  recents,
-  busy,
-  onSelectProject,
-  onOpenProject,
-  onRemoveProject,
-  onNew,
-  onSearch,
-  onOpenInbox,
-  onOpenNotificationSettings,
-  onOpenNotes,
-  onOpenAutomations,
-  onOpenMemory,
-  onOpenNetwork,
-  onOpenChat,
-  searchActive = false,
-  inboxActive = false,
-  notesActive = false,
-  automationsActive = false,
-  memoryActive = false,
-  networkActive = false,
-  chatActive = false,
-  inboxUnseen = false,
-  phoneMenus,
-}: {
-  cwd: string;
-  recents: RecentProject[];
-  busy: boolean;
-  /** On a phone: the icons get their own line and the menus go below it (`PhoneRailMenus`). */
-  phoneMenus?: Omit<ComponentProps<typeof PhoneRailMenus>, "project">;
-  onSelectProject: (path: string) => void;
-  onOpenProject?: () => void;
-  onRemoveProject?: Props["onRemoveProject"];
-  onNew?: () => string | void;
-  onSearch?: () => void;
-  onOpenInbox?: () => void;
-  onOpenNotificationSettings?: (projectPath?: string) => void;
-  onOpenNotes?: () => void;
-  onOpenAutomations?: () => void;
-  onOpenMemory?: () => void;
-  onOpenNetwork?: () => void;
-  onOpenChat?: () => void;
-  searchActive?: boolean;
-  inboxActive?: boolean;
-  notesActive?: boolean;
-  automationsActive?: boolean;
-  memoryActive?: boolean;
-  networkActive?: boolean;
-  chatActive?: boolean;
-  inboxUnseen?: boolean;
-}) {
-  const [inboxMenu, setInboxMenu] = useState<{ x: number; y: number } | null>(
-    null,
-  );
-  const inboxTrigger = useRef<HTMLElement | null>(null);
-  const picker = (
-    <SearchableProjectPickerWithMenu
-      cwd={cwd}
-      recents={recents}
-      busy={busy}
-      className="flex-1"
-      onSelectProject={onSelectProject}
-      onOpenProject={onOpenProject}
-      onRemoveProject={onRemoveProject}
-      onOpenNotificationSettings={onOpenNotificationSettings}
-    />
-  );
-  return (
-    <>
-    <div
-      className={`flex items-center gap-0.5 border-b border-stroke px-2 ${phoneMenus ? "h-10 justify-between" : "h-9"}`}
-      data-tauri-drag-region="deep"
-    >
-      {phoneMenus ? null : picker}
-      <div className={phoneMenus ? "flex w-full items-center justify-between" : "ml-auto flex items-center"}>
-        {onNew ? (
-          <IconButton label={`New tab (${MOD}T)`} onClick={onNew}>
-            <Plus className="size-3.5" strokeWidth={1.75} />
-          </IconButton>
-        ) : null}
-        {onSearch ? (
-          <IconButton
-            label={`Search (${MOD}K)`}
-            active={searchActive}
-            onClick={onSearch}
-          >
-            <Search className="size-3.5" strokeWidth={1.75} />
-          </IconButton>
-        ) : null}
-        {onOpenInbox ? (
-          <IconButton
-            label={inboxUnseen ? "Inbox, new items" : "Inbox"}
-            active={inboxActive}
-            onClick={onOpenInbox}
-            onOpenContextMenu={(x, y) => {
-              inboxTrigger.current =
-                document.activeElement instanceof HTMLElement
-                  ? document.activeElement
-                  : null;
-              setInboxMenu({ x, y });
-            }}
-          >
-            <span className="relative">
-              <Inbox className="size-3.5" strokeWidth={1.75} />
-              {inboxUnseen ? (
-                <span
-                  aria-hidden
-                  className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-accent"
-                />
-              ) : null}
-            </span>
-          </IconButton>
-        ) : null}
-        {onOpenNotes ? (
-          <IconButton label="Notes" active={notesActive} onClick={onOpenNotes}>
-            <StickyNote className="size-3.5" strokeWidth={1.75} />
-          </IconButton>
-        ) : null}
-        {onOpenAutomations ? (
-          <IconButton
-            label="Automations"
-            active={automationsActive}
-            onClick={onOpenAutomations}
-          >
-            <Zap className="size-3.5" strokeWidth={1.75} />
-          </IconButton>
-        ) : null}
-        {onOpenMemory ? (
-          <IconButton
-            label="Memory"
-            active={memoryActive}
-            onClick={onOpenMemory}
-          >
-            <Brain className="size-3.5" strokeWidth={1.75} />
-          </IconButton>
-        ) : null}
-        {onOpenNetwork ? (
-          <IconButton label="Network" active={networkActive} onClick={onOpenNetwork}>
-            <Globe className="size-3.5" strokeWidth={1.75} />
-          </IconButton>
-        ) : null}
-        {onOpenChat ? (
-          <IconButton label="Chat" active={chatActive} onClick={onOpenChat}>
-            <MessageSquare className="size-3.5" strokeWidth={1.75} />
-          </IconButton>
-        ) : null}
-      </div>
-      {inboxMenu ? (
-        <InboxNotificationMenu
-          {...inboxMenu}
-          projectPaths={[...collectRailProjects(recents, cwd).keys()]}
-          onOpenSettings={onOpenNotificationSettings}
-          onClose={() => {
-            setInboxMenu(null);
-            inboxTrigger.current?.focus();
-          }}
-        />
-      ) : null}
-    </div>
-    {phoneMenus ? <LivePhoneRailMenus project={picker} {...phoneMenus} /> : null}
-    </>
-  );
-}
-
-/**
- * The collapsed rail: the same menu as the full one (ProjectRail.tsx), as
- * icons, under Incord's turbine. Nothing about a project: that stays in the
- * second panel, as it does with the full rail open.
- */
-function CompactProjectRail({
-  cwd,
-  recents,
-  inboxUnseen,
-  onSearch,
-  searchActive,
-  onOpenInbox,
-  inboxActive,
-  onOpenNotificationSettings,
-  onOpenNotes,
-  notesActive,
-  onOpenAutomations,
-  automationsActive,
-  onOpenMemory,
-  memoryActive,
-  onOpenNetwork,
-  onOpenChat,
-  networkActive,
-  chatActive,
-  onOpenSettings,
-  onTogglePanel,
-  onLeaveActive,
-  titleBarAbove,
-}: {
-  cwd: string;
-  recents: RecentProject[];
-  inboxUnseen: boolean;
-  onSearch?: () => void;
-  searchActive: boolean;
-  onOpenInbox?: () => void;
-  inboxActive: boolean;
-  onOpenNotificationSettings?: (projectPath?: string) => void;
-  onOpenNotes?: () => void;
-  notesActive: boolean;
-  onOpenAutomations?: () => void;
-  automationsActive: boolean;
-  onOpenMemory?: () => void;
-  memoryActive: boolean;
-  onOpenNetwork?: () => void;
-  onOpenChat?: () => void;
-  networkActive: boolean;
-  chatActive: boolean;
-  onOpenSettings?: () => void;
-  onTogglePanel?: () => void;
-  onLeaveActive?: () => void;
-  titleBarAbove: boolean;
-}) {
-  const [inboxMenu, setInboxMenu] = useState<{ x: number; y: number } | null>(
-    null,
-  );
-  const inboxTrigger = useRef<HTMLElement | null>(null);
-  const action = (active: boolean, open?: () => void) =>
-    active && onLeaveActive ? onLeaveActive : open;
-  const railTooltip = useRailTooltip();
-  const theme = useThemeSwitch();
-
-  return (
-    <nav
-      aria-label="Project shortcuts"
-      data-compact-project-rail
-      {...railTooltip.handlers}
-      className="sidebar-glass relative flex h-full w-12 shrink-0 flex-col items-center"
-    >
-      {titleBarAbove ? null : (
-        <div
-          className="h-10 w-full shrink-0 border-b border-stroke"
-          data-tauri-drag-region="deep"
-        />
-      )}
-      <span
-        aria-hidden
-        data-compact-rail-divider
-        className={`pointer-events-none absolute bottom-0 right-0 w-px bg-stroke ${
-          titleBarAbove ? "top-0" : "top-10"
-        }`}
-      />
-      <div
-        data-compact-rail-actions
-        className="flex w-full shrink-0 flex-col items-center gap-1.5 py-1.5"
-      >
-        {/* Incord's turbine, as at the top of the full rail (ProjectRail.tsx), spinning while hovered. */}
-        <span className="group/logo grid size-8 place-items-center text-content" aria-label="Incord" role="img">
-          <IncordMark className="size-6 group-hover/logo:animate-spin group-hover/logo:[animation-duration:1.4s] motion-reduce:animate-none" />
-        </span>
-        <CompactRailAction
-          label="Expand projects"
-          tooltip={false}
-          icon={PanelLeft}
-          onClick={onTogglePanel}
-        />
-        <CompactRailAction
-          label="Search"
-          shortcut={`${MOD}K`}
-          icon={Search}
-          active={searchActive}
-          onClick={action(searchActive, onSearch)}
-        />
-        <CompactRailAction
-          label={inboxUnseen ? "Inbox, new items" : "Inbox"}
-          icon={Inbox}
-          active={inboxActive}
-          dot={inboxUnseen}
-          onClick={action(inboxActive, onOpenInbox)}
-          onOpenContextMenu={(x, y) => {
-            inboxTrigger.current =
-              document.activeElement instanceof HTMLElement
-                ? document.activeElement
-                : null;
-            setInboxMenu({ x, y });
-          }}
-        />
-        {onOpenNotes ? (
-          <CompactRailAction
-            label="Notes"
-            icon={StickyNote}
-            active={notesActive}
-            onClick={action(notesActive, onOpenNotes)}
-          />
-        ) : null}
-        <CompactRailAction
-          label="Automations"
-          icon={Zap}
-          active={automationsActive}
-          onClick={action(automationsActive, onOpenAutomations)}
-        />
-        {onOpenMemory ? (
-          <CompactRailAction
-            label="Memory"
-            icon={Brain}
-            active={memoryActive}
-            onClick={action(memoryActive, onOpenMemory)}
-          />
-        ) : null}
-        {onOpenNetwork ? (
-          <CompactRailAction
-            label="Network"
-            icon={Globe}
-            active={networkActive}
-            onClick={action(networkActive, onOpenNetwork)}
-          />
-        ) : null}
-        {onOpenChat ? (
-          <CompactRailAction
-            label="Chat"
-            icon={MessageSquare}
-            active={chatActive}
-            onClick={action(chatActive, onOpenChat)}
-          />
-        ) : null}
-        {/* The full rail's lists, which need its width: each opens the rail, where its list is. */}
-        <span aria-hidden className="my-0.5 h-px w-5 bg-stroke" />
-        <CompactRailAction label="Projects" icon={Folder} onClick={onTogglePanel} />
-        <CompactRailAction label="Agents" icon={Bot} onClick={onTogglePanel} />
-        <CompactRailAction label="Companies" icon={Building} onClick={onTogglePanel} />
-      </div>
-      <div className="min-h-2 flex-1" />
-      <div className="flex w-full flex-col items-center gap-1 py-1.5">
-        {/* Light or dark, just above Settings while the rail is folded (the
-            owner, 2026-10-26), drawn as one of the rail's own buttons; the
-            full rail has it beside its logo (ProjectRail.tsx). */}
-        <CompactRailAction label={theme.label} icon={theme.icon} onClick={theme.toggle} />
-        <CompactRailAction
-          label="Settings"
-          shortcut={`${MOD},`}
-          tooltip={false}
-          icon={Settings}
-          onClick={onOpenSettings}
-        />
-      </div>
-      {inboxMenu ? (
-        <InboxNotificationMenu
-          {...inboxMenu}
-          projectPaths={[...collectRailProjects(recents, cwd).keys()]}
-          onOpenSettings={onOpenNotificationSettings}
-          onClose={() => {
-            setInboxMenu(null);
-            inboxTrigger.current?.focus();
-          }}
-        />
-      ) : null}
-      {railTooltip.tooltip}
-    </nav>
-  );
-}
-
-/** A compact-rail button; its instant tooltip is drawn by `RailTooltip.tsx`. */
-function CompactRailAction({
-  label,
-  shortcut,
-  tooltip = true,
-  tipLabel = label,
-  diff,
-  icon: Icon,
-  tab = false,
-  active = false,
-  dot = false,
-  onClick,
-  onOpenContextMenu,
-}: {
-  label: string;
-  shortcut?: string;
-  tooltip?: boolean;
-  /** The tooltip's name, when the accessible label carries more. */
-  tipLabel?: string;
-  /** Coloured +n -n beside the tooltip's name. */
-  diff?: { additions: number; deletions: number };
-  icon: typeof PanelLeft;
-  tab?: boolean;
-  active?: boolean;
-  dot?: boolean;
-  onClick?: () => void;
-  onOpenContextMenu?: (x: number, y: number) => void;
-}) {
-  return (
-    <button
-      type="button"
-      role={tab ? "tab" : undefined}
-      data-rail-tip={tooltip ? tipLabel : undefined}
-      data-rail-tip-detail={tooltip ? shortcut : undefined}
-      data-rail-tip-additions={
-        tooltip && diff?.additions ? diff.additions : undefined
-      }
-      data-rail-tip-deletions={
-        tooltip && diff?.deletions ? diff.deletions : undefined
-      }
-      aria-label={shortcut ? `${label} (${shortcut})` : label}
-      aria-selected={tab ? active : undefined}
-      aria-pressed={tab ? undefined : active}
-      disabled={!onClick}
-      onClick={onClick}
-      onContextMenu={
-        onOpenContextMenu
-          ? (event) => {
-              event.preventDefault();
-              event.stopPropagation();
-              event.currentTarget.focus();
-              onOpenContextMenu(event.clientX, event.clientY);
-            }
-          : undefined
-      }
-      onKeyDown={
-        onOpenContextMenu
-          ? (event) => {
-              if (
-                event.key !== "ContextMenu" &&
-                !(event.shiftKey && event.key === "F10")
-              )
-                return;
-              event.preventDefault();
-              event.stopPropagation();
-              event.currentTarget.focus();
-              const rect = event.currentTarget.getBoundingClientRect();
-              onOpenContextMenu(rect.right, rect.top);
-            }
-          : undefined
-      }
-      className={`relative grid size-8 shrink-0 place-items-center rounded-md active:scale-[0.97] ${
-        active
-          ? "bg-selection text-content"
-          : "text-content/50 hover:bg-content/10 hover:text-content"
-      } disabled:cursor-default disabled:opacity-35`}
-    >
-      <Icon
-        className={`size-4 ${dot ? "compact-rail-icon-with-dot" : ""}`}
-        strokeWidth={1.75}
-      />
-      {dot ? (
-        <span
-          aria-hidden
-          className="absolute right-1.5 top-1.5 size-1.5 rounded-full bg-accent"
-        />
-      ) : null}
-    </button>
-  );
-}
-
-function SessionsHeaderButton({
-  label,
-  active = false,
-  open = false,
-  hasPopup = false,
-  onClick,
-  children,
-}: {
-  label: string;
-  active?: boolean;
-  open?: boolean;
-  hasPopup?: boolean;
-  onClick: (event: ReactMouseEvent<HTMLButtonElement>) => void;
-  children: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      title={label}
-      aria-label={label}
-      aria-expanded={open}
-      aria-haspopup={hasPopup ? "menu" : undefined}
-      onPointerDown={(event) => event.stopPropagation()}
-      onClick={onClick}
-      className={`relative z-50 grid size-6 place-items-center rounded-md text-content/50 hover:bg-content/10 hover:text-content ${
-        open || active ? "bg-selection text-content" : ""
-      }`}
-    >
-      {children}
-    </button>
-  );
-}
-
-function sessionListDropFromPoint(
-  x: number,
-  y: number,
-  draggedId: string,
-): SessionListDropTarget | null {
-  const el = document.elementFromPoint(x, y);
-  if (!el) return null;
-  if (el.closest("[data-reminder-sessions]")) return null;
-  const card = el.closest("[data-session-card]") as HTMLElement | null;
-  const cardId = card?.dataset.sessionCard;
-  if (cardId === draggedId) return null;
-  const folder = el.closest("[data-session-folder]") as HTMLElement | null;
-  const folderId = folder?.dataset.sessionFolder;
-  if (folderId && cardId && card && folder.contains(card)) {
-    return { kind: "folder", id: folderId };
-  }
-  if (cardId) return { kind: "session", id: cardId };
-  if (folderId) return { kind: "folder", id: folderId };
-  return null;
-}
-
-function FolderColorSwatches({
-  colorIndex,
-  customColor,
-  onChange,
-  onCustomChange,
-}: {
-  colorIndex: number | undefined;
-  customColor: string | undefined;
-  onChange: (index: number | null) => void;
-  onCustomChange: (color: string) => void;
-}) {
-  const paletteColor =
-    colorIndex != null ? TAB_GROUP_COLORS[colorIndex] : TAB_GROUP_COLORS[0];
-  const pickerValue =
-    customColor ?? normalizeHex(paletteColor ?? TAB_GROUP_COLORS[0]);
-  return (
-    <div className="px-1 py-1">
-      <ColorSwatchRow
-        colors={TAB_GROUP_COLORS}
-        colorIndex={colorIndex}
-        customColor={customColor}
-        customPickerOpen
-        customHighlighted={customColor != null}
-        onPickIndex={(index) => onChange(index === 0 ? null : index)}
-      />
-      <ColorPickerPopover value={pickerValue} onChange={onCustomChange} />
-    </div>
-  );
-}
-
-function FolderRow({
-  folder,
-  sessions,
-  expanded,
-  dropTarget,
-  busy,
-  done,
-  needsApproval,
-  groupIcon,
-  onPointerDown,
-  onToggle,
-  onContextMenu,
-  onRename,
-}: {
-  folder: Pick<SessionFolder, "name" | "colorIndex" | "customColor">;
-  sessions: SessionSummary[];
-  expanded: boolean;
-  dropTarget: boolean;
-  busy: boolean;
-  done: boolean;
-  needsApproval: boolean;
-  groupIcon?: ReactNode;
-  onPointerDown?: (event: ReactPointerEvent<HTMLButtonElement>) => void;
-  onToggle: () => void;
-  onContextMenu?: (event: ReactMouseEvent<HTMLButtonElement>) => void;
-  onRename?: () => void;
-}) {
-  const count = sessions.length;
-  const accent = folderAccent(folder.colorIndex, folder.customColor);
-  return (
-    <button
-      type="button"
-      title={folder.name}
-      aria-expanded={expanded}
-      data-tauri-drag-region="false"
-      onPointerDown={onPointerDown}
-      onClick={onToggle}
-      onContextMenu={onContextMenu}
-      onKeyDown={(event) => {
-        if (event.key === "F2" && onRename) {
-          event.preventDefault();
-          onRename();
-        }
-      }}
-      className={`group relative flex w-full touch-none items-center gap-1.5 px-2 h-8 text-left ${
-        expanded ? "rounded-md" : ""
-      } ${
-        dropTarget
-          ? "text-content"
-          : expanded
-            ? "text-content hover:bg-content/10"
-            : "text-content/80 hover:bg-content/10 hover:text-content"
-      }`}
-    >
-      {dropTarget ? (
-        <div className="pointer-events-none absolute inset-0 rounded-md bg-accent/20" />
-      ) : null}
-      <span
-        className={`relative grid size-4 shrink-0 place-items-center ${
-          accent ? "" : "text-content/50"
-        }`}
-        style={accent ? { color: accent } : undefined}
-      >
-        {expanded ? (
-          groupIcon ? (
-            <>
-              <span className="group-hover:hidden group-focus-visible:hidden">
-                {groupIcon}
-              </span>
-              <ChevronDown
-                className="hidden size-3.5 text-content group-hover:block group-focus-visible:block"
-                strokeWidth={1.75}
-              />
-            </>
-          ) : (
-            <ChevronDown className="size-3.5 text-content" strokeWidth={1.75} />
-          )
-        ) : (
-          <>
-            <span className="group-hover:hidden group-focus-visible:hidden">
-              {groupIcon ?? (
-                <Folder className="size-3.5 text-content" strokeWidth={1.75} />
-              )}
-            </span>
-            <ChevronRight
-              className="hidden size-3.5 group-hover:block group-focus-visible:block text-content"
-              strokeWidth={1.75}
-            />
-          </>
-        )}
-      </span>
-      <span className="relative min-w-0 flex-1 truncate text-[13px] font-semibold leading-snug text-content">
-        {folder.name}
-      </span>
-      <span className="relative flex shrink-0 items-center gap-1 text-[11px] tabular-nums text-content/45">
-        {!expanded && needsApproval ? (
-          <CircleAlert className="size-3 text-amber-400" strokeWidth={1.75} />
-        ) : !expanded && busy ? (
-          <TerminalSpinner className="inline-block w-3 select-none text-center text-[11px] leading-none text-accent" />
-        ) : !expanded && done ? (
-          <Check className="size-3 text-emerald-400" strokeWidth={2.25} />
-        ) : null}
-        <span>{count}</span>
-      </span>
-    </button>
-  );
-}
-
-function FolderRenameRow({
-  folder,
-  memberCount,
-  dropTarget,
-  onCommit,
-  onCancel,
-}: {
-  folder: SessionFolder;
-  memberCount: number;
-  dropTarget: boolean;
-  onCommit: (name: string) => void;
-  onCancel: () => void;
-}) {
-  const inputRef = useRef<HTMLInputElement>(null);
-  const finished = useRef(false);
-  const [value, setValue] = useState(folder.name);
-
-  useEffect(() => {
-    const input = inputRef.current;
-    if (!input) return;
-    input.focus();
-    input.select();
-  }, []);
-
-  const finish = (success: boolean) => {
-    if (finished.current) return;
-    if (success) {
-      const trimmed = value.trim();
-      if (!trimmed) {
-        onCancel();
-        return;
-      }
-      finished.current = true;
-      onCommit(trimmed);
-      return;
-    }
-    finished.current = true;
-    onCancel();
-  };
-
-  return (
-    <div
-      className={`relative flex w-full items-center gap-1.5 px-2 py-1.5 ${
-        dropTarget ? "" : "text-content"
-      }`}
-    >
-      {dropTarget ? (
-        <div className="pointer-events-none absolute inset-0 rounded-md bg-accent/20" />
-      ) : null}
-      <span className="relative grid size-4 shrink-0 place-items-center text-content/50">
-        <ChevronDown className="size-3.5" strokeWidth={1.75} />
-      </span>
-      <input
-        ref={inputRef}
-        value={value}
-        onChange={(event) => setValue(event.target.value)}
-        onBlur={() => finish(true)}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") {
-            event.preventDefault();
-            finish(true);
-            return;
-          }
-          if (event.key === "Escape") {
-            event.preventDefault();
-            finish(false);
-          }
-        }}
-        className="relative min-w-0 flex-1 rounded bg-content/10 px-2 py-0.5 text-[13px] font-semibold leading-snug text-content outline-none ring-1 ring-accent/40"
-      />
-      <span className="relative shrink-0 text-[11px] tabular-nums text-content/45">
-        {memberCount}
-      </span>
-    </div>
-  );
-}
-
-const SESSION_PREFETCH_DELAY_MS = 120;
-
-const SessionCard = memo(function SessionCard({
-  session,
-  isActive,
-  isSelected,
-  busy,
-  done,
-  linkedUpdate,
-  memorySessions,
-  needsApproval,
-  dropTarget,
-  compact = false,
-  now,
-  onSelect,
-  onOpenWorkItem,
-  onPrefetch,
-  onPlaceOnPane,
-  onListDrop,
-  onListDropTargetChange,
-  onContextMenu,
-  onArchive,
-  onRename,
-  onDelete,
-}: {
-  session: SessionSummary;
-  isActive: boolean;
-  isSelected: boolean;
-  busy: boolean;
-  done: boolean;
-  linkedUpdate: boolean;
-  /**
-   * The engine session ids this running session's work is kept under in
-   * Incord memory (`Session.memoryLink.sessions`, oldest first), when linked.
-   */
-  memorySessions?: readonly string[];
-  needsApproval: boolean;
-  dropTarget?: boolean;
-  compact?: boolean;
-  now: number;
-  onSelect: (
-    sessionId: string,
-    event: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean },
-  ) => void;
-  onOpenWorkItem?: (item: LinkedWorkItem, sessionId: string) => void;
-  onPrefetch?: (sessionId: string) => void;
-  onPlaceOnPane?: (sessionId: string, targetId: string, edge: PaneEdge) => void;
-  onListDrop?: (draggedId: string, target: SessionListDropTarget) => void;
-  onListDropTargetChange?: (target: SessionListDropTarget | null) => void;
-  onContextMenu?: (
-    sessionId: string,
-    e: ReactMouseEvent<HTMLDivElement>,
-  ) => void;
-  onArchive?: (sessionId: string, archived: boolean) => void;
-  onRename?: (sessionId: string) => void;
-  onDelete?: (sessionId: string) => void;
-}) {
-  const skipClickUntil = useRef(0);
-  const prefetchTimer = useRef<number | null>(null);
-  const orchestrationTooltipRootRef = useRef<HTMLDivElement>(null);
-  const orchestrationTooltipId = useId();
-  const [dragging, setDragging] = useState(false);
-  const [orchestrationTooltipOpen, setOrchestrationTooltipOpen] =
-    useState(false);
-  const orchestration = session.orchestration;
-  const draft = !!session.draft;
-  const orchestrationExpanded =
-    !!orchestration && (isActive || isSelected || busy);
-  const orchestrationDone =
-    orchestration?.tasks.filter((task) => task.status === "completed").length ??
-    0;
-  const title = sessionDisplayTitle(session.title, session.harness);
-  const gitLabel = session.worktreeRemoved
-    ? NO_BRANCH_LABEL
-    : formatGitLabel(session.repo, session.branch);
-  const time = formatRelative(session.updatedAt, now);
-  const model =
-    compact && !orchestrationExpanded
-      ? null
-      : resolveModel(session.harness, session.model).name;
-  const statusClass = needsApproval
-    ? "text-amber-400"
-    : busy
-      ? "text-accent"
-      : done
-        ? "text-emerald-400"
-        : draft
-          ? "text-content/55"
-          : "text-content/45";
-  const status = (
-    <span
-      className={`flex shrink-0 items-center gap-1 text-[11px] tabular-nums ${statusClass}`}
-    >
-      {needsApproval ? (
-        <>
-          <CircleAlert className="size-3" strokeWidth={1.75} />
-          <span>{orchestration ? "Needs input" : "Need approval"}</span>
-        </>
-      ) : busy ? (
-        <>
-          <TerminalSpinner className="inline-block w-3 select-none text-center text-[11px] leading-none text-accent" />
-          <span>Working...</span>
-        </>
-      ) : done ? (
-        <>
-          <Check className="size-3" strokeWidth={2.25} />
-          <span>Done</span>
-        </>
-      ) : draft ? (
-        <>
-          <CircleDashed className="size-3" strokeWidth={1.75} />
-          <span>Draft</span>
-        </>
-      ) : (
-        <span>{time}</span>
-      )}
-    </span>
-  );
-
-  // THE SESSION'S LINK TO MEMORY (the owner, 2026-10-25: "add the memory
-  // session link to the running session"). The mark names the engine ids,
-  // newest first, and opens the session's memory record — the packet an agent
-  // taking it over is handed (`SessionMemoryMark.tsx`); once the engine titles
-  // the session, that title is the row's (`sessionTitle.ts` engineTitleUpdate).
-  const memoryBadge = memorySessions?.length ? (
-    <SessionMemoryMark cwd={session.cwd} sessions={memorySessions} />
-  ) : null;
-  const linkedWorkItem = session.linkedWorkItem;
-  const linkedUpdateDot = linkedUpdate ? (
-    <span
-      title={`Linked ${linkedWorkItem?.kind === "pr" ? "PR" : "issue"} updated since this session`}
-      aria-label="Linked work item updated"
-      className="size-1.5 shrink-0 rounded-full bg-accent"
-    />
-  ) : null;
-  const workItemBadge = linkedWorkItem ? (
-    <button
-      type="button"
-      data-no-drag
-      data-tauri-drag-region="false"
-      title={`Open ${linkedWorkItem.kind === "pr" ? "PR" : "issue"} #${linkedWorkItem.number} beside this session (${MOD}-click for GitHub)`}
-      aria-label={`Open ${linkedWorkItem.kind === "pr" ? "PR" : "issue"} #${linkedWorkItem.number}`}
-      onPointerDown={(event) => event.stopPropagation()}
-      onClick={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        if (event.metaKey || event.ctrlKey) {
-          void openUrl(linkedWorkItem.url).catch(() => undefined);
-          return;
-        }
-        if (onOpenWorkItem) onOpenWorkItem(linkedWorkItem, session.id);
-        else void openUrl(linkedWorkItem.url).catch(() => undefined);
-      }}
-      onAuxClick={(event) => {
-        if (event.button !== 1) return;
-        event.preventDefault();
-        event.stopPropagation();
-        void openUrl(linkedWorkItem.url).catch(() => undefined);
-      }}
-      className="flex shrink-0 cursor-pointer items-center gap-0.5 rounded px-0.5 text-[11px] tabular-nums text-accent hover:underline"
-    >
-      {linkedWorkItem.kind === "pr" ? (
-        <GitPullRequest className="size-3" strokeWidth={1.75} />
-      ) : (
-        <CircleDot className="size-3" strokeWidth={1.75} />
-      )}
-      <span>#{linkedWorkItem.number}</span>
-    </button>
-  ) : null;
-
-  const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (e.target !== e.currentTarget) return;
-    if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      onSelect(session.id, e);
-      return;
-    }
-    if (e.key === "F2" && onRename) {
-      e.preventDefault();
-      onRename(session.id);
-      return;
-    }
-    if ((e.key === "Delete" || e.key === "Backspace") && onDelete) {
-      e.preventDefault();
-      onDelete(session.id);
-    }
-  };
-
-  const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) return;
-    // Warm the transcript during the press. Opening stays on click so a
-    // drag-to-pane gesture does not switch conversations.
-    if (prefetchTimer.current != null) {
-      window.clearTimeout(prefetchTimer.current);
-      prefetchTimer.current = null;
-    }
-    onPrefetch?.(session.id);
-    if (!onPlaceOnPane && !onListDrop) return;
-    const handle = event.currentTarget;
-    const pointerId = event.pointerId;
-    const startX = event.clientX;
-    const startY = event.clientY;
-    let active = false;
-    let lastX = startX;
-    let lastY = startY;
-    let lastList: SessionListDropTarget | null = null;
-    handle.setPointerCapture(pointerId);
-    const restoreSelection = suppressTextSelection();
-
-    const setListTarget = (next: SessionListDropTarget | null) => {
-      if (lastList?.kind === next?.kind && lastList?.id === next?.id) return;
-      lastList = next;
-      onListDropTargetChange?.(next);
-    };
-
-    const onMove = (ev: PointerEvent) => {
-      lastX = ev.clientX;
-      lastY = ev.clientY;
-      if (!active) {
-        if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 5) return;
-        active = true;
-        setDragging(true);
-        if (onPlaceOnPane) {
-          setExternalPaneDrop({
-            fromId: session.id,
-            overId: null,
-            edge: "left",
-          });
-        }
-      }
-      setListTarget(
-        onListDrop
-          ? sessionListDropFromPoint(ev.clientX, ev.clientY, session.id)
-          : null,
-      );
-      if (!onPlaceOnPane) return;
-      const over = paneDropFromPoint(ev.clientX, ev.clientY);
-      if (!over || over.id === session.id) {
-        setExternalPaneDrop({
-          fromId: session.id,
-          overId: over?.id === session.id ? session.id : null,
-          edge: over?.edge ?? "left",
-        });
-        return;
-      }
-      setExternalPaneDrop({
-        fromId: session.id,
-        overId: over.id,
-        edge: over.edge,
-      });
-    };
-
-    const onUp = () => finish(true);
-    const onKey = (ev: KeyboardEvent) => {
-      if (ev.key !== "Escape") return;
-      ev.preventDefault();
-      finish(false);
-    };
-
-    function finish(commit: boolean) {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onUp);
-      window.removeEventListener("keydown", onKey);
-      restoreSelection();
-      setDragging(false);
-      setExternalPaneDrop(null);
-      setListTarget(null);
-      try {
-        handle.releasePointerCapture(pointerId);
-      } catch {
-        /* already released */
-      }
-      if (!active) return;
-      skipClickUntil.current = performance.now() + 400;
-      if (!commit) return;
-      const listOver = onListDrop
-        ? sessionListDropFromPoint(lastX, lastY, session.id)
-        : null;
-      if (listOver) {
-        onListDrop?.(session.id, listOver);
-        return;
-      }
-      const over = paneDropFromPoint(lastX, lastY);
-      if (over && over.id !== session.id) {
-        onPlaceOnPane?.(session.id, over.id, over.edge);
-      }
-    }
-
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onUp);
-    window.addEventListener("keydown", onKey);
-  };
-
-  useEffect(
-    () => () => {
-      if (prefetchTimer.current != null) {
-        window.clearTimeout(prefetchTimer.current);
-        prefetchTimer.current = null;
-      }
-    },
-    [onPrefetch, session.id],
-  );
-
-  const schedulePrefetch = () => {
-    if (!onPrefetch || prefetchTimer.current != null) return;
-    prefetchTimer.current = window.setTimeout(() => {
-      prefetchTimer.current = null;
-      onPrefetch(session.id);
-    }, SESSION_PREFETCH_DELAY_MS);
-  };
-
-  const cancelScheduledPrefetch = () => {
-    if (prefetchTimer.current == null) return;
-    window.clearTimeout(prefetchTimer.current);
-    prefetchTimer.current = null;
-  };
-
-  const archiveLabel = session.archived ? "Unarchive" : "Archive";
-  // Expanding an orchestration card must not move its existing header. Keep
-  // the collapsed top inset and give only the new detail area extra room at
-  // the bottom.
-  const cardPaddingY = orchestrationExpanded
-    ? compact
-      ? "pb-2.5 pt-1.5"
-      : "pb-2.5 pt-2"
-    : compact
-      ? "py-1.5"
-      : "py-2";
-
-  return (
-    <div className="group relative">
-      <div
-        title={title}
-        data-session-card={session.id}
-        data-orchestration-card={orchestration ? "true" : undefined}
-        data-session-selected={isSelected ? "true" : undefined}
-        data-tauri-drag-region="false"
-        onPointerDown={onPointerDown}
-        onPointerEnter={schedulePrefetch}
-        onPointerLeave={cancelScheduledPrefetch}
-        onClick={(event) => {
-          if (performance.now() < skipClickUntil.current) return;
-          onSelect(session.id, event);
-        }}
-        onContextMenu={
-          onContextMenu
-            ? (event) => onContextMenu(session.id, event)
-            : undefined
-        }
-        className={`relative border flex w-full cursor-default select-none touch-none flex-col rounded-md px-2.5 text-left ${cardPaddingY} ${
-          dragging ? "opacity-40" : ""
-        } ${
-          dropTarget
-            ? "text-content border-transparent"
-            : isSelected
-              ? `bg-accent/15 text-content ${draft ? "border-content/30 border-dashed" : "border-transparent"}`
-              : needsApproval
-                ? "bg-content/20 text-content border-content/30 border-dashed"
-                : isActive
-                  ? `bg-selection text-content ${draft ? "border-content/30 border-dashed" : "border-transparent"}`
-                  : draft
-                    ? "border-content/25 border-dashed text-content/80 hover:bg-content/5 hover:text-content"
-                    : `text-content/80 hover:text-content border-transparent ${
-                        orchestrationExpanded
-                          ? "bg-content/5 hover:bg-content/10"
-                          : "hover:bg-content/5"
-                      }`
-        }`}
-      >
-        {dropTarget ? (
-          <div className="pointer-events-none absolute inset-0 rounded-md bg-accent/20" />
-        ) : null}
-        <div
-          role="button"
-          tabIndex={0}
-          aria-current={isActive ? "true" : undefined}
-          aria-pressed={isSelected}
-          data-session-select={session.id}
-          onKeyDown={onKeyDown}
-          onMouseDown={(event) => {
-            if (event.button !== 0) return;
-            // Shift-click can trigger :focus-visible. Mouse selection should
-            // only highlight the card; Tab can still focus this button.
-            event.preventDefault();
-            // Clear prior focus too, so shortcuts cannot target another card.
-            const focused = event.currentTarget.ownerDocument.activeElement;
-            if (focused instanceof HTMLElement) focused.blur();
-          }}
-          className="rounded-sm outline-none focus-visible:ring-1 focus-visible:ring-accent/50"
-        >
-          {compact && !orchestrationExpanded ? null : (
-            <span className="relative flex items-center gap-2">
-              <span className="flex min-w-0 flex-1 items-center gap-1.5">
-                <HarnessIcon
-                  harness={session.harness}
-                  className="size-3.5 shrink-0"
-                />
-                <span className="min-w-0 truncate text-[11px] text-content/50">
-                  {model}
-                </span>
-              </span>
-              <span className="flex shrink-0 items-center gap-1.5">
-                {memoryBadge}
-                {linkedUpdateDot}
-                {status}
-              </span>
-            </span>
-          )}
-          <span
-            className={`relative flex min-w-0 items-center gap-1.5 ${
-              compact && !orchestrationExpanded ? "" : "mt-1"
-            }`}
-          >
-            {session.pinned ? (
-              <Pin
-                className="size-3 shrink-0 text-content/45"
-                strokeWidth={1.75}
-              />
-            ) : null}
-            <span className="min-w-0 flex-1 line-clamp-1 text-[13px] font-semibold leading-snug text-content">
-              {title}
-            </span>
-            {compact && !orchestrationExpanded ? (
-              <span className="flex shrink-0 items-center gap-1.5">
-                {memoryBadge}
-                {linkedUpdateDot}
-                {status}
-              </span>
-            ) : null}
-          </span>
-        </div>
-        {orchestrationExpanded ? (
-          <OrchestrationSidebarAgents
-            leadId={session.id}
-            summary={orchestration!}
-          />
-        ) : null}
-        <span className="relative mt-1 flex items-center gap-2">
-          {gitLabel ? (
-            <span className="flex min-w-0 flex-1 items-center gap-1 text-[11px] text-content/45">
-              <GitBranch className="size-3 shrink-0" strokeWidth={1.75} />
-              <span className="min-w-0 truncate">{gitLabel}</span>
-            </span>
-          ) : (
-            <span className="min-w-0 flex-1" />
-          )}
-          <span className="relative flex shrink-0 items-center gap-px">
-            {onArchive ? (
-              <button
-                type="button"
-                data-no-drag
-                data-tauri-drag-region="false"
-                title={archiveLabel}
-                aria-label={`${archiveLabel} ${title}`}
-                onPointerDown={(event) => event.stopPropagation()}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onArchive(session.id, !session.archived);
-                }}
-                className="pointer-events-none grid size-5 place-items-center rounded-md text-content/50 opacity-0 hover:bg-content/10 hover:text-content group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100"
-              >
-                <Archive className="size-3 shrink-0" strokeWidth={1.75} />
-              </button>
-            ) : null}
-            {workItemBadge}
-            {session.automationId ? (
-              <span
-                data-automation-icon
-                role="img"
-                title="Started by an automation"
-                aria-label="Started by an automation"
-                className="grid size-5 -mr-1 shrink-0 place-items-center text-amber-400"
-              >
-                <Zap className="size-3" strokeWidth={1.75} />
-              </span>
-            ) : null}
-            {orchestration ? (
-              <div
-                ref={orchestrationTooltipRootRef}
-                className="relative shrink-0"
-                onMouseEnter={() => setOrchestrationTooltipOpen(true)}
-                onMouseLeave={() => setOrchestrationTooltipOpen(false)}
-              >
-                <button
-                  type="button"
-                  data-no-drag
-                  data-tauri-drag-region="false"
-                  data-orchestration-icon
-                  aria-label={`Orchestrator, ${orchestration.tasks.length} ${
-                    orchestration.tasks.length === 1 ? "subagent" : "subagents"
-                  }, ${orchestrationDone} done`}
-                  aria-describedby={
-                    orchestrationTooltipOpen
-                      ? orchestrationTooltipId
-                      : undefined
-                  }
-                  onPointerDown={(event) => event.stopPropagation()}
-                  onFocus={() => setOrchestrationTooltipOpen(true)}
-                  onBlur={() => setOrchestrationTooltipOpen(false)}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    setOrchestrationTooltipOpen(false);
-                    onSelect(session.id, event);
-                  }}
-                  className="grid size-5 shrink-0 place-items-center rounded-md text-fuchsia-300/65 hover:bg-content/10 hover:text-fuchsia-200/90"
-                >
-                  <Share className="size-3" />
-                </button>
-              </div>
-            ) : null}
-          </span>
-        </span>
-      </div>
-      {orchestration && orchestrationTooltipOpen ? (
-        <Popover
-          anchor={orchestrationTooltipRootRef}
-          side="right"
-          align="end"
-          width={248}
-          maxHeight={320}
-          role="tooltip"
-          id={orchestrationTooltipId}
-          className="pointer-events-none overflow-y-auto p-2.5"
-        >
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-[11px] font-semibold text-content/85">
-              Subagents
-            </span>
-            <span className="shrink-0 text-[10px] tabular-nums text-content/45">
-              {orchestrationDone}/{orchestration.tasks.length} done
-            </span>
-          </div>
-          <div className="mt-1.5 flex flex-col gap-0.5">
-            {orchestration.tasks.map((task) => {
-              const label = orchestrationTaskLabel(task, orchestration);
-              return (
-                <div
-                  key={task.sessionId}
-                  className="flex min-w-0 items-center gap-1.5 rounded-md px-1 py-1"
-                >
-                  <HarnessIcon
-                    harness={task.harness}
-                    className="size-3.5 shrink-0 opacity-75"
-                  />
-                  <span className="min-w-0 flex-1 truncate text-[11px] text-content/75">
-                    {task.title}
-                  </span>
-                  <span
-                    className={`shrink-0 text-[10px] ${
-                      task.needsInput ||
-                      task.status === "failed" ||
-                      task.status === "blocked" ||
-                      task.status === "interrupted"
-                        ? "text-amber-400"
-                        : label === "Working"
-                          ? "text-accent"
-                          : task.status === "completed"
-                            ? "text-emerald-400"
-                            : "text-content/45"
-                    }`}
-                  >
-                    {label}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        </Popover>
-      ) : null}
-    </div>
-  );
-});
-
-function SessionRenameRow({
-  session,
-  isActive,
-  needsApproval,
-  onCommit,
-  onCancel,
-}: {
-  session: SessionSummary;
-  isActive: boolean;
-  needsApproval: boolean;
-  onCommit: (title: string) => void;
-  onCancel: () => void;
-}) {
-  const inputRef = useRef<HTMLInputElement>(null);
-  const finished = useRef(false);
-  const [value, setValue] = useState(() =>
-    sessionDisplayTitle(session.title, session.harness),
-  );
-
-  useEffect(() => {
-    const input = inputRef.current;
-    if (!input) return;
-    input.focus();
-    input.select();
-  }, []);
-
-  const finish = (success: boolean) => {
-    if (finished.current) return;
-    if (success) {
-      const trimmed = value.trim();
-      if (!trimmed) {
-        onCancel();
-        return;
-      }
-      finished.current = true;
-      onCommit(trimmed);
-      return;
-    }
-    finished.current = true;
-    onCancel();
-  };
-
-  const onKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
-    if (e.key === "Enter") {
-      e.preventDefault();
-      finish(true);
-      return;
-    }
-    if (e.key === "Escape") {
-      e.preventDefault();
-      finish(false);
-    }
-  };
-
-  return (
-    <div
-      className={`flex w-full flex-col rounded-md px-2.5 py-2 ${
-        needsApproval
-          ? "bg-amber-400/10 text-content"
-          : isActive
-            ? "bg-selection text-content"
-            : "text-content/80"
-      }`}
-    >
-      <input
-        ref={inputRef}
-        value={value}
-        onChange={(e) => setValue(e.target.value)}
-        onBlur={() => finish(true)}
-        onKeyDown={onKeyDown}
-        className="w-full rounded bg-content/10 px-2 py-1 text-[13px] font-semibold leading-snug text-content outline-none ring-1 ring-accent/40"
-      />
-    </div>
-  );
-}
-
-function DiffStat({
-  additions,
-  deletions,
-}: {
-  additions: number;
-  deletions: number;
-}) {
-  if (additions <= 0 && deletions <= 0) return null;
-
-  const label = [
-    additions > 0 ? `+${formatInteger(additions)}` : "",
-    deletions > 0 ? `-${formatInteger(deletions)}` : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
-
-  return (
-    <span
-      title={`${label} uncommitted`}
-      className="flex shrink-0 items-center gap-1.5 font-sans text-[11px] font-semibold tabular-nums"
-    >
-      {additions > 0 ? (
-        <span className="text-emerald-400">
-          +<TightDiffNumber value={additions} />
-        </span>
-      ) : null}
-      {deletions > 0 ? (
-        <span className="text-red-400">
-          -<TightDiffNumber value={deletions} />
-        </span>
-      ) : null}
-    </span>
-  );
-}
-
-function TightDiffNumber({ value }: { value: number }) {
-  const [first, ...rest] = formatInteger(value).split(",");
-  return (
-    <>
-      {first}
-      {rest.map((part, index) => (
-        <span key={index}>
-          <span className="-mr-px">,</span>
-          {part}
-        </span>
-      ))}
-    </>
-  );
-}
-
-function formatGitLabel(repo?: string, branch?: string): string {
-  if (repo && branch) return `${repo}/${branch}`;
-  return branch || repo || "";
-}
-
-function formatRelative(value: number, now: number): string {
-  if (!Number.isFinite(value) || value <= 0) return "";
-  const seconds = Math.max(0, Math.round((now - value) / 1000));
-  if (seconds < 60) return "now";
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) {
-    const rest = minutes % 60;
-    return rest ? `${hours}h ${rest}m` : `${hours}h`;
-  }
-  const days = Math.floor(hours / 24);
-  if (days < 7) return `${days}d`;
-  try {
-    return new Intl.DateTimeFormat(undefined, {
-      month: "short",
-      day: "numeric",
-    }).format(new Date(value));
-  } catch {
-    return "";
-  }
-}
