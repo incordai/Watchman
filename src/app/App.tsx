@@ -127,9 +127,8 @@ import {
   type ResumeLog,
 } from "../features/sessions/model/agentWatch";
 import { fetchProxyConfig, watchesAgent } from "../features/memory/model/proxy";
-import { expirySweep, restartPrompt, restartsCold } from "../features/sessions/model/cacheGuard";
+import { restartPrompt, restartsCold } from "../features/sessions/model/cacheGuard";
 import {
-  clearAtExpiry,
   freshThreadHandoff,
   writeMemoryHandoff,
   type MemoryHandoffWrite,
@@ -163,6 +162,7 @@ import {
   toTitleTab,
 } from "./workspaceTabModel";
 import { nudgeOpenEditors, nudgeWorkspace, trackSessionEdits } from "./workspaceToolEvents";
+import { useCacheGuard } from "./hooks/useCacheGuard";
 import { registerAllAccountFolders } from "../features/providers/model/accountFolders";
 import { OPEN_AGENT_TERMINAL_EVENT } from "../features/terminal/model/openAgentTerminal";
 import {
@@ -380,7 +380,6 @@ import { unlessServing } from "../platform/tauri/serving";
 import { newWorkspaceSession } from "./model/newWorkspaceSession";
 import {
   appendPreparingHandoff,
-  appendReadyHandoff,
   buildHandoffComposerCard,
   completeHandoff,
   consumeHandoff,
@@ -757,7 +756,6 @@ import {
   loadNotesEnabled,
   loadDiffViewer,
   loadFollowUpBehavior,
-  loadCacheExpiryAction,
   loadKeybindingOverrides,
   loadSettingsSection,
   keybindingPressed,
@@ -9932,127 +9930,19 @@ function Workspace({
   );
   compactRef.current = onCompactContext;
 
-  // THE CACHE GUARD's handoff and clear (the owner, 2026-10-24: "we run
-  // handoff from memory, not from Watchman"): before an idle session's cache
-  // expires, its agent writes a handoff while that is still a cache read,
-  // memory stores it (`memoryHandoff.ts`), and only once memory gives it back
-  // is the agent's conversation forgotten. The next message then starts a
-  // fresh conversation that the handoff reaches from memory: the engine's
-  // session start, and the submit path's `freshThreadHandoff` for the pending
-  // divider appended here. A handoff that does not land compacts instead, so nothing is
-  // cleared unsaved. Run by the timer below.
-  const onClearAtExpiry = useCallback(
-    (sessionId: string) => {
-      const current = sessionsRef.current.find((session) => session.id === sessionId);
-      if (!current || current.busy || current.worktreeRemoved || isPreparingHandoff(current)) return;
-      const gen = (turnGen.current.get(sessionId) ?? 0) + 1;
-      turnGen.current.set(sessionId, gen);
-      const settle = (busy: boolean, patch: Partial<Session> = {}) => {
-        const next = sessionsRef.current.map((session) =>
-          session.id === sessionId ? { ...session, ...patch, busy } : session,
-        );
-        sessionsRef.current = next;
-        syncDockBadge(next);
-        setSessions(next);
-      };
-      enqueueHarnessEvent(sessionId, {
-        type: "status",
-        text: "Saving a handoff to memory before this session's cache expires…",
-      });
-      flushHarnessEvents();
-      settle(true);
-      void (async () => {
-        const outcome = await clearAtExpiry({
-          cwd: current.cwd,
-          providerSessionId: current.providerSessionId,
-          ask: (prompt) =>
-            requestOutgoingHandoff({
-              harness: current.harness,
-              sessionId,
-              cwd: sessionWorkCwd(current),
-              model: current.model,
-              modelSettings: current.modelSettings,
-              providerAccountId: supportsProviderAccounts(current.harness)
-                ? (current.providerAccountId ?? selectedProviderAccountId(current.harness, current.cwd))
-                : undefined,
-              prompt,
-            }),
-          forget: async () => {
-            const latest = sessionsRef.current.find((session) => session.id === sessionId) ?? current;
-            for (const harness of sessionChildHarnesses(latest)) {
-              await forgetHarnessSession(harness, sessionId);
-            }
-          },
-          current: () => turnGen.current.get(sessionId) === gen,
-        });
-        if (outcome === "stale") return;
-        if (outcome === "compact") {
-          enqueueHarnessEvent(sessionId, {
-            type: "status",
-            text: "The handoff did not reach memory, so this session is compacted instead and keeps its context.",
-          });
-          flushHarnessEvents();
-          settle(false);
-          onCompactContext(sessionId, { handoffTried: true });
-          return;
-        }
-        memoryPrimed.current.forget(sessionId);
-        toolsPrimed.current.forget(sessionId);
-        enqueueHarnessEvent(sessionId, {
-          type: "status",
-          text: "Context cleared · handoff saved to memory. Your next message starts a fresh conversation from it.",
-        });
-        flushHarnessEvents();
-        // The divider marks the fresh thread, and its `pending` makes the
-        // next turn carry the handoff just saved, read back from memory
-        // (`memoryHandoff.ts` freshThreadHandoff, in the submit path).
-        const cleared = sessionsRef.current.map((session) =>
-          session.id === sessionId
-            ? {
-                ...appendReadyHandoff(session, session.harness, session.harness),
-                providerSessionId: undefined,
-                context: undefined,
-                pendingSwitch: undefined,
-                cacheClearedAt: Date.now(),
-                busy: false,
-              }
-            : session,
-        );
-        sessionsRef.current = cleared;
-        syncDockBadge(cleared);
-        setSessions(cleared);
-      })();
-    },
-    [enqueueHarnessEvent, flushHarnessEvents, onCompactContext],
-  );
-  handoffAndClearRef.current = onClearAtExpiry;
-
-  // THE CACHE GUARD's timer (`cacheGuard.ts` expiryAction): an idle session
-  // whose hour-long cache is about to run out gets the owner's setting
-  // (Settings → General → Before the cache expires), once per idle spell, in
-  // every project: handoff and clear (`onClearAtExpiry`, the default), or
-  // compact while the compaction is still a cache read (the owner,
-  // 2026-10-23: "compact, else restart"). One that went cold anyway restarts
-  // on the next message (`onSubmit`). On the desktop that runs the agents.
-  const expirySpells = useRef(new Set<string>());
-  useEffect(() => {
-    if (isWebClient()) return;
-    const done = expirySpells.current;
-    const timer = window.setInterval(() => {
-      // The decision is `expirySweep`'s, tested there; this only carries it out.
-      const due = expirySweep(sessionsRef.current, Date.now(), done, loadCacheExpiryAction(), isLiveHarness);
-      for (const sessionId of due.clear) onClearAtExpiry(sessionId);
-      for (const sessionId of due.compact) {
-        enqueueHarnessEvent(sessionId, {
-          type: "status",
-          text: "Compacting before this session's cache expires, so your next message starts small.",
-        });
-        flushHarnessEvents();
-        onCompactContext(sessionId);
-      }
-    }, 60_000);
-    return () => window.clearInterval(timer);
-  }, [enqueueHarnessEvent, flushHarnessEvents, onClearAtExpiry, onCompactContext]);
+  // THE CACHE GUARD (`hooks/useCacheGuard.ts`): before an idle session's
+  // cache expires, a handoff to memory and a clear, or a compaction. Its
+  // handoff-and-clear is also the model change's (`modelChangeRunners`).
+  handoffAndClearRef.current = useCacheGuard({
+    sessionsRef,
+    setSessions,
+    turnGen,
+    memoryPrimed,
+    toolsPrimed,
+    enqueueHarnessEvent,
+    flushHarnessEvents,
+    onCompactContext,
+  });
 
   const onStop = useCallback(
     (sessionId: string, managed = false) => {
