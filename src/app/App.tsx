@@ -95,6 +95,7 @@ import { useFileTabs } from "./hooks/useFileTabs";
 import { useModelAndDrafts } from "./hooks/useModelAndDrafts";
 import { useRailHistory } from "./hooks/useRailHistory";
 import { useListNavigation } from "./hooks/useListNavigation";
+import { useInboxCards } from "./hooks/useInboxCards";
 import {
   useHistorySessionActions,
   type LinkedWorkItemPanelState,
@@ -340,11 +341,7 @@ import {
 } from "../features/workspace/model/tabVisitHistory";
 import { warmNativeSkills } from "../features/skills/model/skills";
 import { nativeSkillContextForSession } from "../features/sessions/model/sessionSkills";
-import {
-  ADD_NOTE_TO_CHAT_EVENT,
-  loadNotes,
-  type NoteComposerCard,
-} from "../features/notes";
+import { loadNotes } from "../features/notes";
 import {
   claimDueAutomations,
   listAutomations,
@@ -368,15 +365,10 @@ import { ChatView } from "../features/chat/ui/ChatView";
 import { MemoryPriming } from "../features/sessions/model/memoryPriming";
 import { SpacesView } from "../features/spaces/ui/SpacesView";
 import type { SpaceSelection } from "../features/spaces/model/spaces";
-import {
-  inboxComposerCard,
-  type InboxItem,
-} from "../features/inbox/model/githubTasks";
+import type { InboxItem } from "../features/inbox/model/githubTasks";
 import { linkedWorkItemFromInboxItem } from "../features/sessions/model/sessionWorkItem";
-import type { LinkedWorkItemUpdateCard } from "../features/inbox/model/linkedWorkItemActivity";
 import type { LinkedSessionUpdate } from "../features/inbox/model/linkedSessionUpdates";
 import { markLinkedSessionUpdateSeen } from "../features/inbox/model/linkedSessionSeen";
-import { inboxTrackerDescription } from "../features/inbox/model/inboxContext";
 import {
   loadCloseToTray,
   loadCollapsedProjectRailMode,
@@ -2280,156 +2272,34 @@ function Workspace({
     return session.id;
   }, [appendTab, sessionDefaults?.runtimeMode, sidebarCwd]);
 
-  const onStartInboxItem = useCallback(
-    async (item: InboxItem, body?: string) => {
-      const start = (description?: string) => {
-        setInboxViewOpen(false);
-        setNotesViewOpen(false);
-        setAutomationsViewOpen(false);
-        setMemoryViewOpen(false);
-        setNetworkViewOpen(false);
-        setChatViewOpen(false);
-        setSpaceSelection(null);
-        const cwd =
-          item.projectPath || active?.cwd || sessionDefaults?.cwd || projectCwd;
-        setSidebarTab("sessions", cwd);
-        const ref =
-          item.provider === "linear" || item.provider === "jira"
-            ? item.identifier?.trim() || `#${item.number}`
-            : `#${item.number}`;
-        const linkedWorkItem = linkedWorkItemFromInboxItem(item);
-        const session = {
-          ...newDefaultSession(cwd, sessionDefaults?.runtimeMode),
-          title: `${ref} ${item.title}`,
-          inboxCard: inboxComposerCard(item, description),
-          ...(linkedWorkItem ? { linkedWorkItem } : {}),
-        };
-        const tab = newTab(session.id);
-        setSessions((prev) => [...prev, session]);
-        appendTab(tab, cwd);
-        setActiveTabId(tab.id);
-        setComposerFocused(true);
-      };
-
-      start(await inboxTrackerDescription(item, body));
-    },
-    [
-      active?.cwd,
-      appendTab,
-      sessionDefaults?.cwd,
-      sessionDefaults?.runtimeMode,
-      projectCwd,
-    ],
-  );
-
-  const onAddNoteToChat = useCallback(
-    (card: NoteComposerCard) => {
-      if (!card.id) return;
-      setSearchViewOpen(false);
-      setInboxViewOpen(false);
-      setNotesViewOpen(false);
-      setAutomationsViewOpen(false);
-      setMemoryViewOpen(false);
-      setNetworkViewOpen(false);
-      setChatViewOpen(false);
-      setSpaceSelection(null);
-      const cwd =
-        (card.sourceCwd && looksLikeProject(card.sourceCwd)
-          ? card.sourceCwd
-          : undefined) ||
-        active?.cwd ||
-        sessionDefaults?.cwd ||
-        projectCwd;
-      setSidebarTab("sessions", cwd);
-      const title = card.title.trim();
-      const session = {
-        ...newDefaultSession(cwd, sessionDefaults?.runtimeMode),
-        ...(title ? { title } : {}),
-        noteCard: card,
-      };
-      const tab = newTab(session.id);
-      setSessions((prev) => [...prev, session]);
-      appendTab(tab, cwd);
-      setActiveTabId(tab.id);
-      setComposerFocused(true);
-    },
-    [
-      active?.cwd,
-      appendTab,
-      sessionDefaults?.cwd,
-      sessionDefaults?.runtimeMode,
-      projectCwd,
-    ],
-  );
-
-  useEffect(() => {
-    const onAdd = (event: Event) => {
-      const card = (event as CustomEvent<NoteComposerCard>).detail;
-      if (!card?.id) return;
-      onAddNoteToChat(card);
-    };
-    window.addEventListener(ADD_NOTE_TO_CHAT_EVENT, onAdd);
-    return () => window.removeEventListener(ADD_NOTE_TO_CHAT_EVENT, onAdd);
-  }, [onAddNoteToChat]);
-
-  const onInboxCardDismiss = useCallback((sessionId: string) => {
-    setSessions((prev) =>
-      prev.map((session) =>
-        session.id === sessionId && session.inboxCard
-          ? { ...session, inboxCard: undefined }
-          : session,
-      ),
-    );
-  }, []);
-
-  const setLinkedWorkItemUpdateCard = useCallback(
-    (
-      sessionId: string,
-      update: (
-        card: LinkedWorkItemUpdateCard | undefined,
-      ) => LinkedWorkItemUpdateCard | undefined,
-    ) => {
-      const previous = sessionsRef.current;
-      const next = previous.map((session) => {
-        if (session.id !== sessionId) return session;
-        const card = update(session.linkedWorkItemUpdateCard);
-        return card === session.linkedWorkItemUpdateCard
-          ? session
-          : { ...session, linkedWorkItemUpdateCard: card };
-      });
-      if (!next.some((session, index) => session !== previous[index])) return;
-      sessionsRef.current = next;
-      setSessions(next);
-    },
-    [],
-  );
-
-  const onLinkedWorkItemUpdateCardDismiss = useCallback(
-    (sessionId: string) => {
-      setLinkedWorkItemUpdateCard(sessionId, () => undefined);
-    },
-    [setLinkedWorkItemUpdateCard],
-  );
-
-  const onNoteCardDismiss = useCallback((sessionId: string) => {
-    setSessions((prev) =>
-      prev.map((session) =>
-        session.id === sessionId && session.noteCard
-          ? { ...session, noteCard: undefined }
-          : session,
-      ),
-    );
-  }, []);
-
-  const onHandoffCardDismiss = useCallback((sessionId: string) => {
-    setSessions((prev) =>
-      prev.map((session) =>
-        session.id === sessionId && session.handoffCard
-          ? { ...session, handoffCard: undefined }
-          : session,
-      ),
-    );
-  }, []);
+  // WORK BROUGHT INTO A CHAT (`hooks/useInboxCards.ts`): sessions started from
+  // an inbox item or a note, and dismissing the cards over the composer.
+  const {
+    onStartInboxItem,
+    onInboxCardDismiss,
+    setLinkedWorkItemUpdateCard,
+    onLinkedWorkItemUpdateCardDismiss,
+    onNoteCardDismiss,
+    onHandoffCardDismiss,
+  } = useInboxCards({
+    sessionsRef,
+    setSessions,
+    active,
+    sessionDefaults,
+    projectCwd,
+    setSidebarTab,
+    appendTab,
+    setActiveTabId,
+    setComposerFocused,
+    setSearchViewOpen,
+    setInboxViewOpen,
+    setNotesViewOpen,
+    setAutomationsViewOpen,
+    setMemoryViewOpen,
+    setNetworkViewOpen,
+    setChatViewOpen,
+    setSpaceSelection,
+  });
 
   const onSplit = useCallback(
     (dir: SplitDir) => {
