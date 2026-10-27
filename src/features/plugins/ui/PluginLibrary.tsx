@@ -82,40 +82,16 @@ export function PluginLibrary() {
         sessions; Watchman installs them through Claude Code itself. Partner plugins come from the partner's own
         repository, shown on each.
       </p>
-      <div className="flex flex-wrap items-center gap-2">
-        <label className="flex h-7 min-w-0 flex-1 items-center rounded-md border border-content/10 px-2 focus-within:border-content/20">
-          <input
-            type="search"
-            aria-label="Search plugins"
-            placeholder="Search plugins"
-            spellCheck={false}
-            className="min-w-0 flex-1 bg-transparent text-[12px] text-content outline-none placeholder:text-content/35"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-          />
-        </label>
-        <select
-          aria-label="Category"
-          className="h-7 rounded-md border border-content/10 bg-transparent px-2 text-[12px] text-content"
-          value={category}
-          onChange={(event) => setCategory(event.target.value)}
-        >
-          <option value="">All categories</option>
-          {categories.map((name) => (
-            <option key={name} value={name}>
-              {name}
-            </option>
-          ))}
-        </select>
-        <button
-          type="button"
-          className="btn btn-sm"
-          disabled={busy !== null || !anyInstalled}
-          onClick={() => void checkForUpdates()}
-        >
-          {busy === UPDATING ? "Checking…" : "Check for updates"}
-        </button>
-      </div>
+      <PluginToolbar
+        query={query}
+        onQuery={setQuery}
+        category={category}
+        onCategory={setCategory}
+        categories={categories}
+        checking={busy === UPDATING}
+        canCheck={busy === null && anyInstalled}
+        onCheck={() => void checkForUpdates()}
+      />
       {updateReport ? (
         <div role="status" className="rounded-md border border-content/10 p-2 text-content/70">
           {updateReport.map((line) => (
@@ -135,75 +111,146 @@ export function PluginLibrary() {
       ) : (
         <ul className="flex flex-col gap-1.5">
           {shown.map((plugin) => (
-            <li key={plugin.name} className="flex items-start gap-3 rounded-md border border-content/10 p-2">
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="truncate font-medium text-content">{plugin.name}</span>
-                  {plugin.partnerRepo ? (
-                    <span
-                      className="rounded-full bg-content/10 px-1.5 text-[10px] text-content/60"
-                      title={`Installs from ${plugin.partnerRepo}`}
-                    >
-                      Partner
-                    </span>
-                  ) : null}
-                  {plugin.installed ? (
-                    <span className="rounded-full bg-accent/10 px-1.5 text-[10px] text-accent">
-                      {plugin.enabled ? "Installed" : "Installed · off"}
-                    </span>
-                  ) : null}
-                </div>
-                <div className="text-content/60">{plugin.description}</div>
-                <div className="mt-0.5 flex flex-wrap gap-x-2 text-[11px] text-content/45">
-                  {plugin.author ? <span>{plugin.author}</span> : null}
-                  {plugin.category ? <span>{plugin.category}</span> : null}
-                  {plugin.installCount ? <span>{plugin.installCount.toLocaleString()} installs</span> : null}
-                  {plugin.homepage ? (
-                    <button
-                      type="button"
-                      className="underline hover:text-content"
-                      onClick={() => void openUrl(plugin.homepage!)}
-                    >
-                      Homepage
-                    </button>
-                  ) : null}
-                </div>
-              </div>
-              <div className="flex shrink-0 flex-wrap justify-end gap-1">
-                {plugin.installed ? (
-                  <>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      disabled={busy !== null}
-                      onClick={() => void act(plugin, plugin.enabled ? "disable" : "enable")}
-                    >
-                      {plugin.enabled ? "Disable" : "Enable"}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-danger"
-                      disabled={busy !== null}
-                      onClick={() => void act(plugin, "uninstall")}
-                    >
-                      Uninstall
-                    </button>
-                  </>
-                ) : (
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    disabled={busy !== null}
-                    onClick={() => void act(plugin, "install")}
-                  >
-                    {busy === plugin.name ? "Installing…" : "Install"}
-                  </button>
-                )}
-              </div>
-            </li>
+            <PluginRow key={plugin.name} plugin={plugin} busy={busy} onAct={act} />
           ))}
         </ul>
       )}
     </section>
+  );
+}
+
+/** Search, the category filter and the update check, above the list. */
+function PluginToolbar({
+  query,
+  onQuery,
+  category,
+  onCategory,
+  categories,
+  checking,
+  canCheck,
+  onCheck,
+}: {
+  query: string;
+  onQuery: (query: string) => void;
+  category: string;
+  onCategory: (category: string) => void;
+  categories: readonly string[];
+  /** The update check is running. */
+  checking: boolean;
+  /** Nothing else is running and something is installed to check. */
+  canCheck: boolean;
+  onCheck: () => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <label className="flex h-7 min-w-0 flex-1 items-center rounded-md border border-content/10 px-2 focus-within:border-content/20">
+        <input
+          type="search"
+          aria-label="Search plugins"
+          placeholder="Search plugins"
+          spellCheck={false}
+          className="min-w-0 flex-1 bg-transparent text-[12px] text-content outline-none placeholder:text-content/35"
+          value={query}
+          onChange={(event) => onQuery(event.target.value)}
+        />
+      </label>
+      <select
+        aria-label="Category"
+        className="h-7 rounded-md border border-content/10 bg-transparent px-2 text-[12px] text-content"
+        value={category}
+        onChange={(event) => onCategory(event.target.value)}
+      >
+        <option value="">All categories</option>
+        {categories.map((name) => (
+          <option key={name} value={name}>
+            {name}
+          </option>
+        ))}
+      </select>
+      <button type="button" className="btn btn-sm" disabled={!canCheck} onClick={onCheck}>
+        {checking ? "Checking…" : "Check for updates"}
+      </button>
+    </div>
+  );
+}
+
+/** One plugin in the library: name and badges, details, and its actions. */
+function PluginRow({
+  plugin,
+  busy,
+  onAct,
+}: {
+  plugin: OfficialPlugin;
+  /** What is running now: a plugin's name, the update check, or nothing. */
+  busy: string | null;
+  onAct: (plugin: OfficialPlugin, action: PluginAction) => Promise<void>;
+}) {
+  return (
+    <li className="flex items-start gap-3 rounded-md border border-content/10 p-2">
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="truncate font-medium text-content">{plugin.name}</span>
+          {plugin.partnerRepo ? (
+            <span
+              className="rounded-full bg-content/10 px-1.5 text-[10px] text-content/60"
+              title={`Installs from ${plugin.partnerRepo}`}
+            >
+              Partner
+            </span>
+          ) : null}
+          {plugin.installed ? (
+            <span className="rounded-full bg-accent/10 px-1.5 text-[10px] text-accent">
+              {plugin.enabled ? "Installed" : "Installed · off"}
+            </span>
+          ) : null}
+        </div>
+        <div className="text-content/60">{plugin.description}</div>
+        <div className="mt-0.5 flex flex-wrap gap-x-2 text-[11px] text-content/45">
+          {plugin.author ? <span>{plugin.author}</span> : null}
+          {plugin.category ? <span>{plugin.category}</span> : null}
+          {plugin.installCount ? <span>{plugin.installCount.toLocaleString()} installs</span> : null}
+          {plugin.homepage ? (
+            <button
+              type="button"
+              className="underline hover:text-content"
+              onClick={() => void openUrl(plugin.homepage!)}
+            >
+              Homepage
+            </button>
+          ) : null}
+        </div>
+      </div>
+      <div className="flex shrink-0 flex-wrap justify-end gap-1">
+        {plugin.installed ? (
+          <>
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={busy !== null}
+              onClick={() => void onAct(plugin, plugin.enabled ? "disable" : "enable")}
+            >
+              {plugin.enabled ? "Disable" : "Enable"}
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm btn-danger"
+              disabled={busy !== null}
+              onClick={() => void onAct(plugin, "uninstall")}
+            >
+              Uninstall
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={busy !== null}
+            onClick={() => void onAct(plugin, "install")}
+          >
+            {busy === plugin.name ? "Installing…" : "Install"}
+          </button>
+        )}
+      </div>
+    </li>
   );
 }
