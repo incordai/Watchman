@@ -96,6 +96,8 @@ import { useModelAndDrafts } from "./hooks/useModelAndDrafts";
 import { useRailHistory } from "./hooks/useRailHistory";
 import { useListNavigation } from "./hooks/useListNavigation";
 import { useInboxCards } from "./hooks/useInboxCards";
+import { usePanePlacement } from "./hooks/usePanePlacement";
+import { useSessionTitles } from "./hooks/useSessionTitles";
 import {
   useHistorySessionActions,
   type LinkedWorkItemPanelState,
@@ -148,7 +150,6 @@ import {
   splitPane,
   type FilePaneTab,
   type FocusDir,
-  type PaneEdge,
   type SplitDir,
   type WorkspaceTab,
 } from "../features/workspace/model/layout";
@@ -167,7 +168,6 @@ import { listRunningTerminals } from "../features/terminal/model/terminalTab";
 import {
   bindHarnessSession,
   cancelHarnessTurn,
-  forgetHarnessSession,
   isLiveHarness,
   latestTurnNeedsHarnessLogin,
   probeHarnessAvailability,
@@ -239,8 +239,6 @@ import { clearError, reasonText, reportError } from "../features/notifications/m
 import { onceEngineSettled } from "../features/account/model/engineHost";
 import { reportPastCrashes } from "../features/notifications/model/crashLog";
 import {
-  applyPlaceTabOnPane,
-  applyPlaceSessionOnPane,
   filterTabsForProject,
   planWorkspaceTabClose,
   sharedBarTabs,
@@ -263,18 +261,11 @@ import {
 } from "../features/browser/model/designCapture";
 import { OpenBrowserDialog } from "../features/browser/ui/OpenBrowserDialog";
 import { TerminalAgentDialog } from "../features/terminal/ui/TerminalAgentDialog";
-import { engineTitleUpdate } from "../features/sessions/model/sessionTitle";
-import {
-  engineIdsOf,
-  type EngineLinkedSession,
-  type EngineSessionRecord,
-} from "../features/sessions/data/engineSessions";
 import {
   DEFAULT_PROVIDER_ACCOUNT_ID,
   type ProviderAccountProvider,
 } from "../features/providers/model/providerAccounts";
 import {
-  formatSessionTitle,
   sessionNeedsInput,
   newDefaultSession,
   newSession,
@@ -292,7 +283,6 @@ import {
   queuedMessageForSubmit,
 } from "../features/sessions/model/messageQueue";
 import {
-  getSession,
   readSession,
   keepLoadedOlder,
   withOlderBlocks,
@@ -305,7 +295,6 @@ import {
   upsertSession,
   type SessionSummary,
 } from "../features/sessions/data/sessionStore";
-import { rememberLoadedSession } from "../features/sessions/data/sessionCache";
 import {
   TranscriptPool,
   TranscriptPoolOutlet,
@@ -397,7 +386,6 @@ import {
   shouldWriteInFlightSnapshot,
 } from "../features/sessions/model/inFlight";
 import {
-  isBlankSession,
   reconcileProjectReturn,
   type ProjectReturnMemory,
 } from "../features/projects/model/projectReturn";
@@ -2571,200 +2559,35 @@ function Workspace({
     [sessionReminders.dismissDue, setLinkedWorkItemUpdateCard],
   );
 
-  const onPlaceSessionOnPane = useCallback(
-    async (sessionId: string, targetId: string, edge: PaneEdge) => {
-      if (sessionId === targetId) return;
-      const targetTab = tabsRef.current.find((tab) =>
-        leafIds(tab.layout).includes(targetId),
-      );
-      if (!targetTab) return;
+  // DROPPING ONTO A PANE (`hooks/usePanePlacement.ts`): a session or a whole
+  // tab placed beside a pane, replacing a blank one.
+  const { onPlaceSessionOnPane, onPlaceTabOnPane } = usePanePlacement({
+    tabsRef,
+    setTabs,
+    sessionsRef,
+    setSessions,
+    setActiveTabId,
+    ensureOpenSession,
+    lastPersisted,
+    tabCloseScope,
+    projectCwdRef,
+    setProjectTerminalFocused,
+    setComposerFocused,
+  });
 
-      const alreadyHere = leafIds(targetTab.layout).includes(sessionId);
-      if (!alreadyHere) {
-        const session = await ensureOpenSession(sessionId);
-        if (!session) return;
-      }
-
-      const tab = tabsRef.current.find((entry) => entry.id === targetTab.id);
-      if (!tab || !leafIds(tab.layout).includes(targetId)) return;
-
-      const replaceTarget =
-        !leafIds(tab.layout).includes(sessionId) &&
-        isBlankSession(
-          sessionsRef.current.find((entry) => entry.id === targetId),
-        );
-
-      if (replaceTarget) {
-        lastPersisted.current.delete(targetId);
-        const blank = sessionsRef.current.find(
-          (entry) => entry.id === targetId,
-        );
-        if (blank) void forgetHarnessSession(blank.harness, targetId);
-      }
-
-      const result = applyPlaceSessionOnPane({
-        tabs: tabsRef.current,
-        sessions: sessionsRef.current,
-        sessionId,
-        targetId,
-        edge,
-        replaceTarget,
-        scope: tabCloseScope,
-        createReplacement: (seed) =>
-          newDefaultSession(
-            seed?.cwd ?? projectCwdRef.current,
-            seed?.runtimeMode,
-          ),
-      });
-      if (!result) return;
-
-      sessionsRef.current = result.sessions;
-      tabsRef.current = result.tabs;
-      setSessions(result.sessions);
-      setTabs(result.tabs);
-      setActiveTabId(result.activeTabId);
-      setProjectTerminalFocused(false);
-      setComposerFocused(true);
-    },
-    [ensureOpenSession, tabCloseScope],
-  );
-
-  const onPlaceTabOnPane = useCallback(
-    (sourceTabId: string, targetId: string, edge: PaneEdge) => {
-      const targetTab = tabsRef.current.find((tab) =>
-        leafIds(tab.layout).includes(targetId),
-      );
-      if (!targetTab || targetTab.id === sourceTabId) return;
-
-      const blankTarget = sessionsRef.current.find(
-        (session) => session.id === targetId && isBlankSession(session),
-      );
-      const result = applyPlaceTabOnPane({
-        tabs: tabsRef.current,
-        sessions: sessionsRef.current,
-        sourceTabId,
-        targetId,
-        edge,
-        replaceTarget: blankTarget != null,
-      });
-      if (!result) return;
-
-      if (blankTarget) {
-        lastPersisted.current.delete(blankTarget.id);
-        void forgetHarnessSession(blankTarget.harness, blankTarget.id);
-      }
-      sessionsRef.current = result.sessions;
-      tabsRef.current = result.tabs;
-      setSessions(result.sessions);
-      setTabs(result.tabs);
-      setActiveTabId(result.activeTabId);
-      setProjectTerminalFocused(false);
-      setComposerFocused(
-        result.sessions.some((session) => session.id === result.focusedId),
-      );
-    },
-    [],
-  );
-
-  const onRenameHistorySession = useCallback(
-    async (sessionId: string, displayTitle: string) => {
-      const trimmed = displayTitle.trim();
-      if (!trimmed) return;
-      invalidateLoadedSession(sessionId);
-
-      const open = sessionsRef.current.find(
-        (session) => session.id === sessionId,
-      );
-      // The owner's name stands: no engine title replaces it
-      // (`sessionTitle.ts` engineTitleUpdate, the memory link's `ownerTitle`).
-      const ownerNamed = (session: Session): Session =>
-        session.memoryLink
-          ? { ...session, memoryLink: { ...session.memoryLink, ownerTitle: true } }
-          : session;
-      if (open) {
-        const title = formatSessionTitle(open.harness, trimmed);
-        const updated = ownerNamed({ ...open, title });
-        setSessions((prev) =>
-          prev.map((session) => (session.id === sessionId ? updated : session)),
-        );
-        loadedSessionCache.current.delete(sessionId);
-        persistSession(updated);
-      } else {
-        const restored = await getSession(sessionId).catch(() => null);
-        if (!restored) {
-          void refreshHistory(sidebarCwd);
-          return;
-        }
-        const updated = ownerNamed({
-          ...restored,
-          title: formatSessionTitle(restored.harness, trimmed),
-        });
-        const saved = await upsertSession(updated).catch(() => null);
-        if (saved) {
-          rememberLoadedSession(loadedSessionCache.current, updated);
-          lastPersisted.current.set(sessionId, persistFingerprint(updated));
-        }
-      }
-      void refreshHistory(sidebarCwd);
-    },
-    [invalidateLoadedSession, persistSession, refreshHistory, sidebarCwd],
-  );
-
-  // THE ENGINE'S TITLES (the owner, 2026-10-24: "ONE system"): the sidebar
-  // reads the project's engine sessions (`engineSessions.ts`); each one that
-  // is a Watchman session and has an engine title takes it over Watchman's
-  // placeholder (`sessionTitle.ts` engineTitleUpdate), in the open session or
-  // its stored copy. Each (session, title) pair is looked at once a run, so a
-  // stored session is not reloaded on every refresh.
-  const engineTitlesSeen = useRef(new Set<string>());
-  const onEngineSessions = useCallback(
-    (records: readonly EngineSessionRecord[]) => {
-      const titled = records.filter(
-        (entry) => entry.title && !engineTitlesSeen.current.has(`${entry.id}\n${entry.title}`),
-      );
-      if (!titled.length) return;
-      const recordFor = (session: EngineLinkedSession) =>
-        titled.find((entry) => engineIdsOf(session).includes(entry.id));
-      const changed: Session[] = [];
-      const next = sessionsRef.current.map((session) => {
-        const found = recordFor(session);
-        const update = found ? engineTitleUpdate(session, found.title) : null;
-        if (!update) return session;
-        const updated = { ...session, ...update };
-        changed.push(updated);
-        return updated;
-      });
-      if (changed.length) {
-        sessionsRef.current = next;
-        setSessions(next);
-        for (const session of changed) {
-          loadedSessionCache.current.delete(session.id);
-          persistSession(session);
-        }
-      }
-      const open = new Set(sessionsRef.current.map((session) => session.id));
-      const stored = history.filter((summary) => !open.has(summary.id) && recordFor(summary));
-      for (const entry of titled) engineTitlesSeen.current.add(`${entry.id}\n${entry.title}`);
-      if (!stored.length) return;
-      void (async () => {
-        let renamed = false;
-        for (const summary of stored) {
-          const found = recordFor(summary);
-          const restored = found ? await getSession(summary.id).catch(() => null) : null;
-          const update = restored && found ? engineTitleUpdate(restored, found.title) : null;
-          if (!restored || !update) continue;
-          const updated = { ...restored, ...update };
-          if (await upsertSession(updated).catch(() => null)) {
-            rememberLoadedSession(loadedSessionCache.current, updated);
-            lastPersisted.current.set(updated.id, persistFingerprint(updated));
-            renamed = true;
-          }
-        }
-        if (renamed) void refreshHistory(sidebarCwd);
-      })();
-    },
-    [history, persistSession, refreshHistory, sidebarCwd],
-  );
+  // A SESSION'S TITLE (`hooks/useSessionTitles.ts`): the owner renaming one,
+  // and the engine's titles taking over Watchman's placeholders.
+  const { onRenameHistorySession, onEngineSessions } = useSessionTitles({
+    sessionsRef,
+    setSessions,
+    history,
+    sidebarCwd,
+    invalidateLoadedSession,
+    loadedSessionCache,
+    lastPersisted,
+    persistSession,
+    refreshHistory,
+  });
 
   // REMOVING WORKTREES (`hooks/useWorktreeRemoval.ts`): deleting one, the
   // card's merge and discard, and the sweep of finished agent worktrees.
