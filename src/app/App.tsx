@@ -59,11 +59,9 @@ import { mergeStreamed, readStreamed, useReceiveStream, useStreamTurns, type Str
 import type { ResumeLog } from "../features/sessions/model/agentWatch";
 import type { MemoryHandoffWrite } from "../features/sessions/model/memoryHandoff";
 import {
-  modelChangeRunners,
   openSessionIds,
   setsEqual,
   titleTabsEqual,
-  withHarnessChoice,
   withInstalledHarness,
 } from "./workspaceSessionModel";
 import {
@@ -94,6 +92,7 @@ import { useOpenBeside } from "./hooks/useOpenBeside";
 import { useTerminalDock } from "./hooks/useTerminalDock";
 import { useTabNavigation } from "./hooks/useTabNavigation";
 import { useFileTabs } from "./hooks/useFileTabs";
+import { useModelAndDrafts } from "./hooks/useModelAndDrafts";
 import {
   useHistorySessionActions,
   type LinkedWorkItemPanelState,
@@ -165,7 +164,6 @@ import { listRunningTerminals } from "../features/terminal/model/terminalTab";
 import {
   bindHarnessSession,
   cancelHarnessTurn,
-  canCompactHarnessContext,
   forgetHarnessSession,
   isLiveHarness,
   latestTurnNeedsHarnessLogin,
@@ -198,8 +196,6 @@ import { newWorkspaceSession } from "./model/newWorkspaceSession";
 import {
   completeHandoff,
   isPreparingHandoff,
-  carryChatAcrossModelChange,
-  planComposerSwitch,
   sessionChildHarnesses,
 } from "../features/sessions/model/handoff";
 import { createEditedResendCoordinator } from "../features/sessions/model/editLastTurn";
@@ -212,10 +208,8 @@ import {
 } from "../features/search/model/search";
 import {
   mergeModelSettings,
-  preferredModelSettings,
   resolveModel,
   saveLastModelSettings,
-  saveRecentModelChoice,
 } from "../features/sessions/model/models";
 
 import { pathKey, projectName } from "../shared/lib/paths";
@@ -279,21 +273,14 @@ import {
   type ProviderAccountProvider,
 } from "../features/providers/model/providerAccounts";
 import {
-  HARNESS_LABEL,
-  canReplaceSessionTitle,
   formatSessionTitle,
   sessionNeedsInput,
   newDefaultSession,
   newSession,
-  removeSessionDraft,
-  sessionDraftBlock,
   sessionWorkCwd,
-  titleFromPrompt,
-  type Attachment,
   type HarnessId,
   type LinkedWorkItem,
   type PlanBuildTarget,
-  type RuntimeMode,
   type Session,
   type UsageLimit,
 } from "../features/sessions/model/session";
@@ -304,7 +291,6 @@ import {
   queuedMessageForSubmit,
 } from "../features/sessions/model/messageQueue";
 import {
-  discardDraftSessionRecord,
   getSession,
   readSession,
   keepLoadedOlder,
@@ -3139,175 +3125,26 @@ function Workspace({
   const compactRef = useRef<(sessionId: string) => boolean>(() => false);
   const handoffAndClearRef = useRef<(sessionId: string) => void>(() => {});
 
-  const onModelChange = useCallback(
-    (sessionId: string, harness: HarnessId, model: string) => {
-      const current = sessionsRef.current.find((s) => s.id === sessionId);
-      if (!current) return;
-      if (isPreparingHandoff(current)) return;
-      const resolved = resolveModel(harness, model);
-      saveRecentModelChoice(resolved.harness, resolved.id);
-      if (current.modelSettings) {
-        saveLastModelSettings(current.modelSettings, "fill");
-      }
-      const modelSettings = preferredModelSettings(
-        resolved,
-        current.modelSettings,
-      );
-      // THE NEW MODEL DOES NOT RE-READ THE WHOLE CHAT (`handoff.ts`
-      // modelSwitchCarry). Started before the change below, so both read the
-      // OLD model off the session and run with the cache that holds the chat.
-      carryChatAcrossModelChange(
-        current,
-        harness,
-        resolved.id,
-        canCompactHarnessContext(harness),
-        modelChangeRunners(compactRef, handoffAndClearRef),
-      );
-      const plan = planComposerSwitch(current, harness);
-      if (plan.kind === "empty") {
-        void forgetHarnessSession(plan.forget, sessionId);
-      }
-      setSessions((prev) =>
-        prev.map((s) => {
-          if (s.id !== sessionId) return s;
-          const next = withHarnessChoice(
-            s,
-            harness,
-            resolved.id,
-            modelSettings,
-          );
-          if (plan.kind === "arm") {
-            return { ...next, pendingSwitch: plan.pending };
-          }
-          if (plan.kind === "revert") {
-            return {
-              ...next,
-              pendingSwitch: undefined,
-              ...(plan.restoreProviderSessionId
-                ? { providerSessionId: plan.restoreProviderSessionId }
-                : { providerSessionId: undefined }),
-              ...(plan.restoreProviderAccountId
-                ? { providerAccountId: plan.restoreProviderAccountId }
-                : { providerAccountId: undefined }),
-            };
-          }
-          if (plan.kind === "empty") {
-            return { ...next, pendingSwitch: undefined };
-          }
-          return next;
-        }),
-      );
-    },
-    [],
-  );
-
-  const onModelSettingsChange = useCallback(
-    (sessionId: string, modelSettings: Record<string, string>) => {
-      saveLastModelSettings(modelSettings);
-      setSessions((prev) =>
-        prev.map((s) => (s.id === sessionId ? { ...s, modelSettings } : s)),
-      );
-    },
-    [],
-  );
-
-  const onRuntimeModeChange = useCallback(
-    (sessionId: string, runtimeMode: RuntimeMode) => {
-      setSessions((prev) =>
-        prev.map((s) => (s.id === sessionId ? { ...s, runtimeMode } : s)),
-      );
-    },
-    [],
-  );
-
-  const onSaveDraft = useCallback(
-    (
-      sessionId: string,
-      text: string,
-      attachments: Attachment[] = [],
-      appRequestId?: string,
-    ) => {
-      const current = sessionsRef.current.find(
-        (session) => session.id === sessionId,
-      );
-      if (
-        !current ||
-        current.busy ||
-        sessionDraftBlock(current) ||
-        current.inboxAsk ||
-        current.worktreeRemoved ||
-        (!text.trim() && attachments.length === 0)
-      ) {
-        return false;
-      }
-      const placeholderTitle = canReplaceSessionTitle(
-        current.title,
-        current.harness,
-        HARNESS_LABEL[current.harness],
-      );
-      const title = placeholderTitle
-        ? titleFromPrompt(text, current.harness, attachments)
-        : current.title;
-      setSessions((prev) =>
-        prev.map((session) =>
-          session.id === sessionId && !sessionDraftBlock(session)
-            ? {
-                ...session,
-                title,
-                blocks: [
-                  ...session.blocks,
-                  {
-                    id: crypto.randomUUID(),
-                    role: "user",
-                    text,
-                    ...(attachments.length > 0 ? { attachments } : {}),
-                    draft: true,
-                    ...(appRequestId ? { appRequestId } : {}),
-                  },
-                ],
-              }
-            : session,
-        ),
-      );
-      return true;
-    },
-    [],
-  );
-
-  const onRemoveDraft = useCallback(
-    (sessionId: string, draftBlockId: string) => {
-      const current = sessionsRef.current.find(
-        (session) => session.id === sessionId,
-      );
-      if (!current) return false;
-      const withoutDraft = removeSessionDraft(current, draftBlockId);
-      if (!withoutDraft) return false;
-
-      if (!shouldPersistSession(withoutDraft)) {
-        pendingPersist.current.delete(sessionId);
-        lastPersisted.current.delete(sessionId);
-        lastPersistedUserBlock.current.delete(sessionId);
-        invalidateLoadedSession(sessionId);
-        setHistory((history) =>
-          history.filter((session) => session.id !== sessionId),
-        );
-        setStoredLinkedSessions((history) =>
-          history.filter((session) => session.id !== sessionId),
-        );
-        void discardDraftSessionRecord(sessionId).catch(() => undefined);
-      }
-
-      setSessions((sessions) =>
-        sessions.map((session) =>
-          session.id === sessionId
-            ? (removeSessionDraft(session, draftBlockId) ?? session)
-            : session,
-        ),
-      );
-      return true;
-    },
-    [invalidateLoadedSession],
-  );
+  // A SESSION'S MODEL AND DRAFTS (`hooks/useModelAndDrafts.ts`): changing the
+  // agent or model, model settings, runtime mode, and the queued draft turn.
+  const {
+    onModelChange,
+    onModelSettingsChange,
+    onRuntimeModeChange,
+    onSaveDraft,
+    onRemoveDraft,
+  } = useModelAndDrafts({
+    sessionsRef,
+    setSessions,
+    compactRef,
+    handoffAndClearRef,
+    pendingPersist,
+    lastPersisted,
+    lastPersistedUserBlock,
+    invalidateLoadedSession,
+    setHistory,
+    setStoredLinkedSessions,
+  });
 
   // SENDING A TURN (`hooks/useSubmitSession.ts`): the user turn, the agent
   // switch and handoff, memory priming, and the provider turn itself.
