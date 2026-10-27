@@ -114,19 +114,7 @@ import {
   withDesktopLive,
 } from "./mobile/liveSessions";
 import { mergeStreamed, readStreamed, useReceiveStream, useStreamTurns, type StreamedTurn } from "./mobile/sessionStream";
-import {
-  isAgentDeath,
-  MAX_RESUMES,
-  newlySilent,
-  RESUME_DELAY_MS,
-  resumeVerdict,
-  SILENT_MS,
-  SILENT_WAITING_MS,
-  turnCompleted,
-  type Progress,
-  type ResumeLog,
-} from "../features/sessions/model/agentWatch";
-import { fetchProxyConfig, watchesAgent } from "../features/memory/model/proxy";
+import { isAgentDeath, turnCompleted, type ResumeLog } from "../features/sessions/model/agentWatch";
 import { restartPrompt, restartsCold } from "../features/sessions/model/cacheGuard";
 import {
   freshThreadHandoff,
@@ -163,6 +151,7 @@ import {
 } from "./workspaceTabModel";
 import { nudgeOpenEditors, nudgeWorkspace, trackSessionEdits } from "./workspaceToolEvents";
 import { useCacheGuard } from "./hooks/useCacheGuard";
+import { useIdleWatch } from "./hooks/useIdleWatch";
 import { registerAllAccountFolders } from "../features/providers/model/accountFolders";
 import { OPEN_AGENT_TERMINAL_EVENT } from "../features/terminal/model/openAgentTerminal";
 import {
@@ -477,7 +466,7 @@ import {
   loadCachedEngineFolders,
   mergeEngineProjects,
 } from "../features/projects/model/engineProjects";
-import { clearError, reasonText, reportError, reportInfo } from "../features/notifications/model/errorNotices";
+import { clearError, reasonText, reportError } from "../features/notifications/model/errorNotices";
 import { onceEngineSettled } from "../features/account/model/engineHost";
 import { reportPastCrashes } from "../features/notifications/model/crashLog";
 import {
@@ -8795,68 +8784,9 @@ function Workspace({
     [onSubmit, onUsageLimitDismiss],
   );
 
-  // THE IDLE WATCH (`agentWatch.ts`), in projects whose proxy brief has it on;
-  // the switch is read when it is needed, as the Proxy editor may change it.
-  // An agent whose process died mid-turn (onSubmit's failure path) is resumed,
-  // a bounded number of times, each said in the chat.
-  deadAgentResume.current = (sessionId: string, reason: string) => {
-    window.setTimeout(() => {
-      void (async () => {
-        const watched = (s: Session | undefined) =>
-          !!s && !s.busy && !!s.providerSessionId && !s.worktreeRemoved;
-        const session = sessionsRef.current.find((entry) => entry.id === sessionId);
-        if (!watched(session)) return;
-        const config = await fetchProxyConfig().catch(() => null);
-        if (!config || !watchesAgent(config, [session!.memoryLink?.project, session!.cwd])) return;
-        // The owner may have typed meanwhile; their turn wins.
-        if (!watched(sessionsRef.current.find((entry) => entry.id === sessionId))) return;
-        const verdict = resumeVerdict(agentResumes.current, sessionId, Date.now());
-        if (!verdict.resume) {
-          reportError(
-            `agent-died:${sessionId}`,
-            "An agent keeps stopping mid-turn",
-            `It stopped again (${reason}) after ${verdict.attempts} resumes in 30 minutes, so Watchman left it stopped. Send a message to continue it.`,
-          );
-          return;
-        }
-        enqueueHarnessEvent(sessionId, {
-          type: "status",
-          text: `The agent stopped mid-turn (${reason}). Resuming it: attempt ${verdict.attempt} of ${MAX_RESUMES}.`,
-        });
-        flushHarnessEvents();
-        onSubmit(sessionId, CONTINUE_PROMPT);
-      })();
-    }, RESUME_DELAY_MS);
-  };
-
-  // And a running turn that shows nothing new for too long is said, once per
-  // silence, on the desktop that runs it; the notice goes when it moves again.
-  useEffect(() => {
-    if (isWebClient()) return;
-    const progress: Progress = new Map();
-    const timer = window.setInterval(() => {
-      const { silent, recovered } = newlySilent(progress, sessionsRef.current, Date.now());
-      for (const id of recovered) clearError(`agent-silent:${id}`);
-      if (!silent.length) return;
-      void fetchProxyConfig().then(
-        (config) => {
-          for (const session of silent) {
-            if (!watchesAgent(config, [session.memoryLink?.project, session.cwd])) continue;
-            const waiting = session.backgroundTasks ?? [];
-            reportInfo(
-              `agent-silent:${session.id}`,
-              `"${sessionDisplayTitle(session.title, session.harness)}" has been quiet for ${(waiting.length ? SILENT_WAITING_MS : SILENT_MS) / 60_000} minutes`,
-              waiting.length
-                ? `Its turn is waiting on ${waiting.join(", ")}.`
-                : "Its turn is still running, but nothing new has arrived.",
-            );
-          }
-        },
-        () => undefined,
-      );
-    }, 60_000);
-    return () => window.clearInterval(timer);
-  }, []);
+  // THE IDLE WATCH (`hooks/useIdleWatch.ts`): a dead agent resumed a bounded
+  // number of times, and a silent turn said, in projects whose brief has it on.
+  useIdleWatch({ sessionsRef, deadAgentResume, agentResumes, enqueueHarnessEvent, flushHarnessEvents, onSubmit });
 
   /**
    * Continue a usage-limited session under another account of its provider,
