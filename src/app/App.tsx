@@ -49,7 +49,6 @@ import { mergeStreamed, readStreamed, useReceiveStream, useStreamTurns, type Str
 import type { ResumeLog } from "../features/sessions/model/agentWatch";
 import type { MemoryHandoffWrite } from "../features/sessions/model/memoryHandoff";
 import {
-  openSessionIds,
   setsEqual,
   titleTabsEqual,
 } from "./workspaceSessionModel";
@@ -91,6 +90,7 @@ import { useAutomationRuns } from "./hooks/useAutomationRuns";
 import { usePlanActions } from "./hooks/usePlanActions";
 import { useTurnControls } from "./hooks/useTurnControls";
 import { useHarnessPipeline } from "./hooks/useHarnessPipeline";
+import { useSessionPersistence } from "./hooks/useSessionPersistence";
 import {
   useHistorySessionActions,
   type LinkedWorkItemPanelState,
@@ -246,10 +246,7 @@ import {
   listLinkedSessions,
   listSessionsByProject,
   persistFingerprint,
-  replaceInFlightSessions,
-  saveWorkspaceSnapshot,
   shouldPersistSession,
-  upsertSession,
   type SessionSummary,
 } from "../features/sessions/data/sessionStore";
 import {
@@ -317,24 +314,14 @@ import {
 } from "../features/settings/model/settings";
 
 import {
-  mergeProjectHistorySummary,
   replaceProjectHistory,
   historyWithLiveSessions,
   summaryFromSession,
 } from "../features/sessions/data/sessionHistory";
 import {
-  inFlightRefs,
-  inFlightSnapshotKey,
-  shouldWriteInFlightSnapshot,
-} from "../features/sessions/model/inFlight";
-import {
   reconcileProjectReturn,
   type ProjectReturnMemory,
 } from "../features/projects/model/projectReturn";
-import {
-  collectWorkspaceSnapshot,
-  workspaceSnapshotKey,
-} from "../features/workspace/model/workspaceSnapshot";
 import type { InstalledUpdate } from "./model/updateNotice";
 import {
   closeBusyWindow,
@@ -342,7 +329,6 @@ import {
   hasInFlightSessions,
   hideCurrentWindow,
   persistLiveTranscripts,
-  keepSavedTerminalHistory,
   persistQuitState,
   setQuitWorkspace,
   type ResumedWorkspace,
@@ -1630,160 +1616,35 @@ function Workspace({
     prefetchProjectFiles(gitCwd);
   }, [gitCwd]);
 
-  const persistSession = useCallback((session: Session | undefined) => {
-    if (
-      !session ||
-      !shouldPersistSession(session) ||
-      removingSessionIds.current.has(session.id) ||
-      switchingWorktrees.current.has(session.id)
-    )
-      return;
-    const fingerprint = persistFingerprint(session);
-    // Leaving a session flushes it. An unchanged one would still rewrite and
-    // re-diff its whole transcript under the store lock, stalling the next load.
-    if (lastPersisted.current.get(session.id) === fingerprint) return;
-    void upsertSession(session)
-      .then((summary) => {
-        if (!summary) return;
-        lastPersisted.current.set(session.id, fingerprint);
-        if (summary.cwd === sidebarCwdRef.current) {
-          setHistory((current) => mergeProjectHistorySummary(current, summary));
-        }
-      })
-      .catch(() => undefined);
-  }, []);
-
-  useEffect(() => {
-    const liveIds = new Set(sessions.map((session) => session.id));
-    const visibleIds = openSessionIds(tabsRef.current);
-    for (const session of sessions) {
-      if (
-        removingSessionIds.current.has(session.id) ||
-        switchingWorktrees.current.has(session.id)
-      )
-        continue;
-      if (observedSessions.current.get(session.id) === session) continue;
-      observedSessions.current.set(session.id, session);
-      const parked = !visibleIds.has(session.id);
-      const newlyBound =
-        !!session.providerSessionId &&
-        lastBoundProvider.current.get(session.id) !== session.providerSessionId;
-      const lastUserId = lastUserBlockId(session);
-      const newUserTurn =
-        !!lastUserId &&
-        lastPersistedUserBlock.current.get(session.id) !== lastUserId;
-      if (newlyBound && session.providerSessionId) {
-        lastBoundProvider.current.set(session.id, session.providerSessionId);
-      }
-      if (newUserTurn && lastUserId) {
-        lastPersistedUserBlock.current.set(session.id, lastUserId);
-      }
-      if ((newlyBound || newUserTurn) && shouldPersistSession(session)) {
-        persistSession(session);
-      }
-      if (
-        shouldPersistSession(session) &&
-        (!session.busy ||
-          parked ||
-          newlyBound ||
-          newUserTurn ||
-          !lastPersisted.current.has(session.id))
-      ) {
-        pendingPersist.current.set(session.id, session);
-      }
-    }
-    for (const sessionId of observedSessions.current.keys()) {
-      if (liveIds.has(sessionId)) continue;
-      observedSessions.current.delete(sessionId);
-      pendingPersist.current.delete(sessionId);
-    }
-    if (pendingPersist.current.size === 0) return;
-
-    const timer = window.setTimeout(() => {
-      const dirty = [...pendingPersist.current.values()];
-      pendingPersist.current.clear();
-      void Promise.all(
-        dirty.map(async (session) => {
-          if (
-            removingSessionIds.current.has(session.id) ||
-            switchingWorktrees.current.has(session.id)
-          )
-            return;
-          const fingerprint = persistFingerprint(session);
-          if (lastPersisted.current.get(session.id) === fingerprint) return;
-          const summary = await upsertSession(session).catch(() => null);
-          if (!summary) return;
-          lastPersisted.current.set(session.id, fingerprint);
-          if (summary.cwd === sidebarCwdRef.current) {
-            setHistory((current) =>
-              mergeProjectHistorySummary(current, summary),
-            );
-          }
-        }),
-      );
-    }, 650);
-    return () => window.clearTimeout(timer);
-  }, [persistSession, sessions]);
-
-  useEffect(() => {
-    const refs = inFlightRefs(sessions, tabs);
-    if (refs.length > 0) sawInFlight.current = true;
-    const key = inFlightSnapshotKey(refs);
-    if (
-      !shouldWriteInFlightSnapshot(
-        key,
-        refs,
-        inFlightSyncKey.current,
-        sawInFlight.current,
-      )
-    ) {
-      return;
-    }
-    inFlightSyncKey.current = key;
-    void replaceInFlightSessions(refs).catch(() => undefined);
-  }, [sessions, tabs]);
-
-  useEffect(() => {
-    if (windowTransfer) return;
-    const snapshot = collectWorkspaceSnapshot(
-      tabs,
-      sessions,
-      activeTabId,
-      projectCwd,
-      reconcileProjectReturn({
-        memory: projectReturnRef.current,
-        tabs,
-        sessions,
-        activeTabId,
-      }),
-      projectTerminals,
-      lastDockSide ?? undefined,
-      keepWorkspaceTab,
-    );
-    const key = workspaceSnapshotKey(snapshot);
-    if (workspaceSyncKey.current === key) return;
-    workspaceSyncKey.current = key;
-    const timer = window.setTimeout(() => {
-      // Only a snapshot that was written says which terminals come back.
-      void saveWorkspaceSnapshot(snapshot)
-        .then(
-          () => keepSavedTerminalHistory(snapshot.tabs, snapshot.projectTerminals),
-          () => undefined,
-        );
-    }, 250);
-    return () => window.clearTimeout(timer);
-  }, [
-    tabs,
+  // SAVING SESSIONS AND THE WORKSPACE (`hooks/useSessionPersistence.ts`): one
+  // session now, changed sessions once settled, the running turns' snapshot,
+  // and the workspace snapshot the next start restores.
+  const { persistSession } = useSessionPersistence({
     sessions,
+    tabs,
+    tabsRef,
     activeTabId,
     projectCwd,
     projectTerminals,
     lastDockSide,
     windowTransfer,
+    projectWorktree,
+    workspaceNavigation,
     keepWorkspaceTab,
-    projectWorktree?.path,
-    workspaceNavigation.revision,
-  ]);
+    projectReturnRef,
+    sidebarCwdRef,
+    setHistory,
+    removingSessionIds,
+    switchingWorktrees,
+    observedSessions,
+    pendingPersist,
+    lastPersisted,
+    lastBoundProvider,
+    lastPersistedUserBlock,
+    sawInFlight,
+    inFlightSyncKey,
+    workspaceSyncKey,
+  });
 
   useEffect(() => {
     if (lastProjectPath()) return;
