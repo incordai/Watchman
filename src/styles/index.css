@@ -230,14 +230,16 @@ html {
 html.theme-light {
   --background-lightness: 97%;
   --content-lightness: 18%;
-  /* Light glass keeps the owner's Sidebar opacity but lifts it toward solid
-     (0.6 reads as 0.76), so dark text stays readable over a busy desktop.
-     Its edge light is white: the content colour is dark here and would draw
-     a shadow, not a highlight. */
-  --glass-surface-opacity: calc(0.4 + var(--sidebar-opacity) * 0.6);
+  /* Light glass is as see-through as dark: the owner's Sidebar opacity as it
+     is (the owner, 2026-10-27: "light still not transparent like liquid
+     glass"; it had been lifted toward solid, 0.6 reading as 0.76). The
+     window's own blur keeps dark text readable, and a brighter white edge and
+     sheen give the liquid-glass rim. Its edge light is white: the content
+     colour is dark here and would draw a shadow, not a highlight. */
+  --glass-surface-opacity: var(--sidebar-opacity);
   --glass-highlight: #fff;
-  --glass-sheen-strength: 40%;
-  --glass-edge-strength: 70%;
+  --glass-sheen-strength: 55%;
+  --glass-edge-strength: 90%;
   --glass-side-strength: 30%;
   --link-color: hsl(21 90% 40%);
   --color-skill: #a07c10;

@@ -286,12 +286,15 @@ describe("glass in the light theme", () => {
     }
   });
 
-  it("lifts the light panes toward solid so dark text stays readable", () => {
+  // The owner, 2026-10-27: light "still not transparent like liquid glass".
+  // It had been lifted toward solid (0.6 read as 0.76); now the light panes
+  // are exactly as see-through as the dark ones, at the owner's opacity.
+  it("makes the light panes as see-through as the dark ones", () => {
     for (const surface of [".sidebar-glass", ".body-glass"]) {
       const dark = surfaceAlpha(surface, "dark");
       const light = surfaceAlpha(surface, "light");
       expect(dark, surface).toBeCloseTo(0.6);
-      expect(light, surface).toBeCloseTo(0.76);
+      expect(light, surface).toBeCloseTo(0.6);
     }
   });
 
