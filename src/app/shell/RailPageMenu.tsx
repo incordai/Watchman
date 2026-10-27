@@ -1,6 +1,7 @@
-import type { KeyboardEvent } from "react";
+import { useEffect, useState, type KeyboardEvent } from "react";
 import { FoldVertical, UnfoldVertical, type IconComponent } from "../../shared/ui/icons";
 import { IncordWordmark } from "../../shared/ui/IncordLogo";
+import { readAppVersion } from "../model/updater";
 import { RailAction } from "./RailAction";
 import { ThemeSwitch } from "./ThemeSwitch";
 
@@ -103,6 +104,38 @@ function foldClass(shown: boolean): string {
   }`;
 }
 
+/**
+ * "Beta" and the version this build is, beside "Watchman" under the wordmark
+ * (the owner, 2026-10-27). The version is the running app's own
+ * (`updater.ts` readAppVersion), so every build shows its real one; outside
+ * the desktop app that read gives "0.0.0", and then only "Beta" shows.
+ */
+function BetaVersion() {
+  const [version, setVersion] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    void readAppVersion().then((read) => {
+      if (!cancelled && read !== "0.0.0") setVersion(read);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  return (
+    <span
+      className="flex min-w-0 items-center gap-1"
+      title={version ? `Watchman beta, version ${version}` : "Watchman beta"}
+    >
+      <span className="shrink-0 rounded-full bg-accent/10 px-1.5 py-px text-[8.5px] font-semibold uppercase tracking-[0.08em] text-accent">
+        Beta
+      </span>
+      {version ? (
+        <span className="truncate font-mono text-[9px] text-content/45">v{version}</span>
+      ) : null}
+    </span>
+  );
+}
+
 /** The brand row and the menu, unfolded as rows or folded to icons. */
 export function RailBrandMenu({
   items,
@@ -123,8 +156,11 @@ export function RailBrandMenu({
         <div className="flex min-w-0 flex-1 items-center px-1.5 text-content">
           <span className="flex min-w-0 flex-col leading-[1.05]">
             <IncordWordmark className="h-[19px] w-[120px] max-w-full shrink-0" />
-            <span className="mt-[3px] truncate text-[9.5px] font-semibold uppercase tracking-[0.1em] text-content/45">
-              Watchman
+            <span className="mt-[3px] flex min-w-0 items-center gap-1.5">
+              <span className="shrink-0 text-[9.5px] font-semibold uppercase tracking-[0.1em] text-content/45">
+                Watchman
+              </span>
+              <BetaVersion />
             </span>
           </span>
         </div>
