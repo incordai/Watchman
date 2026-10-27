@@ -96,6 +96,7 @@ import { useInboxCards } from "./hooks/useInboxCards";
 import { usePanePlacement } from "./hooks/usePanePlacement";
 import { useSessionTitles } from "./hooks/useSessionTitles";
 import { usePageNavigation } from "./hooks/usePageNavigation";
+import { useQueuedTurns } from "./hooks/useQueuedTurns";
 import {
   useHistorySessionActions,
   type LinkedWorkItemPanelState,
@@ -274,8 +275,6 @@ import {
 
 import {
   canDispatchQueuedHead,
-  dequeueQueuedMessage,
-  queuedMessageForSubmit,
 } from "../features/sessions/model/messageQueue";
 import {
   readSession,
@@ -371,7 +370,6 @@ import {
   summaryFromSession,
 } from "../features/sessions/data/sessionHistory";
 import {
-  CONTINUE_PROMPT,
   inFlightRefs,
   inFlightSnapshotKey,
   shouldWriteInFlightSnapshot,
@@ -3108,143 +3106,24 @@ function Workspace({
     };
   }, [onSubmit, sessions]);
 
-  const onDeleteQueuedMessage = useCallback(
-    (sessionId: string, messageId: string) => {
-      setSessions((prev) =>
-        prev.map((session) =>
-          session.id === sessionId
-            ? dequeueQueuedMessage(session, messageId)
-            : session,
-        ),
-      );
-    },
-    [],
-  );
-
-  const onQueuedMessageEditingChange = useCallback(
-    (sessionId: string, messageId?: string) => {
-      setSessions((prev) =>
-        prev.map((session) =>
-          session.id === sessionId
-            ? { ...session, editingQueuedMessageId: messageId }
-            : session,
-        ),
-      );
-    },
-    [],
-  );
-
-  const onEditQueuedMessage = useCallback(
-    (sessionId: string, messageId: string, text: string) => {
-      setSessions((prev) =>
-        prev.map((session) =>
-          session.id === sessionId
-            ? {
-                ...session,
-                queuedMessages: session.queuedMessages?.map((message) =>
-                  message.id === messageId ? { ...message, text } : message,
-                ),
-                editingQueuedMessageId: undefined,
-              }
-            : session,
-        ),
-      );
-    },
-    [],
-  );
-
-  const onSteerQueuedMessage = useCallback(
-    (sessionId: string, messageId: string) => {
-      const session = sessionsRef.current.find(
-        (entry) => entry.id === sessionId,
-      );
-      const message = session
-        ? queuedMessageForSubmit(session, messageId, "steer")
-        : undefined;
-      if (!session || !message) return;
-      if (message.intent === "orchestrate" && session.busy) {
-        enqueueHarnessEvent(sessionId, {
-          type: "status",
-          text: "Orchestration planning will start after the current turn finishes.",
-        });
-        flushHarnessEvents();
-        return;
-      }
-      onSubmit(sessionId, message.text, message.attachments, {
-        followUpBehavior: "steer",
-        queuedMessageId: message.id,
-        noteCard: message.noteCard,
-        handoffCard: message.handoffCard,
-        intent: message.intent,
-      });
-    },
-    [onSubmit, enqueueHarnessEvent, flushHarnessEvents],
-  );
-
-  const onResumeQueue = useCallback(
-    (sessionId: string) => {
-      const session = sessionsRef.current.find(
-        (entry) => entry.id === sessionId,
-      );
-      if (
-        !session ||
-        session.busy ||
-        session.queueStatus !== "paused" ||
-        !session.queuedMessages?.length
-      ) {
-        return;
-      }
-      setSessions((prev) =>
-        prev.map((entry) =>
-          entry.id === sessionId
-            ? { ...entry, queueStatus: "resuming" }
-            : entry,
-        ),
-      );
-      onSubmit(sessionId, CONTINUE_PROMPT, [], {
-        followUpBehavior: "steer",
-      });
-    },
-    [onSubmit],
-  );
-
-  const onUsageLimitDismiss = useCallback((sessionId: string) => {
-    setSessions((prev) =>
-      prev.map((session) =>
-        session.id === sessionId && session.usageLimit
-          ? { ...session, usageLimit: undefined }
-          : session,
-      ),
-    );
-  }, []);
-
-  const onUsageLimitResumeAtReset = useCallback(
-    (sessionId: string, enabled: boolean) => {
-      setSessions((prev) =>
-        prev.map((session) =>
-          session.id === sessionId && session.usageLimit
-            ? {
-                ...session,
-                usageLimit: { ...session.usageLimit, resumeAtReset: enabled },
-              }
-            : session,
-        ),
-      );
-    },
-    [],
-  );
-
-  const onUsageLimitResume = useCallback(
-    (sessionId: string) => {
-      const session = sessionsRef.current.find(
-        (entry) => entry.id === sessionId,
-      );
-      if (!session?.usageLimit || session.busy) return;
-      onUsageLimitDismiss(sessionId);
-      onSubmit(sessionId, CONTINUE_PROMPT);
-    },
-    [onSubmit, onUsageLimitDismiss],
-  );
+  // TURNS WAITING TO BE SENT (`hooks/useQueuedTurns.ts`): the queue behind a
+  // busy turn, and a turn a usage limit stopped.
+  const {
+    onDeleteQueuedMessage,
+    onQueuedMessageEditingChange,
+    onEditQueuedMessage,
+    onSteerQueuedMessage,
+    onResumeQueue,
+    onUsageLimitDismiss,
+    onUsageLimitResumeAtReset,
+    onUsageLimitResume,
+  } = useQueuedTurns({
+    sessionsRef,
+    setSessions,
+    enqueueHarnessEvent,
+    flushHarnessEvents,
+    onSubmit,
+  });
 
   // THE IDLE WATCH (`hooks/useIdleWatch.ts`): a dead agent resumed a bounded
   // number of times, and a silent turn said, in projects whose brief has it on.
