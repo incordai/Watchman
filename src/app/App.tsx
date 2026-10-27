@@ -93,6 +93,8 @@ import { useTerminalDock } from "./hooks/useTerminalDock";
 import { useTabNavigation } from "./hooks/useTabNavigation";
 import { useFileTabs } from "./hooks/useFileTabs";
 import { useModelAndDrafts } from "./hooks/useModelAndDrafts";
+import { useRailHistory } from "./hooks/useRailHistory";
+import { useListNavigation } from "./hooks/useListNavigation";
 import {
   useHistorySessionActions,
   type LinkedWorkItemPanelState,
@@ -223,7 +225,6 @@ import {
   loadRecents,
   looksLikeProject,
   normalizeProjectPath,
-  projectRailItems,
   rememberProject,
   sameProjectPath,
   subscribeArchivedProjects,
@@ -243,7 +244,6 @@ import {
   planWorkspaceTabClose,
   sharedBarTabs,
   resolveActiveTab,
-  switchSessionInTab,
   workspaceTabCwd,
   workspaceTabWorktree,
   focusedWorkspaceTabCwd,
@@ -326,7 +326,6 @@ import {
 } from "../features/notifications/model/notifications";
 import { useInputNotifications } from "../features/notifications/hooks/useInputNotifications";
 import {
-  adjacentItemId,
   deferUnhandledEscape,
   focusedBusyAgentSessionId,
   shouldStopFocusedTurnOnEscape,
@@ -4396,89 +4395,35 @@ function Workspace({
     [setSidebarTab, showProjectsDrawer, showWorkspace],
   );
 
-  const closePhoneDrawers = useCallback(() => {
-    setProjectRailOpen(false);
-    // A tablet keeps the session list docked beside the workspace (`isTabletMode`).
-    if (!isTabletMode()) setSessionSidebarOpen(false);
-  }, []);
-
-  const onOpenArchivedSession = useCallback(
-    (sessionId: string) => {
-      setSettingsOpen(false);
-      void onSelectHistorySession(sessionId);
-    },
-    [onSelectHistorySession],
-  );
-
-  const onRailBack = useCallback(() => {
-    // On a phone, back leaves the page with only its footer menu. The drawer
-    // the back was pressed in stayed open: the close-on-page-change effect
-    // below only closes it on the way away from the workspace, not back to it.
-    if (isPhoneMode()) closePhoneDrawers();
-    if (settingsOpen) {
-      onCloseSettings();
-      return;
-    }
-    if (searchViewOpen) {
-      setSearchViewOpen(false);
-      return;
-    }
-    if (inboxViewOpen) {
-      setInboxViewOpen(false);
-      return;
-    }
-    if (notesViewOpen) {
-      setNotesViewOpen(false);
-      return;
-    }
-    if (automationsViewOpen) {
-      setAutomationsViewOpen(false);
-      return;
-    }
-    if (memoryViewOpen) {
-      setMemoryViewOpen(false);
-      return;
-    }
-    if (networkViewOpen) {
-      setNetworkViewOpen(false);
-      return;
-    }
-    if (chatViewOpen) {
-      setChatViewOpen(false);
-      return;
-    }
-    if (spaceSelection) {
-      setSpaceSelection(null);
-      return;
-    }
-    onVisitBack();
-  }, [
-    closePhoneDrawers,
-    onCloseSettings,
-    onVisitBack,
-    searchViewOpen,
-    settingsOpen,
-    inboxViewOpen,
-    notesViewOpen,
-    automationsViewOpen,
-    memoryViewOpen,
-    networkViewOpen,
-    chatViewOpen,
-    spaceSelection,
-  ]);
-
-  const onRailForward = useCallback(() => {
-    setSearchViewOpen(false);
-    setSettingsOpen(false);
-    setInboxViewOpen(false);
-    setNotesViewOpen(false);
-    setAutomationsViewOpen(false);
-    setMemoryViewOpen(false);
-    setNetworkViewOpen(false);
-    setChatViewOpen(false);
-    setSpaceSelection(null);
-    onVisitForward();
-  }, [onVisitForward]);
+  // THE RAIL'S BACK AND FORWARD (`hooks/useRailHistory.ts`): closing the open
+  // page before stepping through visited tabs, and the phone drawers.
+  const { closePhoneDrawers, onOpenArchivedSession, onRailBack, onRailForward } =
+    useRailHistory({
+      setProjectRailOpen,
+      setSessionSidebarOpen,
+      settingsOpen,
+      setSettingsOpen,
+      onCloseSettings,
+      onSelectHistorySession,
+      searchViewOpen,
+      setSearchViewOpen,
+      inboxViewOpen,
+      setInboxViewOpen,
+      notesViewOpen,
+      setNotesViewOpen,
+      automationsViewOpen,
+      setAutomationsViewOpen,
+      memoryViewOpen,
+      setMemoryViewOpen,
+      networkViewOpen,
+      setNetworkViewOpen,
+      chatViewOpen,
+      setChatViewOpen,
+      spaceSelection,
+      setSpaceSelection,
+      onVisitBack,
+      onVisitForward,
+    });
 
   useEffect(() => {
     if (sidebarTab === "inbox") setSidebarTab("sessions");
@@ -4509,77 +4454,24 @@ function Workspace({
     );
   }, []);
 
-  const onSessionNavigationOrder = useCallback((ids: readonly string[]) => {
-    sessionNavigationIdsRef.current = ids;
-  }, []);
-
-  const onNavigateSessionList = useCallback(
-    (delta: number, inCurrentTab = false) => {
-      const activeWorkspace = tabsRef.current.find(
-        (entry) => entry.id === activeTabIdRef.current,
-      );
-      if (!activeWorkspace || activeWorkspace.diffFocused) return;
-      const current = sessionsRef.current.find(
-        (session) => session.id === activeWorkspace.focusedId,
-      );
-      if (!current) return;
-
-      const next = adjacentItemId(
-        sessionNavigationIdsRef.current,
-        current.id,
-        delta,
-      );
-      if (!next || next === current.id) return;
-      // Stepping gives no hover to warm the transcript, so load the one a
-      // further step away once this switch has its own session.
-      const prefetchAhead = () => {
-        const ahead = adjacentItemId(
-          sessionNavigationIdsRef.current,
-          next,
-          delta,
-        );
-        if (ahead && ahead !== current.id) onPrefetchHistorySession(ahead);
-      };
-      if (!inCurrentTab) {
-        void onSelectHistorySession(next).then(prefetchAhead);
-        return;
-      }
-      const activeTabId = activeWorkspace.id;
-      const focusedId = current.id;
-      void ensureOpenSession(next).then((session) => {
-        prefetchAhead();
-        if (!session || session.inboxAsk) return;
-        if (activeTabIdRef.current !== activeTabId) return;
-        const currentTab = tabsRef.current.find((tab) => tab.id === activeTabId);
-        if (currentTab?.focusedId !== focusedId) return;
-        setTabs((prev) =>
-          switchSessionInTab(prev, activeTabId, focusedId, next) ?? prev,
-        );
-        setComposerFocused(true);
-        const linkedUpdate = linkedSessionUpdatesRef.current.get(next);
-        if (linkedUpdate) revealLinkedSessionUpdate(next, linkedUpdate);
-      });
-    },
-    [
+  // STEPPING THROUGH THE LISTS (`hooks/useListNavigation.ts`): the next or
+  // previous session in the session list, and project on the rail.
+  const { onSessionNavigationOrder, onNavigateSessionList, onNavigateProjectList } =
+    useListNavigation({
+      sessionNavigationIdsRef,
+      tabsRef,
+      setTabs,
+      activeTabIdRef,
+      sessionsRef,
+      linkedSessionUpdatesRef,
+      projectCwdRef,
       ensureOpenSession,
       onPrefetchHistorySession,
       onSelectHistorySession,
       revealLinkedSessionUpdate,
-    ],
-  );
-
-  const onNavigateProjectList = useCallback(
-    (delta: number) => {
-      const current = normalizeProjectPath(projectCwdRef.current);
-      const ids = projectRailItems(loadRecents(), current).map(
-        (project) => project.path,
-      );
-      const next = adjacentItemId(ids, current, delta);
-      if (!next || sameProjectPath(next, current)) return;
-      onSelectProject(next);
-    },
-    [onSelectProject],
-  );
+      onSelectProject,
+      setComposerFocused,
+    });
 
   const actions = useRef({
     onNew,
