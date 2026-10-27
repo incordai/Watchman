@@ -2,7 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { filterPlugins, type OfficialPlugin } from "../model/pluginLibrary";
+import { filterPlugins, updateSummary, type OfficialPlugin, type PluginUpdate } from "../model/pluginLibrary";
 import { PluginLibrary } from "./PluginLibrary";
 
 const mocks = vi.hoisted(() => ({ invoke: vi.fn() }));
@@ -23,6 +23,10 @@ function plugin(name: string, patch: Partial<OfficialPlugin> = {}): OfficialPlug
     enabled: false,
     ...patch,
   };
+}
+
+function update(name: string, outcome: PluginUpdate["outcome"], patch: Partial<PluginUpdate> = {}): PluginUpdate {
+  return { name, outcome, oldVersion: "1.0", newVersion: "1.0", message: "", ...patch };
 }
 
 let root: Root;
@@ -47,6 +51,7 @@ beforeEach(() => {
       );
       return undefined;
     }
+    if (command === "claude_plugins_update") return [update("code-review", "upToDate")];
     throw new Error(`unexpected ${command}`);
   });
   host = document.createElement("div");
@@ -82,6 +87,33 @@ describe("Settings › Plugins", () => {
     await act(async () => button(row("agentforce-adlc"), "Install").click());
     expect(mocks.invoke).toHaveBeenCalledWith("claude_plugin_action", { name: "agentforce-adlc", action: "install" });
     expect(row("agentforce-adlc").textContent).toContain("Installed");
+  });
+
+  it("offers no Update on a plugin; one check reports what it found", async () => {
+    await act(async () => root.render(createElement(PluginLibrary)));
+    expect(button(row("code-review"), "Update")).toBeUndefined();
+    const check = [...host.querySelectorAll("button")].find((b) => b.textContent === "Check for updates")!;
+    await act(async () => check.click());
+    expect(mocks.invoke).toHaveBeenCalledWith("claude_plugins_update");
+    expect(host.querySelector('[role="status"]')?.textContent).toBe(
+      "The installed plugin is at the latest version.",
+    );
+  });
+
+  it("sums up an update check", () => {
+    expect(
+      updateSummary([
+        update("greptile", "updated", { oldVersion: "1.2.3", newVersion: "1.2.4" }),
+        update("code-review", "upToDate"),
+        update("gone", "failed", { message: "Plugin not found" }),
+      ]),
+    ).toEqual([
+      "Updated greptile (1.2.3 → 1.2.4).",
+      "1 already at the latest version.",
+      "Couldn't update gone: Plugin not found",
+      "Start a new Claude session to use the updates.",
+    ]);
+    expect(updateSummary([])).toEqual(["No official plugins are installed."]);
   });
 
   it("filters by words and category", () => {

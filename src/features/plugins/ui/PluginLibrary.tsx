@@ -6,16 +6,22 @@ import {
   listOfficialPlugins,
   pluginCategories,
   runPluginAction,
+  updateInstalledPlugins,
+  updateSummary,
   type OfficialPlugin,
   type PluginAction,
 } from "../model/pluginLibrary";
 
+/** `busy` while the update check runs; no plugin has this name (`valid_name`). */
+const UPDATING = "*updates*";
+
 /**
  * Settings › Plugins: Claude Code plugins from Anthropic's official
- * marketplace, to install, enable or disable, update and uninstall
- * (`model/pluginLibrary.ts`, which drives Claude Code's own CLI through
- * `src-tauri/src/claude_plugins.rs`). Partner plugins are marked with the
- * repository they install from. They change Claude sessions only.
+ * marketplace, to install, enable or disable and uninstall, plus one check
+ * that updates the installed ones that are behind (`model/pluginLibrary.ts`,
+ * which drives Claude Code's own CLI through `src-tauri/src/claude_plugins.rs`).
+ * Partner plugins are marked with the repository they install from. They
+ * change Claude sessions only.
  */
 export function PluginLibrary() {
   const [plugins, setPlugins] = useState<OfficialPlugin[] | null>(null);
@@ -23,6 +29,7 @@ export function PluginLibrary() {
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
+  const [updateReport, setUpdateReport] = useState<string[] | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -50,6 +57,21 @@ export function PluginLibrary() {
     }
   };
 
+  const checkForUpdates = async () => {
+    setBusy(UPDATING);
+    setUpdateReport(null);
+    try {
+      setUpdateReport(updateSummary(await updateInstalledPlugins()));
+      clearError("plugins:updates");
+      await load();
+    } catch (reason) {
+      reportError("plugins:updates", "Couldn't check the plugins for updates", reasonText(reason));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const anyInstalled = plugins?.some((plugin) => plugin.installed) ?? false;
   const categories = useMemo(() => pluginCategories(plugins ?? []), [plugins]);
   const shown = useMemo(() => filterPlugins(plugins ?? [], query, category), [plugins, query, category]);
 
@@ -85,7 +107,22 @@ export function PluginLibrary() {
             </option>
           ))}
         </select>
+        <button
+          type="button"
+          className="btn btn-sm"
+          disabled={busy !== null || !anyInstalled}
+          onClick={() => void checkForUpdates()}
+        >
+          {busy === UPDATING ? "Checking…" : "Check for updates"}
+        </button>
       </div>
+      {updateReport ? (
+        <div role="status" className="rounded-md border border-content/10 p-2 text-content/70">
+          {updateReport.map((line) => (
+            <div key={line}>{line}</div>
+          ))}
+        </div>
+      ) : null}
       {loadError ? (
         <div className="flex items-center gap-2 text-content/70">
           <span className="min-w-0 flex-1">Couldn't read the plugins: {loadError}</span>
@@ -142,14 +179,6 @@ export function PluginLibrary() {
                       onClick={() => void act(plugin, plugin.enabled ? "disable" : "enable")}
                     >
                       {plugin.enabled ? "Disable" : "Enable"}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      disabled={busy !== null}
-                      onClick={() => void act(plugin, "update")}
-                    >
-                      Update
                     </button>
                     <button
                       type="button"

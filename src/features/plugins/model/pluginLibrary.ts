@@ -22,7 +22,16 @@ export type OfficialPlugin = {
   enabled: boolean;
 };
 
-export type PluginAction = "install" | "uninstall" | "enable" | "disable" | "update";
+export type PluginAction = "install" | "uninstall" | "enable" | "disable";
+
+/** One installed plugin's result of the update check (`claude_plugins.rs` PluginUpdate). */
+export type PluginUpdate = {
+  name: string;
+  outcome: "updated" | "upToDate" | "failed";
+  oldVersion: string | null;
+  newVersion: string | null;
+  message: string;
+};
 
 export function listOfficialPlugins(): Promise<OfficialPlugin[]> {
   return invoke<OfficialPlugin[]>("claude_plugins_list");
@@ -30,6 +39,38 @@ export function listOfficialPlugins(): Promise<OfficialPlugin[]> {
 
 export function runPluginAction(name: string, action: PluginAction): Promise<void> {
   return invoke<void>("claude_plugin_action", { name, action });
+}
+
+/**
+ * Updates every installed official plugin that has a newer version; the rest
+ * are left as they are. Claude Code has no check that changes nothing, so this
+ * is the check.
+ */
+export function updateInstalledPlugins(): Promise<PluginUpdate[]> {
+  return invoke<PluginUpdate[]>("claude_plugins_update");
+}
+
+/** What the update check found, as sentences for the page. */
+export function updateSummary(results: readonly PluginUpdate[]): string[] {
+  const updated = results.filter((result) => result.outcome === "updated");
+  const current = results.filter((result) => result.outcome === "upToDate").length;
+  const failed = results.filter((result) => result.outcome === "failed");
+  const lines = updated.map(
+    (result) => `Updated ${result.name} (${result.oldVersion ?? "?"} → ${result.newVersion ?? "?"}).`,
+  );
+  if (current) {
+    lines.push(
+      updated.length || failed.length
+        ? `${current} already at the latest version.`
+        : current === 1
+          ? "The installed plugin is at the latest version."
+          : `All ${current} installed plugins are at the latest version.`,
+    );
+  }
+  lines.push(...failed.map((result) => `Couldn't update ${result.name}: ${result.message}`));
+  if (updated.length) lines.push("Start a new Claude session to use the updates.");
+  if (!lines.length) lines.push("No official plugins are installed.");
+  return lines;
 }
 
 /** The categories the plugins carry, sorted, for the filter. */

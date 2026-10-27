@@ -431,6 +431,7 @@ pub fn run() {
             notifications::open_notification_settings,
             claude_plugins::claude_plugins_list,
             claude_plugins::claude_plugin_action,
+            claude_plugins::claude_plugins_update,
             pets::pet_gallery,
             pets::pet_install,
             pets::pets_installed,
