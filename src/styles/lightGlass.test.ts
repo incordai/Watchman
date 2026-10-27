@@ -272,7 +272,7 @@ function surfaceAlpha(selector: string, theme: "dark" | "light", glass = true): 
   // A fresh body: happy-dom keeps a descendant's match results when only an
   // ancestor's class changes.
   const body = document.createElement("body");
-  body.innerHTML = `<div id="root"><div class="sidebar-glass"></div><div class="body-glass"></div><div class="popover-backdrop"></div><div data-composer-box></div></div>`;
+  body.innerHTML = `<div id="root"><div class="sidebar-glass"></div><div class="body-glass"></div><div class="popover-backdrop"></div><div data-composer-box></div><div class="btw-morph-frame"></div></div>`;
   html.replaceChild(body, document.body);
   return alpha(background(selector));
 }
@@ -313,11 +313,28 @@ describe("glass in the light theme", () => {
   // The owner, 2026-10-26: "make the input box a bit transparent". The light
   // theme painted it solid; the dark one blurred the see-through window into a
   // solid grey layer.
-  it("keeps the chat box see-through in both themes", () => {
-    expect(surfaceAlpha("[data-composer-box]", "light")).toBeLessThan(1);
+  // The owner, 2026-10-27: "the dark input box has transparency ... why keep
+  // both UIs different". The light theme repainted the box with the page
+  // colour at 72% (and its /btw outline solid), where dark keeps the box's own
+  // faint tint (`Composer.tsx`, bg-content/[0.04]). So no light-only rule may
+  // paint either: both themes draw the same box.
+  it("draws the chat box the same in both themes", () => {
     const composer = readFileSync(resolve(ROOT, "src/features/sessions/ui/Composer.tsx"), "utf8");
     const box = composer.slice(composer.indexOf("data-composer-box"), composer.indexOf("data-composer-box") + 600);
     expect(box).not.toContain("backdrop-blur");
+    expect(box).toContain("bg-content/[0.04]");
+    const lightOnly = rules.filter(
+      (rule) =>
+        rule.selectors.some(
+          (selector) =>
+            selector.includes("theme-light") &&
+            (selector.includes("[data-composer-box]") || selector.includes(".btw-morph-frame")),
+        ) && [...rule.declarations.keys()].some((property) => property.startsWith("background")),
+    );
+    expect(lightOnly.map((rule) => rule.selectors.join(", "))).toEqual([]);
+    const frame = surfaceAlpha(".btw-morph-frame", "dark");
+    expect(frame).toBeLessThan(1);
+    expect(surfaceAlpha(".btw-morph-frame", "light")).toBe(frame);
   });
 
   it("scopes no glass rule to the dark theme alone", () => {

@@ -1662,15 +1662,6 @@ html.is-resizing * {
   }
 }
 
-/* Mostly the page colour, a little of the window glass through it: the same
-   see-through box as the dark theme (the owner, 2026-10-26). */
-html.theme-light [data-composer-box] {
-  background: color-mix(in srgb, var(--color-background-base) 72%, transparent);
-  box-shadow:
-    0 6px 24px color-mix(in srgb, var(--color-content) 9%, transparent),
-    0 2px 6px color-mix(in srgb, var(--color-content) 6%, transparent);
-}
-
 /*
  * EVERY BUTTON'S LOOK. The owner asked for one glass style across the app and
  * no colour on a button, the accent only on its border while hovered. So a
@@ -3113,7 +3104,8 @@ header[data-tauri-drag-region] button {
 }
 
 /* The composer's outline, carried between the session composer's box and
-   the side composer's box while their contents cross-fade inside it. */
+   the side composer's box while their contents cross-fade inside it. The same
+   faint tint in both themes, as the box itself (`Composer.tsx`). */
 .btw-morph-frame {
   position: absolute;
   top: 0;
@@ -3125,13 +3117,6 @@ header[data-tauri-drag-region] button {
   border: 1px solid color-mix(in srgb, var(--color-content) 12%, transparent);
   border-radius: var(--radius-lg, 0.5rem);
   background: color-mix(in srgb, var(--color-content) 3%, transparent);
-}
-
-html.theme-light .btw-morph-frame {
-  background: var(--color-background-base);
-  box-shadow:
-    0 6px 24px color-mix(in srgb, var(--color-content) 9%, transparent),
-    0 2px 6px color-mix(in srgb, var(--color-content) 6%, transparent);
 }
 
 /*
