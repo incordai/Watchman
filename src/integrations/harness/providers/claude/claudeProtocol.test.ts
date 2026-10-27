@@ -137,6 +137,18 @@ describe("buildClaudeSpawnArgs", () => {
     expect(JSON.parse(settings).disableAllHooks).toBeUndefined();
   });
 
+  // The owner, 2026-10-27: commits made in Watchman carry the owner's name, not
+  // Claude's. A real `claude -p` commit added "Co-Authored-By: Claude" without
+  // this setting and nothing with it, the author being the repo's git user both
+  // times. Every launch carries it, and a caller's settings cannot drop it.
+  it("leaves Claude's credit lines out of every commit and pull request", () => {
+    for (const input of [{}, { isolated: true }, { settings: { fastMode: true } }]) {
+      const args = buildClaudeSpawnArgs(input);
+      const settings = JSON.parse(args[args.indexOf("--settings") + 1]);
+      expect(settings.attribution, JSON.stringify(input)).toEqual({ commit: "", pr: "" });
+    }
+  });
+
   it("only disables hooks for interactive sessions when asked", () => {
     const args = buildClaudeSpawnArgs({ settings: { disableAllHooks: true } });
     const settings = args[args.indexOf("--settings") + 1];

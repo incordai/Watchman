@@ -73,7 +73,19 @@ export type ClaudeCliSettings = {
   fastMode?: boolean;
   ultracode?: boolean;
   disableAllHooks?: boolean;
+  /** Claude Code's commit and pull request credit lines; "" leaves them out. */
+  attribution?: { commit: string; pr: string };
 };
+
+/**
+ * Commits and pull requests made in Watchman are the owner's: their own git
+ * identity, no "Co-Authored-By: Claude" trailer or "Generated with" line (the
+ * owner, 2026-10-27). Passed on every launch below, so it holds for each
+ * account's config folder (`harness.rs` apply_account_env), whatever that
+ * folder's own settings say. Only Claude's trailer turned up in the owner's
+ * repositories, so the other providers pass nothing.
+ */
+export const OWNER_ONLY_ATTRIBUTION = { commit: "", pr: "" } as const;
 
 export function asRecord(value: unknown): Record<string, unknown> | null {
   if (value && typeof value === "object" && !Array.isArray(value)) {
@@ -274,6 +286,7 @@ export function buildClaudeSpawnArgs(input: {
   // whatever the caller decided so `~/.claude` hooks keep working.
   const settings: ClaudeCliSettings = {
     ...input.settings,
+    attribution: { ...OWNER_ONLY_ATTRIBUTION },
     ...(input.isolated ? { disableAllHooks: true } : {}),
   };
   if (input.isolated) {
