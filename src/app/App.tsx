@@ -58,11 +58,7 @@ import {
 } from "./mobile/liveSessions";
 import { mergeStreamed, readStreamed, useReceiveStream, useStreamTurns, type StreamedTurn } from "./mobile/sessionStream";
 import type { ResumeLog } from "../features/sessions/model/agentWatch";
-import {
-  writeMemoryHandoff,
-  type MemoryHandoffWrite,
-} from "../features/sessions/model/memoryHandoff";
-import { appLog } from "../shared/appLog";
+import type { MemoryHandoffWrite } from "../features/sessions/model/memoryHandoff";
 import {
   modelChangeRunners,
   openSessionIds,
@@ -93,6 +89,7 @@ import { useSessionWorkingCopy } from "./hooks/useSessionWorkingCopy";
 import { useProjectActions } from "./hooks/useProjectActions";
 import { useTabClosing } from "./hooks/useTabClosing";
 import { useSessionOpening } from "./hooks/useSessionOpening";
+import { useHandoffAndCompact } from "./hooks/useHandoffAndCompact";
 import {
   useHistorySessionActions,
   type LinkedWorkItemPanelState,
@@ -210,12 +207,10 @@ import {
   type TerminalMetaPatch,
 } from "../features/terminal/model/terminalTab";
 import {
-  applyHarnessEvent,
   bindHarnessSession,
   transferHarnessSessionAccount,
   cancelHarnessTurn,
   canCompactHarnessContext,
-  compactHarnessContext,
   forgetHarnessSession,
   isLiveHarness,
   latestTurnNeedsHarnessLogin,
@@ -246,17 +241,12 @@ import { isWebClient } from "../platform/web/mode";
 import { unlessServing } from "../platform/tauri/serving";
 import { newWorkspaceSession } from "./model/newWorkspaceSession";
 import {
-  buildHandoffComposerCard,
   completeHandoff,
-  HANDOFF_TITLE,
   isPreparingHandoff,
   carryChatAcrossModelChange,
   planComposerSwitch,
   sessionChildHarnesses,
-  sessionThroughTurn,
-  shouldAskOutgoingAgent,
 } from "../features/sessions/model/handoff";
-import { requestOutgoingHandoff } from "../features/sessions/model/handoffTurn";
 import { createEditedResendCoordinator } from "../features/sessions/model/editLastTurn";
 import { notifyReviewChanged } from "../features/sessions/model/checkpoint";
 import {
@@ -337,20 +327,17 @@ import {
   DEFAULT_PROVIDER_ACCOUNT_ID,
   providerAccountExists,
   sameProviderAccountId,
-  selectedProviderAccountId,
   supportsProviderAccounts,
   type ProviderAccountProvider,
 } from "../features/providers/model/providerAccounts";
 import {
   HARNESS_LABEL,
-  HARNESS_TITLE,
   canReplaceSessionTitle,
   formatSessionTitle,
   sessionNeedsInput,
   newDefaultSession,
   newSession,
   removeSessionDraft,
-  sessionDisplayTitle,
   sessionDraftBlock,
   sessionWorkCwd,
   titleFromPrompt,
@@ -449,8 +436,6 @@ import {
   SECOND_OPINION_TITLE,
   buildSecondOpinionRequest,
   harnessForTurn,
-  turnEditedFiles,
-  turnUserRequest,
 } from "../features/sessions/model/secondOpinion";
 
 import { PaneTree } from "../features/workspace/ui/PaneTree";
@@ -504,7 +489,6 @@ import {
 } from "../features/sessions/data/sessionHistory";
 import {
   CONTINUE_PROMPT,
-  canAutoContinue,
   inFlightRefs,
   inFlightSnapshotKey,
   shouldWriteInFlightSnapshot,
@@ -4672,263 +4656,19 @@ function Workspace({
   const { onBtwSubmit, onBtwModelChange, onBtwDelete, onBtwStop, onBtwRetry } =
     useBtwThreads({ sessionsRef, setSessions, persistSession, btwRequestsRef });
 
-  const onHandoff = useCallback(
-    (sourceId: string, target: ModelTarget, turn: Block[]) => {
-      const source = sessionsRef.current.find(
-        (session) => session.id === sourceId,
-      );
-      if (!source || source.worktreeRemoved) return;
-      const { harness, model, modelSettings } = target;
-      const cwd = sessionWorkCwd(source);
-      const from = harnessForTurn(source.blocks, turn, source.harness);
-      const sliced = sessionThroughTurn(source, turn);
-      const userRequest = turnUserRequest(turn);
-      const files = turnEditedFiles(sliced.blocks, cwd);
-      const display = sessionDisplayTitle(source.title, source.harness);
-      const session = {
-        ...newSession(harness, source.cwd, model, source.runtimeMode),
-        worktreeCwd: source.worktreeCwd,
-        branch: source.branch,
-        modelSettings: mergeModelSettings(
-          resolveModel(harness, model),
-          modelSettings,
-        ),
-        title: formatSessionTitle(
-          harness,
-          display === "New session" ? HANDOFF_TITLE : display,
-        ),
-        handoffCard: buildHandoffComposerCard({
-          from,
-          to: harness,
-          userRequest,
-          files,
-        }),
-        // It continues the source's work from its memory: its topics and
-        // records (sessionMemory.ts inheritedMemoryLink).
-        memoryLink: inheritedMemoryLink(source),
-      };
-      // THE ONE HANDOFF (the owner, 2026-10-24: "ONE system"): the source's
-      // agent, idle and on the thread that did the work, writes its handoff
-      // into memory now, while its cache is warm; the new session's first
-      // turn awaits that write and reads the handoff from memory
-      // (`handoffWrites`, `submitSession`). No brief of Watchman's own.
-      if (
-        !source.busy &&
-        from === source.harness &&
-        isLiveHarness(source.harness) &&
-        shouldAskOutgoingAgent(source) &&
-        !isPreparingHandoff(source)
-      ) {
-        const gen = (turnGen.current.get(sourceId) ?? 0) + 1;
-        turnGen.current.set(sourceId, gen);
-        const setSourceBusy = (busy: boolean) => {
-          const next = sessionsRef.current.map((entry) =>
-            entry.id === sourceId ? { ...entry, busy } : entry,
-          );
-          sessionsRef.current = next;
-          syncDockBadge(next);
-          setSessions(next);
-        };
-        enqueueHarnessEvent(sourceId, {
-          type: "status",
-          text: `Saving a handoff to memory for ${HARNESS_TITLE[harness]}…`,
-        });
-        flushHarnessEvents();
-        setSourceBusy(true);
-        handoffWrites.current.set(
-          session.id,
-          writeMemoryHandoff({
-            cwd: source.cwd,
-            occasion: "session",
-            providerSessionId: source.providerSessionId,
-            ask: (prompt) =>
-              requestOutgoingHandoff({
-                harness: source.harness,
-                sessionId: sourceId,
-                cwd,
-                model: source.model,
-                modelSettings: source.modelSettings,
-                providerAccountId: supportsProviderAccounts(source.harness)
-                  ? (source.providerAccountId ??
-                    selectedProviderAccountId(source.harness, source.cwd))
-                  : undefined,
-                prompt,
-              }),
-            current: () => turnGen.current.get(sourceId) === gen,
-          }).then((written) => {
-            if (turnGen.current.get(sourceId) === gen) {
-              enqueueHarnessEvent(sourceId, {
-                type: "status",
-                text: written.saved
-                  ? "Handoff saved to memory."
-                  : `The handoff did not reach memory (${written.reason}).`,
-              });
-              flushHarnessEvents();
-              setSourceBusy(false);
-            }
-            return written;
-          }),
-        );
-      }
-      openSessionBeside(sourceId, session, source.cwd, true);
-    },
-    [enqueueHarnessEvent, flushHarnessEvents, openSessionBeside],
-  );
-
-  const autoContinueKey = sessions
-    .filter(
-      (session) => canAutoContinue(session) && isLiveHarness(session.harness),
-    )
-    .map((session) => session.id)
-    .join("\n");
-
-  useEffect(() => {
-    if (!autoContinueKey) return;
-    const ids = autoContinueKey.split("\n");
-    // Delay past React StrictMode's dev remount so Continue is not claimed
-    // against a discarded tree (sessionStorage also survives Vite reloads).
-    const timer = window.setTimeout(() => {
-      for (const id of ids) {
-        const session = sessionsRef.current.find((entry) => entry.id === id);
-        if (
-          !session ||
-          !canAutoContinue(session) ||
-          !isLiveHarness(session.harness)
-        ) {
-          continue;
-        }
-        onSubmit(id, CONTINUE_PROMPT);
-      }
-    }, 0);
-    return () => window.clearTimeout(timer);
-  }, [autoContinueKey, onSubmit]);
-
-  const onCompactContext = useCallback(
-    /**
-     * `handoffTried`: the caller already asked for the memory handoff and it
-     * did not land (`onClearAtExpiry`), so it is not asked twice.
-     */
-    (sessionId: string, options?: { handoffTried?: boolean }) => {
-      const current = sessionsRef.current.find(
-        (session) => session.id === sessionId,
-      );
-      if (!current || current.busy || current.worktreeRemoved) return false;
-      if (!canCompactHarnessContext(current.harness)) {
-        const unsupported = sessionsRef.current.map((session) =>
-          session.id === sessionId
-            ? applyHarnessEvent(session, {
-                type: "status",
-                text: `${HARNESS_TITLE[current.harness]} does not support manual context compaction.`,
-              })
-            : session,
-        );
-        sessionsRef.current = unsupported;
-        syncDockBadge(unsupported);
-        setSessions(unsupported);
-        return true;
-      }
-
-      const gen = (turnGen.current.get(sessionId) ?? 0) + 1;
-      turnGen.current.set(sessionId, gen);
-      const workCwd = sessionWorkCwd(current);
-      const started = sessionsRef.current.map((session) =>
-        session.id === sessionId
-          ? applyHarnessEvent(
-              { ...session, busy: true },
-              { type: "status", text: "Compacting context…" },
-            )
-          : session,
-      );
-      sessionsRef.current = started;
-      syncDockBadge(started);
-      setSessions(started);
-
-      const providerAccountId = supportsProviderAccounts(current.harness)
-        ? (current.providerAccountId ??
-          selectedProviderAccountId(current.harness, current.cwd))
-        : undefined;
-      void (async () => {
-        try {
-          // SAVE, THEN COMPACT (the owner, 2026-10-24: "ONE system"): the
-          // agent writes its handoff into memory first (`memoryHandoff.ts`
-          // writeMemoryHandoff), so the project's handoff is current whatever
-          // the compaction keeps. A compaction keeps the conversation, so a
-          // save that fails still compacts, and says so where the owner sees
-          // it.
-          if (
-            !options?.handoffTried &&
-            current.providerSessionId &&
-            isLiveHarness(current.harness)
-          ) {
-            const written = await writeMemoryHandoff({
-              cwd: current.cwd,
-              occasion: "compact",
-              providerSessionId: current.providerSessionId,
-              ask: (prompt) =>
-                requestOutgoingHandoff({
-                  harness: current.harness,
-                  sessionId,
-                  cwd: workCwd,
-                  model: current.model,
-                  modelSettings: current.modelSettings,
-                  providerAccountId,
-                  prompt,
-                }),
-              current: () => turnGen.current.get(sessionId) === gen,
-            });
-            if (turnGen.current.get(sessionId) !== gen) return;
-            enqueueHarnessEvent(sessionId, {
-              type: "status",
-              text: written.saved
-                ? "Handoff saved to memory · compacting context…"
-                : `The handoff did not reach memory (${written.reason}); compacting anyway, the conversation is kept.`,
-            });
-            flushHarnessEvents();
-          }
-          await compactHarnessContext({
-            harness: current.harness,
-            sessionId,
-            cwd: workCwd,
-            model: current.model,
-            modelSettings: current.modelSettings,
-            providerAccountId,
-            runtimeMode: current.runtimeMode,
-            onEvent: (event) => {
-              if (turnGen.current.get(sessionId) !== gen) return;
-              enqueueHarnessEvent(sessionId, event);
-            },
-          });
-          if (turnGen.current.get(sessionId) !== gen) return;
-          appLog("session.compacted", `session=${sessionId} model=${current.model} used_before=${current.context?.used ?? 0}`);
-          enqueueHarnessEvent(sessionId, {
-            type: "status",
-            text: "Compacted context",
-          });
-        } catch (error: unknown) {
-          if (turnGen.current.get(sessionId) !== gen) return;
-          appLog("session.compact_failed", `session=${sessionId} model=${current.model}: ${error instanceof Error ? error.message : String(error)}`);
-          enqueueHarnessEvent(sessionId, {
-            type: "session.error",
-            message:
-              error instanceof Error
-                ? error.message
-                : `${current.harness} could not compact this context`,
-          });
-        } finally {
-          if (turnGen.current.get(sessionId) !== gen) return;
-          flushHarnessEvents();
-          const finished = sessionsRef.current.map((session) =>
-            session.id === sessionId ? { ...session, busy: false } : session,
-          );
-          sessionsRef.current = finished;
-          syncDockBadge(finished);
-          setSessions(finished);
-        }
-      })();
-      return true;
-    },
-    [enqueueHarnessEvent, flushHarnessEvents],
-  );
+  // HANDOFF AND COMPACTION (`hooks/useHandoffAndCompact.ts`): a turn handed
+  // to another agent, a reloaded turn continued, and saving then compacting.
+  const { onHandoff, onCompactContext } = useHandoffAndCompact({
+    sessions,
+    sessionsRef,
+    setSessions,
+    turnGen,
+    handoffWrites,
+    enqueueHarnessEvent,
+    flushHarnessEvents,
+    openSessionBeside,
+    onSubmit,
+  });
   compactRef.current = onCompactContext;
 
   // THE CACHE GUARD (`hooks/useCacheGuard.ts`): before an idle session's
