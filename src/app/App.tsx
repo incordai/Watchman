@@ -69,7 +69,6 @@ import {
 import { appLog } from "../shared/appLog";
 import {
   confirmDiscardUnsaved,
-  currentWorkspace,
   modelChangeRunners,
   openSessionIds,
   setsEqual,
@@ -97,6 +96,7 @@ import { useOrchestrationHost } from "./hooks/useOrchestrationHost";
 import { useWorkspaceKeys } from "./hooks/useWorkspaceKeys";
 import { useBtwThreads } from "./hooks/useBtwThreads";
 import { useWorktreeRemoval } from "./hooks/useWorktreeRemoval";
+import { useSessionWorkingCopy } from "./hooks/useSessionWorkingCopy";
 import {
   useHistorySessionActions,
   type LinkedWorkItemPanelState,
@@ -120,11 +120,6 @@ import {
   useWorktreeFocus,
   worktreeFocus,
 } from "../features/source-control/model/worktreeFocus";
-import {
-  listWorktrees,
-  sessionInWorktree,
-  type Worktree,
-} from "../features/source-control/model/worktrees";
 import { UsageFooter } from "./shell/UsageFooter";
 import { usageProvidersFor } from "../features/providers/model/usageProviders";
 import { useProjectBranches } from "../features/source-control/hooks/useProjectBranches";
@@ -220,8 +215,6 @@ import {
 import {
   applyGroupedReorder,
   insertTabBesideActive,
-  removeTabFromGroup,
-  tabGroupProject,
 } from "../features/workspace/model/tabGroups";
 import { type WindowTransferPayload } from "./model/windowTransfer";
 import {
@@ -281,11 +274,7 @@ import {
 } from "../features/sessions/model/handoff";
 import { requestOutgoingHandoff } from "../features/sessions/model/handoffTurn";
 import { createEditedResendCoordinator } from "../features/sessions/model/editLastTurn";
-import {
-  flushSessionCheckpoint,
-  keepSessionChanges,
-  notifyReviewChanged,
-} from "../features/sessions/model/checkpoint";
+import { notifyReviewChanged } from "../features/sessions/model/checkpoint";
 import { notifyDirsChanged } from "../features/files/model/fileTree";
 import {
   nudgeWatchedFiles,
@@ -391,7 +380,6 @@ import {
   sessionNeedsInput,
   newDefaultSession,
   newSession,
-  retargetSessionToProject,
   removeSessionDraft,
   sessionDisplayTitle,
   sessionDraftBlock,
@@ -406,7 +394,6 @@ import {
   type RuntimeMode,
   type Session,
   type UsageLimit,
-  type WorkspaceMode,
 } from "../features/sessions/model/session";
 
 import {
@@ -4703,294 +4690,35 @@ function Workspace({
     [],
   );
 
-  const onCwdChange = useCallback(
-    (sessionId: string, cwd: string) => {
-      const normalized = normalizeProjectPath(cwd);
-      const current = sessionsRef.current.find((s) => s.id === sessionId);
-      const previous = current?.cwd;
-      // Threads stay bound to their project. Switching from the composer opens a
-      // new tab instead of retargeting the conversation.
-      if (
-        current &&
-        previous &&
-        looksLikeProject(previous) &&
-        !sameProjectPath(previous, normalized) &&
-        !isBlankSession(current)
-      ) {
-        setProjectCwd(normalized);
-        setRecents(rememberProject(normalized));
-        const session = newSession(
-          current.harness,
-          normalized,
-          current.model,
-          current.runtimeMode,
-          current.modelSettings,
-        );
-        const tab = newTab(session.id);
-        setSessions((prev) => [...prev, session]);
-        appendTab(tab, normalized);
-        setActiveTabId(tab.id);
-        setComposerFocused(true);
-        return;
-      }
-      if (
-        previous &&
-        !sameProjectPath(previous, normalized) &&
-        previous !== "~"
-      ) {
-        void keepSessionChanges(sessionId, previous).catch(() => undefined);
-      }
-      setProjectCwd(normalized);
-      setRecents(rememberProject(normalized));
-      setSessions((prev) =>
-        prev.map((s) => {
-          if (s.id !== sessionId) return s;
-          // A blank session moving into a project adopts its provider defaults;
-          // a conversation keeps its own provider.
-          const base = isBlankSession(s)
-            ? retargetSessionToProject(s, normalized)
-            : s;
-          return {
-            ...base,
-            cwd: normalized,
-            branch: undefined,
-            worktreeCwd: undefined,
-            worktreeRemoved: undefined,
-            workspaceMode: undefined,
-            worktreeBase: undefined,
-          };
-        }),
-      );
-      // The session's project just moved in place; a group only holds tabs that
-      // share one project, so drop this tab out if it no longer matches.
-      setTabs((prev) => {
-        const tab = prev.find((t) => leafIds(t.layout).includes(sessionId));
-        // The tab's visible project follows its focused pane; a background
-        // pane changing project doesn't change what the group check should see.
-        if (!tab?.groupId || tab.focusedId !== sessionId) return prev;
-        const newProject = projectName(normalized);
-        const othersProject = tabGroupProject(
-          prev.filter((t) => t.id !== tab.id),
-          tab.groupId,
-          projectOfTab,
-        );
-        if (othersProject && newProject && othersProject !== newProject) {
-          return removeTabFromGroup(prev, tab.id);
-        }
-        return prev;
-      });
-      notifyReviewChanged(sessionId);
-    },
-    [appendTab, projectOfTab],
-  );
-
-  const onBranchChange = useCallback(
-    (sessionId: string) => {
-      notifyGitChanged();
-      const current = sessionsRef.current.find((s) => s.id === sessionId);
-      if (!current) return;
-      void forgetHarnessSession(current.harness, sessionId);
-      const next = {
-        ...current,
-        branch: undefined,
-        providerSessionId: undefined,
-        context: undefined,
-      };
-      sessionsRef.current = sessionsRef.current.map((s) =>
-        s.id === sessionId ? next : s,
-      );
-      setSessions((prev) => prev.map((s) => (s.id === sessionId ? next : s)));
-      persistSession(next);
-      notifyReviewChanged(sessionId);
-    },
-    [persistSession],
-  );
-
-  const onWorkspaceModeChange = useCallback(
-    (sessionId: string, mode: WorkspaceMode, base?: string) => {
-      if (mode === "worktree") currentCheckoutChosen.current.delete(sessionId);
-      else currentCheckoutChosen.current.add(sessionId);
-      setSessions((prev) =>
-        prev.map((session) => {
-          if (
-            session.id !== sessionId ||
-            (!isBlankSession(session) &&
-              !(session.workspaceMode && !session.worktreeCwd && !session.busy))
-          ) {
-            return session;
-          }
-          return mode === "worktree"
-            ? base || session.worktreeBase
-              ? {
-                  ...session,
-                  workspaceMode: "worktree",
-                  worktreeBase: base || session.worktreeBase,
-                }
-              : session
-            : {
-                ...session,
-                workspaceMode: undefined,
-                worktreeBase: undefined,
-              };
-        }),
-      );
-    },
-    [],
-  );
-
-  const onWorktreeBaseChange = useCallback(
-    (sessionId: string, base: string) => {
-      setSessions((prev) =>
-        prev.map((session) =>
-          session.id === sessionId &&
-          (isBlankSession(session) ||
-            (!!session.workspaceMode &&
-              !session.worktreeCwd &&
-              !session.busy)) &&
-          session.workspaceMode === "worktree"
-            ? { ...session, worktreeBase: base }
-            : session,
-        ),
-      );
-    },
-    [],
-  );
-
-  const onWorktreeChange = useCallback(
-    async (
-      sessionId: string,
-      tree: Worktree,
-      fromComposer = false,
-      isCurrent: () => boolean = () => true,
-    ) => {
-      if (!isCurrent()) return;
-      const current = sessionsRef.current.find((s) => s.id === sessionId);
-      if (
-        !current ||
-        current.busy ||
-        removingSessionIds.current.has(sessionId) ||
-        switchingWorktrees.current.has(sessionId)
-      ) {
-        throw new Error(
-          "Wait for this session to finish before changing working copies.",
-        );
-      }
-      if (
-        !current.worktreeRemoved &&
-        pathKey(sessionWorkCwd(current)) === pathKey(tree.path)
-      )
-        return;
-      if (
-        [...removingWorktreePaths.current].some((path) =>
-          isEqualOrInside(tree.path, path),
-        )
-      ) {
-        throw new Error(
-          "This worktree is being deleted. Select another working copy.",
-        );
-      }
-      if (!current.worktreeRemoved && current.queuedMessages?.length) {
-        throw new Error(
-          "Clear queued messages before changing working copies.",
-        );
-      }
-      const run = orchestrator.forSession(sessionId);
-      if (run && ["active", "paused"].includes(run.status)) {
-        throw new Error(
-          "Stop this orchestration run before changing working copies.",
-        );
-      }
-      switchingWorktrees.current.set(sessionId, tree.path);
-      pendingPersist.current.delete(sessionId);
-      try {
-        const listed = await listWorktrees(current.cwd);
-        if (!isCurrent()) return;
-        const target = listed.worktrees.find(
-          (entry) =>
-            pathKey(entry.path) === pathKey(tree.path) && !entry.missing,
-        );
-        if (!target) {
-          throw new Error(
-            "This worktree is no longer available. Refresh the picker.",
-          );
-        }
-        const source = sessionsRef.current.find((s) => s.id === sessionId);
-        if (
-          !source ||
-          source.busy ||
-          source.cwd !== current.cwd ||
-          sessionWorkCwd(source) !== sessionWorkCwd(current)
-        ) {
-          throw new Error(
-            "The session changed. Try selecting the working copy again.",
-          );
-        }
-        const selected = sessionInWorktree(source, target);
-        if (selected.id !== sessionId) {
-          // Leave the original conversation, checkpoints, and live provider
-          // context attached to the files they describe.
-          const tab = newTab(selected.id);
-          if (fromComposer)
-            workspacePins.current.set(
-              selected.id,
-              currentWorkspace(source.cwd),
-            );
-          sessionsRef.current = [...sessionsRef.current, selected];
-          setSessions(sessionsRef.current);
-          appendTab(tab, selected.cwd);
-          setActiveTabId(tab.id);
-          setComposerFocused(true);
-          return;
-        }
-        await flushSessionCheckpoint(sessionId);
-        if (!isCurrent()) return;
-        for (const harness of sessionChildHarnesses(source)) {
-          await forgetHarnessSession(harness, sessionId);
-          if (!isCurrent()) return;
-        }
-        const latest = sessionsRef.current.find((s) => s.id === sessionId);
-        if (
-          !latest ||
-          (!latest.worktreeRemoved && !isBlankSession(latest)) ||
-          latest.cwd !== current.cwd ||
-          sessionWorkCwd(latest) !== sessionWorkCwd(current)
-        ) {
-          throw new Error(
-            "The session changed. Try selecting the working copy again.",
-          );
-        }
-        const next = sessionInWorktree(latest, target);
-        if (fromComposer)
-          workspacePins.current.set(
-            sessionId,
-            currentWorkspace(latest.cwd),
-          );
-        else workspacePins.current.delete(sessionId);
-        if (latest.worktreeRemoved)
-          await keepSessionChanges(sessionId, target.path);
-        pendingPersist.current.delete(sessionId);
-        if (shouldPersistSession(next)) await upsertSession(next);
-        if (!isCurrent()) return;
-        invalidateLoadedSession(sessionId);
-        sessionsRef.current = sessionsRef.current.map((s) =>
-          s.id === sessionId ? next : s,
-        );
-        setSessions(sessionsRef.current);
-        notifyGitChanged();
-        notifyReviewChanged(sessionId);
-        void refreshHistory(next.cwd);
-      } finally {
-        switchingWorktrees.current.delete(sessionId);
-      }
-    },
-    [appendTab, invalidateLoadedSession, refreshHistory],
-  );
-
-  const onComposerWorktreeChange = useCallback(
-    (sessionId: string, tree: Worktree) =>
-      onWorktreeChange(sessionId, tree, true),
-    [onWorktreeChange],
-  );
+  // A SESSION'S WORKING COPY (`hooks/useSessionWorkingCopy.ts`): its
+  // project, branch, worktree mode and base, and switching its worktree.
+  const {
+    onCwdChange,
+    onBranchChange,
+    onWorkspaceModeChange,
+    onWorktreeBaseChange,
+    onWorktreeChange,
+    onComposerWorktreeChange,
+  } = useSessionWorkingCopy({
+    sessionsRef,
+    setSessions,
+    persistSession,
+    invalidateLoadedSession,
+    setProjectCwd,
+    setRecents,
+    refreshHistory,
+    setTabs,
+    appendTab,
+    setActiveTabId,
+    setComposerFocused,
+    projectOfTab,
+    currentCheckoutChosen,
+    removingSessionIds,
+    removingWorktreePaths,
+    switchingWorktrees,
+    pendingPersist,
+    workspacePins,
+  });
 
   const onSelectWorkspace = useCallback(
     (focus?: WorktreeFocus) => {
