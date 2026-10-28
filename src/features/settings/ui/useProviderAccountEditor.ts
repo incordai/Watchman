@@ -62,13 +62,7 @@ export function useProviderAccountEditor() {
       await saveAccountEditor(editor, withApiKey);
       setEditor(null);
     } catch (caught) {
-      setError(
-        caught instanceof Error
-          ? caught.message
-          : typeof caught === "string" && caught
-            ? caught
-            : "Could not save this account",
-      );
+      setError(saveErrorMessage(caught));
     } finally {
       setWorking(null);
     }
@@ -123,6 +117,14 @@ export function useProviderAccountEditor() {
     removeAccount,
     editorHandlers,
   };
+}
+
+/** A failed add or rename as the card shows it; sign-in can fail with a bare string. */
+function saveErrorMessage(caught: unknown): string {
+  if (caught instanceof Error) return caught.message;
+  return typeof caught === "string" && caught
+    ? caught
+    : "Could not save this account";
 }
 
 function confirmRemoveAccount(account: ProviderAccount): Promise<boolean> {

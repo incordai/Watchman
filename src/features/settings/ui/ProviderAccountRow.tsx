@@ -67,30 +67,14 @@ export function ProviderAccountRow({
             </span>
           ) : null}
         </div>
-        {apiKey ? (
-          <div
-            className={`mt-0.5 truncate text-[10px] ${keyMissing ? "text-red-400" : "text-content/30"}`}
-            title={API_KEY_BILLING_NOTE}
-          >
-            {keyMissing
-              ? "Saved key not found. Remove this account and add it again."
-              : API_KEY_BILLING_NOTE}
-          </div>
-        ) : (
-          <div className="mt-0.5 flex min-w-0 items-center gap-2.5 text-[10px]">
-            <AccountStatusLabel
-              status={accountStatus(limits, now)}
-              className="shrink-0"
-            />
-            <ProviderAccountSubtitle
-              identity={identity}
-              fallback={
-                account.isDefault ? "Provider CLI profile" : "Isolated profile"
-              }
-              className="truncate text-content/30"
-            />
-          </div>
-        )}
+        <AccountRowDetail
+          account={account}
+          apiKey={apiKey}
+          keyMissing={keyMissing}
+          identity={identity}
+          limits={limits}
+          now={now}
+        />
       </div>
       <AccountUsageMeters limits={limits} now={now} />
       <div className="flex w-24 shrink-0 items-center justify-end gap-1">
@@ -126,6 +110,48 @@ export function ProviderAccountRow({
           </button>
         ) : null}
       </div>
+    </div>
+  );
+}
+
+/** Under the account's name: the key's billing note (or that it is gone), else its status and who it is. */
+function AccountRowDetail({
+  account,
+  apiKey,
+  keyMissing,
+  identity,
+  limits,
+  now,
+}: {
+  account: ProviderAccount;
+  apiKey: boolean;
+  keyMissing: boolean;
+  identity: ProviderAccountIdentity | null | undefined;
+  limits: ProviderRateLimits | undefined;
+  now: number;
+}) {
+  return apiKey ? (
+    <div
+      className={`mt-0.5 truncate text-[10px] ${keyMissing ? "text-red-400" : "text-content/30"}`}
+      title={API_KEY_BILLING_NOTE}
+    >
+      {keyMissing
+        ? "Saved key not found. Remove this account and add it again."
+        : API_KEY_BILLING_NOTE}
+    </div>
+  ) : (
+    <div className="mt-0.5 flex min-w-0 items-center gap-2.5 text-[10px]">
+      <AccountStatusLabel
+        status={accountStatus(limits, now)}
+        className="shrink-0"
+      />
+      <ProviderAccountSubtitle
+        identity={identity}
+        fallback={
+          account.isDefault ? "Provider CLI profile" : "Isolated profile"
+        }
+        className="truncate text-content/30"
+      />
     </div>
   );
 }
