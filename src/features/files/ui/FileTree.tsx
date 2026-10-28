@@ -6,6 +6,7 @@ import {
   FoldVertical,
   Search,
 } from "../../../shared/ui/icons";
+import { itemsThatWorkHere, worksHere } from "../../../platform/web/surface";
 import {
   createContext,
   memo,
@@ -903,12 +904,16 @@ export const FileTree = memo(function FileTree({
             e.stopPropagation();
           }}
         >
-          <HeaderIcon label="New File" onClick={() => startCreate(false)}>
-            <FilePlus className="size-3.5" strokeWidth={1.75} />
-          </HeaderIcon>
-          <HeaderIcon label="New Folder" onClick={() => startCreate(true)}>
-            <FolderPlus className="size-3.5" strokeWidth={1.75} />
-          </HeaderIcon>
+          {worksHere("files:new-file") ? (
+            <HeaderIcon label="New File" onClick={() => startCreate(false)}>
+              <FilePlus className="size-3.5" strokeWidth={1.75} />
+            </HeaderIcon>
+          ) : null}
+          {worksHere("files:new-folder") ? (
+            <HeaderIcon label="New Folder" onClick={() => startCreate(true)}>
+              <FolderPlus className="size-3.5" strokeWidth={1.75} />
+            </HeaderIcon>
+          ) : null}
           <HeaderIcon
             label="Collapse All"
             onClick={() => {
@@ -991,7 +996,7 @@ export const FileTree = memo(function FileTree({
         <ExplorerMenu
           x={menu.x}
           y={menu.y}
-          items={explorerItems(menu.target, clip, !!onOpenTerminal)}
+          items={itemsThatWorkHere("files", explorerItems(menu.target, clip, !!onOpenTerminal))}
           onPick={(id) => {
             const target = menu.target;
             setMenu(null);

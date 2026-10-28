@@ -14,7 +14,7 @@ import {
   shortcutTokens,
 } from "../../quick-composer/model/quickComposerShortcut";
 import { readFlag, writeFlag } from "./storageFlags";
-import { isWebClient } from "../../../platform/web/mode";
+import { appSurface, type AppSurface } from "../../../platform/web/surface";
 
 const SECTION_KEY = "watchman.settingsSection";
 
@@ -28,12 +28,13 @@ const SECTION_KEY = "watchman.settingsSection";
  * the rows of a shown section that are not are listed in
  * `PHONE_HIDDEN_SETTINGS`; `settingsControls.tsx` `Group` and `Row`, the
  * Settings menu and search all read them through `isSettingShown` and
- * `isSettingsSectionShown`.
+ * `isSettingsSectionShown`. The app's other entry points follow the same rule
+ * through `platform/web/surface.ts` PHONE_ENTRIES.
  */
-export type SettingsSurface = "desktop" | "phone";
+export type SettingsSurface = AppSurface;
 
 export function settingsSurface(): SettingsSurface {
-  return isWebClient() ? "phone" : "desktop";
+  return appSurface();
 }
 
 export type SettingsSectionId =

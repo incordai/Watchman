@@ -19,6 +19,7 @@ import {
   Zap,
 } from "../../shared/ui/icons";
 import { setNoticeTray } from "./noticeLayer";
+import { worksHere, type PhoneEntryId } from "../../platform/web/surface";
 import "./phone.css";
 
 /**
@@ -67,6 +68,8 @@ export type PhoneSurface =
   | "settings";
 
 type Item = {
+  /** Its line in `platform/web/surface.ts` PHONE_ENTRIES: shown only where it works. */
+  entry: PhoneEntryId;
   label: string;
   icon: ComponentType<{ className?: string }>;
   on: boolean;
@@ -112,16 +115,16 @@ export function PhoneFooter(props: Props) {
   const [open, setOpen] = useState<string | null>(null);
   const { active } = props;
 
-  const groups: Group[] = [
+  const everyGroup: Group[] = [
     {
       id: "agents",
       label: "Agents",
       icon: Bot,
       items: [
-        { label: "Sessions", icon: MessageSquare, on: active === "workspace", run: props.onShowSessions },
-        { label: "New session", icon: Plus, on: false, run: props.onNewSession },
-        { label: "Chat", icon: Sparkles, on: active === "chat", run: props.onOpenChat },
-        { label: "Projects", icon: Folder, on: false, run: props.onShowProjects },
+        { entry: "footer:sessions", label: "Sessions", icon: MessageSquare, on: active === "workspace", run: props.onShowSessions },
+        { entry: "footer:new-session", label: "New session", icon: Plus, on: false, run: props.onNewSession },
+        { entry: "footer:chat", label: "Chat", icon: Sparkles, on: active === "chat", run: props.onOpenChat },
+        { entry: "footer:projects", label: "Projects", icon: Folder, on: false, run: props.onShowProjects },
       ],
     },
     {
@@ -129,18 +132,18 @@ export function PhoneFooter(props: Props) {
       label: "Work",
       icon: Inbox,
       items: [
-        { label: "Inbox", icon: Inbox, on: active === "inbox", badge: props.inboxUnseen, run: props.onOpenInbox },
-        { label: "Automations", icon: Zap, on: active === "automations", run: props.onOpenAutomations },
+        { entry: "footer:inbox", label: "Inbox", icon: Inbox, on: active === "inbox", badge: props.inboxUnseen, run: props.onOpenInbox },
+        { entry: "footer:automations", label: "Automations", icon: Zap, on: active === "automations", run: props.onOpenAutomations },
       ],
     },
     {
       id: "code",
       label: "Code",
-      icon: Terminal,
+      icon: FolderTree,
       items: [
-        { label: "Explorer", icon: FolderTree, on: false, run: props.onShowFiles },
-        { label: "Changes", icon: GitBranch, on: false, run: props.onShowChanges },
-        { label: "Terminal", icon: Terminal, on: false, run: props.onToggleTerminal },
+        { entry: "footer:explorer", label: "Explorer", icon: FolderTree, on: false, run: props.onShowFiles },
+        { entry: "footer:changes", label: "Changes", icon: GitBranch, on: false, run: props.onShowChanges },
+        { entry: "footer:terminal", label: "Terminal", icon: Terminal, on: false, run: props.onToggleTerminal },
       ],
     },
     {
@@ -148,11 +151,11 @@ export function PhoneFooter(props: Props) {
       label: "Memory",
       icon: Brain,
       items: [
-        { label: "Memory", icon: Brain, on: active === "memory", run: props.onOpenMemory },
+        { entry: "footer:memory", label: "Memory", icon: Brain, on: active === "memory", run: props.onOpenMemory },
         ...(props.notesEnabled
-          ? [{ label: "Notes", icon: StickyNote, on: active === "notes", run: props.onOpenNotes }]
+          ? [{ entry: "footer:notes", label: "Notes", icon: StickyNote, on: active === "notes", run: props.onOpenNotes } satisfies Item]
           : []),
-        { label: "Network", icon: Globe, on: active === "network", run: props.onOpenNetwork },
+        { entry: "footer:network", label: "Network", icon: Globe, on: active === "network", run: props.onOpenNetwork },
       ],
     },
     {
@@ -160,11 +163,15 @@ export function PhoneFooter(props: Props) {
       label: "More",
       icon: MoreHorizontal,
       items: [
-        { label: "Search", icon: Search, on: active === "search", run: props.onOpenSearch },
-        { label: "Settings", icon: Settings, on: active === "settings", run: props.onOpenSettings },
+        { entry: "footer:search", label: "Search", icon: Search, on: active === "search", run: props.onOpenSearch },
+        { entry: "footer:settings", label: "Settings", icon: Settings, on: active === "settings", run: props.onOpenSettings },
       ],
     },
   ];
+  // Only what works where it is drawn (`platform/web/surface.ts` PHONE_ENTRIES).
+  const groups = everyGroup
+    .map((group) => ({ ...group, items: group.items.filter((item) => worksHere(item.entry)) }))
+    .filter((group) => group.items.length > 0);
 
   const current = groups.find((group) => group.items.some((item) => item.on))?.id ?? "agents";
   const shown = groups.find((group) => group.id === open) ?? null;

@@ -1,4 +1,5 @@
 import { GitCompare, GripVertical, Terminal, X } from "../../../shared/ui/icons";
+import { itemsThatWorkHere } from "../../../platform/web/surface";
 import type { PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { copyText } from "../../../platform/tauri/clipboard";
@@ -443,7 +444,7 @@ export function SurfaceTabs({
         <ExplorerMenu
           x={menu.x}
           y={menu.y}
-          items={surfaceTabMenuItems(menuFile, files.length > 1)}
+          items={itemsThatWorkHere("file-menu", surfaceTabMenuItems(menuFile, files.length > 1))}
           ariaLabel="File tab actions"
           onPick={onMenuPick}
           onClose={() => setMenu(null)}

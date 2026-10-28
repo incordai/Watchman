@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { worksHere } from "../../../platform/web/surface";
 import {
   orchestrationByEngine,
   setOrchestrationByEngine,
@@ -413,14 +414,19 @@ export function SettingsView({
           {section === "appearance" ? (
             <button
               type="button"
+              aria-label="Restore defaults"
+              title="Restore defaults"
               onClick={appearance.restoreDefaults}
               className="flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-[12px] text-content/50 hover:bg-content/10 hover:text-content"
             >
               <RotateCcw className="size-3.5" strokeWidth={1.75} />
-              Restore defaults
+              {/* A phone-width bar keeps the icon only, so the title has the room. */}
+              <span className="max-sm:hidden">Restore defaults</span>
             </button>
           ) : null}
-          <SettingsSearch onReveal={onReveal} />
+          {/* The phone's bar is too narrow for search beside the title
+              (`platform/web/surface.ts` settings:search). */}
+          {worksHere("settings:search") ? <SettingsSearch onReveal={onReveal} /> : null}
         </div>
         {IS_MAC ? null : <WindowControls />}
       </div>

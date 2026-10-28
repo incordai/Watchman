@@ -172,6 +172,7 @@ import { GlobalTooltip } from "../shared/ui/GlobalTooltip";
 import { WebUnsupportedNotice } from "./web/WebUnsupportedNotice";
 import { PhoneSetup } from "./web/PhoneSetup";
 import { isWebClient } from "../platform/web/mode";
+import { whereItWorks } from "../platform/web/surface";
 import { unlessServing } from "../platform/tauri/serving";
 import { newWorkspaceSession } from "./model/newWorkspaceSession";
 import { createEditedResendCoordinator } from "../features/sessions/model/editLastTurn";
@@ -682,6 +683,8 @@ function Workspace({
   const [filePickerOpen, setFilePickerOpen] = useState(false);
   const [browserDialogOpen, setBrowserDialogOpen] = useState(false);
   const [terminalAgentDialogOpen, setTerminalAgentDialogOpen] = useState(false);
+  const openBrowserDialog = useCallback(() => setBrowserDialogOpen(true), []);
+  const openTerminalAgentDialog = useCallback(() => setTerminalAgentDialogOpen(true), []);
   const [filePickerInitialQuery, setFilePickerInitialQuery] = useState("");
   const [filePickerResetToken, setFilePickerResetToken] = useState(0);
   const [dirtyFiles, setDirtyFiles] = useState<Set<string>>(
@@ -3249,13 +3252,13 @@ function Workspace({
       onToggleSessionSidebar={onToggleSessionSidebar}
       onSelect={activateTab}
       onNew={onNew}
-      onNewTerminal={onNewTerminal}
+      onNewTerminal={whereItWorks("workspace:new-terminal", onNewTerminal)}
       onOpenSettings={onOpenSettings}
       onOpenInbox={onOpenInbox}
       onOpenNotes={notesEnabled ? onOpenNotes : undefined}
       notesActive={notesViewOpen}
-      onOpenBrowser={() => setBrowserDialogOpen(true)}
-      onNewAgentTerminal={() => setTerminalAgentDialogOpen(true)}
+      onOpenBrowser={whereItWorks("workspace:browser", openBrowserDialog)}
+      onNewAgentTerminal={whereItWorks("workspace:agent-terminal", openTerminalAgentDialog)}
       onClose={onCloseTitleTab}
       onCloseMany={onCloseTabs}
       onCloseAll={onCloseEveryTab}
@@ -3306,7 +3309,7 @@ function Workspace({
               onTabChange={setSidebarTab}
               filesSearchOpen={filesSearchOpen}
               onFilesSearchOpenChange={setFilesSearchOpen}
-              onOpenFilesSearch={onFindInProject}
+              onOpenFilesSearch={whereItWorks("files:find-in-project", onFindInProject)}
               searchFocusToken={searchFocusToken}
               sessions={sidebarHistory}
               busySessionIds={busySessionIds}
@@ -3330,7 +3333,7 @@ function Workspace({
               onDeleteSession={onDeleteHistorySession}
               onDeleteSessions={onDeleteHistorySessions}
               onOpenFile={onOpenFile}
-              onOpenTerminal={onOpenTerminal}
+              onOpenTerminal={whereItWorks("files:open-terminal", onOpenTerminal)}
               onFileMoved={onFileMoved}
               onFileDeleted={onFileDeleted}
               canGoBack={
@@ -3376,8 +3379,8 @@ function Workspace({
               openSessions={openProjectSessions}
               linkedSessions={sessions}
               onEngineSessions={onEngineSessions}
-              onNewTerminal={onNewTerminal}
-              onSearch={onOpenSearch}
+              onNewTerminal={whereItWorks("workspace:new-terminal", onNewTerminal)}
+              onSearch={whereItWorks("footer:search", onOpenSearch)}
               onOpenInbox={onOpenInbox}
               onOpenInboxItem={onOpenLinkedWorkItem}
               onOpenNotes={notesEnabled ? onOpenNotes : undefined}
@@ -3385,8 +3388,8 @@ function Workspace({
               onOpenMemory={onOpenMemory}
               onOpenNetwork={onOpenNetwork}
               onOpenChat={onOpenChat}
-              onOpenBrowser={() => setBrowserDialogOpen(true)}
-              onNewAgentTerminal={() => setTerminalAgentDialogOpen(true)}
+              onOpenBrowser={whereItWorks("workspace:browser", openBrowserDialog)}
+              onNewAgentTerminal={whereItWorks("workspace:agent-terminal", openTerminalAgentDialog)}
               onGoToFile={onGoToFile}
               searchActive={searchViewOpen}
               inboxActive={inboxViewOpen}
@@ -3835,8 +3838,8 @@ function Workspace({
               onOpenFile={onOpenFile}
               onRunAction={(id) => {
                 if (id === "reload") actions.current.onReload();
-                else if (id === "open_browser") setBrowserDialogOpen(true);
-                else if (id === "new_agent_terminal") setTerminalAgentDialogOpen(true);
+                else if (id === "open_browser") openBrowserDialog();
+                else if (id === "new_agent_terminal") openTerminalAgentDialog();
               }}
               onClose={() => setFilePickerOpen(false)}
             />

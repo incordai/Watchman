@@ -14,9 +14,10 @@ import {
   Prec,
   StateField,
   Transaction,
-  type EditorState,
+  EditorState,
   type Text,
 } from "@codemirror/state";
+import { worksHere } from "../../../platform/web/surface";
 import {
   Decoration,
   type DecorationSet,
@@ -780,6 +781,8 @@ function CodeMirrorEditor({
       parent: host,
       extensions: [
         minimalSetup,
+        // Read-only where saving cannot reach the disk (`platform/web/surface.ts` files:edit).
+        worksHere("files:edit") ? [] : [EditorState.readOnly.of(true), EditorView.editable.of(false)],
         showDiff ? editorGitConfig.of(editorGit(gitOptions)) : [],
         lineNumbers(),
         foldGutter(),
