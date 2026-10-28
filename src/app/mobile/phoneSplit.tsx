@@ -1,4 +1,5 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useContext, useEffect, useState, useSyncExternalStore } from "react";
+import { PageShownContext } from "../shell/KeptOpen";
 import { isPhoneMode, isTabletMode } from "./phoneLayout";
 
 /**
@@ -19,11 +20,15 @@ export function usePhoneSplit(startOpen = false) {
   const [open, setOpen] = useState(startOpen);
   const showDetail = () => setOpen(false);
 
-  // The top bar's menu button opens this page's list while it is mounted.
+  // The top bar's menu button opens this page's list while it is SHOWING. A
+  // page kept open (`shell/KeptOpen.tsx`) stays mounted while hidden; tied to
+  // mounting, the chat never took the button back after Notes had held and
+  // released it, and the phone's chat lost its menu button (2026-10-28).
+  const shown = useContext(PageShownContext);
   useEffect(() => {
-    if (!phone) return;
+    if (!phone || !shown) return;
     return registerListOpener(() => setOpen(true));
-  }, [phone]);
+  }, [phone, shown]);
 
   return {
     /** Puts the list away: an item was picked, or a new one started. */

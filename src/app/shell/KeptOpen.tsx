@@ -1,4 +1,12 @@
-import { useState, type ReactNode } from "react";
+import { createContext, useState, type ReactNode } from "react";
+
+/**
+ * Whether the page around this tree is the one showing. A page kept open
+ * (`KeptOpen`) is hidden, not unmounted, so what it registers for "the page
+ * showing" — the phone's list opener (`mobile/phoneSplit.tsx`) — must follow
+ * this rather than mounting. Everything else is always showing.
+ */
+export const PageShownContext = createContext(true);
 
 /**
  * A page that, once opened, stays mounted and is only hidden while another page
@@ -12,7 +20,7 @@ export function KeptOpen({ open, name, children }: { open: boolean; name: string
   if (!opened) return null;
   return (
     <div data-kept={name} className={open ? "contents" : "hidden"}>
-      {children}
+      <PageShownContext.Provider value={open}>{children}</PageShownContext.Provider>
     </div>
   );
 }
