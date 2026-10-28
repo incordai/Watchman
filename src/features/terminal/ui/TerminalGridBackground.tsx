@@ -554,6 +554,12 @@ export function TerminalGridBackground({ sessionId, detached, onGameShown }: Pro
     const active = document.activeElement;
     if (active instanceof HTMLElement) active.blur();
   }, [mode, syncHud]);
+  // Where the play button sits: the pointer over the band, else the middle.
+  const [aim, setAim] = useState<{ x: number; y: number } | null>(null);
+  const aimAt = useCallback((event: { clientX: number; clientY: number; currentTarget: Element }) => {
+    const box = event.currentTarget.getBoundingClientRect();
+    setAim({ x: event.clientX - box.left, y: event.clientY - box.top });
+  }, []);
   const takeControlRef = useRef(takeControl);
   takeControlRef.current = takeControl;
 
@@ -977,9 +983,22 @@ export function TerminalGridBackground({ sessionId, detached, onGameShown }: Pro
         <>
           {/* Shown on hover; a touch screen has no hover, so there it always shows,
               and so does the game window, which has nothing else to click. */}
+          {/* The play button is a magnet (the owner, 2026-10-28): it follows the
+              cursor, or jumps to a finger, so a click or tap anywhere on the
+              band plays. The slide dots below stay above it and clickable. */}
           <div
-            className={`pointer-events-none absolute inset-0 z-10 grid place-items-center transition-opacity duration-200 ${
-              isDetached ? "opacity-100" : "opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100"
+            data-play-area
+            onPointerMove={(event) => aimAt(event)}
+            onPointerDown={(event) => aimAt(event)}
+            onPointerLeave={() => setAim(null)}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={(event) => {
+              if (event.target === event.currentTarget) takeControl();
+            }}
+            className={`absolute inset-0 z-10 cursor-pointer transition-opacity duration-200 ${
+              isDetached
+                ? "pointer-events-auto opacity-100"
+                : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100"
             }`}
           >
             {/* Just a glass play button (the owner, 2026-10-28): no pet and no
@@ -991,7 +1010,8 @@ export function TerminalGridBackground({ sessionId, detached, onGameShown }: Pro
               title={`Play ${game.label}`}
               onMouseDown={(event) => event.preventDefault()}
               onClick={takeControl}
-              className={`${isDetached ? "pointer-events-auto" : "pointer-events-none"} grid size-14 cursor-pointer place-items-center rounded-full border border-white/25 bg-white/10 text-content/90 shadow-lg shadow-black/30 backdrop-blur-md transition-transform group-hover:pointer-events-auto [@media(hover:none)]:pointer-events-auto hover:scale-105 hover:border-white/40 hover:bg-white/15 hover:text-content`}
+              style={aim ? { left: aim.x, top: aim.y } : { left: "50%", top: "50%" }}
+              className="absolute grid size-14 -translate-x-1/2 -translate-y-1/2 cursor-pointer place-items-center rounded-full border border-white/25 bg-white/10 text-content/90 shadow-lg shadow-black/30 backdrop-blur-md transition-[left,top,transform] duration-100 ease-out hover:scale-105 hover:border-white/40 hover:bg-white/15 hover:text-content"
             >
               <Play className="ml-0.5 size-6" strokeWidth={1.75} fill="currentColor" />
             </button>

@@ -83,4 +83,22 @@ describe("the break strip's play button", () => {
     act(() => playButton().click());
     expect(host.querySelector("[data-game-bar]")?.textContent).toContain("score 0");
   });
+
+  // The owner, 2026-10-28: a magnet — it follows the cursor or jumps to the
+  // finger, so a click or tap anywhere on the band plays.
+  it("follows the pointer over the band and sits in the middle when there is none", () => {
+    const area = host.querySelector<HTMLElement>("[data-play-area]")!;
+    expect(playButton().style.left).toBe("50%");
+    vi.spyOn(area, "getBoundingClientRect").mockReturnValue({ left: 100, top: 40, width: 600, height: 192 } as DOMRect);
+    act(() => area.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 250, clientY: 90 })));
+    expect(playButton().style.left).toBe("150px");
+    expect(playButton().style.top).toBe("50px");
+    act(() => area.dispatchEvent(new MouseEvent("pointerout", { bubbles: true, relatedTarget: document.body })));
+    expect(playButton().style.left).toBe("50%");
+  });
+
+  it("plays from a click anywhere on the band, not only on the button", () => {
+    act(() => host.querySelector<HTMLElement>("[data-play-area]")!.click());
+    expect(host.querySelector("[data-game-bar]")?.textContent).toContain("score 0");
+  });
 });

@@ -25,6 +25,7 @@ import {
 } from "../arcade/codePuzzles";
 import type { KaiAnimation } from "../arcade/spritePet";
 import { FileTypeIcon } from "../../files/ui/FileTypeIcon";
+import { ArrowLeft } from "../../../shared/ui/icons";
 import { KaiSprite } from "./KaiSprite";
 import { usePetSize } from "./usePet";
 
@@ -321,9 +322,12 @@ export function CodePuzzle({
 
   return (
     <div className="absolute inset-0 flex flex-col overflow-y-auto px-6 py-3">
-      <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] tracking-[0.14em] text-content/50">
-        <span>solved {solved}</span>
-        <div className="flex flex-wrap justify-center gap-1">
+      {/* One line on every width (the owner, 2026-10-28): the count, the
+          language icons — sliding sideways where a phone is too narrow — and
+          Back as the ← icon the other games' bar uses (TerminalGridBackground). */}
+      <div className="flex items-center gap-2 font-mono text-[11px] tracking-[0.14em] text-content/50">
+        <span className="shrink-0">solved {solved}</span>
+        <div className="flex min-w-0 flex-1 justify-center gap-1 overflow-x-auto overscroll-x-contain [scrollbar-width:none]">
           {FILTERS.map((item) => {
             const on = item === filter;
             return (
@@ -334,7 +338,7 @@ export function CodePuzzle({
                 aria-label={item}
                 title={item}
                 onClick={() => pickFilter(item)}
-                className={`flex h-7 cursor-pointer items-center justify-center border px-2 ${
+                className={`flex h-7 shrink-0 cursor-pointer items-center justify-center border px-2 ${
                   on
                     ? "border-content/40 bg-content/10 text-content"
                     : "border-content/10 text-content/40 hover:border-content/25 hover:text-content/70"
@@ -348,10 +352,11 @@ export function CodePuzzle({
         <button
           type="button"
           onClick={onExit}
-          className="cursor-pointer border border-content/20 bg-background-base/70 px-2 py-1 text-content/70 hover:border-content/40 hover:text-content"
+          aria-label="Back to work"
+          title="Back to work"
+          className="flex size-7 shrink-0 cursor-pointer items-center justify-center border border-content/20 bg-background-base/70 text-content/70 hover:border-content/40 hover:text-content [@media(hover:none)]:size-9"
         >
-          <span className="text-content/35">[</span> back to work{" "}
-          <span className="text-content/35">]</span>
+          <ArrowLeft aria-hidden className="size-4" />
         </button>
       </div>
 

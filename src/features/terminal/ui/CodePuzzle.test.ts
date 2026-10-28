@@ -157,9 +157,18 @@ describe("Kai as the buddy", () => {
   });
 });
 
-it("goes back to work from its own button", () => {
+// The owner, 2026-10-28: Back is the ← icon the other games' bar uses, and the
+// count, the language icons and Back share one line instead of wrapping.
+it("goes back to work from its ← icon, on one line with the count and the languages", () => {
   const onExit = vi.fn();
   render(onExit);
-  act(() => pieceButton("[ back to work ]").click());
+  const back = host.querySelector<HTMLButtonElement>('button[aria-label="Back to work"]')!;
+  expect(back.textContent?.trim()).toBe("");
+  expect(back.querySelector("svg")).not.toBeNull();
+  const row = back.parentElement!;
+  expect(row.className).not.toContain("flex-wrap");
+  expect(row.textContent).toContain("solved 0");
+  expect(row.querySelector('button[aria-label="Python"]')).not.toBeNull();
+  act(() => back.click());
   expect(onExit).toHaveBeenCalledTimes(1);
 });
