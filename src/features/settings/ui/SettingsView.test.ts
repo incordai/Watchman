@@ -384,6 +384,82 @@ describe("settings pages", () => {
     expect(providerAccounts("codex")).toHaveLength(1);
   });
 
+  it("adds an API key account, and leaves nothing behind when the key is refused", async () => {
+    const typeInto = async (label: string, value: string) => {
+      const field = container.querySelector<HTMLInputElement>(
+        `[aria-label="${label}"]`,
+      )!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value",
+        )!.set!.call(field, value);
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+    const submit = () =>
+      container.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    let refuse = true;
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === "provider_account_key_set" && refuse) {
+        throw new Error("Key rejected");
+      }
+      return undefined;
+    });
+    await render("providers");
+
+    const addButtons = Array.from(
+      container.querySelectorAll<HTMLButtonElement>("button"),
+    ).filter((button) => button.textContent === "Add account");
+    expect(addButtons).toHaveLength(2);
+    await act(async () => addButtons[0]!.click());
+    expect(submit().textContent).toBe("Sign in and add");
+    expect(container.textContent).toContain(
+      "Signs in through Claude Code in your browser",
+    );
+    const methods = container.querySelector(
+      '[role="radiogroup"][aria-label="Claude Code sign-in method"]',
+    )!;
+    await act(async () =>
+      Array.from(methods.querySelectorAll<HTMLButtonElement>('[role="radio"]'))
+        .find((radio) => radio.textContent === "API key")!
+        .click(),
+    );
+    const key = container.querySelector<HTMLInputElement>(
+      '[aria-label="Claude Code API key"]',
+    )!;
+    expect(key.type).toBe("password");
+    expect(key.placeholder).toBe("Anthropic API key");
+    expect(submit().textContent).toBe("Add with key");
+    await typeInto("New Claude Code account", "Team");
+    expect(submit().disabled).toBe(true);
+    await typeInto("Claude Code API key", "sk-test");
+    expect(submit().disabled).toBe(false);
+
+    await act(async () => submit().click());
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+      "Key rejected",
+    );
+    expect(invoke).toHaveBeenCalledWith(
+      "provider_account_remove",
+      expect.objectContaining({ provider: "claude" }),
+    );
+    expect(providerAccounts("claude").map((account) => account.label)).not.toContain("Team");
+
+    refuse = false;
+    await act(async () => submit().click());
+    expect(invoke).toHaveBeenCalledWith(
+      "provider_account_key_set",
+      expect.objectContaining({ provider: "claude", key: "sk-test" }),
+    );
+    const added = providerAccounts("claude").find(
+      (account) => account.label === "Team",
+    );
+    expect(added?.auth).toBe("apiKey");
+    expect(container.querySelector('button[type="submit"]')).toBeNull();
+    expect(container.querySelector('[aria-label="Rename Team"]')).not.toBeNull();
+  });
+
   it("validates and stores Codex and OpenCode binary overrides", async () => {
     let failAutoCodex = false;
     vi.mocked(invoke).mockImplementation(async (command, args) => {
