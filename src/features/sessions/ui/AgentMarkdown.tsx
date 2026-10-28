@@ -1,5 +1,6 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { itemsThatWorkHere } from "../../../platform/web/surface";
 import {
   createContext,
   isValidElement,
@@ -767,7 +768,7 @@ export const AgentMarkdown = memo(function AgentMarkdown({
             <ExplorerMenu
               x={fileMenu.x}
               y={fileMenu.y}
-              items={fileLinkMenuItems(!!onOpenFile, !!cwd)}
+              items={itemsThatWorkHere("file-menu", fileLinkMenuItems(!!onOpenFile, !!cwd))}
               ariaLabel="File link actions"
               onPick={onFileMenuPick}
               onClose={() => setFileMenu(null)}

@@ -19,6 +19,7 @@ import {
   type ExternalEditor,
 } from "../../platform/tauri/fs";
 import { IS_MAC, IS_WIN } from "../../platform/tauri/platform";
+import { itemsThatWorkHere } from "../../platform/web/surface";
 import { projectKey, projectName } from "../../shared/lib/paths";
 import {
   loadPinnedProjects,
@@ -177,7 +178,8 @@ function projectMenuExtraItems(
       { id: "delete", label: "Delete", icon: Trash2, danger: true },
     );
   }
-  return items;
+  // Only what works where it is drawn (`platform/web/surface.ts` PHONE_ENTRIES).
+  return itemsThatWorkHere("project", items);
 }
 
 type Point = { x: number; y: number };

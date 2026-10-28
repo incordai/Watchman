@@ -1,4 +1,5 @@
 import { ChevronDown, GripVertical, X } from "../../../shared/ui/icons";
+import { whereItWorks } from "../../../platform/web/surface";
 import {
   memo,
   useCallback,
@@ -584,7 +585,7 @@ export const SessionPane = memo(function SessionPane({
       autoWorktree={autoWorktreeFor(session)}
       worktreeRemoved={session.worktreeRemoved}
       onManageWorktrees={onManageWorktrees}
-      onNewTerminal={() => onNewTerminal(session.id)}
+      onNewTerminal={whereItWorks("workspace:new-terminal", () => onNewTerminal(session.id))}
       onModelChange={(harness, model) => {
         onModelChange(session.id, harness, model);
         const selected = resolveModel(harness, model);

@@ -20,6 +20,7 @@ import {
   WandSparkles,
   X,
 } from "../../../shared/ui/icons";
+import { worksHere } from "../../../platform/web/surface";
 import {
   useCallback,
   useEffect,
@@ -209,6 +210,8 @@ export function GitChangesPanel({
                 </span>
               ) : null}
             </span>
+            {worksHere("changes:git-writes") ? (
+            <>
             <button
               ref={branchMenuRef}
               type="button"
@@ -254,6 +257,8 @@ export function GitChangesPanel({
                   {busy === "pull" ? "Pulling…" : "Pull"}
                 </button>
               </Popover>
+            ) : null}
+            </>
             ) : null}
           </div>
         ) : (
@@ -652,10 +657,15 @@ function ChangedFiles({
     }
   };
 
+  // Stage, unstage, discard, commit, push, pull, sync and PR need commands the
+  // phone link does not carry (`platform/web/surface.ts` changes:git-writes).
+  const gitWrites = worksHere("changes:git-writes");
+
   return (
     <aside
       className={`flex min-h-0 min-w-0 flex-col ${fill ? "flex-1" : "shrink-0"}`}
     >
+      {gitWrites ? (
       <div className="shrink-0 border-b border-stroke p-2">
         <div className="relative">
           <textarea
@@ -802,6 +812,7 @@ function ChangedFiles({
           />
         ) : null}
       </div>
+      ) : null}
       <div
         ref={lockOverscroll}
         className="min-h-0 flex-1 overflow-y-auto overscroll-none py-1"
@@ -833,11 +844,15 @@ function ChangedFiles({
                     icon: <FileDiff className="size-3.5" strokeWidth={1.75} />,
                     onClick: () => onOpenAllChanges("staged"),
                   },
-                  {
-                    title: "Unstage All Changes",
-                    icon: <Minus className="size-3.5" strokeWidth={1.75} />,
-                    onClick: () => void runAll("unstage"),
-                  },
+                  ...(gitWrites
+                    ? [
+                        {
+                          title: "Unstage All Changes",
+                          icon: <Minus className="size-3.5" strokeWidth={1.75} />,
+                          onClick: () => void runAll("unstage"),
+                        },
+                      ]
+                    : []),
                 ]}
               >
                 <ChangeList
@@ -869,16 +884,20 @@ function ChangedFiles({
                     icon: <FileDiff className="size-3.5" strokeWidth={1.75} />,
                     onClick: () => onOpenAllChanges("unstaged"),
                   },
-                  {
-                    title: "Discard All Changes",
-                    icon: <Undo2 className="size-3.5" strokeWidth={1.75} />,
-                    onClick: () => void runAll("discard"),
-                  },
-                  {
-                    title: "Stage All Changes",
-                    icon: <Plus className="size-3.5" strokeWidth={1.75} />,
-                    onClick: () => void runAll("stage"),
-                  },
+                  ...(gitWrites
+                    ? [
+                        {
+                          title: "Discard All Changes",
+                          icon: <Undo2 className="size-3.5" strokeWidth={1.75} />,
+                          onClick: () => void runAll("discard"),
+                        },
+                        {
+                          title: "Stage All Changes",
+                          icon: <Plus className="size-3.5" strokeWidth={1.75} />,
+                          onClick: () => void runAll("stage"),
+                        },
+                      ]
+                    : []),
                 ]}
               >
                 <ChangeList
@@ -1435,6 +1454,7 @@ function ChangeRow({
             ) : null}
           </span>
         </button>
+        {worksHere("changes:git-writes") ? (
         <div
           className={` shrink-0 items-center ${
             active ? "flex" : "hidden group-focus-within:flex group-hover:flex"
@@ -1467,6 +1487,7 @@ function ChangeRow({
             </IconAction>
           )}
         </div>
+        ) : null}
         <span
           className={`w-3.5 shrink-0 text-right font-mono text-[11px] font-semibold ${statusColor(file.status)}`}
         >

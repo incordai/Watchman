@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, Loader } from "../../../shared/ui/icons";
+import { whereItWorks } from "../../../platform/web/surface";
 import {
   gitDiffFiles,
   gitDiscardFile,
@@ -341,9 +342,9 @@ export function WorkingTreeDiff({
       focusId={focusId}
       busyId={busyId}
       totals={totals}
-      onStageFile={onStageFile}
-      onDiscardFile={onDiscardFile}
-      onStageHunk={onStageHunk}
+      onStageFile={whereItWorks("changes:git-writes", onStageFile)}
+      onDiscardFile={whereItWorks("changes:git-writes", onDiscardFile)}
+      onStageHunk={whereItWorks("changes:git-writes", onStageHunk)}
     />
   );
 }
