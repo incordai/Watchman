@@ -68,17 +68,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const restButton = () =>
-  [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("take a rest"))!;
+const restButton = () => host.querySelector<HTMLButtonElement>('button[aria-label^="Take a rest"]')!;
 
+// The play button itself is TerminalGridBackground.test.ts.
 describe("Kai on the break strip", () => {
-  it("meditates on the take-a-rest button, hidden from screen readers since the button names itself", () => {
-    const kai = restButton().querySelector<HTMLElement>("[data-kai-animation]");
-    expect(kai?.dataset.kaiAnimation).toBe("idle");
-    expect(kai?.getAttribute("aria-hidden")).toBe("true");
-    expect(restButton().querySelector('[role="img"]')).toBeNull();
-  });
-
   it("stays out of the game bar while a game is played", () => {
     act(() => restButton().click());
     const bar = host.querySelector<HTMLElement>("[data-game-bar]")!;

@@ -1,0 +1,86 @@
+// @vitest-environment happy-dom
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { GridArcade } from "../arcade/gridArcade";
+
+function fakeArcade(): GridArcade {
+  let controlled = false;
+  return {
+    resize: () => {},
+    takeControl: () => {
+      controlled = true;
+    },
+    releaseControl: () => {
+      controlled = false;
+    },
+    steer: () => {},
+    setMode: () => {},
+    mode: () => "mid",
+    controlled: () => controlled,
+    score: () => 0,
+    lives: () => 3,
+    gameOver: () => false,
+    step: () => {},
+    speechBubble: () => null,
+    logoPickup: () => null,
+    sprites: () => [],
+    fade: () => 1,
+    stamp: () => {},
+    snapshot: () => null,
+    restore: () => true,
+  };
+}
+
+vi.mock("../arcade/gridGames", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../arcade/gridGames")>();
+  return {
+    ...real,
+    GRID_GAMES: [
+      { id: "dodger", label: "dodger", playLabel: "dodger", touchLabel: "dodger", idleDim: 1, lives: true, create: fakeArcade },
+    ],
+  };
+});
+
+const { TerminalGridBackground } = await import("./TerminalGridBackground");
+
+let host: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("requestAnimationFrame", () => 1);
+  vi.stubGlobal("cancelAnimationFrame", () => undefined);
+  const noop = new Proxy({}, { get: () => () => ({}) });
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(noop as never);
+  host = document.createElement("div");
+  document.body.appendChild(host);
+  root = createRoot(host);
+  act(() => root.render(createElement(TerminalGridBackground)));
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  localStorage.clear();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+const playButton = () => host.querySelector<HTMLButtonElement>('button[aria-label^="Take a rest"]')!;
+
+describe("the break strip's play button", () => {
+  // The owner, 2026-10-28: just a glass play button on hover, no pet and no text.
+  it("is a play icon with no pet and no text, named for screen readers and its tooltip", () => {
+    expect(playButton().getAttribute("aria-label")).toBe("Take a rest: play dodger");
+    expect(playButton().getAttribute("title")).toBe("Play dodger");
+    expect(playButton().querySelector("[data-kai-animation]")).toBeNull();
+    expect(playButton().textContent?.trim()).toBe("");
+    expect(playButton().querySelector("svg")).not.toBeNull();
+  });
+
+  it("starts the game when pressed", () => {
+    act(() => playButton().click());
+    expect(host.querySelector("[data-game-bar]")?.textContent).toContain("score 0");
+  });
+});

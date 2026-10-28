@@ -92,7 +92,7 @@ function pointer(type: string, x: number, y: number, pointerType = "touch") {
 
 function play(slide: string) {
   act(() => dot(slide).click());
-  act(() => button("take a rest").click());
+  act(() => host.querySelector<HTMLButtonElement>('button[aria-label^="Take a rest"]')!.click());
 }
 
 describe("playing the break games by touch", () => {

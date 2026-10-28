@@ -87,7 +87,7 @@ const bar = () => container.querySelector("[data-game-bar]");
 
 function play(slide: string) {
   act(() => button(`${slide} game`)!.click());
-  const start = [...container.querySelectorAll("button")].find((b) => b.textContent?.includes("take a rest"))!;
+  const start = container.querySelector<HTMLButtonElement>('button[aria-label^="Take a rest"]')!;
   act(() => start.click());
 }
 
@@ -138,7 +138,7 @@ describe("the board in the game window", () => {
     expect(bar()).toBeNull();
     expect(board.className).toContain("inset-0");
     expect(board.className).not.toContain("h-48");
-    expect(container.textContent).toContain("take a rest");
+    expect(container.querySelector('button[aria-label^="Take a rest"]')).not.toBeNull();
     expect(shown.at(-1)).toBe("steerer");
   });
 });

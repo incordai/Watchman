@@ -24,6 +24,7 @@ import {
   type LanguageFilter,
 } from "../arcade/codePuzzles";
 import type { KaiAnimation } from "../arcade/spritePet";
+import { FileTypeIcon } from "../../files/ui/FileTypeIcon";
 import { KaiSprite } from "./KaiSprite";
 import { usePetSize } from "./usePet";
 
@@ -45,6 +46,20 @@ import { usePetSize } from "./usePet";
  */
 
 const FILTERS: readonly LanguageFilter[] = ["All", ...CODE_LANGUAGES];
+/**
+ * A file of each language, so its filter shows that language's icon from the
+ * file explorer's icon pack (`files/ui/FileTypeIcon.tsx`) rather than its name
+ * (the owner, 2026-10-28).
+ */
+const LANGUAGE_FILE: Record<Exclude<LanguageFilter, "All">, string> = {
+  Python: "puzzle.py",
+  TypeScript: "puzzle.ts",
+  JavaScript: "puzzle.js",
+  Rust: "puzzle.rs",
+  Go: "puzzle.go",
+  SQL: "puzzle.sql",
+  Bash: "puzzle.sh",
+};
 /** Pointer travel, in px, before a press on a piece becomes a drag. */
 const DRAG_THRESHOLD = 4;
 /** Slack around the gap, in px, so a drop near it still lands. */
@@ -316,14 +331,16 @@ export function CodePuzzle({
                 key={item}
                 type="button"
                 aria-pressed={on}
+                aria-label={item}
+                title={item}
                 onClick={() => pickFilter(item)}
-                className={`cursor-pointer border px-2 py-1 ${
+                className={`flex h-7 cursor-pointer items-center justify-center border px-2 ${
                   on
                     ? "border-content/40 bg-content/10 text-content"
                     : "border-content/10 text-content/40 hover:border-content/25 hover:text-content/70"
-                }`}
+                } ${item === "All" ? "" : on ? "" : "opacity-60 hover:opacity-100"}`}
               >
-                {item.toLowerCase()}
+                {item === "All" ? item.toLowerCase() : <FileTypeIcon name={LANGUAGE_FILE[item]} isDir={false} size={16} />}
               </button>
             );
           })}

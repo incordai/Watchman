@@ -77,9 +77,20 @@ it("moves to another puzzle after next", () => {
   expect(host.textContent).not.toContain(first.what);
 });
 
+// The owner, 2026-10-28: each language filter is its icon, not its name.
+it("shows each language filter as its icon, named for screen readers", () => {
+  render();
+  for (const language of ["Python", "TypeScript", "JavaScript", "Rust", "Go", "SQL", "Bash"]) {
+    const filter = host.querySelector<HTMLButtonElement>(`button[aria-label="${language}"]`);
+    expect(filter, language).not.toBeNull();
+    expect(filter!.textContent?.trim(), language).toBe("");
+  }
+  expect(host.querySelector('button[aria-label="All"]')?.textContent).toBe("all");
+});
+
 it("narrows the puzzles to one language", () => {
   render();
-  act(() => pieceButton("rust").click());
+  act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Rust"]')!.click());
   expect(shownPuzzle().language).toBe("Rust");
 });
 

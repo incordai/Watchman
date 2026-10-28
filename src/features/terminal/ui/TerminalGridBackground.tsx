@@ -36,11 +36,9 @@ import {
 import { setPlayingGame, type PlayingGame } from "../arcade/arcadePlaying";
 import { openGameWindow } from "../../game-window/model/gameWindow";
 import { isWebClient } from "../../../platform/web/mode";
-import { ArrowLeft, ExternalLink, RotateCcw, Settings } from "../../../shared/ui/icons";
+import { ArrowLeft, ExternalLink, Play, RotateCcw, Settings } from "../../../shared/ui/icons";
 import { Popover } from "../../../shared/ui/Popover";
 import { CodePuzzle } from "./CodePuzzle";
-import { KaiSprite } from "./KaiSprite";
-import { usePetSize } from "./usePet";
 
 type SlideInfo = Pick<GridGame, "id" | "label" | "playLabel" | "lives">;
 
@@ -80,9 +78,6 @@ const COLOUR_LABEL: Record<ArcadeColourMode, string> = { colour: "colour", mono:
 /** A square icon button in the game bar; larger where a finger, not a pointer, presses it. */
 const ICON_ACTION =
   "flex size-7 cursor-pointer items-center justify-center border border-content/20 bg-background-base/70 text-content/70 hover:border-content/40 hover:text-content [@media(hover:none)]:size-9";
-/** Kai's height, in px, meditating inside the "take a rest" button, at Normal pet size. */
-const KAI_BUTTON_SIZE = 20;
-
 const HEADING: Record<string, { x: number; y: number }> = {
   ArrowUp: { x: 0, y: -1 },
   ArrowDown: { x: 0, y: 1 },
@@ -258,7 +253,6 @@ type Props = {
 
 export function TerminalGridBackground({ sessionId, detached, onGameShown }: Props) {
   const isDetached = detached != null;
-  const petSize = usePetSize();
   const rootRef = useRef<HTMLDivElement>(null);
   const canvasRefs = useRef<(HTMLCanvasElement | null)[]>([]);
   const boardsRef = useRef<Board[] | null>(null);
@@ -988,24 +982,18 @@ export function TerminalGridBackground({ sessionId, detached, onGameShown }: Pro
               isDetached ? "opacity-100" : "opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100"
             }`}
           >
+            {/* Just a glass play button (the owner, 2026-10-28): no pet and no
+                text on the pane; the name is for screen readers and the tooltip. */}
             <button
               type="button"
               tabIndex={-1}
+              aria-label={`Take a rest: play ${game.label}`}
+              title={`Play ${game.label}`}
               onMouseDown={(event) => event.preventDefault()}
               onClick={takeControl}
-              className={`${isDetached ? "pointer-events-auto" : "pointer-events-none"} flex cursor-pointer items-center gap-2 border border-content/25 bg-background-base/80 px-3 py-1.5 font-mono text-[11px] tracking-[0.16em] text-content/85 shadow-lg backdrop-blur-sm group-hover:pointer-events-auto [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:py-2.5 hover:border-content/45 hover:bg-content/10 hover:text-content`}
+              className={`${isDetached ? "pointer-events-auto" : "pointer-events-none"} grid size-14 cursor-pointer place-items-center rounded-full border border-white/25 bg-white/10 text-content/90 shadow-lg shadow-black/30 backdrop-blur-md transition-transform group-hover:pointer-events-auto [@media(hover:none)]:pointer-events-auto hover:scale-105 hover:border-white/40 hover:bg-white/15 hover:text-content`}
             >
-              {/* Decorative here: the button's own text says what it does. */}
-              <KaiSprite animation="idle" size={Math.round(KAI_BUTTON_SIZE * petSize.scale)} decorative />
-              <span className="text-content/40">[</span>
-              take a rest
-              <span className="text-content/25">·</span>
-              {game.label}
-              <span
-                className="inline-block h-3 w-1.5 bg-content/75 motion-safe:animate-pulse"
-                aria-hidden
-              />
-              <span className="text-content/40">]</span>
+              <Play className="ml-0.5 size-6" strokeWidth={1.75} fill="currentColor" />
             </button>
           </div>
           {SLIDES.length > 1 ? (
