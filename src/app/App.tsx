@@ -3720,6 +3720,12 @@ function Workspace({
                   compactRail={compactRailActive}
                   onClose={onLeaveChat}
                   onToggleSidebar={onToggleSidebar}
+                  titleActions={{
+                    onOpenNotes: notesEnabled ? onOpenNotes : undefined,
+                    onOpenBrowser: whereItWorks("workspace:browser", openBrowserDialog),
+                    onNewAgentTerminal: whereItWorks("workspace:agent-terminal", openTerminalAgentDialog),
+                    onSearch: whereItWorks("footer:search", onOpenSearch),
+                  }}
                 />
               </KeptOpen>
               <KeptOpen name="space" open={spaceSelection !== null}>

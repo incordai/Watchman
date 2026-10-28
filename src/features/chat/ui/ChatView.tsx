@@ -1,4 +1,6 @@
+import type { ComponentProps } from "react";
 import { OverlayNav } from "../../../app/shell/TitleBar";
+import { WorkspaceTitleActions } from "../../../app/shell/TitleBarControls";
 import { WindowControls } from "../../../app/shell/WindowControls";
 import { IS_MAC } from "../../../platform/tauri/platform";
 import { ChatPage } from "./ChatPage";
@@ -8,6 +10,12 @@ type Props = {
   compactRail?: boolean;
   onClose: () => void;
   onToggleSidebar?: () => void;
+  /**
+   * The session window's icons — Notes, Browser, Terminal, Search — in the
+   * chat's top bar too (the owner, 2026-10-28), the same component and the
+   * same handlers `App.tsx` gives the workspace title bar.
+   */
+  titleActions?: ComponentProps<typeof WorkspaceTitleActions>;
 };
 
 /** The Chat surface: the same window chrome as Memory, around the standalone chat. */
@@ -16,6 +24,7 @@ export function ChatView({
   compactRail = false,
   onClose,
   onToggleSidebar,
+  titleActions,
 }: Props) {
   return (
     <div
@@ -34,6 +43,7 @@ export function ChatView({
           <OverlayNav onBack={onClose} onToggleSidebar={onToggleSidebar} />
         )}
         <div className="min-w-0 flex-1" />
+        {titleActions ? <WorkspaceTitleActions {...titleActions} /> : null}
         {IS_MAC ? null : <WindowControls />}
       </div>
       <main className="flex min-h-0 min-w-0 flex-1 flex-col">
