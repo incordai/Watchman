@@ -214,8 +214,11 @@ import {
   type KeybindingOverride,
   saveTabAnimationsEnabled,
   searchSettings,
+  isSettingShown,
+  isSettingsSectionShown,
   settingsSectionDescription,
   settingsSectionLabel,
+  shownSettingsSection,
   COLLAPSED_PROJECT_RAIL_MODE_DEFAULT,
   type CollapsedProjectRailMode,
   type DiffViewer,
@@ -310,7 +313,7 @@ type Props = {
 };
 
 export function SettingsView({
-  section,
+  section: asked,
   anchor = null,
   notificationProjectPath = null,
   notificationSettingsRequest = 0,
@@ -333,6 +336,8 @@ export function SettingsView({
   collapsedProjectRailMode,
   onCollapsedProjectRailModeChange,
 }: Props) {
+  // A page the phone leaves out (Keybindings, Providers...) opens General there.
+  const section = shownSettingsSection(asked);
   const lockOverscroll = useLockOverscroll<HTMLDivElement>();
   const [revealed, setRevealed] = useState<string | null>(anchor);
   const onCloseRef = useRef(onClose);
@@ -471,7 +476,13 @@ export function SettingsView({
               {section === "account" ? <AccountPage /> : null}
               {section === "connectors" ? <ConnectorsPage /> : null}
               {section === "companies" ? (
-                <CompaniesPage onOpenConnectors={() => onSelectSection?.("connectors")} />
+                <CompaniesPage
+                  onOpenConnectors={
+                    isSettingsSectionShown("connectors")
+                      ? () => onSelectSection?.("connectors")
+                      : undefined
+                  }
+                />
               ) : null}
               {section === "team" ? <TeamSettingsPage /> : null}
               {section === "keybindings" ? <KeybindingsPage /> : null}
@@ -945,9 +956,12 @@ function GeneralPage({
         )}
       </Group>
 
-      <Group title="About">
-        <UpdateRow onOpenWhatsNew={onOpenWhatsNew} />
-      </Group>
+      {/* The card holds only the update row, which the phone leaves out. */}
+      {isSettingShown("update") ? (
+        <Group title="About">
+          <UpdateRow onOpenWhatsNew={onOpenWhatsNew} />
+        </Group>
+      ) : null}
     </>
   );
 }
@@ -1653,6 +1667,7 @@ function AppearancePage({ appearance }: { appearance: AppearanceSettings }) {
       </Group>
 
       <Group
+        id="translucency"
         title="Translucency"
         description="How much of the desktop shows through Watchman, in both themes. Blur costs more to composite the higher it goes."
       >

@@ -14,8 +14,27 @@ import {
   shortcutTokens,
 } from "../../quick-composer/model/quickComposerShortcut";
 import { readFlag, writeFlag } from "./storageFlags";
+import { isWebClient } from "../../../platform/web/mode";
 
 const SECTION_KEY = "watchman.settingsSection";
+
+/**
+ * Where Settings is drawn. "phone" is the web client (`platform/web/mode.ts`
+ * `isWebClient`): the hosted phone app, or a browser on the computer's
+ * network. It reaches the desktop only through the bridge
+ * (`platform/web/bridge.ts` ROUTES and LOCAL), so a setting that acts on the
+ * desktop window, or saves through a command the bridge does not carry, does
+ * nothing there. Each section says whether it is shown there (`phone`), and
+ * the rows of a shown section that are not are listed in
+ * `PHONE_HIDDEN_SETTINGS`; `settingsControls.tsx` `Group` and `Row`, the
+ * Settings menu and search all read them through `isSettingShown` and
+ * `isSettingsSectionShown`.
+ */
+export type SettingsSurface = "desktop" | "phone";
+
+export function settingsSurface(): SettingsSurface {
+  return isWebClient() ? "phone" : "desktop";
+}
 
 export type SettingsSectionId =
   | "general"
@@ -54,6 +73,12 @@ export type SettingsSection = {
   description: string;
   /** Extra words search matches the section on, beyond its label. */
   keywords?: string;
+  /**
+   * Shown on the phone (`SettingsSurface`). False where the page manages the
+   * computer itself or saves through commands the bridge does not carry; the
+   * reason is beside each one.
+   */
+  phone: boolean;
 };
 
 export const SETTINGS_SECTIONS: SettingsSection[] = [
@@ -64,6 +89,8 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     description:
       "The build you are running, how Watchman reaches you, and the panels it shows.",
     keywords: "version update sounds notifications notes rail",
+    // Shown; its computer-only rows are in PHONE_HIDDEN_SETTINGS.
+    phone: true,
   },
   {
     id: "profile",
@@ -71,6 +98,8 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     label: "Profile",
     description: "Who the AI is talking to: your name, and anything else you'd like every chat and agent to know.",
     keywords: "profile name about me you personal country city place birthday date of birth job work interests",
+    // Kept by the memory engine, which the phone reaches through the desktop.
+    phone: true,
   },
   {
     id: "appearance",
@@ -80,6 +109,9 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
       "Theme, tint, translucency, workspace layout, and conversation backgrounds.",
     keywords:
       "theme dark light color accent glass blur zoom scale wallpaper rail sidebar",
+    // Theme, colours, pet and scale are the page's own; window glass, the
+    // chat background and the collapsed rail are in PHONE_HIDDEN_SETTINGS.
+    phone: true,
   },
   {
     id: "keybindings",
@@ -88,6 +120,9 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     description:
       "Every shortcut the workspace handles, from the app menu and the key handler.",
     keywords: "shortcut hotkey keyboard binding",
+    // A phone has no keyboard shortcuts, and the overrides are saved to the
+    // desktop window's menu (`keybindings_set_overrides`, not carried).
+    phone: false,
   },
   {
     id: "phones",
@@ -97,6 +132,9 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
       "Open Watchman from a phone on the same network, and choose which phones and devices may connect.",
     keywords:
       "phone mobile tablet device token pair connect remote network wifi lan access revoke browser",
+    // Letting phones in is the owner's, at the computer: the bridge answers
+    // every phone_access_* / phone_devices_* with "managed on the computer".
+    phone: false,
   },
   {
     id: "chat",
@@ -106,6 +144,9 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
       "How transcripts read, what the composer does with a follow-up, how files save, and how diffs open.",
     keywords:
       "transcript composer prompt message diff review layout format save editor",
+    // How the phone's own transcript and composer behave; format on save is
+    // in PHONE_HIDDEN_SETTINGS.
+    phone: true,
   },
   {
     id: "voice",
@@ -114,6 +155,8 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     description:
       "The speech model the Incord engine uses for the chat box's microphone, and how dictation behaves.",
     keywords: "voice microphone mic dictation speech talk transcribe model download language",
+    // The engine's speech model, reached through the desktop, and the phone's own voices.
+    phone: true,
   },
   {
     id: "providers",
@@ -123,6 +166,10 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
       "Provider accounts, agent CLIs Watchman can drive, and the model new sessions start with.",
     keywords:
       "account sign in login model harness claude codex gemini cli default hooks",
+    // Accounts, keys and CLI paths belong to the computer the agents run on:
+    // provider_key_set, provider_account_* and the CLI paths are not carried
+    // (the bridge reads the desktop's paths so a phone never steers them).
+    phone: false,
   },
   {
     id: "skills",
@@ -131,6 +178,8 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     description:
       "Discover and manage file skills from project, personal, and harness folders.",
     keywords: "skill instructions prompt",
+    // The engine's skill store (`skills/model/skillStore.ts`), reached through the desktop.
+    phone: true,
   },
   {
     id: "plugins",
@@ -140,6 +189,8 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
       "Install, update and remove Claude Code plugins from Anthropic's official marketplace.",
     keywords:
       "plugin claude code marketplace official install uninstall enable disable update extension",
+    // Installs into the computer's Claude Code (claude_plugins_*, not carried).
+    phone: false,
   },
   {
     id: "guards",
@@ -149,6 +200,8 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
       "Checks every risky action an agent attempts before it runs: strict, or allowed without asking.",
     keywords:
       "guard enforcement autopilot strict allow block git push delete deploy sudo safety",
+    // The engine's guards, reached through the desktop.
+    phone: true,
   },
   {
     id: "rules",
@@ -157,6 +210,8 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     description:
       "The working rules Incord delivers to every agent, and when each one is sent.",
     keywords: "rule global directive instruction always pinned action incord memory",
+    // The engine's rules, reached through the desktop.
+    phone: true,
   },
   {
     id: "account",
@@ -166,6 +221,10 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
       "Cloud sync to your Incord account, the MCP connector other apps use, the memory engine, and the embedding model.",
     keywords:
       "account incord cloud sync link unlink sign out connector mcp url engine status health embedding embed model pace backlog",
+    // The computer's own account and engine: signing in listens on the
+    // computer's loopback (cloud_oauth_*), and linking, signing out and
+    // repairing the engine are its commands, none of them carried.
+    phone: false,
   },
   {
     id: "connectors",
@@ -175,6 +234,10 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
       "Sign in once to a database, mailbox, GitHub, X or LinkedIn. Companies use connectors to fill their memory; agents to reach the account.",
     keywords:
       "connector connectors data source ingest ingestion database sqlite postgres mysql email gmail imap github x twitter linkedin login sign in live sync",
+    // Signing in to X or LinkedIn opens a browser window on the computer
+    // (social_login_*, not carried), and a database connector names files
+    // and hosts as the computer sees them.
+    phone: false,
   },
   {
     id: "companies",
@@ -184,6 +247,8 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
       "Create companies and their departments, each with its own memory, and choose the connectors that fill it.",
     keywords:
       "company companies department departments organisation organization business memory connectors used",
+    // Kept by the engine, reached through the desktop.
+    phone: true,
   },
   {
     id: "team",
@@ -193,6 +258,8 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
       "Create and join teams, manage members, keys and folder sync, and this device's owner key.",
     keywords:
       "team create join invite member role owner key device node sync pair share folder p2p peer crew merge",
+    // Kept by the engine (`team/model/teamEngine.ts`), reached through the desktop.
+    phone: true,
   },
   {
     id: "inbox",
@@ -202,6 +269,10 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
       "Manage Inbox services and notification preferences for each project.",
     keywords:
       "github gitlab linear jira atlassian azure devops connect token integration",
+    // Connecting a service saves its token on the computer (linear_set_token,
+    // jira_set_config, gitlab_set_config, azure_devops_set_config: only their
+    // status is carried).
+    phone: false,
   },
   {
     id: "archive",
@@ -209,6 +280,8 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     label: "Archive",
     description: "Projects and conversations you have archived.",
     keywords: "archived restore delete hidden",
+    // sessions.setArchived and sessions.delete are carried.
+    phone: true,
   },
   {
     id: "worktrees",
@@ -216,17 +289,74 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     label: "Worktrees",
     description: "Manage additional worktrees for each project.",
     keywords: "git branch worktree working copy project create delete",
+    // worktrees.list / create / remove are carried, and the switches are the phone's own.
+    phone: true,
   },
 ];
 
-export function settingsSectionsByGroup(): {
+/**
+ * The rows and cards of a shown section that the phone leaves out, by their
+ * `SETTINGS_INDEX` id (or the card's `Group` id), with the reason. Each acts on
+ * the desktop window or saves through a command the bridge does not carry.
+ */
+export const PHONE_HIDDEN_SETTINGS: Readonly<Record<string, string>> = {
+  // General
+  // The About card holds only this row, so it goes with it (`SettingsView.tsx` GeneralPage).
+  update: "Updates install on the computer; the phone always runs the computer's version.",
+  notifications:
+    "Native notifications (notification_permission, not carried); the phone's own are turned on in its setup.",
+  autosave: "Files are not written from the phone (no file-write route).",
+  "quick-composer": "A global shortcut on the computer's keyboard.",
+  autostart: "Starts Watchman with the computer (autostart_*, not carried).",
+  "close-to-tray": "The desktop window's close button.",
+  "minimize-to-bar": "The desktop window's minimize button.",
+  // Appearance
+  translucency: "Window glass over the computer's desktop.",
+  "sidebar-opacity": "Window glass over the computer's desktop.",
+  blur: "Window glass over the computer's desktop.",
+  "main-pane-glass": "Window glass over the computer's desktop.",
+  "chat-background": "The image is saved on the computer (save_chat_background, not carried).",
+  "collapsed-project-rail": "The phone opens the rail as a drawer; it never collapses to icons.",
+  // Chat
+  "format-on-save": "Files are not written from the phone (no file-write route).",
+};
+
+export function isSettingsSectionShown(
+  id: SettingsSectionId,
+  surface: SettingsSurface = settingsSurface(),
+): boolean {
+  if (surface === "desktop") return true;
+  return SETTINGS_SECTIONS.find((section) => section.id === id)?.phone === true;
+}
+
+/** Whether a row or card (`settingsControls.tsx` `Row`, `Group`) is drawn on `surface`. */
+export function isSettingShown(
+  id: string,
+  surface: SettingsSurface = settingsSurface(),
+): boolean {
+  return (
+    surface === "desktop" || !Object.prototype.hasOwnProperty.call(PHONE_HIDDEN_SETTINGS, id)
+  );
+}
+
+/** `id` when it is shown on `surface`, else the default page (shown everywhere). */
+export function shownSettingsSection(
+  id: SettingsSectionId,
+  surface: SettingsSurface = settingsSurface(),
+): SettingsSectionId {
+  return isSettingsSectionShown(id, surface) ? id : SETTINGS_SECTION_DEFAULT;
+}
+
+export function settingsSectionsByGroup(surface: SettingsSurface = settingsSurface()): {
   id: SettingsGroupId;
   label: string;
   sections: SettingsSection[];
 }[] {
   return SETTINGS_GROUPS.map((group) => ({
     ...group,
-    sections: SETTINGS_SECTIONS.filter((section) => section.group === group.id),
+    sections: SETTINGS_SECTIONS.filter(
+      (section) => section.group === group.id && isSettingsSectionShown(section.id, surface),
+    ),
   })).filter((group) => group.sections.length > 0);
 }
 
@@ -399,6 +529,12 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     section: "appearance",
     label: "Dark-mode lightness",
     keywords: "black brightness contrast background",
+  },
+  {
+    id: "translucency",
+    section: "appearance",
+    label: "Translucency",
+    keywords: "glass translucent transparency see through desktop",
   },
   {
     id: "sidebar-opacity",
@@ -621,12 +757,16 @@ function matchScore(
 export function searchSettings(
   query: string,
   limit = 8,
+  surface: SettingsSurface = settingsSurface(),
 ): SettingsSearchResult[] {
   const needle = query.trim().toLowerCase();
   if (!needle) return [];
   const scored: { score: number; result: SettingsSearchResult }[] = [];
 
   for (const entry of SETTINGS_INDEX) {
+    if (!isSettingsSectionShown(entry.section, surface) || !isSettingShown(entry.id, surface)) {
+      continue;
+    }
     const score = matchScore(needle, entry.label, entry.keywords);
     if (score == null) continue;
     scored.push({
@@ -641,6 +781,7 @@ export function searchSettings(
   }
 
   for (const section of SETTINGS_SECTIONS) {
+    if (!isSettingsSectionShown(section.id, surface)) continue;
     const score = matchScore(
       needle,
       section.label,
@@ -687,10 +828,13 @@ export function settingsSectionDescription(id: SettingsSectionId): string {
   );
 }
 
-export function loadSettingsSection(): SettingsSectionId {
+/** The page Settings last showed, when it is shown on `surface`; else the default. */
+export function loadSettingsSection(
+  surface: SettingsSurface = settingsSurface(),
+): SettingsSectionId {
   try {
     const raw = localStorage.getItem(SECTION_KEY);
-    return isSettingsSectionId(raw) ? raw : SETTINGS_SECTION_DEFAULT;
+    return isSettingsSectionId(raw) ? shownSettingsSection(raw, surface) : SETTINGS_SECTION_DEFAULT;
   } catch {
     return SETTINGS_SECTION_DEFAULT;
   }
