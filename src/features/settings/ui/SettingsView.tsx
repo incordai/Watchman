@@ -46,6 +46,7 @@ import { GradientBlurBackground } from "./GradientBlurBackground";
 import { RemoveProjectDialog } from "../../projects/ui/RemoveProjectDialog";
 import { WindowControls } from "../../../app/shell/WindowControls";
 import { OverlayNav } from "../../../app/shell/TitleBar";
+import { saveAutostartChoice } from "../../../app/systemSetup";
 import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll";
 import { useColorScheme } from "../../../shared/hooks/useColorScheme";
 import {
@@ -709,7 +710,11 @@ function GeneralPage({
   const onAutostart = (next: boolean) => {
     setAutostartError(null);
     invoke("autostart_set", { on: next }).then(
-      () => setAutostart(next),
+      () => {
+        setAutostart(next);
+        // The owner's choice: the launch setup (systemSetup.ts) never overrides it.
+        saveAutostartChoice(next);
+      },
       (error: unknown) => setAutostartError(String(error)),
     );
   };

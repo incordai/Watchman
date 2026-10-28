@@ -97,6 +97,32 @@ describe("the first launch's system setup", () => {
     warn.mockRestore();
     expect(notifications.saved).toEqual([true]);
   });
+
+  it("tries starting with the computer again at the next launch after a refusal", async () => {
+    engine.refuse = true;
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    await setup();
+    warn.mockRestore();
+    engine.refuse = false;
+    calls.length = 0;
+    await setup();
+    expect(calls).toContainEqual(["autostart_set", { on: true }]);
+    expect(notifications.asked).toBe(1);
+  });
+
+  it("registers an install whose one-time setup already ran without it", async () => {
+    kept.set("watchman.systemSetup", "1");
+    await setup();
+    expect(calls).toContainEqual(["autostart_set", { on: true }]);
+    expect(notifications.asked).toBe(0);
+  });
+
+  it("never overrides the owner switching it off in Settings", async () => {
+    kept.set("watchman.systemSetup", "1");
+    (await import("./systemSetup")).saveAutostartChoice(false);
+    await setup();
+    expect(calls).toEqual([]);
+  });
 });
 
 describe("the engine's launch setup, watched", () => {

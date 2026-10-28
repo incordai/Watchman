@@ -16,10 +16,17 @@ import { IS_MAC } from "../platform/tauri/platform";
  *   system's prompt. Windows asks a desktop app nothing for it.
  * Each is a default the owner changes in Settings › General; a choice already
  * made (notifications switched off before) is left as it is.
+ *
+ * Starting with the computer is not part of the once: it is tried at every
+ * launch until it has held (AUTOSTART_KEY). A refusal — a developer's build,
+ * which shares this storage with the installed app — used to spend the one
+ * attempt, so the installed Watchman never registered itself.
  */
 
 const DONE_KEY = "watchman.systemSetup";
 const NOTIFICATIONS_KEY = "watchman.notifications";
+/** "on" or "off": registered by the setup, or the owner's own switch in Settings › General. */
+const AUTOSTART_KEY = "watchman.autostart";
 
 function read(key: string): string | null {
   try {
@@ -29,20 +36,34 @@ function read(key: string): string | null {
   }
 }
 
+/** Records whether Watchman starts with the computer once it truly does (or the owner said no). */
+export function saveAutostartChoice(on: boolean): void {
+  try {
+    localStorage.setItem(AUTOSTART_KEY, on ? "on" : "off");
+  } catch {
+    // Storage unavailable: the setup tries again next launch, which is harmless.
+  }
+}
+
+async function startWithComputer(): Promise<void> {
+  if (read(AUTOSTART_KEY)) return;
+  try {
+    if (!(await invoke<boolean>("autostart_enabled"))) await invoke("autostart_set", { on: true });
+    saveAutostartChoice(true);
+  } catch (error) {
+    // A developer's build refuses; the next launch of the installed app tries again.
+    console.warn("Watchman could not start with the computer:", error);
+  }
+}
+
 export async function runSystemSetup(): Promise<void> {
+  await startWithComputer();
   if (read(DONE_KEY)) return;
   try {
     localStorage.setItem(DONE_KEY, String(Date.now()));
   } catch {
     // Storage unavailable: nothing is remembered, so nothing is asked either.
     return;
-  }
-
-  try {
-    if (!(await invoke<boolean>("autostart_enabled"))) await invoke("autostart_set", { on: true });
-  } catch (error) {
-    // A developer's build refuses; Settings › General shows the switch either way.
-    console.warn("Watchman could not start with the computer:", error);
   }
 
   if (read(NOTIFICATIONS_KEY) == null) {
