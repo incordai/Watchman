@@ -22,22 +22,48 @@
 //! CLI's `update --json` changes only a plugin that is behind and reports which
 //! (the owner, 2026-10-27: no Update button on a plugin that has nothing newer).
 //!
-//! Called from the window: `claude_plugins_list`, `claude_plugin_action` and
-//! `claude_plugins_update` (`src/features/plugins/model/pluginLibrary.ts`,
+//! Every update run is followed by an integrity check of every installed
+//! plugin, any marketplace and scope (`integrity.rs`): an update that leaves an
+//! incomplete copy is reinstalled by itself, after a backup of
+//! `installed_plugins.json`, and checked again (2026-10-28: "all should happen
+//! auto"). The run happens without the owner — `claude_plugins_auto_update`,
+//! due at launch and every `AUTO_EVERY`, asked on the app's background tick
+//! (`src/app/hooks/useAutomationRuns.ts`) — and from the page's "Check for
+//! updates". Its state goes to the page as `HEALTH_EVENT` and
+//! `claude_plugins_health`.
+//!
+//! Called from the window: `claude_plugins_list`, `claude_plugin_action`,
+//! `claude_plugins_update`, `claude_plugins_auto_update` and
+//! `claude_plugins_health` (`src/features/plugins/model/pluginLibrary.ts`,
 //! shown by `src/features/plugins/ui/PluginLibrary.tsx`).
 
+mod integrity;
+
 use std::collections::BTreeMap;
-use std::path::PathBuf;
-use std::time::Duration;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, TryLockError};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use serde_json::Value;
+use tauri::{AppHandle, Emitter};
+
+use integrity::{check_and_repair, check_plugin, installed_records, Fixer, InstalledRecord};
+pub use integrity::PluginHealth;
 
 const MARKETPLACE: &str = "claude-plugins-official";
 const LIST_TIMEOUT: Duration = Duration::from_secs(60);
 /// An install clones a partner's repository, so it gets longer than a list.
 const ACTION_TIMEOUT: Duration = Duration::from_secs(300);
 const ACTIONS: &[&str] = &["install", "uninstall", "enable", "disable"];
+/// How often plugins are updated and checked without the owner, after the
+/// first run at launch.
+const AUTO_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+/// Sent with every `PluginHealth` list while a check or repair runs.
+const HEALTH_EVENT: &str = "claude-plugins-health";
+/// Copies of `installed_plugins.json` kept from before repairs; older ones go.
+const BACKUPS_KEPT: usize = 10;
+const BACKUP_PREFIX: &str = "installed_plugins.json.bak-";
 
 /// One plugin of the official marketplace, as the library shows it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -201,8 +227,13 @@ fn claude() -> Result<PathBuf, String> {
 }
 
 fn run(args: &[String], timeout: Duration) -> Result<String, String> {
+    run_in(args, None, timeout)
+}
+
+/// `run` in `cwd`: a `project` or `local` install is changed from its project.
+fn run_in(args: &[String], cwd: Option<&str>, timeout: Duration) -> Result<String, String> {
     let binary = claude()?;
-    let output = crate::harness::exec_output(&binary.to_string_lossy(), args, None, timeout)?;
+    let output = crate::harness::exec_output(&binary.to_string_lossy(), args, cwd, timeout)?;
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     if output.status.success() {
         return Ok(stdout);
@@ -251,6 +282,8 @@ pub fn claude_plugins_list() -> Result<Vec<OfficialPlugin>, String> {
 #[tauri::command(async)]
 pub fn claude_plugin_action(name: String, action: String) -> Result<(), String> {
     let args = action_args(&name, &action)?;
+    // Not while an update or repair rewrites the same record.
+    let _run = hold(&RUN);
     run(&args, ACTION_TIMEOUT).map(|_| ())
 }
 
@@ -275,13 +308,19 @@ pub struct PluginUpdate {
     pub message: String,
 }
 
-/// The installed official plugins in `list` (`claude plugin list --json`), by name.
-fn installed_official(list: &Value) -> Vec<String> {
-    let mut names: Vec<String> = list
-        .get("installed")
-        .and_then(Value::as_array)
+/// The installed entries of a CLI list: `claude plugin list --json` prints a
+/// bare array of them (Claude Code 2.1.312); with `--available`, an object
+/// whose `installed` is that array.
+fn installed_entries(list: &Value) -> impl Iterator<Item = &Value> {
+    list.as_array()
+        .or_else(|| list.get("installed").and_then(Value::as_array))
         .into_iter()
         .flatten()
+}
+
+/// The installed official plugins in `list` (`claude plugin list --json`), by name.
+fn installed_official(list: &Value) -> Vec<String> {
+    let mut names: Vec<String> = installed_entries(list)
         .filter_map(|entry| text(entry, "id"))
         .filter_map(|id| {
             official_name(&id)
@@ -336,19 +375,271 @@ fn update_result(name: &str, stdout: &str, failure: Option<&str>) -> PluginUpdat
     }
 }
 
-/// Updates every installed official plugin that has a newer version, one at a
-/// time (each run rewrites Claude Code's record of installed plugins), and
-/// reports each one's result.
-#[tauri::command(async)]
-pub fn claude_plugins_update() -> Result<Vec<PluginUpdate>, String> {
+/// `claude plugin list --json`: every installed plugin, every scope.
+fn installed_list() -> Result<Value, String> {
     let raw = run(
         &["plugin".into(), "list".into(), "--json".into()],
         LIST_TIMEOUT,
     )?;
-    let list: Value = serde_json::from_str(&raw)
-        .map_err(|e| format!("Claude Code's plugin list was unreadable: {e}"))?;
-    let binary = claude()?;
-    Ok(installed_official(&list)
+    serde_json::from_str(&raw).map_err(|e| format!("Claude Code's plugin list was unreadable: {e}"))
+}
+
+/// The installs `list` says are turned off, by id, scope and project, so a
+/// reinstall leaves them off.
+fn disabled_installs(list: &Value) -> Vec<(String, String, Option<String>)> {
+    installed_entries(list)
+        .filter(|entry| entry.get("enabled").and_then(Value::as_bool) == Some(false))
+        .filter_map(|entry| {
+            Some((
+                text(entry, "id")?,
+                text(entry, "scope").unwrap_or_else(|| "user".into()),
+                text(entry, "projectPath"),
+            ))
+        })
+        .collect()
+}
+
+/// The CLI runs that reinstall `record` — uninstall (keeping the plugin's
+/// data), install, and disable again when it was off — and the folder they run
+/// in: the project's, for a `project` or `local` install. Only an id of two
+/// plain names and a scope the CLI can install to get this far.
+fn reinstall_plan(
+    record: &InstalledRecord,
+    disabled: bool,
+) -> Result<(Option<String>, Vec<Vec<String>>), String> {
+    let (name, marketplace) = record
+        .id
+        .rsplit_once('@')
+        .filter(|(name, marketplace)| valid_name(name) && valid_name(marketplace))
+        .ok_or_else(|| format!("{} is not a plugin id Watchman can reinstall.", record.id))?;
+    let scope = record.scope.as_str();
+    let cwd = match scope {
+        "user" => None,
+        "project" | "local" => Some(
+            record
+                .project_path
+                .clone()
+                .filter(|path| Path::new(path).is_dir())
+                .ok_or_else(|| {
+                    format!(
+                        "The project it is installed in is gone: {}",
+                        record.project_path.as_deref().unwrap_or("(none recorded)")
+                    )
+                })?,
+        ),
+        other => return Err(format!("Watchman can't reinstall a plugin installed in the {other} scope.")),
+    };
+    let id = format!("{name}@{marketplace}");
+    let id = id.as_str();
+    let args = |words: &[&str]| words.iter().map(|w| w.to_string()).collect::<Vec<String>>();
+    let mut runs = vec![
+        args(&["plugin", "uninstall", id, "--scope", scope, "--keep-data"]),
+        args(&["plugin", "install", id, "--scope", scope]),
+    ];
+    if disabled {
+        runs.push(args(&["plugin", "disable", id, "--scope", scope]));
+    }
+    Ok((cwd, runs))
+}
+
+fn plugins_dir() -> Option<PathBuf> {
+    Some(crate::agents_live::claude_config_dir()?.join("plugins"))
+}
+
+/// Claude Code's record of installed plugins, read fresh.
+fn read_installed(plugins_dir: &Path) -> Vec<InstalledRecord> {
+    std::fs::read(plugins_dir.join("installed_plugins.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .map(|file| installed_records(&file))
+        .unwrap_or_default()
+}
+
+/// Copies `installed_plugins.json` next to itself, named with the time in
+/// milliseconds, and keeps only the newest `BACKUPS_KEPT` copies.
+fn backup_installed(plugins_dir: &Path, now_ms: u128) -> Result<PathBuf, String> {
+    let source = plugins_dir.join("installed_plugins.json");
+    let target = plugins_dir.join(format!("{BACKUP_PREFIX}{now_ms}"));
+    std::fs::copy(&source, &target).map_err(|e| format!("{}: {e}", source.display()))?;
+    let mut stamps: Vec<u128> = std::fs::read_dir(plugins_dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            entry
+                .file_name()
+                .to_str()?
+                .strip_prefix(BACKUP_PREFIX)?
+                .parse::<u128>()
+                .ok()
+        })
+        .collect();
+    stamps.sort_unstable();
+    let excess = stamps.len().saturating_sub(BACKUPS_KEPT);
+    for stamp in &stamps[..excess] {
+        let _ = std::fs::remove_file(plugins_dir.join(format!("{BACKUP_PREFIX}{stamp}")));
+    }
+    Ok(target)
+}
+
+/// The integrity check's hands: Claude Code's record on disk, its CLI, and
+/// the window that shows the result.
+struct CliFixer<'a> {
+    app: &'a AppHandle,
+    plugins_dir: PathBuf,
+    disabled: Vec<(String, String, Option<String>)>,
+}
+
+impl Fixer for CliFixer<'_> {
+    fn check(&self, record: &InstalledRecord) -> Vec<String> {
+        match read_installed(&self.plugins_dir)
+            .into_iter()
+            .find(|current| current.same_install(record))
+        {
+            Some(current) => check_plugin(&current.install_path),
+            None => vec!["its install record".to_string()],
+        }
+    }
+
+    fn backup(&mut self) -> Result<(), String> {
+        let now_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|e| e.to_string())?
+            .as_millis();
+        backup_installed(&self.plugins_dir, now_ms).map(|_| ())
+    }
+
+    fn reinstall(&mut self, record: &InstalledRecord) -> Result<(), String> {
+        let disabled = self.disabled.iter().any(|(id, scope, project)| {
+            *id == record.id && *scope == record.scope && *project == record.project_path
+        });
+        let (cwd, runs) = reinstall_plan(record, disabled)?;
+        for (index, args) in runs.iter().enumerate() {
+            match run_in(args, cwd.as_deref(), ACTION_TIMEOUT) {
+                Ok(_) => {}
+                // An uninstall the broken copy refuses still leaves the install to try.
+                Err(_) if index == 0 => {}
+                Err(reason) => return Err(reason),
+            }
+        }
+        Ok(())
+    }
+
+    fn report(&mut self, health: &[PluginHealth]) {
+        hold(&STATE).health = health.to_vec();
+        let _ = self.app.emit(HEALTH_EVENT, health);
+    }
+}
+
+/// When the last update run started, and what its check found.
+struct Maintenance {
+    last_started: Option<Instant>,
+    health: Vec<PluginHealth>,
+}
+
+static STATE: Mutex<Maintenance> = Mutex::new(Maintenance {
+    last_started: None,
+    health: Vec::new(),
+});
+/// One update, repair or plugin action at a time: each rewrites Claude Code's
+/// record of installed plugins.
+static RUN: Mutex<()> = Mutex::new(());
+
+fn hold<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
+    lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// An automatic run is due at launch and `AUTO_EVERY` after the last one started.
+fn due(last_started: Option<Instant>, now: Instant) -> bool {
+    match last_started {
+        None => true,
+        Some(last) => now.saturating_duration_since(last) >= AUTO_EVERY,
+    }
+}
+
+/// Updates every installed official plugin, then checks every installed
+/// plugin and repairs the broken ones. A failed update does not stop the check.
+fn maintain(app: &AppHandle) -> (Result<Vec<PluginUpdate>, String>, Vec<PluginHealth>) {
+    let list = installed_list();
+    let updates = match &list {
+        Ok(list) => claude().map(|binary| update_official(&binary, list)),
+        Err(reason) => Err(reason.clone()),
+    };
+    let health = match plugins_dir() {
+        Some(plugins_dir) => {
+            let records = read_installed(&plugins_dir);
+            let mut fixer = CliFixer {
+                app,
+                plugins_dir,
+                disabled: list.as_ref().map(disabled_installs).unwrap_or_default(),
+            };
+            check_and_repair(&records, &mut fixer)
+        }
+        None => Vec::new(),
+    };
+    (updates, health)
+}
+
+/// The page's "Check for updates": updates every installed official plugin
+/// that has a newer version, then checks and repairs every installed plugin
+/// (`claude_plugins_health` has the outcome), and reports each update.
+#[tauri::command(async)]
+pub fn claude_plugins_update(app: AppHandle) -> Result<Vec<PluginUpdate>, String> {
+    let _run = hold(&RUN);
+    hold(&STATE).last_started = Some(Instant::now());
+    maintain(&app).0
+}
+
+/// What one run without the owner did.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutoMaintenance {
+    pub updates: Vec<PluginUpdate>,
+    /// Why no update could run (Claude Code missing, its list unreadable).
+    pub update_error: Option<String>,
+    pub health: Vec<PluginHealth>,
+}
+
+/// The run without the owner, asked on the app's background tick: `None` at
+/// once unless one is due (`due`) and none is running; otherwise updates,
+/// checks and repairs, as "Check for updates" does.
+#[tauri::command(async)]
+pub fn claude_plugins_auto_update(app: AppHandle) -> Option<AutoMaintenance> {
+    let _run = match RUN.try_lock() {
+        Ok(guard) => guard,
+        Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+        Err(TryLockError::WouldBlock) => return None,
+    };
+    {
+        let mut state = hold(&STATE);
+        let now = Instant::now();
+        if !due(state.last_started, now) {
+            return None;
+        }
+        state.last_started = Some(now);
+    }
+    let (updates, health) = maintain(&app);
+    let (updates, update_error) = match updates {
+        Ok(updates) => (updates, None),
+        Err(reason) => (Vec::new(), Some(reason)),
+    };
+    Some(AutoMaintenance {
+        updates,
+        update_error,
+        health,
+    })
+}
+
+/// What the last check found, install by install (empty before the first).
+#[tauri::command]
+pub fn claude_plugins_health() -> Vec<PluginHealth> {
+    hold(&STATE).health.clone()
+}
+
+/// Runs `claude plugin update` on each installed official plugin, one at a
+/// time (each run rewrites Claude Code's record of installed plugins).
+fn update_official(binary: &Path, list: &Value) -> Vec<PluginUpdate> {
+    installed_official(list)
         .iter()
         .map(|name| {
             let args: Vec<String> = vec![
@@ -371,7 +662,7 @@ pub fn claude_plugins_update() -> Result<Vec<PluginUpdate>, String> {
                 Err(reason) => update_result(name, "", Some(&reason)),
             }
         })
-        .collect())
+        .collect()
 }
 
 #[cfg(test)]
@@ -457,6 +748,124 @@ mod tests {
             {"id": "Bad Name@claude-plugins-official"}
         ]});
         assert_eq!(installed_official(&list), ["code-review", "superpowers"]);
+    }
+
+    /// `claude plugin list --json` (no `--available`) prints a bare array, as
+    /// Claude Code 2.1.312 did on 2026-10-28; reading only `.installed` made
+    /// every update check update nothing.
+    #[test]
+    fn the_update_check_reads_the_clis_bare_list() {
+        let list = json!([
+            {"id": "security-guidance@claude-plugins-official", "version": "2.0.17", "scope": "user", "enabled": true},
+            {"id": "liquid-glass@liquid-glass-skills", "scope": "project", "enabled": false,
+             "projectPath": "/p/chat"}
+        ]);
+        assert_eq!(installed_official(&list), ["security-guidance"]);
+        assert_eq!(
+            disabled_installs(&list),
+            [(
+                "liquid-glass@liquid-glass-skills".to_string(),
+                "project".to_string(),
+                Some("/p/chat".to_string())
+            )]
+        );
+    }
+
+    fn record(id: &str, scope: &str, project: Option<&str>) -> InstalledRecord {
+        InstalledRecord {
+            id: id.into(),
+            scope: scope.into(),
+            project_path: project.map(str::to_string),
+            install_path: PathBuf::from("/cache/x/1.0"),
+        }
+    }
+
+    #[test]
+    fn a_repair_reinstalls_the_same_id_and_scope() {
+        let (cwd, runs) =
+            reinstall_plan(&record("security-guidance@claude-plugins-official", "user", None), false).unwrap();
+        assert_eq!(cwd, None);
+        assert_eq!(
+            runs,
+            [
+                vec!["plugin", "uninstall", "security-guidance@claude-plugins-official", "--scope", "user", "--keep-data"],
+                vec!["plugin", "install", "security-guidance@claude-plugins-official", "--scope", "user"],
+            ]
+        );
+
+        let project = crate::test_dir::TestDir::new("plugin-project");
+        let project_path = project.to_string_lossy().into_owned();
+        let (cwd, runs) = reinstall_plan(
+            &record("liquid-glass@liquid-glass-skills", "project", Some(&project_path)),
+            true,
+        )
+        .unwrap();
+        assert_eq!(cwd.as_deref(), Some(project_path.as_str()), "run from the project it belongs to");
+        assert_eq!(runs[1][4], "project");
+        assert_eq!(
+            runs[2],
+            ["plugin", "disable", "liquid-glass@liquid-glass-skills", "--scope", "project"],
+            "a plugin that was off stays off"
+        );
+    }
+
+    #[test]
+    fn a_repair_refuses_what_it_cannot_reinstall_as_it_was() {
+        for (id, scope, project) in [
+            ("x; del@m", "user", None),
+            ("noat", "user", None),
+            ("a@m", "managed", None),
+            ("a@m", "project", None),
+            ("a@m", "local", Some("/no/such/project/folder")),
+        ] {
+            assert!(reinstall_plan(&record(id, scope, project), false).is_err(), "{id} {scope}");
+        }
+    }
+
+    #[test]
+    fn an_automatic_run_is_due_at_launch_and_every_six_hours() {
+        let now = Instant::now();
+        assert!(due(None, now));
+        assert!(!due(Some(now), now + Duration::from_secs(60)));
+        assert!(due(Some(now), now + AUTO_EVERY));
+    }
+
+    #[test]
+    fn a_backup_sits_next_to_the_record_and_old_ones_go() {
+        let dir = crate::test_dir::TestDir::new("plugin-backup");
+        std::fs::write(dir.join("installed_plugins.json"), r#"{"version":2}"#).unwrap();
+        std::fs::write(dir.join("unrelated.json"), "keep").unwrap();
+        for stamp in 1..=(BACKUPS_KEPT as u128 + 2) {
+            backup_installed(&dir, stamp).unwrap();
+        }
+        let copy = backup_installed(&dir, 1_000).unwrap();
+        assert_eq!(copy, dir.join(format!("{BACKUP_PREFIX}1000")));
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), r#"{"version":2}"#);
+        let backups = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with(BACKUP_PREFIX))
+            .count();
+        assert_eq!(backups, BACKUPS_KEPT);
+        assert!(!dir.join(format!("{BACKUP_PREFIX}1")).exists(), "the oldest goes first");
+        assert!(dir.join("unrelated.json").exists());
+        assert!(dir.join("installed_plugins.json").exists());
+
+        let empty = crate::test_dir::TestDir::new("plugin-backup-none");
+        assert!(backup_installed(&empty, 1).is_err(), "no record, no backup, no repair");
+    }
+
+    /// Read-only, on this machine's own Claude Code: what the check says of
+    /// every installed plugin. `cargo test -- --ignored --nocapture live_`.
+    #[test]
+    #[ignore = "reads this machine's ~/.claude"]
+    fn live_installed_plugins_check() {
+        let dir = plugins_dir().expect("claude config dir");
+        let records = read_installed(&dir);
+        assert!(!records.is_empty());
+        for record in records {
+            println!("{} [{}] {:?}", record.id, record.scope, check_plugin(&record.install_path));
+        }
     }
 
     #[test]

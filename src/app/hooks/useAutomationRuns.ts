@@ -4,6 +4,7 @@ import {
   recoverAutomationRuns,
 } from "../../features/automations/model/automations";
 import { claimInboxAutomationRuns } from "../../features/automations/model/automationEvents";
+import { maintainPluginsWhenDue } from "../../features/plugins/model/pluginLibrary";
 import { isWebClient } from "../../platform/web/mode";
 import type { useSessionLaunch } from "./useSessionLaunch";
 
@@ -15,6 +16,10 @@ import type { useSessionLaunch } from "./useSessionLaunch";
  * called by the inbox view). Only the desktop runs them: a browser on the
  * bridge would start each a second time. Launching is `useSessionLaunch.ts`
  * `launchAutomation`.
+ *
+ * The same tick asks whether Claude Code's plugins are due their update and
+ * repair run (`plugins/model/pluginLibrary.ts` maintainPluginsWhenDue); the
+ * backend decides: at launch, then every six hours, one run at a time.
  */
 
 export type AutomationRunsInput = {
@@ -57,7 +62,10 @@ export function useAutomationRuns(input: AutomationRunsInput) {
     let disposed = false;
     let evaluating = false;
     const evaluate = async () => {
-      if (disposed || evaluating) return;
+      if (disposed) return;
+      // Not held up by a slow automation launch; it never throws.
+      void maintainPluginsWhenDue();
+      if (evaluating) return;
       evaluating = true;
       try {
         await ensureAutomationRecovery();

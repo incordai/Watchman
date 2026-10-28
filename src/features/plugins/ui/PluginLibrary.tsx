@@ -3,13 +3,18 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { clearError, reasonText, reportError } from "../../notifications/model/errorNotices";
 import {
   filterPlugins,
+  healthBadge,
   listOfficialPlugins,
+  onPluginHealth,
   pluginCategories,
+  readPluginHealth,
+  reportPluginHealth,
   runPluginAction,
   updateInstalledPlugins,
   updateSummary,
   type OfficialPlugin,
   type PluginAction,
+  type PluginHealth,
 } from "../model/pluginLibrary";
 
 /** `busy` while the update check runs; no plugin has this name (`valid_name`). */
@@ -21,7 +26,8 @@ const UPDATING = "*updates*";
  * that updates the installed ones that are behind (`model/pluginLibrary.ts`,
  * which drives Claude Code's own CLI through `src-tauri/src/claude_plugins.rs`).
  * Partner plugins are marked with the repository they install from. They
- * change Claude sessions only.
+ * change Claude sessions only. An installed plugin whose files the backend
+ * found missing shows that, and its repair, in place of "Installed".
  */
 export function PluginLibrary() {
   const [plugins, setPlugins] = useState<OfficialPlugin[] | null>(null);
@@ -30,6 +36,20 @@ export function PluginLibrary() {
   const [category, setCategory] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [updateReport, setUpdateReport] = useState<string[] | null>(null);
+  const [health, setHealth] = useState<PluginHealth[]>([]);
+
+  // The last check's findings, then each step of a check or repair as it runs.
+  useEffect(() => {
+    let live = true;
+    void readPluginHealth()
+      .then((found) => live && setHealth(found))
+      .catch(() => undefined);
+    const unlisten = onPluginHealth((found) => setHealth(found)).catch(() => undefined);
+    return () => {
+      live = false;
+      void unlisten.then((stop) => stop?.());
+    };
+  }, []);
 
   const load = useCallback(async () => {
     try {
@@ -63,6 +83,9 @@ export function PluginLibrary() {
     try {
       setUpdateReport(updateSummary(await updateInstalledPlugins()));
       clearError("plugins:updates");
+      const found = await readPluginHealth();
+      setHealth(found);
+      reportPluginHealth(found);
       await load();
     } catch (reason) {
       reportError("plugins:updates", "Couldn't check the plugins for updates", reasonText(reason));
@@ -111,7 +134,13 @@ export function PluginLibrary() {
       ) : (
         <ul className="flex flex-col gap-1.5">
           {shown.map((plugin) => (
-            <PluginRow key={plugin.name} plugin={plugin} busy={busy} onAct={act} />
+            <PluginRow
+              key={plugin.name}
+              plugin={plugin}
+              broken={plugin.installed ? healthBadge(health, plugin.name) : null}
+              busy={busy}
+              onAct={act}
+            />
           ))}
         </ul>
       )}
@@ -177,10 +206,13 @@ function PluginToolbar({
 /** One plugin in the library: name and badges, details, and its actions. */
 function PluginRow({
   plugin,
+  broken,
   busy,
   onAct,
 }: {
   plugin: OfficialPlugin;
+  /** What the integrity check says in place of "Installed" (`healthBadge`), or null. */
+  broken: string | null;
   /** What is running now: a plugin's name, the update check, or nothing. */
   busy: string | null;
   onAct: (plugin: OfficialPlugin, action: PluginAction) => Promise<void>;
@@ -198,7 +230,15 @@ function PluginRow({
               Partner
             </span>
           ) : null}
-          {plugin.installed ? (
+          {plugin.installed && broken ? (
+            <span
+              className={`min-w-0 break-words rounded-full px-1.5 text-[10px] ${
+                broken === "Repaired" ? "bg-emerald-400/10 text-emerald-400" : "bg-red-400/10 text-red-300"
+              }`}
+            >
+              {broken}
+            </span>
+          ) : plugin.installed ? (
             <span className="rounded-full bg-accent/10 px-1.5 text-[10px] text-accent">
               {plugin.enabled ? "Installed" : "Installed · off"}
             </span>

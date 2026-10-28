@@ -1,4 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { clearError, reportError } from "../../notifications/model/errorNotices";
 
 /**
  * The plugin library (Settings › Plugins): Claude Code plugins from
@@ -44,10 +46,111 @@ export function runPluginAction(name: string, action: PluginAction): Promise<voi
 /**
  * Updates every installed official plugin that has a newer version; the rest
  * are left as they are. Claude Code has no check that changes nothing, so this
- * is the check.
+ * is the check. Every installed plugin is then checked for missing files and
+ * reinstalled if broken; `readPluginHealth` has the outcome.
  */
 export function updateInstalledPlugins(): Promise<PluginUpdate[]> {
   return invoke<PluginUpdate[]>("claude_plugins_update");
+}
+
+/** One install's integrity (`claude_plugins/integrity.rs` PluginHealth). */
+export type PluginHealth = {
+  /** `name@marketplace`. */
+  id: string;
+  scope: string;
+  projectPath: string | null;
+  status: "ok" | "repairing" | "repaired" | "repairFailed";
+  /** What the check found missing or empty. */
+  missing: string[];
+  /** Why the repair failed. */
+  reason: string | null;
+};
+
+/** What one run without the owner did (`claude_plugins.rs` AutoMaintenance). */
+type AutoMaintenance = {
+  updates: PluginUpdate[];
+  updateError: string | null;
+  health: PluginHealth[];
+};
+
+/** Sent by the backend at each step of a check or repair (`claude_plugins.rs` HEALTH_EVENT). */
+const PLUGIN_HEALTH_EVENT = "claude-plugins-health";
+
+/** What the last check found (empty before the first one this run). */
+export function readPluginHealth(): Promise<PluginHealth[]> {
+  return invoke<PluginHealth[]>("claude_plugins_health");
+}
+
+export function onPluginHealth(handler: (health: PluginHealth[]) => void): Promise<UnlistenFn> {
+  return listen<PluginHealth[]>(PLUGIN_HEALTH_EVENT, (event) => handler(event.payload));
+}
+
+const SEVERITY: Record<PluginHealth["status"], number> = { ok: 0, repaired: 1, repairing: 2, repairFailed: 3 };
+
+/**
+ * The badge an official plugin's row shows instead of "Installed" when its
+ * check found it broken (the worst of its installs, any scope), or null.
+ */
+export function healthBadge(health: readonly PluginHealth[], name: string): string | null {
+  const worst = health
+    .filter((entry) => entry.id === `${name}@claude-plugins-official`)
+    .reduce<PluginHealth | null>(
+      (top, entry) => (top && SEVERITY[top.status] >= SEVERITY[entry.status] ? top : entry),
+      null,
+    );
+  switch (worst?.status) {
+    case "repairing":
+      return "Broken — repairing";
+    case "repaired":
+      return "Repaired";
+    case "repairFailed":
+      return `Broken — repair failed: ${failureText(worst)}`;
+    default:
+      return null;
+  }
+}
+
+const failureText = (entry: PluginHealth) =>
+  entry.reason ?? (entry.missing.length ? `missing ${entry.missing.join(", ")}` : "unknown reason");
+
+const repairKey = (id: string) => `plugins:repair:${id}`;
+/** The repair cards this window raised, so one for a plugin since mended or removed goes too. */
+const raised = new Set<string>();
+
+/**
+ * A failed repair is an error card, one per plugin (any marketplace, so also
+ * plugins the page does not list); a plugin that is whole again clears its card.
+ */
+export function reportPluginHealth(health: readonly PluginHealth[]): void {
+  const failed = new Map<string, PluginHealth>();
+  for (const entry of health) {
+    if (entry.status === "repairFailed" && !failed.has(entry.id)) failed.set(entry.id, entry);
+  }
+  for (const id of raised) {
+    if (!failed.has(id)) {
+      clearError(repairKey(id));
+      raised.delete(id);
+    }
+  }
+  for (const [id, entry] of failed) {
+    reportError(repairKey(id), `Couldn't repair the ${id} plugin`, failureText(entry));
+    raised.add(id);
+  }
+}
+
+/**
+ * Asked on the app's background tick (`app/hooks/useAutomationRuns.ts`): the
+ * backend updates, checks and repairs the plugins when a run is due (at launch,
+ * then every six hours) and answers null at once otherwise. Failed updates stay
+ * quiet, as the launch harness check does; a failed repair is a card.
+ */
+export async function maintainPluginsWhenDue(): Promise<void> {
+  try {
+    const run = await invoke<AutoMaintenance | null>("claude_plugins_auto_update");
+    if (run) reportPluginHealth(run.health);
+  } catch {
+    // The next tick asks again.
+  }
 }
 
 /** What the update check found, as sentences for the page. */
