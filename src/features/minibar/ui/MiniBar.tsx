@@ -16,6 +16,7 @@ import {
   type LiveAgent,
   type MinibarStatus,
 } from "../model/minibar";
+import { BarPet } from "./BarPet";
 import { BarPopups, barPopups } from "./BarPopups";
 import { BarVoiceBlob, BarVoiceControls } from "./BarVoice";
 
@@ -23,6 +24,10 @@ import { BarVoiceBlob, BarVoiceControls } from "./BarVoice";
 const POPUP_WIDTH = 380;
 /** Without popups: as narrow as the bar goes (minibar.rs keeps it to the pill's own width). */
 const PILL_WIDTH = 0;
+/** The pill's own width, px: minibar.rs's WIDTH less this page's padding. */
+const PILL_PX = 322;
+/** The column's gap between what it holds (`gap-2`), px. */
+const GAP_PX = 8;
 /** How often the bar looks for agents at work outside Watchman. */
 const OUTSIDE_MS = 1500;
 
@@ -37,7 +42,8 @@ const IDLE: MinibarStatus = { working: 0, doing: "", own: [], attention: false, 
  * owner. The grip drags it (its place is kept for next time); anywhere else
  * brings Watchman back. Above it pop up what waits on the owner, answered in
  * place (BarPopups.tsx); while voice mode is on its blob floats on the bar's
- * top edge and its buttons sit in the bar (BarVoice.tsx). The window grows
+ * top edge and its buttons sit in the bar (BarVoice.tsx); otherwise the owner's
+ * pet runs along that edge (BarPet.tsx). The window grows
  * upward to hold them (`fitBar`), and its pill size is minibar.rs's
  * WIDTH x HEIGHT less this page's padding. Its status
  * comes from the hidden workspace window (hooks/useMinimizeToBar.ts) and its
@@ -127,13 +133,19 @@ export function MiniBar() {
           onSetAside={(id) => setSetAside(add(id))}
         />
       ) : null}
-      {/* Floating on the bar: it rests over the pill's top edge (the gap and 10px more). */}
+      {/* Floating on the bar: it rests over the pill's top edge (the gap and 10px more).
+          Without voice mode the owner's pet runs that edge instead. */}
       {voice ? (
         <div className="-mb-[18px] flex justify-center">
           <BarVoiceBlob voice={voice} />
         </div>
-      ) : null}
-      <div className="flex h-11 w-[322px] shrink-0 items-center gap-1 rounded-xl border border-stroke bg-background-base/80 pr-2 text-content shadow-lg">
+      ) : (
+        <BarPet width={PILL_PX} attention={status.attention} gap={GAP_PX} />
+      )}
+      <div
+        style={{ width: PILL_PX }}
+        className="flex h-11 shrink-0 items-center gap-1 rounded-xl border border-stroke bg-background-base/80 pr-2 text-content shadow-lg"
+      >
         <div
           data-tauri-drag-region
           title="Drag to move"

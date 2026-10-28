@@ -8,8 +8,9 @@ import { BUILT_IN_SHEET_URL, KAI_SHEET_STYLE } from "./spritePet";
  * and `pet.json` under `public/sprites/<id>/` and list it here.
  *
  * Read by `ui/KaiSprite.tsx` (the break strip and the code puzzle), the
- * composer's runner (`sessions/ui/ComposerRunner.tsx`) and the picker
- * (`settings/ui/PetPicker.tsx`), through `ui/usePet.ts`.
+ * composer's runner (`sessions/ui/ComposerRunner.tsx`), the floating bar's
+ * pet (`minibar/ui/BarPet.tsx`) and the picker (`settings/ui/PetPicker.tsx`),
+ * through `ui/usePet.ts`.
  */
 export type Pet = {
   id: string;

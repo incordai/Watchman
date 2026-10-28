@@ -1175,7 +1175,7 @@ function ChatPage() {
         <Row
           id="composer-mascot"
           label="Composer mascot"
-          description="When a turn is running, the project mascot runs along the composer and sometimes grabs a coin. Press Space (or tap it on a phone) to play: jump the bugs for points while you wait."
+          description="When a turn is running, the project mascot runs along the composer and sometimes grabs a coin. Press Space (or tap it on a phone) to play: jump the bugs for points while you wait. It also runs along the top of the bar Watchman minimizes to."
         >
           <Toggle
             label="Composer mascot"
