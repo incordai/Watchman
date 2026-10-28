@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { SettingsView } from "./SettingsView";
+import { markWebClient, resetWebMode } from "../../../platform/web/mode";
 import { rememberNotificationProjects } from "../../notifications/model/notificationProjects";
 import {
   SETTINGS_INDEX,
@@ -975,6 +976,25 @@ describe("how agents reach Incord", () => {
     expect(deliveryButtons().every((button) => !button.disabled)).toBe(true);
     // The mod comes back with Claude Code, so its status is read again.
     expect(fetchClaudeMod).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("settings search on the phone", () => {
+  // The owner, 2026-10-27: the search box overlapped the title in the phone's
+  // narrow top bar (`platform/web/surface.ts` settings:search).
+  it("is left out of the phone's top bar, which keeps only the title, and stays on the desktop", async () => {
+    markWebClient();
+    try {
+      await render("appearance");
+      expect(container.querySelector('[aria-label="Search settings"]')).toBeNull();
+      expect(container.textContent).toContain("Appearance");
+      // Restore defaults keeps its icon and its name for a screen reader.
+      expect(container.querySelector('[aria-label="Restore defaults"]')).not.toBeNull();
+    } finally {
+      resetWebMode();
+    }
+    await render("appearance");
+    expect(container.querySelector('[aria-label="Search settings"]')).not.toBeNull();
   });
 });
 
