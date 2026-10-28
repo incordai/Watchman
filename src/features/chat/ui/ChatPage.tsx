@@ -1,4 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
+import { START_TABS, closeTab, showInTabs, withNewTab, type ChatTab } from "../model/chatTabs";
+import { ChatTabs } from "./ChatTabs";
+import { ChatTopBarSlot } from "./chatTopBar";
 import { isHarnessAvailable } from "../../../integrations/harness/core/availability";
 import { resolveAgyCliBinary } from "../../../integrations/harness/core/child";
 import {
@@ -106,6 +110,16 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
   const commit = (change: (current: ChatState) => ChatState): string | null => store.save(change(store.load()));
   const errorKey = (thing: string) => `${scope.errorKey}:${thing}`;
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
+  // The open conversations as tabs in the top bar (`model/chatTabs.ts`), kept
+  // in step with the one shown: opening a chat from the list, or sending the
+  // new chat's first message, puts it in a tab.
+  const [tabs, setTabs] = useState<ChatTab[]>(() => [...START_TABS]);
+  const shownBefore = useRef<ChatTab>(null);
+  useEffect(() => {
+    setTabs((current) => showInTabs(current, shownBefore.current, activeChatId));
+    shownBefore.current = activeChatId;
+  }, [activeChatId]);
+  const tabSlot = useContext(ChatTopBarSlot);
   // A phone shows the conversation; the history slides in over it from the
   // top bar's menu button (`app/mobile/phoneSplit.tsx`).
   const split = usePhoneSplit();
@@ -594,6 +608,7 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
       run: () => {
         reportStorage(commit((s) => removeChat(s, id)));
         setMemoryChats((list) => list.filter((c) => c.id !== id));
+        setTabs((current) => closeTab(current, id, activeChatId).tabs);
         if (activeChatId === id) setActiveChatId(null);
         if (!scope.save) return;
         deleteMemoryChat(id, scope.save).then(
@@ -615,8 +630,39 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
     });
   };
 
+  const titleOf = (id: string) => sidebarChats.find((c) => c.id === id)?.title ?? "";
+  const showTab = (tab: ChatTab) => {
+    if (tab === null) {
+      if (!busy) setActiveChatId(null);
+    } else {
+      void openChat(tab);
+    }
+  };
+
   return (
     <div className="flex min-h-0 min-w-0 flex-1">
+      {tabSlot
+        ? createPortal(
+            <ChatTabs
+              tabs={tabs}
+              shown={activeChatId}
+              titleOf={titleOf}
+              onShow={showTab}
+              onClose={(tab) => {
+                if (busy && tab === activeChatId) return;
+                const next = closeTab(tabs, tab, activeChatId);
+                setTabs(next.tabs);
+                if (next.shown !== activeChatId) showTab(next.shown);
+              }}
+              onNew={() => {
+                if (busy) return;
+                setTabs(withNewTab);
+                setActiveChatId(null);
+              }}
+            />,
+            tabSlot,
+          )
+        : null}
       {split.scrim}
       <ChatSidebar
         className={split.listClass}
@@ -636,7 +682,10 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
         onRenameWorkspace={(id, name) => reportStorage(commit((s) => renameWorkspace(s, id, name)))}
         onRemoveWorkspace={removeWorkspaceConfirmed}
         onNewChat={() => {
-          if (!busy) setActiveChatId(null);
+          if (!busy) {
+            setTabs(withNewTab);
+            setActiveChatId(null);
+          }
           setProfileDismissed(false);
           split.showDetail();
         }}

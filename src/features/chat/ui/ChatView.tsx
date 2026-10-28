@@ -1,4 +1,5 @@
-import type { ComponentProps } from "react";
+import { useState, type ComponentProps } from "react";
+import { ChatTopBarSlot } from "./chatTopBar";
 import { OverlayNav } from "../../../app/shell/TitleBar";
 import { WorkspaceTitleActions } from "../../../app/shell/TitleBarControls";
 import { WindowControls } from "../../../app/shell/WindowControls";
@@ -26,6 +27,8 @@ export function ChatView({
   onToggleSidebar,
   titleActions,
 }: Props) {
+  // Where the chat page puts its tabs (`chatTopBar.ts`).
+  const [tabSlot, setTabSlot] = useState<HTMLDivElement | null>(null);
   return (
     <div
       role="region"
@@ -42,12 +45,14 @@ export function ChatView({
         {besideRail ? null : (
           <OverlayNav onBack={onClose} onToggleSidebar={onToggleSidebar} />
         )}
-        <div className="min-w-0 flex-1" />
+        <div ref={setTabSlot} data-chat-tab-slot className="flex min-w-0 flex-1 items-center" />
         {titleActions ? <WorkspaceTitleActions {...titleActions} /> : null}
         {IS_MAC ? null : <WindowControls />}
       </div>
       <main className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <ChatPage />
+        <ChatTopBarSlot.Provider value={tabSlot}>
+          <ChatPage />
+        </ChatTopBarSlot.Provider>
       </main>
     </div>
   );
