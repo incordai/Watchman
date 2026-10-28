@@ -714,6 +714,7 @@ describe("settings search", () => {
       "Main pane glass",
       "Blur radius",
       "Sidebar opacity",
+      "Translucency",
       "Appearance",
     ]);
   });

@@ -24,7 +24,37 @@ html.is-phone #root {
     inset 0 1px 0 color-mix(in srgb, var(--color-content) 14%, transparent);
 }
 
-/* The composer's runner (Kai, `ComposerRunner.tsx`) under every phone layer
+/*
+ * The phone's floating panels: the side menu drawer (the project rail, the
+ * sidebar, and Settings' own menu, which opens in it), a page's list drawer,
+ * and a footer tab's menu. Glass that stays readable: the theme's base colour
+ * at 86% over a 28px blur, so the text on it keeps the theme's own contrast
+ * whatever is behind. `phonePanel.test.ts` measures it from the theme tokens
+ * over a pure black or white page (the worst case): full text 10.3:1 dark and
+ * 9.6:1 light; the dim ink (`--phone-dim-ink`) 6.2:1 and 4.6:1, over WCAG
+ * AA's 4.5:1.
+ */
+:root {
+  --phone-panel-alpha: 86%;
+  --phone-panel-blur: 28px;
+  --phone-panel-radius: 22px;
+  --phone-panel-margin: 10px;
+  --phone-dim-ink: 72%;
+}
+.phone-panel,
+.phone-drawer,
+.phone-list-drawer {
+  background: color-mix(in srgb, var(--color-background-base) var(--phone-panel-alpha), transparent);
+  backdrop-filter: blur(var(--phone-panel-blur)) saturate(170%);
+  -webkit-backdrop-filter: blur(var(--phone-panel-blur)) saturate(170%);
+  border: 1px solid color-mix(in srgb, var(--color-content) 12%, transparent);
+  border-radius: var(--phone-panel-radius);
+  box-shadow:
+    0 24px 56px -20px rgb(0 0 0 / 0.75),
+    inset 0 1px 0 color-mix(in srgb, var(--color-content) 10%, transparent);
+}
+
+/* The composer's runner (the picked pet, Ravi by default; `ComposerRunner.tsx`) under every phone layer
    from the footer up (30): it only runs the composer's top edge, and at its
    desktop 40 it tied with .phone-scrim and drew over open menus (the owner,
    2026-10-24). This ranks it only because it portals into the app shell
@@ -55,8 +85,9 @@ html.is-phone [data-composer-runner] {
   justify-content: center;
   gap: 3px;
   font-size: 10px;
+  font-weight: 500;
   letter-spacing: 0.12em;
-  color: color-mix(in srgb, var(--color-content) 62%, transparent);
+  color: color-mix(in srgb, var(--color-content) var(--phone-dim-ink), transparent);
   transition: color 0.25s;
 }
 .phone-tab.on {
@@ -83,35 +114,37 @@ html.is-phone [data-composer-runner] {
   -webkit-backdrop-filter: blur(3px);
 }
 
-/* A main tab's entries (`PhoneFooter.tsx`): round glass icons with their names,
-   risen over the footer in a row, the footer's own look. */
+/* A main tab's entries (`PhoneFooter.tsx`): a floating glass panel risen over
+   the footer, its round icons and names on a grid that wraps onto a second
+   line (`orbitColumns`) instead of running off the screen. The names sit on
+   the panel's glass, never straight on the page. */
 .phone-orbit {
   position: fixed;
-  left: 0;
-  right: 0;
+  left: calc(env(safe-area-inset-left) + 12px);
+  right: calc(env(safe-area-inset-right) + 12px);
   bottom: calc(78px + env(safe-area-inset-bottom));
   z-index: 41;
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 14px 18px;
-  padding: 0 16px;
-  pointer-events: none;
+  display: grid;
+  grid-template-columns: repeat(var(--orbit-columns, 4), minmax(0, 1fr));
+  gap: 12px 8px;
+  padding: 14px 10px 12px;
 }
 .phone-orbit-item {
   display: flex;
-  width: 76px;
+  min-width: 0;
+  min-height: 44px;
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  pointer-events: auto;
+  padding: 4px 2px;
+  border-radius: 16px;
   color: var(--color-content);
 }
 .phone-orbit-icon {
   position: relative;
   display: grid;
-  width: 58px;
-  height: 58px;
+  width: 54px;
+  height: 54px;
   place-items: center;
   border-radius: 9999px;
   transition: transform 0.15s;
@@ -126,11 +159,14 @@ html.is-phone [data-composer-runner] {
   border-color: var(--color-accent);
   box-shadow: 0 0 18px -4px var(--color-accent);
 }
+/* A long name takes a second line rather than being cut off. */
 .phone-orbit-label {
-  font-size: 12px;
-  line-height: 1.2;
+  max-width: 100%;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.25;
   text-align: center;
-  text-shadow: 0 1px 6px rgb(0 0 0 / 0.8);
+  overflow-wrap: anywhere;
 }
 
 /* The notifications tray (`PhoneFooter.tsx`): the notices risen over the
@@ -163,22 +199,39 @@ html.is-phone [data-composer-runner] {
   }
 }
 
-/* The desktop's rail and sidebar, as a drawer sliding over the page. */
+/* The desktop's rail and sidebar (and Settings' menu, which opens in the
+   rail), as a floating glass panel sliding over the page: rounded, held off
+   the screen's edges and its safe areas. Its height comes from top and
+   bottom, over the `h-full` it has on the desktop. */
 .phone-drawer {
   position: fixed;
-  inset: 0 auto 0 0;
+  top: calc(env(safe-area-inset-top) + var(--phone-panel-margin));
+  bottom: calc(env(safe-area-inset-bottom) + var(--phone-panel-margin));
+  left: calc(env(safe-area-inset-left) + var(--phone-panel-margin));
+  height: auto !important;
   z-index: 50;
-  padding-top: env(safe-area-inset-top);
-  background: var(--color-background-base);
-  box-shadow: 0 0 40px rgb(0 0 0 / 0.5);
+  overflow: hidden;
   animation: phone-drawer-in 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 /* Their widths are set inline from the desktop's drag-resize; a phone uses
    most of its width instead, and has nothing to drag. */
 .phone-drawer > nav,
 .phone-drawer > aside {
-  width: min(86vw, 340px) !important;
-  max-width: 86vw;
+  width: min(calc(100vw - 2 * var(--phone-panel-margin) - 24px), 340px) !important;
+  max-width: calc(100vw - 2 * var(--phone-panel-margin));
+}
+/* The panel is the glass: the rail and sidebar inside it, opaque on a desktop
+   without native glass, let it through. */
+.phone-drawer .sidebar-glass,
+.phone-list-drawer .sidebar-glass {
+  background: transparent;
+}
+/* The desktop's faintest inks (section labels such as Settings' App / Agents /
+   Workspace, hints, counts) read at 2:1 on glass; in the phone's panels they
+   take the dim ink, which keeps AA. */
+.phone-drawer :is(.text-content\/25, .text-content\/30, .text-content\/35, .text-content\/40, .text-content\/45, .text-content\/50),
+.phone-list-drawer :is(.text-content\/25, .text-content\/30, .text-content\/35, .text-content\/40, .text-content\/45, .text-content\/50) {
+  color: color-mix(in srgb, var(--color-content) var(--phone-dim-ink), transparent);
 }
 .phone-drawer [role="separator"][aria-orientation="vertical"] {
   display: none;
@@ -207,14 +260,14 @@ html.is-phone [data-composer-runner] {
    desktop's drag-resize set inline. */
 .phone-list-drawer {
   position: fixed;
-  inset: 0 auto 0 0;
+  top: calc(env(safe-area-inset-top) + var(--phone-panel-margin));
+  bottom: calc(env(safe-area-inset-bottom) + var(--phone-panel-margin));
+  left: calc(env(safe-area-inset-left) + var(--phone-panel-margin));
   z-index: 50;
-  width: min(86vw, 340px) !important;
-  max-width: 86vw;
+  width: min(calc(100vw - 2 * var(--phone-panel-margin) - 24px), 340px) !important;
+  max-width: calc(100vw - 2 * var(--phone-panel-margin));
   height: auto !important;
-  padding-top: env(safe-area-inset-top);
-  background: var(--color-background-base);
-  box-shadow: 0 0 40px rgb(0 0 0 / 0.5);
+  overflow: hidden;
   animation: phone-drawer-in 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 .phone-list-drawer [role="separator"][aria-orientation="vertical"] {

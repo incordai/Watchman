@@ -1,4 +1,4 @@
-import { useEffect, useState, type ComponentType } from "react";
+import { useEffect, useState, type ComponentType, type CSSProperties } from "react";
 import {
   Bell,
   Bot,
@@ -43,6 +43,15 @@ function useNoticeTray() {
     };
   }, [element]);
   return { ref: setElement, count };
+}
+
+/**
+ * How many columns a tab's menu lays its entries in (`phone.css` .phone-orbit):
+ * up to three in one line; four or more over two lines, so none is squeezed
+ * past a phone's width or cut off.
+ */
+export function orbitColumns(count: number): number {
+  return count <= 3 ? Math.max(count, 1) : Math.ceil(count / 2);
 }
 
 /** The page the app shows, as `App.tsx` decides it (`phoneSurface`). */
@@ -180,8 +189,14 @@ export function PhoneFooter(props: Props) {
       </section>
       {shown ? (
         // A tab's entries rise over the footer as round icons with their
-        // names, the footer's own look, not a panel of boxes.
-        <div role="menu" aria-label={shown.label} className="phone-orbit">
+        // names, on a floating glass panel that keeps the names readable,
+        // wrapping onto a second line (`orbitColumns`).
+        <div
+          role="menu"
+          aria-label={shown.label}
+          className="phone-orbit phone-panel phone-pop"
+          style={{ "--orbit-columns": orbitColumns(shown.items.length) } as CSSProperties}
+        >
           {shown.items.map(({ label, icon: Icon, on, badge, run }, index) => (
             <button
               key={label}
@@ -204,7 +219,7 @@ export function PhoneFooter(props: Props) {
           ))}
         </div>
       ) : null}
-      <nav aria-label="Watchman" className="phone-footer phone-glass">
+      <nav aria-label="Watchman" className="phone-footer phone-panel">
         {groups.map(({ id, label, icon: Icon, items }) => (
           <button
             key={id}

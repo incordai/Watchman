@@ -17,7 +17,7 @@ import {
 import { Popover } from "../../../shared/ui/Popover";
 import { IS_MAC, IS_WIN } from "../../../platform/tauri/platform";
 import { ACCENT_COLOR_DEFAULT } from "../model/appearance";
-import { loadAutosave, saveAutosave, subscribeAutosave } from "../model/settings";
+import { isSettingShown, loadAutosave, saveAutosave, subscribeAutosave } from "../model/settings";
 import { playCue } from "../model/sounds";
 import { openNotificationSettings } from "../../notifications/model/notifications";
 
@@ -77,6 +77,8 @@ export function Group({
 }) {
   const revealed = useContext(RevealedSetting);
   const flash = id != null && revealed === id;
+  // A card the phone leaves out (`settings.ts` PHONE_HIDDEN_SETTINGS).
+  if (id != null && !isSettingShown(id)) return null;
 
   return (
     <section
@@ -120,6 +122,8 @@ export function Row({
 }) {
   const revealed = useContext(RevealedSetting);
   const flash = id != null && revealed === id;
+  // A row the phone leaves out (`settings.ts` PHONE_HIDDEN_SETTINGS).
+  if (id != null && !isSettingShown(id)) return null;
 
   return (
     <div
