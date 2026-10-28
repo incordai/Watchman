@@ -295,6 +295,7 @@ import type { InboxSessionPortal } from "../features/inbox/ui/InboxDiscussionPan
 import { MemoryView } from "../features/memory/ui/MemoryView";
 import { NetworkView } from "../features/network/ui/NetworkView";
 import { ChatView } from "../features/chat/ui/ChatView";
+import { KeptOpen } from "./shell/KeptOpen";
 import { MemoryPriming } from "../features/sessions/model/memoryPriming";
 import { SpacesView } from "../features/spaces/ui/SpacesView";
 import type { SpaceSelection } from "../features/spaces/model/spaces";
@@ -602,6 +603,10 @@ function Workspace({
     null,
   );
   const spaceViewOpen = spaceSelection !== null;
+  // The last agent/company chat stays mounted, hidden while another page shows
+  // (`shell/KeptOpen.tsx`), so a reply there is not aborted by leaving.
+  const [keptSpace, setKeptSpace] = useState<SpaceSelection | null>(null);
+  if (spaceSelection && spaceSelection !== keptSpace) setKeptSpace(spaceSelection);
   const [inspectedWorkerId, setInspectedWorkerId] = useState<string | null>(
     null,
   );
@@ -3707,24 +3712,28 @@ function Workspace({
                   onToggleSidebar={onToggleSidebar}
                 />
               ) : null}
-              {chatViewOpen ? (
+              {/* Once opened, the chats stay mounted and are only hidden on
+                  other pages (`shell/KeptOpen.tsx`): a reply keeps going. */}
+              <KeptOpen name="chat" open={chatViewOpen}>
                 <ChatView
                   besideRail={!phone && (projectRailOpen || compactProjectRail)}
                   compactRail={compactRailActive}
                   onClose={onLeaveChat}
                   onToggleSidebar={onToggleSidebar}
                 />
-              ) : null}
-              {spaceSelection ? (
-                <SpacesView
-                  selection={spaceSelection}
-                  besideRail={!phone && (projectRailOpen || compactProjectRail)}
-                  compactRail={compactRailActive}
-                  onClose={onLeaveSpace}
-                  onToggleSidebar={onToggleSidebar}
-                  onOpenConnectors={onOpenConnectors}
-                />
-              ) : null}
+              </KeptOpen>
+              <KeptOpen name="space" open={spaceSelection !== null}>
+                {keptSpace ? (
+                  <SpacesView
+                    selection={keptSpace}
+                    besideRail={!phone && (projectRailOpen || compactProjectRail)}
+                    compactRail={compactRailActive}
+                    onClose={onLeaveSpace}
+                    onToggleSidebar={onToggleSidebar}
+                    onOpenConnectors={onOpenConnectors}
+                  />
+                ) : null}
+              </KeptOpen>
               {settingsOpen ? (
                 <SettingsView
                   section={settingsSection}
