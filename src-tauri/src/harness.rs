@@ -172,15 +172,27 @@ impl HarnessHost {
         self.get(session_id).is_some()
     }
 
+    /// Agents running now: what a shutdown would stop (`shutdown_guard`).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) fn running_count(&self) -> usize {
+        self.lock_inner().children.len()
+    }
+
     /// Stamp this spawn and drop any child already registered under the id.
     fn begin_spawn(&self, session_id: &str) -> (u64, u64, Option<Arc<LiveChild>>) {
-        let mut inner = self.lock_inner();
-        let kill_all = self.kill_all_gen.load(Ordering::SeqCst);
-        let epoch = inner.epochs.entry(session_id.to_string()).or_insert(0);
-        *epoch += 1;
-        let epoch = *epoch;
-        let prev = inner.children.remove(session_id);
-        (epoch, kill_all, prev)
+        let stamped = {
+            let mut inner = self.lock_inner();
+            let kill_all = self.kill_all_gen.load(Ordering::SeqCst);
+            let epoch = inner.epochs.entry(session_id.to_string()).or_insert(0);
+            *epoch += 1;
+            let epoch = *epoch;
+            let prev = inner.children.remove(session_id);
+            (epoch, kill_all, prev)
+        };
+        if stamped.2.is_some() {
+            crate::shutdown_guard::changed();
+        }
+        stamped
     }
 
     #[cfg(all(test, unix))]
@@ -198,31 +210,44 @@ impl HarnessHost {
         kill_all: u64,
         live: Arc<LiveChild>,
     ) -> Option<Arc<LiveChild>> {
-        let mut inner = self.lock_inner();
-        if self.kill_all_gen.load(Ordering::SeqCst) != kill_all {
-            return Some(live);
+        {
+            let mut inner = self.lock_inner();
+            if self.kill_all_gen.load(Ordering::SeqCst) != kill_all {
+                return Some(live);
+            }
+            if inner.epochs.get(&session_id) != Some(&epoch) {
+                return Some(live);
+            }
+            if let Some(prev) = inner.children.insert(session_id, live) {
+                terminate(prev.pid);
+            }
         }
-        if inner.epochs.get(&session_id) != Some(&epoch) {
-            return Some(live);
-        }
-        if let Some(prev) = inner.children.insert(session_id, live) {
-            terminate(prev.pid);
-        }
+        crate::shutdown_guard::changed();
         None
     }
 
     fn kill_session(&self, session_id: &str) -> Option<Arc<LiveChild>> {
-        let mut inner = self.lock_inner();
-        *inner.epochs.entry(session_id.to_string()).or_insert(0) += 1;
-        inner.children.remove(session_id)
+        let removed = {
+            let mut inner = self.lock_inner();
+            *inner.epochs.entry(session_id.to_string()).or_insert(0) += 1;
+            inner.children.remove(session_id)
+        };
+        if removed.is_some() {
+            crate::shutdown_guard::changed();
+        }
+        removed
     }
 
     fn remove_if_pid(&self, session_id: &str, pid: u32) -> Option<Arc<LiveChild>> {
-        let mut inner = self.lock_inner();
-        if inner.children.get(session_id).map(|live| live.pid) != Some(pid) {
-            return None;
-        }
-        inner.children.remove(session_id)
+        let removed = {
+            let mut inner = self.lock_inner();
+            if inner.children.get(session_id).map(|live| live.pid) != Some(pid) {
+                return None;
+            }
+            inner.children.remove(session_id)
+        };
+        crate::shutdown_guard::changed();
+        removed
     }
 
     fn kill_account(&self, provider: &str, account_id: &str) {
@@ -254,6 +279,7 @@ impl HarnessHost {
         let pids: Vec<u32> = children.iter().map(|(_, child)| child.pid).collect();
         drop(children);
         terminate_all(&pids);
+        crate::shutdown_guard::changed();
     }
 
     pub(crate) fn kill_all(&self) {
@@ -267,6 +293,7 @@ impl HarnessHost {
         // Drop stdin before signaling so ACP CLIs that watch the pipe can exit.
         drop(kids);
         terminate_all(&pids);
+        crate::shutdown_guard::changed();
     }
 
     fn insert_sse(&self, session_id: String, live: Arc<LiveSse>) -> Option<Arc<LiveSse>> {
@@ -1314,12 +1341,7 @@ fn signal_tree(pid: u32, signal: TreeSignal) {
     #[cfg(windows)]
     {
         let _ = signal;
-        let mut cmd = Command::new("taskkill");
-        crate::hide_window_console(&mut cmd);
-        cmd.args(["/PID", &pid.to_string(), "/T", "/F"])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        let _ = cmd.status();
+        let _ = crate::windows::kill_tree(pid);
     }
     #[cfg(not(any(unix, windows)))]
     {

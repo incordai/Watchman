@@ -133,6 +133,152 @@ fn resume_child(pid: u32) -> io::Result<()> {
     }
 }
 
+/// Every running process as (pid, parent pid), from one OS snapshot.
+pub(crate) fn process_parents() -> io::Result<Vec<(u32, u32)>> {
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
+    };
+    unsafe {
+        let raw = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if raw == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error());
+        }
+        let snapshot = OwnedHandle::from_raw_handle(raw);
+        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+        entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut processes = Vec::new();
+        let mut found = Process32FirstW(snapshot.as_raw_handle(), &mut entry);
+        while found != 0 {
+            processes.push((entry.th32ProcessID, entry.th32ParentProcessID));
+            found = Process32NextW(snapshot.as_raw_handle(), &mut entry);
+        }
+        Ok(processes)
+    }
+}
+
+/// How long `kill_tree` waits for the processes it terminated to be gone.
+const KILL_TREE_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Stop `pid` and every process under it, from inside this process. Nothing is
+/// spawned: once the Windows session is ending a new process cannot start
+/// (0xc0000142), and the `taskkill` this replaced raised one error popup per
+/// tree at every shutdown. Descendants go deepest-first, then the root. Each
+/// process stays open from the walk to the end, so no pid in the tree can be
+/// reused while it runs. Returns once all are gone or `KILL_TREE_WAIT` passes.
+pub(crate) fn kill_tree(pid: u32) -> io::Result<()> {
+    if pid == 0 {
+        return Err(io::Error::from_raw_os_error(87)); // ERROR_INVALID_PARAMETER
+    }
+    let (root, root_created) = open_for_kill(pid)?;
+    // A process list that cannot be read still stops the root.
+    let processes = process_parents();
+    let descendants = match &processes {
+        Ok(processes) => {
+            descendants_deepest_first(pid, root_created, processes, &mut open_for_kill)
+        }
+        Err(_) => Vec::new(),
+    };
+    let handles: Vec<OwnedHandle> = descendants
+        .into_iter()
+        .map(|(_, handle)| handle)
+        .chain(std::iter::once(root))
+        .collect();
+    terminate_and_wait(&handles);
+    processes.map(|_| ())
+}
+
+/// Terminate each in order, then wait (bounded) for all of them to exit.
+fn terminate_and_wait(handles: &[OwnedHandle]) {
+    use windows_sys::Win32::System::Threading::{TerminateProcess, WaitForSingleObject};
+    for handle in handles {
+        // Exit code 1, as `taskkill /F` gave. A process that already exited
+        // fails here harmlessly.
+        unsafe { TerminateProcess(handle.as_raw_handle(), 1) };
+    }
+    let deadline = std::time::Instant::now() + KILL_TREE_WAIT;
+    for handle in handles {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        unsafe { WaitForSingleObject(handle.as_raw_handle(), left.as_millis() as u32) };
+    }
+}
+
+/// The process opened to be terminated and waited on, with its creation time.
+fn open_for_kill(pid: u32) -> io::Result<(OwnedHandle, u64)> {
+    use windows_sys::Win32::Foundation::FILETIME;
+    use windows_sys::Win32::System::Threading::{
+        GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+        PROCESS_TERMINATE,
+    };
+    unsafe {
+        let raw = OpenProcess(
+            PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+            0,
+            pid,
+        );
+        if raw.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        let handle = OwnedHandle::from_raw_handle(raw);
+        let mut created: FILETIME = std::mem::zeroed();
+        let mut exited: FILETIME = std::mem::zeroed();
+        let mut kernel: FILETIME = std::mem::zeroed();
+        let mut user: FILETIME = std::mem::zeroed();
+        if GetProcessTimes(
+            handle.as_raw_handle(),
+            &mut created,
+            &mut exited,
+            &mut kernel,
+            &mut user,
+        ) == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        let created = (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime);
+        Ok((handle, created))
+    }
+}
+
+/// The processes under `root`, children listed before their parents. A
+/// process names its parent only by pid, and Windows reuses pids: one started
+/// before the process now holding its parent's pid belongs to an older,
+/// exited parent and is not in this tree. One that cannot be opened (gone, or
+/// not ours to stop) is skipped with everything under it.
+fn descendants_deepest_first<T>(
+    root: u32,
+    root_created: u64,
+    processes: &[(u32, u32)],
+    open: &mut impl FnMut(u32) -> io::Result<(T, u64)>,
+) -> Vec<(u32, T)> {
+    fn walk<T>(
+        parent: u32,
+        parent_created: u64,
+        processes: &[(u32, u32)],
+        open: &mut impl FnMut(u32) -> io::Result<(T, u64)>,
+        seen: &mut std::collections::HashSet<u32>,
+        out: &mut Vec<(u32, T)>,
+    ) {
+        for &(pid, ppid) in processes {
+            if ppid != parent || pid == 0 || !seen.insert(pid) {
+                continue;
+            }
+            let Ok((process, created)) = open(pid) else {
+                continue;
+            };
+            if created < parent_created {
+                continue;
+            }
+            walk(pid, created, processes, open, seen, out);
+            out.push((pid, process));
+        }
+    }
+    let mut seen = std::collections::HashSet::from([root]);
+    let mut out = Vec::new();
+    walk(root, root_created, processes, open, &mut seen, &mut out);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -143,6 +289,102 @@ mod tests {
         GetCurrentProcess, OpenProcess, TerminateProcess, WaitForSingleObject,
         PROCESS_QUERY_INFORMATION,
     };
+
+    /// A real three-generation tree: cmd -> cmd -> ping. Killing the top must
+    /// leave neither the middle shell nor the grandchild running.
+    #[test]
+    fn kill_tree_stops_every_generation() {
+        let mut command = Command::new("cmd.exe");
+        crate::hide_window_console(&mut command);
+        let mut outer = command
+            .args(["/D", "/C", "cmd.exe /D /C ping -n 30 127.0.0.1"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let outer_pid = outer.id();
+        let child_of = |parent: u32| {
+            process_parents()
+                .unwrap()
+                .into_iter()
+                .find(|&(pid, ppid)| ppid == parent && pid != parent)
+                .map(|(pid, _)| pid)
+        };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let (inner_pid, ping_pid) = loop {
+            // conhost.exe can also be a child of a console process; follow cmd.
+            if let Some((inner, ping)) = process_parents().ok().and_then(|processes| {
+                let inner = processes
+                    .iter()
+                    .filter(|&&(_, ppid)| ppid == outer_pid)
+                    .map(|&(pid, _)| pid)
+                    .find(|&pid| child_of(pid).is_some())?;
+                Some((inner, child_of(inner)?))
+            }) {
+                break (inner, ping);
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the grandchild never started"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        let watch = |pid: u32| unsafe {
+            let raw = OpenProcess(0x0010_0000, 0, pid); // SYNCHRONIZE
+            assert!(!raw.is_null(), "pid {pid} already gone");
+            OwnedHandle::from_raw_handle(raw)
+        };
+        let (inner, ping) = (watch(inner_pid), watch(ping_pid));
+
+        kill_tree(outer_pid).unwrap();
+
+        for (name, handle) in [("inner cmd", &inner), ("ping", &ping)] {
+            assert_eq!(
+                unsafe { WaitForSingleObject(handle.as_raw_handle(), 5000) },
+                0,
+                "{name} survived kill_tree"
+            );
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while outer.try_wait().unwrap().is_none() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the root survived kill_tree"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    /// Pid 20 names the root as its parent but started before it: a reused
+    /// pid from an older tree, so it and its child stay untouched.
+    #[test]
+    fn kill_tree_skips_a_process_older_than_its_parent() {
+        let processes = [
+            (10, 1),
+            (11, 10),
+            (12, 11),
+            (13, 10),
+            (20, 10),
+            (21, 20),
+            (14, 99),
+        ];
+        let created = |pid: u32| match pid {
+            11 => 110,
+            12 => 120,
+            13 => 105,
+            20 => 50,
+            21 => 60,
+            14 => 130,
+            _ => 0,
+        };
+        let mut open = |pid: u32| Ok(((), created(pid)));
+        let order: Vec<u32> = descendants_deepest_first(10, 100, &processes, &mut open)
+            .into_iter()
+            .map(|(pid, ())| pid)
+            .collect();
+        assert_eq!(order, vec![12, 11, 13]);
+    }
 
     #[test]
     fn managed_short_lived_command_preserves_exit_status() {

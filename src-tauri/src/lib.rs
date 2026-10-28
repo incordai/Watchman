@@ -58,6 +58,7 @@ pub mod runtime;
 mod search;
 mod session_store;
 mod sessions_live;
+mod shutdown_guard;
 mod chats_live;
 mod social_login;
 mod terminal_agents;
@@ -394,6 +395,8 @@ pub fn run() {
                     }
                 }
             }
+            // After the windows exist: one of them answers a shutdown.
+            shutdown_guard::install(app.handle());
             Ok(())
         })
         .on_menu_event(|app, event| {

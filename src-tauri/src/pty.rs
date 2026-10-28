@@ -79,11 +79,28 @@ impl PtyHost {
         }
     }
 
-    fn insert(&self, id: String, live: Arc<LivePty>) -> Option<Arc<LivePty>> {
-        self.sessions
+    /// Terminals running a program: what a shutdown would stop
+    /// (`shutdown_guard`). An idle prompt loses nothing and is not counted.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) fn busy_count(&self) -> usize {
+        let sessions: Vec<Arc<LivePty>> = self
+            .sessions
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .insert(id, live)
+            .values()
+            .cloned()
+            .collect();
+        sessions.iter().filter(|live| shell_busy(live)).count()
+    }
+
+    fn insert(&self, id: String, live: Arc<LivePty>) -> Option<Arc<LivePty>> {
+        let prev = self
+            .sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id, live);
+        crate::shutdown_guard::changed();
+        prev
     }
 
     fn get(&self, id: &str) -> Option<Arc<LivePty>> {
@@ -95,18 +112,27 @@ impl PtyHost {
     }
 
     fn remove(&self, id: &str) -> Option<Arc<LivePty>> {
-        self.sessions
+        let removed = self
+            .sessions
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .remove(id)
+            .remove(id);
+        if removed.is_some() {
+            crate::shutdown_guard::changed();
+        }
+        removed
     }
 
     fn remove_if_pid(&self, id: &str, pid: u32) -> Option<Arc<LivePty>> {
-        let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
-        if sessions.get(id).map(|live| live.pid) != Some(pid) {
-            return None;
-        }
-        sessions.remove(id)
+        let removed = {
+            let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            if sessions.get(id).map(|live| live.pid) != Some(pid) {
+                return None;
+            }
+            sessions.remove(id)
+        };
+        crate::shutdown_guard::changed();
+        removed
     }
 
     pub(crate) fn kill_all(&self) {
@@ -128,6 +154,7 @@ impl PtyHost {
         // before this returns. `terminate`'s detached escalate thread never gets
         // to run, and every shell is its own `setsid` session that outlives us.
         crate::harness::terminate_all(&pids);
+        crate::shutdown_guard::changed();
     }
 }
 
@@ -291,7 +318,7 @@ fn shell_busy(live: &LivePty) -> bool {
 /// has none. A process list that cannot be read counts as busy.
 #[cfg(windows)]
 fn shell_busy(live: &LivePty) -> bool {
-    process_parents().map_or(true, |processes| has_child(live.pid, &processes))
+    crate::windows::process_parents().map_or(true, |processes| has_child(live.pid, &processes))
 }
 
 #[cfg(not(any(unix, windows)))]
@@ -314,32 +341,6 @@ fn has_child(shell_pid: u32, processes: &[(u32, u32)]) -> bool {
         || processes
             .iter()
             .any(|&(pid, parent)| parent == shell_pid && pid != shell_pid)
-}
-
-#[cfg(windows)]
-fn process_parents() -> std::io::Result<Vec<(u32, u32)>> {
-    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
-    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
-        TH32CS_SNAPPROCESS,
-    };
-    unsafe {
-        let raw = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-        if raw == INVALID_HANDLE_VALUE {
-            return Err(std::io::Error::last_os_error());
-        }
-        let snapshot = OwnedHandle::from_raw_handle(raw);
-        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
-        entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
-        let mut processes = Vec::new();
-        let mut found = Process32FirstW(snapshot.as_raw_handle(), &mut entry);
-        while found != 0 {
-            processes.push((entry.th32ProcessID, entry.th32ParentProcessID));
-            found = Process32NextW(snapshot.as_raw_handle(), &mut entry);
-        }
-        Ok(processes)
-    }
 }
 
 /// The shell's current folder. Only Linux tells it (`/proc/<pid>/cwd`); the
@@ -697,13 +698,7 @@ fn terminate(pid: u32) {
     }
     #[cfg(windows)]
     {
-        let mut cmd = std::process::Command::new("taskkill");
-        crate::hide_window_console(&mut cmd);
-        let _ = cmd
-            .args(["/PID", &pid.to_string(), "/T", "/F"])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
+        let _ = crate::windows::kill_tree(pid);
     }
     #[cfg(not(any(unix, windows)))]
     {
