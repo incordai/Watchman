@@ -2,12 +2,45 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { filterPlugins, updateSummary, type OfficialPlugin, type PluginUpdate } from "../model/pluginLibrary";
+import { loadErrorNotices, resetErrorNoticesForTests } from "../../notifications/model/errorNotices";
+import {
+  filterPlugins,
+  healthBadge,
+  maintainPluginsWhenDue,
+  reportPluginHealth,
+  updateSummary,
+  type OfficialPlugin,
+  type PluginHealth,
+  type PluginUpdate,
+} from "../model/pluginLibrary";
 import { PluginLibrary } from "./PluginLibrary";
 
-const mocks = vi.hoisted(() => ({ invoke: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  invoke: vi.fn(),
+  healthListeners: [] as ((event: { payload: unknown }) => void)[],
+}));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn(async (event: string, handler: (event: { payload: unknown }) => void) => {
+    if (event === "claude-plugins-health") mocks.healthListeners.push(handler);
+    return () => undefined;
+  }),
+}));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
+
+function healthOf(
+  id: string,
+  status: PluginHealth["status"],
+  patch: Partial<PluginHealth> = {},
+): PluginHealth {
+  return { id, scope: "user", projectPath: null, status, missing: [], reason: null, ...patch };
+}
+
+/** The backend's HEALTH_EVENT, as each step of a check or repair sends it. */
+const sendHealth = (health: PluginHealth[]) =>
+  act(async () => mocks.healthListeners.forEach((handler) => handler({ payload: health })));
+
+const notices = () => loadErrorNotices().map((n) => `${n.title}: ${n.detail}`);
 
 function plugin(name: string, patch: Partial<OfficialPlugin> = {}): OfficialPlugin {
   return {
@@ -32,9 +65,16 @@ function update(name: string, outcome: PluginUpdate["outcome"], patch: Partial<P
 let root: Root;
 let host: HTMLDivElement;
 let plugins: OfficialPlugin[];
+let health: PluginHealth[];
+let autoRun: unknown;
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  mocks.healthListeners.length = 0;
+  reportPluginHealth([]);
+  resetErrorNoticesForTests();
+  health = [];
+  autoRun = null;
   plugins = [
     plugin("code-review", { installed: true, enabled: true }),
     plugin("agentforce-adlc", {
@@ -52,6 +92,8 @@ beforeEach(() => {
       return undefined;
     }
     if (command === "claude_plugins_update") return [update("code-review", "upToDate")];
+    if (command === "claude_plugins_health") return structuredClone(health);
+    if (command === "claude_plugins_auto_update") return structuredClone(autoRun);
     throw new Error(`unexpected ${command}`);
   });
   host = document.createElement("div");
@@ -114,6 +156,82 @@ describe("Settings › Plugins", () => {
       "Start a new Claude session to use the updates.",
     ]);
     expect(updateSummary([])).toEqual(["No official plugins are installed."]);
+  });
+
+  it("shows a broken plugin's repair in place of Installed, step by step", async () => {
+    health = [healthOf("code-review@claude-plugins-official", "repairing", { missing: ["hooks/run.sh"] })];
+    await act(async () => root.render(createElement(PluginLibrary)));
+    expect(row("code-review").textContent).toContain("Broken — repairing");
+    expect(row("code-review").textContent).not.toContain("Installed");
+
+    await sendHealth([healthOf("code-review@claude-plugins-official", "repaired")]);
+    expect(row("code-review").textContent).toContain("Repaired");
+    expect(row("code-review").textContent).not.toContain("Broken");
+
+    await sendHealth([
+      healthOf("code-review@claude-plugins-official", "repairFailed", { reason: "Plugin not found in marketplace" }),
+    ]);
+    expect(row("code-review").textContent).toContain("Broken — repair failed: Plugin not found in marketplace");
+
+    await sendHealth([healthOf("code-review@claude-plugins-official", "ok")]);
+    expect(row("code-review").textContent).toContain("Installed");
+    expect(row("code-review").textContent).not.toContain("Broken");
+  });
+
+  it("the manual check raises a card for a repair that failed", async () => {
+    await act(async () => root.render(createElement(PluginLibrary)));
+    health = [
+      healthOf("code-review@claude-plugins-official", "repairFailed", {
+        missing: ["hooks/sg-python.sh"],
+        reason: "Still missing after reinstalling: hooks/sg-python.sh",
+      }),
+    ];
+    const check = [...host.querySelectorAll("button")].find((b) => b.textContent === "Check for updates")!;
+    await act(async () => check.click());
+    expect(notices()).toEqual([
+      "Couldn't repair the code-review@claude-plugins-official plugin: Still missing after reinstalling: hooks/sg-python.sh",
+    ]);
+    expect(row("code-review").textContent).toContain("Broken — repair failed: Still missing after reinstalling");
+  });
+
+  it("the background run reports only when it ran, and a mended plugin clears its card", async () => {
+    await maintainPluginsWhenDue();
+    expect(mocks.invoke).toHaveBeenCalledWith("claude_plugins_auto_update");
+    expect(notices()).toEqual([]);
+
+    autoRun = {
+      updates: [],
+      updateError: null,
+      health: [
+        healthOf("incord-memory@incord", "repairFailed", { missing: ["hooks/x.sh"] }),
+        healthOf("code-review@claude-plugins-official", "repaired"),
+      ],
+    };
+    await maintainPluginsWhenDue();
+    expect(notices()).toEqual(["Couldn't repair the incord-memory@incord plugin: missing hooks/x.sh"]);
+
+    autoRun = { updates: [], updateError: null, health: [healthOf("incord-memory@incord", "ok")] };
+    await maintainPluginsWhenDue();
+    expect(notices()).toEqual([]);
+
+    mocks.invoke.mockRejectedValueOnce(new Error("no backend"));
+    await expect(maintainPluginsWhenDue()).resolves.toBeUndefined();
+  });
+
+  it("badges the worst install of an official plugin only", () => {
+    const found = [
+      healthOf("security-guidance@claude-plugins-official", "repaired"),
+      healthOf("security-guidance@claude-plugins-official", "repairFailed", {
+        scope: "project",
+        reason: "The project it is installed in is gone: /p",
+      }),
+      healthOf("security-guidance@other-market", "repairing"),
+    ];
+    expect(healthBadge(found, "security-guidance")).toBe(
+      "Broken — repair failed: The project it is installed in is gone: /p",
+    );
+    expect(healthBadge(found, "code-review")).toBeNull();
+    expect(healthBadge([healthOf("x@claude-plugins-official", "ok")], "x")).toBeNull();
   });
 
   it("filters by words and category", () => {
