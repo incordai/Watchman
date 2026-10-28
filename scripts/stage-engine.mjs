@@ -170,6 +170,9 @@ writeFileSync(
     `!define WATCHMAN_ENGINE_TASK "${nsis(settings.supervisor.windows_task)}"`,
     `!define WATCHMAN_ENGINE_STOP "${commandLine('stop')}"`,
     `!define WATCHMAN_ENGINE_UNSETUP "${commandLine('unsetup')}"`,
+    // Run by NSIS_HOOK_POSTINSTALL on every install and update, so the agents
+    // are wired at once rather than when Watchman is next opened.
+    `!define WATCHMAN_ENGINE_SETUP "${commandLine('setup')}"`,
     '',
   ].join('\r\n'),
 )

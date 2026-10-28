@@ -52,6 +52,15 @@ Function .onInstFailed
 FunctionEnd
 !endif
 
+; Every install path comes here — a first install, an installer run over an
+; older version, a silent /S install and the updater's /UPDATE run alike (the
+; template inserts this macro unconditionally at the end of its Install
+; section). So the engine's `setup` runs here, at once: a silent install does
+; not open Watchman again, and an uninstall-first reinstall has just run
+; `unsetup`, so waiting for the next launch left every coding agent without
+; its memory server, hooks and rules until the owner happened to open the app
+; (2026-10-27). `setup` is idempotent and reads back what it wrote; Watchman
+; still runs it on every launch as well.
 !macro NSIS_HOOK_POSTINSTALL
   nsExec::ExecToLog '"$INSTDIR\watchman-cli.exe" path add'
 !ifdef WATCHMAN_ENGINE_FILE
@@ -63,6 +72,22 @@ FunctionEnd
     nsExec::ExecToLog 'schtasks /Run /TN "${WATCHMAN_ENGINE_TASK}"'
     Pop $0
   watchman_engine_no_task:
+!ifdef WATCHMAN_ENGINE_SETUP
+  ; The memory-engine.json `env` Watchman gives setup names the local user
+  ; (MEMORY_LOCAL_USER = the OS account). Set the same here when it is not
+  ; already set, so a first install links memory to the same user the app would.
+  ReadEnvStr $1 MEMORY_LOCAL_USER
+  StrCmp $1 "" 0 watchman_user_set
+    ReadEnvStr $1 USERNAME
+    System::Call 'Kernel32::SetEnvironmentVariable(t, t)i ("MEMORY_LOCAL_USER", "$1").r0'
+  watchman_user_set:
+  DetailPrint "Connecting your coding agents to memory…"
+  nsExec::ExecToLog '"$INSTDIR\${WATCHMAN_ENGINE_FILE}" ${WATCHMAN_ENGINE_SETUP}'
+  Pop $0
+  StrCmp $0 "0" watchman_setup_done
+    DetailPrint "Connecting the coding agents did not finish (exit $0); Watchman repeats it when it opens, and the engine repairs what is missing."
+  watchman_setup_done:
+!endif
 !endif
 !macroend
 
@@ -73,7 +98,8 @@ FunctionEnd
 ; copies each file it changes first, and leaves the memory itself alone. It
 ; refuses (exit 2) while the engine still runs. An auto-update never comes
 ; here (the installer skips the uninstaller in update mode); a reinstall that
-; uninstalls first does, and Watchman runs `setup` again when it next opens.
+; uninstalls first does, and its install half runs `setup` again at once
+; (NSIS_HOOK_POSTINSTALL).
 !macro NSIS_HOOK_PREUNINSTALL
   nsExec::ExecToLog '"$INSTDIR\watchman-cli.exe" path remove'
   ; Starting with the computer (src-tauri/src/autostart.rs) ends with the app.
