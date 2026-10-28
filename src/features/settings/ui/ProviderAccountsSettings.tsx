@@ -1,36 +1,22 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { ask } from "@tauri-apps/plugin-dialog";
-import { Loader, Pencil, Plus, Trash2 } from "../../../shared/ui/icons";
+import { Plus } from "../../../shared/ui/icons";
 import { HarnessIcon } from "../../sessions/ui/HarnessIcon";
-import { loginHarness } from "../../../integrations/harness/core/auth";
 import { HARNESS_TITLE } from "../../sessions/model/session";
 import {
   isApiKeyAccount,
-  newProviderAccount,
   providerAccounts,
   PROVIDER_ACCOUNT_PROVIDERS,
-  removeProviderAccount,
-  renameProviderAccount,
-  saveProviderAccount,
   subscribeProviderAccounts,
   type ProviderAccount,
-  type ProviderAccountAuth,
   type ProviderAccountProvider,
 } from "../../providers/model/providerAccounts";
-import { registerAccountFolder } from "../../providers/model/accountFolders";
 import { requestAgentTerminal } from "../../terminal/model/openAgentTerminal";
-import {
-  removeProviderAccountCredentials,
-  signInProviderAccountWithApiKey,
-  useMissingProviderAccountKeys,
-} from "../../providers/model/providerAccountCredentials";
-import { API_KEY_BILLING_NOTE } from "../../providers/model/rateLimits";
+import { useMissingProviderAccountKeys } from "../../providers/model/providerAccountCredentials";
 import {
   identityKey,
-  identityOrganizationTag,
   useProviderAccountIdentities,
+  type ProviderAccountIdentity,
 } from "../../providers/model/providerAccountIdentity";
-import { ProviderAccountSubtitle } from "../../providers/ui/ProviderAccountSubtitle";
 import {
   saveMaskEmails,
   saveShowRemainingUsage,
@@ -41,9 +27,9 @@ import {
   accountStatus,
   accountUsageKey,
   useProviderAccountUsage,
+  type AccountUsage,
 } from "../../providers/model/accountUsage";
 import {
-  clearCachedRateLimits,
   loadRateLimits,
   useCachedRateLimits,
 } from "../../providers/model/rateLimitsCache";
@@ -52,6 +38,13 @@ import {
   AccountUsageMeters,
   AccountUsageRefresh,
 } from "../../providers/ui/ProviderAccountUsage";
+import {
+  ProviderAccountEditor,
+  type AccountEditor,
+  type AccountEditorHandlers,
+} from "./ProviderAccountEditor";
+import { ProviderAccountRow } from "./ProviderAccountRow";
+import { useProviderAccountEditor } from "./useProviderAccountEditor";
 import { Group, Row, Toggle } from "./settingsControls";
 
 /**
@@ -59,7 +52,9 @@ import { Group, Row, Toggle } from "./settingsControls";
  * provider's isolated sign-ins (`providers/model/providerAccounts.ts`, signed
  * in through the provider's own CLI or an API key kept in the system's
  * credential store), and Antigravity's single account. Shown by the Providers
- * page in `SettingsView.tsx`.
+ * page in `SettingsView.tsx`. Each account row is `ProviderAccountRow.tsx`, the
+ * add-or-rename form `ProviderAccountEditor.tsx`, and their actions
+ * `useProviderAccountEditor.ts`.
  */
 export function UsageDisplaySettings() {
   const showRemainingUsage = useShowRemainingUsage();
@@ -91,16 +86,6 @@ export function UsageDisplaySettings() {
     </Group>
   );
 }
-
-type AccountEditor = {
-  provider: ProviderAccountProvider;
-  accountId?: string;
-  label: string;
-  /** How a new account signs in; renames keep the account's own. */
-  auth: ProviderAccountAuth;
-  /** Held only until submit; never persisted or logged. */
-  apiKey: string;
-};
 
 /**
  * Antigravity in Accounts, with ONE account (the owner, 2026-10-26). It keeps
@@ -170,122 +155,12 @@ function AntigravityAccount() {
 
 export function ProviderAccountsSettings() {
   const [version, setVersion] = useState(0);
-  const [editor, setEditor] = useState<AccountEditor | null>(null);
-  const [working, setWorking] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const accounts = useProviderAccountEditor();
 
   useEffect(
     () => subscribeProviderAccounts(() => setVersion((value) => value + 1)),
     [],
   );
-
-  const startAdd = (provider: ProviderAccountProvider) => {
-    setError(null);
-    setEditor({ provider, label: "", auth: "subscription", apiKey: "" });
-  };
-
-  const startRename = (account: ProviderAccount) => {
-    setError(null);
-    setEditor({
-      provider: account.provider,
-      accountId: account.id,
-      label: account.label,
-      auth: isApiKeyAccount(account) ? "apiKey" : "subscription",
-      apiKey: "",
-    });
-  };
-
-  const submitEditor = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!editor || !editor.label.trim() || working) return;
-    const withApiKey = !editor.accountId && editor.auth === "apiKey";
-    if (withApiKey && !editor.apiKey.trim()) return;
-    const key = editor.accountId
-      ? `rename:${editor.provider}:${editor.accountId}`
-      : `add:${editor.provider}`;
-    setWorking(key);
-    setError(null);
-    try {
-      if (editor.accountId) {
-        renameProviderAccount(editor.provider, editor.accountId, editor.label);
-      } else if (withApiKey) {
-        const account = newProviderAccount(
-          editor.provider,
-          editor.label,
-          "apiKey",
-        );
-        try {
-          await signInProviderAccountWithApiKey(
-            editor.provider,
-            account.id,
-            editor.apiKey,
-          );
-        } catch (caught) {
-          // Leave nothing behind for an account that was never added.
-          await removeProviderAccountCredentials(
-            editor.provider,
-            account.id,
-          ).catch(() => undefined);
-          throw caught;
-        }
-        saveProviderAccount(account);
-        // Incord into the account's own folder, before its first session.
-        void registerAccountFolder(account);
-      } else {
-        const account = newProviderAccount(editor.provider, editor.label);
-        await loginHarness(editor.provider, account.id);
-        saveProviderAccount(account);
-        void registerAccountFolder(account);
-      }
-      setEditor(null);
-    } catch (caught) {
-      setError(
-        caught instanceof Error
-          ? caught.message
-          : typeof caught === "string" && caught
-            ? caught
-            : "Could not save this account",
-      );
-    } finally {
-      setWorking(null);
-    }
-  };
-
-  const removeAccount = async (account: ProviderAccount) => {
-    if (account.isDefault || working) return;
-    const confirmed = await ask(
-      `Remove “${account.label}”? Its stored credentials will be deleted and any running turns for this account will stop. Existing conversations stay in history, but cannot continue until you switch accounts.`,
-      {
-        title: `Remove ${HARNESS_TITLE[account.provider]} account`,
-        kind: "warning",
-        okLabel: "Remove account",
-        cancelLabel: "Cancel",
-      },
-    );
-    if (!confirmed) return;
-    const key = `remove:${account.provider}:${account.id}`;
-    setWorking(key);
-    setError(null);
-    try {
-      await removeProviderAccountCredentials(account.provider, account.id);
-      removeProviderAccount(account.provider, account.id);
-      clearCachedRateLimits(account.provider, account.id);
-      if (
-        editor?.provider === account.provider &&
-        editor.accountId === account.id
-      ) {
-        setEditor(null);
-      }
-    } catch (caught) {
-      setError(
-        caught instanceof Error
-          ? caught.message
-          : "Could not remove this account",
-      );
-    } finally {
-      setWorking(null);
-    }
-  };
 
   const identities = useProviderAccountIdentities(
     PROVIDER_ACCOUNT_PROVIDERS.flatMap(providerAccounts),
@@ -296,17 +171,6 @@ export function ProviderAccountsSettings() {
     PROVIDER_ACCOUNT_PROVIDERS.flatMap(providerAccounts),
     version,
   );
-  const editorHandlers = {
-    onLabel: (label: string) =>
-      setEditor((current) => (current ? { ...current, label } : current)),
-    onAuth: (auth: ProviderAccountAuth) =>
-      setEditor((current) =>
-        current ? { ...current, auth, apiKey: "" } : current,
-      ),
-    onApiKey: (apiKey: string) =>
-      setEditor((current) => (current ? { ...current, apiKey } : current)),
-    onCancel: () => setEditor(null),
-  };
 
   return (
     <Group
@@ -315,295 +179,125 @@ export function ProviderAccountsSettings() {
       description="Create isolated sign-ins for providers that support account profiles. Account switching stays available from the usage control in the footer."
       action={<AccountUsageRefresh usage={usage} />}
     >
-      {PROVIDER_ACCOUNT_PROVIDERS.map((provider) => {
-        const accounts = providerAccounts(provider);
-        const adding = editor?.provider === provider && !editor.accountId;
-        return (
-          <div
-            key={provider}
-            className="border-b border-content/5 last:border-b-0"
-          >
-            <div className="flex items-center gap-4 px-4 py-3.5">
-              <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-content/[0.05] ring-1 ring-inset ring-content/[0.06]">
-                  <HarnessIcon harness={provider} className="size-4" />
-                </span>
-                <div className="min-w-0">
-                  <div className="text-[13px] font-medium text-content">
-                    {HARNESS_TITLE[provider]}
-                  </div>
-                  <div className="mt-0.5 text-[11px] text-content/40">
-                    {accounts.length}{" "}
-                    {accounts.length === 1 ? "account" : "accounts"}
-                  </div>
-                </div>
-              </div>
-              <button
-                type="button"
-                disabled={Boolean(working)}
-                onClick={() => startAdd(provider)}
-                className="flex shrink-0 items-center gap-1.5 rounded-md border border-content/10 px-2.5 py-1 text-[12px] text-content/70 transition-transform duration-150 hover:bg-content/10 hover:text-content active:scale-[0.97] disabled:cursor-default disabled:opacity-40"
-              >
-                <Plus className="size-3.5" strokeWidth={1.75} aria-hidden />
-                Add account
-              </button>
-            </div>
-            <div className="border-t border-content/5 bg-content/[0.015] pl-10">
-              {accounts.map((account) => {
-                const editing =
-                  editor?.provider === provider &&
-                  editor.accountId === account.id;
-                const removing = working === `remove:${provider}:${account.id}`;
-                const identity = identities[identityKey(account)];
-                const orgTag = identityOrganizationTag(identity);
-                const limits = usage.usage[accountUsageKey(account)];
-                const apiKey = isApiKeyAccount(account);
-                const keyMissing = apiKey && missingKeys.has(account.id);
-                return editing ? (
-                  <ProviderAccountEditor
-                    key={account.id}
-                    editor={editor}
-                    working={Boolean(working)}
-                    {...editorHandlers}
-                    onSubmit={submitEditor}
-                  />
-                ) : (
-                  <div
-                    key={account.id}
-                    className="flex h-12 items-center gap-3 border-b border-content/5 px-4 py-2 last:border-b-0"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        <span className="truncate text-[12px] text-content/85">
-                          {account.label}
-                        </span>
-                        {!account.isDefault ? (
-                          <span className="shrink-0 rounded bg-content/[0.07] px-1 text-[9px] leading-4 text-content/50">
-                            {apiKey ? "API key" : "Subscription"}
-                          </span>
-                        ) : null}
-                        {orgTag ? (
-                          <span className="max-w-[8rem] shrink-0 truncate rounded bg-content/[0.07] px-1 text-[9px] leading-4 text-content/50">
-                            {orgTag}
-                          </span>
-                        ) : null}
-                      </div>
-                      {apiKey ? (
-                        <div
-                          className={`mt-0.5 truncate text-[10px] ${keyMissing ? "text-red-400" : "text-content/30"}`}
-                          title={API_KEY_BILLING_NOTE}
-                        >
-                          {keyMissing
-                            ? "Saved key not found. Remove this account and add it again."
-                            : API_KEY_BILLING_NOTE}
-                        </div>
-                      ) : (
-                        <div className="mt-0.5 flex min-w-0 items-center gap-2.5 text-[10px]">
-                          <AccountStatusLabel
-                            status={accountStatus(limits, usage.now)}
-                            className="shrink-0"
-                          />
-                          <ProviderAccountSubtitle
-                            identity={identity}
-                            fallback={
-                              account.isDefault
-                                ? "Provider CLI profile"
-                                : "Isolated profile"
-                            }
-                            className="truncate text-content/30"
-                          />
-                        </div>
-                      )}
-                    </div>
-                    <AccountUsageMeters limits={limits} now={usage.now} />
-                    <div className="flex w-24 shrink-0 items-center justify-end gap-1">
-                      {account.isDefault ? (
-                        <span className="mr-1 text-[10px] font-medium uppercase tracking-wide text-content/30">
-                          Default
-                        </span>
-                      ) : null}
-                      <button
-                        type="button"
-                        disabled={Boolean(working)}
-                        aria-label={`Rename ${account.label}`}
-                        title="Rename account"
-                        onClick={() => startRename(account)}
-                        className="grid size-7 place-items-center rounded-md text-content/40 transition-transform duration-150 hover:bg-content/10 hover:text-content active:scale-[0.96] disabled:opacity-35"
-                      >
-                        <Pencil className="size-3.5" strokeWidth={1.75} />
-                      </button>
-                      {!account.isDefault ? (
-                        <button
-                          type="button"
-                          disabled={Boolean(working)}
-                          aria-label={`Remove ${account.label}`}
-                          title="Remove account"
-                          onClick={() => void removeAccount(account)}
-                          className="grid size-7 place-items-center rounded-md text-content/35 transition-transform duration-150 hover:bg-red-400/10 hover:text-red-400 active:scale-[0.96] disabled:opacity-35"
-                        >
-                          {removing ? (
-                            <Loader className="size-3.5 animate-spin" />
-                          ) : (
-                            <Trash2 className="size-3.5" strokeWidth={1.75} />
-                          )}
-                        </button>
-                      ) : null}
-                    </div>
-                  </div>
-                );
-              })}
-              {adding && editor ? (
-                <ProviderAccountEditor
-                  editor={editor}
-                  working={Boolean(working)}
-                  {...editorHandlers}
-                  onSubmit={submitEditor}
-                />
-              ) : null}
-            </div>
-          </div>
-        );
-      })}
+      {PROVIDER_ACCOUNT_PROVIDERS.map((provider) => (
+        <ProviderAccountsSection
+          key={provider}
+          provider={provider}
+          editor={accounts.editor}
+          working={accounts.working}
+          identities={identities}
+          usage={usage}
+          missingKeys={missingKeys}
+          editorHandlers={accounts.editorHandlers}
+          onSubmit={accounts.submitEditor}
+          onAdd={() => accounts.startAdd(provider)}
+          onRename={accounts.startRename}
+          onRemove={(account) => void accounts.removeAccount(account)}
+        />
+      ))}
       <AntigravityAccount />
-      {error ? (
+      {accounts.error ? (
         <p
           className="border-t border-content/5 px-4 py-2.5 text-[11px] leading-4 text-red-400"
           role="alert"
         >
-          {error}
+          {accounts.error}
         </p>
       ) : null}
     </Group>
   );
 }
 
-const ACCOUNT_AUTH_CHOICES: { auth: ProviderAccountAuth; label: string }[] = [
-  { auth: "subscription", label: "Subscription" },
-  { auth: "apiKey", label: "API key" },
-];
-
-function ProviderAccountEditor({
+/** One provider's card in Accounts: its count and Add account, then each account or the open editor. */
+function ProviderAccountsSection({
+  provider,
   editor,
   working,
-  onLabel,
-  onAuth,
-  onApiKey,
-  onCancel,
+  identities,
+  usage,
+  missingKeys,
+  editorHandlers,
   onSubmit,
+  onAdd,
+  onRename,
+  onRemove,
 }: {
-  editor: AccountEditor;
-  working: boolean;
-  onLabel: (label: string) => void;
-  onAuth: (auth: ProviderAccountAuth) => void;
-  onApiKey: (apiKey: string) => void;
-  onCancel: () => void;
+  provider: ProviderAccountProvider;
+  editor: AccountEditor | null;
+  /** The account action in flight, keyed by what it is doing. */
+  working: string | null;
+  identities: Record<string, ProviderAccountIdentity | null>;
+  usage: AccountUsage;
+  missingKeys: ReadonlySet<string>;
+  editorHandlers: AccountEditorHandlers;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+  onAdd: () => void;
+  onRename: (account: ProviderAccount) => void;
+  onRemove: (account: ProviderAccount) => void;
 }) {
-  const adding = !editor.accountId;
-  const withApiKey = adding && editor.auth === "apiKey";
+  const accounts = providerAccounts(provider);
+  const adding = editor?.provider === provider && !editor.accountId;
   return (
-    <form
-      className={`border-b border-content/5 px-4 py-2 last:border-b-0 ${adding ? "" : "flex h-12 items-center"}`}
-      onSubmit={onSubmit}
-    >
-      {adding ? (
-        <div className="mb-2 flex min-w-0 items-center gap-1">
-          <div
-            role="radiogroup"
-            aria-label={`${HARNESS_TITLE[editor.provider]} sign-in method`}
-            className="flex shrink-0 items-center gap-1"
-          >
-            {ACCOUNT_AUTH_CHOICES.map((choice) => {
-              const checked = editor.auth === choice.auth;
-              return (
-                <button
-                  key={choice.auth}
-                  type="button"
-                  role="radio"
-                  aria-checked={checked}
-                  disabled={working}
-                  onClick={() => onAuth(choice.auth)}
-                  className={`flex h-6 shrink-0 items-center rounded-[4.5px] px-2.5 text-[11px] transition-transform duration-150 active:scale-[0.97] disabled:opacity-40 ${checked ? "bg-content/10 text-content" : "text-content/45 hover:bg-content/[0.05] hover:text-content"}`}
-                >
-                  {choice.label}
-                </button>
-              );
-            })}
-          </div>
-          <span className="ml-1.5 min-w-0 truncate text-[10px] text-content/35">
-            {withApiKey
-              ? API_KEY_BILLING_NOTE
-              : `Signs in through ${HARNESS_TITLE[editor.provider]} in your browser`}
+    <div className="border-b border-content/5 last:border-b-0">
+      <div className="flex items-center gap-4 px-4 py-3.5">
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+          <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-content/[0.05] ring-1 ring-inset ring-content/[0.06]">
+            <HarnessIcon harness={provider} className="size-4" />
           </span>
+          <div className="min-w-0">
+            <div className="text-[13px] font-medium text-content">
+              {HARNESS_TITLE[provider]}
+            </div>
+            <div className="mt-0.5 text-[11px] text-content/40">
+              {accounts.length}{" "}
+              {accounts.length === 1 ? "account" : "accounts"}
+            </div>
+          </div>
         </div>
-      ) : null}
-      <div
-        data-provider-account-editor-field
-        className="flex items-center pr-1 h-8 min-w-0 flex-1 overflow-hidden rounded-md border border-content/10 bg-content/[0.04] focus-within:border-accent/45"
-      >
-        <label className="h-full min-w-0 flex-1">
-          <span className="sr-only">Account name</span>
-          <input
-            autoFocus
-            type="text"
-            maxLength={48}
-            value={editor.label}
-            disabled={working}
-            placeholder="Work or Personal"
-            aria-label={`${adding ? "New" : "Rename"} ${HARNESS_TITLE[editor.provider]} account`}
-            onChange={(event) => onLabel(event.target.value)}
-            className="h-full w-full bg-transparent px-2.5 text-[12px] text-content outline-none placeholder:text-content/25 disabled:opacity-50"
-          />
-        </label>
-        {withApiKey ? (
-          <label className="h-full min-w-0 flex-1 border-l border-content/10">
-            <span className="sr-only">API key</span>
-            <input
-              type="password"
-              autoComplete="off"
-              spellCheck={false}
-              value={editor.apiKey}
-              disabled={working}
-              placeholder={
-                editor.provider === "codex"
-                  ? "OpenAI API key"
-                  : "Anthropic API key"
-              }
-              aria-label={`${HARNESS_TITLE[editor.provider]} API key`}
-              onChange={(event) => onApiKey(event.target.value)}
-              className="h-full w-full bg-transparent px-2.5 text-[12px] text-content outline-none placeholder:text-content/25 disabled:opacity-50"
-            />
-          </label>
-        ) : null}
         <button
           type="button"
-          disabled={working}
-          onClick={onCancel}
-          className="btn btn-xs"
+          disabled={Boolean(working)}
+          onClick={onAdd}
+          className="flex shrink-0 items-center gap-1.5 rounded-md border border-content/10 px-2.5 py-1 text-[12px] text-content/70 transition-transform duration-150 hover:bg-content/10 hover:text-content active:scale-[0.97] disabled:cursor-default disabled:opacity-40"
         >
-          Cancel
-        </button>
-        <button
-          type="submit"
-          disabled={
-            working ||
-            !editor.label.trim() ||
-            (withApiKey && !editor.apiKey.trim())
-          }
-          className="btn btn-primary btn-xs ml-1"
-        >
-          {working ? <Loader className="size-3 animate-spin" /> : null}
-          {withApiKey
-            ? working
-              ? "Saving key…"
-              : "Add with key"
-            : adding
-              ? working
-                ? "Waiting for browser…"
-                : "Sign in and add"
-              : "Save"}
+          <Plus className="size-3.5" strokeWidth={1.75} aria-hidden />
+          Add account
         </button>
       </div>
-    </form>
+      <div className="border-t border-content/5 bg-content/[0.015] pl-10">
+        {accounts.map((account) =>
+          editor?.provider === provider && editor.accountId === account.id ? (
+            <ProviderAccountEditor
+              key={account.id}
+              editor={editor}
+              working={Boolean(working)}
+              {...editorHandlers}
+              onSubmit={onSubmit}
+            />
+          ) : (
+            <ProviderAccountRow
+              key={account.id}
+              account={account}
+              identity={identities[identityKey(account)]}
+              limits={usage.usage[accountUsageKey(account)]}
+              now={usage.now}
+              keyMissing={isApiKeyAccount(account) && missingKeys.has(account.id)}
+              working={Boolean(working)}
+              removing={working === `remove:${provider}:${account.id}`}
+              onRename={() => onRename(account)}
+              onRemove={() => onRemove(account)}
+            />
+          ),
+        )}
+        {adding && editor ? (
+          <ProviderAccountEditor
+            editor={editor}
+            working={Boolean(working)}
+            {...editorHandlers}
+            onSubmit={onSubmit}
+          />
+        ) : null}
+      </div>
+    </div>
   );
 }
