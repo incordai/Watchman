@@ -942,7 +942,7 @@ export function ComposerRunner({
           clipPath: "inset(0 0 var(--runner-clip, 0px) 0)",
         }}
       >
-        {/* The picked pet (Kai by default); `showKai` above picks the animation and steps the frames. */}
+        {/* The picked pet (Ravi by default); `showKai` above picks the animation and steps the frames. */}
         <div ref={kaiRef} className="size-full" style={petSheetStyle(pet)} />
       </div>
       <div ref={starsRef} aria-hidden className="absolute inset-0" />

@@ -100,7 +100,7 @@ export function KaiSprite({
 }) {
   const still = useReducedMotion();
   const index = useFrame(animation, still);
-  // The pet the owner picked (Settings › Appearance › Pet); Kai by default.
+  // The pet the owner picked (Settings › Appearance › Pet); Ravi by default.
   const picked = usePet();
   const pet = shown ?? picked;
 

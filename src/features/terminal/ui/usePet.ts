@@ -18,7 +18,7 @@ export function usePet(): Pet {
   useEffect(() => {
     if (readDownloaded) return;
     readDownloaded = true;
-    // A pet picked from the gallery shows once the list is read; Kai until then.
+    // A pet picked from the gallery shows once the list is read; Ravi until then.
     refreshDownloadedPets().catch(() => undefined);
   }, []);
   return allPets().find((pet) => pet.id === id) ?? PETS[0]!;

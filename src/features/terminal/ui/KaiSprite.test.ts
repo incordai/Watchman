@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { KAI_ATLAS, type KaiAnimation } from "../arcade/spritePet";
 import { KaiSprite } from "./KaiSprite";
+import { markWebClient, resetWebMode } from "../../../platform/web/mode";
 
 /** Animation frames the page asked for, run by hand with `frame(time)`. */
 const frames = new Map<number, FrameRequestCallback>();
@@ -66,6 +67,21 @@ function shownCell() {
 }
 
 describe("Kai on screen", () => {
+  // Ravi replaced Kai (the owner, 2026-10-27): a phone that saved Kai shows Ravi.
+  it("shows Ravi on the phone when the saved choice is the retired Kai", () => {
+    markWebClient();
+    localStorage.setItem("watchman.pet", "kai");
+    try {
+      show("idle", 26);
+      expect(kai().getAttribute("aria-label")).toBe("Ravi, meditating");
+      expect(kai().dataset.pet).toBe("ravi");
+      expect(kai().style.backgroundImage).toContain("sprites/ravi/spritesheet.webp");
+    } finally {
+      localStorage.removeItem("watchman.pet");
+      resetWebMode();
+    }
+  });
+
   it("is an image named for what he is doing, scaled from the whole sheet", () => {
     show("idle", 26);
     expect(kai().getAttribute("aria-label")).toBe("Ravi, meditating");
