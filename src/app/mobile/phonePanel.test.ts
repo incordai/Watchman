@@ -118,6 +118,10 @@ describe("the phone's floating panels", () => {
       expect(body, selector).toMatch(/overflow:\s*hidden/);
     }
     expect(number(css, /--phone-panel-margin:\s*(\d+)px/)).toBeGreaterThan(0);
+    // Narrow enough that the page shows beside it (the owner, 2026-10-27).
+    expect(css).toMatch(/--phone-drawer-width:\s*min\(300px, 78vw\)/);
+    expect(rule(".phone-drawer > nav")).toMatch(/width:\s*var\(--phone-drawer-width\) !important/);
+    expect(rule(".phone-list-drawer", true)).toMatch(/width:\s*var\(--phone-drawer-width\) !important/);
   });
 
   it("lay a tab's menu on a grid that wraps onto a second line, names wrapping rather than cut", () => {

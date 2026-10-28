@@ -40,6 +40,9 @@ html.is-phone #root {
   --phone-panel-radius: 22px;
   --phone-panel-margin: 10px;
   --phone-dim-ink: 72%;
+  /* A side drawer's width: 300px, or 78% of a narrower screen (281px at 360,
+     300px at 390), leaving the page visible beside it. */
+  --phone-drawer-width: min(300px, 78vw);
 }
 .phone-panel,
 .phone-drawer,
@@ -213,12 +216,13 @@ html.is-phone [data-composer-runner] {
   overflow: hidden;
   animation: phone-drawer-in 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
-/* Their widths are set inline from the desktop's drag-resize; a phone uses
-   most of its width instead, and has nothing to drag. */
+/* Their widths are set inline from the desktop's drag-resize; a phone has
+   nothing to drag. The drawer stays narrow enough that the page shows beside
+   it (the owner, 2026-10-27: it almost covered the screen). */
 .phone-drawer > nav,
 .phone-drawer > aside {
-  width: min(calc(100vw - 2 * var(--phone-panel-margin) - 24px), 340px) !important;
-  max-width: calc(100vw - 2 * var(--phone-panel-margin));
+  width: var(--phone-drawer-width) !important;
+  max-width: var(--phone-drawer-width);
 }
 /* The panel is the glass: the rail and sidebar inside it, opaque on a desktop
    without native glass, let it through. */
@@ -264,8 +268,8 @@ html.is-phone [data-composer-runner] {
   bottom: calc(env(safe-area-inset-bottom) + var(--phone-panel-margin));
   left: calc(env(safe-area-inset-left) + var(--phone-panel-margin));
   z-index: 50;
-  width: min(calc(100vw - 2 * var(--phone-panel-margin) - 24px), 340px) !important;
-  max-width: calc(100vw - 2 * var(--phone-panel-margin));
+  width: var(--phone-drawer-width) !important;
+  max-width: var(--phone-drawer-width);
   height: auto !important;
   overflow: hidden;
   animation: phone-drawer-in 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
