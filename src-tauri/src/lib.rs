@@ -554,6 +554,7 @@ pub fn run() {
             cloud_session::cloud_link_engine,
             cloud_session::cloud_session_import,
             cloud_session::cloud_oauth_metadata,
+            cloud_session::cloud_contact,
             cloud_session::cloud_oauth_register,
             provider_keys::provider_keys_status,
             provider_keys::provider_key_set,

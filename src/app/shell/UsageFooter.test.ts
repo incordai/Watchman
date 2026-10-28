@@ -5,6 +5,11 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { UsageFooter } from "./UsageFooter";
 
+// The footer also always carries Report an issue (`features/feedback`); these
+// tests are about the terminal control, so they look past that one button.
+const TERMINAL_BUTTON = 'button:not([aria-label="Report an issue"])';
+const TERMINAL_BUTTONS = /<button(?![^>]*aria-label="Report an issue")/g;
+
 let container: HTMLDivElement;
 let root: Root | null = null;
 
@@ -46,7 +51,7 @@ describe("UsageFooter terminal control", () => {
 
     expect(markup).toContain(">npm</span>");
     expect(markup).not.toContain(">Terminal</span>");
-    expect(markup.match(/<button/g)).toHaveLength(1);
+    expect(markup.match(TERMINAL_BUTTONS)).toHaveLength(1);
   });
 
   it("keeps the generic terminal button when no process is running", () => {
@@ -58,7 +63,7 @@ describe("UsageFooter terminal control", () => {
     );
 
     expect(markup).toContain(">Terminal</span>");
-    expect(markup.match(/<button/g)).toHaveLength(1);
+    expect(markup.match(TERMINAL_BUTTONS)).toHaveLength(1);
   });
 
   it("marks the terminal button pressed only while the dock is open", () => {
@@ -122,7 +127,7 @@ describe("UsageFooter terminal control", () => {
         ),
       );
 
-      const button = container.querySelector("button");
+      const button = container.querySelector(TERMINAL_BUTTON);
       expect(button).not.toBeNull();
       act(() => button!.click());
       expect(onToggleProjectTerminal).toHaveBeenCalledTimes(1);
@@ -144,7 +149,7 @@ describe("UsageFooter terminal control", () => {
       ),
     );
 
-    const button = container.querySelector("button");
+    const button = container.querySelector(TERMINAL_BUTTON);
     expect(button).not.toBeNull();
     act(() => button!.click());
     expect(onNewTerminal).toHaveBeenCalledTimes(1);

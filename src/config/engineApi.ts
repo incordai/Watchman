@@ -486,6 +486,15 @@ export const CLOUD_API = {
     resource: "/mcp",
   },
 
+  /*
+   * Report an issue (Watchman's footer form, `features/feedback`). Open, no
+   * sign-in: POST ← { name, email, message } → { ok }. The gateway mails it to
+   * the team through its own mail provider and acknowledges the sender; it is
+   * rate limited per address and caps each field
+   * (`server/src/http/handlers/contact.rs`).
+   */
+  contact: "/v1/contact",
+
   /* The signed-in account. */
   me: {
     /** → { user: { id, email, tier }, limits, subscriptions: [{ service, tier, status }], keys_by_service, usage_30d } */

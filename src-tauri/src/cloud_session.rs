@@ -409,6 +409,61 @@ pub fn cloud_oauth_metadata(base: String, path: String) -> Result<Value, String>
     Ok(body)
 }
 
+/// The caps the gateway's contact route enforces
+/// (`server/src/http/handlers/contact.rs` MAX_NAME, MAX_EMAIL, MAX_MESSAGE),
+/// checked here too so an over-long report fails with a reason before it is sent.
+const CONTACT_MAX_NAME: usize = 120;
+const CONTACT_MAX_EMAIL: usize = 254;
+const CONTACT_MAX_MESSAGE: usize = 5_000;
+
+/// The body of a report to the contact route, or why there is none: an email
+/// and a message are required, every field within the gateway's caps. The
+/// `website` honeypot always goes empty — it exists to catch bots.
+fn contact_body(name: &str, email: &str, message: &str) -> Result<Value, String> {
+    let (name, email, message) = (name.trim(), email.trim(), message.trim());
+    if email.is_empty() || message.is_empty() {
+        return Err("An email address and a message are needed.".into());
+    }
+    if name.chars().count() > CONTACT_MAX_NAME
+        || email.chars().count() > CONTACT_MAX_EMAIL
+        || message.chars().count() > CONTACT_MAX_MESSAGE
+    {
+        return Err(format!(
+            "The report is too long: at most {CONTACT_MAX_MESSAGE} characters of message."
+        ));
+    }
+    Ok(serde_json::json!({ "name": name, "email": email, "message": message, "website": "" }))
+}
+
+/// Sends an issue report from Watchman's footer form
+/// (`src/features/feedback/model/feedback.ts`) to the gateway's open contact
+/// route `path` on `base`: no sign-in and no token, and only the name, email and
+/// message, so the window cannot use it to post anything else. The gateway
+/// mails the report to the team through its own mail provider and acknowledges
+/// `email`; its key never leaves the server.
+#[tauri::command(async)]
+pub fn cloud_contact(
+    base: String,
+    path: String,
+    name: String,
+    email: String,
+    message: String,
+) -> Result<(), String> {
+    let base = gateway_origin(&base)?;
+    let path = route(&path)?;
+    let body = contact_body(&name, &email, &message)?;
+    let (status, reply) = answered(
+        agent()
+            .post(&format!("{base}{path}"))
+            .set("Content-Type", "application/json")
+            .send_string(&body.to_string()),
+    )?;
+    if !(200..300).contains(&status) {
+        return Err(gateway_reason(&reply, status));
+    }
+    Ok(())
+}
+
 /// Registers Watchman as a sign-in client at `endpoint` (named by the
 /// metadata) for `redirect_uri`, the loopback address the shell listens on
 /// (`oauth_loopback.rs`). Returns the gateway's status and answer, which
@@ -485,6 +540,22 @@ pub fn cloud_session_import(app: AppHandle, raw: String) -> Result<bool, String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_issue_report_carries_only_its_three_fields_within_the_gateways_caps() {
+        let body = contact_body(" Ravi ", " owner@example.test ", " It crashed ").unwrap();
+        assert_eq!(
+            body,
+            serde_json::json!({ "name": "Ravi", "email": "owner@example.test", "message": "It crashed", "website": "" })
+        );
+        assert!(contact_body("", "", "text").is_err(), "an email is needed");
+        assert!(contact_body("", "a@b.test", "   ").is_err(), "a message is needed");
+        let long = "x".repeat(CONTACT_MAX_MESSAGE + 1);
+        assert!(contact_body("", "a@b.test", &long).is_err(), "a message over the cap");
+        assert!(contact_body(&"n".repeat(CONTACT_MAX_NAME + 1), "a@b.test", "m").is_err());
+        assert!(contact_body("", &"e".repeat(CONTACT_MAX_EMAIL + 1), "m").is_err());
+        assert!(contact_body("", "a@b.test", &"x".repeat(CONTACT_MAX_MESSAGE)).is_ok(), "the cap itself fits");
+    }
 
     #[test]
     fn a_token_response_becomes_a_session_and_keeps_the_rotated_refresh_token() {
