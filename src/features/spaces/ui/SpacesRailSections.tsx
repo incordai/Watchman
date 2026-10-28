@@ -40,6 +40,7 @@ const same = (a: SpaceSelection | null, b: SpaceSelection) =>
 export function SpacesRailSections({
   selection,
   capped = true,
+  only,
   onOpen,
   onManageCompanies,
   onOpenConnectors,
@@ -47,6 +48,12 @@ export function SpacesRailSections({
   selection: SpaceSelection | null;
   /** Each list shows five rows and scrolls past them; off in the phone's drawer, which lists everything. */
   capped?: boolean;
+  /**
+   * One section instead of both: the phone's Agent ▾ menu lists the agents and
+   * its Company ▾ menu the companies (`app/mobile/PhoneRailMenus.tsx`). The
+   * desktop rail shows both.
+   */
+  only?: "agents" | "companies";
   onOpen: (selection: SpaceSelection) => void;
   /** Opens Settings › Companies, where companies and departments are made. */
   onManageCompanies?: () => void;
@@ -70,6 +77,7 @@ export function SpacesRailSections({
 
   return (
     <>
+      {only !== "companies" ? (
       <Section
         icon={Bot}
         label="Agents"
@@ -113,7 +121,9 @@ export function SpacesRailSections({
         })}
         {!spaces.agents.length ? <Empty>No agents yet.</Empty> : null}
       </Section>
+      ) : null}
 
+      {only !== "agents" ? (
       <Section
         icon={Building}
         label="Companies"
@@ -191,6 +201,7 @@ export function SpacesRailSections({
           </Empty>
         ) : null}
       </Section>
+      ) : null}
 
       {creatingAgent ? (
         <AgentDialog

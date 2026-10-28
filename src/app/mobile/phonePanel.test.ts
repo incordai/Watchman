@@ -173,6 +173,8 @@ describe("the footer's tab menu", () => {
           onOpenNetwork: noop,
           onOpenSearch: noop,
           onOpenSettings: noop,
+          liveAgents: [],
+          onSelectAgent: noop,
         }),
       ),
     );

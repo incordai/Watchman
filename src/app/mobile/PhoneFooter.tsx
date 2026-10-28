@@ -16,10 +16,14 @@ import {
   Sparkles,
   StickyNote,
   Terminal,
+  Users,
   Zap,
 } from "../../shared/ui/icons";
 import { setNoticeTray } from "./noticeLayer";
 import { worksHere, type PhoneEntryId } from "../../platform/web/surface";
+import type { LiveAgent } from "../../features/sessions/model/liveAgents";
+import { useTerminalAgents } from "../../features/sessions/model/terminalAgents";
+import { PhoneWorkers, workingCount } from "./PhoneWorkers";
 import "./phone.css";
 
 /**
@@ -102,6 +106,11 @@ type Props = {
   onOpenNetwork: () => void;
   onOpenSearch: () => void;
   onOpenSettings: () => void;
+  /** Watchman's sessions at work, for Workers (`PhoneWorkers.tsx`). */
+  liveAgents: LiveAgent[];
+  activeSessionId?: string | null;
+  /** Opens a session in the main view, as the drawer's list does. */
+  onSelectAgent: (sessionId: string) => void;
 };
 
 /**
@@ -114,6 +123,12 @@ type Props = {
 export function PhoneFooter(props: Props) {
   const [open, setOpen] = useState<string | null>(null);
   const { active } = props;
+  // Workers (`PhoneWorkers.tsx`) is an entry of Work, not a tab of its own: the
+  // footer was already full (the owner, 2026-10-28). Its panel opens over the
+  // footer like the notifications, and Work carries a dot while any is working.
+  const terminals = useTerminalAgents();
+  const workersOpen = open === "workers";
+  const working = workingCount(props.liveAgents, terminals, Date.now());
 
   const everyGroup: Group[] = [
     {
@@ -134,6 +149,9 @@ export function PhoneFooter(props: Props) {
       items: [
         { entry: "footer:inbox", label: "Inbox", icon: Inbox, on: active === "inbox", badge: props.inboxUnseen, run: props.onOpenInbox },
         { entry: "footer:automations", label: "Automations", icon: Zap, on: active === "automations", run: props.onOpenAutomations },
+        // Not `on` while open: it is a panel over the page, not a page, so the
+        // tab of the page underneath stays lit.
+        { entry: "footer:workers", label: "Workers", icon: Users, on: false, badge: working > 0, run: () => setOpen("workers") },
       ],
     },
     {
@@ -180,7 +198,7 @@ export function PhoneFooter(props: Props) {
 
   return (
     <>
-      {shown || trayOpen ? (
+      {shown || trayOpen || workersOpen ? (
         <button
           type="button"
           aria-label="Close menu"
@@ -194,6 +212,21 @@ export function PhoneFooter(props: Props) {
         <div ref={tray.ref} className="phone-tray flex flex-col gap-2 overflow-y-auto overscroll-contain" />
         {tray.count === 0 ? <p className="phone-tray-empty">Nothing new.</p> : null}
       </section>
+      {workersOpen ? (
+        // Workers slide up over the footer like the notifications, on a glass
+        // panel that scrolls when the list is long.
+        <section aria-label="Workers" className="phone-tray-sheet phone-workers phone-panel phone-pop">
+          <PhoneWorkers
+            agents={props.liveAgents}
+            terminals={terminals}
+            activeSessionId={props.activeSessionId}
+            onSelectAgent={(id) => {
+              setOpen(null);
+              props.onSelectAgent(id);
+            }}
+          />
+        </section>
+      ) : null}
       {shown ? (
         // A tab's entries rise over the footer as round icons with their
         // names, on a floating glass panel that keeps the names readable,

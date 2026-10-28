@@ -3825,6 +3825,12 @@ function Workspace({
               onOpenNetwork={onOpenNetwork}
               onOpenSearch={onOpenSearch}
               onOpenSettings={onOpenSettings}
+              liveAgents={liveAgents}
+              activeSessionId={active?.id}
+              onSelectAgent={(id) => {
+                showWorkspace();
+                onSelectLiveAgent(id);
+              }}
             />
           ) : null}
 

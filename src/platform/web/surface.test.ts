@@ -136,6 +136,8 @@ describe("rendered entry points", () => {
       onOpenNetwork: noop,
       onOpenSearch: noop,
       onOpenSettings: noop,
+      liveAgents: [],
+      onSelectAgent: noop,
     });
   const openTab = (name: string) => {
     const tab = [...container.querySelectorAll("button")].find((b) => b.textContent === name)!;
@@ -151,6 +153,21 @@ describe("rendered entry points", () => {
     openTab("CODE");
     openTab("MORE");
     expect(labels()).toEqual(["Settings"]);
+  });
+
+  // Workers is an entry of Work, not a seventh tab: the footer was already full
+  // (the owner, 2026-10-28). It opens its panel over the footer.
+  it("opens Workers from the Work menu, without a tab of its own", () => {
+    markWebClient();
+    act(() => root.render(footer()));
+    const tabs = [...container.querySelectorAll("nav[aria-label='Watchman'] > button")].map((b) => b.textContent);
+    expect(tabs.some((t) => t?.includes("WORKERS"))).toBe(false);
+    openTab("WORK");
+    expect(labels()).toEqual(["Inbox", "Automations", "Workers"]);
+    const workers = [...container.querySelectorAll<HTMLButtonElement>(".phone-orbit-item")].find((b) => b.textContent === "Workers")!;
+    act(() => workers.click());
+    expect(container.querySelector(".phone-orbit")).toBeNull();
+    expect(container.querySelector("section[aria-label='Workers']")?.textContent).toContain("No agents at work right now.");
   });
 
   it("keeps them where they work", () => {

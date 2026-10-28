@@ -180,9 +180,13 @@ describe("the phone drawer's top", () => {
     expect(back()).toBeUndefined();
     expect(named("Agent")).toBeDefined();
     expect(named("Company")).toBeDefined();
+    // Agent ▾ lists your agents, as the desktop rail's Agents section does; the
+    // sessions at work are the footer's Workers (`app/mobile/PhoneWorkers.tsx`),
+    // not this menu (the owner, 2026-10-28).
     act(() => named("Agent")!.click());
-    act(() => named("Fix the quote check")!.click());
-    expect(props.onSelectAgent).toHaveBeenCalledWith("session-1");
+    const menu = document.querySelector('[aria-label="Agents"]')!.textContent ?? "";
+    expect(menu).toContain("Agents");
+    expect(menu).not.toContain("Fix the quote check");
   });
 
   it("on a phone slides the drawer away once a session is picked, even the one already open", () => {

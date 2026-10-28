@@ -15,7 +15,7 @@ import { SearchableProjectPicker } from "../../features/projects/ui/SearchablePr
 import { IconButton } from "./TitleBar";
 import { useProjectMenu } from "./useProjectMenu";
 import { useInboxNotificationMenu } from "./CompactProjectRail";
-import { LivePhoneRailMenus, type PhoneRailMenus } from "../mobile/PhoneRailMenus";
+import { PhoneRailMenus } from "../mobile/PhoneRailMenus";
 
 /*
  * The session sidebar's top row while the project rail is closed and not
@@ -148,7 +148,7 @@ export function SidebarProjectPicker(p: SidebarProjectPickerProps) {
         </div>
         {inboxMenu.element}
       </div>
-      {p.phoneMenus ? <LivePhoneRailMenus project={picker} {...p.phoneMenus} /> : null}
+      {p.phoneMenus ? <PhoneRailMenus project={picker} {...p.phoneMenus} /> : null}
     </>
   );
 }

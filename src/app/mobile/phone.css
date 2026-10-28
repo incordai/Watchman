@@ -181,6 +181,15 @@ html.is-phone [data-composer-runner] {
   bottom: calc(78px + env(safe-area-inset-bottom));
   z-index: 41;
 }
+/* Workers (`PhoneWorkers.tsx`): the same place as the notifications, on one
+   glass panel that scrolls rather than covering the whole screen. */
+.phone-workers {
+  max-height: 62vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+  border-radius: 18px;
+}
 .phone-tray-empty {
   text-align: center;
   font-size: 13px;

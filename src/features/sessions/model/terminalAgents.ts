@@ -10,7 +10,7 @@ import { MEMORY_ENGINE_ORIGIN, engineJson, list, record } from "../../memory/mod
  * current by the owner stream's `agent_live` event, which reaches the phone
  * over the link like the rest of that stream (`platform/link/linkSocket.ts`).
  *
- * Shown in the phone's Agent menu (`app/mobile/PhoneRailMenus.tsx`). Watchman's
+ * Shown in the phone's Workers (`app/mobile/PhoneWorkers.tsx`). Watchman's
  * own sessions stream through `app/mobile/sessionStream.ts` instead.
  */
 

@@ -54,6 +54,10 @@ export const PHONE_ENTRIES = {
   "footer:search": { phone: false, reason: "Project search runs on the computer (search_project, not carried)." },
   "footer:settings": { phone: true, reason: "Shows only the settings that work there (settings.ts)." },
   "footer:alerts": { phone: true, reason: "The phone's own notification tray." },
+  "footer:workers": {
+    phone: true,
+    reason: "sessions.list (Watchman's sessions at work) and the engine's live agent feed (terminal agents) are carried.",
+  },
   // The workspace's buttons (`app/shell/TitleBarControls.tsx` WorkspaceTitleActions, title bar).
   "workspace:notes": { phone: true, reason: "notes.* are carried." },
   "workspace:browser": { phone: false, reason: "Opens a browser window on the computer (a webview, not carried)." },

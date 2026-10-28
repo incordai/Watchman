@@ -37,6 +37,8 @@ const footer = () =>
     onOpenNetwork: noop,
     onOpenSearch: noop,
     onOpenSettings: noop,
+    liveAgents: [],
+    onSelectAgent: noop,
   });
 
 // The tray counts what lands in it with a MutationObserver, which reports

@@ -264,13 +264,13 @@ function SidebarVisitBar({ p }: { p: Props }) {
   );
 }
 
-/** On a phone, the agents and companies menus go under the project picker. */
+/**
+ * On a phone, the agents and companies menus go under the project picker. The
+ * sessions at work are the footer's Workers (`app/mobile/PhoneWorkers.tsx`).
+ */
 function phoneMenus(p: Props) {
   if (!p.phone) return undefined;
   return {
-    agents: p.liveAgents ?? [],
-    activeSessionId: p.activeSessionId,
-    onSelectAgent: p.onSelectAgent,
     spaceSelection: p.spaceSelection ?? null,
     onOpenSpace: p.onOpenSpace,
     onManageCompanies: p.onManageCompanies,
