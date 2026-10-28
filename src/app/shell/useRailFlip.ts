@@ -108,6 +108,11 @@ export function useRailFlip(
         easing: RAIL_FLIP_EASING,
         ...options,
       });
+      // `settle` cancels a glide mid-flight on purpose, which rejects
+      // `finished` with an AbortError. Browsers mark that rejection handled
+      // (Web Animations: "cancel"); happy-dom does not, and five unhandled
+      // rejections failed the test run (2026-10-28). The cancel is expected.
+      animation.finished?.catch(() => {});
       const entry: Running = { animation, done };
       const end = () => {
         running.current = running.current.filter((item) => item !== entry);

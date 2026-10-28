@@ -80,12 +80,20 @@ describe("file pane source navigation", () => {
       editorNavigation: { path, line, column: 2, token: 1 },
     };
     await act(async () => root.render(createElement(FilePane, paneProps)));
-    await vi.waitFor(async () => {
-      await act(async () => {
-        await vi.dynamicImportSettled();
-      });
-      expect(container.querySelector(".cm-editor")).not.toBeNull();
-    });
+    // The editor is a lazily loaded module: the first render in the file pays
+    // its cold import. Under the full suite's parallel load that took 1,148 ms
+    // and failed vitest's 1 s default (2026-10-28), while alone it passes every
+    // time. This waits for the editor to exist; what each test asserts about
+    // navigation is unchanged.
+    await vi.waitFor(
+      async () => {
+        await act(async () => {
+          await vi.dynamicImportSettled();
+        });
+        expect(container.querySelector(".cm-editor")).not.toBeNull();
+      },
+      { timeout: 10_000 },
+    );
     return EditorView.findFromDOM(
       container.querySelector<HTMLElement>(".cm-editor")!,
     )!;
