@@ -48,4 +48,12 @@ describe("the chat page's tab bar", () => {
     act(() => host.querySelector<HTMLButtonElement>('button[aria-label="New chat tab"]')!.click());
     expect(onNew).toHaveBeenCalledTimes(1);
   });
+
+  // The owner, 2026-10-28: + and search on the chat's top bar, like the session window's.
+  it("searches the chats from the bar", () => {
+    const onSearch = vi.fn();
+    act(() => root.render(createElement(ChatTabs, { tabs: [null], shown: null, titleOf: () => "", onShow: vi.fn(), onClose: vi.fn(), onNew: vi.fn(), onSearch })));
+    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Search chats"]')!.click());
+    expect(onSearch).toHaveBeenCalledTimes(1);
+  });
 });

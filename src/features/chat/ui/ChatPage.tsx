@@ -120,6 +120,7 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
     shownBefore.current = activeChatId;
   }, [activeChatId]);
   const tabSlot = useContext(ChatTopBarSlot);
+  const pageRef = useRef<HTMLDivElement>(null);
   // A phone shows the conversation; the history slides in over it from the
   // top bar's menu button (`app/mobile/phoneSplit.tsx`).
   const split = usePhoneSplit();
@@ -639,8 +640,18 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
     }
   };
 
+  // Search chats from the top bar: the list comes out (a drawer on a phone)
+  // with its search box ready, in this page only (another chat page may be
+  // kept open, hidden, `app/shell/KeptOpen.tsx`).
+  const searchChats = () => {
+    split.showList();
+    requestAnimationFrame(() =>
+      pageRef.current?.querySelector<HTMLInputElement>('input[aria-label="Search chats"]')?.focus(),
+    );
+  };
+
   return (
-    <div className="flex min-h-0 min-w-0 flex-1">
+    <div ref={pageRef} className="flex min-h-0 min-w-0 flex-1">
       {tabSlot
         ? createPortal(
             <ChatTabs
@@ -659,6 +670,7 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
                 setTabs(withNewTab);
                 setActiveChatId(null);
               }}
+              onSearch={searchChats}
             />,
             tabSlot,
           )

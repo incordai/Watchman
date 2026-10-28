@@ -1,4 +1,4 @@
-import { Plus, X } from "../../../shared/ui/icons";
+import { Plus, Search, X } from "../../../shared/ui/icons";
 import type { ChatTab } from "../model/chatTabs";
 
 /**
@@ -15,6 +15,7 @@ export function ChatTabs({
   onShow,
   onClose,
   onNew,
+  onSearch,
 }: {
   tabs: readonly ChatTab[];
   shown: ChatTab;
@@ -22,6 +23,8 @@ export function ChatTabs({
   onShow: (tab: ChatTab) => void;
   onClose: (tab: ChatTab) => void;
   onNew: () => void;
+  /** Search the chats (the owner, 2026-10-28: + and search on the bar, like the session window's). */
+  onSearch?: () => void;
 }) {
   return (
     <div role="tablist" aria-label="Open chats" className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto px-1 [scrollbar-width:none]" data-tauri-drag-region="false">
@@ -65,6 +68,17 @@ export function ChatTabs({
       >
         <Plus className="size-3.5" strokeWidth={1.75} />
       </button>
+      {onSearch ? (
+        <button
+          type="button"
+          aria-label="Search chats"
+          title="Search chats"
+          onClick={onSearch}
+          className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-md text-content/55 hover:bg-content/10 hover:text-content"
+        >
+          <Search className="size-3.5" strokeWidth={1.75} />
+        </button>
+      ) : null}
     </div>
   );
 }
