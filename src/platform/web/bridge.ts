@@ -286,6 +286,18 @@ export const ROUTES: Record<string, Route> = {
   // rejoins in a quiet stretch (`app/mobile/desktopSessions.ts` refreshStreams).
   session_stream_tails: { method: "sessions.streamTails" },
   automation_runs_list: { method: "automations.runs", params: pick("automationId") },
+  // The Automations page's Save, Delete and Run now, and the bookkeeping of a
+  // run the phone launches (`app/hooks/useSessionLaunch.ts`), done by the
+  // desktop as its window does them (`runtime/methods.rs`). A run is stamped
+  // with the desktop's clock, so the tab's `now` stays behind. Recovering and
+  // claiming due runs stay the desktop's (`app/hooks/useAutomationRuns.ts`).
+  automations_upsert: { method: "automations.upsert", params: (args) => args.automation },
+  automations_delete: { method: "automations.delete", params: pick("id") },
+  automation_run_now: { method: "automations.runNow", params: pick("automationId") },
+  automation_run_update: {
+    method: "automations.updateRun",
+    params: pick("runId", "status", "sessionId", "error"),
+  },
   provider_keys_status: { method: "providers.keysStatus", params: pick("provider") },
   provider_account_identity: {
     method: "providers.accountIdentity",

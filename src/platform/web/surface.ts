@@ -40,7 +40,11 @@ export const PHONE_ENTRIES = {
   "footer:chat": { phone: true, reason: "Chat runs its agent on the desktop (chat.workspaceDir, agents.*)." },
   "footer:projects": { phone: true, reason: "projects.list is carried." },
   "footer:inbox": { phone: true, reason: "GitHub work items, threads and PR checks are carried." },
-  "footer:automations": { phone: true, reason: "automations.list and automations.runs are carried." },
+  "footer:automations": {
+    phone: true,
+    reason:
+      "automations.list / runs / upsert / delete / runNow / updateRun are carried: list, save, delete and Run now; the desktop keeps scheduling.",
+  },
   "footer:explorer": { phone: true, reason: "files.list / files.read are carried." },
   "footer:changes": { phone: true, reason: "git.diff* / git.history are carried (its write actions are listed below)." },
   "footer:terminal": { phone: false, reason: "A terminal belongs on the computer (the owner, 2026-10-27); pty_status is not carried." },

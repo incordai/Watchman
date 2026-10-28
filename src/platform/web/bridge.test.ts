@@ -109,6 +109,38 @@ it("reads a whole session from a desktop too old to send its newest part", async
   expect(socket.sent).toHaveLength(3);
 });
 
+it("saves, deletes and runs an automation on the desktop, which keeps the scheduling", async () => {
+  const socket = fakeSocket();
+  const onUnsupported = vi.fn();
+  const { internals } = createBridge({ connect: () => socket, token: "t", onUnsupported });
+  await flush();
+  socket.open();
+  const automation = { id: "a1", name: "Nightly", prompt: "Run the tests.", nextRunAt: 2 };
+  void internals.invoke("automations_upsert", { automation });
+  void internals.invoke("automations_delete", { id: "a1" });
+  void internals.invoke("automation_run_now", { automationId: "a1", now: 1 });
+  void internals.invoke("automation_run_update", {
+    runId: "r1",
+    status: "running",
+    sessionId: "s1",
+    error: null,
+    now: 1,
+  });
+  expect(socket.sent.map(({ method, params }) => [method, params])).toEqual([
+    ["automations.upsert", automation],
+    ["automations.delete", { id: "a1" }],
+    // The desktop stamps runs with its own clock: the tab's `now` stays behind.
+    ["automations.runNow", { automationId: "a1" }],
+    ["automations.updateRun", { runId: "r1", status: "running", sessionId: "s1", error: null }],
+  ]);
+  // Recovering and claiming runs are the desktop's own (useAutomationRuns.ts).
+  for (const command of ["automation_runs_recover", "automations_claim_due", "automations_claim_event"]) {
+    await expect(internals.invoke(command, {})).rejects.toMatch(/isn't available in the web client/);
+  }
+  expect(onUnsupported).toHaveBeenCalledTimes(3);
+  expect(socket.sent).toHaveLength(4);
+});
+
 it("refuses a command it can't carry, and says so", async () => {
   const socket = fakeSocket();
   const onUnsupported = vi.fn();

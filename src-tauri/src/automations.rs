@@ -668,6 +668,18 @@ pub fn automations_upsert(
     store: State<'_, SessionStore>,
     automation: AutomationUpsert,
 ) -> Result<Automation, String> {
+    let saved = upsert(&store, automation)?;
+    let _ = app.emit(CHANGED, ());
+    Ok(saved)
+}
+
+/// The Automations page's Save. Called by the window (`automations_upsert`
+/// above) and by a device (`runtime/methods.rs` `automations.upsert`); each
+/// caller announces CHANGED, which the window and phones both listen to.
+pub(crate) fn upsert(
+    store: &SessionStore,
+    automation: AutomationUpsert,
+) -> Result<Automation, String> {
     let now = now_millis();
     validate_upsert(&automation, now)?;
     let triggers = Some(normalize_triggers(&automation));
@@ -717,8 +729,6 @@ pub fn automations_upsert(
         updated_at: now,
     };
     write_automation(&conn, &saved)?;
-    drop(conn);
-    let _ = app.emit(CHANGED, ());
     Ok(saved)
 }
 
@@ -728,12 +738,18 @@ pub fn automations_delete(
     store: State<'_, SessionStore>,
     id: String,
 ) -> Result<(), String> {
-    validate_id(&id, "automation")?;
+    delete(&store, &id)?;
+    let _ = app.emit(CHANGED, ());
+    Ok(())
+}
+
+/// The Automations page's Delete. Called by the window (`automations_delete`
+/// above) and by a device (`runtime/methods.rs` `automations.delete`).
+pub(crate) fn delete(store: &SessionStore, id: &str) -> Result<(), String> {
+    validate_id(id, "automation")?;
     let conn = store.lock_conn()?;
     conn.execute("DELETE FROM automations WHERE id = ?1", [id])
         .map_err(|error| error.to_string())?;
-    drop(conn);
-    let _ = app.emit(CHANGED, ());
     Ok(())
 }
 
@@ -846,21 +862,32 @@ pub fn automation_run_now(
     automation_id: String,
     now: i64,
 ) -> Result<AutomationRun, String> {
-    validate_id(&automation_id, "automation")?;
+    let run = run_now(&store, &automation_id, now)?;
+    let _ = app.emit(CHANGED, ());
+    Ok(run)
+}
+
+/// The Automations page's Run now: records a pending manual run, which the
+/// caller then launches. Called by the window (`automation_run_now` above) and
+/// by a device (`runtime/methods.rs` `automations.runNow`).
+pub(crate) fn run_now(
+    store: &SessionStore,
+    automation_id: &str,
+    now: i64,
+) -> Result<AutomationRun, String> {
+    validate_id(automation_id, "automation")?;
     let mut conn = store.lock_conn()?;
     let tx = conn.transaction().map_err(|error| error.to_string())?;
     let mut automation =
-        get(&tx, &automation_id)?.ok_or_else(|| "Automation not found.".to_string())?;
-    let run = new_run(&automation_id, "manual", now, now, &automation.prompt);
+        get(&tx, automation_id)?.ok_or_else(|| "Automation not found.".to_string())?;
+    let run = new_run(automation_id, "manual", now, now, &automation.prompt);
     automation.last_run_at = Some(now);
     automation.last_run_status = Some(run.status.clone());
     automation.last_run_error = None;
     write_run(&tx, &run)?;
     write_automation(&tx, &automation)?;
-    trim_history(&tx, &automation_id)?;
+    trim_history(&tx, automation_id)?;
     tx.commit().map_err(|error| error.to_string())?;
-    drop(conn);
-    let _ = app.emit(CHANGED, ());
     Ok(run)
 }
 
@@ -1002,6 +1029,23 @@ pub fn automation_run_update(
     error: Option<String>,
     now: i64,
 ) -> Result<AutomationRun, String> {
+    let run = update_run(&store, run_id, status, session_id, error, now)?;
+    let _ = app.emit(CHANGED, ());
+    Ok(run)
+}
+
+/// A run's bookkeeping as its launch goes (running, then how it ended), from
+/// `app/hooks/useSessionLaunch.ts`. Called by the window
+/// (`automation_run_update` above) and by a device that launched the run
+/// (`runtime/methods.rs` `automations.updateRun`).
+pub(crate) fn update_run(
+    store: &SessionStore,
+    run_id: String,
+    status: String,
+    session_id: Option<String>,
+    error: Option<String>,
+    now: i64,
+) -> Result<AutomationRun, String> {
     validate_id(&run_id, "automation run")?;
     if let Some(session_id) = session_id.as_deref() {
         validate_id(session_id, "session")?;
@@ -1045,8 +1089,6 @@ pub fn automation_run_update(
     write_automation(&tx, &automation)?;
     trim_history(&tx, &run.automation_id)?;
     tx.commit().map_err(|error| error.to_string())?;
-    drop(conn);
-    let _ = app.emit(CHANGED, ());
     Ok(run)
 }
 
