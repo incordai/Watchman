@@ -184,6 +184,11 @@ impl Session {
             request = request.set("mcp-session-id", id);
         }
         match request.send_string(&body.to_string()) {
+            // No redirect is followed (`open`), so a source cannot send Watchman
+            // past `source_url` to an address it would not allow.
+            Ok(response) if (300..400).contains(&response.status()) => {
+                Err(format!("The MCP source redirected ({}); give its final address instead.", response.status()))
+            }
             Ok(response) => {
                 let session = response.header("mcp-session-id").map(str::to_string);
                 Ok((session, response.into_string().map_err(|e| format!("The MCP source's answer could not be read: {e}"))?))
@@ -194,7 +199,8 @@ impl Session {
     }
 
     fn open(url: &str) -> Result<Session, String> {
-        let agent = ureq::AgentBuilder::new().timeout(HTTP_TIMEOUT).build();
+        // `redirects(0)`: every hop must pass `source_url`, and only the first is checked.
+        let agent = ureq::AgentBuilder::new().timeout(HTTP_TIMEOUT).redirects(0).build();
         let hello = json!({
             "jsonrpc": "2.0", "id": 1, "method": "initialize",
             "params": { "protocolVersion": PROTOCOL_VERSION, "capabilities": {}, "clientInfo": { "name": "watchman", "version": env!("CARGO_PKG_VERSION") } }
