@@ -180,7 +180,7 @@ export function DecisionCard({
     <article
       data-notice
       role="status"
-      className={`relative shrink-0 overflow-hidden rounded-xl border border-content/20 border-dashed bg-content/10 shadow-xl backdrop-blur-xl ${className}`}
+      className={`liquid-glass relative shrink-0 overflow-hidden rounded-2xl ${className}`}
     >
       {onMinimize ? (
         <span className="absolute top-2 right-2">

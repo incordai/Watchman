@@ -2414,6 +2414,66 @@ header[data-tauri-drag-region] button {
   animation: approval-toast-in 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+/* Liquid glass for popups and notifications (the owner's Liquid-Glass.md,
+   2026-10-29): a heavy blur with saturation so what is behind becomes a wash,
+   a soft gradient tint over a base layer, one thin solid border and a deep
+   shadow with a top highlight. Before, a 10% tint and a dashed border were
+   hard to read on some platforms. `.liquid-glass-edge` is the same glass for
+   the stacked cards' edge, without the shadow. Used by DecisionCard,
+   IncordCardToasts and ApprovalToasts. */
+.liquid-glass,
+.liquid-glass-edge {
+  -webkit-backdrop-filter: blur(40px) saturate(180%);
+  backdrop-filter: blur(40px) saturate(180%);
+  background:
+    linear-gradient(
+      135deg,
+      rgb(255 255 255 / 0.12) 0%,
+      rgb(255 255 255 / 0.08) 30%,
+      rgb(255 255 255 / 0.04) 70%,
+      rgb(255 255 255 / 0.06) 100%
+    ),
+    color-mix(in srgb, var(--color-background-base) 55%, transparent);
+  border: 1px solid rgb(255 255 255 / 0.18);
+}
+
+.liquid-glass {
+  box-shadow:
+    0 32px 64px rgb(0 0 0 / 0.4),
+    0 8px 32px rgb(0 0 0 / 0.2),
+    inset 0 1px 0 rgb(255 255 255 / 0.2),
+    inset 0 -1px 0 rgb(0 0 0 / 0.1);
+}
+
+html.theme-light .liquid-glass,
+html.theme-light .liquid-glass-edge {
+  background:
+    linear-gradient(
+      135deg,
+      rgb(255 255 255 / 0.7) 0%,
+      rgb(255 255 255 / 0.55) 30%,
+      rgb(255 255 255 / 0.45) 70%,
+      rgb(255 255 255 / 0.5) 100%
+    ),
+    color-mix(in srgb, var(--color-background-base) 45%, transparent);
+  border-color: rgb(0 0 0 / 0.1);
+}
+
+html.theme-light .liquid-glass {
+  box-shadow:
+    0 24px 48px rgb(0 0 0 / 0.16),
+    0 6px 20px rgb(0 0 0 / 0.08),
+    inset 0 1px 0 rgb(255 255 255 / 0.8);
+}
+
+/* Without a blur (some platforms' web views) a see-through card is unreadable: nearly solid instead. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .liquid-glass,
+  .liquid-glass-edge {
+    background: color-mix(in srgb, var(--color-background-base) 96%, transparent);
+  }
+}
+
 /* Voice hands-free mark: the bars rise and fall on hover, and while Auto listens. */
 @keyframes voice-wave-bar {
   0%,

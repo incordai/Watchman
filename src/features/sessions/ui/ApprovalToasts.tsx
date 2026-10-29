@@ -122,7 +122,7 @@ function ApprovalToastCard({
   return (
     <article
       data-notice
-      className="approval-toast pointer-events-auto shrink-0 overflow-hidden rounded-xl border border-content/20 border-dashed bg-content/10 shadow-xl backdrop-blur-xl"
+      className="approval-toast liquid-glass pointer-events-auto shrink-0 overflow-hidden rounded-2xl"
       role="status"
     >
       <button

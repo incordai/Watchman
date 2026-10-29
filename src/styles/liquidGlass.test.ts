@@ -1,0 +1,39 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+
+// The owner, 2026-10-29: popups and notifications in the Liquid-Glass.md
+// style, on the desktop and the phone, since the see-through dashed cards
+// were hard to read on some platforms.
+const read = (path: string) => readFileSync(resolve(process.cwd(), path), "utf8");
+const css = read("src/styles/index.css");
+const rule = (selector: string) =>
+  new RegExp(`(^|\\n)${selector.replace(/[.]/g, "\\.").replace(/,\s*/g, ",\\s*")}\\s*\\{([^}]*)\\}`).exec(css)?.[2] ?? "";
+
+describe("the liquid glass of popups and notifications", () => {
+  it("blurs and saturates what is behind, over a base layer, with one thin solid border", () => {
+    const glass = rule(".liquid-glass, .liquid-glass-edge");
+    expect(glass).toContain("backdrop-filter: blur(40px) saturate(180%)");
+    expect(glass).toMatch(/color-mix\(in srgb, var\(--color-background-base\) 55%/);
+    expect(glass).toContain("border: 1px solid rgb(255 255 255 / 0.18)");
+    expect(rule(".liquid-glass")).toContain("inset 0 1px 0 rgb(255 255 255 / 0.2)");
+  });
+
+  it("has its own light-theme glass and a nearly solid card where blur is not supported", () => {
+    expect(rule("html.theme-light .liquid-glass, html.theme-light .liquid-glass-edge")).toContain("border-color: rgb(0 0 0 / 0.1)");
+    expect(css).toMatch(/@supports not \(\(backdrop-filter: blur\(1px\)\)[^{]*\{\s*\.liquid-glass,\s*\.liquid-glass-edge\s*\{\s*background: color-mix\(in srgb, var\(--color-background-base\) 96%/);
+  });
+
+  it.each([
+    "src/features/notifications/ui/DecisionCard.tsx",
+    "src/features/notifications/ui/IncordCardToasts.tsx",
+    "src/features/sessions/ui/ApprovalToasts.tsx",
+    "src/app/web/WebUnsupportedNotice.tsx",
+  ])("is what %s draws, with no dashed see-through card left", (file) => {
+    const source = read(file);
+    expect(source).toMatch(/liquid-glass/);
+    // The old card: a dashed border over a 10% tint. A dashed outline on a row inside
+    // (DecisionCard's "Something else" option) is not a card and stays.
+    expect(source).not.toMatch(/border-content\/20 border-dashed bg-content\/10|bg-content\/10 shadow-xl backdrop-blur/);
+  });
+});

@@ -33,7 +33,7 @@ export function WebUnsupportedNotice() {
         data-notice
         id="watchman-web-unsupported"
         role="status"
-        className="pointer-events-auto overflow-hidden rounded-xl border border-amber-400/25 bg-background-base/95 shadow-xl backdrop-blur-xl"
+        className="liquid-glass pointer-events-auto overflow-hidden rounded-2xl"
       >
         <div className="flex items-start gap-2.5 px-3.5 py-3">
           <CircleAlert className="mt-0.5 size-4 shrink-0 text-amber-400" strokeWidth={1.75} />

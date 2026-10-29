@@ -261,7 +261,7 @@ export function IncordCardToasts() {
                   key={reply.id}
                   data-notice
                   role="status"
-                  className="pointer-events-auto shrink-0 rounded-xl border border-content/20 bg-content/10 px-3.5 py-3 shadow-xl backdrop-blur-xl"
+                  className="liquid-glass pointer-events-auto shrink-0 rounded-2xl px-3.5 py-3"
                 >
                   <div className="flex items-start gap-2">
                     <span className="min-w-0 flex-1">
@@ -287,7 +287,7 @@ export function IncordCardToasts() {
                     <div
                       key={card.token}
                       aria-hidden
-                      className="h-1.5 shrink-0 rounded-t-xl border-x border-t border-content/20 border-dashed bg-content/10 backdrop-blur-xl"
+                      className="liquid-glass-edge h-1.5 shrink-0 rounded-t-2xl border-b-0"
                       style={{ marginInline: (behind.length - index) * PEEK_INSET_PX }}
                     />
                   ))}
