@@ -14,9 +14,15 @@ describe("the liquid glass of popups and notifications", () => {
   it("blurs and saturates what is behind, over a base layer, with one thin solid border", () => {
     const glass = rule(".liquid-glass, .liquid-glass-edge");
     expect(glass).toContain("backdrop-filter: blur(40px) saturate(180%)");
-    expect(glass).toMatch(/color-mix\(in srgb, var\(--color-background-base\) 55%/);
+    // Glass, not a solid card (owner 2026-10-29: "they look solid"): a light base under the tint.
+    expect(glass).toMatch(/color-mix\(in srgb, var\(--color-background-base\) 30%/);
     expect(glass).toContain("border: 1px solid rgb(255 255 255 / 0.18)");
     expect(rule(".liquid-glass")).toContain("inset 0 1px 0 rgb(255 255 255 / 0.2)");
+  });
+
+  it("has a sheen drifting behind the content, still under reduced motion", () => {
+    expect(css).toMatch(/\.liquid-glass::before\s*\{[^}]*z-index: -1;[^}]*animation: glass-sheen 9s/);
+    expect(css).toMatch(/prefers-reduced-motion: reduce\)\s*\{\s*\.liquid-glass::before\s*\{\s*animation: none;/);
   });
 
   it("has its own light-theme glass and a nearly solid card where blur is not supported", () => {
