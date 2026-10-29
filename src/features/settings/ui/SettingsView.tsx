@@ -274,6 +274,7 @@ import {
 
 import { SkillsPage } from "../../skills/ui/SkillsPage";
 import { PluginLibrary } from "../../plugins/ui/PluginLibrary";
+import { McpSources } from "../../plugins/ui/McpSources";
 import { WorktreesPage } from "../../source-control/ui/WorktreesPage";
 import {
   removeWorktree,
@@ -475,7 +476,12 @@ export function SettingsView({
               {section === "general" ? (
                 <GeneralPage onOpenWhatsNew={onOpenWhatsNew} />
               ) : null}
-              {section === "plugins" ? <PluginLibrary /> : null}
+              {section === "plugins" ? (
+                <>
+                  <PluginLibrary />
+                  <McpSources />
+                </>
+              ) : null}
               {section === "appearance" ? (
                 <AppearancePage appearance={appearance} />
               ) : null}

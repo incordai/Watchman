@@ -56,6 +56,7 @@ import type { ResearchUsage } from "../model/research";
 import { CHAT_WINDOW_SCOPE, type ChatScope } from "../model/chatScope";
 import { mergeChat, pushChatChange, pushChatDeleted, usePushChat, useReceiveChats } from "../model/chatStream";
 import { useReplyOnBar } from "../../minibar/hooks/useChatReplies";
+import { interestHeadlines } from "../../plugins/model/mcpSources";
 import {
   addWorkspace,
   CHAT_HARNESSES,
@@ -545,8 +546,13 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
         // The local model is sent the chat as plain turns instead of a built prompt.
         // Who is asking (Settings › Profile): the built prompt's block, and Incord Mini's name to use.
         const profile = await loadProfile().catch(() => profileSnapshot());
-        const owner = profile.status === "saved" ? { name: profile.profile.name, about: profile.line } : undefined;
-        const plainTurns = local ? plainChatTurns(history, asked, undefined, memory, owner) : undefined;
+        const owner =
+          profile.status === "saved"
+            ? { name: profile.profile.name, about: profile.line, dob: profile.profile.dob }
+            : undefined;
+        const plainTurns = local
+          ? plainChatTurns(history, asked, { memory, owner, news: interestHeadlines() })
+          : undefined;
         const ask = async (prompt: string, holdSearch: boolean): Promise<string> => {
           const meter = new MetricsMeter();
           streamed = "";

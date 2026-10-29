@@ -109,14 +109,8 @@ export function replySimilarity(a: string, b: string): number {
  * IDENTITY), so this one says it too: without it a new chat's model called
  * itself ChatGPT. The engine takes no system turn after the last user one.
  */
-export function plainChatTurns(
-  history: ChatMessage[],
-  message: string,
-  budget = LOCAL_HISTORY_CHARS,
-  memory: readonly string[] = [],
-  owner: LocalOwner = NO_OWNER,
-): PlainTurn[] {
-  const turns = recentHistory(history, budget)
+export function plainChatTurns(history: ChatMessage[], message: string, context: LocalContext = {}): PlainTurn[] {
+  const turns = recentHistory(history, context.budget ?? LOCAL_HISTORY_CHARS)
     .map((m) => ({
       role: m.role,
       content: (m.role === "assistant" ? m.text.replace(STOPPED_MARK, "") : modelText(m)).trim(),
@@ -145,12 +139,29 @@ export function plainChatTurns(
   const before = history.filter((m) => m.role === "user" && sameMessage(m.text, asked)).length;
   // A repeat rides on the message itself: as a system line it was ignored.
   const repeat = before > 0 ? `\n\n(This is the ${ordinal(before + 1)} time I've sent this message in this chat.)` : "";
-  return [localSystemTurn(owner, memory), ...kept, { role: "user", content: `${asked}${repeat}` }];
+  // The birthday is wished once a chat, not on every reply.
+  const wished = history.some((m) => m.role === "assistant" && /birthday/i.test(m.text));
+  return [localSystemTurn(context, wished), ...kept, { role: "user", content: `${asked}${repeat}` }];
 }
 
-/** Who is asking, from their saved profile (profile/model/userProfile.ts): their name and its one-line summary. */
-export type LocalOwner = { name: string; about: string };
-const NO_OWNER: LocalOwner = { name: "", about: "" };
+/**
+ * Who is asking, from their saved profile (profile/model/userProfile.ts):
+ * their name, its one-line summary, and their date of birth (YYYY-MM-DD, or "").
+ */
+export type LocalOwner = { name: string; about: string; dob?: string };
+
+/** What Incord Mini is told besides the chat itself (`plainChatTurns`). */
+export type LocalContext = {
+  /** How much of the chat goes back, in characters; `LOCAL_HISTORY_CHARS` when absent. */
+  budget?: number;
+  /** Related old memory, best first (`chatTopics.ts` notes); the top `LOCAL_MEMORY_LINES` are used. */
+  memory?: readonly string[];
+  owner?: LocalOwner;
+  /** The moment it is asked, for the date and the birthday; now when absent. */
+  now?: Date;
+  /** Headlines about the owner's interests (plugins/model/mcpSources.ts), best first. */
+  news?: readonly string[];
+};
 
 const sameMessage = (a: string, b: string) => {
   const plain = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
@@ -171,22 +182,70 @@ function ordinal(n: number): string {
  * Incord Mini's leading system turn, ORGANISED SO A SMALL MODEL ONLY FOLLOWS
  * IT (the owner, 2026-10-29: "the AI gets all the instructions, so it need
  * not think much: a small model can't"): plain facts, one per line — who it
- * is, who is asking and what their profile says ("Ravi is asking this"), and
- * the related old memory. Replayed against the model: "greet and address
+ * is, today's date, who is asking and what their profile says ("Ravi is
+ * asking this"), their birthday when it is today or was yesterday (worked out
+ * by `birthdayLine`, wished once a chat), headlines about their interests,
+ * and the related old memory. Replayed against the model: "greet and address
  * them as <name>" made it use the name where "Call them by their name" was
  * ignored, and a quoted ready answer ("If asked who you are, answer: …") was
  * said to every message, so none is quoted here.
  */
-function localSystemTurn(owner: LocalOwner, memory: readonly string[]): PlainTurn {
-  const name = owner.name.trim();
-  const lines = [LOCAL_IDENTITY];
+function localSystemTurn(context: LocalContext, wished: boolean): PlainTurn {
+  const now = context.now ?? new Date();
+  const name = context.owner?.name.trim() ?? "";
+  const lines = [LOCAL_IDENTITY, `Today is ${dateWords(now)}.`];
   if (name) {
     lines.push(`The user is ${name}; greet and address them as ${name}.`);
-    if (owner.about.trim()) lines.push(`About ${name}: ${owner.about.trim()}`);
+    const about = context.owner?.about.trim();
+    if (about) lines.push(`About ${name}: ${about}`);
+    const birthday = wished ? "" : birthdayLine(name, context.owner?.dob ?? "", now);
+    if (birthday) lines.push(birthday);
   }
-  const notes = memoryNotes(memory);
+  const news = newsLines(name, context.news ?? []);
+  if (news) lines.push("", news);
+  const notes = memoryNotes(context.memory ?? []);
   if (notes) lines.push("", notes);
   return { role: "system", content: lines.join("\n") };
+}
+
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+/** "Thursday, 29 October 2026": spelled out here, as locale formatting differs between runtimes. */
+function dateWords(d: Date): string {
+  return `${WEEKDAYS[d.getDay()]}, ${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+}
+
+/**
+ * The birthday, worked out here rather than left to the model (the owner,
+ * 2026-10-29: "yesterday was my birthday, it should congratulate and wish"):
+ * today or yesterday, with the age turned; "" on any other day or without a
+ * date of birth.
+ */
+export function birthdayLine(name: string, dob: string, now: Date): string {
+  const born = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dob.trim());
+  if (!born) return "";
+  const [year, month, day] = [Number(born[1]), Number(born[2]), Number(born[3])];
+  const on = (d: Date) => d.getMonth() + 1 === month && d.getDate() === day;
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  if (on(now)) return `Today is ${name}'s birthday: they turn ${now.getFullYear() - year}. Wish them a happy birthday.`;
+  if (on(yesterday)) {
+    return `Yesterday was ${name}'s birthday: they turned ${yesterday.getFullYear() - year}. Wish them a happy belated birthday.`;
+  }
+  return "";
+}
+
+/** How many headlines about the owner's interests Incord Mini is handed. */
+export const LOCAL_NEWS_LINES = 3;
+
+function newsLines(name: string, news: readonly string[]): string {
+  const lines = news
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .slice(0, LOCAL_NEWS_LINES)
+    .map((line) => `- ${line}`);
+  if (!lines.length) return "";
+  return `News about ${name || "the user"}'s interests (mention one only if it fits the chat):\n${lines.join("\n")}`;
 }
 
 /** What heads the related old memory in Incord Mini's system turn. */

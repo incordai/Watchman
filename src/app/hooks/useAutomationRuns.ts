@@ -5,6 +5,7 @@ import {
 } from "../../features/automations/model/automations";
 import { claimInboxAutomationRuns } from "../../features/automations/model/automationEvents";
 import { maintainPluginsWhenDue } from "../../features/plugins/model/pluginLibrary";
+import { refreshNewsWhenDue } from "../../features/plugins/model/mcpSources";
 import { isWebClient } from "../../platform/web/mode";
 import type { useSessionLaunch } from "./useSessionLaunch";
 
@@ -19,7 +20,9 @@ import type { useSessionLaunch } from "./useSessionLaunch";
  *
  * The same tick asks whether Claude Code's plugins are due their update and
  * repair run (`plugins/model/pluginLibrary.ts` maintainPluginsWhenDue); the
- * backend decides: at launch, then every six hours, one run at a time.
+ * backend decides: at launch, then every six hours, one run at a time. And
+ * whether the MCP sources' headlines about the owner's interests are an hour
+ * old (`plugins/model/mcpSources.ts` refreshNewsWhenDue).
  */
 
 export type AutomationRunsInput = {
@@ -63,8 +66,9 @@ export function useAutomationRuns(input: AutomationRunsInput) {
     let evaluating = false;
     const evaluate = async () => {
       if (disposed) return;
-      // Not held up by a slow automation launch; it never throws.
+      // Not held up by a slow automation launch; neither ever throws.
       void maintainPluginsWhenDue();
+      void refreshNewsWhenDue();
       if (evaluating) return;
       evaluating = true;
       try {

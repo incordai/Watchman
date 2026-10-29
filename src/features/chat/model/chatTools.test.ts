@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { buildChatPrompt, COPY_SIMILARITY, LOCAL_HISTORY_CHARS, plainChatTurns, replySimilarity } from "./chatPrompt";
+import {
+  birthdayLine,
+  buildChatPrompt,
+  COPY_SIMILARITY,
+  LOCAL_HISTORY_CHARS,
+  plainChatTurns,
+  replySimilarity,
+} from "./chatPrompt";
 import { chatToolPlan } from "./chatTools";
 
 describe("what the chat prompt tells the agent it can do", () => {
@@ -34,15 +41,46 @@ describe("what Incord Mini, the small local model, is sent", () => {
 
   // A leading system turn replaces the engine's own, which said who the model
   // is: without one of its own a new chat's model called itself ChatGPT.
-  it("always leads with one system turn that says who the model is", () => {
-    const turns = plainChatTurns([], "hi");
+  it("always leads with one system turn that says who the model is and what day it is", () => {
+    const turns = plainChatTurns([], "hi", { now: new Date(2026, 9, 29, 13, 0) });
     expect(turns.map((t) => t.role)).toEqual(["system", "user"]);
-    expect(turns[0]!.content).toBe("You are Incord Mini, an assistant made by Incord that runs on this device.");
+    expect(turns[0]!.content).toBe(
+      "You are Incord Mini, an assistant made by Incord that runs on this device.\nToday is Thursday, 29 October 2026.",
+    );
+  });
+
+  // The owner, 2026-10-29: "yesterday was my birthday, it should congratulate and wish".
+  it("wishes the owner a happy birthday on the day and the day after, once a chat", () => {
+    const born = { ...ravi, dob: "1978-10-28" };
+    const head = (now: Date, history: ReturnType<typeof said>[] = []) =>
+      plainChatTurns(history, "hi", { owner: born, now })[0]!.content;
+    expect(head(new Date(2026, 9, 28, 9))).toContain(
+      "Today is Ravi's birthday: they turn 48. Wish them a happy birthday.",
+    );
+    expect(head(new Date(2026, 9, 29, 9))).toContain(
+      "Yesterday was Ravi's birthday: they turned 48. Wish them a happy belated birthday.",
+    );
+    expect(head(new Date(2026, 9, 30, 9))).not.toMatch(/birthday/i);
+    const wished = [said("u", "user", "hi"), said("a", "assistant", "Happy belated birthday, Ravi!")];
+    expect(head(new Date(2026, 9, 29, 9), wished)).not.toMatch(/birthday/i);
+    // Over a new year: born on 31 December, asked on 1 January.
+    expect(birthdayLine("Ravi", "1978-12-31", new Date(2027, 0, 1, 9))).toContain("they turned 48");
+    expect(birthdayLine("Ravi", "not a date", new Date(2026, 9, 28))).toBe("");
+  });
+
+  // The owner, 2026-10-29: news about their interests from an MCP source, every hour.
+  it("gives the top 3 headlines about the owner's interests, as background", () => {
+    const news = ["Rust 2.0 ships", "New OTT releases", "AI coding model", "a fourth one"];
+    const head = plainChatTurns([], "hi", { owner: ravi, news })[0]!.content;
+    expect(head).toContain("News about Ravi's interests (mention one only if it fits the chat):\n- Rust 2.0 ships");
+    expect(head).toContain("- AI coding model");
+    expect(head).not.toContain("a fourth one");
+    expect(plainChatTurns([], "hi")[0]!.content).not.toContain("News about");
   });
 
   // The owner, 2026-10-29: "why did it not use my name", "Ravi is asking this".
   it("tells the model who is asking, by name and profile, with no quoted answer to parrot", () => {
-    const head = plainChatTurns([], "hi", undefined, [], ravi)[0]!.content;
+    const head = plainChatTurns([], "hi", { owner: ravi })[0]!.content;
     expect(head).toContain("The user is Ravi; greet and address them as Ravi.");
     expect(head).toContain("About Ravi: Ravi · lives in Santa Rosa, Honduras");
     // A quoted ready answer was said to every message in the replay.
@@ -52,7 +90,7 @@ describe("what Incord Mini, the small local model, is sent", () => {
   // The owner, 2026-10-28 and 2026-10-29: related old memory, the top 3.
   it("is handed the top 3 related memories in that system turn, never in front of the question", () => {
     const memory = ["one", "two", "three", "four"].map((m) => `memory ${m}`);
-    const turns = plainChatTurns([turn(0), turn(1)], "what did we decide?", undefined, memory);
+    const turns = plainChatTurns([turn(0), turn(1)], "what did we decide?", { memory });
     expect(turns.map((t) => t.role)).toEqual(["system", "user", "assistant", "user"]);
     expect(turns[0]!.content).toContain("- memory one");
     expect(turns[0]!.content).toContain("- memory three");

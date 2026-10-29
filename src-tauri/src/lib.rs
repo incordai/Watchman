@@ -40,6 +40,7 @@ mod notes;
 mod notifications;
 mod oauth_loopback;
 mod claude_plugins;
+mod mcp_sources;
 mod pets;
 mod open_files;
 mod orch_runs;
@@ -547,6 +548,8 @@ pub fn run() {
             web_reader::web_reader_status,
             web_reader::web_search,
             web_reader::web_page_text,
+            mcp_sources::mcp_source_tools,
+            mcp_sources::mcp_source_news,
             social_login::social_login_status,
             social_login::social_login_close,
             social_login::social_login_forget,

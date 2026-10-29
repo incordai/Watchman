@@ -8,3 +8,10 @@ command = "node scripts/checks/agent-guard.mjs"
 every_minutes = 60
 timeout_secs = 60
 paths = ["src-tauri/src/agent_tools.rs", "src/features/agent-app/**", "scripts/checks/agent-guard.mjs"]
+
+[[check]]
+name = "the MCP news source answers the way Watchman reads it"
+command = "node scripts/checks/mcp-news.mjs"
+every_minutes = 60
+timeout_secs = 90
+paths = ["src-tauri/src/mcp_sources.rs", "src/features/plugins/model/mcpSources.ts", "scripts/checks/mcp-news.mjs"]
