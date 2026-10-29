@@ -151,6 +151,44 @@ describe("the footer's tab menu", () => {
     vi.unstubAllGlobals();
   });
 
+  // The owner, 2026-10-29: opened notifications were washed by a dark, blurred overlay.
+  it("opens the notifications over the page with a clear overlay, and keeps the dimmed one for menus", () => {
+    const noop = () => undefined;
+    act(() =>
+      root.render(
+        createElement(PhoneFooter, {
+          active: "workspace",
+          inboxUnseen: false,
+          notesEnabled: true,
+          onShowSessions: noop,
+          onShowProjects: noop,
+          onNewSession: noop,
+          onOpenChat: noop,
+          onOpenInbox: noop,
+          onOpenAutomations: noop,
+          onShowFiles: noop,
+          onShowChanges: noop,
+          onToggleTerminal: noop,
+          onOpenMemory: noop,
+          onOpenNotes: noop,
+          onOpenNetwork: noop,
+          onOpenSearch: noop,
+          onOpenSettings: noop,
+          liveAgents: [],
+          onSelectAgent: noop,
+        }),
+      ),
+    );
+    const tab = (name: string) => [...container.querySelectorAll("button")].find((b) => b.textContent === name)!;
+    const scrim = () => container.querySelector<HTMLElement>('button[aria-label="Close menu"]');
+    act(() => tab("ALERTS").click());
+    expect(scrim()?.classList.contains("phone-scrim-clear")).toBe(true);
+    act(() => scrim()!.click());
+    act(() => tab("AGENTS").click());
+    expect(scrim()?.classList.contains("phone-scrim")).toBe(true);
+    expect(scrim()?.classList.contains("phone-scrim-clear")).toBe(false);
+  });
+
   it("opens as a glass panel of two lines for Agents' four entries", () => {
     const noop = () => undefined;
     act(() =>

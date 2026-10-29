@@ -35,6 +35,15 @@ describe("the liquid glass of popups and notifications", () => {
     expect(read("src/features/minibar/ui/MiniBar.tsx")).toMatch(/className="liquid-glass edge-light /);
   });
 
+  // The owner, 2026-10-29: opened notifications on the phone were washed by a dark, blurred overlay.
+  it("opens the phone's notifications over the page with no dimming or blur", () => {
+    const phone = read("src/app/mobile/phone.css");
+    expect(phone).toMatch(/\.phone-scrim\.phone-scrim-clear\s*\{\s*background: transparent;\s*backdrop-filter: none;/);
+    expect(read("src/app/mobile/PhoneFooter.tsx")).toContain(
+      'trayOpen && !shown && !workersOpen ? "phone-scrim phone-scrim-clear" : "phone-scrim"',
+    );
+  });
+
   it.each([
     "src/features/notifications/ui/DecisionCard.tsx",
     "src/features/notifications/ui/IncordCardToasts.tsx",

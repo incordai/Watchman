@@ -199,10 +199,13 @@ export function PhoneFooter(props: Props) {
   return (
     <>
       {shown || trayOpen || workersOpen ? (
+        // The notifications open over the page as it is: no dimming, no blur
+        // (the owner, 2026-10-29: the overlay washed the popups out). A tap
+        // outside still closes them.
         <button
           type="button"
           aria-label="Close menu"
-          className="phone-scrim"
+          className={trayOpen && !shown && !workersOpen ? "phone-scrim phone-scrim-clear" : "phone-scrim"}
           onClick={() => setOpen(null)}
         />
       ) : null}
