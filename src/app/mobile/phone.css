@@ -10,6 +10,34 @@ html.is-phone #root {
   padding-top: env(safe-area-inset-top);
 }
 
+/*
+ * The dark theme's page: the desktop's grey, laid solid (the owner,
+ * 2026-10-29: the phone was pure black where the desktop is grey). The
+ * desktop's grey is the window's own glass (`src-tauri/src/window.rs`
+ * set_window_glass_enabled, Acrylic) seen through the app shell at 40%
+ * (`App.tsx` data-app-shell) and the main pane at the glass opacity
+ * (`index.css` .body-glass). A phone has no window glass: its shell paints the
+ * theme's base alone (`HAS_NATIVE_GLASS` is false), #171717 by default. These
+ * are the same three layers as one colour, so the phone follows the theme's
+ * tint, darkness and glass opacity as the desktop does. `--phone-window-glass`
+ * is the dark window glass as measured on a Windows 11 screen. The light theme
+ * keeps its own page. `phoneDarkPage.test.ts` checks it against the desktop's
+ * layers.
+ */
+:root {
+  --phone-window-glass: rgb(64 64 64);
+}
+html.is-phone:not(.theme-light),
+html.is-phone:not(.theme-light) body,
+html.is-phone:not(.theme-light) #root,
+html.is-phone:not(.theme-light) [data-app-shell] {
+  background: color-mix(
+    in srgb,
+    var(--color-background-base) calc(var(--glass-surface-opacity) * 100%),
+    color-mix(in srgb, var(--color-background-base) 40%, var(--phone-window-glass))
+  );
+}
+
 .phone-glass {
   background: linear-gradient(
     158deg,
