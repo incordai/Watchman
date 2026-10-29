@@ -136,10 +136,45 @@ describe("the chat page in its window", () => {
     }
   });
 
+  // The owner, 2026-10-29: the icons sit as a session's do. Rail open: in the
+  // list's own header, after "Personal ▾", as the Workspace header holds them.
+  it("puts the icon row in the chat list's header while the rail is open", async () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const box = (left: number, width: number) => ({ left, right: left + width, width, top: 0, bottom: 40, height: 40 }) as DOMRect;
+    const measured = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.tagName === "ASIDE") return box(0, 256);
+      if (this.hasAttribute("data-chat-tab-slot")) return box(0, 900);
+      return box(0, 0);
+    });
+    try {
+      act(() => root.render(createElement(ChatView, { besideRail: true, onClose: () => {}, titleActions: { onOpenNotes: () => {} } })));
+      await settle();
+      const capCell = host.querySelector("[data-chat-list-cap]")!;
+      const row = capCell.querySelector("[data-chat-list-actions]")!;
+      const labels = [...row.querySelectorAll("button[aria-label]")].map((b) => b.getAttribute("aria-label"));
+      expect(labels).toEqual(["Notes", "Search chats", "New chat"]);
+      expect(capCell.querySelector('button[aria-label^="Workspace: "]')!.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(host.querySelectorAll('[data-app-chat] button[aria-label="Notes"]')).toHaveLength(1);
+    } finally {
+      measured.mockRestore();
+    }
+  });
+
   // The owner, 2026-10-28: Search and + belong after Notes, in the session
-  // window's own icon row, not beside the tabs.
-  it("puts Search chats and New chat after Notes in the session window's icon row", async () => {
-    act(() => root.render(createElement(ChatView, { besideRail: true, onClose: () => {}, titleActions: { onOpenNotes: () => {} } })));
+  // window's own icon row, not beside the tabs. 2026-10-29: in the top bar
+  // while the rail is minimised, as a session's title bar holds them.
+  it("puts Search chats and New chat after Notes in the top bar's icon row when the rail is minimised", async () => {
+    act(() =>
+      root.render(
+        createElement(ChatView, { besideRail: true, compactRail: true, onClose: () => {}, titleActions: { onOpenNotes: () => {} } }),
+      ),
+    );
     await settle();
     const bar = host.querySelector('[data-app-chat] > div')!;
     const labels = [...bar.querySelectorAll("button[aria-label]")].map((b) => b.getAttribute("aria-label"));

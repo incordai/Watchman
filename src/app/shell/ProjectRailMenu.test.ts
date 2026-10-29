@@ -143,6 +143,87 @@ describe.each([
   );
 });
 
+// The owner, 2026-10-29: "make it draggable so the user can drag to see more
+// items; the minimum is 5". The list holds `rows` rows (happy-dom lays nothing
+// out, so its full height is given).
+function holdRows(rows: number) {
+  return vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) {
+    return this.hasAttribute("data-rail-rows") ? rows * 33 - 1 : 0;
+  });
+}
+
+it("drags a list taller to show more rows, never under five nor past its rows, and keeps the height", () => {
+  const held = holdRows(9);
+  try {
+    render({ recents: Array.from({ length: 9 }, (_, i) => project(i)) });
+    const list = () => host.querySelector<HTMLElement>('[data-rail-section="projects"] [data-rail-rows]')!;
+    const edge = host.querySelector<HTMLElement>('[data-rail-section="projects"] [role="separator"]')!;
+    expect(edge.getAttribute("aria-label")).toBe("Resize Projects");
+    expect(list().dataset.railRows).toBe("5");
+
+    act(() => {
+      edge.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 1, clientY: 100 }));
+      edge.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerId: 1, clientY: 166 }));
+      edge.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 1, clientY: 166 }));
+    });
+    expect(list().dataset.railRows).toBe("7");
+    expect(list().style.maxHeight).toBe(`${7 * 33}px`);
+    expect(localStorage.getItem("watchman.railSectionRows.projects")).toBe("7");
+
+    act(() => {
+      edge.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 2, clientY: 100 }));
+      edge.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerId: 2, clientY: 600 }));
+      edge.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 2, clientY: 600 }));
+    });
+    expect(list().dataset.railRows).toBe("9");
+
+    for (let i = 0; i < 8; i++) {
+      act(() => edge.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "ArrowUp" })));
+    }
+    expect(list().dataset.railRows).toBe("5");
+
+    act(() => edge.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "ArrowDown" })));
+    act(() => root.unmount());
+    root = createRoot(host);
+    render({ recents: Array.from({ length: 9 }, (_, i) => project(i)) });
+    expect(list().dataset.railRows).toBe("6");
+  } finally {
+    held.mockRestore();
+  }
+});
+
+it("has no resize edge on a list that fits in five rows", () => {
+  const held = holdRows(3);
+  try {
+    render({ recents: Array.from({ length: 3 }, (_, i) => project(i)) });
+    expect(host.querySelector('[data-rail-section="projects"] [role="separator"]')).toBeNull();
+  } finally {
+    held.mockRestore();
+  }
+});
+
+// The owner, 2026-10-29: "if any of the 3 has 0 items it goes last, and the
+// user can move all 3 up and down by dragging".
+it("puts an empty section last, keeps the saved order of the rest, and lets only those be moved", async () => {
+  const { commitSpaces } = await import("../../features/spaces/ui/spacesStore");
+  const { addAgent, AGENT_BASES } = await import("../../features/spaces/model/spaces");
+  localStorage.setItem("watchman.railSectionOrder", JSON.stringify(["companies", "agents", "projects"]));
+  commitSpaces((s) => {
+    const added = addAgent(s, { name: "Researcher", base: AGENT_BASES[0]!.id });
+    if (!added) throw new Error("the test agent was not made");
+    return added[0];
+  });
+  render({ recents: [project(1)], onOpenSpace: () => {} });
+
+  const placeOf = (id: string) => host.querySelector<HTMLElement>(`[data-rail-section="${id}"]`)!.style.order;
+  // Companies has none, so it goes last; Agents and Projects keep their saved order.
+  expect([placeOf("agents"), placeOf("projects"), placeOf("companies")]).toEqual(["0", "1", "2"]);
+  const grip = (id: string) => host.querySelector(`[data-rail-section="${id}"] [data-rail-section-grip]`);
+  expect(grip("agents")).not.toBeNull();
+  expect(grip("projects")).not.toBeNull();
+  expect(grip("companies")).toBeNull();
+});
+
 it("shows five project rows before the list scrolls, and lists everything in the phone's drawer", () => {
   const recents = Array.from({ length: 9 }, (_, i) => project(i));
   render({ recents });

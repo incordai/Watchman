@@ -57,7 +57,8 @@ import type { WorktreeAgent } from "../../features/source-control/model/worktree
 // here: the owner looks for running agents there (2026-10-22).
 import { RailWorktreeContext } from "../../features/source-control/ui/RailWorktrees";
 import { RailAction } from "./RailAction";
-import { RailList, RailSectionHeader } from "./RailSection";
+import { RailList, RailSectionFrame, RailSectionHeader } from "./RailSection";
+import { useRailSectionPlaces } from "./useRailSectionPlaces";
 import { useRailFlip } from "./useRailFlip";
 import { DevModeSlot, TabVisitNav } from "./TitleBar";
 import { SidebarUpdateFooter } from "./SidebarUpdate";
@@ -581,6 +582,14 @@ export function ProjectRail(props: Props) {
     () => (worktreeAgents ? { agents: worktreeAgents, activeSessionId, onSelectAgent } : null),
     [worktreeAgents, activeSessionId, onSelectAgent],
   );
+  // The three sections in the order the owner dragged them to, the empty ones
+  // last (`useRailSectionPlaces.ts`). Agents and Companies say when they are empty.
+  const [spacesEmpty, setSpacesEmpty] = useState({ agents: false, companies: false });
+  const { view } = rail;
+  const places = useRailSectionPlaces({
+    projects: view.pinned.length === 0 && !view.hasProjects && view.projectGroups.length === 0,
+    ...spacesEmpty,
+  });
 
   return (
     <RailWorktreeContext.Provider value={worktreeActivity}>
@@ -613,8 +622,8 @@ export function ProjectRail(props: Props) {
             className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-none pb-2"
           >
             {/* Pinned, groups and the rest under one header, in a list of five rows that scrolls on its own (RailSection.tsx). */}
-            <div className="mb-2 shrink-0">
-              <RailSectionHeader icon={Folder} label="Projects">
+            <RailSectionFrame id="projects" place={phone ? undefined : places.projects}>
+              <RailSectionHeader icon={Folder} label="Projects" onGrab={phone ? undefined : places.projects.onGrab}>
                 <button
                   type="button"
                   title="Open project"
@@ -625,14 +634,16 @@ export function ProjectRail(props: Props) {
                   <Plus className="size-3.5" strokeWidth={1.75} />
                 </button>
               </RailSectionHeader>
-              <RailList capped={!phone} focusKey={cwd} listRef={rail.railListRef}>
+              <RailList capped={!phone} focusKey={cwd} listRef={rail.railListRef} sizeKey="projects" label="Projects">
                 <RailProjects {...rail.view} />
               </RailList>
-            </div>
+            </RailSectionFrame>
             {props.onOpenSpace ? (
               <SpacesRailSections
                 selection={props.spaceSelection ?? null}
                 capped={!phone}
+                places={phone ? undefined : { agents: places.agents, companies: places.companies }}
+                onEmpty={setSpacesEmpty}
                 onOpen={props.onOpenSpace}
                 onManageCompanies={props.onManageCompanies}
                 onOpenConnectors={props.onOpenConnectors}

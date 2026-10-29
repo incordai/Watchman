@@ -1475,6 +1475,37 @@ describe("workspace header actions", () => {
   });
 });
 
+describe("the workspace title with the rail minimised", () => {
+  // The owner, 2026-10-29: minimising the rail hid the workspace's title and
+  // its dropdown above the session list; the open rail's header has them.
+  it("keeps the working copy's title and dropdown above the session list", async () => {
+    props.projectRailOpen = false;
+    props.onSelectProject = vi.fn();
+    props.onOpenProject = vi.fn();
+    props.onGoBack = vi.fn();
+    await act(async () => render());
+
+    expect(container.querySelector("[data-compact-project-rail]")).not.toBeNull();
+    const panel = container.querySelector("aside.body-glass")!;
+    const header = panel.querySelector("[data-workspace-title]")!;
+    expect(header.querySelector('button[aria-label="Switch working copy"]')).not.toBeNull();
+    expect(header.querySelector('button[aria-label^="Back"]')).not.toBeNull();
+  });
+
+  it("keeps it under a title bar that holds the arrows", async () => {
+    props.projectRailOpen = false;
+    props.titleBarAbove = true;
+    props.onSelectProject = vi.fn();
+    props.onOpenProject = vi.fn();
+    await act(async () => render());
+
+    expect(container.querySelector("[data-compact-project-rail]")).not.toBeNull();
+    const header = container.querySelector("aside.body-glass [data-workspace-title]")!;
+    expect(header.querySelector('button[aria-label="Switch working copy"]')).not.toBeNull();
+    expect(header.querySelector('button[aria-label^="Back"]')).toBeNull();
+  });
+});
+
 describe("collapsed rail Inbox actions", () => {
   it("restores the hidden rail layout when compact mode is disabled", async () => {
     props.projectRailOpen = false;

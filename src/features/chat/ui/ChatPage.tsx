@@ -2,7 +2,8 @@ import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncE
 import { createPortal } from "react-dom";
 import { START_TABS, closeTab, openBeside, showInTabs, withNewTab, type ChatTab } from "../model/chatTabs";
 import { ChatTabs } from "./ChatTabs";
-import { ChatTopBarActions, ChatTopBarSlot } from "./chatTopBar";
+import { ChatListHeaderActions, ChatTopBarActions, ChatTopBarSlot } from "./chatTopBar";
+import { WorkspaceTitleActions } from "../../../app/shell/TitleBarControls";
 import { isHarnessAvailable } from "../../../integrations/harness/core/availability";
 import { resolveAgyCliBinary } from "../../../integrations/harness/core/child";
 import {
@@ -145,6 +146,7 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
   // The list's line runs up through the top bar, the tabs past it (`useListEdge.ts`).
   const [listEl, setListEl] = useState<HTMLElement | null>(null);
   const listEdge = useListEdge(tabSlot, listEl, split.beside);
+  const listActions = useContext(ChatListHeaderActions);
   const [memoryChats, setMemoryChats] = useState<MemoryChat[]>([]);
   const [busy, setBusy] = useState(false);
   // Every notice goes to a notification card, never into the chat window
@@ -465,7 +467,9 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
             scope.recall.length === 1
               ? await recallChatMemory(recallQuery, recallTimer.signal, scope.recall[0])
               : await recallAcross(recallQuery, scope.recall, recallTimer.signal);
-          memory = (await chatTopicMemory(hits, chatId)).lines;
+          const recalled = await chatTopicMemory(hits, chatId);
+          // Incord Mini gets the plain notes: the topic headings made it answer an older question.
+          memory = local ? recalled.notes : recalled.lines;
           clearError(errorKey("recall"));
         } catch {
           notify("recall", "This reply doesn't draw on past chats", "Memory recall didn't answer in time.");
@@ -800,8 +804,17 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
                     onRemove={removeWorkspaceConfirmed}
                   />
                 ) : null}
+                {/* The icon row heads the list while the rail is open, as a
+                    session's Workspace header does (`chatTopBar.ts` ChatListHeaderActions). */}
+                {listActions && listEdge ? (
+                  <div data-chat-list-actions className="ml-auto pr-1.5">
+                    <WorkspaceTitleActions {...listActions} />
+                  </div>
+                ) : null}
               </div>
               <ChatTabs tabs={tabs} shown={shownTab} titleOf={titleOf} onShow={showTab} onClose={closeChatTab} />
+              {/* No list beside the chat to head: the row stays in the bar. */}
+              {listActions && !listEdge ? <WorkspaceTitleActions {...listActions} /> : null}
             </>,
             tabSlot,
           )

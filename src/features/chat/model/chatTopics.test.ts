@@ -36,6 +36,9 @@ describe("a chat's memory, by topic", () => {
     ]);
     // The user's own chat has no topic read: nothing was asked of the engine.
     expect(fetchMock).not.toHaveBeenCalled();
+    // The owner, 2026-10-29: Incord Mini is handed the same turns as plain
+    // lines; the topic headings made it answer an older question instead.
+    expect(found.notes).toEqual(["I like green tea", "Noted: green tea", "filed by search"]);
   });
 
   it("names an agent's or company's topics by their label, and by id when it can't be read", async () => {

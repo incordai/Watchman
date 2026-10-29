@@ -15,7 +15,7 @@ import { looksLikeProject, projectRailItems, sameProjectPath } from "../../featu
 import { FileTree } from "../../features/files/ui/FileTree";
 import { ProjectRail } from "./ProjectRail";
 import { RailAction } from "./RailAction";
-import { DevModeSlot, TabVisitNav, WorkspaceTitleActions } from "./TitleBar";
+import { DevModeLabel, DevModeSlot, TabVisitNav, WorkspaceTitleActions } from "./TitleBar";
 import { ProjectSearch } from "../../features/projects/ui/ProjectSearch";
 import { useProjectSwipe } from "./useProjectSwipe";
 import { SidebarUpdateFooter } from "./SidebarUpdate";
@@ -214,23 +214,34 @@ function WorkspaceTabs({
   );
 }
 
+/**
+ * The workspace's title: the project's worktree and its dropdown, or
+ * "Workspace". Heads the panel with the rail open (`RailHeader`) and folded
+ * (`SidebarVisitBar`; the owner, 2026-10-29: it was hidden when minimised).
+ */
+function WorkspaceTitle({ p }: { p: Props }) {
+  return (
+    <div className="flex min-w-0 flex-1 items-center">
+      {hasProject(p.cwd) ? (
+        <SidebarWorktreeSwitcher
+          cwd={p.cwd}
+          tabStats={p.worktreeTabStats}
+          onSelect={p.onSelectWorkspace}
+          pending={p.workspaceSwitchPending}
+          switchError={p.workspaceSwitchError}
+        />
+      ) : (
+        <span className="min-w-0 truncate text-sm font-medium leading-tight">Workspace</span>
+      )}
+    </div>
+  );
+}
+
 /** Beside the open rail: the project's worktree (or "Workspace") and the workspace's buttons. */
 function RailHeader({ p }: { p: Props }) {
   return (
     <div className="flex h-10 shrink-0 select-none items-center gap-1 border-b border-stroke pl-3 pr-1.5" data-tauri-drag-region="deep">
-      <div className="flex min-w-0 flex-1 items-center">
-        {hasProject(p.cwd) ? (
-          <SidebarWorktreeSwitcher
-            cwd={p.cwd}
-            tabStats={p.worktreeTabStats}
-            onSelect={p.onSelectWorkspace}
-            pending={p.workspaceSwitchPending}
-            switchError={p.workspaceSwitchError}
-          />
-        ) : (
-          <span className="min-w-0 truncate text-sm font-medium leading-tight">Workspace</span>
-        )}
-      </div>
+      <WorkspaceTitle p={p} />
       <WorkspaceTitleActions
         onOpenNotes={(p.notesEnabled ?? true) ? p.onOpenNotes : undefined}
         notesActive={p.notesActive ?? false}
@@ -246,13 +257,29 @@ function RailHeader({ p }: { p: Props }) {
 /**
  * The visit arrows without the open rail: not under the title bar, nor on a
  * phone, whose panel button opened the rail as a second drawer beside this one.
+ * Beside the folded strip (`compact`) the workspace's title leads it, as it
+ * leads `RailHeader`; under a title bar that holds the arrows, it stands alone.
+ * The workspace's buttons go to the title bar then (`TitleBar.tsx` TitleBarTrailing).
  */
-function SidebarVisitBar({ p }: { p: Props }) {
-  if (p.titleBarAbove || p.phone) return null;
+function SidebarVisitBar({ p, compact }: { p: Props; compact: boolean }) {
+  if (p.phone) return null;
+  const title = compact ? <WorkspaceTitle p={p} /> : null;
+  if (p.titleBarAbove) {
+    return title ? (
+      <div data-workspace-title className="flex h-10 shrink-0 select-none items-center border-b border-stroke pl-3 pr-1.5" data-tauri-drag-region="deep">
+        {title}
+      </div>
+    ) : null;
+  }
   return (
-    <div className="flex h-10 shrink-0 select-none items-center border-b border-stroke pr-1.5" data-tauri-drag-region="deep">
+    <div
+      data-workspace-title={title ? "" : undefined}
+      className={`flex h-10 shrink-0 select-none items-center border-b border-stroke pr-1.5${title ? " gap-1 pl-3" : ""}`}
+      data-tauri-drag-region="deep"
+    >
       {IS_MAC ? <div className="w-[78px] shrink-0" /> : null}
-      <DevModeSlot />
+      {title ?? <DevModeSlot />}
+      {title ? <DevModeLabel /> : null}
       <TabVisitNav
         canGoBack={p.canGoBack ?? false}
         canGoForward={p.canGoForward ?? false}
@@ -472,7 +499,7 @@ function PanelHeader({
   }
   return (
     <>
-      <SidebarVisitBar p={p} />
+      <SidebarVisitBar p={p} compact={compactRailVisible} />
       {p.onSelectProject && !compactRailVisible ? <ProjectPickerSlot p={p} onSelectProject={p.onSelectProject} /> : null}
       {compactRailVisible ? null : tabBar("flex h-9 shrink-0 items-center gap-px overflow-visible border-b border-stroke px-2")}
     </>

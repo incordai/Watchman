@@ -27,10 +27,13 @@ afterEach(() => {
 
 describe("the chat window's top bar", () => {
   // The owner, 2026-10-28: the session window's Notes, Browser, Terminal and
-  // Search icons in the chat's top bar too.
+  // Search icons in the chat's top bar too; 2026-10-29: there while the rail is
+  // minimised, as a session's title bar holds them.
   it("carries the session window's icons, each running its action", () => {
     const actions = { onOpenNotes: vi.fn(), onOpenBrowser: vi.fn(), onNewAgentTerminal: vi.fn(), onSearch: vi.fn() };
-    act(() => root.render(createElement(ChatView, { besideRail: true, onClose: () => {}, titleActions: actions })));
+    act(() =>
+      root.render(createElement(ChatView, { besideRail: true, compactRail: true, onClose: () => {}, titleActions: actions })),
+    );
     const bar = host.querySelector('[data-app-chat] > div')!;
     const press = (label: string) => act(() => bar.querySelector<HTMLButtonElement>(`button[aria-label^="${label}"]`)!.click());
     press("Notes");
@@ -44,9 +47,20 @@ describe("the chat window's top bar", () => {
   });
 
   it("shows only the icons that work where it runs", () => {
-    act(() => root.render(createElement(ChatView, { besideRail: true, onClose: () => {}, titleActions: { onSearch: vi.fn() } })));
+    act(() =>
+      root.render(
+        createElement(ChatView, { besideRail: true, compactRail: true, onClose: () => {}, titleActions: { onSearch: vi.fn() } }),
+      ),
+    );
     const bar = host.querySelector('[data-app-chat] > div')!;
     expect(bar.querySelector('button[aria-label^="Go to File"]')).not.toBeNull();
     expect(bar.querySelector('button[aria-label="Open Browser"]')).toBeNull();
+  });
+
+  // The owner, 2026-10-29: with the rail open the row heads the chat list
+  // (`ChatPage.tsx`), as a session's Workspace header holds it, not this bar.
+  it("leaves the icon row to the chat list while the rail is open", () => {
+    act(() => root.render(createElement(ChatView, { besideRail: true, onClose: () => {}, titleActions: { onOpenNotes: vi.fn() } })));
+    expect(host.querySelector('[data-app-chat] > div button[aria-label="Notes"]')).toBeNull();
   });
 });

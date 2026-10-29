@@ -30,6 +30,13 @@ export type ChatTopicMemory = {
   topic: string;
   /** What earlier chats hold, grouped by topic, within `MEMORY_CHARS`. */
   lines: string[];
+  /**
+   * The same recalled turns as plain text, one each, with no topic headings:
+   * what Incord Mini is handed (`chatPrompt.ts` plainChatTurns). Given `lines`,
+   * a 2B model lost the question behind the headings and answered an older
+   * one (the owner, 2026-10-29: "why is the chat repeating the same answer").
+   */
+  notes: string[];
 };
 
 /**
@@ -45,6 +52,7 @@ export async function chatTopicMemory(
 ): Promise<ChatTopicMemory> {
   const topic = await sessionTopicId(chatId);
   const groups = new Map<string, { space?: string; lines: string[] }>();
+  const notes: string[] = [];
   let used = 0;
   for (const hit of hits) {
     if (hit.convId === chatId) continue;
@@ -57,6 +65,7 @@ export async function chatTopicMemory(
     const group = groups.get(id) ?? { space: hit.space, lines: [] };
     group.lines.push(`  - (${hit.role || "note"}) ${text}`);
     groups.set(id, group);
+    notes.push(text);
   }
   const labelled = [...groups.entries()].filter(([id, group]) => id && group.space).slice(0, LABELLED_TOPICS);
   const labels = new Map(
@@ -72,5 +81,5 @@ export async function chatTopicMemory(
     const head = id ? `- Topic ${id}${label ? ` (${label})` : ""}:` : "- From an earlier chat:";
     return [head, ...group.lines];
   });
-  return { topic, lines };
+  return { topic, lines, notes };
 }

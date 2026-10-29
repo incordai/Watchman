@@ -1,4 +1,5 @@
-import { createContext } from "react";
+import { createContext, type ComponentProps } from "react";
+import type { WorkspaceTitleActions } from "../../../app/shell/TitleBarControls";
 
 /**
  * The space in the chat window's top bar (`ChatView.tsx`) that the chat page
@@ -17,3 +18,12 @@ export type ChatPageActions = { onSearch?: () => void; onNew?: () => void };
  * owner, 2026-10-28), not beside the tabs. A no-op where there is no such bar.
  */
 export const ChatTopBarActions = createContext<(actions: ChatPageActions) => void>(() => {});
+
+/**
+ * The icon row (Notes, Browser, Terminal, Search, +) for the chat list's own
+ * header, where a session's Workspace header holds it while the rail is open
+ * (`app/shell/Sidebar.tsx` RailHeader; the owner, 2026-10-29: the same as the
+ * session window). Null while the rail is minimised: then `ChatView.tsx` keeps
+ * the row in the top bar, as `TitleBar.tsx` TitleBarTrailing does.
+ */
+export const ChatListHeaderActions = createContext<ComponentProps<typeof WorkspaceTitleActions> | null>(null);

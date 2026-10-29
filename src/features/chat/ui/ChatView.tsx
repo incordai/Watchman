@@ -1,5 +1,5 @@
 import { useState, type ComponentProps } from "react";
-import { ChatTopBarActions, ChatTopBarSlot, type ChatPageActions } from "./chatTopBar";
+import { ChatListHeaderActions, ChatTopBarActions, ChatTopBarSlot, type ChatPageActions } from "./chatTopBar";
 import { OverlayNav } from "../../../app/shell/TitleBar";
 import { WorkspaceTitleActions } from "../../../app/shell/TitleBarControls";
 import { WindowControls } from "../../../app/shell/WindowControls";
@@ -38,6 +38,9 @@ export function ChatView({
     searchLabel: pageActions.onSearch ? "Search chats" : undefined,
     newLabel: "New chat",
   };
+  // With the rail open the row heads the chat list, as a session's Workspace
+  // header does; minimised, it stays in this bar (`chatTopBar.ts` ChatListHeaderActions).
+  const inList = besideRail && !compactRail;
   return (
     <div
       role="region"
@@ -55,13 +58,15 @@ export function ChatView({
           <OverlayNav onBack={onClose} onToggleSidebar={onToggleSidebar} />
         )}
         <div ref={setTabSlot} data-chat-tab-slot className="flex min-w-0 flex-1 items-center self-stretch" />
-        <WorkspaceTitleActions {...actions} />
+        {inList ? null : <WorkspaceTitleActions {...actions} />}
         {IS_MAC ? null : <WindowControls />}
       </div>
       <main className="flex min-h-0 min-w-0 flex-1 flex-col">
         <ChatTopBarSlot.Provider value={tabSlot}>
           <ChatTopBarActions.Provider value={setPageActions}>
-            <ChatPage />
+            <ChatListHeaderActions.Provider value={inList ? actions : null}>
+              <ChatPage />
+            </ChatListHeaderActions.Provider>
           </ChatTopBarActions.Provider>
         </ChatTopBarSlot.Provider>
       </main>

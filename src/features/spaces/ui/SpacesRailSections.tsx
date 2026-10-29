@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   Bot,
   Building,
@@ -9,7 +9,7 @@ import {
   Trash2,
   type IconComponent,
 } from "../../../shared/ui/icons";
-import { RailList, RailSectionHeader } from "../../../app/shell/RailSection";
+import { RailList, RailSectionFrame, RailSectionHeader, type RailSectionPlace } from "../../../app/shell/RailSection";
 import { forgetChatStore } from "../../chat/model/chatStore";
 import { ConfirmDialog, type PendingConfirm } from "../../team/ui/parts";
 import { applyConnectorPicks } from "./ConnectorToggles";
@@ -44,6 +44,8 @@ export function SpacesRailSections({
   onOpen,
   onManageCompanies,
   onOpenConnectors,
+  places,
+  onEmpty,
 }: {
   selection: SpaceSelection | null;
   /** Each list shows five rows and scrolls past them; off in the phone's drawer, which lists everything. */
@@ -59,8 +61,17 @@ export function SpacesRailSections({
   onManageCompanies?: () => void;
   /** Opens Settings › Connectors, where connectors are signed in to. */
   onOpenConnectors?: () => void;
+  /** Where each section sits in the rail and how it is dragged (`app/shell/useRailSectionPlaces.ts`); none on a phone. */
+  places?: { agents: RailSectionPlace; companies: RailSectionPlace };
+  /** Told which sections have no rows, so the rail puts them last. */
+  onEmpty?: (empty: { agents: boolean; companies: boolean }) => void;
 }) {
   const spaces = useSpaces();
+  const noAgents = spaces.agents.length === 0;
+  const noCompanies = spaces.companies.length === 0;
+  useEffect(() => {
+    onEmpty?.({ agents: noAgents, companies: noCompanies });
+  }, [noAgents, noCompanies, onEmpty]);
   const [creatingAgent, setCreatingAgent] = useState(false);
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
   const [confirm, setConfirm] = useState<PendingConfirm | null>(null);
@@ -79,6 +90,8 @@ export function SpacesRailSections({
     <>
       {only !== "companies" ? (
       <Section
+        id="agents"
+        place={places?.agents}
         icon={Bot}
         label="Agents"
         capped={capped}
@@ -125,6 +138,8 @@ export function SpacesRailSections({
 
       {only !== "agents" ? (
       <Section
+        id="companies"
+        place={places?.companies}
         icon={Building}
         label="Companies"
         capped={capped}
@@ -244,8 +259,13 @@ export function SpacesRailSections({
   );
 }
 
-/** A section as the rail draws them (app/shell/RailSection.tsx): an icon header, then a five-row list. */
+/**
+ * A section as the rail draws them (app/shell/RailSection.tsx): an icon
+ * header to move it by, then a list of five rows or as many as it was dragged to.
+ */
 function Section({
+  id,
+  place,
   icon,
   label,
   action,
@@ -253,6 +273,8 @@ function Section({
   focusKey,
   children,
 }: {
+  id: "agents" | "companies";
+  place?: RailSectionPlace;
   icon: IconComponent;
   label: string;
   action: ReactNode;
@@ -261,14 +283,14 @@ function Section({
   children: ReactNode;
 }) {
   return (
-    <div className="mb-2 shrink-0">
-      <RailSectionHeader icon={icon} label={label}>
+    <RailSectionFrame id={id} place={place}>
+      <RailSectionHeader icon={icon} label={label} onGrab={place?.onGrab}>
         {action}
       </RailSectionHeader>
-      <RailList capped={capped} focusKey={focusKey}>
+      <RailList capped={capped} focusKey={focusKey} sizeKey={id} label={label}>
         {children}
       </RailList>
-    </div>
+    </RailSectionFrame>
   );
 }
 
