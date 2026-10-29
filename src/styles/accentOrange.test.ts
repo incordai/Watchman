@@ -33,5 +33,16 @@ describe("the app's orange", () => {
   it("colours the turning logo whatever the text around it", () => {
     expect(read("src/features/sessions/ui/TerminalSpinner.tsx")).toMatch(/<IncordMark className="[^"]*\btext-accent\b/);
     expect(read("src/features/minibar/ui/MiniBar.tsx")).toMatch(/animate-spin text-accent/);
+    expect(read("src/app/shell/RailPageMenu.tsx")).toMatch(/<IncordWordmark className="[^"]*\btext-accent\b/);
+  });
+
+  // The app's own icon (the owner, 2026-10-29: "even the app logo"): every
+  // icon file is generated from this source (`npx tauri icon`).
+  it("is the app icon's one colour, every petal solid", () => {
+    const icon = read("src-tauri/icons/source/watchman.svg");
+    const fills = [...icon.matchAll(/fill="([^"]+)"/g)].map((m) => m[1]);
+    expect(fills.length).toBeGreaterThan(0);
+    expect(new Set(fills)).toEqual(new Set([ORANGE]));
+    expect(icon).not.toMatch(/fill-opacity="0/);
   });
 });

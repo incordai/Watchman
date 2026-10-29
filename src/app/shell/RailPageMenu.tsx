@@ -155,7 +155,7 @@ export function RailBrandMenu({
       <div className="mb-1.5 flex h-11 items-center gap-1">
         <div className="flex min-w-0 flex-1 items-center px-1.5 text-content">
           <span className="flex min-w-0 flex-col leading-[1.05]">
-            <IncordWordmark className="h-[19px] w-[120px] max-w-full shrink-0" />
+            <IncordWordmark className="h-[19px] w-[120px] max-w-full shrink-0 text-accent" />
             <span className="mt-[3px] flex min-w-0 items-center gap-1.5">
               <span className="shrink-0 text-[9.5px] font-semibold uppercase tracking-[0.1em] text-content/45">
                 Watchman
