@@ -243,7 +243,7 @@ html.theme-light {
   --glass-side-strength: 30%;
   --link-color: #d97757;
   --color-skill: #a07c10;
-  --color-mention: #c2410c;
+  --color-mention: var(--color-accent);
   --color-markdown-heading: var(--color-content);
   --selection-subtle-strength: 5%;
   --selection-strength: 6%;

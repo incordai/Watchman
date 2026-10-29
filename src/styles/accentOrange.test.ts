@@ -25,7 +25,9 @@ describe("the app's orange", () => {
     expect(new Set(links)).toEqual(new Set([ORANGE]));
     expect(css).toContain(`drop-shadow(0 0 6px ${ORANGE})`);
     expect(read("src/shared/ui/IncordLogo.tsx")).toContain(`stroke="${ORANGE}"`);
-    expect(css).not.toMatch(/#ff7a1a|#fdba74|hsl\(24 94% 58%\)|hsl\(21 90% 40%\)/i);
+    expect(css).not.toMatch(/#ff7a1a|#fdba74|#c2410c|hsl\(24 94% 58%\)|hsl\(21 90% 40%\)/i);
+    const mentions = [...css.matchAll(/--color-mention:\s*([^;]+);/g)].map((m) => m[1]!.trim());
+    expect(new Set(mentions)).toEqual(new Set(["var(--color-accent)"]));
   });
 
   it("colours the turning logo whatever the text around it", () => {
