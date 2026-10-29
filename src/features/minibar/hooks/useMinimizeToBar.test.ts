@@ -3,7 +3,8 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { newSession, type Session } from "../../sessions/model/session";
-import { BAR_DONE_MS, useFinishedAgents, type FinishedAgent } from "./useMinimizeToBar";
+import { useChatReplies, useReplyOnBar, type ChatReply } from "./useChatReplies";
+import { BAR_DONE_MS, minibarStatus, useFinishedAgents, type FinishedAgent } from "./useMinimizeToBar";
 
 let host: HTMLDivElement;
 let root: Root;
@@ -49,5 +50,48 @@ describe("the agents that just finished", () => {
     expect(seen.map((f) => f.id)).toEqual(["a"]);
     show([session({ id: "a", busy: true }), session({ id: "b" })]);
     expect(seen).toEqual([]);
+  });
+});
+
+// The owner, 2026-10-29: "even I send chat hi, same, no other action". A Chat
+// reply was not a session, so the bar's label and pet never saw it.
+describe("a Chat reply on the bar", () => {
+  let replies: readonly ChatReply[] = [];
+  function Page({ busy, text }: { busy: boolean; text: string }) {
+    useReplyOnBar("c1", "Say hi", busy, Boolean(text));
+    return null;
+  }
+  function Bar() {
+    replies = useChatReplies();
+    return null;
+  }
+  const page = (busy: boolean, text = "") =>
+    act(() => root.render(createElement("div", null, createElement(Page, { busy, text }), createElement(Bar))));
+
+  it("is thinking until its first words, typing while they stream, and gone when it ends", () => {
+    page(true);
+    expect(replies).toEqual([{ id: "chat:c1", title: "Say hi", doing: "Thinking" }]);
+    page(true, "Hi");
+    expect(replies).toEqual([{ id: "chat:c1", title: "Say hi", doing: "Typing" }]);
+    page(false, "Hi there");
+    expect(replies).toEqual([]);
+  });
+
+  it("leaves the bar when its page closes mid-reply", () => {
+    page(true);
+    act(() => root.render(createElement(Bar)));
+    expect(replies).toEqual([]);
+  });
+
+  it("is counted, named and given a pet like a session at work", () => {
+    const chat = { id: "chat:c1", title: "Say hi", doing: "Typing" };
+    const status = minibarStatus([], [], [chat]);
+    expect(status.working).toBe(1);
+    expect(status.doing).toBe("Typing");
+    expect(status.agents).toEqual([{ ...chat, done: false }]);
+    const both = minibarStatus([session({ id: "a", busy: true })], [], [chat]);
+    expect(both.working).toBe(2);
+    expect(both.doing).toBe("");
+    expect(both.agents.map((a) => a.id)).toEqual(["a", "chat:c1"]);
   });
 });

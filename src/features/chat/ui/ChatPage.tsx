@@ -55,6 +55,7 @@ import type { TurnMetrics, TurnMetricsPart } from "../../sessions/model/session"
 import type { ResearchUsage } from "../model/research";
 import { CHAT_WINDOW_SCOPE, type ChatScope } from "../model/chatScope";
 import { mergeChat, pushChatChange, pushChatDeleted, usePushChat, useReceiveChats } from "../model/chatStream";
+import { useReplyOnBar } from "../../minibar/hooks/useChatReplies";
 import {
   addWorkspace,
   CHAT_HARNESSES,
@@ -262,6 +263,8 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
   const [runningChatId, setRunningChatId] = useState<string | null>(null);
   const runningChat = state.chats.find((c) => c.id === runningChatId) ?? null;
   usePushChat(scope.storeKey, runningChat, live, busy);
+  // The floating bar's pet and label follow a reply here as they do a session.
+  useReplyOnBar(runningChatId, runningChat?.title ?? "", busy, Boolean(live?.text));
   useReceiveChats(scope.storeKey, (incoming, deleted) => {
     if (busy && incoming.id === runningChatId) return;
     if (deleted) {

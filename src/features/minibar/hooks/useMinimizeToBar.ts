@@ -17,6 +17,7 @@ import {
 } from "../../sessions/model/transcriptActivity";
 import { buildQuestionReply, isOtherOption, type UserQuestionReply } from "../../sessions/model/userQuestion";
 import { applyBarCardAnswer, barCards, subscribeBarCards } from "../model/barCards";
+import { useChatReplies, type ChatReply } from "./useChatReplies";
 import {
   MINIBAR_ANSWER_EVENT,
   MINIBAR_HELLO_EVENT,
@@ -106,29 +107,42 @@ export type FinishedAgent = { id: string; title: string; at: number };
 
 /**
  * The agents the bar's pets stand for: each session at work or waiting on the
- * owner, then those `finished` (done), at most `BAR_AGENTS_MAX`.
+ * owner, each Chat reply being written (`chats`, `useChatReplies.ts`), then
+ * those `finished` (done), at most `BAR_AGENTS_MAX`.
  */
-export function barAgents(sessions: readonly Session[], finished: readonly FinishedAgent[] = []): BarAgent[] {
-  const live = sessions
-    .filter((session) => session.busy || session.pendingQuestion)
-    .map((session) => ({ id: session.id, title: session.title, doing: sessionDoing(session), done: false }));
+export function barAgents(
+  sessions: readonly Session[],
+  finished: readonly FinishedAgent[] = [],
+  chats: readonly ChatReply[] = [],
+): BarAgent[] {
+  const live = [
+    ...sessions
+      .filter((session) => session.busy || session.pendingQuestion)
+      .map((session) => ({ id: session.id, title: session.title, doing: sessionDoing(session), done: false })),
+    ...chats.map((chat) => ({ ...chat, done: false })),
+  ];
   const done = finished
     .filter((agent) => !live.some((a) => a.id === agent.id))
     .map((agent) => ({ id: agent.id, title: agent.title, doing: "Done", done: true }));
   return [...live, ...done].slice(0, BAR_AGENTS_MAX);
 }
 
-/** The bar's status from the sessions: how many are working and on what, and what waits on the owner. */
+/**
+ * The bar's status from the sessions and the Chat replies being written: how
+ * many are working and on what, and what waits on the owner.
+ */
 export function minibarStatus(
   sessions: readonly Session[],
   finished: readonly FinishedAgent[] = [],
+  chats: readonly ChatReply[] = [],
 ): Omit<MinibarStatus, "cards" | "replies"> {
   const asks = barAsks(sessions);
   const busy = sessions.filter((session) => session.busy);
+  const working = busy.length + chats.length;
   return {
-    working: busy.length,
-    agents: barAgents(sessions, finished),
-    doing: busy.length === 1 ? sessionDoing(busy[0]!) : "",
+    working,
+    agents: barAgents(sessions, finished, chats),
+    doing: working === 1 ? (busy[0] ? sessionDoing(busy[0]) : chats[0]!.doing) : "",
     own: sessions.flatMap((session) => (session.harness === "claude" && session.providerSessionId ? [session.providerSessionId] : [])),
     attention: asks.length > 0,
     asks,
@@ -179,7 +193,7 @@ export function applyBarAnswer(answer: MinibarAnswer, sessions: readonly Session
  * the bar can say it is done (`barAgents`), then dropped. A session busy again
  * leaves the list at once.
  */
-export function useFinishedAgents(sessions: readonly Session[]): FinishedAgent[] {
+export function useFinishedAgents(sessions: readonly Pick<Session, "id" | "title" | "busy">[]): FinishedAgent[] {
   const wasBusy = useRef(new Map<string, string>());
   const [finished, setFinished] = useState<FinishedAgent[]>([]);
   useEffect(() => {
@@ -205,8 +219,11 @@ export function useFinishedAgents(sessions: readonly Session[]): FinishedAgent[]
 }
 
 export function useMinimizeToBar(sessions: readonly Session[], handlers: BarAskHandlers) {
-  const finished = useFinishedAgents(sessions);
-  const status = useMemo(() => minibarStatus(sessions, finished), [sessions, finished]);
+  // A Chat reply counts as an agent at work, and says "Done" when it ends, as a session does.
+  const chats = useChatReplies();
+  const working = useMemo(() => [...sessions, ...chats.map((chat) => ({ ...chat, busy: true }))], [sessions, chats]);
+  const finished = useFinishedAgents(working);
+  const status = useMemo(() => minibarStatus(sessions, finished, chats), [sessions, finished, chats]);
   const statusRef = useRef(status);
   statusRef.current = status;
   const sessionsRef = useRef(sessions);
