@@ -28,20 +28,45 @@ describe("what Incord Mini, the small local model, is sent", () => {
     at: i,
   });
   const said = (id: string, role: "user" | "assistant", text: string) => ({ id, role, text, at: 0 });
+  /** The conversation after the leading system turn. */
+  const talk = (turns: { role: string; content: string }[]) => turns.slice(1);
+  const ravi = { name: "Ravi", about: "Ravi · lives in Santa Rosa, Honduras · works as AI Developer" };
 
-  // The owner, 2026-10-28: the chat's AI should get the top 5 related old
-  // memories so a new chat connects to old ones; the local model got none.
-  it("is handed the top 5 related memories as a system turn just before the message", () => {
-    const memory = ["one", "two", "three", "four", "five", "six"].map((m) => `memory ${m}`);
+  // A leading system turn replaces the engine's own, which said who the model
+  // is: without one of its own a new chat's model called itself ChatGPT.
+  it("always leads with one system turn that says who the model is", () => {
+    const turns = plainChatTurns([], "hi");
+    expect(turns.map((t) => t.role)).toEqual(["system", "user"]);
+    expect(turns[0]!.content).toBe("You are Incord Mini, an assistant made by Incord that runs on this device.");
+  });
+
+  // The owner, 2026-10-29: "why did it not use my name", "Ravi is asking this".
+  it("tells the model who is asking, by name and profile, with no quoted answer to parrot", () => {
+    const head = plainChatTurns([], "hi", undefined, [], ravi)[0]!.content;
+    expect(head).toContain("The user is Ravi; greet and address them as Ravi.");
+    expect(head).toContain("About Ravi: Ravi · lives in Santa Rosa, Honduras");
+    // A quoted ready answer was said to every message in the replay.
+    expect(head).not.toMatch(/answer: "/);
+  });
+
+  // The owner, 2026-10-28 and 2026-10-29: related old memory, the top 3.
+  it("is handed the top 3 related memories in that system turn, never in front of the question", () => {
+    const memory = ["one", "two", "three", "four"].map((m) => `memory ${m}`);
     const turns = plainChatTurns([turn(0), turn(1)], "what did we decide?", undefined, memory);
-    expect(turns.map((t) => t.role)).toEqual(["user", "assistant", "system", "user"]);
-    const notes = turns.at(-2)!.content;
-    expect(notes).toContain("- memory one");
-    expect(notes).toContain("- memory five");
-    expect(notes).not.toContain("memory six");
-    // The question goes as the owner wrote it.
+    expect(turns.map((t) => t.role)).toEqual(["system", "user", "assistant", "user"]);
+    expect(turns[0]!.content).toContain("- memory one");
+    expect(turns[0]!.content).toContain("- memory three");
+    expect(turns[0]!.content).not.toContain("memory four");
     expect(turns.at(-1)!.content).toBe("what did we decide?");
-    expect(plainChatTurns([], "hi")).toEqual([{ role: "user", content: "hi" }]);
+  });
+
+  // The owner, 2026-10-29: "if I say hi many times it should know it's the 3rd time".
+  it("marks a message the owner has sent before in this chat, counting every time", () => {
+    const his = [said("a", "user", "hi"), said("b", "assistant", "Hello!"), said("c", "user", "Hi!"), said("d", "assistant", "Hey there.")];
+    expect(plainChatTurns(his, "hi").at(-1)!.content).toBe(
+      "hi\n\n(This is the 3rd time I've sent this message in this chat.)",
+    );
+    expect(plainChatTurns(his, "what is rust?").at(-1)!.content).toBe("what is rust?");
   });
 
   // The owner, 2026-10-29: "same copy reply". The chat as it was saved: the
@@ -59,7 +84,7 @@ describe("what Incord Mini, the small local model, is sent", () => {
   ];
 
   it("never sends a question beside another: the one left without a reply is left out", () => {
-    expect(plainChatTurns(hindi.slice(0, 4), "hi i want to know abut rust")).toEqual([
+    expect(talk(plainChatTurns(hindi.slice(0, 4), "hi i want to know abut rust"))).toEqual([
       { role: "user", content: "Do you understand Hindi? Can you speak Hindi?" },
       { role: "assistant", content: hindi[1]!.text },
       { role: "user", content: "hi i want to know abut rust" },
@@ -67,7 +92,7 @@ describe("what Incord Mini, the small local model, is sent", () => {
   });
 
   it("leaves out a reply the model copied, the reply it copied, and the questions they answered", () => {
-    expect(plainChatTurns(hindi, "hi")).toEqual([
+    expect(talk(plainChatTurns(hindi, "hi"))).toEqual([
       { role: "user", content: "Do you understand Hindi? Can you speak Hindi?" },
       { role: "assistant", content: hindi[1]!.text },
       { role: "user", content: "hi" },
@@ -82,16 +107,16 @@ describe("what Incord Mini, the small local model, is sent", () => {
     );
   });
 
-  it("is sent the conversation itself, with nothing added to it", () => {
+  it("is sent the conversation itself after its system turn, with nothing added to it", () => {
     const turns = plainChatTurns([turn(0), turn(1)], "  and now?  ");
-    expect(turns).toEqual([
+    expect(talk(turns)).toEqual([
       { role: "user", content: "turn 0" },
       { role: "assistant", content: "turn 1" },
       { role: "user", content: "and now?" },
     ]);
-    // None of the large model's prompt: no preamble, rules, memory or profile.
+    // None of the large model's prompt: no preamble, rules or format.
     const sent = JSON.stringify(turns);
-    expect(sent).not.toMatch(/helpful, knowledgeable assistant|cannot run tools|Markdown|memory|Reply as the Assistant/);
+    expect(sent).not.toMatch(/helpful, knowledgeable assistant|cannot run tools|Markdown|Reply as the Assistant/);
   });
 
   it("never shows the model a reply the owner stopped as something it said", () => {
@@ -101,7 +126,7 @@ describe("what Incord Mini, the small local model, is sent", () => {
       { id: "m2", role: "user" as const, text: "why is rust good?", at: 2 },
       { id: "m3", role: "assistant" as const, text: "Rust is fast\n\n_(stopped)_", at: 3 },
     ];
-    expect(plainChatTurns(history, "go on")).toEqual([
+    expect(talk(plainChatTurns(history, "go on"))).toEqual([
       { role: "user", content: "why is rust good?" },
       { role: "assistant", content: "Rust is fast" },
       { role: "user", content: "go on" },
@@ -113,7 +138,8 @@ describe("what Incord Mini, the small local model, is sent", () => {
     const turns = plainChatTurns(history, "next");
     expect(turns.at(-2)!.content).toMatch(/^turn 11 /);
     expect(turns.some((t) => t.content.startsWith("turn 0 "))).toBe(false);
-    expect(turns[0]!.role).toBe("user");
+    expect(turns[0]!.role).toBe("system");
+    expect(turns[1]!.role).toBe("user");
     expect(turns.reduce((n, t) => n + t.content.length, 0)).toBeLessThan(LOCAL_HISTORY_CHARS + 1_000);
   });
 });

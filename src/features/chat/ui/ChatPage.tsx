@@ -543,7 +543,10 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
         // One call of the picked model, its use recorded as one step. `holdSearch`:
         // the reply may be a search request (webTool.ts), not shown while it may be.
         // The local model is sent the chat as plain turns instead of a built prompt.
-        const plainTurns = local ? plainChatTurns(history, asked, undefined, memory) : undefined;
+        // Who is asking (Settings › Profile): the built prompt's block, and Incord Mini's name to use.
+        const profile = await loadProfile().catch(() => profileSnapshot());
+        const owner = profile.status === "saved" ? { name: profile.profile.name, about: profile.line } : undefined;
+        const plainTurns = local ? plainChatTurns(history, asked, undefined, memory, owner) : undefined;
         const ask = async (prompt: string, holdSearch: boolean): Promise<string> => {
           const meter = new MetricsMeter();
           streamed = "";
@@ -574,8 +577,8 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
             parts.push(modelPart(`Answer · ${answerer}`, answerMetrics));
           }
         };
-        // Who is asking (Settings › Profile), as the engine's own hooks put it for its agents.
-        const who = profileBlock(await loadProfile().catch(() => profileSnapshot()));
+        // As the engine's own hooks put it for its agents.
+        const who = profileBlock(profile);
         const prompt = {
           history,
           message: asked,

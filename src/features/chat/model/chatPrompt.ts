@@ -100,16 +100,21 @@ export function replySimilarity(a: string, b: string): number {
  *   are both left out, with the questions they answered.
  * A reply stopped part-way keeps its text, without the mark.
  *
- * The related old memory (top `LOCAL_MEMORY_LINES`) is a system turn just
- * before the message. Put in front of the message it was answered instead of
- * the question; as the first turn it would replace the engine's own system
- * turn, which tells the model who it is (engine incord-llm chat.rs IDENTITY).
+ * ONE SYSTEM TURN LEADS (`localSystemTurn`), organised for a small model:
+ * who it is, who is asking (the owner's profile), how often they have sent
+ * this same message in the chat, and the related old memory (top
+ * `LOCAL_MEMORY_LINES`). Memory put in front of the message was answered
+ * instead of the question. A caller's leading system turn replaces the
+ * engine's own, which says who the model is (engine incord-llm chat.rs
+ * IDENTITY), so this one says it too: without it a new chat's model called
+ * itself ChatGPT. The engine takes no system turn after the last user one.
  */
 export function plainChatTurns(
   history: ChatMessage[],
   message: string,
   budget = LOCAL_HISTORY_CHARS,
   memory: readonly string[] = [],
+  owner: LocalOwner = NO_OWNER,
 ): PlainTurn[] {
   const turns = recentHistory(history, budget)
     .map((m) => ({
@@ -136,13 +141,59 @@ export function plainChatTurns(
       { role: "user", content: e.ask },
       { role: "assistant", content: e.reply },
     ]);
-  const notes = memoryNotes(memory);
-  const memoryTurn: PlainTurn[] = notes ? [{ role: "system", content: notes }] : [];
-  return [...kept, ...memoryTurn, { role: "user", content: message.trim() }];
+  const asked = message.trim();
+  const before = history.filter((m) => m.role === "user" && sameMessage(m.text, asked)).length;
+  // A repeat rides on the message itself: as a system line it was ignored.
+  const repeat = before > 0 ? `\n\n(This is the ${ordinal(before + 1)} time I've sent this message in this chat.)` : "";
+  return [localSystemTurn(owner, memory), ...kept, { role: "user", content: `${asked}${repeat}` }];
 }
 
-/** How much old memory the local model is handed: the top 5, kept short for a small model. */
-export const LOCAL_MEMORY_LINES = 5;
+/** Who is asking, from their saved profile (profile/model/userProfile.ts): their name and its one-line summary. */
+export type LocalOwner = { name: string; about: string };
+const NO_OWNER: LocalOwner = { name: "", about: "" };
+
+const sameMessage = (a: string, b: string) => {
+  const plain = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  return plain(a) !== "" && plain(a) === plain(b);
+};
+
+/** Who Incord Mini is, in the engine's words (incord-llm chat.rs IDENTITY), shortened for a 2B model. */
+const LOCAL_IDENTITY = "You are Incord Mini, an assistant made by Incord that runs on this device.";
+
+/** "2nd", "3rd", "11th": how the repeat line counts. */
+function ordinal(n: number): string {
+  const tens = n % 100;
+  const suffix = tens >= 11 && tens <= 13 ? "th" : ({ 1: "st", 2: "nd", 3: "rd" } as Record<number, string>)[n % 10] ?? "th";
+  return `${n}${suffix}`;
+}
+
+/**
+ * Incord Mini's leading system turn, ORGANISED SO A SMALL MODEL ONLY FOLLOWS
+ * IT (the owner, 2026-10-29: "the AI gets all the instructions, so it need
+ * not think much: a small model can't"): plain facts, one per line — who it
+ * is, who is asking and what their profile says ("Ravi is asking this"), and
+ * the related old memory. Replayed against the model: "greet and address
+ * them as <name>" made it use the name where "Call them by their name" was
+ * ignored, and a quoted ready answer ("If asked who you are, answer: …") was
+ * said to every message, so none is quoted here.
+ */
+function localSystemTurn(owner: LocalOwner, memory: readonly string[]): PlainTurn {
+  const name = owner.name.trim();
+  const lines = [LOCAL_IDENTITY];
+  if (name) {
+    lines.push(`The user is ${name}; greet and address them as ${name}.`);
+    if (owner.about.trim()) lines.push(`About ${name}: ${owner.about.trim()}`);
+  }
+  const notes = memoryNotes(memory);
+  if (notes) lines.push("", notes);
+  return { role: "system", content: lines.join("\n") };
+}
+
+/** What heads the related old memory in Incord Mini's system turn. */
+export const MEMORY_HEADING = "Related things from the user's earlier chats (use only if they help):";
+
+/** How much old memory the local model is handed: the top 3 (the owner, 2026-10-29), kept short for a small model. */
+export const LOCAL_MEMORY_LINES = 3;
 const LOCAL_MEMORY_LINE_CHARS = 240;
 
 /**
@@ -156,7 +207,7 @@ function memoryNotes(memory: readonly string[]): string {
     .filter(Boolean)
     .slice(0, LOCAL_MEMORY_LINES)
     .map((line) => `- ${line.length > LOCAL_MEMORY_LINE_CHARS ? `${line.slice(0, LOCAL_MEMORY_LINE_CHARS)}…` : line}`);
-  return lines.length ? `From my earlier chats, use only if it helps:\n${lines.join("\n")}` : "";
+  return lines.length ? `${MEMORY_HEADING}\n${lines.join("\n")}` : "";
 }
 
 export function buildChatPrompt(opts: {

@@ -27,6 +27,7 @@ vi.mock("../../../integrations/harness/core/registry", async (real) => ({
 const { ChatView } = await import("./ChatView");
 const { chatStore } = await import("../model/chatStore");
 const { runHarnessTextPrompt } = await import("../../../integrations/harness/core/registry");
+const { MEMORY_HEADING } = await import("../model/chatPrompt");
 
 /** What the engine recalls: a turn of another chat, filed under its topic. */
 const REMEMBERED = "what is rust lang?";
@@ -80,10 +81,10 @@ describe("Incord Mini's memory", () => {
 
     const sent = vi.mocked(runHarnessTextPrompt).mock.calls[0]?.[0];
     expect(sent?.harness).toBe("local");
-    expect(sent?.messages?.slice(-2)).toEqual([
-      { role: "system", content: `From my earlier chats, use only if it helps:\n- ${REMEMBERED}` },
-      { role: "user", content: "hi i want to know abut rust" },
-    ]);
-    expect(sent?.messages?.at(-2)?.content).not.toMatch(/Topic t-|\(\w*\)/);
+    const [head, ...talk] = sent?.messages ?? [];
+    expect(head?.role).toBe("system");
+    expect(head?.content.endsWith(`${MEMORY_HEADING}\n- ${REMEMBERED}`)).toBe(true);
+    expect(head?.content).not.toMatch(/Topic t-|\(\w*\)/);
+    expect(talk).toEqual([{ role: "user", content: "hi i want to know abut rust" }]);
   });
 });
