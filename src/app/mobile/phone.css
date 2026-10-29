@@ -11,30 +11,35 @@ html.is-phone #root {
 }
 
 /*
- * The dark theme's page: the desktop's grey, laid solid (the owner,
- * 2026-10-29: the phone was pure black where the desktop is grey). The
- * desktop's grey is the window's own glass (`src-tauri/src/window.rs`
- * set_window_glass_enabled, Acrylic) seen through the app shell at 40%
- * (`App.tsx` data-app-shell) and the main pane at the glass opacity
- * (`index.css` .body-glass). A phone has no window glass: its shell paints the
- * theme's base alone (`HAS_NATIVE_GLASS` is false), #171717 by default. These
- * are the same three layers as one colour, so the phone follows the theme's
- * tint, darkness and glass opacity as the desktop does. `--phone-window-glass`
- * is the dark window glass as measured on a Windows 11 screen. The light theme
- * keeps its own page. `phoneDarkPage.test.ts` checks it against the desktop's
- * layers.
+ * The dark theme's base colour: the desktop's grey (the owner, 2026-10-29:
+ * the phone was pure black where the desktop is grey, "it should match the
+ * desktop colour"). The desktop's grey is the window's own glass
+ * (`src-tauri/src/window.rs` set_window_glass_enabled, Acrylic) seen through
+ * the app shell at 40% (`App.tsx` data-app-shell) and the main pane at the
+ * glass opacity (`index.css` .body-glass). A phone has no window glass: its
+ * page was the theme's base alone (`HAS_NATIVE_GLASS` is false), #171717 by
+ * default. Here the base itself is those three layers as one colour, so the
+ * page (`index.css` html, body, #root), the shell and every panel that reads
+ * the base (.phone-panel, the drawers) take the desktop's grey, following the
+ * theme's tint, darkness and glass opacity as the desktop does. The theme's
+ * own base is restated from `index.css` @theme, which this replaces.
+ * `--phone-window-glass` is the dark window glass as measured on a Windows 11
+ * screen. The light theme keeps its own base. `phoneDarkPage.test.ts` checks
+ * it against the desktop's layers and the text contrast on it.
  */
 :root {
   --phone-window-glass: rgb(64 64 64);
 }
-html.is-phone:not(.theme-light),
-html.is-phone:not(.theme-light) body,
-html.is-phone:not(.theme-light) #root,
-html.is-phone:not(.theme-light) [data-app-shell] {
-  background: color-mix(
+html.is-phone:not(.theme-light) {
+  --color-background-base: color-mix(
     in srgb,
-    var(--color-background-base) calc(var(--glass-surface-opacity) * 100%),
-    color-mix(in srgb, var(--color-background-base) 40%, var(--phone-window-glass))
+    hsl(var(--theme-hue) var(--theme-saturation) var(--background-lightness))
+      calc(var(--glass-surface-opacity) * 100%),
+    color-mix(
+      in srgb,
+      hsl(var(--theme-hue) var(--theme-saturation) var(--background-lightness)) 40%,
+      var(--phone-window-glass)
+    )
   );
 }
 

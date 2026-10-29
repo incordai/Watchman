@@ -9,12 +9,14 @@ import {
   THEME_SATURATION_DEFAULT,
 } from "../../features/settings/model/appearance";
 
-// The phone's page in the dark theme (the owner, 2026-10-29: the phone was
-// pure black where the desktop is grey). The desktop's grey is its window
-// glass seen through the app shell and the main pane; the phone has no window
-// glass, so `phone.css` lays those layers as one solid colour. Worked out from
-// the stylesheets as a browser would: the rules that match each element, by
-// specificity and then source order (`index.css` first, then `phone.css`).
+// The phone's base colour in the dark theme (the owner, 2026-10-29: the phone
+// was pure black where the desktop is grey, "it should match the desktop
+// colour"). The desktop's grey is its window glass seen through the app shell
+// and the main pane; the phone has no window glass, so `phone.css` makes the
+// base those layers as one colour. Worked out from the stylesheets as a
+// browser would: the rules that match each element, by specificity and then
+// source order (`index.css` first, then `phone.css`), under the values
+// `initAppearance` (`appearance.ts`) sets inline on the page.
 
 const read = (path: string) => readFileSync(join(process.cwd(), path), "utf8");
 const indexCss = read("src/styles/index.css");
@@ -23,26 +25,26 @@ const appTsx = read("src/app/App.tsx");
 
 type Rule = { selectors: string[]; body: string; order: number };
 
-/** The flat rules of `sources`, in order; an at-rule's own prelude is never a selector. */
-const RULES: Rule[] = [indexCss, phoneCss].flatMap((css) =>
-  [...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((match) => ({
-    selectors: match[1]!
-      .trim()
-      .split(/,(?![^(]*\))/)
-      .map((part) => part.trim())
-      .filter((part) => part && !part.startsWith("@")),
-    body: match[2]!,
-    order: 0,
-  })),
-);
-RULES.forEach((rule, index) => (rule.order = index));
+/** The flat rules of both stylesheets, in order; an at-rule's own prelude is never a selector. */
+const RULES: Rule[] = [indexCss, phoneCss]
+  .flatMap((css) =>
+    [...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((match) => ({
+      selectors: match[1]!
+        .trim()
+        .split(/,(?![^(]*\))/)
+        .map((part) => part.trim())
+        .filter((part) => part && !part.startsWith("@")),
+      body: match[2]!,
+    })),
+  )
+  .map((rule, order) => ({ ...rule, order }));
 
 /** [ids, classes, types], `:not(x)` counting as x. */
 function specificity(selector: string): number[] {
   const text = selector.replace(/:not\(/g, " ").replace(/\)/g, " ");
   const ids = (text.match(/#[\w-]+/g) ?? []).length;
-  const classes = (text.match(/\.[\w-]+|\[[^\]]*\]/g) ?? []).length;
-  const types = (text.replace(/#[\w-]+|\.[\w-]+|\[[^\]]*\]/g, " ").match(/(^|\s)[a-z][\w-]*/g) ?? []).length;
+  const classes = (text.match(/\.[\w-]+|\[[^\]]*\]|:[\w-]+/g) ?? []).length;
+  const types = (text.replace(/#[\w-]+|\.[\w-]+|\[[^\]]*\]|:[\w-]+/g, " ").match(/(^|\s)[a-z][\w-]*/g) ?? []).length;
   return [ids, classes, types];
 }
 
@@ -52,12 +54,19 @@ function outranks(rank: number[], other: number[]): boolean {
   return at < 0 || rank[at]! > other[at]!;
 }
 
-/** The winning `background` on `element` among the unlayered rules. */
-function background(element: Element): string | undefined {
+/** The value of `property` declared in a rule body, whitespace folded. */
+function declared(body: string, property: string): string | undefined {
+  const escaped = property.replace(/[-]/g, "\\-");
+  const value = new RegExp(`(?:^|;)\\s*${escaped}:\\s*([^;]+)`).exec(body)?.[1];
+  return value?.replace(/\s+/g, " ").trim();
+}
+
+/** The winning value of `property` on `element` among the stylesheets' rules. */
+function cascaded(element: Element, property: string): string | undefined {
   let best: { rank: number[]; value: string } | undefined;
   for (const rule of RULES) {
-    const value = /(?:^|;)\s*background:\s*([^;]+)/.exec(rule.body)?.[1]?.replace(/\s+/g, " ").trim();
-    if (!value) continue;
+    const value = declared(rule.body, property);
+    if (value === undefined) continue;
     for (const selector of rule.selectors) {
       let hit = false;
       try {
@@ -73,33 +82,28 @@ function background(element: Element): string | undefined {
   return best?.value;
 }
 
-/** A custom property's first declaration in `css`. */
-function token(css: string, name: string): string | undefined {
-  const pattern = new RegExp(`${name}:\\s*([^;]+);`);
-  return pattern.exec(css)?.[1]?.replace(/\s+/g, " ").trim();
-}
+/** What `initAppearance` sets inline on the page at the default settings. */
+const INLINE = new Map([
+  ["--theme-hue", String(THEME_HUE_DEFAULT)],
+  ["--theme-saturation", `${THEME_SATURATION_DEFAULT}%`],
+  ["--theme-dark-lightness", `${THEME_DARK_LIGHTNESS_DEFAULT}%`],
+  ["--sidebar-opacity", String(SIDEBAR_OPACITY_DEFAULT)],
+]);
 
-/** The tokens the page resolves against: the stylesheets', then the ones `initAppearance` sets inline. */
-function tokens(theme: "dark" | "light"): Map<string, string> {
-  const light = /html\.theme-light\s*\{([^}]*)\}/.exec(indexCss)![1]!;
-  const map = new Map<string, string>();
-  for (const name of ["--color-background-base", "--background-lightness", "--glass-surface-opacity"]) {
-    map.set(name, (theme === "light" ? token(light, name) : undefined) ?? token(indexCss, name)!);
-  }
-  map.set("--phone-window-glass", token(phoneCss, "--phone-window-glass")!);
-  map.set("--theme-hue", String(THEME_HUE_DEFAULT));
-  map.set("--theme-saturation", `${THEME_SATURATION_DEFAULT}%`);
-  map.set("--theme-dark-lightness", `${THEME_DARK_LIGHTNESS_DEFAULT}%`);
-  map.set("--sidebar-opacity", String(SIDEBAR_OPACITY_DEFAULT));
-  return map;
-}
-
-function substitute(value: string, map: Map<string, string>): string {
+/**
+ * `value` with every `var(--x)` replaced by the page's `--x`: inline first,
+ * then the rules on html, then the theme's own declaration (`@theme`).
+ */
+function resolve(value: string): string {
+  const html = document.documentElement;
   let out = value;
   for (let guard = 0; guard < 20 && out.includes("var("); guard++) {
     out = out.replace(/var\((--[\w-]+)\)/g, (_, name: string) => {
-      const found = map.get(name);
-      if (found === undefined) throw new Error(`no token ${name}`);
+      const found =
+        INLINE.get(name) ??
+        cascaded(html, name) ??
+        declared(/@theme\s*\{([^}]*)\}/.exec(indexCss)![1]!, name);
+      if (found === undefined) throw new Error(`no value for ${name}`);
       return found;
     });
   }
@@ -127,8 +131,11 @@ function args(text: string): string[] {
 
 /** `calc(a * b)` or a plain number, percent signs dropped. */
 function amount(text: string): number {
-  const numbers = text.replace(/calc|%|\(|\)/g, " ").split("*").map((part) => Number(part.trim()));
-  return numbers.reduce((product, n) => product * n, 1);
+  return text
+    .replace(/calc|%|\(|\)/g, " ")
+    .split("*")
+    .map((part) => Number(part.trim()))
+    .reduce((product, n) => product * n, 1);
 }
 
 function hslToRgb(h: number, s: number, l: number): Rgb {
@@ -181,62 +188,95 @@ function paint(value: string): Paint {
 /** `top` laid over the opaque `under`. */
 const over = (top: Paint, under: Rgb): Rgb => top.rgb.map((c, k) => c * top.alpha + under[k]! * (1 - top.alpha)) as Rgb;
 
-/** The page's elements as `App.tsx` draws them, under `html` with `classes`. */
+function luminance([r, g, b]: Rgb): number {
+  const linear = (c: number) => {
+    const v = c / 255;
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+}
+
+function contrast(a: Rgb, b: Rgb): number {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi! + 0.05) / (lo! + 0.05);
+}
+
+/** The page's elements as `App.tsx` and `PhoneFooter.tsx` draw them, under `html` with `classes`. */
 function page(classes: string[]) {
   const html = document.documentElement;
   html.className = classes.join(" ");
   const body = document.createElement("body");
-  body.innerHTML = `<div id="root"><div data-app-shell=""><div class="body-glass"></div></div></div>`;
+  body.innerHTML = `<div id="root"><div data-app-shell=""><div class="body-glass"></div><nav class="phone-footer phone-panel"></nav></div></div>`;
   html.replaceChild(body, document.body);
   return {
     html,
     body,
     root: body.querySelector("#root")!,
-    shell: body.querySelector("[data-app-shell]")!,
     pane: body.querySelector(".body-glass")!,
+    panel: body.querySelector(".phone-panel")!,
   };
 }
 
+/** The shell's own background class, with native glass and without (`App.tsx` data-app-shell). */
+const shellClass = /HAS_NATIVE_GLASS \? "(bg-background-base\/(\d+))" : "(bg-background-base)"/.exec(appTsx)!;
+const BASE = "var(--color-background-base)";
+
 /** What the desktop shows in its main pane, dark theme: the window glass, the shell over it, the pane over that. */
 function desktopPane(): Rgb {
-  const map = tokens("dark");
-  const glass = paint(substitute("var(--phone-window-glass)", map));
-  // The shell's own utility class over native glass (`App.tsx` data-app-shell).
-  const shellShare = Number(/HAS_NATIVE_GLASS \? "bg-background-base\/(\d+)"/.exec(appTsx)![1]) / 100;
-  const base = paint(substitute("var(--color-background-base)", map));
-  const shell = over({ rgb: base.rgb, alpha: shellShare }, glass.rgb);
   const { pane } = page(["has-native-glass", "glass-body"]);
-  return over(paint(substitute(background(pane)!, map)), shell);
+  const glass = paint(resolve("var(--phone-window-glass)"));
+  const shell = over({ rgb: paint(resolve(BASE)).rgb, alpha: Number(shellClass[2]) / 100 }, glass.rgb);
+  return over(paint(resolve(cascaded(pane, "background")!)), shell);
 }
 
-describe("the phone's page in the dark theme", () => {
-  it("is the desktop's grey, solid, under every layer of the page", () => {
-    const expected = desktopPane();
-    const elements = page(["is-phone"]);
-    const map = tokens("dark");
-    const base = paint(substitute("var(--color-background-base)", map));
-    for (const name of ["html", "body", "root", "shell"] as const) {
-      const value = background(elements[name]);
-      expect(value, name).toBeDefined();
-      const shown = paint(substitute(value!, map));
-      expect(shown.alpha, `${name} is solid`).toBeCloseTo(1, 5);
-      shown.rgb.forEach((channel, k) => expect(channel, `${name} channel ${k}`).toBeCloseTo(expected[k]!, 1));
+/** The colour each layer of the phone's page shows, from the html down. */
+function phoneLayers(classes: string[]) {
+  const desktop = classes.includes("theme-light") ? null : desktopPane();
+  const elements = page(classes);
+  const layers = {
+    html: cascaded(elements.html, "background")!,
+    body: cascaded(elements.body, "background")!,
+    root: cascaded(elements.root, "background")!,
+    // A utility class, so it reads the base like the page does.
+    shell: BASE,
+  };
+  const shown = Object.fromEntries(Object.entries(layers).map(([name, value]) => [name, paint(resolve(value))]));
+  const pageColour = shown.shell!.rgb;
+  const panel = over(paint(resolve(cascaded(elements.panel, "background")!)), pageColour);
+  return { desktop, shown, pageColour, panel };
+}
+
+describe("the phone's base colour in the dark theme", () => {
+  it("is the desktop's grey, on the page, the shell and the panels", () => {
+    // The shell paints the base without native glass, which a phone never has.
+    expect(shellClass[3]).toBe("bg-background-base");
+    const { desktop, shown, pageColour, panel } = phoneLayers(["is-phone"]);
+    for (const [name, colour] of Object.entries(shown)) {
+      expect(colour.alpha, `${name} is solid`).toBeCloseTo(1, 5);
+      colour.rgb.forEach((channel, k) => expect(channel, `${name} channel ${k}`).toBeCloseTo(desktop![k]!, 1));
     }
-    // Lighter than the theme's base alone, which is what the phone showed (#171717).
-    expect(expected[0]).toBeGreaterThan(base.rgb[0] + 5);
+    // A panel is the base over the page: the same grey.
+    panel.forEach((channel, k) => expect(channel, `panel channel ${k}`).toBeCloseTo(desktop![k]!, 1));
+    // Lighter than the theme's own base, which is what the phone showed (#171717).
+    const themeBase = paint(resolve("hsl(var(--theme-hue) var(--theme-saturation) var(--theme-dark-lightness))"));
+    expect(pageColour[0]).toBeGreaterThan(themeBase.rgb[0] + 5);
   });
 
-  it("leaves the light theme's page as it was: the theme's base", () => {
-    const elements = page(["is-phone", "theme-light"]);
-    const map = tokens("light");
-    const base = paint(substitute("var(--color-background-base)", map));
-    for (const name of ["html", "body", "root"] as const) {
-      const shown = paint(substitute(background(elements[name])!, map));
-      expect(shown.alpha, name).toBe(1);
-      shown.rgb.forEach((channel, k) => expect(channel, `${name} channel ${k}`).toBeCloseTo(base.rgb[k]!, 5));
+  it("keeps the text on it at WCAG AA, full and dim", () => {
+    const { panel } = phoneLayers(["is-phone"]);
+    const content = paint(resolve("var(--color-content)")).rgb;
+    const dimInk = Number(/--phone-dim-ink:\s*([\d.]+)%/.exec(phoneCss)![1]) / 100;
+    expect(contrast(content, panel), "full text").toBeGreaterThanOrEqual(7);
+    expect(contrast(over({ rgb: content, alpha: dimInk }, panel), panel), "dim ink").toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("leaves the light theme's base as it was", () => {
+    const { shown } = phoneLayers(["is-phone", "theme-light"]);
+    const lightBase = paint(resolve("hsl(var(--theme-hue) var(--theme-saturation) var(--background-lightness))"));
+    expect(lightBase.rgb[0]).toBeGreaterThan(240);
+    for (const [name, colour] of Object.entries(shown)) {
+      expect(colour.alpha, name).toBe(1);
+      colour.rgb.forEach((channel, k) => expect(channel, `${name} channel ${k}`).toBeCloseTo(lightBase.rgb[k]!, 5));
     }
-    // The shell keeps its utility class there, the base too (`App.tsx` data-app-shell).
-    expect(background(elements.shell)).toBeUndefined();
-    expect(appTsx).toMatch(/HAS_NATIVE_GLASS \? "bg-background-base\/40" : "bg-background-base"/);
   });
 });
