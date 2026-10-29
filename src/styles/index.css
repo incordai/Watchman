@@ -88,6 +88,11 @@
      one is chosen; the theme's own until then. Every accent-coloured thing in
      the app reads this, so it all follows the owner's choice. */
   --color-accent: var(--user-accent-color, #d97757);
+  /* Incord's logo: the accent with 15% white (#df8b70 for the default clay).
+     Claude's logo is the same #d97757 but thin rays, which read softer; our
+     solid petals in it read bright (the owner, 2026-10-29). Used by the
+     wordmark, the turbine marks and the app icon (icons/source/watchman.svg). */
+  --color-logo: color-mix(in srgb, var(--color-accent) 85%, white);
   /* Text that sits on the accent: readable on whichever accent is chosen. */
   --color-accent-foreground: var(--user-accent-foreground, var(--color-background-base));
   /* Watchman's green (added lines, success, live) is a muted matte sage
@@ -972,7 +977,7 @@ html.theme-light .watchman-sparkles {
   stroke-dasharray: 40 140;
   stroke-dashoffset: 40;
   animation: incord-cut-light 3s linear infinite;
-  filter: drop-shadow(0 0 6px #d97757);
+  filter: drop-shadow(0 0 6px var(--color-logo));
 }
 
 @keyframes incord-cut-light {
@@ -1792,8 +1797,7 @@ html.is-resizing * {
   /* Liquid glass buttons (the owner's Liquid-Glass-minibar-and-butuns.md,
      2026-10-29), scaled from its 150px panel to a 32px button: the theme's
      faint tint, a crisp edge highlight (white on dark, black on light), a
-     soft inner shade and drop, and a blurred highlight strip along the top
-     (`::before`). And the owner's choice: a light that runs around the edge
+     soft inner shade and drop. And the owner's choice: a light that runs around the edge
      on hover (`.edge-light`), in the accent, still under reduced motion.
      The minibar's pill wears the same (`minibar/ui/MiniBar.tsx`). */
   .btn,
@@ -1815,24 +1819,9 @@ html.is-resizing * {
       inset 6px -6px 10px 0 rgb(0 0 0 / 0.06),
       0 2px 6px rgb(0 0 0 / 0.08);
   }
-  .btn::before,
-  .btn-primary::before,
-  .primary-action::before {
-    content: "";
-    position: absolute;
-    top: 1px;
-    left: 18%;
-    right: 18%;
-    height: 2px;
-    border-radius: 1px;
-    background: color-mix(in srgb, var(--color-content) 22%, transparent);
-    mix-blend-mode: overlay;
-    filter: blur(1px);
-    pointer-events: none;
-  }
-  .btn-ghost::before {
-    content: none;
-  }
+  /* No top highlight strip (the file's `:before`): at button size it read as
+     a stray line across the top (the owner, 2026-10-29); the inset edge
+     highlight above carries the glass. */
   /* Ghost buttons stay flat: the glass above would otherwise outrank their `box-shadow: none`. */
   .btn-ghost,
   html.theme-light .btn-ghost {

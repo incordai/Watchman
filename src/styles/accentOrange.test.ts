@@ -23,17 +23,20 @@ describe("the app's orange", () => {
     const links = [...css.matchAll(/--link-color:\s*([^;]+);/g)].map((m) => m[1]!.trim());
     expect(links.length).toBeGreaterThan(0);
     expect(new Set(links)).toEqual(new Set([ORANGE]));
-    expect(css).toContain(`drop-shadow(0 0 6px ${ORANGE})`);
-    expect(read("src/shared/ui/IncordLogo.tsx")).toContain(`stroke="${ORANGE}"`);
+    // The logo's own tint (owner 2026-10-29: Claude's thin logo reads softer than our solid petals).
+    expect(css).toContain("--color-logo: color-mix(in srgb, var(--color-accent) 85%, white);");
+    expect(css).toContain("drop-shadow(0 0 6px var(--color-logo))");
+    expect(read("src/shared/ui/IncordLogo.tsx")).toContain('style={{ stroke: "var(--color-logo)" }}');
     expect(css).not.toMatch(/#ff7a1a|#fdba74|#c2410c|hsl\(24 94% 58%\)|hsl\(21 90% 40%\)/i);
     const mentions = [...css.matchAll(/--color-mention:\s*([^;]+);/g)].map((m) => m[1]!.trim());
     expect(new Set(mentions)).toEqual(new Set(["var(--color-accent)"]));
   });
 
   it("colours the turning logo whatever the text around it", () => {
-    expect(read("src/features/sessions/ui/TerminalSpinner.tsx")).toMatch(/<IncordMark className="[^"]*\btext-accent\b/);
-    expect(read("src/features/minibar/ui/MiniBar.tsx")).toMatch(/animate-spin text-accent/);
-    expect(read("src/app/shell/RailPageMenu.tsx")).toMatch(/<IncordWordmark className="[^"]*\btext-accent\b/);
+    expect(read("src/features/sessions/ui/TerminalSpinner.tsx")).toMatch(/<IncordMark className="[^"]*\btext-logo\b/);
+    expect(read("src/features/minibar/ui/MiniBar.tsx")).toMatch(/animate-spin text-logo/);
+    expect(read("src/app/shell/RailPageMenu.tsx")).toMatch(/<IncordWordmark className="[^"]*\btext-logo\b/);
+    expect(read("src/app/shell/CompactProjectRail.tsx")).toMatch(/<IncordMark className="size-6 text-logo group-hover\/logo:animate-spin/);
   });
 
   // The app's own icon (the owner, 2026-10-29: "even the app logo"): every

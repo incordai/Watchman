@@ -188,7 +188,7 @@ export function CompactProjectRail(p: CompactRailProps) {
       <div data-compact-rail-actions className="flex w-full shrink-0 flex-col items-center gap-1.5 py-1.5">
         {/* Incord's turbine, as at the top of the full rail (ProjectRail.tsx), spinning while hovered. */}
         <span className="group/logo grid size-8 place-items-center text-content" aria-label="Incord" role="img">
-          <IncordMark className="size-6 text-accent group-hover/logo:animate-spin group-hover/logo:[animation-duration:1.4s] motion-reduce:animate-none" />
+          <IncordMark className="size-6 text-logo group-hover/logo:animate-spin group-hover/logo:[animation-duration:1.4s] motion-reduce:animate-none" />
         </span>
         <CompactRailAction label="Expand projects" tooltip={false} icon={PanelLeft} onClick={p.onTogglePanel} />
         <CompactRailAction

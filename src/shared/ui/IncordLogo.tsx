@@ -54,7 +54,7 @@ export function IncordWordmark({ className = "" }: { className?: string }) {
           <path key={x} transform={`translate(${x},0)`} d={d} />
         ))}
       </g>
-      <g fill="none" stroke="#d97757" strokeWidth="3" strokeLinecap="butt">
+      <g fill="none" strokeWidth="3" strokeLinecap="butt" style={{ stroke: "var(--color-logo)" }}>
         {CUTS.map(([x1, y1, x2, y2], i) => (
           <line
             key={i}

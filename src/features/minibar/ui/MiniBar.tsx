@@ -204,7 +204,7 @@ export function MiniBar() {
         >
           {/* Always turning: slowly at rest, faster while agents or voice mode work. */}
           <IncordMark
-            className={`size-[22px] shrink-0 animate-spin text-accent motion-reduce:animate-none ${
+            className={`size-[22px] shrink-0 animate-spin text-logo motion-reduce:animate-none ${
               busy ? "[animation-duration:1.4s]" : "[animation-duration:6s]"
             }`}
           />

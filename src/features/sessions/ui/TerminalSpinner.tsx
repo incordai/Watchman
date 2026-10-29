@@ -19,7 +19,7 @@ export function TerminalSpinner({
 }) {
   return (
     <span aria-hidden data-working-mark className={className}>
-      <IncordMark className="inline-block size-[1.15em] text-accent align-[-0.15em] motion-safe:animate-[spin_1.4s_linear_infinite]" />
+      <IncordMark className="inline-block size-[1.15em] text-logo align-[-0.15em] motion-safe:animate-[spin_1.4s_linear_infinite]" />
     </span>
   );
 }
