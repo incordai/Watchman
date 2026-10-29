@@ -15,4 +15,10 @@ export const LAYER = {
   dialogPopover: 91,
   /** Toasts, which outrank whatever they interrupt. */
   toast: 100,
+  /**
+   * Hover tooltips, over everything: a tooltip names the thing under the
+   * pointer, which can sit in any of the layers above. On the popover layer
+   * it hid behind the model picker (the owner, 2026-10-29).
+   */
+  tooltip: 110,
 } as const;

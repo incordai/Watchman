@@ -37,6 +37,7 @@ import type { SessionListDropTarget } from "../../features/sessions/model/sessio
 import type { SessionSummary } from "../../features/sessions/data/sessionStore";
 import { HarnessIcon } from "../../features/sessions/ui/HarnessIcon";
 import { TerminalSpinner } from "../../features/sessions/ui/TerminalSpinner";
+import { LAYER } from "../../shared/lib/layers";
 import { Popover } from "../../shared/ui/Popover";
 import { SessionMemoryMark } from "../../features/sessions/ui/SessionMemoryMark";
 
@@ -357,6 +358,7 @@ function OrchestrationTooltip({ orchestration, id, anchor, done }: { orchestrati
       anchor={anchor}
       side="right"
       align="end"
+      layer={LAYER.tooltip}
       width={248}
       maxHeight={320}
       role="tooltip"

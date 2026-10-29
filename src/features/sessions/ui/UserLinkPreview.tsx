@@ -18,6 +18,7 @@ import {
   GitPullRequestDraft,
   type IconComponent,
 } from "../../../shared/ui/icons";
+import { LAYER } from "../../../shared/lib/layers";
 import { Popover } from "../../../shared/ui/Popover";
 import {
   formatRelativeTime,
@@ -288,6 +289,7 @@ function GithubWorkItemPreview({
           anchor={anchor}
           side="top"
           align="start"
+          layer={LAYER.tooltip}
           gap={6}
           width={360}
           constrainHeight={false}

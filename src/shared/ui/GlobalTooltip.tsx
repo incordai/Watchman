@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { LAYER } from "../lib/layers";
 import { Popover } from "./Popover";
 
 /*
@@ -89,7 +90,13 @@ export function GlobalTooltip() {
   }, []);
   if (!tip || !tip.el.isConnected) return null;
   return (
-    <Popover anchor={tip.el} side="top" align="center" className="pointer-events-none w-max max-w-[320px] px-2.5 py-1.5">
+    <Popover
+      anchor={tip.el}
+      side="top"
+      align="center"
+      layer={LAYER.tooltip}
+      className="pointer-events-none w-max max-w-[320px] px-2.5 py-1.5"
+    >
       <div role="tooltip" className="whitespace-pre-line text-[12px] leading-4 text-content">
         {tip.text}
       </div>

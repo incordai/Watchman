@@ -2,6 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { LAYER } from "../lib/layers";
 import { GlobalTooltip, SHOW_AFTER_MS, takeTitle, tooltipTarget } from "./GlobalTooltip";
 
 let container: HTMLDivElement;
@@ -48,6 +49,23 @@ describe("the global tooltip", () => {
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
     expect(document.querySelector('[role="tooltip"]')).toBeNull();
+  });
+
+  // The owner, 2026-10-29: the tooltip went behind the model picker (a
+  // submenu-layer popover); it must outrank menus, dialogs and toasts alike.
+  it("draws over every other floating layer: menus, pickers, dialogs and toasts", () => {
+    act(() => root.render(createElement(GlobalTooltip)));
+    const b = button("Claude Code");
+    act(() => {
+      b.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+      vi.advanceTimersByTime(0);
+    });
+    const tip = document.querySelector<HTMLElement>('[role="tooltip"]');
+    let layer: HTMLElement | null = tip;
+    while (layer && !layer.style.zIndex) layer = layer.parentElement;
+    expect(Number(layer?.style.zIndex)).toBe(LAYER.tooltip);
+    const others = Object.entries(LAYER).filter(([name]) => name !== "tooltip");
+    for (const [, value] of others) expect(LAYER.tooltip).toBeGreaterThan(value);
   });
 
   it("shows at once on keyboard focus", () => {

@@ -6,6 +6,7 @@ import {
   type ReactNode,
 } from "react";
 import { formatInteger } from "../../shared/lib/numbers";
+import { LAYER } from "../../shared/lib/layers";
 import { Popover } from "../../shared/ui/Popover";
 
 type Tip = {
@@ -104,6 +105,7 @@ export function useRailTooltip(): {
       anchor={tip.el}
       side="right"
       align="center"
+      layer={LAYER.tooltip}
       gap={8}
       constrainHeight={false}
       role="tooltip"
