@@ -24,6 +24,17 @@ describe("the liquid glass of popups and notifications", () => {
     expect(css).toMatch(/@supports not \(\(backdrop-filter: blur\(1px\)\)[^{]*\{\s*\.liquid-glass,\s*\.liquid-glass-edge\s*\{\s*background: color-mix\(in srgb, var\(--color-background-base\) 96%/);
   });
 
+  // The owner, 2026-10-29: buttons everywhere and the minibar, with a light running the edge.
+  it("gives buttons the glass edge and a light that runs around it on hover, still under reduced motion", () => {
+    expect(css).toMatch(/@property --edge-angle\s*\{[^}]*syntax: "<angle>"/);
+    expect(css).toMatch(/@keyframes edge-run\s*\{\s*to\s*\{\s*--edge-angle: 360deg;/);
+    expect(css).toMatch(/\.edge-light:hover::after\s*\{\s*opacity: 1;\s*animation: edge-run/);
+    expect(css).toMatch(/prefers-reduced-motion: reduce\)\s*\{\s*\.btn::after,[^}]*\.edge-light::after\s*\{\s*animation: none !important;/);
+    expect(css).toMatch(/html\.theme-light \.btn,[^{]*\{\s*--glass-edge: rgb\(0 0 0 \/ 0\.22\)/);
+    expect(css).toMatch(/\.btn-ghost,\s*html\.theme-light \.btn-ghost\s*\{\s*box-shadow: none;/);
+    expect(read("src/features/minibar/ui/MiniBar.tsx")).toMatch(/className="liquid-glass edge-light /);
+  });
+
   it.each([
     "src/features/notifications/ui/DecisionCard.tsx",
     "src/features/notifications/ui/IncordCardToasts.tsx",

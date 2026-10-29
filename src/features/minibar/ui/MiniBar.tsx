@@ -182,7 +182,7 @@ export function MiniBar() {
       )}
       <div
         style={{ width: PILL_PX }}
-        className="flex h-11 shrink-0 items-center gap-1 rounded-xl border border-stroke bg-background-base/80 pr-2 text-content shadow-lg"
+        className="liquid-glass edge-light flex h-11 shrink-0 items-center gap-1 rounded-2xl pr-2 text-content"
       >
         {buttons.grip ? (
           <div
