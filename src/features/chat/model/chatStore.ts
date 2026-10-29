@@ -1,4 +1,5 @@
 import { CHAT_ID_PREFIX } from "./chatMemory";
+import type { ChatFile } from "./chatFiles";
 import type { ChatUsage } from "./chatUsage";
 
 /*
@@ -27,6 +28,8 @@ export type ChatMessage = {
   saved?: boolean;
   /** On a user message: what the reply to it used, step by step (chatUsage.ts). */
   usage?: ChatUsage;
+  /** On a user message: the files added to it, text files with their text (chatFiles.ts). */
+  files?: ChatFile[];
 };
 
 export type ChatThread = {

@@ -28,7 +28,7 @@ import {
   turnMetricsFromResult,
   turnStatusFromResult,
 } from "./claudeProtocol";
-import type { TurnIntent } from "../../../../features/sessions/model/session";
+import type { Attachment, TurnIntent } from "../../../../features/sessions/model/session";
 import type { HarnessEvent } from "../../core/types";
 import { mergeStream } from "../../core/streamText";
 
@@ -163,6 +163,8 @@ export async function runClaudeTextPrompt(input: {
   /** Text only: no built-in tools (Watchman's own titles and git helpers). */
   noTools?: boolean;
   prompt: string;
+  /** Images sent with the prompt (Chat: `chat/model/chatFiles.ts`). */
+  attachments?: Attachment[];
   timeoutMs?: number;
   signal?: AbortSignal;
   onEvent?: (event: HarnessEvent) => void;
@@ -184,6 +186,7 @@ async function promptOnLive(input: {
   research?: boolean;
   noTools?: boolean;
   prompt: string;
+  attachments?: Attachment[];
   timeoutMs?: number;
   signal?: AbortSignal;
   onEvent?: (event: HarnessEvent) => void;
@@ -234,6 +237,7 @@ async function promptOnLive(input: {
       JSON.stringify(
         buildClaudeUserMessage({
           text: input.prompt,
+          attachments: input.attachments,
           effort: settings.promptEffort,
         }),
       ),

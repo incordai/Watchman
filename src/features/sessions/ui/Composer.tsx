@@ -235,6 +235,8 @@ type Props = {
    * composer. Given `close` so a choice can dismiss the menu.
    */
   plusMenu?: (close: () => void) => ReactNode;
+  /** The +'s name, when a page's own menu does more than the default says. */
+  plusLabel?: string;
   /** Shown beside the +: what the + menu has chosen for this box. */
   plusChip?: ReactNode;
   context?: ContextUsage;
@@ -538,6 +540,7 @@ export function Composer({
   hideBranchPicker = false,
   hideTopBar = false,
   plusMenu,
+  plusLabel,
   plusChip,
   context,
   cache = null,
@@ -1921,6 +1924,28 @@ export function Composer({
     });
   };
 
+  // The + menu's Upload file: in the default menu, and under a page's own (`plusMenu`).
+  const uploadRow = worksHere("composer:upload-file") ? (
+    <button
+      type="button"
+      disabled={!attachmentsSupported}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={() => {
+        setPlusOpen(false);
+        attachFromPicker();
+      }}
+      className="flex w-full items-start gap-2.5 rounded-lg px-2 py-2 text-left text-content hover:bg-content/10 disabled:cursor-not-allowed disabled:opacity-40"
+    >
+      <FilePlus className="mt-0.5 size-4 shrink-0" />
+      <span className="min-w-0">
+        <span className="block text-[13px]">Upload file</span>
+        <span className="block truncate whitespace-nowrap text-[11px] leading-4 text-content/45">
+          {attachmentsSupported ? "Attach files or images" : `${HARNESS_TITLE[harness]} does not support attachments`}
+        </span>
+      </span>
+    </button>
+  ) : null;
+
   return (
     <div
       data-composer
@@ -2278,7 +2303,7 @@ export function Composer({
               className={compact && !plusMenu ? "hidden" : "relative shrink-0"}
             >
               <ToolButton
-                label={plusMenu ? "Choose who to talk to" : "Add files or choose a mode"}
+                label={plusLabel ?? (plusMenu ? "Choose who to talk to" : "Add files or choose a mode")}
                 active={plusOpen}
                 onClick={() => setPlusOpen((open) => !open)}
               >
@@ -2297,6 +2322,8 @@ export function Composer({
                   className="p-1.5"
                 >
                   {plusMenu(() => setPlusOpen(false))}
+                  {/* The chat's own menu keeps the upload a session's has (the owner, 2026-10-28). */}
+                  {uploadRow}
                 </Popover>
               ) : plusOpen ? (
                 <Popover
@@ -2311,28 +2338,7 @@ export function Composer({
                   <p className="px-2 pb-1 pt-0.5 text-[10px] font-medium uppercase tracking-wide text-content/40">
                     Add to message
                   </p>
-                  {worksHere("composer:upload-file") ? (
-                    <button
-                      type="button"
-                      disabled={!attachmentsSupported}
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => {
-                        setPlusOpen(false);
-                        attachFromPicker();
-                      }}
-                      className="flex w-full items-start gap-2.5 rounded-lg px-2 py-2 text-left text-content hover:bg-content/10 disabled:cursor-not-allowed disabled:opacity-40"
-                    >
-                      <FilePlus className="mt-0.5 size-4 shrink-0" />
-                      <span className="min-w-0">
-                        <span className="block text-[13px]">Upload file</span>
-                        <span className="block truncate whitespace-nowrap text-[11px] leading-4 text-content/45">
-                          {attachmentsSupported
-                            ? "Attach files or images"
-                            : `${HARNESS_TITLE[harness]} does not support attachments`}
-                        </span>
-                      </span>
-                    </button>
-                  ) : null}
+                  {uploadRow}
                   <button
                     type="button"
                     aria-pressed={planActive}

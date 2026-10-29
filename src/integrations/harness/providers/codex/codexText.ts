@@ -16,7 +16,7 @@ import {
 } from "./codexProtocol";
 import type { HarnessEvent } from "../../core/types";
 import { JsonRpcClient, type JsonRpcId } from "../../core/jsonRpc";
-import type { TurnIntent } from "../../../../features/sessions/model/session";
+import type { Attachment, TurnIntent } from "../../../../features/sessions/model/session";
 
 import { mergeStream, streamTextDelta } from "../../core/streamText";
 
@@ -115,6 +115,8 @@ export async function runCodexTextPrompt(input: {
   intent?: TurnIntent;
   research?: boolean;
   prompt: string;
+  /** Images sent with the prompt (Chat: `chat/model/chatFiles.ts`). */
+  attachments?: Attachment[];
   timeoutMs?: number;
   signal?: AbortSignal;
   onEvent?: (event: HarnessEvent) => void;
@@ -140,6 +142,7 @@ async function promptOnLive(input: {
   intent?: TurnIntent;
   research?: boolean;
   prompt: string;
+  attachments?: Attachment[];
   timeoutMs?: number;
   signal?: AbortSignal;
   onEvent?: (event: HarnessEvent) => void;
@@ -177,6 +180,7 @@ async function promptOnLive(input: {
         threadId: session.threadId,
         runtimeMode: TEXT_RUNTIME_MODE,
         prompt: input.prompt,
+        attachments: input.attachments,
         model: session.model || undefined,
         effort: session.effort,
         serviceTier: session.serviceTier,

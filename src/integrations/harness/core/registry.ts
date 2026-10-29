@@ -1,4 +1,5 @@
 import type {
+  Attachment,
   Block,
   HarnessId,
   TaskListMeta,
@@ -50,6 +51,11 @@ export type TextPromptInput = {
    * read only `prompt` ignore it.
    */
   messages?: readonly { role: "user" | "assistant"; content: string }[];
+  /**
+   * Images sent with the prompt, for a provider that can see them (Claude,
+   * Codex: `chat/model/chatFiles.ts`). Providers that read only `prompt` ignore it.
+   */
+  attachments?: Attachment[];
   timeoutMs?: number;
   signal?: AbortSignal;
   onEvent?: (event: HarnessEvent) => void;

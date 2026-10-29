@@ -12,7 +12,9 @@ import {
 } from "../../../integrations/harness/core/registry";
 import type { HarnessEvent } from "../../../integrations/harness/core/types";
 import { findModel, nativeModelId, preferredModelId } from "../../sessions/model/models";
-import { DEFAULT_RUNTIME_MODE, HARNESS_TITLE, type Block, type HarnessId } from "../../sessions/model/session";
+import { DEFAULT_RUNTIME_MODE, HARNESS_TITLE, type Attachment, type Block, type HarnessId } from "../../sessions/model/session";
+import { readTextFile } from "../../../platform/tauri/fs";
+import { modelText, readChatFiles } from "../model/chatFiles";
 import { AgentTranscript } from "../../sessions/ui/AgentTranscript";
 import { Composer } from "../../sessions/ui/Composer";
 import { ConfirmDialog, type PendingConfirm } from "../../team/ui/parts";
@@ -287,12 +289,15 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
     () =>
       (activeChat?.messages ?? []).map((m): Block => {
         if (m.id === live?.id) return { id: m.id, role: m.role, text: live.text, streaming: true };
+        // Its files show as a session's attachments do; their text is for the model.
+        const attachments = m.files?.length ? m.files.map(({ text: _text, ...file }) => file) : undefined;
         // A message whose reply is done carries what the reply used: the turn's footer shows it.
         if (m.usage) {
           return {
             id: m.id,
             role: m.role,
             text: m.text,
+            attachments,
             startedAt: m.usage.startedAt,
             durationMs: m.usage.durationMs,
             turnMetrics: usageTotal(m.usage),
@@ -300,7 +305,7 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
             turnSavings: m.usage.saved,
           };
         }
-        return { id: m.id, role: m.role, text: m.text };
+        return { id: m.id, role: m.role, text: m.text, attachments };
       }),
     [activeChat, live],
   );
@@ -348,9 +353,9 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
     }
   };
 
-  const send = (raw: string): boolean => {
+  const send = (raw: string, attached: readonly Attachment[] = []): boolean => {
     const text = raw.trim();
-    if (!text || busy) return false;
+    if ((!text && !attached.length) || busy) return false;
     if (!canRunHarnessTextPrompt(harness)) {
       reportError(
         errorKey("reply"),
@@ -362,7 +367,7 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
 
     let chat = activeChat;
     if (!chat) {
-      const [next, created] = startChat(store.load(), text, Date.now(), scope.idPrefix);
+      const [next, created] = startChat(store.load(), text || attached[0]!.name, Date.now(), scope.idPrefix);
       reportStorage(store.save(next));
       chat = created;
       setActiveChatId(created.id);
@@ -408,6 +413,35 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
       );
 
     void (async () => {
+      // The files from the +: text read once and kept with the message, so
+      // later turns see it too; images go with this turn only (`model/chatFiles.ts`).
+      const read = attached.length
+        ? await readChatFiles(attached, harness, HARNESS_TITLE[harness], readTextFile)
+        : { files: [], images: [], refused: [] };
+      if (read.refused.length) {
+        reportError(
+          errorKey("files"),
+          read.refused.length === 1 ? "A file wasn't sent with your message" : "Some files weren't sent with your message",
+          read.refused.map((r) => `${r.name}: ${r.why}`).join("\n"),
+        );
+      } else {
+        clearError(errorKey("files"));
+      }
+      if (read.files.length) {
+        reportStorage(
+          commit((s) =>
+            updateChat(s, chatId, (c) => ({
+              ...c,
+              messages: c.messages.map((m) => (m.id === user.id ? { ...m, files: read.files } : m)),
+            })),
+          ),
+        );
+      }
+      // What the model reads as this message: its words and its files.
+      const asked = modelText({ text, files: read.files });
+      // A message of files alone is recalled by their names.
+      const recallQuery = text || read.files.map((f) => f.name).join(", ");
+
       // This chat's memory topic, and what past chats remember by topic, if
       // the engine answers quickly; otherwise answer with the topic alone.
       const topic = await sessionTopicId(chatId);
@@ -421,8 +455,8 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
         try {
           const hits =
             scope.recall.length === 1
-              ? await recallChatMemory(text, recallTimer.signal, scope.recall[0])
-              : await recallAcross(text, scope.recall, recallTimer.signal);
+              ? await recallChatMemory(recallQuery, recallTimer.signal, scope.recall[0])
+              : await recallAcross(recallQuery, scope.recall, recallTimer.signal);
           memory = (await chatTopicMemory(hits, chatId)).lines;
           clearError(errorKey("recall"));
         } catch {
@@ -441,6 +475,7 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
       let researchUsage: ResearchUsage | undefined;
       let answerMetrics: TurnMetrics | undefined;
       try {
+        if (!asked.trim()) throw new Error("None of the files could be read, and the message had no words.");
         // The first reply after a start or 10 idle minutes loads the model first.
         if (local && (await localModelLoaded()) === false) {
           notify("model-start", "Starting Incord Mini on this PC", "This first reply takes about 20 seconds longer.");
@@ -465,7 +500,7 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
             const found = await research({
               harness,
               pickedModel: model,
-              question: text,
+              question: text || asked,
               context: recentHistory(history, RESEARCH_CONTEXT_CHARS)
                 .map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.text.trim()}`)
                 .join("\n"),
@@ -493,7 +528,7 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
         // One call of the picked model, its use recorded as one step. `holdSearch`:
         // the reply may be a search request (webTool.ts), not shown while it may be.
         // The local model is sent the chat as plain turns instead of a built prompt.
-        const plainTurns = local ? plainChatTurns(history, text, undefined, memory) : undefined;
+        const plainTurns = local ? plainChatTurns(history, asked, undefined, memory) : undefined;
         const ask = async (prompt: string, holdSearch: boolean): Promise<string> => {
           const meter = new MetricsMeter();
           streamed = "";
@@ -507,6 +542,7 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
               research: tools.agentTools,
               prompt,
               messages: plainTurns,
+              attachments: read.images.length ? read.images : undefined,
               timeoutMs: REPLY_TIMEOUT_MS,
               signal: controller.signal,
               onEvent: (event: HarnessEvent) => {
@@ -527,7 +563,7 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
         const who = profileBlock(await loadProfile().catch(() => profileSnapshot()));
         const prompt = {
           history,
-          message: text,
+          message: asked,
           memory,
           topic,
           who,
@@ -587,7 +623,7 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
           const cleaned = {
             ...latest,
             messages: latest.messages
-              .filter((m) => m.role === "user" || m.text.trim())
+              .filter((m) => m.text.trim() || (m.role === "user" && m.files?.length))
               .map((m) => (m.id === user.id && parts.length ? { ...m, usage } : m)),
           };
           reportStorage(commit((s) => updateChat(s, chatId, () => cleaned)));
@@ -866,8 +902,10 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
             onModelChange={pickModel}
             onModelSettingsChange={(settings) => reportStorage(commit((s) => ({ ...s, modelSettings: settings })))}
             onRuntimeModeChange={() => undefined}
-            onSubmit={(text) => send(text)}
-            plusMenu={scope.chatWindow ? plusMenu : undefined}
+            onSubmit={(text, files) => send(text, files)}
+            // Every chat's + adds files; the Chat window's also picks who to talk to.
+            plusMenu={scope.chatWindow ? plusMenu : () => null}
+            plusLabel={scope.chatWindow ? "Add files or choose who to talk to" : "Add files"}
             plusChip={scope.chatWindow ? plusChip : undefined}
           />
         </div>

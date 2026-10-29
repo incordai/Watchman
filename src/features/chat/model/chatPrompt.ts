@@ -1,3 +1,4 @@
+import { modelText } from "./chatFiles";
 import type { ChatMessage } from "./chatStore";
 
 /*
@@ -43,8 +44,8 @@ export function recentHistory(messages: ChatMessage[], budget = HISTORY_CHARS): 
   let used = 0;
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i]!;
-    if (!m.text.trim()) continue;
-    used += m.text.length + 16;
+    if (!m.text.trim() && !m.files?.length) continue;
+    used += modelText(m).length + 16;
     if (used > budget && kept.length) break;
     kept.unshift(m);
   }
@@ -75,7 +76,7 @@ export function plainChatTurns(
   const turns = recentHistory(history, budget)
     .map((m) => ({
       role: m.role,
-      content: (m.role === "assistant" ? m.text.replace(STOPPED_MARK, "") : m.text).trim(),
+      content: (m.role === "assistant" ? m.text.replace(STOPPED_MARK, "") : modelText(m)).trim(),
     }))
     .filter((t) => t.content);
   while (turns[0]?.role === "assistant") turns.shift();
@@ -141,7 +142,7 @@ export function buildChatPrompt(opts: {
   if (history.length) {
     parts.push(
       "The conversation so far:\n" +
-        history.map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.text.trim()}`).join("\n\n"),
+        history.map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${modelText(m).trim()}`).join("\n\n"),
     );
   }
   if (opts.findings?.trim()) {

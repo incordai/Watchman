@@ -137,7 +137,7 @@ describe("the chat page in its window", () => {
     seedChats();
     act(() => root.render(createElement(ChatView, { besideRail: true, onClose: () => {} })));
     await settle();
-    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Choose who to talk to"]')!.click());
+    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Add files or choose who to talk to"]')!.click());
     await settle();
     const team = [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
       b.textContent?.startsWith("TeamYour teammates"),
