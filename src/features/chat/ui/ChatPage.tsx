@@ -1,6 +1,6 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { START_TABS, closeTab, showInTabs, withNewTab, type ChatTab } from "../model/chatTabs";
+import { START_TABS, closeTab, openBeside, showInTabs, withNewTab, type ChatTab } from "../model/chatTabs";
 import { ChatTabs } from "./ChatTabs";
 import { ChatTopBarActions, ChatTopBarSlot } from "./chatTopBar";
 import { isHarnessAvailable } from "../../../integrations/harness/core/availability";
@@ -51,7 +51,7 @@ import { WEB_TOOL_RULES, mayBeSearchRequest, runSearches, searchRequests } from 
 import type { TurnMetrics, TurnMetricsPart } from "../../sessions/model/session";
 import type { ResearchUsage } from "../model/research";
 import { CHAT_WINDOW_SCOPE, type ChatScope } from "../model/chatScope";
-import { mergeChat, usePushChat, useReceiveChats } from "../model/chatStream";
+import { mergeChat, pushChatChange, pushChatDeleted, usePushChat, useReceiveChats } from "../model/chatStream";
 import {
   addWorkspace,
   CHAT_HARNESSES,
@@ -75,7 +75,8 @@ import { ProfileCard } from "../../profile/ui/ProfileForm";
 import { useUserProfile } from "../../profile/ui/ProfilePage";
 import { clearError, reasonText, reportError, reportInfo } from "../../notifications/model/errorNotices";
 import { acknowledgeSend, readReplyAloud } from "../../voice/model/readAloud";
-import type { ChatTarget } from "../model/chatTarget";
+import { tabTarget, targetTab, type ChatTarget } from "../model/chatTarget";
+import { projectLabel } from "../../automations/ui/builtin/ProxyEditor";
 import { ChatSidebar, type SidebarChat } from "./ChatSidebar";
 import { ChatTargetChip, ChatTargetMenu } from "./ChatTarget";
 import { usePhoneSplit } from "../../../app/mobile/phoneSplit";
@@ -120,7 +121,10 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
   // The open conversations as tabs in the top bar (`model/chatTabs.ts`), kept
   // in step with the one shown: opening a chat from the list, or sending the
   // new chat's first message, puts it in a tab.
-  const [tabs, setTabs] = useState<ChatTab[]>(() => [...START_TABS]);
+  // The proxy or the team, when talked to, has a tab of its own (`model/chatTarget.ts`).
+  const [tabs, setTabs] = useState<ChatTab[]>(() =>
+    scope.chatWindow && rememberedTarget ? [...START_TABS, targetTab(rememberedTarget)] : [...START_TABS],
+  );
   const shownBefore = useRef<ChatTab>(null);
   useEffect(() => {
     setTabs((current) => showInTabs(current, shownBefore.current, activeChatId));
@@ -141,9 +145,18 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
   const [live, setLive] = useState<{ id: string; text: string } | null>(null);
   const abort = useRef<AbortController | null>(null);
   const [target, setTargetState] = useState<ChatTarget>(rememberedTarget);
-  const setTarget = (next: ChatTarget) => {
+  /** Shows `next` (null: the chat), leaving the tabs as they are. */
+  const showTarget = (next: ChatTarget) => {
     rememberedTarget = next;
     setTargetState(next);
+  };
+  // The tab shown: the proxy's or the team's while one is talked to, else the chat's.
+  const talking = scope.chatWindow ? target : null;
+  const shownTab: ChatTab = talking ? targetTab(talking) : activeChatId;
+  /** Chosen from the + menu: the proxy or the team opens in its own tab beside the one shown. */
+  const setTarget = (next: ChatTarget) => {
+    if (next) setTabs((current) => openBeside(current, shownTab, targetTab(next)));
+    showTarget(next);
   };
   // Research mode: small models of the chat's provider search the web first.
   const [researchOn, setResearchOn] = useState(false);
@@ -166,7 +179,7 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
   );
   const plusChip = (
     <>
-      <ChatTargetChip target={target} onClear={() => setTarget(null)} />
+      <ChatTargetChip target={target} onClear={() => (talking ? closeChatTab(targetTab(talking)) : showTarget(null))} />
       <ResearchChip on={researchOn} onClear={() => setResearchOn(false)} />
     </>
   );
@@ -237,8 +250,12 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
   const [runningChatId, setRunningChatId] = useState<string | null>(null);
   const runningChat = state.chats.find((c) => c.id === runningChatId) ?? null;
   usePushChat(scope.storeKey, runningChat, live, busy);
-  useReceiveChats(scope.storeKey, (incoming) => {
+  useReceiveChats(scope.storeKey, (incoming, deleted) => {
     if (busy && incoming.id === runningChatId) return;
+    if (deleted) {
+      forgetHere(incoming.id);
+      return;
+    }
     reportStorage(
       commit((s) =>
         upsertChat(
@@ -608,6 +625,27 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
     }
   };
 
+  // Other devices hear of a rename or delete by the chat stream (`model/chatStream.ts`).
+  const tellOtherDevices = (sent: Promise<void>) =>
+    sent.then(
+      () => clearError(errorKey("sync")),
+      (reason: unknown) => reportError(errorKey("sync"), "Your other devices didn't get this change", reasonText(reason)),
+    );
+
+  /** Chat `id` gone from this device: its list, its tab, and the page if it was shown. */
+  const forgetHere = (id: string) => {
+    reportStorage(commit((s) => removeChat(s, id)));
+    setMemoryChats((list) => list.filter((c) => c.id !== id));
+    setTabs((current) => closeTab(current, id, shownTab).tabs);
+    if (activeChatId === id) setActiveChatId(null);
+  };
+
+  const renameChat = (id: string, title: string) => {
+    reportStorage(commit((s) => updateChat(s, id, (c) => ({ ...c, title }))));
+    const renamed = store.load().chats.find((c) => c.id === id);
+    if (renamed) void tellOtherDevices(pushChatChange(scope.storeKey, renamed));
+  };
+
   const deleteChat = (id: string) => {
     const title = sidebarChats.find((c) => c.id === id)?.title ?? "this chat";
     setConfirm({
@@ -616,10 +654,8 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
       confirmLabel: "Delete chat",
       danger: true,
       run: () => {
-        reportStorage(commit((s) => removeChat(s, id)));
-        setMemoryChats((list) => list.filter((c) => c.id !== id));
-        setTabs((current) => closeTab(current, id, activeChatId).tabs);
-        if (activeChatId === id) setActiveChatId(null);
+        forgetHere(id);
+        void tellOtherDevices(pushChatDeleted(scope.storeKey, id));
         if (!scope.save) return;
         deleteMemoryChat(id, scope.save).then(
           () => clearError(errorKey("delete")),
@@ -640,8 +676,15 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
     });
   };
 
-  const titleOf = (id: string) => sidebarChats.find((c) => c.id === id)?.title ?? "";
+  const titleOf = (id: string) => {
+    const talk = tabTarget(id);
+    if (talk) return talk.kind === "team" ? "Team" : `Proxy · ${projectLabel(talk.project)}`;
+    return sidebarChats.find((c) => c.id === id)?.title ?? "";
+  };
   const showTab = (tab: ChatTab) => {
+    const talk = tabTarget(tab);
+    showTarget(talk);
+    if (talk) return;
     if (tab === null) {
       if (!busy) setActiveChatId(null);
     } else {
@@ -659,9 +702,17 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
     );
   };
 
+  const closeChatTab = (tab: ChatTab) => {
+    if (busy && tab === activeChatId) return;
+    const next = closeTab(tabs, tab, shownTab);
+    setTabs(next.tabs);
+    if (next.shown !== shownTab) showTab(next.shown);
+  };
+
   const newChatTab = () => {
     if (busy) return;
     setTabs(withNewTab);
+    showTarget(null);
     setActiveChatId(null);
   };
   // Search chats and New chat go to the top bar's icon row, after Notes
@@ -683,15 +734,10 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
         ? createPortal(
             <ChatTabs
               tabs={tabs}
-              shown={activeChatId}
+              shown={shownTab}
               titleOf={titleOf}
               onShow={showTab}
-              onClose={(tab) => {
-                if (busy && tab === activeChatId) return;
-                const next = closeTab(tabs, tab, activeChatId);
-                setTabs(next.tabs);
-                if (next.shown !== activeChatId) showTab(next.shown);
-              }}
+              onClose={closeChatTab}
             />,
             tabSlot,
           )
@@ -715,19 +761,16 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
         onRenameWorkspace={(id, name) => reportStorage(commit((s) => renameWorkspace(s, id, name)))}
         onRemoveWorkspace={removeWorkspaceConfirmed}
         onNewChat={() => {
-          if (!busy) {
-            setTabs(withNewTab);
-            setActiveChatId(null);
-          }
+          newChatTab();
           setProfileDismissed(false);
           split.showDetail();
         }}
         onOpenChat={(id) => {
           split.showDetail();
           setProfileDismissed(false);
-          void openChat(id);
+          showTab(id);
         }}
-        onRenameChat={(id, title) => reportStorage(commit((s) => updateChat(s, id, (c) => ({ ...c, title }))))}
+        onRenameChat={renameChat}
         onDeleteChat={deleteChat}
       />
 

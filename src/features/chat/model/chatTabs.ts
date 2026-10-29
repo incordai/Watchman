@@ -20,9 +20,19 @@ export function showInTabs(tabs: readonly ChatTab[], previous: ChatTab, next: Ch
   if (previous === null && next !== null && tabs.includes(null)) {
     return tabs.map((tab) => (tab === null ? next : tab));
   }
-  const at = tabs.indexOf(previous);
+  return openBeside(tabs, previous, next);
+}
+
+/**
+ * `tab` opened right of `from` (at the end when `from` is not open), or the
+ * tabs as they are when it already is. Never in place of the new chat: the
+ * proxy's and the team's tabs (`chatTarget.ts` targetTab) open this way.
+ */
+export function openBeside(tabs: readonly ChatTab[], from: ChatTab, tab: ChatTab): ChatTab[] {
+  if (tabs.includes(tab)) return [...tabs];
+  const at = tabs.indexOf(from);
   const copy = [...tabs];
-  copy.splice(at < 0 ? copy.length : at + 1, 0, next);
+  copy.splice(at < 0 ? copy.length : at + 1, 0, tab);
   return copy;
 }
 

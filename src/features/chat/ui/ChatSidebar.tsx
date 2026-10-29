@@ -14,8 +14,10 @@ import type { Workspace } from "../model/chatStore";
 
 export type SidebarChat = { id: string; title: string; updatedAt: number; inMemoryOnly?: boolean };
 
+// A row's Rename and Delete show on hover; a phone has no hover, so there they
+// always show, finger-sized (the owner, 2026-10-28: the phone had no remove).
 const ROW_ACTION =
-  "grid size-6 shrink-0 place-items-center rounded-md text-content/45 hover:bg-content/10 hover:text-content";
+  "grid size-6 shrink-0 place-items-center rounded-md text-content/45 hover:bg-content/10 hover:text-content [@media(hover:none)]:size-8 [@media(hover:none)]:opacity-100";
 
 /** An inline text field that commits on Enter or blur and cancels on Escape. */
 function InlineName({ value, onDone }: { value: string; onDone: (next: string | null) => void }) {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { proxyProjects } from "./chatTarget";
+import { proxyProjects, tabTarget, targetTab } from "./chatTarget";
 
 const config = (...projects: string[]) =>
   ({ briefs: projects.map((project) => ({ project })) }) as unknown as Parameters<typeof proxyProjects>[0];
@@ -14,5 +14,17 @@ describe("proxy chat targets", () => {
 
   it("skips a brief with no folder", () => {
     expect(proxyProjects(config("", "  ", "D:\\one"))).toEqual(["D:\\one"]);
+  });
+});
+
+describe("the proxy's and the team's tabs", () => {
+  it("each has a tab that reads back as who is talked to, and a chat's tab is not one", () => {
+    const proxy = { kind: "proxy" as const, project: "D:\\work\\news" };
+    expect(tabTarget(targetTab(proxy))).toEqual(proxy);
+    expect(tabTarget(targetTab({ kind: "team" }))).toEqual({ kind: "team" });
+    expect(targetTab(proxy)).not.toBe(targetTab({ kind: "proxy", project: "D:\\work\\other" }));
+    expect(tabTarget("wchat-1f2e3d")).toBeNull();
+    expect(tabTarget(null)).toBeNull();
+    expect(tabTarget("talk:proxy:")).toBeNull();
   });
 });

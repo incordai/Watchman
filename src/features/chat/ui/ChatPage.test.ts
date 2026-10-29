@@ -3,9 +3,18 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// The backend is not under test: every desktop call answers nothing.
+// The backend is not under test: every desktop call answers nothing. What the
+// page listens to is kept, so a test can deliver what another device pushed.
+const heard = vi.hoisted(() => new Map<string, (event: { payload: unknown }) => void>());
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => null) }));
-vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn(async (name: string, handler: (event: { payload: unknown }) => void) => {
+    heard.set(name, handler);
+    return () => {
+      if (heard.get(name) === handler) heard.delete(name);
+    };
+  }),
+}));
 vi.mock("../../../app/shell/WindowControls", () => ({ WindowControls: () => null }));
 // The composer listens to its window (drops, focus): a window whose every call
 // is a no-op, since there is no Tauri window here.
@@ -16,6 +25,45 @@ vi.mock("@tauri-apps/api/webview", () => ({ getCurrentWebview: noWindow }));
 
 const { ChatView } = await import("./ChatView");
 const { chatStore } = await import("../model/chatStore");
+const { CHAT_STREAM } = await import("../model/chatStream");
+const { invoke } = await import("@tauri-apps/api/core");
+
+const chat = (id: string, workspaceId: string, title: string, updatedAt: number) => ({
+  id,
+  workspaceId,
+  title,
+  createdAt: 1,
+  updatedAt,
+  messages: [],
+});
+
+/** Two chats in the shown workspace, "Latest plan" the newer, and one in another. */
+function seedChats() {
+  localStorage.setItem(
+    chatStore().key,
+    JSON.stringify({
+      workspaces: [
+        { id: "home", name: "Personal", createdAt: 1 },
+        { id: "work", name: "Work", createdAt: 1 },
+      ],
+      chats: [chat("old", "home", "Older plan", 10), chat("other", "work", "Other space", 99), chat("last", "home", "Latest plan", 50)],
+      activeWorkspaceId: "home",
+      harness: "claude",
+      model: "",
+      modelSettings: {},
+    }),
+  );
+  chatStore().reset();
+}
+
+const tabTitles = () => [...host.querySelectorAll('[data-chat-tab-slot] [role="tab"]')].map((t) => t.textContent);
+const shownTab = () => host.querySelector('[data-chat-tab-slot] [role="tab"][aria-selected="true"]')?.textContent;
+const listed = () => [...host.querySelectorAll('nav[aria-label="Chat history"] li')].map((li) => li.textContent);
+const pushes = () =>
+  vi
+    .mocked(invoke)
+    .mock.calls.filter(([command]) => command === "chat_stream_push")
+    .map(([, args]) => (args as { chat: Record<string, unknown> }).chat);
 
 let host: HTMLDivElement;
 let root: Root;
@@ -36,6 +84,7 @@ afterEach(() => {
   host.remove();
   localStorage.clear();
   chatStore().reset();
+  vi.mocked(invoke).mockClear();
   vi.unstubAllGlobals();
 });
 
@@ -75,34 +124,75 @@ describe("the chat page in its window", () => {
 
   // The owner, 2026-10-28: "by default open the last chat, not new chat".
   it("opens the most recent chat of the shown workspace by default", async () => {
-    const chat = (id: string, workspaceId: string, title: string, updatedAt: number) => ({
-      id,
-      workspaceId,
-      title,
-      createdAt: 1,
-      updatedAt,
-      messages: [],
-    });
-    localStorage.setItem(
-      chatStore().key,
-      JSON.stringify({
-        workspaces: [
-          { id: "home", name: "Personal", createdAt: 1 },
-          { id: "work", name: "Work", createdAt: 1 },
-        ],
-        chats: [chat("old", "home", "Older plan", 10), chat("other", "work", "Other space", 99), chat("last", "home", "Latest plan", 50)],
-        activeWorkspaceId: "home",
-        harness: "claude",
-        model: "",
-        modelSettings: {},
-      }),
-    );
-    chatStore().reset();
+    seedChats();
     act(() => root.render(createElement(ChatView, { besideRail: true, onClose: () => {} })));
     await settle();
-    const tabs = [...host.querySelectorAll('[data-chat-tab-slot] [role="tab"]')];
-    expect(tabs.map((t) => t.textContent)).toEqual(["Latest plan"]);
-    expect(tabs[0]?.getAttribute("aria-selected")).toBe("true");
+    expect(tabTitles()).toEqual(["Latest plan"]);
+    expect(shownTab()).toBe("Latest plan");
+  });
+
+  // The owner, 2026-10-28: the team and the proxy showed under "New chat";
+  // the bar should name who is talked to, like a chat's title.
+  it("talking to the team opens a Team tab beside the chat, and closing it goes back", async () => {
+    seedChats();
+    act(() => root.render(createElement(ChatView, { besideRail: true, onClose: () => {} })));
+    await settle();
+    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Choose who to talk to"]')!.click());
+    await settle();
+    const team = [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      b.textContent?.startsWith("TeamYour teammates"),
+    )!;
+    act(() => team.click());
+    await settle();
+    expect(tabTitles()).toEqual(["Latest plan", "Team"]);
+    expect(shownTab()).toBe("Team");
+    expect(host.querySelector('section[aria-label="Conversation with your team"]')).not.toBeNull();
+
+    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Close Team"]')!.click());
+    await settle();
+    expect(tabTitles()).toEqual(["Latest plan"]);
+    expect(shownTab()).toBe("Latest plan");
+    expect(host.querySelector('section[aria-label="Conversation with your team"]')).toBeNull();
+  });
+
+  // The owner, 2026-10-28: a chat removed or renamed on one device stayed on the other.
+  it("tells the other devices of a rename and a delete, by the chat stream", async () => {
+    seedChats();
+    act(() => root.render(createElement(ChatView, { besideRail: true, onClose: () => {} })));
+    await settle();
+    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Rename Older plan"]')!.click());
+    const field = host.querySelector<HTMLInputElement>('nav[aria-label="Chat history"] input')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "Trip plan");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    await settle();
+    expect(pushes()).toContainEqual(expect.objectContaining({ id: "old", title: "Trip plan", store: chatStore().key }));
+
+    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Delete Trip plan"]')!.click());
+    await settle();
+    const confirm = [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Delete chat")!;
+    act(() => confirm.click());
+    await settle();
+    expect(pushes()).toContainEqual(expect.objectContaining({ id: "old", deleted: true, store: chatStore().key }));
+    expect(listed()).not.toContain("Trip plan");
+  });
+
+  it("drops a chat another device deleted: from the list, its tab, and the page", async () => {
+    seedChats();
+    act(() => root.render(createElement(ChatView, { besideRail: true, onClose: () => {} })));
+    await settle();
+    expect(listed().join()).toContain("Latest plan");
+    act(() =>
+      heard.get(CHAT_STREAM)!({
+        payload: { origin: "page-elsewhere", chat: { id: "last", messages: [], deleted: true, store: chatStore().key } },
+      }),
+    );
+    await settle();
+    expect(listed().join()).not.toContain("Latest plan");
+    expect(tabTitles()).toEqual(["New chat"]);
+    expect(chatStore().load().chats.map((c) => c.id)).not.toContain("last");
   });
 
   it("opens a new chat tab from the bar's +", async () => {

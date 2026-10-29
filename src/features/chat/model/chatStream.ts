@@ -32,8 +32,11 @@ const CHAT_STREAM_EVERY_MS = 300;
 /** This page, so it skips what it pushed itself. */
 export const CHAT_ORIGIN = `page-${Math.random().toString(36).slice(2, 12)}`;
 
-/** A chat as pushed: which chat list it belongs to (`chatStore` key) rides along. */
-export type StreamedChat = { origin: string; store: string; chat: ChatThread };
+/**
+ * A chat as pushed: which chat list it belongs to (`chatStore` key) rides
+ * along, and `deleted` when it was deleted rather than changed.
+ */
+export type StreamedChat = { origin: string; store: string; chat: ChatThread; deleted: boolean };
 
 /**
  * `chat` as pushed: the reply streaming in (`live`) in its message, the newest
@@ -63,12 +66,29 @@ export function readStreamedChat(payload: unknown): StreamedChat | null {
     (m): m is ChatMessage =>
       !!m && typeof m === "object" && typeof (m as ChatMessage).id === "string" && typeof (m as ChatMessage).text === "string",
   );
-  const { store, ...thread } = chat;
+  const { store, deleted, ...thread } = chat;
   return {
     origin: value.origin,
     store: typeof store === "string" ? store : "",
     chat: { ...(thread as ChatThread), messages },
+    deleted: deleted === true,
   };
+}
+
+/*
+ * A change made here outside a reply goes to every other page by the same
+ * stream (the owner, 2026-10-28: a chat removed or renamed on the phone stayed
+ * as it was on the desktop, and the other way round).
+ */
+
+/** `chat` as it now stands (renamed), its newest turns as a reply pushes them. */
+export function pushChatChange(store: string, chat: ChatThread): Promise<void> {
+  return invoke("chat_stream_push", { chat: { ...streamableChat(chat, null), store }, origin: CHAT_ORIGIN });
+}
+
+/** Chat `id` was deleted: the id alone, marked `deleted`. */
+export function pushChatDeleted(store: string, id: string): Promise<void> {
+  return invoke("chat_stream_push", { chat: { id, messages: [], deleted: true, store }, origin: CHAT_ORIGIN });
 }
 
 /**
@@ -132,7 +152,7 @@ export function usePushChat(store: string, chat: ChatThread | null, live: { id: 
 }
 
 /** Every other page: hands each chat pushed for `store` by another page to `apply`. */
-export function useReceiveChats(store: string, apply: (chat: ChatThread) => void): void {
+export function useReceiveChats(store: string, apply: (chat: ChatThread, deleted: boolean) => void): void {
   const applyRef = useRef(apply);
   applyRef.current = apply;
   useEffect(() => {
@@ -140,7 +160,7 @@ export function useReceiveChats(store: string, apply: (chat: ChatThread) => void
     let unlisten: (() => void) | null = null;
     void listen(CHAT_STREAM, (event) => {
       const pushed = readStreamedChat(event.payload);
-      if (pushed && pushed.origin !== CHAT_ORIGIN && pushed.store === store) applyRef.current(pushed.chat);
+      if (pushed && pushed.origin !== CHAT_ORIGIN && pushed.store === store) applyRef.current(pushed.chat, pushed.deleted);
     }).then(
       (stop) => {
         if (stopped) stop();

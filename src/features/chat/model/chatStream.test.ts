@@ -43,6 +43,10 @@ describe("chat stream", () => {
     expect(read?.store).toBe("watchman.chat.v1");
     expect(read?.chat.messages.map((m) => m.id)).toEqual(["u1"]);
     expect("store" in (read?.chat ?? {})).toBe(false);
+    expect(read?.deleted).toBe(false);
+    const gone = readStreamedChat({ origin: "page-x", chat: { id: "wchat-1", messages: [], deleted: true, store: "s" } });
+    expect(gone?.deleted).toBe(true);
+    expect("deleted" in (gone?.chat ?? {})).toBe(false);
     expect(readStreamedChat({ origin: "page-x" })).toBeNull();
     expect(readStreamedChat(null)).toBeNull();
   });

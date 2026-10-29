@@ -8,6 +8,27 @@ import type { ProxyConfig } from "../../memory/model/proxy";
  */
 export type ChatTarget = { kind: "proxy"; project: string } | { kind: "team" } | null;
 
+/*
+ * The proxy and the team each open in a tab of their own in the chat page's
+ * top bar, titled for who is talked to (the owner, 2026-10-28: they showed as
+ * "New chat"). A tab is a chat id (`chatTabs.ts`); these keys hold a colon,
+ * which no chat id does (`chatMemory.ts` CHAT_ID_PREFIX, `chatStore.ts` newChatId).
+ */
+const TEAM_TAB = "talk:team";
+const PROXY_TAB = "talk:proxy:";
+
+/** The top-bar tab for talking to `target`. */
+export function targetTab(target: NonNullable<ChatTarget>): string {
+  return target.kind === "team" ? TEAM_TAB : `${PROXY_TAB}${target.project}`;
+}
+
+/** Who `tab` talks to, or null when it is a chat (or the new chat). */
+export function tabTarget(tab: string | null): ChatTarget {
+  if (tab === TEAM_TAB) return { kind: "team" };
+  if (tab?.startsWith(PROXY_TAB) && tab.length > PROXY_TAB.length) return { kind: "proxy", project: tab.slice(PROXY_TAB.length) };
+  return null;
+}
+
 /**
  * The projects the proxy can be talked to about: every one it has a brief
  * for, once each, in the engine's order. A brief without a folder is not a

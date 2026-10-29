@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { START_TABS, closeTab, showInTabs, withNewTab } from "./chatTabs";
+import { START_TABS, closeTab, openBeside, showInTabs, withNewTab } from "./chatTabs";
 
 describe("the chat page's tabs", () => {
   it("starts on the new chat, which becomes the chat its first message made", () => {
@@ -17,6 +17,12 @@ describe("the chat page's tabs", () => {
     expect(withNewTab(["a", null])).toEqual(["a", null]);
     // A chat opened from the new chat replaces it only when it is the chat it became.
     expect(showInTabs(["a", null], null, "b")).toEqual(["a", "b"]);
+  });
+
+  it("opens a tab beside the shown one without taking the new chat's place", () => {
+    expect(openBeside(["a", null], null, "talk:team")).toEqual(["a", null, "talk:team"]);
+    expect(openBeside(["a", "b"], "a", "talk:team")).toEqual(["a", "talk:team", "b"]);
+    expect(openBeside(["a", "talk:team"], "a", "talk:team")).toEqual(["a", "talk:team"]);
   });
 
   it("closes a tab and shows its neighbour, and leaves a new chat when none is left", () => {
