@@ -36,7 +36,8 @@ import {
 import { setPlayingGame, type PlayingGame } from "../arcade/arcadePlaying";
 import { openGameWindow } from "../../game-window/model/gameWindow";
 import { isWebClient } from "../../../platform/web/mode";
-import { ArrowLeft, ExternalLink, Play, RotateCcw, Settings } from "../../../shared/ui/icons";
+import { ArrowLeft, ExternalLink, RotateCcw, Settings } from "../../../shared/ui/icons";
+import { PlayGhost } from "./PlayGhost";
 import { Popover } from "../../../shared/ui/Popover";
 import { CodePuzzle } from "./CodePuzzle";
 
@@ -1001,8 +1002,9 @@ export function TerminalGridBackground({ sessionId, detached, onGameShown }: Pro
                 : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100"
             }`}
           >
-            {/* Just a glass play button (the owner, 2026-10-28): no pet and no
-                text on the pane; the name is for screen readers and the tooltip. */}
+            {/* The play button is a see-through pixel ghost (the owner,
+                2026-10-28): no round button, no text on the pane; the name is
+                for screen readers and the tooltip. */}
             <button
               type="button"
               tabIndex={-1}
@@ -1011,9 +1013,9 @@ export function TerminalGridBackground({ sessionId, detached, onGameShown }: Pro
               onMouseDown={(event) => event.preventDefault()}
               onClick={takeControl}
               style={aim ? { left: aim.x, top: aim.y } : { left: "50%", top: "50%" }}
-              className="absolute grid size-14 -translate-x-1/2 -translate-y-1/2 cursor-pointer place-items-center rounded-full border border-white/25 bg-white/10 text-content/90 shadow-lg shadow-black/30 backdrop-blur-md transition-[left,top,transform] duration-100 ease-out hover:scale-105 hover:border-white/40 hover:bg-white/15 hover:text-content"
+              className="absolute block -translate-x-1/2 -translate-y-1/2 cursor-pointer transition-[left,top,transform] duration-100 ease-out hover:scale-110"
             >
-              <Play className="ml-0.5 size-6" strokeWidth={1.75} fill="currentColor" />
+              <PlayGhost />
             </button>
           </div>
           {SLIDES.length > 1 ? (

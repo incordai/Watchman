@@ -70,13 +70,26 @@ afterEach(() => {
 const playButton = () => host.querySelector<HTMLButtonElement>('button[aria-label^="Take a rest"]')!;
 
 describe("the break strip's play button", () => {
-  // The owner, 2026-10-28: just a glass play button on hover, no pet and no text.
-  it("is a play icon with no pet and no text, named for screen readers and its tooltip", () => {
+  // The owner, 2026-10-28: no pet and no text; and not a round button but a
+  // see-through ghost whose skirt flaps between two frames.
+  it("is a see-through ghost with no pet and no text, named for screen readers and its tooltip", () => {
     expect(playButton().getAttribute("aria-label")).toBe("Take a rest: play dodger");
     expect(playButton().getAttribute("title")).toBe("Play dodger");
     expect(playButton().querySelector("[data-kai-animation]")).toBeNull();
     expect(playButton().textContent?.trim()).toBe("");
-    expect(playButton().querySelector("svg")).not.toBeNull();
+    const ghost = playButton().querySelector("[data-play-ghost]");
+    expect(ghost).not.toBeNull();
+    expect(playButton().className).not.toMatch(/rounded-full|bg-white|border/);
+    // Glass, not a hard colour: a faint tint over a blur cut to the ghost's shape.
+    const body = ghost!.querySelector("g[fill-opacity]")!;
+    expect(Number(body.getAttribute("fill-opacity"))).toBeLessThan(0.3);
+    const frost = ghost!.querySelector<HTMLElement>("[data-play-ghost-frost]")!;
+    expect(frost.className).toContain("backdrop-blur");
+    expect(frost.style.clipPath).toMatch(/^path\("M/);
+    const [a, b] = [...ghost!.querySelectorAll("[data-skirt]")].map((frame) => frame.getAttribute("d"));
+    expect(a).toBeTruthy();
+    expect(b).toBeTruthy();
+    expect(a).not.toBe(b);
   });
 
   it("starts the game when pressed", () => {

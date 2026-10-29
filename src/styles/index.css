@@ -2516,6 +2516,82 @@ header[data-tauri-drag-region] button {
   }
 }
 
+/* The break strip's play ghost (features/terminal/ui/PlayGhost.tsx): a
+   half-beat bob, a two-frame skirt and eyes that glance aside. */
+.play-ghost {
+  animation: play-ghost-bob 500ms infinite;
+}
+
+.play-ghost-skirt-a {
+  animation: mascot-rest 500ms infinite;
+}
+
+.play-ghost-skirt-b {
+  animation: mascot-talk 500ms infinite;
+}
+
+.play-ghost-pupils {
+  animation: play-ghost-glance 3s infinite;
+}
+
+.play-ghost-shadow {
+  animation: play-ghost-shadow 500ms infinite;
+}
+
+@keyframes play-ghost-bob {
+  0%,
+  49.99% {
+    transform: translateY(0);
+  }
+  50%,
+  100% {
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes play-ghost-glance {
+  0%,
+  49.99% {
+    transform: translateX(0);
+  }
+  50%,
+  99.99% {
+    transform: translateX(1px);
+  }
+  100% {
+    transform: translateX(0);
+  }
+}
+
+@keyframes play-ghost-shadow {
+  0%,
+  49.99% {
+    opacity: 0.45;
+  }
+  50%,
+  100% {
+    opacity: 0.2;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .play-ghost,
+  .play-ghost-skirt-a,
+  .play-ghost-skirt-b,
+  .play-ghost-pupils,
+  .play-ghost-shadow {
+    animation: none;
+  }
+
+  .play-ghost-skirt-b {
+    opacity: 0;
+  }
+
+  .play-ghost-shadow {
+    opacity: 0.3;
+  }
+}
+
 /* Two-frame mascot loop — a hard swap plus a one-pixel hop, arcade style. */
 .mascot-active {
   animation: mascot-hop var(--mascot-beat, 460ms) infinite;
