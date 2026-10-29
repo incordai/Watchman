@@ -35,6 +35,8 @@ export function usePhoneSplit(startOpen = false) {
     showDetail,
     /** Brings the list out: the open item is gone (deleted, say). */
     showList: () => setOpen(true),
+    /** The list sits beside the detail (desktop, tablet), not in a phone's drawer. */
+    beside: !phone,
     /** For the list pane: a slide-in drawer on a phone, out of sight until opened; docked on a tablet. */
     listClass: phone ? (open ? "phone-list-drawer" : "hidden") : isTabletMode() ? "phone-list-docked" : "",
     /** The tap-outside-to-close layer behind the open list. */

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type Ref } from "react";
 import { MessageSquarePlus, Pencil, Search, Trash2 } from "../../../shared/ui/icons";
 import { groupByDay } from "../model/chatDays";
 
@@ -33,6 +33,7 @@ export function InlineName({ value, onDone }: { value: string; onDone: (next: st
  * (`ChatWorkspaces.tsx`).
  */
 export function ChatSidebar({
+  ref,
   className = "",
   chats,
   activeChatId,
@@ -41,6 +42,8 @@ export function ChatSidebar({
   onRenameChat,
   onDeleteChat,
 }: {
+  /** The panel, whose right edge the top bar lines its tabs up past (`useListEdge.ts`). */
+  ref?: Ref<HTMLElement>;
   /** Added to the panel's own classes: a phone's full-width list (`ChatPage.tsx`, `app/mobile/phoneSplit.tsx`). */
   className?: string;
   chats: SidebarChat[];
@@ -60,7 +63,7 @@ export function ChatSidebar({
   }, [chats, filter]);
 
   return (
-    <aside className={`flex w-64 shrink-0 flex-col border-r border-stroke ${className}`}>
+    <aside ref={ref} className={`flex w-64 shrink-0 flex-col border-r border-stroke ${className}`}>
       <div className="space-y-2 p-2">
         <button
           type="button"

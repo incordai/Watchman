@@ -54,7 +54,7 @@ export function ChatView({
         {besideRail ? null : (
           <OverlayNav onBack={onClose} onToggleSidebar={onToggleSidebar} />
         )}
-        <div ref={setTabSlot} data-chat-tab-slot className="flex min-w-0 flex-1 items-center" />
+        <div ref={setTabSlot} data-chat-tab-slot className="flex min-w-0 flex-1 items-center self-stretch" />
         <WorkspaceTitleActions {...actions} />
         {IS_MAC ? null : <WindowControls />}
       </div>

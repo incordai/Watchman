@@ -100,6 +100,42 @@ describe("the chat page in its window", () => {
     expect([...slot.querySelectorAll('[role="tab"]')].map((t) => t.textContent)).toEqual(["New chat"]);
   });
 
+  // The owner, 2026-10-28: the list's line runs up through the top bar, with
+  // "Personal ▾" over the list and the tabs past the line, over the chat. The
+  // test lays the page out (the list 256px wide from the page's left edge);
+  // the bar's slot starts at `slotLeft`, later on a Mac with a spacer before it.
+  it.each([
+    { slotLeft: 0, cap: "256px" },
+    { slotLeft: 16, cap: "240px" },
+  ])("starts the tabs past the list's line (slot at $slotLeft px)", async ({ slotLeft, cap }) => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const box = (left: number, width: number) => ({ left, right: left + width, width, top: 0, bottom: 40, height: 40 }) as DOMRect;
+    const measured = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.tagName === "ASIDE") return box(0, 256);
+      if (this.hasAttribute("data-chat-tab-slot")) return box(slotLeft, 900);
+      return box(0, 0);
+    });
+    try {
+      act(() => root.render(createElement(ChatView, { besideRail: true, onClose: () => {} })));
+      await settle();
+      const capCell = host.querySelector<HTMLElement>("[data-chat-tab-slot] [data-chat-list-cap]")!;
+      expect(capCell.style.width).toBe(cap);
+      expect(capCell.className).toContain("border-r");
+      expect(capCell.querySelector('button[aria-label^="Workspace: "]')).not.toBeNull();
+      const tabs = host.querySelector("[data-chat-tab-slot] [role=tablist]")!;
+      expect(capCell.contains(tabs)).toBe(false);
+      expect(capCell.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    } finally {
+      measured.mockRestore();
+    }
+  });
+
   // The owner, 2026-10-28: Search and + belong after Notes, in the session
   // window's own icon row, not beside the tabs.
   it("puts Search chats and New chat after Notes in the session window's icon row", async () => {

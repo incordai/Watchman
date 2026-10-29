@@ -81,6 +81,7 @@ import { tabTarget, targetTab, type ChatTarget } from "../model/chatTarget";
 import { projectLabel } from "../../automations/ui/builtin/ProxyEditor";
 import { ChatSidebar, type SidebarChat } from "./ChatSidebar";
 import { ChatWorkspaces } from "./ChatWorkspaces";
+import { useListEdge } from "./useListEdge";
 import { ChatTargetChip, ChatTargetMenu } from "./ChatTarget";
 import { usePhoneSplit } from "../../../app/mobile/phoneSplit";
 
@@ -130,7 +131,10 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
   );
   const shownBefore = useRef<ChatTab>(null);
   useEffect(() => {
-    setTabs((current) => showInTabs(current, shownBefore.current, activeChatId));
+    // Read before the update: React may run the updater later, after the line
+    // below has moved the ref on, and the new chat's tab would then stay.
+    const previous = shownBefore.current;
+    setTabs((current) => showInTabs(current, previous, activeChatId));
     shownBefore.current = activeChatId;
   }, [activeChatId]);
   const tabSlot = useContext(ChatTopBarSlot);
@@ -138,6 +142,9 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
   // A phone shows the conversation; the history slides in over it from the
   // top bar's menu button (`app/mobile/phoneSplit.tsx`).
   const split = usePhoneSplit();
+  // The list's line runs up through the top bar, the tabs past it (`useListEdge.ts`).
+  const [listEl, setListEl] = useState<HTMLElement | null>(null);
+  const listEdge = useListEdge(tabSlot, listEl, split.beside);
   const [memoryChats, setMemoryChats] = useState<MemoryChat[]>([]);
   const [busy, setBusy] = useState(false);
   // Every notice goes to a notification card, never into the chat window
@@ -770,23 +777,30 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
       {tabSlot
         ? createPortal(
             <>
-              {/* "Personal ▾", the Chat window's own, before its tabs (`ChatWorkspaces.tsx`). */}
-              {scope.chatWindow ? (
-                <ChatWorkspaces
-                  workspaces={state.workspaces}
-                  activeWorkspaceId={state.activeWorkspaceId}
-                  onSelect={(id) => {
-                    reportStorage(commit((s) => ({ ...s, activeWorkspaceId: id })));
-                    setActiveChatId(null);
-                  }}
-                  onAdd={(name) => {
-                    reportStorage(commit((s) => addWorkspace(s, name)));
-                    setActiveChatId(null);
-                  }}
-                  onRename={(id, name) => reportStorage(commit((s) => renameWorkspace(s, id, name)))}
-                  onRemove={removeWorkspaceConfirmed}
-                />
-              ) : null}
+              {/* "Personal ▾", the Chat window's own, before its tabs (`ChatWorkspaces.tsx`),
+                  over the list and behind its line; the tabs start past it. */}
+              <div
+                data-chat-list-cap
+                className={listEdge ? "flex shrink-0 items-center self-stretch border-r border-stroke" : "contents"}
+                style={listEdge ? { width: listEdge } : undefined}
+              >
+                {scope.chatWindow ? (
+                  <ChatWorkspaces
+                    workspaces={state.workspaces}
+                    activeWorkspaceId={state.activeWorkspaceId}
+                    onSelect={(id) => {
+                      reportStorage(commit((s) => ({ ...s, activeWorkspaceId: id })));
+                      setActiveChatId(null);
+                    }}
+                    onAdd={(name) => {
+                      reportStorage(commit((s) => addWorkspace(s, name)));
+                      setActiveChatId(null);
+                    }}
+                    onRename={(id, name) => reportStorage(commit((s) => renameWorkspace(s, id, name)))}
+                    onRemove={removeWorkspaceConfirmed}
+                  />
+                ) : null}
+              </div>
               <ChatTabs tabs={tabs} shown={shownTab} titleOf={titleOf} onShow={showTab} onClose={closeChatTab} />
             </>,
             tabSlot,
@@ -794,6 +808,7 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
         : null}
       {split.scrim}
       <ChatSidebar
+        ref={setListEl}
         className={split.listClass}
         chats={sidebarChats}
         activeChatId={activeChatId}
