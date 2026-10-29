@@ -343,10 +343,10 @@ function FooterChip({
       onClick={onRestore}
       title={title}
       className={`relative inline-flex h-5 max-w-[14rem] shrink-0 items-center gap-1.5 overflow-hidden whitespace-nowrap rounded bg-content/10 px-1.5 text-[11px] hover:bg-content/20 ${
-        urgent ? "text-emerald-600" : "text-content/60 hover:text-content"
+        urgent ? "text-accent" : "text-content/60 hover:text-content"
       }`}
     >
-      <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${urgent ? "bg-emerald-500" : "bg-content/40"}`} />
+      <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${urgent ? "bg-accent" : "bg-content/40"}`} />
       <span className="truncate tabular-nums">{label}</span>
       {share !== null ? <TimeoutBar share={share} className="absolute inset-x-0 bottom-0 h-0.5" /> : null}
     </button>

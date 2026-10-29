@@ -81,8 +81,8 @@ describe("the break strip's play button", () => {
     expect(ghost).not.toBeNull();
     expect(playButton().className).not.toMatch(/rounded-full|bg-white|border/);
     // Glass, not a hard colour: a faint tint over a blur cut to the ghost's shape.
-    const body = ghost!.querySelector("g[fill-opacity]")!;
-    expect(Number(body.getAttribute("fill-opacity"))).toBeLessThan(0.3);
+    // The tint's colour and strength per theme: playGhostLight.test.ts.
+    expect(ghost!.querySelector("g.play-ghost-tint")).not.toBeNull();
     const frost = ghost!.querySelector<HTMLElement>("[data-play-ghost-frost]")!;
     expect(frost.className).toContain("backdrop-blur");
     expect(frost.style.clipPath).toMatch(/^path\("M/);

@@ -87,7 +87,7 @@
   /* The owner's Appearance accent (`appearance.ts` applyAccentColor) wherever
      one is chosen; the theme's own until then. Every accent-coloured thing in
      the app reads this, so it all follows the owner's choice. */
-  --color-accent: var(--user-accent-color, hsl(24 94% 58%));
+  --color-accent: var(--user-accent-color, #d97757);
   /* Text that sits on the accent: readable on whichever accent is chosen. */
   --color-accent-foreground: var(--user-accent-foreground, var(--color-background-base));
   /* Watchman's green (added lines, success, live) is a muted matte sage
@@ -191,7 +191,7 @@
   --glass-sheen-strength: 5%;
   --glass-edge-strength: 10%;
   --glass-side-strength: 4%;
-  --link-color: #fdba74;
+  --link-color: #d97757;
   --color-skill: #e8c547;
   --color-mention: var(--color-accent);
   --color-markdown-heading: var(--color-content);
@@ -241,7 +241,7 @@ html.theme-light {
   --glass-sheen-strength: 55%;
   --glass-edge-strength: 90%;
   --glass-side-strength: 30%;
-  --link-color: hsl(21 90% 40%);
+  --link-color: #d97757;
   --color-skill: #a07c10;
   --color-mention: #c2410c;
   --color-markdown-heading: var(--color-content);
@@ -972,7 +972,7 @@ html.theme-light .watchman-sparkles {
   stroke-dasharray: 40 140;
   stroke-dashoffset: 40;
   animation: incord-cut-light 3s linear infinite;
-  filter: drop-shadow(0 0 6px #ff7a1a);
+  filter: drop-shadow(0 0 6px #d97757);
 }
 
 @keyframes incord-cut-light {
@@ -2522,6 +2522,26 @@ header[data-tauri-drag-region] button {
    half-beat bob, a two-frame skirt and eyes that glance aside. */
 .play-ghost {
   animation: play-ghost-bob 500ms infinite;
+}
+
+/* The ghost's glass: a faint tint and a thin rim, white on the dark theme and
+   dark on the light one, where white on a light page could not be seen. */
+.play-ghost-glass {
+  filter: drop-shadow(0 0 1px rgb(255 255 255 / 0.55));
+}
+
+.play-ghost-tint {
+  fill: white;
+  fill-opacity: 0.14;
+}
+
+html.theme-light .play-ghost-glass {
+  filter: drop-shadow(0 0 1px rgb(15 23 42 / 0.6));
+}
+
+html.theme-light .play-ghost-tint {
+  fill: rgb(15 23 42);
+  fill-opacity: 0.25;
 }
 
 .play-ghost-skirt-a {

@@ -78,7 +78,10 @@ const FROST_CLIP = `path("${pixelRuns(BODY, 0, PIXEL_PX)}${pixelRuns(SKIRT_STILL
 
 /**
  * Glass, not paint (the owner, 2026-10-28): a blurred see-through layer cut to
- * the ghost's shape, a faint white tint over it, a light rim, soft eyes.
+ * the ghost's shape, a faint white tint over it, a light rim, soft eyes. On
+ * the light theme the tint and rim are dark (`.play-ghost-tint` in
+ * styles/index.css): white on a light page could not be seen (the owner,
+ * 2026-10-29).
  */
 export function PlayGhost() {
   const size = GHOST_PX * PIXEL_PX;
@@ -90,9 +93,9 @@ export function PlayGhost() {
         <svg
           viewBox={`0 0 ${GHOST_PX} ${GHOST_PX}`}
           shapeRendering="crispEdges"
-          className="relative block size-full drop-shadow-[0_0_1px_rgb(255_255_255/0.55)]"
+          className="play-ghost-glass relative block size-full"
         >
-          <g fill="white" fillOpacity={0.14}>
+          <g className="play-ghost-tint">
             <path d={BODY_PATH} />
             <path data-skirt="a" className="play-ghost-skirt-a" d={SKIRT_A_PATH} />
             <path data-skirt="b" className="play-ghost-skirt-b" d={SKIRT_B_PATH} />

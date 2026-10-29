@@ -33,8 +33,8 @@ import { Minus } from "../../../shared/ui/icons";
  * (`automations/ui/builtin/ConsoleChat.tsx`).
  */
 
-// Green, not yellow: yellow could not be read on the light theme (the owner, 2026-10-29).
-const SEVERITY_TONE = ["text-content/45", "text-content/45", "text-content/45", "text-emerald-600", "text-orange-400", "text-red-400"];
+// The accent orange, not yellow (unreadable on the light theme) or green (the owner, 2026-10-29).
+const SEVERITY_TONE = ["text-content/45", "text-content/45", "text-content/45", "text-accent", "text-accent", "text-red-400"];
 
 /** The countdown ticks each second, as the engine's deadline is in seconds. */
 const CLOCK_MS = 1000;
@@ -199,7 +199,7 @@ export function DecisionCard({
           <span
             className={
               move === "owner"
-                ? "rounded bg-content/10 px-1.5 py-0.5 text-emerald-600"
+                ? "rounded bg-content/10 px-1.5 py-0.5 text-accent"
                 : "rounded bg-content/10 px-1.5 py-0.5 text-content/60"
             }
           >
@@ -390,7 +390,7 @@ export function TimeoutBar({ share, className = "" }: { share: number; className
     >
       <div
         className={`h-full ease-linear [transition-property:width,background-color] ${
-          share < RUNNING_OUT ? "bg-red-400" : "bg-emerald-500/80"
+          share < RUNNING_OUT ? "bg-red-400" : "bg-accent/80"
         }`}
         style={{ width: `${share * 100}%`, transitionDuration: `${CLOCK_MS}ms` }}
       />

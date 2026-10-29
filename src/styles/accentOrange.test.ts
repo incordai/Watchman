@@ -1,0 +1,35 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+
+/**
+ * The app's one orange (the owner, 2026-10-29: "use the Claude orange
+ * #d97757 everywhere, the spinner logo also"): the accent until the owner
+ * picks their own in Appearance, the links of both themes, and the light
+ * through the wordmark's gaps. Read from the shipped files themselves.
+ */
+
+const ORANGE = "#d97757";
+const read = (path: string) => readFileSync(resolve(process.cwd(), path), "utf8");
+
+describe("the app's orange", () => {
+  const css = read("src/styles/index.css");
+
+  it("is the accent until the owner picks another", () => {
+    expect(css).toContain(`--color-accent: var(--user-accent-color, ${ORANGE});`);
+  });
+
+  it("is every link colour and the wordmark's light, with no other orange left", () => {
+    const links = [...css.matchAll(/--link-color:\s*([^;]+);/g)].map((m) => m[1]!.trim());
+    expect(links.length).toBeGreaterThan(0);
+    expect(new Set(links)).toEqual(new Set([ORANGE]));
+    expect(css).toContain(`drop-shadow(0 0 6px ${ORANGE})`);
+    expect(read("src/shared/ui/IncordLogo.tsx")).toContain(`stroke="${ORANGE}"`);
+    expect(css).not.toMatch(/#ff7a1a|#fdba74|hsl\(24 94% 58%\)|hsl\(21 90% 40%\)/i);
+  });
+
+  it("colours the turning logo whatever the text around it", () => {
+    expect(read("src/features/sessions/ui/TerminalSpinner.tsx")).toMatch(/<IncordMark className="[^"]*\btext-accent\b/);
+    expect(read("src/features/minibar/ui/MiniBar.tsx")).toMatch(/animate-spin text-accent/);
+  });
+});
