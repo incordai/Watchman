@@ -1,3 +1,4 @@
+import type { PlainTurn } from "../../../integrations/harness/core/registry";
 import { modelText } from "./chatFiles";
 import type { ChatMessage } from "./chatStore";
 
@@ -56,31 +57,88 @@ export function recentHistory(messages: ChatMessage[], budget = HISTORY_CHARS): 
 export const STOPPED_MARK = "_(stopped)_";
 
 /**
- * What a small local model is sent: the latest turns of the chat and the new
- * message, as they are, with no instructions, memory, profile or format rules
+ * How alike a reply must be to an earlier one in the chat (`replySimilarity`)
+ * to be a copy of it. Measured over the owner's 55 saved chats (2026-10-29):
+ * Incord Mini's copies scored 0.95-1.00, every genuinely new reply 0.60 or
+ * less, so 0.9 sits in the empty band between them.
+ */
+export const COPY_SIMILARITY = 0.9;
+
+function trigrams(text: string): Map<string, number> {
+  const t = text.toLowerCase().replace(/\s+/g, " ").trim();
+  const counts = new Map<string, number>();
+  for (let i = 0; i + 3 <= t.length; i++) {
+    const gram = t.slice(i, i + 3);
+    counts.set(gram, (counts.get(gram) ?? 0) + 1);
+  }
+  return counts;
+}
+
+/** How alike two texts are, 0 to 1: the Dice coefficient of their character trigrams. */
+export function replySimilarity(a: string, b: string): number {
+  const [x, y] = [trigrams(a), trigrams(b)];
+  let shared = 0;
+  for (const [gram, n] of x) shared += Math.min(n, y.get(gram) ?? 0);
+  const total = [...x.values(), ...y.values()].reduce((sum, n) => sum + n, 0);
+  return total ? (2 * shared) / total : 0;
+}
+
+/**
+ * What a small local model is sent: the latest exchanges of the chat and the
+ * new message, as they are, with no instructions, profile or format rules
  * added. A small model answers a plain conversation best and cannot follow a
- * long prompt. The list starts and ends with the user, as chat models expect.
- * Called by the Chat window (`chat/ui/ChatPage.tsx`) for the local model only;
- * every other model gets `buildChatPrompt`.
+ * long prompt. Called by the Chat window (`chat/ui/ChatPage.tsx`) for the
+ * local model only; every other model gets `buildChatPrompt`.
  *
- * A reply the owner stopped is not something the model said: its mark is cut,
- * and one stopped before any text is left out, so the model is never shown a
- * "(stopped)" of its own to continue from.
+ * ONLY EXCHANGES THAT WORKED GO BACK, each a question and its reply, so the
+ * turns always alternate. The owner, 2026-10-29: "same copy reply". Replayed
+ * against the model, both of these made it answer an older question:
+ * - a question left without a reply (one stopped before any text) sat beside
+ *   the next one, and the model answered the first of the two;
+ * - a reply it had copied was shown back to it, and it copied it again for
+ *   every later question. A copy (`COPY_SIMILARITY`) and the reply it copies
+ *   are both left out, with the questions they answered.
+ * A reply stopped part-way keeps its text, without the mark.
+ *
+ * The related old memory (top `LOCAL_MEMORY_LINES`) is a system turn just
+ * before the message. Put in front of the message it was answered instead of
+ * the question; as the first turn it would replace the engine's own system
+ * turn, which tells the model who it is (engine incord-llm chat.rs IDENTITY).
  */
 export function plainChatTurns(
   history: ChatMessage[],
   message: string,
   budget = LOCAL_HISTORY_CHARS,
   memory: readonly string[] = [],
-): { role: "user" | "assistant"; content: string }[] {
+): PlainTurn[] {
   const turns = recentHistory(history, budget)
     .map((m) => ({
       role: m.role,
       content: (m.role === "assistant" ? m.text.replace(STOPPED_MARK, "") : modelText(m)).trim(),
     }))
     .filter((t) => t.content);
-  while (turns[0]?.role === "assistant") turns.shift();
-  return [...turns, { role: "user", content: withMemory(message.trim(), memory) }];
+  const exchanges: { ask: string; reply: string }[] = [];
+  for (let i = 0; i + 1 < turns.length; i++) {
+    if (turns[i]!.role === "user" && turns[i + 1]!.role === "assistant") {
+      exchanges.push({ ask: turns[i]!.content, reply: turns[i + 1]!.content });
+      i++;
+    }
+  }
+  const copied = new Set<number>();
+  exchanges.forEach((later, i) => {
+    for (let j = 0; j < i; j++) {
+      if (replySimilarity(later.reply, exchanges[j]!.reply) >= COPY_SIMILARITY) copied.add(i).add(j);
+    }
+  });
+  const kept = exchanges
+    .filter((_, i) => !copied.has(i))
+    .flatMap((e): PlainTurn[] => [
+      { role: "user", content: e.ask },
+      { role: "assistant", content: e.reply },
+    ]);
+  const notes = memoryNotes(memory);
+  const memoryTurn: PlainTurn[] = notes ? [{ role: "system", content: notes }] : [];
+  return [...kept, ...memoryTurn, { role: "user", content: message.trim() }];
 }
 
 /** How much old memory the local model is handed: the top 5, kept short for a small model. */
@@ -88,19 +146,17 @@ export const LOCAL_MEMORY_LINES = 5;
 const LOCAL_MEMORY_LINE_CHARS = 240;
 
 /**
- * The message with the related old memory in front of it (the owner,
+ * The related old memory as the local model's system turn (the owner,
  * 2026-10-28: the chat's AI should be given the top 5 related memories to
- * connect a new chat with old ones). The local model has no system prompt
- * here, only turns, so the memory rides on the message it answers.
+ * connect a new chat with old ones); "" when there is none.
  */
-function withMemory(message: string, memory: readonly string[]): string {
+function memoryNotes(memory: readonly string[]): string {
   const lines = memory
     .map((line) => line.trim())
     .filter(Boolean)
     .slice(0, LOCAL_MEMORY_LINES)
     .map((line) => `- ${line.length > LOCAL_MEMORY_LINE_CHARS ? `${line.slice(0, LOCAL_MEMORY_LINE_CHARS)}…` : line}`);
-  if (!lines.length) return message;
-  return `From my earlier chats, use only if it helps:\n${lines.join("\n")}\n\n${message}`;
+  return lines.length ? `From my earlier chats, use only if it helps:\n${lines.join("\n")}` : "";
 }
 
 export function buildChatPrompt(opts: {

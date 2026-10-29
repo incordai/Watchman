@@ -1,5 +1,5 @@
 import { fetchEngine, record } from "../../../../features/memory/model/memoryEngine";
-import type { TextPromptInput } from "../../core/registry";
+import type { PlainTurn, TextPromptInput } from "../../core/registry";
 
 /*
  * The memory engine's own model on this PC (Incord Mini, on the GPU), as a
@@ -250,7 +250,7 @@ async function readAnswer(response: Response, signal: AbortSignal, emit: (text: 
  * `boundMs`. The caller's `signal` stops it at any point with its own reason.
  */
 async function askOnce(
-  messages: readonly { role: "user" | "assistant"; content: string }[],
+  messages: readonly PlainTurn[],
   input: TextPromptInput,
   boundMs: number,
   emit: (text: string) => void,

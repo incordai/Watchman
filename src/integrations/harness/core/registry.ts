@@ -29,6 +29,9 @@ export type TitleInput = {
   providerAccountId?: string;
 };
 
+/** One turn of a conversation sent as it is (`TextPromptInput.messages`). */
+export type PlainTurn = { role: "system" | "user" | "assistant"; content: string };
+
 /** One-shot, isolated text generation shared by titles and side questions. */
 export type TextPromptInput = {
   cwd: string;
@@ -50,7 +53,7 @@ export type TextPromptInput = {
    * window (`chat/ui/ChatPage.tsx`) in place of a built prompt; providers that
    * read only `prompt` ignore it.
    */
-  messages?: readonly { role: "user" | "assistant"; content: string }[];
+  messages?: readonly PlainTurn[];
   /**
    * Images sent with the prompt, for a provider that can see them (Claude,
    * Codex: `chat/model/chatFiles.ts`). Providers that read only `prompt` ignore it.

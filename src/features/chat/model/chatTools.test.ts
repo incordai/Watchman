@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildChatPrompt, LOCAL_HISTORY_CHARS, plainChatTurns } from "./chatPrompt";
+import { buildChatPrompt, COPY_SIMILARITY, LOCAL_HISTORY_CHARS, plainChatTurns, replySimilarity } from "./chatPrompt";
 import { chatToolPlan } from "./chatTools";
 
 describe("what the chat prompt tells the agent it can do", () => {
@@ -20,24 +20,66 @@ describe("what the chat prompt tells the agent it can do", () => {
 });
 
 describe("what Incord Mini, the small local model, is sent", () => {
+  // Each turn padded with its own letter, so no two replies look alike.
   const turn = (i: number, size = 0) => ({
     id: `m${i}`,
     role: i % 2 ? ("assistant" as const) : ("user" as const),
-    text: `turn ${i} ${"x".repeat(size)}`,
+    text: `turn ${i} ${String.fromCharCode(97 + i).repeat(size)}`,
     at: i,
   });
+  const said = (id: string, role: "user" | "assistant", text: string) => ({ id, role, text, at: 0 });
 
   // The owner, 2026-10-28: the chat's AI should get the top 5 related old
   // memories so a new chat connects to old ones; the local model got none.
-  it("is handed the top 5 related memories with the message, and nothing when there are none", () => {
+  it("is handed the top 5 related memories as a system turn just before the message", () => {
     const memory = ["one", "two", "three", "four", "five", "six"].map((m) => `memory ${m}`);
-    const last = plainChatTurns([], "what did we decide?", undefined, memory).at(-1)!;
-    expect(last.role).toBe("user");
-    expect(last.content).toContain("- memory one");
-    expect(last.content).toContain("- memory five");
-    expect(last.content).not.toContain("memory six");
-    expect(last.content.endsWith("what did we decide?")).toBe(true);
-    expect(plainChatTurns([], "hi").at(-1)!.content).toBe("hi");
+    const turns = plainChatTurns([turn(0), turn(1)], "what did we decide?", undefined, memory);
+    expect(turns.map((t) => t.role)).toEqual(["user", "assistant", "system", "user"]);
+    const notes = turns.at(-2)!.content;
+    expect(notes).toContain("- memory one");
+    expect(notes).toContain("- memory five");
+    expect(notes).not.toContain("memory six");
+    // The question goes as the owner wrote it.
+    expect(turns.at(-1)!.content).toBe("what did we decide?");
+    expect(plainChatTurns([], "hi")).toEqual([{ role: "user", content: "hi" }]);
+  });
+
+  // The owner, 2026-10-29: "same copy reply". The chat as it was saved: the
+  // second reply was stopped before any text, and every reply after it
+  // answered the first question again.
+  const hindi = [
+    said("m0", "user", "Do you understand Hindi? Can you speak Hindi?"),
+    said("m1", "assistant", "Yes, I understand and can speak Hindi. I'm designed to be helpful in any language you use."),
+    said("m2", "user", "Chalo fer Hindi me baat karte."),
+    said("m3", "assistant", "_(stopped)_"),
+    said("m4", "user", "hi i want to know abut rust"),
+    said("m5", "assistant", "Yes, I understand Hindi and can speak Hindi. I'm ready to assist with any questions you have in Hindi."),
+    said("m6", "user", "i want to know abut rust lang"),
+    said("m7", "assistant", "Yes, I understand Hindi and can speak Hindi. I'm ready to assist with any questions you have in Hindi."),
+  ];
+
+  it("never sends a question beside another: the one left without a reply is left out", () => {
+    expect(plainChatTurns(hindi.slice(0, 4), "hi i want to know abut rust")).toEqual([
+      { role: "user", content: "Do you understand Hindi? Can you speak Hindi?" },
+      { role: "assistant", content: hindi[1]!.text },
+      { role: "user", content: "hi i want to know abut rust" },
+    ]);
+  });
+
+  it("leaves out a reply the model copied, the reply it copied, and the questions they answered", () => {
+    expect(plainChatTurns(hindi, "hi")).toEqual([
+      { role: "user", content: "Do you understand Hindi? Can you speak Hindi?" },
+      { role: "assistant", content: hindi[1]!.text },
+      { role: "user", content: "hi" },
+    ]);
+  });
+
+  it("tells a copy from a new reply on the same subject", () => {
+    expect(replySimilarity(hindi[5]!.text, hindi[7]!.text)).toBeGreaterThanOrEqual(COPY_SIMILARITY);
+    expect(replySimilarity(hindi[1]!.text, hindi[5]!.text)).toBeLessThan(COPY_SIMILARITY);
+    expect(replySimilarity("Rust is a systems language with no garbage collector.", "Rust's borrow checker stops data races.")).toBeLessThan(
+      COPY_SIMILARITY,
+    );
   });
 
   it("is sent the conversation itself, with nothing added to it", () => {
@@ -60,7 +102,6 @@ describe("what Incord Mini, the small local model, is sent", () => {
       { id: "m3", role: "assistant" as const, text: "Rust is fast\n\n_(stopped)_", at: 3 },
     ];
     expect(plainChatTurns(history, "go on")).toEqual([
-      { role: "user", content: "turn 0" },
       { role: "user", content: "why is rust good?" },
       { role: "assistant", content: "Rust is fast" },
       { role: "user", content: "go on" },

@@ -67,7 +67,7 @@ afterEach(() => {
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 
 describe("Incord Mini's memory", () => {
-  it("is handed as plain lines before the question, with no topic headings", async () => {
+  it("is handed as plain lines in a system turn before the question, with no topic headings", async () => {
     act(() => root.render(createElement(ChatView, { besideRail: true, onClose: () => {} })));
     await settle();
     const field = host.querySelector<HTMLTextAreaElement>("textarea")!;
@@ -80,11 +80,10 @@ describe("Incord Mini's memory", () => {
 
     const sent = vi.mocked(runHarnessTextPrompt).mock.calls[0]?.[0];
     expect(sent?.harness).toBe("local");
-    const asked = sent?.messages?.at(-1);
-    expect(asked?.role).toBe("user");
-    expect(asked?.content).toBe(
-      `From my earlier chats, use only if it helps:\n- ${REMEMBERED}\n\nhi i want to know abut rust`,
-    );
-    expect(asked?.content).not.toMatch(/Topic t-|\(\w*\)/);
+    expect(sent?.messages?.slice(-2)).toEqual([
+      { role: "system", content: `From my earlier chats, use only if it helps:\n- ${REMEMBERED}` },
+      { role: "user", content: "hi i want to know abut rust" },
+    ]);
+    expect(sent?.messages?.at(-2)?.content).not.toMatch(/Topic t-|\(\w*\)/);
   });
 });
