@@ -388,8 +388,10 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
       // the engine answers quickly; otherwise answer with the topic alone.
       const topic = await sessionTopicId(chatId);
       let memory: string[] = [];
-      // Recall only feeds the built prompt, which the local model is not sent.
-      if (!local) {
+      // Recall for every model: the built prompt carries it, and the local
+      // model gets its top 5 on the message (`plainChatTurns`). The local
+      // model was given none (the owner, 2026-10-28).
+      {
         const recallTimer = new AbortController();
         const timer = window.setTimeout(() => recallTimer.abort(), RECALL_TIMEOUT_MS);
         try {
@@ -467,7 +469,7 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
         // One call of the picked model, its use recorded as one step. `holdSearch`:
         // the reply may be a search request (webTool.ts), not shown while it may be.
         // The local model is sent the chat as plain turns instead of a built prompt.
-        const plainTurns = local ? plainChatTurns(history, text) : undefined;
+        const plainTurns = local ? plainChatTurns(history, text, undefined, memory) : undefined;
         const ask = async (prompt: string, holdSearch: boolean): Promise<string> => {
           const meter = new MetricsMeter();
           streamed = "";

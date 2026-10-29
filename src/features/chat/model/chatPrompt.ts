@@ -70,6 +70,7 @@ export function plainChatTurns(
   history: ChatMessage[],
   message: string,
   budget = LOCAL_HISTORY_CHARS,
+  memory: readonly string[] = [],
 ): { role: "user" | "assistant"; content: string }[] {
   const turns = recentHistory(history, budget)
     .map((m) => ({
@@ -78,7 +79,27 @@ export function plainChatTurns(
     }))
     .filter((t) => t.content);
   while (turns[0]?.role === "assistant") turns.shift();
-  return [...turns, { role: "user", content: message.trim() }];
+  return [...turns, { role: "user", content: withMemory(message.trim(), memory) }];
+}
+
+/** How much old memory the local model is handed: the top 5, kept short for a small model. */
+export const LOCAL_MEMORY_LINES = 5;
+const LOCAL_MEMORY_LINE_CHARS = 240;
+
+/**
+ * The message with the related old memory in front of it (the owner,
+ * 2026-10-28: the chat's AI should be given the top 5 related memories to
+ * connect a new chat with old ones). The local model has no system prompt
+ * here, only turns, so the memory rides on the message it answers.
+ */
+function withMemory(message: string, memory: readonly string[]): string {
+  const lines = memory
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .slice(0, LOCAL_MEMORY_LINES)
+    .map((line) => `- ${line.length > LOCAL_MEMORY_LINE_CHARS ? `${line.slice(0, LOCAL_MEMORY_LINE_CHARS)}…` : line}`);
+  if (!lines.length) return message;
+  return `From my earlier chats, use only if it helps:\n${lines.join("\n")}\n\n${message}`;
 }
 
 export function buildChatPrompt(opts: {

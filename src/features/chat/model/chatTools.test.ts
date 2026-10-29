@@ -27,6 +27,19 @@ describe("what Incord Mini, the small local model, is sent", () => {
     at: i,
   });
 
+  // The owner, 2026-10-28: the chat's AI should get the top 5 related old
+  // memories so a new chat connects to old ones; the local model got none.
+  it("is handed the top 5 related memories with the message, and nothing when there are none", () => {
+    const memory = ["one", "two", "three", "four", "five", "six"].map((m) => `memory ${m}`);
+    const last = plainChatTurns([], "what did we decide?", undefined, memory).at(-1)!;
+    expect(last.role).toBe("user");
+    expect(last.content).toContain("- memory one");
+    expect(last.content).toContain("- memory five");
+    expect(last.content).not.toContain("memory six");
+    expect(last.content.endsWith("what did we decide?")).toBe(true);
+    expect(plainChatTurns([], "hi").at(-1)!.content).toBe("hi");
+  });
+
   it("is sent the conversation itself, with nothing added to it", () => {
     const turns = plainChatTurns([turn(0), turn(1)], "  and now?  ");
     expect(turns).toEqual([
