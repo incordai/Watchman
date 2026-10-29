@@ -4,6 +4,7 @@ import {
   buildChatPrompt,
   COPY_SIMILARITY,
   LOCAL_HISTORY_CHARS,
+  NEWS_HEADING,
   plainChatTurns,
   replySimilarity,
 } from "./chatPrompt";
@@ -55,10 +56,10 @@ describe("what Incord Mini, the small local model, is sent", () => {
     const head = (now: Date, history: ReturnType<typeof said>[] = []) =>
       plainChatTurns(history, "hi", { owner: born, now })[0]!.content;
     expect(head(new Date(2026, 9, 28, 9))).toContain(
-      "Today is Ravi's birthday: they turn 48. Wish them a happy birthday.",
+      "Today, 28 October, is Ravi's birthday: they turn 48. Wish them a happy birthday.",
     );
     expect(head(new Date(2026, 9, 29, 9))).toContain(
-      "Yesterday was Ravi's birthday: they turned 48. Wish them a happy belated birthday.",
+      "Ravi's birthday was yesterday, 28 October: they turned 48. Wish them a happy belated birthday.",
     );
     expect(head(new Date(2026, 9, 30, 9))).not.toMatch(/birthday/i);
     const wished = [said("u", "user", "hi"), said("a", "assistant", "Happy belated birthday, Ravi!")];
@@ -72,10 +73,11 @@ describe("what Incord Mini, the small local model, is sent", () => {
   it("gives the top 3 headlines about the owner's interests, as background", () => {
     const news = ["Rust 2.0 ships", "New OTT releases", "AI coding model", "a fourth one"];
     const head = plainChatTurns([], "hi", { owner: ravi, news })[0]!.content;
-    expect(head).toContain("News about Ravi's interests (mention one only if it fits the chat):\n- Rust 2.0 ships");
+    expect(head).toContain(`${NEWS_HEADING("Ravi")}\n- Rust 2.0 ships`);
+    expect(NEWS_HEADING("Ravi")).toContain("share it when they ask for news");
     expect(head).toContain("- AI coding model");
     expect(head).not.toContain("a fourth one");
-    expect(plainChatTurns([], "hi")[0]!.content).not.toContain("News about");
+    expect(plainChatTurns([], "hi")[0]!.content).not.toContain("Latest news");
   });
 
   // The owner, 2026-10-29: "why did it not use my name", "Ravi is asking this".

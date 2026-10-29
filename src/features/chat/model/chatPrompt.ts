@@ -228,15 +228,19 @@ export function birthdayLine(name: string, dob: string, now: Date): string {
   const [year, month, day] = [Number(born[1]), Number(born[2]), Number(born[3])];
   const on = (d: Date) => d.getMonth() + 1 === month && d.getDate() === day;
   const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
-  if (on(now)) return `Today is ${name}'s birthday: they turn ${now.getFullYear() - year}. Wish them a happy birthday.`;
+  // The day is named: with "yesterday" alone the model took today for the birthday.
+  const named = `${day} ${MONTHS[month - 1]}`;
+  if (on(now)) return `Today, ${named}, is ${name}'s birthday: they turn ${now.getFullYear() - year}. Wish them a happy birthday.`;
   if (on(yesterday)) {
-    return `Yesterday was ${name}'s birthday: they turned ${yesterday.getFullYear() - year}. Wish them a happy belated birthday.`;
+    return `${name}'s birthday was yesterday, ${named}: they turned ${yesterday.getFullYear() - year}. Wish them a happy belated birthday.`;
   }
   return "";
 }
 
 /** How many headlines about the owner's interests Incord Mini is handed. */
 export const LOCAL_NEWS_LINES = 3;
+export const NEWS_HEADING = (who: string) =>
+  `Latest news for ${who}'s interests (share it when they ask for news; otherwise mention one only if it fits the chat):`;
 
 function newsLines(name: string, news: readonly string[]): string {
   const lines = news
@@ -245,7 +249,8 @@ function newsLines(name: string, news: readonly string[]): string {
     .slice(0, LOCAL_NEWS_LINES)
     .map((line) => `- ${line}`);
   if (!lines.length) return "";
-  return `News about ${name || "the user"}'s interests (mention one only if it fits the chat):\n${lines.join("\n")}`;
+  // "Mention one only if it fits" alone: asked "any news for me?", the model shared none.
+  return `${NEWS_HEADING(name || "the user")}\n${lines.join("\n")}`;
 }
 
 /** What heads the related old memory in Incord Mini's system turn. */
