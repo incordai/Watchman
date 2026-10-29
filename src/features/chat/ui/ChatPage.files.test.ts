@@ -51,6 +51,7 @@ afterEach(() => {
   host.remove();
   localStorage.clear();
   chatStore().reset();
+  vi.mocked(runHarnessTextPrompt).mockClear();
   vi.unstubAllGlobals();
 });
 
@@ -86,5 +87,28 @@ describe("files in the chat", () => {
     expect(asked.text).toBe("Summarize this");
     expect(asked.files).toEqual([expect.objectContaining({ name: "plan.txt", text: FILE_TEXT })]);
     expect(chat.messages.find((m) => m.role === "assistant")?.text).toBe("Got it.");
+  });
+
+  // The owner, 2026-10-28: a picked file stays in the box until Send, which
+  // sends it even with no words.
+  it("keeps a picked file in the box until Send, and sends it with no words", async () => {
+    act(() => root.render(createElement(ChatView, { besideRail: true, onClose: () => {} })));
+    await settle();
+    act(() => button("Add files or choose who to talk to")!.click());
+    await settle();
+    act(() => button("Upload file")!.click());
+    for (let i = 0; i < 4; i++) await settle();
+
+    expect(vi.mocked(runHarnessTextPrompt)).not.toHaveBeenCalled();
+    expect(chatStore().load().chats).toEqual([]);
+    expect(host.querySelector("[data-composer]")?.textContent).toContain("plan.txt");
+
+    act(() => button("Send")!.click());
+    for (let i = 0; i < 6; i++) await settle();
+    const sent = vi.mocked(runHarnessTextPrompt).mock.calls[0]?.[0];
+    expect(sent?.prompt).toContain(FILE_TEXT);
+    const asked = chatStore().load().chats[0]!.messages.find((m) => m.role === "user")!;
+    expect(asked.text).toBe("");
+    expect(asked.files?.map((f) => f.name)).toEqual(["plan.txt"]);
   });
 });
