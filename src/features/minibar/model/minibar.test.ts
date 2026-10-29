@@ -8,6 +8,27 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 vi.mock("../../../platform/tauri/platform", () => ({ IS_WIN: true }));
 
+// The owner, 2026-10-29: "the pet still does one thing, running": agents at
+// work outside Watchman were counted in "N working" but given no pet.
+describe("the bar's pets", () => {
+  it("gives the agents outside Watchman a pet each, named by their folder, after Watchman's own", async () => {
+    const { barPets, BAR_PETS_MAX } = await import("./minibar");
+    const own = [{ id: "w1", title: "Fix login", doing: "Editing", done: false }];
+    const pets = barPets(own, [
+      { sessionId: "c1", cwd: "D:\\Projects\\watchman\\", doing: "Reading" },
+      { sessionId: "w1", cwd: "D:/x", doing: "Thinking" },
+      { sessionId: "c2", cwd: "/home/r/site", doing: "" },
+    ]);
+    expect(pets).toEqual([
+      own[0],
+      { id: "c1", title: "watchman", doing: "Reading", done: false },
+      { id: "c2", title: "site", doing: "Thinking", done: false },
+    ]);
+    const many = Array.from({ length: 6 }, (_, i) => ({ sessionId: `s${i}`, cwd: "/p", doing: "Editing" }));
+    expect(barPets([], many)).toHaveLength(BAR_PETS_MAX);
+  });
+});
+
 let kept: Map<string, string>;
 beforeEach(() => {
   kept = new Map();

@@ -14,6 +14,7 @@ import {
   MINIBAR_STATUS_EVENT,
   MINIBAR_VOICE_EVENT,
   agentsLive,
+  barPets,
   barLabel,
   fitBar,
   restoreFromBar,
@@ -171,7 +172,13 @@ export function MiniBar() {
           <BarVoiceBlob voice={voice} />
         </div>
       ) : (
-        <BarPet width={PILL_PX} attention={status.attention} doing={status.doing} agents={status.agents} gap={GAP_PX} />
+        <BarPet
+          width={PILL_PX}
+          attention={status.attention}
+          doing={status.doing}
+          agents={barPets(status.agents, outside)}
+          gap={GAP_PX}
+        />
       )}
       <div
         style={{ width: PILL_PX }}

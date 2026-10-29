@@ -79,6 +79,24 @@ export type BarAgent = {
   done: boolean;
 };
 
+/** The most pets the bar draws: its track has room for these. */
+export const BAR_PETS_MAX = 4;
+
+/**
+ * The bar's pets: Watchman's own agents (`MinibarStatus.agents`) and the Claude
+ * Code sessions at work outside it (`agentsLive`), each named by its project
+ * folder. The bar counted the outside ones in "N working" but gave them no pet,
+ * so with agents running in a terminal or an editor the one pet just ran (the
+ * owner, 2026-10-29: "the pet still does one thing, running, nothing else").
+ */
+export function barPets(own: readonly BarAgent[], outside: readonly LiveAgent[]): BarAgent[] {
+  const folder = (cwd: string) => cwd.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "Claude Code";
+  const theirs = outside
+    .filter((agent) => !own.some((a) => a.id === agent.sessionId))
+    .map((agent) => ({ id: agent.sessionId, title: folder(agent.cwd), doing: agent.doing || "Thinking", done: false }));
+  return [...own, ...theirs].slice(0, BAR_PETS_MAX);
+}
+
 export type MinibarStatus = {
   /** Sessions with a turn running. */
   working: number;
