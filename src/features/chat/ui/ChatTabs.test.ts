@@ -39,21 +39,11 @@ describe("the chat page's tab bar", () => {
     expect(onShow).toHaveBeenCalledWith("a");
   });
 
-  it("closes a tab from its × and opens a new chat from +", () => {
+  it("closes a tab from its ×, and leaves + and search to the bar's icon row", () => {
     const onClose = vi.fn();
-    const onNew = vi.fn();
-    act(() => root.render(createElement(ChatTabs, { tabs: ["a"], shown: "a", titleOf: (id: string) => titles[id]!, onShow: vi.fn(), onClose, onNew })));
+    act(() => root.render(createElement(ChatTabs, { tabs: ["a"], shown: "a", titleOf: (id: string) => titles[id]!, onShow: vi.fn(), onClose })));
     act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Close Hindi news plan"]')!.click());
     expect(onClose).toHaveBeenCalledWith("a");
-    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="New chat tab"]')!.click());
-    expect(onNew).toHaveBeenCalledTimes(1);
-  });
-
-  // The owner, 2026-10-28: + and search on the chat's top bar, like the session window's.
-  it("searches the chats from the bar", () => {
-    const onSearch = vi.fn();
-    act(() => root.render(createElement(ChatTabs, { tabs: [null], shown: null, titleOf: () => "", onShow: vi.fn(), onClose: vi.fn(), onNew: vi.fn(), onSearch })));
-    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Search chats"]')!.click());
-    expect(onSearch).toHaveBeenCalledTimes(1);
+    expect(host.querySelector('button[aria-label="Search chats"]')).toBeNull();
   });
 });

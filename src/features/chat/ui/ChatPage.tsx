@@ -2,7 +2,7 @@ import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncE
 import { createPortal } from "react-dom";
 import { START_TABS, closeTab, showInTabs, withNewTab, type ChatTab } from "../model/chatTabs";
 import { ChatTabs } from "./ChatTabs";
-import { ChatTopBarSlot } from "./chatTopBar";
+import { ChatTopBarActions, ChatTopBarSlot } from "./chatTopBar";
 import { isHarnessAvailable } from "../../../integrations/harness/core/availability";
 import { resolveAgyCliBinary } from "../../../integrations/harness/core/child";
 import {
@@ -109,7 +109,14 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
   /** Applies an update to the stored state; returns the storage failure, if any. */
   const commit = (change: (current: ChatState) => ChatState): string | null => store.save(change(store.load()));
   const errorKey = (thing: string) => `${scope.errorKey}:${thing}`;
-  const [activeChatId, setActiveChatId] = useState<string | null>(null);
+  // The page opens on the last chat, not a new one (the owner, 2026-10-28).
+  const [activeChatId, setActiveChatId] = useState<string | null>(() => {
+    const saved = store.load();
+    const latest = saved.chats
+      .filter((c) => c.workspaceId === saved.activeWorkspaceId)
+      .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    return latest?.id ?? null;
+  });
   // The open conversations as tabs in the top bar (`model/chatTabs.ts`), kept
   // in step with the one shown: opening a chat from the list, or sending the
   // new chat's first message, puts it in a tab.
@@ -652,6 +659,24 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
     );
   };
 
+  const newChatTab = () => {
+    if (busy) return;
+    setTabs(withNewTab);
+    setActiveChatId(null);
+  };
+  // Search chats and New chat go to the top bar's icon row, after Notes
+  // (`chatTopBar.ts`); registered once, calling this render's versions.
+  const latestActions = useRef({ searchChats, newChatTab });
+  latestActions.current = { searchChats, newChatTab };
+  const setTopBarActions = useContext(ChatTopBarActions);
+  useEffect(() => {
+    setTopBarActions({
+      onSearch: () => latestActions.current.searchChats(),
+      onNew: () => latestActions.current.newChatTab(),
+    });
+    return () => setTopBarActions({});
+  }, [setTopBarActions]);
+
   return (
     <div ref={pageRef} className="flex min-h-0 min-w-0 flex-1">
       {tabSlot
@@ -667,12 +692,6 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
                 setTabs(next.tabs);
                 if (next.shown !== activeChatId) showTab(next.shown);
               }}
-              onNew={() => {
-                if (busy) return;
-                setTabs(withNewTab);
-                setActiveChatId(null);
-              }}
-              onSearch={searchChats}
             />,
             tabSlot,
           )

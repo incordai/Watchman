@@ -133,6 +133,8 @@ export function WorkspaceTitleActions({
   onNewAgentTerminal,
   onSearch,
   onNew,
+  searchLabel = `Go to File (${MOD}P)`,
+  newLabel = `New session (${MOD}T)`,
 }: {
   onOpenNotes?: () => void;
   notesActive?: boolean;
@@ -140,6 +142,9 @@ export function WorkspaceTitleActions({
   onNewAgentTerminal?: () => void;
   onSearch?: () => void;
   onNew?: () => void;
+  /** What Search and + are for where the row is used: the chat page searches chats and opens a new chat. */
+  searchLabel?: string;
+  newLabel?: string;
 }) {
   if (!onOpenNotes && !onOpenBrowser && !onNewAgentTerminal && !onSearch && !onNew) return null;
   return (
@@ -160,12 +165,12 @@ export function WorkspaceTitleActions({
         </IconButton>
       ) : null}
       {onSearch ? (
-        <IconButton label={`Go to File (${MOD}P)`} onClick={onSearch}>
+        <IconButton label={searchLabel} onClick={onSearch}>
           <Search className="size-3.5" strokeWidth={1.75} />
         </IconButton>
       ) : null}
       {onNew ? (
-        <IconButton label={`New session (${MOD}T)`} onClick={onNew}>
+        <IconButton label={newLabel} onClick={onNew}>
           <Plus className="size-3.5" strokeWidth={1.75} />
         </IconButton>
       ) : null}
