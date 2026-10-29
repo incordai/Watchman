@@ -1,4 +1,4 @@
-import { useMemo, useState, type Ref } from "react";
+import { useMemo, useState, type ReactNode, type Ref } from "react";
 import { MessageSquarePlus, Pencil, Search, Trash2 } from "../../../shared/ui/icons";
 import { groupByDay } from "../model/chatDays";
 
@@ -41,9 +41,12 @@ export function ChatSidebar({
   onOpenChat,
   onRenameChat,
   onDeleteChat,
+  top,
 }: {
   /** The panel, whose right edge the top bar lines its tabs up past (`useListEdge.ts`). */
   ref?: Ref<HTMLElement>;
+  /** Above New chat: the workspace picker on a phone, where the list slides in (`ChatPage.tsx`). */
+  top?: ReactNode;
   /** Added to the panel's own classes: a phone's full-width list (`ChatPage.tsx`, `app/mobile/phoneSplit.tsx`). */
   className?: string;
   chats: SidebarChat[];
@@ -65,6 +68,7 @@ export function ChatSidebar({
   return (
     <aside ref={ref} className={`flex w-64 shrink-0 flex-col border-r border-stroke ${className}`}>
       <div className="space-y-2 p-2">
+        {top}
         <button
           type="button"
           onClick={onNewChat}

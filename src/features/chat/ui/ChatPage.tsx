@@ -776,34 +776,40 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
     return () => setTopBarActions({});
   }, [setTopBarActions]);
 
+  // "Personal ▾", the Chat window's own (`ChatWorkspaces.tsx`): in the top bar
+  // over the list where the list sits beside the chat, and at the top of the
+  // list where it slides in on a phone (the owner, 2026-10-29: "in mobile the
+  // dropdown goes in the slider, not the top bar").
+  const workspacePicker = scope.chatWindow ? (
+    <ChatWorkspaces
+      workspaces={state.workspaces}
+      activeWorkspaceId={state.activeWorkspaceId}
+      onSelect={(id) => {
+        reportStorage(commit((s) => ({ ...s, activeWorkspaceId: id })));
+        setActiveChatId(null);
+      }}
+      onAdd={(name) => {
+        reportStorage(commit((s) => addWorkspace(s, name)));
+        setActiveChatId(null);
+      }}
+      onRename={(id, name) => reportStorage(commit((s) => renameWorkspace(s, id, name)))}
+      onRemove={removeWorkspaceConfirmed}
+    />
+  ) : null;
+
   return (
     <div ref={pageRef} className="flex min-h-0 min-w-0 flex-1">
       {tabSlot
         ? createPortal(
             <>
-              {/* "Personal ▾", the Chat window's own, before its tabs (`ChatWorkspaces.tsx`),
-                  over the list and behind its line; the tabs start past it. */}
+              {/* "Personal ▾" before the tabs, over the list and behind its line;
+                  the tabs start past it. On a phone it heads the list instead. */}
               <div
                 data-chat-list-cap
                 className={listEdge ? "flex shrink-0 items-center self-stretch border-r border-stroke" : "contents"}
                 style={listEdge ? { width: listEdge } : undefined}
               >
-                {scope.chatWindow ? (
-                  <ChatWorkspaces
-                    workspaces={state.workspaces}
-                    activeWorkspaceId={state.activeWorkspaceId}
-                    onSelect={(id) => {
-                      reportStorage(commit((s) => ({ ...s, activeWorkspaceId: id })));
-                      setActiveChatId(null);
-                    }}
-                    onAdd={(name) => {
-                      reportStorage(commit((s) => addWorkspace(s, name)));
-                      setActiveChatId(null);
-                    }}
-                    onRename={(id, name) => reportStorage(commit((s) => renameWorkspace(s, id, name)))}
-                    onRemove={removeWorkspaceConfirmed}
-                  />
-                ) : null}
+                {split.beside ? workspacePicker : null}
                 {/* The icon row heads the list while the rail is open, as a
                     session's Workspace header does (`chatTopBar.ts` ChatListHeaderActions). */}
                 {listActions && listEdge ? (
@@ -822,6 +828,7 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
       {split.scrim}
       <ChatSidebar
         ref={setListEl}
+        top={split.beside ? undefined : workspacePicker}
         className={split.listClass}
         chats={sidebarChats}
         activeChatId={activeChatId}
