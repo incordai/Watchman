@@ -1,26 +1,16 @@
-import { useMemo, useRef, useState } from "react";
-import { Popover } from "../../../shared/ui/Popover";
-import {
-  Check,
-  ChevronDown,
-  MessageSquarePlus,
-  Pencil,
-  Plus,
-  Search,
-  Trash2,
-} from "../../../shared/ui/icons";
+import { useMemo, useState } from "react";
+import { MessageSquarePlus, Pencil, Search, Trash2 } from "../../../shared/ui/icons";
 import { groupByDay } from "../model/chatDays";
-import type { Workspace } from "../model/chatStore";
 
 export type SidebarChat = { id: string; title: string; updatedAt: number; inMemoryOnly?: boolean };
 
 // A row's Rename and Delete show on hover; a phone has no hover, so there they
 // always show, finger-sized (the owner, 2026-10-28: the phone had no remove).
-const ROW_ACTION =
+export const ROW_ACTION =
   "grid size-6 shrink-0 place-items-center rounded-md text-content/45 hover:bg-content/10 hover:text-content [@media(hover:none)]:size-8 [@media(hover:none)]:opacity-100";
 
 /** An inline text field that commits on Enter or blur and cancels on Escape. */
-function InlineName({ value, onDone }: { value: string; onDone: (next: string | null) => void }) {
+export function InlineName({ value, onDone }: { value: string; onDone: (next: string | null) => void }) {
   const [text, setText] = useState(value);
   return (
     <input
@@ -38,20 +28,14 @@ function InlineName({ value, onDone }: { value: string; onDone: (next: string | 
 }
 
 /**
- * The chat window's sub-menu: the workspace switcher, New chat, a filter, and
- * the workspace's chats grouped by day, newest first.
+ * The chat window's sub-menu: New chat, a filter, and the shown workspace's
+ * chats grouped by day, newest first. The workspace picker is in the top bar
+ * (`ChatWorkspaces.tsx`).
  */
 export function ChatSidebar({
   className = "",
-  showWorkspaces = true,
-  workspaces,
-  activeWorkspaceId,
   chats,
   activeChatId,
-  onSelectWorkspace,
-  onAddWorkspace,
-  onRenameWorkspace,
-  onRemoveWorkspace,
   onNewChat,
   onOpenChat,
   onRenameChat,
@@ -59,28 +43,15 @@ export function ChatSidebar({
 }: {
   /** Added to the panel's own classes: a phone's full-width list (`ChatPage.tsx`, `app/mobile/phoneSplit.tsx`). */
   className?: string;
-  /** The workspace switcher is the Chat window's; an agent or company has no workspaces of its own. */
-  showWorkspaces?: boolean;
-  workspaces: Workspace[];
-  activeWorkspaceId: string;
   chats: SidebarChat[];
   activeChatId: string | null;
-  onSelectWorkspace: (id: string) => void;
-  onAddWorkspace: (name: string) => void;
-  onRenameWorkspace: (id: string, name: string) => void;
-  onRemoveWorkspace: (id: string) => void;
   onNewChat: () => void;
   onOpenChat: (id: string) => void;
   onRenameChat: (id: string, title: string) => void;
   onDeleteChat: (id: string) => void;
 }) {
   const [filter, setFilter] = useState("");
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [adding, setAdding] = useState(false);
-  const [renamingWorkspace, setRenamingWorkspace] = useState<string | null>(null);
   const [renamingChat, setRenamingChat] = useState<string | null>(null);
-  const anchor = useRef<HTMLButtonElement>(null);
-  const active = workspaces.find((w) => w.id === activeWorkspaceId) ?? workspaces[0];
 
   const groups = useMemo(() => {
     const q = filter.trim().toLowerCase();
@@ -91,20 +62,6 @@ export function ChatSidebar({
   return (
     <aside className={`flex w-64 shrink-0 flex-col border-r border-stroke ${className}`}>
       <div className="space-y-2 p-2">
-        {showWorkspaces ? (
-          <button
-            ref={anchor}
-            type="button"
-            aria-haspopup="menu"
-            aria-expanded={menuOpen}
-            onClick={() => setMenuOpen((open) => !open)}
-            className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-[13px] font-medium text-content hover:bg-content/5"
-          >
-            <span className="min-w-0 flex-1 truncate">{active?.name ?? "Workspace"}</span>
-            <ChevronDown className="size-3.5 text-content/50" />
-          </button>
-        ) : null}
-
         <button
           type="button"
           onClick={onNewChat}
@@ -193,100 +150,6 @@ export function ChatSidebar({
           ))
         )}
       </nav>
-
-      {menuOpen ? (
-        <Popover
-          anchor={anchor}
-          side="bottom"
-          align="start"
-          gap={4}
-          width={240}
-          role="menu"
-          aria-label="Workspaces"
-          onDismiss={() => {
-            setMenuOpen(false);
-            setAdding(false);
-            setRenamingWorkspace(null);
-          }}
-          className="p-1"
-        >
-          {workspaces.map((w) => (
-            <div key={w.id} className="group/ws flex items-center gap-1">
-              {renamingWorkspace === w.id ? (
-                <div className="flex flex-1 p-0.5">
-                  <InlineName
-                    value={w.name}
-                    onDone={(next) => {
-                      setRenamingWorkspace(null);
-                      if (next !== null && next.trim()) onRenameWorkspace(w.id, next.trim());
-                    }}
-                  />
-                </div>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={w.id === activeWorkspaceId}
-                    onClick={() => {
-                      onSelectWorkspace(w.id);
-                      setMenuOpen(false);
-                    }}
-                    className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-left text-[12.5px] text-content/80 hover:bg-content/5 hover:text-content"
-                  >
-                    <span className="grid size-4 place-items-center">
-                      {w.id === activeWorkspaceId ? <Check className="size-3.5" /> : null}
-                    </span>
-                    <span className="truncate">{w.name}</span>
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`Rename workspace ${w.name}`}
-                    onClick={() => setRenamingWorkspace(w.id)}
-                    className={`${ROW_ACTION} opacity-0 group-hover/ws:opacity-100 focus-visible:opacity-100`}
-                  >
-                    <Pencil className="size-3.5" />
-                  </button>
-                  {workspaces.length > 1 ? (
-                    <button
-                      type="button"
-                      aria-label={`Remove workspace ${w.name}`}
-                      onClick={() => onRemoveWorkspace(w.id)}
-                      className={`${ROW_ACTION} opacity-0 group-hover/ws:opacity-100 focus-visible:opacity-100`}
-                    >
-                      <Trash2 className="size-3.5" />
-                    </button>
-                  ) : null}
-                </>
-              )}
-            </div>
-          ))}
-          <div className="my-1 border-t border-stroke" />
-          {adding ? (
-            <div className="flex p-0.5">
-              <InlineName
-                value=""
-                onDone={(next) => {
-                  setAdding(false);
-                  if (next !== null && next.trim()) {
-                    onAddWorkspace(next.trim());
-                    setMenuOpen(false);
-                  }
-                }}
-              />
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setAdding(true)}
-              className="flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-[12.5px] text-content/70 hover:bg-content/5 hover:text-content"
-            >
-              <Plus className="size-3.5" />
-              New workspace
-            </button>
-          )}
-        </Popover>
-      ) : null}
     </aside>
   );
 }

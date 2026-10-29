@@ -80,6 +80,7 @@ import { acknowledgeSend, readReplyAloud } from "../../voice/model/readAloud";
 import { tabTarget, targetTab, type ChatTarget } from "../model/chatTarget";
 import { projectLabel } from "../../automations/ui/builtin/ProxyEditor";
 import { ChatSidebar, type SidebarChat } from "./ChatSidebar";
+import { ChatWorkspaces } from "./ChatWorkspaces";
 import { ChatTargetChip, ChatTargetMenu } from "./ChatTarget";
 import { usePhoneSplit } from "../../../app/mobile/phoneSplit";
 
@@ -768,34 +769,34 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
     <div ref={pageRef} className="flex min-h-0 min-w-0 flex-1">
       {tabSlot
         ? createPortal(
-            <ChatTabs
-              tabs={tabs}
-              shown={shownTab}
-              titleOf={titleOf}
-              onShow={showTab}
-              onClose={closeChatTab}
-            />,
+            <>
+              {/* "Personal ▾", the Chat window's own, before its tabs (`ChatWorkspaces.tsx`). */}
+              {scope.chatWindow ? (
+                <ChatWorkspaces
+                  workspaces={state.workspaces}
+                  activeWorkspaceId={state.activeWorkspaceId}
+                  onSelect={(id) => {
+                    reportStorage(commit((s) => ({ ...s, activeWorkspaceId: id })));
+                    setActiveChatId(null);
+                  }}
+                  onAdd={(name) => {
+                    reportStorage(commit((s) => addWorkspace(s, name)));
+                    setActiveChatId(null);
+                  }}
+                  onRename={(id, name) => reportStorage(commit((s) => renameWorkspace(s, id, name)))}
+                  onRemove={removeWorkspaceConfirmed}
+                />
+              ) : null}
+              <ChatTabs tabs={tabs} shown={shownTab} titleOf={titleOf} onShow={showTab} onClose={closeChatTab} />
+            </>,
             tabSlot,
           )
         : null}
       {split.scrim}
       <ChatSidebar
         className={split.listClass}
-        showWorkspaces={scope.chatWindow}
-        workspaces={state.workspaces}
-        activeWorkspaceId={state.activeWorkspaceId}
         chats={sidebarChats}
         activeChatId={activeChatId}
-        onSelectWorkspace={(id) => {
-          reportStorage(commit((s) => ({ ...s, activeWorkspaceId: id })));
-          setActiveChatId(null);
-        }}
-        onAddWorkspace={(name) => {
-          reportStorage(commit((s) => addWorkspace(s, name)));
-          setActiveChatId(null);
-        }}
-        onRenameWorkspace={(id, name) => reportStorage(commit((s) => renameWorkspace(s, id, name)))}
-        onRemoveWorkspace={removeWorkspaceConfirmed}
         onNewChat={() => {
           newChatTab();
           setProfileDismissed(false);

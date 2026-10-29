@@ -131,6 +131,24 @@ describe("the chat page in its window", () => {
     expect(shownTab()).toBe("Latest plan");
   });
 
+  // The owner, 2026-10-28: "Personal ▾" belongs in the top bar, not the chat list.
+  it("picks the workspace from the top bar, and the list shows that workspace's chats", async () => {
+    seedChats();
+    act(() => root.render(createElement(ChatView, { besideRail: true, onClose: () => {} })));
+    await settle();
+    expect(host.querySelector("aside button[aria-haspopup='menu']")).toBeNull();
+    const picker = host.querySelector<HTMLButtonElement>('[data-chat-tab-slot] button[aria-label="Workspace: Personal"]')!;
+    expect(listed().join()).toContain("Latest plan");
+    act(() => picker.click());
+    await settle();
+    const work = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find((b) => b.textContent === "Work")!;
+    act(() => work.click());
+    await settle();
+    expect(listed().join()).toContain("Other space");
+    expect(listed().join()).not.toContain("Latest plan");
+    expect(host.querySelector('[data-chat-tab-slot] button[aria-label="Workspace: Work"]')).not.toBeNull();
+  });
+
   // The owner, 2026-10-28: the team and the proxy showed under "New chat";
   // the bar should name who is talked to, like a chat's title.
   it("talking to the team opens a Team tab beside the chat, and closing it goes back", async () => {
