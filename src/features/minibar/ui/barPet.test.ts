@@ -2,7 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { saveComposerRunner } from "../../settings/model/settings";
+import { saveComposerRunner, saveMinibarPet } from "../../settings/model/settings";
 import { KAI_ATLAS } from "../../terminal/arcade/spritePet";
 import { BarPet } from "./BarPet";
 
@@ -81,10 +81,20 @@ describe("the pet on the bar's top edge", () => {
   it("stands on the pill: the strip gives back the column's gap and the frame's empty bottom", () => {
     show();
     const strip = host.querySelector<HTMLElement>("[data-bar-pet]")!;
-    // Normal pet size: a 31 px frame, a 14 px jump, feet 1 px above its bottom.
-    expect(sprite().style.height).toBe("31px");
-    expect(strip.style.height).toBe("45px");
-    expect(strip.style.marginBottom).toBe("-9px");
+    // Normal pet size: a 56 px frame, a 25 px jump, feet 3 px above its bottom.
+    expect(sprite().style.height).toBe("56px");
+    expect(strip.style.height).toBe("81px");
+    expect(strip.style.marginBottom).toBe("-11px");
+  });
+
+  // The owner, 2026-10-29: the bar's pet is drawn at the size picked in
+  // Settings › Pet, the same as the composer's runner, at every size.
+  it.each(["normal", "large", "extra-large"])("is the composer runner's size at %s", async (id) => {
+    localStorage.setItem("watchman.petSize", id);
+    const runner = await import("../../sessions/model/composerRunner");
+    runner.applyPetSize();
+    show();
+    expect(sprite().style.height).toBe(`${runner.RUNNER_SIZE}px`);
   });
 
   it("runs along the edge frame by frame, on the run row", () => {
@@ -149,19 +159,50 @@ describe("the pet on the bar's top edge", () => {
     expect(frames.size).toBe(1);
   });
 
-  it("is not there while the composer's runner is off in Settings, and comes back with it", () => {
-    saveComposerRunner(false);
+  // The owner, 2026-10-29: its own show/hide in Appearance, apart from the composer's mascot.
+  it("is not there while Pet on the minimized bar is off in Settings, and comes back with it", () => {
+    saveMinibarPet(false);
     show();
     expect(host.innerHTML).toBe("");
     expect(frames.size).toBe(0);
-    act(() => saveComposerRunner(true));
+    act(() => saveMinibarPet(true));
+    expect(host.querySelector("[data-bar-pet]")).not.toBeNull();
+  });
+
+  // The owner, 2026-10-29: one pet per worker, saying when it is done or needs you.
+  it("shows one pet per agent, with a bubble for the one done and the one waiting", () => {
+    act(() =>
+      root.render(
+        createElement(BarPet, {
+          width: 322,
+          attention: false,
+          gap: 8,
+          agents: [
+            { id: "a", title: "Fix login", doing: "Editing", done: false },
+            { id: "b", title: "Ship docs", doing: "Done", done: true },
+            { id: "c", title: "Deploy", doing: "Waiting for you", done: false },
+          ],
+        }),
+      ),
+    );
+    const sprites = host.querySelectorAll("[data-bar-pet] > div");
+    expect(sprites).toHaveLength(3);
+    const bubbles = [...host.querySelectorAll("[data-bar-pet-bubble]")].map((b) => b.textContent);
+    expect(bubbles).toEqual(["Done: Ship docs", "Needs you: Deploy"]);
+    frame(1_000);
+    expect([...sprites].map((s) => (s as HTMLElement).dataset.barPetAction)).toEqual(["working", "wave", "waiting"]);
+  });
+
+  it("stays when only the composer's mascot is turned off", () => {
+    saveComposerRunner(false);
+    show();
     expect(host.querySelector("[data-bar-pet]")).not.toBeNull();
   });
 
   it("follows the setting changed in another window, through storage", () => {
     show();
-    localStorage.setItem("watchman.composerRunner", "0");
-    act(() => void window.dispatchEvent(new StorageEvent("storage", { key: "watchman.composerRunner" })));
+    localStorage.setItem("watchman.minibarPet", "0");
+    act(() => void window.dispatchEvent(new StorageEvent("storage", { key: "watchman.minibarPet" })));
     expect(host.innerHTML).toBe("");
   });
 });

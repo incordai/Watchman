@@ -26,6 +26,19 @@ describe("what the pet on the bar does", () => {
     expect(barPetAction({ attention: false, still: true })).toBe("idle");
     expect(barPetAction({ attention: true, still: true })).toBe("idle");
   });
+
+  // The owner, 2026-10-29: "it does one same run and jump, nothing related to
+  // what the agent is doing". In sessionDoing's words (useMinimizeToBar.ts).
+  it("acts out what the agent at work is doing", () => {
+    const doing = (what: string) => barPetAction({ attention: false, still: false, doing: what });
+    expect(doing("Thinking")).toBe("thinking");
+    expect(doing("Editing")).toBe("working");
+    expect(doing("Running")).toBe("working");
+    expect(doing("Typing")).toBe("wave");
+    expect(doing("Waiting for you")).toBe("waiting");
+    expect(doing("")).toBe("run");
+    expect(barPetAction({ attention: false, still: true, doing: "Editing" })).toBe("idle");
+  });
 });
 
 describe("the sheet row each action plays", () => {

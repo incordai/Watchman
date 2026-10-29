@@ -140,6 +140,24 @@ export function answerNote(questions: readonly CardQuestion[], picks: readonly s
     .join("; ");
 }
 
+/**
+ * Each question's picks with its own typed answer, the card's last option
+ * (`DecisionCard.tsx` "Something else"): added to a choose-any question's
+ * picks, in place of a choose-one question's. Blank words change nothing.
+ */
+export function withOwnAnswers(
+  questions: readonly CardQuestion[],
+  picks: readonly string[][],
+  own: readonly (string | undefined)[],
+): string[][] {
+  return questions.map((q, i) => {
+    const chosen = picks[i] ?? [];
+    const words = own[i]?.trim();
+    if (!words) return [...chosen];
+    return q.multiSelect ? [...chosen, words] : [words];
+  });
+}
+
 /** Toggle `label` in one question's picks: a choose-one question holds at most one. */
 export function togglePick(current: readonly string[], label: string, multi: boolean): string[] {
   if (current.includes(label)) return current.filter((l) => l !== label);

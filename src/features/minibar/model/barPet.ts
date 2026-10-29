@@ -41,16 +41,27 @@ export type BarPetCue = {
   attention: boolean;
   /** The system asks for less motion. */
   still: boolean;
+  /**
+   * What the busy agent is doing, in `hooks/useMinimizeToBar.ts` sessionDoing's
+   * words ("Thinking", "Typing", "Editing", "Waiting for you"…); "" when none
+   * or several are busy (`MinibarStatus.doing`).
+   */
+  doing?: string;
 };
 
 /**
  * What the pet does on the bar: stands meditating under reduced motion, stands
- * waiting while something waits on the owner, and otherwise runs back and
- * forth (jumping now and then, `stepBarPet`).
+ * waiting while something waits on the owner, acts out what the agent at work
+ * is doing (the owner, 2026-10-29: "it does one same run and jump, nothing
+ * related to what the agent is doing"), and otherwise runs back and forth
+ * (jumping now and then, `stepBarPet`).
  */
-export function barPetAction({ attention, still }: BarPetCue): MinibarPetAction {
+export function barPetAction({ attention, still, doing = "" }: BarPetCue): MinibarPetAction {
   if (still) return "idle";
-  if (attention) return "waiting";
+  if (attention || doing === "Waiting for you") return "waiting";
+  if (doing === "Thinking") return "thinking";
+  if (doing === "Typing") return "wave";
+  if (doing) return "working";
   return "run";
 }
 

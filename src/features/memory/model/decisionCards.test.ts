@@ -13,6 +13,7 @@ import {
   splitCommand,
   timeLeftShare,
   togglePick,
+  withOwnAnswers,
 } from "./decisionCards";
 import type { CardQuestion } from "./ownerConsole";
 import { proxyWatches, SAFE_DECISION, type ProxyBrief } from "./proxy";
@@ -163,5 +164,22 @@ describe("answering the agent's options", () => {
     expect(answersOnOneClick([question("Mode")])).toBe(true);
     expect(answersOnOneClick([question("Mode", true)])).toBe(false);
     expect(answersOnOneClick([question("Mode"), question("Scope")])).toBe(false);
+  });
+});
+
+// The owner, 2026-10-29: the popup missed the last option the agent's own
+// question dialog has, typing your own answer, in pick-several questions too.
+describe("a question's own typed answer", () => {
+  const questions = [question("Mode"), question("Scope", true)];
+
+  it("replaces a pick-one question's pick and joins a pick-several question's picks", () => {
+    const sent = withOwnAnswers(questions, [["A"], ["A", "B"]], ["talk it over first", "  only docs "]);
+    expect(sent).toEqual([["talk it over first"], ["A", "B", "only docs"]]);
+    expect(answerNote(questions, sent)).toBe("Mode: talk it over first; Scope: A, B, only docs");
+  });
+
+  it("answers a question on its own, and blank words change nothing", () => {
+    expect(answerComplete(questions, withOwnAnswers(questions, [[], ["B"]], ["just this", undefined]))).toBe(true);
+    expect(withOwnAnswers(questions, [["B"], []], ["   ", undefined])).toEqual([["B"], []]);
   });
 });

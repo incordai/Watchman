@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { isWebClient } from "../../../platform/web/mode";
@@ -25,6 +25,7 @@ import {
   loadMinimizeToBar,
   type BarAsk,
   type MinibarAnswer,
+  type BarAgent,
   type MinibarStatus,
 } from "../model/minibar";
 
@@ -95,12 +96,38 @@ export function sessionDoing(session: Session): string {
   return "Thinking";
 }
 
+/** The most pets the bar shows at once: its track has room for these. */
+export const BAR_AGENTS_MAX = 4;
+/** How long a finished agent's pet stays to say it is done, ms. */
+export const BAR_DONE_MS = 6000;
+
+/** A session whose turn just ended, while its "done" shows. */
+export type FinishedAgent = { id: string; title: string; at: number };
+
+/**
+ * The agents the bar's pets stand for: each session at work or waiting on the
+ * owner, then those `finished` (done), at most `BAR_AGENTS_MAX`.
+ */
+export function barAgents(sessions: readonly Session[], finished: readonly FinishedAgent[] = []): BarAgent[] {
+  const live = sessions
+    .filter((session) => session.busy || session.pendingQuestion)
+    .map((session) => ({ id: session.id, title: session.title, doing: sessionDoing(session), done: false }));
+  const done = finished
+    .filter((agent) => !live.some((a) => a.id === agent.id))
+    .map((agent) => ({ id: agent.id, title: agent.title, doing: "Done", done: true }));
+  return [...live, ...done].slice(0, BAR_AGENTS_MAX);
+}
+
 /** The bar's status from the sessions: how many are working and on what, and what waits on the owner. */
-export function minibarStatus(sessions: readonly Session[]): Omit<MinibarStatus, "cards" | "replies"> {
+export function minibarStatus(
+  sessions: readonly Session[],
+  finished: readonly FinishedAgent[] = [],
+): Omit<MinibarStatus, "cards" | "replies"> {
   const asks = barAsks(sessions);
   const busy = sessions.filter((session) => session.busy);
   return {
     working: busy.length,
+    agents: barAgents(sessions, finished),
     doing: busy.length === 1 ? sessionDoing(busy[0]!) : "",
     own: sessions.flatMap((session) => (session.harness === "claude" && session.providerSessionId ? [session.providerSessionId] : [])),
     attention: asks.length > 0,
@@ -147,8 +174,39 @@ export function applyBarAnswer(answer: MinibarAnswer, sessions: readonly Session
  * proxy's replies (model/barCards.ts, from IncordCardToasts.tsx). The bar's
  * answers come back here (`MINIBAR_ANSWER_EVENT`, ui/MiniBar.tsx).
  */
+/**
+ * The sessions whose turn just ended, each kept `BAR_DONE_MS` so its pet on
+ * the bar can say it is done (`barAgents`), then dropped. A session busy again
+ * leaves the list at once.
+ */
+export function useFinishedAgents(sessions: readonly Session[]): FinishedAgent[] {
+  const wasBusy = useRef(new Map<string, string>());
+  const [finished, setFinished] = useState<FinishedAgent[]>([]);
+  useEffect(() => {
+    const now = Date.now();
+    const busyNow = new Map(sessions.filter((s) => s.busy).map((s) => [s.id, s.title] as const));
+    const ended = [...wasBusy.current].filter(([id]) => !busyNow.has(id)).map(([id, title]) => ({ id, title, at: now }));
+    wasBusy.current = busyNow;
+    // A session busy again is no longer done, whether or not another one ended.
+    setFinished((current) => {
+      const kept = current.filter((f) => !busyNow.has(f.id));
+      return ended.length || kept.length !== current.length ? [...kept, ...ended] : current;
+    });
+  }, [sessions]);
+  useEffect(() => {
+    if (!finished.length) return;
+    const timer = window.setTimeout(
+      () => setFinished((current) => current.filter((f) => Date.now() - f.at < BAR_DONE_MS)),
+      BAR_DONE_MS,
+    );
+    return () => window.clearTimeout(timer);
+  }, [finished]);
+  return finished;
+}
+
 export function useMinimizeToBar(sessions: readonly Session[], handlers: BarAskHandlers) {
-  const status = useMemo(() => minibarStatus(sessions), [sessions]);
+  const finished = useFinishedAgents(sessions);
+  const status = useMemo(() => minibarStatus(sessions, finished), [sessions, finished]);
   const statusRef = useRef(status);
   statusRef.current = status;
   const sessionsRef = useRef(sessions);

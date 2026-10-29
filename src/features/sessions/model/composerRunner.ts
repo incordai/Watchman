@@ -88,9 +88,17 @@ export function onRunnerSize(listener: () => void) {
   listener();
 }
 
+/**
+ * The pet's height at scale 1, px: here and on the floating bar
+ * (`minibar/ui/BarPet.tsx`), so Normal, Large and Extra large draw it the same
+ * size in both (the owner, 2026-10-29: the bar's pet was drawn from 24 px,
+ * about half the size picked).
+ */
+export const PET_BASE_PX = 43;
+
 /** Sets every size above from the owner's current pet size. */
 export function applyPetSize() {
-  RUNNER_SIZE = petPx(43);
+  RUNNER_SIZE = petPx(PET_BASE_PX);
   RUNNER_WIDTH = kaiWidth(RUNNER_SIZE);
   RUNNER_SCALE = RUNNER_SIZE / FIRST_SIZE;
   LIFT_SCALE = RUNNER_SCALE * 0.55;

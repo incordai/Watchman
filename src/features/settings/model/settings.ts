@@ -635,6 +635,24 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     keywords: "runner animation coin fun",
   },
   {
+    id: "minibar-pet",
+    section: "chat",
+    label: "Pet on the minimized bar",
+    keywords: "mascot minibar floating bar agents animation",
+  },
+  {
+    id: "minibar-pet-toggle",
+    section: "chat",
+    label: "Pet show/hide button on the bar",
+    keywords: "mascot minibar eye button",
+  },
+  {
+    id: "minibar-grip",
+    section: "chat",
+    label: "Drag handle on the bar",
+    keywords: "minibar grip move drag",
+  },
+  {
     id: "format-on-save",
     section: "chat",
     label: "Format on save",
@@ -1054,6 +1072,48 @@ export function saveComposerRunner(value: boolean) {
   window.dispatchEvent(
     new CustomEvent<boolean>(COMPOSER_RUNNER_CHANGE_EVENT, { detail: value }),
   );
+}
+
+/**
+ * The pet on the bar Watchman minimizes to (`minibar/ui/BarPet.tsx`), shown or
+ * hidden on its own, apart from the composer's mascot (the owner, 2026-10-29:
+ * "add a setting in Appearance to show/hide it in the minibar").
+ */
+const MINIBAR_PET_KEY = "watchman.minibarPet";
+export const MINIBAR_PET_DEFAULT = true;
+/** Fired on `window` when the bar's pet is shown or hidden. */
+export const MINIBAR_PET_CHANGE_EVENT = "watchman:minibar-pet-change";
+
+export function loadMinibarPet(): boolean {
+  return readFlag(MINIBAR_PET_KEY) ?? MINIBAR_PET_DEFAULT;
+}
+
+export function saveMinibarPet(value: boolean) {
+  writeFlag(MINIBAR_PET_KEY, value);
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent<boolean>(MINIBAR_PET_CHANGE_EVENT, { detail: value }));
+}
+
+/**
+ * The minimized bar's own buttons, each shown or hidden in Settings ›
+ * Appearance (the owner, 2026-10-29): its drag grip (`ui/MiniBar.tsx`; hidden,
+ * the bar stays where it is) and its button that shows or hides the pet.
+ * Fired with `MINIBAR_PET_CHANGE_EVENT`, which the bar already listens for.
+ */
+export type MinibarButton = "grip" | "petToggle";
+const MINIBAR_BUTTON_KEYS: Record<MinibarButton, string> = {
+  grip: "watchman.minibarGrip",
+  petToggle: "watchman.minibarPetToggle",
+};
+
+export function loadMinibarButton(button: MinibarButton): boolean {
+  return readFlag(MINIBAR_BUTTON_KEYS[button]) ?? true;
+}
+
+export function saveMinibarButton(button: MinibarButton, value: boolean) {
+  writeFlag(MINIBAR_BUTTON_KEYS[button], value);
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent<boolean>(MINIBAR_PET_CHANGE_EVENT, { detail: value }));
 }
 
 const CHAT_AGENT_TOOLS_KEY = "watchman.chatAgentTools";

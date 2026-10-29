@@ -65,9 +65,25 @@ export type BarCard = { card: OwnerCard; proxyWatching: boolean };
 /** The proxy answered or asked the owner something. */
 export type BarReply = { id: string; title: string; body: string };
 
+/**
+ * One agent a pet on the bar stands for (`ui/BarPet.tsx`): at work, waiting on
+ * the owner, or just done (the owner, 2026-10-29: "one pet per worker, task
+ * done, needs your permission"). Built by `hooks/useMinimizeToBar.ts`.
+ */
+export type BarAgent = {
+  id: string;
+  title: string;
+  /** What it is doing, in `sessionDoing`'s words ("Thinking", "Editing", "Waiting for you"…). */
+  doing: string;
+  /** Its turn just ended: shown for a few seconds (`BAR_DONE_MS`), then dropped. */
+  done: boolean;
+};
+
 export type MinibarStatus = {
   /** Sessions with a turn running. */
   working: number;
+  /** Each agent at work, waiting on the owner or just done, one pet each. */
+  agents: BarAgent[];
   /** What the busy session is doing now ("Thinking", "Editing"…), when one is; "" otherwise. */
   doing: string;
   /** Claude's ids for the sessions Watchman runs, left out of `agentsLive` so none counts twice. */

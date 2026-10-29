@@ -175,6 +175,10 @@ import {
   loadCloseToTray,
   loadCollapsedProjectRailMode,
   loadComposerRunner,
+  loadMinibarPet,
+  saveMinibarPet,
+  loadMinibarButton,
+  saveMinibarButton,
   loadChatAgentTools,
   loadDiffViewer,
   loadFileTabMode,
@@ -990,6 +994,9 @@ function ChatPage() {
   const [diffViewer, setDiffViewer] = useState<DiffViewer>(loadDiffViewer);
   const [formatOnSave, setFormatOnSave] = useState(loadFormatOnSave);
   const [composerRunner, setComposerRunner] = useState(loadComposerRunner);
+  const [minibarPet, setMinibarPet] = useState(loadMinibarPet);
+  const [barPetToggle, setBarPetToggle] = useState(() => loadMinibarButton("petToggle"));
+  const [barGrip, setBarGrip] = useState(() => loadMinibarButton("grip"));
   const [chatAgentTools, setChatAgentTools] = useState(loadChatAgentTools);
   const [gridArcadeEnabled, setGridArcadeEnabled] = useState(
     loadGridArcadeEnabled,
@@ -1038,6 +1045,11 @@ function ChatPage() {
   const onComposerRunner = (next: boolean) => {
     saveComposerRunner(next);
     setComposerRunner(next);
+  };
+
+  const onMinibarPet = (next: boolean) => {
+    saveMinibarPet(next);
+    setMinibarPet(next);
   };
 
   const onChatAgentTools = (next: boolean) => {
@@ -1200,12 +1212,47 @@ function ChatPage() {
         <Row
           id="composer-mascot"
           label="Composer mascot"
-          description="When a turn is running, the project mascot runs along the composer and sometimes grabs a coin. Press Space (or tap it on a phone) to play: jump the bugs for points while you wait. It also runs along the top of the bar Watchman minimizes to."
+          description="When a turn is running, the project mascot runs along the composer and sometimes grabs a coin. Press Space (or tap it on a phone) to play: jump the bugs for points while you wait."
         >
           <Toggle
             label="Composer mascot"
             on={composerRunner}
             onChange={onComposerRunner}
+          />
+        </Row>
+        <Row
+          id="minibar-pet"
+          label="Pet on the minimized bar"
+          description="Your pet on top of the bar Watchman minimizes to, acting out what your agents are doing: thinking, working, waiting for you."
+        >
+          <Toggle label="Pet on the minimized bar" on={minibarPet} onChange={onMinibarPet} />
+        </Row>
+        <Row
+          id="minibar-pet-toggle"
+          label="Pet show/hide button on the bar"
+          description="A small button on the minimized bar that shows or hides the pet right there."
+        >
+          <Toggle
+            label="Pet show/hide button on the bar"
+            on={barPetToggle}
+            onChange={(next) => {
+              saveMinibarButton("petToggle", next);
+              setBarPetToggle(next);
+            }}
+          />
+        </Row>
+        <Row
+          id="minibar-grip"
+          label="Drag handle on the bar"
+          description="The handle on the minimized bar's left that moves it. Hidden, the bar stays where it is."
+        >
+          <Toggle
+            label="Drag handle on the bar"
+            on={barGrip}
+            onChange={(next) => {
+              saveMinibarButton("grip", next);
+              setBarGrip(next);
+            }}
           />
         </Row>
         <Row

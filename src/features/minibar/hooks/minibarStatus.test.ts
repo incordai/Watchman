@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { newSession, type Block, type Session } from "../../sessions/model/session";
 import type { UserQuestion } from "../../sessions/model/userQuestion";
-import { applyBarAnswer, barAsks, minibarStatus } from "./useMinimizeToBar";
+import { applyBarAnswer, BAR_AGENTS_MAX, barAgents, barAsks, minibarStatus } from "./useMinimizeToBar";
 
 const session = (patch: Partial<Session> = {}): Session => ({ ...newSession("claude", "/work/a"), ...patch });
 
@@ -124,5 +124,27 @@ describe("the bar's answers, applied by the workspace", () => {
     expect(applyBarAnswer({ kind: "question", sessionId: asking.id, requestId: 7, optionId: "made-up" }, [asking], h)).toBe(false);
     expect(applyBarAnswer({ kind: "question", sessionId: asking.id, requestId: 6, optionId: "dev" }, [asking], h)).toBe(false);
     expect(h.onQuestionReply).toHaveBeenCalledTimes(1);
+  });
+});
+
+// The owner, 2026-10-29: one pet per worker on the bar, saying when it is done
+// or needs you.
+describe("the agents the bar's pets stand for", () => {
+  it("lists each busy agent with what it is doing, then the ones just done", () => {
+    const working = session({ id: "a", title: "Fix login", busy: true });
+    const idle = session({ id: "b", title: "Idle" });
+    const agents = barAgents([working, idle], [{ id: "c", title: "Ship docs", at: 0 }]);
+    expect(agents).toEqual([
+      { id: "a", title: "Fix login", doing: "Thinking", done: false },
+      { id: "c", title: "Ship docs", doing: "Done", done: true },
+    ]);
+    expect(minibarStatus([working]).agents.map((a) => a.id)).toEqual(["a"]);
+  });
+
+  it("does not show a busy agent as done too, and keeps to the bar's room", () => {
+    const working = session({ id: "a", busy: true });
+    expect(barAgents([working], [{ id: "a", title: "x", at: 0 }]).map((a) => a.done)).toEqual([false]);
+    const many = Array.from({ length: BAR_AGENTS_MAX + 2 }, (_, i) => session({ id: `s${i}`, busy: true }));
+    expect(barAgents(many)).toHaveLength(BAR_AGENTS_MAX);
   });
 });

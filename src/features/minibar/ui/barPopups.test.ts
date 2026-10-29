@@ -11,6 +11,7 @@ const ask = (key: string): BarAsk => ({ key, sessionId: "s", requestId: 1, kind:
 const card = (token: string) => ({ card: { token } as OwnerCard, proxyWatching: false });
 const status = (patch: Partial<MinibarStatus> = {}): MinibarStatus => ({
   working: 0,
+  agents: [],
   attention: false,
   asks: [],
   cards: [],

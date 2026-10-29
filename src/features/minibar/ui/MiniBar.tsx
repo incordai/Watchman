@@ -1,7 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { GripVertical } from "../../../shared/ui/icons";
+import { Eye, GripVertical } from "../../../shared/ui/icons";
+import {
+  loadMinibarButton,
+  loadMinibarPet,
+  MINIBAR_PET_CHANGE_EVENT,
+  saveMinibarPet,
+} from "../../settings/model/settings";
 import { IncordMark } from "../../../shared/ui/IncordLogo";
 import {
   MINIBAR_HELLO_EVENT,
@@ -31,7 +37,31 @@ const GAP_PX = 8;
 /** How often the bar looks for agents at work outside Watchman. */
 const OUTSIDE_MS = 1500;
 
-const IDLE: MinibarStatus = { working: 0, doing: "", own: [], attention: false, asks: [], cards: [], replies: [] };
+const IDLE: MinibarStatus = { working: 0, agents: [], doing: "", own: [], attention: false, asks: [], cards: [], replies: [] };
+
+/**
+ * The bar's own buttons as Settings › Appearance has them (the owner,
+ * 2026-10-29): its drag grip, its show/hide-pet button, and whether the pet
+ * shows. Read again when changed here or, through storage, in another window.
+ */
+function useBarButtons() {
+  const read = () => ({
+    grip: loadMinibarButton("grip"),
+    petToggle: loadMinibarButton("petToggle"),
+    pet: loadMinibarPet(),
+  });
+  const [buttons, setButtons] = useState(read);
+  useEffect(() => {
+    const refresh = () => setButtons(read());
+    window.addEventListener(MINIBAR_PET_CHANGE_EVENT, refresh);
+    window.addEventListener("storage", refresh);
+    return () => {
+      window.removeEventListener(MINIBAR_PET_CHANGE_EVENT, refresh);
+      window.removeEventListener("storage", refresh);
+    };
+  }, []);
+  return buttons;
+}
 
 /**
  * The floating bar Watchman minimizes to (`minibar.html`, opened by
@@ -50,6 +80,7 @@ const IDLE: MinibarStatus = { working: 0, doing: "", own: [], attention: false, 
  * voice from VoiceMode (hooks/useVoiceOnBar.ts), which it asks for on load.
  */
 export function MiniBar() {
+  const buttons = useBarButtons();
   const [status, setStatus] = useState<MinibarStatus>(IDLE);
   const [voice, setVoice] = useState<BarVoiceState | null>(null);
   const [answered, setAnswered] = useState<ReadonlySet<string>>(new Set());
@@ -140,19 +171,24 @@ export function MiniBar() {
           <BarVoiceBlob voice={voice} />
         </div>
       ) : (
-        <BarPet width={PILL_PX} attention={status.attention} gap={GAP_PX} />
+        <BarPet width={PILL_PX} attention={status.attention} doing={status.doing} agents={status.agents} gap={GAP_PX} />
       )}
       <div
         style={{ width: PILL_PX }}
         className="flex h-11 shrink-0 items-center gap-1 rounded-xl border border-stroke bg-background-base/80 pr-2 text-content shadow-lg"
       >
-        <div
-          data-tauri-drag-region
-          title="Drag to move"
-          className="grid h-full w-8 shrink-0 cursor-grab place-items-center rounded-l-xl text-content/35 hover:text-content/60"
-        >
-          <GripVertical aria-hidden className="pointer-events-none size-4" />
-        </div>
+        {buttons.grip ? (
+          <div
+            data-tauri-drag-region
+            data-bar-grip
+            title="Drag to move"
+            className="grid h-full w-8 shrink-0 cursor-grab place-items-center rounded-l-xl text-content/35 hover:text-content/60"
+          >
+            <GripVertical aria-hidden className="pointer-events-none size-4" />
+          </div>
+        ) : (
+          <div className="w-3 shrink-0" />
+        )}
         <button
           type="button"
           onClick={() => void restoreFromBar()}
@@ -171,6 +207,20 @@ export function MiniBar() {
             <span aria-hidden className="ml-auto mr-1 size-[9px] shrink-0 rounded-full bg-accent" />
           ) : null}
         </button>
+        {buttons.petToggle ? (
+          <button
+            type="button"
+            onClick={() => saveMinibarPet(!buttons.pet)}
+            aria-label={buttons.pet ? "Hide the pet" : "Show the pet"}
+            aria-pressed={buttons.pet}
+            title={buttons.pet ? "Hide the pet" : "Show the pet"}
+            className={`grid size-7 shrink-0 place-items-center rounded-md hover:bg-content/10 ${
+              buttons.pet ? "text-content/60" : "text-content/25"
+            }`}
+          >
+            <Eye aria-hidden className="size-3.5" />
+          </button>
+        ) : null}
         {voice ? <BarVoiceControls voice={voice} /> : null}
       </div>
     </div>

@@ -18,6 +18,7 @@ import {
   splitCommand,
   timeLeftShare,
   togglePick,
+  withOwnAnswers,
 } from "../../memory/model/decisionCards";
 import { clearError, reasonText, reportError } from "../model/errorNotices";
 import { Minus } from "../../../shared/ui/icons";
@@ -32,7 +33,8 @@ import { Minus } from "../../../shared/ui/icons";
  * (`automations/ui/builtin/ConsoleChat.tsx`).
  */
 
-const SEVERITY_TONE = ["text-content/45", "text-content/45", "text-content/45", "text-amber-400", "text-orange-400", "text-red-400"];
+// Green, not yellow: yellow could not be read on the light theme (the owner, 2026-10-29).
+const SEVERITY_TONE = ["text-content/45", "text-content/45", "text-content/45", "text-emerald-600", "text-orange-400", "text-red-400"];
 
 /** The countdown ticks each second, as the engine's deadline is in seconds. */
 const CLOCK_MS = 1000;
@@ -96,6 +98,11 @@ export function DecisionCard({
   className?: string;
 }) {
   const [picks, setPicks] = useState<string[][]>(() => card.questions.map(() => []));
+  // Each question's own typed answer: undefined until its "Something else" row is opened.
+  const [own, setOwn] = useState<(string | undefined)[]>(() => card.questions.map(() => undefined));
+  // What is sent: the picks, with typed words added (pick-any) or in their place (pick-one).
+  const sentPicks = withOwnAnswers(card.questions, picks, own);
+  const typing = own.some((text) => text !== undefined);
   const [revising, setRevising] = useState(false);
   const [note, setNote] = useState("");
   const [pin, setPin] = useState("");
@@ -192,7 +199,7 @@ export function DecisionCard({
           <span
             className={
               move === "owner"
-                ? "rounded bg-amber-400/15 px-1.5 py-0.5 text-amber-300"
+                ? "rounded bg-content/10 px-1.5 py-0.5 text-emerald-600"
                 : "rounded bg-content/10 px-1.5 py-0.5 text-content/60"
             }
           >
@@ -260,6 +267,29 @@ export function DecisionCard({
                   </button>
                 );
               })}
+              {/* The last option, as in the agent's own question dialog: your own
+                  words, or a request to talk it over (the owner, 2026-10-29: the
+                  popup missed it, in pick-several questions too). */}
+              {own[index] === undefined ? (
+                <button
+                  type="button"
+                  data-own-answer
+                  disabled={busy || pinMissing}
+                  onClick={() => setOwn((current) => current.map((text, i) => (i === index ? "" : text)))}
+                  className="rounded-md border border-dashed border-content/15 px-2.5 py-1.5 text-left text-[12px] text-content/70 hover:border-content/30 hover:bg-content/5 disabled:opacity-40"
+                >
+                  Something else — type it, or ask to talk it over
+                </button>
+              ) : (
+                <input
+                  autoFocus
+                  aria-label={`Your own answer to: ${q.question}`}
+                  placeholder="Type your answer…"
+                  value={own[index]}
+                  onChange={(event) => setOwn((current) => current.map((text, i) => (i === index ? event.target.value : text)))}
+                  className="h-7 rounded-md border border-content/15 bg-transparent px-2 text-[12px] text-content outline-none focus:border-content/35"
+                />
+              )}
             </div>
           </div>
         ))}
@@ -282,12 +312,12 @@ export function DecisionCard({
 
       <div className="flex flex-wrap gap-1.5 border-t border-stroke px-3.5 py-2.5">
         {isQuestion ? (
-          answersOnOneClick(card.questions) ? null : (
+          answersOnOneClick(card.questions) && !typing ? null : (
             <button
               type="button"
               className={PRIMARY}
-              disabled={busy || pinMissing || !answerComplete(card.questions, picks)}
-              onClick={() => void answer("change", answerNote(card.questions, picks))}
+              disabled={busy || pinMissing || !answerComplete(card.questions, sentPicks)}
+              onClick={() => void answer("change", answerNote(card.questions, sentPicks))}
             >
               Send answer
             </button>
@@ -360,7 +390,7 @@ export function TimeoutBar({ share, className = "" }: { share: number; className
     >
       <div
         className={`h-full ease-linear [transition-property:width,background-color] ${
-          share < RUNNING_OUT ? "bg-red-400" : "bg-amber-400/80"
+          share < RUNNING_OUT ? "bg-red-400" : "bg-emerald-500/80"
         }`}
         style={{ width: `${share * 100}%`, transitionDuration: `${CLOCK_MS}ms` }}
       />

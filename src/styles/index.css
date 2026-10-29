@@ -1764,19 +1764,21 @@ html.is-resizing * {
   /* Hover only where there is a pointer: a phone keeps a tapped button
      "hovered", which left its border lit after the tap. A tap answers with
      :active above instead. */
+  /* A light shade of the accent, not its full colour: a full-strength
+     border read as a thick dark orange line (the owner, 2026-10-29). */
   @media (hover: hover) {
     .btn:hover:not(:disabled):not([aria-disabled="true"]) {
-      border-color: var(--color-accent);
-      background: color-mix(in srgb, var(--color-content) 14%, transparent);
+      border-color: color-mix(in srgb, var(--color-accent) 35%, transparent);
+      background: color-mix(in srgb, var(--color-accent) 10%, transparent);
     }
     .btn-primary:hover:not(:disabled):not([aria-disabled="true"]),
     .primary-action:hover:not(:disabled) {
-      border-color: var(--color-accent);
+      border-color: color-mix(in srgb, var(--color-accent) 35%, transparent);
       background: color-mix(in srgb, var(--color-content) 26%, transparent);
     }
     .btn-ghost:hover:not(:disabled):not([aria-disabled="true"]) {
-      border-color: var(--color-accent);
-      background: color-mix(in srgb, var(--color-content) 10%, transparent);
+      border-color: color-mix(in srgb, var(--color-accent) 35%, transparent);
+      background: color-mix(in srgb, var(--color-accent) 10%, transparent);
       color: var(--color-content);
     }
     .btn-danger:hover:not(:disabled):not([aria-disabled="true"]) {
