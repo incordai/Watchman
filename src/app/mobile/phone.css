@@ -221,6 +221,25 @@ html.is-phone [data-composer-runner] {
   bottom: calc(78px + env(safe-area-inset-bottom));
   z-index: 41;
 }
+/* The minimized notifications' chips while the tray is closed
+   (`PhoneFooter.tsx`): a small glass pill over the footer's right end, where
+   the tray rises from. Ranked over the overlay (.phone-scrim) and the panels
+   that rise over the footer, in the app shell's stacking context they share,
+   though it is only drawn while none of them is open; gone while it holds no
+   chip. */
+.phone-chip-strip {
+  position: fixed;
+  right: calc(env(safe-area-inset-right) + 12px);
+  bottom: calc(78px + env(safe-area-inset-bottom));
+  z-index: 42;
+  display: flex;
+  max-width: calc(100vw - 24px);
+  padding: 5px;
+  border-radius: 12px;
+}
+.phone-chip-strip:empty {
+  display: none;
+}
 /* Workers (`PhoneWorkers.tsx`): the same place as the notifications, on one
    glass panel that scrolls rather than covering the whole screen. */
 .phone-workers {

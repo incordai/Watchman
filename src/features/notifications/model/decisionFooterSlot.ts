@@ -2,7 +2,9 @@ import { useSyncExternalStore } from "react";
 
 /*
  * Where minimized decision cards go: a slot in the window's footer
- * (`app/shell/UsageFooter.tsx` mounts it and registers it here), so the cards
+ * (`app/shell/UsageFooter.tsx` mounts it and registers it here; on a phone,
+ * `app/mobile/PhoneFooter.tsx` mounts one over its footer while the
+ * notifications tray is closed), so the cards
  * wait there as one chip while the proxy works instead of covering the page.
  * Read by `notifications/ui/IncordCardToasts.tsx`, which portals its chip into
  * the slot, and floats the chip in the corner on a page that shows no footer.

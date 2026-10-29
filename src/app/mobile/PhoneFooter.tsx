@@ -20,6 +20,7 @@ import {
   Zap,
 } from "../../shared/ui/icons";
 import { setNoticeTray } from "./noticeLayer";
+import { setDecisionFooterSlot } from "../../features/notifications/model/decisionFooterSlot";
 import { worksHere, type PhoneEntryId } from "../../platform/web/surface";
 import type { LiveAgent } from "../../features/sessions/model/liveAgents";
 import { useTerminalAgents } from "../../features/sessions/model/terminalAgents";
@@ -262,6 +263,15 @@ export function PhoneFooter(props: Props) {
           ))}
         </div>
       ) : null}
+      {shown || trayOpen || workersOpen ? null : (
+        // The minimized notifications, over the footer while the tray is
+        // closed: without it they waited in the closed tray, out of sight (the
+        // owner, 2026-10-29). The cards' own footer slot (`decisionFooterSlot.ts`,
+        // as `app/shell/UsageFooter.tsx` mounts it on the desktop), so
+        // `IncordCardToasts.tsx` portals its chips here, and back under its
+        // pile in the tray while the tray, a menu or Workers is open.
+        <div ref={setDecisionFooterSlot} aria-label="Minimized notifications" className="phone-chip-strip phone-panel" />
+      )}
       <nav aria-label="Watchman" className="phone-footer phone-panel">
         {groups.map(({ id, label, icon: Icon, items }) => (
           <button
