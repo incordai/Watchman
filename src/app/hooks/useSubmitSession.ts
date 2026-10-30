@@ -126,7 +126,7 @@ import {
 import { loadFollowUpBehavior } from "../../features/settings/model/settings";
 import { syncDockBadge } from "../../features/notifications/model/dockBadge";
 import { announceSessionFinished } from "../../features/notifications/model/notifications";
-import { readReplyAloud } from "../../features/voice/model/readAloud";
+import { readReplyAloud, speaksSessionReply } from "../../features/voice/model/readAloud";
 import { nudgeWatchedFiles } from "../../features/files/model/fileWatch";
 import { notifyGitChanged } from "../../platform/tauri/fs";
 import { isEqualOrInside, pathKey } from "../../shared/lib/paths";
@@ -1560,9 +1560,10 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
               void saveSessionTurn(finished).catch((error: unknown) =>
                 console.error("Could not save the turn to memory", error),
               );
-            // Only the conversation on screen speaks: a background session
-            // talking over it would be noise.
-            if (finished && visible) {
+            // The conversation on screen speaks, and voice mode's own session
+            // wherever the owner is (readAloud.ts `speaksSessionReply`): any
+            // other background session talking over it would be noise.
+            if (finished && speaksSessionReply(sessionId, visible)) {
               void readReplyAloud({
                 reply: lastAssistantTextInTurn(finished),
                 harness: finished.harness,

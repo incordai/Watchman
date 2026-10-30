@@ -14,10 +14,14 @@ import { loadVoicePreferences } from "./voicePreferences";
  * notifications are not. Set by voice/ui/VoiceButton.tsx.
  */
 let voiceModeOpen = false;
-export function setVoiceModeOpen(open: boolean) {
+/** The session whose chat box voice mode was opened from; null for the Chat page's. */
+let voiceModeSession: string | null = null;
+export function setVoiceModeOpen(open: boolean, sessionId?: string) {
   voiceModeOpen = open;
+  voiceModeSession = open ? (sessionId ?? null) : null;
 }
 export const isVoiceModeOpen = () => voiceModeOpen;
+export const voiceModeSessionId = () => voiceModeSession;
 
 /**
  * Says a notification's words in the notifications' own voice, when the

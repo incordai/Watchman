@@ -12,7 +12,7 @@ import {
 import { playPrepared, speak } from "./speech";
 import { spokenApproval, spokenReply } from "./spokenReply";
 import { loadVoicePreferences } from "./voicePreferences";
-import { isVoiceModeOpen, speakNotification } from "./notificationSpeech";
+import { isVoiceModeOpen, speakNotification, voiceModeSessionId } from "./notificationSpeech";
 
 /** The voice mode's flag lives with the notifications that keep quiet while it is open. */
 export { setVoiceModeOpen } from "./notificationSpeech";
@@ -20,6 +20,20 @@ export { setVoiceModeOpen } from "./notificationSpeech";
 const SUMMARY_TIMEOUT_MS = 30_000;
 
 const speaksReplies = () => isVoiceModeOpen() || loadVoicePreferences().readAloud;
+
+/**
+ * Whether a session's finished reply is said (app/hooks/useSubmitSession.ts):
+ * the session on screen speaks; a session working in the background does
+ * not, it would talk over the one in front. Except voice mode's own session:
+ * its replies are the conversation, said wherever the owner is in the app and
+ * whether or not the microphone is muted (the owner, 2026-10-30: mute is the
+ * microphone only). Before, only the session on screen spoke, so a coding
+ * agent that finished while the owner, muted, was on another page or session
+ * was never heard.
+ */
+export function speaksSessionReply(sessionId: string, onScreen: boolean): boolean {
+  return onScreen || (isVoiceModeOpen() && voiceModeSessionId() === sessionId);
+}
 
 /** A finished reply is being summarized for speech: the voice mode shows it thinking. */
 let preparing = 0;

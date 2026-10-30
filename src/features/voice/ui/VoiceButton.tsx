@@ -99,10 +99,16 @@ export function VoiceButton({
   onSend,
   disabled = false,
   busy = false,
+  sessionId,
 }: {
   onText: (text: string) => void;
   onSend?: () => void;
   disabled?: boolean;
+  /**
+   * The session this chat box belongs to (none on the Chat page): its replies
+   * are voice mode's, said wherever the owner is (readAloud.ts `speaksSessionReply`).
+   */
+  sessionId?: string;
   /** A turn is running (the voice mode shows the agent thinking). */
   busy?: boolean;
 }) {
@@ -286,7 +292,7 @@ export function VoiceButton({
       if (voicePanelOwner && voicePanelOwner !== panelOwner.current) voicePanelOwner.end();
       voicePanelOwner = panelOwner.current;
       setVoiceError(null);
-      setVoiceModeOpen(true);
+      setVoiceModeOpen(true, sessionId);
       setVoiceMode(true);
       // Sound may start from this tap, and the lines said as each message
       // is sent are made now, so the first one plays at once.
