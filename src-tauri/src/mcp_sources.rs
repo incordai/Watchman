@@ -14,8 +14,10 @@
 //! The protocol is MCP's streamable HTTP: `initialize` returns a session in the
 //! `mcp-session-id` header, then `notifications/initialized`, then the tool
 //! calls with that header. An answer is JSON or one server-sent event. News is
-//! the `search_articles` tool (TrendKia's), asked once per interest in English;
-//! its text is markdown, one `## <title>` per article with `- URL:` and
+//! TrendKia's tools: `list_recent_articles` for its latest English articles
+//! (their categories, read from each address, are what the interests are
+//! matched to) and `search_articles`, asked once per interest in English; both
+//! answer markdown, one `## <title>` per article with `- URL:` and
 //! `- Category:` lines, which `parse_articles` reads.
 
 use std::collections::HashSet;
@@ -97,6 +99,69 @@ pub(crate) fn article_brief(item: &mut NewsItem, article: &Value) {
         item.question = clip(&q[q.find(". ").map_or(0, |i| i + 2)..]);
         item.answer = clip(asked.get(at + 1).filter(|l| !numbered(l)).copied().unwrap_or(""));
     }
+}
+
+/// The article's own title from a `get_article` JSON answer, in place of the
+/// feed's: `list_recent_articles` titles even English articles in Hindi.
+pub(crate) fn english_title(item: &mut NewsItem, article: &Value) {
+    if let Some(title) = article.get("title").and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty()) {
+        item.title = title.to_string();
+    }
+}
+
+/// The site's category of an English article, from its address
+/// (`https://trendkia.com/en/<category>/<slug>`): "" for any other address.
+pub(crate) fn category_of(url: &str) -> String {
+    let path = url.split("://").nth(1).and_then(|rest| rest.split_once('/')).map_or("", |(_, path)| path);
+    match path.split('/').collect::<Vec<_>>().as_slice() {
+        ["en", category, _, ..] if !category.is_empty() => category.to_ascii_lowercase(),
+        _ => String::new(),
+    }
+}
+
+/// The categories the latest articles are filed under, each once, in the
+/// order they first appear.
+pub(crate) fn categories_of(recent: &[NewsItem]) -> Vec<String> {
+    let mut categories: Vec<String> = Vec::new();
+    for item in recent {
+        let category = category_of(&item.url);
+        if !category.is_empty() && !categories.contains(&category) {
+            categories.push(category);
+        }
+    }
+    categories
+}
+
+/// The headlines for the owner from what the source answered: the latest
+/// articles in each of `categories` (`PER_TOPIC` each), then each interest's
+/// search results (`searched`), no article twice, one list after another
+/// (`interleave`). When none of them holds anything — an interest spelled so
+/// no article matches it (the owner's "Codig", 2026-10-29) and no category
+/// matched — the source's latest `BRIEFED` articles stand in.
+pub(crate) fn gather_news(recent: &[NewsItem], categories: &[String], searched: Vec<Vec<NewsItem>>) -> Vec<NewsItem> {
+    let mut seen = HashSet::new();
+    let mut lists: Vec<Vec<NewsItem>> = Vec::new();
+    for category in categories {
+        let in_it = recent.iter().filter(|item| &item.category == category).take(PER_TOPIC as usize);
+        lists.push(
+            in_it
+                .cloned()
+                .map(|mut item| {
+                    item.topic = category.clone();
+                    item
+                })
+                .filter(|item| seen.insert(item.url.clone()))
+                .collect(),
+        );
+    }
+    for found in searched {
+        lists.push(found.into_iter().filter(|item| seen.insert(item.url.clone())).collect());
+    }
+    let news = interleave(lists);
+    if news.is_empty() {
+        return recent.iter().take(BRIEFED).cloned().collect();
+    }
+    news
 }
 
 /// The headlines one interest after another (each interest's best first), so
@@ -258,55 +323,101 @@ pub async fn mcp_source_tools(url: String) -> Result<Vec<String>, String> {
     .map_err(|e| e.to_string())?
 }
 
-/// Headlines for each of `topics` (the owner's interests), `PER_TOPIC` each, no
-/// article twice, one interest after another; the first `BRIEFED` read in
-/// full (`get_article`, JSON) for their brief. A topic that fails is skipped;
-/// only when every one fails is the last failure returned. An article that
-/// cannot be read keeps its headline without a brief.
+/// How many of the source's latest articles are read for its categories and
+/// for the latest news in them (TrendKia's feed holds about the last 30).
+const RECENT: u32 = 30;
+
+/// The source's latest English articles (`list_recent_articles`), each with
+/// its category taken from its address.
+fn recent_articles(session: &Session, id: u64) -> Result<Vec<NewsItem>, String> {
+    let text = session.call_text(id, "list_recent_articles", json!({ "limit": RECENT, "lang": "en" }))?;
+    Ok(parse_articles(&text, "latest")
+        .into_iter()
+        .map(|mut item| {
+            let category = category_of(&item.url);
+            if !category.is_empty() {
+                item.category = category;
+            }
+            item
+        })
+        .collect())
+}
+
+/// The categories a source files its latest English articles under, each
+/// once (the owner, 2026-10-29: "first check the categories in trendkia, then
+/// match the interests to the same"): what the window asks Incord Mini to
+/// match the owner's interests against (`mcpSources.ts` interestCategories).
 #[tauri::command]
-pub async fn mcp_source_news(url: String, topics: Vec<String>) -> Result<Vec<NewsItem>, String> {
+pub async fn mcp_source_categories(url: String) -> Result<Vec<String>, String> {
     let url = source_url(&url)?;
-    let topics: Vec<String> = topics
-        .iter()
-        .map(|t| t.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(MAX_TOPIC_CHARS).collect::<String>())
-        .filter(|t| !t.is_empty())
-        .take(MAX_TOPICS)
-        .collect();
-    if topics.is_empty() {
+    tauri::async_runtime::spawn_blocking(move || source_categories(&url)).await.map_err(|e| e.to_string())?
+}
+
+fn source_categories(url: &str) -> Result<Vec<String>, String> {
+    let session = Session::open(url)?;
+    Ok(categories_of(&recent_articles(&session, 2)?))
+}
+
+/// Headlines for the owner (`gather_news`): the latest articles in
+/// `categories` (the site's own categories their interests were matched to),
+/// then a search for each of `topics` (the interests as written), with the
+/// source's latest articles when neither finds anything. The first `BRIEFED`
+/// are read in full (`get_article`, JSON) for their brief and their English
+/// title: the feed titles even English articles in Hindi. A call that fails is
+/// skipped; only when nothing came back and something failed is the failure
+/// returned. An article that cannot be read keeps its headline without a brief.
+#[tauri::command]
+pub async fn mcp_source_news(url: String, topics: Vec<String>, categories: Option<Vec<String>>) -> Result<Vec<NewsItem>, String> {
+    let url = source_url(&url)?;
+    let clean = |list: Vec<String>| -> Vec<String> {
+        list.iter()
+            .map(|t| t.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(MAX_TOPIC_CHARS).collect::<String>())
+            .filter(|t| !t.is_empty())
+            .take(MAX_TOPICS)
+            .collect()
+    };
+    let topics = clean(topics);
+    let categories: Vec<String> = clean(categories.unwrap_or_default()).into_iter().map(|c| c.to_ascii_lowercase()).collect();
+    if topics.is_empty() && categories.is_empty() {
         return Ok(Vec::new());
     }
-    tauri::async_runtime::spawn_blocking(move || {
-        let session = Session::open(&url)?;
-        let mut seen = HashSet::new();
-        let mut per_topic = Vec::new();
-        let mut failed = None;
-        let mut next_id = 2u64;
-        for topic in &topics {
-            let asked = json!({ "query": topic, "limit": PER_TOPIC, "lang": "en" });
-            match session.call_text(next_id, "search_articles", asked) {
-                Ok(text) => per_topic.push(parse_articles(&text, topic).into_iter().filter(|item| seen.insert(item.url.clone())).collect()),
-                Err(why) => failed = Some(why),
-            }
-            next_id += 1;
+    tauri::async_runtime::spawn_blocking(move || source_news(&url, &topics, &categories)).await.map_err(|e| e.to_string())?
+}
+
+fn source_news(url: &str, topics: &[String], categories: &[String]) -> Result<Vec<NewsItem>, String> {
+    let session = Session::open(url)?;
+    let mut failed = None;
+    let mut next_id = 2u64;
+    let recent = recent_articles(&session, next_id).unwrap_or_else(|why| {
+        failed = Some(why);
+        Vec::new()
+    });
+    next_id += 1;
+    let mut searched = Vec::new();
+    for topic in topics {
+        let asked = json!({ "query": topic, "limit": PER_TOPIC, "lang": "en" });
+        match session.call_text(next_id, "search_articles", asked) {
+            Ok(text) => searched.push(parse_articles(&text, topic)),
+            Err(why) => failed = Some(why),
         }
-        let mut news = interleave(per_topic);
-        if news.is_empty() {
-            return match failed {
-                Some(why) => Err(why),
-                None => Ok(news),
-            };
+        next_id += 1;
+    }
+    let mut news = gather_news(&recent, categories, searched);
+    if news.is_empty() {
+        return match failed {
+            Some(why) => Err(why),
+            None => Ok(news),
+        };
+    }
+    for item in news.iter_mut().take(BRIEFED) {
+        let read = session.call_text(next_id, "get_article", json!({ "url": item.url, "fmt": "json" }));
+        next_id += 1;
+        if let Some(article) = read.ok().and_then(|text| serde_json::from_str::<Value>(&text).ok()) {
+            english_title(item, &article);
+            article_brief(item, &article);
         }
-        for item in news.iter_mut().take(BRIEFED) {
-            let read = session.call_text(next_id, "get_article", json!({ "url": item.url, "fmt": "json" }));
-            next_id += 1;
-            if let Some(article) = read.ok().and_then(|text| serde_json::from_str::<Value>(&text).ok()) {
-                article_brief(item, &article);
-            }
-        }
-        Ok(news)
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    }
+    Ok(news)
 }
 
 #[cfg(test)]
@@ -358,6 +469,96 @@ mod tests {
         article_brief(&mut item, &json!({ "summary": long, "content": "Just a body." }));
         assert!(item.summary.ends_with('…') && item.summary.chars().count() <= BRIEF_PART_CHARS);
         assert_eq!((item.why.as_str(), item.for_you.as_str(), item.question.as_str()), ("", "", ""));
+    }
+
+    #[test]
+    fn reads_an_english_articles_category_from_its_address_only() {
+        assert_eq!(category_of("https://trendkia.com/en/science/ai-breakthrough-53320"), "science");
+        assert_eq!(category_of("https://trendkia.com/en/Hollywood/the-devils-review-53315"), "hollywood");
+        // The Hindi edition, a bare category page and a non-article address carry none.
+        assert_eq!(category_of("https://trendkia.com/science/ai-breakthrough-53320"), "");
+        assert_eq!(category_of("https://trendkia.com/en/science"), "");
+        assert_eq!(category_of("not a url"), "");
+    }
+
+    fn latest(url: &str) -> NewsItem {
+        NewsItem { title: url.rsplit('/').next().unwrap().into(), url: url.into(), category: category_of(url), topic: "latest".into(), ..NewsItem::default() }
+    }
+
+    #[test]
+    fn lists_each_category_once_in_the_order_it_first_appears() {
+        let recent = [
+            latest("https://trendkia.com/en/technology/a-1"),
+            latest("https://trendkia.com/en/bollywood/b-2"),
+            latest("https://trendkia.com/en/technology/c-3"),
+            latest("https://trendkia.com/hi/news/d-4"),
+        ];
+        assert_eq!(categories_of(&recent), ["technology", "bollywood"]);
+    }
+
+    #[test]
+    fn takes_the_matched_categories_then_the_searches_without_repeats() {
+        let recent = [
+            latest("https://trendkia.com/en/technology/a-1"),
+            latest("https://trendkia.com/en/bollywood/b-2"),
+            latest("https://trendkia.com/en/technology/c-3"),
+            latest("https://trendkia.com/en/technology/e-5"),
+        ];
+        let searched = vec![vec![latest("https://trendkia.com/en/technology/a-1"), latest("https://trendkia.com/en/ott/f-6")]];
+        let news = gather_news(&recent, &["technology".into()], searched);
+        let urls: Vec<&str> = news.iter().map(|i| i.url.rsplit('/').next().unwrap()).collect();
+        // Two per category, then the search's, the article already taken left out.
+        assert_eq!(urls, ["a-1", "f-6", "c-3"]);
+        assert_eq!(news[0].topic, "technology");
+    }
+
+    #[test]
+    fn falls_back_to_the_latest_when_nothing_matches_an_interest() {
+        // The owner's "Codig" and "wachig movies": no category picked, no search result.
+        let recent: Vec<NewsItem> = (1..=5).map(|i| latest(&format!("https://trendkia.com/en/world/x-{i}"))).collect();
+        let news = gather_news(&recent, &[], vec![Vec::new(), Vec::new()]);
+        assert_eq!(news.len(), BRIEFED);
+        assert_eq!(news[0].url, recent[0].url);
+        // Nothing at all from the source: nothing to stand in.
+        assert!(gather_news(&[], &["technology".into()], vec![Vec::new()]).is_empty());
+    }
+
+    #[test]
+    fn takes_the_articles_own_title_over_the_feeds() {
+        let mut item = NewsItem { title: "हिंदी शीर्षक".into(), ..NewsItem::default() };
+        english_title(&mut item, &json!({ "title": "  " }));
+        assert_eq!(item.title, "हिंदी शीर्षक");
+        english_title(&mut item, &json!({ "title": "An English title" }));
+        assert_eq!(item.title, "An English title");
+    }
+
+    fn mostly_english(title: &str) -> bool {
+        title.chars().filter(char::is_ascii_alphabetic).count() * 2 > title.chars().filter(|c| !c.is_whitespace()).count()
+    }
+
+    /// Against the real source (network), through the commands' own code: its
+    /// categories; the owner's interests with no category matched (the latest
+    /// stand in, English titles); and with the categories in
+    /// `WATCHMAN_NEWS_CATEGORIES` (comma-separated, as Incord Mini picked them),
+    /// printed as JSON between `NEWS-JSON` lines. Source: `WATCHMAN_NEWS_URL`.
+    /// Run by hand: `cargo test --lib mcp_sources::tests::live -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn live_source_categories_fallback_and_matched_news() {
+        let url = std::env::var("WATCHMAN_NEWS_URL").expect("WATCHMAN_NEWS_URL");
+        let categories = source_categories(&url).expect("categories");
+        println!("categories: {categories:?}");
+        assert!(!categories.is_empty());
+        let topics: Vec<String> = vec!["Codig".into(), "wachig movies".into()];
+        let fallback = source_news(&url, &topics, &[]).expect("fallback news");
+        for item in &fallback {
+            println!("fallback [{}] {} | {}", item.category, item.title, item.url);
+        }
+        assert_eq!(fallback.len(), BRIEFED);
+        assert!(fallback.iter().all(|item| mostly_english(&item.title)), "English titles");
+        let picked: Vec<String> = std::env::var("WATCHMAN_NEWS_CATEGORIES").unwrap_or_default().split(',').map(|c| c.trim().to_ascii_lowercase()).filter(|c| !c.is_empty()).collect();
+        let matched = source_news(&url, &topics, &picked).expect("matched news");
+        println!("NEWS-JSON\n{}\nNEWS-JSON", serde_json::to_string(&matched).unwrap());
     }
 
     #[test]

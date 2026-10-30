@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { loadProfile } from "../../profile/model/userProfile";
+import { appLog } from "../../../shared/appLog";
 
 /*
  * MCP sources (Settings › Plugins › MCP sources, `ui/McpSources.tsx`): news
@@ -69,6 +70,14 @@ export function loadMcpSources(): McpSource[] {
   }
 }
 
+/**
+ * The name a source's MCP server goes by in an agent's config: its id, with
+ * anything a tool name (`mcp__<name>__<tool>`) cannot hold made "_".
+ */
+export function mcpServerName(id: string): string {
+  return id.trim().replace(/[^A-Za-z0-9_-]/g, "_");
+}
+
 export function saveMcpSources(sources: readonly McpSource[]) {
   try {
     localStorage.setItem(SOURCES_KEY, JSON.stringify(sources));
@@ -122,6 +131,80 @@ export function interestHeadlines(news: InterestNews | null = loadInterestNews()
 const sameTopics = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((t, i) => t === b[i]);
 
+const CATEGORIES_KEY = "watchman.newsCategories";
+type MatchedCategories = { interests: string[]; offered: string[]; picked: string[] };
+
+/**
+ * Which of a source's own categories (`mcp_sources.rs` mcp_source_categories)
+ * the owner's interests mean, by meaning rather than spelling (the owner,
+ * 2026-10-29: "coding is technology, AI — why search 'Codig'"; "first check
+ * the categories in trendkia, then match"). Incord Mini is asked one interest
+ * at a time for the one category it is about: asked for all of them at once
+ * it looped and named wrong ones ("technology, ai, middle-east, crypto, …"
+ * for "Codig; wachig movies"), asked one at a time it answered "technology"
+ * and "entertainment" (live, 2026-10-30). Only a name from the list counts,
+ * the first it names. The answer is kept per set of interests and categories
+ * once every interest was answered. With no local model, or no answer, that
+ * interest gets none, and the source's latest news stands in when none has
+ * any (`mcp_source_news`).
+ */
+export async function interestCategories(
+  interests: readonly string[],
+  offered: readonly string[],
+  ask: (prompt: string) => Promise<string> = askIncordMini,
+): Promise<string[]> {
+  if (!interests.length || !offered.length) return [];
+  try {
+    const kept = JSON.parse(localStorage.getItem(CATEGORIES_KEY) ?? "null") as MatchedCategories | null;
+    if (kept && sameTopics(kept.interests, [...interests]) && sameTopics(kept.offered, [...offered])) return kept.picked;
+  } catch {
+    // Nothing kept: ask.
+  }
+  const picked: string[] = [];
+  let answeredAll = true;
+  for (const interest of interests) {
+    const prompt =
+      `News categories: ${offered.join(", ")}.\n` +
+      `Which one of these categories is the interest "${interest}" about? Read it for what it means, even when misspelled. ` +
+      "Answer with the one category name only.";
+    let answer: string;
+    try {
+      answer = (await ask(prompt)).toLowerCase();
+    } catch (reason) {
+      answeredAll = false;
+      appLog("news.categories", `Incord Mini could not match ${JSON.stringify(interest)}: ${String(reason)}`);
+      continue;
+    }
+    const category = firstNamed(answer, offered);
+    appLog("news.categories", `${JSON.stringify(interest)} → ${category ?? "none"}`);
+    if (category && !picked.includes(category)) picked.push(category);
+  }
+  if (answeredAll) {
+    try {
+      localStorage.setItem(CATEGORIES_KEY, JSON.stringify({ interests: [...interests], offered: [...offered], picked }));
+    } catch {
+      // Storage unavailable: asked again next hour.
+    }
+  }
+  return picked;
+}
+
+/** The category from `offered` that `answer` names first, as a whole name. */
+function firstNamed(answer: string, offered: readonly string[]): string | undefined {
+  let first: { at: number; category: string } | undefined;
+  for (const category of offered) {
+    const name = category.toLowerCase().replace(/[^a-z0-9]/g, "\\$&");
+    const at = answer.search(new RegExp(`(^|[^a-z0-9])${name}($|[^a-z0-9])`));
+    if (at >= 0 && (!first || at < first.at)) first = { at, category };
+  }
+  return first?.category;
+}
+
+async function askIncordMini(prompt: string): Promise<string> {
+  const { runLocalTextPrompt } = await import("../../../integrations/harness/providers/local/localText");
+  return runLocalTextPrompt({ cwd: "", prompt, timeoutMs: 120_000 });
+}
+
 /**
  * Fetch the headlines for `interests` from every source switched on, unless
  * the last fetch for the same interests is under `NEWS_EVERY_MS` old. A failed
@@ -130,16 +213,30 @@ const sameTopics = (a: readonly string[], b: readonly string[]) =>
 export async function refreshInterestNews(interests: readonly string[], now = Date.now()): Promise<InterestNews | null> {
   const topics = interests.map((t) => t.trim()).filter(Boolean);
   const held = loadInterestNews();
-  if (!topics.length) return held;
+  if (!topics.length) {
+    appLog("news.skip", "the profile names no interests");
+    return held;
+  }
   if (held && sameTopics(held.topics, topics) && now - held.at < NEWS_EVERY_MS) return held;
   const sources = loadMcpSources().filter((s) => s.enabled);
-  if (!sources.length) return held;
+  if (!sources.length) {
+    appLog("news.skip", "no MCP source is switched on");
+    return held;
+  }
+  // Every refresh says what it asked and what came back (the owner, 2026-10-29:
+  // it had never once run, and nothing said so).
+  appLog("news.refresh", `interests ${JSON.stringify(topics)} from ${sources.map((s) => s.label).join(", ")}`);
   const items: NewsItem[] = [];
   const failures: string[] = [];
   for (const source of sources) {
     try {
-      items.push(...(await invoke<NewsItem[]>("mcp_source_news", { url: source.url, topics })));
+      const offered = await invoke<string[]>("mcp_source_categories", { url: source.url }).catch(() => []);
+      const categories = await interestCategories(topics, offered);
+      const found = await invoke<NewsItem[]>("mcp_source_news", { url: source.url, topics, categories });
+      appLog("news.source", `${source.label}: ${found.length} headlines (categories: ${categories.join(", ") || "none"})`);
+      items.push(...found);
     } catch (reason) {
+      appLog("news.failed", `${source.label}: ${String(reason)}`);
       failures.push(`${source.label}: ${String(reason)}`);
     }
   }
@@ -159,8 +256,9 @@ export async function refreshNewsWhenDue(): Promise<void> {
   try {
     const profile = await loadProfile();
     if (profile.status === "saved") await refreshInterestNews(profile.profile.interests);
-  } catch {
+  } catch (reason) {
     // The next tick tries again.
+    appLog("news.failed", String(reason));
   } finally {
     refreshing = false;
   }

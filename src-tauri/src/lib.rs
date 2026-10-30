@@ -550,6 +550,7 @@ pub fn run() {
             web_reader::web_page_text,
             mcp_sources::mcp_source_tools,
             mcp_sources::mcp_source_news,
+            mcp_sources::mcp_source_categories,
             social_login::social_login_status,
             social_login::social_login_close,
             social_login::social_login_forget,

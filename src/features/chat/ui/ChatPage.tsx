@@ -56,7 +56,7 @@ import type { ResearchUsage } from "../model/research";
 import { CHAT_WINDOW_SCOPE, type ChatScope } from "../model/chatScope";
 import { mergeChat, pushChatChange, pushChatDeleted, usePushChat, useReceiveChats } from "../model/chatStream";
 import { useReplyOnBar } from "../../minibar/hooks/useChatReplies";
-import { interestHeadlines } from "../../plugins/model/mcpSources";
+import { interestHeadlines, loadMcpSources } from "../../plugins/model/mcpSources";
 import {
   addWorkspace,
   CHAT_HARNESSES,
@@ -593,6 +593,8 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
           who,
           instructions: scope.instructions,
           agentTools: tools.agentTools,
+          // The agent has the news source's tools too (claudeText.ts newsSourceTools).
+          newsSource: loadMcpSources().some((source) => source.enabled),
         };
         // A plain reply may search the web itself, on this machine; Research plans its own searches.
         const webTool = tools.webTool;

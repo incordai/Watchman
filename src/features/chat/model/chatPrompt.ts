@@ -24,12 +24,25 @@ const NO_TOOLS = "You cannot run tools or read files here; if something needs th
 const OWN_TOOLS =
   "You can search the web and read web pages with your own tools: use them for anything current, " +
   "recent or that you are not sure of, instead of answering from memory, and cite the pages you used. ";
+/**
+ * With a news source switched on (Settings › Plugins › MCP sources), the
+ * agent has its tools (`claudeText.ts` newsSourceTools, Codex's own config):
+ * news comes from there first (the owner, 2026-10-30: "they still use a
+ * search engine to find news").
+ */
+export const NEWS_SOURCE_RULE =
+  "For news, use the news source's tools (search_articles, get_article) before web search: " +
+  "for anything about what is happening, the latest or today, first call search_articles with the topic in full words " +
+  "(\"artificial intelligence\", not \"AI\": a short abbreviation matches unrelated articles; try a second wording, " +
+  "like a company in it, if the first finds nothing on topic), and list_recent_articles when no topic is named; " +
+  "read the best with get_article, answer from those articles and link them. " +
+  "Search the web only after search_articles found nothing on the topic. ";
 
-function preamble(agentTools: boolean): string {
+function preamble(agentTools: boolean, newsSource: boolean): string {
   return (
     "You are a helpful, knowledgeable assistant in the Watchman chat window. " +
     "Answer the user's latest message directly and conversationally. " +
-    (agentTools ? OWN_TOOLS : NO_TOOLS) +
+    (agentTools ? (newsSource ? NEWS_SOURCE_RULE : "") + OWN_TOOLS : NO_TOOLS) +
     // A bare "imdb.com/calendar" is plain text: only a full link can be opened,
     // and only a link shows its site's icon (sessions/ui/AgentMarkdown.tsx MarkdownLink).
     "Write every website or web page you mention as a Markdown link with its full address, " +
@@ -291,10 +304,12 @@ export function buildChatPrompt(opts: {
   tools?: string;
   /** The agent runs with its own web tools (chatTools.ts `agentTools`), so the prompt says it may use them. */
   agentTools?: boolean;
+  /** A news MCP source is switched on: with `agentTools`, the prompt says to ask it first for news. */
+  newsSource?: boolean;
   /** How much of the conversation to send back; HISTORY_CHARS unless the model's prompt is small. */
   historyChars?: number;
 }): string {
-  const parts = [preamble(opts.agentTools === true), MARKDOWN_FORMAT];
+  const parts = [preamble(opts.agentTools === true, opts.newsSource === true), MARKDOWN_FORMAT];
   if (opts.tools?.trim()) parts.push(opts.tools.trim());
   if (opts.who?.trim()) parts.push(opts.who.trim());
   if (opts.instructions?.trim()) {
