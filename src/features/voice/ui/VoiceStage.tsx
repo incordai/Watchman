@@ -2,6 +2,7 @@ import type { ReactNode, Ref } from "react";
 import { WorkBlob, type BlobColours, type WorkState } from "./blob/WorkBlob";
 import { VoiceAvatar } from "./avatar/VoiceAvatar";
 import type { StageSize } from "../model/avatar";
+import type { Side } from "../model/gestures";
 
 /*
  * Where voice mode's figure stands: the owner's VRoid character, or the blob,
@@ -26,7 +27,13 @@ export function VoiceStage({
   swell,
   onFigureClick,
   bar,
+  said,
+  side,
 }: {
+  /** The reply last spoken, by id: the character gestures by its words. */
+  said?: { id: number; text: string } | null;
+  /** Where the figure stands, so the character walks in from that side. */
+  side?: Side;
   size: StageSize;
   state: WorkState;
   /** What it is doing, in words (the figure's label for a screen reader). */
@@ -59,6 +66,8 @@ export function VoiceStage({
           muted={muted}
           speaking={speaking}
           level={level}
+          said={said}
+          side={side}
           blob={
             <div className="absolute inset-x-0 bottom-0 flex justify-center">
               <div

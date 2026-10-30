@@ -4,7 +4,7 @@ import { Maximize2, Mic, MicOff, Minus, X } from "../../../shared/ui/icons";
 import { LAYER } from "../../../shared/lib/layers";
 import { isPhoneMode } from "../../../app/mobile/phoneLayout";
 import type { DictationState } from "../model/dictation";
-import { subscribePreparing } from "../model/readAloud";
+import { subscribePreparing, subscribeSpokenReply } from "../model/readAloud";
 import { isSpeaking, speechLevel, stopSpeaking, subscribeSpeaking } from "../model/speech";
 import { voiceColours, voiceModeView } from "../model/voiceMode";
 import { useVoiceOnBar } from "../../minibar/hooks/useVoiceOnBar";
@@ -148,6 +148,10 @@ export function VoiceMode({
 
   useEffect(() => subscribeSpeaking(setSpeaking), []);
   useEffect(() => subscribePreparing(setPreparing), []);
+  // Each reply as it starts to be said: the character gestures by its words
+  // (model/gestures.ts), here and on the floating bar.
+  const [said, setSaid] = useState<{ id: number; text: string } | null>(null);
+  useEffect(() => subscribeSpokenReply((text) => setSaid((prev) => ({ id: (prev?.id ?? 0) + 1, text }))), []);
 
   useEffect(() => {
     if (!interrupted) return;
@@ -187,7 +191,7 @@ export function VoiceMode({
   };
   // While Watchman is minimized to its floating bar, the blob rides on the bar.
   useVoiceOnBar(
-    { state: view.state, status: view.status, muted, speaking },
+    { state: view.state, status: view.status, muted, speaking, said },
     () => (live.current.speaking ? speechLevel() : live.current.muted ? 0 : live.current.micLevel()),
     { "toggle-mic": onToggleMic, end: onEnd, interrupt },
   );
@@ -242,6 +246,8 @@ export function VoiceMode({
         colours={voiceColours(view.state, muted)}
         swell={swell}
         onFigureClick={interrupt}
+        said={said}
+        side={phone ? "center" : "right"}
         bar={
           <>
             <button

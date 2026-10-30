@@ -1,0 +1,130 @@
+/*
+ * The VRoid character's gestures: which of the owner's named clips plays at
+ * which moment of a conversation (the owner, 2026-10-30, with the clips he
+ * made: "bow", "nod_yes", "wave_hello", ...). A clip is found by its file's
+ * name in the folders the owner added (model/avatar.ts), never by a path; one
+ * the owner hasn't got is skipped, and with none for a moment the automatic
+ * animations go on (`clipRotation`). Every clip plays whole, once, then the
+ * character goes back to its automatic animations.
+ *
+ * One table of moments and their clips (`MOMENT_CLIPS`), one table of the
+ * words in a spoken reply that call a moment (`SPOKEN_MOMENTS`), and the idle
+ * stages (`IDLE_STAGES`); read by ui/avatar/VrmAvatar.tsx.
+ */
+
+export type Moment =
+  | "arrive"
+  | "greet"
+  | "agree"
+  | "refuse"
+  | "unsure"
+  | "working"
+  | "success"
+  | "celebrate"
+  | "goodbye";
+
+/** Each moment's clips, by file name (without .vrma), taken in turn so none repeats twice running. */
+export const MOMENT_CLIPS: Record<Moment, readonly string[]> = {
+  // Voice mode opens: it walks in onto its place, from the side it stands on.
+  arrive: ["walk_in_from_right", "walk_in_from_left"],
+  greet: ["wave_hello", "wave_hello_left_hand"],
+  agree: ["nod_yes"],
+  refuse: ["shake_no"],
+  unsure: ["shrug"],
+  // While the agent works or thinks.
+  working: ["thinking", "thinking_left_hand", "waiting"],
+  // Done it: confident, rotated so none repeats.
+  success: ["victory", "cheer_jump", "clap", "bragging", "posing", "finger_shot"],
+  // Happy news.
+  celebrate: ["dance_groove", "dancing"],
+  goodbye: ["bow", "exiting_hello"],
+};
+
+/**
+ * The words in a spoken reply that call a moment, first match wins: happy
+ * news over a plain "done", a refusal or a doubt over a passing "yes".
+ */
+export const SPOKEN_MOMENTS: readonly { moment: Moment; words: RegExp }[] = [
+  { moment: "goodbye", words: /\b(good ?bye|bye|see you|good night|talk (to you )?later|take care)\b/i },
+  { moment: "celebrate", words: /\b(congratulations|congrats|great news|hooray|woo-?hoo|celebrate|we did it)\b/i },
+  { moment: "refuse", words: /\b(no|nope|can(?:'|’)?t|cannot|won(?:'|’)?t|unable|not possible|refuse|failed|didn(?:'|’)?t work)\b/i },
+  { moment: "unsure", words: /\b(not sure|unsure|maybe|perhaps|i don(?:'|’)?t know|unclear|possibly)\b/i },
+  { moment: "success", words: /\b(done|finished|fixed|passed|passing|works now|succeeded|success(?:ful)?|completed?|shipped|merged|all set|ready)\b/i },
+  { moment: "greet", words: /\b(hi|hello|hey|good (morning|afternoon|evening)|welcome)\b/i },
+  { moment: "agree", words: /\b(yes|yeah|yep|sure|of course|okay|ok|agreed|absolutely|right)\b/i },
+];
+
+/** The moment a spoken reply calls for, or null: the automatic animations go on. */
+export function momentForReply(text: string): Moment | null {
+  return SPOKEN_MOMENTS.find((entry) => entry.words.test(text))?.moment ?? null;
+}
+
+/**
+ * The idle stages: with nothing said or changed this long (ms), the clip for
+ * the stage plays — waiting, then relaxed, then bored, and at last a little
+ * dance — and each again only after more quiet.
+ */
+export const IDLE_STAGES: readonly { after: number; clips: readonly string[] }[] = [
+  { after: 20_000, clips: ["waiting"] },
+  { after: 45_000, clips: ["idle_relaxed"] },
+  { after: 90_000, clips: ["bored"] },
+  { after: 150_000, clips: ["dance_groove", "dancing"] },
+];
+
+/** The idle stage reached after `quietMs` of quiet, or null before the first. */
+export function idleStage(quietMs: number): number | null {
+  let stage: number | null = null;
+  IDLE_STAGES.forEach((entry, index) => {
+    if (quietMs >= entry.after) stage = index;
+  });
+  return stage;
+}
+
+/**
+ * What loops between gestures when the owner has only gesture clips (none of
+ * his own for the automatic animations): calm ones, that read as standing by.
+ */
+export const FALLBACK_LOOPS: readonly string[] = ["idle_relaxed", "waiting"];
+
+/** Every clip any moment or idle stage can play: the gestures, kept out of the looping animations. */
+export const GESTURE_CLIPS: ReadonlySet<string> = new Set([
+  ...Object.values(MOMENT_CLIPS).flat(),
+  ...IDLE_STAGES.flatMap((stage) => stage.clips),
+]);
+
+/** The owner's clips by name: a file's name without its folder or .vrma, lower case. */
+export function clipsByName(paths: readonly string[]): Map<string, string> {
+  const byName = new Map<string, string>();
+  for (const path of paths) {
+    const file = path.split(/[\\/]/).pop() ?? path;
+    const name = file.replace(/\.vrma$/i, "").toLowerCase();
+    if (!byName.has(name)) byName.set(name, path);
+  }
+  return byName;
+}
+
+/** Where the figure stands: which way it walks in. */
+export type Side = "left" | "right" | "center";
+
+/**
+ * The clip (a path) to play for `clips`' names, from the owner's `byName`:
+ * the next one after `previous`, so a moment's clips take turns; the arrival
+ * from the side the figure stands on (from the centre, they take turns too).
+ * "" when the owner has none of them.
+ */
+export function pickGesture(
+  names: readonly string[],
+  byName: ReadonlyMap<string, string>,
+  previous = "",
+  side: Side = "center",
+): string {
+  const have = names.map((name) => byName.get(name)).filter((path): path is string => !!path);
+  // Standing at one side, the clip named for that side, of this moment's own.
+  if (side !== "center") {
+    const named = names.find((name) => name.endsWith(`_from_${side}`) && byName.has(name));
+    if (named) return byName.get(named)!;
+  }
+  if (have.length === 0) return "";
+  const at = have.indexOf(previous);
+  return have[(at + 1) % have.length]!;
+}

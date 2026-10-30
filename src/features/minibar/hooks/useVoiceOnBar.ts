@@ -65,5 +65,5 @@ export function useVoiceOnBar(
   useEffect(() => {
     if (isWebClient()) return;
     void emit(MINIBAR_VOICE_EVENT, voice).catch(() => undefined);
-  }, [voice.state, voice.status, voice.muted, voice.speaking]);
+  }, [voice.state, voice.status, voice.muted, voice.speaking, voice.said?.id]);
 }

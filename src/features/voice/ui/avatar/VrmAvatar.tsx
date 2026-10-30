@@ -23,6 +23,17 @@ import {
   type ScoredClip,
 } from "../../model/avatar";
 import type { WorkState } from "../blob/WorkBlob";
+import {
+  FALLBACK_LOOPS,
+  GESTURE_CLIPS,
+  IDLE_STAGES,
+  MOMENT_CLIPS,
+  clipsByName,
+  idleStage,
+  momentForReply,
+  pickGesture,
+  type Side,
+} from "../../model/gestures";
 
 /*
  * The VRoid character in voice mode, drawn with three.js and pixiv's
@@ -58,6 +69,10 @@ export interface VrmAvatarProps {
   speaking: boolean;
   /** The reply's voice level, 0..1, read every frame. */
   level: () => number;
+  /** The reply last spoken (readAloud.ts), by a new id each time: its words call a gesture (model/gestures.ts). */
+  said?: { id: number; text: string } | null;
+  /** Where the figure stands, so it walks in from that side. */
+  side?: Side;
   onError?: (message: string) => void;
 }
 
@@ -154,10 +169,15 @@ const PLACEHOLDER: Bounds = { min: { x: -0.3, y: 0, z: -0.2 }, max: { x: 0.3, y:
 type Stage = {
   /** The pose now, and the owner's own clip for it ("" to let the clips choose). */
   pose: (role: ClipRole, custom: string) => void;
+  /** A reply is being said: the gesture its words call for. */
+  say: (text: string) => void;
   dispose: () => void;
 };
 
-type Live = Pick<VrmAvatarProps, "speaking" | "level" | "onError" | "folders" | "files">;
+/** How often the idle stages are looked at, ms. */
+const IDLE_CHECK_MS = 5000;
+
+type Live = Pick<VrmAvatarProps, "speaking" | "level" | "onError" | "folders" | "files" | "side">;
 
 function mountStage(
   canvas: HTMLCanvasElement,
@@ -172,8 +192,17 @@ function mountStage(
   let wanted = "";
   let pose = initial;
   const loaded = new Map<string, Promise<LoadedClip | null>>();
-  /** The owner's clips loaded so far, with how much each moves: what the rotation chooses from. */
-  const scored: ScoredClip[] = [];
+  /**
+   * The owner's clips loaded so far, with how much each moves: what the
+   * rotation chooses from. His named gesture clips (model/gestures.ts) stay
+   * out of it, but for the thinking ones, which loop while it works, and the
+   * calm ones, which loop when he has no other clips.
+   */
+  const general: ScoredClip[] = [];
+  const working: ScoredClip[] = [];
+  const fallback: ScoredClip[] = [];
+  /** His gesture clips by name, for `pickGesture`. */
+  const gestures = new Map<string, string>();
 
   // See-through: no clear colour, so the app or the desktop shows around the character.
   const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, premultipliedAlpha: true });
@@ -213,34 +242,91 @@ function mountStage(
     model.scene.visible = true;
   };
 
-  const play = async (path: string) => {
+  /** Plays `path` on a loop, or whole and once (`once`, a gesture); true when it started. */
+  const play = async (path: string, once = false): Promise<boolean> => {
     wanted = path;
     const model = vrm;
-    if (!model || !mixer) return;
+    if (!model || !mixer) return false;
     const stand = () => {
       current = null;
       mixer?.stopAllAction();
       restPose(model);
       reveal(model);
+      return false;
     };
     if (!path) return stand();
     const got = await clipAt(path, model);
-    if (disposed || wanted !== path || !mixer) return;
+    if (disposed || wanted !== path || !mixer) return false;
     // A clip that would not load: keep what is playing, or stand.
-    if (!got) return current ? undefined : stand();
+    if (!got) return current ? false : stand();
     const next = mixer.clipAction(got.clip);
-    if (next === current) return;
-    next.setLoop(THREE.LoopRepeat, Infinity);
+    if (next === current && !once) return true;
+    if (once) {
+      next.setLoop(THREE.LoopOnce, 1);
+      next.clampWhenFinished = true;
+    } else {
+      next.setLoop(THREE.LoopRepeat, Infinity);
+    }
     next.reset().play();
-    if (current) current.crossFadeTo(next, FADE, true);
+    if (current && current !== next) current.crossFadeTo(next, FADE, true);
     current = next;
     reveal(model);
+    return true;
   };
 
-  const rotation = clipRotation({ clips: () => scored, play: (path) => void play(path) });
+  const rotation = clipRotation({
+    clips: () => (pose.role === "thinking" && working.length ? working : general.length ? general : fallback),
+    play: (path) => void play(path),
+  });
+
+  // Gestures (model/gestures.ts): each played whole and once, in order, then
+  // the automatic animations take over again.
+  const queue: string[] = [];
+  let gesturing: THREE.AnimationAction | null = null;
+  let busy = false;
+  const lastOf = new Map<readonly string[], string>();
+  const nextGesture = () => {
+    const path = queue.shift();
+    if (!path) {
+      busy = false;
+      gesturing = null;
+      applyPose();
+      return;
+    }
+    busy = true;
+    rotation.stop();
+    void play(path, true).then((started) => {
+      if (disposed) return;
+      if (started) gesturing = current;
+      else nextGesture();
+    });
+  };
+  const gesture = (names: readonly string[], side: Side = "center") => {
+    const path = pickGesture(names, gestures, lastOf.get(names) ?? "", side);
+    if (!path) return false;
+    lastOf.set(names, path);
+    queue.push(path);
+    if (!busy) nextGesture();
+    return true;
+  };
+
+  // Quiet for a while: the idle stages, each once until something happens.
+  let lastActivity = performance.now();
+  let idleReached: number | null = null;
+  const activity = () => {
+    lastActivity = performance.now();
+    idleReached = null;
+  };
+  const idleTimer = window.setInterval(() => {
+    if (!vrm || busy || pose.custom || (pose.role !== "listening" && pose.role !== "idle")) return;
+    const stage = idleStage(performance.now() - lastActivity);
+    if (stage === null || stage === idleReached) return;
+    idleReached = stage;
+    gesture(IDLE_STAGES[stage]!.clips);
+  }, IDLE_CHECK_MS);
 
   const applyPose = () => {
-    if (!vrm) return;
+    if (!vrm || busy) return;
     if (pose.custom) {
       rotation.stop();
       void play(pose.custom);
@@ -308,18 +394,33 @@ function mountStage(
       scene.add(model.scene);
       vrm = model;
       mixer = new THREE.AnimationMixer(model.scene);
+      // A gesture ran to its end: the next one, or back to the automatic animations.
+      mixer.addEventListener("finished", (event) => {
+        if (event.action === gesturing) {
+          gesturing = null;
+          nextGesture();
+        }
+      });
       bounds = restBounds(model);
       frame(camera, bounds);
 
       const paths = await findClips(live.current.folders, live.current.files);
       if (disposed) return;
-      // The first clip that loads starts the character moving; the rest join the rotation as they load.
-      let started = false;
+      for (const [name, path] of clipsByName(paths)) if (GESTURE_CLIPS.has(name)) gestures.set(name, path);
+      // Voice mode opens: it walks in onto its place, then says hello.
+      gesture(MOMENT_CLIPS.arrive, live.current.side ?? "center");
+      gesture(MOMENT_CLIPS.greet);
+      // Without those, the first clip that loads starts it moving; the rest join the rotation as they load.
+      let started = busy;
       for (const path of paths) {
         const got = await clipAt(path, model);
         if (disposed) return;
         if (!got) continue;
-        scored.push({ path, motion: got.motion });
+        const name = clipsByName([path]).keys().next().value ?? "";
+        const clip = { path, motion: got.motion };
+        if (MOMENT_CLIPS.working.includes(name)) working.push(clip);
+        if (FALLBACK_LOOPS.includes(name)) fallback.push(clip);
+        if (!GESTURE_CLIPS.has(name)) general.push(clip);
         if (!started) {
           started = true;
           applyPose();
@@ -333,11 +434,19 @@ function mountStage(
 
   return {
     pose: (role, custom) => {
+      if (role !== pose.role) activity();
       pose = { role, custom };
       applyPose();
     },
+    say: (text) => {
+      activity();
+      const moment = momentForReply(text);
+      if (moment) gesture(MOMENT_CLIPS[moment]);
+    },
     dispose: () => {
       disposed = true;
+      window.clearInterval(idleTimer);
+      queue.length = 0;
       rotation.stop();
       cancelAnimationFrame(raf);
       observer?.disconnect();
@@ -353,7 +462,9 @@ function mountStage(
         vrm = null;
       }
       loaded.clear();
-      scored.length = 0;
+      general.length = 0;
+      working.length = 0;
+      fallback.length = 0;
       renderer.dispose();
       // Frees the GPU context now, not whenever the canvas is collected:
       // a webview only allows a handful of live contexts.
@@ -385,6 +496,10 @@ export default function VrmAvatar(props: VrmAvatarProps) {
   useEffect(() => {
     stage.current?.pose(role, custom);
   }, [role, custom]);
+
+  useEffect(() => {
+    if (props.said) stage.current?.say(props.said.text);
+  }, [props.said?.id]);
 
   return <canvas ref={canvas} aria-hidden data-vrm-avatar="" className="block h-full w-full" />;
 }

@@ -12,6 +12,7 @@ import {
   type ClipRole,
 } from "../../model/avatar";
 import type { WorkState } from "../blob/WorkBlob";
+import type { Side } from "../../model/gestures";
 
 /*
  * Voice mode's figure: the blob, or the owner's VRoid character when they
@@ -93,6 +94,8 @@ export function VoiceAvatar({
   muted,
   speaking,
   level,
+  said,
+  side,
 }: {
   /** What stands when the character isn't chosen, is loading, or failed. */
   blob: ReactNode;
@@ -101,6 +104,10 @@ export function VoiceAvatar({
   speaking: boolean;
   /** The reply's voice level, 0..1, for the mouth. */
   level: () => number;
+  /** The reply last spoken, by id: the character gestures by its words (model/gestures.ts). */
+  said?: { id: number; text: string } | null;
+  /** Where the figure stands, so the character walks in from that side. */
+  side?: Side;
 }) {
   const vroid = useVroidCharacter();
   /** The character that failed to load: the blob stands until another is chosen. */
@@ -119,6 +126,8 @@ export function VoiceAvatar({
           muted={muted}
           speaking={speaking}
           level={level}
+          said={said}
+          side={side}
           onError={(cause) => {
             setFailed(character);
             reportError("voice:avatar", "Couldn't show the VRoid character", avatarFailure(character, cause));

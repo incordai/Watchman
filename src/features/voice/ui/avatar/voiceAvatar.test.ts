@@ -136,7 +136,12 @@ async function show() {
       }),
     );
   });
-  for (let i = 0; i < 5; i++) await act(async () => await new Promise((resolve) => setTimeout(resolve, 0)));
+  // The character's first import is slow once (VrmAvatar.tsx and what it pulls in): wait for it, a while at most.
+  const vroidChosen = () => localStorage.getItem("watchman.voice.avatar")?.includes('"vroid"') ?? false;
+  for (let i = 0; i < 200; i++) {
+    await act(async () => await new Promise((resolve) => setTimeout(resolve, i < 5 ? 0 : 10)));
+    if (i >= 4 && (!vroidChosen() || host.querySelector("[data-vrm-avatar]") || made.notices.length)) return;
+  }
 }
 
 const blob = () => host.querySelector("[data-blob]");

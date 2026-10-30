@@ -35,6 +35,18 @@ export function speaksSessionReply(sessionId: string, onScreen: boolean): boolea
   return onScreen || (isVoiceModeOpen() && voiceModeSessionId() === sessionId);
 }
 
+/**
+ * The words of each reply as it starts to be said: the VRoid character
+ * gestures by them (voice/model/gestures.ts, through VoiceMode.tsx).
+ */
+const spokenListeners = new Set<(words: string) => void>();
+export function subscribeSpokenReply(listener: (words: string) => void) {
+  spokenListeners.add(listener);
+  return () => {
+    spokenListeners.delete(listener);
+  };
+}
+
 /** A finished reply is being summarized for speech: the voice mode shows it thinking. */
 let preparing = 0;
 const preparingListeners = new Set<(preparing: boolean) => void>();
@@ -126,6 +138,7 @@ export async function readReplyAloud(input: {
   if (!words) return;
   // A reply that came quickly waits for the acknowledgement to end.
   await acknowledging;
+  for (const listener of spokenListeners) listener(words);
   await speakWithPreferences(words);
 }
 

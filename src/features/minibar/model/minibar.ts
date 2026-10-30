@@ -39,6 +39,8 @@ export type BarVoice = {
   muted: boolean;
   /** A reply is being spoken: a tap on the blob interrupts it. */
   speaking: boolean;
+  /** The reply last spoken, by id: the character on the bar gestures by its words too (voice/model/gestures.ts). */
+  said?: { id: number; text: string } | null;
 };
 
 export type BarVoiceCommand = "toggle-mic" | "end" | "interrupt";

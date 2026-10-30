@@ -141,6 +141,8 @@ export function BarVoiceBlob({ voice }: { voice: BarVoiceState }) {
         level={() => level.current}
         colours={colours}
         swell={swell}
+        said={voice.said}
+        side="center"
         onFigureClick={() => voice.speaking && send("interrupt")}
       />
       <span role="status" className="sr-only">
