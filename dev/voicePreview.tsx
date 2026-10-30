@@ -10,7 +10,7 @@
  * .vrm's name>` (else the first), `size=<an AVATAR_SIZES id>`. The panel's
  * own Minimise button shows its pill.
  */
-import { useState } from "react";
+import { useRef, useState, type RefObject } from "react";
 import { createRoot } from "react-dom/client";
 import { emit, listen } from "@tauri-apps/api/event";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
@@ -62,21 +62,35 @@ applyThemePreference(loadThemePreference());
 
 const LISTENING: BarVoice = { state: "idle", status: "Listening", muted: false, speaking: false };
 
-/** Some of the app's text behind the figure, so a frame or a backdrop would show. */
-function Backdrop() {
+/**
+ * A session's page behind the figure, as the app lays it out: the transcript
+ * (scrolling, its scrollbar at the right) over the chat box, a stand-in for
+ * Composer.tsx's `data-composer-box` that voice mode stands on. `anchor` is
+ * the voice button's place inside it.
+ */
+function Backdrop({ anchor }: { anchor?: RefObject<HTMLSpanElement | null> }) {
   return (
-    <div className="fixed inset-0 overflow-hidden bg-[#1c1c1c] p-6 text-[14px] leading-7 text-content/70">
-      {Array.from({ length: 14 }, (_, i) => (
-        <p key={i}>
-          Line {i + 1} of the conversation behind voice mode: the figure stands over it with nothing but its bar.
-        </p>
-      ))}
+    <div className="fixed inset-0 flex flex-col bg-[#1c1c1c] text-[14px] leading-7 text-content/70">
+      <div className="min-h-0 flex-1 overflow-y-scroll p-6">
+        {Array.from({ length: 40 }, (_, i) => (
+          <p key={i}>
+            Line {i + 1} of the conversation behind voice mode: the figure stands over it with nothing but its bar.
+          </p>
+        ))}
+      </div>
+      <div className="px-4 pb-4">
+        <div data-composer-box="" className="flex h-24 items-end justify-end rounded-xl border border-content/15 bg-content/5 p-3">
+          <span className="text-content/45">Ask, build, / for commands</span>
+          <span ref={anchor} className="ml-auto text-content/60">mic</span>
+        </div>
+      </div>
     </div>
   );
 }
 
 function Preview() {
   const [started, setStarted] = useState(false);
+  const anchor = useRef<HTMLSpanElement | null>(null);
   const start = (picked: FileList | null) => {
     files.clear();
     for (const file of picked ?? []) files.set(`${FOLDER}/${file.name}`, file);
@@ -102,9 +116,10 @@ function Preview() {
   }
   return (
     <>
-      <Backdrop />
+      <Backdrop anchor={view === "panel" ? anchor : undefined} />
       {view === "panel" ? (
         <VoiceMode
+          anchor={anchor}
           dictation="idle"
           muted={false}
           busy={false}

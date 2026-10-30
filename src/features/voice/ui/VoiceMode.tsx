@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Maximize2, Mic, MicOff, Minus, X } from "../../../shared/ui/icons";
 import { LAYER } from "../../../shared/lib/layers";
@@ -36,13 +36,64 @@ const PHONE_STAGE: StageSize = { width: 170, height: 240, blob: 136 };
 const PILL_STAGE: StageSize = { width: 72, height: 104, blob: 60 };
 /**
  * Settings › Voice › Voice mode › Size scales the panel's figure
- * (model/avatar.ts `AVATAR_SIZES`), no taller than the window less this
- * (the space above the panel, its bar and a margin), so it never runs off.
- * The minimised pill and the phone keep their own size: small on purpose.
+ * (model/avatar.ts `AVATAR_SIZES`), no taller than `room`: the space above
+ * its chat box (`anchorAbove`), or without one the window less this. The
+ * minimised pill and the phone keep their own size: small on purpose.
  */
 const PANEL_CHROME = 120;
-export const panelStage = (scale: number, windowHeight: number) =>
-  scaleStage(PANEL_STAGE, scale, windowHeight - PANEL_CHROME);
+export const windowRoom = (windowHeight: number) => windowHeight - PANEL_CHROME;
+export const panelStage = (scale: number, room: number) => scaleStage(PANEL_STAGE, scale, room);
+
+/** Between the bar and the chat box's top edge, px. */
+const ANCHOR_GAP = 6;
+/** From the chat box's right edge, px: clear of the transcript's scrollbar, which runs down to it. */
+const SCROLLBAR_INSET = 28;
+/** Kept free above the figure (the title bar), and the bar's own height, px. */
+const ANCHOR_TOP = 56;
+const BAR_PX = 44;
+
+/** Where the figure stands, px from the window's right and bottom, and how tall it may be. */
+export type Anchor = { right: number; bottom: number; room: number };
+
+/**
+ * On a computer the figure stands on its chat box's top edge, at its right
+ * (the owner, 2026-10-30): the bar just above the box, never over it, and
+ * the figure in the transcript's empty right-hand side, clear of its
+ * scrollbar. Its height is what is left above the box.
+ */
+export function anchorAbove(box: { top: number; right: number }, window: { width: number; height: number }): Anchor {
+  return {
+    right: Math.max(8, window.width - box.right + SCROLLBAR_INSET),
+    bottom: window.height - box.top + ANCHOR_GAP,
+    room: box.top - ANCHOR_GAP - BAR_PX - ANCHOR_TOP,
+  };
+}
+
+/** How often the chat box's place is read again, ms: a sidebar or a split moves it without resizing it. */
+const ANCHOR_MS = 250;
+
+/** `anchorAbove` the chat box around `inside`, kept current; null with no box laid out. */
+function useAnchor(inside: RefObject<Element | null> | undefined, watching: boolean): Anchor | null {
+  const [anchor, setAnchor] = useState<Anchor | null>(null);
+  useEffect(() => {
+    if (!watching || !inside) return;
+    const read = () => {
+      const box = inside.current?.closest("[data-composer-box]")?.getBoundingClientRect();
+      const next = box && box.width > 0 ? anchorAbove(box, { width: window.innerWidth, height: window.innerHeight }) : null;
+      setAnchor((prev) =>
+        prev && next && prev.right === next.right && prev.bottom === next.bottom && prev.room === next.room ? prev : next,
+      );
+    };
+    read();
+    const timer = window.setInterval(read, ANCHOR_MS);
+    window.addEventListener("resize", read);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("resize", read);
+    };
+  }, [watching, inside]);
+  return anchor;
+}
 
 /**
  * The voice conversation, floating over the app and leaving it usable beside
@@ -64,6 +115,7 @@ export const panelStage = (scale: number, windowHeight: number) =>
  */
 export function VoiceMode({
   shown = true,
+  anchor: anchorRef,
   dictation,
   muted,
   busy,
@@ -78,6 +130,8 @@ export function VoiceMode({
    * mode runs on: listening, speaking, and the floating bar's figure.
    */
   shown?: boolean;
+  /** An element inside its chat box (VoiceButton.tsx's own): the figure stands on that box. */
+  anchor?: RefObject<Element | null>;
   dictation: DictationState;
   muted: boolean;
   busy: boolean;
@@ -140,8 +194,14 @@ export function VoiceMode({
   const micLabel = muted ? "Unmute the microphone" : "Mute the microphone";
   const phone = isPhoneMode();
   const iconButton = "btn btn-ghost btn-sm btn-icon";
+  const anchor = useAnchor(anchorRef, shown && !phone);
   if (!shown) return null;
-  const size = minimised ? PILL_STAGE : phone ? PHONE_STAGE : panelStage(figureSize.scale, window.innerHeight);
+  const size = minimised
+    ? PILL_STAGE
+    : phone
+      ? PHONE_STAGE
+      : panelStage(figureSize.scale, anchor ? anchor.room : windowRoom(window.innerHeight));
+  const standsOnBox = !phone && anchor !== null;
 
   return createPortal(
     <div
@@ -150,17 +210,21 @@ export function VoiceMode({
       // A click in the panel leaves focus in the chat box (`keepFocus`): a
       // focused panel button would take the next Space as a press.
       onMouseDown={keepFocus}
-      style={{ zIndex: LAYER.popover }}
+      style={{ zIndex: LAYER.popover, ...(standsOnBox && anchor ? { right: anchor.right, bottom: anchor.bottom } : {}) }}
       // No frame and no backdrop (the owner, 2026-10-30): the figure stands
-      // over the app on its see-through bar (VoiceStage.tsx). A phone's screen
-      // is small: the panel sits in its middle, the pill at the top centre; on
-      // a computer both keep to the top-right corner.
+      // over the app on its see-through bar (VoiceStage.tsx). On a computer it
+      // stands on its chat box's top edge, at the right (`anchorAbove`); a
+      // phone's screen is small: the panel sits in its middle, the pill at the
+      // top centre. With no chat box laid out, the top-right corner.
+      data-stands-on-box={standsOnBox ? "" : undefined}
       className={`fixed isolate flex flex-col items-center text-content ${
         phone
           ? minimised
             ? "top-3 left-1/2 -translate-x-1/2"
             : "top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2"
-          : "top-12 right-4"
+          : standsOnBox
+            ? ""
+            : "top-12 right-4"
       }`}
     >
       {/* The figure alone, in chat and in code sessions alike (the owner's

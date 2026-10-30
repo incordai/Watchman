@@ -425,6 +425,7 @@ export function VoiceButton({
       {voiceMode ? (
         <VoiceMode
           shown={shownHere}
+          anchor={root}
           dictation={state}
           muted={!auto}
           busy={busy}

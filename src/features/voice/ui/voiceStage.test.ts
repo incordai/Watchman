@@ -3,7 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AVATAR_SIZES, DEFAULT_AVATAR, saveAvatarPreferences, saveAvatarSize, scaleStage } from "../model/avatar";
-import { panelStage, VoiceMode } from "./VoiceMode";
+import { panelStage, VoiceMode, windowRoom } from "./VoiceMode";
 import { BAR_STAGE, BarVoiceBlob } from "../../minibar/ui/BarVoice";
 
 // The owner, 2026-10-30: the figure stands head to feet with no frame behind
@@ -161,7 +161,7 @@ describe("voice mode's figure on its bar", () => {
         saveAvatarSize(size.id);
         const panel = await voiceMode();
         const space = panel.querySelector<HTMLElement>("[data-voice-stage] > [role='button']")!;
-        const want = panelStage(size.scale, window.innerHeight);
+        const want = panelStage(size.scale, windowRoom(window.innerHeight));
         expect(space.style.width).toBe(`${want.width}px`);
         expect(space.style.height).toBe(`${want.height}px`);
         if (name === "blob") expect(panel.querySelector<HTMLElement>("[data-voice-blob]")!.style.width).toBe(`${want.blob}px`);
