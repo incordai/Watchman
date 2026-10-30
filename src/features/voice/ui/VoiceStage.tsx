@@ -1,0 +1,95 @@
+import type { ReactNode, Ref } from "react";
+import { WorkBlob, type BlobColours, type WorkState } from "./blob/WorkBlob";
+import { VoiceAvatar } from "./avatar/VoiceAvatar";
+
+/*
+ * Where voice mode's figure stands: the owner's VRoid character, or the blob,
+ * on nothing but a thin see-through bar under its feet that holds the
+ * buttons (the owner, 2026-10-30: "no frame … just a transparent bar where it
+ * stands"). One layout for both figures, so they can't drift apart: the
+ * character fills the space head to feet (VrmAvatar.tsx frames it from its own
+ * bounds), the blob sits at the bottom of the same space, its foot on the bar.
+ *
+ * Used by VoiceMode.tsx (the panel and its minimised pill) and, without a bar
+ * (the floating bar's pill is the bar), by minibar/ui/BarVoice.tsx.
+ */
+
+/** The figure's space, px, and the blob's size inside it. */
+export type StageSize = { width: number; height: number; blob: number };
+
+export function VoiceStage({
+  size,
+  state,
+  status,
+  muted,
+  speaking,
+  level,
+  colours,
+  swell,
+  onFigureClick,
+  bar,
+}: {
+  size: StageSize;
+  state: WorkState;
+  /** What it is doing, in words (the figure's label for a screen reader). */
+  status: string;
+  muted: boolean;
+  speaking: boolean;
+  /** The reply's voice level, 0..1, read every frame: the character's mouth. */
+  level: () => number;
+  colours: BlobColours;
+  /** The blob's holder, which the caller scales with the voice; it grows up from the bar. */
+  swell?: Ref<HTMLDivElement>;
+  /** A tap on the figure: interrupts a reply. */
+  onFigureClick?: () => void;
+  /** The buttons on the bar under the figure; none where the figure stands on something else. */
+  bar?: ReactNode;
+}) {
+  return (
+    <div data-voice-stage="" className="flex flex-col items-center">
+      <div
+        role="button"
+        tabIndex={-1}
+        aria-label={speaking ? "Interrupt the reply" : status}
+        title={speaking ? "Tap to interrupt" : undefined}
+        onClick={onFigureClick}
+        className="relative shrink-0"
+        style={{ width: size.width, height: size.height, cursor: speaking ? "pointer" : "default" }}
+      >
+        <VoiceAvatar
+          state={state}
+          muted={muted}
+          speaking={speaking}
+          level={level}
+          blob={
+            <div className="absolute inset-x-0 bottom-0 flex justify-center">
+              <div
+                ref={swell}
+                data-voice-blob=""
+                className="origin-bottom will-change-transform"
+                style={{ width: size.blob, height: size.blob }}
+              >
+                <WorkBlob
+                  state={state}
+                  status={status}
+                  size={size.blob}
+                  readout={false}
+                  clip={false}
+                  glow={false}
+                  colours={colours}
+                  steady
+                  calm={size.blob < 100}
+                />
+              </div>
+            </div>
+          }
+        />
+      </div>
+      {bar ? (
+        <div role="toolbar" aria-label="Voice mode" data-voice-bar="" className="voice-stage-bar relative z-10 -mt-px">
+          {bar}
+        </div>
+      ) : null}
+    </div>
+  );
+}

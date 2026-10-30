@@ -261,6 +261,42 @@ export function clipRotation(options: {
   };
 }
 
+/** A character's bounds, in metres: the box its meshes fill standing at rest. */
+export type Bounds = { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } };
+
+/** Room over the head, for a clip that raises the arms; and under the feet, so the soles show. */
+const HEADROOM = 0.1;
+const FOOTROOM = 0.01;
+/** The least width kept in view, as a share of the height, for a clip that swings the arms out. */
+const MIN_WIDTH = 0.62;
+
+/**
+ * Where the camera stands to show the whole character, head to feet, never
+ * cut: far enough that the height (with headroom) and the width both fit the
+ * view, and aimed so the feet rest on the view's bottom edge, where voice
+ * mode's bar is. From the character's own bounds, so a tall or small model
+ * fits alike. `fov` is the vertical field of view in degrees.
+ */
+export function fullBodyView(bounds: Bounds, aspect: number, fov: number) {
+  const { min, max } = bounds;
+  const height = Math.max(0.01, max.y - min.y);
+  const width = Math.max(max.x - min.x, height * MIN_WIDTH);
+  const tan = Math.tan((fov * Math.PI) / 360);
+  const tall = (height * (1 + HEADROOM + FOOTROOM)) / 2 / tan;
+  const wide = width / 2 / (tan * Math.max(0.05, aspect));
+  const distance = Math.max(tall, wide);
+  const shown = 2 * distance * tan;
+  const centre = { x: (min.x + max.x) / 2, z: (min.z + max.z) / 2 };
+  const lookY = min.y - height * FOOTROOM + shown / 2;
+  return {
+    position: { x: centre.x, y: lookY, z: centre.z + distance },
+    target: { x: centre.x, y: lookY, z: centre.z },
+    /** The lowest and highest heights in view, at the character's depth. */
+    bottom: lookY - shown / 2,
+    top: lookY + shown / 2,
+  };
+}
+
 /** The least reply level drawn as voice, as BarVoice.tsx's wave. */
 const QUIET = 0.04;
 /** How far the mouth opens at most: wide open reads as shouting. */

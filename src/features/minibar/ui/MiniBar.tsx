@@ -165,10 +165,11 @@ export function MiniBar() {
           onSetAside={(id) => setSetAside(add(id))}
         />
       ) : null}
-      {/* Floating on the bar: it rests over the pill's top edge (the gap and 10px more).
-          Without voice mode the owner's pet runs that edge instead. */}
+      {/* Standing on the bar: the figure's feet on the pill's top edge (the
+          column's gap taken back, as BarPet does). Without voice mode the
+          owner's pet runs that edge instead. */}
       {voice ? (
-        <div className="-mb-[18px] flex justify-center">
+        <div className="flex justify-center" style={{ marginBottom: -GAP_PX }}>
           <BarVoiceBlob voice={voice} />
         </div>
       ) : (

@@ -33,6 +33,7 @@ vi.mock("three", () => {
       made.renderers.push(this);
     }
     setPixelRatio() {}
+    setClearColor() {}
     setSize() {}
     render() {}
   }
@@ -131,7 +132,6 @@ async function show() {
         muted: false,
         speaking: false,
         level: () => 0,
-        framing: "body",
         blob: createElement("div", { "data-blob": "" }),
       }),
     );

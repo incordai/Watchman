@@ -2,8 +2,8 @@ import { useEffect, useRef, type RefObject } from "react";
 import { emit, listen } from "@tauri-apps/api/event";
 import { Mic, MicOff, X } from "../../../shared/ui/icons";
 import { voiceColours } from "../../voice/model/voiceMode";
-import { WorkBlob } from "../../voice/ui/blob/WorkBlob";
-import { useVroidCharacter, VoiceAvatar } from "../../voice/ui/avatar/VoiceAvatar";
+import { useVroidCharacter } from "../../voice/ui/avatar/VoiceAvatar";
+import { VoiceStage, type StageSize } from "../../voice/ui/VoiceStage";
 import {
   MINIBAR_VOICE_COMMAND_EVENT,
   MINIBAR_VOICE_LEVEL_EVENT,
@@ -11,8 +11,12 @@ import {
   type BarVoiceCommand,
 } from "../model/minibar";
 
-/** The blob's size on the bar, and how much it grows at full voice (as VoiceMode.tsx's pill). */
-export const BAR_BLOB = 72;
+/**
+ * The figure's space standing on the bar, px: a character head to feet, the
+ * blob at a matching size (VoiceStage.tsx). The window grows upward to hold it
+ * (MiniBar.tsx `fitBar`). And how much the blob grows at full voice.
+ */
+const BAR_STAGE: StageSize = { width: 96, height: 148, blob: 88 };
 const LEVEL_GROWTH = 0.18;
 
 /** The wave beside the blob: bars a side, their tallest height and the flat height at silence, in px. */
@@ -51,7 +55,7 @@ function Wave({ side, colour, bars }: { side: "left" | "right"; colour: string; 
             bars.current[(side === "left" ? 0 : WAVE_BARS) + i] = el;
           }}
           className="w-[3px] rounded-full"
-          style={{ height: WAVE_MIN, background: colour, opacity: 0.9 }}
+          style={{ height: WAVE_MIN, background: colour, opacity: 0 }}
         />
       ))}
     </div>
@@ -60,9 +64,10 @@ function Wave({ side, colour, bars }: { side: "left" | "right"; colour: string; 
 
 /**
  * Voice mode riding on the floating bar (ui/MiniBar.tsx) while the workspace
- * is minimized. The blob floats ON the bar — resting over its top edge, in no
- * box of its own — swelling with whoever is talking, a wave on each side
- * moving with the voice; a tap on it interrupts a reply. Its microphone and
+ * is minimized. The figure stands ON the bar — on its top edge, as the bar's
+ * pet does, in no box of its own: the owner's VRoid character head to feet, or
+ * the blob, swelling with whoever is talking, a wave on each side moving with
+ * the voice; a tap on it interrupts a reply. Its microphone and
  * end buttons sit inside the bar ([`BarVoiceControls`]). The state and level
  * come from VoiceMode (hooks/useVoiceOnBar.ts), which also carries out the
  * buttons.
@@ -94,7 +99,11 @@ export function BarVoiceBlob({ voice }: { voice: BarVoiceState }) {
     const draw = (now: number) => {
       const heights = waveHeights(level.current, now / 1000, still);
       bars.current.forEach((bar, i) => {
-        if (bar) bar.style.height = `${heights[i % WAVE_BARS]}px`;
+        if (!bar) return;
+        const height = heights[i % WAVE_BARS]!;
+        bar.style.height = `${height}px`;
+        // A flat bar is no voice: unseen, so silence leaves no row of dots beside the figure.
+        bar.style.opacity = height > WAVE_MIN ? "0.9" : "0";
       });
       frame = requestAnimationFrame(draw);
     };
@@ -107,36 +116,33 @@ export function BarVoiceBlob({ voice }: { voice: BarVoiceState }) {
   }, []);
 
   const colour = `rgb(${colours.ac})`;
-  return (
-    <div className="relative z-10 flex items-center gap-2">
-      <Wave side="left" colour={colour} bars={bars} />
-      <div
-        role="button"
-        tabIndex={-1}
-        aria-label={voice.speaking ? "Interrupt the reply" : voice.status}
-        title={voice.speaking ? "Tap to interrupt" : undefined}
-        onClick={() => voice.speaking && send("interrupt")}
-        data-bar-voice-blob=""
-        className="relative shrink-0"
-        style={{ width: BAR_BLOB + 4, height: BAR_BLOB + 4, cursor: voice.speaking ? "pointer" : "default" }}
-      >
-        <div ref={swell} className="h-full w-full transition-transform duration-75 will-change-transform">
-          <VoiceAvatar
-            state={voice.state}
-            muted={voice.muted}
-            speaking={voice.speaking}
-            level={() => level.current}
-            framing="bust"
-            blob={
-              <WorkBlob state={voice.state} status={voice.status} size={BAR_BLOB} readout={false} clip={false} glow={false} colours={colours} steady calm />
-            }
-          />
-        </div>
-        <span role="status" className="sr-only">
-          {voice.status}
-        </span>
+  // The wave is the blob's voice meter. A VRoid character shows the voice with
+  // its own mouth and body, so beside it the wave would only repeat that, and
+  // the owner wants the character standing alone on the bar.
+  const wave = (side: "left" | "right") =>
+    vroid ? null : (
+      <div className="pb-[30px]">
+        <Wave side={side} colour={colour} bars={bars} />
       </div>
-      <Wave side="right" colour={colour} bars={bars} />
+    );
+  return (
+    <div className="relative z-10 flex items-end gap-2" data-bar-voice-blob="">
+      {wave("left")}
+      <VoiceStage
+        size={BAR_STAGE}
+        state={voice.state}
+        status={voice.status}
+        muted={voice.muted}
+        speaking={voice.speaking}
+        level={() => level.current}
+        colours={colours}
+        swell={swell}
+        onFigureClick={() => voice.speaking && send("interrupt")}
+      />
+      <span role="status" className="sr-only">
+        {voice.status}
+      </span>
+      {wave("right")}
     </div>
   );
 }

@@ -7,12 +7,14 @@ import {
   clipRole,
   clipRotation,
   DEFAULT_AVATAR,
+  fullBodyView,
   mouthOpen,
   parseAvatarPreferences,
   pickClip,
   rotationDelay,
   scanAvatarFolder,
   UNHEARD_MS,
+  type Bounds,
   type RotationTrack,
   type ScoredClip,
 } from "./avatar";
@@ -91,6 +93,36 @@ describe("the mouth", () => {
     const shapes = [0.1, 0.25, 0.4, 0.55].map(at);
     expect(Math.max(...shapes)).toBeGreaterThan(0.1);
     expect(new Set(shapes).size).toBeGreaterThan(1);
+  });
+});
+
+describe("the camera on the whole character", () => {
+  const person: Bounds = { min: { x: -0.25, y: 0, z: -0.15 }, max: { x: 0.25, y: 1.6, z: 0.15 } };
+
+  it("shows head to feet, the feet on the bottom edge, room over the head", () => {
+    for (const aspect of [210 / 300, 96 / 148, 72 / 104]) {
+      const view = fullBodyView(person, aspect, 22);
+      expect(view.bottom).toBeLessThanOrEqual(0);
+      expect(view.bottom).toBeGreaterThan(-0.05);
+      expect(view.top).toBeGreaterThanOrEqual(1.6 * 1.09);
+      expect(view.position.z).toBeGreaterThan(person.max.z);
+    }
+  });
+
+  it("keeps the width in view too, in a narrow space", () => {
+    const view = fullBodyView(person, 0.2, 22);
+    const halfWidth = (view.position.z - 0) * Math.tan((22 * Math.PI) / 360) * 0.2;
+    expect(halfWidth).toBeGreaterThanOrEqual((1.6 * 0.62) / 2 - 1e-9);
+    expect(view.bottom).toBeGreaterThan(-0.05);
+  });
+
+  it("fits a small or a tall character alike, from its own bounds", () => {
+    const small: Bounds = { min: { x: -0.1, y: 0.2, z: -0.1 }, max: { x: 0.1, y: 0.9, z: 0.1 } };
+    const view = fullBodyView(small, 0.7, 22);
+    expect(view.bottom).toBeLessThanOrEqual(0.2);
+    expect(view.bottom).toBeGreaterThan(0.18);
+    expect(view.top).toBeGreaterThanOrEqual(0.9);
+    expect(fullBodyView(person, 0.7, 22).position.z).toBeGreaterThan(view.position.z);
   });
 });
 

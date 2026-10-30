@@ -14,9 +14,11 @@ import {
   clipFor,
   clipRole,
   clipRotation,
+  fullBodyView,
   isClipFile,
   mouthOpen,
   scanAvatarFolder,
+  type Bounds,
   type ClipRole,
   type ScoredClip,
 } from "../../model/avatar";
@@ -42,8 +44,6 @@ import type { WorkState } from "../blob/WorkBlob";
  * blob. Everything it made is freed on unmount, the WebGL context included.
  */
 
-export type VrmFraming = "body" | "bust";
-
 export interface VrmAvatarProps {
   /** The .vrm, by path on this computer. */
   character: string;
@@ -58,8 +58,6 @@ export interface VrmAvatarProps {
   speaking: boolean;
   /** The reply's voice level, 0..1, read every frame. */
   level: () => number;
-  /** Head to waist in the panel; head and shoulders in a pill or on the bar. */
-  framing: VrmFraming;
   onError?: (message: string) => void;
 }
 
@@ -67,11 +65,8 @@ export interface VrmAvatarProps {
 const FADE = 0.5;
 /** How quickly the mouth follows the voice. */
 const MOUTH_EASE = 0.45;
-/** Field of view, and the height shown for each framing, in metres. */
-const FOV = 30;
-const SHOWN = { body: 0.95, bust: 0.42 } as const;
-/** Where the view centres, below the head, for each framing. */
-const DROP = { body: 0.3, bust: 0.06 } as const;
+/** A narrow field of view: little perspective, so the feet and the head show at true size. */
+const FOV = 22;
 /** The most clips loaded from the owner's folders: each is parsed and kept in memory. */
 const MAX_CLIPS = 40;
 
@@ -132,19 +127,29 @@ function restPose(vrm: VRM) {
   if (right) right.rotation.z = 1.2;
 }
 
-/** Points the camera at the character's head, the framing's height in view. */
-function frame(camera: THREE.PerspectiveCamera, vrm: VRM | null, framing: VrmFraming) {
-  const head = new THREE.Vector3(0, 1.4, 0);
-  const node = vrm?.humanoid.getNormalizedBoneNode("head");
-  if (node) {
-    node.updateWorldMatrix(true, false);
-    node.getWorldPosition(head);
-  }
-  const y = head.y - DROP[framing];
-  const distance = SHOWN[framing] / 2 / Math.tan(THREE.MathUtils.degToRad(FOV / 2));
-  camera.position.set(0, y, distance);
-  camera.lookAt(0, y, 0);
+/**
+ * The character's own bounds, standing at rest (arms down): the skinned
+ * meshes as posed, so the hair, the shoes and a long skirt count.
+ */
+function restBounds(vrm: VRM): Bounds {
+  restPose(vrm);
+  vrm.update(0);
+  vrm.scene.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(vrm.scene, true);
+  return { min: box.min, max: box.max };
 }
+
+/** Aims the camera so the whole character shows, its feet on the canvas's bottom edge (model/avatar.ts `fullBodyView`). */
+function frame(camera: THREE.PerspectiveCamera, bounds: Bounds) {
+  const view = fullBodyView(bounds, camera.aspect, FOV);
+  camera.position.set(view.position.x, view.position.y, view.position.z);
+  camera.lookAt(view.target.x, view.target.y, view.target.z);
+  camera.far = view.position.z - bounds.min.z + 10;
+  camera.updateProjectionMatrix();
+}
+
+/** Before a character loads: a person of about 1.6 m, so the first frame is not empty space. */
+const PLACEHOLDER: Bounds = { min: { x: -0.3, y: 0, z: -0.2 }, max: { x: 0.3, y: 1.6, z: 0.2 } };
 
 type Stage = {
   /** The pose now, and the owner's own clip for it ("" to let the clips choose). */
@@ -152,7 +157,7 @@ type Stage = {
   dispose: () => void;
 };
 
-type Live = Pick<VrmAvatarProps, "speaking" | "level" | "framing" | "onError" | "folders" | "files">;
+type Live = Pick<VrmAvatarProps, "speaking" | "level" | "onError" | "folders" | "files">;
 
 function mountStage(
   canvas: HTMLCanvasElement,
@@ -170,25 +175,28 @@ function mountStage(
   /** The owner's clips loaded so far, with how much each moves: what the rotation chooses from. */
   const scored: ScoredClip[] = [];
 
-  const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
+  // See-through: no clear colour, so the app or the desktop shows around the character.
+  const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, premultipliedAlpha: true });
+  renderer.setClearColor(0x000000, 0);
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   const scene = new THREE.Scene();
+  scene.background = null;
   const camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 20);
   const light = new THREE.DirectionalLight(0xffffff, Math.PI);
   light.position.set(1, 1, 1).normalize();
   scene.add(light);
   scene.add(new THREE.AmbientLight(0xffffff, 0.6));
+  let bounds = PLACEHOLDER;
 
   const fit = () => {
     const width = canvas.clientWidth || canvas.parentElement?.clientWidth || 1;
     const height = canvas.clientHeight || canvas.parentElement?.clientHeight || 1;
     renderer.setSize(width, height, false);
     camera.aspect = width / height;
-    camera.updateProjectionMatrix();
+    frame(camera, bounds);
   };
   fit();
-  frame(camera, null, live.current.framing);
   const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(fit);
   observer?.observe(canvas);
 
@@ -300,7 +308,8 @@ function mountStage(
       scene.add(model.scene);
       vrm = model;
       mixer = new THREE.AnimationMixer(model.scene);
-      frame(camera, model, live.current.framing);
+      bounds = restBounds(model);
+      frame(camera, bounds);
 
       const paths = await findClips(live.current.folders, live.current.files);
       if (disposed) return;
