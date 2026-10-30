@@ -10,6 +10,7 @@ import { voiceColours, voiceModeView } from "../model/voiceMode";
 import { useVoiceOnBar } from "../../minibar/hooks/useVoiceOnBar";
 import { GlassBackdrop } from "../../../app/shell/GlassBackdrop";
 import { WorkBlob } from "./blob/WorkBlob";
+import { useVroidCharacter, VoiceAvatar } from "./avatar/VoiceAvatar";
 
 /**
  * A mouse press on a voice button leaves focus where it was (the chat box), as
@@ -83,15 +84,17 @@ export function VoiceMode({
   // otherwise the owner's microphone. Set on the element, not through React,
   // so a level change every frame costs no render. It runs with motion reduced
   // too: it is not decoration but the panel's answer to "is it hearing me?".
+  // A VRoid character (Settings › Voice) does not swell: its mouth and body move instead.
   const swell = useRef<HTMLDivElement | null>(null);
-  const live = useRef({ speaking, muted, micLevel });
-  live.current = { speaking, muted, micLevel };
+  const vroid = useVroidCharacter() !== null;
+  const live = useRef({ speaking, muted, micLevel, vroid });
+  live.current = { speaking, muted, micLevel, vroid };
   useEffect(() => {
     let shown = 0;
     let frame = 0;
     const loop = () => {
       const now = live.current;
-      const level = now.speaking ? speechLevel() : now.muted ? 0 : now.micLevel();
+      const level = now.vroid ? 0 : now.speaking ? speechLevel() : now.muted ? 0 : now.micLevel();
       shown += (level - shown) * LEVEL_EASE;
       if (swell.current) swell.current.style.transform = `scale(${(1 + shown * LEVEL_GROWTH).toFixed(3)})`;
       frame = requestAnimationFrame(loop);
@@ -117,17 +120,27 @@ export function VoiceMode({
   // The blob alone, in chat and in code sessions alike (the owner's call): no
   // words or marks under it. Its colour says the state (voiceColours) and its
   // head shows thinking (the dots); a screen reader hears the state from the
-  // panel's own status line.
+  // panel's own status line. Or the owner's VRoid character (VoiceAvatar.tsx),
+  // moving to the same states, its mouth to the reply's voice.
   const blob = (size: number, inPanel: boolean) => (
-    <WorkBlob
+    <VoiceAvatar
       state={view.state}
-      status={view.status}
-      size={size}
-      readout={false}
-      clip={!inPanel}
-      colours={voiceColours(view.state, muted)}
-      steady
-      calm={!inPanel}
+      muted={muted}
+      speaking={speaking}
+      level={speechLevel}
+      framing={inPanel ? "body" : "bust"}
+      blob={
+        <WorkBlob
+          state={view.state}
+          status={view.status}
+          size={size}
+          readout={false}
+          clip={!inPanel}
+          colours={voiceColours(view.state, muted)}
+          steady
+          calm={!inPanel}
+        />
+      }
     />
   );
   const micButton = (big: boolean) => (

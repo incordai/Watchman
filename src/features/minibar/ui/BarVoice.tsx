@@ -3,6 +3,7 @@ import { emit, listen } from "@tauri-apps/api/event";
 import { Mic, MicOff, X } from "../../../shared/ui/icons";
 import { voiceColours } from "../../voice/model/voiceMode";
 import { WorkBlob } from "../../voice/ui/blob/WorkBlob";
+import { useVroidCharacter, VoiceAvatar } from "../../voice/ui/avatar/VoiceAvatar";
 import {
   MINIBAR_VOICE_COMMAND_EVENT,
   MINIBAR_VOICE_LEVEL_EVENT,
@@ -71,6 +72,10 @@ export function BarVoiceBlob({ voice }: { voice: BarVoiceState }) {
   const bars = useRef<(HTMLSpanElement | null)[]>([]);
   const level = useRef(0);
   const colours = voiceColours(voice.state, voice.muted);
+  // The owner's VRoid character (Settings › Voice) moves its mouth to the level instead of swelling.
+  const vroid = useVroidCharacter() !== null;
+  const noSwell = useRef(vroid);
+  noSwell.current = vroid;
 
   // Set on the elements, not through React, so a level arriving many times a second costs no render.
   useEffect(() => {
@@ -78,7 +83,8 @@ export function BarVoiceBlob({ voice }: { voice: BarVoiceState }) {
     let stop: (() => void) | null = null;
     void listen<number>(MINIBAR_VOICE_LEVEL_EVENT, ({ payload }) => {
       level.current = Number.isFinite(payload) ? Math.min(1, Math.max(0, payload)) : 0;
-      if (swell.current) swell.current.style.transform = `scale(${(1 + level.current * LEVEL_GROWTH).toFixed(3)})`;
+      const grow = noSwell.current ? 0 : level.current * LEVEL_GROWTH;
+      if (swell.current) swell.current.style.transform = `scale(${(1 + grow).toFixed(3)})`;
     }).then(
       (unlisten) => (live ? (stop = unlisten) : unlisten()),
       () => undefined,
@@ -115,7 +121,16 @@ export function BarVoiceBlob({ voice }: { voice: BarVoiceState }) {
         style={{ width: BAR_BLOB + 4, height: BAR_BLOB + 4, cursor: voice.speaking ? "pointer" : "default" }}
       >
         <div ref={swell} className="h-full w-full transition-transform duration-75 will-change-transform">
-          <WorkBlob state={voice.state} status={voice.status} size={BAR_BLOB} readout={false} clip={false} glow={false} colours={colours} steady calm />
+          <VoiceAvatar
+            state={voice.state}
+            muted={voice.muted}
+            speaking={voice.speaking}
+            level={() => level.current}
+            framing="bust"
+            blob={
+              <WorkBlob state={voice.state} status={voice.status} size={BAR_BLOB} readout={false} clip={false} glow={false} colours={colours} steady calm />
+            }
+          />
         </div>
         <span role="status" className="sr-only">
           {voice.status}

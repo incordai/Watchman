@@ -18,6 +18,7 @@ import { speak, speechAvailable, speechVoices } from "../model/speech";
 import { DEFAULT_ENGINE_VOICE, fetchEngineVoices } from "../model/engineSpeech";
 import { clearError, reasonText, reportError } from "../../notifications/model/errorNotices";
 import { announceVoiceStatus } from "./useVoiceStatus";
+import { VoiceAvatarSetting } from "./VoiceAvatarSetting";
 
 const preferencesSnapshot = () => JSON.stringify(loadVoicePreferences());
 
@@ -171,6 +172,10 @@ export function VoicePage() {
             </button>
           </span>
         </SettingRow>
+      </Card>
+
+      <Card title="Voice mode" description="Who you talk to in hands-free voice mode.">
+        <VoiceAvatarSetting Row={SettingRow} />
       </Card>
     </div>
   );

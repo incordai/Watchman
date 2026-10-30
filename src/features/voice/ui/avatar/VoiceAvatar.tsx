@@ -1,0 +1,98 @@
+import { Component, lazy, Suspense, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { isWebClient } from "../../../../platform/web/mode";
+import { reportError } from "../../../notifications/model/errorNotices";
+import {
+  avatarSnapshot,
+  parseAvatarPreferences,
+  subscribeAvatarPreferences,
+  type AvatarPreferences,
+  type ClipRole,
+} from "../../model/avatar";
+import type { WorkState } from "../blob/WorkBlob";
+import type { VrmFraming } from "./VrmAvatar";
+
+/*
+ * Voice mode's figure: the blob, or the owner's VRoid character when they
+ * chose one in Settings › Voice (model/avatar.ts). Drawn by VoiceMode.tsx (the
+ * panel and its pill) and by the floating bar (minibar/ui/BarVoice.tsx).
+ *
+ * The character's three.js code is fetched only here, when it is first shown
+ * (React.lazy), so the app starts and weighs the same for the blob. While it
+ * loads, and if it fails, the blob stands in.
+ *
+ * Phone and browser (the web app, platform/web/mode.ts) keep the blob: the
+ * character and its clips are files on the computer, picked with the
+ * computer's own file dialog, and a character is 15 to 30 MB a time across
+ * the phone's link.
+ */
+
+const VrmAvatar = lazy(() => import("./VrmAvatar"));
+
+/** The VRoid character can be shown in this window: Watchman's own, not the web app. */
+export const vroidSupported = (): boolean => !isWebClient();
+
+export function useAvatarPreferences(): AvatarPreferences {
+  const raw = useSyncExternalStore(subscribeAvatarPreferences, avatarSnapshot, avatarSnapshot);
+  return useMemo(() => parseAvatarPreferences(raw || null), [raw]);
+}
+
+/** The character to draw, or null for the blob. */
+export function useVroidCharacter(): { character: string; clips: Record<ClipRole, string> } | null {
+  const prefs = useAvatarPreferences();
+  if (prefs.kind !== "vroid" || !prefs.character || !vroidSupported()) return null;
+  return { character: prefs.character, clips: prefs.clips };
+}
+
+/** The blob, if the lazy import itself fails (an update replaced the chunk, say). */
+class Fallback extends Component<{ blob: ReactNode; children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    return this.state.failed ? this.props.blob : this.props.children;
+  }
+}
+
+export function VoiceAvatar({
+  blob,
+  state,
+  muted,
+  speaking,
+  level,
+  framing,
+}: {
+  /** What stands when the character isn't chosen, is loading, or failed. */
+  blob: ReactNode;
+  state: WorkState;
+  muted: boolean;
+  speaking: boolean;
+  /** The reply's voice level, 0..1, for the mouth. */
+  level: () => number;
+  framing: VrmFraming;
+}) {
+  const vroid = useVroidCharacter();
+  /** The character that failed to load: the blob stands until another is chosen. */
+  const [failed, setFailed] = useState("");
+  if (!vroid || failed === vroid.character) return <>{blob}</>;
+  const { character, clips } = vroid;
+  return (
+    <Fallback key={character} blob={blob}>
+      <Suspense fallback={blob}>
+        <VrmAvatar
+          character={character}
+          clips={clips}
+          state={state}
+          muted={muted}
+          speaking={speaking}
+          level={level}
+          framing={framing}
+          onError={(message) => {
+            setFailed(character);
+            reportError("voice:avatar", "Couldn't show the VRoid character", message);
+          }}
+        />
+      </Suspense>
+    </Fallback>
+  );
+}

@@ -1,0 +1,167 @@
+import { useEffect, useState, type ComponentType, type ReactNode } from "react";
+import { SearchableSelect } from "../../../shared/ui/SearchableSelect";
+import { X } from "../../../shared/ui/icons";
+import { listDir, pickFiles, pickFolders } from "../../../platform/tauri/fs";
+import {
+  avatarFiles,
+  CLIP_ROLES,
+  fileLabel,
+  isCharacterFile,
+  isClipFile,
+  scanAvatarFolder,
+  updateAvatarPreferences,
+  type AvatarFile,
+  type ClipRole,
+} from "../model/avatar";
+import { useAvatarPreferences, vroidSupported } from "./avatar/VoiceAvatar";
+
+type Row = ComponentType<{ label: string; description: string; children?: ReactNode }>;
+
+const ROLE_TEXT: Record<ClipRole, { label: string; description: string }> = {
+  idle: { label: "Idle clip", description: "Played while muted or stopped, and for any pose below left empty." },
+  listening: { label: "Listening clip", description: "Played while it listens to you." },
+  thinking: { label: "Thinking clip", description: "Played while it works on what you said." },
+  talking: { label: "Talking clip", description: "Played while it speaks; the mouth follows the voice." },
+};
+
+const button =
+  "h-7 shrink-0 rounded-md border border-content/15 px-3 text-[12px] text-content/80 hover:border-content/30 hover:bg-content/10 hover:text-content";
+
+/** The .vrm and .vrma files in the owner's folders and added files, found again when either changes. */
+function useAvatarFiles(folders: string[], files: string[]) {
+  const [found, setFound] = useState<{ characters: AvatarFile[]; clips: AvatarFile[] }>({ characters: [], clips: [] });
+  const key = JSON.stringify([folders, files]);
+  useEffect(() => {
+    let live = true;
+    void Promise.all(folders.map((folder) => scanAvatarFolder(folder, listDir))).then((lists) => {
+      if (live) setFound(avatarFiles([...lists.flat(), ...files]));
+    });
+    return () => {
+      live = false;
+    };
+  }, [key]);
+  return found;
+}
+
+/** A chosen file stays offered even when its folder was taken off the list. */
+function options(files: AvatarFile[], chosen: string, none: string) {
+  const list = chosen && !files.some((file) => file.path === chosen) ? [...files, { path: chosen, label: fileLabel(chosen) }] : files;
+  return [{ value: "", label: none }, ...list.map((file) => ({ value: file.path, label: file.label }))];
+}
+
+/**
+ * Settings › Voice › Voice avatar: the blob, or a VRoid character from the
+ * owner's own files (model/avatar.ts), with a clip for each pose. `Row` is
+ * VoicePage.tsx's setting row.
+ */
+export function VoiceAvatarSetting({ Row }: { Row: Row }) {
+  const prefs = useAvatarPreferences();
+  const found = useAvatarFiles(prefs.folders, prefs.files);
+  const supported = vroidSupported();
+  const vroid = prefs.kind === "vroid" && supported;
+
+  const addFolders = async () => {
+    const picked = await pickFolders("Folders with VRoid characters or clips");
+    if (picked.length === 0) return;
+    updateAvatarPreferences((p) => ({ ...p, folders: [...new Set([...p.folders, ...picked])] }));
+  };
+  const addFiles = async () => {
+    const picked = (await pickFiles("VRoid characters (.vrm) or clips (.vrma)")) ?? [];
+    const usable = picked.filter((path) => isCharacterFile(path) || isClipFile(path));
+    if (usable.length === 0) return;
+    updateAvatarPreferences((p) => ({ ...p, files: [...new Set([...p.files, ...usable])] }));
+  };
+  const remove = (path: string) =>
+    updateAvatarPreferences((p) => ({
+      ...p,
+      folders: p.folders.filter((folder) => folder !== path),
+      files: p.files.filter((file) => file !== path),
+    }));
+
+  return (
+    <>
+      <Row
+        label="Voice avatar"
+        description={
+          supported
+            ? "What stands in voice mode: the blob, or a VRoid character of yours that moves and talks."
+            : "The phone and browser show the blob: characters are files on your computer."
+        }
+      >
+        <SearchableSelect
+          variant="pill"
+          align="end"
+          label="Voice avatar"
+          value={vroid ? "vroid" : "blob"}
+          disabled={!supported}
+          options={[
+            { value: "blob", label: "Blob" },
+            { value: "vroid", label: "VRoid character" },
+          ]}
+          onChange={(value) => updateAvatarPreferences((p) => ({ ...p, kind: value === "vroid" ? "vroid" : "blob" }))}
+        />
+      </Row>
+      {vroid ? (
+        <>
+          <Row
+            label="Your files"
+            description="Folders holding .vrm characters and .vrma clips (their subfolders too), or single files. They stay where they are and are shown only on this computer; use characters whose licence lets you."
+          >
+            <span className="flex flex-col items-end gap-1.5">
+              {[...prefs.folders, ...prefs.files].map((path) => (
+                <span key={path} className="flex max-w-[260px] items-center gap-1 text-[12px] text-content/70" title={path}>
+                  <span className="truncate">{path}</span>
+                  <button
+                    type="button"
+                    onClick={() => remove(path)}
+                    aria-label={`Remove ${path}`}
+                    className="grid size-5 shrink-0 place-items-center rounded text-content/45 hover:bg-content/10 hover:text-content"
+                  >
+                    <X className="size-3" />
+                  </button>
+                </span>
+              ))}
+              <span className="flex gap-2">
+                <button type="button" className={button} onClick={() => void addFolders()}>
+                  Add folder…
+                </button>
+                <button type="button" className={button} onClick={() => void addFiles()}>
+                  Add files…
+                </button>
+              </span>
+            </span>
+          </Row>
+          <Row
+            label="Character"
+            description={
+              found.characters.length || prefs.character
+                ? "Which character stands in voice mode."
+                : "Add a folder or a file with a .vrm character first."
+            }
+          >
+            <SearchableSelect
+              variant="pill"
+              align="end"
+              label="Character"
+              value={prefs.character}
+              options={options(found.characters, prefs.character, "None (the blob)")}
+              onChange={(value) => updateAvatarPreferences((p) => ({ ...p, character: value }))}
+            />
+          </Row>
+          {CLIP_ROLES.map((role) => (
+            <Row key={role} label={ROLE_TEXT[role].label} description={ROLE_TEXT[role].description}>
+              <SearchableSelect
+                variant="pill"
+                align="end"
+                label={ROLE_TEXT[role].label}
+                value={prefs.clips[role]}
+                options={options(found.clips, prefs.clips[role], role === "idle" ? "None (standing)" : "Same as idle")}
+                onChange={(value) => updateAvatarPreferences((p) => ({ ...p, clips: { ...p.clips, [role]: value } }))}
+              />
+            </Row>
+          ))}
+        </>
+      ) : null}
+    </>
+  );
+}
