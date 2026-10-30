@@ -1,5 +1,6 @@
 import { RefreshCw, Terminal } from "../../shared/ui/icons";
 import { FeedbackButton } from "../../features/feedback/ui/FeedbackButton";
+import { SocialLinks } from "../../shared/ui/SocialLinks";
 import { useEffect, useRef, useState } from "react";
 import { HarnessIcon } from "../../features/sessions/ui/HarnessIcon";
 import { Popover, type PopoverDismissReason } from "../../shared/ui/Popover";
@@ -178,6 +179,8 @@ export function UsageFooter({
       ) : null}
       {/* Report an issue to the Incord team (`features/feedback`). */}
       <FeedbackButton />
+      {/* Incord's accounts (`shared/lib/socialLinks.ts`), as in Settings › About. */}
+      <SocialLinks compact />
       <div className="ml-auto flex shrink-0 items-center gap-2">
         {/* Minimized decision cards wait here (`decisionFooterSlot.ts`). */}
         <span ref={setDecisionFooterSlot} className="flex items-center empty:hidden" />
