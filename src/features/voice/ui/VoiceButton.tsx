@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { ChevronDown, LoaderCircle, Mic } from "../../../shared/ui/icons";
 import { Popover } from "../../../shared/ui/Popover";
 import { Switch } from "../../memory/ui/Switch";
@@ -17,6 +17,42 @@ const SPEECH_TAIL_MS = 400;
  * one microphone and one voice: opening the panel in one closes it in another.
  */
 let voicePanelOwner: { end: () => void } | null = null;
+
+/**
+ * Whether `el` is on the page showing. App.tsx keeps other pages, the tabs
+ * not in front and the chats (shell/KeptOpen.tsx) mounted under `hidden`, so a
+ * chat box on a page left behind is still in the document, only hidden.
+ */
+export function onShownPage(el: Element | null): boolean {
+  return !!el && el.isConnected && !el.closest(".hidden, [hidden]");
+}
+
+/**
+ * `onShownPage` for `ref`, kept current while `watching`: looked at again
+ * (once a frame at most) whenever a class or `hidden` changes in the page,
+ * which is how App.tsx shows and hides its pages.
+ */
+export function useOnShownPage(ref: RefObject<Element | null>, watching: boolean): boolean {
+  const [shown, setShown] = useState(true);
+  useEffect(() => {
+    if (!watching) return;
+    let frame = 0;
+    const check = () => {
+      frame = 0;
+      setShown(onShownPage(ref.current));
+    };
+    check();
+    const observer = new MutationObserver(() => {
+      if (!frame) frame = requestAnimationFrame(check);
+    });
+    observer.observe(document.body, { subtree: true, attributes: true, attributeFilter: ["class", "hidden"] });
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+    };
+  }, [watching]);
+  return shown;
+}
 import {
   AUTO_SEND_CHOICES,
   dictationLanguage,
@@ -79,6 +115,11 @@ export function VoiceButton({
   const [menuOpen, setMenuOpen] = useState(false);
   const menuAnchor = useRef<HTMLSpanElement>(null);
   const [voiceMode, setVoiceMode] = useState(false);
+  // The voice panel's figure shows only on this chat box's own page (the
+  // owner, 2026-10-30): the session it was opened from, or the Chat page.
+  // Elsewhere voice mode goes on, unseen, and is there again on the way back.
+  const root = useRef<HTMLSpanElement | null>(null);
+  const shownHere = useOnShownPage(root, voiceMode);
   const voiceModeRef = useRef(false);
   voiceModeRef.current = voiceMode;
   const [voiceError, setVoiceError] = useState<string | null>(null);
@@ -280,7 +321,7 @@ export function VoiceButton({
     : (unavailable ?? "Hands-free voice: talk, it sends when you pause and speaks the answer");
 
   return (
-    <span className="relative flex items-center gap-0.5">
+    <span ref={root} className="relative flex items-center gap-0.5">
       {state === "transcribing" ? (
         <span
           role="status"
@@ -377,6 +418,7 @@ export function VoiceButton({
 
       {voiceMode ? (
         <VoiceMode
+          shown={shownHere}
           dictation={state}
           muted={!auto}
           busy={busy}

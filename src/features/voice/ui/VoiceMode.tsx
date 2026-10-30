@@ -63,6 +63,7 @@ export const panelStage = (scale: number, windowHeight: number) =>
  * summary through speech.ts). The written reply stays in the conversation.
  */
 export function VoiceMode({
+  shown = true,
   dictation,
   muted,
   busy,
@@ -71,6 +72,12 @@ export function VoiceMode({
   onToggleMic,
   onEnd,
 }: {
+  /**
+   * Its chat box's page is the one showing (VoiceButton.tsx `useOnShownPage`).
+   * When not, nothing is drawn (the character's WebGL is freed too), but voice
+   * mode runs on: listening, speaking, and the floating bar's figure.
+   */
+  shown?: boolean;
   dictation: DictationState;
   muted: boolean;
   busy: boolean;
@@ -133,6 +140,7 @@ export function VoiceMode({
   const micLabel = muted ? "Unmute the microphone" : "Mute the microphone";
   const phone = isPhoneMode();
   const iconButton = "btn btn-ghost btn-sm btn-icon";
+  if (!shown) return null;
   const size = minimised ? PILL_STAGE : phone ? PHONE_STAGE : panelStage(figureSize.scale, window.innerHeight);
 
   return createPortal(
