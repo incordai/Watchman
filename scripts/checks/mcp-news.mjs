@@ -49,15 +49,25 @@ try {
   });
   if (!hello.session) throw new Error("no mcp-session-id on initialize");
   await post({ jsonrpc: "2.0", method: "notifications/initialized" }, hello.session);
+  // The latest articles, whose addresses carry the categories the interests are
+  // matched to and which stand in when nothing matches (mcp_sources.rs category_of, recent_articles).
+  const recent = await call(hello.session, 4, "list_recent_articles", { limit: 30, lang: "en" });
+  const categories = new Set([...recent.matchAll(/^- URL:\s*https:\/\/[^/]+\/en\/([^/\s]+)\/\S+/gm)].map((m) => m[1].toLowerCase()));
+  if (!categories.size) throw new Error("list_recent_articles gave no '- URL:' of the form https://<site>/en/<category>/<slug>");
   const found = await call(hello.session, 2, "search_articles", { query: "technology", limit: 2, lang: "en" });
   const url = /^- URL:\s*(https:\/\/\S+)/m.exec(found)?.[1];
   if (!/^## /m.test(found) || !url) throw new Error("search_articles gave no '## title' with a '- URL:' line");
   const article = JSON.parse(await call(hello.session, 3, "get_article", { url, fmt: "json" }));
   if (typeof article.summary !== "string" || !article.summary.trim()) throw new Error("get_article JSON has no summary");
+  // The headline Watchman shows is this title (mcp_sources.rs english_title).
+  if (typeof article.title !== "string" || !article.title.trim()) throw new Error("get_article JSON has no title");
   const sections = ["What this means for you", "Why this happened", "Questions & Answers"].filter((h) =>
     String(article.content ?? "").split("\n").some((l) => l.trim().toLowerCase() === h.toLowerCase()),
   );
-  console.log(`ok: ${URL_} answered; first article "${article.title}" has a summary and ${sections.length}/3 brief sections`);
+  console.log(
+    `ok: ${URL_} answered; ${categories.size} categories in its latest articles; ` +
+      `first article "${article.title}" has a summary and ${sections.length}/3 brief sections`,
+  );
 } catch (error) {
   console.error(`FAIL: ${URL_}: ${error instanceof Error ? error.message : String(error)}`);
   process.exit(1);

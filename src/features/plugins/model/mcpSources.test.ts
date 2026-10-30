@@ -5,6 +5,8 @@ const asked: Array<[string, unknown]> = [];
 let answer: (command: string) => unknown = () => [];
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(async (command: string, args?: unknown) => {
+    // Its log lines (appLog) are not calls to a source.
+    if (command === "app_log") return undefined;
     asked.push([command, args]);
     const value = answer(command);
     if (value instanceof Error) throw value;
@@ -43,22 +45,23 @@ describe("the MCP sources' news", () => {
     ]);
   });
 
-  it("asks every source switched on for the interests, then not again within the hour", async () => {
-    answer = () => [item("Flint", "coding")];
+  it("asks every source switched on for its categories and the interests, then not again within the hour", async () => {
+    answer = (command) => (command === "mcp_source_categories" ? [] : [item("Flint", "coding")]);
     await model.refreshInterestNews(["coding", "movies"], 1_000);
     expect(asked).toEqual([
-      ["mcp_source_news", { url: "https://mcp.trendkia.com/mcp", topics: ["coding", "movies"] }],
+      ["mcp_source_categories", { url: "https://mcp.trendkia.com/mcp" }],
+      ["mcp_source_news", { url: "https://mcp.trendkia.com/mcp", topics: ["coding", "movies"], categories: [] }],
     ]);
     await model.refreshInterestNews(["coding", "movies"], 1_000 + HOUR - 1);
-    expect(asked).toHaveLength(1);
-    await model.refreshInterestNews(["coding", "movies"], 1_000 + HOUR);
     expect(asked).toHaveLength(2);
+    await model.refreshInterestNews(["coding", "movies"], 1_000 + HOUR);
+    expect(asked).toHaveLength(4);
   });
 
   it("asks at once when the interests change", async () => {
     await model.refreshInterestNews(["coding"], 1_000);
     await model.refreshInterestNews(["coding", "movies"], 2_000);
-    expect(asked).toHaveLength(2);
+    expect(asked.filter(([command]) => command === "mcp_source_news")).toHaveLength(2);
   });
 
   it("asks no source that is switched off", async () => {
@@ -96,5 +99,65 @@ describe("the MCP sources' news", () => {
         "  What it means for you: A 40B model on modest hardware.\n  Q: What is it called? A: Flint.",
       "Bare (AI)",
     ]);
+  });
+});
+
+// The owner, 2026-10-29: "coding is technology, AI — why search 'Codig'".
+describe("interestCategories", () => {
+  const offered = ["technology", "bollywood", "market", "ai-tools"];
+
+  it("asks one interest at a time and keeps the first of the source's own names in each answer", async () => {
+    const answers: Record<string, string> = {
+      Codig: "Technology. (Maybe market too.)",
+      "wachig movies": "cinema, so: Bollywood",
+    };
+    const ask = vi.fn(async (prompt: string) => answers[/"([^"]+)"/.exec(prompt)![1]!]!);
+    const picked = await model.interestCategories(["Codig", "wachig movies"], offered, ask);
+    expect(picked).toEqual(["technology", "bollywood"]);
+    expect(ask).toHaveBeenCalledTimes(2);
+    // Each was shown the interest as written and the list to pick from.
+    expect(ask.mock.calls[0]![0]).toContain('"Codig"');
+    expect(ask.mock.calls[1]![0]).toContain('"wachig movies"');
+    expect(ask.mock.calls[0]![0]).toContain("technology, bollywood, market, ai-tools");
+  });
+
+  it("reads a name with a dash whole, and not a category that is only part of a word", async () => {
+    expect(await model.interestCategories(["tools"], offered, async () => "ai-tools")).toEqual(["ai-tools"]);
+    localStorage.clear();
+    expect(await model.interestCategories(["money"], ["ai", "market"], async () => "supermarkets, said")).toEqual([]);
+  });
+
+  it("names a category once when two interests mean it", async () => {
+    expect(await model.interestCategories(["coding", "Codig"], offered, async () => "technology")).toEqual(["technology"]);
+  });
+
+  it("asks once per set of interests and categories, then again when either changes", async () => {
+    const ask = vi.fn(async () => "technology");
+    await model.interestCategories(["Codig"], offered, ask);
+    expect(await model.interestCategories(["Codig"], offered, ask)).toEqual(["technology"]);
+    expect(ask).toHaveBeenCalledTimes(1);
+    await model.interestCategories(["Codig"], [...offered, "science"], ask);
+    expect(ask).toHaveBeenCalledTimes(2);
+  });
+
+  it("picks none, and asks nothing, with no interests or no categories; none when the model fails", async () => {
+    const ask = vi.fn(async () => "technology");
+    expect(await model.interestCategories([], offered, ask)).toEqual([]);
+    expect(await model.interestCategories(["Codig"], [], ask)).toEqual([]);
+    expect(ask).not.toHaveBeenCalled();
+    const failing = async () => {
+      throw new Error("Incord Mini is not installed");
+    };
+    expect(await model.interestCategories(["Codig"], offered, failing)).toEqual([]);
+  });
+
+  it("keeps the interests it could match when another fails, and asks again next time", async () => {
+    const ask = vi.fn(async (prompt: string) => {
+      if (prompt.includes('"wachig movies"')) throw new Error("timed out");
+      return "technology";
+    });
+    expect(await model.interestCategories(["Codig", "wachig movies"], offered, ask)).toEqual(["technology"]);
+    await model.interestCategories(["Codig", "wachig movies"], offered, ask);
+    expect(ask).toHaveBeenCalledTimes(4);
   });
 });
