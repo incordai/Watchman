@@ -302,7 +302,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
  */
 export const PHONE_HIDDEN_SETTINGS: Readonly<Record<string, string>> = {
   // General
-  // The About card holds only this row, so it goes with it (`SettingsView.tsx` GeneralPage).
+  // The About card stays on the phone for its Incord links (`SettingsView.tsx` GeneralPage).
   update: "Updates install on the computer; the phone always runs the computer's version.",
   notifications:
     "Native notifications (notification_permission, not carried); the phone's own are turned on in its setup.",
@@ -402,6 +402,12 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     section: "general",
     label: "Version",
     keywords: "update upgrade release what's new build changelog",
+  },
+  {
+    id: "social",
+    section: "general",
+    label: "Incord",
+    keywords: "about github x twitter linkedin youtube social follow news",
   },
   {
     id: "sounds",

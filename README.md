@@ -8,6 +8,13 @@
   <strong>A desktop UI for your coding agents, by Incord AI.</strong>
 </p>
 
+<p align="center">
+  <a href="https://github.com/incordai"><img src="https://img.shields.io/badge/GitHub-incordai-181717?logo=github&logoColor=white" alt="Incord on GitHub" /></a>
+  <a href="https://x.com/incordai"><img src="https://img.shields.io/badge/X-@incordai-000000?logo=x&logoColor=white" alt="Incord on X" /></a>
+  <a href="https://www.linkedin.com/company/incordai"><img src="https://img.shields.io/badge/LinkedIn-incordai-0A66C2?logo=linkedin&logoColor=white" alt="Incord on LinkedIn" /></a>
+  <a href="https://www.youtube.com/@incordai"><img src="https://img.shields.io/badge/YouTube-@incordai-FF0000?logo=youtube&logoColor=white" alt="Incord on YouTube" /></a>
+</p>
+
 Works with your subscriptions on Claude Code, Codex, Cursor, Grok Build, OpenCode, Antigravity, Pi, omp, fx, and Hermes Agent. If they’re installed and logged in, Watchman can run them. Tabs are sessions. The composer is the input. Watchman does not sell tokens.
 
 ## Install

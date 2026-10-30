@@ -26,6 +26,7 @@ import {
 import { HarnessIcon } from "../../sessions/ui/HarnessIcon";
 import { Popover } from "../../../shared/ui/Popover";
 import { SecondaryButton } from "../../../shared/ui/SecondaryButton";
+import { SocialLinks } from "../../../shared/ui/SocialLinks";
 import { InboxPage } from "./InboxSettings";
 import { ProvidersPage } from "./ProvidersPage";
 import {
@@ -977,12 +978,17 @@ function GeneralPage({
         )}
       </Group>
 
-      {/* The card holds only the update row, which the phone leaves out. */}
-      {isSettingShown("update") ? (
-        <Group title="About">
-          <UpdateRow onOpenWhatsNew={onOpenWhatsNew} />
-        </Group>
-      ) : null}
+      {/* The phone leaves out the update row (and its version read) but keeps the links. */}
+      <Group title="About">
+        {isSettingShown("update") ? <UpdateRow onOpenWhatsNew={onOpenWhatsNew} /> : null}
+        <Row
+          id="social"
+          label="Incord"
+          description="News and releases from the team behind Watchman."
+        >
+          <SocialLinks />
+        </Row>
+      </Group>
     </>
   );
 }

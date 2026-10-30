@@ -62,6 +62,7 @@ describe("settings on the phone", () => {
     }
     expect(isSettingShown("theme", "phone")).toBe(true);
     expect(isSettingShown("pet", "phone")).toBe(true);
+    expect(isSettingShown("social", "phone")).toBe(true);
   });
 
   it("names only real rows and cards, inside pages the phone shows", () => {
