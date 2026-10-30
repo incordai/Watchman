@@ -215,7 +215,8 @@ export function MiniBar() {
             <span aria-hidden className="ml-auto mr-1 size-[9px] shrink-0 rounded-full bg-accent" />
           ) : null}
         </button>
-        {buttons.petToggle ? (
+        {/* Hands-free has the pet's place (the figure stands there), so its eye goes until voice ends. */}
+        {buttons.petToggle && !voice ? (
           <button
             type="button"
             onClick={() => saveMinibarPet(!buttons.pet)}
