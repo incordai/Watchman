@@ -31,6 +31,7 @@ import {
 import type { Attachment, TurnIntent } from "../../../../features/sessions/model/session";
 import type { HarnessEvent } from "../../core/types";
 import { mergeStream } from "../../core/streamText";
+import { loadMcpSources, mcpServerName, type McpSource } from "../../../../features/plugins/model/mcpSources";
 
 const TEXT_CHILD_ID = "watchman-claude-text";
 const INIT_TIMEOUT_MS = 8_000;
@@ -50,6 +51,26 @@ const RESEARCH_MAX_TURNS = 8;
  */
 const RESEARCH_TOOLS = ["WebSearch", "WebFetch"] as const;
 
+/**
+ * The owner's news sources switched on (Settings › Plugins › MCP sources,
+ * `mcpSources.ts` loadMcpSources), as the MCP servers a research reply has and
+ * the tools it may run without a prompt (`mcp__<source id>__*`). The isolated
+ * spawn has no MCP server of its own (`--strict-mcp-config`), so without them
+ * Claude only had the web (the owner, 2026-10-30: "trendkia is still not used
+ * by any AI model in chat").
+ */
+export function newsSourceTools(sources: readonly McpSource[]): {
+  servers: Record<string, { type: "http"; url: string }>;
+  allowed: string[];
+} {
+  const servers: Record<string, { type: "http"; url: string }> = {};
+  for (const source of sources) {
+    const name = mcpServerName(source.id);
+    if (source.enabled && name && source.url.trim()) servers[name] = { type: "http", url: source.url.trim() };
+  }
+  return { servers, allowed: Object.keys(servers).map((name) => `mcp__${name}__*`) };
+}
+
 type TextSettings = {
   key: string;
   launchModel: string;
@@ -60,6 +81,7 @@ type TextSettings = {
   maxTurns?: number;
   tools?: readonly string[];
   allowedTools?: readonly string[];
+  mcpServers?: Record<string, { type: "http"; url: string }>;
 };
 
 type InFlightTool = {
@@ -97,7 +119,10 @@ export function textSettings(
   research = false,
   /** Watchman's own helpers (titles, commit messages): text only, no tool can touch the project. */
   noTools = false,
+  /** The owner's MCP sources; a research reply gets the ones switched on. */
+  sources: readonly McpSource[] = research ? loadMcpSources() : [],
 ): TextSettings {
+  const news = research ? newsSourceTools(sources) : { servers: {}, allowed: [] };
   const effort = modelSettings?.effort?.trim() || undefined;
   const context = modelSettings?.context?.trim() || undefined;
   const thinking = modelSettings?.thinking === "true";
@@ -108,7 +133,7 @@ export function textSettings(
   if (fast) settings.fastMode = true;
   if (isClaudeUltracodeEffort(effort)) settings.ultracode = true;
   return {
-    key: JSON.stringify({ effort, context, thinking, fast, readOnly, research, noTools }),
+    key: JSON.stringify({ effort, context, thinking, fast, readOnly, research, noTools, news: news.servers }),
     launchModel: resolveClaudeApiModelId(model, context),
     effort: normalizeClaudeCliEffort(effort, model),
     promptEffort: effort,
@@ -116,7 +141,12 @@ export function textSettings(
     // A read-only side question may read files and search to answer, so it
     // gets no turn limit: one turn ended it before any tool's answer came back.
     ...(research
-      ? { maxTurns: RESEARCH_MAX_TURNS, tools: RESEARCH_TOOLS, allowedTools: RESEARCH_TOOLS }
+      ? {
+          maxTurns: RESEARCH_MAX_TURNS,
+          tools: RESEARCH_TOOLS,
+          allowedTools: [...RESEARCH_TOOLS, ...news.allowed],
+          mcpServers: news.servers,
+        }
       : readOnly
         ? { permissionMode: "plan" as const }
         : noTools
@@ -343,6 +373,7 @@ async function startLive(
         maxTurns: settings.maxTurns,
         tools: settings.tools,
         allowedTools: settings.allowedTools,
+        mcpServers: settings.mcpServers,
       }),
       cwd,
       { provider: "claude", id: providerAccountId ?? "default" },

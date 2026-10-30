@@ -267,6 +267,12 @@ export function buildClaudeSpawnArgs(input: {
   tools?: readonly string[];
   /** Tools that run without a permission prompt (an isolated spawn has none to answer). */
   allowedTools?: readonly string[];
+  /**
+   * The only MCP servers an isolated spawn has, by name (`--mcp-config`): the
+   * owner's news sources for a chat reply (`claudeText.ts` textSettings).
+   * None when absent.
+   */
+  mcpServers?: Readonly<Record<string, { type: "http"; url: string }>>;
 }): string[] {
   const args = [
     "--output-format",
@@ -292,7 +298,7 @@ export function buildClaudeSpawnArgs(input: {
   if (input.isolated) {
     args.push("--no-session-persistence");
     args.push("--strict-mcp-config");
-    args.push("--mcp-config", JSON.stringify({ mcpServers: {} }));
+    args.push("--mcp-config", JSON.stringify({ mcpServers: input.mcpServers ?? {} }));
     args.push("--settings", JSON.stringify(settings));
   } else {
     args.push(`--setting-sources=${CLAUDE_SETTING_SOURCES}`);

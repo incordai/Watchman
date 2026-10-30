@@ -5,6 +5,7 @@ import {
   COPY_SIMILARITY,
   LOCAL_HISTORY_CHARS,
   NEWS_HEADING,
+  NEWS_SOURCE_RULE,
   plainChatTurns,
   replySimilarity,
 } from "./chatPrompt";
@@ -25,6 +26,15 @@ describe("what the chat prompt tells the agent it can do", () => {
     expect(prompt).not.toContain("with your own tools");
   });
 
+  // The owner, 2026-10-30: "they still use a search engine to find news".
+  it("tells an agent with a news source switched on to ask it for news before the web", () => {
+    const prompt = buildChatPrompt({ ...base, agentTools: true, newsSource: true });
+    expect(prompt).toContain(NEWS_SOURCE_RULE.trim());
+    expect(prompt).toContain("For news, use the news source's tools (search_articles, get_article) before web search");
+    expect(prompt.indexOf("For news")).toBeLessThan(prompt.indexOf("You can search the web"));
+    expect(buildChatPrompt({ ...base, agentTools: true })).not.toContain("For news");
+    expect(buildChatPrompt({ ...base, newsSource: true })).not.toContain("For news");
+  });
 });
 
 describe("what Incord Mini, the small local model, is sent", () => {

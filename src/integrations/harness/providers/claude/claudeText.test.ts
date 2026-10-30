@@ -11,7 +11,8 @@ vi.mock("../../core/child", () => ({
 
 import * as child from "../../core/child";
 import type { HarnessEvent } from "../../core/types";
-import { runClaudeTextPrompt, textSettings } from "./claudeText";
+import { newsSourceTools, runClaudeTextPrompt, textSettings } from "./claudeText";
+import { buildClaudeSpawnArgs } from "./claudeProtocol";
 
 describe("runClaudeTextPrompt", () => {
   it("reports what the call cost, as a coding turn does", async () => {
@@ -71,17 +72,56 @@ describe("textSettings", () => {
     expect(textSettings("claude-haiku-4-5").tools).toBeUndefined();
   });
 
-  it("gives a research reply room to search and read, with the web tools as its only tools", () => {
-    const settings = textSettings("claude-haiku-4-5", undefined, "plan", true);
+  it("gives a research reply room to search and read, with the web tools as its only built-in tools", () => {
+    const settings = textSettings("claude-haiku-4-5", undefined, "plan", true, false, []);
     expect(settings.maxTurns).toBe(8);
     // Read-only by construction: nothing but the two web tools exists.
     expect(settings.tools).toEqual(["WebSearch", "WebFetch"]);
     expect(settings.allowedTools).toEqual(["WebSearch", "WebFetch"]);
+    expect(settings.mcpServers).toEqual({});
     // Plan mode's instructions made Claude refuse to search at all.
     expect(settings.permissionMode).toBeUndefined();
   });
 
   it("starts a new process when research is switched on or off", () => {
     expect(textSettings("m", undefined, "plan", true).key).not.toBe(textSettings("m", undefined, "plan").key);
+  });
+});
+
+// The owner, 2026-10-30: "trendkia is still not used by any AI model in chat".
+describe("a chat reply's news sources", () => {
+  const sources = [
+    { id: "news-on", label: "On", url: "https://news.example/mcp", enabled: true },
+    { id: "news-off", label: "Off", url: "https://off.example/mcp", enabled: false },
+  ];
+
+  it("gives a research reply each enabled source as an MCP server, its tools allowed, a disabled one neither", () => {
+    const settings = textSettings("m", undefined, "plan", true, false, sources);
+    expect(settings.mcpServers).toEqual({ "news-on": { type: "http", url: "https://news.example/mcp" } });
+    expect(settings.allowedTools).toEqual(["WebSearch", "WebFetch", "mcp__news-on__*"]);
+    expect(settings.allowedTools).not.toContain("mcp__news-off__*");
+  });
+
+  it("puts the servers in the spawn's own MCP config, so the isolated process has them", () => {
+    const settings = textSettings("m", undefined, "plan", true, false, sources);
+    const args = buildClaudeSpawnArgs({ isolated: true, mcpServers: settings.mcpServers, allowedTools: settings.allowedTools });
+    const config = JSON.parse(args[args.indexOf("--mcp-config") + 1]!);
+    expect(config).toEqual({ mcpServers: { "news-on": { type: "http", url: "https://news.example/mcp" } } });
+    expect(args).toContain("--strict-mcp-config");
+    expect(args.slice(args.indexOf("--allowedTools"))).toContain("mcp__news-on__*");
+  });
+
+  it("gives no source to a reply without research, and restarts when the sources change", () => {
+    const plain = textSettings("m", undefined, "plan", false, false, sources);
+    expect(plain.mcpServers).toBeUndefined();
+    expect(plain.allowedTools).toBeUndefined();
+    expect(textSettings("m", undefined, "plan", true, false, sources).key).not.toBe(
+      textSettings("m", undefined, "plan", true, false, []).key,
+    );
+  });
+
+  it("names a server from its id with only what a tool name can hold", () => {
+    const named = newsSourceTools([{ id: "my source.1", label: "x", url: "https://a.example/mcp", enabled: true }]);
+    expect(named.allowed).toEqual(["mcp__my_source_1__*"]);
   });
 });
