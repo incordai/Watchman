@@ -41,6 +41,25 @@ describe("the liquid glass of popups and notifications", () => {
     expect(read("src/features/minibar/ui/MiniBar.tsx")).toMatch(/className="liquid-glass edge-light /);
   });
 
+  // The owner, 2026-10-29: the shadow of the minibar and of the popups showed as a
+  // grey box past their rounded edges, cut by the box each sits in.
+  it("keeps the glass's shadow inside the 4px the minibar window and the notification stack leave", () => {
+    const reach = (shadow: string) =>
+      shadow
+        .split(/,\s*(?![^(]*\))/)
+        .filter((layer) => !layer.trim().startsWith("inset"))
+        .map((layer) => {
+          const [, , y, blur] = layer.trim().match(/^(-?\d+)(?:px)? (-?\d+)(?:px)? (\d+)(?:px)?/)!.map(Number);
+          return Math.abs(y!) + blur!;
+        });
+    expect(read("src/features/minibar/ui/MiniBar.tsx")).toMatch(/className="fixed inset-x-0 bottom-0 [^"]*\bp-1\b/);
+    expect(read("src/features/notifications/ui/IncordCardToasts.tsx")).toMatch(/className="[^"]*overflow-y-auto p-1"/);
+    for (const selector of [".liquid-glass", "html.theme-light .liquid-glass"]) {
+      const shadow = /box-shadow:([^;]*);/.exec(rule(selector))![1]!;
+      expect(Math.max(...reach(shadow)), selector).toBeLessThanOrEqual(4);
+    }
+  });
+
   // The owner, 2026-10-29: opened notifications on the phone were washed by a dark, blurred overlay.
   it("opens the phone's notifications over the page with no dimming or blur", () => {
     const phone = read("src/app/mobile/phone.css");

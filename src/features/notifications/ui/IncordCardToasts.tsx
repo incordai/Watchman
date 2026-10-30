@@ -254,7 +254,9 @@ export function IncordCardToasts() {
             <div
               aria-live="polite"
               style={{ zIndex: LAYER.toast }}
-              className="pointer-events-none fixed right-3 bottom-3 flex max-h-[calc(100vh-24px)] w-[min(400px,calc(100vw-24px))] flex-col gap-2 overflow-y-auto"
+              // p-1: room for the cards' shadow inside the scroller, which cuts
+              // it at straight edges (`index.css` .liquid-glass).
+              className="pointer-events-none fixed right-2 bottom-2 flex max-h-[calc(100vh-16px)] w-[min(408px,calc(100vw-16px))] flex-col gap-2 overflow-y-auto p-1"
             >
               {shownReplies.map((reply) => (
                 <article

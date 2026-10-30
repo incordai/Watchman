@@ -2543,10 +2543,14 @@ header[data-tauri-drag-region] button {
   border: 1px solid rgb(255 255 255 / 0.18);
 }
 
+/* Its shadow reaches 4px at most: the cards sit in boxes that cut anything
+   past them at straight edges (the minibar's own window, 4px around its pill;
+   the notification stack, a scroller with 4px padding), and the deep shadow
+   of Liquid-Glass.md showed there as a grey box past the rounded corners (the
+   owner, 2026-10-29). */
 .liquid-glass {
   box-shadow:
-    0 32px 64px rgb(0 0 0 / 0.4),
-    0 8px 32px rgb(0 0 0 / 0.2),
+    0 1px 3px rgb(0 0 0 / 0.3),
     inset 0 1px 0 rgb(255 255 255 / 0.2),
     inset 0 -1px 0 rgb(0 0 0 / 0.1);
 }
@@ -2567,8 +2571,7 @@ html.theme-light .liquid-glass-edge {
 
 html.theme-light .liquid-glass {
   box-shadow:
-    0 24px 48px rgb(0 0 0 / 0.16),
-    0 6px 20px rgb(0 0 0 / 0.08),
+    0 1px 3px rgb(0 0 0 / 0.14),
     inset 0 1px 0 rgb(255 255 255 / 0.8);
 }
 
