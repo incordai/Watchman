@@ -215,8 +215,8 @@ describe("the voice avatar setting", () => {
   });
 
   it("says a plain cause as it is", () => {
-    expect(avatarFailure("/c/big.vrm", "File is too large to preview (maximum 25 MB).")).toBe(
-      "/c/big.vrm: File is too large to preview (maximum 25 MB). Voice mode shows the blob instead.",
+    expect(avatarFailure("/c/big.vrm", "File is too large to preview (maximum 50 MB).")).toBe(
+      "/c/big.vrm: File is too large to preview (maximum 50 MB). Voice mode shows the blob instead.",
     );
   });
 });

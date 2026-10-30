@@ -16,6 +16,12 @@ use crate::dirs_home;
 pub(crate) const MAX_TEXT_FILE_BYTES: u64 = 8 * 1024 * 1024;
 pub(crate) const MAX_ATTACHMENT_EMBED_BYTES: u64 = 20 * 1024 * 1024;
 pub(crate) const MAX_PREVIEW_BYTES: u64 = 25 * 1024 * 1024;
+/// Voice mode's 3D character and its motions (`VrmAvatar.tsx`) are read by
+/// `read_binary_file` too, and a detailed VRoid model runs past
+/// [`MAX_PREVIEW_BYTES`] (the owner, 2026-10-30: "vrm size up to 50mb").
+const MAX_MODEL_BYTES: u64 = 50 * 1024 * 1024;
+/// The files [`MAX_MODEL_BYTES`] is for, by extension.
+const MODEL_EXTENSIONS: &[&str] = &["vrm", "vrma"];
 const MAX_DOCUMENT_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
 const MAX_GENERATED_IMAGE_BYTES: u64 = 25 * 1024 * 1024;
 const MAX_GENERATED_IMAGE_DATA_BYTES: u64 = MAX_GENERATED_IMAGE_BYTES * 4 / 3 + 4;
@@ -5306,13 +5312,21 @@ pub(crate) fn read_binary_file_sync(path: &str) -> Result<Vec<u8>, String> {
     if !meta.is_file() {
         return Err("Not a file".into());
     }
-    if meta.len() > MAX_PREVIEW_BYTES {
-        return Err(format!(
-            "File is too large to preview (maximum {} MB).",
-            MAX_PREVIEW_BYTES / 1024 / 1024
-        ));
+    let max = binary_file_max_bytes(&path);
+    if meta.len() > max {
+        return Err(format!("File is too large to preview (maximum {} MB).", max / 1024 / 1024));
     }
     std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// The most [`read_binary_file_sync`] reads of `path`: [`MAX_MODEL_BYTES`] for
+/// a 3D model or motion, [`MAX_PREVIEW_BYTES`] for anything else.
+fn binary_file_max_bytes(path: &Path) -> u64 {
+    let is_model = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| MODEL_EXTENSIONS.iter().any(|m| e.eq_ignore_ascii_case(m)));
+    if is_model { MAX_MODEL_BYTES } else { MAX_PREVIEW_BYTES }
 }
 
 /// Read an image that a Markdown document in a project shows.
@@ -6231,6 +6245,23 @@ mod tests {
         let bytes = read_binary_file_sync(&file.to_string_lossy()).unwrap();
         assert_eq!(bytes, vec![0x89, b'P', b'N', b'G', 0x0d]);
         assert!(read_binary_file_sync(&dir.0.to_string_lossy()).is_err());
+    }
+
+    #[test]
+    fn a_3d_model_may_be_twice_a_preview() {
+        assert_eq!(binary_file_max_bytes(Path::new("/c/hero.vrm")), MAX_MODEL_BYTES);
+        assert_eq!(binary_file_max_bytes(Path::new("C:\\c\\Wave.VRMA")), MAX_MODEL_BYTES);
+        assert_eq!(binary_file_max_bytes(Path::new("/c/scene.glb")), MAX_PREVIEW_BYTES);
+        assert_eq!(binary_file_max_bytes(Path::new("/c/shot.png")), MAX_PREVIEW_BYTES);
+        assert_eq!(binary_file_max_bytes(Path::new("/c/vrm")), MAX_PREVIEW_BYTES);
+
+        // A 30 MB model is read; a 30 MB picture is refused.
+        let dir = tmp("model-read");
+        let big = vec![0u8; 30 * 1024 * 1024];
+        std::fs::write(dir.0.join("hero.vrm"), &big).unwrap();
+        std::fs::write(dir.0.join("shot.png"), &big).unwrap();
+        assert_eq!(read_binary_file_sync(&dir.0.join("hero.vrm").to_string_lossy()).unwrap().len(), big.len());
+        assert!(read_binary_file_sync(&dir.0.join("shot.png").to_string_lossy()).is_err());
     }
 
     #[test]
