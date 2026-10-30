@@ -2,12 +2,15 @@ import { describe, expect, it } from "vitest";
 import {
   birthdayLine,
   buildChatPrompt,
+  CHARS_PER_TOKEN,
   COPY_SIMILARITY,
+  estimatedTokens,
   LOCAL_HISTORY_CHARS,
   NEWS_HEADING,
   NEWS_SOURCE_RULE,
   plainChatTurns,
   replySimilarity,
+  TURN_TOKENS,
 } from "./chatPrompt";
 import { chatToolPlan } from "./chatTools";
 
@@ -191,6 +194,51 @@ describe("what Incord Mini, the small local model, is sent", () => {
     expect(turns[0]!.role).toBe("system");
     expect(turns[1]!.role).toBe("user");
     expect(turns.reduce((n, t) => n + t.content.length, 0)).toBeLessThan(LOCAL_HISTORY_CHARS + 1_000);
+  });
+
+  // The owner, 2026-10-30: the model was on the processor, where the engine
+  // takes 1,024 tokens, and a 1,321-token chat was refused as too long.
+  describe("fitting the engine's prompt limit", () => {
+    // Twelve turns of ~600 characters: about 2,500 tokens of chat.
+    const history = Array.from({ length: 12 }, (_, i) => turn(i, 590));
+    const ask = (maxPromptTokens?: number) =>
+      plainChatTurns(history, "and next?", { owner: ravi, memory: ["we chose rust"], maxPromptTokens });
+
+    it("at 1,024 tokens drops the oldest exchanges and keeps the system turn and the new message", () => {
+      const turns = ask(1024);
+      expect(estimatedTokens(turns)).toBeLessThanOrEqual(1024);
+      expect(turns[0]!.role).toBe("system");
+      expect(turns[0]!.content).toContain("Ravi");
+      expect(turns.at(-1)).toEqual({ role: "user", content: "and next?" });
+      // The newest exchange stays; the oldest went first.
+      expect(turns.at(-2)!.content).toMatch(/^turn 11 /);
+      expect(turns.some((t) => t.content.startsWith("turn 0 "))).toBe(false);
+      expect(talk(turns).length).toBeLessThan(talk(ask()).length);
+      // Still alternating, a question before every reply.
+      talk(turns).forEach((t, i) => expect(t.role).toBe(i % 2 ? "assistant" : "user"));
+    });
+
+    it("at 4,096 tokens keeps more of the chat", () => {
+      const small = talk(ask(1024)).length;
+      const large = talk(ask(4096));
+      expect(large.length).toBeGreaterThan(small);
+      expect(estimatedTokens(ask(4096))).toBeLessThanOrEqual(4096);
+    });
+
+    it("counts about 3 characters a token, so the estimate errs long", () => {
+      expect(CHARS_PER_TOKEN).toBeLessThanOrEqual(3);
+      expect(estimatedTokens([{ role: "user", content: "x".repeat(300) }])).toBe(100 + TURN_TOKENS);
+    });
+
+    it("never drops the system turn or the new message, even when they alone do not fit", () => {
+      const huge = "y".repeat(6_000);
+      const turns = plainChatTurns(history, huge, { maxPromptTokens: 1024 });
+      expect(turns).toHaveLength(2);
+      expect(turns[0]!.role).toBe("system");
+      expect(turns[1]).toEqual({ role: "user", content: huge });
+      // Too long still: sent as it is, for the engine's own "too long" answer.
+      expect(estimatedTokens(turns)).toBeGreaterThan(1024);
+    });
   });
 });
 

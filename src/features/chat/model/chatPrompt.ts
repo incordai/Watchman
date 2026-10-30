@@ -12,10 +12,12 @@ import type { ChatMessage } from "./chatStore";
 /** How much of the conversation goes back to the model, newest kept first. */
 export const HISTORY_CHARS = 24_000;
 /**
- * The same for Incord Mini, whose whole request must fit 4,096 tokens (the
- * engine's local model limit) with room left for its reply. It is sent the
- * conversation alone (`plainChatTurns`), so most of that is the chat itself;
- * a chat that still does not fit gets the engine's own "too long" answer.
+ * The same for Incord Mini, whose whole request must fit 4,096 tokens on the
+ * GPU (the engine's local model limit) with room left for its reply. It is
+ * sent the conversation alone (`plainChatTurns`), so most of that is the chat
+ * itself; it is then cut to the engine's limit of the moment
+ * (`LocalContext.maxPromptTokens`), and a chat that still does not fit gets
+ * the engine's own "too long" answer.
  */
 export const LOCAL_HISTORY_CHARS = 8_000;
 
@@ -142,9 +144,9 @@ export function plainChatTurns(history: ChatMessage[], message: string, context:
       if (replySimilarity(later.reply, exchanges[j]!.reply) >= COPY_SIMILARITY) copied.add(i).add(j);
     }
   });
-  const kept = exchanges
+  const pairs = exchanges
     .filter((_, i) => !copied.has(i))
-    .flatMap((e): PlainTurn[] => [
+    .map((e): PlainTurn[] => [
       { role: "user", content: e.ask },
       { role: "assistant", content: e.reply },
     ]);
@@ -154,7 +156,27 @@ export function plainChatTurns(history: ChatMessage[], message: string, context:
   const repeat = before > 0 ? `\n\n(This is the ${ordinal(before + 1)} time I've sent this message in this chat.)` : "";
   // The birthday is wished once a chat, not on every reply.
   const wished = history.some((m) => m.role === "assistant" && /birthday/i.test(m.text));
-  return [localSystemTurn(context, wished), ...kept, { role: "user", content: `${asked}${repeat}` }];
+  const system = localSystemTurn(context, wished);
+  const latest: PlainTurn = { role: "user", content: `${asked}${repeat}` };
+  // FITS THE MODEL'S REAL LIMIT (the owner, 2026-10-30: on the processor the
+  // engine takes 1,024 tokens, and a 1,321-token chat was refused): the oldest
+  // exchanges go first; the system turn and the new message always stay. When
+  // even those two do not fit, the engine's own "too long" answer says so.
+  const limit = context.maxPromptTokens;
+  if (limit && limit > 0) {
+    while (pairs.length && estimatedTokens([system, ...pairs.flat(), latest]) > limit) pairs.shift();
+  }
+  return [system, ...pairs.flat(), latest];
+}
+
+/** Characters per token, counted low so the estimate errs long: about 3 for English (and fewer for most other scripts). */
+export const CHARS_PER_TOKEN = 3;
+/** Tokens the chat template adds around each turn (its role markers), counted generously. */
+export const TURN_TOKENS = 8;
+
+/** A conservative token count for `turns` as one prompt. */
+export function estimatedTokens(turns: readonly PlainTurn[]): number {
+  return turns.reduce((n, t) => n + Math.ceil(t.content.length / CHARS_PER_TOKEN) + TURN_TOKENS, 0);
 }
 
 /**
@@ -167,6 +189,12 @@ export type LocalOwner = { name: string; about: string; dob?: string };
 export type LocalContext = {
   /** How much of the chat goes back, in characters; `LOCAL_HISTORY_CHARS` when absent. */
   budget?: number;
+  /**
+   * The longest prompt the engine takes now, in tokens (`localText.ts`
+   * localMaxPromptTokens: 4,096 on the GPU, 1,024 on the processor). The
+   * oldest exchanges are left out until the estimate fits; no limit when absent.
+   */
+  maxPromptTokens?: number;
   /** Related old memory, best first (`chatTopics.ts` notes); the top `LOCAL_MEMORY_LINES` are used. */
   memory?: readonly string[];
   owner?: LocalOwner;
