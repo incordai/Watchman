@@ -1,7 +1,13 @@
+// @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   armMotion,
+  AVATAR_SIZES,
   avatarFiles,
+  loadAvatarSize,
+  saveAvatarSize,
+  scaleStage,
+  type StageSize,
   clipFor,
   clipPool,
   clipRole,
@@ -123,6 +129,67 @@ describe("the camera on the whole character", () => {
     expect(view.bottom).toBeGreaterThan(0.18);
     expect(view.top).toBeGreaterThanOrEqual(0.9);
     expect(fullBodyView(person, 0.7, 22).position.z).toBeGreaterThan(view.position.z);
+  });
+});
+
+describe("the figure's size", () => {
+  beforeEach(() => localStorage.clear());
+  afterEach(() => localStorage.clear());
+
+  it("is Small until chosen, and saves and loads", () => {
+    expect(loadAvatarSize().id).toBe("small");
+    for (const size of AVATAR_SIZES) {
+      saveAvatarSize(size.id);
+      expect(loadAvatarSize()).toBe(size);
+    }
+  });
+
+  it("falls back to Small from a broken saved value, and refuses to save one", () => {
+    localStorage.setItem("watchman.voice.avatarSize", "gigantic");
+    expect(loadAvatarSize().id).toBe("small");
+    saveAvatarSize("large");
+    saveAvatarSize("gigantic");
+    expect(loadAvatarSize().id).toBe("large");
+  });
+
+  it("grows from Small to Extra large", () => {
+    const scales = AVATAR_SIZES.map((size) => size.scale);
+    expect(scales[0]).toBe(1);
+    expect(scales).toEqual([...scales].sort((a, b) => a - b));
+  });
+
+  const base: StageSize = { width: 210, height: 300, blob: 168 };
+
+  it("scales a place's Small space by the table, evenly", () => {
+    for (const size of AVATAR_SIZES) {
+      const stage = scaleStage(base, size.scale);
+      expect(stage).toEqual({
+        width: Math.round(210 * size.scale),
+        height: Math.round(300 * size.scale),
+        blob: Math.round(168 * size.scale),
+      });
+    }
+  });
+
+  it("shrinks to the room there is, never below Small", () => {
+    expect(scaleStage(base, 2, 450)).toEqual({ width: 315, height: 450, blob: 252 });
+    expect(scaleStage(base, 2, 100)).toEqual(base);
+  });
+
+  it("keeps the character's feet on the bar at every size, in the panel and on the floating bar", () => {
+    const person: Bounds = { min: { x: -0.25, y: 0, z: -0.15 }, max: { x: 0.25, y: 1.6, z: 0.15 } };
+    for (const place of [base, { width: 96, height: 148, blob: 88 }]) {
+      for (const size of AVATAR_SIZES) {
+        for (const room of [Infinity, 500]) {
+          const stage = scaleStage(place, size.scale, room);
+          const view = fullBodyView(person, stage.width / stage.height, 22);
+          // The canvas's bottom edge is the bar: the soles sit within 2% of it, the head inside.
+          expect(view.bottom).toBeLessThanOrEqual(0);
+          expect(view.bottom).toBeGreaterThan(-0.032);
+          expect(view.top).toBeGreaterThan(1.6);
+        }
+      }
+    }
   });
 });
 

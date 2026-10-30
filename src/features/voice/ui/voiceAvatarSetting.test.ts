@@ -2,7 +2,7 @@
 import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_AVATAR, saveAvatarPreferences, type AvatarPreferences } from "../model/avatar";
+import { AVATAR_SIZES, DEFAULT_AVATAR, saveAvatarPreferences, saveAvatarSize, type AvatarPreferences } from "../model/avatar";
 import { VoiceAvatarSetting } from "./VoiceAvatarSetting";
 
 vi.mock("../../../platform/web/mode", () => ({ isWebClient: () => false }));
@@ -56,14 +56,23 @@ const advanced = () => host.querySelector<HTMLButtonElement>('[data-row="Advance
 const vroid: AvatarPreferences = { ...DEFAULT_AVATAR, kind: "vroid", folders: ["/mine"], character: "/mine/ann.vrm" };
 
 describe("Settings › Voice › Voice mode", () => {
-  it("shows only the blob choice while the blob is chosen", async () => {
+  it("shows only the blob choice and its size while the blob is chosen", async () => {
     await show(DEFAULT_AVATAR);
-    expect(rows()).toEqual(["Voice avatar"]);
+    expect(rows()).toEqual(["Voice avatar", "Size"]);
+  });
+
+  it("offers the four sizes from the one table, Small first", async () => {
+    await show(DEFAULT_AVATAR);
+    const size = host.querySelector('[data-row="Size"] button')!;
+    expect(size.getAttribute("aria-label")).toBe("Size: Small");
+    expect(AVATAR_SIZES.map((s) => s.label)).toEqual(["Small", "Medium", "Large", "Extra large"]);
+    await act(async () => saveAvatarSize("extra-large"));
+    expect(host.querySelector('[data-row="Size"] button')!.getAttribute("aria-label")).toBe("Size: Extra large");
   });
 
   it("asks only for the character and the files: no clip per pose", async () => {
     await show(vroid);
-    expect(rows()).toEqual(["Voice avatar", "Your files", "Character", "Advanced"]);
+    expect(rows()).toEqual(["Voice avatar", "Size", "Your files", "Character", "Advanced"]);
     expect(advanced().getAttribute("aria-expanded")).toBe("false");
   });
 

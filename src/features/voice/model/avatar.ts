@@ -111,7 +111,7 @@ export function updateAvatarPreferences(change: (current: AvatarPreferences) => 
 /** Calls `listener` on a change here, or in another of Watchman's windows (the floating bar). */
 export function subscribeAvatarPreferences(listener: () => void) {
   const onStorage = (event: StorageEvent) => {
-    if (event.key === null || event.key === KEY) listener();
+    if (event.key === null || event.key === KEY || event.key === SIZE_KEY) listener();
   };
   window.addEventListener(CHANGE_EVENT, listener);
   window.addEventListener("storage", onStorage);
@@ -258,6 +258,63 @@ export function clipRotation(options: {
       running = false;
       current = "";
     },
+  };
+}
+
+/** A figure's space, px (ui/VoiceStage.tsx): its width and height, and the blob's size inside it. */
+export type StageSize = { width: number; height: number; blob: number };
+
+/**
+ * How big voice mode's figure stands, the character or the blob alike (the
+ * owner, 2026-10-30: "add a size in settings: large, extra large"), as the
+ * pets' sizes are kept (terminal/arcade/pets.ts `PET_SIZES`): one table, by
+ * id. Small is the size it stood at first, and the default. Each place keeps
+ * its own Small space (VoiceMode.tsx's panel, BarVoice.tsx's floating bar)
+ * and scales it by this (`scaleStage`).
+ */
+export const AVATAR_SIZES = [
+  { id: "small", label: "Small", scale: 1 },
+  { id: "medium", label: "Medium", scale: 1.3 },
+  { id: "large", label: "Large", scale: 1.65 },
+  { id: "extra-large", label: "Extra large", scale: 2 },
+] as const;
+export type AvatarSize = (typeof AVATAR_SIZES)[number];
+
+const SIZE_KEY = "watchman.voice.avatarSize";
+const DEFAULT_SIZE: AvatarSize = AVATAR_SIZES[0];
+
+export function loadAvatarSize(): AvatarSize {
+  let id: string | null = null;
+  try {
+    id = localStorage.getItem(SIZE_KEY);
+  } catch {
+    // Storage unavailable: the default size.
+  }
+  return AVATAR_SIZES.find((size) => size.id === id) ?? DEFAULT_SIZE;
+}
+
+export function saveAvatarSize(id: string) {
+  if (!AVATAR_SIZES.some((size) => size.id === id)) return;
+  try {
+    localStorage.setItem(SIZE_KEY, id);
+  } catch {
+    // Storage unavailable: the choice lasts for this run only.
+  }
+  window.dispatchEvent(new Event(CHANGE_EVENT));
+}
+
+/**
+ * `base` (a place's Small space) at `scale`, whole pixels; no taller than
+ * `room` when given, shrunk evenly to fit it, so a large figure in a small
+ * window keeps its shape and its feet on the bar.
+ */
+export function scaleStage(base: StageSize, scale: number, room = Infinity): StageSize {
+  const fit = Math.min(scale, room / base.height);
+  const by = Math.max(fit, Math.min(1, scale));
+  return {
+    width: Math.round(base.width * by),
+    height: Math.round(base.height * by),
+    blob: Math.round(base.blob * by),
   };
 }
 

@@ -2,10 +2,13 @@ import { Component, lazy, Suspense, useMemo, useState, useSyncExternalStore, typ
 import { isWebClient } from "../../../../platform/web/mode";
 import { reportError } from "../../../notifications/model/errorNotices";
 import {
+  AVATAR_SIZES,
   avatarSnapshot,
+  loadAvatarSize,
   parseAvatarPreferences,
   subscribeAvatarPreferences,
   type AvatarPreferences,
+  type AvatarSize,
   type ClipRole,
 } from "../../model/avatar";
 import type { WorkState } from "../blob/WorkBlob";
@@ -29,6 +32,12 @@ const VrmAvatar = lazy(() => import("./VrmAvatar"));
 
 /** The VRoid character can be shown in this window: Watchman's own, not the web app. */
 export const vroidSupported = (): boolean => !isWebClient();
+
+/** The figure's size (model/avatar.ts `AVATAR_SIZES`), live: changed here or in another window. */
+export function useAvatarSize(): AvatarSize {
+  const id = useSyncExternalStore(subscribeAvatarPreferences, () => loadAvatarSize().id, () => loadAvatarSize().id);
+  return AVATAR_SIZES.find((size) => size.id === id)!;
+}
 
 export function useAvatarPreferences(): AvatarPreferences {
   const raw = useSyncExternalStore(subscribeAvatarPreferences, avatarSnapshot, avatarSnapshot);

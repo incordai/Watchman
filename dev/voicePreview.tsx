@@ -7,7 +7,8 @@
  * real VoiceMode.tsx and MiniBar.tsx draw them, and no path is written down.
  *
  * Query: `view=panel|minibar`, `avatar=vroid|blob`, `character=<part of a
- * .vrm's name>` (else the first). The panel's own Minimise button shows its pill.
+ * .vrm's name>` (else the first), `size=<an AVATAR_SIZES id>`. The panel's
+ * own Minimise button shows its pill.
  */
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -25,7 +26,7 @@ import {
   loadThemePreference,
   loadThemeSaturation,
 } from "../src/features/settings/model/appearance";
-import { DEFAULT_AVATAR, saveAvatarPreferences } from "../src/features/voice/model/avatar";
+import { DEFAULT_AVATAR, saveAvatarPreferences, saveAvatarSize } from "../src/features/voice/model/avatar";
 import { VoiceMode } from "../src/features/voice/ui/VoiceMode";
 import { MiniBar } from "../src/features/minibar/ui/MiniBar";
 import { MINIBAR_HELLO_EVENT, MINIBAR_VOICE_EVENT, type BarVoice } from "../src/features/minibar/model/minibar";
@@ -87,6 +88,7 @@ function Preview() {
       folders: [FOLDER],
       character: vrm,
     });
+    saveAvatarSize(query.get("size") ?? "small");
     if (view === "minibar") void listen(MINIBAR_HELLO_EVENT, () => void emit(MINIBAR_VOICE_EVENT, LISTENING));
     setStarted(true);
   };

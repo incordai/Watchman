@@ -1,6 +1,7 @@
 import type { ReactNode, Ref } from "react";
 import { WorkBlob, type BlobColours, type WorkState } from "./blob/WorkBlob";
 import { VoiceAvatar } from "./avatar/VoiceAvatar";
+import type { StageSize } from "../model/avatar";
 
 /*
  * Where voice mode's figure stands: the owner's VRoid character, or the blob,
@@ -13,9 +14,6 @@ import { VoiceAvatar } from "./avatar/VoiceAvatar";
  * Used by VoiceMode.tsx (the panel and its minimised pill) and, without a bar
  * (the floating bar's pill is the bar), by minibar/ui/BarVoice.tsx.
  */
-
-/** The figure's space, px, and the blob's size inside it. */
-export type StageSize = { width: number; height: number; blob: number };
 
 export function VoiceStage({
   size,

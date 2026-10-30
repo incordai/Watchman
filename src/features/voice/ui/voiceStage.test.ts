@@ -2,9 +2,9 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_AVATAR, saveAvatarPreferences } from "../model/avatar";
-import { VoiceMode } from "./VoiceMode";
-import { BarVoiceBlob } from "../../minibar/ui/BarVoice";
+import { AVATAR_SIZES, DEFAULT_AVATAR, saveAvatarPreferences, saveAvatarSize, scaleStage } from "../model/avatar";
+import { panelStage, VoiceMode } from "./VoiceMode";
+import { BAR_STAGE, BarVoiceBlob } from "../../minibar/ui/BarVoice";
 
 // The owner, 2026-10-30: the figure stands head to feet with no frame behind
 // it, on a see-through bar holding the microphone, minimise and close; the
@@ -151,6 +151,36 @@ describe("voice mode's figure on its bar", () => {
       const bar = panel.querySelector("[data-voice-bar]")!;
       expect(label(bar)).toEqual(["Mute the microphone", "Open the voice panel", "End voice mode"]);
       expect(framed(panel)).toEqual([]);
+    });
+  }
+
+  for (const size of AVATAR_SIZES) {
+    for (const [name, avatar] of Object.entries(AVATARS)) {
+      it(`${size.label}, ${name}: the panel's figure takes its size from the one table`, async () => {
+        saveAvatarPreferences(avatar);
+        saveAvatarSize(size.id);
+        const panel = await voiceMode();
+        const space = panel.querySelector<HTMLElement>("[data-voice-stage] > [role='button']")!;
+        const want = panelStage(size.scale, window.innerHeight);
+        expect(space.style.width).toBe(`${want.width}px`);
+        expect(space.style.height).toBe(`${want.height}px`);
+        if (name === "blob") expect(panel.querySelector<HTMLElement>("[data-voice-blob]")!.style.width).toBe(`${want.blob}px`);
+        // The bar stays under the figure's feet at every size.
+        expect(panel.querySelector("[data-voice-stage]")!.lastElementChild!.hasAttribute("data-voice-bar")).toBe(true);
+      });
+    }
+
+    it(`${size.label}: the figure on the floating bar takes its size from the same table`, async () => {
+      saveAvatarPreferences(AVATARS.vroid);
+      saveAvatarSize(size.id);
+      await act(async () =>
+        root.render(createElement(BarVoiceBlob, { voice: { state: "idle", status: "Listening", muted: false, speaking: false } })),
+      );
+      await settle();
+      const space = host.querySelector<HTMLElement>("[data-voice-stage] > [role='button']")!;
+      const want = scaleStage(BAR_STAGE, size.scale);
+      expect(space.style.width).toBe(`${want.width}px`);
+      expect(space.style.height).toBe(`${want.height}px`);
     });
   }
 

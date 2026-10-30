@@ -4,7 +4,9 @@ import { X } from "../../../shared/ui/icons";
 import { Switch } from "../../memory/ui/Switch";
 import { listDir, pickFiles, pickFolders } from "../../../platform/tauri/fs";
 import {
+  AVATAR_SIZES,
   avatarFiles,
+  saveAvatarSize,
   CLIP_ROLES,
   fileLabel,
   isCharacterFile,
@@ -14,7 +16,7 @@ import {
   type AvatarFile,
   type ClipRole,
 } from "../model/avatar";
-import { useAvatarPreferences, vroidSupported } from "./avatar/VoiceAvatar";
+import { useAvatarPreferences, useAvatarSize, vroidSupported } from "./avatar/VoiceAvatar";
 
 type Row = ComponentType<{ label: string; description: string; children?: ReactNode }>;
 
@@ -58,6 +60,7 @@ function options(files: AvatarFile[], chosen: string, none: string) {
  */
 export function VoiceAvatarSetting({ Row }: { Row: Row }) {
   const prefs = useAvatarPreferences();
+  const size = useAvatarSize();
   const found = useAvatarFiles(prefs.folders, prefs.files);
   const supported = vroidSupported();
   const vroid = prefs.kind === "vroid" && supported;
@@ -105,6 +108,21 @@ export function VoiceAvatarSetting({ Row }: { Row: Row }) {
           onChange={(value) => updateAvatarPreferences((p) => ({ ...p, kind: value === "vroid" ? "vroid" : "blob" }))}
         />
       </Row>
+      {supported ? (
+        <Row
+          label="Size"
+          description="How big it stands, the character or the blob: in the voice panel and on the floating bar."
+        >
+          <SearchableSelect
+            variant="pill"
+            align="end"
+            label="Size"
+            value={size.id}
+            options={AVATAR_SIZES.map((choice) => ({ value: choice.id, label: choice.label }))}
+            onChange={saveAvatarSize}
+          />
+        </Row>
+      ) : null}
       {vroid ? (
         <>
           <Row

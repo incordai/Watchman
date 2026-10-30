@@ -2,8 +2,9 @@ import { useEffect, useRef, type RefObject } from "react";
 import { emit, listen } from "@tauri-apps/api/event";
 import { Mic, MicOff, X } from "../../../shared/ui/icons";
 import { voiceColours } from "../../voice/model/voiceMode";
-import { useVroidCharacter } from "../../voice/ui/avatar/VoiceAvatar";
-import { VoiceStage, type StageSize } from "../../voice/ui/VoiceStage";
+import { useAvatarSize, useVroidCharacter } from "../../voice/ui/avatar/VoiceAvatar";
+import { VoiceStage } from "../../voice/ui/VoiceStage";
+import { scaleStage, type StageSize } from "../../voice/model/avatar";
 import {
   MINIBAR_VOICE_COMMAND_EVENT,
   MINIBAR_VOICE_LEVEL_EVENT,
@@ -13,10 +14,12 @@ import {
 
 /**
  * The figure's space standing on the bar, px: a character head to feet, the
- * blob at a matching size (VoiceStage.tsx). The window grows upward to hold it
- * (MiniBar.tsx `fitBar`). And how much the blob grows at full voice.
+ * blob at a matching size (VoiceStage.tsx), at Small; Settings › Voice ›
+ * Voice mode › Size scales it (model/avatar.ts `AVATAR_SIZES`; Extra large is
+ * 192 x 296). The window grows upward to hold it (MiniBar.tsx `fitBar`, up to
+ * the screen's work area, minibar.rs). And how much the blob grows at full voice.
  */
-const BAR_STAGE: StageSize = { width: 96, height: 148, blob: 88 };
+export const BAR_STAGE: StageSize = { width: 96, height: 148, blob: 88 };
 const LEVEL_GROWTH = 0.18;
 
 /** The wave beside the blob: bars a side, their tallest height and the flat height at silence, in px. */
@@ -79,6 +82,7 @@ export function BarVoiceBlob({ voice }: { voice: BarVoiceState }) {
   const colours = voiceColours(voice.state, voice.muted);
   // The owner's VRoid character (Settings › Voice) moves its mouth to the level instead of swelling.
   const vroid = useVroidCharacter() !== null;
+  const figureSize = useAvatarSize();
   const noSwell = useRef(vroid);
   noSwell.current = vroid;
 
@@ -129,7 +133,7 @@ export function BarVoiceBlob({ voice }: { voice: BarVoiceState }) {
     <div className="relative z-10 flex items-end gap-2" data-bar-voice-blob="">
       {wave("left")}
       <VoiceStage
-        size={BAR_STAGE}
+        size={scaleStage(BAR_STAGE, figureSize.scale)}
         state={voice.state}
         status={voice.status}
         muted={voice.muted}

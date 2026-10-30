@@ -8,8 +8,9 @@ import { subscribePreparing } from "../model/readAloud";
 import { isSpeaking, speechLevel, stopSpeaking, subscribeSpeaking } from "../model/speech";
 import { voiceColours, voiceModeView } from "../model/voiceMode";
 import { useVoiceOnBar } from "../../minibar/hooks/useVoiceOnBar";
-import { useVroidCharacter } from "./avatar/VoiceAvatar";
-import { VoiceStage, type StageSize } from "./VoiceStage";
+import { useAvatarSize, useVroidCharacter } from "./avatar/VoiceAvatar";
+import { VoiceStage } from "./VoiceStage";
+import { scaleStage, type StageSize } from "../model/avatar";
 
 /**
  * A mouse press on a voice button leaves focus where it was (the chat box), as
@@ -30,9 +31,18 @@ const LEVEL_EASE = 0.25;
  * feet, the blob as wide as the character stands. A phone's screen is small:
  * a smaller one; minimised, a small one.
  */
-const PANEL_STAGE: StageSize = { width: 210, height: 300, blob: 168 };
+export const PANEL_STAGE: StageSize = { width: 210, height: 300, blob: 168 };
 const PHONE_STAGE: StageSize = { width: 170, height: 240, blob: 136 };
 const PILL_STAGE: StageSize = { width: 72, height: 104, blob: 60 };
+/**
+ * Settings › Voice › Voice mode › Size scales the panel's figure
+ * (model/avatar.ts `AVATAR_SIZES`), no taller than the window less this
+ * (the space above the panel, its bar and a margin), so it never runs off.
+ * The minimised pill and the phone keep their own size: small on purpose.
+ */
+const PANEL_CHROME = 120;
+export const panelStage = (scale: number, windowHeight: number) =>
+  scaleStage(PANEL_STAGE, scale, windowHeight - PANEL_CHROME);
 
 /**
  * The voice conversation, floating over the app and leaving it usable beside
@@ -91,6 +101,7 @@ export function VoiceMode({
   // A VRoid character (Settings › Voice) does not swell: its mouth and body move instead.
   const swell = useRef<HTMLDivElement | null>(null);
   const vroid = useVroidCharacter() !== null;
+  const figureSize = useAvatarSize();
   const live = useRef({ speaking, muted, micLevel, vroid });
   live.current = { speaking, muted, micLevel, vroid };
   useEffect(() => {
@@ -122,7 +133,7 @@ export function VoiceMode({
   const micLabel = muted ? "Unmute the microphone" : "Mute the microphone";
   const phone = isPhoneMode();
   const iconButton = "btn btn-ghost btn-sm btn-icon";
-  const size = minimised ? PILL_STAGE : phone ? PHONE_STAGE : PANEL_STAGE;
+  const size = minimised ? PILL_STAGE : phone ? PHONE_STAGE : panelStage(figureSize.scale, window.innerHeight);
 
   return createPortal(
     <div
