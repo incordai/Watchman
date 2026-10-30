@@ -56,6 +56,18 @@ export function useVroidCharacter(): Vroid | null {
   };
 }
 
+/**
+ * What the error notice says when a character won't load: the file, then the
+ * cause; the blob stands meanwhile. A texture the view could not read shows
+ * up from three-vrm as "Cannot set properties of undefined (setting
+ * 'colorSpace')", which says nothing to the owner, so that is put in words.
+ */
+export function avatarFailure(path: string, cause: string): string {
+  const plain = cause.trim().replace(/\.+$/, "");
+  const said = /colorSpace/.test(plain) ? `its textures could not be read (${plain})` : plain || "it would not load";
+  return `${path}: ${said}. Voice mode shows the blob instead.`;
+}
+
 /** The blob, if the lazy import itself fails (an update replaced the chunk, say). */
 class Fallback extends Component<{ blob: ReactNode; children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
@@ -102,9 +114,9 @@ export function VoiceAvatar({
           speaking={speaking}
           level={level}
           framing={framing}
-          onError={(message) => {
+          onError={(cause) => {
             setFailed(character);
-            reportError("voice:avatar", "Couldn't show the VRoid character", message);
+            reportError("voice:avatar", "Couldn't show the VRoid character", avatarFailure(character, cause));
           }}
         />
       </Suspense>

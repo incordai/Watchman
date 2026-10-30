@@ -3,18 +3,24 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_AVATAR, saveAvatarPreferences, type AvatarPreferences } from "../../model/avatar";
-import { VoiceAvatar } from "./VoiceAvatar";
+import { avatarFailure, VoiceAvatar } from "./VoiceAvatar";
 
 /** What the mocked three.js made, and whether this window is the web app. */
 const made = vi.hoisted(() => ({
   renderers: [] as Array<{ dispose: ReturnType<typeof vi.fn>; forceContextLoss: ReturnType<typeof vi.fn> }>,
   web: false,
+  /** What GLTFLoader's parse gives: by default it never finishes. */
+  parse: (): Promise<unknown> => new Promise(() => undefined),
+  notices: [] as Array<{ title: string; detail: string }>,
 }));
 
 vi.mock("../../../../platform/web/mode", () => ({ isWebClient: () => made.web }));
 vi.mock("../../../../platform/tauri/fs", () => ({
-  readBinaryFile: () => new Promise(() => undefined),
+  readBinaryFile: () => Promise.resolve(new Uint8Array(4)),
   listDir: () => Promise.resolve([]),
+}));
+vi.mock("../../../notifications/model/errorNotices", () => ({
+  reportError: (_key: string, title: string, detail: string) => made.notices.push({ title, detail }),
 }));
 
 vi.mock("three", () => {
@@ -79,7 +85,7 @@ vi.mock("three/examples/jsm/loaders/GLTFLoader.js", () => ({
   GLTFLoader: class {
     register() {}
     parseAsync() {
-      return new Promise(() => undefined);
+      return made.parse();
     }
   },
 }));
@@ -100,6 +106,8 @@ beforeEach(() => {
   localStorage.clear();
   made.renderers.length = 0;
   made.web = false;
+  made.parse = () => new Promise(() => undefined);
+  made.notices.length = 0;
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -184,5 +192,26 @@ describe("the voice avatar setting", () => {
     expect(renderer!.dispose).toHaveBeenCalledTimes(1);
     expect(renderer!.forceContextLoss).toHaveBeenCalledTimes(1);
     root = createRoot(host);
+  });
+
+  it("falls back to the blob when the character won't load, naming the file and the cause", async () => {
+    // What localtest81 showed when the CSP refused the textures' blob: fetches.
+    made.parse = () => Promise.reject(new TypeError("Cannot set properties of undefined (setting 'colorSpace')"));
+    saveAvatarPreferences(vroid);
+    await show();
+    expect(blob()).not.toBeNull();
+    expect(character()).toBeNull();
+    expect(made.renderers[0]!.forceContextLoss).toHaveBeenCalledTimes(1);
+    expect(made.notices).toHaveLength(1);
+    expect(made.notices[0]!.title).toBe("Couldn't show the VRoid character");
+    expect(made.notices[0]!.detail).toContain("/chars/ann.vrm");
+    expect(made.notices[0]!.detail).toContain("textures could not be read");
+    expect(made.notices[0]!.detail).toContain("colorSpace");
+  });
+
+  it("says a plain cause as it is", () => {
+    expect(avatarFailure("/c/big.vrm", "File is too large to preview (maximum 25 MB).")).toBe(
+      "/c/big.vrm: File is too large to preview (maximum 25 MB). Voice mode shows the blob instead.",
+    );
   });
 });
