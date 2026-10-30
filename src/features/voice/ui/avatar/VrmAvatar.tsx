@@ -8,18 +8,34 @@ import {
   createVRMAnimationClip,
   type VRMAnimation,
 } from "@pixiv/three-vrm-animation";
-import { readBinaryFile } from "../../../../platform/tauri/fs";
-import { clipFor, clipRole, mouthOpen, type ClipRole } from "../../model/avatar";
+import { listDir, readBinaryFile } from "../../../../platform/tauri/fs";
+import {
+  armMotion,
+  clipFor,
+  clipRole,
+  clipRotation,
+  isClipFile,
+  mouthOpen,
+  scanAvatarFolder,
+  type ClipRole,
+  type ScoredClip,
+} from "../../model/avatar";
 import type { WorkState } from "../blob/WorkBlob";
 
 /*
  * The VRoid character in voice mode, drawn with three.js and pixiv's
  * three-vrm, as the owner's avatar (qor-avatar.jsx, a port of vidol) and web
- * terminal (QorVoiceChat.jsx) draw theirs: the .vrm
- * loaded through GLTFLoader with VRMLoaderPlugin, each .vrma through
- * VRMAnimationLoaderPlugin and `createVRMAnimationClip`, played on one
- * AnimationMixer with a half-second cross-fade between poses, the "aa"
- * expression opened with the voice's level, and a blink every few seconds.
+ * terminal (QorVoiceChat.jsx) draw theirs: the .vrm loaded through GLTFLoader
+ * with VRMLoaderPlugin, each .vrma through VRMAnimationLoaderPlugin and
+ * `createVRMAnimationClip`, played on one AnimationMixer with a half-second
+ * cross-fade, the "aa" expression opened with the voice's level, and a blink
+ * every few seconds.
+ *
+ * The clips choose themselves: every .vrma in the owner's folders is loaded
+ * and measured (model/avatar.ts `armMotion`), and `clipRotation` plays them
+ * in turn, the livelier ones while it talks and the calmer ones while it
+ * thinks. Only the advanced per-pose choice (`customClips`) overrides that.
+ * Everything is read from this computer; nothing is uploaded.
  *
  * Loaded only when the owner picks a VRoid character (VoiceAvatar.tsx imports
  * this file lazily), so three.js stays out of the app for everyone on the
@@ -31,7 +47,11 @@ export type VrmFraming = "body" | "bust";
 export interface VrmAvatarProps {
   /** The .vrm, by path on this computer. */
   character: string;
-  clips: Record<ClipRole, string>;
+  /** Where the clips are: the owner's folders, and files added on their own. */
+  folders: string[];
+  files: string[];
+  /** Advanced: a clip per pose, overriding the automatic choice; null when off. */
+  customClips: Record<ClipRole, string> | null;
   state: WorkState;
   muted: boolean;
   /** A reply is being spoken. */
@@ -43,7 +63,7 @@ export interface VrmAvatarProps {
   onError?: (message: string) => void;
 }
 
-/** The cross-fade between two poses, in seconds (vidol's). */
+/** The cross-fade between two clips, in seconds (vidol's). */
 const FADE = 0.5;
 /** How quickly the mouth follows the voice. */
 const MOUTH_EASE = 0.45;
@@ -52,6 +72,8 @@ const FOV = 30;
 const SHOWN = { body: 0.95, bust: 0.42 } as const;
 /** Where the view centres, below the head, for each framing. */
 const DROP = { body: 0.3, bust: 0.06 } as const;
+/** The most clips loaded from the owner's folders: each is parsed and kept in memory. */
+const MAX_CLIPS = 40;
 
 async function bytesOf(path: string): Promise<ArrayBuffer> {
   const bytes = await readBinaryFile(path);
@@ -81,12 +103,24 @@ async function loadCharacter(path: string): Promise<VRM> {
   return vrm;
 }
 
-async function loadClip(path: string, vrm: VRM): Promise<THREE.AnimationClip | null> {
+type LoadedClip = { clip: THREE.AnimationClip; motion: number };
+
+async function loadClip(path: string, vrm: VRM): Promise<LoadedClip | null> {
   const loader = new GLTFLoader();
   loader.register((parser) => new VRMAnimationLoaderPlugin(parser));
   const gltf = await loader.parseAsync(await bytesOf(path), "");
   const animation = (gltf.userData.vrmAnimations as VRMAnimation[] | undefined)?.[0];
-  return animation ? createVRMAnimationClip(animation, vrm) : null;
+  if (!animation) return null;
+  return {
+    clip: createVRMAnimationClip(animation, vrm),
+    motion: armMotion(animation.humanoidTracks.rotation, animation.duration),
+  };
+}
+
+/** Every .vrma in the owner's folders and added files, once each, up to `MAX_CLIPS`. */
+async function findClips(folders: string[], files: string[]): Promise<string[]> {
+  const found = await Promise.all(folders.map((folder) => scanAvatarFolder(folder, listDir)));
+  return [...new Set([...found.flat(), ...files].filter(isClipFile))].sort().slice(0, MAX_CLIPS);
 }
 
 /** Arms down, for a character with no clip to stand in (the rest pose is a T). */
@@ -113,20 +147,28 @@ function frame(camera: THREE.PerspectiveCamera, vrm: VRM | null, framing: VrmFra
 }
 
 type Stage = {
-  /** Plays `path` (a .vrma), or the rest pose for "". */
-  play: (path: string) => void;
+  /** The pose now, and the owner's own clip for it ("" to let the clips choose). */
+  pose: (role: ClipRole, custom: string) => void;
   dispose: () => void;
 };
 
-type Live = Pick<VrmAvatarProps, "speaking" | "level" | "framing" | "onError">;
+type Live = Pick<VrmAvatarProps, "speaking" | "level" | "framing" | "onError" | "folders" | "files">;
 
-function mountStage(canvas: HTMLCanvasElement, character: string, live: { current: Live }, initial: string): Stage {
+function mountStage(
+  canvas: HTMLCanvasElement,
+  character: string,
+  live: { current: Live },
+  initial: { role: ClipRole; custom: string },
+): Stage {
   let disposed = false;
   let vrm: VRM | null = null;
   let mixer: THREE.AnimationMixer | null = null;
   let current: THREE.AnimationAction | null = null;
-  let wanted = initial;
-  const clips = new Map<string, Promise<THREE.AnimationClip | null>>();
+  let wanted = "";
+  let pose = initial;
+  const loaded = new Map<string, Promise<LoadedClip | null>>();
+  /** The owner's clips loaded so far, with how much each moves: what the rotation chooses from. */
+  const scored: ScoredClip[] = [];
 
   const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -150,26 +192,53 @@ function mountStage(canvas: HTMLCanvasElement, character: string, live: { curren
   const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(fit);
   observer?.observe(canvas);
 
+  const clipAt = (path: string, model: VRM) => {
+    if (!loaded.has(path)) loaded.set(path, loadClip(path, model).catch(() => null));
+    return loaded.get(path)!;
+  };
+
+  /** Shows the character once its first pose is on, so the T-pose never flashes. */
+  const reveal = (model: VRM) => {
+    if (model.scene.visible) return;
+    mixer?.update(0.001);
+    model.update(0.001);
+    model.scene.visible = true;
+  };
+
   const play = async (path: string) => {
     wanted = path;
     const model = vrm;
     if (!model || !mixer) return;
-    if (!path) {
+    const stand = () => {
       current = null;
-      mixer.stopAllAction();
+      mixer?.stopAllAction();
       restPose(model);
-      return;
-    }
-    if (!clips.has(path)) clips.set(path, loadClip(path, model).catch(() => null));
-    const clip = await clips.get(path)!;
-    // Superseded, unmounted or broken: leave the pose that is playing.
-    if (disposed || wanted !== path || !clip || !mixer) return;
-    const next = mixer.clipAction(clip);
+      reveal(model);
+    };
+    if (!path) return stand();
+    const got = await clipAt(path, model);
+    if (disposed || wanted !== path || !mixer) return;
+    // A clip that would not load: keep what is playing, or stand.
+    if (!got) return current ? undefined : stand();
+    const next = mixer.clipAction(got.clip);
     if (next === current) return;
     next.setLoop(THREE.LoopRepeat, Infinity);
     next.reset().play();
     if (current) current.crossFadeTo(next, FADE, true);
     current = next;
+    reveal(model);
+  };
+
+  const rotation = clipRotation({ clips: () => scored, play: (path) => void play(path) });
+
+  const applyPose = () => {
+    if (!vrm) return;
+    if (pose.custom) {
+      rotation.stop();
+      void play(pose.custom);
+    } else {
+      rotation.setRole(pose.role);
+    }
   };
 
   // Blink: closed briefly, every two to seven seconds (vidol's VrmTile).
@@ -227,28 +296,40 @@ function mountStage(canvas: HTMLCanvasElement, character: string, live: { curren
         VRMUtils.deepDispose(model.scene);
         return;
       }
-      // Hidden until its first pose is on, so the T-pose never flashes.
       model.scene.visible = false;
       scene.add(model.scene);
       vrm = model;
       mixer = new THREE.AnimationMixer(model.scene);
       frame(camera, model, live.current.framing);
-      if (wanted) await play(wanted);
+
+      const paths = await findClips(live.current.folders, live.current.files);
       if (disposed) return;
-      // No clip chosen, or it would not load: arms down rather than a T.
-      if (!current) restPose(model);
-      mixer.update(0.001);
-      model.update(0.001);
-      model.scene.visible = true;
+      // The first clip that loads starts the character moving; the rest join the rotation as they load.
+      let started = false;
+      for (const path of paths) {
+        const got = await clipAt(path, model);
+        if (disposed) return;
+        if (!got) continue;
+        scored.push({ path, motion: got.motion });
+        if (!started) {
+          started = true;
+          applyPose();
+        }
+      }
+      if (!started) applyPose();
     } catch (error) {
       if (!disposed) live.current.onError?.(error instanceof Error ? error.message : String(error));
     }
   })();
 
   return {
-    play: (path) => void play(path),
+    pose: (role, custom) => {
+      pose = { role, custom };
+      applyPose();
+    },
     dispose: () => {
       disposed = true;
+      rotation.stop();
       cancelAnimationFrame(raf);
       observer?.disconnect();
       if (mixer) {
@@ -262,7 +343,8 @@ function mountStage(canvas: HTMLCanvasElement, character: string, live: { curren
         VRMUtils.deepDispose(vrm.scene);
         vrm = null;
       }
-      clips.clear();
+      loaded.clear();
+      scored.length = 0;
       renderer.dispose();
       // Frees the GPU context now, not whenever the canvas is collected:
       // a webview only allows a handful of live contexts.
@@ -276,13 +358,14 @@ export default function VrmAvatar(props: VrmAvatarProps) {
   const stage = useRef<Stage | null>(null);
   const live = useRef<Live>(props);
   live.current = props;
-  const clip = clipFor(clipRole(props.state, props.muted), props.clips);
-  const clipRef = useRef(clip);
-  clipRef.current = clip;
+  const role = clipRole(props.state, props.muted);
+  const custom = props.customClips ? clipFor(role, props.customClips) : "";
+  const poseRef = useRef({ role, custom });
+  poseRef.current = { role, custom };
 
   useEffect(() => {
     if (!canvas.current) return;
-    const mounted = mountStage(canvas.current, props.character, live, clipRef.current);
+    const mounted = mountStage(canvas.current, props.character, live, poseRef.current);
     stage.current = mounted;
     return () => {
       stage.current = null;
@@ -291,8 +374,8 @@ export default function VrmAvatar(props: VrmAvatarProps) {
   }, [props.character]);
 
   useEffect(() => {
-    stage.current?.play(clip);
-  }, [clip]);
+    stage.current?.pose(role, custom);
+  }, [role, custom]);
 
   return <canvas ref={canvas} aria-hidden data-vrm-avatar="" className="block h-full w-full" />;
 }

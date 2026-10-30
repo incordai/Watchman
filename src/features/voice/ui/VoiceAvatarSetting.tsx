@@ -1,6 +1,7 @@
 import { useEffect, useState, type ComponentType, type ReactNode } from "react";
 import { SearchableSelect } from "../../../shared/ui/SearchableSelect";
 import { X } from "../../../shared/ui/icons";
+import { Switch } from "../../memory/ui/Switch";
 import { listDir, pickFiles, pickFolders } from "../../../platform/tauri/fs";
 import {
   avatarFiles,
@@ -51,14 +52,17 @@ function options(files: AvatarFile[], chosen: string, none: string) {
 
 /**
  * Settings › Voice › Voice avatar: the blob, or a VRoid character from the
- * owner's own files (model/avatar.ts), with a clip for each pose. `Row` is
- * VoicePage.tsx's setting row.
+ * owner's own files (model/avatar.ts), whose animations play on their own.
+ * A clip per pose is an advanced choice, behind a closed disclosure and off
+ * by default. `Row` is VoicePage.tsx's setting row.
  */
 export function VoiceAvatarSetting({ Row }: { Row: Row }) {
   const prefs = useAvatarPreferences();
   const found = useAvatarFiles(prefs.folders, prefs.files);
   const supported = vroidSupported();
   const vroid = prefs.kind === "vroid" && supported;
+  /** The per-pose clips sit behind this, closed until opened. */
+  const [advanced, setAdvanced] = useState(false);
 
   const addFolders = async () => {
     const picked = await pickFolders("Folders with VRoid characters or clips");
@@ -105,7 +109,9 @@ export function VoiceAvatarSetting({ Row }: { Row: Row }) {
         <>
           <Row
             label="Your files"
-            description="Folders holding .vrm characters and .vrma clips (their subfolders too), or single files. They stay where they are and are shown only on this computer; use characters whose licence lets you."
+            description={`Folders holding .vrm characters and .vrma animations (their subfolders too), or single files. Every animation found plays on its own${
+              found.clips.length ? ` (${found.clips.length} found)` : ""
+            }. Your files stay on this computer and are never uploaded; use characters whose licence lets you.`}
           >
             <span className="flex flex-col items-end gap-1.5">
               {[...prefs.folders, ...prefs.files].map((path) => (
@@ -148,18 +154,47 @@ export function VoiceAvatarSetting({ Row }: { Row: Row }) {
               onChange={(value) => updateAvatarPreferences((p) => ({ ...p, character: value }))}
             />
           </Row>
-          {CLIP_ROLES.map((role) => (
-            <Row key={role} label={ROLE_TEXT[role].label} description={ROLE_TEXT[role].description}>
-              <SearchableSelect
-                variant="pill"
-                align="end"
-                label={ROLE_TEXT[role].label}
-                value={prefs.clips[role]}
-                options={options(found.clips, prefs.clips[role], role === "idle" ? "None (standing)" : "Same as idle")}
-                onChange={(value) => updateAvatarPreferences((p) => ({ ...p, clips: { ...p.clips, [role]: value } }))}
-              />
-            </Row>
-          ))}
+          <Row
+            label="Advanced"
+            description="Animations play on their own from every clip found above. Here you can choose a clip for each pose instead."
+          >
+            <button
+              type="button"
+              className={button}
+              aria-expanded={advanced}
+              onClick={() => setAdvanced((open) => !open)}
+            >
+              {advanced ? "Hide" : "Show"}
+            </button>
+          </Row>
+          {advanced ? (
+            <>
+              <Row
+                label="Choose a clip per pose"
+                description="Off: the clips take turns, livelier ones while it talks and calmer ones while it thinks."
+              >
+                <Switch
+                  label="Choose a clip per pose"
+                  on={prefs.customClips}
+                  onChange={(on) => updateAvatarPreferences((p) => ({ ...p, customClips: on }))}
+                />
+              </Row>
+              {prefs.customClips
+                ? CLIP_ROLES.map((role) => (
+                    <Row key={role} label={ROLE_TEXT[role].label} description={ROLE_TEXT[role].description}>
+                      <SearchableSelect
+                        variant="pill"
+                        align="end"
+                        label={ROLE_TEXT[role].label}
+                        value={prefs.clips[role]}
+                        options={options(found.clips, prefs.clips[role], role === "idle" ? "Automatic" : "Same as idle")}
+                        onChange={(value) => updateAvatarPreferences((p) => ({ ...p, clips: { ...p.clips, [role]: value } }))}
+                      />
+                    </Row>
+                  ))
+                : null}
+            </>
+          ) : null}
         </>
       ) : null}
     </>

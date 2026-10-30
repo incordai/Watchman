@@ -3,10 +3,14 @@ import type { FsEntry } from "../../../platform/tauri/fs";
 
 /*
  * Who stands in voice mode: the blob (the default), or a VRoid character the
- * owner keeps on this computer (.vrm), moving to animation clips (.vrma) they
- * also keep. Nothing here names a file or a folder: the owner adds folders and
- * files in Settings › Voice (ui/VoicePage.tsx), and picks the character and a
- * clip for each of the states below from what those hold.
+ * owner keeps on this computer (.vrm), moving to the animation clips (.vrma)
+ * they also keep. Nothing here names a file or a folder: the owner adds
+ * folders and files in Settings › Voice (ui/VoicePage.tsx) and picks the
+ * character; every clip found there plays on its own (`pickClip`,
+ * `clipRotation`), the livelier ones while it talks and the calmer ones while
+ * it thinks, judged by how much the clip moves the arms (`armMotion`), never
+ * by its name. Choosing a clip per pose is an advanced option, off by default.
+ * Local only: the files stay where they are, and nothing is uploaded.
  *
  * Read by ui/avatar/VoiceAvatar.tsx, which VoiceMode.tsx (the voice panel and
  * its pill) and the floating bar's minibar/ui/BarVoice.tsx draw. Kept on this
@@ -28,7 +32,12 @@ export interface AvatarPreferences {
   files: string[];
   /** The .vrm shown, by path; "" for none yet. */
   character: string;
-  /** A .vrma per pose, by path; "" for none (the idle clip stands in). */
+  /**
+   * Advanced: play `clips` instead of choosing on their own. Off by default,
+   * and off for a setting saved before it existed, whose `clips` are kept.
+   */
+  customClips: boolean;
+  /** A .vrma per pose, by path; "" for none (the idle clip stands in). Only with `customClips`. */
   clips: Record<ClipRole, string>;
 }
 
@@ -42,6 +51,7 @@ export const DEFAULT_AVATAR: AvatarPreferences = {
   folders: [],
   files: [],
   character: "",
+  customClips: false,
   clips: NO_CLIPS,
 };
 
@@ -65,6 +75,7 @@ export function parseAvatarPreferences(raw: string | null): AvatarPreferences {
     folders: strings(saved.folders),
     files: strings(saved.files),
     character: typeof saved.character === "string" ? saved.character : "",
+    customClips: saved.customClips === true,
     clips: Object.fromEntries(
       CLIP_ROLES.map((role) => [role, typeof clips[role] === "string" ? (clips[role] as string) : ""]),
     ) as Record<ClipRole, string>,
@@ -122,9 +133,132 @@ export function clipRole(state: WorkState, muted: boolean): ClipRole {
   return "idle";
 }
 
-/** The clip to play for `role`: its own, else the idle one, else none (""). */
+/** Advanced, a clip per pose: the pose's own, else the idle one, else none ("": the clips choose themselves). */
 export function clipFor(role: ClipRole, clips: Record<ClipRole, string>): string {
   return clips[role] || clips.idle || "";
+}
+
+/** The bones whose turning makes a clip lively: arms and hands are what read as gesturing. */
+export const ARM_BONES: readonly string[] = [
+  "leftShoulder",
+  "leftUpperArm",
+  "leftLowerArm",
+  "leftHand",
+  "rightShoulder",
+  "rightUpperArm",
+  "rightLowerArm",
+  "rightHand",
+];
+
+/** A rotation track as a clip holds it: key times, and a quaternion (x, y, z, w) per key. */
+export type RotationTrack = { times: ArrayLike<number>; values: ArrayLike<number> };
+
+/**
+ * How much a clip moves the arms and hands: the angle each such bone turns
+ * from key to key, summed over the bones, per second of clip (radians per
+ * second). Read from the clip's own data (a VRMAnimation's humanoid rotation
+ * tracks), so a clip is judged by what it does, never by what it is called.
+ */
+export function armMotion(rotation: ReadonlyMap<string, RotationTrack>, duration: number): number {
+  let turned = 0;
+  for (const bone of ARM_BONES) {
+    const track = rotation.get(bone);
+    if (!track) continue;
+    const { values } = track;
+    for (let i = 4; i + 3 < values.length; i += 4) {
+      const dot =
+        values[i - 4]! * values[i]! +
+        values[i - 3]! * values[i + 1]! +
+        values[i - 2]! * values[i + 2]! +
+        values[i - 1]! * values[i + 3]!;
+      // The angle between two orientations; |dot| as q and -q are the same turn.
+      turned += 2 * Math.acos(Math.min(1, Math.abs(dot)));
+    }
+  }
+  return duration > 0 ? turned / duration : 0;
+}
+
+/** A clip found in the owner's folders, and how much it moves (`armMotion`). */
+export type ScoredClip = { path: string; motion: number };
+
+/** The clips a pose chooses from: the livelier half to talk, the calmer half to think, any of them otherwise. */
+export function clipPool(role: ClipRole, clips: readonly ScoredClip[]): ScoredClip[] {
+  if (clips.length <= 1 || role === "idle" || role === "listening") return [...clips];
+  const ranked = [...clips].sort((a, b) => a.motion - b.motion || a.path.localeCompare(b.path));
+  const half = Math.ceil(ranked.length / 2);
+  return role === "talking" ? ranked.slice(ranked.length - half) : ranked.slice(0, half);
+}
+
+/** The next clip for `role`: from its pool, not the one just played when there is another; "" with none (it stands). */
+export function pickClip(role: ClipRole, clips: readonly ScoredClip[], previous: string, random: () => number = Math.random): string {
+  const pool = clipPool(role, clips);
+  if (pool.length === 0) return "";
+  const fresh = pool.length > 1 ? pool.filter((clip) => clip.path !== previous) : pool;
+  return fresh[Math.min(fresh.length - 1, Math.floor(random() * fresh.length))]!.path;
+}
+
+/**
+ * How long a clip plays before the next, in ms (vidol's rotation): 5 to 14
+ * seconds while idle or listening, 5 to 9 while talking, and slower, 12 to
+ * 20, while thinking.
+ */
+export const ROTATION_MS: Record<ClipRole, readonly [number, number]> = {
+  idle: [5000, 14000],
+  listening: [5000, 14000],
+  talking: [5000, 9000],
+  thinking: [12000, 20000],
+};
+
+export function rotationDelay(role: ClipRole, random: () => number = Math.random): number {
+  const [least, most] = ROTATION_MS[role];
+  return least + (most - least) * random();
+}
+
+/**
+ * Plays the owner's clips on its own: a clip for the pose now (`setRole`),
+ * then another after `rotationDelay`, until `stop`. One clip loops; none
+ * plays "" (the character stands). `clips` is read at each change, so clips
+ * still loading join as they arrive.
+ */
+export function clipRotation(options: {
+  clips: () => readonly ScoredClip[];
+  play: (path: string) => void;
+  random?: () => number;
+}) {
+  const random = options.random ?? Math.random;
+  let role: ClipRole = "idle";
+  let current = "";
+  let running = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const next = () => {
+    clearTimeout(timer);
+    timer = undefined;
+    running = true;
+    const clips = options.clips();
+    const chosen = pickClip(role, clips, current, random);
+    // The same clip again (one clip): it is looping already.
+    if (chosen !== current || !chosen) options.play(chosen);
+    current = chosen;
+    if (clipPool(role, clips).length > 1) timer = setTimeout(next, rotationDelay(role, random));
+  };
+
+  return {
+    /** The pose now; a new pose (or a stopped rotation) picks a clip at once. */
+    setRole(nextRole: ClipRole) {
+      if (running && nextRole === role) return;
+      role = nextRole;
+      next();
+    },
+    /** Picks again now, as when the clips first arrive. */
+    refresh: () => next(),
+    stop() {
+      clearTimeout(timer);
+      timer = undefined;
+      running = false;
+      current = "";
+    },
+  };
 }
 
 /** The least reply level drawn as voice, as BarVoice.tsx's wave. */

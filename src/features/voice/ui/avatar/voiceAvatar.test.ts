@@ -12,7 +12,10 @@ const made = vi.hoisted(() => ({
 }));
 
 vi.mock("../../../../platform/web/mode", () => ({ isWebClient: () => made.web }));
-vi.mock("../../../../platform/tauri/fs", () => ({ readBinaryFile: () => new Promise(() => undefined) }));
+vi.mock("../../../../platform/tauri/fs", () => ({
+  readBinaryFile: () => new Promise(() => undefined),
+  listDir: () => Promise.resolve([]),
+}));
 
 vi.mock("three", () => {
   const point = () => ({ set: () => ({ normalize: () => undefined }) });

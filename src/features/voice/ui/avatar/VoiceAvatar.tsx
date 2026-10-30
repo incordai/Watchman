@@ -36,11 +36,24 @@ export function useAvatarPreferences(): AvatarPreferences {
   return useMemo(() => parseAvatarPreferences(raw || null), [raw]);
 }
 
+type Vroid = {
+  character: string;
+  folders: string[];
+  files: string[];
+  /** The advanced per-pose clips, or null to let the clips choose themselves. */
+  customClips: Record<ClipRole, string> | null;
+};
+
 /** The character to draw, or null for the blob. */
-export function useVroidCharacter(): { character: string; clips: Record<ClipRole, string> } | null {
+export function useVroidCharacter(): Vroid | null {
   const prefs = useAvatarPreferences();
   if (prefs.kind !== "vroid" || !prefs.character || !vroidSupported()) return null;
-  return { character: prefs.character, clips: prefs.clips };
+  return {
+    character: prefs.character,
+    folders: prefs.folders,
+    files: prefs.files,
+    customClips: prefs.customClips ? prefs.clips : null,
+  };
 }
 
 /** The blob, if the lazy import itself fails (an update replaced the chunk, say). */
@@ -75,13 +88,15 @@ export function VoiceAvatar({
   /** The character that failed to load: the blob stands until another is chosen. */
   const [failed, setFailed] = useState("");
   if (!vroid || failed === vroid.character) return <>{blob}</>;
-  const { character, clips } = vroid;
+  const { character, folders, files, customClips } = vroid;
   return (
     <Fallback key={character} blob={blob}>
       <Suspense fallback={blob}>
         <VrmAvatar
           character={character}
-          clips={clips}
+          folders={folders}
+          files={files}
+          customClips={customClips}
           state={state}
           muted={muted}
           speaking={speaking}
