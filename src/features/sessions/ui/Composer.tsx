@@ -43,6 +43,7 @@ import {
 import { resizeComposer, restoreComposerSize } from "../model/composerResize";
 import { VoiceButton } from "../../voice/ui/VoiceButton";
 import { stopSpeaking } from "../../voice/model/speech";
+import { isVoiceModeOpen, subscribeVoiceMode } from "../../voice/model/notificationSpeech";
 import {
   isFileReferenceText,
   messageFilesFromClipboard,
@@ -720,6 +721,8 @@ export function Composer({
   const [runnerLive, setRunnerLive] = useState(
     () => busy && loadComposerRunner(),
   );
+  /** Hands-free voice is on, in any chat box: the jump game keeps out of it. */
+  const handsFree = useSyncExternalStore(subscribeVoiceMode, isVoiceModeOpen, isVoiceModeOpen);
   const groupLogos = useTabGroupLogos();
   const projectLogoPath = resolveTabGroupLogo(projectKey(cwd), groupLogos);
 
@@ -2627,8 +2630,9 @@ export function Composer({
         {/* One game per chat box: the `/btw` sheet's box, busy while its side
             question runs, would start a second copy over the session's, so it
             passes `runnerGame={false}`. Other compact boxes (the Chat page)
-            keep theirs. */}
-        {runnerLive && runnerEnabled && runnerGame ? (
+            keep theirs. While hands-free voice is on there is none, seen or
+            heard (the owner, 2026-10-30): the voice figure stands there. */}
+        {runnerLive && runnerEnabled && runnerGame && !handsFree ? (
           <ComposerRunner
             boxRef={boxRef}
             busy={busy}

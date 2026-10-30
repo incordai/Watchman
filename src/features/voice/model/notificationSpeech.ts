@@ -16,11 +16,21 @@ import { loadVoicePreferences } from "./voicePreferences";
 let voiceModeOpen = false;
 /** The session whose chat box voice mode was opened from; null for the Chat page's. */
 let voiceModeSession: string | null = null;
+const voiceModeListeners = new Set<() => void>();
 export function setVoiceModeOpen(open: boolean, sessionId?: string) {
+  const changed = open !== voiceModeOpen;
   voiceModeOpen = open;
   voiceModeSession = open ? (sessionId ?? null) : null;
+  if (changed) for (const listener of voiceModeListeners) listener();
 }
 export const isVoiceModeOpen = () => voiceModeOpen;
+/** Heard when voice mode opens or ends: the composer's jump game keeps out of hands-free (sessions/ui/Composer.tsx). */
+export function subscribeVoiceMode(listener: () => void) {
+  voiceModeListeners.add(listener);
+  return () => {
+    voiceModeListeners.delete(listener);
+  };
+}
 export const voiceModeSessionId = () => voiceModeSession;
 
 /**
