@@ -30,6 +30,7 @@ import {
 } from "../model/chatMemory";
 import { buildChatPrompt, plainChatTurns, recentHistory, STOPPED_MARK } from "../model/chatPrompt";
 import {
+  localMaxPromptTokens,
   localModelAvailable,
   localModelLoaded,
 } from "../../../integrations/harness/providers/local/localText";
@@ -550,8 +551,15 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
           profile.status === "saved"
             ? { name: profile.profile.name, about: profile.line, dob: profile.profile.dob }
             : undefined;
+        // Cut to the engine's limit of the moment: 1,024 tokens when the model
+        // is on the processor, 4,096 on the GPU (localText.ts localMaxPromptTokens).
         const plainTurns = local
-          ? plainChatTurns(history, asked, { memory, owner, news: interestHeadlines() })
+          ? plainChatTurns(history, asked, {
+              memory,
+              owner,
+              news: interestHeadlines(),
+              maxPromptTokens: await localMaxPromptTokens(),
+            })
           : undefined;
         const ask = async (prompt: string, holdSearch: boolean): Promise<string> => {
           const meter = new MetricsMeter();

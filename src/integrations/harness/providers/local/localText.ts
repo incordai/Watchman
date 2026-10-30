@@ -74,6 +74,44 @@ export async function localModelLoaded(): Promise<boolean | null> {
   return typeof loaded === "boolean" ? loaded : null;
 }
 
+/** The longest prompt in tokens when the engine does not say: its GPU limit (local_model.rs MAX_PROMPT_TOKENS). */
+export const LOCAL_DEFAULT_PROMPT_TOKENS = 4096;
+/** How long a read limit is trusted before the engine is asked again. */
+const PROMPT_LIMIT_CACHE_MS = 15_000;
+let promptLimitCache: { at: number; tokens: number } | null = null;
+/** The limit last reported while the model was loaded: the device it is likely to load on again. */
+let lastLoadedLimit: number | null = null;
+
+/**
+ * The longest prompt the engine takes now, from its status (`max_prompt_tokens`):
+ * 4,096 tokens on the GPU, 1,024 on the processor (the owner, 2026-10-30: the
+ * model went to the CPU and a 1,321-token chat was refused). While no model is
+ * loaded the status says 4,096, but the next load may land on the processor
+ * again, so the smaller of that and the limit last seen loaded is used.
+ */
+export function promptTokenLimit(status: Record<string, unknown> | null, lastLoaded: number | null): number {
+  const said = Number(status?.max_prompt_tokens);
+  const limit = Number.isFinite(said) && said > 0 ? said : LOCAL_DEFAULT_PROMPT_TOKENS;
+  if (status?.loaded === true || lastLoaded === null) return limit;
+  return Math.min(limit, lastLoaded);
+}
+
+/** `promptTokenLimit` for this engine now, read at most every 15 seconds (`chat/ui/ChatPage.tsx`). */
+export async function localMaxPromptTokens(now = Date.now()): Promise<number> {
+  if (promptLimitCache && now - promptLimitCache.at < PROMPT_LIMIT_CACHE_MS) return promptLimitCache.tokens;
+  const status = await localModelStatus();
+  const tokens = promptTokenLimit(status, lastLoadedLimit);
+  if (status?.loaded === true) lastLoadedLimit = tokens;
+  promptLimitCache = { at: now, tokens };
+  return tokens;
+}
+
+/** Forget the cached limit (tests). */
+export function resetPromptLimitCache(): void {
+  promptLimitCache = null;
+  lastLoadedLimit = null;
+}
+
 /** Seconds to wait before asking again after a busy engine, when it does not say. */
 const BUSY_RETRY_SECONDS = 5;
 

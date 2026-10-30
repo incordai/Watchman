@@ -4,11 +4,15 @@ import type { HarnessEvent } from "../../core/types";
 import { localAdapter, ensureLocalRegistered } from "./localAdapter";
 import {
   LENGTH_NOTE,
+  LOCAL_DEFAULT_PROMPT_TOKENS,
   LOCAL_MAX_ROUNDS,
   LOCAL_REPLY_TIMEOUT_MS,
   LOOP_NOTE,
+  localMaxPromptTokens,
   localModelAvailable,
   localModelLoaded,
+  promptTokenLimit,
+  resetPromptLimitCache,
   runLocalTextPrompt,
 } from "./localText";
 
@@ -126,6 +130,35 @@ describe("whether Incord Mini can answer", () => {
   it("is not offered when the engine is not running", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("Failed to fetch"))));
     expect(await localModelAvailable()).toBe(false);
+  });
+});
+
+// The owner, 2026-10-30: "the prompt is 1321 tokens; at most 1024 fit". The
+// engine had put the model on the processor and said so in its status.
+describe("the longest prompt Incord Mini takes now", () => {
+  afterEach(() => resetPromptLimitCache());
+
+  it("is the engine's own figure: 1,024 on the processor, 4,096 on the GPU", () => {
+    expect(promptTokenLimit({ loaded: true, device: "cpu", max_prompt_tokens: 1024 }, null)).toBe(1024);
+    expect(promptTokenLimit({ loaded: true, device: "gpu", max_prompt_tokens: 4096 }, null)).toBe(4096);
+    expect(promptTokenLimit({ available: true }, null)).toBe(LOCAL_DEFAULT_PROMPT_TOKENS);
+    expect(promptTokenLimit(null, null)).toBe(LOCAL_DEFAULT_PROMPT_TOKENS);
+  });
+
+  it("while unloaded, expects the next load where the last one went", () => {
+    expect(promptTokenLimit({ loaded: false, max_prompt_tokens: 4096 }, 1024)).toBe(1024);
+    expect(promptTokenLimit({ loaded: true, max_prompt_tokens: 4096 }, 1024)).toBe(4096);
+  });
+
+  it("is read from the status route and cached", async () => {
+    const asked = engineAnswering(200, { available: true, loaded: true, device: "cpu", max_prompt_tokens: 1024 });
+    expect(await localMaxPromptTokens(1_000)).toBe(1024);
+    expect(await localMaxPromptTokens(2_000)).toBe(1024);
+    expect(asked).toHaveLength(1);
+    expect(asked[0]!.url).toMatch(/\/v1\/memory\/llm\/status$/);
+    // Later, unloaded: the status says 4,096, but the model was last on the processor.
+    engineAnswering(200, { available: true, loaded: false, max_prompt_tokens: 4096 });
+    expect(await localMaxPromptTokens(60_000)).toBe(1024);
   });
 });
 
