@@ -129,7 +129,75 @@
           transform: rotate(360deg);
         }
       }
+
+      /* The web client's notices (`src/platform/web/pageNotice.ts`, and the
+         guard below): along the top, over the splash and the app, each one a
+         button that does what it says when tapped. Here rather than in the
+         app's stylesheet, so they show when that never loaded. */
+      .page-notices {
+        position: fixed;
+        top: 0;
+        left: 0;
+        right: 0;
+        z-index: 2147483647;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 6px;
+        padding: calc(8px + env(safe-area-inset-top)) 12px 0;
+        pointer-events: none;
+      }
+
+      .page-notice {
+        pointer-events: auto;
+        box-sizing: border-box;
+        width: 100%;
+        max-width: 560px;
+        min-height: 44px;
+        padding: 10px 14px;
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        border-radius: 12px;
+        background: #2b2b33;
+        color: #f2f2f5;
+        font: 500 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+        text-align: center;
+        cursor: pointer;
+        box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
+      }
+
+      html.theme-light .page-notice {
+        border-color: rgba(0, 0, 0, 0.12);
+        background: #ffffff;
+        color: #18181b;
+      }
     </style>
+    <script>
+      // The app's own script failing to load (a page from before a deploy
+      // asking for files by their old names) leaves nothing to run, so this
+      // says so, as `src/platform/web/pageNotice.ts` does once the app runs.
+      window.addEventListener(
+        "error",
+        function (event) {
+          var script = event.target;
+          if (!script || script.tagName !== "SCRIPT" || script.type !== "module") return;
+          if (document.querySelector('[data-page-notice="update"]')) return;
+          var list = document.createElement("div");
+          list.className = "page-notices";
+          var notice = document.createElement("button");
+          notice.type = "button";
+          notice.className = "page-notice";
+          notice.setAttribute("data-page-notice", "update");
+          notice.setAttribute("role", "alert");
+          notice.textContent = "A new version of Watchman is available. Tap to reload.";
+          notice.onclick = function () {
+            location.reload();
+          };
+          list.appendChild(notice);
+          document.body.appendChild(list);
+        },
+        true,
+      );
+    </script>
   </head>
   <body>
     <div id="boot-splash" aria-hidden="true">

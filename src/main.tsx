@@ -32,13 +32,28 @@ import {
 import { whenLinkStatus } from "./platform/link/linkStatus";
 import { registerServiceWorker } from "./platform/web/serviceWorker";
 import { followLayoutChanges, isPhoneMode } from "./app/mobile/phoneLayout";
+import { showStartFailure, watchUpdates } from "./platform/web/pageNotice";
 import "./styles/index.css";
 
 performance.mark("watchman:bootstrap");
 
 /** The web client on a phone: the same app, laid out for it (`app/mobile`). */
 const phone = isPhoneMode();
-if (isWebClient()) followLayoutChanges(phone);
+if (isWebClient()) {
+  followLayoutChanges(phone);
+  // A part of the app gone after a deploy says so (`platform/web/pageNotice.ts`).
+  watchUpdates();
+}
+
+/**
+ * A page that could not be shown (the sign-in page, the connecting page or
+ * the app itself) says why in a notice, instead of leaving the splash up on a
+ * black screen; tapping it loads the page again.
+ */
+function bootFailed(reason: unknown) {
+  console.error("[watchman] start-up failed", reason);
+  if (isWebClient()) showStartFailure(reason);
+}
 
 function dismissBootSplash() {
   const splash = document.getElementById("boot-splash");
@@ -94,13 +109,15 @@ function showSignIn(signIn: NonNullable<ReturnType<typeof signInRequest>>) {
       : import("./app/web/WebSignIn").then(({ WebSignIn }) => (
           <WebSignIn message={signIn.message} onToken={signIn.provide} />
         ));
-  void page.then((element) => {
-    root().render(
-      <React.StrictMode>
-        <BootGate>{element}</BootGate>
-      </React.StrictMode>,
-    );
-  });
+  void page
+    .then((element) => {
+      root().render(
+        <React.StrictMode>
+          <BootGate>{element}</BootGate>
+        </React.StrictMode>,
+      );
+    })
+    .catch(bootFailed);
 }
 const signIn = signInRequest();
 if (signIn) showSignIn(signIn);
@@ -124,7 +141,7 @@ if (PHONE_LINK_BUILD && isWebClient()) {
         </React.StrictMode>,
       );
     }),
-  );
+  ).catch(bootFailed);
 }
 
 registerServiceWorker();
@@ -217,5 +234,5 @@ function bootDesktop() {
         });
       }
     },
-  );
+  ).catch(bootFailed);
 }

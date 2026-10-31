@@ -4,6 +4,7 @@
 // desktop window never asks, it is always the desktop layout.
 
 import { isWebClient } from "../../platform/web/mode";
+import { hidePageNotice, showPageNotice } from "../../platform/web/pageNotice";
 
 /**
  * A phone: narrower than a small tablet held upright, or a touch screen
@@ -116,20 +117,51 @@ export function isTabletMode(): boolean {
 
 let tabletMode: boolean | null = null;
 
+/** A page's layout: the phone app or the desktop one, and in the phone app whether its lists dock (a tablet). */
+export type LoadedLayout = { phone: boolean; tablet: boolean };
+
+/** The layout the window's own size would load now (`screenMatches`). */
+function layoutNow(): LoadedLayout {
+  const phone = screenMatches(PHONE_QUERY);
+  return { phone, tablet: phone && screenMatches(TABLET_QUERY) };
+}
+
 /**
- * Reloads into the other layout when the screen crosses the line, as a
- * browser window resized past it does; a hand-picked layout stays put. A
- * tablet turned past the line (or a split screen resized) docks or slides its
- * lists. Judged on the window's own size (`screenMatches`), so the UI scale
- * rewriting the viewport never counts as a crossing. Called once by `main.tsx`
- * for the web client.
+ * What the owner is told when the screen no longer fits the layout the page
+ * loaded with, or null while it still does. A layout that has become too
+ * cramped says how to make it fit again as well as offering the other one.
+ */
+export function layoutChangeMessage(loaded: LoadedLayout, now: LoadedLayout, touch: boolean): string | null {
+  if (now.phone === loaded.phone && now.tablet === loaded.tablet) return null;
+  if (!loaded.phone) {
+    return "This window is too narrow for the desktop layout. Make the window wider, or tap to switch to the phone layout.";
+  }
+  if (!now.phone) return "Your window got wider. Tap to switch to the desktop layout.";
+  if (now.tablet) return "Your screen got wider. Tap to switch to the tablet layout.";
+  return touch
+    ? "This screen is too narrow for the tablet layout. Turn your tablet sideways, or tap to switch to the phone layout."
+    : "This window is too narrow for the tablet layout. Make the window wider, or tap to switch to the phone layout.";
+}
+
+/**
+ * When the screen crosses a line (a tablet turned, a split screen or a
+ * browser window resized), says so in a notice over the page as it is and
+ * switches layout only when that notice is tapped (`platform/web/pageNotice.ts`);
+ * crossing back takes the notice away. The owner, 2026-10-31: the app must
+ * never blank the screen and reload by itself. It waits for the tap and never
+ * switches on a timer: a reload the owner did not ask for is what blanked the
+ * screen, and the notice stays out of the way meanwhile. A hand-picked layout
+ * stays put. Judged on the window's own size (`screenMatches`), so the UI
+ * scale rewriting the viewport never counts as a crossing. Called once by
+ * `main.tsx` for the web client.
  */
 export function followLayoutChanges(phone: boolean) {
   if (chosenLayout() || typeof window.matchMedia !== "function") return;
-  const docked = phone && isTabletMode();
+  const loaded: LoadedLayout = { phone, tablet: phone && isTabletMode() };
   window.addEventListener("resize", () => {
-    if (chosenLayout()) return;
-    const nowPhone = screenMatches(PHONE_QUERY);
-    if (nowPhone !== phone || (phone && screenMatches(TABLET_QUERY) !== docked)) location.reload();
+    const touch = window.matchMedia("(pointer: coarse)").matches;
+    const message = chosenLayout() ? null : layoutChangeMessage(loaded, layoutNow(), touch);
+    if (message) showPageNotice("layout", message);
+    else hidePageNotice("layout");
   });
 }
