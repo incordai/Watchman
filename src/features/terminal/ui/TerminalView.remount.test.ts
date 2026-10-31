@@ -4,7 +4,29 @@ import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 
 const calls = vi.hoisted(() => [] as string[]);
-const terminalOptions = vi.hoisted(() => [] as Array<{ scrollback?: number }>);
+type LinkHandler = { activate: (event: unknown, uri: string) => void };
+type LinkProvider = {
+  provideLinks: (
+    row: number,
+    callback: (
+      links:
+        | Array<{
+            text: string;
+            range: { start: { x: number; y: number }; end: { x: number; y: number } };
+            activate: (event: unknown, uri: string) => void;
+          }>
+        | undefined,
+    ) => void,
+  ) => void;
+};
+const terminalOptions = vi.hoisted(
+  () => [] as Array<{ scrollback?: number; linkHandler?: LinkHandler }>,
+);
+const linkProviders = vi.hoisted(() => [] as LinkProvider[]);
+/** The rows the mocked buffer holds, by 0-based line. */
+const bufferRows = vi.hoisted(() => [] as string[]);
+const opener = vi.hoisted(() => ({ openUrl: vi.fn(async () => {}) }));
+vi.mock("@tauri-apps/plugin-opener", () => opener);
 const pty = vi.hoisted(() => ({
   spawnPty: vi.fn(),
   killPty: vi.fn(),
@@ -47,9 +69,26 @@ vi.mock("@xterm/xterm", () => ({
     element = undefined;
     parser = { registerOscHandler: () => ({ dispose() {} }) };
     buffer = {
-      active: { type: "normal" },
+      active: {
+        type: "normal",
+        getLine: (y: number) => {
+          const text = bufferRows[y];
+          if (text === undefined) return undefined;
+          return {
+            length: text.length,
+            getCell: (x: number) => ({
+              getChars: () => text[x] ?? "",
+              getWidth: () => 1,
+            }),
+          };
+        },
+      },
       onBufferChange: () => ({ dispose() {} }),
     };
+    registerLinkProvider(provider: LinkProvider) {
+      linkProviders.push(provider);
+      return { dispose() {} };
+    }
     loadAddon() {}
     open() {}
     focus() {}
@@ -154,6 +193,54 @@ it("keeps 2000 rows of scrollback per open terminal", async () => {
     ),
   );
   expect(terminalOptions.at(-1)?.scrollback).toBe(2000);
+  await act(async () => root.unmount());
+  host.remove();
+});
+
+it("opens http(s) links the terminal shows, plain or OSC 8, and nothing else", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  pty.subscribePty.mockImplementation(() => () => {});
+  pty.spawnPty.mockImplementation(async () => {});
+  pty.killPty.mockImplementation(async () => {});
+  terminalOptions.length = 0;
+  linkProviders.length = 0;
+  bufferRows.length = 0;
+  bufferRows.push("$ npm run dev", "  Local: http://localhost:1420/.", "done");
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  await act(async () =>
+    root.render(
+      createElement(TerminalView, { id: "links", cwd: "/tmp", active: true }),
+    ),
+  );
+  const provider = linkProviders.at(-1)!;
+  const found = await new Promise<Parameters<Parameters<LinkProvider["provideLinks"]>[1]>[0]>(
+    (resolve) => provider.provideLinks(2, resolve),
+  );
+  expect(found?.map((link) => [link.text, link.range])).toEqual([
+    ["http://localhost:1420/", { start: { x: 10, y: 2 }, end: { x: 31, y: 2 } }],
+  ]);
+  found![0]!.activate(new MouseEvent("click"), found![0]!.text);
+  expect(opener.openUrl).toHaveBeenCalledWith("http://localhost:1420/");
+  // A row with no address offers none.
+  const none = await new Promise((resolve) => provider.provideLinks(1, resolve));
+  expect(none).toBeUndefined();
+
+  // OSC 8 hyperlinks go through xterm's linkHandler: only http(s) opens.
+  opener.openUrl.mockClear();
+  const handler = terminalOptions.at(-1)!.linkHandler!;
+  handler.activate(new MouseEvent("click"), "https://example.com/docs");
+  handler.activate(new MouseEvent("click"), "file:///etc/passwd");
+  handler.activate(new MouseEvent("click"), "javascript:alert(1)");
+  expect(opener.openUrl.mock.calls).toEqual([["https://example.com/docs"]]);
   await act(async () => root.unmount());
   host.remove();
 });
