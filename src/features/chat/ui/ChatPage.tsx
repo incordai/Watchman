@@ -34,7 +34,7 @@ import {
   localModelAvailable,
   localModelLoaded,
 } from "../../../integrations/harness/providers/local/localText";
-import { chatToolPlan } from "../model/chatTools";
+import { chatNewsTools, chatToolPlan } from "../model/chatTools";
 import { loadChatAgentTools } from "../../settings/model/settings";
 import { chatTopicMemory } from "../model/chatTopics";
 import { sessionTopicId } from "../../memory/model/topicMemory";
@@ -601,8 +601,8 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
           who,
           instructions: scope.instructions,
           agentTools: tools.agentTools,
-          // The agent has the news source's tools too (claudeText.ts newsSourceTools).
-          newsSource: loadMcpSources().some((source) => source.enabled),
+          // Only when this reply really has the news source's tools (chatTools.ts chatNewsTools).
+          newsSource: chatNewsTools({ harness, agentTools: tools.agentTools, sources: loadMcpSources() }).length > 0,
         };
         // A plain reply may search the web itself, on this machine; Research plans its own searches.
         const webTool = tools.webTool;

@@ -12,6 +12,36 @@
  * (`research.ts`, which falls back to them when given no reader).
  */
 
+import type { McpSource } from "../../plugins/model/mcpSources";
+import type { HarnessId } from "../../sessions/model/session";
+import { newsSourceTools } from "../../../integrations/harness/providers/claude/claudeText";
+
+/**
+ * The harness whose chat reply is given the news sources' MCP servers: Claude
+ * alone, whose isolated chat process gets them with its web tools
+ * (`claudeText.ts` textSettings). Codex, Gemini and the rest have none.
+ */
+const NEWS_SOURCE_HARNESS: HarnessId = "claude";
+
+/**
+ * The news sources' tools this reply really has (`mcp__<source>__*`), from the
+ * same list the Claude chat process is given (`claudeText.ts` newsSourceTools):
+ * none for another harness, without the agent's own tools, or for a source
+ * switched on with no address. The prompt's news rule (`chatPrompt.ts`
+ * NEWS_SOURCE_RULE) goes only with these: told to call search_articles, an
+ * agent without it had nothing to call (the reviewer, 2026-10-31).
+ */
+export function chatNewsTools(input: {
+  harness: HarnessId;
+  /** `ChatToolPlan.agentTools`: the reply runs with the agent's own tools. */
+  agentTools: boolean;
+  /** The owner's MCP sources (`mcpSources.ts` loadMcpSources). */
+  sources: readonly McpSource[];
+}): string[] {
+  if (!input.agentTools || input.harness !== NEWS_SOURCE_HARNESS) return [];
+  return newsSourceTools(input.sources).allowed;
+}
+
 export type ChatToolPlan = {
   /** Watchman's own reader searches and reads: Research's tasks and a plain reply's SEARCH lines. */
   localReader: boolean;

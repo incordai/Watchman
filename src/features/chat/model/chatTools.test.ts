@@ -12,8 +12,10 @@ import {
   replySimilarity,
   TURN_TOKENS,
 } from "./chatPrompt";
-import { chatToolPlan } from "./chatTools";
-import { interestHeadlines, type NewsItem } from "../../plugins/model/mcpSources";
+import { chatNewsTools, chatToolPlan } from "./chatTools";
+import { interestHeadlines, type McpSource, type NewsItem } from "../../plugins/model/mcpSources";
+import type { HarnessId } from "../../sessions/model/session";
+import { textSettings } from "../../../integrations/harness/providers/claude/claudeText";
 
 describe("what the chat prompt tells the agent it can do", () => {
   const base = { history: [], message: "What films open today?", memory: [] };
@@ -380,6 +382,37 @@ describe("who looks things up for a chat reply", () => {
     expect(chatToolPlan({ agentTools: false, research: false, readerInstalled: true, toolless: true }).webTool).toBe(
       false,
     );
+  });
+
+  // The reviewer, 2026-10-31: Codex and Gemini were told to call
+  // search_articles, which only Claude's chat process is given.
+  describe("the news source's rule", () => {
+    const base = { history: [], message: "Any news on AI today?", memory: [] };
+    const trendkia = { id: "trendkia", label: "TrendKia news", url: "https://mcp.trendkia.com/mcp", enabled: true };
+    const ruleFor = (harness: HarnessId, sources: McpSource[], agentTools = true) =>
+      buildChatPrompt({ ...base, agentTools, newsSource: chatNewsTools({ harness, agentTools, sources }).length > 0 });
+
+    it("goes to Claude with a source switched on, which its chat process really has", () => {
+      expect(ruleFor("claude", [trendkia])).toContain(NEWS_SOURCE_RULE.trim());
+      const tools = chatNewsTools({ harness: "claude", agentTools: true, sources: [trendkia] });
+      expect(tools).toEqual(["mcp__trendkia__*"]);
+      // The very tools Claude's isolated chat process is started with.
+      const claude = textSettings("m", undefined, "plan", true, false, [trendkia]);
+      expect(claude.allowedTools).toEqual(expect.arrayContaining(tools));
+      expect(Object.keys(claude.mcpServers ?? {})).toEqual(["trendkia"]);
+    });
+
+    it("never goes to Codex, Gemini or another harness, which have no news tools", () => {
+      for (const harness of ["codex", "antigravity", "opencode", "local"] as HarnessId[]) {
+        expect(ruleFor(harness, [trendkia])).not.toContain("For news");
+      }
+    });
+
+    it("never goes with a source switched on that has no address, or switched off, or without the agent's tools", () => {
+      expect(ruleFor("claude", [{ ...trendkia, url: "  " }])).not.toContain("For news");
+      expect(ruleFor("claude", [{ ...trendkia, enabled: false }])).not.toContain("For news");
+      expect(ruleFor("claude", [trendkia], false)).not.toContain("For news");
+    });
   });
 
   it("has nothing to search with when the agent's tools are off and no reader is installed", () => {

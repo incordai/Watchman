@@ -27,10 +27,11 @@ const OWN_TOOLS =
   "You can search the web and read web pages with your own tools: use them for anything current, " +
   "recent or that you are not sure of, instead of answering from memory, and cite the pages you used. ";
 /**
- * With a news source switched on (Settings › Plugins › MCP sources), the
- * agent has its tools (`claudeText.ts` newsSourceTools, Codex's own config):
- * news comes from there first (the owner, 2026-10-30: "they still use a
- * search engine to find news").
+ * With a news source switched on (Settings › Plugins › MCP sources), news
+ * comes from its tools first (the owner, 2026-10-30: "they still use a search
+ * engine to find news"). Given only to a reply that has them
+ * (`chatTools.ts` chatNewsTools: Claude's chat process, `claudeText.ts`
+ * newsSourceTools).
  */
 export const NEWS_SOURCE_RULE =
   "For news, use the news source's tools (search_articles, get_article) before web search: " +
@@ -411,7 +412,7 @@ export function buildChatPrompt(opts: {
   tools?: string;
   /** The agent runs with its own web tools (chatTools.ts `agentTools`), so the prompt says it may use them. */
   agentTools?: boolean;
-  /** A news MCP source is switched on: with `agentTools`, the prompt says to ask it first for news. */
+  /** This reply has a news source's tools (`chatTools.ts` chatNewsTools): with `agentTools`, the prompt says to ask it first for news. */
   newsSource?: boolean;
   /** How much of the conversation to send back; HISTORY_CHARS unless the model's prompt is small. */
   historyChars?: number;
