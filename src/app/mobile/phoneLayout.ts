@@ -17,6 +17,41 @@ export const PHONE_QUERY =
 /** Within the phone app, a screen wide enough to keep a list beside the page. */
 export const TABLET_QUERY = "(min-width: 768px)";
 
+/**
+ * How many of the window's own pixels (at 100%) one pixel of the page's
+ * viewport covers. 1 until the phone's UI scale rewrites the viewport
+ * (`features/settings/model/uiScale.ts applyPhoneScale`): at its 120% default
+ * an iPad Pro 11 held upright (834px) lays the page out 695px wide. Read from
+ * the visual viewport, whose width times its scale is the window's width
+ * however the page is scaled or pinched; the laid-out width is the root
+ * element's, which pinching leaves alone.
+ */
+export function viewportScale(): number {
+  if (typeof window === "undefined") return 1;
+  const visual = window.visualViewport;
+  const laidOut = document.documentElement?.clientWidth || window.innerWidth;
+  if (!visual?.width || !visual.scale || !laidOut) return 1;
+  const ratio = (visual.width * visual.scale) / laidOut;
+  return Math.abs(ratio - 1) < 0.01 ? 1 : ratio;
+}
+
+/** `query` with its pixel sizes read at `scale`: each divided by it. */
+export function atScale(query: string, scale: number): string {
+  if (scale === 1) return query;
+  return query.replace(/(\d+(?:\.\d+)?)px/g, (_, size: string) => `${Math.round((Number(size) / scale) * 100) / 100}px`);
+}
+
+/**
+ * Whether the window, at its own size, matches `query`. The layout lines are
+ * judged here and never on the viewport as the UI scale rewrites it: judged
+ * there, an iPad upright crossed the tablet line the moment its 120% scale was
+ * put on, reloaded (`followLayoutChanges`), came back at 100% and crossed it
+ * again, a black screen reloading twice a second (the owner, 2026-10-31).
+ */
+function screenMatches(query: string): boolean {
+  return window.matchMedia(atScale(query, viewportScale())).matches;
+}
+
 /** A layout picked by hand, which the screen size no longer decides. */
 export type LayoutChoice = "phone" | "desktop";
 
@@ -51,7 +86,7 @@ export function wantsPhoneLayout(): boolean {
   return (
     typeof window !== "undefined" &&
     typeof window.matchMedia === "function" &&
-    window.matchMedia(PHONE_QUERY).matches
+    screenMatches(PHONE_QUERY)
   );
 }
 
@@ -75,8 +110,7 @@ export function isPhoneMode(): boolean {
  * `phoneSplit.tsx`, `Sidebar.tsx` and `App.tsx`.
  */
 export function isTabletMode(): boolean {
-  tabletMode ??=
-    isPhoneMode() && typeof window.matchMedia === "function" && window.matchMedia(TABLET_QUERY).matches;
+  tabletMode ??= isPhoneMode() && typeof window.matchMedia === "function" && screenMatches(TABLET_QUERY);
   return tabletMode;
 }
 
@@ -84,20 +118,18 @@ let tabletMode: boolean | null = null;
 
 /**
  * Reloads into the other layout when the screen crosses the line, as a
- * browser window resized past it does; a hand-picked layout stays put.
- * Called once by `main.tsx` for the web client.
+ * browser window resized past it does; a hand-picked layout stays put. A
+ * tablet turned past the line (or a split screen resized) docks or slides its
+ * lists. Judged on the window's own size (`screenMatches`), so the UI scale
+ * rewriting the viewport never counts as a crossing. Called once by `main.tsx`
+ * for the web client.
  */
 export function followLayoutChanges(phone: boolean) {
   if (chosenLayout() || typeof window.matchMedia !== "function") return;
-  const query = window.matchMedia(PHONE_QUERY);
-  query.addEventListener("change", () => {
-    if (query.matches !== phone && !chosenLayout()) location.reload();
-  });
-  // A tablet turned past the line (or a split screen resized) docks or slides its lists.
-  if (!phone) return;
-  const tablet = window.matchMedia(TABLET_QUERY);
-  const docked = tablet.matches;
-  tablet.addEventListener("change", () => {
-    if (tablet.matches !== docked) location.reload();
+  const docked = phone && isTabletMode();
+  window.addEventListener("resize", () => {
+    if (chosenLayout()) return;
+    const nowPhone = screenMatches(PHONE_QUERY);
+    if (nowPhone !== phone || (phone && screenMatches(TABLET_QUERY) !== docked)) location.reload();
   });
 }
