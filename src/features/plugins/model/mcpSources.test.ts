@@ -177,8 +177,8 @@ describe("interestCategories", () => {
       await vi.advanceTimersByTimeAsync(model.CATEGORY_TIMEOUT_MS - 1);
       expect(abortedAt).toBeNull();
       await vi.advanceTimersByTimeAsync(1);
-      expect(await picked).toEqual([]);
       expect(abortedAt).toBe(model.CATEGORY_TIMEOUT_MS);
+      expect(await picked).toEqual([]);
     } finally {
       vi.useRealTimers();
       vi.unstubAllGlobals();

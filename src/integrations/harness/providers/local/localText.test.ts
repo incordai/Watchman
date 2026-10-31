@@ -483,6 +483,7 @@ describe("a streamed reply from Incord Mini", () => {
       await vi.advanceTimersByTimeAsync(119_999);
       expect(settled).toBe(false);
       await vi.advanceTimersByTimeAsync(1);
+      expect(settled).toBe(true);
       await failed;
       // A cap longer than the engine's own clock waits no longer than it.
       engineStreaming(() => sse(stream([], true)));
