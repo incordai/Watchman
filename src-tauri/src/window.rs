@@ -123,10 +123,34 @@ pub fn open_session_window(app: &AppHandle, reveal: bool) -> Result<WebviewWindo
         let _ = window.set_shadow(true);
     }
 
+    // window-state has just put it back where a window of this label was;
+    // that screen may be gone.
+    keep_workspace_on_screen(&window);
     if reveal {
         let _ = window.set_focus();
     }
     Ok(window)
+}
+
+/// Moves a workspace window restored off every screen, or bigger than the one
+/// it is on, back onto a screen there now (`screen_fit::keep_on_screen`), never
+/// smaller than the main window's minimum size in tauri.conf.json.
+pub(crate) fn keep_workspace_on_screen(window: &WebviewWindow) {
+    let min = window
+        .app_handle()
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|config| config.label == MAIN_LABEL)
+        .map(|config| {
+            (
+                config.min_width.unwrap_or(0.0),
+                config.min_height.unwrap_or(0.0),
+            )
+        })
+        .unwrap_or((0.0, 0.0));
+    crate::screen_fit::keep_on_screen(window, min);
 }
 
 /// The page colour to fill the window with when glass is off. Not a constant:

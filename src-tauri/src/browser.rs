@@ -367,6 +367,8 @@ pub async fn browser_open(
         })
         .build()
         .map_err(|e| format!("could not open the browser: {e}"))?;
+    // window-state has put it back where it was last; that screen may be gone.
+    crate::screen_fit::keep_on_screen(&window, (480.0, 360.0));
     let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     poll(app, generation);
     window

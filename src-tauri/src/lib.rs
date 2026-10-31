@@ -56,6 +56,7 @@ mod rate_limits;
 mod reaper;
 mod reminders;
 pub mod runtime;
+mod screen_fit;
 mod search;
 mod session_store;
 mod sessions_live;
@@ -783,6 +784,11 @@ pub fn run() {
                 macos::prefer_bundle_dock_icon();
             }
             if runtime::serve::options().is_none() {
+                // window-state restored each where it was left; a monitor it
+                // sat on may be unplugged since.
+                for window in window::workspace_windows(handle) {
+                    window::keep_workspace_on_screen(&window);
+                }
                 window::ensure_launch_window_visible(handle);
             }
         }
