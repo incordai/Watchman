@@ -154,6 +154,69 @@ describe("Hermes live ACP sequence", () => {
     await stopHermesSession("hermes-live-new");
   });
 
+  it("sends the picked reasoning effort Hermes advertises, and only that option", async () => {
+    const turn = sendHermesTurn({
+      sessionId: "hermes-live-effort",
+      cwd: "/repo",
+      model: "hermes:nous:hermes-4",
+      modelSettings: { effort: "high", fast: "true" },
+      runtimeMode: "supervised",
+      text: "think hard",
+      attachments: [],
+      onEvent: () => undefined,
+    });
+    await initialize();
+    await waitFor(
+      () => parse().some((message) => message.method === "session/new"),
+      "session/new",
+    );
+    const created = parse().find((message) => message.method === "session/new")!;
+    reply(created.id, {
+      sessionId: "hermes-session-effort",
+      models: { currentModelId: "nous:hermes-4" },
+      configOptions: [
+        {
+          id: "reasoning_effort",
+          category: "thought_level",
+          currentValue: "default",
+          options: [{ value: "low" }, { value: "high" }],
+        },
+        { id: "fast", currentValue: "false", options: [{ value: "false" }, { value: "true" }] },
+      ],
+    });
+    await waitFor(
+      () => parse().some((message) => message.method === "session/set_config_option"),
+      "session/set_config_option",
+    );
+    const option = parse().find(
+      (message) => message.method === "session/set_config_option",
+    )!;
+    expect(option.params).toEqual({
+      sessionId: "hermes-session-effort",
+      configId: "reasoning_effort",
+      value: "high",
+    });
+    reply(option.id, {});
+    await waitFor(
+      () => parse().some((message) => message.method === "session/set_mode"),
+      "session/set_mode",
+    );
+    reply(parse().find((message) => message.method === "session/set_mode")!.id, {});
+    await waitFor(
+      () => parse().some((message) => message.method === "session/prompt"),
+      "session/prompt",
+    );
+    reply(parse().find((message) => message.method === "session/prompt")!.id, {
+      stopReason: "end_turn",
+    });
+    await turn;
+    // Hermes' other option (fast) was never touched.
+    expect(
+      parse().filter((message) => message.method === "session/set_config_option"),
+    ).toHaveLength(1);
+    await stopHermesSession("hermes-live-effort");
+  });
+
   it("loads a bound Hermes session instead of creating a new one", async () => {
     bindHermesSession("hermes-live-load", "persisted-session", "/repo");
     const turn = sendHermesTurn({

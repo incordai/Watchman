@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   hermesCurrentModelId,
   hermesBackgroundDispatch,
+  hermesEffortOption,
+  hermesEffortToSend,
   hermesModeId,
   hermesPromptBlocks,
   hermesSessionId,
@@ -157,5 +159,73 @@ describe("Hermes ACP protocol", () => {
     );
     expect(message).toContain("No LLM provider configured");
     expect(message).toContain("hermes model");
+  });
+});
+
+describe("Hermes reasoning effort", () => {
+  const session = {
+    sessionId: "s",
+    models: {
+      currentModelId: "nous:hermes-4",
+      availableModels: [{ modelId: "nous:hermes-4", name: "Hermes 4" }],
+    },
+    configOptions: [
+      {
+        id: "reasoning_effort",
+        category: "thought_level",
+        currentValue: "medium",
+        options: [
+          { value: "low", name: "Low" },
+          { group: "more", options: [{ value: "medium" }, { value: "high", name: "High" }] },
+        ],
+      },
+      { id: "fast", currentValue: "false", options: [{ value: "false" }, { value: "true" }] },
+    ],
+  };
+
+  it("reads the advertised effort option, groups flattened", () => {
+    expect(hermesEffortOption(session)).toEqual({
+      configId: "reasoning_effort",
+      currentValue: "medium",
+      options: [
+        { value: "low", label: "Low" },
+        { value: "medium", label: "medium" },
+        { value: "high", label: "High" },
+      ],
+    });
+    expect(hermesEffortOption({ sessionId: "s" })).toBeNull();
+    // A thinking toggle is not an effort.
+    expect(
+      hermesEffortOption({
+        configOptions: [{ id: "thinking", category: "thought_level", options: [{ value: "on" }] }],
+      }),
+    ).toBeNull();
+  });
+
+  it("offers it as each model's effort select", () => {
+    const [model] = modelsFromHermesSession(session);
+    expect(model!.settings).toEqual([
+      {
+        id: "effort",
+        label: "Effort",
+        kind: "select",
+        value: "medium",
+        options: [
+          { value: "low", label: "Low" },
+          { value: "medium", label: "medium" },
+          { value: "high", label: "High" },
+        ],
+      },
+    ]);
+    expect(modelsFromHermesSession({ ...session, configOptions: [] })[0]!.settings).toBeUndefined();
+  });
+
+  it("sends only an advertised effort that is not already set", () => {
+    const option = hermesEffortOption(session);
+    expect(hermesEffortToSend(option, { effort: "high", fast: "true" })).toBe("high");
+    expect(hermesEffortToSend(option, { effort: "medium" })).toBeNull();
+    expect(hermesEffortToSend(option, { effort: "extreme" })).toBeNull();
+    expect(hermesEffortToSend(option, {})).toBeNull();
+    expect(hermesEffortToSend(null, { effort: "high" })).toBeNull();
   });
 });

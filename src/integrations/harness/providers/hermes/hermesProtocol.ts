@@ -1,5 +1,5 @@
 import { promptBlocks, type PromptContentBlock } from "../../../../features/sessions/model/attachments";
-import type { AgentModel } from "../../../../features/sessions/model/models";
+import type { AgentModel, ModelSetting } from "../../../../features/sessions/model/models";
 import type { Attachment, RuntimeMode } from "../../../../features/sessions/model/session";
 import { upstreamProviderName } from "../../core/providerNames";
 
@@ -129,6 +129,81 @@ export function hermesBackgroundDispatch(
   return null;
 }
 
+/**
+ * The reasoning effort a Hermes session offers: the ACP config option it
+ * advertises for it (`reasoning_effort`, category `thought_level`), with its
+ * current value and the values it takes. Null when Hermes advertises none
+ * (older Hermes, or a provider without effort levels).
+ */
+export type HermesEffortOption = {
+  configId: string;
+  currentValue: string;
+  options: { value: string; label: string }[];
+};
+
+/** The model setting id Watchman keeps the picked effort under (`isEffortSettingId`). */
+export const HERMES_EFFORT_SETTING = "effort";
+
+export function hermesEffortOption(result: unknown): HermesEffortOption | null {
+  const raw = asRecord(result)?.configOptions;
+  if (!Array.isArray(raw)) return null;
+  for (const item of raw) {
+    const rec = asRecord(item);
+    if (!rec) continue;
+    const configId = String(rec.id ?? rec.configId ?? "").trim();
+    const category = String(rec.category ?? "").trim().toLowerCase();
+    const effortLike =
+      configId === "reasoning_effort" ||
+      configId === "effort" ||
+      (category === "thought_level" && configId !== "thinking");
+    if (!configId || !effortLike || !Array.isArray(rec.options)) continue;
+    // ACP select options may come in groups ({ group, name, options }).
+    const flatten = (list: unknown[]): { value: string; label: string }[] =>
+      list.flatMap((option) => {
+        const o = asRecord(option);
+        if (Array.isArray(o?.options)) return flatten(o.options);
+        const value = String(o?.value ?? "").trim();
+        if (!value) return [];
+        const label = String(o?.name ?? o?.label ?? value).trim() || value;
+        return [{ value, label }];
+      });
+    const options = flatten(rec.options);
+    if (options.length === 0) continue;
+    const currentValue = String(rec.currentValue ?? rec.current_value ?? "").trim();
+    return { configId, currentValue, options };
+  }
+  return null;
+}
+
+/** The effort select for Hermes models in the picker, from what the session advertises. */
+export function hermesEffortSetting(result: unknown): ModelSetting | undefined {
+  const option = hermesEffortOption(result);
+  if (!option) return undefined;
+  const known = option.options.some((o) => o.value === option.currentValue);
+  return {
+    id: HERMES_EFFORT_SETTING,
+    label: "Effort",
+    kind: "select",
+    value: known ? option.currentValue : option.options[0]!.value,
+    options: option.options,
+  };
+}
+
+/**
+ * The effort to send Hermes before a turn: the one picked for the session
+ * when Hermes advertises it and it is not already set; null otherwise. An
+ * effort Hermes does not offer is never sent, as upstream skips an
+ * unadvertised ACP option.
+ */
+export function hermesEffortToSend(
+  option: HermesEffortOption | null,
+  settings: Record<string, string> | undefined,
+): string | null {
+  const picked = settings?.[HERMES_EFFORT_SETTING]?.trim();
+  if (!option || !picked || picked === option.currentValue) return null;
+  return option.options.some((o) => o.value === picked) ? picked : null;
+}
+
 /** Read the standard ACP SessionModelState returned by Hermes session/new. */
 export function modelsFromHermesSession(result: unknown): AgentModel[] {
   const rec = asRecord(result);
@@ -137,6 +212,7 @@ export function modelsFromHermesSession(result: unknown): AgentModel[] {
   if (!Array.isArray(raw)) return [];
 
   const current = hermesCurrentModelId(result);
+  const effort = hermesEffortSetting(result);
   const seen = new Set<string>();
   const models: AgentModel[] = [];
   for (const item of raw) {
@@ -156,6 +232,7 @@ export function modelsFromHermesSession(result: unknown): AgentModel[] {
       name: name || displayName(nativeId),
       nativeId,
       ...(provider ? { provider } : {}),
+      ...(effort ? { settings: [effort] } : {}),
     });
   }
 

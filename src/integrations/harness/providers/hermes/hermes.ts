@@ -14,12 +14,15 @@ import {
   HERMES_AUTH_HELP,
   hermesBackgroundDispatch,
   hermesCurrentModelId,
+  hermesEffortOption,
+  hermesEffortToSend,
   hermesModeId,
   hermesPromptBlocks,
   hermesSessionId,
   hermesStderrAuthError,
   hermesStartupError,
   type HermesBackgroundDispatch,
+  type HermesEffortOption,
 } from "./hermesProtocol";
 import {
   eventsFromAcpUpdate,
@@ -43,6 +46,8 @@ type Live = {
   cwd: string;
   modelId: string;
   modeId: string;
+  /** The reasoning effort this session advertises, if any (`hermesEffortOption`). */
+  effort: HermesEffortOption | null;
   muteUpdates: boolean;
   cancelled: boolean;
   runtimeMode: RuntimeMode;
@@ -318,6 +323,7 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
       cwd: input.cwd,
       modelId: hermesCurrentModelId(setup) ?? "",
       modeId: "",
+      effort: hermesEffortOption(setup),
       muteUpdates: didLoad,
       cancelled: false,
       runtimeMode: input.runtimeMode,
@@ -347,13 +353,38 @@ async function applyModelSelection(
   input: HarnessSessionInput,
 ): Promise<void> {
   const modelId = nativeModelId(input.model).trim();
-  if (!modelId || modelId === "default" || modelId === live.modelId) return;
-  await live.acp.request(
-    "session/set_model",
-    { sessionId: live.acpSessionId, modelId },
+  if (modelId && modelId !== "default" && modelId !== live.modelId) {
+    const result = await live.acp.request<unknown>(
+      "session/set_model",
+      { sessionId: live.acpSessionId, modelId },
+      CONTROL_TIMEOUT_MS,
+    );
+    live.modelId = modelId;
+    // A new model may offer other effort levels.
+    live.effort = hermesEffortOption(result) ?? live.effort;
+  }
+  await applyEffort(live, input.modelSettings);
+}
+
+/**
+ * Sends Hermes the reasoning effort picked for the session, through ACP's
+ * session/set_config_option, when Hermes advertises an effort option and it
+ * is not already set to it. Hermes' other options are left alone. From
+ * upstream MonoCode 081b1bc7 (the native app dropped the picked effort for
+ * Hermes); Watchman's Hermes had no effort at all before.
+ */
+async function applyEffort(
+  live: Live,
+  settings: Record<string, string> | undefined,
+): Promise<void> {
+  const value = hermesEffortToSend(live.effort, settings);
+  if (!value || !live.effort) return;
+  const result = await live.acp.request<unknown>(
+    "session/set_config_option",
+    { sessionId: live.acpSessionId, configId: live.effort.configId, value },
     CONTROL_TIMEOUT_MS,
   );
-  live.modelId = modelId;
+  live.effort = hermesEffortOption(result) ?? { ...live.effort, currentValue: value };
 }
 
 async function applyRuntimeMode(
