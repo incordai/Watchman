@@ -131,6 +131,12 @@ export function interestHeadlines(news: InterestNews | null = loadInterestNews()
 const sameTopics = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((t, i) => t === b[i]);
 
+/** The same names in any order: a source lists its categories in an order of its own that changes by the hour. */
+const sameNames = (a: readonly string[], b: readonly string[]) => {
+  const names = new Set(a);
+  return names.size === new Set(b).size && b.every((name) => names.has(name));
+};
+
 const CATEGORIES_KEY = "watchman.newsCategories";
 type MatchedCategories = { interests: string[]; offered: string[]; picked: string[] };
 
@@ -156,7 +162,7 @@ export async function interestCategories(
   if (!interests.length || !offered.length) return [];
   try {
     const kept = JSON.parse(localStorage.getItem(CATEGORIES_KEY) ?? "null") as MatchedCategories | null;
-    if (kept && sameTopics(kept.interests, [...interests]) && sameTopics(kept.offered, [...offered])) return kept.picked;
+    if (kept && sameTopics(kept.interests, [...interests]) && sameNames(kept.offered, offered)) return kept.picked;
   } catch {
     // Nothing kept: ask.
   }
@@ -200,9 +206,16 @@ function firstNamed(answer: string, offered: readonly string[]): string | undefi
   return first?.category;
 }
 
+/**
+ * How long one category question may hold Incord Mini: a one-word answer,
+ * asked in the background every hour, gives up well before a chat reply's
+ * five minutes (`localText.ts` LOCAL_REPLY_TIMEOUT_MS).
+ */
+export const CATEGORY_TIMEOUT_MS = 120_000;
+
 async function askIncordMini(prompt: string): Promise<string> {
   const { runLocalTextPrompt } = await import("../../../integrations/harness/providers/local/localText");
-  return runLocalTextPrompt({ cwd: "", prompt, timeoutMs: 120_000 });
+  return runLocalTextPrompt({ cwd: "", prompt, capTimeoutMs: CATEGORY_TIMEOUT_MS });
 }
 
 /**
