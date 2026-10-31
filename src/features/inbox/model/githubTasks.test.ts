@@ -193,6 +193,25 @@ describe("inboxListCacheKey", () => {
       inboxListCacheKey(projects, { ...base, linearHiddenTeamIds: ["t2"] }),
     );
   });
+
+  it("is another list when the other checkout of a repo becomes active", () => {
+    const base = { assignedToMe: false, state: "open" as const, search: "" };
+    const fromMain = [{ path: "/work/web" }, { path: "/work/web-fix" }];
+    const fromFix = [{ path: "/work/web-fix" }, { path: "/work/web" }];
+    // The same projects: the rows of a shared repo belong to the active one.
+    expect(inboxListCacheKey(fromMain, base)).not.toBe(
+      inboxListCacheKey(fromFix, base),
+    );
+    // The order of the others does not matter.
+    expect(
+      inboxListCacheKey([...fromMain, { path: "/work/docs" }], base),
+    ).toBe(
+      inboxListCacheKey(
+        [fromMain[0]!, { path: "/work/docs" }, fromMain[1]!],
+        base,
+      ),
+    );
+  });
 });
 
 describe("collectInboxResults", () => {
