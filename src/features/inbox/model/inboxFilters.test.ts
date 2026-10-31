@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import {
   applyInboxFilters,
   DEFAULT_INBOX_FILTERS,
+  filterInboxByHiddenTrackers,
   filterInboxByKind,
   filterInboxByLinearProject,
   filterInboxByProject,
@@ -173,6 +174,29 @@ describe("filterInboxByLinearProject", () => {
         (row) => row.number,
       ),
     ).toEqual([3]);
+  });
+});
+
+describe("filterInboxByHiddenTrackers", () => {
+  const rows = [
+    item({ number: 1, updatedAt: "2026-08-27T10:00:00Z", provider: "linear", kind: "linear", teamId: "web" }),
+    item({ number: 2, updatedAt: "2026-08-27T10:00:00Z", provider: "linear", kind: "linear", teamId: "mobile" }),
+    item({ number: 3, updatedAt: "2026-08-27T10:00:00Z", provider: "jira", kind: "jira", teamId: "web" }),
+    item({ number: 4, updatedAt: "2026-08-27T10:00:00Z" }),
+  ];
+  const numbers = (list: InboxItem[]) => list.map((row) => row.number);
+
+  it("drops a hidden Linear team's cached issues before the refetch", () => {
+    expect(numbers(filterInboxByHiddenTrackers(rows, ["web"], []))).toEqual([2, 3, 4]);
+    expect(numbers(filterInboxByHiddenTrackers(rows, ["web", "mobile"], []))).toEqual([3, 4]);
+  });
+
+  it("drops a hidden Jira project's issues without touching Linear teams of the same id", () => {
+    expect(numbers(filterInboxByHiddenTrackers(rows, [], ["web"]))).toEqual([1, 2, 4]);
+  });
+
+  it("keeps everything when nothing is hidden", () => {
+    expect(numbers(filterInboxByHiddenTrackers(rows, [], []))).toEqual([1, 2, 3, 4]);
   });
 });
 

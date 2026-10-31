@@ -321,6 +321,29 @@ export function filterInboxByLinearProject(
   });
 }
 
+/**
+ * Leaves out the Linear issues of hidden teams and the Jira issues of hidden
+ * projects (both carried in `teamId`) from rows already on screen. The fetch
+ * leaves them out as well (githubTasks.ts `fetchLinearInboxItems`,
+ * `fetchJiraInboxItems`), but hiding a team changes the list's cache key, so
+ * the rows from before kept showing that team until the new fetch came back.
+ * From upstream MonoCode 80fe624a.
+ */
+export function filterInboxByHiddenTrackers(
+  items: readonly InboxItem[],
+  linearHiddenTeamIds: Iterable<string>,
+  jiraHiddenProjectIds: Iterable<string>,
+): InboxItem[] {
+  const linear = new Set(linearHiddenTeamIds);
+  const jira = new Set(jiraHiddenProjectIds);
+  if (linear.size === 0 && jira.size === 0) return [...items];
+  return items.filter((item) => {
+    const hidden =
+      item.provider === "linear" ? linear : item.provider === "jira" ? jira : null;
+    return !hidden || !item.teamId || !hidden.has(item.teamId);
+  });
+}
+
 export function filterInboxByKind(
   items: readonly InboxItem[],
   hiddenKinds: Iterable<InboxKind>,

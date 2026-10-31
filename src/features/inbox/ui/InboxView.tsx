@@ -84,6 +84,7 @@ import {
 } from "../model/githubTasks";
 import {
   applyInboxFilters,
+  filterInboxByHiddenTrackers,
   connectableInboxSources,
   hasActiveInboxFilters,
   loadInboxConnections,
@@ -744,8 +745,14 @@ export function InboxView({
 
   const visibleItems = useMemo(() => {
     if (!sourceAvailable) return [];
-    const visible = applyInboxFilters(
+    // A team or project just hidden goes at once, not when its refetch lands.
+    const shown = filterInboxByHiddenTrackers(
       items,
+      linearHiddenTeamIds,
+      jiraHiddenProjectIds,
+    );
+    const visible = applyInboxFilters(
+      shown,
       activeFilters,
       searchInput,
       Date.now(),
@@ -762,6 +769,8 @@ export function InboxView({
   }, [
     activeFilters,
     items,
+    jiraHiddenProjectIds,
+    linearHiddenTeamIds,
     searchInput,
     source,
     sourceAvailable,
