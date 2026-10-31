@@ -244,6 +244,25 @@ export const ENGINE_API = {
     embed: "/v1/memory/settings/embed",
   },
 
+  /*
+   * Signing in to the plugin tool servers agents reach through the engine's
+   * index (engine `api/plugin_auth_api.rs`), local owner only. No key's value
+   * is ever answered, only whether it is set:
+   *   GET  list     → { servers: [{ server, plugin, category, transport: "http"|"program",
+   *                     keys: [{ name, set, from: "engine"|"environment"|null }],
+   *                     oauth: { possible, signed_in, needed, expires_at_ms, waiting, error },
+   *                     sign_in: "needs sign-in: …" | null }] }
+   *   POST key      ← { server, name, value } (empty value removes it) → { ok, server }
+   *   POST oauth    ← { server } → { url } to open in the browser
+   *   POST signOut  ← { server } → { ok, server }
+   */
+  pluginAuth: {
+    list: "/v1/memory/plugins/auth",
+    key: "/v1/memory/plugins/auth/key",
+    oauth: "/v1/memory/plugins/auth/oauth",
+    signOut: "/v1/memory/plugins/auth/sign-out",
+  },
+
   /* The guard's per-check enforcement, autopilot and approve-everything flags. */
   guard: {
     enforcement: "/v1/memory/enforcement",
