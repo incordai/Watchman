@@ -156,27 +156,54 @@ export function plainChatTurns(history: ChatMessage[], message: string, context:
   const repeat = before > 0 ? `\n\n(This is the ${ordinal(before + 1)} time I've sent this message in this chat.)` : "";
   // The birthday is wished once a chat, not on every reply.
   const wished = history.some((m) => m.role === "assistant" && /birthday/i.test(m.text));
-  const system = localSystemTurn(context, wished);
   const latest: PlainTurn = { role: "user", content: `${asked}${repeat}` };
-  // FITS THE MODEL'S REAL LIMIT (the owner, 2026-10-30: on the processor the
-  // engine takes 1,024 tokens, and a 1,321-token chat was refused): the oldest
-  // exchanges go first; the system turn and the new message always stay. When
-  // even those two do not fit, the engine's own "too long" answer says so.
   const limit = context.maxPromptTokens;
-  if (limit && limit > 0) {
-    while (pairs.length && estimatedTokens([system, ...pairs.flat(), latest]) > limit) pairs.shift();
+  if (!limit || limit <= 0) return [localSystemTurn(context, wished), ...pairs.flat(), latest];
+  // FITS THE MODEL'S REAL LIMIT (the owner, 2026-10-30: on the processor the
+  // engine takes 1,024 tokens, and a 1,321-token chat was refused), in a fixed
+  // order. First the oldest exchanges go, down to the newest one. Then the
+  // system turn is built to what is left (`localSystemTurn`'s budget): fewer
+  // news items, then their briefs, then memory lines, the profile last. Its
+  // identity and date and the new message always stay. Only when even the
+  // shortest system turn leaves no room for it does the newest exchange go,
+  // and the system turn is built again to the room that frees. When the core
+  // and the message alone do not fit, they are sent as they are, for the
+  // engine's own "too long" answer. Every round drops an exchange or returns,
+  // so the loop ends.
+  const full = localSystemTurn(context, wished);
+  while (pairs.length > 1 && estimatedTokens([full, ...pairs.flat(), latest]) > limit) pairs.shift();
+  for (;;) {
+    const system = localSystemTurn(context, wished, limit - estimatedTokens([...pairs.flat(), latest]));
+    const turns = [system, ...pairs.flat(), latest];
+    if (!pairs.length || estimatedTokens(turns) <= limit) return turns;
+    pairs.shift();
   }
-  return [system, ...pairs.flat(), latest];
 }
 
-/** Characters per token, counted low so the estimate errs long: about 3 for English (and fewer for most other scripts). */
+/** Characters per token for Latin-1 text, counted low so the estimate errs long: the model reads about 4.5 for English. */
 export const CHARS_PER_TOKEN = 3;
+/**
+ * The same for every other character, per UTF-16 unit (an emoji is two):
+ * other scripts take far more tokens a character. Measured on the engine's
+ * Incord Mini (2026-10-31, its reported prompt_tokens): Hindi 1.35 characters
+ * a token, Chinese about 2, Tamil 0.58, emoji 0.84 a unit. Half a unit a
+ * token covers all of them.
+ */
+export const OTHER_CHARS_PER_TOKEN = 0.5;
 /** Tokens the chat template adds around each turn (its role markers), counted generously. */
 export const TURN_TOKENS = 8;
 
+const NOT_LATIN_1 = /[^\u0000-\u00ff]/g;
+
+/** A conservative token count for one text: Latin-1 at `CHARS_PER_TOKEN`, the rest at `OTHER_CHARS_PER_TOKEN`. */
+function textTokens(text: string): number {
+  const other = text.match(NOT_LATIN_1)?.length ?? 0;
+  return Math.ceil((text.length - other) / CHARS_PER_TOKEN + other / OTHER_CHARS_PER_TOKEN);
+}
+
 /** A conservative token count for `turns` as one prompt. */
 export function estimatedTokens(turns: readonly PlainTurn[]): number {
-  return turns.reduce((n, t) => n + Math.ceil(t.content.length / CHARS_PER_TOKEN) + TURN_TOKENS, 0);
+  return turns.reduce((n, t) => n + textTokens(t.content) + TURN_TOKENS, 0);
 }
 
 /**
@@ -192,7 +219,8 @@ export type LocalContext = {
   /**
    * The longest prompt the engine takes now, in tokens (`localText.ts`
    * localMaxPromptTokens: 4,096 on the GPU, 1,024 on the processor). The
-   * oldest exchanges are left out until the estimate fits; no limit when absent.
+   * prompt is fitted to it (`plainChatTurns`): old exchanges, then news,
+   * memory and the profile are left out; no limit when absent.
    */
   maxPromptTokens?: number;
   /** Related old memory, best first (`chatTopics.ts` notes); the top `LOCAL_MEMORY_LINES` are used. */
@@ -230,21 +258,47 @@ function ordinal(n: number): string {
  * them as <name>" made it use the name where "Call them by their name" was
  * ignored, and a quoted ready answer ("If asked who you are, answer: …") was
  * said to every message, so none is quoted here.
+ *
+ * BUILT TO A BUDGET in tokens (`plainChatTurns` gives what the chat leaves of
+ * the engine's limit): the fullest of `SYSTEM_TRIMS` whose estimate fits, or
+ * the shortest when none does. Its identity and date are always in it.
  */
-function localSystemTurn(context: LocalContext, wished: boolean): PlainTurn {
+function localSystemTurn(context: LocalContext, wished: boolean, budget = Infinity): PlainTurn {
+  for (const trim of SYSTEM_TRIMS) {
+    const turn = systemTurn(context, wished, trim);
+    if (estimatedTokens([turn]) <= budget) return turn;
+  }
+  return systemTurn(context, wished, SHORTEST_TRIM);
+}
+
+/** What Incord Mini's system turn holds besides its identity and the date. */
+type SystemTrim = {
+  /** How many news items. */
+  news: number;
+  /** Each item with its brief, or its headline alone. */
+  newsBriefs: boolean;
+  /** How many memory lines. */
+  memory: number;
+  /** The profile's summary line. */
+  about: boolean;
+  /** The owner's name and birthday. */
+  profile: boolean;
+};
+
+function systemTurn(context: LocalContext, wished: boolean, trim: SystemTrim): PlainTurn {
   const now = context.now ?? new Date();
-  const name = context.owner?.name.trim() ?? "";
+  const name = trim.profile ? (context.owner?.name.trim() ?? "") : "";
   const lines = [LOCAL_IDENTITY, `Today is ${dateWords(now)}.`];
   if (name) {
     lines.push(`The user is ${name}; greet and address them as ${name}.`);
-    const about = context.owner?.about.trim();
+    const about = trim.about ? context.owner?.about.trim() : "";
     if (about) lines.push(`About ${name}: ${about}`);
     const birthday = wished ? "" : birthdayLine(name, context.owner?.dob ?? "", now);
     if (birthday) lines.push(birthday);
   }
-  const news = newsLines(name, context.news ?? []);
+  const news = newsLines(name, context.news ?? [], trim);
   if (news) lines.push("", news);
-  const notes = memoryNotes(context.memory ?? []);
+  const notes = memoryNotes(context.memory ?? [], trim.memory);
   if (notes) lines.push("", notes);
   return { role: "system", content: lines.join("\n") };
 }
@@ -283,12 +337,17 @@ export const LOCAL_NEWS_LINES = 3;
 export const NEWS_HEADING = (who: string) =>
   `Latest news for ${who}'s interests (share it when they ask for news; otherwise mention one only if it fits the chat):`;
 
-function newsLines(name: string, news: readonly string[]): string {
+/**
+ * The news block: `trim.news` items, each with its brief or, without
+ * `trim.newsBriefs`, its first line alone, the headline
+ * (`mcpSources.ts` interestHeadlines puts the brief's parts on the lines after it).
+ */
+function newsLines(name: string, news: readonly string[], trim: SystemTrim): string {
   const lines = news
     .map((line) => line.trim())
     .filter(Boolean)
-    .slice(0, LOCAL_NEWS_LINES)
-    .map((line) => `- ${line}`);
+    .slice(0, Math.min(trim.news, LOCAL_NEWS_LINES))
+    .map((line) => `- ${trim.newsBriefs ? line : line.split("\n", 1)[0]!.trim()}`);
   if (!lines.length) return "";
   // "Mention one only if it fits" alone: asked "any news for me?", the model shared none.
   return `${NEWS_HEADING(name || "the user")}\n${lines.join("\n")}`;
@@ -306,14 +365,34 @@ const LOCAL_MEMORY_LINE_CHARS = 240;
  * 2026-10-28: the chat's AI should be given the top 5 related memories to
  * connect a new chat with old ones); "" when there is none.
  */
-function memoryNotes(memory: readonly string[]): string {
+function memoryNotes(memory: readonly string[], count: number): string {
   const lines = memory
     .map((line) => line.trim())
     .filter(Boolean)
-    .slice(0, LOCAL_MEMORY_LINES)
+    .slice(0, Math.min(count, LOCAL_MEMORY_LINES))
     .map((line) => `- ${line.length > LOCAL_MEMORY_LINE_CHARS ? `${line.slice(0, LOCAL_MEMORY_LINE_CHARS)}…` : line}`);
   return lines.length ? `${MEMORY_HEADING}\n${lines.join("\n")}` : "";
 }
+
+/**
+ * Incord Mini's system turn from fullest to shortest, in the order its parts
+ * are given up to fit (`localSystemTurn`): news items one by one, then the
+ * last one's brief, then memory lines one by one, then the profile's summary,
+ * the name last.
+ */
+const SYSTEM_TRIMS: readonly SystemTrim[] = (() => {
+  let trim: SystemTrim = { news: LOCAL_NEWS_LINES, newsBriefs: true, memory: LOCAL_MEMORY_LINES, about: true, profile: true };
+  const trims = [trim];
+  const next = (change: Partial<SystemTrim>) => trims.push((trim = { ...trim, ...change }));
+  for (let n = LOCAL_NEWS_LINES - 1; n >= 1; n--) next({ news: n });
+  next({ newsBriefs: false });
+  next({ news: 0 });
+  for (let n = LOCAL_MEMORY_LINES - 1; n >= 0; n--) next({ memory: n });
+  next({ about: false });
+  next({ profile: false });
+  return trims;
+})();
+const SHORTEST_TRIM = SYSTEM_TRIMS[SYSTEM_TRIMS.length - 1]!;
 
 export function buildChatPrompt(opts: {
   history: ChatMessage[];
