@@ -19,6 +19,7 @@ vi.mock("../../../platform/tauri/fs", () => ({
   pickFolders: () => Promise.resolve([]),
   pickFiles: () => Promise.resolve(null),
 }));
+vi.mock("@tauri-apps/api/path", () => ({ resolveResource: (name: string) => Promise.resolve(`/app/resources/${name}`) }));
 
 /** VoicePage.tsx's row, cut down: its label and its control. */
 function Row({ label, children }: { label: string; description: string; children?: ReactNode }) {
@@ -57,8 +58,15 @@ const vroid: AvatarPreferences = { ...DEFAULT_AVATAR, kind: "vroid", folders: ["
 
 describe("Settings › Voice › Voice mode", () => {
   it("shows only the blob choice and its size while the blob is chosen", async () => {
-    await show(DEFAULT_AVATAR);
+    await show({ ...DEFAULT_AVATAR, kind: "blob" });
     expect(rows()).toEqual(["Voice avatar", "Size"]);
+  });
+
+  it("with nothing saved, the built-in character is the one chosen", async () => {
+    await show(DEFAULT_AVATAR);
+    expect(rows()).toEqual(["Voice avatar", "Size", "Your files", "Character", "Advanced"]);
+    expect(host.querySelector('[data-row="Voice avatar"] button')!.getAttribute("aria-label")).toBe("Voice avatar: VRoid character");
+    expect(host.querySelector('[data-row="Character"] button')!.getAttribute("aria-label")).toBe("Character: Rin (built in)");
   });
 
   it("offers the four sizes from the one table, Small first", async () => {

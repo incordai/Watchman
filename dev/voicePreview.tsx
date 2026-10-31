@@ -2,7 +2,7 @@
  * DEV ONLY — not a build input (vite.config.ts lists the pages it builds), so
  * it never ships. Open /dev/voice-preview.html on the dev server to see voice
  * mode's figure in a plain browser: pick .vrm and .vrma files with the file
- * input, then Start. The files are read in the page and served to the app's
+ * input, or "Start with nothing set" for the bundled character and clips. The files are read in the page and served to the app's
  * own code through Tauri's IPC mocks (`read_binary_file`, `list_dir`), so the
  * real VoiceMode.tsx and MiniBar.tsx draw them, and no path is written down.
  *
@@ -36,16 +36,41 @@ const files = new Map<string, File>();
 const query = new URLSearchParams(location.search);
 const view = query.get("view") === "minibar" ? "minibar" : "panel";
 
+/*
+ * The installer's resources (src-tauri/resources, bundle.resources), served
+ * by the dev server: `resolveResource` answers `/resources/<name>` and
+ * read_binary_file fetches it, so the bundled character and clips
+ * (model/bundledVoice.ts) stand with nothing picked ("Start with nothing set").
+ */
+const RESOURCES = "/resources";
+const resourceUrls: Record<string, string> = Object.fromEntries(
+  Object.entries(
+    import.meta.glob("../src-tauri/resources/voice/**/*.{vrm,vrma}", { query: "?url", import: "default", eager: true }) as Record<
+      string,
+      string
+    >,
+  ).map(([file, url]) => [`${RESOURCES}/${file.replace("../src-tauri/resources/", "")}`, url]),
+);
+
 mockWindows("main");
 mockIPC(
   async (cmd, args) => {
     const a = (args ?? {}) as Record<string, unknown>;
+    if (cmd === "plugin:path|resolve_directory") return `${RESOURCES}/${String(a.path)}`;
     if (cmd === "read_binary_file") {
+      const url = resourceUrls[String(a.path)];
+      if (url) return (await fetch(url)).arrayBuffer();
       const file = files.get(String(a.path));
       if (!file) throw new Error(`${String(a.path)}: not picked`);
       return file.arrayBuffer();
     }
     if (cmd === "list_dir") {
+      const dir = `${String(a.path)}/`;
+      if (dir.startsWith(`${RESOURCES}/`)) {
+        return Object.keys(resourceUrls)
+          .filter((path) => path.startsWith(dir) && !path.slice(dir.length).includes("/"))
+          .map((path) => ({ name: path.slice(dir.length), path, isDir: false, ignored: false }));
+      }
       if (a.path !== FOLDER) return [];
       return [...files.keys()].map((path) => ({ name: path.slice(FOLDER.length + 1), path, isDir: false, ignored: false }));
     }
@@ -91,17 +116,23 @@ function Backdrop({ anchor }: { anchor?: RefObject<HTMLSpanElement | null> }) {
 function Preview() {
   const [started, setStarted] = useState(false);
   const anchor = useRef<HTMLSpanElement | null>(null);
-  const start = (picked: FileList | null) => {
+  /** `picked` the files chosen, or null to start with nothing set. */
+  const start = (picked: File[] | null) => {
     files.clear();
-    for (const file of picked ?? []) files.set(`${FOLDER}/${file.name}`, file);
-    const want = query.get("character") ?? "";
-    const vrm = [...files.keys()].find((path) => path.endsWith(".vrm") && path.includes(want)) ?? "";
-    saveAvatarPreferences({
-      ...DEFAULT_AVATAR,
-      kind: query.get("avatar") === "blob" ? "blob" : "vroid",
-      folders: [FOLDER],
-      character: vrm,
-    });
+    if (picked === null) {
+      // Nothing set: no saved choice at all, so the bundled character and clips stand.
+      localStorage.removeItem("watchman.voice.avatar");
+    } else {
+      for (const file of picked) files.set(`${FOLDER}/${file.name}`, file);
+      const want = query.get("character") ?? "";
+      const vrm = [...files.keys()].find((path) => path.endsWith(".vrm") && path.includes(want)) ?? "";
+      saveAvatarPreferences({
+        ...DEFAULT_AVATAR,
+        kind: query.get("avatar") === "blob" ? "blob" : "vroid",
+        folders: [FOLDER],
+        character: vrm,
+      });
+    }
     saveAvatarSize(query.get("size") ?? "small");
     if (view === "minibar") void listen(MINIBAR_HELLO_EVENT, () => void emit(MINIBAR_VOICE_EVENT, LISTENING));
     setStarted(true);
@@ -110,7 +141,10 @@ function Preview() {
   if (!started) {
     return (
       <div className="p-6 text-content">
-        <input id="files" type="file" multiple accept=".vrm,.vrma" onChange={(e) => start(e.currentTarget.files)} />
+        <input id="files" type="file" multiple accept=".vrm,.vrma" onChange={(e) => start([...(e.currentTarget.files ?? [])])} />
+        <button id="defaults" type="button" className="ml-4 underline" onClick={() => start(null)}>
+          Start with nothing set
+        </button>
       </div>
     );
   }

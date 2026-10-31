@@ -13,9 +13,13 @@ import {
   isClipFile,
   scanAvatarFolder,
   updateAvatarPreferences,
+  withBundledClips,
   type AvatarFile,
   type ClipRole,
 } from "../model/avatar";
+import { BUNDLED_CHARACTER_LABEL, useBundledVoice } from "../model/bundledVoice";
+
+const NO_CLIPS: string[] = [];
 import { useAvatarPreferences, useAvatarSize, vroidSupported } from "./avatar/VoiceAvatar";
 
 type Row = ComponentType<{ label: string; description: string; children?: ReactNode }>;
@@ -30,14 +34,20 @@ const ROLE_TEXT: Record<ClipRole, { label: string; description: string }> = {
 const button =
   "h-7 shrink-0 rounded-md border border-content/15 px-3 text-[12px] text-content/80 hover:border-content/30 hover:bg-content/10 hover:text-content";
 
-/** The .vrm and .vrma files in the owner's folders and added files, found again when either changes. */
-function useAvatarFiles(folders: string[], files: string[]) {
+/**
+ * The .vrm files in the owner's folders and added files, and the .vrma clips
+ * there with the bundled ones beside them (model/avatar.ts
+ * `withBundledClips`, as voice mode plays them), found again when any changes.
+ */
+function useAvatarFiles(folders: string[], files: string[], bundledClips: string[]) {
   const [found, setFound] = useState<{ characters: AvatarFile[]; clips: AvatarFile[] }>({ characters: [], clips: [] });
-  const key = JSON.stringify([folders, files]);
+  const key = JSON.stringify([folders, files, bundledClips]);
   useEffect(() => {
     let live = true;
     void Promise.all(folders.map((folder) => scanAvatarFolder(folder, listDir))).then((lists) => {
-      if (live) setFound(avatarFiles([...lists.flat(), ...files]));
+      if (!live) return;
+      const own = [...lists.flat(), ...files];
+      setFound({ characters: avatarFiles(own).characters, clips: avatarFiles(withBundledClips(own, bundledClips)).clips });
     });
     return () => {
       live = false;
@@ -53,15 +63,17 @@ function options(files: AvatarFile[], chosen: string, none: string) {
 }
 
 /**
- * Settings › Voice › Voice avatar: the blob, or a VRoid character from the
- * owner's own files (model/avatar.ts), whose animations play on their own.
+ * Settings › Voice › Voice avatar: a VRoid character, the one Watchman ships
+ * (model/bundledVoice.ts) or one from the owner's own files (model/avatar.ts),
+ * whose animations play on their own; or the blob.
  * A clip per pose is an advanced choice, behind a closed disclosure and off
  * by default. `Row` is VoicePage.tsx's setting row.
  */
 export function VoiceAvatarSetting({ Row }: { Row: Row }) {
   const prefs = useAvatarPreferences();
   const size = useAvatarSize();
-  const found = useAvatarFiles(prefs.folders, prefs.files);
+  const bundled = useBundledVoice();
+  const found = useAvatarFiles(prefs.folders, prefs.files, bundled?.clips ?? NO_CLIPS);
   const supported = vroidSupported();
   const vroid = prefs.kind === "vroid" && supported;
   /** The per-pose clips sit behind this, closed until opened. */
@@ -91,7 +103,7 @@ export function VoiceAvatarSetting({ Row }: { Row: Row }) {
         label="Voice avatar"
         description={
           supported
-            ? "What stands in voice mode: the blob, or a VRoid character of yours that moves and talks."
+            ? "What stands in voice mode: a VRoid character that moves and talks, or the blob."
             : "The phone and browser show the blob: characters are files on your computer."
         }
       >
@@ -127,8 +139,8 @@ export function VoiceAvatarSetting({ Row }: { Row: Row }) {
         <>
           <Row
             label="Your files"
-            description={`Folders holding .vrm characters and .vrma animations (their subfolders too), or single files. Every animation found plays on its own${
-              found.clips.length ? ` (${found.clips.length} found)` : ""
+            description={`Folders holding .vrm characters and .vrma animations (their subfolders too), or single files, added to the ones built in. Every animation plays on its own${
+              found.clips.length ? ` (${found.clips.length} in all)` : ""
             }. Your files stay on this computer and are never uploaded; use characters whose licence lets you.`}
           >
             <span className="flex flex-col items-end gap-1.5">
@@ -157,18 +169,14 @@ export function VoiceAvatarSetting({ Row }: { Row: Row }) {
           </Row>
           <Row
             label="Character"
-            description={
-              found.characters.length || prefs.character
-                ? "Which character stands in voice mode."
-                : "Add a folder or a file with a .vrm character first."
-            }
+            description="Which character stands in voice mode: the one built in, or one of yours."
           >
             <SearchableSelect
               variant="pill"
               align="end"
               label="Character"
               value={prefs.character}
-              options={options(found.characters, prefs.character, "None (the blob)")}
+              options={options(found.characters, prefs.character, BUNDLED_CHARACTER_LABEL)}
               onChange={(value) => updateAvatarPreferences((p) => ({ ...p, character: value }))}
             />
           </Row>

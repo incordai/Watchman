@@ -7,16 +7,20 @@ import {
   loadAvatarSize,
   parseAvatarPreferences,
   subscribeAvatarPreferences,
+  voiceSources,
   type AvatarPreferences,
   type AvatarSize,
   type ClipRole,
+  type VoiceSources,
 } from "../../model/avatar";
+import { useBundledVoice } from "../../model/bundledVoice";
 import type { WorkState } from "../blob/WorkBlob";
 import type { Side } from "../../model/gestures";
 
 /*
- * Voice mode's figure: the blob, or the owner's VRoid character when they
- * chose one in Settings › Voice (model/avatar.ts). Drawn by VoiceMode.tsx (the
+ * Voice mode's figure: a VRoid character, the one Watchman ships
+ * (model/bundledVoice.ts) unless the owner chose another in Settings › Voice
+ * (model/avatar.ts), or the blob when they chose it. Drawn by VoiceMode.tsx (the
  * panel and its pill) and by the floating bar (minibar/ui/BarVoice.tsx).
  *
  * The character's three.js code is fetched only here, when it is first shown
@@ -45,24 +49,22 @@ export function useAvatarPreferences(): AvatarPreferences {
   return useMemo(() => parseAvatarPreferences(raw || null), [raw]);
 }
 
-type Vroid = {
-  character: string;
-  folders: string[];
-  files: string[];
+type Vroid = VoiceSources & {
   /** The advanced per-pose clips, or null to let the clips choose themselves. */
   customClips: Record<ClipRole, string> | null;
 };
 
-/** The character to draw, or null for the blob. */
+/**
+ * The character to draw, or null for the blob: the owner's, else the one
+ * Watchman ships (model/bundledVoice.ts), with the bundled clips beside the
+ * owner's (model/avatar.ts `voiceSources`).
+ */
 export function useVroidCharacter(): Vroid | null {
   const prefs = useAvatarPreferences();
-  if (prefs.kind !== "vroid" || !prefs.character || !vroidSupported()) return null;
-  return {
-    character: prefs.character,
-    folders: prefs.folders,
-    files: prefs.files,
-    customClips: prefs.customClips ? prefs.clips : null,
-  };
+  const bundled = useBundledVoice();
+  const sources = vroidSupported() ? voiceSources(prefs, bundled) : null;
+  if (!sources) return null;
+  return { ...sources, customClips: prefs.customClips ? prefs.clips : null };
 }
 
 /**
@@ -113,7 +115,7 @@ export function VoiceAvatar({
   /** The character that failed to load: the blob stands until another is chosen. */
   const [failed, setFailed] = useState("");
   if (!vroid || failed === vroid.character) return <>{blob}</>;
-  const { character, folders, files, customClips } = vroid;
+  const { character, folders, files, bundledClips, customClips } = vroid;
   return (
     <Fallback key={character} blob={blob}>
       <Suspense fallback={blob}>
@@ -121,6 +123,7 @@ export function VoiceAvatar({
           character={character}
           folders={folders}
           files={files}
+          bundledClips={bundledClips}
           customClips={customClips}
           state={state}
           muted={muted}

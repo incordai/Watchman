@@ -15,9 +15,9 @@ import {
   clipRole,
   clipRotation,
   fullBodyView,
-  isClipFile,
   mouthOpen,
   scanAvatarFolder,
+  withBundledClips,
   type Bounds,
   type ClipRole,
   type ScoredClip,
@@ -44,15 +44,14 @@ import {
  * cross-fade, the "aa" expression opened with the voice's level, and a blink
  * every few seconds.
  *
- * The clips choose themselves: every .vrma in the owner's folders is loaded
- * and measured (model/avatar.ts `armMotion`), and `clipRotation` plays them
+ * The clips choose themselves: every .vrma in the owner's folders, and the
+ * ones Watchman ships (model/bundledVoice.ts), is loaded and measured (model/avatar.ts `armMotion`), and `clipRotation` plays them
  * in turn, the livelier ones while it talks and the calmer ones while it
  * thinks. Only the advanced per-pose choice (`customClips`) overrides that.
  * Everything is read from this computer; nothing is uploaded.
  *
- * Loaded only when the owner picks a VRoid character (VoiceAvatar.tsx imports
- * this file lazily), so three.js stays out of the app for everyone on the
- * blob. Everything it made is freed on unmount, the WebGL context included.
+ * Loaded only when a VRoid character stands (VoiceAvatar.tsx imports this
+ * file lazily), so three.js stays out of the app for everyone on the blob. Everything it made is freed on unmount, the WebGL context included.
  */
 
 export interface VrmAvatarProps {
@@ -61,6 +60,8 @@ export interface VrmAvatarProps {
   /** Where the clips are: the owner's folders, and files added on their own. */
   folders: string[];
   files: string[];
+  /** The clips Watchman ships (model/bundledVoice.ts), played beside the owner's. */
+  bundledClips: string[];
   /** Advanced: a clip per pose, overriding the automatic choice; null when off. */
   customClips: Record<ClipRole, string> | null;
   state: WorkState;
@@ -82,9 +83,6 @@ const FADE = 0.5;
 const MOUTH_EASE = 0.45;
 /** A narrow field of view: little perspective, so the feet and the head show at true size. */
 const FOV = 22;
-/** The most clips loaded from the owner's folders: each is parsed and kept in memory. */
-const MAX_CLIPS = 40;
-
 async function bytesOf(path: string): Promise<ArrayBuffer> {
   const bytes = await readBinaryFile(path);
   return bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
@@ -127,10 +125,10 @@ async function loadClip(path: string, vrm: VRM): Promise<LoadedClip | null> {
   };
 }
 
-/** Every .vrma in the owner's folders and added files, once each, up to `MAX_CLIPS`. */
-async function findClips(folders: string[], files: string[]): Promise<string[]> {
+/** Every .vrma in the owner's folders and added files, once each, then the bundled ones (model/avatar.ts `withBundledClips`). */
+async function findClips(folders: string[], files: string[], bundled: string[]): Promise<string[]> {
   const found = await Promise.all(folders.map((folder) => scanAvatarFolder(folder, listDir)));
-  return [...new Set([...found.flat(), ...files].filter(isClipFile))].sort().slice(0, MAX_CLIPS);
+  return withBundledClips([...found.flat(), ...files], bundled);
 }
 
 /** Arms down, for a character with no clip to stand in (the rest pose is a T). */
@@ -177,7 +175,7 @@ type Stage = {
 /** How often the idle stages are looked at, ms. */
 const IDLE_CHECK_MS = 5000;
 
-type Live = Pick<VrmAvatarProps, "speaking" | "level" | "onError" | "folders" | "files" | "side">;
+type Live = Pick<VrmAvatarProps, "speaking" | "level" | "onError" | "folders" | "files" | "bundledClips" | "side">;
 
 function mountStage(
   canvas: HTMLCanvasElement,
@@ -404,7 +402,7 @@ function mountStage(
       bounds = restBounds(model);
       frame(camera, bounds);
 
-      const paths = await findClips(live.current.folders, live.current.files);
+      const paths = await findClips(live.current.folders, live.current.files, live.current.bundledClips);
       if (disposed) return;
       for (const [name, path] of clipsByName(paths)) if (GESTURE_CLIPS.has(name)) gestures.set(name, path);
       // Voice mode opens: it walks in onto its place, then says hello.

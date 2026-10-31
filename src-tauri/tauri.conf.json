@@ -55,7 +55,10 @@
       "icons/icon.ico"
     ],
     "resources": {
-      "macos/Assets.car": "Assets.car"
+      "macos/Assets.car": "Assets.car",
+      "resources/voice/rin.vrm": "voice/rin.vrm",
+      "resources/voice/clips/*.vrma": "voice/clips/",
+      "resources/voice/LICENSES.md": "voice/LICENSES.md"
     },
     "windows": {
       "nsis": {

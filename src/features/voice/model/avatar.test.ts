@@ -194,11 +194,13 @@ describe("the figure's size", () => {
 });
 
 describe("the saved choice", () => {
-  it("is the blob until the owner picks otherwise, and survives junk", () => {
+  it("is the bundled character until the owner picks otherwise, and survives junk", () => {
+    expect(DEFAULT_AVATAR).toMatchObject({ kind: "vroid", character: "", folders: [], files: [] });
     expect(parseAvatarPreferences(null)).toEqual(DEFAULT_AVATAR);
     expect(parseAvatarPreferences("{oops")).toEqual(DEFAULT_AVATAR);
     expect(parseAvatarPreferences('"vroid"')).toEqual(DEFAULT_AVATAR);
-    expect(parseAvatarPreferences('{"kind":"dragon"}').kind).toBe("blob");
+    expect(parseAvatarPreferences('{"kind":"dragon"}').kind).toBe("vroid");
+    expect(parseAvatarPreferences('{"kind":"blob"}').kind).toBe("blob");
   });
 
   it("keeps the character, folders and clips", () => {
