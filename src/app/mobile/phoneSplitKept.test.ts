@@ -3,7 +3,7 @@ import { act, createElement, Fragment } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("./phoneLayout", () => ({ isPhoneMode: () => true, isTabletMode: () => false }));
+vi.mock("./phoneLayout", () => ({ isPhoneMode: () => true, isTabletMode: () => false, useTabletMode: () => false }));
 const { usePhoneSplit, usePhoneListOpener } = await import("./phoneSplit");
 const { KeptOpen } = await import("../shell/KeptOpen");
 

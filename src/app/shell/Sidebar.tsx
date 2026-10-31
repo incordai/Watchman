@@ -3,7 +3,6 @@ import { useEngineSessions } from "../../features/sessions/data/engineSessions";
 import { Settings } from "../../shared/ui/icons";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { loadSidebarTabOrder, saveSidebarTabOrder } from "../../features/settings/model/appearance";
-import { isTabletMode } from "../mobile/phoneLayout";
 import type { GitFileDiffKind } from "../../platform/tauri/fs";
 import { IS_MAC, MOD } from "../../platform/tauri/platform";
 import type { OpenFileFn } from "../../features/search/model/search";
@@ -86,10 +85,10 @@ function useSidebarLayout(p: Props) {
   const compactRailVisible = (p.compactProjectRail ?? true) && showProjectRail && !railVisible;
   const sidebarVisible = p.open && !anotherPageOpen(p) && looksLikeProject(p.cwd);
   const anyVisible = railVisible || compactRailVisible || sidebarVisible;
-  // A tablet docks the session list beside the page; the project rail still
-  // slides over it (`phoneLayout.ts` isTabletMode).
-  const docked = phone && isTabletMode() && sidebarVisible && !railVisible && !compactRailVisible;
-  return { phone, railVisible, railMounted: railMounted.current, compactRailVisible, sidebarVisible, anyVisible, docked, drawer: phone && !docked };
+  // The phone app, on a tablet too, keeps the session list and the rail in a
+  // drawer that slides over the page from the menu button: the terminal gets
+  // the whole width (the owner, 2026-10-31; a tablet docked the list beside it).
+  return { phone, railVisible, railMounted: railMounted.current, compactRailVisible, sidebarVisible, anyVisible, drawer: phone };
 }
 
 /**
@@ -641,9 +640,7 @@ function SidebarComponent(p: Props) {
       ) : null}
       <div
         data-phone-drawer={layout.drawer || undefined}
-        className={`flex h-full shrink-0 ${layout.anyVisible ? "" : "hidden"} ${
-          layout.drawer ? "phone-drawer" : layout.docked ? "phone-docked" : ""
-        }`}
+        className={`flex h-full shrink-0 ${layout.anyVisible ? "" : "hidden"} ${layout.drawer ? "phone-drawer" : ""}`}
       >
         {layout.compactRailVisible ? <CompactRailSlot p={p} /> : null}
         {layout.railMounted && onSelectProject && onOpenProject ? (

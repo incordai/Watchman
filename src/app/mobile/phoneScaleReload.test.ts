@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // The owner, 2026-10-31: the phone app on an iPad was a black screen, the
@@ -8,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // page came back at 100%, docked, scaled, and crossed again. These cases load
 // the layout modules afresh on a simulated screen and watch for reloads.
 vi.mock("../../platform/web/mode", () => ({ isWebClient: () => true }));
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 /** The simulated window: its own size, the scale the viewport lays it out at, and its pointer. */
 let screen: { width: number; height: number; scale: number; touch: boolean };
@@ -156,53 +159,96 @@ describe("the UI scale never reloads the layout (the owner, 2026-10-31)", () => 
   });
 });
 
-// The owner, 2026-10-31: when the layout really has to change, the app never
-// blanks the screen and reloads by itself. It says so in a notice over the
-// page as it is, and switches only when that notice is tapped.
-describe("a real crossing asks before it switches layout (the owner, 2026-10-31)", () => {
-  it("offers the tablet layout when a tablet is turned past the tablet line, and reloads only when tapped", async () => {
-    // An iPad mini turned sideways: 744px upright is no tablet, 1133px is.
+/**
+ * A page with a list beside its detail (Chat, Inbox, Notes...), as
+ * `phoneSplit.tsx` lays it out: what its list is on screen now.
+ */
+async function pageWithList() {
+  const { usePhoneSplit } = await import("./phoneSplit");
+  let listClass = "";
+  function Page() {
+    listClass = usePhoneSplit().listClass;
+    return null;
+  }
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  act(() => root.render(createElement(Page)));
+  return { list: () => listClass, unmount: () => act(() => root.unmount()) };
+}
+
+/** The screen turned or resized, with React given the chance to re-render. */
+const turn = (next: Partial<typeof screen>) => act(() => become(next));
+
+// The owner, 2026-10-31: every orientation of a phone and a tablet gets a
+// working layout, switched in place: no reload, no blank screen, no notice
+// asking to turn the screen.
+describe("turning a phone or a tablet switches its layout in place (the owner, 2026-10-31)", () => {
+  it("docks a page's list when an iPad mini turns sideways and slides it away when it turns back", async () => {
+    // 744px upright is narrower than the tablet line, 1133px sideways is wider.
     screen = { width: 744, height: 1133, scale: 1.2, touch: true };
     expect(await load()).toMatchObject({ phone: true, tablet: false });
-    become({ width: 1133, height: 744 });
+    const page = await pageWithList();
+    expect(page.list()).toBe("hidden");
+
+    turn({ width: 1133, height: 744 });
+    expect(page.list()).toBe("phone-list-docked");
+    turn({ width: 744, height: 1133 });
+    expect(page.list()).toBe("hidden");
+
     expect(reload).not.toHaveBeenCalled();
-    expect(layoutNotice()).toBe("Your screen got wider. Tap to switch to the tablet layout.");
-
-    tapLayoutNotice();
-    expect(reload).toHaveBeenCalledTimes(1);
-  });
-
-  it("says how to make a cramped tablet layout fit, and takes the notice away when turned back", async () => {
-    screen = { width: 1133, height: 744, scale: 1.2, touch: true };
-    expect(await load()).toMatchObject({ phone: true, tablet: true });
-    become({ width: 744, height: 1133 });
-    expect(layoutNotice()).toBe(
-      "This screen is too narrow for the tablet layout. Turn your tablet sideways, or tap to switch to the phone layout.",
-    );
-    become({ width: 1133, height: 744 });
     expect(layoutNotice()).toBeNull();
-    expect(reload).not.toHaveBeenCalled();
+    page.unmount();
   });
 
-  it("asks a computer's browser window narrowed into a phone's width to widen or switch", async () => {
+  it("keeps an iPad Pro 11 the phone app both ways, with no reload and no notice", async () => {
+    screen = { width: 834, height: 1194, scale: 1.2, touch: true };
+    const { layout } = await load();
+    for (const size of [{ width: 1194, height: 834 }, { width: 834, height: 1194 }]) {
+      turn(size);
+      expect(layout.isPhoneMode()).toBe(true);
+      expect(layout.isTabletMode()).toBe(true);
+    }
+    expect(reload).not.toHaveBeenCalled();
+    expect(layoutNotice()).toBeNull();
+  });
+
+  it("keeps an iPhone the phone app both ways, its lists switching in place", async () => {
+    screen = { width: 393, height: 852, scale: 1.2, touch: true };
+    expect(await load()).toMatchObject({ phone: true, tablet: false });
+    const page = await pageWithList();
+    turn({ width: 852, height: 393 });
+    expect(page.list()).toBe("phone-list-docked");
+    turn({ width: 393, height: 852 });
+    expect(page.list()).toBe("hidden");
+    expect(reload).not.toHaveBeenCalled();
+    expect(layoutNotice()).toBeNull();
+    page.unmount();
+  });
+});
+
+// Between the phone app and the desktop layout (a computer's browser window
+// resized) the page is a different app, so that one switch is a reload; it
+// waits for a tap on a notice, and the layout on screen keeps working.
+describe("a computer's window crossing to the other app asks first (the owner, 2026-10-31)", () => {
+  it("offers the phone layout to a window narrowed into a phone's width, and reloads only when tapped", async () => {
     screen = { width: 1440, height: 900, scale: 1, touch: false };
     expect(await load()).toMatchObject({ phone: false, tablet: false });
     become({ width: 1200 });
     expect(layoutNotice()).toBeNull();
     become({ width: 700 });
     expect(reload).not.toHaveBeenCalled();
-    expect(layoutNotice()).toBe(
-      "This window is too narrow for the desktop layout. Make the window wider, or tap to switch to the phone layout.",
-    );
+    expect(layoutNotice()).toBe("Your window got narrower. Tap to switch to the phone layout.");
     tapLayoutNotice();
     expect(reload).toHaveBeenCalledTimes(1);
   });
 
-  it("offers the desktop layout to a phone-sized window made wide", async () => {
+  it("offers the desktop layout to a phone-sized window made wide, and takes it away when narrowed again", async () => {
     screen = { width: 700, height: 900, scale: 1, touch: false };
     expect(await load()).toMatchObject({ phone: true, tablet: false });
     become({ width: 1440 });
     expect(layoutNotice()).toBe("Your window got wider. Tap to switch to the desktop layout.");
+    become({ width: 700 });
+    expect(layoutNotice()).toBeNull();
     expect(reload).not.toHaveBeenCalled();
   });
 });

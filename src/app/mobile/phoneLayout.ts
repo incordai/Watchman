@@ -3,6 +3,7 @@
 // (`PhoneFooter.tsx`). Decided once per page load (`isPhoneMode`); the
 // desktop window never asks, it is always the desktop layout.
 
+import { useSyncExternalStore } from "react";
 import { isWebClient } from "../../platform/web/mode";
 import { hidePageNotice, showPageNotice } from "../../platform/web/pageNotice";
 
@@ -95,8 +96,8 @@ let phoneMode: boolean | null = null;
 
 /**
  * Phone mode for this page load: a browser on the bridge with a phone-sized
- * screen or a hand-picked phone layout. Fixed until the page reloads
- * (`followLayoutChanges`), so components read it like a constant. Read by
+ * screen or a hand-picked phone layout. Fixed until the page reloads (a tap on
+ * `followLayoutChanges`' notice), so components read it like a constant. Read by
  * `main.tsx`, `App.tsx`, `Sidebar.tsx`, `PaneTree.tsx` and `WindowControls.tsx`.
  */
 export function isPhoneMode(): boolean {
@@ -105,62 +106,61 @@ export function isPhoneMode(): boolean {
 }
 
 /**
- * The phone app on a tablet: its lists (the session sidebar, a page's list)
- * stay docked beside the page instead of sliding over it. Fixed for the page
- * load like `isPhoneMode`, reloaded with it (`followLayoutChanges`). Read by
- * `phoneSplit.tsx`, `Sidebar.tsx` and `App.tsx`.
+ * The phone app on a screen wide enough for a page's list to stay docked
+ * beside its detail (`phoneSplit.tsx`) instead of sliding over it. Read as the
+ * screen is NOW: turning a tablet or a phone re-renders in place
+ * (`useTabletMode`), with no reload (the owner, 2026-10-31: every orientation
+ * gets a working layout, switched smoothly). The workspace's session list is
+ * the phone's drawer on a tablet too (`Sidebar.tsx`), so the terminal keeps
+ * the whole width.
  */
 export function isTabletMode(): boolean {
-  tabletMode ??= isPhoneMode() && typeof window.matchMedia === "function" && screenMatches(TABLET_QUERY);
-  return tabletMode;
+  return isPhoneMode() && typeof window.matchMedia === "function" && screenMatches(TABLET_QUERY);
 }
 
-let tabletMode: boolean | null = null;
+function onResize(listener: () => void) {
+  window.addEventListener("resize", listener);
+  return () => window.removeEventListener("resize", listener);
+}
 
-/** A page's layout: the phone app or the desktop one, and in the phone app whether its lists dock (a tablet). */
-export type LoadedLayout = { phone: boolean; tablet: boolean };
-
-/** The layout the window's own size would load now (`screenMatches`). */
-function layoutNow(): LoadedLayout {
-  const phone = screenMatches(PHONE_QUERY);
-  return { phone, tablet: phone && screenMatches(TABLET_QUERY) };
+/** `isTabletMode`, re-rendering the component when the screen turns or resizes past the line. */
+export function useTabletMode(): boolean {
+  return useSyncExternalStore(onResize, isTabletMode, () => false);
 }
 
 /**
- * What the owner is told when the screen no longer fits the layout the page
- * loaded with, or null while it still does. A layout that has become too
- * cramped says how to make it fit again as well as offering the other one.
+ * What the owner is told when the window crosses the line between the phone
+ * app and the desktop layout, or null while it has not. Only that line asks:
+ * the phone app's own lines (a tablet's docked lists) switch in place. A touch
+ * screen is the phone app up to an iPad Pro held sideways, so this is a
+ * computer's browser window resized, or a hand-held screen past that.
  */
-export function layoutChangeMessage(loaded: LoadedLayout, now: LoadedLayout, touch: boolean): string | null {
-  if (now.phone === loaded.phone && now.tablet === loaded.tablet) return null;
-  if (!loaded.phone) {
-    return "This window is too narrow for the desktop layout. Make the window wider, or tap to switch to the phone layout.";
-  }
-  if (!now.phone) return "Your window got wider. Tap to switch to the desktop layout.";
-  if (now.tablet) return "Your screen got wider. Tap to switch to the tablet layout.";
-  return touch
-    ? "This screen is too narrow for the tablet layout. Turn your tablet sideways, or tap to switch to the phone layout."
-    : "This window is too narrow for the tablet layout. Make the window wider, or tap to switch to the phone layout.";
+export function layoutChangeMessage(loadedPhone: boolean, nowPhone: boolean, touch: boolean): string | null {
+  if (nowPhone === loadedPhone) return null;
+  const what = touch ? "screen" : "window";
+  return nowPhone
+    ? `Your ${what} got narrower. Tap to switch to the phone layout.`
+    : `Your ${what} got wider. Tap to switch to the desktop layout.`;
 }
 
 /**
- * When the screen crosses a line (a tablet turned, a split screen or a
- * browser window resized), says so in a notice over the page as it is and
- * switches layout only when that notice is tapped (`platform/web/pageNotice.ts`);
- * crossing back takes the notice away. The owner, 2026-10-31: the app must
- * never blank the screen and reload by itself. It waits for the tap and never
- * switches on a timer: a reload the owner did not ask for is what blanked the
- * screen, and the notice stays out of the way meanwhile. A hand-picked layout
- * stays put. Judged on the window's own size (`screenMatches`), so the UI
- * scale rewriting the viewport never counts as a crossing. Called once by
- * `main.tsx` for the web client.
+ * When the window crosses the line between the phone app and the desktop
+ * layout, says so in a notice over the page as it is and switches only when
+ * that notice is tapped (`platform/web/pageNotice.ts`); crossing back takes
+ * the notice away. The two are different apps on the page (the phone mode is
+ * read as a constant throughout, and sets the page's viewport), so that one
+ * switch is a reload, and the layout on screen keeps working until it is
+ * tapped. The owner, 2026-10-31: the app must never blank the screen and
+ * reload by itself, so nothing switches on a timer. A hand-picked layout stays
+ * put. Judged on the window's own size (`screenMatches`), so the UI scale
+ * rewriting the viewport never counts as a crossing. Called once by `main.tsx`
+ * for the web client.
  */
 export function followLayoutChanges(phone: boolean) {
   if (chosenLayout() || typeof window.matchMedia !== "function") return;
-  const loaded: LoadedLayout = { phone, tablet: phone && isTabletMode() };
   window.addEventListener("resize", () => {
     const touch = window.matchMedia("(pointer: coarse)").matches;
-    const message = chosenLayout() ? null : layoutChangeMessage(loaded, layoutNow(), touch);
+    const message = chosenLayout() ? null : layoutChangeMessage(phone, screenMatches(PHONE_QUERY), touch);
     if (message) showPageNotice("layout", message);
     else hidePageNotice("layout");
   });

@@ -1,5 +1,5 @@
 import { useCallback, type Dispatch, type SetStateAction } from "react";
-import { isPhoneMode, isTabletMode } from "../mobile/phoneLayout";
+import { isPhoneMode } from "../mobile/phoneLayout";
 import type { SpaceSelection } from "../../features/spaces/model/spaces";
 import type { useSessionOpening } from "./useSessionOpening";
 import type { useTabNavigation } from "./useTabNavigation";
@@ -74,8 +74,7 @@ export function useRailHistory(input: RailHistoryInput) {
 
   const closePhoneDrawers = useCallback(() => {
     setProjectRailOpen(false);
-    // A tablet keeps the session list docked beside the workspace (`isTabletMode`).
-    if (!isTabletMode()) setSessionSidebarOpen(false);
+    setSessionSidebarOpen(false);
   }, []);
 
   const onOpenArchivedSession = useCallback(

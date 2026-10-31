@@ -1,6 +1,6 @@
 import { useContext, useEffect, useState, useSyncExternalStore } from "react";
 import { PageShownContext } from "../shell/KeptOpen";
-import { isPhoneMode, isTabletMode } from "./phoneLayout";
+import { isPhoneMode, useTabletMode } from "./phoneLayout";
 
 /**
  * A desktop page with a list beside its detail (Inbox, Notes, Automations,
@@ -16,7 +16,9 @@ import { isPhoneMode, isTabletMode } from "./phoneLayout";
  */
 export function usePhoneSplit(startOpen = false) {
   // A tablet keeps the list docked beside the detail: nothing slides or hides.
-  const phone = isPhoneMode() && !isTabletMode();
+  // Read live, so turning the screen past the line docks or slides it in place.
+  const tablet = useTabletMode();
+  const phone = isPhoneMode() && !tablet;
   const [open, setOpen] = useState(startOpen);
   const showDetail = () => setOpen(false);
 
@@ -38,7 +40,7 @@ export function usePhoneSplit(startOpen = false) {
     /** The list sits beside the detail (desktop, tablet), not in a phone's drawer. */
     beside: !phone,
     /** For the list pane: a slide-in drawer on a phone, out of sight until opened; docked on a tablet. */
-    listClass: phone ? (open ? "phone-list-drawer" : "hidden") : isTabletMode() ? "phone-list-docked" : "",
+    listClass: phone ? (open ? "phone-list-drawer" : "hidden") : tablet ? "phone-list-docked" : "",
     /** The tap-outside-to-close layer behind the open list. */
     scrim:
       phone && open ? (
