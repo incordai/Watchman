@@ -275,6 +275,7 @@ import {
 
 import { SkillsPage } from "../../skills/ui/SkillsPage";
 import { PluginLibrary } from "../../plugins/ui/PluginLibrary";
+import { PluginSignIn } from "../../plugins/ui/PluginSignIn";
 import { McpSources } from "../../plugins/ui/McpSources";
 import { WorktreesPage } from "../../source-control/ui/WorktreesPage";
 import {
@@ -480,6 +481,7 @@ export function SettingsView({
               {section === "plugins" ? (
                 <>
                   <PluginLibrary />
+                  <PluginSignIn />
                   <McpSources />
                 </>
               ) : null}
