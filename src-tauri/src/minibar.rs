@@ -14,6 +14,8 @@ use tauri::{
     WebviewWindowBuilder,
 };
 
+use crate::screen_fit::{Rect, Screen};
+
 pub(crate) const LABEL: &str = "minibar";
 /// The bar's size in logical px: the page's 322x44 pill (MiniBar.tsx) and its
 /// 4px padding all round.
@@ -25,25 +27,49 @@ const BOTTOM_GAP: f64 = 24.0;
 /// The workspace windows hidden for the bar, brought back by `minibar_restore`.
 static HIDDEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-/// Where the bar opens: bottom centre of `area` (a monitor's work area,
-/// physical px), unless the owner moved it before (`saved`: the bar's
-/// bottom-centre point, physical px, which stays put as the bar grows for its
-/// popups).
-fn bar_position(
-    area_pos: (i32, i32),
-    area_size: (u32, u32),
-    scale: f64,
-    saved: Option<(i32, i32)>,
-) -> (i32, i32) {
-    let width = (WIDTH * scale).round() as i32;
-    let height = (HEIGHT * scale).round() as i32;
+/// Where the bar opens (physical px): where the owner moved it before
+/// (`saved`: the bar's bottom-centre point, which stays put as the bar grows
+/// for its popups), when that point is on one of the `screens` there now; else
+/// bottom centre of `home` (the work area of the monitor the minimized window
+/// was on). Sized in the scale of the screen it opens on, and kept whole
+/// inside that screen's work area.
+///
+/// A point left on a monitor that has since been unplugged opened the bar off
+/// every screen, out of reach, before; it now opens at its default place. The
+/// same rule as `screen_fit` (upstream MonoCode ba8c58ee: never restore a
+/// place that is not on a screen any more).
+fn bar_position(home: Option<Screen>, screens: &[Screen], saved: Option<(i32, i32)>) -> (i32, i32) {
+    let size = |scale: f64| {
+        (
+            (WIDTH * scale).round() as i32,
+            (HEIGHT * scale).round() as i32,
+        )
+    };
+    let inside = |area: &Rect, (x, y): (i32, i32), (w, h): (i32, i32)| {
+        let right = (area.x + area.width as i32 - w).max(area.x);
+        let lowest = (area.y + area.height as i32 - h).max(area.y);
+        (x.clamp(area.x, right), y.clamp(area.y, lowest))
+    };
     if let Some((anchor_x, anchor_y)) = saved {
-        return (anchor_x - width / 2, anchor_y - height);
+        let on = screens.iter().find(|s| {
+            let a = s.area;
+            (a.x..a.x + a.width as i32).contains(&anchor_x)
+                && (a.y..=a.y + a.height as i32).contains(&anchor_y)
+        });
+        if let Some(screen) = on {
+            let (w, h) = size(screen.scale);
+            return inside(&screen.area, (anchor_x - w / 2, anchor_y - h), (w, h));
+        }
     }
-    let gap = (BOTTOM_GAP * scale).round() as i32;
-    let x = area_pos.0 + (area_size.0 as i32 - width) / 2;
-    let y = area_pos.1 + area_size.1 as i32 - height - gap;
-    (x, y)
+    let Some(home) = home.or_else(|| screens.first().copied()) else {
+        return saved.unwrap_or((0, 0));
+    };
+    let (w, h) = size(home.scale);
+    let gap = (BOTTOM_GAP * home.scale).round() as i32;
+    let area = home.area;
+    let x = area.x + (area.width as i32 - w) / 2;
+    let y = area.y + area.height as i32 - h - gap;
+    inside(&area, (x, y), (w, h))
 }
 
 /// The bar's new bounds (physical px: x, y, width, height) for content of
@@ -105,19 +131,20 @@ pub async fn minibar_show(
     if let Some(bar) = app.get_webview_window(LABEL) {
         return bar.show().map_err(|e| e.to_string());
     }
-    let saved = x.zip(y);
-    let position = match &monitor {
-        Some(m) => {
-            let area = m.work_area();
-            bar_position(
-                (area.position.x, area.position.y),
-                (area.size.width, area.size.height),
-                m.scale_factor(),
-                saved,
-            )
+    let home = monitor.as_ref().map(|m| {
+        let area = m.work_area();
+        Screen {
+            area: Rect {
+                x: area.position.x,
+                y: area.position.y,
+                width: area.size.width,
+                height: area.size.height,
+            },
+            scale: m.scale_factor(),
         }
-        None => saved.unwrap_or((0, 0)),
-    };
+    });
+    let (screens, _) = crate::screen_fit::screens(&window);
+    let position = bar_position(home, &screens, x.zip(y));
     let bar = WebviewWindowBuilder::new(&app, LABEL, WebviewUrl::App("minibar.html".into()))
         .title("Watchman")
         .inner_size(WIDTH, HEIGHT)
@@ -204,15 +231,30 @@ pub async fn minibar_fit(window: WebviewWindow, width: f64, height: f64) -> Resu
 mod tests {
     use super::*;
 
+    fn screen(x: i32, y: i32, width: u32, height: u32, scale: f64) -> Screen {
+        Screen {
+            area: Rect {
+                x,
+                y,
+                width,
+                height,
+            },
+            scale,
+        }
+    }
+
     #[test]
     fn opens_bottom_centre_of_the_work_area() {
         // A 1920x1040 work area (taskbar below) at 100% scale.
-        assert_eq!(bar_position((0, 0), (1920, 1040), 1.0, None), (795, 964));
+        let laptop = screen(0, 0, 1920, 1040, 1.0);
+        assert_eq!(bar_position(Some(laptop), &[laptop], None), (795, 964));
         // At 150% the bar and its gap scale with the screen.
-        assert_eq!(bar_position((0, 0), (2880, 1560), 1.5, None), (1192, 1446));
-        // A second monitor to the right.
+        let hidpi = screen(0, 0, 2880, 1560, 1.5);
+        assert_eq!(bar_position(Some(hidpi), &[hidpi], None), (1192, 1446));
+        // A second monitor to the right, where the window was minimized.
+        let second = screen(1920, 0, 1920, 1040, 1.0);
         assert_eq!(
-            bar_position((1920, 0), (1920, 1040), 1.0, None),
+            bar_position(Some(second), &[laptop, second], None),
             (2715, 964)
         );
     }
@@ -220,13 +262,61 @@ mod tests {
     #[test]
     fn reopens_where_the_owner_left_it() {
         // The saved point is the bar's bottom centre.
+        let laptop = screen(0, 0, 1920, 1040, 1.0);
         assert_eq!(
-            bar_position((0, 0), (1920, 1040), 1.0, Some((400, 900))),
+            bar_position(Some(laptop), &[laptop], Some((400, 900))),
             (235, 848)
         );
+        let hidpi = screen(0, 0, 2880, 1560, 1.5);
         assert_eq!(
-            bar_position((0, 0), (2880, 1560), 1.5, Some((600, 1350))),
+            bar_position(Some(hidpi), &[hidpi], Some((600, 1350))),
             (353, 1272)
+        );
+    }
+
+    #[test]
+    fn reopens_on_the_other_monitor_in_that_monitors_scale() {
+        // Left on a 150% monitor right of a 100% laptop; the window is
+        // minimized from the laptop. The bar goes back to the other monitor,
+        // sized 495x78 for its scale, not 330x52 for the laptop's.
+        let laptop = screen(0, 0, 1920, 1040, 1.0);
+        let wide = screen(1920, 0, 3840, 2100, 1.5);
+        assert_eq!(
+            bar_position(Some(laptop), &[laptop, wide], Some((3000, 2000))),
+            (2753, 1922)
+        );
+    }
+
+    #[test]
+    fn a_place_on_a_monitor_that_is_gone_opens_at_the_default() {
+        // Left on a monitor right of the laptop, now unplugged: bottom centre
+        // of the laptop, not off every screen.
+        let laptop = screen(0, 0, 1920, 1040, 1.0);
+        assert_eq!(
+            bar_position(Some(laptop), &[laptop], Some((2715, 1016))),
+            (795, 964)
+        );
+        // Or above / left of it (negative coordinates).
+        assert_eq!(
+            bar_position(Some(laptop), &[laptop], Some((-800, -200))),
+            (795, 964)
+        );
+        // No monitor known for the window: the first screen there.
+        assert_eq!(bar_position(None, &[laptop], Some((9000, 500))), (795, 964));
+    }
+
+    #[test]
+    fn a_place_at_a_screen_edge_keeps_the_whole_bar_on_it() {
+        // Its bottom centre on the left edge: the bar would hang half off.
+        let laptop = screen(0, 0, 1920, 1040, 1.0);
+        assert_eq!(
+            bar_position(Some(laptop), &[laptop], Some((0, 1040))),
+            (0, 988)
+        );
+        // Near the top: not above the work area.
+        assert_eq!(
+            bar_position(Some(laptop), &[laptop], Some((1900, 10))),
+            (1590, 0)
         );
     }
 

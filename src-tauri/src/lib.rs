@@ -318,6 +318,11 @@ pub fn run() {
                 .with_denylist(&[
                     window::QUICK_COMPOSER_LABEL,
                     window::QUICK_COMPOSER_GIT_LABEL,
+                    // The bar places itself (minibar.rs `bar_position`, from
+                    // where the owner left it). Restored by window-state, it
+                    // was shown and focused at its last place, perhaps on a
+                    // monitor since unplugged, before being moved.
+                    minibar::LABEL,
                 ])
                 .build(),
         )
