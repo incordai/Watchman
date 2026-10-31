@@ -18,6 +18,8 @@ import {
   type ClipRole,
 } from "../model/avatar";
 import { BUNDLED_CHARACTER_LABEL, useBundledVoice } from "../model/bundledVoice";
+import { creditFor, downloadedCharacters } from "../model/characterDownloads";
+import { useOfferedCharacters, VoiceCharacterDownloads } from "./VoiceCharacterDownloads";
 
 const NO_CLIPS: string[] = [];
 import { useAvatarPreferences, useAvatarSize, vroidSupported } from "./avatar/VoiceAvatar";
@@ -64,8 +66,9 @@ function options(files: AvatarFile[], chosen: string, none: string) {
 
 /**
  * Settings › Voice › Voice avatar: a VRoid character, the one Watchman ships
- * (model/bundledVoice.ts) or one from the owner's own files (model/avatar.ts),
- * whose animations play on their own; or the blob.
+ * (model/bundledVoice.ts), one downloaded here (VoiceCharacterDownloads.tsx)
+ * or one from the owner's own files (model/avatar.ts), whose animations play
+ * on their own; or the blob.
  * A clip per pose is an advanced choice, behind a closed disclosure and off
  * by default. `Row` is VoicePage.tsx's setting row.
  */
@@ -74,6 +77,9 @@ export function VoiceAvatarSetting({ Row }: { Row: Row }) {
   const size = useAvatarSize();
   const bundled = useBundledVoice();
   const found = useAvatarFiles(prefs.folders, prefs.files, bundled?.clips ?? NO_CLIPS);
+  const offered = useOfferedCharacters();
+  const characters = [...downloadedCharacters(offered.characters), ...found.characters];
+  const credit = creditFor(offered.characters, prefs.character);
   const supported = vroidSupported();
   const vroid = prefs.kind === "vroid" && supported;
   /** The per-pose clips sit behind this, closed until opened. */
@@ -169,17 +175,20 @@ export function VoiceAvatarSetting({ Row }: { Row: Row }) {
           </Row>
           <Row
             label="Character"
-            description="Which character stands in voice mode: the one built in, or one of yours."
+            description={`Which character stands in voice mode: the one built in, one downloaded below, or one of yours.${
+              credit ? ` Credit: ${credit}` : ""
+            }`}
           >
             <SearchableSelect
               variant="pill"
               align="end"
               label="Character"
               value={prefs.character}
-              options={options(found.characters, prefs.character, BUNDLED_CHARACTER_LABEL)}
+              options={options(characters, prefs.character, BUNDLED_CHARACTER_LABEL)}
               onChange={(value) => updateAvatarPreferences((p) => ({ ...p, character: value }))}
             />
           </Row>
+          <VoiceCharacterDownloads Row={Row} chosen={prefs.character} store={offered} />
           <Row
             label="Advanced"
             description="Animations play on their own from every clip found above. Here you can choose a clip for each pose instead."

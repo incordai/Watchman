@@ -15,7 +15,8 @@ import { isClipFile } from "./avatar";
  *
  * Read by model/avatar.ts `voiceSources` (through ui/avatar/VoiceAvatar.tsx
  * `useVroidCharacter`) and by ui/VoiceAvatarSetting.tsx, which offer them
- * beside the owner's own folders and files.
+ * beside the owner's own folders and files and the characters downloaded in
+ * Settings › Voice (model/characterDownloads.ts).
  */
 
 /** Where the bundled character and clips are, under the app's resources. */

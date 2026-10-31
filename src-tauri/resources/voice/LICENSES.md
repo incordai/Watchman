@@ -19,3 +19,10 @@ bored, bow, bragging, cheer_jump, clap, dance_groove, dancing, exiting_hello,
 finger_shot, idle_relaxed, nod_yes, posing, shake_no, shrug, thinking,
 thinking_left_hand, victory, waiting, walk_in_from_left, walk_in_from_right,
 wave_hello, wave_hello_left_hand.
+
+## Characters offered as downloads
+
+Not shipped in the installer: Settings › Voice downloads each on request,
+checked against `src-tauri/voice-characters.json`, which lists its name,
+author, licence URL and the credit its licence asks for (hana's: 「知らん女2024」
+by 奈落ゆい).

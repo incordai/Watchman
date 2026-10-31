@@ -41,7 +41,9 @@ mod notifications;
 mod oauth_loopback;
 mod claude_plugins;
 mod mcp_sources;
+mod downloads;
 mod pets;
+mod voice_characters;
 mod open_files;
 mod orch_runs;
 mod pasteboard;
@@ -442,6 +444,9 @@ pub fn run() {
             pets::pet_install,
             pets::pets_installed,
             pets::pet_remove,
+            voice_characters::voice_characters,
+            voice_characters::voice_character_install,
+            voice_characters::voice_character_remove,
             reminders::reminder_list,
             reminders::reminder_set,
             reminders::reminder_clear,

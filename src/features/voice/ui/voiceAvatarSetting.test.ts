@@ -21,6 +21,43 @@ vi.mock("../../../platform/tauri/fs", () => ({
 }));
 vi.mock("@tauri-apps/api/path", () => ({ resolveResource: (name: string) => Promise.resolve(`/app/resources/${name}`) }));
 
+/** The Rust side of the downloads (voice_characters.rs), as the window sees it. */
+const rust = vi.hoisted(() => ({
+  calls: [] as Array<{ cmd: string; args?: unknown }>,
+  installed: new Set<string>(),
+  /** What a download answers: by default it fails as a corrupted file does (`refuse`). */
+  install: (_id: string): Promise<string> => Promise.reject(new Error("unset")),
+  notices: [] as Array<{ key: string; title: string; detail: string }>,
+}));
+/** voice_characters.rs's answer to a file whose hash doesn't match the list. */
+const refuse = (id: string): Promise<string> =>
+  Promise.reject(`${id.charAt(0).toUpperCase()}${id.slice(1)}'s download does not match Watchman's list's hash; the file was deleted`);
+vi.mock("@tauri-apps/api/core", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const list = JSON.parse(readFileSync(join(process.cwd(), "src-tauri", "voice-characters.json"), "utf8")) as {
+    characters: Array<{ id: string; file: string }>;
+  };
+  return {
+    invoke: (cmd: string, args?: { id: string }) => {
+      rust.calls.push({ cmd, args });
+      if (cmd === "voice_characters") {
+        return Promise.resolve({
+          characters: list.characters.map((c) => ({ ...c, path: rust.installed.has(c.id) ? `/data/voice-characters/${c.file}` : null })),
+          problems: [],
+        });
+      }
+      if (cmd === "voice_character_install") return rust.install(args!.id);
+      return Promise.reject(new Error(`unexpected ${cmd}`));
+    },
+  };
+});
+vi.mock("../../notifications/model/errorNotices", () => ({
+  reportError: (key: string, title: string, detail: string) => rust.notices.push({ key, title, detail }),
+  clearError: () => undefined,
+  reasonText: (reason: unknown) => String(reason),
+}));
+
 /** VoicePage.tsx's row, cut down: its label and its control. */
 function Row({ label, children }: { label: string; description: string; children?: ReactNode }) {
   return createElement("div", { "data-row": label }, children);
@@ -32,6 +69,10 @@ let root: Root;
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   localStorage.clear();
+  rust.calls.length = 0;
+  rust.notices.length = 0;
+  rust.installed.clear();
+  rust.install = refuse;
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -64,7 +105,7 @@ describe("Settings › Voice › Voice mode", () => {
 
   it("with nothing saved, the built-in character is the one chosen", async () => {
     await show(DEFAULT_AVATAR);
-    expect(rows()).toEqual(["Voice avatar", "Size", "Your files", "Character", "Advanced"]);
+    expect(rows()).toEqual(["Voice avatar", "Size", "Your files", "Character", "More characters", "Advanced"]);
     expect(host.querySelector('[data-row="Voice avatar"] button')!.getAttribute("aria-label")).toBe("Voice avatar: VRoid character");
     expect(host.querySelector('[data-row="Character"] button')!.getAttribute("aria-label")).toBe("Character: Rin (built in)");
   });
@@ -80,8 +121,49 @@ describe("Settings › Voice › Voice mode", () => {
 
   it("asks only for the character and the files: no clip per pose", async () => {
     await show(vroid);
-    expect(rows()).toEqual(["Voice avatar", "Size", "Your files", "Character", "Advanced"]);
+    expect(rows()).toEqual(["Voice avatar", "Size", "Your files", "Character", "More characters", "Advanced"]);
     expect(advanced().getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("offers the seven characters to download, each with its author and licence, and hana with its credit", async () => {
+    await show(DEFAULT_AVATAR);
+    const offered = [...host.querySelectorAll("[data-character]")];
+    expect(offered.map((li) => li.getAttribute("data-character"))).toEqual(["anubis", "aoi", "hana", "himari", "mei", "sora-red", "yui"]);
+    const hana = host.querySelector('[data-character="hana"]')!;
+    expect(hana.textContent).toContain("“知らん女2024” by 奈落ゆい");
+    expect(hana.textContent).toContain("credit required");
+    expect(hana.querySelector("[data-credit]")!.textContent).toBe("Credit: 「知らん女2024」 by 奈落ゆい (VRoid Hub)");
+    expect(host.querySelectorAll("[data-credit]")).toHaveLength(1);
+    expect(host.querySelector('[data-character="aoi"]')!.textContent).toContain("“School Uniform Girls - Summer” by なおしま（7a04m）");
+    for (const li of offered) expect(li.textContent).toContain("Licence");
+  });
+
+  it("a download that doesn't match is reported, and nothing is chosen", async () => {
+    await show(DEFAULT_AVATAR);
+    const button = host.querySelector<HTMLButtonElement>('[data-character="aoi"] > button')!;
+    expect(button.textContent).toBe("Download · 14.9 MB");
+    await act(async () => button.click());
+    await act(async () => await new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(rust.calls.filter((c) => c.cmd === "voice_character_install")).toEqual([{ cmd: "voice_character_install", args: { id: "aoi" } }]);
+    expect(rust.notices).toEqual([
+      expect.objectContaining({ title: "Couldn't download Aoi", detail: expect.stringContaining("does not match") }),
+    ]);
+    expect(rust.notices[0]!.detail).toContain("deleted");
+    expect(JSON.parse(localStorage.getItem("watchman.voice.avatar")!).character).toBe("");
+  });
+
+  it("a download that matches is chosen, and offered among the characters", async () => {
+    rust.install = (id) => {
+      rust.installed.add(id);
+      return Promise.resolve(`/data/voice-characters/${id}.vrm`);
+    };
+    await show(DEFAULT_AVATAR);
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-character="hana"] > button')!.click());
+    await act(async () => await new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(rust.notices).toEqual([]);
+    expect(JSON.parse(localStorage.getItem("watchman.voice.avatar")!).character).toBe("/data/voice-characters/hana.vrm");
+    expect(host.querySelector('[data-row="Character"] button')!.getAttribute("aria-label")).toBe("Character: Hana");
+    expect(host.querySelector('[data-character="hana"]')!.textContent).toContain("In use");
   });
 
   it("keeps a setting saved with a clip per pose to the character and files too", async () => {
