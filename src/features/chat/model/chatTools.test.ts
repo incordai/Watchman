@@ -12,7 +12,10 @@ import {
   replySimilarity,
   TURN_TOKENS,
 } from "./chatPrompt";
-import { chatToolPlan } from "./chatTools";
+import { chatNewsTools, chatToolPlan } from "./chatTools";
+import { interestHeadlines, type McpSource, type NewsItem } from "../../plugins/model/mcpSources";
+import type { HarnessId } from "../../sessions/model/session";
+import { textSettings } from "../../../integrations/harness/providers/claude/claudeText";
 
 describe("what the chat prompt tells the agent it can do", () => {
   const base = { history: [], message: "What films open today?", memory: [] };
@@ -239,6 +242,105 @@ describe("what Incord Mini, the small local model, is sent", () => {
       // Too long still: sent as it is, for the engine's own "too long" answer.
       expect(estimatedTokens(turns)).toBeGreaterThan(1024);
     });
+
+    // The reviewer, 2026-10-31: three full news briefs, three memory lines and
+    // the profile came to about 1,200 tokens on their own, so every exchange
+    // was dropped and the engine still refused the chat.
+    describe("with a full system turn", () => {
+      const part = (label: string) => `${label} `.padEnd(200, label[0]);
+      const brief = (n: number): NewsItem => ({
+        title: `Headline ${n} about artificial intelligence and the companies building it this week`,
+        url: `https://trendkia.com/en/x/${n}`,
+        category: "technology",
+        topic: "AI",
+        summary: part("summary"),
+        why: part("why"),
+        forYou: part("for-you"),
+        question: part("question"),
+        answer: part("answer"),
+      });
+      const news = interestHeadlines({ at: 0, topics: ["AI"], items: [1, 2, 3].map(brief) });
+      const memory = ["rust", "movies", "travel"].map((m) => `${m} `.padEnd(240, m[0]));
+      const chat = Array.from({ length: 6 }, (_, i) => turn(i, 100));
+      const fit = (maxPromptTokens?: number, message = "and next?") =>
+        plainChatTurns(chat, message, { owner: ravi, memory, news, maxPromptTokens });
+      const held = (system: string) => ({
+        news: (system.match(/^- Headline/gm) ?? []).length,
+        briefs: (system.match(/^ {2}Summary:/gm) ?? []).length,
+        memory: (system.match(/^- (rust|movies|travel) /gm) ?? []).length,
+        about: system.includes("About Ravi:"),
+        name: system.includes("The user is Ravi"),
+      });
+
+      it("fits 1,024 tokens, keeping the newest exchange and the new message", () => {
+        // Unfitted, the system turn alone is over the processor's limit.
+        expect(estimatedTokens([fit()[0]!])).toBeGreaterThan(1024);
+        const turns = fit(1024);
+        expect(estimatedTokens(turns)).toBeLessThanOrEqual(1024);
+        expect(turns.at(-1)).toEqual({ role: "user", content: "and next?" });
+        expect(turns[0]!.content).toContain("You are Incord Mini");
+        expect(turns.at(-2)!.content).toMatch(/^turn 5 /);
+      });
+
+      it("gives up old exchanges, then news items, then their briefs, then memory lines, the profile last", () => {
+        expect(held(fit()[0]!.content)).toEqual({ news: 3, briefs: 3, memory: 3, about: true, name: true });
+        // The shortest system turn (identity and date) and the newest exchange.
+        const bare = plainChatTurns(chat, "and next?");
+        const newest = bare.slice(-3, -1);
+        let last = { turns: Infinity, held: held(fit()[0]!.content) };
+        for (let limit = 2_000; limit >= 100; limit -= 10) {
+          const turns = fit(limit);
+          const now = held(turns[0]!.content);
+          expect(estimatedTokens(turns)).toBeLessThanOrEqual(limit);
+          expect(turns.at(-1)).toEqual({ role: "user", content: "and next?" });
+          // Old exchanges go first: the system turn is whole while more than the newest one stays.
+          if (turns.length > 4) expect(now).toEqual({ news: 3, briefs: 3, memory: 3, about: true, name: true });
+          if (now.briefs < now.news) expect(now.news).toBe(1);
+          if (now.memory < 3) expect(now.news).toBe(0);
+          if (!now.about) expect(now.memory).toBe(0);
+          if (!now.name) expect(now.about).toBe(false);
+          // The newest exchange goes only when even the shortest system turn leaves it no room.
+          if (turns.length === 2) {
+            expect(estimatedTokens([bare[0]!, ...newest, turns[1]!])).toBeGreaterThan(limit);
+          }
+          // With the same exchanges kept, never more than at a larger limit.
+          if (turns.length === last.turns) {
+            expect(now.news).toBeLessThanOrEqual(last.held.news);
+            expect(now.memory).toBeLessThanOrEqual(last.held.memory);
+          }
+          last = { turns: turns.length, held: now };
+        }
+        // The sweep reached every stage.
+        expect(last.turns).toBe(2);
+      });
+
+      it("always ends, at any limit and any message", () => {
+        for (const limit of [1, 10, 50, 120, 400, 1024, 4096]) {
+          for (const message of ["hi", "z".repeat(10_000), "नमस्ते ".repeat(500)]) {
+            const turns = fit(limit, message);
+            expect(turns[0]!.role).toBe("system");
+            expect(turns.at(-1)!.content).toBe(message.trim());
+          }
+        }
+      });
+    });
+
+    // Measured on the engine's Incord Mini, 2026-10-31: its prompt_tokens for
+    // each text, less the 33 of an empty request.
+    it("counts other scripts at more tokens a character, never under what the model reads", () => {
+      const measured: [string, number][] = [
+        ["The quick brown fox jumps over the lazy dog. ".repeat(10), 100],
+        ["मुझे रस्ट प्रोग्रामिंग भाषा के बारे में जानना है और यह कैसे काम करती है। ".repeat(5), 270],
+        ["நான் ரஸ்ட் நிரலாக்க மொழியைப் பற்றி அறிய விரும்புகிறேன். ".repeat(5), 479],
+        ["我想了解Rust编程语言以及它是如何工作的。".repeat(5), 50],
+        ["😀🎉🚀👍🏽".repeat(10), 119],
+      ];
+      for (const [text, tokens] of measured) {
+        expect(estimatedTokens([{ role: "user", content: text }]) - TURN_TOKENS).toBeGreaterThanOrEqual(tokens);
+      }
+      const devanagari = "मुझे रस्ट के बारे में बताओ ".repeat(20);
+      expect(estimatedTokens([{ role: "user", content: devanagari }])).toBeGreaterThanOrEqual(devanagari.length / 2);
+    });
   });
 });
 
@@ -280,6 +382,37 @@ describe("who looks things up for a chat reply", () => {
     expect(chatToolPlan({ agentTools: false, research: false, readerInstalled: true, toolless: true }).webTool).toBe(
       false,
     );
+  });
+
+  // The reviewer, 2026-10-31: Codex and Gemini were told to call
+  // search_articles, which only Claude's chat process is given.
+  describe("the news source's rule", () => {
+    const base = { history: [], message: "Any news on AI today?", memory: [] };
+    const trendkia = { id: "trendkia", label: "TrendKia news", url: "https://mcp.trendkia.com/mcp", enabled: true };
+    const ruleFor = (harness: HarnessId, sources: McpSource[], agentTools = true) =>
+      buildChatPrompt({ ...base, agentTools, newsSource: chatNewsTools({ harness, agentTools, sources }).length > 0 });
+
+    it("goes to Claude with a source switched on, which its chat process really has", () => {
+      expect(ruleFor("claude", [trendkia])).toContain(NEWS_SOURCE_RULE.trim());
+      const tools = chatNewsTools({ harness: "claude", agentTools: true, sources: [trendkia] });
+      expect(tools).toEqual(["mcp__trendkia__*"]);
+      // The very tools Claude's isolated chat process is started with.
+      const claude = textSettings("m", undefined, "plan", true, false, [trendkia]);
+      expect(claude.allowedTools).toEqual(expect.arrayContaining(tools));
+      expect(Object.keys(claude.mcpServers ?? {})).toEqual(["trendkia"]);
+    });
+
+    it("never goes to Codex, Gemini or another harness, which have no news tools", () => {
+      for (const harness of ["codex", "antigravity", "opencode", "local"] as HarnessId[]) {
+        expect(ruleFor(harness, [trendkia])).not.toContain("For news");
+      }
+    });
+
+    it("never goes with a source switched on that has no address, or switched off, or without the agent's tools", () => {
+      expect(ruleFor("claude", [{ ...trendkia, url: "  " }])).not.toContain("For news");
+      expect(ruleFor("claude", [{ ...trendkia, enabled: false }])).not.toContain("For news");
+      expect(ruleFor("claude", [trendkia], false)).not.toContain("For news");
+    });
   });
 
   it("has nothing to search with when the agent's tools are off and no reader is installed", () => {

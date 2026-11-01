@@ -473,6 +473,29 @@ describe("a streamed reply from Incord Mini", () => {
     }
   });
 
+  it("gives up sooner when the caller caps its own deadline, as the hourly news job does", async () => {
+    vi.useFakeTimers();
+    try {
+      engineStreaming(() => sse(stream([], true)));
+      const reply = runLocalTextPrompt({ cwd: "", prompt: "x", capTimeoutMs: 120_000 });
+      let settled = false;
+      const failed = expect(reply.finally(() => (settled = true))).rejects.toThrow("didn't finish within 2 minutes");
+      await vi.advanceTimersByTimeAsync(119_999);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(settled).toBe(true);
+      await failed;
+      // A cap longer than the engine's own clock waits no longer than it.
+      engineStreaming(() => sse(stream([], true)));
+      const long = runLocalTextPrompt({ cwd: "", prompt: "x", capTimeoutMs: 900_000 });
+      const longFailed = expect(long).rejects.toThrow("didn't finish within 5 minutes");
+      await vi.advanceTimersByTimeAsync(LOCAL_REPLY_TIMEOUT_MS);
+      await longFailed;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("gives up on a request whose stream stalls past the engine's own 300 s", async () => {
     vi.useFakeTimers();
     try {

@@ -140,6 +140,51 @@ describe("interestCategories", () => {
     expect(ask).toHaveBeenCalledTimes(2);
   });
 
+  // The reviewer, 2026-10-31: the source lists its categories in an order
+  // that changes almost hourly, so the kept answer was never used.
+  it("uses the kept answer when the source lists the same categories in another order", async () => {
+    const ask = vi.fn(async () => "technology");
+    await model.interestCategories(["Codig"], offered, ask);
+    expect(await model.interestCategories(["Codig"], [...offered].reverse(), ask)).toEqual(["technology"]);
+    expect(ask).toHaveBeenCalledTimes(1);
+    // A category gone and another come is a different list.
+    await model.interestCategories(["Codig"], [...offered.slice(1), "science"], ask);
+    expect(ask).toHaveBeenCalledTimes(2);
+  });
+
+  it("gives Incord Mini 120 s for a category, not a chat reply's five minutes", async () => {
+    const { LOCAL_REPLY_TIMEOUT_MS } = await import("../../../integrations/harness/providers/local/localText");
+    expect(model.CATEGORY_TIMEOUT_MS).toBe(120_000);
+    expect(model.CATEGORY_TIMEOUT_MS).toBeLessThan(LOCAL_REPLY_TIMEOUT_MS);
+    vi.useFakeTimers();
+    let abortedAt: number | null = null;
+    const start = Date.now();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        (_url: string, init?: RequestInit) =>
+          new Promise<Response>((_, reject) => {
+            init?.signal?.addEventListener("abort", () => {
+              abortedAt ??= Date.now() - start;
+              reject(init.signal!.reason);
+            });
+          }),
+      ),
+    );
+    try {
+      // The model never answers: the question is given up at 120 s.
+      const picked = model.interestCategories(["Codig"], offered);
+      await vi.advanceTimersByTimeAsync(model.CATEGORY_TIMEOUT_MS - 1);
+      expect(abortedAt).toBeNull();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(abortedAt).toBe(model.CATEGORY_TIMEOUT_MS);
+      expect(await picked).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("picks none, and asks nothing, with no interests or no categories; none when the model fails", async () => {
     const ask = vi.fn(async () => "technology");
     expect(await model.interestCategories([], offered, ask)).toEqual([]);

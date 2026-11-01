@@ -34,7 +34,8 @@ export const LOCAL_MAX_ROUNDS = 6;
 /**
  * The engine gives one request up to 300 s; waiting a little longer lets its
  * own error arrive rather than a bare timeout. A caller's shorter deadline
- * (the Chat window's, sized for the CLIs) is raised to this. It bounds each
+ * (the Chat window's, sized for the CLIs) is raised to this, unless the
+ * caller caps it (`runLocalTextPrompt` capTimeoutMs). It bounds each
  * request whole — the wait for the answer to start and the streamed reply —
  * since `fetchEngine`'s own timer stops once the answer has started.
  */
@@ -161,7 +162,15 @@ function explained(code: unknown, message: string, fallback: string, retryAfter 
   }
 }
 
-const TIMEOUT_MESSAGE = "Incord Mini didn't finish within 5 minutes. Try a shorter question.";
+/** Why a request was given up after `ms`: the engine's own 300 s, or a deadline of ours (`askOnce`). */
+function timeoutMessage(ms: number): string {
+  const minutes = Math.floor(ms / 60_000);
+  const span = minutes >= 1 ? `${minutes} minute${minutes === 1 ? "" : "s"}` : `${Math.ceil(ms / 1_000)} seconds`;
+  return `Incord Mini didn't finish within ${span}. Try a shorter question.`;
+}
+
+/** The engine ends a request it could not answer within its 300 s. */
+const TIMEOUT_MESSAGE = timeoutMessage(300_000);
 
 /** The reply text of a chat completion, or "" when it carries none. */
 export function completionText(body: unknown): string {
@@ -294,7 +303,7 @@ async function askOnce(
   emit: (text: string) => void,
 ): Promise<RoundEnd> {
   const round = new AbortController();
-  const timer = setTimeout(() => round.abort(new Error(TIMEOUT_MESSAGE)), boundMs);
+  const timer = setTimeout(() => round.abort(new Error(timeoutMessage(boundMs))), boundMs);
   const stop = () => round.abort(input.signal?.reason);
   if (input.signal?.aborted) stop();
   else input.signal?.addEventListener("abort", stop, { once: true });
@@ -326,12 +335,18 @@ async function askOnce(
  * `LOCAL_MAX_ROUNDS` requests; only past that, or when a continuation is
  * refused, does the reply end with `LENGTH_NOTE`. Text already shown is never
  * dropped. The returned reply is exactly what was streamed, notes included.
+ *
+ * EACH REQUEST IS BOUNDED by `LOCAL_REPLY_TIMEOUT_MS`, which a caller's
+ * shorter `timeoutMs` (the Chat window's, sized for the CLIs) is raised to.
+ * A caller that would rather give up sooner names its own `capTimeoutMs`,
+ * honoured when it is shorter: the hourly news job (`mcpSources.ts`
+ * askIncordMini) does not hold Incord Mini for five minutes.
  */
-export async function runLocalTextPrompt(input: TextPromptInput): Promise<string> {
+export async function runLocalTextPrompt(input: TextPromptInput & { capTimeoutMs?: number }): Promise<string> {
   const messages = input.messages?.length
     ? input.messages
     : [{ role: "user" as const, content: input.prompt }];
-  const boundMs = Math.max(input.timeoutMs ?? 0, LOCAL_REPLY_TIMEOUT_MS);
+  const boundMs = Math.min(input.capTimeoutMs ?? Infinity, Math.max(input.timeoutMs ?? 0, LOCAL_REPLY_TIMEOUT_MS));
   let reply = "";
   const emit = (text: string) => {
     if (!text) return;
