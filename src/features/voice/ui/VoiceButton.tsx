@@ -195,15 +195,18 @@ export function VoiceButton({
     );
   }
 
-  useEffect(
-    () => () => {
+  /** This chat box is on the page: a voice mode that becomes ready after it is gone must not open. */
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
       cancelSend();
       dictation.current?.abort();
       if (voicePanelOwner === panelOwner.current) voicePanelOwner = null;
       if (voiceModeRef.current) setVoiceModeOpen(false);
-    },
-    [],
-  );
+    };
+  }, []);
 
   // Hands-free hears the room, and a spoken reply is in the room: it would be
   // typed and sent back as the owner's message. Listening pauses while a reply
@@ -288,6 +291,10 @@ export function VoiceButton({
   /** The waves button: hands-free in the voice panel, with every reply's summary spoken. */
   const openVoiceMode = () =>
     whenReady(() => {
+      // Ready only after the engine was asked again (`whenReady`), by which
+      // time this box may be gone: opening then would leave voice mode's flag
+      // on with no panel and no way to end it, and every reply spoken.
+      if (!mounted.current) return;
       // One voice panel in the whole app: another chat box's closes first.
       if (voicePanelOwner && voicePanelOwner !== panelOwner.current) voicePanelOwner.end();
       voicePanelOwner = panelOwner.current;

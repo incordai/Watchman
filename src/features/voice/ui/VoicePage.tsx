@@ -15,6 +15,7 @@ import {
   VOICE_LANGUAGES,
 } from "../model/voicePreferences";
 import { speak, speechAvailable, speechVoices } from "../model/speech";
+import { logSpeech } from "../model/speechLog";
 import { DEFAULT_ENGINE_VOICE, fetchEngineVoices } from "../model/engineSpeech";
 import { clearError, reasonText, reportError } from "../../notifications/model/errorNotices";
 import { announceVoiceStatus } from "./useVoiceStatus";
@@ -159,13 +160,14 @@ export function VoicePage() {
             <button
               type="button"
               disabled={prefs.voiceSource === "system" && !speechAvailable()}
-              onClick={() =>
+              onClick={() => {
+                logSpeech("try", { what: "reply-voice", allowedBy: "settings-try" });
                 void speak("This is how replies will sound. Do you want me to go on?", {
                   voiceName: prefs.speechVoice || undefined,
                   source: prefs.voiceSource,
                   engineVoice: prefs.engineVoice,
-                })
-              }
+                });
+              }}
               className="h-7 rounded-md border border-content/15 px-3 text-[12px] text-content/80 hover:border-content/30 hover:bg-content/10 hover:text-content disabled:opacity-40"
             >
               Try

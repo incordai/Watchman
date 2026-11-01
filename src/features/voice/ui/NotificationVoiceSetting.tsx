@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import { SearchableSelect } from "../../../shared/ui/SearchableSelect";
 import { DEFAULT_ENGINE_VOICE } from "../model/engineSpeech";
 import { speak, speechAvailable } from "../model/speech";
+import { logSpeech } from "../model/speechLog";
 import {
   loadVoicePreferences,
   saveNotifyEngineVoice,
@@ -70,14 +71,15 @@ export function NotificationVoiceSetting() {
       <button
         type="button"
         disabled={prefs.notifySource === "system" && !speechAvailable()}
-        onClick={() =>
+        onClick={() => {
+          logSpeech("try", { what: "notification-voice", allowedBy: "settings-try" });
           void speak("You have a decision notification.", {
             voiceName: prefs.notifySpeechVoice || undefined,
             lang: prefs.language || undefined,
             source: prefs.notifySource,
             engineVoice: prefs.notifyEngineVoice,
-          })
-        }
+          });
+        }}
         className="h-7 rounded-md border border-content/15 px-3 text-[12px] text-content/80 hover:border-content/30 hover:bg-content/10 hover:text-content disabled:opacity-40"
       >
         Try

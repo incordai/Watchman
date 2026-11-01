@@ -1565,6 +1565,8 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
             // other background session talking over it would be noise.
             if (finished && speaksSessionReply(sessionId, visible)) {
               void readReplyAloud({
+                from: visible ? "session-on-screen" : "voice-mode-session",
+                sessionId,
                 reply: lastAssistantTextInTurn(finished),
                 harness: finished.harness,
                 cwd: sessionWorkCwd(finished),

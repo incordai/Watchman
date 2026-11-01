@@ -13,13 +13,25 @@ import { playPrepared, speak } from "./speech";
 import { spokenApproval, spokenReply } from "./spokenReply";
 import { loadVoicePreferences } from "./voicePreferences";
 import { isVoiceModeOpen, speakNotification, voiceModeSessionId } from "./notificationSpeech";
+import { logSpeech } from "./speechLog";
 
 /** The voice mode's flag lives with the notifications that keep quiet while it is open. */
 export { setVoiceModeOpen } from "./notificationSpeech";
 
 const SUMMARY_TIMEOUT_MS = 30_000;
 
-const speaksReplies = () => isVoiceModeOpen() || loadVoicePreferences().readAloud;
+/**
+ * Why a finished reply may be said now, or null when it may not: voice mode
+ * is open, or the owner turned "Read replies aloud" on. Asked before the
+ * reply is summarized and again just before it is said, since the summary
+ * takes up to `SUMMARY_TIMEOUT_MS` and voice mode may end, or the switch be
+ * turned off, meanwhile.
+ */
+function replyAllowedBy(): "voice-mode" | "read-aloud" | null {
+  if (isVoiceModeOpen()) return "voice-mode";
+  if (loadVoicePreferences().readAloud) return "read-aloud";
+  return null;
+}
 
 /**
  * Whether a session's finished reply is said (app/hooks/useSubmitSession.ts):
@@ -86,6 +98,7 @@ let acknowledging: Promise<void> = Promise.resolve();
  */
 export function acknowledgeSend(kind: AckKind): void {
   if (!isVoiceModeOpen()) return;
+  logSpeech("acknowledge", { kind, voiceMode: true, voiceModeSession: voiceModeSessionId() });
   const line = nextAcknowledgement(kind, firstName(profileSnapshot()));
   const made = preparedAcknowledgement(line);
   if (made) {
@@ -118,8 +131,19 @@ export async function readReplyAloud(input: {
   reply: string;
   harness: HarnessId;
   cwd: string;
+  /** Who asks, for the log (speechLog.ts): "session" (useSubmitSession.ts) or "chat" (ChatPage.tsx). */
+  from?: string;
+  sessionId?: string;
 }): Promise<void> {
-  if (!speaksReplies()) return;
+  const state = () => ({
+    from: input.from,
+    session: input.sessionId,
+    voiceMode: isVoiceModeOpen(),
+    voiceModeSession: voiceModeSessionId(),
+  });
+  const allowed = replyAllowedBy();
+  logSpeech("reply", { ...state(), step: "finished", allowedBy: allowed });
+  if (!allowed) return;
   setPreparing(1);
   let words: string;
   try {
@@ -138,6 +162,10 @@ export async function readReplyAloud(input: {
   if (!words) return;
   // A reply that came quickly waits for the acknowledgement to end.
   await acknowledging;
+  // Asked again: voice mode may have ended, or the switch been turned off, while it was summarized.
+  const still = replyAllowedBy();
+  logSpeech("reply", { ...state(), step: "speak", allowedBy: still, chars: words.length });
+  if (!still) return;
   for (const listener of spokenListeners) listener(words);
   await speakWithPreferences(words);
 }
@@ -152,5 +180,5 @@ export async function readApprovalAloud(
   request: { title: string; preview?: ToolPreview },
   fromProxy = false,
 ): Promise<void> {
-  await speakNotification(spokenApproval(HARNESS_TITLE[harness] ?? harness, request, fromProxy));
+  await speakNotification(spokenApproval(HARNESS_TITLE[harness] ?? harness, request, fromProxy), "approval");
 }

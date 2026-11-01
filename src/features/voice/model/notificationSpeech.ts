@@ -1,6 +1,7 @@
 import { isSpeaking, speak } from "./speech";
 import { spokenCard, spokenNotification, type SpokenNotificationKind } from "./spokenReply";
 import { loadVoicePreferences } from "./voicePreferences";
+import { logSpeech } from "./speechLog";
 
 /*
  * Notifications said aloud, in their own voice (Settings › General › Alerts).
@@ -21,6 +22,7 @@ export function setVoiceModeOpen(open: boolean, sessionId?: string) {
   const changed = open !== voiceModeOpen;
   voiceModeOpen = open;
   voiceModeSession = open ? (sessionId ?? null) : null;
+  if (changed) logSpeech("voice-mode", { open, session: voiceModeSession });
   if (changed) for (const listener of voiceModeListeners) listener();
 }
 export const isVoiceModeOpen = () => voiceModeOpen;
@@ -39,9 +41,11 @@ export const voiceModeSessionId = () => voiceModeSession;
  * (hands-free open, or anything being said): it would talk over it, and the
  * notification's ping (notifications.ts, sounds.ts) still plays beside this.
  */
-export function speakNotification(words: string): Promise<void> {
+export function speakNotification(words: string, what = "notification"): Promise<void> {
   const prefs = loadVoicePreferences();
-  if (!prefs.notifySpeak || voiceModeOpen || isSpeaking()) return Promise.resolve();
+  const refusedBy = !prefs.notifySpeak ? "notify-off" : voiceModeOpen ? "voice-mode" : isSpeaking() ? "speaking" : null;
+  logSpeech("notification", { what, allowedBy: refusedBy ? null : "notify", refusedBy, voiceMode: voiceModeOpen, chars: words.length });
+  if (refusedBy) return Promise.resolve();
   return speak(words, {
     voiceName: prefs.notifySpeechVoice || undefined,
     lang: prefs.language || undefined,
@@ -72,7 +76,7 @@ export async function readNotificationAloud(
 ): Promise<void> {
   if (spokenKeys.has(key)) return;
   spokenKeys.add(key);
-  await speakNotification(spokenNotification(kind, line));
+  await speakNotification(spokenNotification(kind, line), kind);
 }
 
 /**
@@ -83,5 +87,5 @@ export async function readCardAloud(card: { token: string; title: string }): Pro
   const key = `card:${card.token}`;
   if (spokenKeys.has(key)) return;
   spokenKeys.add(key);
-  await speakNotification(spokenCard(card));
+  await speakNotification(spokenCard(card), "card");
 }
