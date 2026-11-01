@@ -11,7 +11,6 @@ import {
 import { listDir, readBinaryFile } from "../../../../platform/tauri/fs";
 import {
   armMotion,
-  clipFor,
   clipRole,
   clipRotation,
   fullBodyView,
@@ -50,7 +49,7 @@ import {
  * The clips choose themselves: every .vrma in the owner's folders, and the
  * ones Watchman ships (model/bundledVoice.ts), is loaded and measured (model/avatar.ts `armMotion`), and `clipRotation` plays them
  * in turn, the livelier ones while it talks and the calmer ones while it
- * thinks. Only the advanced per-pose choice (`customClips`) overrides that.
+ * thinks, and the named gestures (model/gestures.ts) play over them.
  * Everything is read from this computer; nothing is uploaded.
  *
  * Loaded only when a VRoid character stands (VoiceAvatar.tsx imports this
@@ -65,8 +64,6 @@ export interface VrmAvatarProps {
   files: string[];
   /** The clips Watchman ships (model/bundledVoice.ts), played beside the owner's. */
   bundledClips: string[];
-  /** Advanced: a clip per pose, overriding the automatic choice; null when off. */
-  customClips: Record<ClipRole, string> | null;
   state: WorkState;
   muted: boolean;
   /** A reply is being spoken. */
@@ -170,8 +167,8 @@ function frame(camera: THREE.PerspectiveCamera, bounds: Bounds) {
 const PLACEHOLDER: Bounds = { min: { x: -0.3, y: 0, z: -0.2 }, max: { x: 0.3, y: 1.6, z: 0.2 } };
 
 type Stage = {
-  /** The pose now, and the owner's own clip for it ("" to let the clips choose). */
-  pose: (role: ClipRole, custom: string) => void;
+  /** The pose now: its clips choose themselves. */
+  pose: (role: ClipRole) => void;
   /** A reply is being said: the gesture its words call for. */
   say: (text: string, clip?: string | null) => void;
   dispose: () => void;
@@ -189,7 +186,7 @@ function mountStage(
   canvas: HTMLCanvasElement,
   character: string,
   live: { current: Live },
-  initial: { role: ClipRole; custom: string },
+  initial: { role: ClipRole },
 ): Stage {
   let disposed = false;
   let vrm: VRM | null = null;
@@ -340,7 +337,7 @@ function mountStage(
     idleReached = null;
   };
   const idleTimer = window.setInterval(() => {
-    if (!vrm || busy || pose.custom || (pose.role !== "listening" && pose.role !== "idle")) return;
+    if (!vrm || busy || (pose.role !== "listening" && pose.role !== "idle")) return;
     const stage = idleStage(performance.now() - lastActivity);
     if (stage === null || stage === idleReached) return;
     idleReached = stage;
@@ -349,12 +346,7 @@ function mountStage(
 
   const applyPose = () => {
     if (!vrm || busy) return;
-    if (pose.custom) {
-      rotation.stop();
-      void play(pose.custom);
-    } else {
-      rotation.setRole(pose.role);
-    }
+    rotation.setRole(pose.role);
   };
 
   // Blink: closed briefly, every two to seven seconds (vidol's VrmTile).
@@ -455,12 +447,12 @@ function mountStage(
   })();
 
   return {
-    pose: (role, custom) => {
+    pose: (role) => {
       if (role !== pose.role) {
         activity();
         loopSoundDue = true;
       }
-      pose = { role, custom };
+      pose = { role };
       applyPose();
     },
     // A reply's gesture: its sound was played before the reply (readAloud.ts
@@ -513,9 +505,8 @@ export default function VrmAvatar(props: VrmAvatarProps) {
   const live = useRef<Live>(props);
   live.current = props;
   const role = clipRole(props.state, props.muted);
-  const custom = props.customClips ? clipFor(role, props.customClips) : "";
-  const poseRef = useRef({ role, custom });
-  poseRef.current = { role, custom };
+  const poseRef = useRef({ role });
+  poseRef.current = { role };
 
   useEffect(() => {
     if (!canvas.current) return;
@@ -528,8 +519,8 @@ export default function VrmAvatar(props: VrmAvatarProps) {
   }, [props.character]);
 
   useEffect(() => {
-    stage.current?.pose(role, custom);
-  }, [role, custom]);
+    stage.current?.pose(role);
+  }, [role]);
 
   useEffect(() => {
     if (props.said) stage.current?.say(props.said.text, props.said.clip);

@@ -10,7 +10,6 @@ import {
   voiceSources,
   type AvatarPreferences,
   type AvatarSize,
-  type ClipRole,
   type VoiceSources,
 } from "../../model/avatar";
 import { useBundledVoice } from "../../model/bundledVoice";
@@ -50,22 +49,15 @@ export function useAvatarPreferences(): AvatarPreferences {
   return useMemo(() => parseAvatarPreferences(raw || null), [raw]);
 }
 
-type Vroid = VoiceSources & {
-  /** The advanced per-pose clips, or null to let the clips choose themselves. */
-  customClips: Record<ClipRole, string> | null;
-};
-
 /**
  * The character to draw, or null for the blob: the owner's, else the one
  * Watchman ships (model/bundledVoice.ts), with the bundled clips beside the
  * owner's (model/avatar.ts `voiceSources`).
  */
-export function useVroidCharacter(): Vroid | null {
+export function useVroidCharacter(): VoiceSources | null {
   const prefs = useAvatarPreferences();
   const bundled = useBundledVoice();
-  const sources = vroidSupported() ? voiceSources(prefs, bundled) : null;
-  if (!sources) return null;
-  return { ...sources, customClips: prefs.customClips ? prefs.clips : null };
+  return vroidSupported() ? voiceSources(prefs, bundled) : null;
 }
 
 /**
@@ -127,7 +119,7 @@ export function VoiceAvatar({
   useEffect(() => setSoundFiles(bundled?.sounds ?? []), [bundled]);
   useEffect(() => (sounds && standing ? () => stopClipSound() : undefined), [sounds, standing]);
   if (!vroid || !standing) return <>{blob}</>;
-  const { character, folders, files, bundledClips, customClips } = vroid;
+  const { character, folders, files, bundledClips } = vroid;
   return (
     <Fallback key={character} blob={blob}>
       <Suspense fallback={blob}>
@@ -136,7 +128,6 @@ export function VoiceAvatar({
           folders={folders}
           files={files}
           bundledClips={bundledClips}
-          customClips={customClips}
           state={state}
           muted={muted}
           speaking={speaking}

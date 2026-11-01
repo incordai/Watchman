@@ -112,8 +112,8 @@ async function show(prefs: AvatarPreferences) {
 }
 
 const rows = () => [...host.querySelectorAll("[data-row]")].map((row) => row.getAttribute("data-row"));
-const POSE_ROWS = ["Idle clip", "Listening clip", "Thinking clip", "Talking clip"];
-const advanced = () => host.querySelector<HTMLButtonElement>('[data-row="Advanced"] button')!;
+/** Every row the VRoid character's settings show: no clip per pose, no Advanced. */
+const VROID_ROWS = ["Voice avatar", "Size", "Your files", "Character", "More characters", "Sounds with animations"];
 
 const vroid: AvatarPreferences = { ...DEFAULT_AVATAR, kind: "vroid", folders: ["/mine"], character: "/mine/ann.vrm" };
 
@@ -125,7 +125,7 @@ describe("Settings › Voice › Voice mode", () => {
 
   it("with nothing saved, the built-in character is the one chosen", async () => {
     await show(DEFAULT_AVATAR);
-    expect(rows()).toEqual(["Voice avatar", "Size", "Your files", "Character", "More characters", "Sounds with animations", "Advanced"]);
+    expect(rows()).toEqual(VROID_ROWS);
     expect(host.querySelector('[data-row="Voice avatar"] button')!.getAttribute("aria-label")).toBe("Voice avatar: VRoid character");
     expect(host.querySelector('[data-row="Character"] button')!.getAttribute("aria-label")).toBe("Character: Rin (built in)");
   });
@@ -139,10 +139,11 @@ describe("Settings › Voice › Voice mode", () => {
     expect(host.querySelector('[data-row="Size"] button')!.getAttribute("aria-label")).toBe("Size: Extra large");
   });
 
-  it("asks only for the character and the files: no clip per pose", async () => {
+  it("asks only for the character and the files: the clips are chosen in code, never per pose", async () => {
     await show(vroid);
-    expect(rows()).toEqual(["Voice avatar", "Size", "Your files", "Character", "More characters", "Sounds with animations", "Advanced"]);
-    expect(advanced().getAttribute("aria-expanded")).toBe("false");
+    expect(rows()).toEqual(VROID_ROWS);
+    expect(host.textContent).not.toContain("clip per pose");
+    expect(host.textContent).not.toContain("Advanced");
   });
 
   it("has Sounds with animations on by default, and the switch turns them off", async () => {
@@ -195,19 +196,13 @@ describe("Settings › Voice › Voice mode", () => {
     expect(host.querySelector('[data-character="hana"]')!.textContent).toContain("In use");
   });
 
-  it("keeps a setting saved with a clip per pose to the character and files too", async () => {
-    await show({ ...vroid, clips: { idle: "/mine/wave.vrma", listening: "", thinking: "", talking: "/mine/wave.vrma" } });
-    for (const pose of POSE_ROWS) expect(rows()).not.toContain(pose);
-  });
-
-  it("offers a clip per pose only behind Advanced, and only once turned on", async () => {
-    await show(vroid);
-    await act(async () => advanced().click());
-    expect(advanced().getAttribute("aria-expanded")).toBe("true");
-    expect(rows()).toContain("Choose a clip per pose");
-    for (const pose of POSE_ROWS) expect(rows()).not.toContain(pose);
-
-    await act(async () => saveAvatarPreferences({ ...vroid, customClips: true }));
-    expect(rows()).toEqual(expect.arrayContaining(POSE_ROWS));
+  it("shows no clip per pose for a setting saved with one turned on", async () => {
+    localStorage.setItem(
+      "watchman.voice.avatar",
+      JSON.stringify({ ...vroid, customClips: true, clips: { idle: "", listening: "", thinking: "", talking: "/mine/laugh_big.vrma" } }),
+    );
+    await act(async () => root.render(createElement(VoiceAvatarSetting, { Row })));
+    await act(async () => await new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(rows()).toEqual(VROID_ROWS);
   });
 });

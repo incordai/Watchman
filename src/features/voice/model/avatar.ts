@@ -25,7 +25,6 @@ export type AvatarKind = "blob" | "vroid";
 
 /** The poses a clip is chosen for. */
 export type ClipRole = "idle" | "listening" | "thinking" | "talking";
-export const CLIP_ROLES: readonly ClipRole[] = ["idle", "listening", "thinking", "talking"];
 
 export interface AvatarPreferences {
   kind: AvatarKind;
@@ -35,19 +34,10 @@ export interface AvatarPreferences {
   files: string[];
   /** The .vrm shown, by path; "" for the bundled one (model/bundledVoice.ts). */
   character: string;
-  /**
-   * Advanced: play `clips` instead of choosing on their own. Off by default,
-   * and off for a setting saved before it existed, whose `clips` are kept.
-   */
-  customClips: boolean;
-  /** A .vrma per pose, by path; "" for none (the idle clip stands in). Only with `customClips`. */
-  clips: Record<ClipRole, string>;
 }
 
 const KEY = "watchman.voice.avatar";
 const CHANGE_EVENT = "watchman:voice-avatar";
-
-const NO_CLIPS: Record<ClipRole, string> = { idle: "", listening: "", thinking: "", talking: "" };
 
 /** Nothing chosen: the bundled character with the bundled clips (`voiceSources`). */
 export const DEFAULT_AVATAR: AvatarPreferences = {
@@ -55,8 +45,6 @@ export const DEFAULT_AVATAR: AvatarPreferences = {
   folders: [],
   files: [],
   character: "",
-  customClips: false,
-  clips: NO_CLIPS,
 };
 
 const strings = (value: unknown): string[] =>
@@ -73,17 +61,15 @@ export function parseAvatarPreferences(raw: string | null): AvatarPreferences {
   } catch {
     return DEFAULT_AVATAR;
   }
-  const clips = (saved.clips && typeof saved.clips === "object" ? saved.clips : {}) as Record<string, unknown>;
+  // A clip per pose (`customClips`, `clips`), saved while that setting was
+  // offered, is read as nothing: the clips choose themselves, by the moment
+  // and the reply's words (model/gestures.ts; the owner, 2026-11-01).
   return {
     // The blob only when chosen: anything else reads as the default, a character.
     kind: saved.kind === "blob" ? "blob" : "vroid",
     folders: strings(saved.folders),
     files: strings(saved.files),
     character: typeof saved.character === "string" ? saved.character : "",
-    customClips: saved.customClips === true,
-    clips: Object.fromEntries(
-      CLIP_ROLES.map((role) => [role, typeof clips[role] === "string" ? (clips[role] as string) : ""]),
-    ) as Record<ClipRole, string>,
   };
 }
 
@@ -138,7 +124,6 @@ export function clipRole(state: WorkState, muted: boolean): ClipRole {
   return "idle";
 }
 
-/** Advanced, a clip per pose: the pose's own, else the idle one, else none ("": the clips choose themselves). */
 /**
  * Whether asking for a clip can leave the action playing as it is
  * (ui/avatar/VrmAvatar.tsx `play`): only the same clip, asked to loop, that is
@@ -149,10 +134,6 @@ export function clipRole(state: WorkState, muted: boolean): ClipRole {
  */
 export function keepsPlaying(sameClip: boolean, once: boolean, looping: boolean): boolean {
   return sameClip && !once && looping;
-}
-
-export function clipFor(role: ClipRole, clips: Record<ClipRole, string>): string {
-  return clips[role] || clips.idle || "";
 }
 
 /** The bones whose turning makes a clip lively: arms and hands are what read as gesturing. */

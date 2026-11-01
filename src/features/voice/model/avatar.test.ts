@@ -9,7 +9,6 @@ import {
   scaleStage,
   stageFits,
   type StageSize,
-  clipFor,
   clipPool,
   clipRole,
   clipRotation,
@@ -65,17 +64,6 @@ describe("the pose for each voice state", () => {
     expect(pose({ error: "no microphone" })).toBe("idle");
     expect(pose({ interrupted: true, speaking: true })).toBe("idle");
     expect(clipRole("done", false)).toBe("idle");
-  });
-});
-
-describe("the clip for a pose", () => {
-  const clips = { idle: "/a/idle.vrma", listening: "", thinking: "/a/think.vrma", talking: "" };
-  it("plays the pose's own clip", () => {
-    expect(clipFor("thinking", clips)).toBe("/a/think.vrma");
-  });
-  it("falls back to the idle clip, then to none", () => {
-    expect(clipFor("talking", clips)).toBe("/a/idle.vrma");
-    expect(clipFor("talking", { ...clips, idle: "" })).toBe("");
   });
 });
 
@@ -230,40 +218,27 @@ describe("the saved choice", () => {
     expect(parseAvatarPreferences('{"kind":"blob"}').kind).toBe("blob");
   });
 
-  it("keeps the character, folders and clips", () => {
+  it("keeps the character and folders", () => {
     const saved = parseAvatarPreferences(
-      JSON.stringify({ kind: "vroid", folders: ["/f", 3], files: ["/x.vrm"], character: "/x.vrm", clips: { talking: "/t.vrma", idle: 5 } }),
+      JSON.stringify({ kind: "vroid", folders: ["/f", 3], files: ["/x.vrm"], character: "/x.vrm" }),
     );
-    expect(saved).toEqual({
-      kind: "vroid",
-      folders: ["/f"],
-      files: ["/x.vrm"],
-      character: "/x.vrm",
-      customClips: false,
-      clips: { idle: "", listening: "", thinking: "", talking: "/t.vrma" },
-    });
+    expect(saved).toEqual({ kind: "vroid", folders: ["/f"], files: ["/x.vrm"], character: "/x.vrm" });
   });
 
-  it("loads one saved before the clips chose themselves: its picks kept, the automatic choice on", () => {
-    // The shape da69bec7 saved: a clip chosen for each pose, and no `customClips`.
+  it("drops a clip per pose saved while that setting was offered: the clips choose themselves", () => {
+    // What the owner had saved (2026-11-01): the switch on, the talking pose pinned to a laugh.
     const old = parseAvatarPreferences(
       JSON.stringify({
         kind: "vroid",
-        folders: ["D:/AI/public/carector", "D:/AI/public/vrma"],
+        folders: [],
         files: [],
-        character: "D:/AI/public/carector/nova/nova_cool.vrm",
-        clips: { idle: "D:/AI/public/vrma/VRMA_06.vrma", listening: "", thinking: "D:/AI/public/vrma/VRMA_03.vrma", talking: "D:/AI/public/vrma/VRMA_02.vrma" },
+        character: "",
+        customClips: true,
+        clips: { idle: "/clips/idle_relaxed.vrma", listening: "/clips/waiting.vrma", thinking: "/clips/thinking.vrma", talking: "/clips/laugh_big.vrma" },
       }),
     );
-    expect(old.kind).toBe("vroid");
-    expect(old.character).toBe("D:/AI/public/carector/nova/nova_cool.vrm");
-    expect(old.folders).toHaveLength(2);
-    expect(old.customClips).toBe(false);
-    expect(old.clips.talking).toBe("D:/AI/public/vrma/VRMA_02.vrma");
-  });
-
-  it("keeps the advanced per-pose choice once it is turned on", () => {
-    expect(parseAvatarPreferences('{"kind":"vroid","customClips":true}').customClips).toBe(true);
+    expect(old).toEqual(DEFAULT_AVATAR);
+    expect(Object.keys(old).sort()).toEqual(["character", "files", "folders", "kind"]);
   });
 });
 

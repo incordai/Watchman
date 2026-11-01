@@ -8,7 +8,6 @@ import {
   AVATAR_SIZES,
   avatarFiles,
   saveAvatarSize,
-  CLIP_ROLES,
   fileLabel,
   isCharacterFile,
   isClipFile,
@@ -16,7 +15,6 @@ import {
   updateAvatarPreferences,
   withBundledClips,
   type AvatarFile,
-  type ClipRole,
 } from "../model/avatar";
 import { BUNDLED_CHARACTER_LABEL, useBundledVoice } from "../model/bundledVoice";
 import { creditFor, downloadedCharacters } from "../model/characterDownloads";
@@ -27,13 +25,6 @@ const clipSoundsOn = () => loadVoicePreferences().clipSounds;
 import { useAvatarPreferences, useAvatarSize, vroidSupported } from "./avatar/VoiceAvatar";
 
 type Row = ComponentType<{ label: string; description: string; children?: ReactNode }>;
-
-const ROLE_TEXT: Record<ClipRole, { label: string; description: string }> = {
-  idle: { label: "Idle clip", description: "Played while muted or stopped, and for any pose below left empty." },
-  listening: { label: "Listening clip", description: "Played while it listens to you." },
-  thinking: { label: "Thinking clip", description: "Played while it works on what you said." },
-  talking: { label: "Talking clip", description: "Played while it speaks; the mouth follows the voice." },
-};
 
 const button =
   "h-7 shrink-0 rounded-md border border-content/15 px-3 text-[12px] text-content/80 hover:border-content/30 hover:bg-content/10 hover:text-content";
@@ -85,8 +76,6 @@ export function VoiceAvatarSetting({ Row }: { Row: Row }) {
   const credit = creditFor(offered.characters, prefs.character);
   const supported = vroidSupported();
   const vroid = prefs.kind === "vroid" && supported;
-  /** The per-pose clips sit behind this, closed until opened. */
-  const [advanced, setAdvanced] = useState(false);
 
   const addFolders = async () => {
     const picked = await pickFolders("Folders with VRoid characters or clips");
@@ -198,47 +187,6 @@ export function VoiceAvatarSetting({ Row }: { Row: Row }) {
           >
             <Switch label="Sounds with animations" on={clipSounds} onChange={saveClipSounds} />
           </Row>
-          <Row
-            label="Advanced"
-            description="Animations play on their own from every clip found above. Here you can choose a clip for each pose instead."
-          >
-            <button
-              type="button"
-              className={button}
-              aria-expanded={advanced}
-              onClick={() => setAdvanced((open) => !open)}
-            >
-              {advanced ? "Hide" : "Show"}
-            </button>
-          </Row>
-          {advanced ? (
-            <>
-              <Row
-                label="Choose a clip per pose"
-                description="Off: the clips take turns, livelier ones while it talks and calmer ones while it thinks."
-              >
-                <Switch
-                  label="Choose a clip per pose"
-                  on={prefs.customClips}
-                  onChange={(on) => updateAvatarPreferences((p) => ({ ...p, customClips: on }))}
-                />
-              </Row>
-              {prefs.customClips
-                ? CLIP_ROLES.map((role) => (
-                    <Row key={role} label={ROLE_TEXT[role].label} description={ROLE_TEXT[role].description}>
-                      <SearchableSelect
-                        variant="pill"
-                        align="end"
-                        label={ROLE_TEXT[role].label}
-                        value={prefs.clips[role]}
-                        options={options(found.clips, prefs.clips[role], role === "idle" ? "Automatic" : "Same as idle")}
-                        onChange={(value) => updateAvatarPreferences((p) => ({ ...p, clips: { ...p.clips, [role]: value } }))}
-                      />
-                    </Row>
-                  ))
-                : null}
-            </>
-          ) : null}
         </>
       ) : null}
     </>
