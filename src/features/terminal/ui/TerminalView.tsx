@@ -11,6 +11,11 @@ import {
 } from "../../../platform/tauri/pty";
 import { isOscColorQuery, oscColorReply } from "../model/terminalChrome";
 import {
+  openTerminalLink,
+  terminalLinks,
+  type TerminalCell,
+} from "../model/terminalLinks";
+import {
   isMacTerminalClearShortcut,
   macTerminalShortcutData,
 } from "../model/terminalKeys";
@@ -190,9 +195,36 @@ export function TerminalView({ id, cwd, active, agent, onMetaChange }: Props) {
       smoothScrollDuration: 0,
       theme: terminalTheme(isLightScheme()),
       macOptionIsMeta: IS_MAC,
+      // OSC 8 hyperlinks: opened on click, http(s) only (terminalLinks.ts).
+      linkHandler: { activate: (_event, uri) => openTerminalLink(uri) },
     });
     const serializer = new SerializeAddon();
     term.loadAddon(serializer);
+    // Plain http(s) addresses a program prints.
+    const linkProvider = term.registerLinkProvider({
+      provideLinks(row, callback) {
+        const line = term.buffer.active.getLine(row - 1);
+        if (!line) return callback(undefined);
+        const cells: TerminalCell[] = [];
+        for (let x = 0; x < line.length; x += 1) {
+          const cell = line.getCell(x);
+          cells.push({ chars: cell?.getChars() ?? "", width: cell?.getWidth() ?? 1 });
+        }
+        const links = terminalLinks(cells);
+        callback(
+          links.length
+            ? links.map((link) => ({
+                range: {
+                  start: { x: link.startColumn, y: row },
+                  end: { x: link.endColumn, y: row },
+                },
+                text: link.url,
+                activate: (_event, uri) => openTerminalLink(uri),
+              }))
+            : undefined,
+        );
+      },
+    });
     term.open(host);
     termRef.current = term;
     let closed = false;
@@ -449,6 +481,7 @@ export function TerminalView({ id, cwd, active, agent, onMetaChange }: Props) {
         if (stoppingPtys.get(id) === stopping) stoppingPtys.delete(id);
       });
       stoppingPtys.set(id, stopping);
+      linkProvider.dispose();
       term.dispose();
       termRef.current = null;
       spawned.current = false;

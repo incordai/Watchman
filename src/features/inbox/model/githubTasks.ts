@@ -220,13 +220,18 @@ export function inboxListCacheKey(
   projects: readonly { path: string }[],
   query: InboxQuery,
 ): string {
-  const paths = uniqueInboxProjects(projects)
-    .map((project) => normalizeProjectPath(project.path))
-    .sort()
-    .join("|");
+  const unique = uniqueInboxProjects(projects).map((project) =>
+    normalizeProjectPath(project.path),
+  );
+  const paths = [...unique].sort().join("|");
+  // The first project is the active one (`inboxProjectsForRail`), and a repo
+  // checked out twice gives its rows to it (`dedupeInboxItems`). A list
+  // fetched while the other checkout was active is not this one's. From
+  // upstream MonoCode a6821613.
+  const active = unique[0] ?? "";
   const teams = [...(query.linearHiddenTeamIds ?? [])].sort().join(",");
   const jiraProjects = [...(query.jiraHiddenProjectIds ?? [])].sort().join(",");
-  return `${query.assignedToMe ? 1 : 0}:${query.state}:${paths}:${teams}:${jiraProjects}`;
+  return `${query.assignedToMe ? 1 : 0}:${query.state}:${active}:${paths}:${teams}:${jiraProjects}`;
 }
 
 export function peekInboxList(

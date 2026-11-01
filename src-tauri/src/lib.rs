@@ -56,6 +56,7 @@ mod rate_limits;
 mod reaper;
 mod reminders;
 pub mod runtime;
+mod screen_fit;
 mod search;
 mod session_store;
 mod sessions_live;
@@ -317,6 +318,11 @@ pub fn run() {
                 .with_denylist(&[
                     window::QUICK_COMPOSER_LABEL,
                     window::QUICK_COMPOSER_GIT_LABEL,
+                    // The bar places itself (minibar.rs `bar_position`, from
+                    // where the owner left it). Restored by window-state, it
+                    // was shown and focused at its last place, perhaps on a
+                    // monitor since unplugged, before being moved.
+                    minibar::LABEL,
                 ])
                 .build(),
         )
@@ -783,6 +789,11 @@ pub fn run() {
                 macos::prefer_bundle_dock_icon();
             }
             if runtime::serve::options().is_none() {
+                // window-state restored each where it was left; a monitor it
+                // sat on may be unplugged since.
+                for window in window::workspace_windows(handle) {
+                    window::keep_workspace_on_screen(&window);
+                }
                 window::ensure_launch_window_visible(handle);
             }
         }
