@@ -15,6 +15,7 @@ import {
   clipRole,
   clipRotation,
   fullBodyView,
+  keepsPlaying,
   mouthOpen,
   scanAvatarFolder,
   withBundledClips,
@@ -194,6 +195,8 @@ function mountStage(
   let vrm: VRM | null = null;
   let mixer: THREE.AnimationMixer | null = null;
   let current: THREE.AnimationAction | null = null;
+  /** `current` was started as a loop; false when it played once (a gesture). */
+  let currentLoops = false;
   let wanted = "";
   let pose = initial;
   const loaded = new Map<string, Promise<LoadedClip | null>>();
@@ -271,7 +274,10 @@ function mountStage(
     // A clip that would not load: keep what is playing, or stand.
     if (!got) return current ? false : stand();
     const next = mixer.clipAction(got.clip);
-    if (next === current && !once) return true;
+    // The same clip already looping goes on; one that last played once (a
+    // gesture, "waiting" say, which is also a loop) holds its last frame, so
+    // it is started again as a loop (avatar.ts `keepsPlaying`).
+    if (keepsPlaying(next === current, once, currentLoops)) return true;
     if (once) {
       next.setLoop(THREE.LoopOnce, 1);
       next.clampWhenFinished = true;
@@ -281,6 +287,7 @@ function mountStage(
     next.reset().play();
     if (current && current !== next) current.crossFadeTo(next, FADE, true);
     current = next;
+    currentLoops = !once;
     reveal(model);
     // A gesture always makes its sound; a loop only the first after the pose
     // changed (into thinking, say), not at each turn of the rotation.

@@ -139,6 +139,18 @@ export function clipRole(state: WorkState, muted: boolean): ClipRole {
 }
 
 /** Advanced, a clip per pose: the pose's own, else the idle one, else none ("": the clips choose themselves). */
+/**
+ * Whether asking for a clip can leave the action playing as it is
+ * (ui/avatar/VrmAvatar.tsx `play`): only the same clip, asked to loop, that is
+ * already looping. A clip that last played once and ended holds its last
+ * frame, so asking for it as a loop must start it again, or the figure froze
+ * after a gesture that is also a loop clip ("waiting": an idle stage, and a
+ * working and calm loop; the review, 2026-10-31). A gesture always restarts.
+ */
+export function keepsPlaying(sameClip: boolean, once: boolean, looping: boolean): boolean {
+  return sameClip && !once && looping;
+}
+
 export function clipFor(role: ClipRole, clips: Record<ClipRole, string>): string {
   return clips[role] || clips.idle || "";
 }

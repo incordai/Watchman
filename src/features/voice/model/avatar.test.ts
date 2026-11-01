@@ -14,6 +14,7 @@ import {
   clipRotation,
   DEFAULT_AVATAR,
   fullBodyView,
+  keepsPlaying,
   mouthOpen,
   parseAvatarPreferences,
   pickClip,
@@ -190,6 +191,24 @@ describe("the figure's size", () => {
         }
       }
     }
+  });
+});
+
+describe("asking for the clip already playing", () => {
+  it("leaves a loop that is looping alone, but starts again one that last played once (no frozen figure)", () => {
+    expect(keepsPlaying(true, false, true)).toBe(true);
+    // "waiting" played once as an idle stage, then the calm loop asks for it: start it again, looping.
+    expect(keepsPlaying(true, false, false)).toBe(false);
+    // A gesture always plays from its start.
+    expect(keepsPlaying(true, true, true)).toBe(false);
+    expect(keepsPlaying(false, false, true)).toBe(false);
+  });
+
+  it("is what VrmAvatar.tsx asks before keeping the action, and it records whether the action loops", async () => {
+    const { readFileSync } = await import("node:fs");
+    const source = readFileSync(`${process.cwd()}/src/features/voice/ui/avatar/VrmAvatar.tsx`, "utf8");
+    expect(source).toContain("if (keepsPlaying(next === current, once, currentLoops)) return true;");
+    expect(source).toContain("currentLoops = !once;");
   });
 });
 
