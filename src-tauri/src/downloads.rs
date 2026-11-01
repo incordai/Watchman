@@ -1,17 +1,79 @@
-//! Fetching a file Watchman's own list describes, checked before it is kept:
-//! the size and SHA-256 come from a list compiled into the app, so a file that
-//! does not match them is thrown away, never used.
+//! The optional galleries: a repository apart from Watchman whose
+//! `catalog.json` lists files the owner may choose to download, each with
+//! its size and SHA-256, and the fetching of one, checked before it is kept:
+//! a file that does not match its catalog entry is thrown away, never used.
+//! Where each gallery is lives in a settings file beside the code
+//! ([`GallerySettings`]), compiled in.
 //!
-//! Shared by the two optional downloads: the pet gallery's sheets (`pets.rs`)
-//! and voice mode's characters (`voice_characters.rs`). The engine's models
-//! are fetched by the memory engine itself (`memory-engine.json` `models`),
-//! and app updates by Tauri's updater plugin; neither goes through here.
+//! Shared by the two galleries: the pets (`pets.rs`, `pet-gallery.json`) and
+//! voice mode's characters (`voice_characters.rs`, `character-gallery.json`).
+//! The engine's models are fetched by the memory engine itself
+//! (`memory-engine.json` `models`), and app updates by Tauri's updater
+//! plugin; neither goes through here.
 
 use std::io::Read;
 use std::path::Path;
 use std::time::Duration;
 
+use serde::de::DeserializeOwned;
+use serde::Deserialize;
 use sha2::{Digest, Sha256};
+
+/// Where a gallery is: `base` is its repository's raw files, `catalog` its
+/// list under `base`, `repository` the page shown to the owner.
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct GallerySettings {
+    pub base: String,
+    pub catalog: String,
+    #[allow(dead_code)]
+    pub repository: String,
+    pub user_agent: String,
+    pub timeout_secs: u64,
+}
+
+impl GallerySettings {
+    /// The settings in `json` (a gallery's settings file); a broken file is a bug, caught by its tests.
+    pub fn parse(json: &str, file: &str) -> Self {
+        serde_json::from_str(json).unwrap_or_else(|error| panic!("{file} is not valid: {error}"))
+    }
+
+    /// `path` in the gallery.
+    pub fn url(&self, path: &str) -> String {
+        format!(
+            "{}/{}",
+            self.base.trim_end_matches('/'),
+            path.trim_start_matches('/')
+        )
+    }
+
+    pub fn agent(&self) -> ureq::Agent {
+        agent(self.timeout_secs)
+    }
+
+    /// The gallery's catalog, as `T`; `what` names the gallery in an error ("the pet gallery").
+    pub fn fetch_catalog<T: DeserializeOwned>(&self, what: &str) -> Result<T, String> {
+        let text = self
+            .agent()
+            .get(&self.url(&self.catalog))
+            .set("User-Agent", &self.user_agent)
+            .call()
+            .map_err(|error| format!("{what} could not be reached: {error}"))?
+            .into_string()
+            .map_err(|error| format!("{what}'s list was unreadable: {error}"))?;
+        serde_json::from_str(&text).map_err(|error| format!("{what}'s list is not valid: {error}"))
+    }
+
+    /// The gallery's file at `path`, of at most `bytes` + 1 bytes (`fetch`); `what` names it in an error.
+    pub fn fetch_file(&self, path: &str, bytes: u64, what: &str) -> Result<Vec<u8>, String> {
+        fetch(
+            &self.agent(),
+            &self.url(path),
+            &self.user_agent,
+            bytes,
+            what,
+        )
+    }
+}
 
 /// An HTTP agent that gives up after `timeout_secs` per request.
 pub(crate) fn agent(timeout_secs: u64) -> ureq::Agent {

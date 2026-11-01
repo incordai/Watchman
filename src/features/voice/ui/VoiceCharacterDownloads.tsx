@@ -12,6 +12,8 @@ import {
   type OfferedCharacter,
 } from "../model/characterDownloads";
 
+import gallery from "../../../../src-tauri/character-gallery.json";
+
 type Row = ComponentType<{ label: string; description: string; children?: ReactNode }>;
 
 /** The downloadable characters, read once Settings › Voice opens. */
@@ -32,14 +34,14 @@ export function useOfferedCharacters(): CharacterStore {
 const megabytes = (bytes: number) => `${(bytes / 1_048_576).toFixed(1)} MB`;
 
 /**
- * Settings › Voice › More characters: each character Watchman offers
- * (src-tauri/voice-characters.json, through model/characterDownloads.ts),
+ * Settings › Voice › More characters: each character the character gallery
+ * offers (src-tauri/character-gallery.json, through model/characterDownloads.ts),
  * with its name, author, licence and the credit its licence asks for; one
  * click downloads it, checked against the list before use, and chooses it.
  * `Row` is VoicePage.tsx's setting row; shown by VoiceAvatarSetting.tsx.
  */
 export function VoiceCharacterDownloads({ Row, chosen, store }: { Row: Row; chosen: string; store: CharacterStore }) {
-  const { characters, busy } = store;
+  const { characters, busy, galleryError } = store;
 
   const download = async (character: OfferedCharacter) => {
     try {
@@ -64,12 +66,20 @@ export function VoiceCharacterDownloads({ Row, chosen, store }: { Row: Row; chos
   return (
     <Row
       label="More characters"
-      description="Download one to choose it. Each is checked against Watchman's list before it is used, and stays on this computer."
+      description="Characters by other people, from a gallery apart from Watchman. Download one to choose it: each is checked against the gallery's list before it is used, and stays on this computer."
     >
       {characters === null ? (
         <span className="text-[12px] text-content/45">Loading…</span>
       ) : (
         <ul aria-label="More characters" className="flex w-full max-w-[420px] flex-col gap-2.5 text-[12px]">
+          {galleryError ? (
+            <li data-gallery-error="" className="text-content/55">
+              The gallery couldn't be reached ({galleryError}).{" "}
+              <button type="button" className="underline hover:text-content" onClick={() => void refreshCharacters()}>
+                Try again
+              </button>
+            </li>
+          ) : null}
           {characters.map((character) => (
             <li key={character.id} data-character={character.id} className="flex items-start gap-3">
               <div className="min-w-0 flex-1">
@@ -119,6 +129,11 @@ export function VoiceCharacterDownloads({ Row, chosen, store }: { Row: Row; chos
               )}
             </li>
           ))}
+          <li className="text-content/45">
+            <button type="button" className="underline hover:text-content" onClick={() => void openUrl(gallery.repository)}>
+              About the gallery
+            </button>
+          </li>
         </ul>
       )}
     </Row>

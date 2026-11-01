@@ -22,7 +22,8 @@ wave_hello, wave_hello_left_hand.
 
 ## Characters offered as downloads
 
-Not shipped in the installer: Settings › Voice downloads each on request,
-checked against `src-tauri/voice-characters.json`, which lists its name,
-author, licence URL and the credit its licence asks for (hana's: 「知らん女2024」
-by 奈落ゆい).
+Not shipped in the installer: Settings › Voice downloads each on request
+from the character gallery, a repository apart from Watchman
+(`src-tauri/character-gallery.json`), checked against its `catalog.json`.
+That repository's README lists each character's name, author, licence URL
+and the credit its licence asks for (hana's: 「知らん女2024」 by 奈落ゆい).

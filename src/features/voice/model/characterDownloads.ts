@@ -3,18 +3,19 @@ import { isWebClient } from "../../../platform/web/mode";
 
 /*
  * The VRoid characters Settings › Voice offers as downloads, beside the one
- * Watchman ships (model/bundledVoice.ts). Which they are, who made them and
- * their licences live in src-tauri/voice-characters.json; the download, its
- * size and SHA-256 check, and the deleting of a file that doesn't match are
- * in src-tauri/src/voice_characters.rs (through downloads.rs, as the pet
- * gallery's are). A downloaded character is a .vrm in the app's data folder,
- * chosen like the owner's own (model/avatar.ts `character`).
+ * Watchman ships (model/bundledVoice.ts): the character gallery, a
+ * repository apart from Watchman as the pets' is (src-tauri/
+ * character-gallery.json), whose catalog.json scripts/voice-characters.mjs
+ * builds. The download, its size and SHA-256 check, and the deleting of a
+ * file that doesn't match are in src-tauri/src/voice_characters.rs, with the
+ * pet gallery's code (downloads.rs). A downloaded character is a .vrm in the
+ * app's data folder, chosen like the owner's own (model/avatar.ts `character`).
  *
  * Shown by ui/VoiceCharacterDownloads.tsx, and offered in the Character
  * choice by ui/VoiceAvatarSetting.tsx; both read this one store.
  */
 
-/** A character offered, as voice-characters.json lists it, and its file once downloaded. */
+/** A character offered, as the gallery's catalog.json lists it, and its file once downloaded. */
 export type OfferedCharacter = {
   id: string;
   label: string;
@@ -33,16 +34,18 @@ export type OfferedCharacter = {
   path: string | null;
 };
 
-type Listed = { characters: OfferedCharacter[]; problems: string[] };
+type Listed = { characters: OfferedCharacter[]; problems: string[]; galleryError: string | null };
 
 export type CharacterStore = {
   /** Null until first read. */
   characters: OfferedCharacter[] | null;
   /** The character downloading or being removed now. */
   busy: string | null;
+  /** Why the gallery could not be read (offline, say); the downloaded characters are listed still. */
+  galleryError: string | null;
 };
 
-let state: CharacterStore = { characters: null, busy: null };
+let state: CharacterStore = { characters: null, busy: null, galleryError: null };
 const listeners = new Set<() => void>();
 
 function set(next: Partial<CharacterStore>) {
@@ -67,7 +70,7 @@ export function subscribeCharacters(listener: () => void) {
 export async function refreshCharacters(): Promise<string[]> {
   if (isWebClient()) return [];
   const listed = await invoke<Listed>("voice_characters");
-  set({ characters: listed.characters });
+  set({ characters: listed.characters, galleryError: listed.galleryError });
   return listed.problems;
 }
 

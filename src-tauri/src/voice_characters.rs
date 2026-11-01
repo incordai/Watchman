@@ -1,16 +1,20 @@
 //! The VRoid characters Settings › Voice offers as one-click downloads, beside
-//! the one Watchman ships (rin, `resources/voice/`). Which they are, who made
-//! them, their licences and credits, and each file's size and SHA-256 are in
-//! `voice-characters.json`, compiled in; the window names a character by id,
-//! so nothing it sends can make Watchman fetch another address or keep
-//! another file.
+//! the one Watchman ships (rin, `resources/voice/`): a gallery repository apart
+//! from Watchman, as the pets are (`pets.rs`), whose `catalog.json` lists
+//! each character's name, author, licence URL, credit, and its file's size and
+//! SHA-256. Where it is lives in `character-gallery.json`; the catalog and its
+//! README are built by `scripts/voice-characters.mjs`, which admits only
+//! characters whose own licence allows corporate commercial use and
+//! redistribution. The window names a character by id, so nothing it sends
+//! can make Watchman fetch another address or keep another file.
 //!
-//! A download is saved in this machine's app data, `voice-characters/<file>`,
-//! first as a `.part`, and checked before it is used: a file whose size or
-//! hash does not match the list is deleted and the error says so. Listing the
-//! installed characters checks each again, so a file changed on disk is
-//! deleted and reported too, never shown. Fetched and checked through
-//! `downloads.rs`, as the pet gallery's sheets are (`pets.rs`).
+//! A download is saved in this machine's app data, `voice-characters/`, first
+//! as a `.part`, and checked before it is used: a file whose size or hash does
+//! not match the catalog is deleted and the error says so. Beside it goes its
+//! catalog entry (`<id>.json`), so listing the downloaded characters checks
+//! each file again, offline too: a file changed on disk is deleted and
+//! reported, never shown. Fetched and checked through `downloads.rs`, with
+//! the pets' gallery code.
 //!
 //! Called from the window: `voice_characters`, `voice_character_install` and
 //! `voice_character_remove` (`src/features/voice/model/characterDownloads.ts`,
@@ -23,20 +27,21 @@ use std::sync::OnceLock;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
-use crate::downloads;
+use crate::downloads::{self, write_whole, GallerySettings};
 
-const LIST: &str = include_str!("../voice-characters.json");
+const SETTINGS: &str = include_str!("../character-gallery.json");
+/// What the errors call the gallery.
+const GALLERY: &str = "the character gallery";
+/// Never offered, whatever a catalog lists (the owner, 2026-10-31): sora-yellow's
+/// licence forbids redistribution, and sana's asks for credit with no author.
+const NEVER: [&str; 2] = ["sora-yellow", "sana"];
 
-#[derive(Debug, Deserialize)]
-struct Settings {
-    /// Where the files are, `base` + a character's `file`.
-    base: String,
-    user_agent: String,
-    timeout_secs: u64,
-    characters: Vec<Character>,
+fn settings() -> &'static GallerySettings {
+    static LOADED: OnceLock<GallerySettings> = OnceLock::new();
+    LOADED.get_or_init(|| GallerySettings::parse(SETTINGS, "character-gallery.json"))
 }
 
-/// One character offered, as `voice-characters.json` lists it.
+/// One character the gallery offers, as its `catalog.json` lists it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Character {
@@ -45,7 +50,7 @@ pub struct Character {
     pub label: String,
     /// The character's own name, from its VRM meta.
     pub name: String,
-    /// Its file under `base`, and in `voice-characters/`: `<id>.vrm`.
+    /// Its file in the gallery and in `voice-characters/`: `<id>.vrm`.
     pub file: String,
     pub author: String,
     /// The licence, in a sentence.
@@ -57,7 +62,12 @@ pub struct Character {
     pub bytes: u64,
 }
 
-/// A character offered, and where it is on this machine once downloaded.
+#[derive(Debug, Deserialize)]
+struct Catalog {
+    characters: Vec<Character>,
+}
+
+/// A character offered or downloaded, and where it is on this machine once downloaded.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OfferedCharacter {
@@ -67,18 +77,15 @@ pub struct OfferedCharacter {
     pub path: Option<String>,
 }
 
-/// The characters offered and which are downloaded, and the files thrown
-/// away because they no longer matched the list.
+/// The characters offered and downloaded; the downloaded files thrown away
+/// because they no longer matched their entry; and why the gallery could not
+/// be read, when it could not (the downloaded ones are listed still).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VoiceCharacters {
     pub characters: Vec<OfferedCharacter>,
     pub problems: Vec<String>,
-}
-
-fn settings() -> &'static Settings {
-    static LOADED: OnceLock<Settings> = OnceLock::new();
-    LOADED.get_or_init(|| serde_json::from_str(LIST).expect("voice-characters.json is valid"))
+    pub gallery_error: Option<String>,
 }
 
 /// An id is lowercase letters, digits and dashes: it names a file, so it can
@@ -91,29 +98,19 @@ fn valid_id(id: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
-/// The listed characters Watchman will offer: a valid id, its file named for
-/// it, and a size and hash that are ones.
-fn offered(characters: &[Character]) -> Vec<Character> {
-    characters
-        .iter()
-        .filter(|c| {
-            valid_id(&c.id)
-                && c.file == format!("{}.vrm", c.id)
-                && downloads::is_sha256(&c.sha256)
-                && c.bytes > 0
-        })
-        .cloned()
-        .collect()
+/// Whether Watchman offers `c`: a valid id, its file named for it, a size and
+/// hash that are ones, a licence it can link to, and never one of `NEVER`.
+fn well_formed(c: &Character) -> bool {
+    valid_id(&c.id)
+        && !NEVER.contains(&c.id.as_str())
+        && c.file == format!("{}.vrm", c.id)
+        && downloads::is_sha256(&c.sha256)
+        && c.bytes > 0
+        && c.licence_url.starts_with("https://")
 }
 
-fn find(id: &str) -> Result<Character, String> {
-    if !valid_id(id) {
-        return Err("there is no such character".into());
-    }
-    offered(&settings().characters)
-        .into_iter()
-        .find(|c| c.id == id)
-        .ok_or_else(|| "Watchman no longer offers that character".to_string())
+fn offered(catalog: Catalog) -> Vec<Character> {
+    catalog.characters.into_iter().filter(well_formed).collect()
 }
 
 fn characters_dir(app: &AppHandle) -> Result<PathBuf, String> {
@@ -124,17 +121,10 @@ fn characters_dir(app: &AppHandle) -> Result<PathBuf, String> {
         .join("voice-characters"))
 }
 
-fn url(base: &str, file: &str) -> String {
-    format!(
-        "{}/{}",
-        base.trim_end_matches('/'),
-        file.trim_start_matches('/')
-    )
-}
-
 /// Saves `body` as `character` in `dir`, checked before it is used: it is
 /// written as a `.part`, and only a file of the listed size and hash becomes
-/// the character; any other is deleted, and the error says why.
+/// the character, with its entry beside it; any other is deleted, and the
+/// error says why.
 fn save_checked(dir: &Path, character: &Character, body: &[u8]) -> Result<PathBuf, String> {
     std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
     let path = dir.join(&character.file);
@@ -145,84 +135,180 @@ fn save_checked(dir: &Path, character: &Character, body: &[u8]) -> Result<PathBu
         character.bytes,
         &character.sha256,
         &character.label,
-        "Watchman's list",
+        "the gallery",
     ) {
         let _ = std::fs::remove_file(&partial);
         return Err(format!("{problem}; the file was deleted"));
     }
     std::fs::rename(&partial, &path).map_err(|error| error.to_string())?;
+    write_entry(dir, character, &path)?;
     Ok(path)
 }
 
-/// Downloads `character` from `base` into `dir`, checked (`save_checked`).
-fn install_into(dir: &Path, base: &str, character: &Character) -> Result<PathBuf, String> {
-    let s = settings();
-    let body = downloads::fetch(
-        &downloads::agent(s.timeout_secs),
-        &url(base, &character.file),
-        &s.user_agent,
-        character.bytes,
-        &character.label,
-    )?;
-    save_checked(dir, character, &body)
+/// A downloaded character's entry (`<id>.json` beside its file): its catalog
+/// entry, and the size and modified time its file had when its hash was last
+/// checked, so listing re-hashes it only when either has changed.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Entry {
+    #[serde(flatten)]
+    character: Character,
+    #[serde(default)]
+    checked: Option<Stamp>,
 }
 
-/// Each offered character, with its file in `dir` when it is there and still
-/// matches the list; a file that no longer does is deleted, and reported.
-fn listed_in(dir: &Path, characters: &[Character]) -> VoiceCharacters {
+/// A file's size and modified time (ms since the epoch).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+struct Stamp {
+    size: u64,
+    modified_ms: u128,
+}
+
+fn stamp(path: &Path) -> Option<Stamp> {
+    let meta = std::fs::metadata(path).ok()?;
+    let modified = meta
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
+    Some(Stamp {
+        size: meta.len(),
+        modified_ms: modified.as_millis(),
+    })
+}
+
+/// Writes `character`'s entry, stamped with `file` as it is now (just checked).
+fn write_entry(dir: &Path, character: &Character, file: &Path) -> Result<(), String> {
+    let entry = Entry {
+        character: character.clone(),
+        checked: stamp(file),
+    };
+    let json = serde_json::to_vec_pretty(&entry).map_err(|error| error.to_string())?;
+    write_whole(&dir.join(format!("{}.json", character.id)), &json)
+}
+
+/// Downloads the gallery's character `id` into `dir`, checked (`save_checked`).
+fn install_into(dir: &Path, gallery: &GallerySettings, id: &str) -> Result<PathBuf, String> {
+    if !valid_id(id) {
+        return Err("there is no such character".into());
+    }
+    let character = offered(gallery.fetch_catalog::<Catalog>(GALLERY)?)
+        .into_iter()
+        .find(|c| c.id == id)
+        .ok_or_else(|| "the character gallery no longer offers that character".to_string())?;
+    let body = gallery.fetch_file(&character.file, character.bytes, &character.label)?;
+    save_checked(dir, &character, &body)
+}
+
+/// The characters downloaded to `dir`, each checked again against the entry
+/// saved beside it; a file that no longer matches is deleted, and reported.
+/// A file whose size and modified time are those of its last check is not
+/// read again (up to ~120 MB for seven characters, each time Settings opens).
+fn installed_in(dir: &Path) -> (Vec<OfferedCharacter>, Vec<String>) {
     let mut problems = Vec::new();
-    let characters = offered(characters)
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return (Vec::new(), problems);
+    };
+    let mut found: Vec<OfferedCharacter> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let id = name.strip_suffix(".json")?.to_string();
+            let Entry { character, checked } =
+                serde_json::from_slice(&std::fs::read(entry.path()).ok()?).ok()?;
+            if character.id != id || !well_formed(&character) {
+                return None;
+            }
+            let file = dir.join(&character.file);
+            let now = stamp(&file)?;
+            if checked == Some(now) && now.size == character.bytes {
+                return Some(OfferedCharacter {
+                    path: Some(file.to_string_lossy().into_owned()),
+                    character,
+                });
+            }
+            let body = std::fs::read(&file).ok()?;
+            match downloads::check(
+                &body,
+                character.bytes,
+                &character.sha256,
+                &character.label,
+                "the gallery",
+            ) {
+                Ok(()) => {
+                    let _ = write_entry(dir, &character, &file);
+                    Some(OfferedCharacter {
+                        path: Some(file.to_string_lossy().into_owned()),
+                        character,
+                    })
+                }
+                Err(problem) => {
+                    let _ = std::fs::remove_file(&file);
+                    let _ = std::fs::remove_file(entry.path());
+                    problems.push(format!("{problem}; the file was deleted"));
+                    None
+                }
+            }
+        })
+        .collect();
+    found.sort_by(|a, b| a.character.id.cmp(&b.character.id));
+    (found, problems)
+}
+
+/// The gallery's characters (or, when it can't be read, why), with the
+/// downloaded ones: each offered one marked with its file when downloaded,
+/// then any downloaded one the gallery no longer lists.
+fn listed(dir: &Path, gallery: Result<Vec<Character>, String>) -> VoiceCharacters {
+    let (mut installed, problems) = installed_in(dir);
+    let (offered, gallery_error) = match gallery {
+        Ok(offered) => (offered, None),
+        Err(error) => (Vec::new(), Some(error)),
+    };
+    let mut characters: Vec<OfferedCharacter> = offered
         .into_iter()
         .map(|character| {
-            let file = dir.join(&character.file);
-            let path = match std::fs::read(&file) {
-                Ok(body) => match downloads::check(
-                    &body,
-                    character.bytes,
-                    &character.sha256,
-                    &character.label,
-                    "Watchman's list",
-                ) {
-                    Ok(()) => Some(file.to_string_lossy().into_owned()),
-                    Err(problem) => {
-                        let _ = std::fs::remove_file(&file);
-                        problems.push(format!("{problem}; the file was deleted"));
-                        None
-                    }
-                },
-                Err(_) => None,
-            };
+            let at = installed
+                .iter()
+                .position(|i| i.character.id == character.id);
+            let path = at.and_then(|at| installed.remove(at).path);
             OfferedCharacter { character, path }
         })
         .collect();
+    characters.append(&mut installed);
     VoiceCharacters {
         characters,
         problems,
+        gallery_error,
     }
 }
 
 /// The characters offered, and which are downloaded to this machine.
 #[tauri::command(async)]
 pub fn voice_characters(app: AppHandle) -> Result<VoiceCharacters, String> {
-    Ok(listed_in(&characters_dir(&app)?, &settings().characters))
+    let gallery = settings().fetch_catalog::<Catalog>(GALLERY).map(offered);
+    Ok(listed(&characters_dir(&app)?, gallery))
 }
 
-/// Downloads the listed character `id` to this machine, checked against the
-/// list; its path on success.
+/// Downloads the gallery's character `id` to this machine, checked against
+/// its catalog entry; its path on success.
 #[tauri::command(async)]
 pub fn voice_character_install(app: AppHandle, id: String) -> Result<String, String> {
-    let character = find(&id)?;
-    let path = install_into(&characters_dir(&app)?, &settings().base, &character)?;
+    let path = install_into(&characters_dir(&app)?, settings(), &id)?;
     Ok(path.to_string_lossy().into_owned())
 }
 
-/// Deletes a downloaded character from this machine.
+/// Deletes a downloaded character, and its entry, from this machine.
 #[tauri::command(async)]
 pub fn voice_character_remove(app: AppHandle, id: String) -> Result<(), String> {
-    let character = find(&id)?;
-    let path = characters_dir(&app)?.join(&character.file);
-    if path.is_file() {
-        std::fs::remove_file(&path).map_err(|error| error.to_string())?;
+    if !valid_id(&id) {
+        return Err("there is no such character".into());
+    }
+    let dir = characters_dir(&app)?;
+    for file in [format!("{id}.vrm"), format!("{id}.json")] {
+        let path = dir.join(file);
+        if path.is_file() {
+            std::fs::remove_file(&path).map_err(|error| error.to_string())?;
+        }
     }
     Ok(())
 }
@@ -248,50 +334,22 @@ mod tests {
     }
 
     #[test]
-    fn the_list_offers_exactly_the_seven_licensed_characters() {
+    fn the_gallery_is_the_characters_repository_on_github() {
         let s = settings();
-        assert_eq!(s.base, "https://incord.ai/dl/watchman/characters/");
+        assert_eq!(
+            s.base,
+            "https://raw.githubusercontent.com/incordai/watchman-characters/main"
+        );
+        assert_eq!(s.catalog, "catalog.json");
+        assert_eq!(
+            s.repository,
+            "https://github.com/incordai/watchman-characters"
+        );
         assert!(s.timeout_secs > 0);
-        let listed = offered(&s.characters);
-        assert_eq!(
-            listed.len(),
-            s.characters.len(),
-            "every listed character is well formed"
-        );
-        let ids: Vec<&str> = listed.iter().map(|c| c.id.as_str()).collect();
-        assert_eq!(
-            ids,
-            ["anubis", "aoi", "hana", "himari", "mei", "sora-red", "yui"]
-        );
-        for c in &listed {
-            assert!(
-                c.licence_url.starts_with("https://hub.vroid.com/license?"),
-                "{}",
-                c.id
-            );
-            assert!(
-                c.licence_url.contains("redistribution=allow"),
-                "{} may be redistributed",
-                c.id
-            );
-            assert!(!c.author.trim().is_empty(), "{} names its author", c.id);
-            let needs_credit = c.licence_url.contains("credit=necessary");
-            assert_eq!(
-                c.credit.is_some(),
-                needs_credit,
-                "{} shows a credit exactly when its licence asks",
-                c.id
-            );
-        }
-        let hana = listed.iter().find(|c| c.id == "hana").unwrap();
-        assert_eq!(
-            hana.credit.as_deref(),
-            Some("「知らん女2024」 by 奈落ゆい (VRoid Hub)")
-        );
     }
 
     #[test]
-    fn only_well_formed_entries_are_offered() {
+    fn only_well_formed_entries_are_offered_and_never_sora_yellow_or_sana() {
         let good = character("mei", b"vrm");
         let mut climbing = character("x", b"vrm");
         climbing.id = "../x".into();
@@ -300,19 +358,20 @@ mod tests {
         elsewhere.file = "other.vrm".into();
         let mut no_hash = character("nohash", b"vrm");
         no_hash.sha256 = "zz".into();
-        assert_eq!(
-            offered(&[good.clone(), climbing, elsewhere, no_hash]),
-            vec![good]
-        );
-        assert!(find("../etc").is_err());
-        assert!(
-            find("sora-yellow").is_err(),
-            "not offered: its licence forbids redistribution"
-        );
-        assert!(
-            find("sana").is_err(),
-            "not offered: its author is not known"
-        );
+        let mut no_licence = character("nolicence", b"vrm");
+        no_licence.licence_url = String::new();
+        let catalog = Catalog {
+            characters: vec![
+                good.clone(),
+                climbing,
+                elsewhere,
+                no_hash,
+                no_licence,
+                character("sora-yellow", b"v"),
+                character("sana", b"v"),
+            ],
+        };
+        assert_eq!(offered(catalog), vec![good]);
     }
 
     #[test]
@@ -332,56 +391,123 @@ mod tests {
         let path = save_checked(&dir, &listed, b"the character").unwrap();
         assert_eq!(path, dir.join("aoi.vrm"));
         assert_eq!(std::fs::read(&path).unwrap(), b"the character");
+        assert!(
+            dir.join("aoi.json").is_file(),
+            "its entry is kept beside it"
+        );
     }
 
     #[test]
     fn a_downloaded_file_changed_on_disk_is_deleted_and_reported() {
         let dir = TestDir::new("voice-characters-listed");
-        let good = character("mei", b"mei's file");
-        let spoilt = character("yui", b"yui's file");
-        std::fs::write(dir.join("mei.vrm"), b"mei's file").unwrap();
+        save_checked(&dir, &character("mei", b"mei's file"), b"mei's file").unwrap();
+        save_checked(&dir, &character("yui", b"yui's file"), b"yui's file").unwrap();
         std::fs::write(dir.join("yui.vrm"), b"yui's FILE").unwrap();
-        let listed = listed_in(
+        // Changed later than its check, as any edit is (a write in the same millisecond is not one).
+        touch(&dir.join("yui.vrm"), 5);
+
+        // Offline: the gallery can't be read, the downloaded ones are still listed, checked.
+        let offline = listed(
             &dir,
-            &[good.clone(), spoilt.clone(), character("aoi", b"x")],
+            Err("the character gallery could not be reached".into()),
         );
-        let paths: Vec<Option<&str>> = listed
+        let ids: Vec<&str> = offline
             .characters
             .iter()
-            .map(|c| c.path.as_deref())
+            .map(|c| c.character.id.as_str())
             .collect();
-        assert_eq!(
-            paths,
-            [
-                Some(dir.join("mei.vrm").to_string_lossy().as_ref()),
-                None,
-                None
-            ]
+        assert_eq!(ids, ["mei"]);
+        assert!(offline.characters[0]
+            .path
+            .as_deref()
+            .unwrap()
+            .ends_with("mei.vrm"));
+        assert_eq!(offline.problems.len(), 1);
+        assert!(offline.problems[0].contains("YUI") && offline.problems[0].contains("deleted"));
+        assert!(!dir.join("yui.vrm").exists() && !dir.join("yui.json").exists());
+        assert!(offline.gallery_error.is_some());
+
+        // Online: the gallery's characters, the downloaded one marked.
+        let online = listed(
+            &dir,
+            Ok(vec![
+                character("aoi", b"x"),
+                character("mei", b"mei's file"),
+            ]),
         );
-        assert_eq!(listed.problems.len(), 1);
-        assert!(listed.problems[0].contains("YUI") && listed.problems[0].contains("deleted"));
-        assert!(!dir.join("yui.vrm").exists());
+        let paths: Vec<(&str, bool)> = online
+            .characters
+            .iter()
+            .map(|c| (c.character.id.as_str(), c.path.is_some()))
+            .collect();
+        assert_eq!(paths, [("aoi", false), ("mei", true)]);
+        assert!(online.problems.is_empty() && online.gallery_error.is_none());
     }
 
-    /// The real download, against a server you start (network, so run on
-    /// purpose): `WATCHMAN_CHARACTERS_TEST_BASE=http://127.0.0.1:8765/ cargo
-    /// test --lib voice_characters:: -- --ignored`. It serves `aoi.vrm` as
-    /// listed, and `anubis.vrm` deliberately corrupted.
+    /// Sets `path`'s modified time `secs` seconds later than it is.
+    fn touch(path: &Path, secs: u64) {
+        let file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+        let was = file.metadata().unwrap().modified().unwrap();
+        file.set_modified(was + std::time::Duration::from_secs(secs))
+            .unwrap();
+    }
+
+    #[test]
+    fn a_checked_file_is_not_hashed_again_until_its_size_or_time_changes() {
+        let dir = TestDir::new("voice-characters-stamp");
+        let mei = character("mei", b"mei's file");
+        save_checked(&dir, &mei, b"mei's file").unwrap();
+        let file = dir.join("mei.vrm");
+        let checked = std::fs::metadata(&file).unwrap().modified().unwrap();
+
+        // Same size, same time, other bytes: trusted from its stamp, so it was not read.
+        std::fs::write(&file, b"MEI's file").unwrap();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(checked)
+            .unwrap();
+        let (found, problems) = installed_in(&dir);
+        assert_eq!(
+            found.len(),
+            1,
+            "not re-hashed while its size and time are those it was checked at"
+        );
+        assert!(problems.is_empty());
+
+        // Its time moves on: hashed again, refused and deleted.
+        touch(&file, 5);
+        let (found, problems) = installed_in(&dir);
+        assert!(found.is_empty());
+        assert_eq!(problems.len(), 1);
+        assert!(!file.exists());
+    }
+
+    /// The real download, against a gallery you serve (network, so run on
+    /// purpose): `WATCHMAN_CHARACTERS_TEST_BASE=http://127.0.0.1:8765 cargo
+    /// test --lib voice_characters:: -- --ignored`. Its catalog.json lists
+    /// `aoi` as built, and `anubis`, whose file there is deliberately corrupted.
     #[test]
     #[ignore]
-    fn downloads_from_a_server_and_refuses_a_corrupted_file() {
+    fn downloads_from_a_gallery_and_refuses_a_corrupted_file() {
         let base =
             std::env::var("WATCHMAN_CHARACTERS_TEST_BASE").expect("WATCHMAN_CHARACTERS_TEST_BASE");
+        let gallery = GallerySettings {
+            base,
+            ..settings().clone()
+        };
         let dir = TestDir::new("voice-characters-live");
-        let aoi = find("aoi").unwrap();
-        let path = install_into(&dir, &base, &aoi).expect("aoi downloads and matches the list");
-        assert_eq!(std::fs::metadata(&path).unwrap().len(), aoi.bytes);
+        let path =
+            install_into(&dir, &gallery, "aoi").expect("aoi downloads and matches the catalog");
         println!("downloaded and checked: {}", path.display());
 
-        let anubis = find("anubis").unwrap();
-        let err = install_into(&dir, &base, &anubis).unwrap_err();
+        let err = install_into(&dir, &gallery, "anubis").unwrap_err();
         println!("refused: {err}");
         assert!(err.contains("deleted"), "{err}");
         assert!(!dir.join("anubis.vrm").exists() && !dir.join("anubis.part").exists());
+        let (installed, problems) = installed_in(&dir);
+        assert_eq!(installed.len(), 1);
+        assert!(problems.is_empty());
     }
 }

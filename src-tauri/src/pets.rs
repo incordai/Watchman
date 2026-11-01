@@ -23,21 +23,13 @@ use std::sync::OnceLock;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
-use crate::downloads::{self, write_whole};
+use crate::downloads::{self, write_whole, GallerySettings};
 
 const SETTINGS: &str = include_str!("../pet-gallery.json");
 
-#[derive(Debug, Deserialize)]
-struct Settings {
-    base: String,
-    catalog: String,
-    user_agent: String,
-    timeout_secs: u64,
-}
-
-fn settings() -> &'static Settings {
-    static LOADED: OnceLock<Settings> = OnceLock::new();
-    LOADED.get_or_init(|| serde_json::from_str(SETTINGS).expect("pet-gallery.json is valid"))
+fn settings() -> &'static GallerySettings {
+    static LOADED: OnceLock<GallerySettings> = OnceLock::new();
+    LOADED.get_or_init(|| GallerySettings::parse(SETTINGS, "pet-gallery.json"))
 }
 
 /// One pet the gallery offers, as its `catalog.json` lists it.
@@ -91,25 +83,8 @@ fn offered(catalog: Catalog) -> Vec<GalleryPet> {
         .collect()
 }
 
-fn agent() -> ureq::Agent {
-    downloads::agent(settings().timeout_secs)
-}
-
-fn url(path: &str) -> String {
-    format!("{}/{}", settings().base.trim_end_matches('/'), path.trim_start_matches('/'))
-}
-
 fn fetch_catalog() -> Result<Vec<GalleryPet>, String> {
-    let text = agent()
-        .get(&url(&settings().catalog))
-        .set("User-Agent", &settings().user_agent)
-        .call()
-        .map_err(|error| format!("the pet gallery could not be reached: {error}"))?
-        .into_string()
-        .map_err(|error| format!("the pet gallery's list was unreadable: {error}"))?;
-    let catalog: Catalog =
-        serde_json::from_str(&text).map_err(|error| format!("the pet gallery's list is not valid: {error}"))?;
-    Ok(offered(catalog))
+    Ok(offered(settings().fetch_catalog::<Catalog>("the pet gallery")?))
 }
 
 /// `bytes` is the sheet's size and `sha256` its hash, as the catalog says.
@@ -155,7 +130,7 @@ pub fn pet_install(app: AppHandle, id: String) -> Result<InstalledPet, String> {
         .into_iter()
         .find(|pet| pet.id == id)
         .ok_or_else(|| "the pet gallery no longer offers that pet".to_string())?;
-    let sheet = downloads::fetch(&agent(), &url(&pet.sheet), &settings().user_agent, pet.bytes, &pet.display_name)?;
+    let sheet = settings().fetch_file(&pet.sheet, pet.bytes, &pet.display_name)?;
     verified(&sheet, &pet)?;
 
     let dir = pets_dir(&app)?.join(&pet.id);
@@ -261,7 +236,7 @@ mod tests {
         let pets = fetch_catalog().expect("the gallery answers");
         assert!(!pets.is_empty(), "the gallery offers pets");
         let pet = pets.iter().min_by_key(|pet| pet.bytes).unwrap();
-        let sheet = downloads::fetch(&agent(), &url(&pet.sheet), &settings().user_agent, pet.bytes, &pet.display_name).unwrap();
+        let sheet = settings().fetch_file(&pet.sheet, pet.bytes, &pet.display_name).unwrap();
         verified(&sheet, pet).expect("the download matches the catalog");
     }
 

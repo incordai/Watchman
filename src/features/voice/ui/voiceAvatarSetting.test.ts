@@ -29,22 +29,42 @@ const rust = vi.hoisted(() => ({
   install: (_id: string): Promise<string> => Promise.reject(new Error("unset")),
   notices: [] as Array<{ key: string; title: string; detail: string }>,
 }));
-/** voice_characters.rs's answer to a file whose hash doesn't match the list. */
+/** voice_characters.rs's answer to a file whose hash doesn't match the gallery. */
 const refuse = (id: string): Promise<string> =>
-  Promise.reject(`${id.charAt(0).toUpperCase()}${id.slice(1)}'s download does not match Watchman's list's hash; the file was deleted`);
-vi.mock("@tauri-apps/api/core", async () => {
-  const { readFileSync } = await import("node:fs");
-  const { join } = await import("node:path");
-  const list = JSON.parse(readFileSync(join(process.cwd(), "src-tauri", "voice-characters.json"), "utf8")) as {
-    characters: Array<{ id: string; file: string }>;
-  };
+  Promise.reject(`${id.charAt(0).toUpperCase()}${id.slice(1)}'s download does not match the gallery's hash; the file was deleted`);
+vi.mock("@tauri-apps/api/core", () => {
+  /** The gallery's catalog as scripts/voice-characters.mjs builds it from the owner's folder (2026-10-31). */
+  const vroid = (credit: "necessary" | "unnecessary") =>
+    `https://hub.vroid.com/license?corporate_commercial_use=allow&credit=${credit}&redistribution=allow`;
+  const plain = "Commercial use, redistribution and modification allowed; credit not required.";
+  const catalog = [
+    ["anubis", "AnubisTheAnimeBat", "anubis", 18549192],
+    ["aoi", "School Uniform Girls - Summer", "なおしま（7a04m）", 15643284],
+    ["hana", "知らん女2024", "奈落ゆい", 18138780],
+    ["himari", "Girl D", "なおしま（7a04m）", 17144584],
+    ["mei", "ペパーミントドレス", "mochi", 17577028],
+    ["sora-red", "LadyDeigo220218", "Atsukommx", 15110368],
+    ["yui", "Girl C", "なおしま（7a04m）", 16847180],
+  ].map(([id, name, author, bytes]) => ({
+    id: id as string,
+    label: `${(id as string).charAt(0).toUpperCase()}${(id as string).slice(1).replace(/-/g, " ")}`,
+    name,
+    file: `${id}.vrm`,
+    author,
+    licence: id === "hana" ? "Commercial use, redistribution and modification allowed; credit required." : plain,
+    licenceUrl: vroid(id === "hana" ? "necessary" : "unnecessary"),
+    credit: id === "hana" ? "「知らん女2024」 by 奈落ゆい (VRoid Hub)" : null,
+    sha256: "0".repeat(64),
+    bytes,
+  }));
   return {
     invoke: (cmd: string, args?: { id: string }) => {
       rust.calls.push({ cmd, args });
       if (cmd === "voice_characters") {
         return Promise.resolve({
-          characters: list.characters.map((c) => ({ ...c, path: rust.installed.has(c.id) ? `/data/voice-characters/${c.file}` : null })),
+          characters: catalog.map((c) => ({ ...c, path: rust.installed.has(c.id) ? `/data/voice-characters/${c.file}` : null })),
           problems: [],
+          galleryError: null,
         });
       }
       if (cmd === "voice_character_install") return rust.install(args!.id);
