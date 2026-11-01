@@ -74,7 +74,7 @@ export type SpeakOptions = {
  * been said or was stopped; never rejects.
  */
 export function speak(text: string, options: SpeakOptions = {}): Promise<void> {
-  stopSpeaking();
+  cut();
   const mine = ++run;
   if (options.source === "engine" && typeof AudioContext !== "undefined") {
     const parts = sentences(text);
@@ -270,7 +270,7 @@ export function unlockSpeech(): void {
  * does: the hands-free loop stops listening while it plays. Never rejects.
  */
 export async function playPrepared(buffer: AudioBuffer): Promise<void> {
-  stopSpeaking();
+  cut();
   const mine = ++run;
   setSpeaking(true);
   try {
@@ -281,8 +281,23 @@ export async function playPrepared(buffer: AudioBuffer): Promise<void> {
   if (run === mine) setSpeaking(false);
 }
 
+/**
+ * How many times speech was stopped by the owner (`stopSpeaking`: a tap on
+ * the figure, starting to talk, sending a message), apart from one utterance
+ * replacing another: readAloud.ts drops the replies waiting their turn when
+ * this moves on.
+ */
+let interrupts = 0;
+export const speechInterrupts = () => interrupts;
+
 /** Stops speaking at once (the user started talking, or pressed stop). */
 export function stopSpeaking() {
+  interrupts += 1;
+  cut();
+}
+
+/** Ends what is being said now. */
+function cut() {
   run += 1;
   engineAbort?.abort();
   engineAbort = null;

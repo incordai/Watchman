@@ -9,7 +9,7 @@ import {
   warmAcknowledgements,
   type AckKind,
 } from "./acknowledgements";
-import { playPrepared, speak } from "./speech";
+import { playPrepared, speak, speechInterrupts } from "./speech";
 import { spokenApproval, spokenReply } from "./spokenReply";
 import { loadVoicePreferences } from "./voicePreferences";
 import { isVoiceModeOpen, speakNotification, voiceModeSessionId } from "./notificationSpeech";
@@ -151,6 +151,12 @@ export async function readReplyAloud(input: {
   /** Who asks, for the log (speechLog.ts): "session" (useSubmitSession.ts) or "chat" (ChatPage.tsx). */
   from?: string;
   sessionId?: string;
+  /**
+   * Asked again right before the reply is said: whether its session should
+   * still speak (useSubmitSession.ts: on screen, or voice mode's own). A
+   * session left, or whose voice mode ended while it was summarized, is quiet.
+   */
+  stillWanted?: () => boolean;
 }): Promise<void> {
   const state = () => ({
     from: input.from,
@@ -177,23 +183,39 @@ export async function readReplyAloud(input: {
     setPreparing(-1);
   }
   if (!words) return;
-  // A reply that came quickly waits for the acknowledgement to end.
-  await acknowledging;
-  // Asked again: voice mode may have ended, or the switch been turned off, while it was summarized.
-  const still = replyAllowedBy();
-  logSpeech("reply", { ...state(), step: "speak", allowedBy: still, chars: words.length });
-  if (!still) return;
-  // The gesture's sound first, with its clip; the reply after it, never over it.
-  let lead: ReturnType<ReplyLeadIn> = null;
-  try {
-    lead = leadIn?.(words) ?? null;
-  } catch {
-    lead = null;
-  }
-  for (const listener of spokenListeners) listener(words, lead?.clip ?? null);
-  if (lead) await Promise.race([lead.done, new Promise<void>((resolve) => setTimeout(resolve, LEAD_IN_MS))]);
-  await speakWithPreferences(words);
+  // In line behind any reply being said: never cut one off for another (two
+  // sessions can finish together, voice mode's own and the one on screen).
+  // The owner stopping speech (a tap on the figure, starting to talk) drops
+  // what was waiting too (speech.ts `speechInterrupts`).
+  const interrupts = speechInterrupts();
+  const turn = replyQueue.then(async () => {
+    if (speechInterrupts() !== interrupts) return;
+    // A reply that came quickly waits for the acknowledgement to end.
+    await acknowledging;
+    // Asked again: voice mode may have ended, the switch been turned off, or
+    // the owner left the session, while it was summarized or waiting its turn.
+    const still = replyAllowedBy();
+    const wanted = input.stillWanted?.() ?? true;
+    logSpeech("reply", { ...state(), step: "speak", allowedBy: wanted ? still : null, chars: words.length });
+    if (!still || !wanted || speechInterrupts() !== interrupts) return;
+    // The gesture's sound first, with its clip; the reply after it, never over it.
+    let lead: ReturnType<ReplyLeadIn> = null;
+    try {
+      lead = leadIn?.(words) ?? null;
+    } catch {
+      lead = null;
+    }
+    for (const listener of spokenListeners) listener(words, lead?.clip ?? null);
+    if (lead) await Promise.race([lead.done, new Promise<void>((resolve) => setTimeout(resolve, LEAD_IN_MS))]);
+    if (speechInterrupts() !== interrupts) return;
+    await speakWithPreferences(words);
+  });
+  replyQueue = turn.catch(() => undefined);
+  await turn;
 }
+
+/** The replies waiting to be said, one after another (`readReplyAloud`). */
+let replyQueue: Promise<void> = Promise.resolve();
 
 /**
  * Says an approval request's main line, as a notification (notificationSpeech.ts). `fromProxy` is set when the memory

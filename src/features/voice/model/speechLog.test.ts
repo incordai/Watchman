@@ -11,7 +11,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const logged = vi.fn((_event: string, _detail?: string) => undefined);
 vi.mock("../../../shared/appLog", () => ({ appLog: (event: string, detail?: string) => logged(event, detail) }));
 const spoken = vi.fn(async (_text: string) => undefined);
-vi.mock("./speech", () => ({ speak: (text: string) => spoken(text), isSpeaking: () => false, playPrepared: async () => undefined }));
+vi.mock("./speech", () => ({
+  speak: (text: string) => spoken(text),
+  isSpeaking: () => false,
+  playPrepared: async () => undefined,
+  speechInterrupts: () => 0,
+}));
 vi.mock("../../../integrations/harness/core/registry", () => ({ runHarnessTextPrompt: async () => "All done." }));
 vi.mock("../../../integrations/harness/core/textHarness", () => ({ pickTextHarness: (h: string) => h }));
 

@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const speak = vi.fn(async (_text: string, _options?: unknown) => undefined);
-const voice = { speaking: false };
+const voice = { speaking: false, interrupts: 0 };
 vi.mock("./speech", () => ({
   speak: (text: string, options?: unknown) => speak(text, options),
   isSpeaking: () => voice.speaking,
+  speechInterrupts: () => voice.interrupts,
 }));
 const summarize = vi.fn(async (_input: { prompt: string }) => "I fixed the bug. Shall I deploy it?");
 vi.mock("../../../integrations/harness/core/registry", () => ({
@@ -36,10 +37,15 @@ import { readCardAloud, readNotificationAloud } from "./notificationSpeech";
 
 const LONG_REPLY = Array.from({ length: 40 }, (_, i) => `Step ${i} of the change went through cleanly.`).join(" ");
 
+/** Replies held mid-speech by a test: ended after it, so one failing test can't hold the next one's turn. */
+const heldEnds: Array<() => void> = [];
+
 afterEach(() => {
   setVoiceModeOpen(false);
   voice.speaking = false;
   prefs.notifySpeak = true;
+  for (const end of heldEnds.splice(0)) end();
+  speak.mockImplementation(async () => undefined);
   speak.mockClear();
   summarize.mockClear();
 });
@@ -120,6 +126,74 @@ describe("readReplyAloud", () => {
     expect(seen).toEqual([true, false]);
     // The reply's own opening is spoken instead.
     expect(speak.mock.calls[0]![0]).toMatch(/^Step 0 of the change/);
+  });
+});
+
+describe("replies finishing together (two sessions, the review 2026-10-31)", () => {
+  /** speak() that ends only when told, recording what it said. */
+  function held() {
+    const ends: Array<() => void> = [];
+    speak.mockImplementation(
+      () =>
+        new Promise<undefined>((resolve) => {
+          const end = () => resolve(undefined);
+          ends.push(end);
+          heldEnds.push(end);
+        }),
+    );
+    return ends;
+  }
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it("are said one after another: the second waits, it never cuts off the first", async () => {
+    setVoiceModeOpen(true);
+    const ends = held();
+    const first = readReplyAloud({ reply: "The login bug is fixed.", harness: "claude", cwd: "/p", sessionId: "s1" });
+    const second = readReplyAloud({ reply: "The docs are updated.", harness: "claude", cwd: "/p", sessionId: "s2" });
+    await tick();
+    expect(speak.mock.calls.map(([text]) => text)).toEqual(["The login bug is fixed."]);
+    ends[0]!();
+    await first;
+    await tick();
+    expect(speak.mock.calls.map(([text]) => text)).toEqual(["The login bug is fixed.", "The docs are updated."]);
+    ends[1]!();
+    await second;
+    speak.mockImplementation(async () => undefined);
+  });
+
+  it("the owner stopping speech (a tap, starting to talk) drops the replies waiting their turn", async () => {
+    setVoiceModeOpen(true);
+    const ends = held();
+    const first = readReplyAloud({ reply: "The login bug is fixed.", harness: "claude", cwd: "/p" });
+    const second = readReplyAloud({ reply: "The docs are updated.", harness: "claude", cwd: "/p" });
+    await tick();
+    voice.interrupts += 1; // speech.ts stopSpeaking
+    ends[0]!();
+    await first;
+    await second;
+    expect(speak.mock.calls.map(([text]) => text)).toEqual(["The login bug is fixed."]);
+    speak.mockImplementation(async () => undefined);
+  });
+
+  it("is asked again right before it is said: a session whose voice mode ended, or that was left, stays quiet", async () => {
+    setVoiceModeOpen(true);
+    let wanted = true;
+    const ends = held();
+    const first = readReplyAloud({ reply: "The login bug is fixed.", harness: "claude", cwd: "/p" });
+    const second = readReplyAloud({
+      reply: "The docs are updated.",
+      harness: "claude",
+      cwd: "/p",
+      sessionId: "s2",
+      stillWanted: () => wanted,
+    });
+    await tick();
+    wanted = false;
+    ends[0]!();
+    await first;
+    await second;
+    expect(speak.mock.calls.map(([text]) => text)).toEqual(["The login bug is fixed."]);
+    speak.mockImplementation(async () => undefined);
   });
 });
 
