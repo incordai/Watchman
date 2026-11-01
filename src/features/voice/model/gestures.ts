@@ -63,7 +63,9 @@ export function clipsForMoment(moment: Moment, byName: ReadonlyMap<string, strin
 
 /**
  * The words in a spoken reply that call a moment, first match wins: happy
- * news over a plain "done", a refusal or a doubt over a passing "yes".
+ * news over a plain "done", a doubt over a "done", and a "done" over a
+ * "no" or "failed" in the same reply ("Done, all tests pass, 0 failed" is
+ * success; the review, 2026-10-31), a refusal over a passing "yes".
  */
 export const SPOKEN_MOMENTS: readonly { moment: Moment; words: RegExp }[] = [
   { moment: "goodbye", words: /\b(good ?bye|bye|see you|good night|talk (to you )?later|take care)\b/i },
@@ -71,16 +73,29 @@ export const SPOKEN_MOMENTS: readonly { moment: Moment; words: RegExp }[] = [
   { moment: "giggle", words: /\b(he(he)+|giggles?|giggling|cute)\b/i },
   { moment: "laugh", words: /\b(ha(ha)+|lol|lmao|hilarious|funny|jokes?|joking|laugh(s|ing|ed)?)\b/i },
   { moment: "celebrate", words: /\b(congratulations|congrats|great news|hooray|woo-?hoo|celebrate|we did it)\b/i },
-  { moment: "refuse", words: /\b(no|nope|can(?:'|’)?t|cannot|won(?:'|’)?t|unable|not possible|refuse|failed|didn(?:'|’)?t work)\b/i },
   { moment: "unsure", words: /\b(not sure|unsure|maybe|perhaps|i don(?:'|’)?t know|unclear|possibly)\b/i },
-  { moment: "success", words: /\b(done|finished|fixed|passed|passing|works now|succeeded|success(?:ful)?|completed?|shipped|merged|all set|ready)\b/i },
+  {
+    moment: "success",
+    words:
+      /\b(done|finished|fixed|resolved|passed|passing|tests? pass(es)?|works now|succeeded|success(?:ful)?|completed?|shipped|merged|committed|implemented|updated|all set|ready)\b/i,
+  },
+  { moment: "refuse", words: /\b(no|nope|can(?:'|’)?t|cannot|won(?:'|’)?t|unable|not possible|refuse|failed|didn(?:'|’)?t work)\b/i },
   { moment: "greet", words: /\b(hi|hello|hey|good (morning|afternoon|evening)|welcome)\b/i },
   { moment: "agree", words: /\b(yes|yeah|yep|sure|of course|okay|ok|agreed|absolutely|right)\b/i },
 ];
 
+/**
+ * Phrases whose "no", "failed" or "can't" is good news, as coding agents say
+ * them ("no problem", "0 failed", "no errors", "it can't crash now"): taken
+ * out before the words are read, so they never shake the head.
+ */
+const GOOD_NEGATIVES =
+  /\b(no (problems?|worries|errors?|issues?|failures?|warnings?|regressions?)|(0|zero|none|nothing) (failed|failures?|failing|errors?|broke|broken)|nothing (failed|broke)|without (errors?|failures?|warnings?)|(can(?:'|’)?t|cannot|won(?:'|’)?t|shouldn(?:'|’)?t|no longer) (crash|fail|break|happen)(es|s)?( again| anymore)?|didn(?:'|’)?t (fail|break))\b/gi;
+
 /** The moment a spoken reply calls for, or null: the automatic animations go on. */
 export function momentForReply(text: string): Moment | null {
-  return SPOKEN_MOMENTS.find((entry) => entry.words.test(text))?.moment ?? null;
+  const read = text.replace(GOOD_NEGATIVES, " ");
+  return SPOKEN_MOMENTS.find((entry) => entry.words.test(read))?.moment ?? null;
 }
 
 /**

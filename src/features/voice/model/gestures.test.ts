@@ -46,6 +46,32 @@ describe("the moment a spoken reply calls for", () => {
     });
   }
 
+  // Coding agents' own summary lines: a "no", "failed" or "can't" that is good
+  // news is no refusal, and success wins over a refusal word in the same reply.
+  const summaries: [string, Moment | null][] = [
+    ["Done, all tests pass, 0 failed.", "success"],
+    ["All 42 tests passed with no errors.", "success"],
+    ["Fixed the null check, so it can't crash now.", "success"],
+    ["Build succeeded with no warnings.", "success"],
+    ["Done. Nothing failed, and lint is clean.", "success"],
+    ["No problem, I've updated the config.", "success"],
+    ["Merged the branch; the flaky test won't fail again.", "success"],
+    ["The fix is committed and it no longer crashes on empty input.", "success"],
+    ["Done, though one test failed on CI earlier.", "success"],
+    ["I couldn't run the tests: the command failed.", "refuse"],
+    ["The migration failed on step 3.", "refuse"],
+    ["No, I can't push to main from here.", "refuse"],
+    ["I'm not sure it passed; the log is cut off.", "unsure"],
+    ["No problem.", null],
+    ["With that guard it can't crash now.", null],
+    ["There are no errors in the log, and 0 failed in the suite.", null],
+  ];
+  for (const [said, moment] of summaries) {
+    it(`summary "${said}" → ${moment ?? "the automatic animations"}`, () => {
+      expect(momentForReply(said)).toBe(moment);
+    });
+  }
+
   it("does not read a word inside another (no in know, hi in this)", () => {
     expect(momentForReply("I know this one, the cache holds it.")).toBe(null);
   });
