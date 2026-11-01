@@ -87,7 +87,8 @@ afterEach(() => {
 });
 
 const AVATARS = {
-  blob: DEFAULT_AVATAR,
+  // The blob, chosen: with nothing saved it is the bundled character now (model/bundledVoice.ts).
+  blob: { ...DEFAULT_AVATAR, kind: "blob" as const },
   vroid: { ...DEFAULT_AVATAR, kind: "vroid" as const, character: "/chars/ann.vrm" },
 };
 
