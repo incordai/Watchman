@@ -33,6 +33,7 @@ import {
   idleStage,
   momentForReply,
   pickGesture,
+  type Said,
   type Side,
 } from "../../model/gestures";
 
@@ -72,7 +73,9 @@ export interface VrmAvatarProps {
   /** The reply's voice level, 0..1, read every frame. */
   level: () => number;
   /** The reply last spoken (readAloud.ts), by a new id each time: its words call a gesture (model/gestures.ts). */
-  said?: { id: number; text: string } | null;
+  said?: Said | null;
+  /** A clip started on its own (not a reply's gesture, whose sound readAloud.ts plays): its sound, model/clipSounds.ts. */
+  onClipStart?: (clip: string) => void;
   /** Where the figure stands, so it walks in from that side. */
   side?: Side;
   onError?: (message: string) => void;
@@ -169,14 +172,17 @@ type Stage = {
   /** The pose now, and the owner's own clip for it ("" to let the clips choose). */
   pose: (role: ClipRole, custom: string) => void;
   /** A reply is being said: the gesture its words call for. */
-  say: (text: string) => void;
+  say: (text: string, clip?: string | null) => void;
   dispose: () => void;
 };
 
 /** How often the idle stages are looked at, ms. */
 const IDLE_CHECK_MS = 5000;
 
-type Live = Pick<VrmAvatarProps, "speaking" | "level" | "onError" | "folders" | "files" | "bundledClips" | "side">;
+type Live = Pick<
+  VrmAvatarProps,
+  "speaking" | "level" | "onError" | "folders" | "files" | "bundledClips" | "side" | "onClipStart"
+>;
 
 function mountStage(
   canvas: HTMLCanvasElement,
@@ -216,6 +222,8 @@ function mountStage(
   scene.add(light);
   scene.add(new THREE.AmbientLight(0xffffff, 0.6));
   let bounds = PLACEHOLDER;
+  /** The next loop started makes its sound: set when the pose changes, so the rotation doesn't chatter. */
+  let loopSoundDue = false;
 
   const fit = () => {
     const width = canvas.clientWidth || canvas.parentElement?.clientWidth || 1;
@@ -241,8 +249,12 @@ function mountStage(
     model.scene.visible = true;
   };
 
-  /** Plays `path` on a loop, or whole and once (`once`, a gesture); true when it started. */
-  const play = async (path: string, once = false): Promise<boolean> => {
+  /**
+   * Plays `path` on a loop, or whole and once (`once`, a gesture); true when
+   * it started. A clip newly started makes its sound (`onClipStart`), unless
+   * `sound` is off (a reply's gesture).
+   */
+  const play = async (path: string, once = false, sound = true): Promise<boolean> => {
     wanted = path;
     const model = vrm;
     if (!model || !mixer) return false;
@@ -270,6 +282,10 @@ function mountStage(
     if (current && current !== next) current.crossFadeTo(next, FADE, true);
     current = next;
     reveal(model);
+    // A gesture always makes its sound; a loop only the first after the pose
+    // changed (into thinking, say), not at each turn of the rotation.
+    if (sound && (once || loopSoundDue)) live.current.onClipStart?.(path);
+    if (!once) loopSoundDue = false;
     return true;
   };
 
@@ -280,13 +296,13 @@ function mountStage(
 
   // Gestures (model/gestures.ts): each played whole and once, in order, then
   // the automatic animations take over again.
-  const queue: string[] = [];
+  const queue: { path: string; silent: boolean }[] = [];
   let gesturing: THREE.AnimationAction | null = null;
   let busy = false;
   const lastOf = new Map<readonly string[], string>();
   const nextGesture = () => {
-    const path = queue.shift();
-    if (!path) {
+    const next = queue.shift();
+    if (!next) {
       busy = false;
       gesturing = null;
       applyPose();
@@ -294,17 +310,18 @@ function mountStage(
     }
     busy = true;
     rotation.stop();
-    void play(path, true).then((started) => {
+    void play(next.path, true, !next.silent).then((started) => {
       if (disposed) return;
       if (started) gesturing = current;
       else nextGesture();
     });
   };
-  const gesture = (names: readonly string[], side: Side = "center") => {
+  /** Plays a gesture for `names`; `silent` for a reply's, whose sound came before the reply. */
+  const gesture = (names: readonly string[], side: Side = "center", silent = false) => {
     const path = pickGesture(names, gestures, lastOf.get(names) ?? "", side);
     if (!path) return false;
     lastOf.set(names, path);
-    queue.push(path);
+    queue.push({ path, silent });
     if (!busy) nextGesture();
     return true;
   };
@@ -433,14 +450,26 @@ function mountStage(
 
   return {
     pose: (role, custom) => {
-      if (role !== pose.role) activity();
+      if (role !== pose.role) {
+        activity();
+        loopSoundDue = true;
+      }
       pose = { role, custom };
       applyPose();
     },
-    say: (text) => {
+    // A reply's gesture: its sound was played before the reply (readAloud.ts
+    // lead-in, model/clipSounds.ts), with the clip it chose when this
+    // character has it; so the gesture itself is silent.
+    say: (text, clip) => {
       activity();
+      const chosen = clip ? gestures.get(clip) : undefined;
+      if (chosen) {
+        queue.push({ path: chosen, silent: true });
+        if (!busy) nextGesture();
+        return;
+      }
       const moment = momentForReply(text);
-      if (moment) gesture(clipsForMoment(moment, gestures));
+      if (moment) gesture(clipsForMoment(moment, gestures), "center", true);
     },
     dispose: () => {
       disposed = true;
@@ -497,7 +526,7 @@ export default function VrmAvatar(props: VrmAvatarProps) {
   }, [role, custom]);
 
   useEffect(() => {
-    if (props.said) stage.current?.say(props.said.text);
+    if (props.said) stage.current?.say(props.said.text, props.said.clip);
   }, [props.said?.id]);
 
   return <canvas ref={canvas} aria-hidden data-vrm-avatar="" className="block h-full w-full" />;

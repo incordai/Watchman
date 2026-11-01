@@ -20,6 +20,22 @@ finger_shot, idle_relaxed, laugh_big, laugh_small, nod_yes, posing, shake_no, sh
 thinking_left_hand, victory, waiting, walk_in_from_left, walk_in_from_right,
 wave_hello, wave_hello_left_hand.
 
+## Sounds
+
+The recorded sounds in `sounds/`, played with the laugh clips (the
+character's spoken sounds are made by voice mode's own text-to-speech). A
+`giggle…` file is a light laugh, any other a big one. Copied in by
+`scripts/voice-sounds.mjs`, which refuses a file with no row here.
+
+| File | Sound | Source | Licence | Ravi's own |
+| --- | --- | --- | --- | --- |
+| `laugh-sweet.mp3` | sweet young woman laugh | Pixabay sound 507760 | Pixabay Content License (royalty-free, no credit required; shipped inside the app only, not as a standalone file) | no |
+| `giggle-female.mp3` | Female giggle, by Epic Stock Media | Pixabay | Pixabay Content License (royalty-free, no credit required; shipped inside the app only, not as a standalone file) | no |
+| `laugh-girl.mp3` | girl laugh, by freesound_community | Pixabay sound 6689 | Pixabay Content License (royalty-free, no credit required; shipped inside the app only, not as a standalone file) | no |
+
+These files are never offered as downloads and never go in the public
+character gallery.
+
 ## Characters offered as downloads
 
 Not shipped in the installer: Settings › Voice downloads each on request

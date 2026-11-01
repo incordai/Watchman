@@ -4,13 +4,15 @@ import { Maximize2, Mic, MicOff, Minus, X } from "../../../shared/ui/icons";
 import { LAYER } from "../../../shared/lib/layers";
 import { isPhoneMode } from "../../../app/mobile/phoneLayout";
 import type { DictationState } from "../model/dictation";
-import { subscribePreparing, subscribeSpokenReply } from "../model/readAloud";
+import { isPreparingReply, setReplyLeadIn, subscribePreparing, subscribeSpokenReply } from "../model/readAloud";
+import { replyLeadIn, setReplyPending } from "../model/clipSounds";
 import { isSpeaking, speechLevel, stopSpeaking, subscribeSpeaking } from "../model/speech";
 import { voiceColours, voiceModeView } from "../model/voiceMode";
 import { useVoiceOnBar } from "../../minibar/hooks/useVoiceOnBar";
 import { useAvatarSize, useVroidCharacter } from "./avatar/VoiceAvatar";
 import { VoiceStage } from "./VoiceStage";
 import { scaleStage, type StageSize } from "../model/avatar";
+import type { Said } from "../model/gestures";
 
 /**
  * A mouse press on a voice button leaves focus where it was (the chat box), as
@@ -150,8 +152,8 @@ export function VoiceMode({
   useEffect(() => subscribePreparing(setPreparing), []);
   // Each reply as it starts to be said: the character gestures by its words
   // (model/gestures.ts), here and on the floating bar.
-  const [said, setSaid] = useState<{ id: number; text: string } | null>(null);
-  useEffect(() => subscribeSpokenReply((text) => setSaid((prev) => ({ id: (prev?.id ?? 0) + 1, text }))), []);
+  const [said, setSaid] = useState<Said | null>(null);
+  useEffect(() => subscribeSpokenReply((text, clip) => setSaid((prev) => ({ id: (prev?.id ?? 0) + 1, text, clip }))), []);
 
   useEffect(() => {
     if (!interrupted) return;
@@ -166,6 +168,15 @@ export function VoiceMode({
   // A VRoid character (Settings › Voice) does not swell: its mouth and body move instead.
   const swell = useRef<HTMLDivElement | null>(null);
   const vroid = useVroidCharacter() !== null;
+  // While a character stands, a reply's gesture sound comes just before the
+  // reply (readAloud.ts lead-in, model/clipSounds.ts), and no sound of its own
+  // starts while a reply is being made ready.
+  useEffect(() => {
+    if (!vroid) return;
+    setReplyLeadIn(replyLeadIn);
+    setReplyPending(isPreparingReply);
+    return () => setReplyLeadIn(null);
+  }, [vroid]);
   const figureSize = useAvatarSize();
   const live = useRef({ speaking, muted, micLevel, vroid });
   live.current = { speaking, muted, micLevel, vroid };
@@ -248,6 +259,7 @@ export function VoiceMode({
         onFigureClick={interrupt}
         said={said}
         side={phone ? "center" : "right"}
+        sounds
         bar={
           <>
             <button

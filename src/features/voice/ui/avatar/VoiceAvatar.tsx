@@ -1,4 +1,4 @@
-import { Component, lazy, Suspense, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Component, lazy, Suspense, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { isWebClient } from "../../../../platform/web/mode";
 import { reportError } from "../../../notifications/model/errorNotices";
 import {
@@ -14,8 +14,9 @@ import {
   type VoiceSources,
 } from "../../model/avatar";
 import { useBundledVoice } from "../../model/bundledVoice";
+import { playClipSound, setSoundFiles, stopClipSound } from "../../model/clipSounds";
 import type { WorkState } from "../blob/WorkBlob";
-import type { Side } from "../../model/gestures";
+import type { Said, Side } from "../../model/gestures";
 
 /*
  * Voice mode's figure: a VRoid character, the one Watchman ships
@@ -98,23 +99,34 @@ export function VoiceAvatar({
   level,
   said,
   side,
+  sounds = false,
 }: {
   /** What stands when the character isn't chosen, is loading, or failed. */
   blob: ReactNode;
+  /**
+   * The character makes its sounds with its animations (model/clipSounds.ts):
+   * set in the main window's voice mode (VoiceMode.tsx), where replies are said.
+   */
+  sounds?: boolean;
   state: WorkState;
   muted: boolean;
   speaking: boolean;
   /** The reply's voice level, 0..1, for the mouth. */
   level: () => number;
   /** The reply last spoken, by id: the character gestures by its words (model/gestures.ts). */
-  said?: { id: number; text: string } | null;
+  said?: Said | null;
   /** Where the figure stands, so the character walks in from that side. */
   side?: Side;
 }) {
   const vroid = useVroidCharacter();
   /** The character that failed to load: the blob stands until another is chosen. */
   const [failed, setFailed] = useState("");
-  if (!vroid || failed === vroid.character) return <>{blob}</>;
+  const standing = !!vroid && failed !== vroid.character;
+  const bundled = useBundledVoice();
+  // The recorded laughs it has; a sound playing stops when the character goes.
+  useEffect(() => setSoundFiles(bundled?.sounds ?? []), [bundled]);
+  useEffect(() => (sounds && standing ? () => stopClipSound() : undefined), [sounds, standing]);
+  if (!vroid || !standing) return <>{blob}</>;
   const { character, folders, files, bundledClips, customClips } = vroid;
   return (
     <Fallback key={character} blob={blob}>
@@ -131,6 +143,7 @@ export function VoiceAvatar({
           level={level}
           said={said}
           side={side}
+          onClipStart={sounds ? (clip) => void playClipSound(clip) : undefined}
           onError={(cause) => {
             setFailed(character);
             reportError("voice:avatar", "Couldn't show the VRoid character", avatarFailure(character, cause));

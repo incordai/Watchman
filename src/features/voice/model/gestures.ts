@@ -127,6 +127,13 @@ export function clipsByName(paths: readonly string[]): Map<string, string> {
   return byName;
 }
 
+/**
+ * The reply last said (readAloud.ts), by a new id each time: its words call a
+ * gesture; `clip` is the clip chosen with its sound (clipSounds.ts
+ * `replyLeadIn`), played when the character has it.
+ */
+export type Said = { id: number; text: string; clip?: string | null };
+
 /** Where the figure stands: which way it walks in. */
 export type Side = "left" | "right" | "center";
 

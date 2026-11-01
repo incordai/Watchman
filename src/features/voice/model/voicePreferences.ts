@@ -15,6 +15,7 @@ const NOTIFY_SPEAK_KEY = "watchman.voice.notify";
 const NOTIFY_SOURCE_KEY = "watchman.voice.notifySource";
 const NOTIFY_ENGINE_VOICE_KEY = "watchman.voice.notifyEngineVoice";
 const NOTIFY_SPEECH_VOICE_KEY = "watchman.voice.notifySpeechVoice";
+const CLIP_SOUNDS_KEY = "watchman.voice.clipSounds";
 
 /** Who speaks replies: the Incord engine's voice, or this computer's own. */
 export type VoiceSource = "engine" | "system";
@@ -50,6 +51,8 @@ export interface VoicePreferences {
   notifySource: VoiceSource;
   notifyEngineVoice: string;
   notifySpeechVoice: string;
+  /** The character's short sounds with its animations (model/clipSounds.ts). On by default. */
+  clipSounds: boolean;
 }
 
 function read(key: string): string | null {
@@ -86,6 +89,7 @@ export function loadVoicePreferences(): VoicePreferences {
     notifySource: read(NOTIFY_SOURCE_KEY) === "system" ? "system" : "engine",
     notifyEngineVoice: read(NOTIFY_ENGINE_VOICE_KEY) ?? "",
     notifySpeechVoice: read(NOTIFY_SPEECH_VOICE_KEY) ?? "",
+    clipSounds: read(CLIP_SOUNDS_KEY) !== "false",
   };
 }
 
@@ -100,6 +104,7 @@ export const saveNotifySpeak = (on: boolean) => write(NOTIFY_SPEAK_KEY, String(o
 export const saveNotifySource = (source: VoiceSource) => write(NOTIFY_SOURCE_KEY, source);
 export const saveNotifyEngineVoice = (name: string) => write(NOTIFY_ENGINE_VOICE_KEY, name);
 export const saveNotifySpeechVoice = (name: string) => write(NOTIFY_SPEECH_VOICE_KEY, name);
+export const saveClipSounds = (on: boolean) => write(CLIP_SOUNDS_KEY, String(on));
 
 /** The language the model is told: the owner's choice, else the system's. */
 export const dictationLanguage = () =>

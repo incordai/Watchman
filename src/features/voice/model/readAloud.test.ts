@@ -24,7 +24,14 @@ const prefs = {
 };
 vi.mock("./voicePreferences", () => ({ loadVoicePreferences: () => prefs }));
 
-import { readApprovalAloud, readReplyAloud, setVoiceModeOpen, subscribePreparing } from "./readAloud";
+import {
+  readApprovalAloud,
+  readReplyAloud,
+  setReplyLeadIn,
+  setVoiceModeOpen,
+  subscribePreparing,
+  subscribeSpokenReply,
+} from "./readAloud";
 import { readCardAloud, readNotificationAloud } from "./notificationSpeech";
 
 const LONG_REPLY = Array.from({ length: 40 }, (_, i) => `Step ${i} of the change went through cleanly.`).join(" ");
@@ -113,5 +120,37 @@ describe("readReplyAloud", () => {
     expect(seen).toEqual([true, false]);
     // The reply's own opening is spoken instead.
     expect(speak.mock.calls[0]![0]).toMatch(/^Step 0 of the change/);
+  });
+});
+
+describe("a reply's gesture sound (clipSounds.ts lead-in)", () => {
+  it("comes first, with its clip told to the character, and the reply waits for it: never over it", async () => {
+    setVoiceModeOpen(true);
+    let end!: () => void;
+    const done = new Promise<void>((resolve) => (end = resolve));
+    setReplyLeadIn((words) => (words.includes("Done") ? { clip: "cheer_jump", done } : null));
+    const heard: Array<[string, string | null]> = [];
+    const off = subscribeSpokenReply((words, clip) => heard.push([words, clip]));
+    const reply = readReplyAloud({ reply: "Done, all set.", harness: "claude", cwd: "/p" });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(heard).toEqual([["Done, all set.", "cheer_jump"]]);
+    expect(speak).not.toHaveBeenCalled();
+    end();
+    await reply;
+    expect(speak).toHaveBeenCalledTimes(1);
+    off();
+    setReplyLeadIn(null);
+  });
+
+  it("is waited for no longer than a moment, so a sound that never ends can't hold a reply back", async () => {
+    vi.useFakeTimers();
+    setVoiceModeOpen(true);
+    setReplyLeadIn(() => ({ clip: "bored", done: new Promise<void>(() => undefined) }));
+    const reply = readReplyAloud({ reply: "Done.", harness: "claude", cwd: "/p" });
+    await vi.advanceTimersByTimeAsync(2600);
+    await reply;
+    expect(speak).toHaveBeenCalledTimes(1);
+    setReplyLeadIn(null);
+    vi.useRealTimers();
   });
 });

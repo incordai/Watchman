@@ -25,12 +25,19 @@ export const BUNDLED_CLIPS = "voice/clips";
 /** What the bundled character is called in Settings › Voice. */
 export const BUNDLED_CHARACTER_LABEL = "Rin (built in)";
 
+export const BUNDLED_SOUNDS = "voice/sounds";
+
 export type BundledVoice = {
   /** The bundled .vrm, as a path on this computer. */
   character: string;
   /** The bundled .vrma clips, as paths, sorted. */
   clips: string[];
+  /** The bundled recorded sounds (the laughs, model/clipSounds.ts), as paths, sorted. */
+  sounds: string[];
 };
+
+/** A recorded sound the app can play. */
+export const isSoundFile = (path: string) => /\.(mp3|wav|ogg)$/i.test(path);
 
 /**
  * The bundled character and clips, as paths: `resolve` turns a resource's
@@ -41,17 +48,24 @@ export async function findBundledVoice(
   resolve: (resource: string) => Promise<string>,
   list: (path: string) => Promise<FsEntry[]>,
 ): Promise<BundledVoice> {
-  const [character, folder] = await Promise.all([resolve(BUNDLED_CHARACTER), resolve(BUNDLED_CLIPS)]);
-  let clips: string[] = [];
-  try {
-    clips = (await list(folder))
-      .filter((entry) => !entry.isDir && isClipFile(entry.path))
-      .map((entry) => entry.path)
-      .sort();
-  } catch {
-    // No clips folder: the character stands with its arms down.
-  }
-  return { character, clips };
+  const [character, folder, soundFolder] = await Promise.all([
+    resolve(BUNDLED_CHARACTER),
+    resolve(BUNDLED_CLIPS),
+    resolve(BUNDLED_SOUNDS),
+  ]);
+  // A folder that can't be read gives nothing: no clips, the character stands; no sounds, it laughs silently.
+  const files = async (dir: string, keep: (path: string) => boolean) => {
+    try {
+      return (await list(dir))
+        .filter((entry) => !entry.isDir && keep(entry.path))
+        .map((entry) => entry.path)
+        .sort();
+    } catch {
+      return [];
+    }
+  };
+  const [clips, sounds] = await Promise.all([files(folder, isClipFile), files(soundFolder, isSoundFile)]);
+  return { character, clips, sounds };
 }
 
 let found: Promise<BundledVoice | null> | null = null;

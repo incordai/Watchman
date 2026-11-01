@@ -200,6 +200,61 @@ export async function prepareSpeech(text: string, engineVoice: string): Promise<
   return context.decodeAudioData(wav);
 }
 
+/** A recorded sound's bytes (an .mp3, .wav or .ogg) decoded for `playEffect`. Rejects without Web Audio. */
+export async function decodeSound(bytes: ArrayBuffer): Promise<AudioBuffer> {
+  if (typeof AudioContext === "undefined") throw new Error("no Web Audio here");
+  return audioOutput().context.decodeAudioData(bytes);
+}
+
+/**
+ * Plays a short sound beside speech (model/clipSounds.ts, the character's
+ * sounds with its animations): not a reply, so it neither marks this view as
+ * speaking (the hands-free loop keeps listening) nor is cut by `run`; the
+ * caller stops it. `done` resolves when it ends or is stopped.
+ */
+export function playEffect(buffer: AudioBuffer): { done: Promise<void>; stop: () => void } {
+  const { context, analyser } = audioOutput();
+  const source = context.createBufferSource();
+  source.buffer = buffer;
+  source.connect(analyser);
+  const done = new Promise<void>((resolve) => {
+    source.onended = () => resolve();
+  });
+  void (context.state === "suspended" ? context.resume() : Promise.resolve()).then(
+    () => source.start(),
+    () => source.onended?.(new Event("ended")),
+  );
+  return {
+    done,
+    stop: () => {
+      try {
+        source.stop();
+      } catch {
+        // Not started, or already ended.
+      }
+    },
+  };
+}
+
+/**
+ * A short line in this computer's own voice, beside speech as `playEffect`
+ * is: for the character's sounds when the owner chose the system's voice.
+ */
+export function sayEffect(text: string, voiceName?: string, lang?: string): { done: Promise<void>; stop: () => void } {
+  const engine = synth();
+  if (!engine) return { done: Promise.resolve(), stop: () => undefined };
+  const utterance = new SpeechSynthesisUtterance(text);
+  const voice = voiceName ? engine.getVoices().find((candidate) => candidate.name === voiceName) : undefined;
+  if (voice) utterance.voice = voice;
+  if (lang) utterance.lang = lang;
+  const done = new Promise<void>((resolve) => {
+    utterance.onend = () => resolve();
+    utterance.onerror = () => resolve();
+  });
+  engine.speak(utterance);
+  return { done, stop: () => engine.cancel() };
+}
+
 /**
  * Lets this view play sound from now on. A phone's browser only starts audio
  * from a tap, so VoiceButton.tsx calls it as hands-free opens.

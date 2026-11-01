@@ -49,10 +49,11 @@ export function speaksSessionReply(sessionId: string, onScreen: boolean): boolea
 
 /**
  * The words of each reply as it starts to be said: the VRoid character
- * gestures by them (voice/model/gestures.ts, through VoiceMode.tsx).
+ * gestures by them (voice/model/gestures.ts, through VoiceMode.tsx); `clip`
+ * is the gesture's clip when a lead-in chose it (`setReplyLeadIn`).
  */
-const spokenListeners = new Set<(words: string) => void>();
-export function subscribeSpokenReply(listener: (words: string) => void) {
+const spokenListeners = new Set<(words: string, clip: string | null) => void>();
+export function subscribeSpokenReply(listener: (words: string, clip: string | null) => void) {
   spokenListeners.add(listener);
   return () => {
     spokenListeners.delete(listener);
@@ -67,6 +68,22 @@ function setPreparing(delta: number) {
   preparing = Math.max(0, preparing + delta);
   if (was !== preparing > 0) for (const listener of preparingListeners) listener(preparing > 0);
 }
+/** A finished reply is being made ready to be said: voice/model/clipSounds.ts starts no sound meanwhile. */
+export const isPreparingReply = () => preparing > 0;
+
+/**
+ * Before a reply is said, its gesture's sound (voice/model/clipSounds.ts
+ * `replyLeadIn`): the clip to gesture with, and a sound the reply waits for,
+ * at most `LEAD_IN_MS`, so it is never talked over or cut. Set by
+ * ui/avatar/VoiceAvatar.tsx while the character stands; null otherwise.
+ */
+export type ReplyLeadIn = (words: string) => { clip: string; done: Promise<void> } | null;
+let leadIn: ReplyLeadIn | null = null;
+export function setReplyLeadIn(next: ReplyLeadIn | null) {
+  leadIn = next;
+}
+const LEAD_IN_MS = 2500;
+
 export function subscribePreparing(listener: (preparing: boolean) => void) {
   preparingListeners.add(listener);
   return () => {
@@ -166,7 +183,15 @@ export async function readReplyAloud(input: {
   const still = replyAllowedBy();
   logSpeech("reply", { ...state(), step: "speak", allowedBy: still, chars: words.length });
   if (!still) return;
-  for (const listener of spokenListeners) listener(words);
+  // The gesture's sound first, with its clip; the reply after it, never over it.
+  let lead: ReturnType<ReplyLeadIn> = null;
+  try {
+    lead = leadIn?.(words) ?? null;
+  } catch {
+    lead = null;
+  }
+  for (const listener of spokenListeners) listener(words, lead?.clip ?? null);
+  if (lead) await Promise.race([lead.done, new Promise<void>((resolve) => setTimeout(resolve, LEAD_IN_MS))]);
   await speakWithPreferences(words);
 }
 

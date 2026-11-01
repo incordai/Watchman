@@ -30,6 +30,17 @@ import { DEFAULT_AVATAR, saveAvatarPreferences, saveAvatarSize } from "../src/fe
 import { VoiceMode } from "../src/features/voice/ui/VoiceMode";
 import { MiniBar } from "../src/features/minibar/ui/MiniBar";
 import { MINIBAR_HELLO_EVENT, MINIBAR_VOICE_EVENT, type BarVoice } from "../src/features/minibar/model/minibar";
+import { setVoiceModeOpen } from "../src/features/voice/model/notificationSpeech";
+import { readReplyAloud } from "../src/features/voice/model/readAloud";
+
+/*
+ * A reply, said as a finished one is (readAloud.ts): its gesture's sound
+ * first (model/clipSounds.ts), then the reply. For checking the character's
+ * sounds from a test driver: `window.voicePreview.reply("All done.")`.
+ */
+(window as unknown as { voicePreview: unknown }).voicePreview = {
+  reply: (text: string) => readReplyAloud({ from: "preview", reply: text, harness: "claude", cwd: "/" }),
+};
 
 const FOLDER = "/picked";
 const files = new Map<string, File>();
@@ -45,7 +56,7 @@ const view = query.get("view") === "minibar" ? "minibar" : "panel";
 const RESOURCES = "/resources";
 const resourceUrls: Record<string, string> = Object.fromEntries(
   Object.entries(
-    import.meta.glob("../src-tauri/resources/voice/**/*.{vrm,vrma}", { query: "?url", import: "default", eager: true }) as Record<
+    import.meta.glob("../src-tauri/resources/voice/**/*.{vrm,vrma,mp3}", { query: "?url", import: "default", eager: true }) as Record<
       string,
       string
     >,
@@ -135,6 +146,8 @@ function Preview() {
     }
     saveAvatarSize(query.get("size") ?? "small");
     if (view === "minibar") void listen(MINIBAR_HELLO_EVENT, () => void emit(MINIBAR_VOICE_EVENT, LISTENING));
+    // Voice mode is open, as VoiceButton.tsx marks it: replies are said and the character makes its sounds.
+    setVoiceModeOpen(true);
     setStarted(true);
   };
 

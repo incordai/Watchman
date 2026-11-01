@@ -125,7 +125,7 @@ describe("Settings › Voice › Voice mode", () => {
 
   it("with nothing saved, the built-in character is the one chosen", async () => {
     await show(DEFAULT_AVATAR);
-    expect(rows()).toEqual(["Voice avatar", "Size", "Your files", "Character", "More characters", "Advanced"]);
+    expect(rows()).toEqual(["Voice avatar", "Size", "Your files", "Character", "More characters", "Sounds with animations", "Advanced"]);
     expect(host.querySelector('[data-row="Voice avatar"] button')!.getAttribute("aria-label")).toBe("Voice avatar: VRoid character");
     expect(host.querySelector('[data-row="Character"] button')!.getAttribute("aria-label")).toBe("Character: Rin (built in)");
   });
@@ -141,8 +141,17 @@ describe("Settings › Voice › Voice mode", () => {
 
   it("asks only for the character and the files: no clip per pose", async () => {
     await show(vroid);
-    expect(rows()).toEqual(["Voice avatar", "Size", "Your files", "Character", "More characters", "Advanced"]);
+    expect(rows()).toEqual(["Voice avatar", "Size", "Your files", "Character", "More characters", "Sounds with animations", "Advanced"]);
     expect(advanced().getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("has Sounds with animations on by default, and the switch turns them off", async () => {
+    await show(DEFAULT_AVATAR);
+    const sounds = () => host.querySelector<HTMLButtonElement>('[data-row="Sounds with animations"] [role="switch"]')!;
+    expect(sounds().getAttribute("aria-checked")).toBe("true");
+    await act(async () => sounds().click());
+    expect(localStorage.getItem("watchman.voice.clipSounds")).toBe("false");
+    expect(sounds().getAttribute("aria-checked")).toBe("false");
   });
 
   it("offers the seven characters to download, each with its author and licence, and hana with its credit", async () => {

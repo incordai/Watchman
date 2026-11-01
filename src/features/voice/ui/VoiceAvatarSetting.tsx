@@ -1,4 +1,5 @@
-import { useEffect, useState, type ComponentType, type ReactNode } from "react";
+import { useEffect, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
+import { loadVoicePreferences, saveClipSounds, subscribeVoicePreferences } from "../model/voicePreferences";
 import { SearchableSelect } from "../../../shared/ui/SearchableSelect";
 import { X } from "../../../shared/ui/icons";
 import { Switch } from "../../memory/ui/Switch";
@@ -22,6 +23,7 @@ import { creditFor, downloadedCharacters } from "../model/characterDownloads";
 import { useOfferedCharacters, VoiceCharacterDownloads } from "./VoiceCharacterDownloads";
 
 const NO_CLIPS: string[] = [];
+const clipSoundsOn = () => loadVoicePreferences().clipSounds;
 import { useAvatarPreferences, useAvatarSize, vroidSupported } from "./avatar/VoiceAvatar";
 
 type Row = ComponentType<{ label: string; description: string; children?: ReactNode }>;
@@ -78,6 +80,7 @@ export function VoiceAvatarSetting({ Row }: { Row: Row }) {
   const bundled = useBundledVoice();
   const found = useAvatarFiles(prefs.folders, prefs.files, bundled?.clips ?? NO_CLIPS);
   const offered = useOfferedCharacters();
+  const clipSounds = useSyncExternalStore(subscribeVoicePreferences, clipSoundsOn, clipSoundsOn);
   const characters = [...downloadedCharacters(offered.characters), ...found.characters];
   const credit = creditFor(offered.characters, prefs.character);
   const supported = vroidSupported();
@@ -189,6 +192,12 @@ export function VoiceAvatarSetting({ Row }: { Row: Row }) {
             />
           </Row>
           <VoiceCharacterDownloads Row={Row} chosen={prefs.character} store={offered} />
+          <Row
+            label="Sounds with animations"
+            description="A short sound with each move, in the replies' voice: “yeehaa!” as it jumps, a laugh when something's funny. Never over a reply; still on while the microphone is muted."
+          >
+            <Switch label="Sounds with animations" on={clipSounds} onChange={saveClipSounds} />
+          </Row>
           <Row
             label="Advanced"
             description="Animations play on their own from every clip found above. Here you can choose a clip for each pose instead."

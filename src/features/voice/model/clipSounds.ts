@@ -1,0 +1,225 @@
+import { readBinaryFile } from "../../../platform/tauri/fs";
+import { synthesize } from "./engineSpeech";
+import { clipsForMoment, GESTURE_CLIPS, momentForReply, type Moment } from "./gestures";
+import { isVoiceModeOpen } from "./notificationSpeech";
+import { decodeSound, isSpeaking, playEffect, sayEffect, subscribeSpeaking } from "./speech";
+import { loadVoicePreferences } from "./voicePreferences";
+
+/*
+ * The short sounds the VRoid character makes with its animations (the owner,
+ * 2026-10-31): "yeehaa!" as it jumps for joy, "hmmmm" when bored, a laugh
+ * with a laugh. One table, clip → sound (`CLIP_SOUNDS`), beside the gesture
+ * table (gestures.ts); every clip there has one (clipSounds.test.ts).
+ *
+ * A spoken sound is made with voice mode's own text-to-speech, in the voice
+ * the owner chose for replies (Settings › Voice: the engine's voice, made
+ * once per voice and kept in memory, or this computer's), never a new voice
+ * or a sound file. A laugh is a recorded file, since speech can't laugh: the
+ * bundled ones (src-tauri/resources/voice/sounds/, found by bundledVoice.ts
+ * from the folder's contents, a "giggle…" file being a light laugh and any
+ * other a big one), taking turns. With no file a laugh is silent, never a
+ * spoken "haha".
+ *
+ * The rules (the owner's): never over a reply, or while one is being made
+ * ready; a reply starting stops a sound; mute is the microphone only, so the
+ * sounds go on while muted; none outside voice mode, or with Settings ›
+ * Voice "Sounds with animations" off. Two ways in:
+ *   - a gesture or loop the character starts on its own (arriving, waving,
+ *     thinking, the idle stages): `playClipSound`, from ui/avatar/
+ *     VoiceAvatar.tsx as VrmAvatar.tsx starts the clip;
+ *   - a reply's gesture (gestures.ts `momentForReply`): `replyLeadIn`, from
+ *     readAloud.ts, which picks the clip, plays its sound and says the reply
+ *     after it, so the sound starts with its clip and the reply is never
+ *     talked over or cut.
+ */
+
+/** What a clip says: a few words, spoken; or a laugh, recorded. */
+export type ClipSound = { say: string } | { laugh: "big" | "light" };
+
+/** Every clip in the gesture table, and its sound. */
+export const CLIP_SOUNDS: Readonly<Record<string, ClipSound>> = {
+  bored: { say: "hmmmm" },
+  bow: { say: "bye!" },
+  bragging: { say: "ta-da!" },
+  cheer_jump: { say: "yeehaa!" },
+  clap: { say: "woo!" },
+  dance_groove: { say: "la-la-la" },
+  dancing: { say: "la-la-la" },
+  exiting_hello: { say: "bye!" },
+  finger_shot: { say: "pew!" },
+  idle_relaxed: { say: "ahh" },
+  laugh_big: { laugh: "big" },
+  laugh_small: { laugh: "light" },
+  nod_yes: { say: "mm-hm" },
+  posing: { say: "ta-da!" },
+  shake_no: { say: "nuh-uh" },
+  shrug: { say: "hmm?" },
+  thinking: { say: "hmmm…" },
+  thinking_left_hand: { say: "hmm, let's see" },
+  victory: { say: "yes!" },
+  waiting: { say: "hm" },
+  walk_in_from_left: { say: "hey!" },
+  walk_in_from_right: { say: "hey!" },
+  wave_hello: { say: "hi!" },
+  wave_hello_left_hand: { say: "hello!" },
+};
+
+/** The clip's name from its path or name: the file's name, lower case, without .vrma. */
+export const clipName = (pathOrName: string) =>
+  (pathOrName.split(/[\\/]/).pop() ?? pathOrName).replace(/\.vrma$/i, "").toLowerCase();
+
+/** The recorded laughs, by kind, from the bundled sound files' names: "giggle…" light, any other big. */
+export function laughFiles(paths: readonly string[]): { big: string[]; light: string[] } {
+  const big: string[] = [];
+  const light: string[] = [];
+  for (const path of [...paths].sort()) (clipName(path).startsWith("giggle") ? light : big).push(path);
+  return { big, light };
+}
+
+/** The bundled sound files, set by VoiceAvatar.tsx once bundledVoice.ts has found them. */
+let soundFiles: string[] = [];
+export function setSoundFiles(paths: readonly string[]) {
+  soundFiles = [...paths];
+}
+
+const lastLaugh = new Map<"big" | "light", string>();
+/** The next recorded laugh of `kind`, taking turns; the other kind's when it has none; "" with no file at all. */
+export function nextLaugh(kind: "big" | "light", paths: readonly string[] = soundFiles): string {
+  const files = laughFiles(paths);
+  const own = files[kind].length ? files[kind] : files[kind === "big" ? "light" : "big"];
+  if (own.length === 0) return "";
+  const at = own.indexOf(lastLaugh.get(kind) ?? "");
+  const next = own[(at + 1) % own.length]!;
+  lastLaugh.set(kind, next);
+  return next;
+}
+
+/** Sounds are on: voice mode is open and the owner hasn't turned them off. */
+export const soundsOn = () => isVoiceModeOpen() && loadVoicePreferences().clipSounds !== false;
+
+/** A reply is being made ready to be said (readAloud.ts sets this): no sound starts meanwhile. */
+let replyPending = () => false;
+export function setReplyPending(pending: () => boolean) {
+  replyPending = pending;
+}
+
+/** The sound playing now, to stop. */
+let playing: { stop: () => void } | null = null;
+let listening = false;
+/** A reply starting stops a sound. */
+function stopOnReply() {
+  if (listening) return;
+  listening = true;
+  subscribeSpeaking((now) => {
+    if (now) stopClipSound();
+  });
+}
+
+export function stopClipSound() {
+  playing?.stop();
+  playing = null;
+}
+
+/** Engine sounds already made, per voice and words: a repeat costs nothing. */
+const made = new Map<string, Promise<AudioBuffer>>();
+/** Recorded sounds already read and decoded, per file. */
+const decoded = new Map<string, Promise<AudioBuffer>>();
+
+function engineSound(text: string, voice: string): Promise<AudioBuffer> {
+  const key = `${voice}\n${text}`;
+  let sound = made.get(key);
+  if (!sound) {
+    sound = synthesize(text, voice).then(decodeSound);
+    // A failure is not kept: the next time asks again.
+    sound.catch(() => made.delete(key));
+    made.set(key, sound);
+  }
+  return sound;
+}
+
+function fileSound(path: string): Promise<AudioBuffer> {
+  let sound = decoded.get(path);
+  if (!sound) {
+    sound = readBinaryFile(path).then((bytes) => decodeSound(bytes.slice().buffer as ArrayBuffer));
+    sound.catch(() => decoded.delete(path));
+    decoded.set(path, sound);
+  }
+  return sound;
+}
+
+/** Plays `sound` now, unless `allowed` says no by the time it is ready; resolves when it ends or is stopped. */
+async function play(sound: ClipSound, allowed: () => boolean): Promise<void> {
+  stopOnReply();
+  let effect: { done: Promise<void>; stop: () => void };
+  if ("laugh" in sound) {
+    const file = nextLaugh(sound.laugh);
+    if (!file) return;
+    const buffer = await fileSound(file);
+    if (!allowed()) return;
+    effect = playEffect(buffer);
+  } else {
+    const prefs = loadVoicePreferences();
+    if (prefs.voiceSource === "engine") {
+      const buffer = await engineSound(sound.say, prefs.engineVoice);
+      if (!allowed()) return;
+      effect = playEffect(buffer);
+    } else {
+      if (!allowed()) return;
+      effect = sayEffect(sound.say, prefs.speechVoice || undefined, prefs.language || undefined);
+    }
+  }
+  stopClipSound();
+  playing = effect;
+  await effect.done;
+  if (playing === effect) playing = null;
+}
+
+/** No reply is being said or made ready, and sounds are on. */
+const quiet = () => soundsOn() && !isSpeaking() && !replyPending();
+
+/**
+ * The character started `clip` on its own (a gesture, or a loop it moved
+ * to): its sound, when nothing is being said or made ready. Never rejects.
+ */
+export async function playClipSound(clip: string): Promise<void> {
+  const sound = CLIP_SOUNDS[clipName(clip)];
+  if (!sound || !quiet()) return;
+  try {
+    await play(sound, quiet);
+  } catch {
+    // No voice or no Web Audio: the clip plays silent.
+  }
+}
+
+/** The longest a reply waits for its gesture's sound. */
+export const LEAD_IN_MS = 2500;
+
+const lastOfMoment = new Map<Moment, string>();
+/** The reply moment's clip, by name, taking turns, from the clips Watchman ships (all of them have a name in the table). */
+function replyClip(moment: Moment): string {
+  const names = clipsForMoment(moment, new Map([...GESTURE_CLIPS].map((name) => [name, name])));
+  if (names.length === 0) return "";
+  const at = names.indexOf(lastOfMoment.get(moment) ?? "");
+  const next = names[(at + 1) % names.length]!;
+  lastOfMoment.set(moment, next);
+  return next;
+}
+
+/**
+ * A reply is about to be said (readAloud.ts): the gesture its words call for
+ * (gestures.ts `momentForReply`), and its sound, played now, before the
+ * reply. `clip` tells the character which clip to play with it; `done`
+ * resolves when the sound ends (readAloud.ts waits at most `LEAD_IN_MS`).
+ * Null when the words call for no gesture.
+ */
+export function replyLeadIn(words: string): { clip: string; done: Promise<void> } | null {
+  const moment = momentForReply(words);
+  if (!moment) return null;
+  const clip = replyClip(moment);
+  if (!clip) return null;
+  const sound = CLIP_SOUNDS[clip];
+  // Nothing is being said yet: the reply waits for this.
+  const now = () => soundsOn() && !isSpeaking();
+  if (!sound || !now()) return { clip, done: Promise.resolve() };
+  return { clip, done: play(sound, now).catch(() => undefined) };
+}

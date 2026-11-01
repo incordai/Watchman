@@ -80,7 +80,7 @@ describe("the bundled voice", () => {
 
   it("a clips folder that can't be read leaves the character standing", async () => {
     const bundled = await findBundledVoice(resolve, () => Promise.reject(new Error("denied")));
-    expect(bundled).toEqual({ character: join(RESOURCES, "voice", "rin.vrm"), clips: [] });
+    expect(bundled).toEqual({ character: join(RESOURCES, "voice", "rin.vrm"), clips: [], sounds: [] });
   });
 
   it("is in every platform's installer, with its licences", () => {
