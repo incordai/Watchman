@@ -7,6 +7,7 @@ import {
   loadAvatarSize,
   saveAvatarSize,
   scaleStage,
+  stageFits,
   type StageSize,
   clipFor,
   clipPool,
@@ -14,6 +15,7 @@ import {
   clipRotation,
   DEFAULT_AVATAR,
   fullBodyView,
+  keepsPlaying,
   mouthOpen,
   parseAvatarPreferences,
   pickClip,
@@ -171,9 +173,16 @@ describe("the figure's size", () => {
     }
   });
 
-  it("shrinks to the room there is, never below Small", () => {
+  it("shrinks to the room there is, Small too, down to half; with less room than that it doesn't fit", () => {
     expect(scaleStage(base, 2, 450)).toEqual({ width: 315, height: 450, blob: 252 });
-    expect(scaleStage(base, 2, 100)).toEqual(base);
+    // A short window: Small shrinks so its head stays below the title bar.
+    expect(scaleStage(base, 1, 240)).toEqual({ width: 168, height: 240, blob: 134 });
+    expect(stageFits(base, 240)).toBe(true);
+    expect(scaleStage(base, 1, 150).height).toBe(150);
+    expect(stageFits(base, 150)).toBe(true);
+    // Less than half: no figure on the box (VoiceMode.tsx shows the bar alone).
+    expect(stageFits(base, 149)).toBe(false);
+    expect(scaleStage(base, 2, 100)).toEqual({ width: 105, height: 150, blob: 84 });
   });
 
   it("keeps the character's feet on the bar at every size, in the panel and on the floating bar", () => {
@@ -193,12 +202,32 @@ describe("the figure's size", () => {
   });
 });
 
+describe("asking for the clip already playing", () => {
+  it("leaves a loop that is looping alone, but starts again one that last played once (no frozen figure)", () => {
+    expect(keepsPlaying(true, false, true)).toBe(true);
+    // "waiting" played once as an idle stage, then the calm loop asks for it: start it again, looping.
+    expect(keepsPlaying(true, false, false)).toBe(false);
+    // A gesture always plays from its start.
+    expect(keepsPlaying(true, true, true)).toBe(false);
+    expect(keepsPlaying(false, false, true)).toBe(false);
+  });
+
+  it("is what VrmAvatar.tsx asks before keeping the action, and it records whether the action loops", async () => {
+    const { readFileSync } = await import("node:fs");
+    const source = readFileSync(`${process.cwd()}/src/features/voice/ui/avatar/VrmAvatar.tsx`, "utf8");
+    expect(source).toContain("if (keepsPlaying(next === current, once, currentLoops)) return true;");
+    expect(source).toContain("currentLoops = !once;");
+  });
+});
+
 describe("the saved choice", () => {
-  it("is the blob until the owner picks otherwise, and survives junk", () => {
+  it("is the bundled character until the owner picks otherwise, and survives junk", () => {
+    expect(DEFAULT_AVATAR).toMatchObject({ kind: "vroid", character: "", folders: [], files: [] });
     expect(parseAvatarPreferences(null)).toEqual(DEFAULT_AVATAR);
     expect(parseAvatarPreferences("{oops")).toEqual(DEFAULT_AVATAR);
     expect(parseAvatarPreferences('"vroid"')).toEqual(DEFAULT_AVATAR);
-    expect(parseAvatarPreferences('{"kind":"dragon"}').kind).toBe("blob");
+    expect(parseAvatarPreferences('{"kind":"dragon"}').kind).toBe("vroid");
+    expect(parseAvatarPreferences('{"kind":"blob"}').kind).toBe("blob");
   });
 
   it("keeps the character, folders and clips", () => {

@@ -9,17 +9,29 @@ import {
   warmAcknowledgements,
   type AckKind,
 } from "./acknowledgements";
-import { playPrepared, speak } from "./speech";
+import { playPrepared, speak, speechInterrupts } from "./speech";
 import { spokenApproval, spokenReply } from "./spokenReply";
 import { loadVoicePreferences } from "./voicePreferences";
 import { isVoiceModeOpen, speakNotification, voiceModeSessionId } from "./notificationSpeech";
+import { logSpeech } from "./speechLog";
 
 /** The voice mode's flag lives with the notifications that keep quiet while it is open. */
 export { setVoiceModeOpen } from "./notificationSpeech";
 
 const SUMMARY_TIMEOUT_MS = 30_000;
 
-const speaksReplies = () => isVoiceModeOpen() || loadVoicePreferences().readAloud;
+/**
+ * Why a finished reply may be said now, or null when it may not: voice mode
+ * is open, or the owner turned "Read replies aloud" on. Asked before the
+ * reply is summarized and again just before it is said, since the summary
+ * takes up to `SUMMARY_TIMEOUT_MS` and voice mode may end, or the switch be
+ * turned off, meanwhile.
+ */
+function replyAllowedBy(): "voice-mode" | "read-aloud" | null {
+  if (isVoiceModeOpen()) return "voice-mode";
+  if (loadVoicePreferences().readAloud) return "read-aloud";
+  return null;
+}
 
 /**
  * Whether a session's finished reply is said (app/hooks/useSubmitSession.ts):
@@ -37,10 +49,11 @@ export function speaksSessionReply(sessionId: string, onScreen: boolean): boolea
 
 /**
  * The words of each reply as it starts to be said: the VRoid character
- * gestures by them (voice/model/gestures.ts, through VoiceMode.tsx).
+ * gestures by them (voice/model/gestures.ts, through VoiceMode.tsx); `clip`
+ * is the gesture's clip when a lead-in chose it (`setReplyLeadIn`).
  */
-const spokenListeners = new Set<(words: string) => void>();
-export function subscribeSpokenReply(listener: (words: string) => void) {
+const spokenListeners = new Set<(words: string, clip: string | null) => void>();
+export function subscribeSpokenReply(listener: (words: string, clip: string | null) => void) {
   spokenListeners.add(listener);
   return () => {
     spokenListeners.delete(listener);
@@ -55,6 +68,22 @@ function setPreparing(delta: number) {
   preparing = Math.max(0, preparing + delta);
   if (was !== preparing > 0) for (const listener of preparingListeners) listener(preparing > 0);
 }
+/** A finished reply is being made ready to be said: voice/model/clipSounds.ts starts no sound meanwhile. */
+export const isPreparingReply = () => preparing > 0;
+
+/**
+ * Before a reply is said, its gesture's sound (voice/model/clipSounds.ts
+ * `replyLeadIn`): the clip to gesture with, and a sound the reply waits for,
+ * at most `LEAD_IN_MS`, so it is never talked over or cut. Set by
+ * ui/avatar/VoiceAvatar.tsx while the character stands; null otherwise.
+ */
+export type ReplyLeadIn = (words: string) => { clip: string; done: Promise<void> } | null;
+let leadIn: ReplyLeadIn | null = null;
+export function setReplyLeadIn(next: ReplyLeadIn | null) {
+  leadIn = next;
+}
+const LEAD_IN_MS = 2500;
+
 export function subscribePreparing(listener: (preparing: boolean) => void) {
   preparingListeners.add(listener);
   return () => {
@@ -86,6 +115,7 @@ let acknowledging: Promise<void> = Promise.resolve();
  */
 export function acknowledgeSend(kind: AckKind): void {
   if (!isVoiceModeOpen()) return;
+  logSpeech("acknowledge", { kind, voiceMode: true, voiceModeSession: voiceModeSessionId() });
   const line = nextAcknowledgement(kind, firstName(profileSnapshot()));
   const made = preparedAcknowledgement(line);
   if (made) {
@@ -118,8 +148,25 @@ export async function readReplyAloud(input: {
   reply: string;
   harness: HarnessId;
   cwd: string;
+  /** Who asks, for the log (speechLog.ts): "session" (useSubmitSession.ts) or "chat" (ChatPage.tsx). */
+  from?: string;
+  sessionId?: string;
+  /**
+   * Asked again right before the reply is said: whether its session should
+   * still speak (useSubmitSession.ts: on screen, or voice mode's own). A
+   * session left, or whose voice mode ended while it was summarized, is quiet.
+   */
+  stillWanted?: () => boolean;
 }): Promise<void> {
-  if (!speaksReplies()) return;
+  const state = () => ({
+    from: input.from,
+    session: input.sessionId,
+    voiceMode: isVoiceModeOpen(),
+    voiceModeSession: voiceModeSessionId(),
+  });
+  const allowed = replyAllowedBy();
+  logSpeech("reply", { ...state(), step: "finished", allowedBy: allowed });
+  if (!allowed) return;
   setPreparing(1);
   let words: string;
   try {
@@ -136,11 +183,39 @@ export async function readReplyAloud(input: {
     setPreparing(-1);
   }
   if (!words) return;
-  // A reply that came quickly waits for the acknowledgement to end.
-  await acknowledging;
-  for (const listener of spokenListeners) listener(words);
-  await speakWithPreferences(words);
+  // In line behind any reply being said: never cut one off for another (two
+  // sessions can finish together, voice mode's own and the one on screen).
+  // The owner stopping speech (a tap on the figure, starting to talk) drops
+  // what was waiting too (speech.ts `speechInterrupts`).
+  const interrupts = speechInterrupts();
+  const turn = replyQueue.then(async () => {
+    if (speechInterrupts() !== interrupts) return;
+    // A reply that came quickly waits for the acknowledgement to end.
+    await acknowledging;
+    // Asked again: voice mode may have ended, the switch been turned off, or
+    // the owner left the session, while it was summarized or waiting its turn.
+    const still = replyAllowedBy();
+    const wanted = input.stillWanted?.() ?? true;
+    logSpeech("reply", { ...state(), step: "speak", allowedBy: wanted ? still : null, chars: words.length });
+    if (!still || !wanted || speechInterrupts() !== interrupts) return;
+    // The gesture's sound first, with its clip; the reply after it, never over it.
+    let lead: ReturnType<ReplyLeadIn> = null;
+    try {
+      lead = leadIn?.(words) ?? null;
+    } catch {
+      lead = null;
+    }
+    for (const listener of spokenListeners) listener(words, lead?.clip ?? null);
+    if (lead) await Promise.race([lead.done, new Promise<void>((resolve) => setTimeout(resolve, LEAD_IN_MS))]);
+    if (speechInterrupts() !== interrupts) return;
+    await speakWithPreferences(words);
+  });
+  replyQueue = turn.catch(() => undefined);
+  await turn;
 }
+
+/** The replies waiting to be said, one after another (`readReplyAloud`). */
+let replyQueue: Promise<void> = Promise.resolve();
 
 /**
  * Says an approval request's main line, as a notification (notificationSpeech.ts). `fromProxy` is set when the memory
@@ -152,5 +227,5 @@ export async function readApprovalAloud(
   request: { title: string; preview?: ToolPreview },
   fromProxy = false,
 ): Promise<void> {
-  await speakNotification(spokenApproval(HARNESS_TITLE[harness] ?? harness, request, fromProxy));
+  await speakNotification(spokenApproval(HARNESS_TITLE[harness] ?? harness, request, fromProxy), "approval");
 }

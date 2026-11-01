@@ -914,13 +914,16 @@ export function Composer({
       window.removeEventListener(COMPOSER_RUNNER_CHANGE_EVENT, refresh);
   }, []);
 
+  // Hands-free hides the game by unmounting it, so its exit (`onExited`) never
+  // runs: the game is ended here too, or it flashed back for its exit when
+  // voice mode ended after the turn. Voice ending mid-turn brings it back.
   useEffect(() => {
-    if (!runnerEnabled) {
+    if (!runnerEnabled || handsFree) {
       setRunnerLive(false);
       return;
     }
     if (busy) setRunnerLive(true);
-  }, [busy, runnerEnabled]);
+  }, [busy, runnerEnabled, handsFree]);
 
   useEffect(() => {
     setSkillActive(0);

@@ -1,0 +1,8 @@
+{
+  "$comment": "The optional character gallery (src-tauri/src/voice_characters.rs): a repository apart from Watchman, as the pet gallery is (pet-gallery.json), of VRoid characters Settings › Voice offers as downloads. `base` is the repository's raw files, `catalog` its list under it, built with scripts/voice-characters.mjs. Watchman ships only rin (src-tauri/resources/voice/).",
+  "base": "https://raw.githubusercontent.com/incordai/watchman-characters/main",
+  "catalog": "catalog.json",
+  "repository": "https://github.com/incordai/watchman-characters",
+  "user_agent": "Watchman",
+  "timeout_secs": 300
+}

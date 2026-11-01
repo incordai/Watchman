@@ -16,6 +16,7 @@ vi.mock("./speech", () => ({
   speak: (text: string, options?: { source?: string }) => speak(text, options),
   playPrepared: () => playPrepared(),
   prepareSpeech: vi.fn(),
+  speechInterrupts: () => 0,
 }));
 vi.mock("./voicePreferences", () => ({
   loadVoicePreferences: () => ({ readAloud: false, voiceSource: "engine", engineVoice: "", speechVoice: "", language: "" }),

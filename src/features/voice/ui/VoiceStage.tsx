@@ -2,7 +2,7 @@ import type { ReactNode, Ref } from "react";
 import { WorkBlob, type BlobColours, type WorkState } from "./blob/WorkBlob";
 import { VoiceAvatar } from "./avatar/VoiceAvatar";
 import type { StageSize } from "../model/avatar";
-import type { Side } from "../model/gestures";
+import type { Said, Side } from "../model/gestures";
 
 /*
  * Where voice mode's figure stands: the owner's VRoid character, or the blob,
@@ -29,9 +29,15 @@ export function VoiceStage({
   bar,
   said,
   side,
+  sounds = false,
+  figure = true,
 }: {
+  /** The figure stands over its bar; false where there is no room for it (VoiceMode.tsx): the bar alone. */
+  figure?: boolean;
   /** The reply last spoken, by id: the character gestures by its words. */
-  said?: { id: number; text: string } | null;
+  said?: Said | null;
+  /** The character makes its sounds here (model/clipSounds.ts): the main window's voice mode, where replies are said. */
+  sounds?: boolean;
   /** Where the figure stands, so the character walks in from that side. */
   side?: Side;
   size: StageSize;
@@ -52,6 +58,7 @@ export function VoiceStage({
 }) {
   return (
     <div data-voice-stage="" className="flex flex-col items-center">
+      {figure ? (
       <div
         role="button"
         tabIndex={-1}
@@ -68,6 +75,7 @@ export function VoiceStage({
           level={level}
           said={said}
           side={side}
+          sounds={sounds}
           blob={
             <div className="absolute inset-x-0 bottom-0 flex justify-center">
               <div
@@ -92,6 +100,7 @@ export function VoiceStage({
           }
         />
       </div>
+      ) : null}
       {bar ? (
         <div role="toolbar" aria-label="Voice mode" data-voice-bar="" className="voice-stage-bar relative z-10 -mt-px">
           {bar}

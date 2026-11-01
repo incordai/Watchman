@@ -4,17 +4,19 @@ import {
   IDLE_STAGES,
   MOMENT_CLIPS,
   clipsByName,
+  clipsForMoment,
   idleStage,
   momentForReply,
+  nextGesture,
   pickGesture,
   type Moment,
   type Side,
 } from "./gestures";
 
-/** The clips the owner made (D:\animations, 2026-10-30), by file name: every one has its moment. */
+/** The clips the owner made (D:\animations, 2026-10-30; the laughs 2026-10-31), by file name: every one has its moment. */
 const OWNER_CLIPS = [
   "bored", "bow", "bragging", "cheer_jump", "clap", "dance_groove", "dancing", "exiting_hello",
-  "finger_shot", "idle_relaxed", "nod_yes", "posing", "shake_no", "shrug", "thinking",
+  "finger_shot", "idle_relaxed", "laugh_big", "laugh_small", "nod_yes", "posing", "shake_no", "shrug", "thinking",
   "thinking_left_hand", "victory", "waiting", "walk_in_from_left", "walk_in_from_right",
   "wave_hello", "wave_hello_left_hand",
 ];
@@ -31,10 +33,42 @@ describe("the moment a spoken reply calls for", () => {
     ["It's done: all set.", "success"],
     ["Congratulations, it shipped!", "celebrate"],
     ["Bye for now, talk to you later.", "goodbye"],
+    ["Haha, that one got me.", "laugh"],
+    ["lol, the test named itself after the bug.", "laugh"],
+    ["That's hilarious.", "laugh"],
+    ["Here's a joke for you.", "laugh"],
+    ["Hehe, that's cute.", "giggle"],
+    ["It made me giggle.", "giggle"],
     ["Here is how the parser reads a line.", null],
   ];
   for (const [said, moment] of cases) {
     it(`"${said}" → ${moment ?? "the automatic animations"}`, () => {
+      expect(momentForReply(said)).toBe(moment);
+    });
+  }
+
+  // Coding agents' own summary lines: a "no", "failed" or "can't" that is good
+  // news is no refusal, and success wins over a refusal word in the same reply.
+  const summaries: [string, Moment | null][] = [
+    ["Done, all tests pass, 0 failed.", "success"],
+    ["All 42 tests passed with no errors.", "success"],
+    ["Fixed the null check, so it can't crash now.", "success"],
+    ["Build succeeded with no warnings.", "success"],
+    ["Done. Nothing failed, and lint is clean.", "success"],
+    ["No problem, I've updated the config.", "success"],
+    ["Merged the branch; the flaky test won't fail again.", "success"],
+    ["The fix is committed and it no longer crashes on empty input.", "success"],
+    ["Done, though one test failed on CI earlier.", "success"],
+    ["I couldn't run the tests: the command failed.", "refuse"],
+    ["The migration failed on step 3.", "refuse"],
+    ["No, I can't push to main from here.", "refuse"],
+    ["I'm not sure it passed; the log is cut off.", "unsure"],
+    ["No problem.", null],
+    ["With that guard it can't crash now.", null],
+    ["There are no errors in the log, and 0 failed in the suite.", null],
+  ];
+  for (const [said, moment] of summaries) {
+    it(`summary "${said}" → ${moment ?? "the automatic animations"}`, () => {
       expect(momentForReply(said)).toBe(moment);
     });
   }
@@ -51,6 +85,13 @@ describe("the gesture played for a moment", () => {
     for (let i = 1; i < MOMENT_CLIPS.success.length; i++) seen.push(pickGesture(MOMENT_CLIPS.success, owned, seen[i - 1]));
     expect(new Set(seen).size).toBe(MOMENT_CLIPS.success.length);
     seen.slice(1).forEach((clip, i) => expect(clip).not.toBe(seen[i]));
+  });
+
+  it("over two arrivals from the centre, walks in from both sides, the turns kept between characters", () => {
+    // Each arrival is a new character (VrmAvatar.tsx mounts anew when voice mode opens).
+    const first = nextGesture(MOMENT_CLIPS.arrive, owned, "center");
+    const second = nextGesture(MOMENT_CLIPS.arrive, owned, "center");
+    expect(new Set([first, second])).toEqual(new Set(["C:/clips/walk_in_from_left.vrma", "C:/clips/walk_in_from_right.vrma"]));
   });
 
   it("walks in from the side the figure stands on", () => {
@@ -86,7 +127,8 @@ describe("every clip has its moment", () => {
   function reachable(): Set<string> {
     const got = new Set<string>();
     const sides: Side[] = ["left", "right", "center"];
-    for (const names of Object.values(MOMENT_CLIPS)) {
+    for (const moment of Object.keys(MOMENT_CLIPS) as Moment[]) {
+      const names = clipsForMoment(moment, owned);
       for (const side of sides) {
         for (const previous of ["", ...owned.values()]) {
           const clip = pickGesture(names, owned, previous, side);
@@ -103,8 +145,19 @@ describe("every clip has its moment", () => {
     return got;
   }
 
-  it("all 22 of the owner's clips are in the tables", () => {
-    for (const name of OWNER_CLIPS) expect(GESTURE_CLIPS.has(name), name).toBe(true);
+  it("all 24 of the owner's clips are in the tables, and nothing else", () => {
+    expect(OWNER_CLIPS).toHaveLength(24);
+    expect([...GESTURE_CLIPS].sort()).toEqual([...OWNER_CLIPS].sort());
+  });
+
+  it("big laughs play laugh_big and light ones laugh_small; with only one of them, it covers both", () => {
+    expect(pickGesture(clipsForMoment("laugh", owned), owned)).toBe("C:/clips/laugh_big.vrma");
+    expect(pickGesture(clipsForMoment("giggle", owned), owned)).toBe("C:/clips/laugh_small.vrma");
+    const onlySmall = clipsByName(["C:/clips/laugh_small.vrma"]);
+    expect(pickGesture(clipsForMoment("laugh", onlySmall), onlySmall)).toBe("C:/clips/laugh_small.vrma");
+    const onlyBig = clipsByName(["C:/clips/laugh_big.vrma"]);
+    expect(pickGesture(clipsForMoment("giggle", onlyBig), onlyBig)).toBe("C:/clips/laugh_big.vrma");
+    expect(pickGesture(clipsForMoment("laugh", new Map()), new Map())).toBe("");
   });
 
   it("each clip in the tables can be played by at least one trigger", () => {
@@ -114,8 +167,9 @@ describe("every clip has its moment", () => {
 
   it("each moment the reply words name is in the clip table", () => {
     const said = [
-      "hello", "yes", "no", "not sure", "done", "congratulations", "goodbye",
+      "hello", "yes", "no", "not sure", "done", "congratulations", "goodbye", "haha", "hehe",
     ].map(momentForReply);
+    expect(new Set(said)).toEqual(new Set(Object.keys(MOMENT_CLIPS).filter((m) => m !== "arrive" && m !== "working")));
     for (const moment of said) expect(MOMENT_CLIPS[moment!]).toBeDefined();
   });
 });

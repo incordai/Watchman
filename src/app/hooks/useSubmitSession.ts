@@ -1565,6 +1565,11 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
             // other background session talking over it would be noise.
             if (finished && speaksSessionReply(sessionId, visible)) {
               void readReplyAloud({
+                from: visible ? "session-on-screen" : "voice-mode-session",
+                sessionId,
+                // Asked again just before it is said: the owner may have left the
+                // session, or its voice mode ended, while the reply was summarized.
+                stillWanted: () => speaksSessionReply(sessionId, sessionId === activeSessionIdRef.current),
                 reply: lastAssistantTextInTurn(finished),
                 harness: finished.harness,
                 cwd: sessionWorkCwd(finished),

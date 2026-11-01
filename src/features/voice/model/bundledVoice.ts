@@ -1,0 +1,93 @@
+import { useEffect, useState } from "react";
+import { resolveResource } from "@tauri-apps/api/path";
+import { listDir, type FsEntry } from "../../../platform/tauri/fs";
+import { isWebClient } from "../../../platform/web/mode";
+import { isClipFile } from "./avatar";
+
+/*
+ * The character and clips Watchman ships, so voice mode works out of the box
+ * (the owner, 2026-10-31): one character, rin ("Cecil" by Achou, licensed for
+ * commercial use and redistribution), and the owner's own 24 clips, the ones
+ * model/gestures.ts names. They are the installer's resources
+ * (src-tauri/resources/voice/, mapped to `voice/` by tauri.conf.json's
+ * bundle.resources, with LICENSES.md beside them), found through Tauri's
+ * resource path, never a written-down folder, on every OS alike.
+ *
+ * Read by model/avatar.ts `voiceSources` (through ui/avatar/VoiceAvatar.tsx
+ * `useVroidCharacter`) and by ui/VoiceAvatarSetting.tsx, which offer them
+ * beside the owner's own folders and files and the characters downloaded in
+ * Settings › Voice (model/characterDownloads.ts).
+ */
+
+/** Where the bundled character and clips are, under the app's resources. */
+export const BUNDLED_CHARACTER = "voice/rin.vrm";
+export const BUNDLED_CLIPS = "voice/clips";
+/** What the bundled character is called in Settings › Voice. */
+export const BUNDLED_CHARACTER_LABEL = "Rin (built in)";
+
+export const BUNDLED_SOUNDS = "voice/sounds";
+
+export type BundledVoice = {
+  /** The bundled .vrm, as a path on this computer. */
+  character: string;
+  /** The bundled .vrma clips, as paths, sorted. */
+  clips: string[];
+  /** The bundled recorded sounds (the laughs, model/clipSounds.ts), as paths, sorted. */
+  sounds: string[];
+};
+
+/** A recorded sound the app can play. */
+export const isSoundFile = (path: string) => /\.(mp3|wav|ogg)$/i.test(path);
+
+/**
+ * The bundled character and clips, as paths: `resolve` turns a resource's
+ * name into its path (Tauri's `resolveResource`), `list` reads a folder. A
+ * clips folder that can't be read gives no clips; the character still stands.
+ */
+export async function findBundledVoice(
+  resolve: (resource: string) => Promise<string>,
+  list: (path: string) => Promise<FsEntry[]>,
+): Promise<BundledVoice> {
+  const [character, folder, soundFolder] = await Promise.all([
+    resolve(BUNDLED_CHARACTER),
+    resolve(BUNDLED_CLIPS),
+    resolve(BUNDLED_SOUNDS),
+  ]);
+  // A folder that can't be read gives nothing: no clips, the character stands; no sounds, it laughs silently.
+  const files = async (dir: string, keep: (path: string) => boolean) => {
+    try {
+      return (await list(dir))
+        .filter((entry) => !entry.isDir && keep(entry.path))
+        .map((entry) => entry.path)
+        .sort();
+    } catch {
+      return [];
+    }
+  };
+  const [clips, sounds] = await Promise.all([files(folder, isClipFile), files(soundFolder, isSoundFile)]);
+  return { character, clips, sounds };
+}
+
+let found: Promise<BundledVoice | null> | null = null;
+
+/** The bundled voice, looked up once per window; null in the phone and browser app, or if it can't be found. */
+export function bundledVoice(): Promise<BundledVoice | null> {
+  if (isWebClient()) return Promise.resolve(null);
+  found ??= findBundledVoice(resolveResource, listDir).catch(() => null);
+  return found;
+}
+
+/** The bundled voice, once it is found; null until then. */
+export function useBundledVoice(): BundledVoice | null {
+  const [voice, setVoice] = useState<BundledVoice | null>(null);
+  useEffect(() => {
+    let live = true;
+    void bundledVoice().then((next) => {
+      if (live) setVoice(next);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+  return voice;
+}

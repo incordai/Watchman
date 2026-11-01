@@ -4,6 +4,7 @@ import type { ApprovalDecision } from "../../../integrations/harness/core/types"
 import type { OwnerCard } from "../../memory/model/ownerConsole";
 import type { UserQuestionOption } from "../../sessions/model/userQuestion";
 import type { WorkState } from "../../voice/ui/blob/WorkBlob";
+import type { Said } from "../../voice/model/gestures";
 
 /*
  * The floating bar Watchman minimizes to (src-tauri/src/minibar.rs). A
@@ -40,7 +41,7 @@ export type BarVoice = {
   /** A reply is being spoken: a tap on the blob interrupts it. */
   speaking: boolean;
   /** The reply last spoken, by id: the character on the bar gestures by its words too (voice/model/gestures.ts). */
-  said?: { id: number; text: string } | null;
+  said?: Said | null;
 };
 
 export type BarVoiceCommand = "toggle-mic" | "end" | "interrupt";

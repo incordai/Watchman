@@ -1,0 +1,194 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+/** What the sounds reach: speech (Web Audio, the system voice), the engine's voice, the files, the switches. */
+const h = vi.hoisted(() => ({
+  speaking: false,
+  voiceMode: true,
+  prefs: { clipSounds: true, voiceSource: "engine", engineVoice: "af_bella", speechVoice: "Zira", language: "" },
+  onSpeaking: [] as Array<(now: boolean) => void>,
+  effects: [] as Array<{ stop: ReturnType<typeof vi.fn>; end: () => void }>,
+  said: [] as string[],
+  read: [] as string[],
+}));
+
+vi.mock("./speech", () => ({
+  isSpeaking: () => h.speaking,
+  subscribeSpeaking: (listener: (now: boolean) => void) => {
+    h.onSpeaking.push(listener);
+    return () => undefined;
+  },
+  decodeSound: async (bytes: ArrayBuffer) => ({ decoded: bytes }),
+  playEffect: () => {
+    let end!: () => void;
+    const done = new Promise<void>((resolve) => (end = resolve));
+    const effect = { stop: vi.fn(() => end()), end };
+    h.effects.push(effect);
+    return { done, stop: effect.stop };
+  },
+  sayEffect: (text: string) => {
+    h.said.push(text);
+    return { done: Promise.resolve(), stop: () => undefined };
+  },
+}));
+const synthesize = vi.fn(async (_text: string, _voice: string) => new ArrayBuffer(8));
+vi.mock("./engineSpeech", () => ({ synthesize: (text: string, voice: string) => synthesize(text, voice) }));
+vi.mock("../../../platform/tauri/fs", () => ({
+  readBinaryFile: async (path: string) => {
+    h.read.push(path);
+    return new Uint8Array(4);
+  },
+}));
+vi.mock("./notificationSpeech", () => ({ isVoiceModeOpen: () => h.voiceMode }));
+vi.mock("./voicePreferences", () => ({ loadVoicePreferences: () => h.prefs }));
+
+const { CLIP_SOUNDS, nextLaugh, playClipSound, replyLeadIn, setReplyPending, setSoundFiles, laughFiles } = await import("./clipSounds");
+const { GESTURE_CLIPS } = await import("./gestures");
+
+const LAUGHS = ["/r/voice/sounds/giggle-female.mp3", "/r/voice/sounds/laugh-girl.mp3", "/r/voice/sounds/laugh-sweet.mp3"];
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+beforeEach(() => {
+  h.speaking = false;
+  h.voiceMode = true;
+  h.prefs = { clipSounds: true, voiceSource: "engine", engineVoice: "af_bella", speechVoice: "Zira", language: "" };
+  for (const effect of h.effects) effect.end();
+  h.effects.length = 0;
+  h.said.length = 0;
+  h.read.length = 0;
+  synthesize.mockClear();
+  setReplyPending(() => false);
+  setSoundFiles(LAUGHS);
+});
+
+describe("the clip → sound table", () => {
+  it("gives every clip in the gesture table a sound, and only those", () => {
+    expect(Object.keys(CLIP_SOUNDS).sort()).toEqual([...GESTURE_CLIPS].sort());
+    expect(Object.keys(CLIP_SOUNDS)).toHaveLength(24);
+    for (const [clip, sound] of Object.entries(CLIP_SOUNDS)) {
+      if ("say" in sound) expect(sound.say.trim(), clip).not.toBe("");
+    }
+    expect(CLIP_SOUNDS.cheer_jump).toEqual({ say: "yeehaa!" });
+    expect(CLIP_SOUNDS.bored).toEqual({ say: "hmmmm" });
+    expect(CLIP_SOUNDS.laugh_big).toEqual({ laugh: "big" });
+    expect(CLIP_SOUNDS.laugh_small).toEqual({ laugh: "light" });
+  });
+});
+
+describe("a clip's sound", () => {
+  it("is made in the reply voice the owner chose, once per voice: a repeat costs nothing", async () => {
+    for (const clip of ["C:/clips/cheer_jump.vrma", "cheer_jump"]) {
+      const playing = playClipSound(clip);
+      await settle();
+      h.effects.at(-1)!.end();
+      await playing;
+    }
+    expect(synthesize).toHaveBeenCalledTimes(1);
+    expect(synthesize).toHaveBeenCalledWith("yeehaa!", "af_bella");
+    expect(h.effects).toHaveLength(2);
+    h.prefs.engineVoice = "bm_george";
+    void playClipSound("cheer_jump");
+    await settle();
+    expect(synthesize).toHaveBeenLastCalledWith("yeehaa!", "bm_george");
+  });
+
+  it("is said in this computer's voice when the owner chose it", async () => {
+    h.prefs.voiceSource = "system";
+    await playClipSound("bored");
+    expect(h.said).toEqual(["hmmmm"]);
+    expect(synthesize).not.toHaveBeenCalled();
+  });
+
+  it("never plays while a reply is being said or made ready", async () => {
+    h.speaking = true;
+    await playClipSound("cheer_jump");
+    h.speaking = false;
+    setReplyPending(() => true);
+    await playClipSound("cheer_jump");
+    expect(synthesize).not.toHaveBeenCalled();
+    expect(h.effects).toHaveLength(0);
+  });
+
+  it("is cut when a reply starts", async () => {
+    const playing = playClipSound("victory");
+    await settle();
+    const effect = h.effects.at(-1)!;
+    expect(effect.stop).not.toHaveBeenCalled();
+    for (const listener of h.onSpeaking) listener(true);
+    expect(effect.stop).toHaveBeenCalledTimes(1);
+    await playing;
+  });
+
+  it("is off with Settings › Voice › Sounds with animations off, and outside voice mode", async () => {
+    h.prefs.clipSounds = false;
+    await playClipSound("cheer_jump");
+    h.prefs.clipSounds = true;
+    h.voiceMode = false;
+    await playClipSound("cheer_jump");
+    expect(synthesize).not.toHaveBeenCalled();
+    expect(h.effects).toHaveLength(0);
+  });
+});
+
+describe("the laughs", () => {
+  it("are the recorded files, light for a giggle… file and big for any other", () => {
+    expect(laughFiles(LAUGHS)).toEqual({
+      light: ["/r/voice/sounds/giggle-female.mp3"],
+      big: ["/r/voice/sounds/laugh-girl.mp3", "/r/voice/sounds/laugh-sweet.mp3"],
+    });
+  });
+
+  it("take turns among the big ones; a light laugh is the giggle", () => {
+    const big = [nextLaugh("big"), nextLaugh("big"), nextLaugh("big")];
+    expect(new Set(big)).toEqual(new Set(["/r/voice/sounds/laugh-girl.mp3", "/r/voice/sounds/laugh-sweet.mp3"]));
+    expect(big[0]).not.toBe(big[1]);
+    expect(big[2]).toBe(big[0]);
+    expect(nextLaugh("light")).toBe("/r/voice/sounds/giggle-female.mp3");
+    // With no giggle file, a light laugh borrows a big one.
+    expect(nextLaugh("light", ["/r/voice/sounds/laugh-sweet.mp3"])).toBe("/r/voice/sounds/laugh-sweet.mp3");
+  });
+
+  it("play the file, never speech; with no laugh file, a laugh is silent", async () => {
+    const playing = playClipSound("laugh_big");
+    await settle();
+    expect(h.read).toHaveLength(1);
+    expect(h.effects).toHaveLength(1);
+    h.effects[0]!.end();
+    await playing;
+    setSoundFiles([]);
+    await playClipSound("laugh_big");
+    await playClipSound("laugh_small");
+    expect(h.effects).toHaveLength(1);
+    expect(synthesize).not.toHaveBeenCalled();
+    expect(h.said).toEqual([]);
+  });
+});
+
+describe("a reply's gesture sound (the lead-in readAloud.ts waits for)", () => {
+  it("picks the clip the reply's words call for, and plays its sound before the reply", async () => {
+    const lead = replyLeadIn("Haha, that's hilarious.");
+    expect(lead?.clip).toBe("laugh_big");
+    await settle();
+    expect(h.effects).toHaveLength(1);
+    h.effects[0]!.end();
+    await lead!.done;
+    expect(replyLeadIn("Hehe, cute.")?.clip).toBe("laugh_small");
+  });
+
+  it("takes the moment's clips in turn, each with its own sound", async () => {
+    // A voice not used above, so nothing comes from the cache.
+    h.prefs.engineVoice = "af_turns";
+    const clips = [replyLeadIn("Done, all set.")!.clip, replyLeadIn("Done, all set.")!.clip];
+    expect(clips[0]).not.toBe(clips[1]);
+    await settle();
+    expect(synthesize.mock.calls.map(([text]) => text)).toEqual(clips.map((clip) => (CLIP_SOUNDS[clip] as { say: string }).say));
+  });
+
+  it("has no clip for words that call for none, and is silent (but still gestures) with sounds off", async () => {
+    expect(replyLeadIn("Here is how the parser reads a line.")).toBeNull();
+    h.prefs.clipSounds = false;
+    const lead = replyLeadIn("Yes, I can do that.");
+    expect(lead?.clip).toBe("nod_yes");
+    await lead!.done;
+    expect(synthesize).not.toHaveBeenCalled();
+  });
+});

@@ -21,7 +21,9 @@ export type Moment =
   | "working"
   | "success"
   | "celebrate"
-  | "goodbye";
+  | "goodbye"
+  | "laugh"
+  | "giggle";
 
 /** Each moment's clips, by file name (without .vrma), taken in turn so none repeats twice running. */
 export const MOMENT_CLIPS: Record<Moment, readonly string[]> = {
@@ -38,25 +40,62 @@ export const MOMENT_CLIPS: Record<Moment, readonly string[]> = {
   // Happy news.
   celebrate: ["dance_groove", "dancing"],
   goodbye: ["bow", "exiting_hello"],
+  // Something funny (the owner's own laughs, 2026-10-31): a big laugh, or a light one.
+  laugh: ["laugh_big"],
+  giggle: ["laugh_small"],
 };
 
 /**
+ * A moment none of whose clips the owner has borrows these instead: either
+ * laugh stands in for the other, so with only one laugh clip both laugh.
+ */
+export const MOMENT_STAND_INS: Partial<Record<Moment, readonly string[]>> = {
+  laugh: ["laugh_small"],
+  giggle: ["laugh_big"],
+};
+
+/** The clips `moment` plays from: its own, or its stand-ins when the owner has none of its own (`byName`). */
+export function clipsForMoment(moment: Moment, byName: ReadonlyMap<string, string>): readonly string[] {
+  const own = MOMENT_CLIPS[moment];
+  if (own.some((name) => byName.has(name))) return own;
+  return MOMENT_STAND_INS[moment] ?? own;
+}
+
+/**
  * The words in a spoken reply that call a moment, first match wins: happy
- * news over a plain "done", a refusal or a doubt over a passing "yes".
+ * news over a plain "done", a doubt over a "done", and a "done" over a
+ * "no" or "failed" in the same reply ("Done, all tests pass, 0 failed" is
+ * success; the review, 2026-10-31), a refusal over a passing "yes".
  */
 export const SPOKEN_MOMENTS: readonly { moment: Moment; words: RegExp }[] = [
   { moment: "goodbye", words: /\b(good ?bye|bye|see you|good night|talk (to you )?later|take care)\b/i },
+  // Laughter, light before big: "hehe, cute" giggles; "haha", "lol" laugh.
+  { moment: "giggle", words: /\b(he(he)+|giggles?|giggling|cute)\b/i },
+  { moment: "laugh", words: /\b(ha(ha)+|lol|lmao|hilarious|funny|jokes?|joking|laugh(s|ing|ed)?)\b/i },
   { moment: "celebrate", words: /\b(congratulations|congrats|great news|hooray|woo-?hoo|celebrate|we did it)\b/i },
-  { moment: "refuse", words: /\b(no|nope|can(?:'|’)?t|cannot|won(?:'|’)?t|unable|not possible|refuse|failed|didn(?:'|’)?t work)\b/i },
   { moment: "unsure", words: /\b(not sure|unsure|maybe|perhaps|i don(?:'|’)?t know|unclear|possibly)\b/i },
-  { moment: "success", words: /\b(done|finished|fixed|passed|passing|works now|succeeded|success(?:ful)?|completed?|shipped|merged|all set|ready)\b/i },
+  {
+    moment: "success",
+    words:
+      /\b(done|finished|fixed|resolved|passed|passing|tests? pass(es)?|works now|succeeded|success(?:ful)?|completed?|shipped|merged|committed|implemented|updated|all set|ready)\b/i,
+  },
+  { moment: "refuse", words: /\b(no|nope|can(?:'|’)?t|cannot|won(?:'|’)?t|unable|not possible|refuse|failed|didn(?:'|’)?t work)\b/i },
   { moment: "greet", words: /\b(hi|hello|hey|good (morning|afternoon|evening)|welcome)\b/i },
   { moment: "agree", words: /\b(yes|yeah|yep|sure|of course|okay|ok|agreed|absolutely|right)\b/i },
 ];
 
+/**
+ * Phrases whose "no", "failed" or "can't" is good news, as coding agents say
+ * them ("no problem", "0 failed", "no errors", "it can't crash now"): taken
+ * out before the words are read, so they never shake the head.
+ */
+const GOOD_NEGATIVES =
+  /\b(no (problems?|worries|errors?|issues?|failures?|warnings?|regressions?)|(0|zero|none|nothing) (failed|failures?|failing|errors?|broke|broken)|nothing (failed|broke)|without (errors?|failures?|warnings?)|(can(?:'|’)?t|cannot|won(?:'|’)?t|shouldn(?:'|’)?t|no longer) (crash|fail|break|happen)(es|s)?( again| anymore)?|didn(?:'|’)?t (fail|break))\b/gi;
+
 /** The moment a spoken reply calls for, or null: the automatic animations go on. */
 export function momentForReply(text: string): Moment | null {
-  return SPOKEN_MOMENTS.find((entry) => entry.words.test(text))?.moment ?? null;
+  const read = text.replace(GOOD_NEGATIVES, " ");
+  return SPOKEN_MOMENTS.find((entry) => entry.words.test(read))?.moment ?? null;
 }
 
 /**
@@ -101,6 +140,28 @@ export function clipsByName(paths: readonly string[]): Map<string, string> {
     if (!byName.has(name)) byName.set(name, path);
   }
   return byName;
+}
+
+/**
+ * The reply last said (readAloud.ts), by a new id each time: its words call a
+ * gesture; `clip` is the clip chosen with its sound (clipSounds.ts
+ * `replyLeadIn`), played when the character has it.
+ */
+export type Said = { id: number; text: string; clip?: string | null };
+
+/**
+ * The clip last played for each list of names, kept for the whole window,
+ * not per character: VrmAvatar.tsx mounts anew each time voice mode opens,
+ * and with turns kept per mount every arrival from the centre walked in
+ * from the right (the review, 2026-10-31).
+ */
+const lastPlayed = new Map<readonly string[], string>();
+
+/** `pickGesture`, taking turns across every character shown in this window. */
+export function nextGesture(names: readonly string[], byName: ReadonlyMap<string, string>, side: Side = "center"): string {
+  const path = pickGesture(names, byName, lastPlayed.get(names) ?? "", side);
+  if (path) lastPlayed.set(names, path);
+  return path;
 }
 
 /** Where the figure stands: which way it walks in. */

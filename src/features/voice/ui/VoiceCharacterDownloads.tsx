@@ -1,0 +1,141 @@
+import { useEffect, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { clearError, reasonText, reportError } from "../../notifications/model/errorNotices";
+import { updateAvatarPreferences } from "../model/avatar";
+import {
+  characterSnapshot,
+  downloadCharacter,
+  refreshCharacters,
+  removeCharacter,
+  subscribeCharacters,
+  type CharacterStore,
+  type OfferedCharacter,
+} from "../model/characterDownloads";
+
+import gallery from "../../../../src-tauri/character-gallery.json";
+
+type Row = ComponentType<{ label: string; description: string; children?: ReactNode }>;
+
+/** The downloadable characters, read once Settings › Voice opens. */
+export function useOfferedCharacters(): CharacterStore {
+  const store = useSyncExternalStore(subscribeCharacters, characterSnapshot, characterSnapshot);
+  useEffect(() => {
+    void refreshCharacters()
+      .then((problems) => {
+        clearError("voice:characters");
+        // A downloaded file that no longer matched Watchman's list was deleted: say so.
+        if (problems.length) reportError("voice:characters", "A downloaded character was deleted", problems.join("\n"));
+      })
+      .catch((reason: unknown) => reportError("voice:characters", "Couldn't read the downloaded characters", reasonText(reason)));
+  }, []);
+  return store;
+}
+
+const megabytes = (bytes: number) => `${(bytes / 1_048_576).toFixed(1)} MB`;
+
+/**
+ * Settings › Voice › More characters: each character the character gallery
+ * offers (src-tauri/character-gallery.json, through model/characterDownloads.ts),
+ * with its name, author, licence and the credit its licence asks for; one
+ * click downloads it, checked against the list before use, and chooses it.
+ * `Row` is VoicePage.tsx's setting row; shown by VoiceAvatarSetting.tsx.
+ */
+export function VoiceCharacterDownloads({ Row, chosen, store }: { Row: Row; chosen: string; store: CharacterStore }) {
+  const { characters, busy, galleryError } = store;
+
+  const download = async (character: OfferedCharacter) => {
+    try {
+      const path = await downloadCharacter(character.id);
+      clearError(`voice:character:${character.id}`);
+      updateAvatarPreferences((p) => ({ ...p, kind: "vroid", character: path }));
+    } catch (reason) {
+      reportError(`voice:character:${character.id}`, `Couldn't download ${character.label}`, reasonText(reason));
+    }
+  };
+  const remove = async (character: OfferedCharacter) => {
+    try {
+      await removeCharacter(character.id);
+      clearError(`voice:character:${character.id}`);
+      // It stood in voice mode: the built-in character stands instead.
+      updateAvatarPreferences((p) => (p.character === character.path ? { ...p, character: "" } : p));
+    } catch (reason) {
+      reportError(`voice:character:${character.id}`, `Couldn't remove ${character.label}`, reasonText(reason));
+    }
+  };
+
+  return (
+    <Row
+      label="More characters"
+      description="Characters by other people, from a gallery apart from Watchman. Download one to choose it: each is checked against the gallery's list before it is used, and stays on this computer."
+    >
+      {characters === null ? (
+        <span className="text-[12px] text-content/45">Loading…</span>
+      ) : (
+        <ul aria-label="More characters" className="flex w-full max-w-[420px] flex-col gap-2.5 text-[12px]">
+          {galleryError ? (
+            <li data-gallery-error="" className="text-content/55">
+              The gallery couldn't be reached ({galleryError}).{" "}
+              <button type="button" className="underline hover:text-content" onClick={() => void refreshCharacters()}>
+                Try again
+              </button>
+            </li>
+          ) : null}
+          {characters.map((character) => (
+            <li key={character.id} data-character={character.id} className="flex items-start gap-3">
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-content">
+                  {character.label}
+                  <span className="text-content/55">
+                    {" "}
+                    · “{character.name}” by {character.author}
+                  </span>
+                </div>
+                <div className="text-content/45">
+                  {character.licence}{" "}
+                  <button type="button" className="underline hover:text-content" onClick={() => void openUrl(character.licenceUrl)}>
+                    Licence
+                  </button>
+                </div>
+                {character.credit ? <div data-credit="" className="text-content/70">Credit: {character.credit}</div> : null}
+              </div>
+              {character.path ? (
+                <span className="flex shrink-0 gap-1.5">
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={character.path === chosen}
+                    onClick={() => updateAvatarPreferences((p) => ({ ...p, kind: "vroid", character: character.path! }))}
+                  >
+                    {character.path === chosen ? "In use" : "Use"}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-danger"
+                    disabled={busy !== null}
+                    onClick={() => void remove(character)}
+                  >
+                    Remove
+                  </button>
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-sm shrink-0"
+                  disabled={busy !== null}
+                  onClick={() => void download(character)}
+                >
+                  {busy === character.id ? "Downloading…" : `Download · ${megabytes(character.bytes)}`}
+                </button>
+              )}
+            </li>
+          ))}
+          <li className="text-content/45">
+            <button type="button" className="underline hover:text-content" onClick={() => void openUrl(gallery.repository)}>
+              About the gallery
+            </button>
+          </li>
+        </ul>
+      )}
+    </Row>
+  );
+}

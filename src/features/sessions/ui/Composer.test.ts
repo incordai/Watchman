@@ -34,6 +34,7 @@ vi.mock("../../source-control/hooks/useProjectBranches", () => ({
 }));
 
 import { Composer, ComposerAction } from "./Composer";
+import { setVoiceModeOpen } from "../../voice/model/notificationSpeech";
 import type { ComposerTurnOptions, Attachment } from "../model/session";
 import type { UserQuestionPrompt } from "../model/userQuestion";
 
@@ -326,6 +327,49 @@ describe("Composer question focus", () => {
       const btwSheet = readFileSync(resolve(process.cwd(), "src/features/sessions/ui/BtwSheet.tsx"), "utf8");
       const btwComposer = btwSheet.slice(btwSheet.indexOf("<Composer"), btwSheet.indexOf("<Composer") + 400);
       expect(btwComposer).toContain("runnerGame={false}");
+    });
+
+    // Hands-free hid the game by unmounting it, so it never ran its exit and
+    // stayed "live": when voice mode ended after the turn, it flashed back.
+    it("doesn't flash the game back when voice mode ends after the turn; it returns if the turn still runs", async () => {
+      const show = async (busy: boolean) => {
+        await act(async () =>
+          root.render(
+            createElement(Composer, {
+              focused: false,
+              harness: "claude",
+              model: "claude-sonnet",
+              runtimeMode: "supervised",
+              executionCwd: "/repo",
+              hideProjectPicker: true,
+              hideBranchPicker: true,
+              onFocus: () => {},
+              onCwdChange: () => {},
+              onModelChange: () => {},
+              onRuntimeModeChange: () => {},
+              onSubmit: () => {},
+              busy,
+            }),
+          ),
+        );
+        return document.querySelector("[data-composer-runner]") != null;
+      };
+      try {
+        expect(await show(true)).toBe(true);
+        await act(async () => setVoiceModeOpen(true));
+        expect(document.querySelector("[data-composer-runner]")).toBeNull();
+        // The turn ends while voice mode is open, then voice mode ends: no game.
+        expect(await show(false)).toBe(false);
+        await act(async () => setVoiceModeOpen(false));
+        expect(document.querySelector("[data-composer-runner]")).toBeNull();
+        // Voice mode ending mid-turn brings the game back.
+        expect(await show(true)).toBe(true);
+        await act(async () => setVoiceModeOpen(true));
+        await act(async () => setVoiceModeOpen(false));
+        expect(document.querySelector("[data-composer-runner]")).not.toBeNull();
+      } finally {
+        setVoiceModeOpen(false);
+      }
     });
 
     it("goes to the agent as a message when it is not working", async () => {

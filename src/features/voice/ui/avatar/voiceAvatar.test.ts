@@ -12,13 +12,25 @@ const made = vi.hoisted(() => ({
   /** What GLTFLoader's parse gives: by default it never finishes. */
   parse: (): Promise<unknown> => new Promise(() => undefined),
   notices: [] as Array<{ title: string; detail: string }>,
+  /** The files read, by path. */
+  read: [] as string[],
 }));
 
 vi.mock("../../../../platform/web/mode", () => ({ isWebClient: () => made.web }));
 vi.mock("../../../../platform/tauri/fs", () => ({
-  readBinaryFile: () => Promise.resolve(new Uint8Array(4)),
-  listDir: () => Promise.resolve([]),
+  readBinaryFile: (path: string) => {
+    made.read.push(path);
+    return Promise.resolve(new Uint8Array(4));
+  },
+  listDir: (path: string) =>
+    Promise.resolve(
+      path === "/app/resources/voice/clips"
+        ? ["bow", "wave_hello"].map((name) => ({ name: `${name}.vrma`, path: `${path}/${name}.vrma`, isDir: false, ignored: false }))
+        : [],
+    ),
 }));
+// Tauri's resource path, as an installed app answers it.
+vi.mock("@tauri-apps/api/path", () => ({ resolveResource: (name: string) => Promise.resolve(`/app/resources/${name}`) }));
 vi.mock("../../../notifications/model/errorNotices", () => ({
   reportError: (_key: string, title: string, detail: string) => made.notices.push({ title, detail }),
 }));
@@ -109,6 +121,7 @@ beforeEach(() => {
   made.web = false;
   made.parse = () => new Promise(() => undefined);
   made.notices.length = 0;
+  made.read.length = 0;
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -137,7 +150,8 @@ async function show() {
     );
   });
   // The character's first import is slow once (VrmAvatar.tsx and what it pulls in): wait for it, a while at most.
-  const vroidChosen = () => localStorage.getItem("watchman.voice.avatar")?.includes('"vroid"') ?? false;
+  // Nothing saved is the bundled character, a VRoid one too.
+  const vroidChosen = () => !made.web && !(localStorage.getItem("watchman.voice.avatar")?.includes('"blob"') ?? false);
   for (let i = 0; i < 200; i++) {
     await act(async () => await new Promise((resolve) => setTimeout(resolve, i < 5 ? 0 : 10)));
     if (i >= 4 && (!vroidChosen() || host.querySelector("[data-vrm-avatar]") || made.notices.length)) return;
@@ -148,7 +162,16 @@ const blob = () => host.querySelector("[data-blob]");
 const character = () => host.querySelector("[data-vrm-avatar]");
 
 describe("the voice avatar setting", () => {
-  it("shows the blob by default, and loads no 3D at all", async () => {
+  it("shows the bundled character with nothing saved, read from the app's resources", async () => {
+    await show();
+    expect(character()).not.toBeNull();
+    expect(blob()).toBeNull();
+    expect(made.renderers).toHaveLength(1);
+    expect(made.read[0]).toBe("/app/resources/voice/rin.vrm");
+  });
+
+  it("loads no 3D at all while the blob is chosen", async () => {
+    saveAvatarPreferences({ ...DEFAULT_AVATAR, kind: "blob" });
     await show();
     expect(blob()).not.toBeNull();
     expect(character()).toBeNull();
@@ -156,6 +179,7 @@ describe("the voice avatar setting", () => {
   });
 
   it("switches between the blob and the VRoid character as the setting changes", async () => {
+    saveAvatarPreferences({ ...vroid, kind: "blob" });
     await show();
     expect(blob()).not.toBeNull();
 
@@ -171,8 +195,15 @@ describe("the voice avatar setting", () => {
     expect(made.renderers[0]!.dispose).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps the blob while VRoid is chosen but no character is", async () => {
+  it("shows the bundled character while VRoid is chosen but no character is", async () => {
     saveAvatarPreferences({ ...vroid, character: "" });
+    await show();
+    expect(character()).not.toBeNull();
+    expect(made.read[0]).toBe("/app/resources/voice/rin.vrm");
+  });
+
+  it("keeps the blob in the phone and browser app with nothing saved", async () => {
+    made.web = true;
     await show();
     expect(blob()).not.toBeNull();
     expect(made.renderers).toHaveLength(0);

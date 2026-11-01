@@ -1,12 +1,15 @@
 import type { WorkState } from "../ui/blob/WorkBlob";
 import type { FsEntry } from "../../../platform/tauri/fs";
+import type { BundledVoice } from "./bundledVoice";
 
 /*
- * Who stands in voice mode: the blob (the default), or a VRoid character the
- * owner keeps on this computer (.vrm), moving to the animation clips (.vrma)
- * they also keep. Nothing here names a file or a folder: the owner adds
- * folders and files in Settings › Voice (ui/VoicePage.tsx) and picks the
- * character; every clip found there plays on its own (`pickClip`,
+ * Who stands in voice mode: a VRoid character (.vrm) moving to animation
+ * clips (.vrma), or the blob. With nothing chosen it is the character and the
+ * clips Watchman ships (model/bundledVoice.ts: rin and the owner's 24 clips;
+ * `voiceSources`). Nothing here names a file or a folder: the owner adds
+ * folders and files in Settings › Voice (ui/VoicePage.tsx), whose clips join
+ * the bundled ones (`withBundledClips`), and may pick another character;
+ * every clip found plays on its own (`pickClip`,
  * `clipRotation`), the livelier ones while it talks and the calmer ones while
  * it thinks, judged by how much the clip moves the arms (`armMotion`), never
  * by its name. Choosing a clip per pose is an advanced option, off by default.
@@ -30,7 +33,7 @@ export interface AvatarPreferences {
   folders: string[];
   /** Single files added on their own. */
   files: string[];
-  /** The .vrm shown, by path; "" for none yet. */
+  /** The .vrm shown, by path; "" for the bundled one (model/bundledVoice.ts). */
   character: string;
   /**
    * Advanced: play `clips` instead of choosing on their own. Off by default,
@@ -46,8 +49,9 @@ const CHANGE_EVENT = "watchman:voice-avatar";
 
 const NO_CLIPS: Record<ClipRole, string> = { idle: "", listening: "", thinking: "", talking: "" };
 
+/** Nothing chosen: the bundled character with the bundled clips (`voiceSources`). */
 export const DEFAULT_AVATAR: AvatarPreferences = {
-  kind: "blob",
+  kind: "vroid",
   folders: [],
   files: [],
   character: "",
@@ -71,7 +75,8 @@ export function parseAvatarPreferences(raw: string | null): AvatarPreferences {
   }
   const clips = (saved.clips && typeof saved.clips === "object" ? saved.clips : {}) as Record<string, unknown>;
   return {
-    kind: saved.kind === "vroid" ? "vroid" : "blob",
+    // The blob only when chosen: anything else reads as the default, a character.
+    kind: saved.kind === "blob" ? "blob" : "vroid",
     folders: strings(saved.folders),
     files: strings(saved.files),
     character: typeof saved.character === "string" ? saved.character : "",
@@ -134,6 +139,18 @@ export function clipRole(state: WorkState, muted: boolean): ClipRole {
 }
 
 /** Advanced, a clip per pose: the pose's own, else the idle one, else none ("": the clips choose themselves). */
+/**
+ * Whether asking for a clip can leave the action playing as it is
+ * (ui/avatar/VrmAvatar.tsx `play`): only the same clip, asked to loop, that is
+ * already looping. A clip that last played once and ended holds its last
+ * frame, so asking for it as a loop must start it again, or the figure froze
+ * after a gesture that is also a loop clip ("waiting": an idle stage, and a
+ * working and calm loop; the review, 2026-10-31). A gesture always restarts.
+ */
+export function keepsPlaying(sameClip: boolean, once: boolean, looping: boolean): boolean {
+  return sameClip && !once && looping;
+}
+
 export function clipFor(role: ClipRole, clips: Record<ClipRole, string>): string {
   return clips[role] || clips.idle || "";
 }
@@ -306,17 +323,26 @@ export function saveAvatarSize(id: string) {
 /**
  * `base` (a place's Small space) at `scale`, whole pixels; no taller than
  * `room` when given, shrunk evenly to fit it, so a large figure in a small
- * window keeps its shape and its feet on the bar.
+ * window keeps its shape and its feet on the bar. Small shrinks too, when
+ * the room above the chat box is short (a short window, a long draft growing
+ * the box: the head went up into the title bar; the review, 2026-10-31),
+ * down to `MIN_STAGE_SCALE`; with less room than that (`stageFits`) the
+ * figure isn't shown on the box at all, only its bar (VoiceMode.tsx).
  */
 export function scaleStage(base: StageSize, scale: number, room = Infinity): StageSize {
-  const fit = Math.min(scale, room / base.height);
-  const by = Math.max(fit, Math.min(1, scale));
+  const by = Math.max(MIN_STAGE_SCALE, Math.min(scale, room / base.height));
   return {
     width: Math.round(base.width * by),
     height: Math.round(base.height * by),
     blob: Math.round(base.blob * by),
   };
 }
+
+/** The least a figure is shrunk to fit its room: half its Small size; below that it would be too small to read. */
+export const MIN_STAGE_SCALE = 0.5;
+
+/** Whether `base`'s figure can stand in `room` at all, at `MIN_STAGE_SCALE` or larger. */
+export const stageFits = (base: StageSize, room: number) => room >= base.height * MIN_STAGE_SCALE;
 
 /** A character's bounds, in metres: the box its meshes fill standing at rest. */
 export type Bounds = { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } };
@@ -400,6 +426,39 @@ export function avatarFiles(paths: readonly string[]): { characters: AvatarFile[
       .map((path) => ({ path, label: fileLabel(path) }))
       .sort((a, b) => a.label.localeCompare(b.label) || a.path.localeCompare(b.path));
   return { characters: pick(isCharacterFile), clips: pick(isClipFile) };
+}
+
+/** The most of the owner's own clips loaded (VrmAvatar.tsx): each is parsed and kept in memory. */
+export const MAX_OWN_CLIPS = 40;
+
+/**
+ * The clips voice mode plays: the owner's own (from their folders and files),
+ * once each and up to `MAX_OWN_CLIPS`, then the bundled ones (model/
+ * bundledVoice.ts) beside them. A bundled clip whose name the owner also has
+ * is left out, so the owner's own plays for that name (gestures.ts finds a
+ * clip by its name, the first of a name).
+ */
+export function withBundledClips(own: readonly string[], bundled: readonly string[]): string[] {
+  const mine = [...new Set(own.filter(isClipFile))].sort().slice(0, MAX_OWN_CLIPS);
+  const names = new Set(mine.map((path) => fileLabel(path).toLowerCase()));
+  return [...mine, ...bundled.filter((path) => isClipFile(path) && !names.has(fileLabel(path).toLowerCase()))];
+}
+
+/** What voice mode draws: the character, where the owner's clips are, and the bundled clips. */
+export type VoiceSources = { character: string; folders: string[]; files: string[]; bundledClips: string[] };
+
+/**
+ * What voice mode draws for `prefs`, with `bundled` the character and clips
+ * Watchman ships (null while they are looked up, or where there are none):
+ * the owner's chosen character, else the bundled one; the owner's folders and
+ * files, and the bundled clips beside them. Null for the blob: chosen, or no
+ * character to show.
+ */
+export function voiceSources(prefs: AvatarPreferences, bundled: BundledVoice | null): VoiceSources | null {
+  if (prefs.kind !== "vroid") return null;
+  const character = prefs.character || bundled?.character || "";
+  if (!character) return null;
+  return { character, folders: prefs.folders, files: prefs.files, bundledClips: bundled?.clips ?? [] };
 }
 
 /** How deep under an added folder files are looked for (a folder per character is common), and how many entries at most. */

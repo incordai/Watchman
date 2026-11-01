@@ -29,7 +29,7 @@ describe("where the figure stands", () => {
     const at = anchorAbove(BOX, WINDOW);
     for (const size of AVATAR_SIZES) {
       const stage = panelStage(size.scale, at.room);
-      if (size.scale > 1) expect(stage.height).toBeLessThanOrEqual(at.room);
+      expect(stage.height).toBeLessThanOrEqual(at.room);
       expect(stage.height).toBeGreaterThanOrEqual(300);
     }
   });
@@ -86,10 +86,54 @@ describe("voice mode on its chat box", () => {
       expect(panel.hasAttribute("data-stands-on-box")).toBe(true);
       expect(panel.style.bottom).toBe(`${at.bottom}px`);
       expect(panel.style.right).toBe(`${at.right}px`);
-      // The figure fits the room above the box (Small never shrinks).
+      // The figure fits the room above the box.
       const space = panel.querySelector<HTMLElement>("[data-voice-stage] > [role='button']")!;
       expect(space.style.height).toBe(`${panelStage(size.scale, at.room).height}px`);
-      expect(parseInt(space.style.height)).toBeLessThanOrEqual(Math.max(300, at.room));
+      expect(parseInt(space.style.height)).toBeLessThanOrEqual(at.room);
     });
   }
+
+  // The review, 2026-10-31: with little room above the box (a short window, a
+  // long draft growing the box) the head went off the top, into the title bar.
+  async function standOn(top: number) {
+    const box = document.createElement("div");
+    box.setAttribute("data-composer-box", "");
+    box.getBoundingClientRect = () => ({ ...BOX, top, y: top, x: BOX.left, width: 800, height: 120, toJSON: () => ({}) });
+    const button = document.createElement("span");
+    box.append(button);
+    document.body.append(box);
+    await act(async () =>
+      root.render(
+        createElement(VoiceMode, {
+          anchor: { current: button },
+          dictation: "idle",
+          muted: false,
+          busy: false,
+          error: null,
+          micLevel: () => 0,
+          onToggleMic: () => undefined,
+          onEnd: () => undefined,
+        }),
+      ),
+    );
+    return document.querySelector<HTMLElement>('[role="region"][aria-label="Voice mode"]')!;
+  }
+
+  it("shrinks below Small to fit a short room above the box, at every size, the head never above it", async () => {
+    for (const size of AVATAR_SIZES) {
+      saveAvatarSize(size.id);
+      const panel = await standOn(330);
+      const room = anchorAbove({ ...BOX, top: 330 }, WINDOW).room;
+      const space = panel.querySelector<HTMLElement>("[data-voice-stage] > [role='button']")!;
+      expect(parseInt(space.style.height), size.label).toBe(room);
+      expect(room).toBeLessThan(300);
+    }
+  });
+
+  it("with too little room for even a half-size figure, shows the bar alone on the box", async () => {
+    const panel = await standOn(230);
+    expect(anchorAbove({ ...BOX, top: 230 }, WINDOW).room).toBeLessThan(150);
+    expect(panel.querySelector("[data-voice-stage] > [role='button']")).toBeNull();
+    expect(panel.querySelector("[data-voice-bar]")).not.toBeNull();
+  });
 });

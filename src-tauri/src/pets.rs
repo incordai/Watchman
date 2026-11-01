@@ -13,29 +13,23 @@
 //! `src/features/settings/ui/PetPicker.tsx`). The sheets are read back through
 //! the asset protocol (`$APPDATA/pets/*/spritesheet.webp` in tauri.conf.json:
 //! the sheet alone, not `pet.json` or a `.part` file; 2026-10-24).
+//!
+//! Fetched and checked through `downloads.rs`, as voice mode's characters
+//! are (`voice_characters.rs`).
 
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Manager};
+
+use crate::downloads::{self, write_whole, GallerySettings};
 
 const SETTINGS: &str = include_str!("../pet-gallery.json");
 
-#[derive(Debug, Deserialize)]
-struct Settings {
-    base: String,
-    catalog: String,
-    user_agent: String,
-    timeout_secs: u64,
-}
-
-fn settings() -> &'static Settings {
-    static LOADED: OnceLock<Settings> = OnceLock::new();
-    LOADED.get_or_init(|| serde_json::from_str(SETTINGS).expect("pet-gallery.json is valid"))
+fn settings() -> &'static GallerySettings {
+    static LOADED: OnceLock<GallerySettings> = OnceLock::new();
+    LOADED.get_or_init(|| GallerySettings::parse(SETTINGS, "pet-gallery.json"))
 }
 
 /// One pet the gallery offers, as its `catalog.json` lists it.
@@ -83,56 +77,23 @@ fn offered(catalog: Catalog) -> Vec<GalleryPet> {
         .filter(|pet| {
             valid_id(&pet.id)
                 && pet.sheet == format!("pets/{}/spritesheet.webp", pet.id)
-                && pet.sha256.len() == 64
-                && pet.sha256.bytes().all(|b| b.is_ascii_hexdigit())
+                && downloads::is_sha256(&pet.sha256)
                 && pet.bytes > 0
         })
         .collect()
 }
 
-fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new().timeout(Duration::from_secs(settings().timeout_secs)).build()
-}
-
-fn url(path: &str) -> String {
-    format!("{}/{}", settings().base.trim_end_matches('/'), path.trim_start_matches('/'))
-}
-
 fn fetch_catalog() -> Result<Vec<GalleryPet>, String> {
-    let text = agent()
-        .get(&url(&settings().catalog))
-        .set("User-Agent", &settings().user_agent)
-        .call()
-        .map_err(|error| format!("the pet gallery could not be reached: {error}"))?
-        .into_string()
-        .map_err(|error| format!("the pet gallery's list was unreadable: {error}"))?;
-    let catalog: Catalog =
-        serde_json::from_str(&text).map_err(|error| format!("the pet gallery's list is not valid: {error}"))?;
-    Ok(offered(catalog))
+    Ok(offered(settings().fetch_catalog::<Catalog>("the pet gallery")?))
 }
 
 /// `bytes` is the sheet's size and `sha256` its hash, as the catalog says.
 fn verified(sheet: &[u8], pet: &GalleryPet) -> Result<(), String> {
-    if sheet.len() as u64 != pet.bytes {
-        return Err(format!("{}'s download was {} bytes, not the {} the gallery lists", pet.display_name, sheet.len(), pet.bytes));
-    }
-    let hash = format!("{:x}", Sha256::digest(sheet));
-    if !hash.eq_ignore_ascii_case(&pet.sha256) {
-        return Err(format!("{}'s download does not match the gallery's hash", pet.display_name));
-    }
-    Ok(())
+    downloads::check(sheet, pet.bytes, &pet.sha256, &pet.display_name, "the gallery")
 }
 
 fn pets_dir(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(app.path().app_data_dir().map_err(|error| error.to_string())?.join("pets"))
-}
-
-/// Writes `bytes` to `path` through a temporary file, so a half-written file
-/// is never read as installed.
-fn write_whole(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let partial = path.with_extension("part");
-    std::fs::write(&partial, bytes).map_err(|error| error.to_string())?;
-    std::fs::rename(&partial, path).map_err(|error| error.to_string())
 }
 
 fn installed_in(dir: &Path) -> Vec<InstalledPet> {
@@ -169,17 +130,7 @@ pub fn pet_install(app: AppHandle, id: String) -> Result<InstalledPet, String> {
         .into_iter()
         .find(|pet| pet.id == id)
         .ok_or_else(|| "the pet gallery no longer offers that pet".to_string())?;
-    let mut sheet = Vec::new();
-    agent()
-        .get(&url(&pet.sheet))
-        .set("User-Agent", &settings().user_agent)
-        .call()
-        .map_err(|error| format!("{} could not be downloaded: {error}", pet.display_name))?
-        .into_reader()
-        // One byte more than listed, so an oversized file is caught, not truncated.
-        .take(pet.bytes + 1)
-        .read_to_end(&mut sheet)
-        .map_err(|error| format!("{} could not be downloaded: {error}", pet.display_name))?;
+    let sheet = settings().fetch_file(&pet.sheet, pet.bytes, &pet.display_name)?;
     verified(&sheet, &pet)?;
 
     let dir = pets_dir(&app)?.join(&pet.id);
@@ -227,7 +178,7 @@ mod tests {
             display_name: id.to_uppercase(),
             description: "a pet".into(),
             sheet: format!("pets/{id}/spritesheet.webp"),
-            sha256: format!("{:x}", Sha256::digest(sheet)),
+            sha256: downloads::sha256_hex(sheet),
             bytes: sheet.len() as u64,
         }
     }
@@ -285,15 +236,7 @@ mod tests {
         let pets = fetch_catalog().expect("the gallery answers");
         assert!(!pets.is_empty(), "the gallery offers pets");
         let pet = pets.iter().min_by_key(|pet| pet.bytes).unwrap();
-        let mut sheet = Vec::new();
-        agent()
-            .get(&url(&pet.sheet))
-            .call()
-            .unwrap()
-            .into_reader()
-            .take(pet.bytes + 1)
-            .read_to_end(&mut sheet)
-            .unwrap();
+        let sheet = settings().fetch_file(&pet.sheet, pet.bytes, &pet.display_name).unwrap();
         verified(&sheet, pet).expect("the download matches the catalog");
     }
 
