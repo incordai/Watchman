@@ -7,6 +7,7 @@ import {
   clipsForMoment,
   idleStage,
   momentForReply,
+  nextGesture,
   pickGesture,
   type Moment,
   type Side,
@@ -84,6 +85,13 @@ describe("the gesture played for a moment", () => {
     for (let i = 1; i < MOMENT_CLIPS.success.length; i++) seen.push(pickGesture(MOMENT_CLIPS.success, owned, seen[i - 1]));
     expect(new Set(seen).size).toBe(MOMENT_CLIPS.success.length);
     seen.slice(1).forEach((clip, i) => expect(clip).not.toBe(seen[i]));
+  });
+
+  it("over two arrivals from the centre, walks in from both sides, the turns kept between characters", () => {
+    // Each arrival is a new character (VrmAvatar.tsx mounts anew when voice mode opens).
+    const first = nextGesture(MOMENT_CLIPS.arrive, owned, "center");
+    const second = nextGesture(MOMENT_CLIPS.arrive, owned, "center");
+    expect(new Set([first, second])).toEqual(new Set(["C:/clips/walk_in_from_left.vrma", "C:/clips/walk_in_from_right.vrma"]));
   });
 
   it("walks in from the side the figure stands on", () => {

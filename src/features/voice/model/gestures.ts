@@ -149,6 +149,21 @@ export function clipsByName(paths: readonly string[]): Map<string, string> {
  */
 export type Said = { id: number; text: string; clip?: string | null };
 
+/**
+ * The clip last played for each list of names, kept for the whole window,
+ * not per character: VrmAvatar.tsx mounts anew each time voice mode opens,
+ * and with turns kept per mount every arrival from the centre walked in
+ * from the right (the review, 2026-10-31).
+ */
+const lastPlayed = new Map<readonly string[], string>();
+
+/** `pickGesture`, taking turns across every character shown in this window. */
+export function nextGesture(names: readonly string[], byName: ReadonlyMap<string, string>, side: Side = "center"): string {
+  const path = pickGesture(names, byName, lastPlayed.get(names) ?? "", side);
+  if (path) lastPlayed.set(names, path);
+  return path;
+}
+
 /** Where the figure stands: which way it walks in. */
 export type Side = "left" | "right" | "center";
 

@@ -32,7 +32,7 @@ import {
   clipsForMoment,
   idleStage,
   momentForReply,
-  pickGesture,
+  nextGesture as nextGestureClip,
   type Said,
   type Side,
 } from "../../model/gestures";
@@ -206,7 +206,7 @@ function mountStage(
   const general: ScoredClip[] = [];
   const working: ScoredClip[] = [];
   const fallback: ScoredClip[] = [];
-  /** His gesture clips by name, for `pickGesture`. */
+  /** His gesture clips by name, for `nextGesture`. */
   const gestures = new Map<string, string>();
 
   // See-through: no clear colour, so the app or the desktop shows around the character.
@@ -299,7 +299,6 @@ function mountStage(
   const queue: { path: string; silent: boolean }[] = [];
   let gesturing: THREE.AnimationAction | null = null;
   let busy = false;
-  const lastOf = new Map<readonly string[], string>();
   const nextGesture = () => {
     const next = queue.shift();
     if (!next) {
@@ -318,9 +317,9 @@ function mountStage(
   };
   /** Plays a gesture for `names`; `silent` for a reply's, whose sound came before the reply. */
   const gesture = (names: readonly string[], side: Side = "center", silent = false) => {
-    const path = pickGesture(names, gestures, lastOf.get(names) ?? "", side);
+    // Turns kept across mounts (gestures.ts `nextGesture`), so each of a moment's clips comes round.
+    const path = nextGestureClip(names, gestures, side);
     if (!path) return false;
-    lastOf.set(names, path);
     queue.push({ path, silent });
     if (!busy) nextGesture();
     return true;
