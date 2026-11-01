@@ -13,10 +13,10 @@ The licence is the one in the file's own VRM meta.
 
 ## Animations
 
-The 22 clips in `clips/` are © Ravi, made for Watchman:
+The 24 clips in `clips/` are © Ravi, made for Watchman:
 
 bored, bow, bragging, cheer_jump, clap, dance_groove, dancing, exiting_hello,
-finger_shot, idle_relaxed, nod_yes, posing, shake_no, shrug, thinking,
+finger_shot, idle_relaxed, laugh_big, laugh_small, nod_yes, posing, shake_no, shrug, thinking,
 thinking_left_hand, victory, waiting, walk_in_from_left, walk_in_from_right,
 wave_hello, wave_hello_left_hand.
 

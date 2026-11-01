@@ -7,7 +7,7 @@ import { isClipFile } from "./avatar";
 /*
  * The character and clips Watchman ships, so voice mode works out of the box
  * (the owner, 2026-10-31): one character, rin ("Cecil" by Achou, licensed for
- * commercial use and redistribution), and the owner's own 22 clips, the ones
+ * commercial use and redistribution), and the owner's own 24 clips, the ones
  * model/gestures.ts names. They are the installer's resources
  * (src-tauri/resources/voice/, mapped to `voice/` by tauri.conf.json's
  * bundle.resources, with LICENSES.md beside them), found through Tauri's

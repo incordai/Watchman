@@ -26,7 +26,7 @@ const list = (dir: string): Promise<FsEntry[]> =>
 const name = (path: string) => clipsByName([path]).keys().next().value!;
 
 describe("the bundled voice", () => {
-  it("with no saved preferences, voice mode shows the bundled rin and plays the 22 bundled clips", async () => {
+  it("with no saved preferences, voice mode shows the bundled rin and plays exactly the 24 bundled clips", async () => {
     const bundled = await findBundledVoice(resolve, list);
     const sources = voiceSources(parseAvatarPreferences(null), bundled);
     expect(sources).not.toBeNull();
@@ -36,7 +36,8 @@ describe("the bundled voice", () => {
     expect(sources!.files).toEqual([]);
 
     const played = withBundledClips([], sources!.bundledClips);
-    expect(played).toHaveLength(22);
+    expect(played).toHaveLength(24);
+    expect(played.map(name)).toEqual(expect.arrayContaining(["laugh_big", "laugh_small"]));
     // Exactly the clips the gesture table names: every moment and idle stage has its clip.
     expect(new Set(played.map(name))).toEqual(GESTURE_CLIPS);
   });
@@ -53,7 +54,7 @@ describe("the bundled voice", () => {
     const own = ["/mine/jump.vrma", "/mine/Wave_Hello.vrma", "/mine/ann.vrm", ...sources.files];
     const played = withBundledClips(own, sources.bundledClips);
     expect(played.slice(0, 3)).toEqual(["/mine/Wave_Hello.vrma", "/mine/jump.vrma", "/one/spin.vrma"]);
-    expect(played).toHaveLength(3 + 21);
+    expect(played).toHaveLength(3 + 23);
     // The owner's wave_hello plays, not the bundled one.
     expect(clipsByName(played).get("wave_hello")).toBe("/mine/Wave_Hello.vrma");
     expect(played.filter((path) => name(path) === "wave_hello")).toHaveLength(1);
@@ -64,7 +65,7 @@ describe("the bundled voice", () => {
     const bundled = await findBundledVoice(resolve, list);
     const mine = voiceSources(parseAvatarPreferences(JSON.stringify({ kind: "vroid", character: "/mine/ann.vrm" })), bundled)!;
     expect(mine.character).toBe("/mine/ann.vrm");
-    expect(mine.bundledClips).toHaveLength(22);
+    expect(mine.bundledClips).toHaveLength(24);
     expect(voiceSources(parseAvatarPreferences(JSON.stringify({ kind: "blob" })), bundled)).toBeNull();
     // Not found yet (or the phone): no character to show, so the blob stands meanwhile.
     expect(voiceSources(parseAvatarPreferences(null), null)).toBeNull();

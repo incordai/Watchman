@@ -29,6 +29,7 @@ import {
   IDLE_STAGES,
   MOMENT_CLIPS,
   clipsByName,
+  clipsForMoment,
   idleStage,
   momentForReply,
   pickGesture,
@@ -439,7 +440,7 @@ function mountStage(
     say: (text) => {
       activity();
       const moment = momentForReply(text);
-      if (moment) gesture(MOMENT_CLIPS[moment]);
+      if (moment) gesture(clipsForMoment(moment, gestures));
     },
     dispose: () => {
       disposed = true;

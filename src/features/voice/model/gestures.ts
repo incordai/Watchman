@@ -21,7 +21,9 @@ export type Moment =
   | "working"
   | "success"
   | "celebrate"
-  | "goodbye";
+  | "goodbye"
+  | "laugh"
+  | "giggle";
 
 /** Each moment's clips, by file name (without .vrma), taken in turn so none repeats twice running. */
 export const MOMENT_CLIPS: Record<Moment, readonly string[]> = {
@@ -38,7 +40,26 @@ export const MOMENT_CLIPS: Record<Moment, readonly string[]> = {
   // Happy news.
   celebrate: ["dance_groove", "dancing"],
   goodbye: ["bow", "exiting_hello"],
+  // Something funny (the owner's own laughs, 2026-10-31): a big laugh, or a light one.
+  laugh: ["laugh_big"],
+  giggle: ["laugh_small"],
 };
+
+/**
+ * A moment none of whose clips the owner has borrows these instead: either
+ * laugh stands in for the other, so with only one laugh clip both laugh.
+ */
+export const MOMENT_STAND_INS: Partial<Record<Moment, readonly string[]>> = {
+  laugh: ["laugh_small"],
+  giggle: ["laugh_big"],
+};
+
+/** The clips `moment` plays from: its own, or its stand-ins when the owner has none of its own (`byName`). */
+export function clipsForMoment(moment: Moment, byName: ReadonlyMap<string, string>): readonly string[] {
+  const own = MOMENT_CLIPS[moment];
+  if (own.some((name) => byName.has(name))) return own;
+  return MOMENT_STAND_INS[moment] ?? own;
+}
 
 /**
  * The words in a spoken reply that call a moment, first match wins: happy
@@ -46,6 +67,9 @@ export const MOMENT_CLIPS: Record<Moment, readonly string[]> = {
  */
 export const SPOKEN_MOMENTS: readonly { moment: Moment; words: RegExp }[] = [
   { moment: "goodbye", words: /\b(good ?bye|bye|see you|good night|talk (to you )?later|take care)\b/i },
+  // Laughter, light before big: "hehe, cute" giggles; "haha", "lol" laugh.
+  { moment: "giggle", words: /\b(he(he)+|giggles?|giggling|cute)\b/i },
+  { moment: "laugh", words: /\b(ha(ha)+|lol|lmao|hilarious|funny|jokes?|joking|laugh(s|ing|ed)?)\b/i },
   { moment: "celebrate", words: /\b(congratulations|congrats|great news|hooray|woo-?hoo|celebrate|we did it)\b/i },
   { moment: "refuse", words: /\b(no|nope|can(?:'|’)?t|cannot|won(?:'|’)?t|unable|not possible|refuse|failed|didn(?:'|’)?t work)\b/i },
   { moment: "unsure", words: /\b(not sure|unsure|maybe|perhaps|i don(?:'|’)?t know|unclear|possibly)\b/i },

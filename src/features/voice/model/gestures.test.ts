@@ -4,6 +4,7 @@ import {
   IDLE_STAGES,
   MOMENT_CLIPS,
   clipsByName,
+  clipsForMoment,
   idleStage,
   momentForReply,
   pickGesture,
@@ -11,10 +12,10 @@ import {
   type Side,
 } from "./gestures";
 
-/** The clips the owner made (D:\animations, 2026-10-30), by file name: every one has its moment. */
+/** The clips the owner made (D:\animations, 2026-10-30; the laughs 2026-10-31), by file name: every one has its moment. */
 const OWNER_CLIPS = [
   "bored", "bow", "bragging", "cheer_jump", "clap", "dance_groove", "dancing", "exiting_hello",
-  "finger_shot", "idle_relaxed", "nod_yes", "posing", "shake_no", "shrug", "thinking",
+  "finger_shot", "idle_relaxed", "laugh_big", "laugh_small", "nod_yes", "posing", "shake_no", "shrug", "thinking",
   "thinking_left_hand", "victory", "waiting", "walk_in_from_left", "walk_in_from_right",
   "wave_hello", "wave_hello_left_hand",
 ];
@@ -31,6 +32,12 @@ describe("the moment a spoken reply calls for", () => {
     ["It's done: all set.", "success"],
     ["Congratulations, it shipped!", "celebrate"],
     ["Bye for now, talk to you later.", "goodbye"],
+    ["Haha, that one got me.", "laugh"],
+    ["lol, the test named itself after the bug.", "laugh"],
+    ["That's hilarious.", "laugh"],
+    ["Here's a joke for you.", "laugh"],
+    ["Hehe, that's cute.", "giggle"],
+    ["It made me giggle.", "giggle"],
     ["Here is how the parser reads a line.", null],
   ];
   for (const [said, moment] of cases) {
@@ -86,7 +93,8 @@ describe("every clip has its moment", () => {
   function reachable(): Set<string> {
     const got = new Set<string>();
     const sides: Side[] = ["left", "right", "center"];
-    for (const names of Object.values(MOMENT_CLIPS)) {
+    for (const moment of Object.keys(MOMENT_CLIPS) as Moment[]) {
+      const names = clipsForMoment(moment, owned);
       for (const side of sides) {
         for (const previous of ["", ...owned.values()]) {
           const clip = pickGesture(names, owned, previous, side);
@@ -103,8 +111,19 @@ describe("every clip has its moment", () => {
     return got;
   }
 
-  it("all 22 of the owner's clips are in the tables", () => {
-    for (const name of OWNER_CLIPS) expect(GESTURE_CLIPS.has(name), name).toBe(true);
+  it("all 24 of the owner's clips are in the tables, and nothing else", () => {
+    expect(OWNER_CLIPS).toHaveLength(24);
+    expect([...GESTURE_CLIPS].sort()).toEqual([...OWNER_CLIPS].sort());
+  });
+
+  it("big laughs play laugh_big and light ones laugh_small; with only one of them, it covers both", () => {
+    expect(pickGesture(clipsForMoment("laugh", owned), owned)).toBe("C:/clips/laugh_big.vrma");
+    expect(pickGesture(clipsForMoment("giggle", owned), owned)).toBe("C:/clips/laugh_small.vrma");
+    const onlySmall = clipsByName(["C:/clips/laugh_small.vrma"]);
+    expect(pickGesture(clipsForMoment("laugh", onlySmall), onlySmall)).toBe("C:/clips/laugh_small.vrma");
+    const onlyBig = clipsByName(["C:/clips/laugh_big.vrma"]);
+    expect(pickGesture(clipsForMoment("giggle", onlyBig), onlyBig)).toBe("C:/clips/laugh_big.vrma");
+    expect(pickGesture(clipsForMoment("laugh", new Map()), new Map())).toBe("");
   });
 
   it("each clip in the tables can be played by at least one trigger", () => {
@@ -114,8 +133,9 @@ describe("every clip has its moment", () => {
 
   it("each moment the reply words name is in the clip table", () => {
     const said = [
-      "hello", "yes", "no", "not sure", "done", "congratulations", "goodbye",
+      "hello", "yes", "no", "not sure", "done", "congratulations", "goodbye", "haha", "hehe",
     ].map(momentForReply);
+    expect(new Set(said)).toEqual(new Set(Object.keys(MOMENT_CLIPS).filter((m) => m !== "arrive" && m !== "working")));
     for (const moment of said) expect(MOMENT_CLIPS[moment!]).toBeDefined();
   });
 });

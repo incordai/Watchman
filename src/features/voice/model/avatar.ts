@@ -5,7 +5,7 @@ import type { BundledVoice } from "./bundledVoice";
 /*
  * Who stands in voice mode: a VRoid character (.vrm) moving to animation
  * clips (.vrma), or the blob. With nothing chosen it is the character and the
- * clips Watchman ships (model/bundledVoice.ts: rin and the owner's 22 clips;
+ * clips Watchman ships (model/bundledVoice.ts: rin and the owner's 24 clips;
  * `voiceSources`). Nothing here names a file or a folder: the owner adds
  * folders and files in Settings › Voice (ui/VoicePage.tsx), whose clips join
  * the bundled ones (`withBundledClips`), and may pick another character;
