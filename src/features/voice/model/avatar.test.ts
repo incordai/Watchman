@@ -7,6 +7,7 @@ import {
   loadAvatarSize,
   saveAvatarSize,
   scaleStage,
+  stageFits,
   type StageSize,
   clipFor,
   clipPool,
@@ -172,9 +173,16 @@ describe("the figure's size", () => {
     }
   });
 
-  it("shrinks to the room there is, never below Small", () => {
+  it("shrinks to the room there is, Small too, down to half; with less room than that it doesn't fit", () => {
     expect(scaleStage(base, 2, 450)).toEqual({ width: 315, height: 450, blob: 252 });
-    expect(scaleStage(base, 2, 100)).toEqual(base);
+    // A short window: Small shrinks so its head stays below the title bar.
+    expect(scaleStage(base, 1, 240)).toEqual({ width: 168, height: 240, blob: 134 });
+    expect(stageFits(base, 240)).toBe(true);
+    expect(scaleStage(base, 1, 150).height).toBe(150);
+    expect(stageFits(base, 150)).toBe(true);
+    // Less than half: no figure on the box (VoiceMode.tsx shows the bar alone).
+    expect(stageFits(base, 149)).toBe(false);
+    expect(scaleStage(base, 2, 100)).toEqual({ width: 105, height: 150, blob: 84 });
   });
 
   it("keeps the character's feet on the bar at every size, in the panel and on the floating bar", () => {

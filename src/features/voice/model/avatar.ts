@@ -323,17 +323,26 @@ export function saveAvatarSize(id: string) {
 /**
  * `base` (a place's Small space) at `scale`, whole pixels; no taller than
  * `room` when given, shrunk evenly to fit it, so a large figure in a small
- * window keeps its shape and its feet on the bar.
+ * window keeps its shape and its feet on the bar. Small shrinks too, when
+ * the room above the chat box is short (a short window, a long draft growing
+ * the box: the head went up into the title bar; the review, 2026-10-31),
+ * down to `MIN_STAGE_SCALE`; with less room than that (`stageFits`) the
+ * figure isn't shown on the box at all, only its bar (VoiceMode.tsx).
  */
 export function scaleStage(base: StageSize, scale: number, room = Infinity): StageSize {
-  const fit = Math.min(scale, room / base.height);
-  const by = Math.max(fit, Math.min(1, scale));
+  const by = Math.max(MIN_STAGE_SCALE, Math.min(scale, room / base.height));
   return {
     width: Math.round(base.width * by),
     height: Math.round(base.height * by),
     blob: Math.round(base.blob * by),
   };
 }
+
+/** The least a figure is shrunk to fit its room: half its Small size; below that it would be too small to read. */
+export const MIN_STAGE_SCALE = 0.5;
+
+/** Whether `base`'s figure can stand in `room` at all, at `MIN_STAGE_SCALE` or larger. */
+export const stageFits = (base: StageSize, room: number) => room >= base.height * MIN_STAGE_SCALE;
 
 /** A character's bounds, in metres: the box its meshes fill standing at rest. */
 export type Bounds = { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } };

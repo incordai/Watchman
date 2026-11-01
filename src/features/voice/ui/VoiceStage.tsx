@@ -30,7 +30,10 @@ export function VoiceStage({
   said,
   side,
   sounds = false,
+  figure = true,
 }: {
+  /** The figure stands over its bar; false where there is no room for it (VoiceMode.tsx): the bar alone. */
+  figure?: boolean;
   /** The reply last spoken, by id: the character gestures by its words. */
   said?: Said | null;
   /** The character makes its sounds here (model/clipSounds.ts): the main window's voice mode, where replies are said. */
@@ -55,6 +58,7 @@ export function VoiceStage({
 }) {
   return (
     <div data-voice-stage="" className="flex flex-col items-center">
+      {figure ? (
       <div
         role="button"
         tabIndex={-1}
@@ -96,6 +100,7 @@ export function VoiceStage({
           }
         />
       </div>
+      ) : null}
       {bar ? (
         <div role="toolbar" aria-label="Voice mode" data-voice-bar="" className="voice-stage-bar relative z-10 -mt-px">
           {bar}

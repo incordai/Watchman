@@ -11,7 +11,7 @@ import { voiceColours, voiceModeView } from "../model/voiceMode";
 import { useVoiceOnBar } from "../../minibar/hooks/useVoiceOnBar";
 import { useAvatarSize, useVroidCharacter } from "./avatar/VoiceAvatar";
 import { VoiceStage } from "./VoiceStage";
-import { scaleStage, type StageSize } from "../model/avatar";
+import { scaleStage, stageFits, type StageSize } from "../model/avatar";
 import type { Said } from "../model/gestures";
 
 /**
@@ -211,11 +211,10 @@ export function VoiceMode({
   const iconButton = "btn btn-ghost btn-sm btn-icon";
   const anchor = useAnchor(anchorRef, shown && !phone);
   if (!shown) return null;
-  const size = minimised
-    ? PILL_STAGE
-    : phone
-      ? PHONE_STAGE
-      : panelStage(figureSize.scale, anchor ? anchor.room : windowRoom(window.innerHeight));
+  const room = anchor ? anchor.room : windowRoom(window.innerHeight);
+  const size = minimised ? PILL_STAGE : phone ? PHONE_STAGE : panelStage(figureSize.scale, room);
+  // Too little room above the chat box for even a half-size figure: the bar alone stands there.
+  const figureFits = minimised || phone || stageFits(PANEL_STAGE, room);
   const standsOnBox = !phone && anchor !== null;
 
   return createPortal(
@@ -260,6 +259,7 @@ export function VoiceMode({
         said={said}
         side={phone ? "center" : "right"}
         sounds
+        figure={figureFits}
         bar={
           <>
             <button
