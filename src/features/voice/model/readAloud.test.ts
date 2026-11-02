@@ -227,4 +227,35 @@ describe("a reply's gesture sound (clipSounds.ts lead-in)", () => {
     setReplyLeadIn(null);
     vi.useRealTimers();
   });
+
+  it("never holds the reply more than 2.5 s: still waiting at 2.499 s, said at 2.5 s", async () => {
+    vi.useFakeTimers();
+    setVoiceModeOpen(true);
+    setReplyLeadIn(() => ({ clip: "bored", done: new Promise<void>(() => undefined) }));
+    const reply = readReplyAloud({ reply: "Done.", harness: "claude", cwd: "/p" });
+    await vi.advanceTimersByTimeAsync(2499);
+    expect(speak).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(speak).toHaveBeenCalledTimes(1);
+    await reply;
+    setReplyLeadIn(null);
+    vi.useRealTimers();
+  });
+
+  it("says the reply right after a sound that ends early, with no wait of its own", async () => {
+    vi.useFakeTimers();
+    setVoiceModeOpen(true);
+    let end!: () => void;
+    setReplyLeadIn(() => ({ clip: "cheer_jump", done: new Promise<void>((resolve) => (end = resolve)) }));
+    const reply = readReplyAloud({ reply: "Done.", harness: "claude", cwd: "/p" });
+    await vi.advanceTimersByTimeAsync(400);
+    expect(speak).not.toHaveBeenCalled();
+    end();
+    // No timer moves: the reply starts on the sound's end, not after the 2.5 s cap.
+    await vi.advanceTimersByTimeAsync(0);
+    expect(speak).toHaveBeenCalledTimes(1);
+    await reply;
+    setReplyLeadIn(null);
+    vi.useRealTimers();
+  });
 });
