@@ -3,9 +3,11 @@ import {
   AppWindow,
   Archive,
   BellOff,
+  ChevronsUpDown,
   FolderOpen,
   FolderTree,
   ImagePlus,
+  Palette,
   Pin,
   PinOff,
   Settings,
@@ -18,7 +20,18 @@ import {
   revealPath,
   type ExternalEditor,
 } from "../../platform/tauri/fs";
-import { IS_MAC, IS_WIN } from "../../platform/tauri/platform";
+import { ALT, IS_MAC, IS_WIN, MOD, SHIFT } from "../../platform/tauri/platform";
+import {
+  keybindingShortcutLabel,
+  PROJECT_MOVE_DOWN_COMMAND,
+  PROJECT_MOVE_UP_COMMAND,
+} from "../../features/settings/model/settings";
+import {
+  loadRailLayout,
+  moveProjectOnRail,
+  railPeers,
+  type RailMove,
+} from "../../features/projects/model/projectRailMove";
 import { itemsThatWorkHere } from "../../platform/web/surface";
 import { projectKey, projectName } from "../../shared/lib/paths";
 import {
@@ -57,6 +70,7 @@ import {
 } from "../../features/projects/model/projectGroups";
 import { useTabGroupLogos } from "../../features/projects/hooks/useTabGroupLogos";
 import { ProjectBackgroundDialog } from "../../features/projects/ui/ProjectBackgroundDialog";
+import { ProjectThemeDialog } from "../../features/projects/ui/ProjectThemeDialog";
 import { RemoveProjectDialog } from "../../features/projects/ui/RemoveProjectDialog";
 import {
   TabGroupMenu,
@@ -84,6 +98,53 @@ const REVEAL_LABEL = IS_MAC
     ? "Reveal in File Explorer"
     : "Open Containing Folder";
 
+/**
+ * The Move submenu: one place up or down within the project's rail section,
+ * or to its top or bottom (`projectRailMove.ts`), each greyed at that end,
+ * with the Project: Move Up / Down shortcuts shown. Called by
+ * `projectMenuExtraItems`; calls `keybindingShortcutLabel`.
+ */
+function moveItem(place: { first: boolean; last: boolean }): TabGroupMenuExtraItem {
+  const shortcut = (command: string, fallback: string) =>
+    keybindingShortcutLabel(command, fallback) ?? undefined;
+  return {
+    id: "move",
+    label: "Move",
+    icon: ChevronsUpDown,
+    submenu: [
+      {
+        kind: "item",
+        id: "move:up",
+        label: "Move up",
+        disabled: place.first,
+        shortcut: shortcut(PROJECT_MOVE_UP_COMMAND, `${MOD}${ALT}${SHIFT}↑`),
+      },
+      {
+        kind: "item",
+        id: "move:down",
+        label: "Move down",
+        disabled: place.last,
+        shortcut: shortcut(PROJECT_MOVE_DOWN_COMMAND, `${MOD}${ALT}${SHIFT}↓`),
+      },
+      { kind: "sep" },
+      { kind: "item", id: "move:top", label: "Move to top", disabled: place.first },
+      { kind: "item", id: "move:bottom", label: "Move to bottom", disabled: place.last },
+    ],
+  };
+}
+
+/**
+ * Where `path` sits among the projects of its rail section, for the Move
+ * items; null when it is alone there (or not on the rail). Called by
+ * `useProjectMenu`; calls `railPeers` and `loadRailLayout`.
+ */
+function railPlace(path: string): { first: boolean; last: boolean } | null {
+  const peers = railPeers(path, loadRailLayout());
+  const index = peers.findIndex((peer) => sameProjectPath(peer, path));
+  if (index < 0 || peers.length < 2) return null;
+  return { first: index === 0, last: index === peers.length - 1 };
+}
+
 function projectMenuExtraItems(
   pinned: boolean,
   canRemove: boolean,
@@ -92,6 +153,8 @@ function projectMenuExtraItems(
   externalEditors: ExternalEditor[] | null,
   projectGroups: ProjectGroup[],
   currentProjectGroupId?: string,
+  /** Where the project sits among its rail section's projects; null when it is alone there. */
+  place: { first: boolean; last: boolean } | null = null,
 ): TabGroupMenuExtraItem[] {
   const groupSubmenu: ExplorerMenuItem[] = [
     { kind: "item", id: "project-group:new", label: "New group…" },
@@ -116,12 +179,14 @@ function projectMenuExtraItems(
       label: "Background image",
       icon: ImagePlus,
     },
+    { id: "theme", label: "Theme colours…", icon: Palette },
     {
       id: "project-group",
       label: "Move to group",
       icon: FolderTree,
       submenu: groupSubmenu,
     },
+    ...(place ? [moveItem(place)] : []),
     pinned
       ? { id: "unpin", label: "Unpin project", icon: PinOff }
       : { id: "pin", label: "Pin project", icon: Pin },
@@ -217,6 +282,10 @@ export function useProjectMenu({
   } | null>(null);
   const [backgroundProject, setBackgroundProject] = useState<{
     project: string;
+    name: string;
+  } | null>(null);
+  const [themeProject, setThemeProject] = useState<{
+    path: string;
     name: string;
   } | null>(null);
   const [menuError, setMenuError] = useState<string | null>(null);
@@ -320,6 +389,7 @@ export function useProjectMenu({
     close();
     setRemoving(null);
     setBackgroundProject(null);
+    setThemeProject(null);
   };
 
   const groupLabels = projectMenu ? loadTabGroupLabels() : {};
@@ -379,6 +449,13 @@ export function useProjectMenu({
         project: key,
         name: resolveTabGroupLabel(key, groupLabels, basename(path)),
       });
+    } else if (action === "theme") {
+      setThemeProject({
+        path,
+        name: resolveTabGroupLabel(key, groupLabels, basename(path)),
+      });
+    } else if (action.startsWith("move:")) {
+      moveProjectOnRail(path, action.slice("move:".length) as RailMove);
     } else if (action === "reveal") void revealPath(path);
     else if (action === "archive") {
       onRemoveProject?.(path, { purgeData: false });
@@ -451,6 +528,7 @@ export function useProjectMenu({
             projectMenu.path,
             loadProjectGroupAssignments(),
           ),
+          railPlace(projectMenu.path),
         )}
         footer={
           menuError ? (
@@ -586,6 +664,16 @@ export function useProjectMenu({
           }}
         />
       ) : null}
+      {themeProject ? (
+        <ProjectThemeDialog
+          project={themeProject.path}
+          name={themeProject.name}
+          onClose={() => {
+            setThemeProject(null);
+            restoreFocus();
+          }}
+        />
+      ) : null}
     </>
   );
 
@@ -602,7 +690,8 @@ export function useProjectMenu({
       groupMenu != null ||
       notificationMenu != null ||
       removing != null ||
-      backgroundProject != null,
+      backgroundProject != null ||
+      themeProject != null,
     element,
   };
 }

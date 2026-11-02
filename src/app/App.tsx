@@ -112,6 +112,7 @@ import {
   type WorktreeFocus,
   useWorktreeFocus,
 } from "../features/source-control/model/worktreeFocus";
+import { useProjectTheme } from "../features/projects/hooks/useProjectTheme";
 import { UsageFooter } from "./shell/UsageFooter";
 import { usageProvidersFor } from "../features/providers/model/usageProviders";
 import { useProjectBranches } from "../features/source-control/hooks/useProjectBranches";
@@ -744,6 +745,8 @@ function Workspace({
   activeTabIdRef.current = activeTabId;
 
   const projectWorktree = useWorktreeFocus(projectCwd);
+  // The open project's own theme colours, else the app's (`projectTheme.ts`).
+  useProjectTheme(projectCwd);
   /** Tab or session id -> the workspace it was opened or moved in. A tab
    * belongs to the workspace it was opened in, whatever worktree it runs in:
    * opening a session, or moving one from its composer, never switches the
@@ -2975,7 +2978,12 @@ function Workspace({
 
   // STEPPING THROUGH THE LISTS (`hooks/useListNavigation.ts`): the next or
   // previous session in the session list, and project on the rail.
-  const { onSessionNavigationOrder, onNavigateSessionList, onNavigateProjectList } =
+  const {
+    onSessionNavigationOrder,
+    onNavigateSessionList,
+    onNavigateProjectList,
+    onMoveCurrentProject,
+  } =
     useListNavigation({
       sessionNavigationIdsRef,
       tabsRef,
@@ -3020,6 +3028,7 @@ function Workspace({
     onToggleProjectTerminal,
     onNavigateSessionList,
     onNavigateProjectList,
+    onMoveCurrentProject,
     openSettings,
     onOpenApprovalSession,
   });
@@ -3051,6 +3060,7 @@ function Workspace({
     onToggleProjectTerminal,
     onNavigateSessionList,
     onNavigateProjectList,
+    onMoveCurrentProject,
     openSettings,
     onOpenApprovalSession,
   };

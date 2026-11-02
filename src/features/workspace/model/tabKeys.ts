@@ -56,6 +56,8 @@ export type TabCommand =
   | "archive-session"
   | "prev-project"
   | "next-project"
+  | "move-project-up"
+  | "move-project-down"
   | { activate: number }
   | { focus: FocusDir };
 
@@ -63,6 +65,12 @@ export function tabCommand(e: KeyboardEvent): TabCommand | null {
   if (e.isComposing) return null;
 
   const mod = e.metaKey || e.ctrlKey;
+
+  if (mod && e.altKey && e.shiftKey) {
+    if (e.key === "ArrowUp") return "move-project-up";
+    if (e.key === "ArrowDown") return "move-project-down";
+    return null;
+  }
 
   if (mod && e.altKey && !e.shiftKey) {
     if (e.key.toLowerCase() === "t") return "close-others";
@@ -134,6 +142,8 @@ const TAB_COMMAND_KEYBINDINGS: Record<Exclude<TabCommand, object>, string> = {
   "archive-session": "Session: Archive",
   "prev-project": "Project: Previous",
   "next-project": "Project: Next",
+  "move-project-up": "Project: Move Up",
+  "move-project-down": "Project: Move Down",
 };
 
 const KEYBINDING_TAB_COMMANDS = new Map<string, TabCommand>(
