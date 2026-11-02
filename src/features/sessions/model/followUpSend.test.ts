@@ -1,0 +1,52 @@
+// @vitest-environment happy-dom
+import { beforeEach, describe, expect, it } from "vitest";
+import {
+  ALTERNATE_SEND_COMMAND,
+  composerFollowUp,
+  followUpBehaviorFor,
+  isAlternateSend,
+  preferredFollowUp,
+} from "./followUpSend";
+import { saveKeybindingOverride } from "../../settings/model/settings";
+
+const enter = { key: "Enter", code: "Enter", metaKey: false, ctrlKey: false, altKey: false, shiftKey: false };
+
+beforeEach(() => localStorage.clear());
+
+describe("followUpSend", () => {
+  it("the alternate send flips the Settings choice", () => {
+    expect(preferredFollowUp(false, "steer")).toBe("steer");
+    expect(preferredFollowUp(true, "steer")).toBe("queue");
+    expect(preferredFollowUp(true, "queue")).toBe("steer");
+  });
+
+  it("mode turns and a worktree in the making always queue; background work steers", () => {
+    expect(followUpBehaviorFor({ requested: "steer", modeTurn: true })).toBe("queue");
+    expect(followUpBehaviorFor({ requested: "steer", modeTurn: false, worktreePreparing: true })).toBe("queue");
+    expect(followUpBehaviorFor({ requested: "queue", modeTurn: false, backgroundWork: true })).toBe("steer");
+    expect(followUpBehaviorFor({ requested: "queue", modeTurn: false })).toBe("queue");
+  });
+
+  it("labels nothing while idle, and never Steer for an agent that cannot steer", () => {
+    const base = { steerable: true, alternate: false, modeTurn: false, preference: "steer" as const };
+    expect(composerFollowUp({ ...base, busy: false })).toBeNull();
+    expect(composerFollowUp({ ...base, busy: true })).toBe("steer");
+    expect(composerFollowUp({ ...base, busy: true, alternate: true })).toBe("queue");
+    expect(composerFollowUp({ ...base, busy: true, steerable: false })).toBeNull();
+    expect(composerFollowUp({ ...base, busy: true, modeTurn: true, alternate: true })).toBe("queue");
+  });
+
+  it("Ctrl+Enter is the alternate send off macOS, Cmd+Enter on it", () => {
+    expect(isAlternateSend({ ...enter, ctrlKey: true }, false)).toBe(true);
+    expect(isAlternateSend({ ...enter, metaKey: true }, false)).toBe(false);
+    expect(isAlternateSend({ ...enter, metaKey: true }, true)).toBe(true);
+    expect(isAlternateSend({ ...enter, ctrlKey: true }, true)).toBe(false);
+    expect(isAlternateSend(enter, false)).toBe(false);
+    expect(isAlternateSend({ ...enter, ctrlKey: true, shiftKey: true }, false)).toBe(false);
+  });
+
+  it("the owner can turn the alternate send off in Keyboard settings", () => {
+    saveKeybindingOverride(ALTERNATE_SEND_COMMAND, { disabled: true });
+    expect(isAlternateSend({ ...enter, ctrlKey: true }, false)).toBe(false);
+  });
+});

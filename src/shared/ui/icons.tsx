@@ -68,6 +68,7 @@ import FolderTreeIcon from "@hugeicons/core-free-icons/FolderTreeIcon";
 import GameController01Icon from "@hugeicons/core-free-icons/GameController01Icon";
 import GaugeIcon from "@hugeicons/core-free-icons/GaugeIcon";
 import GitBranchIcon from "@hugeicons/core-free-icons/GitBranchIcon";
+import GitCommitIcon from "@hugeicons/core-free-icons/GitCommitIcon";
 import GitCompareIcon from "@hugeicons/core-free-icons/GitCompareIcon";
 import GitMergeIcon from "@hugeicons/core-free-icons/GitMergeIcon";
 import GitPullRequestClosedIcon from "@hugeicons/core-free-icons/GitPullRequestClosedIcon";
@@ -253,6 +254,7 @@ export const ChartBreakoutSquare = wrap(
   "ChartBreakoutSquare",
 );
 export const GitBranch = wrap(GitBranchIcon, "GitBranch");
+export const GitCommit = wrap(GitCommitIcon, "GitCommit");
 export const GitCompare = wrap(GitCompareIcon, "GitCompare");
 export const GitMerge = wrap(GitMergeIcon, "GitMerge");
 export const GitPullRequest = wrap(GitPullRequestIcon, "GitPullRequest");

@@ -50,6 +50,7 @@ import { BtwSheet, useBtwConversation } from "./BtwSheet";
 import { AgentTranscript } from "./AgentTranscript";
 import { OlderBlocks } from "./OlderBlocks";
 import { CacheNotice, useMinuteClock } from "./CacheNotice";
+import { CommitPill } from "../../source-control/ui/CommitPill";
 import { cacheDot } from "../model/cacheGuard";
 import { PooledTranscript, type TranscriptPool } from "./TranscriptPool";
 import { TranscriptFind } from "./TranscriptFind";
@@ -508,8 +509,31 @@ export const SessionPane = memo(function SessionPane({
   const composerDockMotion = useComposerDockMotion(dockComposer);
   const draftRef = useRef<string | undefined>(getComposerDraft(session.id));
   const cacheNow = useMinuteClock();
+  // The commit pill: only an idle session whose own agent can take the git
+  // turn now (not a worker of a running orchestration, an inbox ask, a
+  // removed worktree, a draft, or one with messages still queued).
+  const commitPillEnabled =
+    visible &&
+    !session.busy &&
+    !managed &&
+    !draftBlock &&
+    !session.inboxAsk &&
+    !session.worktreeRemoved &&
+    !session.worktreePreparing &&
+    !session.orchestrationLeadId &&
+    !(session.queuedMessages?.length) &&
+    isLiveHarness(session.harness) &&
+    workspaceSwitchingSessionId !== session.id;
   const composer = (
     <>
+    <CommitPill
+      blocks={session.blocks}
+      cwd={workCwd}
+      enabled={commitPillEnabled}
+      onRun={(message, prompt) =>
+        onSubmit(session.id, message, [], { agentPrompt: prompt })
+      }
+    />
     <CacheNotice session={session} onCompact={() => onCompactContext(session.id)} />
     <Composer
       key={session.id}

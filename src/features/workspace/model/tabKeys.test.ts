@@ -144,6 +144,18 @@ describe("tabCommand", () => {
     ).toBe("next-project");
   });
 
+  it("moves the current project along the rail with mod+Alt+Shift up and down", () => {
+    const move = (key_: string) =>
+      tabCommand(key({ key: key_, ctrlKey: true, altKey: true, shiftKey: true }));
+    expect(move("ArrowUp")).toBe("move-project-up");
+    expect(move("ArrowDown")).toBe("move-project-down");
+    expect(move("ArrowLeft")).toBeNull();
+    // Without Shift, mod+Alt arrows still move pane focus.
+    expect(tabCommand(key({ key: "ArrowUp", ctrlKey: true, altKey: true }))).toEqual({ focus: "up" });
+    expect(tabCommandKeybinding("move-project-up")).toBe("Project: Move Up");
+    expect(tabCommandForKeybinding("Project: Move Down", key({}))).toBe("move-project-down");
+  });
+
   it("uses unshifted mod arrows to switch sessions in the current tab", () => {
     expect(tabCommand(key({ key: "ArrowUp", metaKey: true }))).toBe(
       "prev-session-in-tab",
@@ -151,11 +163,12 @@ describe("tabCommand", () => {
     expect(tabCommand(key({ key: "ArrowDown", ctrlKey: true }))).toBe(
       "next-session-in-tab",
     );
+    // With Alt and Shift too, the arrow moves the project instead.
     expect(
       tabCommand(
         key({ key: "ArrowUp", metaKey: true, altKey: true, shiftKey: true }),
       ),
-    ).toBeNull();
+    ).toBe("move-project-up");
   });
 
   it("maps parsed commands to configurable keybinding rows", () => {

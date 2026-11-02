@@ -123,7 +123,10 @@ import {
   selectedProviderAccountId,
   supportsProviderAccounts,
 } from "../../features/providers/model/providerAccounts";
-import { loadFollowUpBehavior } from "../../features/settings/model/settings";
+import {
+  followUpBehaviorFor,
+  preferredFollowUp,
+} from "../../features/sessions/model/followUpSend";
 import { syncDockBadge } from "../../features/notifications/model/dockBadge";
 import { announceSessionFinished } from "../../features/notifications/model/notifications";
 import { readReplyAloud, speaksSessionReply } from "../../features/voice/model/readAloud";
@@ -383,6 +386,7 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
       const ciContext = options?.ciRepair?.prompt ?? options?.ciContext;
       const harnessText =
         options?.ciRepair?.prompt ??
+        options?.agentPrompt ??
         (rawCommand
           ? submittedText
           : composeNoteMessage(noteCard, promptText));
@@ -402,18 +406,17 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
           flushHarnessEvents();
           return false;
         }
-        const followUpBehavior =
-          current.worktreePreparing ||
-          intent === "plan" ||
-          intent === "orchestrate" ||
-          operatorCommand.matched
-            ? "queue"
-            : // The agent has yielded and only background work is left, which
-              // may never end (a dev server). Queuing would park the message
-              // behind it, so hand it to the agent now.
-              current.backgroundTasks?.length
-              ? "steer"
-              : (options?.followUpBehavior ?? loadFollowUpBehavior());
+        const followUpBehavior = followUpBehaviorFor({
+          requested:
+            options?.followUpBehavior ??
+            preferredFollowUp(options?.alternateFollowUp === true),
+          modeTurn:
+            intent === "plan" ||
+            intent === "orchestrate" ||
+            operatorCommand.matched,
+          worktreePreparing: Boolean(current.worktreePreparing),
+          backgroundWork: Boolean(current.backgroundTasks?.length),
+        });
         if (followUpBehavior === "queue") {
           setSessions((prev) =>
             prev.map((s) =>
@@ -743,24 +746,26 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
       }
 
       const launchTitleGeneration = (workCwd: string) => {
-        if (
-          !live ||
-          !shouldGenerateSessionTitle(
-            isFirstTurn,
-            placeholderTitle,
-            options?.refreshTitle,
-          )
-        ) {
-          return;
-        }
+        if (!live) return;
+        const generateTitle = shouldGenerateSessionTitle(
+          isFirstTurn,
+          placeholderTitle,
+          options?.refreshTitle,
+        );
+        // A first message still links its GitHub issue or PR when the owner
+        // named the session themselves: only the title is theirs to keep.
+        if (!generateTitle && !isFirstTurn) return;
         const titleMessage =
           harnessText || attachments.map((file) => file.name).join(", ");
-        void generateHarnessTitle(current.harness, {
-          sessionId,
-          cwd: workCwd,
-          message: titleMessage,
-          providerAccountId,
-        })
+        const generating = generateTitle
+          ? generateHarnessTitle(current.harness, {
+              sessionId,
+              cwd: workCwd,
+              message: titleMessage,
+              providerAccountId,
+            })
+          : Promise.resolve(null);
+        void generating
           .then(async (generated) => {
             if (
               options?.refreshTitle &&

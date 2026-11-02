@@ -77,6 +77,8 @@ export type WorkspaceKeyActions = {
   onToggleProjectTerminal(): unknown;
   onNavigateSessionList(delta: number, inCurrentTab?: boolean): unknown;
   onNavigateProjectList(delta: number): unknown;
+  /** Project: Move Up / Down (`useListNavigation.ts`). */
+  onMoveCurrentProject(delta: number): unknown;
   openSettings(section?: SettingsSectionId): unknown;
   onOpenApprovalSession(sessionId: string): unknown;
 };
@@ -181,7 +183,9 @@ export function useWorkspaceKeys(input: WorkspaceKeysInput): void {
           cmd === "prev-session-in-tab" ||
           cmd === "next-session-in-tab" ||
           cmd === "prev-project" ||
-          cmd === "next-project";
+          cmd === "next-project" ||
+          cmd === "move-project-up" ||
+          cmd === "move-project-down";
         if (listNavigation) {
           const blockedTarget = Boolean(
             target?.closest(
@@ -272,6 +276,10 @@ export function useWorkspaceKeys(input: WorkspaceKeysInput): void {
           run("prev-project", () => a.onNavigateProjectList(-1));
         else if (cmd === "next-project")
           run("next-project", () => a.onNavigateProjectList(1));
+        else if (cmd === "move-project-up")
+          run("move-project-up", () => a.onMoveCurrentProject(-1));
+        else if (cmd === "move-project-down")
+          run("move-project-down", () => a.onMoveCurrentProject(1));
         else if (typeof cmd === "object" && "focus" in cmd)
           run(`focus-${cmd.focus}`, () => a.onFocusDir(cmd.focus));
         else if (typeof cmd === "object" && "activate" in cmd)

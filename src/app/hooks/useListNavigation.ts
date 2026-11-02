@@ -14,6 +14,11 @@ import {
   projectRailItems,
   sameProjectPath,
 } from "../../features/projects/model/recents";
+import {
+  drawnRailOrder,
+  loadRailLayout,
+  moveProjectOnRail,
+} from "../../features/projects/model/projectRailMove";
 import type { LinkedSessionUpdate } from "../../features/inbox/model/linkedSessionUpdates";
 import type { useSessionOpening } from "./useSessionOpening";
 import type { useProjectActions } from "./useProjectActions";
@@ -23,7 +28,8 @@ import type { useProjectActions } from "./useProjectActions";
  * session in the session list's own order (reported by the list through
  * `onSessionNavigationOrder`), opened in its own tab or swapped into the
  * current one (`switchSessionInTab`), and the next or previous project on
- * the rail (`projectRailItems`). Reached from the keyboard actions in App.
+ * the rail in its drawn order (`projectRailMove.ts`), or the current project
+ * moved along it. Reached from the keyboard actions in App.
  */
 
 type SessionOpening = ReturnType<typeof useSessionOpening>;
@@ -122,11 +128,19 @@ export function useListNavigation(input: ListNavigationInput) {
     ],
   );
 
+  /**
+   * Project: Previous / Next — the neighbour in the order the rail draws
+   * (Pinned, the groups, Others: `drawnRailOrder`). Called by
+   * `useWorkspaceKeys.ts`; calls `projectRailItems`, `drawnRailOrder`,
+   * `loadRailLayout`, `adjacentItemId` and `onSelectProject`.
+   */
   const onNavigateProjectList = useCallback(
     (delta: number) => {
       const current = normalizeProjectPath(projectCwdRef.current);
-      const ids = projectRailItems(loadRecents(), current).map(
-        (project) => project.path,
+      const ids = drawnRailOrder(
+        loadRailLayout(
+          projectRailItems(loadRecents(), current).map((project) => project.path),
+        ),
       );
       const next = adjacentItemId(ids, current, delta);
       if (!next || sameProjectPath(next, current)) return;
@@ -135,5 +149,19 @@ export function useListNavigation(input: ListNavigationInput) {
     [onSelectProject],
   );
 
-  return { onSessionNavigationOrder, onNavigateSessionList, onNavigateProjectList };
+  /**
+   * Project: Move Up / Down — the current project one place along its rail
+   * section. Called by `useWorkspaceKeys.ts`; calls `moveProjectOnRail`.
+   */
+  const onMoveCurrentProject = useCallback((delta: number) => {
+    const current = normalizeProjectPath(projectCwdRef.current);
+    if (current) moveProjectOnRail(current, delta < 0 ? "up" : "down");
+  }, []);
+
+  return {
+    onSessionNavigationOrder,
+    onNavigateSessionList,
+    onNavigateProjectList,
+    onMoveCurrentProject,
+  };
 }

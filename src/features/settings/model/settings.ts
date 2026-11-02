@@ -1450,6 +1450,10 @@ export function saveClaudeHooks(value: boolean) {
 
 const CTRL = IS_MAC ? "⌃" : "Ctrl+";
 
+/** Moves the current project one place up / down its rail section (`projectRailMove.ts`). */
+export const PROJECT_MOVE_UP_COMMAND = "Project: Move Up";
+export const PROJECT_MOVE_DOWN_COMMAND = "Project: Move Down";
+
 export type KeybindingRow = {
   command: string;
   keys: string;
@@ -1491,6 +1495,13 @@ export const KEYBINDINGS: KeybindingRow[] = [
     command: "Composer: Toggle Workspace",
     keys: `${MOD}${SHIFT}G`,
     when: "Draft session composer",
+  },
+  // Handled by the composer's key handler (`followUpSend.ts` isAlternateSend):
+  // while a turn runs, the message steers if Settings says queue, else queues.
+  {
+    command: "Composer: Send the Other Way",
+    keys: `${MOD}Enter`,
+    when: "composerFocus && sessionBusy",
   },
   { command: "View: Reload", keys: `${MOD}${SHIFT}R`, when: "Always" },
   { command: "View: Zoom In", keys: `${MOD}+`, when: "Always" },
@@ -1552,6 +1563,17 @@ export const KEYBINDINGS: KeybindingRow[] = [
   {
     command: "Project: Next",
     keys: `${MOD}${SHIFT}→`,
+    when: "!overlay && (!textFocus || emptyComposer)",
+  },
+  // `tabKeys.ts` move-project-up/down → `useListNavigation.ts` onMoveCurrentProject.
+  {
+    command: PROJECT_MOVE_UP_COMMAND,
+    keys: `${MOD}${ALT}${SHIFT}↑`,
+    when: "!overlay && (!textFocus || emptyComposer)",
+  },
+  {
+    command: PROJECT_MOVE_DOWN_COMMAND,
+    keys: `${MOD}${ALT}${SHIFT}↓`,
     when: "!overlay && (!textFocus || emptyComposer)",
   },
   { command: "Pane: Close", keys: `${MOD}W`, when: "Always" },
