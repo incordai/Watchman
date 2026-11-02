@@ -72,6 +72,7 @@ mod test_dir;
 #[cfg(target_os = "windows")]
 mod tray;
 mod web_reader;
+mod web_search_api;
 mod window;
 mod window_transfer;
 #[cfg(windows)]
@@ -560,6 +561,7 @@ pub fn run() {
             web_reader::web_search,
             web_reader::web_page_text,
             web_reader::web_fetch_raw,
+            web_search_api::web_search_api,
             mcp_sources::mcp_source_tools,
             mcp_sources::mcp_source_news,
             mcp_sources::mcp_source_categories,
