@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import {
   appendSteerUser,
   appendUser,
+  backgroundTitleTarget,
   cancelHarnessTurn,
   canRewindHarnessLastTurn,
   canSteerHarness,
@@ -11,7 +12,7 @@ import {
   generateHarnessBranchName,
   generateHarnessTitle,
   isLiveHarness,
-  pickTextHarness,
+  pickBackgroundText,
   promoteLastAssistantToPlan,
   rewindHarnessLastTurn,
   sendHarnessTurn,
@@ -757,12 +758,18 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
         if (!generateTitle && !isFirstTurn) return;
         const titleMessage =
           harnessText || attachments.map((file) => file.name).join(", ");
+        // Written by the background model chosen in Settings, when one is.
+        const titleTarget = backgroundTitleTarget(
+          current.harness,
+          providerAccountId,
+        );
         const generating = generateTitle
-          ? generateHarnessTitle(current.harness, {
+          ? generateHarnessTitle(titleTarget.harness, {
               sessionId,
               cwd: workCwd,
               message: titleMessage,
-              providerAccountId,
+              providerAccountId: titleTarget.providerAccountId,
+              model: titleTarget.model,
             })
           : Promise.resolve(null);
         void generating
@@ -899,10 +906,12 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
 
           const branchMessage =
             harnessText || attachments.map((file) => file.name).join(", ");
+          const branchText = pickBackgroundText(current.harness);
           void generateHarnessBranchName(
-            pickTextHarness(current.harness),
+            branchText.harness,
             workCwd,
             branchMessage,
+            branchText.model,
           )
             .then(async (fragment) => {
               const branch = fragment ? namedWorktreeBranch(fragment) : null;

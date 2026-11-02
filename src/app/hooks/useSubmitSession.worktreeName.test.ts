@@ -15,6 +15,7 @@ import type { HarnessEvent } from "../../integrations/harness";
 
 const calls = vi.hoisted(() => [] as { cmd: string; args: Record<string, unknown> }[]);
 const naming = vi.hoisted(() => ({ name: "fix-login-redirect" as string | null, renameFails: false }));
+const jobs = vi.hoisted(() => [] as { job: string; harness: string; model?: string }[]);
 vi.mock("../../integrations/harness", async (importOriginal) => {
   const real = await importOriginal<typeof import("../../integrations/harness")>();
   return {
@@ -24,9 +25,14 @@ vi.mock("../../integrations/harness", async (importOriginal) => {
       input.onEvent({ type: "message.completed" } as HarnessEvent);
     },
     isLiveHarness: () => true,
-    generateHarnessTitle: () => Promise.resolve(""),
-    generateHarnessBranchName: (_harness: string, _cwd: string, message: string) =>
-      Promise.resolve(message.includes("login") ? naming.name : null),
+    generateHarnessTitle: (harness: string, input: { model?: string }) => {
+      jobs.push({ job: "title", harness, model: input.model });
+      return Promise.resolve(null);
+    },
+    generateHarnessBranchName: (harness: string, _cwd: string, message: string, model?: string) => {
+      jobs.push({ job: "branch", harness, model });
+      return Promise.resolve(message.includes("login") ? naming.name : null);
+    },
   };
 });
 vi.mock("@tauri-apps/api/core", () => ({
@@ -54,6 +60,24 @@ vi.mock("../../platform/web/mode", () => ({ isWebClient: () => false }));
 
 const { newSession } = await import("../../features/sessions/model/session");
 const { useSubmitSession } = await import("./useSubmitSession");
+const { resetHarnessModelOverlays, setHarnessModels } = await import("../../features/sessions/model/models");
+const { saveBackgroundModel } = await import("../../features/settings/model/backgroundModel");
+const { setHarnessAvailability } = await import("../../integrations/harness/core/availabilityState");
+
+const NOTHING_INSTALLED = {
+  claude: false,
+  codex: false,
+  incode: false,
+  cursor: false,
+  grok: false,
+  opencode: false,
+  pi: false,
+  omp: false,
+  fx: false,
+  hermes: false,
+  antigravity: false,
+  local: false,
+};
 
 const inert = () =>
   new Proxy({}, { get: (_t, key) => (key === "needs" ? () => false : () => undefined) }) as never;
@@ -64,6 +88,7 @@ let root: Root;
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   calls.length = 0;
+  jobs.length = 0;
   naming.name = "fix-login-redirect";
   naming.renameFails = false;
   localStorage.clear();
@@ -153,5 +178,38 @@ describe("a new worktree's branch name", () => {
     const session = await firstSend("Fix the login redirect loop");
     expect(renames()).toHaveLength(0);
     expect(session.branch).toBe(created().args.branch);
+  });
+});
+
+describe("the background model chosen in Settings", () => {
+  afterEach(() => {
+    resetHarnessModelOverlays();
+    setHarnessAvailability(NOTHING_INSTALLED);
+  });
+
+  it("writes a new session's title and its worktree's branch name", async () => {
+    setHarnessAvailability({ ...NOTHING_INSTALLED, claude: true, codex: true });
+    setHarnessModels("codex", [
+      { id: "codex-gpt-5-mini", harness: "codex", name: "GPT-5 mini", nativeId: "gpt-5-mini" },
+    ]);
+    saveBackgroundModel({ harness: "codex", model: "codex-gpt-5-mini" });
+    await firstSend("Fix the login redirect loop");
+    expect(jobs).toEqual(
+      expect.arrayContaining([
+        { job: "title", harness: "codex", model: "gpt-5-mini" },
+        { job: "branch", harness: "codex", model: "gpt-5-mini" },
+      ]),
+    );
+  });
+
+  it("leaves both to the session's agent when none is chosen", async () => {
+    setHarnessAvailability({ ...NOTHING_INSTALLED, claude: true, codex: true });
+    await firstSend("Fix the login redirect loop");
+    expect(jobs).toEqual(
+      expect.arrayContaining([
+        { job: "title", harness: "claude", model: undefined },
+        { job: "branch", harness: "claude", model: undefined },
+      ]),
+    );
   });
 });

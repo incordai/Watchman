@@ -7,14 +7,22 @@ import { runOpenCodeTextPrompt } from "./opencodeText";
 
 const TITLE_TIMEOUT_MS = 45_000;
 
+/**
+ * A session's title from its first message. Called through
+ * `generateHarnessTitle` (registry.ts) from `useSubmitSession`;
+ * runs `runOpenCodeTextPrompt` on `model`, the background model chosen in
+ * Settings (`backgroundModel.ts`), or OpenCode's quick model when none is.
+ */
 export async function generateOpenCodeSessionTitle(input: {
   sessionId: string;
   cwd: string;
   message: string;
+  model?: string;
 }): Promise<GeneratedSessionTitle | null> {
   try {
     const output = await runOpenCodeTextPrompt({
       cwd: input.cwd,
+      model: input.model,
       prompt: buildThreadTitlePrompt(input.message),
       timeoutMs: TITLE_TIMEOUT_MS,
     });
