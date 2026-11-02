@@ -17,9 +17,10 @@
   // and `state`. A tab's bar reaches them through `__watchmanDesign`
   // (tabs.rs `go_script`); Rust polls `picker()` for the state
   // (browser.rs `ensure_poller`) and puts a minimised picker back after each
-  // page load. Minimised, the picker is a restore button in the page's corner
-  // (the window) or the picker icon in the tab's own bar (BrowserTabView.tsx):
-  // never gone with no way back.
+  // page load. Minimised, the window's bar collapses in place to a small pill
+  // holding the same button, now the restore (the window), or the picker
+  // leaves the page and its icon in the tab's own bar (BrowserTabView.tsx)
+  // brings it back: never gone with no way back.
   var picker = null;
 
   var MAX = {
@@ -371,19 +372,35 @@
     var host = doc.createElement("watchman-browser-bar");
     var root = host.attachShadow({ mode: "closed" });
     var sheet = new CSSStyleSheet();
+    // Watchman's own browser bar (BrowserTabView.tsx), drawn without its
+    // stylesheet. The default dark theme's colours: the panel grey the desktop
+    // shows over its glass, ink rgb(235,235,235) (appearance.ts defaults), a
+    // hairline border, 24px icon buttons
+    // (`size-6 rounded-md`, faint ink until hovered, the selection fill when
+    // on) and a bordered address field that takes the clay accent on focus.
+    // Minimised (`.min`), the bar keeps only its last button, so it shrinks in
+    // place to a pill around the button that brings it back.
     sheet.replaceSync(
       ":host{all:initial}" +
         ".bar{position:fixed;right:12px;bottom:12px;z-index:2147483647;display:flex;align-items:center;gap:4px;" +
-        "padding:4px;border-radius:10px;background:rgba(24,24,27,.92);box-shadow:0 4px 18px rgba(0,0,0,.35);" +
-        "font:12px/1.2 system-ui,-apple-system,Segoe UI,sans-serif;color:#e4e4e7}" +
-        "button{all:unset;cursor:pointer;padding:5px 8px;border-radius:6px;color:#e4e4e7}" +
-        "button:hover{background:rgba(255,255,255,.12)}" +
-        "button.on{background:#3b82f6;color:#fff}" +
-        "input{all:unset;width:260px;padding:5px 8px;border-radius:6px;background:rgba(255,255,255,.08);color:#f4f4f5}" +
-        ".status{padding:0 6px;color:#a1a1aa;white-space:nowrap}" +
-        ".restore{position:fixed;right:12px;bottom:12px;z-index:2147483647;width:28px;height:28px;padding:0;" +
-        "display:flex;align-items:center;justify-content:center;border-radius:14px;background:rgba(24,24,27,.92);" +
-        "box-shadow:0 4px 18px rgba(0,0,0,.35);font:14px/1 system-ui,-apple-system,Segoe UI,sans-serif}" +
+        "box-sizing:border-box;height:36px;max-width:calc(100vw - 24px);padding:0 6px;border-radius:10px;" +
+        "border:1px solid rgba(235,235,235,.1);background:rgba(33,33,33,.96);" +
+        "box-shadow:0 6px 24px rgba(0,0,0,.35);color:rgba(235,235,235,.95);" +
+        "font:12px/1.2 system-ui,-apple-system,Segoe UI,sans-serif;-webkit-font-smoothing:antialiased}" +
+        ".bar.min{height:32px;padding:0 3px;border-radius:16px}" +
+        ".bar.min>:not(.toggle){display:none}" +
+        "button{all:unset;box-sizing:border-box;flex:none;display:grid;place-items:center;width:24px;height:24px;" +
+        "border-radius:6px;cursor:pointer;color:rgba(235,235,235,.55)}" +
+        "button:hover{background:rgba(235,235,235,.1);color:rgba(235,235,235,.95)}" +
+        "button:focus-visible{outline:2px solid rgba(217,119,87,.7);outline-offset:1px}" +
+        "button.on{background:rgba(235,235,235,.14);color:rgba(235,235,235,.95)}" +
+        ".bar.min button{border-radius:13px}" +
+        "svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}" +
+        "input{all:unset;box-sizing:border-box;width:280px;min-width:80px;flex:1 1 auto;height:24px;padding:0 8px;" +
+        "border-radius:6px;border:1px solid rgba(235,235,235,.1);background:rgba(235,235,235,.05);" +
+        "color:rgba(235,235,235,.95)}" +
+        "input:focus{border-color:rgba(217,119,87,.6)}" +
+        ".status{padding:0 6px;color:rgba(235,235,235,.55);white-space:nowrap}" +
         ".hidden{display:none}" +
         ".overlay{position:fixed;inset:0;z-index:2147483646;cursor:crosshair}" +
         ".box{position:fixed;pointer-events:none;z-index:2147483646;border:2px solid #3b82f6;" +
@@ -393,10 +410,47 @@
     );
     root.adoptedStyleSheets = [sheet];
 
-    function button(text, title, onClick) {
+    // The icons Watchman's bar draws (lucide), as SVG paths built node by node.
+    var ICONS = {
+      back: ["m12 19-7-7 7-7", "M19 12H5"],
+      forward: ["m9 18 6-6-6-6"],
+      reload: [
+        "M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8", "M21 3v5h-5",
+        "M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16", "M8 16H3v5",
+      ],
+      pick: [
+        "M12.034 12.681a.498.498 0 0 1 .647-.647l9 3.5a.5.5 0 0 1-.033.943l-3.444 1.068a1 1 0 0 0-.66.66l-1.067 3.443a.5.5 0 0 1-.943.033z",
+        "M5 3a2 2 0 0 0-2 2", "M19 3a2 2 0 0 1 2 2", "M5 21a2 2 0 0 1-2-2", "M9 3h1", "M9 21h2",
+        "M14 3h1", "M3 9v1", "M21 9v2", "M3 14v1",
+      ],
+      minimise: ["M5 12h14"],
+      restore: ["M15 3h6v6", "M9 21H3v-6", "M21 3l-7 7", "M3 21l7-7"],
+    };
+    var SVG = "http://www.w3.org/2000/svg";
+
+    function setIcon(b, name) {
+      var svg = doc.createElementNS(SVG, "svg");
+      svg.setAttribute("viewBox", "0 0 24 24");
+      svg.setAttribute("aria-hidden", "true");
+      var paths = ICONS[name];
+      for (var i = 0; i < paths.length; i++) {
+        var path = doc.createElementNS(SVG, "path");
+        path.setAttribute("d", paths[i]);
+        svg.appendChild(path);
+      }
+      b.replaceChildren(svg);
+    }
+
+    function setLabel(b, text) {
+      b.title = text;
+      b.setAttribute("aria-label", text);
+    }
+
+    function button(icon, title, onClick) {
       var b = doc.createElement("button");
-      b.textContent = text;
-      b.title = title;
+      b.type = "button";
+      setIcon(b, icon);
+      setLabel(b, title);
       b.addEventListener("click", function (event) {
         if (!event.isTrusted) return;
         onClick(event);
@@ -409,6 +463,7 @@
     var address = doc.createElement("input");
     address.value = location.href;
     address.spellcheck = false;
+    address.setAttribute("aria-label", "Address");
     address.addEventListener("keydown", function (event) {
       if (!event.isTrusted || event.key !== "Enter") return;
       var target = normalize(address.value);
@@ -416,27 +471,29 @@
     });
     var status = doc.createElement("span");
     status.className = "status hidden";
-    var pick = button("Pick element", "Click an element to send it to Watchman's chat (Esc cancels)", function () {
+    var pick = button("pick", "Pick element: click one to send it to Watchman's chat (Esc cancels)", function () {
       picking ? stop() : start();
     });
-    var hide = button(
-      "–",
-      SHOW_BAR ? "Minimise the bar (the ◎ button brings it back)" : "Minimise the picker (its icon in the browser bar brings it back)",
-      function () { minimise(); },
-    );
+    // One button minimises and restores. In the window it stays where it is,
+    // the bar shrinking around it; in a tab the picker leaves the page and its
+    // icon in the tab's bar is the way back.
+    var MINIMISE_LABEL = SHOW_BAR
+      ? "Minimise the bar"
+      : "Minimise the picker (its icon in the browser bar brings it back)";
+    var toggle = button("minimise", MINIMISE_LABEL, function () {
+      minimised ? show() : minimise();
+    });
+    toggle.classList.add("toggle");
     // A tab has Watchman's own address bar, so its picker is only the picker.
     if (SHOW_BAR) {
       bar.append(
-        button("←", "Back", function () { history.back(); }),
-        button("→", "Forward", function () { history.forward(); }),
-        button("⟳", "Reload", function () { location.reload(); }),
+        button("back", "Back", function () { history.back(); }),
+        button("forward", "Forward", function () { history.forward(); }),
+        button("reload", "Reload", function () { location.reload(); }),
         address,
       );
     }
-    bar.append(pick, status, hide);
-    // The window's way back from a minimised bar; a tab's is in its own bar.
-    var restore = button("◎", "Show the bar and the element picker", function () { show(); });
-    restore.className = "restore hidden";
+    bar.append(pick, status, toggle);
 
     var overlay = doc.createElement("div");
     overlay.className = "overlay hidden";
@@ -444,7 +501,7 @@
     box.className = "box hidden";
     var label = doc.createElement("div");
     label.className = "label hidden";
-    root.append(overlay, box, label, bar, restore);
+    root.append(overlay, box, label, bar);
 
     var picking = false;
     var minimised = false;
@@ -452,14 +509,20 @@
     function minimise() {
       stop();
       minimised = true;
-      bar.classList.add("hidden");
-      restore.classList.toggle("hidden", !SHOW_BAR);
+      if (SHOW_BAR) {
+        bar.classList.add("min");
+        setIcon(toggle, "restore");
+        setLabel(toggle, "Show the bar and the element picker");
+      } else {
+        bar.classList.add("hidden");
+      }
     }
 
     function show() {
       minimised = false;
-      bar.classList.remove("hidden");
-      restore.classList.add("hidden");
+      bar.classList.remove("min", "hidden");
+      setIcon(toggle, "minimise");
+      setLabel(toggle, MINIMISE_LABEL);
     }
     var hovered = null;
     var statusTimer = 0;
