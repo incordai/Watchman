@@ -3,8 +3,11 @@
 //!
 //! Each connection gets its own browser profile: a window whose data directory
 //! is `<app local data>/social-sessions/<site>-<profile>`. The member logs in
-//! there; the session stays in that profile on this machine and is never copied
-//! out — Watchman only asks whether the site's session cookie is present.
+//! there; the session stays in that profile on this machine. Watchman asks
+//! whether the site's session cookie is present, and for research only
+//! (`research_session_cookies`, called by `social_calls.rs`) reads the few
+//! named cookies Inbrowse needs, at call time, into that one call; they never
+//! reach the frontend, a log or a file.
 //!
 //! These windows show remote sites. They get no IPC: the capability files grant
 //! nothing to remote origins, and no initialisation script is injected.
@@ -23,6 +26,9 @@ struct Site {
     home_url: &'static str,
     /// Cookies the site sets only for a signed-in member; any one present means signed in.
     session_cookies: &'static [&'static str],
+    /// The cookies handed to Inbrowse, per call, when research reads the site as
+    /// the member (`social_calls.rs`); empty where research does not use the site.
+    research_cookies: &'static [&'static str],
 }
 
 const SITES: &[Site] = &[
@@ -32,6 +38,7 @@ const SITES: &[Site] = &[
         login_url: "https://x.com/i/flow/login",
         home_url: "https://x.com/",
         session_cookies: &["auth_token"],
+        research_cookies: &["auth_token", "ct0"],
     },
     Site {
         id: "linkedin",
@@ -39,6 +46,7 @@ const SITES: &[Site] = &[
         login_url: "https://www.linkedin.com/login",
         home_url: "https://www.linkedin.com/",
         session_cookies: &["li_at"],
+        research_cookies: &[],
     },
     Site {
         id: "youtube",
@@ -46,6 +54,7 @@ const SITES: &[Site] = &[
         login_url: "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F",
         home_url: "https://www.youtube.com/",
         session_cookies: &["LOGIN_INFO", "SID"],
+        research_cookies: &[],
     },
     Site {
         id: "instagram",
@@ -53,6 +62,7 @@ const SITES: &[Site] = &[
         login_url: "https://www.instagram.com/accounts/login/",
         home_url: "https://www.instagram.com/",
         session_cookies: &["sessionid"],
+        research_cookies: &[],
     },
     Site {
         id: "facebook",
@@ -60,6 +70,7 @@ const SITES: &[Site] = &[
         login_url: "https://www.facebook.com/login/",
         home_url: "https://www.facebook.com/",
         session_cookies: &["c_user"],
+        research_cookies: &[],
     },
     Site {
         id: "tiktok",
@@ -67,6 +78,7 @@ const SITES: &[Site] = &[
         login_url: "https://www.tiktok.com/login",
         home_url: "https://www.tiktok.com/",
         session_cookies: &["sessionid", "sid_tt"],
+        research_cookies: &[],
     },
     Site {
         id: "reddit",
@@ -74,6 +86,7 @@ const SITES: &[Site] = &[
         login_url: "https://www.reddit.com/login/",
         home_url: "https://www.reddit.com/",
         session_cookies: &["reddit_session"],
+        research_cookies: &["reddit_session"],
     },
 ];
 
@@ -89,7 +102,7 @@ impl Site {
 
 /// A profile id names one connection's browser profile; only [a-z0-9-] so it is
 /// safe both as a window label and as a folder name.
-fn clean_profile(profile: &str) -> Result<String, String> {
+pub(crate) fn clean_profile(profile: &str) -> Result<String, String> {
     let ok = !profile.is_empty()
         && profile.len() <= 64
         && profile
@@ -169,6 +182,79 @@ pub async fn social_login_status(
         .any(|c| site.session_cookies.contains(&c.name()) && !c.value().is_empty()))
 }
 
+/// One session cookie, as Inbrowse's `browser_set_cookie` takes it. Never
+/// serialized toward the frontend: only `social_calls.rs` handles these.
+#[derive(Clone)]
+pub(crate) struct SessionCookie {
+    pub name: String,
+    pub value: String,
+    pub domain: String,
+    pub path: String,
+    pub secure: bool,
+    pub http_only: bool,
+}
+
+/// The cookies research hands to Inbrowse for one connection (the site's
+/// `research_cookies`), read from its log-in profile at call time. The
+/// connection's own window is used when open; otherwise a hidden window on
+/// the same profile folder is made for the read and destroyed after it, so
+/// the session never leaves its profile except into that one call.
+pub(crate) async fn research_session_cookies(
+    app: &AppHandle,
+    site: &str,
+    profile: &str,
+) -> Result<Vec<SessionCookie>, String> {
+    let site = Site::parse(site)?;
+    let profile = clean_profile(profile)?;
+    if site.research_cookies.is_empty() {
+        return Err(format!("{} is not read by research.", site.id));
+    }
+    let home = Url::parse(site.home_url).map_err(|e| e.to_string())?;
+    let read = |window: &tauri::WebviewWindow| {
+        window
+            .cookies_for_url(home.clone())
+            .map_err(|e| format!("could not read the saved log-in: {e}"))
+    };
+    let cookies = if let Some(window) = app.get_webview_window(&label(site, &profile)) {
+        read(&window)?
+    } else {
+        let dir = profile_dir(app, site, &profile)?;
+        if !dir.is_dir() {
+            return Err("There is no saved log-in for this connection. Log in first.".into());
+        }
+        let hidden = format!("social-read-{}-{profile}", site.id);
+        let blank = Url::parse("about:blank").map_err(|e| e.to_string())?;
+        let window = WebviewWindowBuilder::new(app, &hidden, WebviewUrl::External(blank))
+            .visible(false)
+            .data_directory(dir)
+            .build()
+            .map_err(|e| format!("could not open the saved log-in: {e}"))?;
+        let result = read(&window);
+        let _ = window.destroy();
+        result?
+    };
+    let fallback_domain = home.host_str().unwrap_or_default().to_string();
+    let found: Vec<SessionCookie> = cookies
+        .iter()
+        .filter(|c| site.research_cookies.contains(&c.name()) && !c.value().is_empty())
+        .map(|c| SessionCookie {
+            name: c.name().to_string(),
+            value: c.value().to_string(),
+            domain: c
+                .domain()
+                .map(str::to_string)
+                .unwrap_or_else(|| fallback_domain.clone()),
+            path: c.path().unwrap_or("/").to_string(),
+            secure: c.secure().unwrap_or(true),
+            http_only: c.http_only().unwrap_or(true),
+        })
+        .collect();
+    if found.is_empty() {
+        return Err("The saved log-in has run out. Log in again in Settings › Connectors.".into());
+    }
+    Ok(found)
+}
+
 /// Closes the log-in window; the session stays in its profile.
 #[tauri::command]
 pub async fn social_login_close(
@@ -222,6 +308,25 @@ mod tests {
         assert_eq!(Site::parse("linkedin").unwrap().session_cookies, &["li_at"]);
         assert!(Site::parse("myspace").is_err());
         assert_eq!(label(Site::parse("x").unwrap(), "p1"), "social-login-x-p1");
+    }
+
+    #[test]
+    fn research_reads_only_the_named_session_cookies_of_its_sites() {
+        assert_eq!(
+            Site::parse("x").unwrap().research_cookies,
+            &["auth_token", "ct0"]
+        );
+        assert_eq!(
+            Site::parse("reddit").unwrap().research_cookies,
+            &["reddit_session"]
+        );
+        // Sites research does not read hand nothing over.
+        for site in ["linkedin", "facebook", "instagram", "tiktok", "youtube"] {
+            assert!(
+                Site::parse(site).unwrap().research_cookies.is_empty(),
+                "{site}"
+            );
+        }
     }
 
     #[test]

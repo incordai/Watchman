@@ -14,6 +14,7 @@ mod chat_workspace;
 mod checkpoint;
 mod cloud_session;
 mod codex_api_login;
+mod connectors;
 mod control;
 pub mod control_cli;
 mod crash_log;
@@ -74,6 +75,7 @@ mod test_dir;
 mod tray;
 mod web_reader;
 mod web_search_api;
+mod social_calls;
 mod window;
 mod window_transfer;
 #[cfg(windows)]
@@ -571,6 +573,15 @@ pub fn run() {
             web_reader::web_page_text,
             web_reader::web_fetch_raw,
             web_search_api::web_search_api,
+            connectors::connectors_list,
+            connectors::connector_create,
+            connectors::connector_remove,
+            connectors::connector_test,
+            connectors::connector_uses_list,
+            connectors::connector_use_add,
+            connectors::connector_use_remove,
+            connectors::connector_use_sync,
+            social_calls::connector_social_search,
             mcp_sources::mcp_source_tools,
             mcp_sources::mcp_source_news,
             mcp_sources::mcp_source_categories,
