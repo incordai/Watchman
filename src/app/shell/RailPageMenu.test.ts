@@ -47,3 +47,17 @@ describe("the rail's beta note", () => {
     expect(host.textContent).not.toMatch(/v\d/);
   });
 });
+
+// The owner, 2026-11-02: the INCORD wordmark in the theme's text colour (white
+// on dark, black on light), "Watchman" under it in the clay accent.
+describe("the rail's wordmark colours", () => {
+  it("draws the wordmark in the text colour and Watchman in the accent", async () => {
+    mocks.getVersion.mockResolvedValue("1.0.0");
+    await render();
+    const wordmark = host.querySelector('svg[aria-label="Incord"]')!;
+    expect(wordmark.getAttribute("class")).toContain("text-content");
+    expect(wordmark.getAttribute("class")).not.toContain("text-logo");
+    const label = [...host.querySelectorAll("span")].find((s) => s.textContent === "Watchman")!;
+    expect(label.className).toContain("text-accent");
+  });
+});
