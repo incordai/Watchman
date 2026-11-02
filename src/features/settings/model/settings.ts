@@ -320,6 +320,7 @@ export const PHONE_HIDDEN_SETTINGS: Readonly<Record<string, string>> = {
   "collapsed-project-rail": "The phone opens the rail as a drawer; it never collapses to icons.",
   // Chat
   "format-on-save": "Files are not written from the phone (no file-write route).",
+  "open-links": "The phone has no Watchman Browser; its links open in the phone's own browser.",
 };
 
 export function isSettingsSectionShown(
@@ -602,6 +603,12 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     section: "chat",
     label: "Smooth text reveal",
     keywords: "streaming pacing immediate latency performance animation",
+  },
+  {
+    id: "open-links",
+    section: "chat",
+    label: "Open links in",
+    keywords: "watchman browser system default chrome safari web link url click",
   },
   {
     id: "chat-agent-tools",

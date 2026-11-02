@@ -3,16 +3,26 @@ import { act, createElement, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentMarkdown } from "./AgentMarkdown";
+import { saveOpenLinksInWatchman } from "../../settings/model/displayPrefs";
 
 const actions = vi.hoisted(() => ({
   copyText: vi.fn(async () => {}),
   openPathWithDefaultApp: vi.fn(async () => {}),
-  openUrl: vi.fn(async () => {}),
+  // Only Watchman Browser answers; any other command fails, as with no backend.
+  invoke: vi.fn(async (command: string, _args?: unknown) => {
+    if (command !== "browser_open") throw new Error(`no backend for ${command}`);
+  }),
+  openUrl: vi.fn(async (_url: string) => {}),
   revealPath: vi.fn(async () => {}),
 }));
 
 vi.mock("@tauri-apps/plugin-opener", () => ({
   openUrl: actions.openUrl,
+}));
+
+vi.mock("@tauri-apps/api/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@tauri-apps/api/core")>()),
+  invoke: actions.invoke,
 }));
 
 vi.mock("../../../platform/tauri/clipboard", () => ({
@@ -119,24 +129,43 @@ describe("AgentMarkdown file link context menu", () => {
     expect(menu).toBeNull();
   });
 
-  it("opens external web links in the default browser", async () => {
-    props = {
-      text: "[Website](https://example.com/docs)",
-      cwd: "/repo",
-      onOpenFile: vi.fn(),
-    };
+  async function clickLink(text: string) {
+    props = { text, cwd: "/repo", onOpenFile: vi.fn() };
     render();
-
     const link = container.querySelector<HTMLAnchorElement>("a")!;
-    const event = new MouseEvent("click", {
-      bubbles: true,
-      cancelable: true,
-    });
+    const event = new MouseEvent("click", { bubbles: true, cancelable: true });
     await act(async () => link.dispatchEvent(event));
+    return event;
+  }
+
+  it("opens a web link in an agent's reply in Watchman Browser", async () => {
+    saveOpenLinksInWatchman(true);
+    const event = await clickLink("[Website](https://example.com/docs)");
 
     expect(event.defaultPrevented).toBe(true);
-    expect(actions.openUrl).toHaveBeenCalledWith("https://example.com/docs");
+    expect(actions.invoke).toHaveBeenCalledWith("browser_open", { url: "https://example.com/docs" });
+    expect(actions.openUrl).not.toHaveBeenCalled();
     expect(props.onOpenFile).not.toHaveBeenCalled();
+  });
+
+  it("opens it in the system browser when Settings says so", async () => {
+    saveOpenLinksInWatchman(false);
+    await clickLink("[Website](https://example.com/docs)");
+
+    expect(actions.openUrl).toHaveBeenCalledWith("https://example.com/docs");
+    expect(actions.invoke).not.toHaveBeenCalledWith("browser_open", expect.anything());
+  });
+
+  it("sends mailto: to the system and opens no other scheme", async () => {
+    saveOpenLinksInWatchman(true);
+    await clickLink("[Mail](mailto:owner@example.com)");
+    expect(actions.openUrl).toHaveBeenCalledWith("mailto:owner@example.com");
+
+    // A file: link the sanitizer keeps opens nothing (javascript: is not even drawn as a link).
+    actions.openUrl.mockClear();
+    await clickLink("[Secrets](file:///etc/passwd)");
+    expect(actions.openUrl).not.toHaveBeenCalled();
+    expect(actions.invoke).not.toHaveBeenCalledWith("browser_open", expect.anything());
   });
 
   it("also recognizes inline-code file references", () => {

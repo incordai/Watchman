@@ -73,6 +73,11 @@ pub fn normalize_url(input: &str) -> Result<Url, String> {
     if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
         return Err("Only http and https pages open in the browser.".into());
     }
+    // `allowed_navigation` would stop the load anyway; refusing here lets the
+    // caller (a link in an agent's reply, `openLink.ts`) know it didn't open.
+    if tauri_host(&url) {
+        return Err("Watchman's own pages don't open in the browser.".into());
+    }
     Ok(url)
 }
 
@@ -452,6 +457,15 @@ mod tests {
             let url = Url::parse(url).unwrap();
             assert!(!allowed_navigation(&url), "{url} was allowed");
             assert!(!web_page(&url), "{url} is a web page");
+        }
+        // Nor is it opened on request: a link in an agent's reply is untrusted.
+        for input in [
+            "http://tauri.localhost/index.html",
+            "https://asset.localhost/C%3A%5Csecret",
+            "ipc.localhost/plugin:x",
+            "http://TAURI.localhost./",
+        ] {
+            assert!(normalize_url(input).is_err(), "{input} was opened");
         }
         // Only the blank start page, and only as a navigation, not a popup.
         let start = Url::parse("http://tauri.localhost/browser-start.html").unwrap();

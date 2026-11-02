@@ -1,5 +1,5 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { openLink } from "../../browser/model/openLink";
 import { itemsThatWorkHere } from "../../../platform/web/surface";
 import {
   createContext,
@@ -329,8 +329,9 @@ function MarkdownLink({
           return;
         }
         event.preventDefault();
-        if (href && /^https?:\/\//i.test(href)) {
-          void openUrl(href).catch((error) => {
+        // Untrusted: openLink opens only http(s) and mailto:, and browser.rs checks again.
+        if (href) {
+          void openLink(href).catch((error) => {
             console.error("Failed to open web link:", error);
           });
         }

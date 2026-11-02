@@ -25,8 +25,9 @@ const terminalOptions = vi.hoisted(
 const linkProviders = vi.hoisted(() => [] as LinkProvider[]);
 /** The rows the mocked buffer holds, by 0-based line. */
 const bufferRows = vi.hoisted(() => [] as string[]);
-const opener = vi.hoisted(() => ({ openUrl: vi.fn(async () => {}) }));
-vi.mock("@tauri-apps/plugin-opener", () => opener);
+// Terminal links go through the shared openLink (Watchman Browser or the system's).
+const opener = vi.hoisted(() => ({ openUrl: vi.fn(async (_url: string) => "watchman-browser" as const) }));
+vi.mock("../../browser/model/openLink", () => ({ openLink: opener.openUrl }));
 const pty = vi.hoisted(() => ({
   spawnPty: vi.fn(),
   killPty: vi.fn(),

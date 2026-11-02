@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
-const opener = vi.hoisted(() => ({ openUrl: vi.fn(async () => {}) }));
-vi.mock("@tauri-apps/plugin-opener", () => opener);
+const links = vi.hoisted(() => ({ openLink: vi.fn(async (_url: string) => "watchman-browser" as const) }));
+vi.mock("../../browser/model/openLink", () => links);
 
 import {
   isOpenableTerminalLink,
@@ -50,12 +50,12 @@ describe("terminalLinks", () => {
 });
 
 describe("openTerminalLink", () => {
-  it("opens http(s) only", () => {
-    opener.openUrl.mockClear();
+  it("opens http(s) only, through the shared openLink", () => {
+    links.openLink.mockClear();
     openTerminalLink("https://example.com");
     openTerminalLink("file:///etc/passwd");
     openTerminalLink("javascript:alert(1)");
-    expect(opener.openUrl.mock.calls).toEqual([["https://example.com"]]);
+    expect(links.openLink.mock.calls).toEqual([["https://example.com"]]);
     expect(isOpenableTerminalLink("HTTP://EXAMPLE.COM")).toBe(true);
     expect(isOpenableTerminalLink("mailto:a@b.c")).toBe(false);
   });
