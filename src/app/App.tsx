@@ -137,6 +137,8 @@ import {
   leafIds,
   neighborLeafId,
   newTab,
+  newBrowserFile,
+  newEditorWorkspaceTab,
   setSplitRatio,
   splitPane,
   type FilePaneTab,
@@ -225,7 +227,7 @@ import {
   formatDesignCapture,
   type DesignCapture,
 } from "../features/browser/model/designCapture";
-import { OpenBrowserDialog } from "../features/browser/ui/OpenBrowserDialog";
+import { OPEN_BROWSER_TAB_EVENT } from "../features/browser/model/browserTabs";
 import { TerminalAgentDialog } from "../features/terminal/ui/TerminalAgentDialog";
 import {
   DEFAULT_PROVIDER_ACCOUNT_ID,
@@ -687,9 +689,7 @@ function Workspace({
     useState<EditorNavigationTarget | null>(null);
   const editorNavigationToken = useRef(0);
   const [filePickerOpen, setFilePickerOpen] = useState(false);
-  const [browserDialogOpen, setBrowserDialogOpen] = useState(false);
   const [terminalAgentDialogOpen, setTerminalAgentDialogOpen] = useState(false);
-  const openBrowserDialog = useCallback(() => setBrowserDialogOpen(true), []);
   const openTerminalAgentDialog = useCallback(() => setTerminalAgentDialogOpen(true), []);
   const [filePickerInitialQuery, setFilePickerInitialQuery] = useState("");
   const [filePickerResetToken, setFilePickerResetToken] = useState(0);
@@ -1054,7 +1054,7 @@ function Workspace({
   const sessionDefaults = active ?? sessions[0];
 
   // An element picked in Watchman Browser goes to this window's chat, the way
-  // "Add to chat" does; the macOS menu's Open Browser… opens the dialog here.
+  // "Add to chat" does (Open Browser… opens a tab: `openBrowserTab`).
   // Scoped to this window: a global `listen` hears events sent to every
   // window (see main.tsx).
   useEffect(() => {
@@ -1071,7 +1071,6 @@ function Workspace({
         requestAddToChat(formatDesignCapture(event.payload), "plain");
       }),
     );
-    keep(webview.listen("open_browser", () => setBrowserDialogOpen(true)));
     keep(webview.listen("new_agent_terminal", () => setTerminalAgentDialogOpen(true)));
     return () => {
       disposed = true;
@@ -1798,6 +1797,39 @@ function Workspace({
     },
     [insertBesideActive],
   );
+
+  /**
+   * Opens `url` (empty: a new tab waiting for an address) in a Watchman
+   * Browser tab of its own, beside the active tab and in its project, or
+   * shows the active tab when it is a browser tab already on that address.
+   * Callers: the Open Browser menu item, palette entry and title-bar button
+   * (`openBrowserDialog`), and `browser_open` (`browser.rs`: links clicked in
+   * chats and sessions through `openLink.ts`, the agent's `browser.open`),
+   * which sends OPEN_BROWSER_TAB_EVENT.
+   */
+  const openBrowserTab = useCallback(
+    (url: string) => {
+      const active = tabsRef.current.find((tab) => tab.id === activeTabIdRef.current);
+      const shown = active && focusedFileTab(active);
+      if (url && shown?.browser?.url === url) return;
+      const cwd = projectCwdRef.current;
+      const created = newEditorWorkspaceTab(newBrowserFile(url, cwd));
+      appendTab(created, cwd === "~" ? undefined : cwd);
+      activateTab(created.id, created.focusedId, "workspace");
+    },
+    [appendTab, activateTab],
+  );
+  const openBrowserDialog = useCallback(() => openBrowserTab(""), [openBrowserTab]);
+
+  useEffect(() => {
+    if (isWebClient()) return;
+    const webview = getCurrentWebviewWindow();
+    const stops = [
+      webview.listen("open_browser", () => openBrowserTab("")),
+      webview.listen<string>(OPEN_BROWSER_TAB_EVENT, (event) => openBrowserTab(event.payload)),
+    ];
+    return () => stops.forEach((stop) => void stop.then((unlisten) => unlisten()));
+  }, [openBrowserTab]);
 
   // Set once `onUsageLimitAccountChange` is defined further down.
   const usageLimitAccountChangeRef = useRef<
@@ -3868,9 +3900,6 @@ function Workspace({
             />
           ) : null}
 
-          {browserDialogOpen ? (
-            <OpenBrowserDialog onClose={() => setBrowserDialogOpen(false)} />
-          ) : null}
 
           {/* An agent's terminal.run_admin, after the guard allowed it
               (`agentTools.ts`): the owner sees the exact command and its

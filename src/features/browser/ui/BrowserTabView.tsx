@@ -1,0 +1,228 @@
+import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  ArrowLeft,
+  ChevronRight,
+  CursorMagicSelection,
+  Monitor,
+  RefreshCw,
+  RotateClockwise,
+  Smartphone,
+  Tablet,
+} from "../../../shared/ui/icons";
+import { useCoveredByOverlay } from "../../../shared/lib/nativeOverlay";
+import type { TerminalMetaPatch } from "../../terminal/model/terminalTab";
+import {
+  BROWSER_TAB_EVENT,
+  browserCapability,
+  browserTab,
+  lastDeviceView,
+  noteShownBrowserTab,
+  rememberDeviceView,
+  toLogical,
+  turned,
+  type BrowserAction,
+  type BrowserCapability,
+  type DeviceView,
+} from "../model/browserTabs";
+
+type TabState = { id: string; url: string | null; title: string | null };
+
+/**
+ * A Watchman Browser tab (`layout.ts` isBrowserTab, drawn by `FilePane.tsx`):
+ * Watchman's browser bar (back, forward, reload, the address, the device views
+ * and Pick element) over an empty box that the page, a child webview, is laid
+ * over (`model/browserTabs.ts`, `src-tauri/src/browser/tabs.rs`). The page is
+ * hidden while this tab isn't shown or one of Watchman's overlays covers it
+ * (`shared/lib/nativeOverlay.ts`), and closed with the tab. On Linux the box
+ * says why the page is in its own window, and the bar drives that window.
+ */
+export function BrowserTabView({
+  id,
+  url,
+  visible,
+  onMetaChange,
+}: {
+  id: string;
+  url: string;
+  visible: boolean;
+  onMetaChange?: (patch: TerminalMetaPatch) => void;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const address = useRef<HTMLInputElement>(null);
+  const [text, setText] = useState(url);
+  const [view, setView] = useState<DeviceView>(lastDeviceView);
+  const [capability, setCapability] = useState<BrowserCapability | null>(null);
+  const [opened, setOpened] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [scale, setScale] = useState(1);
+  const covered = useCoveredByOverlay(box, visible && opened);
+  const shown = visible && !covered;
+  const meta = useRef(onMetaChange);
+  meta.current = onMetaChange;
+
+  useEffect(() => {
+    void browserCapability().then(setCapability);
+    void getCurrentWindow()
+      .scaleFactor()
+      .then(setScale, () => undefined);
+  }, []);
+
+  const area = useCallback(() => {
+    const rect = box.current?.getBoundingClientRect();
+    return rect ? toLogical(rect, scale) : { x: 0, y: 0, width: 0, height: 0 };
+  }, [scale]);
+
+  const go = useCallback(
+    (target: string) => {
+      if (!target.trim()) return;
+      setError(null);
+      browserTab.open(id, target, area(), shown, view).then(
+        () => setOpened(true),
+        (reason) => setError(String(reason)),
+      );
+    },
+    // `shown` and `view` are read when the address is entered.
+    [id, area, shown, view],
+  );
+
+  // The tab's first address (a link, the agent's browser.open).
+  const first = useRef(url);
+  useEffect(() => {
+    if (!first.current || !capability) return;
+    const target = first.current;
+    first.current = "";
+    go(target);
+  }, [capability, go]);
+
+  // The page follows the box, and hides with the tab or under an overlay.
+  useEffect(() => {
+    const node = box.current;
+    if (!opened || !node || !capability?.tabs) return;
+    const place = () => void browserTab.place(id, area(), shown).catch(() => undefined);
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(node);
+    window.addEventListener("resize", place);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", place);
+    };
+  }, [id, opened, shown, capability, area]);
+
+  useEffect(() => {
+    if (visible) noteShownBrowserTab(id, true);
+  }, [id, visible]);
+
+  useEffect(
+    () => () => {
+      noteShownBrowserTab(id, false);
+      void browserTab.close(id).catch(() => undefined);
+    },
+    [id],
+  );
+
+  useEffect(() => {
+    const unlisten = listen<TabState>(BROWSER_TAB_EVENT, ({ payload }) => {
+      if (payload.id !== id) return;
+      if (payload.url) {
+        if (document.activeElement !== address.current) setText(payload.url);
+        meta.current?.({ url: payload.url });
+      }
+      if (payload.title != null) meta.current?.({ title: payload.title });
+    });
+    return () => void unlisten.then((stop) => stop());
+  }, [id]);
+
+  const act = (action: BrowserAction) => void browserTab.go(id, action).catch((reason) => setError(String(reason)));
+
+  const choose = (next: DeviceView) => {
+    setView(next);
+    rememberDeviceView(next);
+    if (opened) void browserTab.view(id, next).catch((reason) => setError(String(reason)));
+  };
+
+  const ipad = view === "ipad" || view === "ipad-landscape";
+  return (
+    <div className="flex h-full min-h-0 flex-col" data-browser-tab={id}>
+      <div className="flex h-9 shrink-0 items-center gap-1 border-b border-content/10 px-2 text-[12px]">
+        <BarButton label="Back" onClick={() => act("back")}>
+          <ArrowLeft className="size-3.5" />
+        </BarButton>
+        <BarButton label="Forward" onClick={() => act("forward")}>
+          <ChevronRight className="size-3.5" />
+        </BarButton>
+        <BarButton label="Reload" onClick={() => act("reload")}>
+          <RefreshCw className="size-3.5" />
+        </BarButton>
+        <input
+          ref={address}
+          value={text}
+          spellCheck={false}
+          aria-label="Address"
+          placeholder="Enter an address, e.g. localhost:5173"
+          onChange={(event) => setText(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") go(text);
+          }}
+          className="h-6 min-w-0 flex-1 rounded-md border border-content/10 bg-content/5 px-2 text-content outline-none focus:border-accent/60"
+        />
+        <div role="radiogroup" aria-label="Device view" className="flex items-center gap-0.5">
+          <BarButton label="Phone (390×844)" on={view === "phone"} onClick={() => choose("phone")}>
+            <Smartphone className="size-3.5" />
+          </BarButton>
+          <BarButton label="iPad (820×1180)" on={ipad} onClick={() => choose(ipad ? view : "ipad")}>
+            <Tablet className={`size-3.5 ${view === "ipad-landscape" ? "rotate-90" : ""}`} />
+          </BarButton>
+          {ipad ? (
+            <BarButton label="Turn the iPad" onClick={() => choose(turned(view))}>
+              <RotateClockwise className="size-3.5" />
+            </BarButton>
+          ) : null}
+          <BarButton label="Desktop (the tab's size)" on={view === "desktop"} onClick={() => choose("desktop")}>
+            <Monitor className="size-3.5" />
+          </BarButton>
+        </div>
+        <BarButton label="Pick element: send it to the chat" onClick={() => act("pick")}>
+          <CursorMagicSelection className="size-3.5" />
+        </BarButton>
+      </div>
+      <div ref={box} className="relative min-h-0 flex-1">
+        {capability && !capability.tabs ? (
+          <p className="p-6 text-[12px] text-content/55">{capability.note}</p>
+        ) : !opened ? (
+          <p className="p-6 text-[12px] text-content/45">Enter an address above to open a page.</p>
+        ) : null}
+        {error ? <p className="absolute bottom-2 left-2 text-[12px] text-red-400">{error}</p> : null}
+      </div>
+    </div>
+  );
+}
+
+function BarButton({
+  label,
+  on = false,
+  onClick,
+  children,
+}: {
+  label: string;
+  on?: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      title={label}
+      aria-label={label}
+      aria-pressed={on}
+      onClick={onClick}
+      className={`grid size-6 shrink-0 place-items-center rounded-md ${
+        on ? "bg-selection text-content" : "text-content/55 hover:bg-content/10 hover:text-content"
+      }`}
+    >
+      {children}
+    </button>
+  );
+}

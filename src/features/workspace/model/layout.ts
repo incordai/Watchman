@@ -55,6 +55,11 @@ export type SessionChangesSource = {
   sessionId: string;
 };
 
+/** A Watchman Browser tab's page: its address, kept as the page moves on. */
+export type BrowserTabSource = {
+  url: string;
+};
+
 export type FilePaneTab = {
   id: string;
   path: string;
@@ -74,6 +79,8 @@ export type FilePaneTab = {
   commit?: CommitTabSource;
   /** Read-only transcript of an orchestration worker. Live only — not persisted. */
   agent?: AgentTabSource;
+  /** A Watchman Browser page (`path` holds its title). Live only — not persisted. */
+  browser?: BrowserTabSource;
   terminal?: boolean;
   /** A terminal agent's catalog id (terminal_agents.rs): the tab runs that CLI. */
   terminalAgent?: string;
@@ -396,6 +403,49 @@ export function updateTerminalTab(
   return withSurfacePanes(tab, "terminal", terminalPanes);
 }
 
+/**
+ * A browser tab's page title (on `path`, its label) and address, as its page
+ * reports them (`BrowserTabView.tsx` through `onTerminalMetaChange`,
+ * `useTerminalDock.ts`). Sibling of `updateTerminalTab`.
+ */
+export function updateBrowserTab(
+  tab: WorkspaceTab,
+  fileId: string,
+  patch: TerminalMetaPatch,
+): WorkspaceTab {
+  let changed = false;
+  const editorPanes = tab.editorPanes.map((pane) => {
+    const files = pane.files.map((file) => {
+      if (!file.browser || file.id !== fileId) return file;
+      const path = patch.title?.trim() || file.path;
+      const url = patch.url ?? file.browser.url;
+      if (path === file.path && url === file.browser.url) return file;
+      changed = true;
+      return { ...file, path, browser: { url } };
+    });
+    return files.some((file, i) => file !== pane.files[i]) ? { ...pane, files } : pane;
+  });
+  return changed ? { ...tab, editorPanes } : tab;
+}
+
+/** The label a browser tab has before its page names itself. */
+export const BROWSER_TAB_TITLE = "Watchman Browser";
+
+/**
+ * A Watchman Browser tab (`features/browser/ui/BrowserTabView.tsx`); `url` is
+ * empty for a new tab waiting for an address. Opened by `App.tsx`
+ * `openBrowserTab`, which puts it in a top-level tab of its own.
+ */
+export function newBrowserFile(url: string, cwd: string): FilePaneTab {
+  return { id: crypto.randomUUID(), path: BROWSER_TAB_TITLE, cwd, browser: { url } };
+}
+
+export function isBrowserTab(
+  file: FilePaneTab,
+): file is FilePaneTab & { browser: BrowserTabSource } {
+  return !!file.browser;
+}
+
 export function surfacePanes(
   tab: WorkspaceTab,
   kind: SurfaceKind,
@@ -456,7 +506,8 @@ export function isVirtualDocumentTab(file: FilePaneTab): boolean {
     isPlanTab(file) ||
     isReleaseNotesTab(file) ||
     isCommitTab(file) ||
-    isAgentTab(file)
+    isAgentTab(file) ||
+    isBrowserTab(file)
   );
 }
 
@@ -536,6 +587,8 @@ export function isSessionChangesTab(
 
 export function editorTabKey(file: FilePaneTab): string {
   if (file.terminal) return `terminal:${file.id}`;
+  // Several browser tabs may show the same page, as in any browser.
+  if (file.browser) return `browser:${file.id}`;
   if (file.agent) return `agent:${file.agent.sessionId}`;
   if (file.plan) return `plan:${file.plan.blockId}`;
   if (file.releaseNotes) return `release-notes:${file.releaseNotes.version}`;
@@ -565,6 +618,7 @@ export type OpenEditorTabOptions = {
 export function isPreviewableTab(file: FilePaneTab): boolean {
   return (
     !file.terminal &&
+    !file.browser &&
     !file.agent &&
     !file.plan &&
     !file.releaseNotes &&

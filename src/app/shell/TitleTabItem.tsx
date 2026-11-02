@@ -1,4 +1,4 @@
-import { CheckCircle, Gamepad, Terminal, X } from "../../shared/ui/icons";
+import { CheckCircle, Gamepad, Globe, Terminal, X } from "../../shared/ui/icons";
 import { useSyncExternalStore, type MouseEvent as ReactMouseEvent } from "react";
 import {
   playingGameIn,
@@ -91,6 +91,9 @@ function TabKindIcon({ tab, active }: { tab: Tab; active: boolean }) {
     );
   }
   const fileIcon = tab.files[0];
+  if (tab.browser) {
+    return <Globe className={`size-3.5 shrink-0 ${active ? "text-content" : "text-content/55"}`} strokeWidth={1.75} />;
+  }
   if (tab.terminal || !fileIcon) {
     return <Terminal className={`size-3.5 shrink-0 ${active ? "text-content" : "text-content/55"}`} strokeWidth={1.75} />;
   }

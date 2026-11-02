@@ -1,4 +1,5 @@
 import {
+  BROWSER_TAB_TITLE,
   firstLeafId,
   focusedFileTab,
   isCommitTab,
@@ -107,6 +108,8 @@ function tabHarnesses(ordered: Session[], unseenFinishedIds: ReadonlySet<string>
 function fileTabLabel(file: FilePaneTab): string {
   if (file.plan?.title?.trim()) return file.plan.title.trim();
   if (file.releaseNotes) return releaseNotesTitle(file.releaseNotes.version);
+  // A browser tab's page title (`layout.ts` updateBrowserTab), not a file name.
+  if (file.browser) return file.path.trim() || BROWSER_TAB_TITLE;
   return file.terminal ? terminalTabLabel(file) : basename(file.path);
 }
 
@@ -189,6 +192,7 @@ export function toTitleTab(
       pane.files.some((file) => isFilesystemTab(file) && dirtyFiles.has(file.id)),
     ),
     terminal: hasTerminal && agents.harnesses.length === 0,
+    browser: focusedFileTab(tab)?.browser ? true : undefined,
     previewFileId: previewWorkspaceFile(tab)?.id,
     groupId: tab.groupId,
   };

@@ -6,6 +6,7 @@ import {
   useMarkdownMode,
 } from "../../sessions/ui/MarkdownModeToggle";
 import { SurfaceTabs } from "../../workspace/ui/SurfaceTabs";
+import { BrowserTabView } from "../../browser/ui/BrowserTabView";
 import {
   isAgentTab,
   isChangesTab,
@@ -15,6 +16,7 @@ import {
   isReviewTab,
   isSessionChangesTab,
   isTerminalTab,
+  isBrowserTab,
   terminalAgentOf,
   type EditorPane,
   type FilePaneTab,
@@ -191,6 +193,15 @@ function FilePaneComponent({
                   cwd={file.cwd}
                   active={focused && file.id === pane.activeFileId}
                   agent={terminalAgentOf(file)}
+                  onMetaChange={(patch) =>
+                    onTerminalMetaChange?.(file.id, patch)
+                  }
+                />
+              ) : isBrowserTab(file) ? (
+                <BrowserTabView
+                  id={file.id}
+                  url={file.browser.url}
+                  visible={active}
                   onMetaChange={(patch) =>
                     onTerminalMetaChange?.(file.id, patch)
                   }

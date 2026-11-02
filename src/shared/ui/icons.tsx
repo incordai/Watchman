@@ -131,6 +131,9 @@ import Mic01Icon from "@hugeicons/core-free-icons/Mic01Icon";
 import Camera01Icon from "@hugeicons/core-free-icons/Camera01Icon";
 import MicOff01Icon from "@hugeicons/core-free-icons/MicOff01Icon";
 import SmartPhone01Icon from "@hugeicons/core-free-icons/SmartPhone01Icon";
+import Tablet01Icon from "@hugeicons/core-free-icons/Tablet01Icon";
+import ComputerIcon from "@hugeicons/core-free-icons/ComputerIcon";
+import RotateClockwiseIcon from "@hugeicons/core-free-icons/RotateClockwiseIcon";
 import { forwardRef, type Ref } from "react";
 
 /** Props shared by every chrome icon. `icon` is filled in by the named wrappers. */
@@ -318,6 +321,10 @@ export const Sparkles = wrap(SparklesIcon, "Sparkles");
 export const Square = wrap(SquareIcon, "Square");
 export const SquarePlus = wrap(AddSquareIcon, "SquarePlus");
 export const Smartphone = wrap(SmartPhone01Icon, "Smartphone");
+/** Watchman Browser's device views (`BrowserTabView.tsx`). */
+export const Tablet = wrap(Tablet01Icon, "Tablet");
+export const Monitor = wrap(ComputerIcon, "Monitor");
+export const RotateClockwise = wrap(RotateClockwiseIcon, "RotateClockwise");
 export const Star = wrap(StarIcon, "Star");
 export const StickyNote = wrap(Note01Icon, "StickyNote");
 export const Terminal = wrap(ComputerTerminal01Icon, "Terminal");

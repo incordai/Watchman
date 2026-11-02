@@ -9,6 +9,13 @@
   "use strict";
   if (window.top !== window || window.__watchmanDesign) return;
 
+  // A browser tab has Watchman's own bar (BrowserTabView.tsx) and turns this
+  // to false (browser.rs `design_script`); the browser window keeps this bar.
+  var SHOW_BAR = true;
+  // Starts picking; set once the page is mounted. A tab's Pick element button
+  // calls it through `__watchmanDesign.pick()` (tabs.rs `go_script`).
+  var startPick = null;
+
   var MAX = {
     text: 400,
     html: 6000,
@@ -230,6 +237,11 @@
         pending = null;
         return json;
       },
+      // Only shows the picking overlay: a pick still needs a trusted click,
+      // so page code calling this gains nothing.
+      pick: function () {
+        if (startPick) startPick();
+      },
     }),
     writable: false,
     configurable: false,
@@ -306,7 +318,8 @@
     box.className = "box hidden";
     var label = doc.createElement("div");
     label.className = "label hidden";
-    root.append(overlay, box, label, bar);
+    root.append(overlay, box, label);
+    if (SHOW_BAR) root.append(bar);
 
     var picking = false;
     var hovered = null;
@@ -390,6 +403,9 @@
       outline(null);
     }
 
+    startPick = function () {
+      if (!picking) start();
+    };
     doc.documentElement.appendChild(host);
     window.addEventListener("popstate", function () { address.value = location.href; });
     window.addEventListener("hashchange", function () { address.value = location.href; });
