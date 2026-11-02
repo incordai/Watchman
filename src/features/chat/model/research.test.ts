@@ -23,7 +23,12 @@ vi.mock("./researchMemory", () => ({
 }));
 vi.mock("./chatWorkspace", () => ({ chatWorkspaceDir: async () => "C:/data/chat-workspace" }));
 
-import { findingsBlock, parseTasks, research, workerModel, MAX_RESEARCH_TASKS } from "./research";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { findingsBlock, parsePlan, parseTasks, research, workerModel, MAX_RESEARCH_TASKS } from "./research";
+import { DEFAULT_RESEARCH_SETTINGS } from "./research/researchSettings";
+
+const NONE = { web: false, reddit: false, hackernews: false, youtube: false, polymarket: false, github: false };
 
 const effort = (values: string[]) => ({
   id: "effort",
@@ -75,6 +80,12 @@ describe("parseTasks", () => {
     expect(parseTasks('{"tasks": []}')).toEqual([]);
     expect(parseTasks("no json here")).toBeNull();
     expect(parseTasks('{"tasks": "flights"}')).toBeNull();
+  });
+
+  it("reads the planner's topic for the last-30-days stage; a plan without one still reads", () => {
+    expect(parsePlan('{"tasks": ["a"], "topic": "  Tauri   2 review "}')).toEqual({ tasks: ["a"], topic: "Tauri 2 review" });
+    expect(parsePlan('{"tasks": ["a"]}')).toEqual({ tasks: ["a"], topic: null });
+    expect(parsePlan('{"tasks": ["a"], "topic": 7}')).toEqual({ tasks: ["a"], topic: null });
   });
 });
 
@@ -226,6 +237,73 @@ describe("research", () => {
       { task: "b", text: "timed out", failed: true },
     ]);
     expect(findingsBlock(out.findings)).toContain("could not be researched: timed out");
+  });
+
+  it("adds the last-30-days stage beside the planned tasks: its findings saved after theirs, by the planned topic", async () => {
+    run.mockResolvedValueOnce('{"tasks": ["hotels"], "topic": "Tauri"}');
+    const asked: string[] = [];
+    const reader = {
+      search: async () => ({ engine: "DuckDuckGo", results: [{ title: "Tauri", url: "https://tauri.app/", snippet: "s" }] }),
+      page: async () => "Tauri builds small desktop apps with a web front end and a Rust core.",
+    };
+    const progress: { stage: string; tasks?: string[] }[] = [];
+    const out = await research({
+      ...base,
+      signal: new AbortController().signal,
+      onProgress: (p) => progress.push(p),
+      reader,
+      community: {
+        settings: { ...DEFAULT_RESEARCH_SETTINGS, sources: { ...NONE, hackernews: true } },
+        fetchRaw: async (url) => {
+          asked.push(url);
+          return readFileSync(join(__dirname, "research", "__fixtures__", "hackernews-search.json"), "utf8");
+        },
+        now: Date.parse("2026-11-02T18:00:00Z"),
+      },
+    });
+    // The planner's topic is what the community sources were asked for.
+    expect(new URL(asked[0]!).searchParams.get("query")).toBe("Tauri");
+    expect(out.findings[0]!.task).toBe("hotels");
+    const community = out.findings.slice(1);
+    expect(community.at(-1)!.task).toBe("Last 30 days · what was searched");
+    expect(community[0]!.text).toMatch(/\nSource: https:\/\/news\.ycombinator\.com\/item\?id=\d+ \(Hacker News, 2026-10-/);
+    // Every finding saved, the stage's numbered after the planned tasks.
+    expect(saveFinding).toHaveBeenCalledTimes(out.findings.length);
+    const authors = saveFinding.mock.calls.map((call) => (call[3] as { agentId: string }).agentId).sort();
+    expect(authors).toContain("watchman/research/1");
+    expect(authors).toContain("watchman/research/2");
+    expect(progress.at(-1)).toMatchObject({ stage: "researching", tasks: ["hotels", "Last 30 days on Hacker News"] });
+  });
+
+  it("names the last-30-days stage as not searched when this machine has no web reader", async () => {
+    run.mockResolvedValueOnce('{"tasks": ["a"]}').mockResolvedValueOnce("facts");
+    const out = await research({
+      ...base,
+      signal: new AbortController().signal,
+      onProgress: () => {},
+      community: { settings: DEFAULT_RESEARCH_SETTINGS },
+    });
+    expect(out.findings).toEqual([
+      { task: "a", text: "facts" },
+      {
+        task: "Last 30 days on Web, Reddit, Hacker News, YouTube, Polymarket, GitHub",
+        text: "Not searched: this needs this machine's web reader, which is not installed.",
+        failed: true,
+      },
+    ]);
+    expect(saveFinding).toHaveBeenCalledTimes(1);
+  });
+
+  it("plans and reads with the model Settings › Research names, when the provider lists it", async () => {
+    run.mockResolvedValueOnce('{"tasks": []}');
+    await research({
+      ...base,
+      signal: new AbortController().signal,
+      onProgress: () => {},
+      community: { settings: { ...DEFAULT_RESEARCH_SETTINGS, models: { claude: "claude:opus-5" } } },
+    });
+    expect(run.mock.calls[0]![0].model).toBe("opus-5");
+    expect(workerModel("claude", "claude:opus-5", "claude:gone")).toMatchObject({ model: "claude:haiku-4.5" });
   });
 
   it("fails the reply when every task failed", async () => {
