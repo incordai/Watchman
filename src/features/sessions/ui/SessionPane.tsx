@@ -60,7 +60,6 @@ import {
   subscribeTranscriptJump,
 } from "../model/transcriptJump";
 import { EmptySession } from "./EmptySession";
-import { useComposerDockMotion } from "./useComposerDockMotion";
 import { MOD } from "../../../platform/tauri/platform";
 import {
   acknowledgeQuoteRequest,
@@ -504,9 +503,11 @@ export const SessionPane = memo(function SessionPane({
   }, [addSelectionToChat, addToChatTarget]);
   const workCwd = sessionWorkCwd(session);
   const showDeckProjectPicker = isEmpty && !looksLikeProject(session.cwd);
-  const dockComposer =
-    !draftBlock && (!isEmpty || inSplit || !!session.inboxAsk);
-  const composerDockMotion = useComposerDockMotion(dockComposer);
+  // The composer sits docked at the bottom from the first frame, empty or
+  // not, so it is in the same place before and after the first message. Only
+  // a draft (which is sent from its own card) hides it.
+  const showComposer = !draftBlock;
+  const composerDockRef = useRef<HTMLDivElement>(null);
   const draftRef = useRef<string | undefined>(getComposerDraft(session.id));
   const cacheNow = useMinuteClock();
   // The commit pill: only an idle session whose own agent can take the git
@@ -542,7 +543,6 @@ export const SessionPane = memo(function SessionPane({
       focused={focused && composerFocused && !btw.open}
       focusToken={composerFocusToken}
       hotkeys={focused && !btw.open}
-      shell={!dockComposer}
       harness={session.harness}
       model={session.model}
       modelSettings={session.modelSettings}
@@ -636,10 +636,9 @@ export const SessionPane = memo(function SessionPane({
       onSaveDraft={(text, attachments) =>
         onSaveDraft(session.id, text, attachments)
       }
-      onSubmit={(text, attachments, options) => {
-        if (!dockComposer) composerDockMotion.captureLaunch();
-        return onSubmit(session.id, text, attachments, options);
-      }}
+      onSubmit={(text, attachments, options) =>
+        onSubmit(session.id, text, attachments, options)
+      }
       onBtwCommand={btw.openWith}
       onStop={() => onStop(session.id)}
       onCompactContext={() => onCompactContext(session.id)}
@@ -798,16 +797,6 @@ export const SessionPane = memo(function SessionPane({
                 hasChatBackground={Boolean(
                   projectBackground || globalBackgroundPath,
                 )}
-                composer={
-                  dockComposer ? undefined : (
-                    <div
-                      ref={composerDockMotion.centeredRef}
-                      data-session-composer
-                    >
-                      {composer}
-                    </div>
-                  )
-                }
               />
             )
           ) : (
@@ -955,9 +944,9 @@ export const SessionPane = memo(function SessionPane({
             </>
           )}
         </div>
-        {dockComposer ? (
+        {showComposer ? (
           <div
-            ref={composerDockMotion.dockedRef}
+            ref={composerDockRef}
             data-session-composer
             inert={btw.open}
             className="mx-auto w-full max-w-4xl shrink-0"
@@ -970,7 +959,7 @@ export const SessionPane = memo(function SessionPane({
           cwd={workCwd}
           visible={visible}
           origin={() =>
-            composerDockMotion.dockedRef.current?.querySelector<HTMLElement>(
+            composerDockRef.current?.querySelector<HTMLElement>(
               "[data-composer-box]",
             ) ?? null
           }
