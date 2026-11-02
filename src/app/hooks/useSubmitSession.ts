@@ -386,6 +386,7 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
       const ciContext = options?.ciRepair?.prompt ?? options?.ciContext;
       const harnessText =
         options?.ciRepair?.prompt ??
+        options?.agentPrompt ??
         (rawCommand
           ? submittedText
           : composeNoteMessage(noteCard, promptText));

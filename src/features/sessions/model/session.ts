@@ -113,6 +113,12 @@ export type ComposerTurnOptions = {
    * turn runs, this one message steers when Settings says queue, else queues.
    */
   alternateFollowUp?: boolean;
+  /**
+   * What the agent receives in place of the text, which the transcript shows:
+   * the commit pill's short "Commit your changes" stands for its full git
+   * instructions (`sessionGitActions.ts` gitActionPrompt).
+   */
+  agentPrompt?: string;
 };
 
 export type PlanStatus = "streaming" | "ready" | "building" | "built";
