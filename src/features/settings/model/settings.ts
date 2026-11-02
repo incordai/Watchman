@@ -1492,6 +1492,13 @@ export const KEYBINDINGS: KeybindingRow[] = [
     keys: `${MOD}${SHIFT}G`,
     when: "Draft session composer",
   },
+  // Handled by the composer's key handler (`followUpSend.ts` isAlternateSend):
+  // while a turn runs, the message steers if Settings says queue, else queues.
+  {
+    command: "Composer: Send the Other Way",
+    keys: `${MOD}Enter`,
+    when: "composerFocus && sessionBusy",
+  },
   { command: "View: Reload", keys: `${MOD}${SHIFT}R`, when: "Always" },
   { command: "View: Zoom In", keys: `${MOD}+`, when: "Always" },
   { command: "View: Zoom Out", keys: `${MOD}-`, when: "Always" },

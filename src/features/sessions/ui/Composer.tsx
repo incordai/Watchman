@@ -91,6 +91,13 @@ import type {
   ComposerTurnOptions,
 } from "../model/session";
 import { HARNESS_TITLE, harnessSupportsAttachments } from "../model/session";
+import {
+  ALTERNATE_SEND_COMMAND,
+  alternateModifier,
+  composerFollowUp,
+  isAlternateSend,
+} from "../model/followUpSend";
+import { IS_MAC, MOD } from "../../../platform/tauri/platform";
 import { canResearch } from "../../chat/model/research";
 import type {
   UserQuestionPrompt,
@@ -141,11 +148,13 @@ import { useTabGroupLogos } from "../../projects/hooks/useTabGroupLogos";
 import { useProjectBranchesState } from "../../source-control/hooks/useProjectBranches";
 import {
   COMPOSER_RUNNER_CHANGE_EVENT,
+  keybindingShortcutLabel,
   loadComposerRunner,
   loadModelControls,
   loadNotesEnabled,
   subscribeModelControls,
   subscribeNotesEnabled,
+  type FollowUpBehavior,
 } from "../../settings/model/settings";
 import {
   isNoteMentionPath,
@@ -925,6 +934,25 @@ export function Composer({
     if (busy) setRunnerLive(true);
   }, [busy, runnerEnabled, handsFree]);
 
+  // While a turn runs, holding Cmd (macOS) or Ctrl flips the send button's
+  // label to what the alternate send would do (`followUpSend.ts`).
+  const [alternateHeld, setAlternateHeld] = useState(false);
+  useEffect(() => {
+    setAlternateHeld(false);
+    if (!busy) return;
+    const update = (event: globalThis.KeyboardEvent) =>
+      setAlternateHeld(alternateModifier(event, IS_MAC));
+    const release = () => setAlternateHeld(false);
+    window.addEventListener("keydown", update);
+    window.addEventListener("keyup", update);
+    window.addEventListener("blur", release);
+    return () => {
+      window.removeEventListener("keydown", update);
+      window.removeEventListener("keyup", update);
+      window.removeEventListener("blur", release);
+    };
+  }, [busy]);
+
   useEffect(() => {
     setSkillActive(0);
   }, [slash?.query, cwd]);
@@ -1482,13 +1510,18 @@ export function Composer({
       if (pasteFlightRef.current === joined) pasteFlightRef.current = null;
     });
   };
-  /** `spoken`: sent by voice (VoiceButton), which a working agent takes as a side question. */
-  const submit = (value: string, spoken = false) => {
+  /**
+   * `spoken`: sent by voice (VoiceButton), which a working agent takes as a
+   * side question. `alternate`: the alternate send (Ctrl/Cmd+Enter or a
+   * modified click, `followUpSend.ts`), which delivers a mid-turn message the
+   * other way from the Settings choice.
+   */
+  const submit = (value: string, spoken = false, alternate = false) => {
     if (disabled || worktreeRemoved || submitLockRef.current) return;
     // A new message interrupts a reply still being read out.
     stopSpeaking();
     submitLockRef.current = true;
-    void completeSubmit(value, spoken).finally(() => {
+    void completeSubmit(value, spoken, alternate).finally(() => {
       submitLockRef.current = false;
     });
   };
@@ -1512,7 +1545,11 @@ export function Composer({
     syncHasValue(next, attachmentsRef.current);
     syncTokensFromTextarea(el);
   };
-  const completeSubmit = async (submittedValue: string, spoken = false) => {
+  const completeSubmit = async (
+    submittedValue: string,
+    spoken = false,
+    alternate = false,
+  ) => {
     let pending = pasteFlightRef.current;
     const generation = pasteGenerationRef.current;
     while (pending) {
@@ -1639,6 +1676,7 @@ export function Composer({
             ? "orchestrate"
             : "default",
       ...(researchSelected && researchAvailable ? { research: true } : {}),
+      ...(alternate ? { alternateFollowUp: true } : {}),
       ...(resendEdited
         ? {
             resendEdited: true,
@@ -1815,9 +1853,10 @@ export function Composer({
       return;
     }
 
-    if (e.key === "Enter" && !e.shiftKey) {
+    const alternate = isAlternateSend(e, IS_MAC);
+    if (alternate || (e.key === "Enter" && !e.shiftKey)) {
       e.preventDefault();
-      submit(e.currentTarget.value);
+      submit(e.currentTarget.value, false, alternate);
     }
   };
 
@@ -2624,7 +2663,20 @@ export function Composer({
                 hasValue={hasValue && !worktreeRemoved}
                 allowBusySubmit={allowBusySubmit}
                 label={draftActive ? "Save draft" : "Send"}
-                onSend={() => submit(ref.current?.value ?? "")}
+                followUp={
+                  draftActive
+                    ? null
+                    : composerFollowUp({
+                        busy,
+                        steerable,
+                        alternate: alternateHeld,
+                        modeTurn:
+                          planActive || orchestrationActive || operatorActive,
+                      })
+                }
+                onSend={(alternate) =>
+                  submit(ref.current?.value ?? "", false, alternate)
+                }
                 onStop={() => onStop?.()}
               />
             </div>
@@ -2721,12 +2773,29 @@ function MentionRuns({
   );
 }
 
+const FOLLOW_UP_ACTION: Record<
+  FollowUpBehavior,
+  { label: string; title: string; other: string }
+> = {
+  steer: { label: "Steer", title: "Steer this turn: the agent reads it now", other: "queue it" },
+  queue: { label: "Queue", title: "Queue for after this turn", other: "steer instead" },
+};
+
+/**
+ * The composer's send / stop button. While a turn runs and text is typed,
+ * `followUp` (`followUpSend.ts` composerFollowUp) names what the send does —
+ * Steer or Queue — and a click with Cmd (macOS) or Ctrl sends it the other
+ * way. Called by `Composer`; calls `onSend` with whether the click was the
+ * alternate send, `onStop` through the interrupt confirmation, and
+ * `keybindingShortcutLabel` for the alternate send's shortcut in the title.
+ */
 export function ComposerAction({
   busy,
   disabled = false,
   hasValue,
   allowBusySubmit = true,
   label = "Send",
+  followUp = null,
   onSend,
   onStop,
 }: {
@@ -2735,7 +2804,9 @@ export function ComposerAction({
   hasValue: boolean;
   allowBusySubmit?: boolean;
   label?: string;
-  onSend: () => void;
+  /** What a send does mid-turn; null shows the plain `label`. */
+  followUp?: FollowUpBehavior | null;
+  onSend: (alternate: boolean) => void;
   onStop: () => void;
 }) {
   const interrupt = useInterruptConfirm();
@@ -2753,15 +2824,31 @@ export function ComposerAction({
     );
   }
   if (busy) {
+    const action = followUp ? FOLLOW_UP_ACTION[followUp] : null;
+    const shortcut = action
+      ? keybindingShortcutLabel(ALTERNATE_SEND_COMMAND, `${MOD}Enter`)
+      : null;
+    const title = action
+      ? shortcut
+        ? `${action.title} (${shortcut} to ${action.other})`
+        : action.title
+      : label;
+    const Icon =
+      followUp === "steer"
+        ? CornerDownRight
+        : followUp === "queue"
+          ? ListEnd
+          : ArrowUp;
     return hasValue && allowBusySubmit ? (
       <button
         type="button"
-        title={label}
-        aria-label={label}
-        onClick={onSend}
+        title={title}
+        aria-label={action?.label ?? label}
+        data-follow-up={followUp ?? undefined}
+        onClick={(event) => onSend(alternateModifier(event, IS_MAC))}
         className="composer-send primary-action grid size-6.5 place-items-center rounded-md"
       >
-        <ArrowUp className="size-3.5" strokeWidth={2.25} />
+        <Icon className="size-3.5" strokeWidth={2.25} />
       </button>
     ) : (
       <>
@@ -2785,7 +2872,7 @@ export function ComposerAction({
       title={label}
       aria-label={label}
       disabled={!hasValue}
-      onClick={onSend}
+      onClick={() => onSend(false)}
       className="composer-send primary-action grid size-6.5 place-items-center rounded-md disabled:cursor-default"
     >
       <ArrowUp className="size-3.5" strokeWidth={2.25} />

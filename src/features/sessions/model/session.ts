@@ -108,6 +108,11 @@ export type ComposerTurnOptions = {
   onResendRejected?: (recovery: EditedResendRejection) => void;
   /** Promote an existing unsent transcript block instead of appending a turn. */
   draftBlockId?: string;
+  /**
+   * Sent with the alternate send (Ctrl/Cmd+Enter, `followUpSend.ts`): while a
+   * turn runs, this one message steers when Settings says queue, else queues.
+   */
+  alternateFollowUp?: boolean;
 };
 
 export type PlanStatus = "streaming" | "ready" | "building" | "built";

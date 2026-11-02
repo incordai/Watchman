@@ -233,8 +233,12 @@ export function restartsCold(
   return coldSend(session, now);
 }
 
-/** The submit options a message the owner typed may carry (`Composer.tsx`). */
-const OWNER_TYPED_OPTIONS = new Set(["intent", "research"]);
+/**
+ * The submit options a message the owner typed may carry (`Composer.tsx`):
+ * its turn mode, Research, and the alternate send (Ctrl/Cmd+Enter,
+ * `followUpSend.ts`), which only changes a mid-turn delivery.
+ */
+const OWNER_TYPED_OPTIONS = new Set(["intent", "research", "alternateFollowUp"]);
 
 /**
  * The fresh session's first message: where it continues from, the old

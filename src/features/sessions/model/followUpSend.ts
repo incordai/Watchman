@@ -1,0 +1,121 @@
+import {
+  keybindingPressed,
+  loadFollowUpBehavior,
+  type FollowUpBehavior,
+} from "../../settings/model/settings";
+
+/*
+ * A message sent while the agent's turn is still running: does it steer the
+ * turn (the agent reads it now) or wait in the queue for the next turn? The
+ * owner's Settings choice (`loadFollowUpBehavior`) answers by default; the
+ * alternate send (Ctrl+Enter, Cmd+Enter on macOS, or the same modifier on the
+ * send button) answers the other way for that one message. The composer
+ * (`Composer.tsx`) uses this to label its send button and to mark the send,
+ * and the one send path (`useSubmitSession.ts`) to deliver it.
+ */
+
+/** The keybinding row (`settings.ts` KEYBINDINGS) the owner can remap or turn off. */
+export const ALTERNATE_SEND_COMMAND = "Composer: Send the Other Way";
+
+/**
+ * The other way: steer becomes queue and queue becomes steer.
+ * Called by `preferredFollowUp`; calls nothing.
+ */
+export function otherFollowUp(behavior: FollowUpBehavior): FollowUpBehavior {
+  return behavior === "steer" ? "queue" : "steer";
+}
+
+/**
+ * What the owner asked for this message: the Settings choice, flipped when
+ * the alternate send was used. Called by `useSubmitSession.ts` and
+ * `composerFollowUp`; calls `loadFollowUpBehavior` (when no preference is
+ * passed) and `otherFollowUp`.
+ */
+export function preferredFollowUp(
+  alternate: boolean,
+  preference: FollowUpBehavior = loadFollowUpBehavior(),
+): FollowUpBehavior {
+  return alternate ? otherFollowUp(preference) : preference;
+}
+
+export type FollowUpTurn = {
+  /** What the owner asked for (`preferredFollowUp`, or a queued message's own Steer). */
+  requested: FollowUpBehavior;
+  /** Plan, orchestrator and /operator turns start a turn of their own, so they always wait. */
+  modeTurn: boolean;
+  /** The worktree is still being made; nothing can be steered into it yet. */
+  worktreePreparing?: boolean;
+  /** The agent has yielded and only background work runs, which may never end (a dev server). */
+  backgroundWork?: boolean;
+};
+
+/**
+ * How a mid-turn message is delivered. Mode turns and a worktree still being
+ * prepared always queue; once only background work is left the message goes
+ * in now, since queuing would park it behind work that may never end; else
+ * the owner's request stands. Called by `useSubmitSession.ts` (the send) and
+ * `composerFollowUp` (the button's label); calls nothing.
+ */
+export function followUpBehaviorFor(turn: FollowUpTurn): FollowUpBehavior {
+  if (turn.worktreePreparing || turn.modeTurn) return "queue";
+  if (turn.backgroundWork) return "steer";
+  return turn.requested;
+}
+
+/**
+ * What the composer's send button does while a turn runs, for its label:
+ * "steer" or "queue", or null when the agent is idle (a plain send starts a
+ * turn) or it cannot take a message mid-turn (the send path says so). Called
+ * by `Composer.tsx` (`ComposerAction`'s `followUp`); calls `preferredFollowUp`
+ * and `followUpBehaviorFor`.
+ */
+export function composerFollowUp(input: {
+  busy: boolean;
+  steerable: boolean;
+  alternate: boolean;
+  modeTurn: boolean;
+  preference?: FollowUpBehavior;
+}): FollowUpBehavior | null {
+  if (!input.busy) return null;
+  const behavior = followUpBehaviorFor({
+    requested: preferredFollowUp(input.alternate, input.preference),
+    modeTurn: input.modeTurn,
+  });
+  return behavior === "steer" && !input.steerable ? null : behavior;
+}
+
+type ModifierEvent = {
+  code?: string;
+  key: string;
+  metaKey: boolean;
+  ctrlKey: boolean;
+  altKey: boolean;
+  shiftKey: boolean;
+};
+
+/**
+ * Whether the platform's command modifier alone is held: Cmd on macOS, Ctrl
+ * elsewhere. Called by `isAlternateSend` and `Composer.tsx` (a modified click
+ * on the send button, and the label while the modifier is held); calls nothing.
+ */
+export function alternateModifier(
+  event: Pick<ModifierEvent, "metaKey" | "ctrlKey" | "altKey" | "shiftKey">,
+  mac: boolean,
+): boolean {
+  if (event.altKey || event.shiftKey) return false;
+  return mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+}
+
+/**
+ * Whether a key press in the composer is the alternate send: Ctrl+Enter
+ * (Cmd+Enter on macOS) unless the owner remapped or turned off
+ * `ALTERNATE_SEND_COMMAND`. Called by `Composer.tsx` onKeyDown; calls
+ * `keybindingPressed` and `alternateModifier`.
+ */
+export function isAlternateSend(event: ModifierEvent, mac: boolean): boolean {
+  return keybindingPressed(
+    ALTERNATE_SEND_COMMAND,
+    { ...event, code: event.code ?? "" },
+    event.key === "Enter" && alternateModifier(event, mac),
+  );
+}

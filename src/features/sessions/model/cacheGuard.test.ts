@@ -237,6 +237,8 @@ describe("compact, else restart: a cold session's next message goes to a fresh o
     expect(restartsCold(session(HOUR, big), cold)).toEqual({ idleMinutes: 80, tokens: big });
     // What the composer sends with a typed message (`Composer.tsx`) still restarts.
     expect(restartsCold(session(HOUR, big), cold, { intent: "default", research: true })).not.toBeNull();
+    // Ctrl/Cmd+Enter is still a typed message (`followUpSend.ts`).
+    expect(restartsCold(session(HOUR, big), cold, { alternateFollowUp: true })).not.toBeNull();
     // Any other option is a send that belongs where it is.
     for (const sent of [{ queuedMessageId: "q1" }, { planBlockId: "p1" }, { resendEdited: true }, { draftBlockId: "d1" }]) {
       expect(restartsCold(session(HOUR, big), cold, { intent: "default", ...sent })).toBeNull();
