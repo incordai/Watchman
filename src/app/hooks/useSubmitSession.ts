@@ -746,24 +746,26 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
       }
 
       const launchTitleGeneration = (workCwd: string) => {
-        if (
-          !live ||
-          !shouldGenerateSessionTitle(
-            isFirstTurn,
-            placeholderTitle,
-            options?.refreshTitle,
-          )
-        ) {
-          return;
-        }
+        if (!live) return;
+        const generateTitle = shouldGenerateSessionTitle(
+          isFirstTurn,
+          placeholderTitle,
+          options?.refreshTitle,
+        );
+        // A first message still links its GitHub issue or PR when the owner
+        // named the session themselves: only the title is theirs to keep.
+        if (!generateTitle && !isFirstTurn) return;
         const titleMessage =
           harnessText || attachments.map((file) => file.name).join(", ");
-        void generateHarnessTitle(current.harness, {
-          sessionId,
-          cwd: workCwd,
-          message: titleMessage,
-          providerAccountId,
-        })
+        const generating = generateTitle
+          ? generateHarnessTitle(current.harness, {
+              sessionId,
+              cwd: workCwd,
+              message: titleMessage,
+              providerAccountId,
+            })
+          : Promise.resolve(null);
+        void generating
           .then(async (generated) => {
             if (
               options?.refreshTitle &&
