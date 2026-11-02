@@ -867,9 +867,10 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
           throw new Error(worktreeGoneMessage(boundTree));
         }
         if (createDraftWorktree) {
+          const temporaryBranch = temporaryWorktreeBranchName();
           const tree = await createWorktree(
             current.cwd,
-            temporaryWorktreeBranchName(),
+            temporaryBranch,
             current.worktreeBase || "HEAD",
             false,
           );
@@ -906,9 +907,12 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
             .then(async (fragment) => {
               const branch = fragment ? namedWorktreeBranch(fragment) : null;
               if (!branch) return;
+              // Only the temporary branch is replaced: a rename the owner
+              // made while the name was being drawn up is kept.
               const renamed = await renameWorktreeBranch(
                 current.cwd,
                 tree.path,
+                tree.branch ?? temporaryBranch,
                 branch,
               );
               setSessions((prev) =>

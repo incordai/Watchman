@@ -586,7 +586,20 @@ pub async fn git_orchestration_worktree_create(
         .map_err(|error| error.to_string())?
 }
 
-fn rename_branch(root: &Path, path: &Path, branch: &str) -> Result<Worktree, String> {
+/// Give a session's new worktree the name drawn from its first message.
+/// Called by `git_worktree_rename_branch` (from `renameWorktreeBranch` in
+/// worktrees.ts, which `useSubmitSession` calls when the model's name comes
+/// back); calls `list`, `same_path` and `git`. The name arrives late, so it
+/// may replace only `expected`, the temporary branch the worktree was created
+/// with: never a branch the owner renamed it to meanwhile, a worktree checked
+/// out on another branch, or an existing branch (`git branch -m` with the
+/// source named refuses to overwrite one).
+fn rename_branch(
+    root: &Path,
+    path: &Path,
+    expected: &str,
+    branch: &str,
+) -> Result<Worktree, String> {
     let branch = branch.trim();
     if branch.starts_with('-') || branch.starts_with('@') || branch.is_empty() {
         return Err("Enter a valid branch name".into());
@@ -606,21 +619,27 @@ fn rename_branch(root: &Path, path: &Path, branch: &str) -> Result<Worktree, Str
     if current == branch {
         return Ok(tree);
     }
-    git(Path::new(&tree.path), &["branch", "-m", branch])?;
+    if current != expected {
+        return Err("The worktree no longer uses its temporary branch".into());
+    }
+    git(root, &["branch", "-m", expected, branch])?;
     list(root)?
         .into_iter()
         .find(|entry| same_path(Path::new(&entry.path), path))
         .ok_or_else(|| "Branch renamed, but its worktree could not be found".into())
 }
 
+/// The Tauri command behind `renameWorktreeBranch` (worktrees.ts); runs
+/// `rename_branch` off the main thread.
 #[tauri::command(async)]
 pub async fn git_worktree_rename_branch(
     cwd: String,
     path: String,
+    expected: String,
     branch: String,
 ) -> Result<Worktree, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        rename_branch(&expand_home(&cwd), &expand_home(&path), &branch)
+        rename_branch(&expand_home(&cwd), &expand_home(&path), &expected, &branch)
     })
     .await
     .map_err(|error| error.to_string())?
@@ -1734,17 +1753,55 @@ mod tests {
         let repo = repo();
         let root = repo.0.join("repo");
         let tree = create(&root, "mc/12345678", "main", false).unwrap();
-        let renamed = rename_branch(&root, Path::new(&tree.path), "mc/faster-worktrees").unwrap();
+        let path = Path::new(&tree.path);
+        std::fs::write(path.join("keep.txt"), "unsaved work").unwrap();
+        // A name that is already a branch is refused; the worktree keeps its own.
+        git_checked(&root, &["branch", "mc/existing"]).unwrap();
+        assert!(rename_branch(&root, path, "mc/12345678", "mc/existing").is_err());
+        let branch_of = |dir: &Path| {
+            git(dir, &["rev-parse", "--abbrev-ref", "HEAD"])
+                .unwrap()
+                .trim()
+                .to_string()
+        };
+        assert_eq!(branch_of(path), "mc/12345678");
+
+        let renamed = rename_branch(&root, path, "mc/12345678", "mc/faster-worktrees").unwrap();
         assert_eq!(renamed.branch.as_deref(), Some("mc/faster-worktrees"));
         assert!(git(
             &root,
             &["rev-parse", "--verify", "refs/heads/mc/faster-worktrees"]
         )
         .is_ok());
-        assert!(rename_branch(&root, &root, "mc/nope").is_err());
+        assert_eq!(
+            std::fs::read_to_string(path.join("keep.txt")).unwrap(),
+            "unsaved work"
+        );
+        assert_eq!(branch_of(&root), "main");
+        // A second, late name finds the temporary branch gone and changes nothing.
+        assert!(rename_branch(&root, path, "mc/12345678", "mc/late-result").is_err());
+        assert_eq!(branch_of(path), "mc/faster-worktrees");
+        assert!(rename_branch(&root, &root, "main", "mc/nope").is_err());
+
+        // The owner renamed it before the name came back: theirs is kept.
+        let manual = create(&root, "mc/abcdef12", "main", false).unwrap();
+        let manual_path = Path::new(&manual.path);
+        git_checked(manual_path, &["branch", "-m", "mc/my-own-name"]).unwrap();
+        assert!(
+            rename_branch(&root, manual_path, "mc/abcdef12", "mc/late-result")
+                .unwrap_err()
+                .contains("no longer uses its temporary branch")
+        );
+        assert_eq!(branch_of(manual_path), "mc/my-own-name");
 
         let regular = create(&root, "feature/manual", "main", false).unwrap();
-        assert!(rename_branch(&root, Path::new(&regular.path), "mc/should-not-change").is_err());
+        assert!(rename_branch(
+            &root,
+            Path::new(&regular.path),
+            "feature/manual",
+            "mc/should-not-change"
+        )
+        .is_err());
     }
 
     #[test]
