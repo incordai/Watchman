@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { invalidateNotes, loadNotes, NOTES_CHANGED_EVENT, type Note, type NoteUpsert } from "../notes";
 import { NotesView } from "./NotesView";
 import { savePinnedProjects, saveProjectRailOrder } from "../../projects/model/recents";
+import { CHAT_STORE_KEY, resetChatStateCache } from "../../chat/model/chatStore";
 
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", async (original) => ({
@@ -532,4 +533,65 @@ it("clears a failed move error when the saved project is selected again", async 
   expect(stored.sourceCwd).toBe("/work/Edefyn");
   expect(projectButton()?.textContent).toContain("Edefyn");
   expect(container.querySelector('[role="alert"]')).toBeNull();
+});
+
+/** The Chat window's groups, Office open, as the Notes page reads them. */
+function seedChatGroups() {
+  localStorage.setItem(
+    CHAT_STORE_KEY,
+    JSON.stringify({
+      workspaces: [
+        { id: "ws-personal", name: "Personal", createdAt: 1 },
+        { id: "ws-office", name: "Office", createdAt: 2, memoryId: "office-m1" },
+      ],
+      chats: [],
+      activeWorkspaceId: "ws-office",
+    }),
+  );
+  resetChatStateCache();
+}
+
+const memorySelect = () => container.querySelector<HTMLSelectElement>('header select[aria-label="Note memory"]')!;
+const upserts = () =>
+  invoke.mock.calls.filter(([command]) => command === "notes_upsert").map(([, args]) => (args as { note: NoteUpsert }).note);
+
+it("keeps a new note made from the Chat tab in the open chat group, and one made over a project in it", async () => {
+  seedChatGroups();
+  await act(async () =>
+    root.render(createElement(NotesView, { cwd: "/work/Edefyn", fromChat: true, recents, onClose })),
+  );
+  await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="New note"]')!.click());
+  expect(upserts().at(-1)).toMatchObject({ chatGroup: "ws-office" });
+  expect(upserts().at(-1)).not.toHaveProperty("sourceCwd");
+
+  await act(async () => root.render(createElement(NotesView, { cwd: "/work/Edefyn", recents, onClose })));
+  await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="New note"]')!.click());
+  expect(upserts().at(-1)).toMatchObject({ sourceCwd: "/work/Edefyn" });
+  expect(upserts().at(-1)).not.toHaveProperty("chatGroup");
+});
+
+it("shows where a note is kept and moves it between its project and a chat group", async () => {
+  seedChatGroups();
+  await render();
+  expect(memorySelect().value).toBe("project");
+  expect([...memorySelect().options].map((o) => o.textContent)).toEqual(["Project", "Personal", "Office"]);
+  expect(projectButton()?.textContent).toContain("Edefyn");
+
+  await act(async () => {
+    memorySelect().value = "ws-office";
+    memorySelect().dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(stored.chatGroup).toBe("ws-office");
+  expect(memorySelect().value).toBe("ws-office");
+  // In a chat group the project picker offers a project, not the one it came from.
+  expect(projectButton()).toBeNull();
+  expect(container.querySelector('header button[aria-label="Choose project for note"]')).not.toBeNull();
+
+  await act(async () => container.querySelector<HTMLButtonElement>('header button[aria-label="Choose project for note"]')!.click());
+  const item = [
+    ...document.querySelectorAll<HTMLButtonElement>('[aria-label="Project picker"] button[title]'),
+  ].find((element) => element.title === "/work/portognjeeen");
+  await act(async () => item!.click());
+  expect(upserts().at(-1)).toMatchObject({ sourceCwd: "/work/portognjeeen", chatGroup: "" });
+  expect(memorySelect().value).toBe("project");
 });

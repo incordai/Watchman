@@ -80,10 +80,40 @@ function cacheEngineFolders(folders: readonly string[]) {
  * Asked by `engineProposal.ts` plansWithEngine before the engine plans.
  */
 export async function engineKnowsFolder(cwd: string): Promise<boolean> {
+  return (await resolveFolder(cwd)) !== null;
+}
+
+/**
+ * The id of the engine project `cwd` lies in, by the same lookup as
+ * `engineKnowsFolder`, or null when the engine has it in none. It is the
+ * project a session in `cwd` saves its turns to (`sessionMemory.ts`
+ * saveSessionTurn, `{ space: link.project }`). Asked by `notes/noteMemory.ts`
+ * for a note kept in its project's memory.
+ */
+export async function engineProjectOf(cwd: string): Promise<string | null> {
+  const body = await resolveFolder(cwd);
+  if (body === null) return null;
+  const id = record(body.binding).project_id;
+  if (typeof id === "string" && id) return id;
+  throw new Error(`the memory engine answered no project for ${cwd}: ${JSON.stringify(body).slice(0, 200)}`);
+}
+
+/**
+ * `GET /v1/memory/registry/resolve` for `cwd`: the engine's answer, or null
+ * for `not_in_project`; any other failure throws. Read by `engineKnowsFolder`
+ * and `engineProjectOf`.
+ */
+async function resolveFolder(cwd: string): Promise<Record<string, unknown> | null> {
   const response = await fetchEngine(ENGINE_API.registry.resolve(cwd));
-  if (response.ok) return true;
   const said = await response.text().catch(() => "");
-  if (response.status === 404 && said.includes("not_in_project")) return false;
+  if (response.ok) {
+    try {
+      return record(said ? JSON.parse(said) : null);
+    } catch {
+      return {};
+    }
+  }
+  if (response.status === 404 && said.includes("not_in_project")) return null;
   throw new Error(`memory engine answered ${response.status}${said ? `: ${said.slice(0, 300)}` : ""}`);
 }
 

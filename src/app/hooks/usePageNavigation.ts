@@ -1,6 +1,7 @@
 import {
   startTransition,
   useCallback,
+  useState,
   type Dispatch,
   type MutableRefObject,
   type SetStateAction,
@@ -169,6 +170,13 @@ export function usePageNavigation(input: PageNavigationInput) {
     chatViewOpenRef,
     spaceSelectionRef,
   } = input;
+
+  /**
+   * Whether Notes was last opened from the Chat tab: its new notes are kept
+   * in the Chat window's open group, not the open project (`NotesView`
+   * fromChat). Set by `onOpenNotes`.
+   */
+  const [notesFromChat, setNotesFromChat] = useState(false);
 
   const onToggleSidebar = useCallback(() => {
     setProjectRailOpen((open) => {
@@ -392,7 +400,10 @@ export function usePageNavigation(input: PageNavigationInput) {
   const onOpenNotes = useCallback(() => {
     workspaceNavigation.cancel();
     if (!loadNotesEnabled()) return;
+    // Read before the Chat tab closes below: a note made now is kept in its group.
+    const fromChat = chatViewOpenRef.current;
     startTransition(() => {
+      setNotesFromChat(fromChat);
       setFilePickerOpen(false);
       setSettingsOpen(false);
       setSearchViewOpen(false);
@@ -662,6 +673,7 @@ export function usePageNavigation(input: PageNavigationInput) {
     onRepairChecks,
     onOpenNotes,
     onLeaveNotes,
+    notesFromChat,
     onOpenAutomations,
     onLeaveAutomations,
     onOpenMemory,

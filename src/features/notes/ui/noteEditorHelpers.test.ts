@@ -56,6 +56,19 @@ describe("note editing helpers", () => {
     });
   });
 
+  it("moves a note between its project and a chat group", () => {
+    const inProject = note();
+    expect(noteSaveRequest(inProject, {}, { group: "ws-office" })).toMatchObject({ chatGroup: "ws-office" });
+    expect(noteSaveRequest(inProject, {}, { group: "ws-office" })).not.toHaveProperty("sourceCwd");
+    const inGroup = note({ chatGroup: "ws-office" });
+    expect(noteSaveRequest(inGroup, {}, { group: "ws-office" })).toBeNull();
+    // Back to a project: the group is cleared, even the project it came from.
+    expect(noteSaveRequest(inGroup, {}, { path: "/work/Edefyn" })).toMatchObject({
+      sourceCwd: "/work/Edefyn",
+      chatGroup: "",
+    });
+  });
+
   it("fills an empty title from the body", () => {
     const request = noteSaveRequest(note(), { title: "  ", body: "First line\nmore" }, null);
     expect(request?.title).toBe("First line");

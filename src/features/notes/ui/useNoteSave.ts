@@ -5,7 +5,7 @@ import {
   noteSaveRequest,
   remainingEdits,
   type NoteEdits,
-  type ProjectChange,
+  type PlaceChange,
 } from "./noteEditing";
 import { enqueueNoteSave } from "./noteSaveQueue";
 
@@ -13,15 +13,16 @@ import { enqueueNoteSave } from "./noteSaveQueue";
 const SAVE_DELAY_MS = 400;
 
 /**
- * The editor's unsaved edits over `note` and an unsaved project move, kept in
- * state for rendering and in refs for the saves that read them later.
+ * The editor's unsaved edits over `note` and an unsaved move of its place (a
+ * project or a chat group), kept in state for rendering and in refs for the
+ * saves that read them later.
  * Called by `useNoteSave`; calls nothing.
  */
 function useNoteEdits(note: Note) {
   const [edits, setEdits] = useState<NoteEdits>({});
   const body = edits.body ?? note.body;
   // Keep only an unsaved choice locally so completed moves survive reopening.
-  const [projectChange, setProjectChange] = useState<ProjectChange | null>(null);
+  const [projectChange, setProjectChange] = useState<PlaceChange | null>(null);
   const editsRef = useRef(edits);
   const bodyRef = useRef(body);
   const projectChangeRef = useRef(projectChange);
@@ -40,7 +41,8 @@ function useNoteEdits(note: Note) {
     title: edits.title ?? note.title,
     body,
     tags: edits.tags ?? note.tags,
-    sourceCwd: projectChange?.path ?? note.sourceCwd,
+    sourceCwd: projectChange && "path" in projectChange ? projectChange.path : note.sourceCwd,
+    chatGroup: shownGroup(projectChange, note.chatGroup),
     setEdits,
     setProjectChange,
     editsRef,
@@ -49,6 +51,16 @@ function useNoteEdits(note: Note) {
     noteRef,
     editNote,
   };
+}
+
+/**
+ * The chat group the editor shows: an unsaved move's, none after a move to a
+ * project (which clears it), else the saved one.
+ * Called by `useNoteEdits`; calls nothing.
+ */
+function shownGroup(change: PlaceChange | null, saved: string | undefined): string | undefined {
+  if (!change) return saved;
+  return "group" in change ? change.group : undefined;
 }
 
 type NoteEditsState = ReturnType<typeof useNoteEdits>;
@@ -70,7 +82,7 @@ function usePersistNote(
   onSavedRef.current = onSaved;
 
   const acceptSaved = useCallback(
-    (saved: Note, sent: NoteEdits, sentProject: ProjectChange | null) => {
+    (saved: Note, sent: NoteEdits, sentProject: PlaceChange | null) => {
       noteRef.current = saved;
       const remaining = remainingEdits(editsRef.current, sent);
       editsRef.current = remaining;
@@ -138,8 +150,8 @@ function useSaveTimer(noteId: string, persist: (latest?: Note) => Promise<Note |
 
 /**
  * The note editor's unsaved edits and their saving: edits are kept locally,
- * saved 400 ms after the last change (or at once on blur, a project move or
- * unmount), one save at a time per note through `enqueueNoteSave`.
+ * saved 400 ms after the last change (or at once on blur, a move to another
+ * project or chat group, or unmount), one save at a time per note through `enqueueNoteSave`.
  * Called by `NoteEditor` (NoteEditor.tsx); calls `useNoteEdits`,
  * `usePersistNote`, `useSaveTimer`, `enqueueNoteSave`.
  */
@@ -155,6 +167,7 @@ export function useNoteSave(note: Note, onSaved: (note: Note) => void) {
     body,
     tags: state.tags,
     sourceCwd: state.sourceCwd,
+    chatGroup: state.chatGroup,
     saveError,
     setSaveError,
     bodyRef: state.bodyRef,
@@ -175,6 +188,13 @@ export function useNoteSave(note: Note, onSaved: (note: Note) => void) {
     /** A project was picked in the move menu: save the move now. */
     moveToProject: (path: string) => {
       const move = { path };
+      state.projectChangeRef.current = move;
+      state.setProjectChange(move);
+      void saveNow();
+    },
+    /** A chat group was picked as the note's place (`NotePlacePicker`): save the move now. */
+    moveToGroup: (group: string) => {
+      const move = { group };
       state.projectChangeRef.current = move;
       state.setProjectChange(move);
       void saveNow();

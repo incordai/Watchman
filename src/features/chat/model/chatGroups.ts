@@ -1,7 +1,8 @@
+import { reportError } from "../../notifications/model/errorNotices";
 import { registerSpace, renameSpace } from "../../spaces/model/spaceRegistry";
 import { deleteMemoryChat, fetchMemoryChat, saveTurns, USER_CHAT, type MemoryScope } from "./chatMemory";
 import type { ChatScope } from "./chatScope";
-import type { ChatState, ChatThread } from "./chatStore";
+import { chatStore, type ChatState, type ChatStore, type ChatThread } from "./chatStore";
 
 /*
  * The Chat window's groups, each with a memory of its own (the owner,
@@ -74,10 +75,27 @@ const engine: Engine = { register: (name) => registerSpace(name, "chat"), move: 
  * one (they went to Personal) into it. Returns the id; a chat whose memory
  * could not move is named in `failed`, and stays in Personal's memory.
  */
-export async function registerGroup(
+export function registerGroup(
   state: ChatState,
   group: { id: string; name: string },
   via: Engine = engine,
+): Promise<{ memoryId: string; failed: string[] }> {
+  // The Chat window and a note kept in the group (`chatGroupMemory`) may both
+  // ask at once: one registration, both waiting on it.
+  const running = registrations.get(group.id);
+  if (running) return running;
+  const registration = registerOnce(state, group, via).finally(() => registrations.delete(group.id));
+  registrations.set(group.id, registration);
+  return registration;
+}
+
+/** Registrations still running, by group id (`registerGroup`). */
+const registrations = new Map<string, Promise<{ memoryId: string; failed: string[] }>>();
+
+async function registerOnce(
+  state: ChatState,
+  group: { id: string; name: string },
+  via: Engine,
 ): Promise<{ memoryId: string; failed: string[] }> {
   const memoryId = await via.register(group.name);
   const failed: string[] = [];
@@ -85,6 +103,32 @@ export async function registerGroup(
     await via.move(chat.id, USER_CHAT, { space: memoryId }).catch(() => failed.push(chat.title || chat.id));
   }
   return { memoryId, failed };
+}
+
+/**
+ * The memory of the Chat window's group `id`, as `groupMemory` reads it from
+ * the Chat window's own index (`chatStore()`); a group without one yet is
+ * registered first (`registerGroup`) and its id kept in that index, as the
+ * Chat window does when the group is opened. A group no longer there is
+ * Personal. Called by `notes/noteMemory.ts` for a note kept in a group.
+ */
+export async function chatGroupMemory(id: string, store: ChatStore = chatStore()): Promise<MemoryScope> {
+  const state = store.load();
+  const known = groupMemory(state, id);
+  if (known) return known;
+  const group = state.workspaces.find((w) => w.id === id);
+  if (!group) return USER_CHAT;
+  const { memoryId, failed } = await registerGroup(state, { id: group.id, name: group.name });
+  store.save(withGroupMemoryId(store.load(), group.id, memoryId));
+  if (failed.length) {
+    // Said as the Chat window says it when it registers the group (`ChatPage.tsx`).
+    reportError(
+      `chat:group-memory:${group.id}`,
+      "Some chats stayed in Personal's memory",
+      `${failed.join(", ")} could not move into "${group.name}"'s memory. They are still kept in Personal's.`,
+    );
+  }
+  return { space: memoryId };
 }
 
 /** Moves the memory of a removed group's chats into Personal, where the chats themselves go (`removeWorkspace`). */

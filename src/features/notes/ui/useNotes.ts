@@ -53,15 +53,20 @@ export function useNotes() {
     rememberedNoteId = selectedId;
   }, [selectedId]);
 
-  /** A new "Untitled" note, in the open project when there is one; then `onCreated`. */
-  const create = async (cwd: string | undefined, onCreated: () => void) => {
+  /**
+   * A new "Untitled" note kept where Notes was opened from: in the chat group
+   * `made.chatGroup` (Notes opened from the Chat tab), else in the open
+   * project when there is one; then `onCreated`.
+   */
+  const create = async (made: { cwd?: string; chatGroup?: string }, onCreated: () => void) => {
     if (creating) return;
     setCreating(true);
     try {
+      const { cwd, chatGroup } = made;
       const note = await createNote({
         title: "Untitled",
         body: "",
-        ...(cwd && looksLikeProject(cwd) ? { sourceCwd: cwd } : {}),
+        ...(chatGroup ? { chatGroup } : cwd && looksLikeProject(cwd) ? { sourceCwd: cwd } : {}),
       });
       setNotes(await loadNotes(true));
       setSelectedId(note.id);

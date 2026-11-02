@@ -17,6 +17,13 @@ export type Note = {
   tags: string[];
   sourceSessionId?: string;
   sourceCwd?: string;
+  /**
+   * The Chat window's group (a workspace id) whose memory keeps the note, when
+   * it is kept in a chat group, not its project. Absent on notes saved before
+   * places existed (`notePlace.ts` notePlace: their project, else Personal).
+   * Stored by Rust (`src-tauri/src/notes.rs` Note.chat_group).
+   */
+  chatGroup?: string;
   createdAt: number;
   updatedAt: number;
 };
@@ -29,6 +36,8 @@ export type NoteUpsert = {
   sourceSessionId?: string;
   /** Omit on update to keep the saved project directory. */
   sourceCwd?: string;
+  /** Omit on update to keep the saved chat group; "" clears it (the note goes back to its project). */
+  chatGroup?: string;
 };
 
 /** Note chip shown in the composer and on the user turn in the thread. */
@@ -80,7 +89,7 @@ export async function loadNotes(refresh = false): Promise<Note[]> {
   const promise = invoke<Note[]>("notes_list")
     .then((notes) => {
       cache = notes;
-      // Chat memory holds every note as it is now (noteMemory.ts).
+      // Memory holds every note as it is now, in its place (noteMemory.ts).
       catchUpNotes(notes);
       return notes;
     })
@@ -119,6 +128,7 @@ export async function createNote(input: {
   tags?: string[];
   sourceSessionId?: string;
   sourceCwd?: string;
+  chatGroup?: string;
 }): Promise<Note> {
   const body = (input.body ?? "").replace(/\r\n?/g, "\n");
   return upsertNote({
@@ -130,6 +140,7 @@ export async function createNote(input: {
       ? { sourceSessionId: input.sourceSessionId }
       : {}),
     ...(input.sourceCwd ? { sourceCwd: input.sourceCwd } : {}),
+    ...(input.chatGroup ? { chatGroup: input.chatGroup } : {}),
   });
 }
 

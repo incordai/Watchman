@@ -1,12 +1,12 @@
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { File, Trash2 } from "../../../shared/ui/icons";
-import { SearchableProjectPicker } from "../../projects/ui/SearchableProjectPicker";
 import { formatRelativeTime } from "../../inbox/model/githubTasks";
 import type { RecentProject } from "../../projects/model/recents";
 import type { Note } from "../notes";
 import { noteDraft, type NoteEdits } from "./noteEditing";
 import { NoteDictateButton } from "./NoteDictateButton";
 import { NoteTagsEditor } from "./NoteTagsEditor";
+import { NotePlacePicker } from "./NotePlacePicker";
 
 /** What the note editor shows now, with its unsaved edits. */
 export type ShownNote = {
@@ -14,6 +14,7 @@ export type ShownNote = {
   body: string;
   tags: string[];
   sourceCwd?: string;
+  chatGroup?: string;
 };
 
 type HeaderProps = {
@@ -25,6 +26,7 @@ type HeaderProps = {
   onChange: (change: NoteEdits) => void;
   onCommitTitle: () => void;
   onMove: (path: string) => void;
+  onMoveToGroup: (group: string) => void;
   onAddToChat: (note: Note) => void;
   onDictateStart: () => void;
   onDictateText: (text: string) => void;
@@ -33,9 +35,10 @@ type HeaderProps = {
 };
 
 /**
- * The note editor's header: the note's slug and project (with the move menu),
- * the title, when it was updated, its tags, the actions and any save error.
- * Called by `NoteEditor` (NoteEditor.tsx); calls `SearchableProjectPicker`,
+ * The note editor's header: the note's slug and the memory it is kept in (its
+ * project or a chat group, with the move menus), the title, when it was
+ * updated, its tags, the actions and any save error.
+ * Called by `NoteEditor` (NoteEditor.tsx); calls `NotePlacePicker`,
  * `NoteTitleField`, `NoteTagsEditor`, `NoteEditorActions`, `NoteSaveError`.
  */
 export function NoteEditorHeader(props: HeaderProps) {
@@ -49,13 +52,13 @@ export function NoteEditorHeader(props: HeaderProps) {
         {note.slug ? (
           <span className="min-w-0 truncate">{note.slug}</span>
         ) : null}
-        <SearchableProjectPicker
-          cwd={shown.sourceCwd ?? "~"}
+        <NotePlacePicker
+          sourceCwd={shown.sourceCwd}
+          chatGroup={shown.chatGroup}
           recents={recents}
-          mode="move"
-          railCwd={activeCwd}
-          buttonClassName="px-1.5"
-          onSelectProject={props.onMove}
+          activeCwd={activeCwd}
+          onMoveToGroup={props.onMoveToGroup}
+          onMoveToProject={props.onMove}
         />
       </div>
       <NoteTitleField

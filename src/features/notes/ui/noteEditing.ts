@@ -7,6 +7,12 @@ export type NoteEdits = Partial<Pick<Note, "title" | "body" | "tags">>;
 export type ProjectChange = { path: string };
 
 /**
+ * A move of the note's place (`notePlace.ts`) the editor has picked but not
+ * yet saved: to a project's memory, or to a chat group's (a workspace id).
+ */
+export type PlaceChange = ProjectChange | { group: string };
+
+/**
  * Whether two tag lists hold the same tags in the same order.
  * Called by `noteSaveRequest` here and by `NoteTagsEditor`; calls nothing.
  */
@@ -27,23 +33,26 @@ export function isBlankNote(note: Note): boolean {
 
 /**
  * What to send to `upsertNote` for `current` with `changes` and an unsaved
- * project move, or null when nothing differs from `current`. An empty title
- * falls back to the body's first line (`noteTitle`).
- * Called by `useNoteSave`'s persist (useNoteSave.ts); calls `noteTitle`, `sameTags`.
+ * place move, or null when nothing differs from `current`. An empty title
+ * falls back to the body's first line (`noteTitle`). A move to a project
+ * also clears the note's chat group, so it is kept in that project's memory.
+ * Called by `useNoteSave`'s persist (useNoteSave.ts); calls `noteTitle`,
+ * `sameTags`, `placeRequest`.
  */
 export function noteSaveRequest(
   current: Note,
   changes: NoteEdits,
-  project: ProjectChange | null,
+  place: PlaceChange | null,
 ): NoteUpsert | null {
   const body = changes.body ?? current.body;
   const title = (changes.title ?? current.title).trim() || noteTitle(body);
   const tags = changes.tags ?? current.tags;
+  const moved = place ? placeRequest(current, place) : null;
   if (
     title === current.title &&
     body === current.body &&
     sameTags(tags, current.tags) &&
-    (!project || project.path === current.sourceCwd)
+    !moved
   ) {
     return null;
   }
@@ -52,8 +61,18 @@ export function noteSaveRequest(
     title,
     body,
     tags,
-    ...(project ? { sourceCwd: project.path } : {}),
+    ...moved,
   };
+}
+
+/**
+ * The fields that move `current` to `place`, or null when it is there already.
+ * Called by `noteSaveRequest`; calls nothing.
+ */
+function placeRequest(current: Note, place: PlaceChange): Pick<NoteUpsert, "sourceCwd" | "chatGroup"> | null {
+  if ("group" in place) return place.group === current.chatGroup ? null : { chatGroup: place.group };
+  if (place.path === current.sourceCwd && !current.chatGroup) return null;
+  return { sourceCwd: place.path, ...(current.chatGroup ? { chatGroup: "" } : {}) };
 }
 
 /**
@@ -76,7 +95,7 @@ export function remainingEdits(latest: NoteEdits, sent: NoteEdits): NoteEdits {
  */
 export function noteDraft(
   note: Note,
-  shown: { title: string; body: string; tags: string[]; sourceCwd?: string },
+  shown: { title: string; body: string; tags: string[]; sourceCwd?: string; chatGroup?: string },
 ): Note {
   return {
     ...note,
@@ -84,6 +103,7 @@ export function noteDraft(
     body: shown.body,
     tags: shown.tags,
     sourceCwd: shown.sourceCwd,
+    chatGroup: shown.chatGroup,
   };
 }
 
