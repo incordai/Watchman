@@ -41,6 +41,7 @@ import { sessionTopicId } from "../../memory/model/topicMemory";
 import { chatWorkspaceDir } from "../model/chatWorkspace";
 import { findingsBlock, research, researchStatus, type ResearchProgress } from "../model/research";
 import { ResearchChip, ResearchMenuItem } from "./ChatResearch";
+import { loadResearchSettings } from "../model/research/researchSettings";
 import { LOCAL_READER_NAME, localWebReader, newTally, webReaderAvailable } from "../model/webReader";
 import {
   MetricsMeter,
@@ -589,6 +590,11 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
                 reportError(errorKey("research-memory"), "Research couldn't use memory", message),
               // Searched and read on this machine when it has a reader: no model tokens.
               reader,
+              // The last-30-days sources, as Settings › Research has them (research/stage.ts).
+              community: { settings: loadResearchSettings() },
+              // A paid web search refused (bad key, no credits, rate limit): say which provider.
+              onSourceNotice: (message: string) =>
+                reportError(errorKey("research-web"), "Research's web search", message),
             });
             parts.push(...researchParts(found.usage, found.worker.name));
             researchUsage = found.usage;

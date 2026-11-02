@@ -1,0 +1,20 @@
+{
+  "results": [
+    {
+      "title": "Tauri 2.9 ships a faster updater",
+      "url": "https://v2.tauri.app/blog/tauri-2-9/",
+      "snippet": "The 2.9 release reworks the updater and trims bundle size on Windows...",
+      "date": "2026-10-28",
+      "last_updated": "2026-10-29"
+    },
+    {
+      "title": "Tauri vs Electron in 2025",
+      "url": "https://example.com/tauri-vs-electron-2025",
+      "snippet": "A year-old comparison of memory use and startup time...",
+      "date": "2025-09-12",
+      "last_updated": null
+    }
+  ],
+  "id": "3f9a1c2e-8b7d-4e6f-9a0b-1c2d3e4f5a6b",
+  "server_time": "2026-11-02T10:15:00Z"
+}

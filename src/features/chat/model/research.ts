@@ -12,12 +12,18 @@ import {
 import { LOCAL_READER_NAME, newTally, readTask, type ReadTally, type WebReader } from "./webReader";
 import { MetricsMeter } from "./chatUsage";
 import type { TurnMetrics } from "../../sessions/model/session";
+import { pickedResearchModel } from "./research/researchSettings";
+import { runCommunityStage, stageLabel, stageWanted, type CommunityStage } from "./research/stage";
 
 /*
  * Chat's Research mode. The model the user picked does not browse: a small,
- * cheap model of the same provider splits the question into a few web tasks,
- * researches each one, and the findings go to the picked model, which writes
- * the answer. Every step is read-only; only the workers get web tools.
+ * cheap model of the same provider (or the one Settings › Research names)
+ * splits the question into a few web tasks, researches each one, and the
+ * findings go to the picked model, which writes the answer. Every step is
+ * read-only; only the workers get web tools. Beside the tasks, the
+ * last-30-days stage (research/stage.ts) searches community sources —
+ * Reddit, Hacker News, YouTube, Polymarket, GitHub and the web — and adds
+ * their ranked, cited evidence as findings of its own.
  */
 
 /**
@@ -57,10 +63,16 @@ export type ResearchProgress =
   | { stage: "researching"; worker: string; tasks: string[]; done: number }
   | { stage: "answering" };
 
-/** The provider's small model at its lowest effort, from its live catalog. */
-export function workerModel(harness: HarnessId, pickedModel: string): WorkerModel {
+/**
+ * The model research plans and reads with, at its lowest effort: the one
+ * Settings › Research names for this provider (`chosen`, research/
+ * researchSettings.ts) when the provider still lists it, else the provider's
+ * small model from its live catalog, else the chat's own.
+ */
+export function workerModel(harness: HarnessId, pickedModel: string, chosenModel?: string | null): WorkerModel {
   const models = modelsFor(harness);
-  const small = models.find((m) => SMALL_MODEL.test(`${m.name} ${m.nativeId ?? ""} ${m.id}`));
+  const named = chosenModel ? models.find((m) => m.id === chosenModel) : undefined;
+  const small = named ?? models.find((m) => SMALL_MODEL.test(`${m.name} ${m.nativeId ?? ""} ${m.id}`));
   const chosen = small ?? models.find((m) => m.id === pickedModel);
   if (!chosen) return { model: pickedModel, name: pickedModel, modelSettings: {}, small: false };
   const effort = modelEffortSetting(chosen);
@@ -78,7 +90,8 @@ export function planPrompt(question: string, context: string, known: string[] = 
     "You plan web research for a question. Split it into the fewest focused web research tasks that together answer it:",
     `between 1 and ${MAX_RESEARCH_TASKS}, one per distinct thing to look up. If answering needs no web lookup at all`,
     "(small talk, opinion, or something already answered in the conversation or in memory), return no tasks.",
-    'Reply with only JSON: {"tasks": ["task 1", "task 2"]}. Each task is one self-contained sentence.',
+    'Reply with only JSON: {"tasks": ["task 1", "task 2"], "topic": "subject in a few search words"}. Each task is one self-contained sentence.',
+    'The topic names what the question is about as people would search for it (a product, person, project or event, plus "review", "vs" or "odds" when that is the point), 2 to 6 words.',
     known.length
       ? `\nAlready known from memory (plan tasks only for what this does not cover, or where it may be out of date):\n${known.join("\n")}`
       : "",
@@ -92,6 +105,15 @@ export function planPrompt(question: string, context: string, known: string[] = 
  * An empty list is a real answer: nothing to look up.
  */
 export function parseTasks(reply: string): string[] | null {
+  return parsePlan(reply)?.tasks ?? null;
+}
+
+/**
+ * The planner reply's tasks and topic (the subject in a few search words,
+ * which the last-30-days stage searches for: research/topic.ts `planTopic`),
+ * or `null` when it holds no readable plan. A missing topic is null, not an error.
+ */
+export function parsePlan(reply: string): { tasks: string[]; topic: string | null } | null {
   const start = reply.indexOf("{");
   const end = reply.lastIndexOf("}");
   if (start < 0 || end <= start) return null;
@@ -103,6 +125,8 @@ export function parseTasks(reply: string): string[] | null {
   }
   const tasks = (parsed as { tasks?: unknown })?.tasks;
   if (!Array.isArray(tasks)) return null;
+  const rawTopic = (parsed as { topic?: unknown }).topic;
+  const topic = typeof rawTopic === "string" ? rawTopic.replace(/\s+/g, " ").trim().slice(0, 120) || null : null;
   const seen = new Set<string>();
   const clean: string[] = [];
   for (const task of tasks) {
@@ -113,7 +137,7 @@ export function parseTasks(reply: string): string[] | null {
     seen.add(key);
     clean.push(text);
   }
-  return clean.slice(0, MAX_RESEARCH_TASKS);
+  return { tasks: clean.slice(0, MAX_RESEARCH_TASKS), topic };
 }
 
 export function workerPrompt(task: string, question: string): string {
@@ -166,8 +190,17 @@ export async function research(opts: {
    * only plans the tasks.
    */
   reader?: WebReader;
+  /**
+   * The last-30-days stage (research/stage.ts) with Settings › Research:
+   * community sources searched beside the planned tasks, their evidence
+   * added as findings. Chat passes it; without it no stage runs.
+   */
+  community?: CommunityStage;
+  /** Hears the stage's paid web search refusing (bad key, no credits, rate limit), naming the provider. */
+  onSourceNotice?: (message: string) => void;
 }): Promise<{ worker: WorkerModel; findings: Finding[]; known: string[]; usage: ResearchUsage }> {
-  const worker = workerModel(opts.harness, opts.pickedModel);
+  const chosen = opts.community ? pickedResearchModel(opts.community.settings, opts.harness) : null;
+  const worker = workerModel(opts.harness, opts.pickedModel, chosen);
   const reason = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
   opts.onProgress({ stage: "remembering" });
@@ -209,40 +242,68 @@ export async function research(opts: {
     });
 
   opts.onProgress({ stage: "planning", worker: worker.name });
-  const planned = parseTasks(await run(planPrompt(opts.question, opts.context, known), false));
+  const plan = parsePlan(await run(planPrompt(opts.question, opts.context, known), false));
   // An unreadable plan still researches the question as asked.
-  const tasks = planned ?? [opts.question.trim()];
+  const tasks = plan?.tasks ?? [opts.question.trim()];
   if (!tasks.length) return { worker, findings: [], known, usage: usage() };
 
   let done = 0;
   const reader = opts.reader;
   const researcher = reader ? LOCAL_READER_NAME : worker.name;
-  opts.onProgress({ stage: "researching", worker: researcher, tasks, done });
+  const stage = stageWanted(opts.community) ? opts.community : undefined;
+  const labels = stage ? [...tasks, stageLabel(stage.settings)] : tasks;
+  const progress = () => opts.onProgress({ stage: "researching", worker: researcher, tasks: labels, done });
+  progress();
   // Each worker is a sub-agent of its own in memory: which one found what.
   const runId = crypto.randomUUID();
-  const findings = await Promise.all(
+  // Saved now, not at the end: the session may not live to the end.
+  const save = (finding: Finding, index: number) =>
+    saveFinding(finding, opts.question, opts.memory, researchAuthor(runId, index, opts.sessionId)).catch((e: unknown) =>
+      opts.onMemoryError(`Couldn't save a finding to memory ("${finding.task}"): ${reason(e)}`),
+    );
+  const planned = Promise.all(
     tasks.map(async (task, index): Promise<Finding> => {
-      const author = researchAuthor(runId, index, opts.sessionId);
       try {
         if (reader) researched += 1;
         const text = reader
           ? await readTask(task, opts.question, reader, tally)
           : await run(workerPrompt(task, opts.question), true);
         const finding: Finding = { task, text };
-        // Saved now, not at the end: the session may not live to the end.
-        await saveFinding(finding, opts.question, opts.memory, author).catch((e: unknown) =>
-          opts.onMemoryError(`Couldn't save a finding to memory ("${task}"): ${reason(e)}`),
-        );
+        await save(finding, index);
         return finding;
       } catch (e) {
         if (opts.signal.aborted) throw e;
         return { task, text: reason(e), failed: true };
       } finally {
         done += 1;
-        opts.onProgress({ stage: "researching", worker: researcher, tasks, done });
+        progress();
       }
     }),
   );
+  // The last-30-days sources, beside the planned tasks (research/stage.ts).
+  const community = stage
+    ? (async (): Promise<Finding[]> => {
+        try {
+          const { findings } = await runCommunityStage({
+            stage,
+            question: opts.question,
+            plannedTopic: plan?.topic ?? null,
+            reader,
+            signal: opts.signal,
+            onNotice: opts.onSourceNotice,
+          });
+          await Promise.all(findings.map((finding, i) => (finding.failed ? undefined : save(finding, tasks.length + i))));
+          return findings;
+        } catch (e) {
+          if (opts.signal.aborted) throw e;
+          return [{ task: stageLabel(stage.settings), text: reason(e), failed: true }];
+        } finally {
+          done += 1;
+          progress();
+        }
+      })()
+    : Promise.resolve([] as Finding[]);
+  const findings = (await Promise.all([planned, community])).flat();
   if (findings.every((f) => f.failed)) {
     throw new Error(`Research failed: ${findings[0]!.text}`);
   }

@@ -44,6 +44,7 @@ export type SettingsSectionId =
   | "keybindings"
   | "phones"
   | "chat"
+  | "research"
   | "voice"
   | "providers"
   | "skills"
@@ -148,6 +149,18 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     // How the phone's own transcript and composer behave; format on save is
     // in PHONE_HIDDEN_SETTINGS.
     phone: true,
+  },
+  {
+    id: "research",
+    group: "agents",
+    label: "Research",
+    description:
+      "What Chat's Research mode plans with, which recent community sources it searches, and how far back.",
+    keywords:
+      "research web search reddit hacker news youtube polymarket github sources model days window depth last 30 days",
+    // Kept in the desktop's own storage (research/researchSettings.ts) and
+    // read by the desktop Chat window's research; a phone's copy would steer nothing.
+    phone: false,
   },
   {
     id: "voice",
@@ -622,6 +635,18 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     label: "Use Incord tools",
     keywords: "chat incord agent tools coming soon",
   },
+  { id: "research-model-claude", section: "research", label: "Claude research model", keywords: "research model haiku automatic" },
+  { id: "research-model-codex", section: "research", label: "Codex research model", keywords: "research model mini automatic" },
+  { id: "research-model-antigravity", section: "research", label: "agy research model", keywords: "research model gemini flash automatic" },
+  { id: "research-source-web", section: "research", label: "Web", keywords: "research source search engine" },
+  { id: "research-source-reddit", section: "research", label: "Reddit", keywords: "research source threads comments" },
+  { id: "research-source-hackernews", section: "research", label: "Hacker News", keywords: "research source hn stories" },
+  { id: "research-source-youtube", section: "research", label: "YouTube", keywords: "research source videos captions transcripts" },
+  { id: "research-source-polymarket", section: "research", label: "Polymarket", keywords: "research source prediction markets odds" },
+  { id: "research-source-github", section: "research", label: "GitHub", keywords: "research source issues pull requests" },
+  { id: "research-web-search", section: "research", label: "Research web search", keywords: "perplexity exa google brave tavily serpapi jina api key provider paid quota limit" },
+  { id: "research-window", section: "research", label: "Research time window", keywords: "days last 30 7 14 90 recent" },
+  { id: "research-depth", section: "research", label: "Research depth", keywords: "quick default deep" },
   {
     id: "follow-up",
     section: "chat",

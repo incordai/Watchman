@@ -1,0 +1,197 @@
+import { useCallback, useEffect, useState } from "react";
+import type { ResearchSettings } from "../../chat/model/research/researchSettings";
+import { PROVIDER_LIMITS, usageOf, usedInPeriod } from "../../chat/model/research/webLimits";
+import {
+  removeWebProviderKey,
+  saveWebProviderKey,
+  WEB_PROVIDER_IDS,
+  WEB_PROVIDERS,
+  webProviderKeysStatus,
+  type WebProviderId,
+} from "../../chat/model/research/webProviders";
+import { clearError, reasonText, reportError } from "../../notifications/model/errorNotices";
+import { INPUT, PRIMARY_BUTTON, SECONDARY_BUTTON, DANGER_BUTTON } from "../../team/ui/parts";
+import { Group, Row, Select, Toggle } from "./settingsControls";
+
+/*
+ * Settings › Research › Web search: who runs Research's web searches. The
+ * built-in choice is this machine's web reader; the others are paid APIs used
+ * with the user's own key (chat/model/research/webProviders.ts), each shown
+ * with its limits in plain words (webLimits.ts) and today's or this month's
+ * usage, and with the switch that lets it go past the free quota. Keys are
+ * saved to the OS credential store through provider_keys.rs and never read
+ * back: only whether each is set. Rendered by ResearchSettings.tsx.
+ */
+
+const ERROR_KEY = "research:web-search-keys";
+const PERIOD: Record<"day" | "month" | "once", string> = { day: "today", month: "this month", once: "so far" };
+
+/** "Window note" for the time-window row: what the chosen provider can't cover. */
+export function webWindowNote(settings: ResearchSettings): string | null {
+  if (settings.webSearch === "builtin") return null;
+  const limits = PROVIDER_LIMITS[settings.webSearch];
+  const name = WEB_PROVIDERS[settings.webSearch].name;
+  if (!limits.filtersByDate) return `${name} can't search by date: its results are filtered to the window afterwards.`;
+  if (limits.maxDays !== null && limits.maxDays < settings.windowDays) {
+    return `${name} searches back ${limits.maxDays} days at most, so its part covers ${limits.maxDays} of the ${settings.windowDays} days.`;
+  }
+  return null;
+}
+
+function KeyRows({ provider }: { provider: WebProviderId }) {
+  const [status, setStatus] = useState<{ name: string; set: boolean }[] | null>(null);
+  const [editing, setEditing] = useState<{ name: string; value: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const fields = WEB_PROVIDERS[provider].fields;
+
+  const load = useCallback(async () => {
+    try {
+      setStatus(await webProviderKeysStatus(provider));
+      clearError(ERROR_KEY);
+    } catch (reason) {
+      reportError(ERROR_KEY, `Couldn't read ${WEB_PROVIDERS[provider].name}'s saved key`, reasonText(reason));
+    }
+  }, [provider]);
+
+  useEffect(() => {
+    setEditing(null);
+    void load();
+  }, [load]);
+
+  const save = async () => {
+    if (!editing?.value.trim()) return;
+    setBusy(true);
+    try {
+      await saveWebProviderKey(provider, editing.name, editing.value);
+      setEditing(null);
+      await load();
+    } catch (reason) {
+      reportError(ERROR_KEY, `Couldn't save ${WEB_PROVIDERS[provider].name}'s key`, reasonText(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async (name: string) => {
+    try {
+      await removeWebProviderKey(provider, name);
+      await load();
+    } catch (reason) {
+      reportError(ERROR_KEY, `Couldn't remove ${WEB_PROVIDERS[provider].name}'s key`, reasonText(reason));
+    }
+  };
+
+  return (
+    <>
+      {fields.map((field) => {
+        const set = status?.find((s) => s.name === field.name)?.set ?? false;
+        const open = editing?.name === field.name;
+        return (
+          <Row
+            key={field.name}
+            label={field.label}
+            description={status === null ? "Reading…" : set ? "Saved in your system's credential store" : "Not set"}
+          >
+            {open ? (
+              <form
+                className="flex items-center gap-2"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void save();
+                }}
+              >
+                <input
+                  autoFocus
+                  type="password"
+                  autoComplete="off"
+                  spellCheck={false}
+                  aria-label={`${WEB_PROVIDERS[provider].name} ${field.label}`}
+                  value={editing.value}
+                  onChange={(event) => setEditing({ ...editing, value: event.target.value })}
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape") setEditing(null);
+                  }}
+                  placeholder="Paste it here"
+                  className={`${INPUT} w-56`}
+                />
+                <button type="submit" className={PRIMARY_BUTTON} disabled={busy || !editing.value.trim()}>
+                  {busy ? "Saving…" : "Save"}
+                </button>
+                <button type="button" className={SECONDARY_BUTTON} onClick={() => setEditing(null)}>
+                  Cancel
+                </button>
+              </form>
+            ) : (
+              <>
+                <button type="button" className={SECONDARY_BUTTON} onClick={() => setEditing({ name: field.name, value: "" })}>
+                  {set ? "Replace" : "Add"}
+                </button>
+                {set ? (
+                  <button type="button" className={DANGER_BUTTON} onClick={() => void remove(field.name)}>
+                    Remove
+                  </button>
+                ) : null}
+              </>
+            )}
+          </Row>
+        );
+      })}
+    </>
+  );
+}
+
+export function ResearchWebSearch({
+  settings,
+  save,
+}: {
+  settings: ResearchSettings;
+  save: (next: ResearchSettings) => void;
+}) {
+  const choice = settings.webSearch;
+  const provider = choice === "builtin" ? null : WEB_PROVIDERS[choice];
+  const limits = choice === "builtin" ? null : PROVIDER_LIMITS[choice];
+  const used = choice !== "builtin" && limits ? usedInPeriod(usageOf(choice, Date.now()), limits.free.per) : 0;
+  return (
+    <Group
+      title="Web search"
+      description="Who runs Research's web searches. Built-in uses this machine's web reader at no cost; a provider uses your own key, kept in your system's credential store and sent only to that provider."
+    >
+      <Row
+        id="research-web-search"
+        label="Search with"
+        description={provider ? `${provider.name}: ${limits!.words}${provider.note ? ` ${provider.note}` : ""}` : "This machine's web reader (free)."}
+      >
+        <Select
+          label="Web search provider"
+          value={choice}
+          options={[
+            { value: "builtin", label: "Built-in" },
+            ...WEB_PROVIDER_IDS.map((id) => ({ value: id, label: WEB_PROVIDERS[id].name })),
+          ]}
+          onChange={(value) => save({ ...settings, webSearch: value as ResearchSettings["webSearch"] })}
+        />
+      </Row>
+      {provider && choice !== "builtin" ? (
+        <>
+          <KeyRows provider={choice} />
+          {limits ? (
+            <Row
+              label="Allow paid use beyond the free quota"
+              description={
+                limits.free.searches === 0
+                  ? `${provider.name} has no free searches: Research searches it only with this on.`
+                  : `Used ${PERIOD[limits.free.per]}: ${used} of ${limits.free.searches} free. Off, Research stops searching ${provider.name} when the free searches are used.`
+              }
+            >
+              <Toggle
+                label="Allow paid use beyond the free quota"
+                on={settings.allowPaid[choice] === true}
+                onChange={(on) => save({ ...settings, allowPaid: { ...settings.allowPaid, [choice]: on } })}
+              />
+            </Row>
+          ) : null}
+        </>
+      ) : null}
+    </Group>
+  );
+}

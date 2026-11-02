@@ -1,0 +1,25 @@
+{
+  "kind": "customsearch#search",
+  "searchInformation": { "searchTime": 0.31, "formattedSearchTime": "0.31", "totalResults": "2", "formattedTotalResults": "2" },
+  "items": [
+    {
+      "kind": "customsearch#result",
+      "title": "Tauri 2.9 release notes",
+      "htmlTitle": "<b>Tauri</b> 2.9 release notes",
+      "link": "https://v2.tauri.app/release/",
+      "displayLink": "v2.tauri.app",
+      "snippet": "Oct 30, 2026 ... The updater now resumes interrupted downloads.",
+      "htmlSnippet": "Oct 30, 2026 ... The updater now resumes interrupted downloads.",
+      "formattedUrl": "https://v2.tauri.app/release/",
+      "pagemap": { "metatags": [{ "og:title": "Tauri 2.9", "article:published_time": "2026-10-30T09:00:00+00:00" }] }
+    },
+    {
+      "kind": "customsearch#result",
+      "title": "Building with Tauri",
+      "link": "https://example.org/building-with-tauri",
+      "displayLink": "example.org",
+      "snippet": "A guide to plugins and commands.",
+      "formattedUrl": "https://example.org/building-with-tauri"
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "search_metadata": { "id": "6560f2f9", "status": "Success" },
+  "search_parameters": { "engine": "google", "q": "tauri", "tbs": "qdr:m" },
+  "organic_results": [
+    {
+      "position": 1,
+      "title": "Tauri 2.9 is out",
+      "link": "https://example.dev/tauri-2-9",
+      "redirect_link": "https://www.google.com/url?q=https://example.dev/tauri-2-9",
+      "displayed_link": "example.dev › tauri-2-9",
+      "date": "3 days ago",
+      "snippet": "What changed in the updater and the bundler.",
+      "source": "example.dev"
+    },
+    {
+      "position": 2,
+      "title": "Tauri on Linux, a year in",
+      "link": "https://example.dev/tauri-linux",
+      "date": "Aug 1, 2026",
+      "snippet": "Notes from a year of shipping on Linux.",
+      "source": "example.dev"
+    }
+  ]
+}

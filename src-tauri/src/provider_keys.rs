@@ -17,6 +17,10 @@
 //! account's own name and reaches only that account's Claude (see
 //! `account_key`). Codex API-key accounts keep their key in Codex's own
 //! profile, so nothing is stored here for them.
+//!
+//! Chat Research's paid web search keeps its keys here too, under
+//! `search-<provider>` (Settings › Research › Web search). No CLI reads them:
+//! `web_search_api.rs` reads one (`saved_key`) to make the request itself.
 
 use std::process::Command;
 use std::sync::{LazyLock, Mutex};
@@ -91,6 +95,19 @@ fn key_names(provider: &str) -> Result<Vec<String>, String> {
         // What `apply_fx_env` / `apply_grok_env` already forward from the shell.
         "fx" => vec!["AI_GATEWAY_API_KEY".to_string()],
         "grok" => vec!["XAI_API_KEY".to_string()],
+        // Chat Research's paid web search (`web_search_api.rs`): read there
+        // for the request only; `apply` never runs for these, as no CLI is named so.
+        other if other.starts_with("search-") => {
+            let provider = other
+                .strip_prefix("search-")
+                .and_then(|id| crate::web_search_api::Provider::parse(id).ok())
+                .ok_or_else(|| format!("{other} does not take API keys here."))?;
+            let mut names = vec![provider.key_name().to_string()];
+            if provider == crate::web_search_api::Provider::Google {
+                names.push(crate::web_search_api::GOOGLE_ENGINE_ID.to_string());
+            }
+            names
+        }
         other => return Err(format!("{other} does not take API keys here.")),
     };
     Ok(names)
@@ -161,6 +178,13 @@ fn allowed(provider: &str, name: &str) -> Result<(), String> {
     } else {
         Err(format!("{provider} does not read {name}."))
     }
+}
+
+/// A key saved for `provider` under `name`, for Rust code that makes the call
+/// itself (`web_search_api.rs`); refused for a name the provider doesn't read.
+pub(crate) fn saved_key(provider: &str, name: &str) -> Result<Option<String>, String> {
+    allowed(provider, name)?;
+    stored(provider, name)
 }
 
 fn stored(provider: &str, name: &str) -> Result<Option<String>, String> {
@@ -327,6 +351,17 @@ mod tests {
         assert!(key_names("claude").is_err());
         assert!(key_names("codex").is_err());
         assert_eq!(key_names("grok").unwrap(), ["XAI_API_KEY"]);
+    }
+
+    #[test]
+    fn web_search_providers_keep_their_keys_here_too() {
+        assert_eq!(key_names("search-exa").unwrap(), ["EXA_API_KEY"]);
+        assert_eq!(
+            key_names("search-google").unwrap(),
+            ["GOOGLE_SEARCH_API_KEY", "GOOGLE_SEARCH_ENGINE_ID"]
+        );
+        assert!(key_names("search-nope").is_err());
+        assert!(allowed("search-brave", "XAI_API_KEY").is_err());
     }
 
     /// Against the real OS store: save, hand to a child, read back, remove.

@@ -1,0 +1,26 @@
+{
+  "requestId": "req_example123",
+  "results": [
+    {
+      "id": "doc_example456",
+      "title": "Shipping a Tauri app to three platforms",
+      "url": "https://example.com/tauri-three-platforms",
+      "publishedDate": "2026-10-20T00:00:00.000Z",
+      "author": "Jane Doe",
+      "image": "https://example.com/image.jpg",
+      "favicon": "https://example.com/favicon.ico",
+      "highlights": ["Tauri's bundler signed the Windows build in one step."],
+      "highlightScores": [0.42]
+    },
+    {
+      "id": "doc_example789",
+      "title": "Untitled",
+      "url": "ftp://example.com/not-the-web",
+      "publishedDate": "2026-10-21",
+      "author": null,
+      "highlights": []
+    }
+  ],
+  "costDollars": { "total": 0.007 },
+  "searchTime": 812.4
+}

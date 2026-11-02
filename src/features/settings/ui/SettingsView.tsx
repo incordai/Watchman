@@ -283,6 +283,7 @@ import { PluginLibrary } from "../../plugins/ui/PluginLibrary";
 import { PluginSignIn } from "../../plugins/ui/PluginSignIn";
 import { McpSources } from "../../plugins/ui/McpSources";
 import { WorktreesPage } from "../../source-control/ui/WorktreesPage";
+import { ResearchSettingsPage } from "./ResearchSettings";
 import {
   removeWorktree,
   type RemoveWorktree,
@@ -495,6 +496,7 @@ export function SettingsView({
               ) : null}
               {section === "chat" ? <ChatPage /> : null}
               {section === "chat" ? <OrchestratorSetting /> : null}
+              {section === "research" ? <ResearchSettingsPage /> : null}
               {section === "voice" ? <VoicePage /> : null}
               {section === "profile" ? <ProfilePage /> : null}
               {section === "phones" ? <PhonesPage /> : null}

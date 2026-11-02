@@ -1,0 +1,241 @@
+{
+ "exhaustive": {
+  "nbHits": true,
+  "typo": true
+ },
+ "exhaustiveNbHits": true,
+ "exhaustiveTypo": true,
+ "hits": [
+  {
+   "_highlightResult": {
+    "author": {
+     "matchLevel": "none",
+     "matchedWords": [],
+     "value": "francislavoie"
+    },
+    "story_text": {
+     "fullyHighlighted": false,
+     "matchLevel": "full",
+     "matchedWords": [
+      "tauri"
+     ],
+     "value": "Hi HN!<p>I've been working on this for the past few weeks. I've been using GitKraken for a whole 10 years now, and I've always loved it, but lately I've found it to be a bottleneck, and I haven't seen it improve the features I really care about. So, as many others have done recently, I took a shot at using Opus 5.5 to help me build my dream Git GUI app.<p>I did take massive inspiration from GitKraken (the look and feel is a close match since it's what I feel comfortable with) but everything is built from scratch. I made lots of different UX choices that I think help streamline things.<p>Most importantly, performance was the key thing to get right at the start. I daily-drive Linux so  that was first. I went with <em>Tauri</em> to have a really fast Rust core, and after doing performance testing with WebKitGTK it wasn't good enough. So I'm using <em>Tauri</em>'s v3 alpha with CEF (Chromium) which made it easy to get a butter smooth 60fps for scrolling a huge list of commits (whereas I would barely get 10fps in my large repo with GitKraken, with tons of hitching). Everything feels so much faster.<p>The website is best viewed on desktop, I included a fully functional web-only version of the app (mocked git and gitlab) so you can try it out!<p>Some cost numbers: ~16 billion tokens, ~$5.4k at API rates, 5.2 full weekly quotas (spread over two 5x plans), ~$120 of subsidized plan cost."
+    },
+    "title": {
+     "fullyHighlighted": false,
+     "matchLevel": "full",
+     "matchedWords": [
+      "tauri"
+     ],
+     "value": "Show HN: GitVolt, open source fast Git GUI (<em>Tauri</em>/CEF)"
+    },
+    "url": {
+     "matchLevel": "none",
+     "matchedWords": [],
+     "value": "https://gitvolt.com/"
+    }
+   },
+   "_tags": [
+    "story",
+    "author_francislavoie",
+    "story_50097549",
+    "show_hn"
+   ],
+   "author": "francislavoie",
+   "children": [
+    50099269
+   ],
+   "created_at": "2026-10-15T00:25:59Z",
+   "created_at_i": 1792023959,
+   "num_comments": 0,
+   "objectID": "50097549",
+   "points": 4,
+   "story_id": 50097549,
+   "story_text": "Hi HN!<p>I&#x27;ve been working on this for the past few weeks. I&#x27;ve been using GitKraken for a whole 10 years now, and I&#x27;ve always loved it, but lately I&#x27;ve found it to be a bottleneck, and I haven&#x27;t seen it improve the features I really care about. So, as many others have done recently, I took a shot at using Opus 5.5 to help me build my dream Git GUI app.<p>I did take massive inspiration from GitKraken (the look and feel is a close match since it&#x27;s what I feel comfortable with) but everything is built from scratch. I made lots of different UX choices that I think help streamline things.<p>Most importantly, performance was the key thing to get right at the start. I daily-drive Linux so  that was first. I went with Tauri to have a really fast Rust core, and after doing performance testing with WebKitGTK it wasn&#x27;t good enough. So I&#x27;m using Tauri&#x27;s v3 alpha with CEF (Chromium) which made it easy to get a butter smooth 60fps for scrolling a huge list of commits (whereas I would barely get 10fps in my large repo with GitKraken, with tons of hitching). Everything feels so much faster.<p>The website is best viewed on desktop, I included a fully functional web-only version of the app (mocked git and gitlab) so you can try it out!<p>Some cost numbers: ~16 billion tokens, ~$5.4k at API rates, 5.2 full weekly quotas (spread over two 5x plans), ~$120 of subsidized plan cost.",
+   "title": "Show HN: GitVolt, open source fast Git GUI (Tauri/CEF)",
+   "updated_at": "2026-10-15T09:02:30Z",
+   "url": "https://gitvolt.com/"
+  },
+  {
+   "_highlightResult": {
+    "author": {
+     "matchLevel": "none",
+     "matchedWords": [],
+     "value": "boredpolymath"
+    },
+    "title": {
+     "fullyHighlighted": false,
+     "matchLevel": "full",
+     "matchedWords": [
+      "tauri"
+     ],
+     "value": "Show HN: TruthBeacon – Open-source Discord moderation app in <em>Tauri</em> and Rust"
+    },
+    "url": {
+     "matchLevel": "none",
+     "matchedWords": [],
+     "value": "https://github.com/boredpolymath/truth-beacon"
+    }
+   },
+   "_tags": [
+    "story",
+    "author_boredpolymath",
+    "story_50038332",
+    "show_hn"
+   ],
+   "author": "boredpolymath",
+   "created_at": "2026-10-10T23:57:01Z",
+   "created_at_i": 1791676621,
+   "num_comments": 0,
+   "objectID": "50038332",
+   "points": 4,
+   "story_id": 50038332,
+   "title": "Show HN: TruthBeacon – Open-source Discord moderation app in Tauri and Rust",
+   "updated_at": "2026-10-11T17:20:36Z",
+   "url": "https://github.com/boredpolymath/truth-beacon"
+  },
+  {
+   "_highlightResult": {
+    "author": {
+     "matchLevel": "none",
+     "matchedWords": [],
+     "value": "LebToki"
+    },
+    "title": {
+     "fullyHighlighted": false,
+     "matchLevel": "full",
+     "matchedWords": [
+      "tauri"
+     ],
+     "value": "2TI Desktop Suite – Rust/<em>Tauri</em> Native Apps (<30MB RAM) with Ollama Perfect Audio"
+    },
+    "url": {
+     "matchLevel": "none",
+     "matchedWords": [],
+     "value": "https://2tinteractive.com/apps/launcher/"
+    }
+   },
+   "_tags": [
+    "story",
+    "author_LebToki",
+    "story_50282531"
+   ],
+   "author": "LebToki",
+   "children": [
+    50282532,
+    50282596,
+    50282599
+   ],
+   "created_at": "2026-10-28T23:44:50Z",
+   "created_at_i": 1793231090,
+   "num_comments": 0,
+   "objectID": "50282531",
+   "points": 1,
+   "story_id": 50282531,
+   "title": "2TI Desktop Suite – Rust/Tauri Native Apps (<30MB RAM) with Ollama Perfect Audio",
+   "updated_at": "2026-10-28T23:55:27Z",
+   "url": "https://2tinteractive.com/apps/launcher/"
+  },
+  {
+   "_highlightResult": {
+    "author": {
+     "matchLevel": "none",
+     "matchedWords": [],
+     "value": "Learnmore_smart"
+    },
+    "title": {
+     "fullyHighlighted": false,
+     "matchLevel": "full",
+     "matchedWords": [
+      "tauri"
+     ],
+     "value": "Show HN: Supastack – Cross-Platform Turborepo for Next.js, Expo, and <em>Tauri</em>"
+    },
+    "url": {
+     "matchLevel": "none",
+     "matchedWords": [],
+     "value": "https://supastack.dev"
+    }
+   },
+   "_tags": [
+    "story",
+    "author_Learnmore_smart",
+    "story_50203360",
+    "show_hn"
+   ],
+   "author": "Learnmore_smart",
+   "children": [
+    50203399,
+    50208536
+   ],
+   "created_at": "2026-10-23T01:21:06Z",
+   "created_at_i": 1792718466,
+   "num_comments": 0,
+   "objectID": "50203360",
+   "points": 1,
+   "story_id": 50203360,
+   "title": "Show HN: Supastack – Cross-Platform Turborepo for Next.js, Expo, and Tauri",
+   "updated_at": "2026-10-23T16:10:40Z",
+   "url": "https://supastack.dev"
+  },
+  {
+   "_highlightResult": {
+    "author": {
+     "matchLevel": "none",
+     "matchedWords": [],
+     "value": "LebToki"
+    },
+    "title": {
+     "fullyHighlighted": false,
+     "matchLevel": "full",
+     "matchedWords": [
+      "tauri"
+     ],
+     "value": "2TI LMailer – Native Linux email and groupware (Rust, <em>Tauri</em> v2, local Ollama)"
+    },
+    "url": {
+     "matchLevel": "none",
+     "matchedWords": [],
+     "value": "https://2tinteractive.com/apps/lmailer/"
+    }
+   },
+   "_tags": [
+    "story",
+    "author_LebToki",
+    "story_50128673"
+   ],
+   "author": "LebToki",
+   "children": [
+    50128674
+   ],
+   "created_at": "2026-10-17T07:05:30Z",
+   "created_at_i": 1792220730,
+   "num_comments": 0,
+   "objectID": "50128673",
+   "points": 1,
+   "story_id": 50128673,
+   "title": "2TI LMailer – Native Linux email and groupware (Rust, Tauri v2, local Ollama)",
+   "updated_at": "2026-10-17T07:07:51Z",
+   "url": "https://2tinteractive.com/apps/lmailer/"
+  }
+ ],
+ "hitsPerPage": 5,
+ "nbHits": 62,
+ "nbPages": 13,
+ "page": 0,
+ "params": "query=tauri&tags=story&numericFilters=created_at_i%3E1791042142&hitsPerPage=5&advancedSyntax=true&analyticsTags=backend",
+ "processingTimeMS": 5,
+ "processingTimingsMS": {
+  "_request": {
+   "roundTrip": 14
+  },
+  "fetch": {
+   "query": 2,
+   "scanning": 1,
+   "total": 4
+  },
+  "total": 5
+ },
+ "query": "tauri",
+ "serverTimeMS": 5
+}
