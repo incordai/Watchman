@@ -28,6 +28,13 @@ pub struct Note {
     pub source_session_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_cwd: Option<String>,
+    /// The Chat window's group whose memory keeps the note (a workspace id,
+    /// `chat/model/chatStore.ts`), when it is kept in a chat group rather than
+    /// in its project's memory. None for every note saved before places
+    /// existed: those stay in their project (`source_cwd`), else Personal
+    /// (read by `notes/notePlace.ts` notePlace).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_group: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -44,6 +51,10 @@ pub struct NoteUpsert {
     pub source_session_id: Option<String>,
     #[serde(default)]
     pub source_cwd: Option<String>,
+    /// The note's chat group: omitted keeps the saved one, empty clears it
+    /// (the note is kept in its project's memory again), an id sets it.
+    #[serde(default)]
+    pub chat_group: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -63,6 +74,7 @@ pub fn ensure_notes_table(conn: &Connection) -> rusqlite::Result<()> {
            tags_json TEXT NOT NULL DEFAULT '[]',
            source_session_id TEXT,
            source_cwd TEXT,
+           chat_group TEXT,
            created_at INTEGER NOT NULL,
            updated_at INTEGER NOT NULL
          );
@@ -79,6 +91,14 @@ pub fn ensure_notes_table(conn: &Connection) -> rusqlite::Result<()> {
             "ALTER TABLE notes ADD COLUMN tags_json TEXT NOT NULL DEFAULT '[]'",
             [],
         )?;
+    }
+    let chat_group_present: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM pragma_table_info('notes') WHERE name = 'chat_group'",
+        [],
+        |row| row.get(0),
+    )?;
+    if chat_group_present == 0 {
+        conn.execute("ALTER TABLE notes ADD COLUMN chat_group TEXT", [])?;
     }
     Ok(())
 }
@@ -109,6 +129,11 @@ pub(crate) fn check_upsert(note: &NoteUpsert) -> Result<(), String> {
     if let Some(session_id) = note.source_session_id.as_deref() {
         if !session_id.is_empty() {
             validate_id(session_id, "session")?;
+        }
+    }
+    if let Some(group) = note.chat_group.as_deref() {
+        if !group.is_empty() {
+            validate_id(group, "chat group")?;
         }
     }
     if note.body.len() > BODY_MAX {
@@ -283,7 +308,7 @@ pub(crate) fn remove_note_assets(app: &AppHandle, note_id: &str) -> Result<(), S
 pub(crate) fn list_notes(conn: &Connection) -> rusqlite::Result<Vec<Note>> {
     let mut stmt = conn.prepare(
         "SELECT id, slug, title, body, source_session_id, source_cwd, tags_json,
-                created_at, updated_at
+                created_at, updated_at, chat_group
          FROM notes
          ORDER BY updated_at DESC, id ASC",
     )?;
@@ -294,7 +319,7 @@ pub(crate) fn list_notes(conn: &Connection) -> rusqlite::Result<Vec<Note>> {
 pub(crate) fn get_note(conn: &Connection, id: &str) -> rusqlite::Result<Option<Note>> {
     conn.query_row(
         "SELECT id, slug, title, body, source_session_id, source_cwd, tags_json,
-                created_at, updated_at
+                created_at, updated_at, chat_group
          FROM notes
          WHERE id = ?1",
         params![id],
@@ -323,7 +348,12 @@ pub(crate) fn upsert_note(conn: &Connection, note: &NoteUpsert) -> rusqlite::Res
 
     if let Some(existing) = get_note(conn, &note.id)? {
         let project_cwd = source_cwd.map(str::to_string).or(existing.source_cwd);
-        // Project changes keep the note in its current position in the list.
+        let chat_group = match note.chat_group.as_deref().map(str::trim) {
+            None => existing.chat_group,
+            Some("") => None,
+            Some(group) => Some(group.to_string()),
+        };
+        // Project and place changes keep the note in its current position in the list.
         let updated_at =
             if title == existing.title && body == existing.body && tags == existing.tags {
                 existing.updated_at
@@ -333,9 +363,17 @@ pub(crate) fn upsert_note(conn: &Connection, note: &NoteUpsert) -> rusqlite::Res
         conn.execute(
             "UPDATE notes
              SET title = ?1, body = ?2, tags_json = ?3, updated_at = ?4,
-                 source_cwd = ?6
+                 source_cwd = ?6, chat_group = ?7
              WHERE id = ?5",
-            params![title, body, tags_json, updated_at, note.id, project_cwd],
+            params![
+                title,
+                body,
+                tags_json,
+                updated_at,
+                note.id,
+                project_cwd,
+                chat_group
+            ],
         )?;
         Ok(Note {
             id: note.id.clone(),
@@ -345,16 +383,22 @@ pub(crate) fn upsert_note(conn: &Connection, note: &NoteUpsert) -> rusqlite::Res
             tags,
             source_session_id: existing.source_session_id,
             source_cwd: project_cwd,
+            chat_group,
             created_at: existing.created_at,
             updated_at,
         })
     } else {
         let slug = unique_slug(conn, &title)?;
+        let chat_group = note
+            .chat_group
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
         conn.execute(
             "INSERT INTO notes (
                id, slug, title, body, source_session_id, source_cwd, tags_json,
-               created_at, updated_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+               created_at, updated_at, chat_group
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 note.id,
                 slug,
@@ -364,7 +408,8 @@ pub(crate) fn upsert_note(conn: &Connection, note: &NoteUpsert) -> rusqlite::Res
                 source_cwd,
                 tags_json,
                 now,
-                now
+                now,
+                chat_group
             ],
         )?;
         Ok(Note {
@@ -375,6 +420,7 @@ pub(crate) fn upsert_note(conn: &Connection, note: &NoteUpsert) -> rusqlite::Res
             tags,
             source_session_id: source_session_id.map(str::to_string),
             source_cwd: source_cwd.map(str::to_string),
+            chat_group: chat_group.map(str::to_string),
             created_at: now,
             updated_at: now,
         })
@@ -397,6 +443,7 @@ fn read_note(row: &rusqlite::Row<'_>) -> rusqlite::Result<Note> {
         tags,
         source_session_id: row.get(4)?,
         source_cwd: row.get(5)?,
+        chat_group: row.get(9)?,
         created_at: row.get(7)?,
         updated_at: row.get(8)?,
     })
@@ -496,6 +543,7 @@ mod tests {
                 tags: Vec::new(),
                 source_session_id: None,
                 source_cwd: None,
+                chat_group: None,
             },
         )
         .unwrap()
@@ -581,6 +629,7 @@ mod tests {
                 tags: vec!["Ideas".into(), "project docs".into(), "ideas".into()],
                 source_session_id: Some("sess-1".into()),
                 source_cwd: Some("/tmp/a".into()),
+                chat_group: None,
             },
         )
         .unwrap();
@@ -618,6 +667,7 @@ mod tests {
             tags: vec!["ideas".into()],
             source_session_id: Some("original-session".into()),
             source_cwd: Some("/work/Edefyn".into()),
+            chat_group: None,
         };
         let original = upsert_note(&conn, &input).unwrap();
         std::thread::sleep(std::time::Duration::from_millis(5));
@@ -630,6 +680,7 @@ mod tests {
                 tags: vec![],
                 source_session_id: None,
                 source_cwd: None,
+                chat_group: None,
             },
         )
         .unwrap();
@@ -654,6 +705,87 @@ mod tests {
         let edited = upsert_note(&conn, &input).unwrap();
         assert!(edited.updated_at > original.updated_at);
         assert_eq!(list_notes(&conn).unwrap()[0].id, "older");
+    }
+
+    #[test]
+    fn chat_group_round_trips_and_a_place_change_keeps_note_order() {
+        let store = SessionStore::open_in_memory().unwrap();
+        let conn = store.lock_conn().unwrap();
+        let mut input = NoteUpsert {
+            id: "office-note".into(),
+            title: "Standup".into(),
+            body: "Ask about the release.".into(),
+            tags: vec![],
+            source_session_id: None,
+            source_cwd: None,
+            chat_group: Some("ws-office".into()),
+        };
+        let made = upsert_note(&conn, &input).unwrap();
+        assert_eq!(made.chat_group.as_deref(), Some("ws-office"));
+        assert_eq!(
+            get_note(&conn, "office-note").unwrap().unwrap().chat_group.as_deref(),
+            Some("ws-office")
+        );
+
+        // Omitted keeps the saved group, and only the text changing moves the note up.
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        input.chat_group = None;
+        input.source_cwd = Some("/work/Edefyn".into());
+        let kept = upsert_note(&conn, &input).unwrap();
+        assert_eq!(kept.chat_group.as_deref(), Some("ws-office"));
+        assert_eq!(kept.updated_at, made.updated_at);
+
+        // Empty clears it: the note is kept in its project again.
+        input.chat_group = Some(String::new());
+        let cleared = upsert_note(&conn, &input).unwrap();
+        assert_eq!(cleared.chat_group, None);
+        assert_eq!(list_notes(&conn).unwrap()[0].chat_group, None);
+        assert_eq!(cleared.updated_at, made.updated_at);
+
+        // As the window sends it: camelCase, and an old note's JSON has no group at all.
+        let sent: NoteUpsert = serde_json::from_str(
+            r#"{"id":"office-note","title":"Standup","body":"Ask about the release.","chatGroup":"ws-family"}"#,
+        )
+        .unwrap();
+        let moved = upsert_note(&conn, &sent).unwrap();
+        let json = serde_json::to_value(&moved).unwrap();
+        assert_eq!(json["chatGroup"], "ws-family");
+        let old: Note = serde_json::from_str(
+            r#"{"id":"n","slug":"n","title":"t","body":"","tags":[],"createdAt":1,"updatedAt":1}"#,
+        )
+        .unwrap();
+        assert_eq!(old.chat_group, None);
+        assert!(serde_json::to_value(&old).unwrap().get("chatGroup").is_none());
+        assert!(check_upsert(&NoteUpsert {
+            chat_group: Some("../bad".into()),
+            ..sent
+        })
+        .is_err());
+    }
+
+    #[test]
+    fn ensure_table_adds_chat_group_to_an_existing_notes_database() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE notes (
+               id TEXT PRIMARY KEY,
+               slug TEXT NOT NULL UNIQUE,
+               title TEXT NOT NULL,
+               body TEXT NOT NULL DEFAULT '',
+               tags_json TEXT NOT NULL DEFAULT '[]',
+               source_session_id TEXT,
+               source_cwd TEXT,
+               created_at INTEGER NOT NULL,
+               updated_at INTEGER NOT NULL
+             );
+             INSERT INTO notes (id, slug, title, created_at, updated_at)
+               VALUES ('old', 'old', 'Old', 1, 1);",
+        )
+        .unwrap();
+
+        ensure_notes_table(&conn).unwrap();
+
+        assert_eq!(get_note(&conn, "old").unwrap().unwrap().chat_group, None);
     }
 
     #[test]

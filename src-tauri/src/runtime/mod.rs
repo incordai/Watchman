@@ -494,6 +494,7 @@ mod tests {
                     tags: vec!["web".into()],
                     source_session_id: None,
                     source_cwd: None,
+                    chat_group: None,
                 },
             )
             .unwrap();

@@ -91,6 +91,7 @@ function NoteEditor({
           onChange={save.change}
           onCommitTitle={save.commitTitle}
           onMove={save.moveToProject}
+          onMoveToGroup={save.moveToGroup}
           onAddToChat={onAddToChat}
           onDictateStart={() => setMode("source")}
           onDictateText={onDictateText}

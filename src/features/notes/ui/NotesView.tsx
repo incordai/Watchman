@@ -4,6 +4,7 @@ import { OverlayNav } from "../../../app/shell/TitleBar";
 import { WindowControls } from "../../../app/shell/WindowControls";
 import { usePhoneSplit } from "../../../app/mobile/phoneSplit";
 import { requestAddNoteToChat, type Note } from "../notes";
+import { loadChatState } from "../../chat/model/chatStore";
 import { IS_MAC } from "../../../platform/tauri/platform";
 import type { RecentProject } from "../../projects/model/recents";
 import { filterNotes } from "./notesListModel";
@@ -15,6 +16,8 @@ type Props = {
   besideRail?: boolean;
   compactRail?: boolean;
   cwd?: string;
+  /** Notes was opened from the Chat tab (App.tsx, `usePageNavigation` notesFromChat), not over a project. */
+  fromChat?: boolean;
   recents: RecentProject[];
   onClose: () => void;
   onToggleSidebar?: () => void;
@@ -30,6 +33,7 @@ export function NotesView({
   besideRail = false,
   compactRail = false,
   cwd,
+  fromChat = false,
   recents,
   onClose,
   onToggleSidebar,
@@ -49,8 +53,10 @@ export function NotesView({
     notes.find((note) => note.id === selectedId) ??
     null;
 
+  // A note is kept where it is made: from the Chat tab, in its open group;
+  // otherwise in the open project (`notePlace.ts`).
   const onCreate = () =>
-    void notesState.create(cwd, () => {
+    void notesState.create(fromChat ? { chatGroup: loadChatState().activeWorkspaceId } : { cwd }, () => {
       split.showDetail();
       setQuery("");
     });

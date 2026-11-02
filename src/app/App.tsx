@@ -2877,6 +2877,7 @@ function Workspace({
     onRepairChecks,
     onOpenNotes,
     onLeaveNotes,
+    notesFromChat,
     onOpenAutomations,
     onLeaveAutomations,
     onOpenMemory,
@@ -3711,6 +3712,7 @@ function Workspace({
                   besideRail={!phone && (projectRailOpen || compactProjectRail)}
                   compactRail={compactRailActive}
                   cwd={projectCwd}
+                  fromChat={notesFromChat}
                   recents={recents}
                   onClose={onLeaveNotes}
                   onToggleSidebar={onToggleSidebar}
