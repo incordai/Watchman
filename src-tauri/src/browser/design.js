@@ -12,9 +12,15 @@
   // A browser tab has Watchman's own bar (BrowserTabView.tsx) and turns this
   // to false (browser.rs `design_script`); the browser window keeps this bar.
   var SHOW_BAR = true;
-  // Starts picking; set once the page is mounted. A tab's Pick element button
-  // calls it through `__watchmanDesign.pick()` (tabs.rs `go_script`).
-  var startPick = null;
+  // The element picker's controls, set once the page is mounted: `pick`
+  // (toggle picking, reopening a minimised picker first), `show`, `minimise`
+  // and `state`. A tab's bar reaches them through `__watchmanDesign`
+  // (tabs.rs `go_script`); Rust polls `picker()` for the state
+  // (browser.rs `ensure_poller`) and puts a minimised picker back after each
+  // page load. Minimised, the picker is a restore button in the page's corner
+  // (the window) or the picker icon in the tab's own bar (BrowserTabView.tsx):
+  // never gone with no way back.
+  var picker = null;
 
   var MAX = {
     text: 400,
@@ -327,10 +333,21 @@
         pending = null;
         return json;
       },
-      // Only shows the picking overlay: a pick still needs a trusted click,
-      // so page code calling this gains nothing.
+      // Only show or hide the picker and its overlay: a pick still needs a
+      // trusted click, so page code calling these gains nothing.
       pick: function () {
-        if (startPick) startPick();
+        if (picker) picker.pick();
+      },
+      showPicker: function () {
+        if (picker) picker.show();
+      },
+      minimisePicker: function () {
+        if (picker) picker.minimise();
+      },
+      // "open" or "minimised", then " picking" while picking; null before the
+      // page is mounted. A string, as take() returns.
+      picker: function () {
+        return picker ? picker.state() : null;
       },
       // The agent's browser commands (agent.rs). Each returns a string, as
       // take() does. Page code calling them can only read or click itself.
@@ -364,6 +381,9 @@
         "button.on{background:#3b82f6;color:#fff}" +
         "input{all:unset;width:260px;padding:5px 8px;border-radius:6px;background:rgba(255,255,255,.08);color:#f4f4f5}" +
         ".status{padding:0 6px;color:#a1a1aa;white-space:nowrap}" +
+        ".restore{position:fixed;right:12px;bottom:12px;z-index:2147483647;width:28px;height:28px;padding:0;" +
+        "display:flex;align-items:center;justify-content:center;border-radius:14px;background:rgba(24,24,27,.92);" +
+        "box-shadow:0 4px 18px rgba(0,0,0,.35);font:14px/1 system-ui,-apple-system,Segoe UI,sans-serif}" +
         ".hidden{display:none}" +
         ".overlay{position:fixed;inset:0;z-index:2147483646;cursor:crosshair}" +
         ".box{position:fixed;pointer-events:none;z-index:2147483646;border:2px solid #3b82f6;" +
@@ -399,19 +419,24 @@
     var pick = button("Pick element", "Click an element to send it to Watchman's chat (Esc cancels)", function () {
       picking ? stop() : start();
     });
-    var hide = button("–", "Hide the bar (reload the page to bring it back)", function () {
-      host.remove();
-      stop();
-    });
-    bar.append(
-      button("←", "Back", function () { history.back(); }),
-      button("→", "Forward", function () { history.forward(); }),
-      button("⟳", "Reload", function () { location.reload(); }),
-      address,
-      pick,
-      status,
-      hide,
+    var hide = button(
+      "–",
+      SHOW_BAR ? "Minimise the bar (the ◎ button brings it back)" : "Minimise the picker (its icon in the browser bar brings it back)",
+      function () { minimise(); },
     );
+    // A tab has Watchman's own address bar, so its picker is only the picker.
+    if (SHOW_BAR) {
+      bar.append(
+        button("←", "Back", function () { history.back(); }),
+        button("→", "Forward", function () { history.forward(); }),
+        button("⟳", "Reload", function () { location.reload(); }),
+        address,
+      );
+    }
+    bar.append(pick, status, hide);
+    // The window's way back from a minimised bar; a tab's is in its own bar.
+    var restore = button("◎", "Show the bar and the element picker", function () { show(); });
+    restore.className = "restore hidden";
 
     var overlay = doc.createElement("div");
     overlay.className = "overlay hidden";
@@ -419,10 +444,23 @@
     box.className = "box hidden";
     var label = doc.createElement("div");
     label.className = "label hidden";
-    root.append(overlay, box, label);
-    if (SHOW_BAR) root.append(bar);
+    root.append(overlay, box, label, bar, restore);
 
     var picking = false;
+    var minimised = false;
+
+    function minimise() {
+      stop();
+      minimised = true;
+      bar.classList.add("hidden");
+      restore.classList.toggle("hidden", !SHOW_BAR);
+    }
+
+    function show() {
+      minimised = false;
+      bar.classList.remove("hidden");
+      restore.classList.add("hidden");
+    }
     var hovered = null;
     var statusTimer = 0;
 
@@ -504,9 +542,20 @@
       outline(null);
     }
 
-    startPick = function () {
-      if (!picking) start();
+    picker = {
+      pick: function () {
+        if (picking) return stop();
+        show();
+        start();
+      },
+      show: show,
+      minimise: minimise,
+      state: function () {
+        return (minimised ? "minimised" : "open") + (picking ? " picking" : "");
+      },
     };
+    // The tests reach the closed shadow root through this; a page never can.
+    if (test) test.root = root;
     doc.documentElement.appendChild(host);
     window.addEventListener("popstate", function () { address.value = location.href; });
     window.addEventListener("hashchange", function () { address.value = location.href; });

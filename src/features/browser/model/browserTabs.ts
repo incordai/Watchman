@@ -86,7 +86,24 @@ export function toLogical(rect: { left: number; top: number; width: number; heig
   };
 }
 
-export type BrowserAction = "back" | "forward" | "reload" | "pick";
+export type BrowserAction = "back" | "forward" | "reload" | "pick" | "picker-open";
+
+/**
+ * Sent by the backend when a tab's element picker is minimised, shown again
+ * or starts or stops picking (tabs.rs `PICKER_EVENT`, polled from the page).
+ */
+export const BROWSER_PICKER_EVENT = "browser-picker-state";
+export type PickerState = { minimised: boolean; picking: boolean };
+
+/**
+ * What the bar's picker icon does: a minimised picker is shown again, a
+ * shown one starts (or stops) picking. Its label says which.
+ */
+export function pickerAction(picker: PickerState): { action: BrowserAction; label: string } {
+  if (picker.minimised) return { action: "picker-open", label: "Show the element picker" };
+  if (picker.picking) return { action: "pick", label: "Stop picking" };
+  return { action: "pick", label: "Pick element: send it to the chat" };
+}
 
 let shown: string | null = null;
 

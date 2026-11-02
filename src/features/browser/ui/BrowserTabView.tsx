@@ -14,7 +14,10 @@ import {
 import { useCoveredByOverlay } from "../../../shared/lib/nativeOverlay";
 import type { TerminalMetaPatch } from "../../terminal/model/terminalTab";
 import {
+  BROWSER_PICKER_EVENT,
   BROWSER_TAB_EVENT,
+  pickerAction,
+  type PickerState,
   browserCapability,
   browserTab,
   lastDeviceView,
@@ -57,6 +60,7 @@ export function BrowserTabView({
   const [opened, setOpened] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [scale, setScale] = useState(1);
+  const [picker, setPicker] = useState<PickerState>({ minimised: false, picking: false });
   const covered = useCoveredByOverlay(box, visible && opened);
   const shown = visible && !covered;
   const meta = useRef(onMetaChange);
@@ -123,6 +127,14 @@ export function BrowserTabView({
     [id],
   );
 
+  // The page's picker, as the backend polls it: the icon in the bar below.
+  useEffect(() => {
+    const unlisten = listen<PickerState & { id: string }>(BROWSER_PICKER_EVENT, ({ payload }) => {
+      if (payload.id === id) setPicker({ minimised: payload.minimised, picking: payload.picking });
+    });
+    return () => void unlisten.then((stop) => stop());
+  }, [id]);
+
   useEffect(() => {
     const unlisten = listen<TabState>(BROWSER_TAB_EVENT, ({ payload }) => {
       if (payload.id !== id) return;
@@ -144,6 +156,7 @@ export function BrowserTabView({
   };
 
   const ipad = view === "ipad" || view === "ipad-landscape";
+  const pickerButton = pickerAction(picker);
   return (
     <div className="flex h-full min-h-0 flex-col" data-browser-tab={id}>
       <div className="flex h-9 shrink-0 items-center gap-1 border-b border-content/10 px-2 text-[12px]">
@@ -184,8 +197,13 @@ export function BrowserTabView({
             <Monitor className="size-3.5" />
           </BarButton>
         </div>
-        <BarButton label="Pick element: send it to the chat" onClick={() => act("pick")}>
-          <CursorMagicSelection className="size-3.5" />
+        <BarButton label={pickerButton.label} on={picker.picking} onClick={() => act(pickerButton.action)}>
+          <span className="relative grid place-items-center">
+            <CursorMagicSelection className="size-3.5" />
+            {picker.minimised ? (
+              <span data-picker-minimised className="absolute -right-1 -top-1 size-1.5 rounded-full bg-accent" />
+            ) : null}
+          </span>
         </BarButton>
       </div>
       <div ref={box} className="relative min-h-0 flex-1">

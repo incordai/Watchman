@@ -160,6 +160,51 @@ struct TabPage {
     view: DeviceView,
     area: Area,
     visible: bool,
+    /// The tab's element picker, as its page last reported it; a minimised
+    /// one is minimised again on every new page (`super::picker_after_load`).
+    picker: super::PickerState,
+}
+
+/// Sent to the tab's window when its picker is minimised, shown or picking
+/// (`BrowserTabView.tsx` draws the picker icon from it).
+pub const PICKER_EVENT: &str = "browser-picker-state";
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PickerChange {
+    id: String,
+    minimised: bool,
+    picking: bool,
+}
+
+/// Tab page `label`'s picker changed: kept for the next page, and told to
+/// the tab. Called by `super::note_picker`.
+pub(super) fn picker_changed(app: &AppHandle, label: &str, state: super::PickerState) {
+    let found = {
+        let mut tabs = TABS.lock().unwrap_or_else(|e| e.into_inner());
+        tabs.iter_mut()
+            .find(|(_, tab)| tab.label == label)
+            .map(|(id, tab)| {
+                tab.picker = state;
+                (id.clone(), tab.owner.clone())
+            })
+    };
+    if let Some((id, owner)) = found {
+        let change = PickerChange {
+            id,
+            minimised: state.minimised,
+            picking: state.picking,
+        };
+        let _ = app.emit_to(owner.as_str(), PICKER_EVENT, change);
+    }
+}
+
+/// Whether tab `id`'s picker was minimised when its page last reported.
+fn picker_minimised(id: &str) -> bool {
+    TABS.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(id)
+        .is_some_and(|tab| tab.picker.minimised)
 }
 
 static TABS: Mutex<BTreeMap<String, TabPage>> = Mutex::new(BTreeMap::new());
@@ -251,7 +296,9 @@ fn build(
             };
             tell(&title_app, &title_owner, state);
         })
-        .on_page_load(move |_, payload| {
+        .on_page_load(move |webview, payload| {
+            let started = payload.event() == tauri::webview::PageLoadEvent::Started;
+            super::picker_after_load(&webview, started, picker_minimised(&load_id));
             if web_page(payload.url()) {
                 let url = Some(clipped(payload.url().as_str(), 2048));
                 tell(
@@ -318,6 +365,7 @@ pub async fn browser_tab_open(
             view,
             area: area.finite(),
             visible,
+            picker: super::PickerState::default(),
         },
     );
     Ok(())
@@ -408,7 +456,12 @@ pub fn go_script(action: &str) -> Option<&'static str> {
         "back" => Some("history.back()"),
         "forward" => Some("history.forward()"),
         "reload" => Some("location.reload()"),
+        // Starts or stops picking; a minimised picker is shown first.
         "pick" => Some("(function(){var d=window.__watchmanDesign;if(d&&d.pick)d.pick()})()"),
+        // The bar's picker icon on a minimised picker: shows it again.
+        "picker-open" => {
+            Some("(function(){var d=window.__watchmanDesign;if(d&&d.showPicker)d.showPicker()})()")
+        }
         _ => None,
     }
 }
@@ -510,7 +563,7 @@ mod tests {
 
     #[test]
     fn the_bar_runs_only_fixed_scripts() {
-        for action in ["back", "forward", "reload", "pick"] {
+        for action in ["back", "forward", "reload", "pick", "picker-open"] {
             assert!(go_script(action).is_some(), "{action}");
         }
         assert!(go_script("alert(1)").is_none());

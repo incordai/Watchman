@@ -20,6 +20,7 @@
 //! Opened straight on a site, that site could read those files; opened on the
 //! app's own origin, which no web page has, none can.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -359,13 +360,95 @@ fn ensure_poller(app: AppHandle) {
                 continue;
             }
             let handle = app.clone();
+            let page = label.clone();
             let _ = webview.eval_with_callback(TAKE_SCRIPT, move |json| {
                 if json != "null" && !json.is_empty() {
-                    deliver(&handle, &label, json);
+                    deliver(&handle, &page, json);
                 }
+            });
+            let handle = app.clone();
+            let _ = webview.eval_with_callback(PICKER_SCRIPT, move |json| {
+                note_picker(&handle, &label, &json);
             });
         }
     });
+}
+
+/// Whether a page's element picker is minimised, and picking: what
+/// `design.js` `picker()` reports, polled with the picks.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PickerState {
+    pub minimised: bool,
+    pub picking: bool,
+}
+
+/// Asks the page for its picker's state; always a string or null, as TAKE_SCRIPT.
+const PICKER_SCRIPT: &str =
+    "(function(){try{var d=window.__watchmanDesign;return d&&d.picker?d.picker():null}catch(e){return null}})()";
+/// Puts a page's picker back to minimised after a load (`picker_after_load`).
+pub(crate) const MINIMISE_SCRIPT: &str =
+    "(function(){var d=window.__watchmanDesign;if(d&&d.minimisePicker)d.minimisePicker()})()";
+
+/// What an eval of `PICKER_SCRIPT` returned: one of the four states the
+/// script reports, or `None` for anything else (the page could have answered).
+pub fn read_picker(eval_result: &str) -> Option<PickerState> {
+    let text: String = serde_json::from_str(eval_result).ok()?;
+    let (minimised, picking) = match text.as_str() {
+        "open" => (false, false),
+        "open picking" => (false, true),
+        "minimised" => (true, false),
+        "minimised picking" => (true, true),
+        _ => return None,
+    };
+    Some(PickerState { minimised, picking })
+}
+
+/// The last picker state seen per page label, and the pages between a load's
+/// start and its end: a fresh page reports its picker open before
+/// `picker_after_load` minimises it again, and that report is not the owner's.
+static PICKERS: Mutex<BTreeMap<String, PickerState>> = Mutex::new(BTreeMap::new());
+static LOADING: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+/// Whether the browser window's picker is minimised, kept across its loads.
+static WINDOW_PICKER_MINIMISED: AtomicBool = AtomicBool::new(false);
+
+fn note_picker(app: &AppHandle, label: &str, json: &str) {
+    let Some(state) = read_picker(json) else {
+        return;
+    };
+    if LOADING.lock().unwrap_or_else(|e| e.into_inner()).contains(label) {
+        return;
+    }
+    let before = PICKERS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(label.to_string(), state);
+    if before == Some(state) {
+        return;
+    }
+    if tabs::is_tab_label(label) {
+        tabs::picker_changed(app, label, state);
+    } else {
+        WINDOW_PICKER_MINIMISED.store(state.minimised, Ordering::SeqCst);
+    }
+}
+
+/// A page's load began (`started`) or ended. At the end, a picker the owner
+/// had minimised is minimised again (`minimised`), so a new page never
+/// brings back what they put away. Called from each page's `on_page_load`
+/// (`open_window`, `tabs::build`).
+fn picker_after_load(webview: &tauri::Webview, started: bool, minimised: bool) {
+    let label = webview.label().to_string();
+    let mut loading = LOADING.lock().unwrap_or_else(|e| e.into_inner());
+    if started {
+        loading.insert(label);
+        return;
+    }
+    if minimised {
+        let _ = webview.eval(MINIMISE_SCRIPT);
+    }
+    PICKERS.lock().unwrap_or_else(|e| e.into_inner()).remove(&label);
+    loading.remove(&label);
 }
 
 /// The browser's own storage, apart from the app's; shared by every page.
@@ -446,14 +529,20 @@ fn open_window(app: &AppHandle, caller: &str, url: Url, view: DeviceView) -> Res
         .inner_size(1180.0, 820.0)
         .min_inner_size(MIN_WINDOW.0, MIN_WINDOW.1)
         .initialization_script(design_script(true));
-    let mut builder = hardened!(builder, dir, app, LABEL).on_document_title_changed(|window, title| {
-        let title = title.trim();
-        let _ = window.set_title(&if title.is_empty() {
-            TITLE.to_string()
-        } else {
-            format!("{title} — {TITLE}")
+    let mut builder = hardened!(builder, dir, app, LABEL)
+        .on_document_title_changed(|window, title| {
+            let title = title.trim();
+            let _ = window.set_title(&if title.is_empty() {
+                TITLE.to_string()
+            } else {
+                format!("{title} — {TITLE}")
+            });
+        })
+        .on_page_load(|webview, payload| {
+            let started = payload.event() == tauri::webview::PageLoadEvent::Started;
+            let minimised = WINDOW_PICKER_MINIMISED.load(Ordering::SeqCst);
+            picker_after_load(webview.as_ref(), started, minimised);
         });
-    });
     if let Some(agent) = view.user_agent() {
         builder = builder.user_agent(agent);
     }
@@ -706,6 +795,23 @@ mod tests {
     }
 
     /// Fails if `design.js` loses the marker: a tab would show the page bar too.
+    /// Fails if a page could report a picker state the bar can't draw, or if
+    /// a minimised picker is not minimised again after the next load.
+    #[test]
+    fn a_picker_state_is_one_of_four_and_a_minimised_one_stays_minimised() {
+        let read = |text: &str| read_picker(&serde_json::to_string(text).unwrap());
+        assert_eq!(read("open"), Some(PickerState { minimised: false, picking: false }));
+        assert_eq!(read("open picking"), Some(PickerState { minimised: false, picking: true }));
+        assert_eq!(read("minimised"), Some(PickerState { minimised: true, picking: false }));
+        for forged in ["", "gone", "open picking now", "MINIMISED"] {
+            assert_eq!(read(forged), None, "{forged:?}");
+        }
+        assert_eq!(read_picker("null"), None);
+        assert_eq!(read_picker("{\"minimised\":true}"), None);
+        assert!(MINIMISE_SCRIPT.contains("minimisePicker()"));
+        assert!(DESIGN_SCRIPT.contains("minimisePicker: function"));
+    }
+
     #[test]
     fn a_tab_page_has_no_page_bar_and_the_window_keeps_it() {
         assert_eq!(DESIGN_SCRIPT.matches(BAR_MARKER).count(), 1);
