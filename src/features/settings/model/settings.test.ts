@@ -676,6 +676,7 @@ describe("settings navigation", () => {
       "keybindings",
       "phones",
       "chat",
+      "research",
       "voice",
       "providers",
       "skills",
