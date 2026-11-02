@@ -4,6 +4,7 @@ import type { ProjectFile } from "../../platform/tauri/fs";
 import type { RankedFile } from "../files/model/fileIndex";
 import { projectName } from "../../shared/lib/paths";
 import { looksLikeProject } from "../projects/model/recents";
+import { catchUpNotes, forgetNote, rememberNote } from "./noteMemory";
 
 export const NOTE_MENTION_PREFIX = "note/";
 export const NOTE_PATH_PREFIX = "note:";
@@ -79,6 +80,8 @@ export async function loadNotes(refresh = false): Promise<Note[]> {
   const promise = invoke<Note[]>("notes_list")
     .then((notes) => {
       cache = notes;
+      // Chat memory holds every note as it is now (noteMemory.ts).
+      catchUpNotes(notes);
       return notes;
     })
     .catch(() => {
@@ -100,12 +103,14 @@ export async function getNote(id: string): Promise<Note | null> {
 export async function upsertNote(note: NoteUpsert): Promise<Note> {
   const saved = await invoke<Note>("notes_upsert", { note });
   cache = null;
+  rememberNote(saved);
   return saved;
 }
 
 export async function deleteNote(id: string): Promise<void> {
   await invoke("notes_delete", { id });
   cache = null;
+  void forgetNote(id);
 }
 
 export async function createNote(input: {

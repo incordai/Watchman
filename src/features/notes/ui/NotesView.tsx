@@ -54,6 +54,8 @@ import {
   resolveTabGroupMascot,
 } from "../../workspace/model/tabGroups";
 import { AgentMarkdown, MarkdownSourceHighlight } from "../../sessions/ui/AgentMarkdown";
+import { insertSpoken } from "../noteDictation";
+import { NoteDictateButton } from "./NoteDictateButton";
 
 const MIN_WIDTH = 240;
 const MAX_WIDTH = 420;
@@ -863,6 +865,21 @@ function NoteEditor({
             >
               Add to chat
             </button>
+            <NoteDictateButton
+              onStart={() => setMode("source")}
+              onText={(text) => {
+                const range = insertionRange();
+                const typed = insertSpoken(bodyRef.current, range.start, range.end, text);
+                editNote({ body: typed.value });
+                scheduleSave();
+                window.requestAnimationFrame(() => {
+                  const field = sourceFieldRef.current;
+                  if (!field) return;
+                  field.focus();
+                  field.setSelectionRange(typed.cursor, typed.cursor);
+                });
+              }}
+            />
             <button
               type="button"
               onClick={() => {
