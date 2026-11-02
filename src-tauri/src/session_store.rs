@@ -95,8 +95,35 @@ fn init_with<R: tauri::Runtime>(
 ) -> Result<(), String> {
     let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     let store = open(data_dir.join("watchman.db"))?;
+    sweep_session_files(&store, &data_dir.join(crate::session_files::DIR));
     app.manage(store);
     Ok(())
+}
+
+/// Remove the pasted-file folders of conversations that no longer exist
+/// (`session_files.rs` sweep), asking this database which ones do. Called by
+/// `init_with` at start, before any window can paste; calls `session_exists`.
+/// A failure is logged and changes nothing.
+fn sweep_session_files(store: &SessionStore, root: &std::path::Path) {
+    let Ok(conn) = store.lock_conn() else {
+        return;
+    };
+    match crate::session_files::sweep(root, |id| {
+        session_exists(&conn, id).map_err(|e| e.to_string())
+    }) {
+        Ok(0) => {}
+        Ok(removed) => eprintln!("Removed the pasted files of {removed} deleted conversations"),
+        Err(error) => eprintln!("Pasted file sweep skipped: {error}"),
+    }
+}
+
+/// Whether a conversation with this id is saved. Called by `sweep_session_files`.
+fn session_exists(conn: &Connection, session_id: &str) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sessions WHERE id = ?1)",
+        [session_id],
+        |row| row.get(0),
+    )
 }
 
 /// Told to the app each time the window changes a saved session, so a device
@@ -557,6 +584,13 @@ pub fn session_delete(
     image_paths.extend(persisted_paths);
     delete_session(&conn, &session_id).map_err(|e| e.to_string())?;
     drop(conn);
+    // Its pasted files go with it (`session_files.rs`); one that cannot go
+    // now is left for the sweep at the next start.
+    if let Err(error) = crate::session_files::root(&app)
+        .and_then(|root| crate::session_files::remove_session(&root, &session_id))
+    {
+        eprintln!("Pasted file cleanup will need a retry: {error}");
+    }
     if !image_paths.is_empty() {
         if let Err(error) = crate::fs::delete_generated_images_sync(&app, &image_paths) {
             eprintln!("Generated image cleanup will need a retry: {error}");
@@ -2155,6 +2189,37 @@ mod tests {
         })
         .unwrap();
         assert_eq!(transcript_reads.load(Ordering::Relaxed), 0);
+        app.state::<SessionStore>().release_file();
+        drop(app);
+    }
+
+    #[test]
+    fn startup_removes_the_pasted_files_of_deleted_conversations_only() {
+        let data_dir = crate::test_dir::TestDir::new("startup-session-files");
+        let path = data_dir.join("watchman.db");
+        {
+            let store = SessionStore::open(path.clone()).unwrap();
+            let conn = store.lock_conn().unwrap();
+            conn.execute(
+                "INSERT INTO sessions (
+                   id, cwd, harness, model, runtime_mode, title,
+                   blocks_json, created_at, updated_at
+                 ) VALUES ('kept', '/tmp', 'codex', 'test', 'supervised', 'Kept', '[]', 1, 1)",
+                [],
+            )
+            .unwrap();
+        }
+        let root = data_dir.join(crate::session_files::DIR);
+        let kept = crate::session_files::write(&root, "kept", "shot.png", b"kept").unwrap();
+        let gone = crate::session_files::write(&root, "gone", "shot.png", b"gone").unwrap();
+
+        let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+        context.config_mut().identifier = data_dir.to_string_lossy().into_owned();
+        let app = tauri::test::mock_builder().build(context).unwrap();
+        init_with(app.handle(), SessionStore::open).unwrap();
+        assert_eq!(std::fs::read(&kept).unwrap(), b"kept");
+        assert!(!gone.exists());
+        assert!(!root.join("gone").exists());
         app.state::<SessionStore>().release_file();
         drop(app);
     }

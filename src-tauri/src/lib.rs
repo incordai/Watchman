@@ -60,6 +60,7 @@ mod reminders;
 pub mod runtime;
 mod screen_fit;
 mod search;
+mod session_files;
 mod session_store;
 mod sessions_live;
 mod shutdown_guard;
@@ -615,6 +616,8 @@ pub fn run() {
             fs::read_binary_file,
             fs::read_project_image,
             fs::write_attachment,
+            session_files::session_attachment_write,
+            session_files::session_attachment_adopt,
             fs::save_generated_image,
             fs::delete_generated_images,
             fs::read_text_file,
