@@ -637,6 +637,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   { id: "research-source-youtube", section: "research", label: "YouTube", keywords: "research source videos captions transcripts" },
   { id: "research-source-polymarket", section: "research", label: "Polymarket", keywords: "research source prediction markets odds" },
   { id: "research-source-github", section: "research", label: "GitHub", keywords: "research source issues pull requests" },
+  { id: "research-web-search", section: "research", label: "Research web search", keywords: "perplexity exa google brave tavily serpapi jina api key provider paid quota limit" },
   { id: "research-window", section: "research", label: "Research time window", keywords: "days last 30 7 14 90 recent" },
   { id: "research-depth", section: "research", label: "Research depth", keywords: "quick default deep" },
   {

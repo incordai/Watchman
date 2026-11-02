@@ -130,8 +130,9 @@ describe("entity grounding", () => {
   });
 
   it("demotes an off-entity item decisively: top engagement cannot carry it past an on-entity one", () => {
-    const plan = planTopic("Tauri", "q");
-    const viral = item({ url: "https://www.reddit.com/r/a/comments/v1/x/", title: "My cat did a thing", audience: 100 });
+    // Both match the topic equally well ("updater" / "Tauri"); only one names the entity.
+    const plan = planTopic("Tauri updater", "q");
+    const viral = item({ url: "https://www.reddit.com/r/a/comments/v1/x/", title: "Electron updater rewrite ships", audience: 100 });
     const onTopic = item({ url: "https://www.reddit.com/r/a/comments/t1/x/", title: "Tauri 2.9 is out", audience: 5 });
     const [v, t] = scoreCandidates(fuse([viral, onTopic], identities), plan, NOW, 30);
     expect(v!.grounded).toBe(false);

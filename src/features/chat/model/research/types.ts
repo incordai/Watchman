@@ -97,6 +97,8 @@ export interface SourceAdapter {
   search(query: string, ctx: SourceContext): Promise<ResearchItem[]>;
   /** Also asked for the plan's follow-up subqueries, not only the primary one. */
   followUps: boolean;
+  /** A note for the findings when it cannot cover the window as set (a provider that reaches less far back). */
+  coverage?(sinceDays: number): string | null;
   /** The canonical identity of an address this source knows (a thread under any of its spellings), or null. */
   identity?(url: string): string | null;
   /** Items it may enrich per run, by depth. */

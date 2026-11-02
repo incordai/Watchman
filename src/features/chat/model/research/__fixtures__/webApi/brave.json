@@ -1,0 +1,21 @@
+{
+  "type": "search",
+  "query": { "original": "tauri", "more_results_available": true },
+  "web": {
+    "type": "search",
+    "results": [
+      {
+        "title": "Tauri updater rewrite lands",
+        "url": "https://example.net/tauri-updater",
+        "description": "The <strong>Tauri</strong> updater was rewritten for 2.9.",
+        "age": "October 29, 2026",
+        "page_age": "2026-10-29T12:00:00"
+      },
+      {
+        "title": "Tauri plugin list",
+        "url": "https://example.net/tauri-plugins",
+        "description": "Every official plugin, with links."
+      }
+    ]
+  }
+}

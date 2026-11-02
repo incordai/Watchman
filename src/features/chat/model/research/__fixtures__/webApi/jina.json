@@ -1,0 +1,19 @@
+{
+  "code": 200,
+  "status": 20000,
+  "data": [
+    {
+      "title": "Tauri – Build smaller, faster, more secure desktop apps",
+      "url": "https://example.app/tauri",
+      "description": "Tauri is a framework for building tiny, fast binaries for all major desktop platforms.",
+      "content": "Tauri is a framework for building tiny, fast binaries..."
+    },
+    {
+      "title": "Tauri 2.9 changelog",
+      "url": "https://example.app/tauri/changelog",
+      "description": "Updater, bundler and plugin changes.",
+      "content": "## 2.9.0 ...",
+      "publishedTime": "2026-10-31T00:00:00.000Z"
+    }
+  ]
+}

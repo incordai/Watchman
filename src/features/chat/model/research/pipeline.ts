@@ -56,7 +56,7 @@ export type CommunityResult = {
   demoted: number;
   /** Stories whose lead is solid evidence (SOLID_RELEVANCE, dated, on the entity). */
   solid: number;
-  /** What enrichment could not do, in the adapters' words. */
+  /** What a source could not cover of the window, and what enrichment could not read, in the adapters' words. */
   notes: string[];
 };
 
@@ -148,7 +148,16 @@ export async function researchCommunity(opts: CommunityOptions): Promise<Communi
   outcomes.sort((a, b) => SOURCE_IDS.indexOf(a.source) - SOURCE_IDS.indexOf(b.source));
 
   const identities = active.flatMap((adapter): Identity[] => (adapter.identity ? [adapter.identity.bind(adapter)] : []));
-  const { candidates, notes } = await enrich(fuse(items, identities), active, plan, ctx, started + budget);
+  const enriched = await enrich(fuse(items, identities), active, plan, ctx, started + budget);
+  const { candidates } = enriched;
+  // What each source could not cover of the window, then what enrichment could not read.
+  const notes = [
+    ...active.flatMap((adapter) => {
+      const note = adapter.coverage?.(settings.windowDays);
+      return note ? [note] : [];
+    }),
+    ...enriched.notes,
+  ];
   const scored = markKeepers(scoreCandidates(candidates, plan, ctx.now, settings.windowDays), plan);
   const ranked = selectRanked(scored, RANKED_KEPT[settings.depth], KEEPER_SLOTS[settings.depth]);
   const stories = clusters(ranked, identities);

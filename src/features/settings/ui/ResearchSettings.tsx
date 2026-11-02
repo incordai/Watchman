@@ -12,6 +12,7 @@ import { SOURCE_IDS, SOURCE_NAMES, type SourceId } from "../../chat/model/resear
 import { WINDOW_CHOICES } from "../../chat/model/research/window";
 import { modelsFor } from "../../sessions/model/models";
 import type { HarnessId } from "../../sessions/model/session";
+import { ResearchWebSearch, webWindowNote } from "./ResearchWebSearch";
 import { Group, Row, Segmented, Select, Toggle } from "./settingsControls";
 
 /*
@@ -93,11 +94,17 @@ export function ResearchSettingsPage() {
           </Row>
         ))}
       </Group>
+      <ResearchWebSearch settings={settings} save={save} />
       <Group title="Reach" description="How far back evidence may be, and how much is searched for it.">
         <Row
           id="research-window"
           label="Time window"
-          description="Only posts, videos, issues and markets from this many days back count as evidence."
+          description={[
+            "Only posts, videos, issues and markets from this many days back count as evidence.",
+            webWindowNote(settings) ?? "",
+          ]
+            .filter(Boolean)
+            .join(" ")}
         >
           <Segmented
             label="Time window"

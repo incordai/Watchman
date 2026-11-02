@@ -196,6 +196,8 @@ export async function research(opts: {
    * added as findings. Chat passes it; without it no stage runs.
    */
   community?: CommunityStage;
+  /** Hears the stage's paid web search refusing (bad key, no credits, rate limit), naming the provider. */
+  onSourceNotice?: (message: string) => void;
 }): Promise<{ worker: WorkerModel; findings: Finding[]; known: string[]; usage: ResearchUsage }> {
   const chosen = opts.community ? pickedResearchModel(opts.community.settings, opts.harness) : null;
   const worker = workerModel(opts.harness, opts.pickedModel, chosen);
@@ -288,6 +290,7 @@ export async function research(opts: {
             plannedTopic: plan?.topic ?? null,
             reader,
             signal: opts.signal,
+            onNotice: opts.onSourceNotice,
           });
           await Promise.all(findings.map((finding, i) => (finding.failed ? undefined : save(finding, tasks.length + i))));
           return findings;

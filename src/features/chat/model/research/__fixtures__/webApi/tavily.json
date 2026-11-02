@@ -1,0 +1,25 @@
+{
+  "query": "tauri",
+  "images": [],
+  "results": [
+    {
+      "title": "Why we moved our desktop app to Tauri",
+      "url": "https://example.io/moved-to-tauri",
+      "content": "Startup time fell from four seconds to under one after the move...",
+      "score": 0.81,
+      "published_date": "Mon, 26 Oct 2026 08:00:00 GMT",
+      "id": "a3f9c2-01"
+    },
+    {
+      "title": "Tauri FAQ",
+      "url": "https://example.io/tauri-faq",
+      "content": "Answers to common questions.",
+      "score": 0.4,
+      "published_date": null,
+      "id": "a3f9c2-02"
+    }
+  ],
+  "response_time": 1.67,
+  "usage": { "credits": 1 },
+  "request_id": "123e4567-e89b-12d3-a456-426614174111"
+}

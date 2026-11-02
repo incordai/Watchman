@@ -1,5 +1,6 @@
 import type { Depth } from "./topic";
 import { SOURCE_IDS, type SourceId } from "./types";
+import { isWebSearchChoice, WEB_PROVIDER_IDS, type WebProviderId, type WebSearchChoice } from "./webProviders";
 import { DEFAULT_WINDOW_DAYS, windowDays } from "./window";
 
 /*
@@ -23,6 +24,10 @@ export type ResearchSettings = {
   sources: Record<SourceId, boolean>;
   depth: Depth;
   windowDays: number;
+  /** Who runs the web source's searches: this machine's web reader, or a paid API with the user's key (webProviders.ts). */
+  webSearch: WebSearchChoice;
+  /** Providers the user lets go past their free quota (webLimits.ts quotaRefusal); none by default. */
+  allowPaid: Partial<Record<WebProviderId, boolean>>;
 };
 
 export const DEFAULT_RESEARCH_SETTINGS: ResearchSettings = {
@@ -30,6 +35,8 @@ export const DEFAULT_RESEARCH_SETTINGS: ResearchSettings = {
   sources: { web: true, reddit: true, hackernews: true, youtube: true, polymarket: true, github: true },
   depth: "default",
   windowDays: DEFAULT_WINDOW_DAYS,
+  webSearch: "builtin",
+  allowPaid: {},
 };
 
 /** Stored settings with every unknown or missing field put back to its default. */
@@ -45,11 +52,17 @@ export function parseResearchSettings(raw: unknown): ResearchSettings {
       (entry): entry is [string, string] => typeof entry[1] === "string" && entry[1].length > 0 && entry[1].length <= 200,
     ),
   );
+  const storedAllowPaid =
+    value.allowPaid && typeof value.allowPaid === "object" ? (value.allowPaid as Record<string, unknown>) : {};
   return {
     models,
     sources,
     depth: DEPTHS.includes(value.depth as Depth) ? (value.depth as Depth) : DEFAULT_RESEARCH_SETTINGS.depth,
     windowDays: windowDays(value.windowDays),
+    webSearch: isWebSearchChoice(value.webSearch) ? value.webSearch : DEFAULT_RESEARCH_SETTINGS.webSearch,
+    allowPaid: Object.fromEntries(
+      WEB_PROVIDER_IDS.filter((id) => storedAllowPaid[id] === true).map((id) => [id, true]),
+    ) as Partial<Record<WebProviderId, boolean>>,
   };
 }
 
