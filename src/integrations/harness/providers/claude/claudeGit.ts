@@ -16,15 +16,25 @@ import { runClaudeTextPrompt } from "./claudeText";
 
 const GIT_TIMEOUT_MS = 90_000;
 
+/**
+ * A commit message for the staged changes. Called through
+ * `generateHarnessCommitMessage` (registry.ts) from `textHarness.ts`
+ * generateCommitMessage; reads `gitStagedContext` and runs
+ * `runClaudeTextPrompt` on `model`, the background model chosen in Settings
+ * (`backgroundModel.ts`), or Claude's quick model (Haiku, claudeText.ts
+ * pickTextModel) when none is.
+ */
 export async function generateClaudeCommitMessage(
   cwd: string,
   signal?: AbortSignal,
+  model?: string,
 ): Promise<string> {
   signal?.throwIfAborted();
   const context = await gitStagedContext(cwd);
   signal?.throwIfAborted();
   const output = await runClaudeTextPrompt({
     cwd,
+    model,
     noTools: true,
     prompt: buildCommitMessagePrompt({
       branch: context.branch,
@@ -44,14 +54,22 @@ export async function generateClaudeCommitMessage(
   );
 }
 
+/**
+ * A pull request's title and body for the branch. Called through
+ * `generateHarnessPrContent` (registry.ts) from `textHarness.ts`
+ * generatePrContent; reads `gitRangeContext` and runs `runClaudeTextPrompt`
+ * on `model` (as `generateClaudeCommitMessage`).
+ */
 export async function generateClaudePrContent(
   cwd: string,
+  model?: string,
 ): Promise<(PrContent & { base: string; head: string }) | null> {
   const range = await gitRangeContext(cwd);
   let parsed: PrContent | null = null;
   try {
     const output = await runClaudeTextPrompt({
       cwd,
+      model,
       noTools: true,
       prompt: buildPrContentPrompt({
         baseBranch: range.base,
@@ -78,13 +96,20 @@ export async function generateClaudePrContent(
   };
 }
 
+/**
+ * A branch name from a session's first message. Called through
+ * `generateHarnessBranchName` (registry.ts) from `useSubmitSession`; runs `runClaudeTextPrompt` on `model` (as
+ * `generateClaudeCommitMessage`).
+ */
 export async function generateClaudeBranchName(
   cwd: string,
   message: string,
+  model?: string,
 ): Promise<string | null> {
   try {
     const output = await runClaudeTextPrompt({
       cwd,
+      model,
       noTools: true,
       prompt: buildBranchNamePrompt(message),
       timeoutMs: GIT_TIMEOUT_MS,

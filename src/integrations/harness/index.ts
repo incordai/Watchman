@@ -137,9 +137,12 @@ export {
   generateGrokPrContent,
 } from "./providers/grok/grokGit";
 export {
+  backgroundTitleTarget,
   generateCommitMessage,
   generatePrContent,
+  pickBackgroundText,
   pickTextHarness,
+  TEXT_HARNESSES,
   warmupText,
 } from "./core/textHarness";
 export { warmupCursorText } from "./providers/cursor/cursorText";

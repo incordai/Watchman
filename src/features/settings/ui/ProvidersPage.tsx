@@ -44,6 +44,7 @@ import { useTabGroupLogos } from "../../projects/hooks/useTabGroupLogos";
 import { ProjectLogoIcon } from "../../projects/ui/ProjectLogoIcon";
 import { ProjectMascot } from "../../projects/ui/ProjectMascot";
 import { loadClaudeHooks, saveClaudeHooks } from "../model/settings";
+import { BackgroundModelSetting } from "./BackgroundModelSetting";
 import { ClaudeDeliverySetting } from "./ClaudeDeliverySetting";
 import { ProviderBinaryControl } from "./ProviderBinaryControl";
 import {
@@ -62,7 +63,8 @@ import {
  * Settings › Providers: accounts and usage (`ProviderAccountsSettings.tsx`),
  * then each agent CLI with its default model, picker switch and CLI path
  * (globally or per project; `useProviderDefaults.ts` and
- * `ProviderBinaryControl.tsx`), the provider keys, how each agent reaches
+ * `ProviderBinaryControl.tsx`), the model background jobs run on
+ * (`BackgroundModelSetting.tsx`), the provider keys, how each agent reaches
  * Incord (`ClaudeDeliverySetting.tsx`, through the engine:
  * `memory/model/providerHooks.ts` and `memory/model/claudeMod.ts`), and the
  * Claude Code hooks switch. Shown by `SettingsView.tsx` for the `providers`
@@ -153,6 +155,8 @@ export function ProvidersPage({
         scopeOptions={scopeOptions}
         onScope={setScope}
       />
+
+      <BackgroundModelSetting />
 
       <div className="pt-8">
         <ProviderKeysSettings />

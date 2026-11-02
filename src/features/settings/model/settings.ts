@@ -683,6 +683,13 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     keywords: "codex incode incord opencode cursor grok pi omp fx hermes antigravity binary path",
   },
   {
+    id: "background-model",
+    section: "providers",
+    label: "Model for background jobs",
+    keywords:
+      "background model title generation commit message branch worktree name pull request haiku fast small",
+  },
+  {
     id: "provider-accounts",
     section: "providers",
     label: "Provider accounts",

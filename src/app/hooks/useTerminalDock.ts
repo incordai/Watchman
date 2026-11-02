@@ -39,6 +39,8 @@ import {
 import {
   confirmCloseTerminal,
   confirmCloseTerminals,
+  lastTerminalCloseAction,
+  stopForegroundProgram,
 } from "../../features/terminal/model/terminalClose";
 import type { TerminalMetaPatch } from "../../features/terminal/model/terminalTab";
 import { OPEN_AGENT_TERMINAL_EVENT } from "../../features/terminal/model/openAgentTerminal";
@@ -50,7 +52,8 @@ import { orderByIds } from "../../shared/lib/reorder";
  * closed) and terminals in workspace tabs (a new terminal tab, or one taking
  * a blank session's pane). A terminal opens in the dock whenever the current
  * folder is a project; an agent terminal (`openAgentTerminal.ts`) the same
- * way. The running-terminals list toggles one into view.
+ * way. Closing the dock's last terminal hides the dock and keeps that
+ * terminal's shell. The running-terminals list toggles one into view.
  */
 
 type SetFlag = Dispatch<SetStateAction<boolean>>;
@@ -296,20 +299,47 @@ export function useTerminalDock(input: TerminalDockInput) {
     );
   }, []);
 
+  /**
+   * A terminal tab's close in the project's terminal panel
+   * (`ProjectTerminalDock.tsx` onCloseTerminal). Closes it after
+   * `confirmCloseTerminal`, unless it is the panel's last: then
+   * `lastTerminalCloseAction` decides, and the panel hides with the shell
+   * kept (`stopForegroundProgram` first when the owner says stop).
+   */
   const onCloseProjectTerminal = useCallback((fileId: string) => {
     const dock = findProjectTerminal(
       projectTerminalsRef.current,
       projectCwdRef.current,
     );
     const file = dock?.pane.files.find((entry) => entry.id === fileId);
-    if (!file) return;
+    if (!dock || !file) return;
+    const projectPath = projectCwdRef.current;
     const finishClose = () => {
       setProjectTerminals((prev) =>
-        mapProjectTerminal(prev, projectCwdRef.current, (entry) =>
+        mapProjectTerminal(prev, projectPath, (entry) =>
           closeTerminalInDock(entry, fileId),
         ),
       );
     };
+    // The panel's last terminal stays: closing it hides the panel and keeps
+    // its shell, as the toggle does (`lastTerminalCloseAction`).
+    if (dock.pane.files.length === 1) {
+      void lastTerminalCloseAction(file).then(async (action) => {
+        if (action === "cancel") return;
+        if (action === "close") {
+          finishClose();
+          return;
+        }
+        if (action === "stop") await stopForegroundProgram(file).catch(() => undefined);
+        setProjectTerminals((prev) =>
+          mapProjectTerminal(prev, projectPath, (entry) =>
+            withDockOpen(entry, false),
+          ),
+        );
+        setProjectTerminalFocused(false);
+      });
+      return;
+    }
     void confirmCloseTerminal(file).then((ok) => ok && finishClose());
   }, []);
 

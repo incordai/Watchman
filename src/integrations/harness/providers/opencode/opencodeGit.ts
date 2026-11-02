@@ -16,15 +16,24 @@ import { runOpenCodeTextPrompt } from "./opencodeText";
 
 const GIT_TIMEOUT_MS = 90_000;
 
+/**
+ * A commit message for the staged changes. Called through
+ * `generateHarnessCommitMessage` (registry.ts) from `textHarness.ts`
+ * generateCommitMessage; reads `gitStagedContext` and runs
+ * `runOpenCodeTextPrompt` on `model`, the background model chosen in
+ * Settings (`backgroundModel.ts`), or OpenCode's own quick model when none is.
+ */
 export async function generateOpenCodeCommitMessage(
   cwd: string,
   signal?: AbortSignal,
+  model?: string,
 ): Promise<string> {
   signal?.throwIfAborted();
   const context = await gitStagedContext(cwd);
   signal?.throwIfAborted();
   const output = await runOpenCodeTextPrompt({
     cwd,
+    model,
     prompt: buildCommitMessagePrompt({
       branch: context.branch,
       stagedSummary: context.summary,
@@ -43,14 +52,22 @@ export async function generateOpenCodeCommitMessage(
   );
 }
 
+/**
+ * A pull request's title and body for the branch. Called through
+ * `generateHarnessPrContent` (registry.ts) from `textHarness.ts`
+ * generatePrContent; reads `gitRangeContext` and runs `runOpenCodeTextPrompt`
+ * on `model` (as `generateOpenCodeCommitMessage`).
+ */
 export async function generateOpenCodePrContent(
   cwd: string,
+  model?: string,
 ): Promise<(PrContent & { base: string; head: string }) | null> {
   const range = await gitRangeContext(cwd);
   let parsed: PrContent | null = null;
   try {
     const output = await runOpenCodeTextPrompt({
       cwd,
+      model,
       prompt: buildPrContentPrompt({
         baseBranch: range.base,
         headBranch: range.head,
@@ -76,13 +93,20 @@ export async function generateOpenCodePrContent(
   };
 }
 
+/**
+ * A branch name from a session's first message. Called through
+ * `generateHarnessBranchName` (registry.ts) from `useSubmitSession`; runs `runOpenCodeTextPrompt` on `model` (as
+ * `generateOpenCodeCommitMessage`).
+ */
 export async function generateOpenCodeBranchName(
   cwd: string,
   message: string,
+  model?: string,
 ): Promise<string | null> {
   try {
     const output = await runOpenCodeTextPrompt({
       cwd,
+      model,
       prompt: buildBranchNamePrompt(message),
       timeoutMs: GIT_TIMEOUT_MS,
     });

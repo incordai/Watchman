@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import {
   appendSteerUser,
   appendUser,
+  backgroundTitleTarget,
   cancelHarnessTurn,
   canRewindHarnessLastTurn,
   canSteerHarness,
@@ -11,7 +12,7 @@ import {
   generateHarnessBranchName,
   generateHarnessTitle,
   isLiveHarness,
-  pickTextHarness,
+  pickBackgroundText,
   promoteLastAssistantToPlan,
   rewindHarnessLastTurn,
   sendHarnessTurn,
@@ -79,6 +80,7 @@ import { shouldGenerateSessionTitle } from "../../features/sessions/model/sessio
 import { resolveLinkedWorkItem } from "../../features/sessions/model/sessionWorkItem";
 import { dequeueQueuedMessage, queuedMessageForSubmit } from "../../features/sessions/model/messageQueue";
 import { displayAttachments, prepareAttachments } from "../../features/sessions/model/attachments";
+import { keepTurnAttachments } from "../../features/sessions/model/sessionFiles";
 import { preparePrompt } from "../../features/sessions/model/promptPreparation";
 import { consumeOperatorCommand, operatorEnabledInThread } from "../../features/sessions/model/operatorCommand";
 import { SECOND_OPINION_TITLE } from "../../features/sessions/model/secondOpinion";
@@ -479,7 +481,9 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
         setSessions(nextSessions);
         void (async () => {
           try {
-            const prepared = await prepareAttachments(attachments);
+            const prepared = await prepareAttachments(
+              await keepTurnAttachments(sessionId, attachments, setSessions),
+            );
             const prompt = await preparePrompt(harnessText, {
               harness: current.harness,
               sessionId,
@@ -757,12 +761,18 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
         if (!generateTitle && !isFirstTurn) return;
         const titleMessage =
           harnessText || attachments.map((file) => file.name).join(", ");
+        // Written by the background model chosen in Settings, when one is.
+        const titleTarget = backgroundTitleTarget(
+          current.harness,
+          providerAccountId,
+        );
         const generating = generateTitle
-          ? generateHarnessTitle(current.harness, {
+          ? generateHarnessTitle(titleTarget.harness, {
               sessionId,
               cwd: workCwd,
               message: titleMessage,
-              providerAccountId,
+              providerAccountId: titleTarget.providerAccountId,
+              model: titleTarget.model,
             })
           : Promise.resolve(null);
         void generating
@@ -867,9 +877,10 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
           throw new Error(worktreeGoneMessage(boundTree));
         }
         if (createDraftWorktree) {
+          const temporaryBranch = temporaryWorktreeBranchName();
           const tree = await createWorktree(
             current.cwd,
-            temporaryWorktreeBranchName(),
+            temporaryBranch,
             current.worktreeBase || "HEAD",
             false,
           );
@@ -898,17 +909,22 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
 
           const branchMessage =
             harnessText || attachments.map((file) => file.name).join(", ");
+          const branchText = pickBackgroundText(current.harness);
           void generateHarnessBranchName(
-            pickTextHarness(current.harness),
+            branchText.harness,
             workCwd,
             branchMessage,
+            branchText.model,
           )
             .then(async (fragment) => {
               const branch = fragment ? namedWorktreeBranch(fragment) : null;
               if (!branch) return;
+              // Only the temporary branch is replaced: a rename the owner
+              // made while the name was being drawn up is kept.
               const renamed = await renameWorktreeBranch(
                 current.cwd,
                 tree.path,
+                tree.branch ?? temporaryBranch,
                 branch,
               );
               setSessions((prev) =>
@@ -1107,7 +1123,11 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
         if (turnGen.current.get(sessionId) !== gen) return;
         let buildSucceeded = false;
         try {
-          const prepared = await prepareAttachments(attachments);
+          // Pasted files are kept in the conversation's own folder first, so
+          // the agent is handed where they now live.
+          const prepared = await prepareAttachments(
+            await keepTurnAttachments(sessionId, attachments, setSessions),
+          );
           const prompt =
             intent === "build" && approvedPlan
               ? buildPlanPrompt(approvedPlan.text)

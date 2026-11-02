@@ -89,14 +89,25 @@ export async function createOrchestrationWorktree(
   return tree;
 }
 
+/**
+ * Rename a session's new worktree branch to the name drawn from its first
+ * message. Called by `useSubmitSession` once the model's name comes back;
+ * calls `git_worktree_rename_branch` (worktrees.rs rename_branch) and
+ * `notifyGitChanged`. `expected` is the temporary branch the worktree was
+ * created with (`temporaryWorktreeBranchName`): a late name replaces only
+ * that, so a branch the owner renamed meanwhile, or one that already exists,
+ * is kept and the call rejects.
+ */
 export async function renameWorktreeBranch(
   cwd: string,
   path: string,
+  expected: string,
   branch: string,
 ) {
   const tree = await invoke<Worktree>("git_worktree_rename_branch", {
     cwd,
     path,
+    expected,
     branch,
   });
   notifyGitChanged();

@@ -5392,6 +5392,14 @@ fn read_project_image_sync(root: &Path, path: &Path) -> Result<Vec<u8>, String> 
     Ok(bytes)
 }
 
+/// Where `write_attachment` stages a pasted file until its turn is sent; then
+/// `session_files.rs` adopt moves it into the conversation's own folder. Also
+/// read by `session_files.rs` session_attachment_adopt, which moves only files
+/// inside this folder.
+pub(crate) fn attachment_staging_dir() -> PathBuf {
+    std::env::temp_dir().join("watchman-attachments")
+}
+
 /// Persist a pasted blob so non-image attachments have a real path.
 #[tauri::command]
 pub async fn write_attachment(name: String, data: String) -> Result<String, String> {
@@ -5409,7 +5417,7 @@ fn write_attachment_sync(name: &str, data: &str) -> Result<String, String> {
             MAX_ATTACHMENT_EMBED_BYTES / 1024 / 1024
         ));
     }
-    let dir = std::env::temp_dir().join("watchman-attachments");
+    let dir = attachment_staging_dir();
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -5534,7 +5542,10 @@ fn is_png(bytes: &[u8]) -> bool {
     bytes.len() >= 8 && bytes.starts_with(&[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 }
 
-fn safe_attachment_name(name: &str) -> String {
+/// A pasted file's name made safe to write: its last part only, plain
+/// characters, at most 80. Called by `write_attachment_sync`,
+/// `save_generated_image_sync` and `session_files.rs` unique_name.
+pub(crate) fn safe_attachment_name(name: &str) -> String {
     let leaf = Path::new(name)
         .file_name()
         .and_then(|value| value.to_str())
