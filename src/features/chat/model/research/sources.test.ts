@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { githubSearchUrl, parseGitHub } from "./sources/github";
 import { hackerNewsUrl, parseHackerNews } from "./sources/hackernews";
-import { parsePolymarket } from "./sources/polymarket";
+import { parsePolymarket, polymarketAdapter } from "./sources/polymarket";
 import { parseRedditSearch, redditAdapter, redditSearchUrl } from "./sources/reddit";
 import { parseRedditComments, redditCommentsUrl } from "./sources/redditComments";
 import { parseWebResults, snippetDate } from "./sources/web";
@@ -35,7 +35,9 @@ describe("Hacker News (Algolia)", () => {
       engagement: { score: 4, comments: 0 },
       link: "https://gitvolt.com/",
       rank: 0,
+      stats: "4 points, 0 comments",
     });
+    expect(items.find((i) => i.engagement.score === 1)!.stats).toBe("1 point, 0 comments");
   });
 
   it("drops stories older than the window, whatever window is set", () => {
@@ -195,6 +197,17 @@ describe("Polymarket (gamma public search)", () => {
     });
     expect(items[0]!.engagement.volume).toBeCloseTo(1761376.01666);
     expect(items[0]!.text).toMatch(/Will Bitcoin reach \$\d[\d,]* in November\? Yes \d+\.\d% · No \d+\.\d%/);
+  });
+
+  it("asks for at most five events: fifteen ran past the reader's 1 MB cut live (1.9 MB)", async () => {
+    let asked = "";
+    const ctx = { now: NOW, sinceDays: 30, depth: "deep" as const, limit: 25 };
+    const items = await polymarketAdapter.search("bitcoin", {
+      ...ctx,
+      fetchRaw: async (url) => ((asked = url), fixture("polymarket-search.json")),
+    });
+    expect(new URL(asked).searchParams.get("limit_per_type")).toBe("5");
+    expect(items[0]!.stats).toMatch(/^\$1\.76M traded, \$1\.02M liquidity$/);
   });
 
   it("drops a market that is closed or saw no money in the window", () => {

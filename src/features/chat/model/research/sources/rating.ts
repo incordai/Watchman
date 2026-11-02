@@ -15,8 +15,11 @@ export function log1p(n: number | undefined): number {
   return Math.log1p(Math.max(0, n ?? 0));
 }
 
+/** "155 upvotes", "1 upvote": `word` is the plural; one drops its final "s". */
 export function countWord(n: number | undefined, word: string): string {
-  return n === undefined ? "" : `${Math.round(n).toLocaleString("en-US")} ${word}`;
+  if (n === undefined) return "";
+  const rounded = Math.round(n);
+  return `${rounded.toLocaleString("en-US")} ${rounded === 1 ? word.replace(/s$/, "") : word}`;
 }
 
 export function money(n: number | undefined, word: string): string {

@@ -14,6 +14,11 @@ import { log1p, logScale, money, words } from "./rating";
 const API = "https://gamma-api.polymarket.com/public-search";
 /** Markets of one event shown with their odds. */
 const MARKETS_SHOWN = 2;
+/**
+ * Events asked for: each arrives with all its markets (~50 KB), so 15 ran
+ * past the reader's 1 MB cut live and the cut JSON could not be read.
+ */
+const MAX_EVENTS = 5;
 /** Engagement reference: $9M volume and $1.2M liquidity, weighted 0.6/0.4, is very high. */
 const REF = 15.2;
 const QUALITY = 0.5;
@@ -89,7 +94,7 @@ export const polymarketAdapter: SourceAdapter = {
   id: "polymarket",
   followUps: false,
   async search(query, ctx) {
-    const json = await fetchJson(ctx.fetchRaw, polymarketUrl(query, ctx.limit), ctx.signal);
+    const json = await fetchJson(ctx.fetchRaw, polymarketUrl(query, Math.min(ctx.limit, MAX_EVENTS)), ctx.signal);
     return parsePolymarket(json, query, ctx.now, ctx.sinceDays);
   },
 };
