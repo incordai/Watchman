@@ -592,9 +592,9 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
               reader,
               // The last-30-days sources, as Settings › Research has them (research/stage.ts).
               community: { settings: loadResearchSettings() },
-              // A paid web search refused (bad key, no credits, rate limit): say which provider.
+              // A paid web search or a connector refused (bad key, log in again, rate limit): the notice names it.
               onSourceNotice: (message: string) =>
-                reportError(errorKey("research-web"), "Research's web search", message),
+                reportError(errorKey("research-source"), "A research source needs you", message),
             });
             parts.push(...researchParts(found.usage, found.worker.name));
             researchUsage = found.usage;

@@ -12,6 +12,7 @@ import { SOURCE_IDS, SOURCE_NAMES, type SourceId } from "../../chat/model/resear
 import { WINDOW_CHOICES } from "../../chat/model/research/window";
 import { modelsFor } from "../../sessions/model/models";
 import type { HarnessId } from "../../sessions/model/session";
+import { ResearchConnectors } from "./ResearchConnectors";
 import { ResearchWebSearch, webWindowNote } from "./ResearchWebSearch";
 import { Group, Row, Segmented, Select, Toggle } from "./settingsControls";
 
@@ -32,11 +33,12 @@ const PROVIDERS: { id: HarnessId; name: string }[] = [
 
 const SOURCE_HELP: Record<SourceId, string> = {
   web: "Search results from the web reader's search, dated where the result says when.",
-  reddit: "Threads and their top comments, read from Reddit's own pages without an account.",
+  reddit: "Threads and their top comments, from Reddit's own pages, or through the connector picked under Accounts.",
   hackernews: "Stories and their points and comments, from Hacker News search.",
   youtube: "Videos, their views, and their captions where YouTube lets them be read.",
   polymarket: "Open prediction markets on the subject and their current odds.",
   github: "Issues and pull requests opened about the subject, most reacted first.",
+  x: "Posts and replies, only through an X connector picked under Accounts.",
 };
 
 const DEPTH_LABELS: Record<Depth, string> = { quick: "Quick", default: "Default", deep: "Deep" };
@@ -94,6 +96,7 @@ export function ResearchSettingsPage() {
           </Row>
         ))}
       </Group>
+      <ResearchConnectors settings={settings} save={save} />
       <ResearchWebSearch settings={settings} save={save} />
       <Group title="Reach" description="How far back evidence may be, and how much is searched for it.">
         <Row

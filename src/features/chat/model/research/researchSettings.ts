@@ -7,7 +7,9 @@ import { DEFAULT_WINDOW_DAYS, windowDays } from "./window";
  * Settings › Research (settings/ui/ResearchSettings.tsx): which model plans
  * and reads for Research, per provider ("auto" = research.ts `workerModel`'s
  * own pick, the provider's small model); which last-30-days sources run; how
- * deep; and how many days back. Read per research run by research.ts.
+ * deep; how many days back; who runs web searches; and which connectors
+ * (Settings › Connectors) Reddit, X and GitHub are read through. Read per
+ * research run by research.ts and research/stage.ts.
  * Kept in this browser's storage like the other chat settings
  * (settings/model/settings.ts).
  */
@@ -28,15 +30,27 @@ export type ResearchSettings = {
   webSearch: WebSearchChoice;
   /** Providers the user lets go past their free quota (webLimits.ts quotaRefusal); none by default. */
   allowPaid: Partial<Record<WebProviderId, boolean>>;
+  /**
+   * The connector research reads each site through (Settings › Connectors,
+   * by id); none = the public route. Only ids: the connector's secrets stay
+   * with connectors.rs.
+   */
+  connectors: Partial<Record<ConnectorSource, string>>;
 };
+
+/** The sites research may read through a connector (LinkedIn, Facebook, Instagram and TikTok are not among them yet). */
+export const CONNECTOR_SOURCES = ["reddit", "x", "github"] as const;
+export type ConnectorSource = (typeof CONNECTOR_SOURCES)[number];
 
 export const DEFAULT_RESEARCH_SETTINGS: ResearchSettings = {
   models: {},
-  sources: { web: true, reddit: true, hackernews: true, youtube: true, polymarket: true, github: true },
+  // X is read only through a connector, so it starts off.
+  sources: { web: true, reddit: true, hackernews: true, youtube: true, polymarket: true, github: true, x: false },
   depth: "default",
   windowDays: DEFAULT_WINDOW_DAYS,
   webSearch: "builtin",
   allowPaid: {},
+  connectors: {},
 };
 
 /** Stored settings with every unknown or missing field put back to its default. */
@@ -54,6 +68,8 @@ export function parseResearchSettings(raw: unknown): ResearchSettings {
   );
   const storedAllowPaid =
     value.allowPaid && typeof value.allowPaid === "object" ? (value.allowPaid as Record<string, unknown>) : {};
+  const storedConnectors =
+    value.connectors && typeof value.connectors === "object" ? (value.connectors as Record<string, unknown>) : {};
   return {
     models,
     sources,
@@ -63,6 +79,12 @@ export function parseResearchSettings(raw: unknown): ResearchSettings {
     allowPaid: Object.fromEntries(
       WEB_PROVIDER_IDS.filter((id) => storedAllowPaid[id] === true).map((id) => [id, true]),
     ) as Partial<Record<WebProviderId, boolean>>,
+    connectors: Object.fromEntries(
+      CONNECTOR_SOURCES.flatMap((site) => {
+        const id = storedConnectors[site];
+        return typeof id === "string" && /^[A-Za-z0-9-]{1,64}$/.test(id) ? [[site, id]] : [];
+      }),
+    ) as Partial<Record<ConnectorSource, string>>,
   };
 }
 

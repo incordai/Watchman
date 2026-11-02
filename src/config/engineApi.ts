@@ -12,47 +12,14 @@ const enc = encodeURIComponent;
 /** The engine's address. Set `VITE_ENGINE_ORIGIN` to point Watchman at another one. */
 export const ENGINE_ORIGIN: string = import.meta.env.VITE_ENGINE_ORIGIN || "http://127.0.0.1:9180";
 
-/** What a data source belongs to: a company (or one of its departments) or an agent — each kept apart by its id. */
+/**
+ * What a data source belongs to: a company (or one of its departments) or an
+ * agent — each kept apart by its id. Connectors themselves are kept by
+ * Watchman, not the engine (src-tauri/src/connectors.rs).
+ */
 export type ConnectorOwnerKind = "company" | "agent";
 
 export const ENGINE_API = {
-  /*
-   * Connectors: the signed-in accounts and sources (database, email, GitHub,
-   * X, LinkedIn), kept on their own, and shared — a company uses one to fill
-   * its memory, an agent to reach the account. Their credentials stay in the
-   * local engine. The engine side is being built; this is the contract:
-   *   GET    list          → { connectors: [{ id, kind, label, status, error, profile, created_at (s) }] }
-   *                           status: ok | error | expired (log in again)
-   *   POST   create        ← { kind, label, config } → { id }
-   *   POST   test(id)      → { ok, message? }
-   *   DELETE remove(id)    → {}   (also removes every use of it)
-   */
-  connectors: {
-    list: "/v1/memory/connectors",
-    create: "/v1/memory/connectors",
-    test: (id: string) => `/v1/memory/connectors/${enc(id)}/test`,
-    remove: (id: string) => `/v1/memory/connectors/${enc(id)}`,
-  },
-
-  /*
-   * Who uses a connector, and for what:
-   *   use "memory" — fill a company's (or one department's) or an agent's memory, live or once;
-   *   use "access" — let an agent act through the account.
-   *   GET    list(owner)   → { uses: [{ id, connector_id, use, mode, status, owner: { department_id? },
-   *                            last_sync_at (s), items_synced, error }] }
-   *                           status: ok | syncing | error | never
-   *   POST   create        ← { connector_id, owner: { kind, id, department_id? }, use, mode } → { id }
-   *   POST   sync(id)      → { items_synced? }
-   *   DELETE remove(id)    → {}
-   */
-  connectorUses: {
-    list: (ownerKind: ConnectorOwnerKind, ownerId: string) =>
-      `/v1/memory/connector-uses?owner_kind=${enc(ownerKind)}&owner_id=${enc(ownerId)}`,
-    create: "/v1/memory/connector-uses",
-    sync: (id: string) => `/v1/memory/connector-uses/${enc(id)}/sync`,
-    remove: (id: string) => `/v1/memory/connector-uses/${enc(id)}`,
-  },
-
   /*
    * Companies, departments and agents: each a project of its own, with an id
    * the engine mints and its own store (engine `api/projects_api.rs`).

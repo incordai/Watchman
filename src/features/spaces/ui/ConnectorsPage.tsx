@@ -79,7 +79,7 @@ export function ConnectorsPage() {
       {note ? <Notice tone="ok">{note}</Notice> : null}
       <Card
         title="Connectors"
-        description="Sign in to a database, mailbox, GitHub, X or LinkedIn once. Companies then use a connector to fill their memory, and agents to reach the account. Sign-ins and sessions stay on this machine."
+        description="Sign in to a database, mailbox, GitHub, X, Reddit or LinkedIn once. Companies and agents then use a connector, and Research can read through the ones Settings › Research picks. Secrets stay in your system's credential store and sessions in their log-in windows, on this machine."
         action={
           <button type="button" className={PRIMARY_BUTTON} onClick={() => setAdding(true)}>
             Add connector
@@ -139,8 +139,8 @@ export function ConnectorsPage() {
                     onClick={() =>
                       void act(c, `Couldn't test ${c.label}`, async () => {
                         const result = await testConnector(c.id);
-                        if (!result.ok) throw new Error(result.message || "The engine could not reach it.");
-                        setNote(`${c.label} works.`);
+                        if (!result.ok) throw new Error(result.message || "It could not be reached.");
+                        setNote(result.message || `${c.label} works.`);
                       })
                     }
                   >

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  ACCOUNT_RISK_NOTE,
   blankDatabase,
   blankDraft,
   blankEmail,
@@ -41,10 +42,11 @@ describe("database sources", () => {
     expect(body.kind).toBe("database");
     expect(body.config).toEqual({
       db_type: "sqlite",
-      conn_string: "a.db",
       query: "select * from orders where paid",
       cursor_column: "updated_at",
     });
+    // The connection string can hold the password: it goes with the secrets.
+    expect(body.secrets).toEqual({ DATABASE_URL: "a.db" });
   });
 });
 
@@ -54,6 +56,8 @@ describe("email sources", () => {
     expect(draftProblem(draft)).toBeNull();
     const body = createRequest(draft);
     expect(body.config).toMatchObject({ protocol: "imap", host: "imap.gmail.com", port: 993, tls: true, username: "me@gmail.com" });
+    expect(body.secrets).toEqual({ EMAIL_APP_PASSWORD: "abcd efgh" });
+    expect(JSON.stringify(body.config)).not.toContain("abcd efgh");
   });
 
   it("needs a server and port for any other mailbox", () => {
@@ -88,32 +92,55 @@ describe("social sites", () => {
       expect(isSocialSite(site)).toBe(true);
       const draft = blankDraft(site);
       expect(draftProblem(draft)).toBe("Log in first.");
-      expect(createRequest({ kind: site, value: { profile: "p-1", signedIn: true, account: " me " } } as ConnectorDraft).config).toEqual({
-        auth: "login-window",
-        profile: "p-1",
-        account: "me",
-      });
+      const request = createRequest({
+        kind: site,
+        value: { way: "account", profile: "p-1", signedIn: true, apiFields: {}, account: " me " },
+      } as ConnectorDraft);
+      expect(request).toMatchObject({ auth: "login-window", profile: "p-1", config: { account: "me" }, secrets: {} });
     }
     expect(isSocialSite("email")).toBe(false);
+  });
+
+  it("offers the official API as a second way only where Watchman can use one (Reddit, X)", () => {
+    expect(SOCIAL_SITES.filter((site) => connectorKind(site).api)).toEqual(["x", "reddit"]);
+    const reddit: ConnectorDraft = {
+      kind: "reddit",
+      value: { way: "api", profile: "p-9", signedIn: false, apiFields: { REDDIT_CLIENT_ID: " id-1 " }, account: "" },
+    };
+    expect(draftProblem(reddit)).toBe("Enter the client secret.");
+    const full: ConnectorDraft = { ...reddit, value: { ...reddit.value, apiFields: { REDDIT_CLIENT_ID: " id-1 ", REDDIT_CLIENT_SECRET: "s3cret" } } };
+    expect(draftProblem(full)).toBeNull();
+    const request = createRequest(full);
+    // An API connector keeps no log-in profile; its keys go only with the secrets.
+    expect(request).toMatchObject({ kind: "reddit", auth: "api", profile: "", secrets: { REDDIT_CLIENT_ID: "id-1", REDDIT_CLIENT_SECRET: "s3cret" } });
+    expect(JSON.stringify(request.config) + request.label).not.toContain("s3cret");
+    expect(request.label).toBe("Reddit API");
+  });
+
+  it("warns that signing in lets research read the site as you", () => {
+    expect(ACCOUNT_RISK_NOTE).toMatch(/^\* Signing in lets research read this site as you\. The site may limit or lock accounts that look automated\.$/);
   });
 });
 
 describe("uses", () => {
   it("names the connector, its owner by id, and what it is used for", () => {
     expect(useRequest("con-1", { kind: "company", id: "co-1", departmentId: "dep-2" }, "memory", "live")).toEqual({
-      connector_id: "con-1",
-      owner: { kind: "company", id: "co-1", department_id: "dep-2" },
-      use: "memory",
+      connectorId: "con-1",
+      ownerKind: "company",
+      ownerId: "co-1",
+      departmentId: "dep-2",
+      useKind: "memory",
       mode: "live",
     });
-    expect(useRequest("con-1", { kind: "agent", id: "agent-7" }, "access", "once").owner).toEqual({
-      kind: "agent",
-      id: "agent-7",
+    expect(useRequest("con-1", { kind: "agent", id: "agent-7" }, "access", "once")).toMatchObject({
+      ownerKind: "agent",
+      ownerId: "agent-7",
+      departmentId: null,
     });
   });
 });
 
-describe("the engine's lists", () => {
+describe("the store's lists", () => {
   it("keeps good connectors, drops malformed ones", () => {
     const list = parseConnectors({
       connectors: [
@@ -125,8 +152,8 @@ describe("the engine's lists", () => {
       ],
     });
     expect(list.map((c) => c.id)).toEqual(["c1", "c3"]);
-    expect(list[0]).toMatchObject({ status: "expired", profile: "p-1" });
-    expect(list[1]).toMatchObject({ status: "ok", label: "Database", profile: "" });
+    expect(list[0]).toMatchObject({ status: "expired", profile: "p-1", auth: "login-window" });
+    expect(list[1]).toMatchObject({ status: "ok", label: "Database", profile: "", auth: "credentials" });
     expect(parseConnectors({})).toEqual([]);
   });
 

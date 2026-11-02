@@ -80,7 +80,9 @@ pub struct SearchResult {
     snippet: String,
 }
 
-fn reader_path(app: &AppHandle) -> Option<PathBuf> {
+/// The web reader to run, if this machine has one; also run as Inbrowse's MCP
+/// server by `social_calls.rs`.
+pub(crate) fn reader_path(app: &AppHandle) -> Option<PathBuf> {
     let install_dir = std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(Path::to_path_buf));

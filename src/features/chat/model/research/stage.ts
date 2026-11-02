@@ -4,9 +4,14 @@ import { readerFetcher } from "./fetcher";
 import { communityFindings } from "./findings";
 import { researchCommunity, type CommunityResult } from "./pipeline";
 import type { ResearchSettings } from "./researchSettings";
+import { listConnectors, type Connector } from "../../../spaces/model/connectors";
+import { CONNECTOR_SOURCES, type ConnectorSource } from "./researchSettings";
+import { githubAdapter } from "./sources/github";
+import { redditAdapter } from "./sources/reddit";
+import { socialAdapter, type SocialCall } from "./sources/social";
 import { webApiAdapter, type WebApiCall } from "./sources/webApi";
 import { planTopic } from "./topic";
-import { SOURCE_IDS, SOURCE_NAMES, type RawFetcher } from "./types";
+import { SOURCE_IDS, SOURCE_NAMES, type RawFetcher, type SourceAdapter, type SourceId } from "./types";
 
 /*
  * The last-30-days stage as research.ts `research` runs it, beside the
@@ -33,8 +38,47 @@ export type CommunityStage = {
   webApi?: WebApiCall;
   /** Where a paid web search's usage is counted (tests); this browser's storage by default. */
   usageStore?: Pick<Storage, "getItem" | "setItem"> | null;
+  /** Replaces reading Settings › Connectors (tests). */
+  connectorList?: () => Promise<Connector[]>;
+  /** Replaces the Rust call a connector's social search makes (sources/social.ts; tests). */
+  socialCall?: SocialCall;
   now?: number;
 };
+
+/** Each site's public adapter, which answers when its connector can't (none for X). */
+const PUBLIC_ROUTE: Record<ConnectorSource, SourceAdapter | null> = {
+  reddit: redditAdapter,
+  github: githubAdapter,
+  x: null,
+};
+
+/**
+ * Social adapters (sources/social.ts) for the sites Settings › Research reads
+ * through a connector, by the connectors that still exist; a removed one
+ * leaves its site on the public route. Only ids, labels and the way each
+ * signs in are used here: secrets stay with connectors.rs.
+ */
+export async function connectorAdapters(
+  stage: CommunityStage,
+  onNotice?: (message: string) => void,
+): Promise<Partial<Record<SourceId, SourceAdapter>>> {
+  const { settings } = stage;
+  const wanted = CONNECTOR_SOURCES.filter((site) => settings.sources[site] && settings.connectors[site]);
+  if (!wanted.length) return {};
+  const known = await (stage.connectorList ?? listConnectors)().catch(() => [] as Connector[]);
+  const adapters: Partial<Record<SourceId, SourceAdapter>> = {};
+  for (const site of wanted) {
+    const connector = known.find((c) => c.id === settings.connectors[site] && c.kind === site);
+    if (!connector) continue;
+    adapters[site] = socialAdapter(
+      site,
+      { id: connector.id, label: connector.label, auth: connector.auth },
+      PUBLIC_ROUTE[site],
+      { call: stage.socialCall, onNotice },
+    );
+  }
+  return adapters;
+}
 
 /** The raw fetch without this machine's web reader: each source that needs it is skipped, and says why. */
 const NO_READER: RawFetcher = async () => {
@@ -58,7 +102,7 @@ export async function runCommunityStage(opts: {
   plannedTopic: string | null;
   reader?: WebReader;
   signal?: AbortSignal;
-  /** Hears a paid web search's refusal (bad key, no credits, rate limit), naming the provider. */
+  /** Hears a paid web search's or a connector's refusal (bad key, no credits, log in again, rate limit), naming it. */
   onNotice?: (message: string) => void;
 }): Promise<{ findings: Finding[]; result: CommunityResult | null }> {
   const { settings } = opts.stage;
@@ -73,21 +117,24 @@ export async function runCommunityStage(opts: {
     };
   }
   const now = opts.stage.now ?? Date.now();
+  const adapters: Partial<Record<SourceId, SourceAdapter>> = {
+    // Reddit, X and GitHub through the connectors Settings picked; the rest as they were.
+    ...(await connectorAdapters(opts.stage, opts.onNotice)),
+  };
+  // The paid provider takes the web source's place.
+  if (paidWeb) {
+    adapters.web = webApiAdapter(paidWeb, {
+      call: opts.stage.webApi,
+      allowPaid: settings.allowPaid[paidWeb] === true,
+      store: opts.stage.usageStore,
+    });
+  }
   const result = await researchCommunity({
     plan: planTopic(opts.plannedTopic, opts.question, settings.depth),
     settings,
     fetchRaw: fetchRaw ?? NO_READER,
     webSearch: opts.reader?.search,
-    // The paid provider takes the web source's place; every other source is as it was.
-    adapters: paidWeb
-      ? {
-          web: webApiAdapter(paidWeb, {
-            call: opts.stage.webApi,
-            allowPaid: settings.allowPaid[paidWeb] === true,
-            store: opts.stage.usageStore,
-          }),
-        }
-      : undefined,
+    adapters,
     now,
     signal: opts.signal,
   });
