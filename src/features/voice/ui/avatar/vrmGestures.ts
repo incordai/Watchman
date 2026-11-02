@@ -1,0 +1,136 @@
+import type * as THREE from "three";
+import {
+  GESTURE_CLIPS,
+  IDLE_STAGES,
+  clipsByName,
+  clipsForMoment,
+  idleStage,
+  momentForReply,
+  nextGesture as nextGestureClip,
+  type Side,
+} from "../../model/gestures";
+
+/** How often the idle stages are looked at, ms. */
+export const IDLE_CHECK_MS = 5000;
+
+type GestureQueueOptions = {
+  /** Plays a clip (VrmAvatar.tsx `play`): `once` for a gesture, `sound` off for a reply's. */
+  play: (path: string, once: boolean, sound: boolean) => Promise<boolean>;
+  /** The action playing now. */
+  current: () => THREE.AnimationAction | null;
+  /** Stops the automatic animations while gestures play. */
+  stopRotation: () => void;
+  /** Back to the automatic animations for the pose. */
+  applyPose: () => void;
+  disposed: () => boolean;
+};
+
+/**
+ * Gestures (model/gestures.ts): each played whole and once, in order, then
+ * the automatic animations take over again.
+ * Called by `mountStage` (VrmAvatar.tsx); calls `play`, `stopRotation`,
+ * `applyPose`, `nextGestureClip`, `momentForReply`, `clipsForMoment`.
+ */
+export function createGestureQueue(options: GestureQueueOptions) {
+  const queue: { path: string; silent: boolean }[] = [];
+  /** His gesture clips by name, for `nextGesture`. */
+  const gestures = new Map<string, string>();
+  let gesturing: THREE.AnimationAction | null = null;
+  let busy = false;
+
+  const nextGesture = () => {
+    const next = queue.shift();
+    if (!next) {
+      busy = false;
+      gesturing = null;
+      options.applyPose();
+      return;
+    }
+    busy = true;
+    options.stopRotation();
+    void options.play(next.path, true, !next.silent).then((started) => {
+      if (options.disposed()) return;
+      if (started) gesturing = options.current();
+      else nextGesture();
+    });
+  };
+  const add = (path: string, silent: boolean) => {
+    queue.push({ path, silent });
+    if (!busy) nextGesture();
+  };
+  /** Plays a gesture for `names`; `silent` for a reply's, whose sound came before the reply. */
+  const gesture = (names: readonly string[], side: Side = "center", silent = false) => {
+    // Turns kept across mounts (gestures.ts `nextGesture`), so each of a moment's clips comes round.
+    const path = nextGestureClip(names, gestures, side);
+    if (!path) return false;
+    add(path, silent);
+    return true;
+  };
+
+  return {
+    gesture,
+    /** A gesture is playing or queued. */
+    busy: () => busy,
+    /** Learns which of the found clips are named gestures. */
+    learn(paths: readonly string[]) {
+      for (const [name, path] of clipsByName(paths)) if (GESTURE_CLIPS.has(name)) gestures.set(name, path);
+    },
+    /**
+     * A reply's gesture: its sound was played before the reply (readAloud.ts
+     * lead-in, model/clipSounds.ts), with the clip it chose when this
+     * character has it; so the gesture itself is silent.
+     */
+    say(text: string, clip?: string | null) {
+      const chosen = clip ? gestures.get(clip) : undefined;
+      if (chosen) {
+        add(chosen, true);
+        return;
+      }
+      const moment = momentForReply(text);
+      if (moment) gesture(clipsForMoment(moment, gestures), "center", true);
+    },
+    /** A clip ran to its end: when it was the gesture, the next one, or back to the automatic animations. */
+    finished(action: THREE.AnimationAction) {
+      if (action === gesturing) {
+        gesturing = null;
+        nextGesture();
+      }
+    },
+    /** Drops the gestures still waiting. */
+    clear() {
+      queue.length = 0;
+    },
+  };
+}
+
+export type GestureQueue = ReturnType<typeof createGestureQueue>;
+
+/**
+ * Quiet for a while: the idle stages (model/gestures.ts `IDLE_STAGES`), each
+ * once until something happens, looked at every five seconds.
+ * Called by `mountStage` (VrmAvatar.tsx); calls `canIdle`, `idleStage`, `gesture`.
+ */
+export function startIdleWatch(options: {
+  canIdle: () => boolean;
+  gesture: (names: readonly string[]) => void;
+}) {
+  let lastActivity = performance.now();
+  let idleReached: number | null = null;
+  const timer = window.setInterval(() => {
+    if (!options.canIdle()) return;
+    const stage = idleStage(performance.now() - lastActivity);
+    if (stage === null || stage === idleReached) return;
+    idleReached = stage;
+    options.gesture(IDLE_STAGES[stage]!.clips);
+  }, IDLE_CHECK_MS);
+  return {
+    /** Something happened: the quiet starts again. */
+    activity() {
+      lastActivity = performance.now();
+      idleReached = null;
+    },
+    stop() {
+      window.clearInterval(timer);
+    },
+  };
+}
