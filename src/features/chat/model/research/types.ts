@@ -21,7 +21,7 @@ import type { Depth } from "./topic";
  */
 
 /** The keyless sources, in the order the Settings page lists them. */
-export const SOURCE_IDS = ["web", "reddit", "hackernews", "youtube", "polymarket", "github"] as const;
+export const SOURCE_IDS = ["web", "reddit", "hackernews", "youtube", "polymarket", "github", "x"] as const;
 export type SourceId = (typeof SOURCE_IDS)[number];
 
 /** How each source is named to the user and to the answering model. */
@@ -32,6 +32,7 @@ export const SOURCE_NAMES: Record<SourceId, string> = {
   youtube: "YouTube",
   polymarket: "Polymarket",
   github: "GitHub",
+  x: "X",
 };
 
 /** The audience counts a source reports, in its own units; absent when it reports none. */

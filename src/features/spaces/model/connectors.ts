@@ -1,21 +1,21 @@
-import { ENGINE_API, type ConnectorOwnerKind } from "../../../config/engineApi";
-import { teamCall } from "../../team/model/teamEngine";
+import { invoke } from "@tauri-apps/api/core";
+import type { ConnectorOwnerKind } from "../../../config/engineApi";
 
 /*
  * Connectors, and who uses them.
  *
  * A connector is one signed-in account or source (a database, a mailbox,
- * GitHub, X, LinkedIn), set up once in Settings › Connectors. Companies and
- * agents then USE connectors: to fill their memory (a company, one of its
- * departments, or an agent — each kept apart by its id, like a project), or
- * to let an agent act through the account.
+ * GitHub, X, Reddit, LinkedIn…), set up once in Settings › Connectors.
+ * Companies and agents then USE connectors (to fill their memory, or to act
+ * through the account), and Chat Research may read through the ones
+ * Settings › Research names (research/researchSettings.ts).
  *
- * Everything runs on this machine. X and LinkedIn are read through a Watchman
- * login window whose session never leaves this machine; the rest take
- * credentials the local engine keeps.
- *
- * Routes come from `ENGINE_API.connectors` and `ENGINE_API.connectorUses`;
- * the request and response shapes are documented there.
+ * Watchman keeps them, on this machine: the records in its own store and the
+ * secrets in the OS credential store, both by src-tauri/src/connectors.rs.
+ * A secret is sent once, from the connector dialog, and never read back here.
+ * "My account" connectors sign in through a Watchman log-in window whose
+ * session stays in that window's profile (src-tauri/src/social_login.rs);
+ * Reddit and X can instead use their official APIs with the user's own keys.
  */
 
 /**
@@ -28,6 +28,9 @@ export const isSocialSite = (kind: string): kind is SocialSite => (SOCIAL_SITES 
 
 export type ConnectorKind = "database" | "email" | "github" | SocialSite;
 
+/** How a connector signs in, as connectors.rs keeps it. */
+export type ConnectorAuth = "credentials" | "token" | "login-window" | "api";
+
 /** Live keeps pulling new data as it lands; once copies what is there now. */
 export type ConnectorMode = "live" | "once";
 
@@ -39,12 +42,21 @@ export interface ConnectorOwner {
   departmentId?: string;
 }
 
+/** A site's official API, as a second way in beside the log-in window. */
+export interface ApiWay {
+  /** The secret fields, as connectors.rs names them. */
+  fields: { name: string; label: string; placeholder: string }[];
+  help: string;
+}
+
 export interface ConnectorKindInfo {
   id: ConnectorKind;
   label: string;
   description: string;
-  /** How the source signs in. */
+  /** How the source signs in by default. */
   auth: "credentials" | "token" | "login-window";
+  /** Its official API, where it has one Watchman can use. */
+  api?: ApiWay;
 }
 
 export const CONNECTOR_KINDS: readonly ConnectorKindInfo[] = [
@@ -69,8 +81,12 @@ export const CONNECTOR_KINDS: readonly ConnectorKindInfo[] = [
   {
     id: "x",
     label: "X (Twitter)",
-    description: "Your posts, mentions and messages, through your own login.",
+    description: "Posts and threads, through your own login or the X API.",
     auth: "login-window",
+    api: {
+      fields: [{ name: "X_BEARER_TOKEN", label: "Bearer token", placeholder: "AAAA…" }],
+      help: "developer.x.com › your app › Keys and tokens › Bearer token (app-only). Recent search covers the last 7 days.",
+    },
   },
   {
     id: "linkedin",
@@ -105,13 +121,24 @@ export const CONNECTOR_KINDS: readonly ConnectorKindInfo[] = [
   {
     id: "reddit",
     label: "Reddit",
-    description: "Your posts, comments and messages, through your own login.",
+    description: "Posts and comments, through your own login or Reddit's official API.",
     auth: "login-window",
+    api: {
+      fields: [
+        { name: "REDDIT_CLIENT_ID", label: "Client id", placeholder: "Under the app's name" },
+        { name: "REDDIT_CLIENT_SECRET", label: "Client secret", placeholder: "secret" },
+      ],
+      help: "reddit.com/prefs/apps › create an app of type script; the id is under its name, the secret beside \"secret\".",
+    },
   },
 ];
 
 export const connectorKind = (id: ConnectorKind): ConnectorKindInfo =>
   CONNECTOR_KINDS.find((kind) => kind.id === id) ?? CONNECTOR_KINDS[0]!;
+
+/** Shown beside "My account": what signing in exposes the account to. */
+export const ACCOUNT_RISK_NOTE =
+  "* Signing in lets research read this site as you. The site may limit or lock accounts that look automated.";
 
 /* ── Drafts: what each form collects ───────────────────────────────────── */
 
@@ -154,7 +181,7 @@ export const blankDatabase = (): DatabaseDraft => ({
 
 export const DEFAULT_PORTS: Record<Exclude<DbType, "sqlite">, string> = { postgres: "5432", mysql: "3306" };
 
-/** The connection string the engine opens, built the way the old dashboard built it (`Company.tsx` `buildConn`). */
+/** The connection string a database is opened with (it may hold the password, so it is kept as a secret). */
 export function databaseConnString(draft: DatabaseDraft): string {
   if (draft.dbType === "sqlite") return draft.path.trim();
   const port = draft.port.trim() || DEFAULT_PORTS[draft.dbType];
@@ -216,16 +243,19 @@ export interface GithubDraft {
 
 export const blankGithub = (): GithubDraft => ({ token: "", repos: "" });
 
-/** X and LinkedIn: the session lives in Watchman's login window; only that it is signed in is recorded. */
+/** A social site: "My account" in its log-in window, or (Reddit, X) its official API with the user's keys. */
 export interface SessionDraft {
+  way: "account" | "api";
   /** The login window's browser profile (see `socialLogin.ts`). */
   profile: string;
   signedIn: boolean;
+  /** The API way's secret fields, by connectors.rs name. */
+  apiFields: Record<string, string>;
   /** A name to tell this account apart in the list. */
   account: string;
 }
 
-export const blankSession = (): SessionDraft => ({ profile: "", signedIn: false, account: "" });
+export const blankSession = (): SessionDraft => ({ way: "account", profile: "", signedIn: false, apiFields: {}, account: "" });
 
 export type ConnectorDraft =
   | { kind: "database"; value: DatabaseDraft }
@@ -273,8 +303,14 @@ export function draftProblem(draft: ConnectorDraft): string | null {
       const bad = splitList(d.repos).find((repo) => !/^[\w.-]+\/[\w.-]+$/.test(repo));
       return bad ? `"${bad}" is not owner/name.` : null;
     }
-    default:
+    default: {
+      const api = connectorKind(draft.kind).api;
+      if (draft.value.way === "api" && api) {
+        const missing = api.fields.find((f) => !draft.value.apiFields[f.name]?.trim());
+        return missing ? `Enter the ${missing.label.toLowerCase()}.` : null;
+      }
       return draft.value.signedIn ? null : "Log in first.";
+    }
   }
 }
 
@@ -298,63 +334,113 @@ export function draftLabel(draft: ConnectorDraft): string {
       const repos = splitList(draft.value.repos);
       return repos.length ? `GitHub · ${repos.join(", ")}` : "GitHub · all repositories";
     }
-    default:
-      return `${connectorKind(draft.kind).label}${draft.value.account ? ` · ${draft.value.account}` : ""}`;
+    default: {
+      const way = draft.value.way === "api" ? " API" : "";
+      return `${connectorKind(draft.kind).label}${way}${draft.value.account ? ` · ${draft.value.account}` : ""}`;
+    }
   }
 }
 
-/** The engine body for a new connector. Secrets go only to the local engine, which keeps them. */
-export function createRequest(draft: ConnectorDraft) {
-  return { kind: draft.kind, label: draftLabel(draft), config: draftConfig(draft) };
-}
+/** What connectors.rs `connector_create` takes: public settings apart from secrets. */
+export type CreateRequest = {
+  kind: ConnectorKind;
+  auth: ConnectorAuth;
+  label: string;
+  config: Record<string, unknown>;
+  secrets: Record<string, string>;
+  profile: string;
+};
 
-/** What a company or an agent does with a connector. */
-export type ConnectorUseKind = "memory" | "access";
-
-/** The engine body that puts a connector to use for a company, a department or an agent. */
-export function useRequest(connectorId: string, owner: ConnectorOwner, use: ConnectorUseKind, mode: ConnectorMode) {
-  return {
-    connector_id: connectorId,
-    owner: { kind: owner.kind, id: owner.id, ...(owner.departmentId ? { department_id: owner.departmentId } : {}) },
-    use,
-    mode,
-  };
-}
-
-function draftConfig(draft: ConnectorDraft): Record<string, unknown> {
+/** The request for a new connector. Its secrets go to the OS credential store and are never read back. */
+export function createRequest(draft: ConnectorDraft): CreateRequest {
+  const label = draftLabel(draft);
   switch (draft.kind) {
     case "database": {
       const d = draft.value;
       return {
-        db_type: d.dbType,
-        conn_string: databaseConnString(d),
-        ...(d.query.trim() ? { query: d.query.trim() } : d.table.trim() ? { table: d.table.trim() } : {}),
-        ...(d.pkColumn.trim() ? { pk_column: d.pkColumn.trim() } : {}),
-        ...(d.cursorColumn.trim() ? { cursor_column: d.cursorColumn.trim() } : {}),
-        ...(d.titleColumn.trim() ? { title_column: d.titleColumn.trim() } : {}),
+        kind: "database",
+        auth: "credentials",
+        label,
+        config: {
+          db_type: d.dbType,
+          ...(d.query.trim() ? { query: d.query.trim() } : d.table.trim() ? { table: d.table.trim() } : {}),
+          ...(d.pkColumn.trim() ? { pk_column: d.pkColumn.trim() } : {}),
+          ...(d.cursorColumn.trim() ? { cursor_column: d.cursorColumn.trim() } : {}),
+          ...(d.titleColumn.trim() ? { title_column: d.titleColumn.trim() } : {}),
+        },
+        secrets: { DATABASE_URL: databaseConnString(d) },
+        profile: "",
       };
     }
     case "email": {
       const d = draft.value;
       const preset = EMAIL_PROVIDERS.find((p) => p.id === d.provider);
       return {
-        protocol: "imap",
-        host: d.provider === "other" ? d.host.trim() : preset?.host ?? "",
-        port: Number(d.provider === "other" ? d.port.trim() : "993"),
-        tls: true,
-        username: d.address.trim(),
-        password: d.appPassword,
-        ...(d.folder.trim() ? { folder: d.folder.trim() } : {}),
+        kind: "email",
+        auth: "credentials",
+        label,
+        config: {
+          protocol: "imap",
+          host: d.provider === "other" ? d.host.trim() : preset?.host ?? "",
+          port: Number(d.provider === "other" ? d.port.trim() : "993"),
+          tls: true,
+          username: d.address.trim(),
+          ...(d.folder.trim() ? { folder: d.folder.trim() } : {}),
+        },
+        secrets: { EMAIL_APP_PASSWORD: d.appPassword },
+        profile: "",
       };
     }
     case "github":
-      return { token: draft.value.token.trim(), repos: splitList(draft.value.repos) };
-    default:
-      return { auth: "login-window", profile: draft.value.profile, account: draft.value.account.trim() };
+      return {
+        kind: "github",
+        auth: "token",
+        label,
+        config: { repos: splitList(draft.value.repos) },
+        secrets: { GITHUB_TOKEN: draft.value.token.trim() },
+        profile: "",
+      };
+    default: {
+      const d = draft.value;
+      const api = connectorKind(draft.kind).api;
+      if (d.way === "api" && api) {
+        return {
+          kind: draft.kind,
+          auth: "api",
+          label,
+          config: { account: d.account.trim() },
+          secrets: Object.fromEntries(api.fields.map((f) => [f.name, (d.apiFields[f.name] ?? "").trim()])),
+          profile: "",
+        };
+      }
+      return {
+        kind: draft.kind,
+        auth: "login-window",
+        label,
+        config: { account: d.account.trim() },
+        secrets: {},
+        profile: d.profile,
+      };
+    }
   }
 }
 
-/* ── What the engine reports ───────────────────────────────────────────── */
+/** What a company or an agent does with a connector. */
+export type ConnectorUseKind = "memory" | "access";
+
+/** The request that puts a connector to use for a company, a department or an agent. */
+export function useRequest(connectorId: string, owner: ConnectorOwner, use: ConnectorUseKind, mode: ConnectorMode) {
+  return {
+    connectorId,
+    ownerKind: owner.kind,
+    ownerId: owner.id,
+    departmentId: owner.departmentId ?? null,
+    useKind: use,
+    mode,
+  };
+}
+
+/* ── What Watchman's store reports ─────────────────────────────────────── */
 
 /** A connector's own health: whether its sign-in still works. */
 export type ConnectorStatus = "ok" | "error" | "expired";
@@ -363,9 +449,10 @@ export interface Connector {
   id: string;
   kind: ConnectorKind;
   label: string;
+  auth: ConnectorAuth;
   status: ConnectorStatus;
   error: string;
-  /** X / LinkedIn: the login window's browser profile; empty for other kinds. */
+  /** A log-in window connector's browser profile; empty for other ways. */
   profile: string;
 }
 
@@ -387,6 +474,7 @@ export interface ConnectorUse {
 }
 
 const KINDS = new Set<ConnectorKind>(CONNECTOR_KINDS.map((k) => k.id));
+const AUTHS = new Set<ConnectorAuth>(["credentials", "token", "login-window", "api"]);
 const str = (value: unknown) => (typeof value === "string" ? value : "");
 const num = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : null);
 const rowsOf = (body: unknown, field: string): Record<string, unknown>[] => {
@@ -394,14 +482,15 @@ const rowsOf = (body: unknown, field: string): Record<string, unknown>[] => {
   return Array.isArray(rows) ? rows.filter((r): r is Record<string, unknown> => !!r && typeof r === "object") : [];
 };
 
-/** Reads `{ connectors: [...] }`; a row the engine sends malformed is left out, never the whole list. */
+/** Reads `{ connectors: [...] }`; a malformed row is left out, never the whole list. */
 export function parseConnectors(body: unknown): Connector[] {
   return rowsOf(body, "connectors").flatMap((r): Connector[] => {
     const id = str(r.id);
     const kind = str(r.kind) as ConnectorKind;
     if (!id || !KINDS.has(kind)) return [];
     const status = r.status === "expired" || r.status === "error" ? r.status : "ok";
-    return [{ id, kind, label: str(r.label) || connectorKind(kind).label, status, error: str(r.error), profile: str(r.profile) }];
+    const auth = AUTHS.has(r.auth as ConnectorAuth) ? (r.auth as ConnectorAuth) : connectorKind(kind).auth;
+    return [{ id, kind, label: str(r.label) || connectorKind(kind).label, auth, status, error: str(r.error), profile: str(r.profile) }];
   });
 }
 
@@ -424,7 +513,7 @@ export function parseUses(body: unknown): ConnectorUse[] {
         mode: r.mode === "once" ? "once" : "live",
         departmentId: str(owner.department_id) || null,
         status: USE_STATUSES.has(status) ? status : "never",
-        // The engine speaks seconds.
+        // Seconds in the store.
         lastSyncAt: lastSync === null ? null : lastSync * 1000,
         itemsSynced: num(r.items_synced) ?? 0,
         error: str(r.error),
@@ -433,29 +522,28 @@ export function parseUses(body: unknown): ConnectorUse[] {
   });
 }
 
-/* ── Engine calls ──────────────────────────────────────────────────────── */
+/* ── Watchman's store (src-tauri/src/connectors.rs) ────────────────────── */
 
 export async function listConnectors(): Promise<Connector[]> {
-  return parseConnectors(await teamCall(ENGINE_API.connectors.list));
+  return parseConnectors({ connectors: await invoke<unknown[]>("connectors_list") });
 }
 
 export async function createConnector(draft: ConnectorDraft): Promise<string> {
-  const body = await teamCall(ENGINE_API.connectors.create, { json: createRequest(draft) });
-  return str(body.id);
+  return invoke<string>("connector_create", { ...createRequest(draft) });
 }
 
-/** Whether the engine can reach the source with what it was given, in its own words when not. */
+/** Whether the connector still works, in words naming it. */
 export async function testConnector(id: string): Promise<{ ok: boolean; message: string }> {
-  const body = await teamCall(ENGINE_API.connectors.test(id), { json: {} });
+  const body = await invoke<{ ok?: unknown; message?: unknown }>("connector_test", { id });
   return { ok: body.ok === true, message: str(body.message) };
 }
 
 export async function removeConnector(id: string): Promise<void> {
-  await teamCall(ENGINE_API.connectors.remove(id), { method: "DELETE" });
+  await invoke<void>("connector_remove", { id });
 }
 
 export async function listUses(owner: Pick<ConnectorOwner, "kind" | "id">): Promise<ConnectorUse[]> {
-  return parseUses(await teamCall(ENGINE_API.connectorUses.list(owner.kind, owner.id)));
+  return parseUses({ uses: await invoke<unknown[]>("connector_uses_list", { ownerKind: owner.kind, ownerId: owner.id }) });
 }
 
 export async function addUse(
@@ -464,15 +552,13 @@ export async function addUse(
   use: ConnectorUseKind,
   mode: ConnectorMode,
 ): Promise<string> {
-  const body = await teamCall(ENGINE_API.connectorUses.create, { json: useRequest(connectorId, owner, use, mode) });
-  return str(body.id);
+  return invoke<string>("connector_use_add", useRequest(connectorId, owner, use, mode));
 }
 
 export async function syncUse(id: string): Promise<number | null> {
-  const body = await teamCall(ENGINE_API.connectorUses.sync(id), { json: {} });
-  return num(body.items_synced);
+  return num(await invoke<unknown>("connector_use_sync", { id }));
 }
 
 export async function removeUse(id: string): Promise<void> {
-  await teamCall(ENGINE_API.connectorUses.remove(id), { method: "DELETE" });
+  await invoke<void>("connector_use_remove", { id });
 }

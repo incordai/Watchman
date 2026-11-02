@@ -18,7 +18,9 @@ import { Modal } from "../../../shared/ui/Modal";
 import { SearchableSelect } from "../../../shared/ui/SearchableSelect";
 import { clearError, reasonText, reportError } from "../../notifications/model/errorNotices";
 import { INPUT, PRIMARY_BUTTON, SECONDARY_BUTTON } from "../../team/ui/parts";
+import { connectorLimits } from "../model/connectorLimits";
 import {
+  ACCOUNT_RISK_NOTE,
   CONNECTOR_KINDS,
   DEFAULT_PORTS,
   EMAIL_PROVIDERS,
@@ -94,6 +96,11 @@ export function ConnectorDialog({ onClose, onAdded }: { onClose: () => void; onA
     try {
       await createConnector(draft);
       clearError(ERROR_KEY);
+      // An API connector keeps no log-in: a window opened before switching to it is removed.
+      const leftover = unsavedProfile.current;
+      if (leftover && isSocialSite(draft.kind) && (draft.value as SessionDraft).way === "api") {
+        void forgetSocialLogin(leftover.site, leftover.profile).catch(() => undefined);
+      }
       unsavedProfile.current = null;
       onAdded();
       onClose();
@@ -362,7 +369,9 @@ function SessionForm({
 }) {
   const [checking, setChecking] = useState(false);
   const label = connectorKind(site).label;
+  const api = connectorKind(site).api;
   const errorKey = `connectors:login:${site}`;
+  const limits = connectorLimits(site, value.way === "api" ? "api" : "login-window");
 
   const open = async () => {
     try {
@@ -393,26 +402,52 @@ function SessionForm({
 
   return (
     <div className="space-y-3">
-      <p className="text-[12px] leading-relaxed text-content/60">
-        Log in to {label} in a Watchman window. The session stays in that window on this machine; when it runs out you
-        are asked to log in again.
-      </p>
-      {value.signedIn ? (
-        <div className="flex items-center gap-2 text-[12.5px] text-emerald-400">
-          <Check className="size-4" />
-          Logged in to {label}
+      {api ? (
+        <div role="radiogroup" aria-label={`How to connect ${label}`} className="flex gap-2">
+          {(["account", "api"] as const).map((way) => (
+            <button
+              key={way}
+              type="button"
+              role="radio"
+              aria-checked={value.way === way}
+              onClick={() => onChange({ ...value, way })}
+              className={value.way === way ? PRIMARY_BUTTON : SECONDARY_BUTTON}
+            >
+              {way === "account" ? "My account" : "Paid API"}
+            </button>
+          ))}
         </div>
+      ) : null}
+      {value.way === "api" && api ? (
+        <>
+          {api.fields.map((field) => (
+            <Field key={field.name} label={field.label}>
+              <input
+                type="password"
+                value={value.apiFields[field.name] ?? ""}
+                onChange={(e) => onChange({ ...value, apiFields: { ...value.apiFields, [field.name]: e.target.value } })}
+                placeholder={field.placeholder}
+                autoComplete="new-password"
+                spellCheck={false}
+                className={INPUT}
+              />
+            </Field>
+          ))}
+          <p className="text-[11.5px] leading-relaxed text-content/50">
+            {api.help} Kept in your system's credential store on this machine, never shown again.
+          </p>
+        </>
       ) : (
-        <div className="flex gap-2">
-          <button type="button" className={SECONDARY_BUTTON} onClick={() => void open()}>
-            <LogIn className="size-3.5" />
-            Open {label} log-in
-          </button>
-          <button type="button" className={SECONDARY_BUTTON} disabled={checking} onClick={() => void check()}>
-            {checking ? "Checking…" : "I've logged in"}
-          </button>
-        </div>
+        <SessionLogin
+          label={label}
+          signedIn={value.signedIn}
+          checking={checking}
+          onOpen={() => void open()}
+          onCheck={() => void check()}
+        />
       )}
+      {value.way === "account" ? <p className="text-[11.5px] leading-relaxed text-amber-400/90">{ACCOUNT_RISK_NOTE}</p> : null}
+      {limits ? <p className="text-[11.5px] leading-relaxed text-content/50">Limits: {limits.words}</p> : null}
       <Field label="Account" hint="(optional, to tell accounts apart)">
         <input
           value={value.account}
@@ -422,5 +457,44 @@ function SessionForm({
         />
       </Field>
     </div>
+  );
+}
+
+function SessionLogin({
+  label,
+  signedIn,
+  checking,
+  onOpen,
+  onCheck,
+}: {
+  label: string;
+  signedIn: boolean;
+  checking: boolean;
+  onOpen: () => void;
+  onCheck: () => void;
+}) {
+  return (
+    <>
+      <p className="text-[12px] leading-relaxed text-content/60">
+        Log in to {label} in a Watchman window. The session stays in that window on this machine; when it runs out you
+        are asked to log in again.
+      </p>
+      {signedIn ? (
+        <div className="flex items-center gap-2 text-[12.5px] text-emerald-400">
+          <Check className="size-4" />
+          Logged in to {label}
+        </div>
+      ) : (
+        <div className="flex gap-2">
+          <button type="button" className={SECONDARY_BUTTON} onClick={onOpen}>
+            <LogIn className="size-3.5" />
+            Open {label} log-in
+          </button>
+          <button type="button" className={SECONDARY_BUTTON} disabled={checking} onClick={onCheck}>
+            {checking ? "Checking…" : "I've logged in"}
+          </button>
+        </div>
+      )}
+    </>
   );
 }

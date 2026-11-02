@@ -116,7 +116,7 @@ export async function researchCommunity(opts: CommunityOptions): Promise<Communi
     if (!settings.sources[source]) continue;
     const adapter = adapters[source];
     if (!adapter) {
-      outcomes.push({ source, status: "skipped", reason: "no web search on this machine" });
+      outcomes.push({ source, status: "skipped", reason: "not available here" });
       continue;
     }
     active.push(adapter);
