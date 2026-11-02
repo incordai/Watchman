@@ -1,24 +1,27 @@
 import { useContext, useEffect, useState, useSyncExternalStore } from "react";
 import { PageShownContext } from "../shell/KeptOpen";
-import { isPhoneMode, useTabletMode } from "./phoneLayout";
+import { isPhoneMode } from "./phoneLayout";
 
 /**
  * A desktop page with a list beside its detail (Inbox, Notes, Automations,
- * Memory, Chat) shows only the detail on a phone; its list slides in from
- * the left, opened by the menu button in the page's top bar
- * (`app/shell/TitleBar.tsx` `OverlayNav`, through `usePhoneListOpener`) and
+ * Memory, Chat) shows only the detail on a phone AND a tablet; its list slides
+ * in from the left, opened by the menu button in the page's top bar
+ * (`app/shell/TitleBarControls.tsx`, through `usePhoneListOpener`) and
  * closed by picking an item or tapping outside it. Desktop layouts are
  * untouched: both classes are empty there. The page's own selection is left
  * alone; this only tracks whether the list is out.
+ *
+ * A tablet once kept the list docked beside the detail; the owner,
+ * 2026-11-01: on the iPad every page's side menu is behind the menu button,
+ * as the session list and Settings already were (`Sidebar.tsx`, `App.tsx`
+ * `useRegisterPhoneList`), so each page has the whole width.
  *
  * `startOpen`: the list is out on arrival, for a page that has nothing to
  * show until something is picked.
  */
 export function usePhoneSplit(startOpen = false) {
-  // A tablet keeps the list docked beside the detail: nothing slides or hides.
-  // Read live, so turning the screen past the line docks or slides it in place.
-  const tablet = useTabletMode();
-  const phone = isPhoneMode() && !tablet;
+  // The phone app, phone or tablet alike: the list is the drawer.
+  const phone = isPhoneMode();
   const [open, setOpen] = useState(startOpen);
   const showDetail = () => setOpen(false);
 
@@ -37,10 +40,10 @@ export function usePhoneSplit(startOpen = false) {
     showDetail,
     /** Brings the list out: the open item is gone (deleted, say). */
     showList: () => setOpen(true),
-    /** The list sits beside the detail (desktop, tablet), not in a phone's drawer. */
+    /** The list sits beside the detail (desktop), not in the phone app's drawer. */
     beside: !phone,
-    /** For the list pane: a slide-in drawer on a phone, out of sight until opened; docked on a tablet. */
-    listClass: phone ? (open ? "phone-list-drawer" : "hidden") : tablet ? "phone-list-docked" : "",
+    /** For the list pane: a slide-in drawer in the phone app, out of sight until opened. */
+    listClass: phone ? (open ? "phone-list-drawer" : "hidden") : "",
     /** The tap-outside-to-close layer behind the open list. */
     scrim:
       phone && open ? (

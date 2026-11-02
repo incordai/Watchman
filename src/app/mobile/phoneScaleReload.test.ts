@@ -164,16 +164,27 @@ describe("the UI scale never reloads the layout (the owner, 2026-10-31)", () => 
  * `phoneSplit.tsx` lays it out: what its list is on screen now.
  */
 async function pageWithList() {
-  const { usePhoneSplit } = await import("./phoneSplit");
+  const { usePhoneSplit, usePhoneListOpener } = await import("./phoneSplit");
   let listClass = "";
+  let menu: (() => void) | null = null;
   function Page() {
     listClass = usePhoneSplit().listClass;
+    // What the top bar's menu button calls (TitleBarControls.tsx).
+    menu = usePhoneListOpener();
     return null;
   }
   const host = document.createElement("div");
   const root = createRoot(host);
   act(() => root.render(createElement(Page)));
-  return { list: () => listClass, unmount: () => act(() => root.unmount()) };
+  return {
+    list: () => listClass,
+    /** The menu button is there, and pressing it opens the list. */
+    tapMenu: () => {
+      expect(menu).not.toBeNull();
+      act(() => menu!());
+    },
+    unmount: () => act(() => root.unmount()),
+  };
 }
 
 /** The screen turned or resized, with React given the chance to re-render. */
@@ -183,7 +194,7 @@ const turn = (next: Partial<typeof screen>) => act(() => become(next));
 // working layout, switched in place: no reload, no blank screen, no notice
 // asking to turn the screen.
 describe("turning a phone or a tablet switches its layout in place (the owner, 2026-10-31)", () => {
-  it("docks a page's list when an iPad mini turns sideways and slides it away when it turns back", async () => {
+  it("keeps a page's list behind the menu button on an iPad mini both ways (the owner, 2026-11-01)", async () => {
     // 744px upright is narrower than the tablet line, 1133px sideways is wider.
     screen = { width: 744, height: 1133, scale: 1.2, touch: true };
     expect(await load()).toMatchObject({ phone: true, tablet: false });
@@ -191,9 +202,11 @@ describe("turning a phone or a tablet switches its layout in place (the owner, 2
     expect(page.list()).toBe("hidden");
 
     turn({ width: 1133, height: 744 });
-    expect(page.list()).toBe("phone-list-docked");
-    turn({ width: 744, height: 1133 });
     expect(page.list()).toBe("hidden");
+    page.tapMenu();
+    expect(page.list()).toBe("phone-list-drawer");
+    turn({ width: 744, height: 1133 });
+    expect(page.list()).toBe("phone-list-drawer");
 
     expect(reload).not.toHaveBeenCalled();
     expect(layoutNotice()).toBeNull();
@@ -217,9 +230,11 @@ describe("turning a phone or a tablet switches its layout in place (the owner, 2
     expect(await load()).toMatchObject({ phone: true, tablet: false });
     const page = await pageWithList();
     turn({ width: 852, height: 393 });
-    expect(page.list()).toBe("phone-list-docked");
+    expect(page.list()).toBe("hidden");
     turn({ width: 393, height: 852 });
     expect(page.list()).toBe("hidden");
+    page.tapMenu();
+    expect(page.list()).toBe("phone-list-drawer");
     expect(reload).not.toHaveBeenCalled();
     expect(layoutNotice()).toBeNull();
     page.unmount();

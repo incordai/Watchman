@@ -346,16 +346,6 @@ html.is-phone [data-composer-runner] {
   display: none;
 }
 
-/* A tablet (`phoneLayout.ts` useTabletMode): a page's list stays docked
-   beside the page, at a width that leaves the page its room, with nothing to
-   drag. The workspace's session list is the drawer, as on a phone. */
-.phone-list-docked {
-  width: min(38vw, 340px) !important;
-  flex: none;
-}
-.phone-list-docked [role="separator"][aria-orientation="vertical"] {
-  display: none;
-}
 
 /* The notifications tray (`PhoneFooter.tsx`): the notices that float over the
    page on the desktop (`noticeLayer.ts`) sit in it as a plain list, their

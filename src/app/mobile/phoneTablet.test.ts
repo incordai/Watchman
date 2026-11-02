@@ -45,7 +45,7 @@ describe("the phone app on a tablet (the owner, 2026-10-23)", () => {
     expect(l.isTabletMode()).toBe(false);
   });
 
-  it("docks a page's list beside it on a tablet, and slides it in on a phone", async () => {
+  it("slides a page's list in from the menu button on a tablet, as on a phone (the owner, 2026-11-01)", async () => {
     const seen: string[] = [];
     for (const tablet of [true, false]) {
       vi.resetModules();
@@ -62,7 +62,8 @@ describe("the phone app on a tablet (the owner, 2026-10-23)", () => {
       act(() => root.render(createElement(Probe)));
       act(() => root.unmount());
     }
-    expect(seen).toContain("tablet:phone-list-docked:none");
+    expect(seen).toContain("tablet:hidden:none");
     expect(seen).toContain("phone:hidden:none");
+    expect(seen.some((s) => s.includes("docked"))).toBe(false);
   });
 });
