@@ -559,6 +559,7 @@ pub fn run() {
             web_reader::web_reader_status,
             web_reader::web_search,
             web_reader::web_page_text,
+            web_reader::web_fetch_raw,
             mcp_sources::mcp_source_tools,
             mcp_sources::mcp_source_news,
             mcp_sources::mcp_source_categories,

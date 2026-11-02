@@ -160,7 +160,10 @@ fn is_http_url(url: &Url) -> bool {
     url.scheme() == "https" || url.scheme() == "http"
 }
 
-fn validate_public_target(url: &Url) -> Result<(), String> {
+/// Whether `url` is an http(s) address on the public internet: no credentials,
+/// no local names, and every address its host resolves to public. Also used
+/// by `web_reader.rs` `web_fetch_raw` before the reader is run.
+pub(crate) fn validate_public_target(url: &Url) -> Result<(), String> {
     if !is_http_url(url) || !url.username().is_empty() || url.password().is_some() {
         return Err("Link preview target is invalid".into());
     }

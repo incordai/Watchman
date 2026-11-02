@@ -3,7 +3,9 @@
 //! paid for in model tokens. Reached from `src/features/chat/model/webReader.ts`
 //! (`web_reader_status`, `web_search`, `web_page_text`), which
 //! `src/features/chat/model/research.ts` uses in place of its web-tool worker
-//! models when a reader is installed.
+//! models when a reader is installed, and from
+//! `src/features/chat/model/research/fetcher.ts` (`web_fetch_raw`: a body as
+//! sent, for Research's last-30-days sources).
 //!
 //! Siblings doing web work by other routes: `link_preview.rs` (a link's title
 //! and image, over plain HTTP) and `browser.rs` (the visible Watchman Browser
@@ -44,6 +46,13 @@ const PAGE_TIMEOUT_SECS: u64 = 25;
 const KILL_MARGIN: Duration = Duration::from_secs(10);
 /// A page's text is cut here; research keeps only a few KB of it anyway.
 const MAX_PAGE_BYTES: usize = 300 * 1024;
+/// A raw body (`web_fetch_raw`) is cut here: Reddit's server-rendered comment
+/// fragment runs near 1 MB, its best comments first, so a cut keeps them.
+const MAX_RAW_BYTES: usize = 1024 * 1024;
+/// The reader's raw-body mode: the response as sent, past the browser layer,
+/// so a JSON API's body is never parsed as HTML (a `<p>` inside a JSON string
+/// would be, and the JSON broken).
+const RAW_MODE: [&str; 2] = ["--dump", "original"];
 /// Results kept from one search.
 const MAX_RESULTS: usize = 6;
 const MAX_QUERY_CHARS: usize = 300;
@@ -108,11 +117,24 @@ fn pick_reader(
 
 /// Runs the reader on one URL with one of this module's scripts; its stdout.
 fn run_reader(reader: &PathBuf, url: &Url, script: &str) -> Result<String, String> {
+    run_reader_as(reader, url, &["--eval", script], MAX_PAGE_BYTES)
+}
+
+/// Runs the reader on one URL in `mode` (a script to evaluate, or
+/// `--dump original` for the response body as sent); its stdout, cut at
+/// `max_bytes`. Shared by `run_reader` (search and page text) and
+/// `web_fetch_raw`.
+fn run_reader_as(
+    reader: &PathBuf,
+    url: &Url,
+    mode: &[&str],
+    max_bytes: usize,
+) -> Result<String, String> {
     let mut cmd = Command::new(reader);
     cmd.arg("fetch")
         .arg(url.as_str())
         .args(["--timeout", &PAGE_TIMEOUT_SECS.to_string()])
-        .args(["--eval", script])
+        .args(mode)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
@@ -126,7 +148,7 @@ fn run_reader(reader: &PathBuf, url: &Url, script: &str) -> Result<String, Strin
         let mut out = Vec::new();
         let _ = stdout
             .by_ref()
-            .take(MAX_PAGE_BYTES as u64 * 2)
+            .take(max_bytes as u64 * 2)
             .read_to_end(&mut out);
         out
     });
@@ -156,8 +178,8 @@ fn run_reader(reader: &PathBuf, url: &Url, script: &str) -> Result<String, Strin
         ));
     }
     let mut text = String::from_utf8_lossy(&out).into_owned();
-    if text.len() > MAX_PAGE_BYTES {
-        let mut end = MAX_PAGE_BYTES;
+    if text.len() > max_bytes {
+        let mut end = max_bytes;
         while !text.is_char_boundary(end) {
             end -= 1;
         }
@@ -377,6 +399,35 @@ pub async fn web_page_text(app: AppHandle, url: String) -> Result<String, String
         .map_err(|e| e.to_string())?
 }
 
+/// The address `web_fetch_raw` may hand the reader: http(s) only, and only a
+/// public host (`link_preview.rs` `validate_public_target`), checked here as
+/// well as by the reader, whose raw mode skips the browser layer.
+fn raw_fetch_url(raw: &str) -> Result<Url, String> {
+    let url = Url::parse(raw.trim()).map_err(|_| "Not a web address.".to_string())?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err("Only http(s) addresses can be read.".into());
+    }
+    crate::link_preview::validate_public_target(&url)
+        .map_err(|_| "Only public web addresses can be read.".to_string())?;
+    Ok(url)
+}
+
+/// The body of one public http(s) address exactly as sent (a JSON API's
+/// answer, or a server-rendered fragment), up to MAX_RAW_BYTES. Chat Research's
+/// last-30-days sources (`src/features/chat/model/research/fetcher.ts`) read
+/// Hacker News, Reddit, Polymarket, GitHub and YouTube through it.
+#[tauri::command]
+pub async fn web_fetch_raw(app: AppHandle, url: String) -> Result<String, String> {
+    let reader = reader_path(&app).ok_or("No web reader is installed.")?;
+    // The public-address check resolves the host: blocking, so off the async runtime too.
+    tauri::async_runtime::spawn_blocking(move || {
+        let url = raw_fetch_url(&url)?;
+        run_reader_as(&reader, &url, &RAW_MODE, MAX_RAW_BYTES)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -412,6 +463,25 @@ mod tests {
             Some(named)
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn hands_the_raw_reader_only_public_http_addresses() {
+        assert!(raw_fetch_url("https://203.0.114.7/api").is_ok());
+        assert!(raw_fetch_url("http://8.8.8.8/").is_ok());
+        for refused in [
+            "file:///C:/Windows/win.ini",
+            "ftp://8.8.8.8/x",
+            "http://127.0.0.1:1420/",
+            "http://localhost/",
+            "http://192.168.1.1/",
+            "http://10.0.0.5/",
+            "http://[::1]/",
+            "https://user:pw@8.8.8.8/",
+            "not a url",
+        ] {
+            assert!(raw_fetch_url(refused).is_err(), "{refused} must be refused");
+        }
     }
 
     #[test]
