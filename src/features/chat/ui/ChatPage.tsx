@@ -55,6 +55,17 @@ import { WEB_TOOL_RULES, mayBeSearchRequest, runSearches, searchRequests } from 
 import type { TurnMetrics, TurnMetricsPart } from "../../sessions/model/session";
 import type { ResearchUsage } from "../model/research";
 import { CHAT_WINDOW_SCOPE, type ChatScope } from "../model/chatScope";
+import {
+  groupToRegister,
+  moveGroupChatsToPersonal,
+  registerGroup,
+  renameGroupMemory,
+  withGroupMemory,
+  withGroupMemoryId,
+} from "../model/chatGroups";
+
+/** Chat groups being registered now, so two renders never register one twice. */
+const registering = new Set<string>();
 import { mergeChat, pushChatChange, pushChatDeleted, usePushChat, useReceiveChats } from "../model/chatStream";
 import { useReplyOnBar } from "../../minibar/hooks/useChatReplies";
 import { interestHeadlines, loadMcpSources } from "../../plugins/model/mcpSources";
@@ -112,9 +123,12 @@ let rememberedTarget: ChatTarget = null;
  * one of its departments — the same page keeps its chats and its memory
  * entirely apart. Nothing here ever touches a project.
  */
-export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
-  const store = chatStore(scope.storeKey);
+export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
+  const store = chatStore(pageScope.storeKey);
   const state = useSyncExternalStore(store.subscribe, store.load, store.load);
+  // The Chat window saves to and recalls from the open group's own memory
+  // (`model/chatGroups.ts`): Personal's own chat, or Office's, Family's, ….
+  const scope = useMemo(() => withGroupMemory(pageScope, state), [pageScope, state]);
   /** Applies an update to the stored state; returns the storage failure, if any. */
   const commit = (change: (current: ChatState) => ChatState): string | null => store.save(change(store.load()));
   const errorKey = (thing: string) => `${scope.errorKey}:${thing}`;
@@ -324,6 +338,48 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
       }),
     [activeChat, live],
   );
+
+  // A group other than Personal gets its own memory the first time it is open:
+  // the engine registers it, and its chats saved before then move into it.
+  const groupPending = pageScope.chatWindow ? groupToRegister(state) : null;
+  const groupId = groupPending?.id;
+  const groupName = groupPending?.name;
+  /** This render's page helpers, for the registering effect, which runs once per group (not per render). */
+  const groupActions = useRef<{ load: () => ChatState; save: (change: (s: ChatState) => ChatState) => void; key: string }>(
+    null!,
+  );
+  groupActions.current = {
+    load: store.load,
+    save: (change) => reportStorage(commit(change)),
+    key: errorKey("group-memory"),
+  };
+  useEffect(() => {
+    if (!groupId || groupName === undefined || registering.has(groupId)) return;
+    const group = { id: groupId, name: groupName };
+    const page = groupActions.current;
+    registering.add(group.id);
+    registerGroup(page.load(), group)
+      .then(({ memoryId, failed }) => {
+        page.save((s) => withGroupMemoryId(s, group.id, memoryId));
+        if (failed.length) {
+          reportError(
+            page.key,
+            `Some chats stayed in Personal's memory`,
+            `${failed.join(", ")} could not move into "${group.name}"'s memory. They are still kept in Personal's.`,
+          );
+        } else {
+          clearError(page.key);
+        }
+      })
+      .catch((reason: unknown) =>
+        reportError(
+          page.key,
+          `Couldn't give "${group.name}" a memory of its own`,
+          `${reasonText(reason)}. Its chats are not saved to memory until it has one; opening it again tries again.`,
+        ),
+      )
+      .finally(() => registering.delete(group.id));
+  }, [groupId, groupName]);
 
   const reportStorage = (failure: string | null) => {
     if (failure) {
@@ -740,9 +796,20 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
     const name = state.workspaces.find((w) => w.id === id)?.name ?? "this workspace";
     setConfirm({
       title: `Remove "${name}"?`,
-      body: "Its chats move to your first workspace — nothing is deleted.",
+      body: "Its chats and their memory move to Personal — nothing is deleted.",
       confirmLabel: "Remove workspace",
-      run: () => reportStorage(commit((s) => removeWorkspace(s, id))),
+      run: () => {
+        const before = store.load();
+        reportStorage(commit((s) => removeWorkspace(s, id)));
+        void moveGroupChatsToPersonal(before, id).then((failed) => {
+          if (!failed.length) return;
+          reportError(
+            errorKey("group-memory"),
+            `Some chats' memory stayed with "${name}"`,
+            `${failed.join(", ")} moved to Personal, but their memory could not; it is still kept in "${name}"'s.`,
+          );
+        });
+      },
     });
   };
 
@@ -814,7 +881,13 @@ export function ChatPage({ scope = CHAT_WINDOW_SCOPE }: { scope?: ChatScope }) {
         reportStorage(commit((s) => addWorkspace(s, name)));
         setActiveChatId(null);
       }}
-      onRename={(id, name) => reportStorage(commit((s) => renameWorkspace(s, id, name)))}
+      onRename={(id, name) => {
+        const before = store.load();
+        reportStorage(commit((s) => renameWorkspace(s, id, name)));
+        renameGroupMemory(before, id, name).catch((reason: unknown) =>
+          reportError(errorKey("group-memory"), "Couldn't rename the group's memory", reasonText(reason)),
+        );
+      }}
       onRemove={removeWorkspaceConfirmed}
     />
   ) : null;

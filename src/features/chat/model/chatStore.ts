@@ -42,7 +42,12 @@ export type ChatThread = {
   messages: ChatMessage[];
 };
 
-export type Workspace = { id: string; name: string; createdAt: number };
+/**
+ * A Chat window group ("Personal", "Office", …). The first is Personal, whose
+ * memory is the owner's own chat; each other one keeps its chats in a memory
+ * of its own, `memoryId` once the engine has registered it (`chatGroups.ts`).
+ */
+export type Workspace = { id: string; name: string; createdAt: number; memoryId?: string };
 
 /**
  * The model providers a chat can answer with, each run one-shot (`-p`-style),
@@ -129,8 +134,13 @@ export function renameWorkspace(state: ChatState, id: string, name: string): Cha
   return { ...state, workspaces: state.workspaces.map((w) => (w.id === id ? { ...w, name: next } : w)) };
 }
 
-/** Removes a workspace; its chats move to the first remaining one, so no history is lost. The last one stays. */
+/**
+ * Removes a workspace; its chats move to the first one, Personal, so no
+ * history is lost. Personal itself stays: it is the owner's own chat memory.
+ * Their memory moves with them (`chatGroups.ts` moveGroupChatsToPersonal).
+ */
 export function removeWorkspace(state: ChatState, id: string): ChatState {
+  if (id === state.workspaces[0]?.id) return state;
   const remaining = state.workspaces.filter((w) => w.id !== id);
   if (!remaining.length) return state;
   const home = remaining[0]!.id;

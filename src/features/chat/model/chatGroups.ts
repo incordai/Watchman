@@ -1,0 +1,109 @@
+import { registerSpace, renameSpace } from "../../spaces/model/spaceRegistry";
+import { deleteMemoryChat, fetchMemoryChat, saveTurns, USER_CHAT, type MemoryScope } from "./chatMemory";
+import type { ChatScope } from "./chatScope";
+import type { ChatState, ChatThread } from "./chatStore";
+
+/*
+ * The Chat window's groups, each with a memory of its own (the owner,
+ * 2026-11-02: "the chat is only one memory, personal; let the user create
+ * more chat groups, like personal, office"). The first group is Personal,
+ * the owner's own chat (`USER_CHAT`, engine `user_chat`); every other group
+ * (Office, Family, …) is a space of kind `chat` the engine registers
+ * (`spaces/model/spaceRegistry.ts` registerSpace, engine
+ * `layout/registry_spaces.rs` KIND_CHAT) the first time it is used, kept as
+ * the group's `memoryId`. A group's chats are saved to, and recalled from,
+ * its own memory only.
+ *
+ * Read by `ui/ChatPage.tsx` (withGroupMemory, and the effects that register a
+ * group, rename it and move a removed group's chats). Sibling: an agent or a
+ * company gets its memory the same way (`spaces/model/spaces.ts` spaceScope).
+ */
+
+/** The memory of group `id` in `state`: Personal's own chat, a group's space, or null while it has no id yet. */
+export function groupMemory(state: ChatState, id: string): MemoryScope | null {
+  if (id === state.workspaces[0]?.id) return USER_CHAT;
+  const group = state.workspaces.find((w) => w.id === id);
+  return group?.memoryId ? { space: group.memoryId } : null;
+}
+
+/**
+ * `scope` saving to and recalling from the open group's memory: the Chat
+ * window only; an agent's or a company's page keeps its own. While a new
+ * group waits for its id nothing is saved (its turns stay marked unsaved and
+ * go in once it has one), and nothing from another group is recalled.
+ */
+export function withGroupMemory(scope: ChatScope, state: ChatState): ChatScope {
+  if (!scope.chatWindow) return scope;
+  const save = groupMemory(state, state.activeWorkspaceId);
+  return { ...scope, save, recall: save ? [save] : [] };
+}
+
+/** The group that needs registering before its chats can be saved: the open one, not Personal, without an id. */
+export function groupToRegister(state: ChatState): { id: string; name: string } | null {
+  const id = state.activeWorkspaceId;
+  if (id === state.workspaces[0]?.id) return null;
+  const group = state.workspaces.find((w) => w.id === id);
+  return group && !group.memoryId ? { id: group.id, name: group.name } : null;
+}
+
+/** `state` with group `id` given `memoryId`, if it is still there and still has none; the same object otherwise. */
+export function withGroupMemoryId(state: ChatState, id: string, memoryId: string): ChatState {
+  if (!state.workspaces.some((w) => w.id === id && !w.memoryId)) return state;
+  return { ...state, workspaces: state.workspaces.map((w) => (w.id === id ? { ...w, memoryId } : w)) };
+}
+
+/** A chat any of whose turns reached memory: one whose memory has to move with it. */
+const inMemory = (chat: ChatThread) => chat.messages.some((m) => m.saved);
+
+/** Moves one chat's memory from `from` to `to`: saved there first, then forgotten here, so it is never lost. */
+export async function moveChatMemory(convId: string, from: MemoryScope, to: MemoryScope): Promise<void> {
+  const turns = await fetchMemoryChat(convId, from);
+  if (turns.length) await saveTurns(convId, turns, to);
+  await deleteMemoryChat(convId, from);
+}
+
+type Engine = {
+  register: (name: string) => Promise<string>;
+  move: (convId: string, from: MemoryScope, to: MemoryScope) => Promise<void>;
+};
+
+const engine: Engine = { register: (name) => registerSpace(name, "chat"), move: moveChatMemory };
+
+/**
+ * Registers `group` and moves the memory of its chats saved before it had
+ * one (they went to Personal) into it. Returns the id; a chat whose memory
+ * could not move is named in `failed`, and stays in Personal's memory.
+ */
+export async function registerGroup(
+  state: ChatState,
+  group: { id: string; name: string },
+  via: Engine = engine,
+): Promise<{ memoryId: string; failed: string[] }> {
+  const memoryId = await via.register(group.name);
+  const failed: string[] = [];
+  for (const chat of state.chats.filter((c) => c.workspaceId === group.id && inMemory(c))) {
+    await via.move(chat.id, USER_CHAT, { space: memoryId }).catch(() => failed.push(chat.title || chat.id));
+  }
+  return { memoryId, failed };
+}
+
+/** Moves the memory of a removed group's chats into Personal, where the chats themselves go (`removeWorkspace`). */
+export async function moveGroupChatsToPersonal(
+  state: ChatState,
+  id: string,
+  via: Pick<Engine, "move"> = engine,
+): Promise<string[]> {
+  const from = groupMemory(state, id);
+  if (!from || from === USER_CHAT) return [];
+  const failed: string[] = [];
+  for (const chat of state.chats.filter((c) => c.workspaceId === id && inMemory(c))) {
+    await via.move(chat.id, from, USER_CHAT).catch(() => failed.push(chat.title || chat.id));
+  }
+  return failed;
+}
+
+/** Renames a group's memory with the group, when it has one. */
+export async function renameGroupMemory(state: ChatState, id: string, name: string, rename = renameSpace): Promise<void> {
+  const group = state.workspaces.find((w) => w.id === id);
+  if (group?.memoryId && id !== state.workspaces[0]?.id) await rename(group.memoryId, name.trim());
+}

@@ -16,7 +16,8 @@ import { isMemoryId, type SpaceSelection, type SpacesState } from "./spaces";
  * with that space's id rather than a second space.
  */
 
-export type SpaceKind = "company" | "department" | "agent";
+/** `chat`: a Chat window group (Office, Family, …), its memory apart from Personal (`chat/model/chatGroups.ts`). */
+export type SpaceKind = "company" | "department" | "agent" | "chat";
 
 export type RegisteredSpace = { id: string; name: string; kind: string; parentId: string | null };
 
@@ -84,6 +85,29 @@ export async function registerSpace(name: string, kind: SpaceKind, parent?: stri
   );
   if (existing) return existing.id;
   throw new SpaceRegistryError(said(body, status), status);
+}
+
+/**
+ * `PATCH /v1/memory/registry/spaces/{id}` — renames the space; its id, and so
+ * its memory, stays. Kept in step with the name shown, because a later
+ * register of the OLD name would otherwise be answered with this space's id
+ * (`registerSpace` above). Called by `chat/model/chatGroups.ts`.
+ */
+export async function renameSpace(id: string, name: string): Promise<void> {
+  const response = await fetchEngine(`${ENGINE_API.registry.spaces}/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ name }),
+  });
+  if (response.ok) return;
+  const text = await response.text();
+  let body: unknown = null;
+  try {
+    body = text ? JSON.parse(text) : null;
+  } catch {
+    body = null;
+  }
+  throw new SpaceRegistryError(said(record(body), response.status), response.status);
 }
 
 type Register = (name: string, kind: SpaceKind, parent?: string) => Promise<string>;

@@ -102,7 +102,8 @@ export function ChatWorkspaces({
                   >
                     <Pencil className="size-3.5" />
                   </button>
-                  {workspaces.length > 1 ? (
+                  {/* Personal, the first, is the owner's own chat memory: renamed, never removed. */}
+                  {w.id !== workspaces[0]?.id ? (
                     <button
                       type="button"
                       aria-label={`Remove workspace ${w.name}`}
