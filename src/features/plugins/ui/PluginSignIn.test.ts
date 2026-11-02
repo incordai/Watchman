@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   sent: [] as Array<{ path: string; json?: unknown }>,
   servers: [] as unknown[],
   openUrl: vi.fn(),
+  invoke: vi.fn(async (..._args: unknown[]) => undefined),
 }));
 vi.mock("../../memory/model/memoryEngine", async (actual) => ({
   ...(await actual<typeof import("../../memory/model/memoryEngine")>()),
@@ -27,7 +28,12 @@ vi.mock("../../memory/model/memoryEngine", async (actual) => ({
   }),
 }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: mocks.openUrl }));
+vi.mock("@tauri-apps/api/core", async (actual) => ({
+  ...(await actual<typeof import("@tauri-apps/api/core")>()),
+  invoke: mocks.invoke,
+}));
 
+import { saveOpenLinksInWatchman } from "../../settings/model/displayPrefs";
 import { keyState, parsePluginSignIn, signInBadge } from "../model/pluginSignIn";
 import { PluginSignIn } from "./PluginSignIn";
 
@@ -106,7 +112,10 @@ describe("plugin sign-in", () => {
   });
 
   it("opens the engine's browser sign-in for an OAuth server", async () => {
+    // Even with chat links going to Watchman Browser: sign-in needs the system browser.
+    saveOpenLinksInWatchman(true);
     await act(async () => button("Sign in").click());
+    expect(mocks.invoke).not.toHaveBeenCalledWith("browser_open", expect.anything());
     expect(mocks.sent.some((s) => s.path === "/v1/memory/plugins/auth/oauth" && (s.json as { server: string }).server === "context7")).toBe(true);
     expect(mocks.openUrl).toHaveBeenCalledWith("https://auth.example/authorize?client_id=c");
   });

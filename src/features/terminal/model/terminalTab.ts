@@ -6,6 +6,8 @@ export type TerminalMetaPatch = {
   cwd?: string;
   /** `null` clears a running command; omit to leave it unchanged. */
   foreground?: string | null;
+  /** A browser tab's address (`layout.ts` updateBrowserTab); terminals ignore it. */
+  url?: string;
 };
 
 export type RunningTerminal = {

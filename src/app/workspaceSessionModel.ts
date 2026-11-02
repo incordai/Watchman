@@ -222,6 +222,7 @@ export function titleTabsEqual(a: TitleTab[], b: TitleTab[]): boolean {
       tab.fileFocused === other.fileFocused &&
       tab.blank === other.blank &&
       tab.terminal === other.terminal &&
+      tab.browser === other.browser &&
       tab.previewFileId === other.previewFileId &&
       tab.groupId === other.groupId
     );

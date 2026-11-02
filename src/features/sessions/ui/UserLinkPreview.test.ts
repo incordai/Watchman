@@ -3,8 +3,8 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@tauri-apps/plugin-opener", () => ({
-  openUrl: vi.fn(async () => undefined),
+vi.mock("../../browser/model/openLink", () => ({
+  openLink: vi.fn(async () => "watchman-browser"),
 }));
 
 vi.mock("../../inbox/model/githubTasks", () => ({
@@ -34,7 +34,7 @@ vi.mock("../../inbox/model/githubTasks", () => ({
   peekGithubWorkItemDetails: () => null,
 }));
 
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { openLink } from "../../browser/model/openLink";
 import { githubWorkItem, githubWorkItemDetails } from "../../inbox/model/githubTasks";
 import type { UserLink } from "../model/linkPreview";
 import { UserLinkPreview } from "./UserLinkPreview";
@@ -148,7 +148,7 @@ describe("GitHub work item link preview", () => {
 
     act(() => chip.click());
 
-    expect(openUrl).toHaveBeenCalledWith(link.url);
+    expect(openLink).toHaveBeenCalledWith(link.url);
   });
 
   it("uses a compact treatment centered with inline message text", () => {

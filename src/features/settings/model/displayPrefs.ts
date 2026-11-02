@@ -69,6 +69,23 @@ export const loadPacedReveal = pacedReveal.load;
 export const savePacedReveal = pacedReveal.save;
 export const usePacedReveal = pacedReveal.useFlag;
 
+/**
+ * Web links clicked in a chat or a session open in Watchman Browser (on) or
+ * the system browser (off). Read by `features/browser/model/openLink.ts`
+ * `openLink`; toggled in Settings, Chat ("Open links in", `SettingsView.tsx`
+ * ChatPage). The phone has no Watchman Browser, so it never reads this.
+ */
+export const OPEN_LINKS_IN_WATCHMAN_KEY = "watchman.openLinksInWatchmanBrowser";
+export const OPEN_LINKS_IN_WATCHMAN_CHANGE_EVENT = "watchman:openlinksinwatchmanchange";
+const openLinksInWatchman = flagStore(
+  OPEN_LINKS_IN_WATCHMAN_KEY,
+  true,
+  OPEN_LINKS_IN_WATCHMAN_CHANGE_EVENT,
+);
+export const loadOpenLinksInWatchman = openLinksInWatchman.load;
+export const saveOpenLinksInWatchman = openLinksInWatchman.save;
+export const useOpenLinksInWatchman = openLinksInWatchman.useFlag;
+
 /** Account emails stay blurred until clicked. */
 export const loadMaskEmails = maskEmails.load;
 export const saveMaskEmails = maskEmails.save;

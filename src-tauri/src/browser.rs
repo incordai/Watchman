@@ -9,19 +9,25 @@
 //! pick back by evaluating it, and clamps every field again here, since the
 //! page could have tampered with the result.
 //!
-//! The window opens on Watchman's own blank page, then goes to the address.
+//! On Windows and macOS the browser is a tab of a Watchman window, its page a
+//! child webview (`browser/tabs.rs`); on Linux, where a webview can't sit
+//! inside a tab, it is this module's separate window, driven by the same tab.
+//!
+//! Every page opens on Watchman's own blank page, then goes to the address.
 //! Tauri serves its `asset` protocol (the app-data files `convertFileSrc` reads)
 //! to every webview, with `Access-Control-Allow-Origin` set to the origin of
 //! the window's *first* URL (tauri 2.11 `manager/webview.rs`, `window_origin`).
 //! Opened straight on a site, that site could read those files; opened on the
 //! app's own origin, which no web page has, none can.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{
+    AppHandle, Emitter, LogicalSize, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+};
 
 pub(crate) const LABEL: &str = "browser";
 const TITLE: &str = "Watchman Browser";
@@ -46,11 +52,54 @@ const TAKE_SCRIPT: &str =
 /// A pick is a few KB; anything much bigger is not one.
 const MAX_PICK_BYTES: usize = 256 * 1024;
 
-/// Which open browser a poller belongs to: a reopened window starts a new one,
-/// and the old poller stops.
-static GENERATION: AtomicU64 = AtomicU64::new(0);
-/// The Watchman window that opened the browser; its composer gets the picks.
+/// The smallest browser window: a phone's width fits.
+const MIN_WINDOW: (f64, f64) = (360.0, 360.0);
+/// Sent to a Watchman window to open an address as a browser tab
+/// (`App.tsx` listens; `browser_open` sends it on Windows and macOS).
+pub const OPEN_TAB_EVENT: &str = "browser-open-tab";
+
+/// Whether the pick poller (`ensure_poller`) is running.
+static POLLING: AtomicBool = AtomicBool::new(false);
+/// The Watchman window that opened the browser window; its composer gets the
+/// window's picks. A tab's picks go to its own window (`tabs::owner_of`).
 static TARGET: Mutex<Option<String>> = Mutex::new(None);
+/// The browser window's device view (Linux, where tabs drive the window) and
+/// its size before a device view resized it, put back for Desktop.
+static WINDOW_VIEW: Mutex<(DeviceView, Option<(f64, f64)>)> =
+    Mutex::new((DeviceView::Desktop, None));
+
+/// The security settings every Watchman Browser page is built with, the window
+/// (`open_window`) and each tab (`tabs::build`): storage apart from the app's,
+/// http(s) navigation only, and a popup opened in the same page or refused
+/// (a bare `window.open()`, about:blank, is never loaded over the page).
+macro_rules! hardened {
+    ($builder:expr, $dir:expr, $app:expr, $label:expr) => {{
+        let popup_app: AppHandle = $app.clone();
+        let popup_label: String = $label.to_string();
+        $builder
+            .data_directory($dir)
+            .data_store_identifier(MACOS_DATA_STORE)
+            .on_navigation(allowed_navigation)
+            .on_new_window(move |url, _| {
+                if web_page(&url) {
+                    let app = popup_app.clone();
+                    let label = popup_label.clone();
+                    std::thread::spawn(move || {
+                        if let Some(webview) = app.get_webview(&label) {
+                            let _ = webview.navigate(url);
+                        }
+                    });
+                }
+                tauri::webview::NewWindowResponse::Deny
+            })
+    }};
+}
+
+// Their commands are registered by path in `lib.rs` (`browser::tabs::…`):
+// a re-export would leave tauri's generated command items behind.
+pub mod agent;
+pub mod tabs;
+use tabs::DeviceView;
 
 /// `localhost:5173` and other host:port go to http, anything scheme-less else
 /// to https. Only http(s) is ever opened.
@@ -72,6 +121,11 @@ pub fn normalize_url(input: &str) -> Result<Url, String> {
     let url = Url::parse(&candidate).map_err(|e| format!("{text} is not an address: {e}"))?;
     if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
         return Err("Only http and https pages open in the browser.".into());
+    }
+    // `allowed_navigation` would stop the load anyway; refusing here lets the
+    // caller (a link in an agent's reply, `openLink.ts`) know it didn't open.
+    if tauri_host(&url) {
+        return Err("Watchman's own pages don't open in the browser.".into());
     }
     Ok(url)
 }
@@ -277,35 +331,66 @@ pub fn sanitize_capture(json: &str) -> Option<DesignCapture> {
     Some(capture)
 }
 
-fn deliver(app: &AppHandle, eval_result: String) {
+fn deliver(app: &AppHandle, page: &str, eval_result: String) {
     let Some(capture) = read_pick(&eval_result) else {
         return;
     };
-    let target = TARGET
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone()
+    let owner = if tabs::is_tab_label(page) {
+        tabs::owner_of(page)
+    } else {
+        TARGET.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    };
+    let target = owner
         .filter(|label| app.get_webview_window(label).is_some())
         .unwrap_or_else(|| "main".to_string());
     let _ = app.emit_to(target.as_str(), CAPTURE_EVENT, capture);
 }
 
-fn poll(app: AppHandle, generation: u64) {
+/// Asks every open browser page (the window and each tab) for a pick, every
+/// `POLL`, from one thread started with the first page.
+fn ensure_poller(app: AppHandle) {
+    if POLLING.swap(true, Ordering::SeqCst) {
+        return;
+    }
     std::thread::spawn(move || loop {
         std::thread::sleep(POLL);
-        if GENERATION.load(Ordering::SeqCst) != generation {
-            return;
-        }
-        let Some(window) = app.get_webview_window(LABEL) else {
-            return;
-        };
-        let handle = app.clone();
-        let _ = window.eval_with_callback(TAKE_SCRIPT, move |json| {
-            if json != "null" && !json.is_empty() {
-                deliver(&handle, json);
+        for (label, webview) in app.webviews() {
+            if label != LABEL && !tabs::is_tab_label(&label) {
+                continue;
             }
-        });
+            let handle = app.clone();
+            let _ = webview.eval_with_callback(TAKE_SCRIPT, move |json| {
+                if json != "null" && !json.is_empty() {
+                    deliver(&handle, &label, json);
+                }
+            });
+        }
     });
+}
+
+/// The browser's own storage, apart from the app's; shared by every page.
+fn profile_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    let dir = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|e| format!("no app data folder: {e}"))?
+        .join("browser-profile");
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("could not create the browser's storage: {e}"))?;
+    Ok(dir)
+}
+
+/// The marker `design.js` holds for its page bar; replaced to leave the bar
+/// out of a tab, whose bar is Watchman's own (`BrowserTabView.tsx`).
+const BAR_MARKER: &str = "var SHOW_BAR = true;";
+
+/// Design mode for a page: with its own bar (the window) or without (a tab).
+fn design_script(show_bar: bool) -> String {
+    if show_bar {
+        DESIGN_SCRIPT.to_string()
+    } else {
+        DESIGN_SCRIPT.replacen(BAR_MARKER, "var SHOW_BAR = false;", 1)
+    }
 }
 
 fn bring_forward(window: &WebviewWindow) -> Result<(), String> {
@@ -314,7 +399,11 @@ fn bring_forward(window: &WebviewWindow) -> Result<(), String> {
     window.set_focus().map_err(|e| e.to_string())
 }
 
-/// Opens `url` in the browser window, or in a new one; picks go to `caller`.
+/// Opens `url` as a browser tab of a Watchman window (Windows, macOS: the
+/// calling window when it has tabs, else `main`; its `App.tsx` gets
+/// `OPEN_TAB_EVENT` and opens the tab), or on Linux in the browser window.
+/// Callers: `openLink.ts` (chat and session links), `useOrchestrationHost.ts`
+/// (the agent's `browser.open`).
 #[tauri::command]
 pub async fn browser_open(
     app: AppHandle,
@@ -322,58 +411,138 @@ pub async fn browser_open(
     url: String,
 ) -> Result<(), String> {
     let url = normalize_url(&url)?;
-    *TARGET.lock().unwrap_or_else(|e| e.into_inner()) = Some(caller.label().to_string());
+    if tabs::TABS_SUPPORTED {
+        let label = if crate::window::is_workspace_window(caller.label()) {
+            caller.label().to_string()
+        } else {
+            "main".to_string()
+        };
+        if let Some(window) = app.get_webview_window(&label) {
+            window
+                .emit_to(label.as_str(), OPEN_TAB_EVENT, url.as_str())
+                .map_err(|e| e.to_string())?;
+            return bring_forward(&window);
+        }
+    }
+    let view = WINDOW_VIEW.lock().unwrap_or_else(|e| e.into_inner()).0;
+    open_window(&app, caller.label(), url, view)
+}
+
+/// Opens `url` in the browser window, or in a new one; picks go to `caller`.
+/// Callers: `browser_open`, and on Linux the tab commands (`tabs.rs`).
+fn open_window(app: &AppHandle, caller: &str, url: Url, view: DeviceView) -> Result<(), String> {
+    *TARGET.lock().unwrap_or_else(|e| e.into_inner()) = Some(caller.to_string());
     if let Some(window) = app.get_webview_window(LABEL) {
         window.navigate(url).map_err(|e| e.to_string())?;
+        if WINDOW_VIEW.lock().unwrap_or_else(|e| e.into_inner()).0 != view {
+            window_view(app, view)?;
+        }
         return bring_forward(&window);
     }
-    let dir = app
-        .path()
-        .app_local_data_dir()
-        .map_err(|e| format!("no app data folder: {e}"))?
-        .join("browser-profile");
-    std::fs::create_dir_all(&dir)
-        .map_err(|e| format!("could not create the browser's storage: {e}"))?;
-    let popup_app = app.clone();
+    let dir = profile_dir(app)?;
     // First Watchman's own blank page, then the address: see the module note.
-    let window = WebviewWindowBuilder::new(&app, LABEL, WebviewUrl::App(START_PAGE.into()))
+    let builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App(START_PAGE.into()))
         .title(TITLE)
         .inner_size(1180.0, 820.0)
-        .min_inner_size(480.0, 360.0)
-        .data_directory(dir)
-        .data_store_identifier(MACOS_DATA_STORE)
-        .initialization_script(DESIGN_SCRIPT)
-        .on_navigation(allowed_navigation)
-        // A popup or target=_blank link opens here instead of a second window;
-        // a bare `window.open()` (about:blank) is refused, not loaded over the page.
-        .on_new_window(move |url, _| {
-            if web_page(&url) {
-                let app = popup_app.clone();
-                std::thread::spawn(move || {
-                    if let Some(window) = app.get_webview_window(LABEL) {
-                        let _ = window.navigate(url);
-                    }
-                });
-            }
-            tauri::webview::NewWindowResponse::Deny
-        })
-        .on_document_title_changed(|window, title| {
-            let title = title.trim();
-            let _ = window.set_title(&if title.is_empty() {
-                TITLE.to_string()
-            } else {
-                format!("{title} — {TITLE}")
-            });
-        })
+        .min_inner_size(MIN_WINDOW.0, MIN_WINDOW.1)
+        .initialization_script(design_script(true));
+    let mut builder = hardened!(builder, dir, app, LABEL).on_document_title_changed(|window, title| {
+        let title = title.trim();
+        let _ = window.set_title(&if title.is_empty() {
+            TITLE.to_string()
+        } else {
+            format!("{title} — {TITLE}")
+        });
+    });
+    if let Some(agent) = view.user_agent() {
+        builder = builder.user_agent(agent);
+    }
+    let window = builder
         .build()
         .map_err(|e| format!("could not open the browser: {e}"))?;
     // window-state has put it back where it was last; that screen may be gone.
-    crate::screen_fit::keep_on_screen(&window, (480.0, 360.0));
-    let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
-    poll(app, generation);
+    crate::screen_fit::keep_on_screen(&window, MIN_WINDOW);
+    WINDOW_VIEW.lock().unwrap_or_else(|e| e.into_inner()).0 = DeviceView::Desktop;
+    if view != DeviceView::Desktop {
+        size_window(&window, view);
+    }
+    ensure_poller(app.clone());
     window
         .navigate(url)
         .map_err(|e| format!("could not open the page: {e}"))
+}
+
+/// Sizes the browser window for `view`: a device at its size (zoomed down to
+/// fit the screen's work area), Desktop back to the size it had before.
+fn size_window(window: &WebviewWindow, view: DeviceView) {
+    let mut state = WINDOW_VIEW.lock().unwrap_or_else(|e| e.into_inner());
+    let scale = window.scale_factor().unwrap_or(1.0);
+    if state.0 == DeviceView::Desktop {
+        if let Ok(size) = window.inner_size() {
+            let size = size.to_logical::<f64>(scale);
+            state.1 = Some((size.width, size.height));
+        }
+    }
+    state.0 = view;
+    let zoom = match view.size() {
+        None => {
+            if let Some((width, height)) = state.1.take() {
+                let _ = window.set_size(LogicalSize::new(width, height));
+            }
+            1.0
+        }
+        Some(_) => {
+            let work = window
+                .current_monitor()
+                .ok()
+                .flatten()
+                .map(|m| m.work_area().size.to_logical::<f64>(m.scale_factor()))
+                .unwrap_or(LogicalSize::new(1280.0, 800.0));
+            // Room for the window's own frame and title bar.
+            let room = tabs::Area { x: 0.0, y: 0.0, width: work.width - 16.0, height: work.height - 64.0 };
+            let (page, zoom) = tabs::place(view, room);
+            let _ = window.set_size(LogicalSize::new(page.width, page.height));
+            zoom
+        }
+    };
+    let _ = window.set_zoom(zoom);
+}
+
+/// Switches the browser window to `view` (Linux's tabs). A change of user
+/// agent reopens the window at the same address, since a webview's agent is
+/// fixed when it is made. Called by `tabs::browser_tab_view`.
+fn window_view(app: &AppHandle, view: DeviceView) -> Result<(), String> {
+    let Some(window) = app.get_webview_window(LABEL) else {
+        WINDOW_VIEW.lock().unwrap_or_else(|e| e.into_inner()).0 = view;
+        return Ok(());
+    };
+    let before = WINDOW_VIEW.lock().unwrap_or_else(|e| e.into_inner()).0;
+    if before.user_agent() == view.user_agent() {
+        size_window(&window, view);
+        return Ok(());
+    }
+    let url = window.url().ok().filter(web_page);
+    let caller = TARGET
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+        .unwrap_or_else(|| "main".into());
+    window.destroy().map_err(|e| e.to_string())?;
+    let Some(url) = url else {
+        return Ok(());
+    };
+    let app = app.clone();
+    // The label is free once the window is gone; wait for that, briefly.
+    std::thread::spawn(move || {
+        for _ in 0..40 {
+            if app.get_webview_window(LABEL).is_none() {
+                let _ = open_window(&app, &caller, url, view);
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    });
+    Ok(())
 }
 
 #[cfg(test)]
@@ -453,6 +622,15 @@ mod tests {
             assert!(!allowed_navigation(&url), "{url} was allowed");
             assert!(!web_page(&url), "{url} is a web page");
         }
+        // Nor is it opened on request: a link in an agent's reply is untrusted.
+        for input in [
+            "http://tauri.localhost/index.html",
+            "https://asset.localhost/C%3A%5Csecret",
+            "ipc.localhost/plugin:x",
+            "http://TAURI.localhost./",
+        ] {
+            assert!(normalize_url(input).is_err(), "{input} was opened");
+        }
         // Only the blank start page, and only as a navigation, not a popup.
         let start = Url::parse("http://tauri.localhost/browser-start.html").unwrap();
         assert!(allowed_navigation(&start));
@@ -525,6 +703,15 @@ mod tests {
                 "{private} is served"
             );
         }
+    }
+
+    /// Fails if `design.js` loses the marker: a tab would show the page bar too.
+    #[test]
+    fn a_tab_page_has_no_page_bar_and_the_window_keeps_it() {
+        assert_eq!(DESIGN_SCRIPT.matches(BAR_MARKER).count(), 1);
+        assert!(design_script(true).contains(BAR_MARKER));
+        assert!(!design_script(false).contains(BAR_MARKER));
+        assert!(design_script(false).contains("var SHOW_BAR = false;"));
     }
 
     #[test]

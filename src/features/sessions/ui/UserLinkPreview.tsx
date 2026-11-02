@@ -1,4 +1,4 @@
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { openLink } from "../../browser/model/openLink";
 import {
   useCallback,
   useEffect,
@@ -579,7 +579,7 @@ function labelColor(value: string): string {
 function openExternalLink(event: MouseEvent<HTMLAnchorElement>, url: string) {
   event.preventDefault();
   event.stopPropagation();
-  void openUrl(url).catch((error) => {
+  void openLink(url).catch((error) => {
     console.error("Failed to open web link:", error);
   });
 }

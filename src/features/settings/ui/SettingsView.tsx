@@ -160,7 +160,12 @@ import {
   type RecentProject,
 } from "../../projects/model/recents";
 import { sessionDisplayTitle } from "../../sessions/model/session";
-import { savePacedReveal, usePacedReveal } from "../model/displayPrefs";
+import {
+  saveOpenLinksInWatchman,
+  savePacedReveal,
+  useOpenLinksInWatchman,
+  usePacedReveal,
+} from "../model/displayPrefs";
 import {
   loadSessionSidebarFilters,
   saveSessionSidebarFilters,
@@ -997,6 +1002,7 @@ function GeneralPage({
 
 function ChatPage() {
   const pacedRevealOn = usePacedReveal();
+  const openLinksInWatchman = useOpenLinksInWatchman();
   const [transcriptLayout, setTranscriptLayout] =
     useState<TranscriptLayout>(loadTranscriptLayout);
   const [transcriptAnchor, setTranscriptAnchor] =
@@ -1117,6 +1123,21 @@ function ChatPage() {
             label="Smooth text reveal"
             on={pacedRevealOn}
             onChange={savePacedReveal}
+          />
+        </Row>
+        <Row
+          id="open-links"
+          label="Open links in"
+          description="Where a web link you click in a chat, a session or the terminal opens. Sign-in pages and email links always use the system."
+        >
+          <Segmented
+            label="Open links in"
+            value={openLinksInWatchman ? "watchman" : "system"}
+            options={[
+              { value: "watchman", label: "Watchman Browser" },
+              { value: "system", label: "System browser" },
+            ]}
+            onChange={(next) => saveOpenLinksInWatchman(next === "watchman")}
           />
         </Row>
       </Group>

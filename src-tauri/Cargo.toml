@@ -18,7 +18,10 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["protocol-asset", "macos-private-api"] }
+# `unstable`: Window::add_child and Manager::get_webview, for Watchman Browser
+# as a tab (a child webview over the tab's content; src/browser/tabs.rs). It
+# adds API only. Linux keeps the separate window (TABS_SUPPORTED there).
+tauri = { version = "2", features = ["protocol-asset", "macos-private-api", "unstable"] }
 tauri-plugin-opener = "2"
 open = "5.4.1"
 serde.workspace = true

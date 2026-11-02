@@ -1,10 +1,11 @@
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { openLink } from "../../browser/model/openLink";
 
 /**
  * Clickable links in the terminal (`ui/TerminalView.tsx`): plain http(s)
  * addresses a program prints, found here, and OSC 8 hyperlinks, which xterm
  * finds itself and hands to the same `openTerminalLink`. A click that presses
- * and releases on a link opens it in the default browser; a drag still
+ * and releases on a link opens it through `browser/model/openLink.ts`
+ * (Watchman Browser, or the system browser per Settings); a drag still
  * selects text. Any other scheme (file:, javascript:, ...) does nothing.
  *
  * From upstream MonoCode e6f58da1 (Open terminal links on click), which
@@ -29,10 +30,10 @@ export function isOpenableTerminalLink(uri: string): boolean {
   return /^https?:\/\/[^\s/]/i.test(uri.trim());
 }
 
-/** Opens an http(s) link in the default browser; anything else, or a failure to open, is ignored. */
+/** Opens an http(s) link through `openLink`; anything else, or a failure to open, is ignored. */
 export function openTerminalLink(uri: string): void {
   if (!isOpenableTerminalLink(uri)) return;
-  void openUrl(uri.trim()).catch(() => undefined);
+  void openLink(uri.trim()).catch(() => undefined);
 }
 
 /**

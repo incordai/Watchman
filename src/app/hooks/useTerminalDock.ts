@@ -14,6 +14,7 @@ import {
   newTerminalWorkspaceTab,
   nextTerminalTitle,
   openTerminalTab,
+  updateBrowserTab,
   updateTerminalTab,
   withSurfacePanes,
   type TerminalAgentChoice,
@@ -375,7 +376,9 @@ export function useTerminalDock(input: TerminalDockInput) {
     (fileId: string, patch: TerminalMetaPatch) => {
       setProjectTerminals((prev) => patchProjectTerminals(prev, fileId, patch));
       setTabs((prev) =>
-        prev.map((tab) => updateTerminalTab(tab, fileId, patch)),
+        prev.map((tab) =>
+          updateBrowserTab(updateTerminalTab(tab, fileId, patch), fileId, patch),
+        ),
       );
     },
     [],

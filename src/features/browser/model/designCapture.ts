@@ -1,9 +1,5 @@
-import { invoke } from "@tauri-apps/api/core";
-
 /** Emitted by the backend to the Watchman window that opened the browser. */
 export const DESIGN_CAPTURE_EVENT = "browser-design-capture";
-
-const LAST_URL_KEY = "watchman.browser.lastUrl";
 
 export type NameValue = { name: string; value: string };
 
@@ -25,25 +21,6 @@ export type DesignCapture = {
     react: { components: string[]; source: string | null } | null;
   };
 };
-
-/** Opens `url` in Watchman Browser; picks come back to this window. */
-export const openBrowser = (url: string) => invoke<void>("browser_open", { url });
-
-export function lastBrowserUrl(): string {
-  try {
-    return localStorage.getItem(LAST_URL_KEY) ?? "";
-  } catch {
-    return "";
-  }
-}
-
-export function rememberBrowserUrl(url: string): void {
-  try {
-    localStorage.setItem(LAST_URL_KEY, url.trim());
-  } catch {
-    // Only a convenience: the next open starts empty.
-  }
-}
 
 /** A fence longer than any run of backticks in `text`, so it can't be closed from inside. */
 function fence(text: string): string {
