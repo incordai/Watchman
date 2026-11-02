@@ -10,7 +10,13 @@ const mocks = vi.hoisted(() => ({
   }),
 }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
-vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => undefined) }));
+const events = vi.hoisted(() => new Map<string, (event: { payload: unknown }) => void>());
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn(async (name: string, handler: (event: { payload: unknown }) => void) => {
+    events.set(name, handler);
+    return () => events.delete(name);
+  }),
+}));
 vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: () => ({ scaleFactor: async () => 1 }),
 }));
@@ -117,6 +123,28 @@ describe("the page over the tab", () => {
     act(() => root.unmount());
     expect(calls("browser_tab_close")).toEqual([{ id: "tab-1" }]);
     root = createRoot(host);
+  });
+
+  it("shows a minimised picker as its icon in the bar, which reopens it", async () => {
+    await render();
+    const send = (payload: object) =>
+      act(() => events.get("browser-picker-state")!({ payload: { id: "tab-1", ...payload } }));
+    const icon = () => host.querySelector<HTMLButtonElement>('button[aria-label="Show the element picker"]');
+    expect(icon()).toBeNull();
+
+    send({ minimised: true, picking: false });
+    expect(icon()).not.toBeNull();
+    expect(icon()!.querySelector("[data-picker-minimised]")).not.toBeNull();
+    await act(async () => icon()!.click());
+    expect(calls("browser_tab_go").at(-1)).toEqual({ id: "tab-1", action: "picker-open" });
+
+    // Shown again and picking: the icon says so, and another tab's news is not this one's.
+    send({ minimised: false, picking: true });
+    const picking = button("Stop picking");
+    expect(picking.getAttribute("aria-pressed")).toBe("true");
+    expect(picking.querySelector("[data-picker-minimised]")).toBeNull();
+    act(() => events.get("browser-picker-state")!({ payload: { id: "other", minimised: true, picking: false } }));
+    expect(icon()).toBeNull();
   });
 
   it("runs the bar's buttons in the page", async () => {

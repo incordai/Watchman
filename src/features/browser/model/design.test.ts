@@ -27,6 +27,18 @@ type Picked = {
 type Hooks = {
   capture: (el: unknown) => Picked;
   normalize: (input: string) => string | null;
+  /** The bar's closed shadow root, handed to tests only. */
+  root: { querySelector(selector: string): { classList: { contains(name: string): boolean } } | null };
+};
+
+/** The script as a browser tab gets it: no page bar (browser.rs `design_script`). */
+const TAB_SCRIPT = SCRIPT.replace("var SHOW_BAR = true;", "var SHOW_BAR = false;");
+
+type Picker = {
+  picker(): string | null;
+  pick(): void;
+  showPicker(): void;
+  minimisePicker(): void;
 };
 
 type Page = Hooks & {
@@ -40,7 +52,7 @@ type Page = Hooks & {
  * own scripts. Each test gets its own window: the script's hook can't be
  * removed once defined, so it never runs twice in one.
  */
-function inject(url = "http://localhost:5173/"): Page {
+function inject(url = "http://localhost:5173/", script = SCRIPT): Page {
   const win = new Window({ url });
   const hooks = {} as Hooks;
   const globals: Record<string, unknown> = {
@@ -52,7 +64,7 @@ function inject(url = "http://localhost:5173/"): Page {
     CSSStyleSheet: win.CSSStyleSheet,
     __WATCHMAN_DESIGN_TEST__: hooks,
   };
-  new Function(...Object.keys(globals), SCRIPT)(...Object.values(globals));
+  new Function(...Object.keys(globals), script)(...Object.values(globals));
   return {
     ...hooks,
     win,
@@ -236,6 +248,46 @@ describe("the injected design script", () => {
     expect(design.type(null, "#note", "x")).toBe("That element takes no text.");
     expect(design.click(9, null)).toMatch(/No such element/);
     expect(design.click(null, "::bad(")).toMatch(/No such element/);
+  });
+
+  it("minimises the window's bar to a restore button, never to nothing", () => {
+    const page = inject();
+    const design = page.design() as unknown as Picker;
+    const hidden = (selector: string) => page.root.querySelector(selector)!.classList.contains("hidden");
+    expect(design.picker()).toBe("open");
+    expect(hidden(".bar")).toBe(false);
+    expect(hidden(".restore")).toBe(true);
+
+    design.minimisePicker();
+    expect(design.picker()).toBe("minimised");
+    expect(hidden(".bar")).toBe(true);
+    // The way back is on the page itself.
+    expect(hidden(".restore")).toBe(false);
+
+    design.showPicker();
+    expect(design.picker()).toBe("open");
+    expect(hidden(".bar")).toBe(false);
+    expect(hidden(".restore")).toBe(true);
+  });
+
+  it("in a tab, minimises the picker to the tab bar's icon, which reopens it picking", () => {
+    const page = inject("http://localhost:5173/", TAB_SCRIPT);
+    const design = page.design() as unknown as Picker;
+    const hidden = (selector: string) => page.root.querySelector(selector)!.classList.contains("hidden");
+    // The tab's own bar has the address: the page's has only the picker.
+    expect(page.root.querySelector("input")).toBeNull();
+
+    design.minimisePicker();
+    expect(design.picker()).toBe("minimised");
+    expect(hidden(".bar")).toBe(true);
+    // The way back is the icon in Watchman's bar (BrowserTabView), not a page button.
+    expect(hidden(".restore")).toBe(true);
+
+    design.pick();
+    expect(design.picker()).toBe("open picking");
+    expect(hidden(".bar")).toBe(false);
+    design.pick();
+    expect(design.picker()).toBe("open");
   });
 
   it("reads an address the way the backend does", () => {
