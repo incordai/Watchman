@@ -50,6 +50,96 @@
     return isFiniteNumber(n) ? n : 0;
   }
 
+  // What an agent's browser.read numbered (agent.rs), for browser.click and
+  // browser.type to find by number. Kept here, out of the page's reach.
+  var refs = [];
+  var query = doc.querySelector.bind(doc);
+  var queryAll = doc.querySelectorAll.bind(doc);
+  var INTERACTIVE =
+    "a[href],button,input,select,textarea,summary,[role=button],[role=link],[role=checkbox]," +
+    "[role=tab],[role=menuitem],[contenteditable=''],[contenteditable=true]";
+  // The native setters, captured before page code could wrap them; setting
+  // through them is what frameworks such as React notice as typing.
+  var valueSetters = {
+    INPUT: Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value"),
+    TEXTAREA: Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value"),
+  };
+  var PageEvent = window.Event;
+
+  function nameOf(el) {
+    var text =
+      el.getAttribute("aria-label") ||
+      (el.tagName === "INPUT" ? el.getAttribute("placeholder") || el.getAttribute("name") : "") ||
+      el.innerText ||
+      el.getAttribute("title") ||
+      el.getAttribute("alt") ||
+      "";
+    return clamp(String(text).replace(/\s+/g, " ").trim(), 100);
+  }
+
+  // The page as an agent reads it: its address, title, text and numbered
+  // controls. Rust bounds all of it again (agent.rs `read_page`).
+  function readPage() {
+    refs = [];
+    var elements = [];
+    var all = queryAll(INTERACTIVE);
+    for (var i = 0; i < all.length && elements.length < 300; i++) {
+      var el = all[i];
+      var rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0 || el.disabled) continue;
+      refs.push(el);
+      var item = { ref: refs.length, tag: el.tagName.toLowerCase(), name: nameOf(el) };
+      var role = el.getAttribute("role");
+      if (role) item.role = clamp(role, 40);
+      if (el.tagName === "INPUT") item.type = clamp(el.type, 40);
+      if (el.tagName === "A") item.href = withoutQuery(el.getAttribute("href"));
+      elements.push(item);
+    }
+    var body = doc.body;
+    return {
+      url: withoutQuery(location.href),
+      title: clamp(doc.title, 300),
+      text: clamp(body ? (body.innerText || "").replace(/\n{3,}/g, "\n\n") : "", 20000),
+      elements: elements,
+    };
+  }
+
+  // The element a browser.click or browser.type means: a number from the last
+  // read, or a CSS selector.
+  function findTarget(ref, selector) {
+    if (typeof ref === "number") return refs[ref - 1] || null;
+    if (typeof selector === "string" && selector) {
+      try {
+        return query(selector);
+      } catch (e) {
+        return null;
+      }
+    }
+    return null;
+  }
+
+  function act(ref, selector, text) {
+    var el = findTarget(ref, selector);
+    if (!el || !el.isConnected) return "No such element; read the page again.";
+    if (el.scrollIntoView) el.scrollIntoView({ block: "center" });
+    if (el.focus) el.focus();
+    if (text == null) {
+      el.click();
+      return "ok";
+    }
+    var setter = valueSetters[el.tagName];
+    if (setter && setter.set) {
+      setter.set.call(el, String(text));
+    } else if (el.isContentEditable) {
+      el.textContent = String(text);
+    } else {
+      return "That element takes no text.";
+    }
+    el.dispatchEvent(new PageEvent("input", { bubbles: true }));
+    el.dispatchEvent(new PageEvent("change", { bubbles: true }));
+    return "ok";
+  }
+
   // The latest pick, as JSON, until Rust takes it. One variable, written only
   // by a trusted click: nothing the page patches (Array.prototype.push, say)
   // can add to it.
@@ -241,6 +331,17 @@
       // so page code calling this gains nothing.
       pick: function () {
         if (startPick) startPick();
+      },
+      // The agent's browser commands (agent.rs). Each returns a string, as
+      // take() does. Page code calling them can only read or click itself.
+      read: function () {
+        return stringify(readPage());
+      },
+      click: function (ref, selector) {
+        return act(ref, selector, null);
+      },
+      type: function (ref, selector, text) {
+        return act(ref, selector, text);
       },
     }),
     writable: false,

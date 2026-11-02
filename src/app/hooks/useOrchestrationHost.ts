@@ -61,6 +61,8 @@ import {
   type AgentTerminal,
   type ShellState,
 } from "../../features/agent-app/model/agentTools";
+import type { BrowserRead } from "../../features/agent-app/model/agentTools";
+import { shownBrowserTab } from "../../features/browser/model/browserTabs";
 import {
   orchestrationCheckoutCwd,
   orchestrationProjectCwd,
@@ -741,6 +743,18 @@ export function useOrchestrationHost(input: OrchestrationHostInput) {
               resolveCwd: (cwd, roots) =>
                 invoke<string>("agent_resolve_cwd", { cwd, roots }),
               openBrowser: (url) => invoke<void>("browser_open", { url }),
+              browser: {
+                read: (tab) =>
+                  invoke<BrowserRead>("browser_agent_read", { id: tab ?? shownBrowserTab() ?? "" }),
+                act: (tab, action, target) =>
+                  invoke<string>("browser_agent_act", {
+                    id: tab ?? shownBrowserTab() ?? "",
+                    action,
+                    number: target.ref ?? null,
+                    selector: target.selector ?? null,
+                    text: target.text ?? null,
+                  }),
+              },
               digest: (command) =>
                 invoke<string>("agent_command_digest", { command }),
               askOwner: (request, signal) => {

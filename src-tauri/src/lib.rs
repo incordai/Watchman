@@ -554,6 +554,8 @@ pub fn run() {
             browser::tabs::browser_tab_view,
             browser::tabs::browser_tab_go,
             browser::tabs::browser_tab_close,
+            browser::agent::browser_agent_read,
+            browser::agent::browser_agent_act,
             game_window::open_game_window,
             minibar::minibar_show,
             minibar::minibar_restore,

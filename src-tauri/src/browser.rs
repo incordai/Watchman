@@ -97,6 +97,7 @@ macro_rules! hardened {
 
 // Their commands are registered by path in `lib.rs` (`browser::tabs::…`):
 // a re-export would leave tauri's generated command items behind.
+pub mod agent;
 pub mod tabs;
 use tabs::DeviceView;
 

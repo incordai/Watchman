@@ -182,6 +182,62 @@ describe("the injected design script", () => {
     expect(picked.element.html.length).toBeLessThanOrEqual(6001);
   });
 
+  it("reads the page for an agent: text and numbered visible controls", () => {
+    const page = inject();
+    page.doc.title = "Login";
+    page.doc.body.innerHTML =
+      '<p>Welcome</p><button id="go">Sign in</button><input id="user" placeholder="Email">' +
+      '<a href="/help?token=secret">Help</a><button id="gone" style="display:none">Hidden</button>';
+    const proto = (page.win as unknown as { HTMLElement: { prototype: { getBoundingClientRect: unknown } } })
+      .HTMLElement.prototype;
+    proto.getBoundingClientRect = function (this: { id: string }) {
+      const width = this.id === "gone" ? 0 : 80;
+      return { left: 0, top: 0, width, height: width ? 20 : 0, right: width, bottom: 20 };
+    };
+    const design = page.design() as unknown as { read(): string };
+    const read = JSON.parse(design.read()) as {
+      title: string;
+      text: string;
+      elements: { ref: number; tag: string; name: string; href?: string }[];
+    };
+    expect(read.title).toBe("Login");
+    expect(read.text).toContain("Welcome");
+    expect(read.elements.map((e) => [e.ref, e.tag, e.name])).toEqual([
+      [1, "button", "Sign in"],
+      [2, "input", "Email"],
+      [3, "a", "Help"],
+    ]);
+    // A link's query (a token, say) never leaves the page.
+    expect(read.elements[2].href).toBe("http://localhost:5173/help");
+  });
+
+  it("clicks and types into what the last read numbered, or a selector", () => {
+    const page = inject();
+    page.doc.body.innerHTML = '<button id="go">Go</button><input id="q"><p id="note">x</p>';
+    const proto = (page.win as unknown as { HTMLElement: { prototype: { getBoundingClientRect: unknown } } })
+      .HTMLElement.prototype;
+    proto.getBoundingClientRect = () => ({ left: 0, top: 0, width: 10, height: 10, right: 10, bottom: 10 });
+    const design = page.design() as unknown as {
+      read(): string;
+      click(ref: number | null, selector: string | null): string;
+      type(ref: number | null, selector: string | null, text: string): string;
+    };
+    let clicks = 0;
+    page.doc.getElementById("go")!.addEventListener("click", () => (clicks += 1));
+    let typed = "";
+    page.doc.getElementById("q")!.addEventListener("input", (event) => {
+      typed = (event.target as unknown as { value: string }).value;
+    });
+    design.read();
+    expect(design.click(1, null)).toBe("ok");
+    expect(clicks).toBe(1);
+    expect(design.type(null, "#q", "hello")).toBe("ok");
+    expect(typed).toBe("hello");
+    expect(design.type(null, "#note", "x")).toBe("That element takes no text.");
+    expect(design.click(9, null)).toMatch(/No such element/);
+    expect(design.click(null, "::bad(")).toMatch(/No such element/);
+  });
+
   it("reads an address the way the backend does", () => {
     const { normalize } = inject();
     expect(normalize("localhost:5173")).toBe("http://localhost:5173");
