@@ -85,7 +85,7 @@ describe("research", () => {
     question: "Plan a 3-day trip to Kyoto",
     context: "",
     cwd: "C:/data/chat-workspace",
-    memory: { kind: "chat" as const },
+    memory: { kind: "chat" as const, scope: { userChat: true as const } },
     sessionId: "wchat-1",
     timeoutMs: 1000,
     onMemoryError: () => {},
@@ -108,7 +108,7 @@ describe("research", () => {
     expect(saveFinding).toHaveBeenCalledWith(
       { task: "hotels", text: "hotel facts" },
       base.question,
-      { kind: "chat" },
+      { kind: "chat", scope: { userChat: true } },
       expect.objectContaining({ agentId: "watchman/research/1", sessionId: "wchat-1" }),
     );
     const author = saveFinding.mock.calls[0]![3] as { taskId: string };

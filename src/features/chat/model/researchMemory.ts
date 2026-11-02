@@ -1,6 +1,6 @@
 import { ENGINE_API } from "../../../config/engineApi";
 import { fetchEngine, list, record } from "../../memory/model/memoryEngine";
-import { recallChatMemory, saveTurns } from "./chatMemory";
+import { recallChatMemory, saveTurns, type MemoryScope } from "./chatMemory";
 import type { Finding } from "./research";
 
 /*
@@ -9,15 +9,23 @@ import type { Finding } from "./research";
  * finding is saved the moment it comes back, because a session can end at any
  * point and its findings would go with it.
  *
- * Chat reads the user's chat memory and saves as the user; a coding session
- * reads and saves under its project (`cwd`). Topics — the engine's one-call
+ * Research reads and saves WHERE IT RAN (the owner, 2026-11-02): a coding
+ * session under its project (`cwd`); a chat in the memory of the page it ran
+ * on (`scope`): the open Chat window group (Personal, Office, …,
+ * `chatGroups.ts` withGroupMemory), or an agent's or company's own. A chat
+ * group still waiting for its memory has none (`scope: null`): nothing is
+ * recalled, and a finding is not saved and the reason is reported. Topics — the engine's one-call
  * view of a subject across memory, beliefs, sessions and code — are read when
  * the engine serves them; an engine without the topic routes answers 404, and
  * research goes on without them.
  */
 
-/** Where research reads from and saves to: the user's chat memory, or a coding project by its folder. */
-export type ResearchMemory = { kind: "chat" } | { kind: "project"; cwd: string };
+/**
+ * Where research reads from and saves to: a chat page's memory (`scope`, the
+ * page's `ChatScope.save`; null while a new group has none yet), or a coding
+ * project by its folder.
+ */
+export type ResearchMemory = { kind: "chat"; scope: MemoryScope | null } | { kind: "project"; cwd: string };
 
 /**
  * Which sub-agent found it, as the engine keeps with a memory item (engine
@@ -88,7 +96,8 @@ export async function recallKnown(question: string, target: ResearchMemory, sign
     return text ? `- ${text.slice(0, HIT_CHARS)}` : "";
   };
   if (target.kind === "chat") {
-    return (await recallChatMemory(question, signal)).map((hit) => line(hit.content)).filter(Boolean);
+    if (!target.scope) return [];
+    return (await recallChatMemory(question, signal, target.scope)).map((hit) => line(hit.content)).filter(Boolean);
   }
   // `folder` scopes the search to the project the folder lies in; the engine
   // reads no `cwd` here (`search_api.rs` `memory_bundle`), and a folder in no
@@ -172,10 +181,13 @@ export async function saveFinding(
 ): Promise<void> {
   if (finding.failed || !finding.text.trim()) return;
   if (target.kind === "chat") {
+    if (!target.scope) throw new Error("this chat group has no memory of its own yet, so the finding was not saved");
     const text = `${findingText(finding, question)}\n(found by ${author.agentId})`;
-    await saveTurns(`${RESEARCH_ID_PREFIX}${author.taskId}`, [
-      { id: author.agentId, role: "assistant", text, at: Date.now() },
-    ]);
+    await saveTurns(
+      `${RESEARCH_ID_PREFIX}${author.taskId}`,
+      [{ id: author.agentId, role: "assistant", text, at: Date.now() }],
+      target.scope,
+    );
     return;
   }
   const response = await engine(ENGINE_API.memory.lessonWrite, {

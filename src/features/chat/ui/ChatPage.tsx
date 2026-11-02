@@ -578,8 +578,9 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
                 .map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.text.trim()}`)
                 .join("\n"),
               cwd,
-              // The user's chat memory: read before searching, every finding saved.
-              memory: { kind: "chat" },
+              // This page's memory (the open group's, or the agent's or company's):
+              // read before searching, every finding saved there.
+              memory: { kind: "chat", scope: scope.save },
               sessionId: chatId,
               signal: controller.signal,
               timeoutMs: REPLY_TIMEOUT_MS,

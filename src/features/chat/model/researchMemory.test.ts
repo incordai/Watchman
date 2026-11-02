@@ -7,6 +7,7 @@ import {
   topicContext,
   type FindingAuthor,
 } from "./researchMemory";
+import { USER_CHAT } from "./chatMemory";
 
 const fetchMock = vi.fn();
 vi.stubGlobal("fetch", fetchMock);
@@ -17,6 +18,8 @@ const json = (body: unknown, status = 200) =>
 afterEach(() => fetchMock.mockReset());
 
 const author: FindingAuthor = { agentId: "watchman/research/2", sessionId: "s-9", taskId: "run-1/2" };
+/** Research run in the Chat window's Personal group: the owner's own chat memory. */
+const PERSONAL = { kind: "chat" as const, scope: USER_CHAT };
 
 describe("findingLesson", () => {
   const finding = { task: "hotels in Kyoto", text: "Ryokan X, ~$120/night (https://example.com)" };
@@ -73,7 +76,7 @@ describe("findingLesson", () => {
 
 describe("saveFinding", () => {
   it("never saves a failed task", async () => {
-    await saveFinding({ task: "a", text: "timed out", failed: true }, "q", { kind: "chat" }, author);
+    await saveFinding({ task: "a", text: "timed out", failed: true }, "q", PERSONAL, author);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -88,21 +91,46 @@ describe("saveFinding", () => {
 
   it("puts a chat's finding in the user's chat memory, in a research conversation of its own", async () => {
     fetchMock.mockImplementation(async () => json({ stored: 1 }));
-    await saveFinding({ task: "a", text: "facts" }, "q", { kind: "chat" }, author);
+    await saveFinding({ task: "a", text: "facts" }, "q", PERSONAL, author);
     expect(String(fetchMock.mock.calls[0]![0])).toMatch(/\/v1\/memory\/messages\/batch$/);
     const body = JSON.parse(fetchMock.mock.calls[0]![1].body);
     expect(body).toMatchObject({ conv_id: `${RESEARCH_ID_PREFIX}run-1/2`, user_chat: true });
     expect(body).not.toHaveProperty("space");
     expect(body.messages[0].content).toContain("found by watchman/research/2");
   });
+
+  it("saves research done in a chat group to that group's memory, never Personal's (the owner, 2026-11-02)", async () => {
+    fetchMock.mockImplementation(async () => json({ stored: 1 }));
+    await saveFinding({ task: "a", text: "facts" }, "q", { kind: "chat", scope: { space: "chat-office1" } }, author);
+    const body = JSON.parse(fetchMock.mock.calls[0]![1].body);
+    expect(body).toMatchObject({ conv_id: `${RESEARCH_ID_PREFIX}run-1/2`, space: "chat-office1" });
+    expect(body).not.toHaveProperty("user_chat");
+  });
+
+  it("saves nothing, and says why, for a chat group that has no memory yet", async () => {
+    await expect(
+      saveFinding({ task: "a", text: "facts" }, "q", { kind: "chat", scope: null }, author),
+    ).rejects.toThrow("no memory of its own yet");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 });
 
 describe("recallKnown", () => {
   it("searches the user's own chat for a chat", async () => {
     fetchMock.mockResolvedValueOnce(json({ hits: [{ conv_id: "wchat-1", text: "  known   fact ", score: 1 }, { text: "" }] }));
-    expect(await recallKnown("why x", { kind: "chat" })).toEqual(["- known fact"]);
+    expect(await recallKnown("why x", PERSONAL)).toEqual(["- known fact"]);
     const url = String(fetchMock.mock.calls[0]![0]);
     expect(url).toMatch(/\/v1\/memory\/user_chat\/search\?q=why%20x&limit=6$/);
+  });
+
+  it("searches only the chat group's own memory in a group, and nothing in one that has none yet", async () => {
+    fetchMock.mockResolvedValueOnce(json({ matches: [{ content: "office fact" }] }));
+    await recallKnown("why x", { kind: "chat", scope: { space: "chat-office1" } });
+    expect(String(fetchMock.mock.calls[0]![0])).not.toContain("user_chat");
+    expect(JSON.stringify(fetchMock.mock.calls[0]![1]?.body ?? "")).toContain("chat-office1");
+    fetchMock.mockClear();
+    expect(await recallKnown("why x", { kind: "chat", scope: null })).toEqual([]);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("scopes a coding turn's search to the project its folder lies in", async () => {
