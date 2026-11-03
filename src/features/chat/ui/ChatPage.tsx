@@ -1,76 +1,37 @@
-import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { START_TABS, closeTab, openBeside, showInTabs, withNewTab, type ChatTab } from "../model/chatTabs";
 import { ChatTabs } from "./ChatTabs";
 import { ChatListHeaderActions, ChatTopBarActions, ChatTopBarSlot } from "./chatTopBar";
 import { WorkspaceTitleActions } from "../../../app/shell/TitleBarControls";
-import { isHarnessAvailable } from "../../../integrations/harness/core/availability";
-import { resolveAgyCliBinary } from "../../../integrations/harness/core/child";
-import {
-  canRunHarnessTextPrompt,
-  refreshHarnessCatalogs,
-  runHarnessTextPrompt,
-} from "../../../integrations/harness/core/registry";
-import type { HarnessEvent } from "../../../integrations/harness/core/types";
-import { findModel, nativeModelId, preferredModelId } from "../../sessions/model/models";
+import { canRunHarnessTextPrompt } from "../../../integrations/harness/core/registry";
+import { findModel, preferredModelId } from "../../sessions/model/models";
 import { DEFAULT_RUNTIME_MODE, HARNESS_TITLE, type Attachment, type Block, type HarnessId } from "../../sessions/model/session";
-import { readTextFile } from "../../../platform/tauri/fs";
-import { modelText, readChatFiles } from "../model/chatFiles";
-import { readUnreadAttachments } from "../../sessions/model/attachments";
+import { useChatHarnesses } from "./useChatHarnesses";
+import { modelText } from "../model/chatFiles";
 import { AgentTranscript } from "../../sessions/ui/AgentTranscript";
 import { Composer } from "../../sessions/ui/Composer";
 import { ConfirmDialog, type PendingConfirm } from "../../team/ui/parts";
-import {
-  deleteMemoryChat,
-  fetchMemoryChat,
-  listMemoryChats,
-  recallAcross,
-  recallChatMemory,
-  saveTurns,
-  type MemoryChat,
-} from "../model/chatMemory";
-import { buildChatPrompt, plainChatTurns, recentHistory, STOPPED_MARK } from "../model/chatPrompt";
-import {
-  localMaxPromptTokens,
-  localModelAvailable,
-  localModelLoaded,
-} from "../../../integrations/harness/providers/local/localText";
-import { chatNewsTools, chatToolPlan } from "../model/chatTools";
-import { loadChatAgentTools } from "../../settings/model/settings";
-import { chatTopicMemory } from "../model/chatTopics";
+import { deleteMemoryChat, fetchMemoryChat, listMemoryChats, saveTurns, type MemoryChat } from "../model/chatMemory";
+import { STOPPED_MARK } from "../model/chatPrompt";
 import { sessionTopicId } from "../../memory/model/topicMemory";
-import { chatWorkspaceDir } from "../model/chatWorkspace";
-import { findingsBlock, research, researchStatus, type ResearchProgress } from "../model/research";
+import { researchStatus, type ResearchProgress } from "../model/research";
 import { ResearchChip, ResearchMenuItem } from "./ChatResearch";
-import { loadResearchSettings } from "../model/research/researchSettings";
-import { LOCAL_READER_NAME, localWebReader, newTally, webReaderAvailable } from "../model/webReader";
+import { usageTotal } from "../model/chatUsage";
 import {
-  MetricsMeter,
-  READER_NOTE,
-  modelPart,
-  readingSavings,
-  researchParts,
-  usageTotal,
-  type ChatUsage,
-} from "../model/chatUsage";
-import { WEB_TOOL_RULES, mayBeSearchRequest, runSearches, searchRequests } from "../model/webTool";
-import type { TurnMetrics, TurnMetricsPart } from "../../sessions/model/session";
-import type { ResearchUsage } from "../model/research";
+  newReplyTurn,
+  produceReply,
+  readTurnFiles,
+  recallForTurn,
+  settledChat,
+  turnUsage,
+  type ReplyHooks,
+} from "../model/chatReply";
 import { CHAT_WINDOW_SCOPE, type ChatScope } from "../model/chatScope";
-import {
-  groupToRegister,
-  moveGroupChatsToPersonal,
-  registerGroup,
-  renameGroupMemory,
-  withGroupMemory,
-  withGroupMemoryId,
-} from "../model/chatGroups";
-
-/** Chat groups being registered now, so two renders never register one twice. */
-const registering = new Set<string>();
+import { moveGroupChatsToPersonal, renameGroupMemory, withGroupMemory } from "../model/chatGroups";
+import { useGroupMemory } from "./useGroupMemory";
 import { mergeChat, pushChatChange, pushChatDeleted, usePushChat, useReceiveChats } from "../model/chatStream";
 import { useReplyOnBar } from "../../minibar/hooks/useChatReplies";
-import { interestHeadlines, loadMcpSources } from "../../plugins/model/mcpSources";
 import {
   addWorkspace,
   CHAT_HARNESSES,
@@ -89,7 +50,6 @@ import {
 } from "../model/chatStore";
 import { ProxyChat } from "../../automations/ui/builtin/ConsoleChat";
 import { TeamChat } from "./TeamChat";
-import { loadProfile, profileBlock, profileSnapshot } from "../../profile/model/userProfile";
 import { ProfileCard } from "../../profile/ui/ProfileForm";
 import { useUserProfile } from "../../profile/ui/ProfilePage";
 import { clearError, reasonText, reportError, reportInfo } from "../../notifications/model/errorNotices";
@@ -106,12 +66,8 @@ import { usePhoneSplit } from "../../../app/mobile/phoneSplit";
  * Chat answers come from a model provider's CLI run one-shot and isolated —
  * Claude, Codex or Antigravity (`agy`), whichever the chat picked: no coding
  * session of its own, so nothing is captured anywhere but the chat memory.
+ * The reply itself runs in `model/chatReply.ts`; this page keeps the chat.
  */
-const REPLY_TIMEOUT_MS = 180_000;
-/** How much of the conversation the research planner sees. */
-const RESEARCH_CONTEXT_CHARS = 4_000;
-/** Recall is a nicety: a slow memory engine must not hold up the answer. */
-const RECALL_TIMEOUT_MS = 2_500;
 
 const messageId = () => `m${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
 
@@ -218,41 +174,7 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
   const harness = state.harness;
   const model = state.model || preferredModelId(harness);
 
-  // Chat runs Antigravity through the `agy` CLI, not the ACP server coding
-  // sessions need (which Windows lacks), so it is offered when the CLI is there.
-  const [agyFound, setAgyFound] = useState(false);
-  useEffect(() => {
-    let live = true;
-    resolveAgyCliBinary().then(
-      () => {
-        if (!live) return;
-        setAgyFound(true);
-        void refreshHarnessCatalogs(["antigravity"]);
-      },
-      () => {
-        if (live) setAgyFound(false);
-      },
-    );
-    return () => {
-      live = false;
-    };
-  }, []);
-  // Incord Mini is the memory engine's model: offered when the engine says it can run it.
-  const [localFound, setLocalFound] = useState(false);
-  useEffect(() => {
-    let live = true;
-    void localModelAvailable().then((found) => {
-      if (live) setLocalFound(found);
-    });
-    return () => {
-      live = false;
-    };
-  }, []);
-  const harnessAvailable = useCallback(
-    (id: HarnessId) =>
-      id === "antigravity" ? agyFound : id === "local" ? localFound : isHarnessAvailable(id),
-    [agyFound, localFound],
-  );
+  const harnessAvailable = useChatHarnesses();
   const pickModel = (next: HarnessId, nextModel: string) => {
     if (!isChatHarness(next)) return;
     reportStorage(commit((s) => ({ ...s, harness: next, model: nextModel })));
@@ -341,47 +263,12 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
     [activeChat, live],
   );
 
-  // A group other than Personal gets its own memory the first time it is open:
-  // the engine registers it, and its chats saved before then move into it.
-  const groupPending = pageScope.chatWindow ? groupToRegister(state) : null;
-  const groupId = groupPending?.id;
-  const groupName = groupPending?.name;
-  /** This render's page helpers, for the registering effect, which runs once per group (not per render). */
-  const groupActions = useRef<{ load: () => ChatState; save: (change: (s: ChatState) => ChatState) => void; key: string }>(
-    null!,
-  );
-  groupActions.current = {
+  // A group other than Personal gets its own memory the first time it is open.
+  useGroupMemory(pageScope.chatWindow, state, {
     load: store.load,
     save: (change) => reportStorage(commit(change)),
     key: errorKey("group-memory"),
-  };
-  useEffect(() => {
-    if (!groupId || groupName === undefined || registering.has(groupId)) return;
-    const group = { id: groupId, name: groupName };
-    const page = groupActions.current;
-    registering.add(group.id);
-    registerGroup(page.load(), group)
-      .then(({ memoryId, failed }) => {
-        page.save((s) => withGroupMemoryId(s, group.id, memoryId));
-        if (failed.length) {
-          reportError(
-            page.key,
-            `Some chats stayed in Personal's memory`,
-            `${failed.join(", ")} could not move into "${group.name}"'s memory. They are still kept in Personal's.`,
-          );
-        } else {
-          clearError(page.key);
-        }
-      })
-      .catch((reason: unknown) =>
-        reportError(
-          page.key,
-          `Couldn't give "${group.name}" a memory of its own`,
-          `${reasonText(reason)}. Its chats are not saved to memory until it has one; opening it again tries again.`,
-        ),
-      )
-      .finally(() => registering.delete(group.id));
-  }, [groupId, groupName]);
+  });
 
   const reportStorage = (failure: string | null) => {
     if (failure) {
@@ -486,13 +373,7 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
       );
 
     void (async () => {
-      // The files from the +: text read once and kept with the message, so
-      // later turns see it too; images go with this turn only (`model/chatFiles.ts`).
-      // Documents, images, video and audio are read on this computer first
-      // (most already were, in the input box), so the model gets their text.
-      const read = attached.length
-        ? await readChatFiles(await readUnreadAttachments(attached), harness, HARNESS_TITLE[harness], readTextFile)
-        : { files: [], images: [], refused: [] };
+      const read = await readTurnFiles(attached, harness);
       if (read.refused.length) {
         reportError(
           errorKey("files"),
@@ -520,180 +401,52 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
       // This chat's memory topic, and what past chats remember by topic, if
       // the engine answers quickly; otherwise answer with the topic alone.
       const topic = await sessionTopicId(chatId);
-      let memory: string[] = [];
       // Recall for every model: the built prompt carries it, and the local
       // model gets its top 5 on the message (`plainChatTurns`). The local
       // model was given none (the owner, 2026-10-28).
-      {
-        const recallTimer = new AbortController();
-        const timer = window.setTimeout(() => recallTimer.abort(), RECALL_TIMEOUT_MS);
-        try {
-          const hits =
-            scope.recall.length === 1
-              ? await recallChatMemory(recallQuery, recallTimer.signal, scope.recall[0])
-              : await recallAcross(recallQuery, scope.recall, recallTimer.signal);
-          const recalled = await chatTopicMemory(hits, chatId);
-          // Incord Mini gets the plain notes: the topic headings made it answer an older question.
-          memory = local ? recalled.notes : recalled.lines;
-          clearError(errorKey("recall"));
-        } catch {
-          notify("recall", "This reply doesn't draw on past chats", "Memory recall didn't answer in time.");
-        } finally {
-          window.clearTimeout(timer);
-        }
+      const recalled = await recallForTurn(recallQuery, scope, chatId, local);
+      if (recalled) {
+        clearError(errorKey("recall"));
+      } else {
+        notify("recall", "This reply doesn't draw on past chats", "Memory recall didn't answer in time.");
       }
+      const memory = recalled ?? [];
 
-      let streamed = "";
       // What each step of this reply used, for the turn's usage footer (chatUsage.ts).
-      const parts: TurnMetricsPart[] = [];
-      const answerer = findModel(model)?.name ?? model;
-      // What the web reader saved: its reading (both paths) and Research's worker calls.
-      const webRead = newTally();
-      let researchUsage: ResearchUsage | undefined;
-      let answerMetrics: TurnMetrics | undefined;
+      const turn = newReplyTurn();
+      const hooks: ReplyHooks = {
+        onText: (next) => setLive({ id: reply.id, text: next }),
+        onProgress: setResearchProgress,
+        notice: notify,
+        fail: (thing, title, detail) => reportError(errorKey(thing), title, detail),
+      };
       try {
-        if (!asked.trim()) throw new Error("None of the files could be read, and the message had no words.");
-        // The first reply after a start or 10 idle minutes loads the model first.
-        if (local && (await localModelLoaded()) === false) {
-          notify("model-start", "Starting Incord Mini on this PC", "This first reply takes about 20 seconds longer.");
-        }
-        // Its own empty folder: chat never runs an AI in a project or in home.
-        const cwd = await chatWorkspaceDir();
-        // Who looks things up (chatTools.ts): the agent with its own tools (Settings ›
-        // Chat), or this machine's web reader, Research's searches and a plain reply's own (webTool.ts).
-        const agentTools = loadChatAgentTools();
-        const tools = chatToolPlan({
-          agentTools,
-          research: withResearch,
-          readerInstalled: !agentTools && !local && (await webReaderAvailable()),
-          toolless: local,
-        });
-        const reader = tools.localReader ? localWebReader : undefined;
-        let findings: string | undefined;
-        if (withResearch) {
-          // A failed search costs the findings, not the reply: answer without
-          // them, as a coding turn does (research `researchForTurn`).
-          try {
-            const found = await research({
-              harness,
-              pickedModel: model,
-              question: text || asked,
-              context: recentHistory(history, RESEARCH_CONTEXT_CHARS)
-                .map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.text.trim()}`)
-                .join("\n"),
-              cwd,
-              // This page's memory (the open group's, or the agent's or company's):
-              // read before searching, every finding saved there.
-              memory: { kind: "chat", scope: scope.save },
-              sessionId: chatId,
-              signal: controller.signal,
-              timeoutMs: REPLY_TIMEOUT_MS,
-              onProgress: setResearchProgress,
-              onMemoryError: (message: string) =>
-                reportError(errorKey("research-memory"), "Research couldn't use memory", message),
-              // Searched and read on this machine when it has a reader: no model tokens.
-              reader,
-              // The last-30-days sources, as Settings › Research has them (research/stage.ts).
-              community: { settings: loadResearchSettings() },
-              // A paid web search or a connector refused (bad key, log in again, rate limit): the notice names it.
-              onSourceNotice: (message: string) =>
-                reportError(errorKey("research-source"), "A research source needs you", message),
-            });
-            parts.push(...researchParts(found.usage, found.worker.name));
-            researchUsage = found.usage;
-            if (found.findings.length) findings = findingsBlock(found.findings);
-          } catch (reason) {
-            if (controller.signal.aborted) throw reason;
-            reportError(errorKey("research"), "Research failed, answering without it", reasonText(reason));
-          }
-          setResearchProgress({ stage: "answering" });
-        }
-        // One call of the picked model, its use recorded as one step. `holdSearch`:
-        // the reply may be a search request (webTool.ts), not shown while it may be.
-        // The local model is sent the chat as plain turns instead of a built prompt.
-        // Who is asking (Settings › Profile): the built prompt's block, and Incord Mini's name to use.
-        const profile = await loadProfile().catch(() => profileSnapshot());
-        const owner =
-          profile.status === "saved"
-            ? { name: profile.profile.name, about: profile.line, dob: profile.profile.dob }
-            : undefined;
-        // Cut to the engine's limit of the moment: 1,024 tokens when the model
-        // is on the processor, 4,096 on the GPU (localText.ts localMaxPromptTokens).
-        const plainTurns = local
-          ? plainChatTurns(history, asked, {
-              memory,
-              owner,
-              news: interestHeadlines(),
-              maxPromptTokens: await localMaxPromptTokens(),
-            })
-          : undefined;
-        const ask = async (prompt: string, holdSearch: boolean): Promise<string> => {
-          const meter = new MetricsMeter();
-          streamed = "";
-          try {
-            const answer = await runHarnessTextPrompt({
-              harness,
-              cwd,
-              model: nativeModelId(model) || undefined,
-              modelSettings: state.modelSettings,
-              intent: "plan",
-              research: tools.agentTools,
-              prompt,
-              messages: plainTurns,
-              attachments: read.images.length ? read.images : undefined,
-              timeoutMs: REPLY_TIMEOUT_MS,
-              signal: controller.signal,
-              onEvent: (event: HarnessEvent) => {
-                meter.onEvent(event);
-                if (event.type === "message.delta") {
-                  streamed += event.text;
-                  if (!holdSearch || !mayBeSearchRequest(streamed)) setLive({ id: reply.id, text: streamed });
-                }
-              },
-            });
-            return answer.trim() ? answer : streamed;
-          } finally {
-            answerMetrics = meter.total;
-            parts.push(modelPart(`Answer · ${answerer}`, answerMetrics));
-          }
-        };
-        // As the engine's own hooks put it for its agents.
-        const who = profileBlock(profile);
-        const prompt = {
-          history,
-          message: asked,
-          memory,
-          topic,
-          who,
-          instructions: scope.instructions,
-          agentTools: tools.agentTools,
-          // Only when this reply really has the news source's tools (chatTools.ts chatNewsTools).
-          newsSource: chatNewsTools({ harness, agentTools: tools.agentTools, sources: loadMcpSources() }).length > 0,
-        };
-        // A plain reply may search the web itself, on this machine; Research plans its own searches.
-        const webTool = tools.webTool;
-        let said = await ask(
-          buildChatPrompt({ ...prompt, findings, tools: webTool ? WEB_TOOL_RULES : undefined }),
-          webTool,
+        const said = await produceReply(
+          {
+            harness,
+            model,
+            modelSettings: state.modelSettings,
+            scope,
+            chatId,
+            text,
+            asked,
+            history,
+            images: read.images,
+            memory,
+            topic,
+            withResearch,
+            signal: controller.signal,
+          },
+          hooks,
+          turn,
         );
-        const searches = webTool && reader ? searchRequests(said) : null;
-        if (searches && reader) {
-          parts[parts.length - 1] = { ...parts[parts.length - 1]!, label: `Deciding to search the web · ${answerer}` };
-          setLive({ id: reply.id, text: "" });
-          const progress = (done: number) =>
-            setResearchProgress({ stage: "researching", worker: LOCAL_READER_NAME, tasks: searches, done });
-          progress(0);
-          const searched = await runSearches(searches, text, reader, progress, webRead);
-          parts.push({ label: `Searching and reading the web · ${LOCAL_READER_NAME}`, note: READER_NOTE });
-          setResearchProgress({ stage: "answering" });
-          said = await ask(buildChatPrompt({ ...prompt, findings: findingsBlock(searched) }), false);
-        }
         setReply(said);
         clearError(errorKey("reply"));
         // Chat answers through its own call, not a session turn, so it is
         // read aloud here (when the owner turned that on).
-        void readReplyAloud({ from: "chat", reply: said, harness, cwd }).catch(() => undefined);
+        void readReplyAloud({ from: "chat", reply: said, harness, cwd: turn.cwd ?? "" }).catch(() => undefined);
       } catch (reason) {
+        const streamed = turn.streamed;
         if (controller.signal.aborted) {
           setReply(streamed ? `${streamed}\n\n${STOPPED_MARK}` : STOPPED_MARK);
         } else {
@@ -710,22 +463,7 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
         const latest = store.load().chats.find((c) => c.id === chatId);
         if (latest) {
           // What the reply used, kept on the message that asked for it.
-          const saved = researchUsage?.read
-            ? readingSavings({
-                read: researchUsage.read,
-                answer: answerMetrics,
-                calls: researchUsage.tasks,
-                perCall: researchUsage.planning,
-              })
-            : readingSavings({ read: webRead, answer: answerMetrics });
-          const usage: ChatUsage = { startedAt: now, durationMs: Date.now() - now, parts, ...(saved ? { saved } : {}) };
-          // An empty reply (a failure before any text) is not a turn worth keeping.
-          const cleaned = {
-            ...latest,
-            messages: latest.messages
-              .filter((m) => m.text.trim() || (m.role === "user" && m.files?.length))
-              .map((m) => (m.id === user.id && parts.length ? { ...m, usage } : m)),
-          };
+          const cleaned = settledChat(latest, user.id, turnUsage(turn, now, Date.now()));
           reportStorage(commit((s) => updateChat(s, chatId, () => cleaned)));
           void saveToMemory(cleaned);
         }

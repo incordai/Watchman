@@ -1,0 +1,302 @@
+/**
+ * One chat reply, start to finish, apart from the page that shows it: the
+ * files read, the memory recalled, Research or the reader's web searches, the
+ * picked model's answer, and what the reply used. No React here: the page
+ * (`ui/ChatPage.tsx` `send`) owns the stored chat and passes what it shows
+ * through [`ReplyHooks`].
+ *
+ * Calls: `chatFiles.ts` readChatFiles, `chatMemory.ts` recall, `research/`,
+ * `webTool.ts` searches, `integrations/harness/core/registry.ts`
+ * runHarnessTextPrompt, `chatPrompt.ts` buildChatPrompt / plainChatTurns.
+ * Sibling: a coding session's turn (`features/sessions`), which runs its own
+ * research through `researchForTurn`.
+ */
+import { runHarnessTextPrompt } from "../../../integrations/harness/core/registry";
+import type { HarnessEvent } from "../../../integrations/harness/core/types";
+import { localMaxPromptTokens, localModelLoaded } from "../../../integrations/harness/providers/local/localText";
+import { readTextFile } from "../../../platform/tauri/fs";
+import { readUnreadAttachments } from "../../sessions/model/attachments";
+import { findModel, nativeModelId } from "../../sessions/model/models";
+import { HARNESS_TITLE, type Attachment, type TurnMetrics, type TurnMetricsPart } from "../../sessions/model/session";
+import { loadChatAgentTools } from "../../settings/model/settings";
+import { interestHeadlines, loadMcpSources } from "../../plugins/model/mcpSources";
+import { loadProfile, profileBlock, profileSnapshot } from "../../profile/model/userProfile";
+import { sessionTopicId } from "../../memory/model/topicMemory";
+import { reasonText } from "../../notifications/model/errorNotices";
+import { readChatFiles, type ReadChatFiles } from "./chatFiles";
+import { recallAcross, recallChatMemory } from "./chatMemory";
+import { buildChatPrompt, plainChatTurns, recentHistory } from "./chatPrompt";
+import type { ChatScope } from "./chatScope";
+import type { ChatHarness, ChatMessage, ChatThread } from "./chatStore";
+import { chatNewsTools, chatToolPlan } from "./chatTools";
+import { chatTopicMemory } from "./chatTopics";
+import { MetricsMeter, READER_NOTE, modelPart, readingSavings, researchParts, type ChatUsage } from "./chatUsage";
+import { chatWorkspaceDir } from "./chatWorkspace";
+import { findingsBlock, research, type ResearchProgress, type ResearchUsage } from "./research";
+import { loadResearchSettings } from "./research/researchSettings";
+import { LOCAL_READER_NAME, localWebReader, newTally, webReaderAvailable, type ReadTally } from "./webReader";
+import { WEB_TOOL_RULES, mayBeSearchRequest, runSearches, searchRequests } from "./webTool";
+
+export const REPLY_TIMEOUT_MS = 180_000;
+/** How much of the conversation the research planner sees. */
+const RESEARCH_CONTEXT_CHARS = 4_000;
+/** Recall is a nicety: a slow memory engine must not hold up the answer. */
+const RECALL_TIMEOUT_MS = 2_500;
+
+/** What the page is told while a reply runs; `thing` names the notice card. */
+export interface ReplyHooks {
+  /** The reply's text so far, shown as it streams. */
+  onText: (text: string) => void;
+  onProgress: (progress: ResearchProgress | null) => void;
+  /** An `info` card: not a failure. */
+  notice: (thing: string, title: string, detail?: string) => void;
+  /** An error card. */
+  fail: (thing: string, title: string, detail: string) => void;
+}
+
+/** What one reply has used so far; kept by the page so a stopped reply still reports it. */
+export interface ReplyTurn {
+  /** The answer's text as streamed, for a reply stopped or failed part way. */
+  streamed: string;
+  parts: TurnMetricsPart[];
+  /** What the web reader read for a plain reply. */
+  webRead: ReadTally;
+  researchUsage?: ResearchUsage;
+  answerMetrics?: TurnMetrics;
+  /** The chat's own empty folder the model ran in, once known. */
+  cwd?: string;
+}
+
+export const newReplyTurn = (): ReplyTurn => ({ streamed: "", parts: [], webRead: newTally() });
+
+/**
+ * The files from the +: text read once and kept with the message, so later
+ * turns see it too; images go with this turn only (`chatFiles.ts`). Documents,
+ * images, video and audio are read on this computer first (most already were,
+ * in the input box), so the model gets their text.
+ */
+export async function readTurnFiles(attached: readonly Attachment[], harness: ChatHarness): Promise<ReadChatFiles> {
+  if (!attached.length) return { files: [], images: [], refused: [] };
+  return readChatFiles(await readUnreadAttachments(attached), harness, HARNESS_TITLE[harness], readTextFile);
+}
+
+/**
+ * What past chats remember about `query`, by topic, if the engine answers
+ * within [`RECALL_TIMEOUT_MS`]; null when it did not. Incord Mini gets the
+ * plain notes: the topic headings made it answer an older question.
+ */
+export async function recallForTurn(query: string, scope: ChatScope, chatId: string, local: boolean): Promise<string[] | null> {
+  const recallTimer = new AbortController();
+  const timer = window.setTimeout(() => recallTimer.abort(), RECALL_TIMEOUT_MS);
+  try {
+    const hits =
+      scope.recall.length === 1
+        ? await recallChatMemory(query, recallTimer.signal, scope.recall[0])
+        : await recallAcross(query, scope.recall, recallTimer.signal);
+    const recalled = await chatTopicMemory(hits, chatId);
+    return local ? recalled.notes : recalled.lines;
+  } catch {
+    return null;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+/** One reply's question and settings. */
+export interface ReplyRequest {
+  harness: ChatHarness;
+  model: string;
+  modelSettings: Record<string, string>;
+  scope: ChatScope;
+  chatId: string;
+  /** The words typed; `asked` is what the model reads (words and files). */
+  text: string;
+  asked: string;
+  history: ChatMessage[];
+  images: Attachment[];
+  memory: string[];
+  /** This chat's memory topic (`memory/model/topicMemory.ts` sessionTopicId). */
+  topic: Awaited<ReturnType<typeof sessionTopicId>>;
+  withResearch: boolean;
+  signal: AbortSignal;
+}
+
+/**
+ * The reply to `req`: Research first when asked for, then one call of the
+ * picked model, and when that call asks to search the web (`webTool.ts`), the
+ * searches on this machine and a second call with what they found. Usage goes
+ * into `turn` as it happens. Throws on a failure or a stop; `turn.streamed`
+ * then holds what had arrived.
+ */
+export async function produceReply(req: ReplyRequest, hooks: ReplyHooks, turn: ReplyTurn): Promise<string> {
+  const { harness, model, scope, signal } = req;
+  const local = harness === "local";
+  if (!req.asked.trim()) throw new Error("None of the files could be read, and the message had no words.");
+  // The first reply after a start or 10 idle minutes loads the model first.
+  if (local && (await localModelLoaded()) === false) {
+    hooks.notice("model-start", "Starting Incord Mini on this PC", "This first reply takes about 20 seconds longer.");
+  }
+  const answerer = findModel(model)?.name ?? model;
+  // Its own empty folder: chat never runs an AI in a project or in home.
+  const cwd = await chatWorkspaceDir();
+  turn.cwd = cwd;
+  // Who looks things up (chatTools.ts): the agent with its own tools (Settings ›
+  // Chat), or this machine's web reader, Research's searches and a plain reply's own (webTool.ts).
+  const agentTools = loadChatAgentTools();
+  const tools = chatToolPlan({
+    agentTools,
+    research: req.withResearch,
+    readerInstalled: !agentTools && !local && (await webReaderAvailable()),
+    toolless: local,
+  });
+  const reader = tools.localReader ? localWebReader : undefined;
+  const findings = req.withResearch ? await researchFindings(req, hooks, turn, cwd, reader) : undefined;
+  // Who is asking (Settings › Profile): the built prompt's block, and Incord Mini's name to use.
+  const profile = await loadProfile().catch(() => profileSnapshot());
+  const owner =
+    profile.status === "saved" ? { name: profile.profile.name, about: profile.line, dob: profile.profile.dob } : undefined;
+  // The local model is sent the chat as plain turns instead of a built prompt,
+  // cut to the engine's limit of the moment: 1,024 tokens when the model is on
+  // the processor, 4,096 on the GPU (localText.ts localMaxPromptTokens).
+  const plainTurns = local
+    ? plainChatTurns(req.history, req.asked, {
+        memory: req.memory,
+        owner,
+        news: interestHeadlines(),
+        maxPromptTokens: await localMaxPromptTokens(),
+      })
+    : undefined;
+  // One call of the picked model, its use recorded as one step. `holdSearch`:
+  // the reply may be a search request (webTool.ts), not shown while it may be.
+  const ask = async (prompt: string, holdSearch: boolean): Promise<string> => {
+    const meter = new MetricsMeter();
+    turn.streamed = "";
+    try {
+      const answer = await runHarnessTextPrompt({
+        harness,
+        cwd,
+        model: nativeModelId(model) || undefined,
+        modelSettings: req.modelSettings,
+        intent: "plan",
+        research: tools.agentTools,
+        prompt,
+        messages: plainTurns,
+        attachments: req.images.length ? req.images : undefined,
+        timeoutMs: REPLY_TIMEOUT_MS,
+        signal,
+        onEvent: (event: HarnessEvent) => {
+          meter.onEvent(event);
+          if (event.type === "message.delta") {
+            turn.streamed += event.text;
+            if (!holdSearch || !mayBeSearchRequest(turn.streamed)) hooks.onText(turn.streamed);
+          }
+        },
+      });
+      return answer.trim() ? answer : turn.streamed;
+    } finally {
+      turn.answerMetrics = meter.total;
+      turn.parts.push(modelPart(`Answer · ${answerer}`, turn.answerMetrics));
+    }
+  };
+  const prompt = {
+    history: req.history,
+    message: req.asked,
+    memory: req.memory,
+    topic: req.topic,
+    // As the engine's own hooks put it for its agents.
+    who: profileBlock(profile),
+    instructions: scope.instructions,
+    agentTools: tools.agentTools,
+    // Only when this reply really has the news source's tools (chatTools.ts chatNewsTools).
+    newsSource: chatNewsTools({ harness, agentTools: tools.agentTools, sources: loadMcpSources() }).length > 0,
+  };
+  // A plain reply may search the web itself, on this machine; Research plans its own searches.
+  const webTool = tools.webTool;
+  const said = await ask(buildChatPrompt({ ...prompt, findings, tools: webTool ? WEB_TOOL_RULES : undefined }), webTool);
+  const searches = webTool && reader ? searchRequests(said) : null;
+  if (!searches || !reader) return said;
+  turn.parts[turn.parts.length - 1] = { ...turn.parts[turn.parts.length - 1]!, label: `Deciding to search the web · ${answerer}` };
+  hooks.onText("");
+  const progress = (done: number) =>
+    hooks.onProgress({ stage: "researching", worker: LOCAL_READER_NAME, tasks: searches, done });
+  progress(0);
+  const searched = await runSearches(searches, req.text, reader, progress, turn.webRead);
+  turn.parts.push({ label: `Searching and reading the web · ${LOCAL_READER_NAME}`, note: READER_NOTE });
+  hooks.onProgress({ stage: "answering" });
+  return ask(buildChatPrompt({ ...prompt, findings: findingsBlock(searched) }), false);
+}
+
+/**
+ * Research's findings for `req`, as the prompt's block. A failed search costs
+ * the findings, not the reply: answered without them, as a coding turn does
+ * (research `researchForTurn`). A stop is passed on.
+ */
+async function researchFindings(
+  req: ReplyRequest,
+  hooks: ReplyHooks,
+  turn: ReplyTurn,
+  cwd: string,
+  reader: typeof localWebReader | undefined,
+): Promise<string | undefined> {
+  let findings: string | undefined;
+  try {
+    const found = await research({
+      harness: req.harness,
+      pickedModel: req.model,
+      question: req.text || req.asked,
+      context: recentHistory(req.history, RESEARCH_CONTEXT_CHARS)
+        .map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.text.trim()}`)
+        .join("\n"),
+      cwd,
+      // This page's memory (the open group's, or the agent's or company's):
+      // read before searching, every finding saved there.
+      memory: { kind: "chat", scope: req.scope.save },
+      sessionId: req.chatId,
+      signal: req.signal,
+      timeoutMs: REPLY_TIMEOUT_MS,
+      onProgress: hooks.onProgress,
+      onMemoryError: (message: string) => hooks.fail("research-memory", "Research couldn't use memory", message),
+      // Searched and read on this machine when it has a reader: no model tokens.
+      reader,
+      // The last-30-days sources, as Settings › Research has them (research/stage.ts).
+      community: { settings: loadResearchSettings() },
+      // A paid web search or a connector refused (bad key, log in again, rate limit): the notice names it.
+      onSourceNotice: (message: string) => hooks.fail("research-source", "A research source needs you", message),
+    });
+    turn.parts.push(...researchParts(found.usage, found.worker.name));
+    turn.researchUsage = found.usage;
+    if (found.findings.length) findings = findingsBlock(found.findings);
+  } catch (reason) {
+    if (req.signal.aborted) throw reason;
+    hooks.fail("research", "Research failed, answering without it", reasonText(reason));
+  }
+  hooks.onProgress({ stage: "answering" });
+  return findings;
+}
+
+/** What `turn` used, for the usage footer of the message that asked (`chatUsage.ts`). */
+export function turnUsage(turn: ReplyTurn, startedAt: number, endedAt: number): ChatUsage {
+  const saved = turn.researchUsage?.read
+    ? readingSavings({
+        read: turn.researchUsage.read,
+        answer: turn.answerMetrics,
+        calls: turn.researchUsage.tasks,
+        perCall: turn.researchUsage.planning,
+      })
+    : readingSavings({ read: turn.webRead, answer: turn.answerMetrics });
+  return { startedAt, durationMs: endedAt - startedAt, parts: turn.parts, ...(saved ? { saved } : {}) };
+}
+
+/**
+ * `chat` once its reply is over: an empty reply (a failure before any text)
+ * is not a turn worth keeping, and the asking message `userId` carries
+ * `usage` when the reply used anything.
+ */
+export function settledChat(chat: ChatThread, userId: string, usage: ChatUsage): ChatThread {
+  return {
+    ...chat,
+    messages: chat.messages
+      .filter((m) => m.text.trim() || (m.role === "user" && m.files?.length))
+      .map((m) => (m.id === userId && usage.parts.length ? { ...m, usage } : m)),
+  };
+}
