@@ -28,7 +28,17 @@ type Hooks = {
   capture: (el: unknown) => Picked;
   normalize: (input: string) => string | null;
   /** The bar's closed shadow root, handed to tests only. */
-  root: { querySelector(selector: string): { classList: { contains(name: string): boolean } } | null };
+  root: {
+    querySelector(selector: string): BarElement | null;
+    querySelectorAll(selector: string): ArrayLike<BarElement>;
+  };
+};
+
+type BarElement = {
+  classList: { contains(name: string): boolean };
+  getAttribute(name: string): string | null;
+  lastElementChild: BarElement | null;
+  children: ArrayLike<BarElement>;
 };
 
 /** The script as a browser tab gets it: no page bar (browser.rs `design_script`). */
@@ -250,24 +260,37 @@ describe("the injected design script", () => {
     expect(design.click(null, "::bad(")).toMatch(/No such element/);
   });
 
-  it("minimises the window's bar to a restore button, never to nothing", () => {
+  it("minimises the window's bar in place to a pill holding the button that restores it, never to nothing", () => {
     const page = inject();
     const design = page.design() as unknown as Picker;
-    const hidden = (selector: string) => page.root.querySelector(selector)!.classList.contains("hidden");
+    const bar = page.root.querySelector(".bar")!;
+    // Watchman's bar: icon buttons named for screen readers, and the address.
+    const labels = Array.from(page.root.querySelectorAll("button")).map((b) => b.getAttribute("aria-label"));
+    expect(labels.slice(0, 3)).toEqual(["Back", "Forward", "Reload"]);
+    expect(page.root.querySelector("input")!.getAttribute("aria-label")).toBe("Address");
+    expect(page.root.querySelectorAll("button svg").length).toBe(labels.length);
+    const toggle = bar.lastElementChild!;
+    expect(toggle.classList.contains("toggle")).toBe(true);
+    expect(toggle.getAttribute("aria-label")).toBe("Minimise the bar");
     expect(design.picker()).toBe("open");
-    expect(hidden(".bar")).toBe(false);
-    expect(hidden(".restore")).toBe(true);
+    expect(bar.classList.contains("min")).toBe(false);
 
     design.minimisePicker();
     expect(design.picker()).toBe("minimised");
-    expect(hidden(".bar")).toBe(true);
-    // The way back is on the page itself.
-    expect(hidden(".restore")).toBe(false);
+    // Still on the page, in the same place: collapsed, not hidden, and the
+    // button the bar keeps (`.bar.min>:not(.toggle)` hides the rest) is the
+    // same one, now the restore. No second button somewhere else.
+    expect(bar.classList.contains("hidden")).toBe(false);
+    expect(bar.classList.contains("min")).toBe(true);
+    expect(bar.lastElementChild).toBe(toggle);
+    expect(toggle.getAttribute("aria-label")).toBe("Show the bar and the element picker");
+    expect(Array.from(bar.children).filter((child) => child.classList.contains("toggle"))).toEqual([toggle]);
+    expect(page.root.querySelectorAll(".restore").length).toBe(0);
 
     design.showPicker();
     expect(design.picker()).toBe("open");
-    expect(hidden(".bar")).toBe(false);
-    expect(hidden(".restore")).toBe(true);
+    expect(bar.classList.contains("min")).toBe(false);
+    expect(toggle.getAttribute("aria-label")).toBe("Minimise the bar");
   });
 
   it("in a tab, minimises the picker to the tab bar's icon, which reopens it picking", () => {
@@ -280,8 +303,8 @@ describe("the injected design script", () => {
     design.minimisePicker();
     expect(design.picker()).toBe("minimised");
     expect(hidden(".bar")).toBe(true);
-    // The way back is the icon in Watchman's bar (BrowserTabView), not a page button.
-    expect(hidden(".restore")).toBe(true);
+    // The way back is the icon in Watchman's bar (BrowserTabView), not a page pill.
+    expect(page.root.querySelector(".bar")!.classList.contains("min")).toBe(false);
 
     design.pick();
     expect(design.picker()).toBe("open picking");

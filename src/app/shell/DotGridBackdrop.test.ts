@@ -21,6 +21,8 @@ const context = new Proxy({}, { get: () => () => {}, set: () => true }) as unkno
 
 beforeEach(() => {
   localStorage.clear();
+  // Most of these are about the dots, which are drawn only once chosen.
+  saveBackgroundDots("moving");
   frames = [];
   now = 0;
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(context as never);
@@ -153,14 +155,24 @@ it("lies behind the panels: both layers below them, with no pointer events and n
   }
 });
 
-it("keeps the Background dots setting, Moving by default", () => {
-  expect(loadBackgroundDots()).toBe("moving");
+it("keeps the Background dots setting, Off (the bare glass) when nothing was chosen", () => {
+  localStorage.removeItem("watchman.backgroundDots");
+  expect(loadBackgroundDots()).toBe("off");
+  // A new install, or one that never chose: no dots drawn at all.
+  render();
+  expect(host.querySelector(".dot-grid-backdrop")).toBeNull();
   saveBackgroundDots("still");
   expect(loadBackgroundDots()).toBe("still");
-  saveBackgroundDots("off");
-  expect(loadBackgroundDots()).toBe("off");
   localStorage.setItem("watchman.backgroundDots", "sparkly");
+  expect(loadBackgroundDots()).toBe("off");
+});
+
+it("keeps dots someone chose before the default changed", () => {
+  // Saved by an older version, when Moving was the default and was picked.
+  localStorage.setItem("watchman.backgroundDots", "moving");
   expect(loadBackgroundDots()).toBe("moving");
+  render();
+  expect(canvases().length).toBe(1);
 });
 
 it("renders nothing when the dots are Off", () => {

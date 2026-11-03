@@ -903,7 +903,11 @@ export function subscribeShowExcludedFiles(onStoreChange: () => void) {
  */
 export type BackgroundDots = "off" | "still" | "moving";
 
-export const BACKGROUND_DOTS_DEFAULT: BackgroundDots = "moving";
+// The window's bare (transparent) glass until the owner picks dots (the
+// owner, 2026-11-02). Only a saved value is a choice: saveBackgroundDots is
+// called by the Background dots control and by Restore defaults, never on
+// its own, so an install that never chose has nothing saved and gets this.
+export const BACKGROUND_DOTS_DEFAULT: BackgroundDots = "off";
 
 /** Fired on `window` whenever the background dots setting changes (detail: BackgroundDots). */
 export const BACKGROUND_DOTS_CHANGE_EVENT = "watchman:backgrounddotschange";

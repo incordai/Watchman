@@ -1,4 +1,4 @@
-import { type ReactNode, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import { basename } from "../../../platform/tauri/fs";
 import { projectKey } from "../../../shared/lib/paths";
 import { looksLikeProject } from "../../projects/model/recents";
@@ -23,7 +23,6 @@ type Props = {
   cwd: string;
   /** The session shown; its tab names the game while one is played here. */
   sessionId?: string;
-  composer?: ReactNode;
   hasChatBackground?: boolean;
 };
 
@@ -55,7 +54,7 @@ function GameWindowNote() {
   );
 }
 
-export function EmptySession({ cwd, sessionId, composer, hasChatBackground }: Props) {
+export function EmptySession({ cwd, sessionId, hasChatBackground }: Props) {
   const lockOverscroll = useLockOverscroll<HTMLDivElement>();
   const arcadeEnabled = useSyncExternalStore(
     subscribeGridArcadeEnabled,
@@ -96,27 +95,21 @@ export function EmptySession({ cwd, sessionId, composer, hasChatBackground }: Pr
           <TerminalGridBackground sessionId={sessionId} />
         )
       ) : null}
-      {composer ? (
-        // Same box as the docked composer (max-w-4xl, p-1.5), so the input
-        // keeps its width when the first message docks it. The spacers center
-        // it when there's room. Once the pane is narrower than the composer
-        // (or too short), the bottom spacer gives way so the input sits where
-        // it will dock, and the title drops so it reads as the docked composer.
-        <div className="pointer-events-none relative z-10 mx-auto flex w-full max-w-4xl flex-1 flex-col px-1.5 pt-6 pb-1.5">
-          <div aria-hidden className="flex-[1_1_0px]" />
-          <div className="pointer-events-auto mb-4 shrink-0 px-2.5 @max-4xl:hidden">
-            <h1
-              className="truncate text-lg text-content"
-              title={project ? cwd : undefined}
-            >
-              {title}
-            </h1>
-          </div>
-
-          <div className="pointer-events-auto w-full shrink-0">{composer}</div>
-          <div aria-hidden className="flex-[1_1_1.125rem] @max-4xl:hidden" />
-        </div>
-      ) : null}
+      {/*
+        The greeting only: the composer is docked at the bottom of the pane
+        (SessionPane.tsx), the same place as in a session with messages, so it
+        never moves when the first one is sent. The greeting is centred in the
+        space above it, in the composer's column (max-w-4xl).
+      */}
+      <div className="pointer-events-none relative z-10 mx-auto flex w-full max-w-4xl flex-1 flex-col items-stretch justify-center px-4 py-6">
+        <h1
+          data-empty-session-greeting
+          className="pointer-events-auto truncate text-center text-lg text-content"
+          title={project ? cwd : undefined}
+        >
+          {title}
+        </h1>
+      </div>
     </div>
   );
 }

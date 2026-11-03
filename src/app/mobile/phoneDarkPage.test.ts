@@ -9,11 +9,12 @@ import {
   THEME_SATURATION_DEFAULT,
 } from "../../features/settings/model/appearance";
 
-// The phone's base colour in the dark theme (the owner, 2026-10-29: the phone
-// was pure black where the desktop is grey, "it should match the desktop
-// colour"). The desktop's grey is its window glass seen through the app shell
-// and the main pane; the phone has no window glass, so `phone.css` makes the
-// base those layers as one colour. Worked out from the stylesheets as a
+// The desktop's colours are the reference for every client (the owner,
+// 2026-10-29 for the phone, 2026-11-02 for the web client in both themes).
+// The desktop's surfaces are its window glass seen through the app shell and
+// each glass pane; the web client and the phone have no window glass, so
+// `index.css` (`html.is-web-client`, --glass-composite) makes the base those
+// layers as one colour. Worked out from the stylesheets as a
 // browser would: the rules that match each element, by specificity and then
 // source order (`index.css` first, then `phone.css`), under the values
 // `initAppearance` (`appearance.ts`) sets inline on the page.
@@ -156,8 +157,10 @@ function paint(value: string): Paint {
   if (!call) throw new Error(`unreadable colour ${text}`);
   const [, fn, inner] = call as unknown as [string, string, string];
   if (fn === "hsl") {
-    const [h, s, l] = inner.trim().split(/\s+/).map((part) => Number.parseFloat(part));
-    return { rgb: hslToRgb(h!, s! / 100, l! / 100), alpha: 1 };
+    // `hsl(h s l)` or `hsl(h s l / a)`, as the desktop's glass sidebar is.
+    const [channels, slash] = inner.split("/");
+    const [h, s, l] = channels!.trim().split(/\s+/).map((part) => Number.parseFloat(part));
+    return { rgb: hslToRgb(h!, s! / 100, l! / 100), alpha: slash === undefined ? 1 : amount(slash) };
   }
   if (fn === "rgb") {
     const [r, g, b] = inner.trim().split(/[\s,]+/).map(Number);
@@ -206,12 +209,13 @@ function page(classes: string[]) {
   const html = document.documentElement;
   html.className = classes.join(" ");
   const body = document.createElement("body");
-  body.innerHTML = `<div id="root"><div data-app-shell=""><div class="body-glass"></div><nav class="phone-footer phone-panel"></nav></div></div>`;
+  body.innerHTML = `<div id="root"><div data-app-shell=""><aside class="sidebar-glass"></aside><div class="body-glass"></div><nav class="phone-footer phone-panel"></nav></div></div>`;
   html.replaceChild(body, document.body);
   return {
     html,
     body,
     root: body.querySelector("#root")!,
+    sidebar: body.querySelector(".sidebar-glass")!,
     pane: body.querySelector(".body-glass")!,
     panel: body.querySelector(".phone-panel")!,
   };
@@ -221,18 +225,70 @@ function page(classes: string[]) {
 const shellClass = /HAS_NATIVE_GLASS \? "(bg-background-base\/(\d+))" : "(bg-background-base)"/.exec(appTsx)!;
 const BASE = "var(--color-background-base)";
 
-/** What the desktop shows in its main pane, dark theme: the window glass, the shell over it, the pane over that. */
-function desktopPane(): Rgb {
-  const { pane } = page(["has-native-glass", "glass-body"]);
-  const glass = paint(resolve("var(--phone-window-glass)"));
+const THEMES = { dark: [] as string[], light: ["theme-light"] };
+
+/**
+ * What the desktop shows (the reference): the window glass, the shell over it
+ * at its alpha, and the sidebar and main pane over that, under `theme`, with
+ * main pane glass on or off.
+ */
+function desktopSurfaces(theme: string[], glassBody = true) {
+  const { sidebar, pane } = page(["has-native-glass", ...(glassBody ? ["glass-body"] : []), ...theme]);
+  const glass = paint(resolve("var(--window-glass)"));
   const shell = over({ rgb: paint(resolve(BASE)).rgb, alpha: Number(shellClass[2]) / 100 }, glass.rgb);
-  return over(paint(resolve(cascaded(pane, "background")!)), shell);
+  return {
+    sidebar: over(paint(resolve(cascaded(sidebar, "background")!)), shell),
+    pane: over(paint(resolve(cascaded(pane, "background")!)), shell),
+  };
 }
+
+/** The same surfaces in the web client, on its page (no window glass under it). */
+function webSurfaces(theme: string[], glassBody = true) {
+  const elements = page(["is-web-client", ...(glassBody ? ["glass-body"] : []), ...theme]);
+  // The shell paints the base without native glass (a utility class).
+  const pageColour = paint(resolve(BASE));
+  expect(pageColour.alpha).toBeCloseTo(1, 5);
+  return {
+    sidebar: over(paint(resolve(cascaded(elements.sidebar, "background")!)), pageColour.rgb),
+    pane: over(paint(resolve(cascaded(elements.pane, "background")!)), pageColour.rgb),
+    page: pageColour.rgb,
+  };
+}
+
+const sameColour = (shown: Rgb, reference: Rgb, name: string) =>
+  shown.forEach((channel, k) => expect(channel, `${name} channel ${k}`).toBeCloseTo(reference[k]!, 1));
+
+describe("the web client's colours follow the desktop's", () => {
+  it("draws the shell at the alpha the shared tokens say", () => {
+    expect(resolve("var(--window-shell-alpha)")).toBe(`${shellClass[2]}%`);
+  });
+
+  for (const [name, theme] of Object.entries(THEMES)) {
+    it(`shows the desktop's sidebar, main pane and page, ${name} theme`, () => {
+      const desktop = desktopSurfaces(theme);
+      const web = webSurfaces(theme);
+      sameColour(web.sidebar, desktop.sidebar, "sidebar");
+      sameColour(web.pane, desktop.pane, "main pane");
+      // The page between the panes is the same colour, so nothing shows a seam.
+      sameColour(web.page, desktop.pane, "page");
+    });
+
+    it(`with main pane glass off, shows the desktop's plain main pane, ${name} theme`, () => {
+      sameColour(webSurfaces(theme, false).pane, desktopSurfaces(theme, false).pane, "main pane");
+    });
+  }
+
+  it("is the desktop's grey at the default settings, not the darker no-glass shade", () => {
+    const sidebar = webSurfaces([]).sidebar.map(Math.round);
+    // Desktop: rgb(23) at 0.6 over the shell (rgb(23) at 40% over the rgb(64) glass).
+    expect(sidebar).toEqual([33, 33, 33]);
+  });
+});
 
 /** The colour each layer of the phone's page shows, from the html down. */
 function phoneLayers(classes: string[]) {
-  const desktop = classes.includes("theme-light") ? null : desktopPane();
-  const elements = page(classes);
+  const desktop = desktopSurfaces(classes.includes("theme-light") ? ["theme-light"] : []).pane;
+  const elements = page(["is-web-client", ...classes]);
   const layers = {
     html: cascaded(elements.html, "background")!,
     body: cascaded(elements.body, "background")!,
@@ -253,10 +309,10 @@ describe("the phone's base colour in the dark theme", () => {
     const { desktop, shown, pageColour, panel } = phoneLayers(["is-phone"]);
     for (const [name, colour] of Object.entries(shown)) {
       expect(colour.alpha, `${name} is solid`).toBeCloseTo(1, 5);
-      colour.rgb.forEach((channel, k) => expect(channel, `${name} channel ${k}`).toBeCloseTo(desktop![k]!, 1));
+      sameColour(colour.rgb, desktop, name);
     }
     // A panel is the base over the page: the same grey.
-    panel.forEach((channel, k) => expect(channel, `panel channel ${k}`).toBeCloseTo(desktop![k]!, 1));
+    sameColour(panel, desktop, "panel");
     // Lighter than the theme's own base, which is what the phone showed (#171717).
     const themeBase = paint(resolve("hsl(var(--theme-hue) var(--theme-saturation) var(--theme-dark-lightness))"));
     expect(pageColour[0]).toBeGreaterThan(themeBase.rgb[0] + 5);
@@ -270,13 +326,12 @@ describe("the phone's base colour in the dark theme", () => {
     expect(contrast(over({ rgb: content, alpha: dimInk }, panel), panel), "dim ink").toBeGreaterThanOrEqual(4.5);
   });
 
-  it("leaves the light theme's base as it was", () => {
-    const { shown } = phoneLayers(["is-phone", "theme-light"]);
-    const lightBase = paint(resolve("hsl(var(--theme-hue) var(--theme-saturation) var(--background-lightness))"));
-    expect(lightBase.rgb[0]).toBeGreaterThan(240);
+  it("is the desktop's light pane in the light theme", () => {
+    const { desktop, shown } = phoneLayers(["is-phone", "theme-light"]);
+    expect(desktop[0]).toBeGreaterThan(240);
     for (const [name, colour] of Object.entries(shown)) {
-      expect(colour.alpha, name).toBe(1);
-      colour.rgb.forEach((channel, k) => expect(channel, `${name} channel ${k}`).toBeCloseTo(lightBase.rgb[k]!, 5));
+      expect(colour.alpha, name).toBeCloseTo(1, 5);
+      sameColour(colour.rgb, desktop, name);
     }
   });
 });

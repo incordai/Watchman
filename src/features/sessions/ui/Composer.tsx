@@ -214,7 +214,6 @@ type Props = {
   focused: boolean;
   /** Bump to force a refocus even when `focused` was already true (e.g. window regains OS focus). */
   focusToken?: number;
-  shell?: boolean;
   compact?: boolean;
   /**
    * The runner game while a reply is coming (`ComposerRunner.tsx`), when the
@@ -529,7 +528,6 @@ export function Composer({
   focused,
   focusToken,
   hotkeys = false,
-  shell = false,
   compact = false,
   runnerGame = true,
   placeholder,
@@ -1994,7 +1992,7 @@ export function Composer({
   return (
     <div
       data-composer
-      className={`relative shrink-0 ${shell || compact ? "" : "p-1.5 pt-0"}`}
+      className={`relative shrink-0 ${compact ? "" : "p-1.5 pt-0"}`}
       onMouseDown={disabled ? undefined : onFocus}
       onKeyDownCapture={disabled ? undefined : onComposerKeyDown}
     >
@@ -2279,9 +2277,7 @@ export function Composer({
               ref={highlightRef}
               aria-hidden
               style={{ textIndent: modeIndent }}
-              className={`composer-highlight pointer-events-none absolute inset-0 max-h-40 overflow-hidden whitespace-pre-wrap wrap-break-word px-3 text-sm leading-5.5 text-content font-sans ${
-                shell ? "py-4" : "py-3"
-              }`}
+              className={`composer-highlight pointer-events-none absolute inset-0 max-h-40 overflow-hidden whitespace-pre-wrap wrap-break-word px-3 text-sm leading-5.5 text-content font-sans py-3`}
             >
               <ComposerHighlight
                 text={draft}
@@ -2307,15 +2303,11 @@ export function Composer({
                       : handoffCard
                         ? "Add context, or send to continue…"
                         : (placeholder ??
-                          (shell
-                            ? "Ask, build, / for commands, @ for references... "
-                            : "Ask, build, / for commands, @ for references... "))
+                          "Ask, build, / for commands, @ for references... ")
               }
               aria-label={inputAriaLabel}
               disabled={disabled}
-              className={`composer-field scrollbar-none relative max-h-40 w-full resize-none overflow-x-hidden whitespace-pre-wrap wrap-break-word bg-transparent px-3 text-sm leading-5.5 outline-none placeholder:overflow-hidden placeholder:text-ellipsis placeholder:whitespace-nowrap font-sans ${
-                shell ? "py-4" : "py-3"
-              }`}
+              className={`composer-field scrollbar-none relative max-h-40 w-full resize-none overflow-x-hidden whitespace-pre-wrap wrap-break-word bg-transparent px-3 text-sm leading-5.5 outline-none placeholder:overflow-hidden placeholder:text-ellipsis placeholder:whitespace-nowrap font-sans py-3`}
               onFocus={onFocus}
               onKeyDown={onKeyDown}
               onPaste={onPaste}

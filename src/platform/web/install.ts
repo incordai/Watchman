@@ -86,6 +86,9 @@ function installLan() {
 
 if (!tauriGlobals.__TAURI_INTERNALS__) {
   markWebClient();
+  // No window material here: the page paints the desktop's glass as one
+  // colour instead (`index.css` html.is-web-client, --glass-composite).
+  document.documentElement.classList.add("is-web-client");
   const bridge = PHONE_LINK_BUILD ? installLink(tauriGlobals) : installLan();
   // The memory engine is the desktop's, not this tab's (`engine.ts`).
   window.fetch = engineFetch(bridge.call, window.fetch.bind(window));

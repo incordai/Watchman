@@ -14,8 +14,14 @@ import {
   type SessionReminder,
 } from "../model/sessionReminders";
 import { ExplorerMenu } from "../../files/ui/ExplorerMenu";
-import { Clock } from "../../../shared/ui/icons";
+import { Clock, X } from "../../../shared/ui/icons";
 import { sessionReminderPresets } from "./sessionReminderPresets";
+
+const NOTHING_CLOSED = { error: null, reminders: new Set<string>() };
+
+/** One reminder coming due: the same session snoozed to later is a new one. */
+const reminderKey = (reminder: SessionReminder) =>
+  `${reminder.sessionId}@${reminder.dueAt}`;
 
 function subscribeNotifications(callback: () => void) {
   window.addEventListener(NOTIFICATIONS_CHANGE_EVENT, callback);
@@ -55,7 +61,22 @@ export function ReminderNotices({
     subscribeNotifications,
     loadNotificationsEnabled,
   );
-  const visible = reminders.length > 0 || error != null;
+  // What the X closed: the error then showing and the reminders then due.
+  // The card comes back for a different error, for the same one after a load
+  // that worked (a new failure), after Retry, or for a reminder that came due
+  // since. Closing only hides the card: the reminders stay due.
+  const [closed, setClosed] = useState<{
+    error: string | null;
+    reminders: ReadonlySet<string>;
+  }>(NOTHING_CLOSED);
+  if (error == null && closed.error != null) {
+    setClosed({ ...closed, error: null });
+  }
+  const showError = error != null && error !== closed.error;
+  const showReminders = reminders.some(
+    (reminder) => !closed.reminders.has(reminderKey(reminder)),
+  );
+  const visible = showError || showReminders;
   useLayoutEffect(() => {
     const panel = panelRef.current;
     if (!panel || !onHeightChange) return;
@@ -89,11 +110,32 @@ export function ReminderNotices({
           <span role="status" className="text-[11px] text-content/50">
             {reminders.length || ""}
           </span>
+          <button
+            type="button"
+            aria-label="Dismiss due reminders"
+            title="Close"
+            onClick={() =>
+              setClosed({
+                error: showError ? error : closed.error,
+                reminders: new Set(reminders.map(reminderKey)),
+              })
+            }
+            className="-mr-1 grid size-5 shrink-0 place-items-center rounded text-content/45 hover:bg-content/10 hover:text-content"
+          >
+            <X className="size-3.5" />
+          </button>
         </div>
-        {error ? (
+        {showError ? (
           <div role="alert" className="px-3 py-2 text-[12px] text-content/70">
             Couldn’t load reminders.{" "}
-            <button className="underline" onClick={onRetry}>
+            <button
+              type="button"
+              className="underline"
+              onClick={() => {
+                setClosed({ ...closed, error: null });
+                onRetry();
+              }}
+            >
               Retry
             </button>
           </div>
