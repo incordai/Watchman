@@ -102,6 +102,7 @@ import {
   type OlderBlocksLoaded,
 } from "../features/sessions/ui/OlderBlocks";
 import { PhoneFooter } from "./mobile/PhoneFooter";
+import { NoticeStack } from "./shell/NoticeStack";
 import { useRegisterPhoneList } from "./mobile/phoneSplit";
 import { FilePicker } from "../features/files/ui/FilePicker";
 import {
@@ -1322,8 +1323,6 @@ function Workspace({
     () => approvalNotices(sessions, activeTabId, tabs, composerFocused),
     [sessions, activeTabId, tabs, composerFocused],
   );
-  const [reminderNoticesHeight, setReminderNoticesHeight] = useState(0);
-  const [harnessUpdateHeight, setHarnessUpdateHeight] = useState(0);
 
   useEffect(() => {
     syncDockBadge(sessions);
@@ -3970,19 +3969,12 @@ function Workspace({
               }}
             />
           )}
-          <HarnessUpdateNotice
-            topOffset={
-              12 + (reminderNoticesHeight ? reminderNoticesHeight + 8 : 0)
-            }
-            onHeightChange={setHarnessUpdateHeight}
-          />
+          {/* The one stack every floating notice below renders in
+              (`shell/noticeLayer.ts`); a phone's footer tray stands in for it. */}
+          {phone ? null : <NoticeStack />}
+          <HarnessUpdateNotice />
           <ApprovalToasts
             notices={approvalToasts}
-            topOffset={
-              12 +
-              (reminderNoticesHeight ? reminderNoticesHeight + 8 : 0) +
-              (harnessUpdateHeight ? harnessUpdateHeight + 8 : 0)
-            }
             onFocusSession={onOpenApprovalSession}
             onApproval={onApproval}
           />
@@ -3999,7 +3991,6 @@ function Workspace({
             onDismiss={sessionReminders.cancel}
             onRetry={sessionReminders.refresh}
             onOpenSettings={() => openSettings("general", "notifications")}
-            onHeightChange={setReminderNoticesHeight}
           />
           {whatsNewVersion ? (
             <WhatsNewDialog

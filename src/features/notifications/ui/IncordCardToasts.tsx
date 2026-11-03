@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { LAYER } from "../../../shared/lib/layers";
 import { unlessServing } from "../../../platform/tauri/serving";
-import { useNoticeLayer } from "../../../app/mobile/noticeLayer";
+import { noticeGroup, useNoticeLayer } from "../../../app/shell/noticeLayer";
 import { ENGINE_API } from "../../../config/engineApi";
 import { MEMORY_ENGINE_ORIGIN, record } from "../../memory/model/memoryEngine";
 import { fetchPendingCards, type OwnerCard } from "../../memory/model/ownerConsole";
@@ -207,7 +206,7 @@ export function IncordCardToasts() {
     return () => window.clearInterval(timer);
   }, [anyTucked]);
 
-  // Over the page on the desktop, in the footer's tray on a phone.
+  // In the app's one stack of notices, nearest the corner (`app/shell/noticeLayer.ts`).
   const layer = useNoticeLayer();
   if ((visible.length === 0 && replies.length === 0) || !layer) return null;
 
@@ -251,13 +250,7 @@ export function IncordCardToasts() {
       {footerSlot && chipRow ? createPortal(chipRow, footerSlot) : null}
       {front || shownReplies.length > 0 || (!footerSlot && chipRow)
         ? createPortal(
-            <div
-              aria-live="polite"
-              style={{ zIndex: LAYER.toast }}
-              // p-1: room for the cards' shadow inside the scroller, which cuts
-              // it at straight edges (`index.css` .liquid-glass).
-              className="pointer-events-none fixed right-2 bottom-2 flex max-h-[calc(100vh-16px)] w-[min(408px,calc(100vw-16px))] flex-col gap-2 overflow-y-auto p-1"
-            >
+            <div {...noticeGroup("decision")}>
               {shownReplies.map((reply) => (
                 <article
                   key={reply.id}

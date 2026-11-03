@@ -2,6 +2,7 @@
 import { act, createElement, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { NoticeStack } from "../../../app/shell/NoticeStack";
 import { HarnessUpdateNotice } from "./HarnessUpdateNotice";
 
 let claimed = false;
@@ -64,7 +65,8 @@ describe("HarnessUpdateNotice", () => {
     const root = createRoot(container);
     await act(async () => {
       root.render(
-        createElement(StrictMode, null, createElement(HarnessUpdateNotice)),
+        // In the app's one notice stack, as `App.tsx` mounts it.
+        createElement(StrictMode, null, createElement(NoticeStack), createElement(HarnessUpdateNotice)),
       );
     });
     await act(async () => {

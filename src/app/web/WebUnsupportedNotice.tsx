@@ -1,8 +1,7 @@
 import { useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { LAYER } from "../../shared/lib/layers";
 import { CircleAlert, X } from "../../shared/ui/icons";
-import { useNoticeLayer } from "../mobile/noticeLayer";
+import { noticeGroup, useNoticeLayer } from "../shell/noticeLayer";
 import {
   isWebClient,
   subscribeUnsupported,
@@ -12,8 +11,8 @@ import {
 /**
  * What this page asked the desktop for that the web client can't carry yet,
  * as reported by the bridge (`platform/web/install.ts` → `mode.ts`
- * `reportUnsupported`). A notice like the app's others: in the corner in a
- * browser, in the footer's tray on a phone (`app/mobile/noticeLayer.ts`).
+ * `reportUnsupported`). A notice like the app's others, in their one stack
+ * (`app/shell/noticeLayer.ts`).
  * Closing it hides what is listed; a command first seen later shows it again.
  * Rendered by `App.tsx`; nothing in the desktop window.
  */
@@ -25,10 +24,7 @@ export function WebUnsupportedNotice() {
   if (!isWebClient() || commands.length <= closedAt || !layer) return null;
 
   return createPortal(
-    <div
-      style={{ zIndex: LAYER.toast }}
-      className="pointer-events-none fixed right-3 bottom-3 flex w-[min(340px,calc(100vw-24px))] flex-col"
-    >
+    <div {...noticeGroup("unsupported")}>
       <article
         data-notice
         id="watchman-web-unsupported"

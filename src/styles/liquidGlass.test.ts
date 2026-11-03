@@ -53,7 +53,8 @@ describe("the liquid glass of popups and notifications", () => {
           return Math.abs(y!) + blur!;
         });
     expect(read("src/features/minibar/ui/MiniBar.tsx")).toMatch(/className="fixed inset-x-0 bottom-0 [^"]*\bp-1\b/);
-    expect(read("src/features/notifications/ui/IncordCardToasts.tsx")).toMatch(/className="[^"]*overflow-y-auto p-1"/);
+    // The one stack every notice scrolls in (`app/shell/NoticeStack.tsx`).
+    expect(read("src/app/shell/NoticeStack.tsx")).toMatch(/className="[^"]*overflow-y-auto overscroll-contain p-1\b/);
     for (const selector of [".liquid-glass", "html.theme-light .liquid-glass"]) {
       const shadow = /box-shadow:([^;]*);/.exec(rule(selector))![1]!;
       expect(Math.max(...reach(shadow)), selector).toBeLessThanOrEqual(4);

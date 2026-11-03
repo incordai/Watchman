@@ -19,7 +19,7 @@ import {
   Users,
   Zap,
 } from "../../shared/ui/icons";
-import { setNoticeTray } from "./noticeLayer";
+import { setNoticeStack } from "../shell/noticeLayer";
 import { setDecisionFooterSlot } from "../../features/notifications/model/decisionFooterSlot";
 import { worksHere, type PhoneEntryId } from "../../platform/web/surface";
 import type { LiveAgent } from "../../features/sessions/model/liveAgents";
@@ -37,7 +37,7 @@ function useNoticeTray() {
   const [element, setElement] = useState<HTMLDivElement | null>(null);
   const [count, setCount] = useState(0);
   useEffect(() => {
-    setNoticeTray(element);
+    setNoticeStack(element);
     if (!element) return;
     const recount = () => setCount(element.querySelectorAll("[data-notice]").length);
     recount();
@@ -45,7 +45,7 @@ function useNoticeTray() {
     observer.observe(element, { childList: true, subtree: true });
     return () => {
       observer.disconnect();
-      setNoticeTray(null);
+      setNoticeStack(null);
     };
   }, [element]);
   return { ref: setElement, count };

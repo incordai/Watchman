@@ -92,7 +92,7 @@ function decisionCard() {
  * Returns the page and what the app asked of the desktop.
  */
 async function openApp(screen, { cards = [], withSession = false } = {}, { warmUp = false } = {}) {
-  const descriptor = devices[screen.device];
+  const descriptor = screen.device ? devices[screen.device] : screen.context;
   assert.ok(descriptor, `Playwright knows no device "${screen.device}"`);
   const context = await browser.newContext({ ...descriptor });
   await context.addInitScript((cwd) => {
@@ -128,15 +128,23 @@ async function openApp(screen, { cards = [], withSession = false } = {}, { warmU
     });
   });
   await page.goto(base, { waitUntil: "commit" });
-  await page.waitForSelector("nav[aria-label=Watchman]", { timeout: warmUp ? 600_000 : 60_000 });
-  assert.ok(await page.evaluate(() => document.documentElement.classList.contains("is-phone")), "the phone app is on");
+  const phone = screen.phone !== false;
+  // The phone's footer menu, or the desktop's footer.
+  await page.waitForSelector(phone ? "nav[aria-label=Watchman]" : "[data-usage-footer]", {
+    timeout: warmUp ? 600_000 : 60_000,
+  });
+  assert.equal(
+    await page.evaluate(() => document.documentElement.classList.contains("is-phone")),
+    phone,
+    phone ? "the phone app is on" : "the desktop layout is on",
+  );
   return { page, desk, close: () => context.close() };
 }
 
 /**
- * A finger on `locator`'s centre: in the page's CSS pixels, as the screen's
- * (the phone's UI scale zooms the viewport, `uiScale.ts` applyPhoneScale).
- * Fails when something else is on top there.
+ * A finger on `locator`'s centre (a click on the desktop): in the page's CSS
+ * pixels, as the screen's (the phone's UI scale zooms the viewport,
+ * `uiScale.ts` applyPhoneScale). Fails when something else is on top there.
  */
 async function tap(page, locator) {
   await locator.waitFor({ state: "visible", timeout: 15_000 });
@@ -148,14 +156,28 @@ async function tap(page, locator) {
     { x, y },
   );
   assert.ok(onTop, "nothing covers what is tapped");
+  if (!(await page.evaluate(() => document.documentElement.classList.contains("is-phone")))) {
+    await page.mouse.click(x, y);
+    return;
+  }
   const zoom = await page.evaluate(() => window.visualViewport?.scale ?? 1);
   await page.touchscreen.tap(x * zoom, y * zoom);
 }
 
-/** Opens the desktop's session from the session drawer, as the owner does. */
+/** Opens the desktop's session from the session list (the phone's drawer), as the owner does. */
 async function openDesktopSession(page) {
-  await tap(page, page.getByRole("button", { name: "Menu", exact: true }).first());
+  if (await page.evaluate(() => document.documentElement.classList.contains("is-phone"))) {
+    await tap(page, page.getByRole("button", { name: "Menu", exact: true }).first());
+  }
   await tap(page, page.getByText("Fix the login form").first());
+}
+
+/** Where `locator` is, in the page's CSS pixels. */
+async function rectOf(locator) {
+  return locator.evaluate((element) => {
+    const { top, bottom, left, right } = element.getBoundingClientRect();
+    return { top, bottom, left, right };
+  });
 }
 
 /** The desktop streams its running turn: the Edit now waits on request 7 (`sessionStream.ts`). */
@@ -173,6 +195,62 @@ async function showCards(page) {
   const bell = page.getByRole("button", { name: /^Notifications/ });
   if (await bell.count()) await tap(page, bell);
 }
+
+/** The desktop layout, in a desktop browser window (`app/shell/NoticeStack.tsx`). */
+const DESKTOP = { name: "desktop", context: { viewport: { width: 1440, height: 900 } }, phone: false };
+
+test("desktop: approvals and decision cards share one stack at the bottom right, above the message box", async () => {
+  const { page, desk, close } = await openApp(DESKTOP, { cards: [decisionCard()], withSession: true });
+  try {
+    await openDesktopSession(page);
+    await page.getByText("Edit", { exact: true }).first().waitFor({ timeout: 15_000 });
+    streamApproval(desk, { requestId: 7 });
+    const allow = page.getByRole("button", { name: "Allow", exact: true });
+    const approve = page.getByRole("button", { name: "Approve", exact: true });
+    await allow.waitFor({ timeout: 15_000 });
+    await approve.waitFor({ timeout: 15_000 });
+    // Every notice on the page is in the one stack.
+    assert.ok(
+      await page.evaluate(() => {
+        const stack = document.querySelector("[data-notice-stack]");
+        return !!stack && [...document.querySelectorAll("[data-notice]")].every((notice) => stack.contains(notice));
+      }),
+      "every notice is in the stack",
+    );
+    const width = await page.evaluate(() => window.innerWidth);
+    const approval = await rectOf(allow.locator("xpath=ancestor::article[1]"));
+    const decision = await rectOf(approve.locator("xpath=ancestor::article[1]"));
+    const composer = await rectOf(page.locator("[data-composer]").first());
+    for (const [name, card] of [["approval", approval], ["decision", decision]]) {
+      assert.ok(card.right <= width && card.right >= width - 24, `the ${name} card is at the right edge (${card.right} of ${width})`);
+      assert.ok(card.bottom <= composer.top, `the ${name} card is above the message box (${card.bottom} > ${composer.top})`);
+    }
+    // Stacked: the approval right over the decision card, which sits on the message box,
+    // both inside the stack's own box (laid out by it, not placed on their own).
+    assert.ok(approval.bottom <= decision.top, `approval ${approval.bottom} over decision ${decision.top}`);
+    assert.ok(decision.top - approval.bottom <= 24, `approval right over decision (${decision.top - approval.bottom}px apart)`);
+    const stack = await rectOf(page.locator("[data-notice-stack]"));
+    for (const [name, card] of [["approval", approval], ["decision", decision]]) {
+      assert.ok(
+        card.top >= stack.top - 1 && card.bottom <= stack.bottom + 1,
+        `the ${name} card lies in the stack (${card.top}-${card.bottom} in ${stack.top}-${stack.bottom})`,
+      );
+    }
+    assert.ok(composer.top - decision.bottom <= 24, `the stack ends right over the message box (${composer.top - decision.bottom}px)`);
+    // The message box's send button, at its bottom right, is not covered.
+    const send = await page.evaluate(
+      (box) => !!document.elementFromPoint(box.right - 24, box.bottom - 20)?.closest("[data-composer]"),
+      composer,
+    );
+    assert.ok(send, "the message box's bottom right is uncovered");
+    // And they still answer: this is a browser, so its Allow goes to the desktop's window.
+    await tap(page, allow);
+    await page.waitForTimeout(300);
+    assert.deepEqual(desk.answers, [{ sessionId: SESSION_ID, requestId: 7, decision: "allow" }]);
+  } finally {
+    await close();
+  }
+});
 
 for (const screen of SCREENS) {
   test(`${screen.name}: Allow on the desktop's turn reaches the desktop`, async () => {

@@ -8,7 +8,7 @@ import { useSyncExternalStore } from "react";
  * wait there as one chip while the proxy works instead of covering the page.
  * Read by `notifications/ui/IncordCardToasts.tsx`, which portals its chip into
  * the slot, and floats the chip in the corner on a page that shows no footer.
- * The same pattern as the phone's notice tray (`app/mobile/noticeLayer.ts`).
+ * The same pattern as the app's notice stack (`app/shell/noticeLayer.ts`).
  */
 let slot: HTMLElement | null = null;
 const listeners = new Set<() => void>();

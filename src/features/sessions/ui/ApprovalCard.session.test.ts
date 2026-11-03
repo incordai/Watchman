@@ -28,8 +28,11 @@ vi.mock("../../../app/mobile/phoneLayout", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../app/mobile/phoneLayout")>()),
   isPhoneMode: () => phone,
 }));
-// The card where the desktop shows it; on a phone it goes into the footer tray.
-vi.mock("../../../app/mobile/noticeLayer", () => ({ useNoticeLayer: () => document.body }));
+// The card in the app's one notice stack (`app/shell/NoticeStack.tsx`), here the page's body.
+vi.mock("../../../app/shell/noticeLayer", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../app/shell/noticeLayer")>()),
+  useNoticeLayer: () => document.body,
+}));
 vi.mock("./ModelPicker", () => ({ ModelPicker: () => null }));
 vi.mock("./SessionReview", () => ({ SessionReview: () => null }));
 

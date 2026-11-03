@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
-import { act, createElement, type ComponentProps } from "react";
+import { act, createElement, Fragment, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { NoticeStack } from "../../../app/shell/NoticeStack";
 import { updateNotificationPreferences } from "../../notifications/model/notificationPreferences";
 import { ApprovalToasts } from "./ApprovalToasts";
 
@@ -50,8 +51,14 @@ afterEach(() => {
 const onApproval = vi.fn();
 const onFocusSession = vi.fn();
 function render(notices: Notice[]) {
+  // In the app's one notice stack, as App.tsx mounts them (`app/shell/NoticeStack.tsx`).
   root.render(
-    createElement(ApprovalToasts, { notices, onApproval, onFocusSession }),
+    createElement(
+      Fragment,
+      null,
+      createElement(NoticeStack),
+      createElement(ApprovalToasts, { notices, onApproval, onFocusSession }),
+    ),
   );
 }
 function visibleRequests() {

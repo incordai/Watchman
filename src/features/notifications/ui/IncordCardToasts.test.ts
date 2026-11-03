@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, createElement } from "react";
+import { act, createElement, Fragment } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -28,6 +28,7 @@ vi.mock("../../voice/model/notificationSpeech", () => ({
 
 import { engineJson } from "../../memory/model/memoryEngine";
 import { setDecisionFooterSlot } from "../model/decisionFooterSlot";
+import { NoticeStack } from "../../../app/shell/NoticeStack";
 import { IncordCardToasts } from "./IncordCardToasts";
 
 let container: HTMLDivElement;
@@ -66,7 +67,8 @@ const card = (token: string, project: string, title: string, expiresIn = 43200) 
 });
 
 async function mount() {
-  await act(async () => root.render(createElement(IncordCardToasts)));
+  // In the app's one notice stack, as `App.tsx` mounts them.
+  await act(async () => root.render(createElement(Fragment, null, createElement(NoticeStack), createElement(IncordCardToasts))));
   // Let both reads settle and the announcement effect run.
   await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
 }

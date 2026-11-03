@@ -13,6 +13,7 @@ let phone = true;
 vi.mock("./phoneLayout", () => ({ isPhoneMode: () => phone }));
 
 const { PhoneFooter } = await import("./PhoneFooter");
+const { NoticeStack } = await import("../shell/NoticeStack");
 
 let container: HTMLDivElement;
 let root: Root;
@@ -87,9 +88,9 @@ describe("phone notifications tray", () => {
     expect(tray().closest("section")!.textContent).toContain("Nothing new.");
   });
 
-  it("leaves notices over the page on the desktop", async () => {
+  it("leaves notices over the page on the desktop, in its notice stack", async () => {
     phone = false;
-    act(() => root.render(createElement(ErrorToasts)));
+    act(() => root.render(createElement(Fragment, null, createElement(NoticeStack), createElement(ErrorToasts))));
     act(() => reportError("test:desk", "Couldn't save", "disk full"));
     await settle();
 
@@ -97,5 +98,6 @@ describe("phone notifications tray", () => {
     expect(notice).not.toBeNull();
     expect(document.querySelector(".phone-tray")).toBeNull();
     expect(container.contains(notice)).toBe(false);
+    expect(notice!.closest("[data-notice-stack]")).not.toBeNull();
   });
 });

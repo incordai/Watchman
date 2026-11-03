@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QuestionForm } from "../../../../features/sessions/ui/QuestionForm";
 import { ApprovalToasts } from "../../../../features/sessions/ui/ApprovalToasts";
+import { NoticeStack } from "../../../../app/shell/NoticeStack";
 import { AgentTranscript } from "../../../../features/sessions/ui/AgentTranscript";
 import { approvalNotices } from "../../../../features/notifications/model/approvalToast";
 import { useInputNotifications } from "../../../../features/notifications/hooks/useInputNotifications";
@@ -79,6 +80,8 @@ describe("Codex requests reach the chat and notifications", () => {
                 codexAdapter.keepQuestionOpen!(session.id, id),
             })
           : null,
+        // The card in the app's one notice stack, as App.tsx mounts it.
+        createElement(NoticeStack),
         createElement(ApprovalToasts, {
           notices: approvalNotices([session], "other", [], false),
           onFocusSession: () => undefined,

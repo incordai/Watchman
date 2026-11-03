@@ -6,9 +6,8 @@ import { useProjectNotificationPreferences } from "../../notifications/hooks/use
 import { PRIMARY, SECONDARY } from "../../notifications/ui/DecisionCard";
 import type { ApprovalDecision } from "../../../integrations/harness";
 import type { PendingApprovalNotice } from "../../notifications/model/approvalToast";
-import { LAYER } from "../../../shared/lib/layers";
 import { projectName } from "../../../shared/lib/paths";
-import { useNoticeLayer } from "../../../app/mobile/noticeLayer";
+import { noticeGroup, useNoticeLayer } from "../../../app/shell/noticeLayer";
 import {
   HARNESS_TITLE,
   sessionDisplayTitle,
@@ -21,7 +20,6 @@ type Notice = PendingApprovalNotice & { session: Session };
 
 type Props = {
   notices: Notice[];
-  topOffset?: number;
   onFocusSession: (sessionId: string) => void;
   onApproval: (
     sessionId: string,
@@ -35,26 +33,22 @@ type Props = {
  * same family as the proxy's decision cards (`notifications/ui/DecisionCard.tsx`,
  * shown by `IncordCardToasts.tsx`). Which requests get a card is decided by
  * `notifications/model/approvalToast.ts` approvalNotices; `App.tsx` mounts it
- * with its `onApproval`, the one handler that answers a session's request.
- * Over the page on the desktop, in the footer's tray on a phone
- * (`app/mobile/noticeLayer.ts`).
+ * with its `onApproval`, the one handler that answers a session's request (a
+ * turn a phone only watches the desktop run is answered on the desktop,
+ * `app/mobile/desktopApprovals.ts`). In the app's one stack of notices, with
+ * the decision cards at the bottom (`app/shell/noticeLayer.ts`).
  */
 export function ApprovalToasts({
   notices,
   onFocusSession,
   onApproval,
-  topOffset = 12,
 }: Props) {
   useProjectNotificationPreferences();
   const layer = useNoticeLayer();
   if (notices.length === 0 || !layer) return null;
 
   return createPortal(
-    <div
-      aria-live="polite"
-      style={{ zIndex: LAYER.toast, top: topOffset }}
-      className="pointer-events-none fixed right-3 flex w-[min(360px,calc(100vw-24px))] flex-col gap-2"
-    >
+    <div {...noticeGroup("approval")}>
       {notices.map((notice) => {
         const key = `${notice.sessionId}:${notice.kind}:${notice.requestId}`;
         // A permission request is answered only here, so the owner's

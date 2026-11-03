@@ -3,7 +3,10 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-vi.mock("../../../app/mobile/noticeLayer", () => ({ useNoticeLayer: () => document.body }));
+vi.mock("../../../app/shell/noticeLayer", async (actual) => ({
+  ...(await actual<typeof import("../../../app/shell/noticeLayer")>()),
+  useNoticeLayer: () => document.body,
+}));
 
 const { ErrorToasts } = await import("./ErrorToasts");
 const { reportError, reportInfo, resetErrorNoticesForTests } = await import("../model/errorNotices");

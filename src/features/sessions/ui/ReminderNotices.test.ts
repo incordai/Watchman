@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
-import { act, createElement } from "react";
+import { act, createElement, Fragment } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { NoticeStack } from "../../../app/shell/NoticeStack";
 import type { SessionReminder } from "../model/sessionReminders";
 import { ReminderNotices } from "./ReminderNotices";
 
@@ -35,20 +36,25 @@ const reminder = (sessionId: string, dueAt: number) =>
 function render(reminders: SessionReminder[], error: string | null) {
   act(() =>
     root.render(
-      createElement(ReminderNotices, {
-        reminders,
-        error,
-        onOpen: () => {},
-        onSnooze: () => {},
-        onDismiss: () => {},
-        onRetry,
-        onOpenSettings: () => {},
-      }),
+      createElement(
+        Fragment,
+        null,
+        createElement(NoticeStack),
+        createElement(ReminderNotices, {
+          reminders,
+          error,
+          onOpen: () => {},
+          onSnooze: () => {},
+          onDismiss: () => {},
+          onRetry,
+          onOpenSettings: () => {},
+        }),
+      ),
     ),
   );
 }
 
-// The card portals to document.body on the desktop.
+// The card portals into the app's notice stack (`app/shell/NoticeStack.tsx`), as App.tsx mounts them.
 const card = () => document.querySelector('section[aria-label="Due reminders"]');
 const close = () =>
   document.querySelector<HTMLButtonElement>('button[aria-label="Dismiss due reminders"]');
