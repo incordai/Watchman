@@ -134,6 +134,24 @@ function captureAudioContext(run: () => void) {
   }
 }
 
+/**
+ * Whether the cue just played could sound: the shared audio context asked to
+ * run (which the engine does itself before playing, so this changes nothing),
+ * and its state then, or the name of the error that refused it. No context
+ * yet reads as "none". Read by `notifications/model/notifications.ts` for a
+ * cue played while the window is on the floating bar, where its webview is
+ * hidden, and logged there (`announceLog.ts` logCueAudio).
+ */
+export async function cueAudioState(): Promise<{ state: string } | { error: string }> {
+  if (!audioContext) return { state: "none" };
+  try {
+    await audioContext.resume();
+    return { state: audioContext.state };
+  } catch (reason) {
+    return { error: reason instanceof Error ? reason.name : String(reason) };
+  }
+}
+
 function scheduleSuspend() {
   if (!audioContext) return;
   clearTimeout(suspendTimer);

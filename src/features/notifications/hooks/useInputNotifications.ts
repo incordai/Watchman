@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from "react";
-import { announceSessionInput, pendingInputNotifications } from "../model/notifications";
+import { announceSessionInput, logInputDecision, pendingInputNotifications } from "../model/notifications";
 import type { Session } from "../../sessions/model/session";
 
 export function useInputNotifications(
@@ -11,23 +11,33 @@ export function useInputNotifications(
     [sessions],
   );
   const notifiedInputIdsRef = useRef(new Set<string>());
+  const coalescedLoggedRef = useRef(new Set<string>());
   useEffect(() => {
     const notified = notifiedInputIdsRef.current;
+    const coalesced = coalescedLoggedRef.current;
     for (const key of notified) {
       if (!inputNotifications.has(key)) notified.delete(key);
     }
+    for (const key of coalesced) {
+      if (!inputNotifications.has(key)) coalesced.delete(key);
+    }
     const notifiedSessions = new Set<string>();
     for (const [key, { session, event }] of inputNotifications) {
-      if (notified.has(key) || notifiedSessions.has(session.id)) continue;
-      notifiedSessions.add(session.id);
+      if (notified.has(key)) continue;
+      const visible = session.id === activeSessionId;
       // Coalesce this render's banners per session, but leave other requests
       // eligible for the next update (including resolution of the first one).
+      // Logged (`announceLog.ts`): a request that waits is not lost.
+      if (notifiedSessions.has(session.id)) {
+        // Once per request: the effect runs on every change of the sessions.
+        if (!coalesced.has(key)) logInputDecision(session, event, visible, "coalesced");
+        coalesced.add(key);
+        continue;
+      }
+      notifiedSessions.add(session.id);
       notified.add(key);
-      void announceSessionInput(
-        session,
-        event,
-        session.id === activeSessionId,
-      );
+      logInputDecision(session, event, visible, "queued");
+      void announceSessionInput(session, event, visible);
     }
   }, [activeSessionId, inputNotifications]);
 }

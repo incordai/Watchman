@@ -1,6 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { HARNESS_TITLE, sessionDisplayTitle, type Session } from "../../sessions/model/session";
-import { loadSoundsEnabled, playCue } from "../../settings/model/sounds";
+import { cueAudioState, loadSoundsEnabled, playCue } from "../../settings/model/sounds";
+import { loadVoicePreferences } from "../../voice/model/voicePreferences";
+import { projectName } from "../../../shared/lib/paths";
+import { logAnnounce, logCueAudio, type AnnounceContext, type AnnounceOutcome } from "./announceLog";
 import {
   allowsProjectNotification,
   type NotificationSubject,
@@ -281,24 +284,57 @@ async function announceSession(
   event: NotificationEvent,
   sessionVisible: boolean,
 ): Promise<void> {
-  if (session.inboxAsk) return;
+  // Each decision on an approval or a question is logged (`announceLog.ts`):
+  // the owner heard nothing for one and the log names why.
+  const log = (outcome: AnnounceOutcome) => {
+    if (event !== "finished") logAnnounce(event, outcome, announceContext(session, sessionVisible));
+  };
+  if (session.inboxAsk) return log("inbox_ask");
   const occurredAt = Date.now();
   const project = knownNotificationProject(session.cwd);
-  if (!project) return;
+  if (!project) return log("project_unknown");
   const finished = event === "finished";
   const subject: NotificationSubject = {
     projectId: project.id,
     category: finished ? "agentFinished" : "agentInput",
     occurredAt,
   };
-  speakSession(session, event, sessionVisible, subject);
+  log(speakSession(session, event, sessionVisible, subject));
   const sent = await notifyProjectSession(
     session,
     event,
     sessionVisible,
     subject,
   );
-  if (!sent) playCue(finished ? "turnFinished" : "inputRequested", subject);
+  if (sent) return log("banner_sent_cue_skipped");
+  const played = playCue(finished ? "turnFinished" : "inputRequested", subject);
+  log(played ? "cue_played" : "cue_refused");
+  // On the floating bar the window's webview is hidden: whether its audio may run.
+  if (played && onFloatingBar && event !== "finished") logCueAudio(event, await cueAudioState());
+}
+
+/** A decision about one request, made before it reaches announceSession (`hooks/useInputNotifications.ts`). */
+export function logInputDecision(
+  session: Session,
+  event: InputNotificationEvent,
+  sessionVisible: boolean,
+  outcome: Extract<AnnounceOutcome, "queued" | "coalesced">,
+): void {
+  logAnnounce(event, outcome, announceContext(session, sessionVisible));
+}
+
+/** The window and the settings, as each announcement line records them. */
+function announceContext(session: Session, sessionVisible: boolean): AnnounceContext {
+  return {
+    project: projectName(session.cwd),
+    sessionVisible,
+    focused: windowFocused,
+    onBar: onFloatingBar,
+    hidden: typeof document !== "undefined" && document.visibilityState === "hidden",
+    banners: loadNotificationsEnabled(),
+    sound: loadSoundsEnabled(),
+    speak: loadVoicePreferences().notifySpeak,
+  };
 }
 
 /**
@@ -314,27 +350,32 @@ function speakSession(
   event: NotificationEvent,
   sessionVisible: boolean,
   subject: NotificationSubject,
-) {
-  if (!allowsProjectNotification(subject)) return;
-  if (sessionVisible && (event === "finished" || event.kind === "approval")) return;
-  if (event !== "finished" && event.kind === "approval" && usesProxyReview(session.harness, session.runtimeMode)) return;
+): AnnounceOutcome {
+  if (!allowsProjectNotification(subject)) return "speech_project_muted";
+  if (sessionVisible && (event === "finished" || event.kind === "approval")) return "speech_on_screen";
+  if (event !== "finished" && event.kind === "approval" && usesProxyReview(session.harness, session.runtimeMode))
+    return "speech_proxy_review";
+  // Handed to the speaker either way, which refuses while read-aloud for
+  // notifications is off (`notificationSpeech.ts`); the log names which.
+  const spoken: AnnounceOutcome = loadVoicePreferences().notifySpeak ? "spoke" : "speech_off";
   const name = sessionDisplayTitle(session.title, session.harness);
   if (event === "finished") {
     void readNotificationAloud("finished", `${name} is done`, `finished:${session.id}:${subject.occurredAt}`);
-    return;
+    return spoken;
   }
   const key = `${event.kind}:${session.id}:${event.requestId}`;
   if (event.kind === "question") {
     const question = session.pendingQuestion?.requestId === event.requestId ? session.pendingQuestion : undefined;
     const prompt = question?.title || question?.questions[0]?.prompt;
     void readNotificationAloud("question", prompt ? `${name} asks: ${prompt}` : "", key);
-    return;
+    return spoken;
   }
   const pending = session.blocks.find(
     (block) => block.approval?.requestId === event.requestId && !block.approval.decided,
   );
   const what = pending?.tool?.title || pending?.text;
   void readNotificationAloud("approval", what ? `${name} needs approval to: ${what}` : "", key);
+  return spoken;
 }
 
 /** Notification ids for the Incord engine's cards and replies; a click focuses Watchman (`App.tsx`). */
