@@ -784,7 +784,9 @@ export function TerminalGridBackground({ sessionId, detached, onGameShown }: Pro
             `absolute inset-0 z-20 overflow-hidden bg-background-base outline-none ${onCode ? "" : "touch-none select-none"}`
           : isDetached
             ? "group absolute inset-0 overflow-hidden bg-background-base outline-none"
-            : "group pointer-events-auto absolute inset-x-0 top-0 z-0 h-48"
+            : // A third of the empty session above its docked input (`EmptySession.tsx`):
+              // 1.2x the old 12rem strip in a typical window, shrinking in a short one.
+              "group pointer-events-auto absolute inset-x-0 top-0 z-0 h-[clamp(6rem,32%,24rem)]"
       }
     >
       <div

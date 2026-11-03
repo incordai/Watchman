@@ -119,6 +119,12 @@ it("docks an empty session's input at the bottom, below the greeting, and keeps 
     greeting!.compareDocumentPosition(dock) & Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
   expect(dock.previousElementSibling?.contains(greeting)).toBe(true);
+  // The game strip, even playing (inset-0 of the empty area), is laid out in
+  // the space above the dock, so it never covers the input.
+  const canvas = container.querySelector("canvas");
+  expect(canvas).not.toBeNull();
+  expect(dock.contains(canvas)).toBe(false);
+  expect(dock.previousElementSibling?.contains(canvas)).toBe(true);
 
   // The first message: the same input element, in the same dock, so nothing
   // is remounted or moved.
