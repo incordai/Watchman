@@ -70,6 +70,20 @@ export const savePacedReveal = pacedReveal.save;
 export const usePacedReveal = pacedReveal.useFlag;
 
 /**
+ * Attachments are read on this computer before a turn is sent (the owner,
+ * 2026-11-03: documents, images, video and audio decoded locally so the AI is
+ * cheap): the agent is handed their text, not the file. Read by
+ * `sessions/model/attachments.ts` prepareAttachments; toggled in Settings,
+ * Chat. Off: files go to the agent as they are.
+ */
+export const READ_ATTACHMENTS_LOCALLY_KEY = "watchman.readAttachmentsLocally";
+export const READ_ATTACHMENTS_LOCALLY_CHANGE_EVENT = "watchman:readattachmentslocallychange";
+const readAttachmentsLocally = flagStore(READ_ATTACHMENTS_LOCALLY_KEY, true, READ_ATTACHMENTS_LOCALLY_CHANGE_EVENT);
+export const loadReadAttachmentsLocally = readAttachmentsLocally.load;
+export const saveReadAttachmentsLocally = readAttachmentsLocally.save;
+export const useReadAttachmentsLocally = readAttachmentsLocally.useFlag;
+
+/**
  * Web links clicked in a chat or a session open in Watchman Browser (on) or
  * the system browser (off). Read by `features/browser/model/openLink.ts`
  * `openLink`; toggled in Settings, Chat ("Open links in", `SettingsView.tsx`

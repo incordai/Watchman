@@ -1,6 +1,7 @@
 import { nativeModelId } from "../../../../features/sessions/model/models";
 import { appLog } from "../../../../shared/appLog";
 import { sameProviderAccountId } from "../../../../features/providers/model/providerAccounts";
+import { claudeSubagentSettings, loadSubagentPref } from "../../../../features/providers/model/subagentPrefs";
 import type {
   RuntimeMode,
   TaskListItem,
@@ -2044,6 +2045,8 @@ function launchOptions(
   if (!loadClaudeHooks()) {
     settings.disableAllHooks = true;
   }
+  // Settings › Providers › Subagents: on or off, and their model.
+  Object.assign(settings, claudeSubagentSettings(loadSubagentPref("claude")));
   return {
     model: resolveClaudeApiModelId(native, context),
     effort: normalizeClaudeCliEffort(effortRaw, native),

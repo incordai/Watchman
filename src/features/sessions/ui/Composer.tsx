@@ -36,10 +36,13 @@ import {
   attachmentsFromFiles,
   attachmentsFromPaths,
   filesFromClipboard,
+  isReadableHere,
   mergeAttachments,
   pickAttachments,
+  readAttachment,
   revokeAttachment,
 } from "../model/attachments";
+import { loadReadAttachmentsLocally } from "../../settings/model/displayPrefs";
 import { resizeComposer, restoreComposerSize } from "../model/composerResize";
 import { VoiceButton } from "../../voice/ui/VoiceButton";
 import { stopSpeaking } from "../../voice/model/speech";
@@ -857,13 +860,30 @@ export function Composer({
   const addAttachments = useCallback(
     (incoming: Attachment[]) => {
       if (!harnessSupportsAttachments(harness) || incoming.length === 0) return;
-      const next = mergeAttachments(attachmentsRef.current, incoming);
+      // Documents, images, video and audio are read on this computer as soon
+      // as they are attached, so the turn hands the AI their text (the owner,
+      // 2026-11-03); the chip says "Reading…" until each is done.
+      const toRead = loadReadAttachmentsLocally()
+        ? new Set(incoming.filter((file) => isReadableHere(file) && !file.read).map((file) => file.id))
+        : new Set<string>();
+      const marked = incoming.map((file) => (toRead.has(file.id) ? { ...file, reading: true } : file));
+      const next = mergeAttachments(attachmentsRef.current, marked);
       attachmentsRef.current = next;
       setAttachments(next);
       setPasteError(null);
       draftRevisionRef.current += 1;
       syncHasValue(ref.current?.value ?? "", next);
       ref.current?.focus();
+      for (const file of marked) {
+        if (!file.reading) continue;
+        void readAttachment(file).then((read) => {
+          // Removed while it was being read: nothing to update.
+          if (!attachmentsRef.current.some((held) => held.id === file.id)) return;
+          const updated = attachmentsRef.current.map((held) => (held.id === file.id ? { ...held, ...read } : held));
+          attachmentsRef.current = updated;
+          setAttachments(updated);
+        });
+      }
     },
     [harness, syncHasValue],
   );
@@ -1516,6 +1536,11 @@ export function Composer({
    */
   const submit = (value: string, spoken = false, alternate = false) => {
     if (disabled || worktreeRemoved || submitLockRef.current) return;
+    // A file still being read on this computer would go as the file: wait.
+    if (attachmentsRef.current.some((file) => file.reading)) {
+      setPasteError("Still reading the attached files on this computer. Send again in a moment.");
+      return;
+    }
     // A new message interrupts a reply still being read out.
     stopSpeaking();
     submitLockRef.current = true;

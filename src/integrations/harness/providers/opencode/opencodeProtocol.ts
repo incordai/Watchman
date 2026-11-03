@@ -283,7 +283,8 @@ export function toOpenCodePromptParts(
   }> = [];
   for (const attachment of attachments ?? []) {
     const mime = attachment.mimeType.trim().toLowerCase();
-    if (!mime.startsWith("text/") && !isVisionImage(mime)) {
+    // A file read on this computer goes as its text (`attachmentPathText`).
+    if (attachment.read || (!mime.startsWith("text/") && !isVisionImage(mime))) {
       textParts.push(attachmentPathText(attachment));
       continue;
     }

@@ -1,5 +1,6 @@
 import { nativeModelId } from "../../../../features/sessions/model/models";
 import { sameProviderAccountId } from "../../../../features/providers/model/providerAccounts";
+import { codexSubagentArgs, loadSubagentPref } from "../../../../features/providers/model/subagentPrefs";
 import {
   exhaustedWindowResetAt,
   parseCodexRateLimits,
@@ -524,7 +525,8 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
   await spawnChild(
     input.sessionId,
     path,
-    ["app-server"],
+    // Settings › Providers › Subagents, as Codex's own overrides.
+    [...codexSubagentArgs(loadSubagentPref("codex")), "app-server"],
     input.cwd,
     {
       provider: "codex",

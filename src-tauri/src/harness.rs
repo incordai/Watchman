@@ -1129,6 +1129,41 @@ fn exec_capture(command: &str, args: &[String], cwd: Option<&str>) -> Result<Str
 
 const EXEC_TIMEOUT: Duration = Duration::from_secs(15);
 
+/// [`exec_output`], with `input` written to the command's stdin and stdin
+/// then closed: for a CLI that reads a value it must not see on its command
+/// line (`claude plugin configure --values-stdin`, `inbrowse_plugin.rs`).
+pub(crate) fn exec_output_with_input(
+    command: &str,
+    args: &[String],
+    input: &[u8],
+    timeout: Duration,
+) -> Result<std::process::Output, String> {
+    use std::io::Write;
+    let mut cmd = Command::new(command);
+    cmd.args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    prepare_child(&mut cmd, command);
+    let mut child = spawn_managed(&mut cmd).map_err(|e| format!("Failed to run {command}: {e}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(input).map_err(|e| format!("Failed to write to {command}: {e}"))?;
+    }
+    let pid = child.id();
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = tx.send(child.wait_with_output());
+    });
+    match rx.recv_timeout(timeout) {
+        Ok(Ok(output)) => Ok(output),
+        Ok(Err(e)) => Err(format!("Failed to run {command}: {e}")),
+        Err(_) => {
+            terminate(pid);
+            Err(format!("{command} timed out"))
+        }
+    }
+}
+
 pub(crate) fn exec_output(
     command: &str,
     args: &[String],

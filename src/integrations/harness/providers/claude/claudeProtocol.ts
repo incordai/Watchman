@@ -75,6 +75,10 @@ export type ClaudeCliSettings = {
   disableAllHooks?: boolean;
   /** Claude Code's commit and pull request credit lines; "" leaves them out. */
   attribution?: { commit: string; pr: string };
+  /** Tools denied for the session: `Agent` turns subagents off (`subagentPrefs.ts`). */
+  permissions?: { deny: string[] };
+  /** Variables for the session: `CLAUDE_CODE_SUBAGENT_MODEL` (`subagentPrefs.ts`). */
+  env?: Record<string, string>;
 };
 
 /**

@@ -45,6 +45,7 @@ import { ProjectLogoIcon } from "../../projects/ui/ProjectLogoIcon";
 import { ProjectMascot } from "../../projects/ui/ProjectMascot";
 import { loadClaudeHooks, saveClaudeHooks } from "../model/settings";
 import { BackgroundModelSetting } from "./BackgroundModelSetting";
+import { SubagentSettings } from "./SubagentSettings";
 import { ClaudeDeliverySetting } from "./ClaudeDeliverySetting";
 import { ProviderBinaryControl } from "./ProviderBinaryControl";
 import {
@@ -157,6 +158,8 @@ export function ProvidersPage({
       />
 
       <BackgroundModelSetting />
+
+      <SubagentSettings />
 
       <div className="pt-8">
         <ProviderKeysSettings />

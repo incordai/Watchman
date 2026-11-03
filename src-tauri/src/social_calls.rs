@@ -137,6 +137,7 @@ impl ProcessTransport {
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
         crate::hide_window_console(&mut cmd);
+        crate::web_reader::point_at_engine(&mut cmd);
         let mut child = cmd
             .spawn()
             .map_err(|_| "Couldn't start Inbrowse.".to_string())?;

@@ -618,6 +618,12 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     keywords: "streaming pacing immediate latency performance animation",
   },
   {
+    id: "read-attachments",
+    section: "chat",
+    label: "Read attachments on this computer",
+    keywords: "attachment file upload pdf document image video audio ocr transcribe decode tokens cost cheap",
+  },
+  {
     id: "open-links",
     section: "chat",
     label: "Open links in",
@@ -724,6 +730,18 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     label: "Model for background jobs",
     keywords:
       "background model title generation commit message branch worktree name pull request haiku fast small",
+  },
+  {
+    id: "subagents-claude",
+    section: "providers",
+    label: "Claude subagents",
+    keywords: "subagent sub agent agent tool task helper model haiku sonnet opus off on",
+  },
+  {
+    id: "subagents-codex",
+    section: "providers",
+    label: "Codex subagents",
+    keywords: "subagent sub agent multi_agent spawn helper model off on",
   },
   {
     id: "provider-accounts",

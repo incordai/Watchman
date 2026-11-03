@@ -9,6 +9,7 @@ import type {
 import {
   attachmentPath,
   attachmentPathText,
+  attachmentReadText,
   isVisionImage,
   normalizeImageMime,
   promptText,
@@ -211,7 +212,11 @@ function codexInput(
   const body = promptText(prompt ?? "", attachments);
   if (body) input.push({ type: "text", text: body });
   for (const file of attachments) {
-    if (isVisionImage(file.mimeType)) {
+    // Read on this computer first (`prepareAttachments`): its text, not the image.
+    const read = attachmentReadText(file);
+    if (read) {
+      input.push({ type: "text", text: read });
+    } else if (isVisionImage(file.mimeType)) {
       input.push(
         file.data
           ? {

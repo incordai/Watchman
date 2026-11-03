@@ -5,12 +5,15 @@ const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 
 import {
+  attachmentPathText,
   attachmentsFromFiles,
   attachmentsFromPaths,
   MAX_EMBED_BYTES,
   persistableAttachment,
   prepareAttachments,
+  promptBlocks,
 } from "./attachments";
+import type { Attachment } from "./session";
 
 beforeEach(() => {
   invoke.mockReset();
@@ -36,7 +39,8 @@ describe("file attachment preparation", () => {
       expect(files).toHaveLength(1);
       expect(files[0]).toMatchObject({ name, mimeType, kind: "file", path });
       expect(files[0].data).toBeUndefined();
-      expect(await prepareAttachments(files)).toEqual(files);
+      // Reading on this computer off: this checks the file is kept as it is.
+      expect(await prepareAttachments(files, false)).toEqual(files);
       expect(persistableAttachment(files[0]).path).toBe(path);
       expect(invoke).toHaveBeenCalledTimes(1);
     },
@@ -53,6 +57,7 @@ describe("file attachment preparation", () => {
     ]);
     const files = await prepareAttachments(
       await attachmentsFromPaths(["/tmp/large.md"]),
+      false,
     );
     expect(files[0]).toMatchObject({
       path: "/tmp/large.md",
@@ -77,11 +82,56 @@ describe("file attachment preparation", () => {
     });
     const files = await prepareAttachments(
       await attachmentsFromPaths(["/tmp/image.png"]),
+      false,
     );
     expect(files[0]).toMatchObject({
       path: "/tmp/image.png",
       mimeType: "image/png",
     });
     expect(files[0].data).toBeUndefined();
+  });
+});
+
+// The owner, 2026-11-03: documents, images, video and audio are read on this
+// computer so the AI gets their text, not the file (`attachment_read.rs`).
+describe("attachments read on this computer", () => {
+  const pdf = (): Attachment => ({ id: "a1", name: "report.pdf", mimeType: "application/pdf", kind: "file", size: 9, path: "/w/report.pdf" });
+  const png = (): Attachment => ({ id: "a2", name: "shot.png", mimeType: "image/png", kind: "image", size: 9, path: "/w/shot.png" });
+
+  it("hands the agent a document's text instead of the file", async () => {
+    invoke.mockImplementation(async (command: string) =>
+      command === "attachment_read" ? { kind: "document", text: "Q3 revenue rose 12%", truncated: false, notes: [] } : null,
+    );
+    const [file] = await prepareAttachments([pdf()], true);
+    expect(invoke).toHaveBeenCalledWith("attachment_read", { path: "/w/report.pdf" });
+    expect(file.read?.text).toBe("Q3 revenue rose 12%");
+    const [block] = promptBlocks("", [file]).slice(1);
+    expect(block.type).toBe("text");
+    const text = (block as { text: string }).text;
+    expect(text).toContain("Q3 revenue rose 12%");
+    expect(text).not.toContain("/w/report.pdf");
+    expect(attachmentPathText(file)).toBe(text);
+  });
+
+  it("sends an image's text, not its picture, when it has text", async () => {
+    invoke.mockImplementation(async (command: string) =>
+      command === "attachment_read" ? { kind: "image", text: "Invoice 4417 total 12.00", truncated: true, notes: [] } : "aGVsbG8=",
+    );
+    const [file] = await prepareAttachments([png()], true);
+    expect(file.data).toBeUndefined();
+    const blocks = promptBlocks("", [file]);
+    expect(blocks.some((b) => b.type === "image")).toBe(false);
+    expect((blocks[1] as { text: string }).text).toContain("the text was long and was cut");
+  });
+
+  it("keeps the file as it was when nothing could be read, or when reading is off", async () => {
+    invoke.mockImplementation(async (command: string) => (command === "attachment_read" ? null : "aGVsbG8="));
+    const [unread] = await prepareAttachments([png()], true);
+    expect(unread.read).toBeUndefined();
+    expect(unread.data).toBe("aGVsbG8=");
+    invoke.mockClear();
+    const [off] = await prepareAttachments([pdf()], false);
+    expect(off.read).toBeUndefined();
+    expect(invoke).not.toHaveBeenCalledWith("attachment_read", expect.anything());
   });
 });

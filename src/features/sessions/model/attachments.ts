@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { basename, pickFiles as pickFilePaths } from "../../../platform/tauri/fs";
-import type { Attachment, AttachmentKind } from "./session";
+import { loadReadAttachmentsLocally } from "../../settings/model/displayPrefs";
+import type { Attachment, AttachmentKind, AttachmentRead } from "./session";
 
 export const MAX_ATTACHMENTS = 20;
 export const MAX_EMBED_BYTES = 20 * 1024 * 1024;
@@ -278,11 +279,27 @@ export async function attachmentsFromFiles(
   return out;
 }
 
+/**
+ * Each attachment as it goes to the agent. With Settings › Sessions "Read
+ * attachments on this computer" on (`readAttachmentsLocally`), a document,
+ * image, video or audio file is first read here (`attachment_read`, the
+ * bundled Inbrowse and Watchman's engine) and the agent is handed its text
+ * (`contentBlockFor`, `attachmentPathText`), which costs far fewer tokens than
+ * the file; an image with no text in it, or a file that could not be read,
+ * goes as before. A vision image that is not read is embedded as base64.
+ */
 export async function prepareAttachments(
   files: Attachment[],
+  readLocally: boolean = loadReadAttachmentsLocally(),
 ): Promise<Attachment[]> {
   return Promise.all(
     files.map(async (file) => {
+      // Read already in the input box (`readAttachment`), or tried there and
+      // failed; otherwise (a quick launch, a pasted path) read now.
+      if (readLocally && !file.read && !file.readFailed && isReadableHere(file)) {
+        const read = await readAttachment(file);
+        if (read.read) return read;
+      }
       if (file.data || !file.path) return file;
       if (!isVisionImage(file.mimeType) || file.size > MAX_EMBED_BYTES) {
         return file;
@@ -322,8 +339,84 @@ export function attachmentPath(file: Attachment): string {
   return file.path;
 }
 
+/**
+ * The files `attachment_read` (src-tauri/src/attachment_read.rs `kind_of`)
+ * reads: documents, images, video and the audio Inbrowse decodes. Kept the
+ * same as that list, so the input box only shows "Reading…" for these.
+ */
+const READABLE_EXTENSIONS = new Set([
+  "pdf", "docx", "doc", "pptx", "ppt", "odt", "odp", "ods", "xlsx", "xls", "csv", "rtf",
+  "png", "jpg", "jpeg", "webp", "gif", "bmp",
+  "mp4", "webm", "mkv", "mov", "m4v",
+  "m4a", "aac", "wav",
+]);
+
+/** Whether `file` is one this computer reads before the turn (it has a path). */
+export function isReadableHere(file: Attachment): boolean {
+  return Boolean(file.path) && !isAttachmentFolder(file) && READABLE_EXTENSIONS.has(extension(file.name));
+}
+
+/**
+ * `file` read on this computer: with its text (`read`), or marked
+ * `readFailed` so it goes as the file. Called by the input box as soon as a
+ * file is attached (`Composer.tsx` addAttachments), and by
+ * `prepareAttachments` for one not read there.
+ */
+export async function readAttachment(file: Attachment): Promise<Attachment> {
+  const read = await invoke<AttachmentRead | null>("attachment_read", { path: file.path }).catch(() => null);
+  if (typeof read?.text === "string" && read.text.trim()) {
+    return { ...file, read, data: undefined, reading: false, readFailed: false };
+  }
+  return { ...file, reading: false, readFailed: true };
+}
+
+/**
+ * `files` with each readable one not read yet (attached before the setting
+ * was on, or added by a path) read now; the rest as they are. For a send
+ * path that does not go through `prepareAttachments` (the Chat page,
+ * `chat/ui/ChatPage.tsx`, before `chatFiles.ts` readChatFiles).
+ */
+export async function readUnreadAttachments(
+  files: readonly Attachment[],
+  readLocally: boolean = loadReadAttachmentsLocally(),
+): Promise<Attachment[]> {
+  if (!readLocally) return [...files];
+  return Promise.all(
+    files.map((file) => (!file.read && !file.readFailed && isReadableHere(file) ? readAttachment(file) : file)),
+  );
+}
+
+/**
+ * A file read on this computer, as the text the agent is handed: what it was
+ * and its text, and nothing else. The file itself is not sent, nor where it
+ * lives (the owner, 2026-11-03: sending both would have the AI read both).
+ */
+export function attachmentReadText(file: Attachment): string | undefined {
+  const read = file.read;
+  if (!read) return undefined;
+  const how = {
+    document: "its text",
+    image: "the text in it (OCR)",
+    video: "its captions, the text on screen and its speech",
+    audio: "its speech",
+  }[read.kind];
+  const notes = [
+    ...(read.truncated ? ["the text was long and was cut"] : []),
+    ...read.notes,
+  ];
+  return [
+    `Attached file ${JSON.stringify(file.name)}, already read on the user's computer: ${how}.`,
+    ...(notes.length ? [`(${notes.join("; ")})`] : []),
+    "--- begin ---",
+    read.text,
+    "--- end ---",
+  ].join("\n");
+}
+
 /** Native harnesses without file blocks can ask their tools to read this path. */
 export function attachmentPathText(file: Attachment): string {
+  const read = attachmentReadText(file);
+  if (read) return read;
   if (isAttachmentFolder(file)) {
     return `Attached folder (list or read the files inside from this path): ${JSON.stringify(attachmentPath(file))}`;
   }
@@ -340,6 +433,8 @@ function contentBlockFor(file: Attachment): PromptContentBlock {
   if (isAttachmentFolder(file)) {
     return { type: "text", text: attachmentPathText(file) };
   }
+  const read = attachmentReadText(file);
+  if (read) return { type: "text", text: read };
   if (file.data && isVisionImage(file.mimeType)) {
     return {
       type: "image",

@@ -560,6 +560,14 @@ fn due(last_started: Option<Instant>, now: Instant) -> bool {
 /// Updates every installed official plugin, then checks every installed
 /// plugin and repairs the broken ones. A failed update does not stop the check.
 fn maintain(app: &AppHandle) -> (Result<Vec<PluginUpdate>, String>, Vec<PluginHealth>) {
+    // Inbrowse ships with Watchman and is on by default
+    // (`inbrowse_plugin.rs`); a failure is logged and the upkeep goes on.
+    if let Ok(list) = installed_list() {
+        match crate::inbrowse_plugin::ensure(app, &list) {
+            Ok(did) => crate::app_log::line("plugins.inbrowse", did),
+            Err(why) => crate::app_log::line("plugins.inbrowse", &format!("not set up: {why}")),
+        }
+    }
     let list = installed_list();
     let updates = match &list {
         Ok(list) => claude().map(|binary| update_official(&binary, list)),

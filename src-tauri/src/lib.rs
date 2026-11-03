@@ -40,7 +40,9 @@ mod menu;
 mod notes;
 mod notifications;
 mod oauth_loopback;
+mod attachment_read;
 mod claude_plugins;
+mod inbrowse_plugin;
 mod mcp_sources;
 mod downloads;
 mod pets;
@@ -572,6 +574,7 @@ pub fn run() {
             web_reader::web_search,
             web_reader::web_page_text,
             web_reader::web_fetch_raw,
+            attachment_read::attachment_read,
             web_search_api::web_search_api,
             connectors::connectors_list,
             connectors::connector_create,

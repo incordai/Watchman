@@ -288,6 +288,24 @@ export type Attachment = {
   data?: string;
   /** Object URL for in-session thumbnails. Not persisted. */
   previewUrl?: string;
+  /**
+   * The file's text, read on this computer before the turn is sent
+   * (`attachments.ts` prepareAttachments, `attachment_read.rs`): the agent is
+   * handed this instead of the file. Not persisted.
+   */
+  read?: AttachmentRead;
+  /** Being read on this computer now; the turn waits for it. Not persisted. */
+  reading?: boolean;
+  /** Reading it here failed: it goes to the agent as the file. Not persisted. */
+  readFailed?: boolean;
+};
+
+/** What `attachment_read` (src-tauri/src/attachment_read.rs) answers. */
+export type AttachmentRead = {
+  kind: "document" | "image" | "video" | "audio";
+  text: string;
+  truncated: boolean;
+  notes: string[];
 };
 
 export type QueuedMessage = {

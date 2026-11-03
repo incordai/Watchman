@@ -23,18 +23,10 @@
       "sha256": "85548b517bfa3441f12d93e76041295d9b35c9bc4fbee8101b73cd972edaab0a",
       "url_env": "INCORD_MODEL_URL",
       "sha256_env": "INCORD_MODEL_SHA256"
-    },
-    {
-      "name": "reranker",
-      "url": "https://incord.ai/dl/models/minilm-rerank-v1.tar.gz",
-      "sha256": "98d43ebfa55ecf250dd73101c31e70ed9e4b3513b02330b3de8f2ecd939dd47b",
-      "url_env": "INCORD_RERANK_MODEL_URL",
-      "sha256_env": "INCORD_RERANK_MODEL_SHA256"
     }
   ],
   "env": {
     "MEMORY_MODEL_DIR": "{incord_home}/models/incord-rag",
-    "MEMORY_RERANK_MODEL_DIR": "{incord_home}/models/minilm-rerank",
     "MEMORY_BIND": "{address}",
     "MEMORY_SERVICE_BIND": "0.0.0.0:9180",
     "MEMORY_P2P_ENABLED": "1",

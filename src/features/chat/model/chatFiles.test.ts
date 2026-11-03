@@ -20,6 +20,30 @@ const readText = async (path: string) => {
 };
 
 describe("files added to a chat message", () => {
+  // The owner, 2026-11-03: a document, image, video or audio file read on this
+  // computer goes to the chat as its text, never the file, to every model.
+  it("sends a file read on this computer as its text, to every model, the local one too", async () => {
+    const video = file("talk.mp4", {
+      mimeType: "video/mp4",
+      read: { kind: "video", text: "Speech:\nwelcome to the quarterly review", truncated: false, notes: [] },
+    });
+    const shot = file("bill.png", {
+      mimeType: "image/png",
+      kind: "image",
+      read: { kind: "image", text: "Invoice 4417 total 12.00", truncated: false, notes: [] },
+    });
+    for (const [harness, name] of [["claude", "Claude"], ["local", "Incord Mini"]] as const) {
+      const read = await readChatFiles([video, shot], harness, name, readText);
+      expect(read.refused).toEqual([]);
+      // A read image goes as its text, not as a picture.
+      expect(read.images).toEqual([]);
+      expect(read.files.map((f) => f.name)).toEqual(["talk.mp4", "bill.png"]);
+      expect(read.files[0].text).toContain("welcome to the quarterly review");
+      expect(read.files[0].text).toContain("speech, read on the user's computer");
+      expect(read.files[1].text).toContain("Invoice 4417");
+    }
+  });
+
   it("reads a text file, and sends an image only to a model that can see it", async () => {
     const claude = await readChatFiles([file("notes.txt"), image], "claude", "Claude", readText);
     expect(claude.files.map((f) => [f.name, f.text])).toEqual([

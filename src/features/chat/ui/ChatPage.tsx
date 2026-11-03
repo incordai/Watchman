@@ -16,6 +16,7 @@ import { findModel, nativeModelId, preferredModelId } from "../../sessions/model
 import { DEFAULT_RUNTIME_MODE, HARNESS_TITLE, type Attachment, type Block, type HarnessId } from "../../sessions/model/session";
 import { readTextFile } from "../../../platform/tauri/fs";
 import { modelText, readChatFiles } from "../model/chatFiles";
+import { readUnreadAttachments } from "../../sessions/model/attachments";
 import { AgentTranscript } from "../../sessions/ui/AgentTranscript";
 import { Composer } from "../../sessions/ui/Composer";
 import { ConfirmDialog, type PendingConfirm } from "../../team/ui/parts";
@@ -487,8 +488,10 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
     void (async () => {
       // The files from the +: text read once and kept with the message, so
       // later turns see it too; images go with this turn only (`model/chatFiles.ts`).
+      // Documents, images, video and audio are read on this computer first
+      // (most already were, in the input box), so the model gets their text.
       const read = attached.length
-        ? await readChatFiles(attached, harness, HARNESS_TITLE[harness], readTextFile)
+        ? await readChatFiles(await readUnreadAttachments(attached), harness, HARNESS_TITLE[harness], readTextFile)
         : { files: [], images: [], refused: [] };
       if (read.refused.length) {
         reportError(

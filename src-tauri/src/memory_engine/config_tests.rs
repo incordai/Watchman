@@ -59,6 +59,11 @@ fn the_shipped_file_resolves_for_a_machine() {
         .models
         .iter()
         .all(|m| m.url.starts_with("https://") && m.sha256.len() == 64));
+    // The owner, 2026-11-02: one reranker, gte, which ships inside the
+    // embedder's bundle (models/incord-rag/rerank.incord-q8); the MiniLM
+    // bundle and its folder variable are no longer downloaded or set.
+    assert!(cfg.models.iter().all(|m| !m.url.contains("minilm")));
+    assert!(cfg.env.iter().all(|(k, _)| k != "MEMORY_RERANK_MODEL_DIR"));
 }
 
 #[test]

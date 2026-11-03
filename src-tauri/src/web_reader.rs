@@ -117,6 +117,35 @@ fn pick_reader(
         .find(|path| path.is_file())
 }
 
+/// Inbrowse's variable naming the memory engine its OCR calls
+/// (`image_ocr`, `media_extract` with `ocr`, `POST /v1/ocr`).
+const OCR_URL_ENV: &str = "INBROWSE_OCR_URL";
+/// Inbrowse's variable holding the key it sends that engine, when it wants one.
+const OCR_KEY_ENV: &str = "INBROWSE_OCR_KEY";
+
+/// Points a reader Watchman starts at Watchman's own memory engine for its OCR:
+/// the engine's origin (`runtime::engine::default_origin`, from
+/// `memory-engine.json`), and its key only when it wants one (a cloud box's
+/// engine; a desktop's wants none). The key goes only into the child's
+/// environment, never an argument, a log or the frontend; with no key, one
+/// inherited from Watchman's own environment is removed rather than passed on.
+/// Used by `run_reader_as` and `social_calls.rs` `ProcessTransport::spawn`.
+pub(crate) fn point_at_engine(cmd: &mut Command) {
+    set_engine_env(
+        cmd,
+        &crate::runtime::engine::default_origin(),
+        crate::runtime::engine::engine_key(),
+    );
+}
+
+fn set_engine_env(cmd: &mut Command, origin: &str, key: Option<&str>) {
+    cmd.env(OCR_URL_ENV, origin);
+    match key {
+        Some(key) => cmd.env(OCR_KEY_ENV, key),
+        None => cmd.env_remove(OCR_KEY_ENV),
+    };
+}
+
 /// Runs the reader on one URL with one of this module's scripts; its stdout.
 fn run_reader(reader: &PathBuf, url: &Url, script: &str) -> Result<String, String> {
     run_reader_as(reader, url, &["--eval", script], MAX_PAGE_BYTES)
@@ -141,6 +170,7 @@ fn run_reader_as(
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     crate::hide_window_console(&mut cmd);
+    point_at_engine(&mut cmd);
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("couldn't start the web reader: {e}"))?;
@@ -433,6 +463,39 @@ pub async fn web_fetch_raw(app: AppHandle, url: String) -> Result<String, String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn env_of(cmd: &Command, name: &str) -> Option<Option<String>> {
+        cmd.get_envs()
+            .find(|(k, _)| *k == std::ffi::OsStr::new(name))
+            .map(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()))
+    }
+
+    // The owner, 2026-11-02: a reader Watchman starts reads images through
+    // Watchman's own engine (Inbrowse OCR), with its key only when it has one.
+    #[test]
+    fn a_started_reader_is_pointed_at_the_engine_with_its_key_only_when_it_has_one() {
+        let mut keyed = Command::new("reader");
+        set_engine_env(&mut keyed, "http://127.0.0.1:9180", Some("k-123"));
+        assert_eq!(
+            env_of(&keyed, OCR_URL_ENV),
+            Some(Some("http://127.0.0.1:9180".into()))
+        );
+        assert_eq!(env_of(&keyed, OCR_KEY_ENV), Some(Some("k-123".into())));
+        assert!(
+            keyed.get_args().all(|a| a != "k-123"),
+            "the key is never an argument"
+        );
+
+        // No key: none is passed, and one inherited from Watchman's own
+        // environment is removed (`Some(None)` is an env_remove).
+        let mut keyless = Command::new("reader");
+        set_engine_env(&mut keyless, "http://127.0.0.1:9333", None);
+        assert_eq!(
+            env_of(&keyless, OCR_URL_ENV),
+            Some(Some("http://127.0.0.1:9333".into()))
+        );
+        assert_eq!(env_of(&keyless, OCR_KEY_ENV), Some(None));
+    }
 
     #[test]
     fn runs_the_reader_shipped_beside_watchman_before_a_copy_in_the_data_folder() {

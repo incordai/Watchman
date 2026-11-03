@@ -163,8 +163,10 @@ import { sessionDisplayTitle } from "../../sessions/model/session";
 import {
   saveOpenLinksInWatchman,
   savePacedReveal,
+  saveReadAttachmentsLocally,
   useOpenLinksInWatchman,
   usePacedReveal,
+  useReadAttachmentsLocally,
 } from "../model/displayPrefs";
 import {
   loadSessionSidebarFilters,
@@ -1004,6 +1006,7 @@ function GeneralPage({
 
 function ChatPage() {
   const pacedRevealOn = usePacedReveal();
+  const readAttachmentsOn = useReadAttachmentsLocally();
   const openLinksInWatchman = useOpenLinksInWatchman();
   const [transcriptLayout, setTranscriptLayout] =
     useState<TranscriptLayout>(loadTranscriptLayout);
@@ -1125,6 +1128,17 @@ function ChatPage() {
             label="Smooth text reveal"
             on={pacedRevealOn}
             onChange={savePacedReveal}
+          />
+        </Row>
+        <Row
+          id="read-attachments"
+          label="Read attachments on this computer"
+          description="Documents, images, video and audio you attach are read here first, and the AI gets their text instead of the file, which costs far fewer tokens. An image with no text in it still goes as a picture. Turn this off to send files as they are."
+        >
+          <Toggle
+            label="Read attachments on this computer"
+            on={readAttachmentsOn}
+            onChange={saveReadAttachmentsLocally}
           />
         </Row>
         <Row

@@ -28,6 +28,14 @@ const SEES_IMAGES: ReadonlySet<ChatHarness> = new Set(["claude", "codex"]);
 
 export const chatSeesImages = (harness: ChatHarness): boolean => SEES_IMAGES.has(harness);
 
+/** What a file read on this computer was, as the prompt says it. */
+const READ_AS = {
+  document: "the document's text",
+  image: "the text in the image",
+  video: "the video's captions, on-screen text and speech",
+  audio: "the audio's speech",
+} as const;
+
 export type ReadChatFiles = {
   /** Kept with the message: text files with their text, images by name. */
   files: ChatFile[];
@@ -52,6 +60,19 @@ export async function readChatFiles(
   for (const file of attachments) {
     if (isAttachmentFolder(file)) {
       out.refused.push({ name: file.name, why: "a folder can't be added to a chat" });
+    } else if (file.read) {
+      // Read on this computer in the input box (`sessions/model/attachments.ts`
+      // readAttachment): a document's, image's, video's or audio's text goes,
+      // never the file, to every model, Incord Mini too (the owner, 2026-11-03).
+      if (room <= 0) {
+        out.refused.push({ name: file.name, why: "this message already carries as much file text as it can" });
+      } else {
+        const whole = `(${READ_AS[file.read.kind]}, read on the user's computer)\n${file.read.text}`;
+        const cap = Math.min(CHAT_FILE_CHARS, room);
+        const text = whole.length > cap ? `${whole.slice(0, cap)}\n…(the rest of the file was cut)` : whole;
+        room -= Math.min(whole.length, cap);
+        out.files.push({ ...persistableAttachment(file), text });
+      }
     } else if (isVisionImage(file.mimeType)) {
       if (!chatSeesImages(harness)) {
         out.refused.push({ name: file.name, why: `${harnessName} can't see images; Claude and Codex can` });

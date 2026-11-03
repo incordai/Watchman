@@ -1,9 +1,24 @@
 import { useState } from "react";
-import { X } from "../../../shared/ui/icons";
+import { CircleAlert, Loader, X } from "../../../shared/ui/icons";
 import { attachmentPreviewSrc, isAttachmentFolder } from "../model/attachments";
 import type { Attachment } from "../model/session";
 import { FileTypeIcon } from "../../files/ui/FileTypeIcon";
 import { ImageLightbox } from "../../../shared/ui/ImageLightbox";
+import { ReadKindIcon, readKindLabel } from "./ReadKindIcon";
+
+/**
+ * Where reading the file on this computer stands (`Composer.tsx`
+ * addAttachments): what the chip says about it, for its tooltip.
+ */
+export function readState(attachment: Attachment): string | undefined {
+  if (attachment.reading) return "Reading on this computer…";
+  if (attachment.read) {
+    const chars = attachment.read.text.length.toLocaleString();
+    return `${readKindLabel(attachment.read.kind)}: ${chars} characters go to the AI, not the file`;
+  }
+  if (attachment.readFailed) return "Could not be read on this computer: the file itself will be sent";
+  return undefined;
+}
 
 type Props = {
   attachment: Attachment;
@@ -13,7 +28,9 @@ type Props = {
 export function AttachmentChip({ attachment, onRemove }: Props) {
   const [previewOpen, setPreviewOpen] = useState(false);
   const preview = attachmentPreviewSrc(attachment);
-  const image = attachment.kind === "image" && preview;
+  // A read file shows what it was and that it goes as text, not its picture.
+  const image = attachment.kind === "image" && preview && !attachment.read;
+  const state = readState(attachment);
 
   return (
     <>
@@ -21,9 +38,29 @@ export function AttachmentChip({ attachment, onRemove }: Props) {
         className={`group relative flex min-w-0 items-center gap-1.5 rounded-md ${
           image ? "" : "bg-content/10 py-0.5 pl-1 pr-1"
         }`}
-        title={attachment.path ?? attachment.name}
+        title={state ? `${attachment.name}: ${state}` : (attachment.path ?? attachment.name)}
+        data-read-state={attachment.reading ? "reading" : attachment.read ? "read" : attachment.readFailed ? "failed" : undefined}
       >
-        {image ? (
+        {attachment.reading ? (
+          <span className="pointer-events-none absolute inset-0 grid place-items-center rounded-md bg-content/15 backdrop-blur-[1px]" aria-hidden>
+            <Loader className="size-3.5 animate-spin text-content/70" strokeWidth={2} />
+          </span>
+        ) : null}
+        {attachment.readFailed ? (
+          <span className="pointer-events-none absolute -left-1 -top-1 text-amber-400" aria-hidden>
+            <CircleAlert className="size-3" strokeWidth={2} />
+          </span>
+        ) : null}
+        {attachment.read ? (
+          <>
+            <span className="grid size-5 shrink-0 place-items-center text-content/80">
+              <ReadKindIcon kind={attachment.read.kind} />
+            </span>
+            <span className="min-w-0 max-w-[140px] truncate text-[11px] leading-none text-content/80">
+              {attachment.name}
+            </span>
+          </>
+        ) : image ? (
           <button
             type="button"
             aria-label={`Open ${attachment.name} full screen`}
