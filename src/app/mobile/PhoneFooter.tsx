@@ -226,14 +226,20 @@ export function PhoneFooter(props: Props) {
           ))}
         </div>
       ) : null}
-      {shown || workersOpen ? null : (
-        // The minimized notifications, over the footer (the owner, 2026-10-29:
-        // a minimized card vanished out of sight). The cards' own footer slot
-        // (`decisionFooterSlot.ts`, as `app/shell/UsageFooter.tsx` mounts it on
-        // the desktop), so `IncordCardToasts.tsx` portals its chips here, and
-        // under its pile in the notice stack while a menu or Workers is open.
-        <div ref={setDecisionFooterSlot} aria-label="Minimized notifications" className="phone-chip-strip phone-panel" />
-      )}
+      {/* The minimized notifications (the owner, 2026-10-29: a minimized card
+          vanished out of sight), in a strip of their own between the page and
+          this footer: in the app's column, not over it, so the page and its
+          message box move up to make room and nothing covers them (Ravi,
+          2026-11-02); gone while it holds no chip (`phone.css`). The cards'
+          own footer slot (`decisionFooterSlot.ts`, as `app/shell/UsageFooter.tsx`
+          mounts it on the desktop), so `IncordCardToasts.tsx` portals its
+          chips here. The notice stack keeps clear of it (`data-notice-floor`). */}
+      <div
+        ref={setDecisionFooterSlot}
+        aria-label="Minimized notifications"
+        data-notice-floor
+        className="phone-chip-strip"
+      />
       <nav aria-label="Watchman" data-notice-floor className="phone-footer phone-panel">
         {groups.map(({ id, label, icon: Icon, items }) => (
           <button

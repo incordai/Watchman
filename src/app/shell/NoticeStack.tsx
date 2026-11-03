@@ -74,16 +74,13 @@ export function NoticeStack() {
     // holds more than the room above the message box, it scrolls to its end,
     // nearest the corner, where the cards an agent waits on are
     // (`noticeLayer.ts` NOTICE_ORDER). On a phone held upright the room is
-    // often one card, and its Allow and Approve sat out of view below.
+    // often one card, and its Allow and Approve sat out of view below. The
+    // same when the room changes (another page, a taller message box).
     let toEnd = false;
+    let lastBottom = -1;
     const sizes = new ResizeObserver(() => schedule());
     const measure = () => {
       frame = 0;
-      if (toEnd) {
-        toEnd = false;
-        // After React has drawn the new bottom edge.
-        settle = requestAnimationFrame(() => element.scrollTo({ top: element.scrollHeight }));
-      }
       const floors = [...document.querySelectorAll(NOTICE_FLOOR_SELECTOR)];
       if (floors.length !== watching.length || floors.some((floor, i) => floor !== watching[i])) {
         sizes.disconnect();
@@ -91,13 +88,19 @@ export function NoticeStack() {
         watching = floors;
       }
       const span = element.getBoundingClientRect();
-      setBottom(
-        noticeStackBottom(
-          floors.map((floor) => floor.getBoundingClientRect()),
-          span,
-          window.innerHeight,
-        ),
+      const next = noticeStackBottom(
+        floors.map((floor) => floor.getBoundingClientRect()),
+        span,
+        window.innerHeight,
       );
+      if (toEnd || next !== lastBottom) {
+        toEnd = false;
+        // After React has drawn the new bottom edge.
+        cancelAnimationFrame(settle);
+        settle = requestAnimationFrame(() => element.scrollTo({ top: element.scrollHeight }));
+      }
+      lastBottom = next;
+      setBottom(next);
     };
     const schedule = () => {
       if (!frame) frame = requestAnimationFrame(measure);

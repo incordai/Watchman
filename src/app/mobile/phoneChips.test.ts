@@ -38,13 +38,12 @@ import { isPhoneMode } from "./phoneLayout";
 import { PhoneFooter } from "./PhoneFooter";
 
 const css = readFileSync(join(process.cwd(), "src/app/mobile/phone.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-/** The z-index `phone.css` gives `selector` in the rule naming it alone. */
-function zIndex(selector: string): number {
+/** The body of the rule `phone.css` gives `selector` alone. */
+function rule(selector: string): string {
   const escaped = selector.replace(/[.-]/g, "\\$&");
   const body = new RegExp(`(?:^|\\})\\s*${escaped}\\s*\\{([^}]*)\\}`, "m").exec(css)?.[1];
-  const value = /z-index:\s*(\d+)/.exec(body ?? "")?.[1];
-  if (value === undefined) throw new Error(`no z-index for ${selector}`);
-  return Number(value);
+  if (body === undefined) throw new Error(`no rule for ${selector}`);
+  return body;
 }
 
 let container: HTMLDivElement;
@@ -142,10 +141,13 @@ describe("a minimized notification on the phone", () => {
     expect(stack().querySelector("article")).toBeNull();
     expect(chip()!.closest("[hidden]")).toBeNull();
     expect(chip()!.textContent).toContain("Guard blocked");
-    // Over the overlay, in the stacking context they share.
+    // In the app's column, right before the footer: not laid over the page.
     expect(strip()!.parentElement).toBe(container);
-    expect(zIndex(".phone-chip-strip")).toBeGreaterThan(zIndex(".phone-scrim"));
-    expect(zIndex(".phone-chip-strip")).toBeGreaterThan(zIndex(".phone-sheet"));
+    expect(strip()!.nextElementSibling).toBe(container.querySelector("nav[aria-label=Watchman]"));
+    expect(rule(".phone-chip-strip")).toMatch(/position:\s*relative/);
+    expect(rule(".phone-chip-strip")).not.toMatch(/position:\s*(fixed|absolute)|z-index/);
+    expect(rule(".phone-chip-strip")).toMatch(/overflow-x:\s*auto/);
+    expect(strip()!.hasAttribute("data-notice-floor")).toBe(true);
 
     // A tap brings the card back; the strip empties.
     await act(async () => chip()!.click());
@@ -154,13 +156,13 @@ describe("a minimized notification on the phone", () => {
     expect(stack().querySelector("article h3")?.textContent).toBe("Owner card");
   });
 
-  it("goes under the pile in the stack while a tab's menu is open", async () => {
+  it("stays in its strip while a tab's menu is open", async () => {
     await mount();
     await act(async () => stack().querySelector<HTMLButtonElement>('article button[aria-label="Minimize"]')!.click());
     expect(strip()!.contains(chip())).toBe(true);
     const agents = [...container.querySelectorAll<HTMLButtonElement>("nav button")].find((b) => b.textContent === "AGENTS")!;
     await act(async () => agents.click());
-    expect(strip()).toBeNull();
-    expect(stack().contains(chip())).toBe(true);
+    expect(strip()!.contains(chip())).toBe(true);
+    expect(stack().contains(chip())).toBe(false);
   });
 });

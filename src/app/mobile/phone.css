@@ -199,20 +199,26 @@ html.is-phone .notice-stack {
   bottom: calc(78px + env(safe-area-inset-bottom));
   z-index: 41;
 }
-/* The minimized notifications' chips (`PhoneFooter.tsx`): a small glass pill
-   over the footer's right end. Ranked over the overlay (.phone-scrim) and the
-   panels that rise over the footer, in the app shell's stacking context they
-   share, though it is only drawn while none of them is open; gone while it
-   holds no chip. */
+/* The minimized notifications' chips (`PhoneFooter.tsx`): a strip in the app's
+   column between the page and the footer, never over either, so the page and
+   its message box move up to make room. One row of chips that scrolls sideways
+   when there are more than fit; gone while it holds no chip, giving the room
+   back. */
 .phone-chip-strip {
-  position: fixed;
-  right: calc(env(safe-area-inset-right) + 12px);
-  bottom: calc(78px + env(safe-area-inset-bottom));
-  z-index: 42;
+  position: relative;
   display: flex;
-  max-width: calc(100vw - 24px);
-  padding: 5px;
-  border-radius: 12px;
+  flex-shrink: 0;
+  gap: 6px;
+  padding: 6px calc(env(safe-area-inset-right) + 12px) 6px calc(env(safe-area-inset-left) + 12px);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+/* At the right end, where the footer's last tab is, yet every chip reachable
+   by scrolling once they outgrow the row (justify-content would cut the first
+   ones off). */
+.phone-chip-strip > :first-child {
+  margin-left: auto;
 }
 .phone-chip-strip:empty {
   display: none;

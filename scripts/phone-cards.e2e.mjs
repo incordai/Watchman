@@ -78,11 +78,12 @@ function desktopSession() {
 }
 
 /** An engine decision card waiting on the owner (`ownerConsole.ts` parseCard). */
-function decisionCard() {
+function decisionCard(n = 1) {
   const now = Math.floor(Date.now() / 1000);
   return {
-    token: "tok-1", item_id: "item-1", title: "Allow-always: git commit", detail: "git commit -m \"Fix\"",
-    severity: 3, source: "guard", project: CWD, created_at: now - 5, expires_at: now + 600, wait_until: now + 600, questions: [],
+    token: `tok-${n}`, item_id: `item-${n}`, title: n === 1 ? "Allow-always: git commit" : `Allow-always: git commit ${n}`,
+    detail: "git commit -m \"Fix\"", severity: 3, source: "guard", project: CWD,
+    created_at: now - 50 + n, expires_at: now + 600, wait_until: now + 600, questions: [],
   };
 }
 
@@ -199,6 +200,9 @@ function streamApproval(desk, approval) {
   }));
 }
 
+/** Less than this is the layout's rounding, not an overlap (edges that touch). */
+const SUBPIXEL = 0.5;
+
 /** Every pair of `boxes` that overlap, by name; none when they lie apart. */
 function overlaps(boxes) {
   const names = Object.keys(boxes);
@@ -207,7 +211,9 @@ function overlaps(boxes) {
     for (const b of names.slice(i + 1)) {
       const x = boxes[a];
       const y = boxes[b];
-      if (x.left < y.right && y.left < x.right && x.top < y.bottom && y.top < x.bottom) found.push(`${a}/${b}`);
+      const across = Math.min(x.right, y.right) - Math.max(x.left, y.left);
+      const down = Math.min(x.bottom, y.bottom) - Math.max(x.top, y.top);
+      if (across > SUBPIXEL && down > SUBPIXEL) found.push(`${a}/${b}`);
     }
   }
   return found;
@@ -352,4 +358,35 @@ for (const screen of SCREENS) {
       await close();
     }
   });
+
+  for (const count of [1, 5]) {
+    test(`${screen.name}: ${count} minimized card${count > 1 ? "s" : ""} wait in a strip of their own between the message box and the footer`, async () => {
+      const cards = Array.from({ length: count }, (_, i) => decisionCard(i + 1));
+      const { page, close } = await openApp(screen, { cards });
+      try {
+        const stack = page.locator("[data-notice-stack]");
+        for (let i = 0; i < count; i++) {
+          await tap(page, stack.getByRole("button", { name: "Minimize", exact: true }).first());
+        }
+        await stack.getByRole("button", { name: "Approve", exact: true }).first().waitFor({ state: "detached", timeout: 5_000 });
+        const strip = page.locator(".phone-chip-strip");
+        await strip.getByRole("button").first().waitFor({ timeout: 5_000 });
+        await page.waitForTimeout(300);
+        const boxes = { strip: await rectOf(strip), ...(await floors(page)) };
+        assert.ok(boxes.composer, "the page has its message box");
+        assert.deepEqual(overlaps(boxes), [], `strip, message box and footer lie apart: ${JSON.stringify(boxes)}`);
+        assert.ok(
+          boxes.composer.bottom <= boxes.strip.top + SUBPIXEL && boxes.strip.bottom <= boxes.footer.top + SUBPIXEL,
+          "the strip sits between them",
+        );
+        // The message box still takes a message.
+        const field = page.locator("[data-composer] textarea").first();
+        await tap(page, field);
+        await page.keyboard.type("still works");
+        assert.equal(await field.inputValue(), "still works");
+      } finally {
+        await close();
+      }
+    });
+  }
 }
