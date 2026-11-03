@@ -1,0 +1,209 @@
+// The notification cards on the phone and tablet web client, in a real
+// browser: WebKit (Safari's engine) with Playwright's iPhone and iPad device
+// descriptors, touch on, tapped with the touchscreen. The app is the real one
+// (`npm run dev`'s Vite server, started here), with the desktop it talks to
+// faked over its WebSocket (`platform/web/bridge.ts`): what the desktop and its
+// memory engine answer is set per test.
+//
+// Run: node --test scripts/phone-cards.e2e.mjs
+// It needs Playwright and its WebKit (not a project dependency): set
+// WATCHMAN_PLAYWRIGHT to a folder whose node_modules holds `playwright`
+// (e.g. an `npx playwright` cache folder) when it is not resolvable from here.
+//
+// Covers `app/mobile/desktopApprovals.ts` (Allow on a turn the desktop runs).
+
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { after, before, test } from "node:test";
+import { createServer } from "vite";
+
+const root = resolve(import.meta.dirname, "..");
+const require = createRequire(
+  process.env.WATCHMAN_PLAYWRIGHT ? join(process.env.WATCHMAN_PLAYWRIGHT, "resolve-from-here.js") : import.meta.url,
+);
+const { webkit, devices } = require("playwright");
+
+/** Playwright has no iPad (gen 9); gen 7 is the same 810×1080 screen. */
+const IPAD = "iPad (gen 7)";
+const SCREENS = [
+  { name: "iPhone 15", device: "iPhone 15" },
+  { name: "iPad upright", device: IPAD },
+  { name: "iPad sideways", device: `${IPAD} landscape` },
+];
+
+let server;
+let base;
+let browser;
+
+before(async () => {
+  server = await createServer({
+    root,
+    configFile: join(root, "vite.config.ts"),
+    cacheDir: join(tmpdir(), "watchman-e2e-vite"),
+    logLevel: "error",
+    server: { port: 1531, strictPort: false, hmr: false },
+  });
+  await server.listen();
+  base = server.resolvedUrls.local[0];
+  browser = await webkit.launch();
+  // A cold Vite server transforms the app and optimizes its dependencies on
+  // the first load (reloading the page once it has): done here, once, so no
+  // test's time limit pays for it.
+  const warm = await openApp(SCREENS[0], {}, { warmUp: true });
+  await warm.close();
+});
+
+after(async () => {
+  await browser?.close();
+  await server?.close();
+});
+
+const CWD = "D:/Projects/demo";
+const SESSION_ID = "s-approval-1";
+
+/** A session the desktop is running, its turn waiting on an Edit approval (the window's request 7). */
+function desktopSession() {
+  const now = Date.now();
+  const summary = {
+    id: SESSION_ID, cwd: CWD, harness: "claude", model: "claude-opus", runtimeMode: "approval",
+    title: "Fix the login form", providerSessionId: "p-1", createdAt: now - 60_000, updatedAt: now,
+  };
+  const edit = {
+    id: "b2", role: "tool",
+    tool: { callId: "c1", title: "Edit src/login.tsx", kind: "edit", status: "pending", detail: "src/login.tsx\n" + "- old\n+ new\n".repeat(20) },
+  };
+  return { summary, record: { ...summary, modelSettings: {}, blocks: [{ id: "b1", role: "user", text: "Fix the login form" }, edit] }, edit };
+}
+
+/** An engine decision card waiting on the owner (`ownerConsole.ts` parseCard). */
+function decisionCard() {
+  const now = Math.floor(Date.now() / 1000);
+  return {
+    token: "tok-1", item_id: "item-1", title: "Allow-always: git commit", detail: "git commit -m \"Fix\"",
+    severity: 3, source: "guard", project: CWD, created_at: now - 5, expires_at: now + 600, wait_until: now + 600, questions: [],
+  };
+}
+
+/**
+ * The app on `screen`, its desktop faked: `cards` the engine's pending
+ * decision cards, `withSession` the desktop's running session in the project.
+ * Returns the page and what the app asked of the desktop.
+ */
+async function openApp(screen, { cards = [], withSession = false } = {}, { warmUp = false } = {}) {
+  const descriptor = devices[screen.device];
+  assert.ok(descriptor, `Playwright knows no device "${screen.device}"`);
+  const context = await browser.newContext({ ...descriptor });
+  await context.addInitScript((cwd) => {
+    localStorage.setItem("watchman.web.deviceToken", "e2e-token");
+    localStorage.setItem("watchman.phoneSetup.closed", "1");
+    localStorage.setItem("watchman.recentProjects", JSON.stringify([{ path: cwd, openedAt: Date.now() }]));
+  }, CWD);
+  const page = await context.newPage();
+  const desk = { calls: [], answers: [], decided: [], socket: null, cards };
+  const { summary, record } = desktopSession();
+  await page.routeWebSocket((url) => url.pathname === "/" && url.search === "", (ws) => {
+    desk.socket = ws;
+    ws.onMessage((raw) => {
+      const msg = JSON.parse(String(raw));
+      desk.calls.push(msg.method);
+      let result = /\.(list|live|branches|projectFiles|githubRepositories)$/.test(msg.method) ? [] : null;
+      if (msg.method === "worktrees.list") result = { worktrees: [] };
+      if (withSession && msg.method === "sessions.list") result = [summary];
+      if (withSession && (msg.method === "sessions.getTail" || msg.method === "sessions.get")) result = record;
+      if (msg.method === "sessions.answerApproval") desk.answers.push(msg.params);
+      if (msg.method === "engine.request") {
+        const { path, bodyBase64 } = msg.params;
+        let body = "{}";
+        if (path.startsWith("/v1/owner/pending")) body = JSON.stringify(desk.cards);
+        if (path.startsWith("/v1/owner/decide")) {
+          desk.decided.push(JSON.parse(Buffer.from(bodyBase64 ?? "", "base64").toString()));
+          desk.cards = [];
+          body = JSON.stringify({ ok: true, result: "ok" });
+        }
+        result = { status: 200, contentType: "application/json", bodyBase64: Buffer.from(body).toString("base64") };
+      }
+      ws.send(JSON.stringify({ id: msg.id, ok: true, result }));
+    });
+  });
+  await page.goto(base, { waitUntil: "commit" });
+  await page.waitForSelector("nav[aria-label=Watchman]", { timeout: warmUp ? 600_000 : 60_000 });
+  assert.ok(await page.evaluate(() => document.documentElement.classList.contains("is-phone")), "the phone app is on");
+  return { page, desk, close: () => context.close() };
+}
+
+/**
+ * A finger on `locator`'s centre: in the page's CSS pixels, as the screen's
+ * (the phone's UI scale zooms the viewport, `uiScale.ts` applyPhoneScale).
+ * Fails when something else is on top there.
+ */
+async function tap(page, locator) {
+  await locator.waitFor({ state: "visible", timeout: 15_000 });
+  const box = await locator.boundingBox();
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  const onTop = await locator.evaluate(
+    (element, point) => element.contains(document.elementFromPoint(point.x, point.y)),
+    { x, y },
+  );
+  assert.ok(onTop, "nothing covers what is tapped");
+  const zoom = await page.evaluate(() => window.visualViewport?.scale ?? 1);
+  await page.touchscreen.tap(x * zoom, y * zoom);
+}
+
+/** Opens the desktop's session from the session drawer, as the owner does. */
+async function openDesktopSession(page) {
+  await tap(page, page.getByRole("button", { name: "Menu", exact: true }).first());
+  await tap(page, page.getByText("Fix the login form").first());
+}
+
+/** The desktop streams its running turn: the Edit now waits on request 7 (`sessionStream.ts`). */
+function streamApproval(desk, approval) {
+  const { edit } = desktopSession();
+  desk.socket.send(JSON.stringify({
+    subscription: "sessions",
+    event: "watchman:session-stream",
+    payload: { sessionId: SESSION_ID, blocks: [{ ...edit, approval }] },
+  }));
+}
+
+/** Opens wherever the cards are kept on this build, when they are not already on screen. */
+async function showCards(page) {
+  const bell = page.getByRole("button", { name: /^Notifications/ });
+  if (await bell.count()) await tap(page, bell);
+}
+
+for (const screen of SCREENS) {
+  test(`${screen.name}: Allow on the desktop's turn reaches the desktop`, async () => {
+    const { page, desk, close } = await openApp(screen, { withSession: true });
+    try {
+      await openDesktopSession(page);
+      await page.getByText("Edit", { exact: true }).first().waitFor({ timeout: 15_000 });
+      streamApproval(desk, { requestId: 7 });
+      await showCards(page);
+      const allow = page.getByRole("button", { name: "Allow", exact: true });
+      await tap(page, allow);
+      await page.waitForTimeout(500);
+      assert.deepEqual(desk.answers, [{ sessionId: SESSION_ID, requestId: 7, decision: "allow" }]);
+      // The window answers it; its turn streams on, and the card goes.
+      streamApproval(desk, { requestId: 7, decided: "allow" });
+      await allow.waitFor({ state: "detached", timeout: 5_000 });
+    } finally {
+      await close();
+    }
+  });
+
+  test(`${screen.name}: Approve on a decision card reaches the engine`, async () => {
+    const { page, desk, close } = await openApp(screen, { cards: [decisionCard()] });
+    try {
+      await page.waitForFunction(() => document.querySelector("[data-notice]"), null, { timeout: 15_000 });
+      await showCards(page);
+      await tap(page, page.getByRole("button", { name: "Approve", exact: true }));
+      await page.waitForTimeout(500);
+      assert.deepEqual(desk.decided, [{ token: "tok-1", verb: "approve", note: "", pin: "" }]);
+    } finally {
+      await close();
+    }
+  });
+}

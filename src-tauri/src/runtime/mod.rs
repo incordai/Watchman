@@ -23,6 +23,7 @@ pub mod serve;
 mod server;
 mod session_pages;
 mod session_writes;
+mod turn_answers;
 pub mod user_path;
 mod web;
 mod ws;
@@ -94,6 +95,7 @@ fn all_methods() -> Vec<rpc::Method> {
     all.extend(engine::all());
     all.extend(agents::all());
     all.extend(session_writes::all());
+    all.extend(turn_answers::all());
     all.extend(link_phones::all());
     all.extend(chats::all());
     all

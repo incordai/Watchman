@@ -233,6 +233,14 @@ export const ROUTES: Record<string, Route> = {
   session_set_archived: { method: "sessions.setArchived", params: pick("sessionId", "archived") },
   session_set_pinned: { method: "sessions.setPinned", params: pick("sessionId", "pinned") },
   session_delete: { method: "sessions.delete", params: pick("sessionId") },
+  // Allow or Deny on a tool call that a turn running in the desktop window
+  // waits on (`runtime/turn_answers.rs`; sent by `app/hooks/useTurnControls.ts`
+  // for a session whose turn this tab does not hold). The session id is the
+  // window's own, as the streamed turn carried it, so it is not mapped.
+  session_answer_approval: {
+    method: "sessions.answerApproval",
+    params: pick("sessionId", "requestId", "decision"),
+  },
   // A Chat conversation the phone runs, live on the desktop and other phones
   // (`runtime/chats.rs`, `features/chat/model/chatStream.ts`).
   chat_stream_push: { method: "chats.push", params: pick("chat", "origin") },

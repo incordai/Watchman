@@ -70,6 +70,18 @@ it("passes each command's arguments as its method's params", async () => {
   ]);
 });
 
+it("sends Allow or Deny on the window's turn with the window's own session id", async () => {
+  const socket = fakeSocket();
+  const { internals } = createBridge({ connect: () => socket, token: "t" });
+  await flush();
+  socket.open();
+  // Even a fixed id, which a tab's own agent commands map: the turn is the window's.
+  void internals.invoke("session_answer_approval", { sessionId: "watchman-claude-text", requestId: 7, decision: "deny" });
+  expect(socket.sent.map(({ method, params }) => [method, params])).toEqual([
+    ["sessions.answerApproval", { sessionId: "watchman-claude-text", requestId: 7, decision: "deny" }],
+  ]);
+});
+
 it("answers null where the window would, and rejects with the message otherwise", async () => {
   const socket = fakeSocket();
   const { internals } = createBridge({ connect: () => socket, token: "t" });

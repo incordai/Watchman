@@ -31,6 +31,9 @@ import {
   type UserQuestionReply,
 } from "../../integrations/harness";
 import { notifyGitChanged } from "../../platform/tauri/fs";
+import { isWebClient } from "../../platform/web/mode";
+import { clearError, reportError } from "../../features/notifications/model/errorNotices";
+import { holdsTurn, sendApprovalToDesktop, useDesktopApprovalAnswers } from "../mobile/desktopApprovals";
 import { nudgeWorkspace } from "../workspaceToolEvents";
 import type { useSessionOpening } from "./useSessionOpening";
 
@@ -164,13 +167,28 @@ export function useTurnControls(input: TurnControlsInput) {
     return () => window.removeEventListener("keydown", onEscape);
   }, [onStop]);
 
+  // Answered by the page that holds the turn: this one, or, for a turn a web
+  // client only watches the desktop run, the desktop window, which takes the
+  // answer back in here (`app/mobile/desktopApprovals.ts`).
   const onApproval = useCallback(
     (sessionId: string, requestId: number, decision: ApprovalDecision) => {
       const session = sessionsRef.current.find((s) => s.id === sessionId);
       if (!session || session.worktreeRemoved) return;
-      respondHarnessApproval(session.harness, sessionId, requestId, decision);
+      if (holdsTurn(session, isWebClient())) {
+        respondHarnessApproval(session.harness, sessionId, requestId, decision);
+        return;
+      }
+      const errorKey = `approval:${sessionId}:${requestId}`;
+      sendApprovalToDesktop({ sessionId, requestId, decision }).then(
+        () => clearError(errorKey),
+        (reason: unknown) =>
+          reportError(errorKey, "Couldn't send your answer to the desktop", String(reason)),
+      );
     },
     [],
+  );
+  useDesktopApprovalAnswers(!isWebClient(), ({ sessionId, requestId, decision }) =>
+    onApproval(sessionId, requestId, decision),
   );
 
   const onQuestionReply = useCallback(
