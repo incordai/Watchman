@@ -35,7 +35,8 @@ describe("the app's orange", () => {
   it("colours the turning logo whatever the text around it", () => {
     expect(read("src/features/sessions/ui/TerminalSpinner.tsx")).toMatch(/<IncordMark className="[^"]*\btext-logo\b/);
     expect(read("src/features/minibar/ui/MiniBar.tsx")).toMatch(/animate-spin text-logo/);
-    expect(read("src/app/shell/RailPageMenu.tsx")).toMatch(/<IncordWordmark className="[^"]*\btext-logo\b/);
+    // The INCORD wordmark is the exception: the theme's text colour (ecb6b477).
+    expect(read("src/app/shell/RailPageMenu.tsx")).toMatch(/<IncordWordmark className="[^"]*\btext-content\b/);
     expect(read("src/app/shell/CompactProjectRail.tsx")).toMatch(/<IncordMark className="size-6 text-logo group-hover\/logo:animate-spin/);
   });
 
