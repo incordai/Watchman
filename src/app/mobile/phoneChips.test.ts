@@ -33,6 +33,7 @@ vi.mock("../../features/voice/model/notificationSpeech", () => ({
 
 import { markWebClient } from "../../platform/web/mode";
 import { IncordCardToasts } from "../../features/notifications/ui/IncordCardToasts";
+import { NoticeStack } from "../shell/NoticeStack";
 import { isPhoneMode } from "./phoneLayout";
 import { PhoneFooter } from "./PhoneFooter";
 
@@ -112,6 +113,7 @@ async function mount() {
           liveAgents: [],
           onSelectAgent: noop,
         }),
+        createElement(NoticeStack),
         createElement(IncordCardToasts),
       ),
     ),
@@ -120,53 +122,45 @@ async function mount() {
   await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
 }
 
-const bell = () => container.querySelector<HTMLButtonElement>('nav button[aria-label^="Notifications"]')!;
-const tray = () => container.querySelector<HTMLElement>('section[aria-label="Notifications"]')!;
-const chip = () => container.querySelector<HTMLButtonElement>('button[title="Owner card"]');
+/** The app's notice stack, over the page (`app/shell/NoticeStack.tsx`). */
+const stack = () => document.querySelector<HTMLElement>("[data-notice-stack]")!;
+const chip = () => document.querySelector<HTMLButtonElement>('button[title="Owner card"]');
 const strip = () => container.querySelector<HTMLElement>(".phone-chip-strip");
 
 describe("a minimized notification on the phone", () => {
-  it("waits as a chip over the footer once the tray is closed, and comes back on a tap", async () => {
+  it("is a card over the page at once, waits as a chip over the footer once minimized, and comes back on a tap", async () => {
     await mount();
-    await act(async () => bell().click());
-    const minimize = tray().querySelector<HTMLButtonElement>('article button[aria-label="Minimize"]');
+    // Nothing to open first: the card is on the page.
+    expect(stack().querySelector("article h3")?.textContent).toBe("Owner card");
+    const minimize = stack().querySelector<HTMLButtonElement>('article button[aria-label="Minimize"]');
     expect(minimize, "the card's −").not.toBeNull();
     await act(async () => minimize!.click());
-    // In the open tray, under the pile, as before.
-    expect(tray().contains(chip())).toBe(true);
-    expect(strip()).toBeNull();
-
-    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Close menu"]')!.click());
-    expect(tray().hidden).toBe(true);
     // On the page: in the strip, which nothing hides.
     expect(chip(), "the chip").not.toBeNull();
     expect(strip(), "the strip over the footer").not.toBeNull();
     expect(strip()!.contains(chip())).toBe(true);
+    expect(stack().querySelector("article")).toBeNull();
     expect(chip()!.closest("[hidden]")).toBeNull();
     expect(chip()!.textContent).toContain("Guard blocked");
     // Over the overlay, in the stacking context they share.
     expect(strip()!.parentElement).toBe(container);
     expect(zIndex(".phone-chip-strip")).toBeGreaterThan(zIndex(".phone-scrim"));
-    expect(zIndex(".phone-chip-strip")).toBeGreaterThan(zIndex(".phone-tray-sheet"));
+    expect(zIndex(".phone-chip-strip")).toBeGreaterThan(zIndex(".phone-sheet"));
 
     // A tap brings the card back; the strip empties.
     await act(async () => chip()!.click());
     expect(chip()).toBeNull();
     expect(strip()!.childElementCount).toBe(0);
-    await act(async () => bell().click());
-    expect(tray().querySelector("article h3")?.textContent).toBe("Owner card");
+    expect(stack().querySelector("article h3")?.textContent).toBe("Owner card");
   });
 
-  it("goes back under the pile while a tab's menu is open", async () => {
+  it("goes under the pile in the stack while a tab's menu is open", async () => {
     await mount();
-    await act(async () => bell().click());
-    await act(async () => tray().querySelector<HTMLButtonElement>('article button[aria-label="Minimize"]')!.click());
-    await act(async () => bell().click());
-    expect(strip(), "the strip over the footer").not.toBeNull();
+    await act(async () => stack().querySelector<HTMLButtonElement>('article button[aria-label="Minimize"]')!.click());
     expect(strip()!.contains(chip())).toBe(true);
     const agents = [...container.querySelectorAll<HTMLButtonElement>("nav button")].find((b) => b.textContent === "AGENTS")!;
     await act(async () => agents.click());
     expect(strip()).toBeNull();
-    expect(tray().contains(chip())).toBe(true);
+    expect(stack().contains(chip())).toBe(true);
   });
 });

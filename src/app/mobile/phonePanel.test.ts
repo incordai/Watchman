@@ -151,8 +151,9 @@ describe("the footer's tab menu", () => {
     vi.unstubAllGlobals();
   });
 
-  // The owner, 2026-10-29: opened notifications were washed by a dark, blurred overlay.
-  it("opens the notifications over the page with a clear overlay, and keeps the dimmed one for menus", () => {
+  // Ravi, 2026-11-02: the notifications float over the page on their own
+  // (`app/shell/NoticeStack.tsx`), so no tab opens them and no overlay washes them.
+  it("opens a tab's menu over the dimmed overlay, with no notifications tab left", () => {
     const noop = () => undefined;
     act(() =>
       root.render(
@@ -181,12 +182,13 @@ describe("the footer's tab menu", () => {
     );
     const tab = (name: string) => [...container.querySelectorAll("button")].find((b) => b.textContent === name)!;
     const scrim = () => container.querySelector<HTMLElement>('button[aria-label="Close menu"]');
-    act(() => tab("ALERTS").click());
-    expect(scrim()?.classList.contains("phone-scrim-clear")).toBe(true);
-    act(() => scrim()!.click());
+    expect(tab("ALERTS")).toBeUndefined();
+    expect(container.querySelector('[aria-label^="Notifications"]')).toBeNull();
+    expect(scrim()).toBeNull();
     act(() => tab("AGENTS").click());
-    expect(scrim()?.classList.contains("phone-scrim")).toBe(true);
-    expect(scrim()?.classList.contains("phone-scrim-clear")).toBe(false);
+    expect(scrim()?.className).toBe("phone-scrim");
+    act(() => scrim()!.click());
+    expect(scrim()).toBeNull();
   });
 
   it("opens as a glass panel of two lines for Agents' four entries", () => {

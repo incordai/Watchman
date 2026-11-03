@@ -2,12 +2,13 @@ import { useSyncExternalStore, type CSSProperties } from "react";
 
 /**
  * Where the app's floating notices render: one stack, at the bottom right of
- * the window, kept above the message box and the footer (`NoticeStack.tsx`,
- * which App.tsx mounts once and which registers itself here); on a phone, the
- * footer's notifications tray registers itself instead (`PhoneFooter.tsx`).
- * Before, each notice placed itself: the approvals at the top right, the
- * decision cards at the bottom right, the errors at the bottom left (Ravi,
- * 2026-11-02: all of them together at the bottom right).
+ * the window on the desktop and across the bottom of the screen on a phone or
+ * tablet, kept above the message box and the footer (`NoticeStack.tsx`, which
+ * App.tsx mounts once and which registers itself here). Before, each notice
+ * placed itself: the approvals at the top right, the decision cards at the
+ * bottom right, the errors at the bottom left, and on a phone all of them in a
+ * tray behind the footer's bell (Ravi, 2026-11-02: all of them together at the
+ * bottom, floating over any page, seen without opening anything).
  *
  * Used by every notice that floats: `ErrorToasts.tsx`, `IncordCardToasts.tsx`
  * (notifications), `ApprovalToasts.tsx`, `ReminderNotices.tsx` (sessions),

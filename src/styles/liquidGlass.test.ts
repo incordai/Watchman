@@ -54,7 +54,7 @@ describe("the liquid glass of popups and notifications", () => {
         });
     expect(read("src/features/minibar/ui/MiniBar.tsx")).toMatch(/className="fixed inset-x-0 bottom-0 [^"]*\bp-1\b/);
     // The one stack every notice scrolls in (`app/shell/NoticeStack.tsx`).
-    expect(read("src/app/shell/NoticeStack.tsx")).toMatch(/className="[^"]*overflow-y-auto overscroll-contain p-1\b/);
+    expect(read("src/app/shell/NoticeStack.tsx")).toMatch(/className=\{`notice-stack [^`]*overflow-y-auto overscroll-contain p-1\b/);
     for (const selector of [".liquid-glass", "html.theme-light .liquid-glass"]) {
       const shadow = /box-shadow:([^;]*);/.exec(rule(selector))![1]!;
       expect(Math.max(...reach(shadow)), selector).toBeLessThanOrEqual(4);
@@ -62,12 +62,13 @@ describe("the liquid glass of popups and notifications", () => {
   });
 
   // The owner, 2026-10-29: opened notifications on the phone were washed by a dark, blurred overlay.
-  it("opens the phone's notifications over the page with no dimming or blur", () => {
-    const phone = read("src/app/mobile/phone.css");
-    expect(phone).toMatch(/\.phone-scrim\.phone-scrim-clear\s*\{\s*background: transparent;\s*backdrop-filter: none;/);
-    expect(read("src/app/mobile/PhoneFooter.tsx")).toContain(
-      'trayOpen && !shown && !workersOpen ? "phone-scrim phone-scrim-clear" : "phone-scrim"',
-    );
+  // Since 2026-11-02 they float in the notice stack with nothing behind them at all.
+  it("shows the phone's notifications over the page with no dimming or blur", () => {
+    const stack = /className=\{`notice-stack ([^`$]*)/.exec(read("src/app/shell/NoticeStack.tsx"))?.[1];
+    expect(stack).toBeDefined();
+    expect(stack).not.toMatch(/\bbg-|backdrop-/);
+    // The footer's overlay is for its own menus and Workers, never for the notifications.
+    expect(read("src/app/mobile/PhoneFooter.tsx")).toContain("{shown || workersOpen ? (");
   });
 
   it.each([

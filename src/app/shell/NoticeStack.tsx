@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { LAYER } from "../../shared/lib/layers";
+import { isPhoneMode } from "../mobile/phoneLayout";
 import { setNoticeStack } from "./noticeLayer";
 
 /**
@@ -36,12 +37,20 @@ export function noticeStackBottom(
   return Math.round(bottom);
 }
 
+/** The desktop's column: the window's bottom right. */
+export const DESKTOP_SPAN = "right-3 w-[min(408px,calc(100vw-24px))]";
+/** A phone's or tablet's: the screen's width, inside its safe areas. */
+export const PHONE_SPAN =
+  "left-[calc(env(safe-area-inset-left)+12px)] right-[calc(env(safe-area-inset-right)+12px)]";
+
 /**
  * The app's one stack of floating notices (`noticeLayer.ts`): approvals,
  * decision and proxy cards, errors, reminders and update notices, in one
- * column at the window's bottom right, above the message box. Mounted once by
- * App.tsx. Its own box never takes the pointer, only the cards in it; it
- * scrolls when they outgrow the window.
+ * column above the message box and the footer: at the window's bottom right on
+ * the desktop, across the bottom of the screen on a phone or tablet, over
+ * whatever page is open, with nothing to open first. Mounted once by App.tsx.
+ * Its own box never takes the pointer, only the cards in it; it scrolls when
+ * they outgrow the window.
  *
  * Where it ends is measured (`noticeStackBottom`) whenever it holds a card:
  * from the floors' sizes (ResizeObserver), the window's, and the page
@@ -59,10 +68,22 @@ export function NoticeStack() {
   useLayoutEffect(() => {
     if (!element) return;
     let frame = 0;
+    let settle = 0;
     let watching: Element[] = [];
+    // A card that arrived is shown whole, its answers included: when the stack
+    // holds more than the room above the message box, it scrolls to its end,
+    // nearest the corner, where the cards an agent waits on are
+    // (`noticeLayer.ts` NOTICE_ORDER). On a phone held upright the room is
+    // often one card, and its Allow and Approve sat out of view below.
+    let toEnd = false;
     const sizes = new ResizeObserver(() => schedule());
     const measure = () => {
       frame = 0;
+      if (toEnd) {
+        toEnd = false;
+        // After React has drawn the new bottom edge.
+        settle = requestAnimationFrame(() => element.scrollTo({ top: element.scrollHeight }));
+      }
       const floors = [...document.querySelectorAll(NOTICE_FLOOR_SELECTOR)];
       if (floors.length !== watching.length || floors.some((floor, i) => floor !== watching[i])) {
         sizes.disconnect();
@@ -85,13 +106,18 @@ export function NoticeStack() {
     const page = new MutationObserver(() => {
       if (element.childElementCount > 0) schedule();
     });
-    const cards = new MutationObserver(schedule);
+    const cards = new MutationObserver(() => {
+      toEnd = true;
+      schedule();
+    });
     page.observe(document.body, { childList: true, subtree: true });
-    cards.observe(element, { childList: true });
+    // A card added or taken away anywhere in it, not only a whole group.
+    cards.observe(element, { childList: true, subtree: true });
     window.addEventListener("resize", schedule);
     measure();
     return () => {
       cancelAnimationFrame(frame);
+      cancelAnimationFrame(settle);
       sizes.disconnect();
       page.disconnect();
       cards.disconnect();
@@ -99,20 +125,31 @@ export function NoticeStack() {
     };
   }, [element]);
 
-  // On the page's body, as each notice was before: over the app shell's own
-  // layers (dialogs, drawers, menus), on the toast layer.
-  return createPortal(
+  const phone = isPhoneMode();
+  const stack = (
     <div
       ref={setElement}
       data-notice-stack
       aria-live="polite"
-      style={{ zIndex: LAYER.toast, bottom, maxHeight: `calc(100dvh - ${bottom + NOTICE_GAP_PX}px)` }}
+      style={{
+        // A phone's layer comes from `phone.css` .notice-stack.
+        zIndex: phone ? undefined : LAYER.toast,
+        bottom,
+        maxHeight: `calc(100dvh - ${bottom + NOTICE_GAP_PX}px - env(safe-area-inset-top))`,
+      }}
       // The empty ::before takes the room above the cards, so they sit at the
       // bottom yet all of them scroll into view when they outgrow the window
       // (justify-end would leave the top ones out of reach). p-1: room for the
       // cards' shadow inside the scroller (`index.css` .liquid-glass).
-      className="notice-stack pointer-events-none fixed right-3 flex w-[min(408px,calc(100vw-24px))] flex-col gap-2 overflow-y-auto overscroll-contain p-1 empty:hidden before:mt-auto before:content-['']"
-    />,
-    document.body,
+      className={`notice-stack pointer-events-none fixed flex flex-col gap-2 overflow-y-auto overscroll-contain p-1 empty:hidden before:mt-auto before:content-[''] ${
+        phone ? PHONE_SPAN : DESKTOP_SPAN
+      }`}
+    />
   );
+  // On a phone, in place, in the app shell's stacking context: over the page
+  // and its footer, under what the owner opens over them (a footer menu,
+  // Workers, a drawer), which would otherwise sit under the cards. On the
+  // desktop, on the page's body as each notice was before: over the shell's
+  // own layers (dialogs, menus), on the toast layer.
+  return phone ? stack : createPortal(stack, document.body);
 }

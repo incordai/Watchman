@@ -1,6 +1,5 @@
-import { useEffect, useState, type ComponentType, type CSSProperties } from "react";
+import { useState, type ComponentType, type CSSProperties } from "react";
 import {
-  Bell,
   Bot,
   Brain,
   Folder,
@@ -19,37 +18,12 @@ import {
   Users,
   Zap,
 } from "../../shared/ui/icons";
-import { setNoticeStack } from "../shell/noticeLayer";
 import { setDecisionFooterSlot } from "../../features/notifications/model/decisionFooterSlot";
 import { worksHere, type PhoneEntryId } from "../../platform/web/surface";
 import type { LiveAgent } from "../../features/sessions/model/liveAgents";
 import { useTerminalAgents } from "../../features/sessions/model/terminalAgents";
 import { PhoneWorkers, workingCount } from "./PhoneWorkers";
 import "./phone.css";
-
-/**
- * The phone's notifications: every notice that floats over the page on the
- * desktop renders in here instead (`noticeLayer.ts`), behind the footer's
- * bell, which counts them. The tray stays mounted while closed, so a notice
- * is in it the moment it is raised.
- */
-function useNoticeTray() {
-  const [element, setElement] = useState<HTMLDivElement | null>(null);
-  const [count, setCount] = useState(0);
-  useEffect(() => {
-    setNoticeStack(element);
-    if (!element) return;
-    const recount = () => setCount(element.querySelectorAll("[data-notice]").length);
-    recount();
-    const observer = new MutationObserver(recount);
-    observer.observe(element, { childList: true, subtree: true });
-    return () => {
-      observer.disconnect();
-      setNoticeStack(null);
-    };
-  }, [element]);
-  return { ref: setElement, count };
-}
 
 /**
  * How many columns a tab's menu lays its entries in (`phone.css` .phone-orbit):
@@ -126,7 +100,7 @@ export function PhoneFooter(props: Props) {
   const { active } = props;
   // Workers (`PhoneWorkers.tsx`) is an entry of Work, not a tab of its own: the
   // footer was already full (the owner, 2026-10-28). Its panel opens over the
-  // footer like the notifications, and Work carries a dot while any is working.
+  // footer, and Work carries a dot while any is working.
   const terminals = useTerminalAgents();
   const workersOpen = open === "workers";
   const working = workingCount(props.liveAgents, terminals, Date.now());
@@ -194,32 +168,21 @@ export function PhoneFooter(props: Props) {
 
   const current = groups.find((group) => group.items.some((item) => item.on))?.id ?? "agents";
   const shown = groups.find((group) => group.id === open) ?? null;
-  const tray = useNoticeTray();
-  const trayOpen = open === "alerts";
 
+  // The notifications are not here: they float over every page, above this
+  // footer and the message box, in the app's one notice stack
+  // (`app/shell/NoticeStack.tsx`; Ravi, 2026-11-02: seen at once, without
+  // opening a tray first). This footer is one of what the stack keeps clear
+  // of (`data-notice-floor`).
   return (
     <>
-      {shown || trayOpen || workersOpen ? (
-        // The notifications open over the page as it is: no dimming, no blur
-        // (the owner, 2026-10-29: the overlay washed the popups out). A tap
-        // outside still closes them.
-        <button
-          type="button"
-          aria-label="Close menu"
-          className={trayOpen && !shown && !workersOpen ? "phone-scrim phone-scrim-clear" : "phone-scrim"}
-          onClick={() => setOpen(null)}
-        />
+      {shown || workersOpen ? (
+        <button type="button" aria-label="Close menu" className="phone-scrim" onClick={() => setOpen(null)} />
       ) : null}
-      {/* The notices rise over the footer as they are, each its own card:
-          no panel around them. */}
-      <section aria-label="Notifications" hidden={!trayOpen} className="phone-tray-sheet phone-pop">
-        <div ref={tray.ref} className="phone-tray flex flex-col gap-2 overflow-y-auto overscroll-contain" />
-        {tray.count === 0 ? <p className="phone-tray-empty">Nothing new.</p> : null}
-      </section>
       {workersOpen ? (
-        // Workers slide up over the footer like the notifications, on a glass
-        // panel that scrolls when the list is long.
-        <section aria-label="Workers" className="phone-tray-sheet phone-workers phone-panel phone-pop">
+        // Workers slide up over the footer on a glass panel that scrolls when
+        // the list is long.
+        <section aria-label="Workers" className="phone-sheet phone-workers phone-panel phone-pop">
           <PhoneWorkers
             agents={props.liveAgents}
             terminals={terminals}
@@ -263,16 +226,15 @@ export function PhoneFooter(props: Props) {
           ))}
         </div>
       ) : null}
-      {shown || trayOpen || workersOpen ? null : (
-        // The minimized notifications, over the footer while the tray is
-        // closed: without it they waited in the closed tray, out of sight (the
-        // owner, 2026-10-29). The cards' own footer slot (`decisionFooterSlot.ts`,
-        // as `app/shell/UsageFooter.tsx` mounts it on the desktop), so
-        // `IncordCardToasts.tsx` portals its chips here, and back under its
-        // pile in the tray while the tray, a menu or Workers is open.
+      {shown || workersOpen ? null : (
+        // The minimized notifications, over the footer (the owner, 2026-10-29:
+        // a minimized card vanished out of sight). The cards' own footer slot
+        // (`decisionFooterSlot.ts`, as `app/shell/UsageFooter.tsx` mounts it on
+        // the desktop), so `IncordCardToasts.tsx` portals its chips here, and
+        // under its pile in the notice stack while a menu or Workers is open.
         <div ref={setDecisionFooterSlot} aria-label="Minimized notifications" className="phone-chip-strip phone-panel" />
       )}
-      <nav aria-label="Watchman" className="phone-footer phone-panel">
+      <nav aria-label="Watchman" data-notice-floor className="phone-footer phone-panel">
         {groups.map(({ id, label, icon: Icon, items }) => (
           <button
             key={id}
@@ -290,23 +252,6 @@ export function PhoneFooter(props: Props) {
             {label.toUpperCase()}
           </button>
         ))}
-        <button
-          type="button"
-          aria-label={tray.count ? `Notifications (${tray.count})` : "Notifications"}
-          aria-expanded={trayOpen}
-          onClick={() => setOpen((was) => (was === "alerts" ? null : "alerts"))}
-          className={`phone-tab ${trayOpen ? "on" : ""}`}
-        >
-          <span className="relative">
-            <Bell className="size-[22px]" />
-            {tray.count ? (
-              <span className="absolute -top-1.5 -right-2.5 grid h-4 min-w-4 place-items-center rounded-full bg-red-500 px-1 text-[9px] font-semibold tracking-normal text-white tabular-nums">
-                {tray.count}
-              </span>
-            ) : null}
-          </span>
-          ALERTS
-        </button>
       </nav>
     </>
   );

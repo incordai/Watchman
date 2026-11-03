@@ -3970,8 +3970,8 @@ function Workspace({
             />
           )}
           {/* The one stack every floating notice below renders in
-              (`shell/noticeLayer.ts`); a phone's footer tray stands in for it. */}
-          {phone ? null : <NoticeStack />}
+              (`shell/noticeLayer.ts`), on the desktop and on a phone alike. */}
+          <NoticeStack />
           <HarnessUpdateNotice />
           <ApprovalToasts
             notices={approvalToasts}

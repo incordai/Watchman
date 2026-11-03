@@ -148,13 +148,22 @@ async function openApp(screen, { cards = [], withSession = false } = {}, { warmU
  */
 async function tap(page, locator) {
   await locator.waitFor({ state: "visible", timeout: 15_000 });
-  const box = await locator.boundingBox();
-  const x = box.x + box.width / 2;
-  const y = box.y + box.height / 2;
-  const onTop = await locator.evaluate(
-    (element, point) => element.contains(document.elementFromPoint(point.x, point.y)),
-    { x, y },
-  );
+  // Where it settles: a card that just arrived is laid out over a frame or two
+  // (the stack measures the room above the message box, then scrolls to it).
+  // Something still on top of it after that is a failure.
+  let x = 0;
+  let y = 0;
+  let onTop = false;
+  for (const deadline = Date.now() + 2_000; !onTop && Date.now() < deadline; ) {
+    const box = await locator.boundingBox();
+    x = box.x + box.width / 2;
+    y = box.y + box.height / 2;
+    onTop = await locator.evaluate(
+      (element, point) => element.contains(document.elementFromPoint(point.x, point.y)),
+      { x, y },
+    );
+    if (!onTop) await page.waitForTimeout(100);
+  }
   assert.ok(onTop, "nothing covers what is tapped");
   if (!(await page.evaluate(() => document.documentElement.classList.contains("is-phone")))) {
     await page.mouse.click(x, y);
@@ -190,10 +199,29 @@ function streamApproval(desk, approval) {
   }));
 }
 
-/** Opens wherever the cards are kept on this build, when they are not already on screen. */
-async function showCards(page) {
-  const bell = page.getByRole("button", { name: /^Notifications/ });
-  if (await bell.count()) await tap(page, bell);
+/** Every pair of `boxes` that overlap, by name; none when they lie apart. */
+function overlaps(boxes) {
+  const names = Object.keys(boxes);
+  const found = [];
+  for (const [i, a] of names.entries()) {
+    for (const b of names.slice(i + 1)) {
+      const x = boxes[a];
+      const y = boxes[b];
+      if (x.left < y.right && y.left < x.right && x.top < y.bottom && y.top < x.bottom) found.push(`${a}/${b}`);
+    }
+  }
+  return found;
+}
+
+/** The phone footer's box, and the visible message box's when the page has one. */
+async function floors(page) {
+  const footer = await rectOf(page.locator("nav[aria-label=Watchman]"));
+  const composers = page.locator("[data-composer]");
+  for (let i = 0; i < (await composers.count()); i++) {
+    const box = await rectOf(composers.nth(i));
+    if (box.bottom > box.top) return { footer, composer: box };
+  }
+  return { footer };
 }
 
 /** The desktop layout, in a desktop browser window (`app/shell/NoticeStack.tsx`). */
@@ -259,7 +287,7 @@ for (const screen of SCREENS) {
       await openDesktopSession(page);
       await page.getByText("Edit", { exact: true }).first().waitFor({ timeout: 15_000 });
       streamApproval(desk, { requestId: 7 });
-      await showCards(page);
+      // On screen at once: nothing to open first.
       const allow = page.getByRole("button", { name: "Allow", exact: true });
       await tap(page, allow);
       await page.waitForTimeout(500);
@@ -276,8 +304,48 @@ for (const screen of SCREENS) {
     const { page, desk, close } = await openApp(screen, { cards: [decisionCard()] });
     try {
       await page.waitForFunction(() => document.querySelector("[data-notice]"), null, { timeout: 15_000 });
-      await showCards(page);
       await tap(page, page.getByRole("button", { name: "Approve", exact: true }));
+      await page.waitForTimeout(500);
+      assert.deepEqual(desk.decided, [{ token: "tok-1", verb: "approve", note: "", pin: "" }]);
+    } finally {
+      await close();
+    }
+  });
+
+  test(`${screen.name}: a card floats over a session, the chat and settings at once, clear of the message box and footer`, async () => {
+    const { page, desk, close } = await openApp(screen, { cards: [decisionCard()] });
+    try {
+      assert.equal(await page.getByRole("button", { name: /^Notifications/ }).count(), 0, "no tray to open");
+      const approve = page.getByRole("button", { name: "Approve", exact: true });
+      const card = approve.locator("xpath=ancestor::article[1]");
+      const pages = [
+        ["session", null],
+        ["chat", ["AGENTS", "Chat"]],
+        ["settings", ["MORE", "Settings"]],
+      ];
+      for (const [name, route] of pages) {
+        if (route) {
+          await tap(page, page.locator("nav[aria-label=Watchman] button", { hasText: route[0] }));
+          await tap(page, page.getByRole("menuitem", { name: route[1], exact: true }));
+        }
+        await approve.waitFor({ state: "visible", timeout: 15_000 });
+        await page.waitForTimeout(300);
+        const height = await page.evaluate(() => window.innerHeight);
+        // What shows of the stack (it scrolls when the cards outgrow the room
+        // above the message box), and the card's answers, inside it.
+        const stack = await rectOf(page.locator("[data-notice-stack]"));
+        const answers = await rectOf(approve);
+        const box = await rectOf(card);
+        assert.ok(stack.top >= 0 && stack.bottom <= height, `${name}: the stack is on screen (${stack.top}-${stack.bottom} of ${height})`);
+        assert.ok(box.bottom > stack.top && box.top < stack.bottom, `${name}: the card shows in the stack`);
+        assert.ok(
+          answers.top >= stack.top && answers.bottom <= stack.bottom,
+          `${name}: the card's answers show (${answers.top}-${answers.bottom} in ${stack.top}-${stack.bottom})`,
+        );
+        const clear = overlaps({ stack, ...(await floors(page)) }).filter((pair) => pair.startsWith("stack/"));
+        assert.deepEqual(clear, [], `${name}: the cards cover neither the message box nor the footer`);
+      }
+      await tap(page, approve);
       await page.waitForTimeout(500);
       assert.deepEqual(desk.decided, [{ token: "tok-1", verb: "approve", note: "", pin: "" }]);
     } finally {

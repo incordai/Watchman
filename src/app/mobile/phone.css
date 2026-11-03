@@ -77,6 +77,14 @@ html.is-phone [data-composer-runner] {
   z-index: 20;
 }
 
+/* The notifications (`app/shell/NoticeStack.tsx`), floating over every page
+   and over the footer (30), under the overlay (40) and what it opens: a tab's
+   menu, Workers (41), the drawers (49, 50). In the app shell's stacking
+   context, which the stack renders in on a phone. */
+html.is-phone .notice-stack {
+  z-index: 35;
+}
+
 /* The footer menu: the bottom of the app's column, home indicator inside it. */
 .phone-footer {
   position: relative;
@@ -126,13 +134,6 @@ html.is-phone [data-composer-runner] {
   background: rgb(4 3 6 / 0.45);
   backdrop-filter: blur(3px);
   -webkit-backdrop-filter: blur(3px);
-}
-
-/* Behind the notifications: only there to close them on a tap outside. */
-.phone-scrim.phone-scrim-clear {
-  background: transparent;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
 }
 
 /* A main tab's entries (`PhoneFooter.tsx`): a floating glass panel risen over
@@ -190,21 +191,19 @@ html.is-phone [data-composer-runner] {
   overflow-wrap: anywhere;
 }
 
-/* The notifications tray (`PhoneFooter.tsx`): the notices risen over the
-   footer as they are, each its own card, with no panel around them. */
-.phone-tray-sheet {
+/* A sheet risen over the footer (`PhoneFooter.tsx`: Workers). */
+.phone-sheet {
   position: fixed;
   left: 12px;
   right: 12px;
   bottom: calc(78px + env(safe-area-inset-bottom));
   z-index: 41;
 }
-/* The minimized notifications' chips while the tray is closed
-   (`PhoneFooter.tsx`): a small glass pill over the footer's right end, where
-   the tray rises from. Ranked over the overlay (.phone-scrim) and the panels
-   that rise over the footer, in the app shell's stacking context they share,
-   though it is only drawn while none of them is open; gone while it holds no
-   chip. */
+/* The minimized notifications' chips (`PhoneFooter.tsx`): a small glass pill
+   over the footer's right end. Ranked over the overlay (.phone-scrim) and the
+   panels that rise over the footer, in the app shell's stacking context they
+   share, though it is only drawn while none of them is open; gone while it
+   holds no chip. */
 .phone-chip-strip {
   position: fixed;
   right: calc(env(safe-area-inset-right) + 12px);
@@ -218,20 +217,14 @@ html.is-phone [data-composer-runner] {
 .phone-chip-strip:empty {
   display: none;
 }
-/* Workers (`PhoneWorkers.tsx`): the same place as the notifications, on one
-   glass panel that scrolls rather than covering the whole screen. */
+/* Workers (`PhoneWorkers.tsx`): one glass panel over the footer that scrolls
+   rather than covering the whole screen. */
 .phone-workers {
   max-height: 62vh;
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 4px;
   border-radius: 18px;
-}
-.phone-tray-empty {
-  text-align: center;
-  font-size: 13px;
-  color: color-mix(in srgb, var(--color-content) 75%, transparent);
-  text-shadow: 0 1px 6px rgb(0 0 0 / 0.8);
 }
 
 .phone-pop {
@@ -322,24 +315,6 @@ html.is-phone [data-composer-runner] {
 }
 .phone-list-drawer [role="separator"][aria-orientation="vertical"] {
   display: none;
-}
-
-
-/* The notifications tray (`PhoneFooter.tsx`): the notices that float over the
-   page on the desktop (`noticeLayer.ts`) sit in it as a plain list, their
-   corner positions, fixed widths and own scrolling dropped, so the tray is
-   the one thing that scrolls: a decision card nested in a scroller of its own
-   was cut off above its answers. The tray takes the screen above the footer. */
-.phone-tray {
-  max-height: calc(100dvh - 78px - env(safe-area-inset-bottom) - env(safe-area-inset-top) - 24px);
-}
-.phone-tray > * {
-  position: static;
-  width: auto;
-  max-width: none;
-  max-height: none;
-  overflow: visible;
-  pointer-events: auto;
 }
 
 @media (prefers-reduced-motion: reduce) {
