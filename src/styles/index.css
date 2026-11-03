@@ -49,9 +49,7 @@
 @theme {
   /* Preserve descenders in compact labels, including two 10px lines in a 30px tab. */
   --leading-label: 1.4;
-  --color-background-base: hsl(
-    var(--theme-hue) var(--theme-saturation) var(--background-lightness)
-  );
+  --color-background-base: var(--theme-base);
   --color-content: hsl(
     var(--theme-hue) var(--theme-saturation) var(--content-lightness)
   );
@@ -196,6 +194,35 @@
   --glass-sheen-strength: 5%;
   --glass-edge-strength: 10%;
   --glass-side-strength: 4%;
+  /*
+   * THE DESKTOP APP'S COLOURS ARE THE REFERENCE (the owner, 2026-11-02): every
+   * other client (the web client, the phone, a tablet, the website demo)
+   * shows what the desktop shows at the same settings, in both themes. Change
+   * a desktop surface and the others follow from these tokens; never give a
+   * client its own palette.
+   *
+   * The desktop draws its surfaces as glass over the window's own material
+   * (Acrylic on Windows, `window.rs` set_window_glass_enabled): the app shell
+   * at --window-shell-alpha of the base (`App.tsx` data-app-shell
+   * `bg-background-base/40`) over --window-glass, and each glass pane (the
+   * sidebar, the main pane) at --glass-surface-opacity over that. A client
+   * with no window material (`html.is-web-client`) paints that stack as one
+   * colour, --glass-composite. `phoneDarkPage.test.ts` pins web == desktop
+   * for every surface in both themes.
+   *
+   * --window-glass is the dark Acrylic as measured on a Windows 11 screen
+   * (it follows the wallpaper; this is the owner's).
+   */
+  --theme-base: hsl(
+    var(--theme-hue) var(--theme-saturation) var(--background-lightness)
+  );
+  --window-glass: rgb(64 64 64);
+  --window-shell-alpha: 40%;
+  --glass-composite: color-mix(
+    in srgb,
+    var(--theme-base) calc(var(--glass-surface-opacity) * 100%),
+    color-mix(in srgb, var(--theme-base) var(--window-shell-alpha), var(--window-glass))
+  );
   --link-color: #d97757;
   --color-skill: #e8c547;
   --color-mention: var(--color-accent);
@@ -246,6 +273,10 @@ html.theme-light {
   --glass-sheen-strength: 55%;
   --glass-edge-strength: 90%;
   --glass-side-strength: 30%;
+  /* The light Acrylic: Windows 11's light acrylic fill (#F9F9F9), not yet
+     measured on a screen as the dark one was; replace it with a measurement
+     when there is one. */
+  --window-glass: rgb(249 249 249);
   --link-color: #d97757;
   --color-skill: #a07c10;
   --color-mention: var(--color-accent);
@@ -436,6 +467,20 @@ html.has-native-glass .sidebar-glass {
     var(--theme-hue) var(--theme-saturation) var(--background-lightness) /
       var(--glass-surface-opacity)
   );
+}
+
+/* A client with no window material (the web client, the phone; `install.ts`
+   sets `is-web-client`): the desktop's glass stack as one colour (the
+   reference rule at --glass-composite). The base itself is that colour, so the
+   page, the shell and every panel that reads the base show the desktop's
+   grey; the sidebar shows it too, as the desktop's does, not the darker
+   no-glass shade above. A phone's sidebar sits in its drawer
+   (`phone.css` .phone-drawer), which draws its own panel. */
+html.is-web-client {
+  --color-background-base: var(--glass-composite);
+}
+html.is-web-client:not(.is-phone) .sidebar-glass {
+  background: var(--color-background-base);
 }
 
 /* The activity dot sits at (23px, 9px) in a 32px button. Its icon is
@@ -1485,14 +1530,23 @@ html.has-native-glass.glass-body .body-glass {
   );
 }
 
+/* With main pane glass off, the desktop's main pane is the plain theme base
+   (`.body-glass` above); so is the web client's. */
+html.is-web-client:not(.glass-body) .body-glass {
+  background: var(--theme-base);
+}
+
 /* Liquid glass on the see-through surfaces (native glass, either theme):
    light catching the pane's top and leading edges, and a soft sheen fading
    down from the top. Drawn in `--glass-highlight` (the content colour in the
    dark theme, white in the light one), and with no filter, which would hide
    the window's glass. After the two rules above so their `background`
-   shorthand doesn't reset the sheen. */
+   shorthand doesn't reset the sheen. The web client draws the same light on
+   the same panes (the desktop is the reference, at --glass-composite). */
 html.has-native-glass .sidebar-glass,
-html.has-native-glass.glass-body .body-glass {
+html.has-native-glass.glass-body .body-glass,
+html.is-web-client:not(.is-phone) .sidebar-glass,
+html.is-web-client.glass-body .body-glass {
   background-image: linear-gradient(
     to bottom,
     color-mix(
