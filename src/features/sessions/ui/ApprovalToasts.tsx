@@ -5,7 +5,7 @@ import { knownNotificationProject } from "../../notifications/model/notification
 import { useProjectNotificationPreferences } from "../../notifications/hooks/useProjectNotificationPreferences";
 import { PRIMARY, SECONDARY } from "../../notifications/ui/DecisionCard";
 import type { ApprovalDecision } from "../../../integrations/harness";
-import type { PendingApprovalNotice } from "../../notifications/model/approvalToast";
+import { approvalSubject, type PendingApprovalNotice } from "../../notifications/model/approvalToast";
 import { projectName } from "../../../shared/lib/paths";
 import { noticeGroup, useNoticeLayer } from "../../../app/shell/noticeLayer";
 import {
@@ -110,7 +110,8 @@ function ApprovalToastCard({
   const { session, label, requestId } = notice;
   const title = sessionDisplayTitle(session.title, session.harness);
   const harness = HARNESS_TITLE[session.harness];
-  const detail = notice.block?.tool?.detail?.trim();
+  // The file, command or search it is about (`approvalToast.ts` approvalSubject).
+  const detail = approvalSubject(notice.block, session.cwd);
   const interrupt = useInterruptConfirm();
 
   return (

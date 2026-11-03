@@ -1,6 +1,31 @@
 import { leafIds, type WorkspaceTab } from "../../workspace/model/layout";
 import type { Block, Session } from "../../sessions/model/session";
 import { toolCallLabel } from "../../sessions/model/transcriptActivity";
+import { displayPath } from "../../../shared/lib/paths";
+
+/**
+ * What a tool waiting on an approval is about, for the line under its name on
+ * the cards: the file it touches (relative to the project), the search or
+ * command it runs, then the tool's own detail, each once. Read by the in-app
+ * card (`sessions/ui/ApprovalToasts.tsx`) and the floating bar's
+ * (`minibar/hooks/useMinimizeToBar.ts` barAsks). The approval event carries
+ * the file in its preview (`harness/core/apply.ts` attachApproval merges it),
+ * while the tool's `detail` may not have arrived yet: the cards showed only
+ * "Edit" (Ravi, 2026-11-02), since an Edit's label never names its file
+ * (`harness/core/preview.ts` composeToolTitle).
+ */
+export function approvalSubject(block: Block | undefined, cwd?: string): string | undefined {
+  const preview = block?.tool?.preview;
+  const lines: string[] = [];
+  const add = (line: string | undefined) => {
+    const text = line?.trim();
+    if (text && !lines.includes(text)) lines.push(text);
+  };
+  add(preview?.path ? displayPath(preview.path, cwd) : preview?.fileName);
+  add(preview?.query);
+  add(block?.tool?.detail);
+  return lines.length > 0 ? lines.join("\n") : undefined;
+}
 
 export type PendingApprovalNotice = {
   sessionId: string;

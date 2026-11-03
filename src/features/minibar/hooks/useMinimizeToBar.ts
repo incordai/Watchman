@@ -4,6 +4,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { isWebClient } from "../../../platform/web/mode";
 import type { ApprovalDecision } from "../../../integrations/harness/core/types";
 import { pendingInputNotifications, setOnFloatingBar } from "../../notifications/model/notifications";
+import { approvalSubject } from "../../notifications/model/approvalToast";
 import { HARNESS_TITLE, sessionDisplayTitle, type Session } from "../../sessions/model/session";
 import {
   isHiddenTool,
@@ -43,7 +44,8 @@ export function barAsks(sessions: readonly Session[]): BarAsk[] {
     if (event.kind === "approval") {
       const block = session.blocks.find((b) => b.approval?.requestId === event.requestId && !b.approval.decided);
       const text = block?.tool?.title?.trim() || block?.text.trim() || `${harness} needs your approval`;
-      const more = block?.tool?.detail?.trim() || block?.text.trim();
+      // The file, command or search it is about, as the in-app card shows it.
+      const more = approvalSubject(block, session.cwd) || block?.text.trim();
       return { ...base, kind: "approval", text, ...(more && more !== text ? { detail: clip(more) } : {}) };
     }
     const asked = session.pendingQuestion;
