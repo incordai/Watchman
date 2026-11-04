@@ -1,13 +1,20 @@
 import { ask } from "@tauri-apps/plugin-dialog";
 import type { FilePaneTab } from "../../workspace/model/layout";
-import { getPtyStatus } from "../../../platform/tauri/pty";
+import { getPtyBusy, getPtyStatus } from "../../../platform/tauri/pty";
 import { terminalTabLabel } from "./terminalTab";
 
 type RunningTerminal = {
   file: FilePaneTab;
-  process: string;
+  /** The program's name, or null where the OS only says one runs (Windows). */
+  process: string | null;
 };
 
+/**
+ * The terminals with a program running. `getPtyStatus` names it where it can;
+ * on Windows it names only an agent, so a `npm run dev` there is known only from
+ * `getPtyBusy` (`pty.rs` pty_shell_state: the shell has a child process). Asking
+ * the second covers both, and an idle shell answers no to both.
+ */
 async function runningTerminals(files: FilePaneTab[]): Promise<RunningTerminal[]> {
   const running: RunningTerminal[] = [];
   for (const file of files) {
@@ -16,6 +23,7 @@ async function runningTerminals(files: FilePaneTab[]): Promise<RunningTerminal[]
       const { foreground } = await getPtyStatus(file.id);
       const process = foreground?.trim();
       if (process) running.push({ file, process });
+      else if (await getPtyBusy(file.id)) running.push({ file, process: null });
     } catch {
       // PTY already gone — nothing to confirm.
     }
@@ -23,31 +31,32 @@ async function runningTerminals(files: FilePaneTab[]): Promise<RunningTerminal[]
   return running;
 }
 
-/** Confirm closing one terminal when its foreground process is not the shell. */
-export async function confirmCloseTerminal(file: FilePaneTab): Promise<boolean> {
-  const running = await runningTerminals([file]);
-  if (running.length === 0) return true;
-  const { process } = running[0];
-  const label = terminalTabLabel(file);
+function oneRunning({ file, process }: RunningTerminal): Promise<boolean> {
+  const who = process ? `"${process}"` : "A program";
   return ask(
-    `"${process}" is still running in ${label}. Close this terminal anyway?`,
+    `${who} is still running in ${terminalTabLabel(file)}. Close this terminal anyway?`,
     { title: "Watchman", kind: "warning" },
   );
 }
 
-/** Confirm closing terminals that still have a foreground process. */
+/**
+ * Confirm closing one terminal when a program is running in it; an idle shell
+ * closes at once. Called by `useTerminalDock.ts` onCloseProjectTerminal (the
+ * panel's X) and `useTabClosing.ts` (the workspace's terminal tabs).
+ */
+export async function confirmCloseTerminal(file: FilePaneTab): Promise<boolean> {
+  const running = await runningTerminals([file]);
+  if (running.length === 0) return true;
+  return oneRunning(running[0]);
+}
+
+/** Confirm closing terminals that still have a program running. */
 export async function confirmCloseTerminals(files: FilePaneTab[]): Promise<boolean> {
   const running = await runningTerminals(files);
   if (running.length === 0) return true;
-  if (running.length === 1) {
-    const { file, process } = running[0];
-    return ask(
-      `"${process}" is still running in ${terminalTabLabel(file)}. Close this terminal anyway?`,
-      { title: "Watchman", kind: "warning" },
-    );
-  }
+  if (running.length === 1) return oneRunning(running[0]);
   const lines = running
-    .map(({ file, process }) => `• ${terminalTabLabel(file)} (${process})`)
+    .map(({ file, process }) => `• ${terminalTabLabel(file)} (${process ?? "a program"})`)
     .join("\n");
   return ask(
     `These terminals are still running:\n${lines}\n\nClose them anyway?`,

@@ -156,6 +156,17 @@ export async function getPtyStatus(
   return invoke<{ foreground: string | null }>("pty_status", { id });
 }
 
+/**
+ * `pty.rs` pty_shell_state's `busy`: something other than the shell holds or
+ * was started from terminal `id`. The one question Windows can answer, where
+ * `getPtyStatus` names no program. Rejects when the terminal is not running.
+ * Called by `terminalClose.ts`.
+ */
+export async function getPtyBusy(id: string): Promise<boolean> {
+  const state = await invoke<{ busy: boolean }>("pty_shell_state", { id });
+  return state.busy !== false;
+}
+
 export async function killPty(id: string): Promise<void> {
   dataHandlers.delete(id);
   exitHandlers.delete(id);
