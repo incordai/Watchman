@@ -1,5 +1,6 @@
 import { Component, lazy, Suspense, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { isWebClient } from "../../../../platform/web/mode";
+import { LoaderCircle } from "../../../../shared/ui/icons";
 import { reportError } from "../../../notifications/model/errorNotices";
 import {
   AVATAR_SIZES,
@@ -12,7 +13,7 @@ import {
   type AvatarSize,
   type VoiceSources,
 } from "../../model/avatar";
-import { useBundledVoice } from "../../model/bundledVoice";
+import { useBundledVoice, useBundledVoiceLookup } from "../../model/bundledVoice";
 import { playClipSound, setSoundFiles, stopClipSound } from "../../model/clipSounds";
 import type { WorkState } from "../blob/WorkBlob";
 import type { Said, Side } from "../../model/gestures";
@@ -25,7 +26,9 @@ import type { Said, Side } from "../../model/gestures";
  *
  * The character's three.js code is fetched only here, when it is first shown
  * (React.lazy), so the app starts and weighs the same for the blob. While it
- * loads, and if it fails, the blob stands in.
+ * loads, a small loading circle shows (`CharacterLoading`; the owner, 2026-11-04:
+ * the blob flashing first looked bad); the blob stands only when there is no
+ * character to show, or it failed to load.
  *
  * Phone and browser (the web app, platform/web/mode.ts) keep the blob: the
  * character and its clips are files on the computer, picked with the
@@ -58,6 +61,20 @@ export function useVroidCharacter(): VoiceSources | null {
   const prefs = useAvatarPreferences();
   const bundled = useBundledVoice();
   return vroidSupported() ? voiceSources(prefs, bundled) : null;
+}
+
+/** Shown while the character is on its way: a small spinning circle where it will stand. */
+function CharacterLoading() {
+  return (
+    <div
+      role="status"
+      aria-label="Loading the character"
+      data-voice-loading=""
+      className="pointer-events-none absolute inset-0 grid place-items-center"
+    >
+      <LoaderCircle className="size-6 animate-spin text-content/45" />
+    </div>
+  );
 }
 
 /**
@@ -93,7 +110,7 @@ export function VoiceAvatar({
   side,
   sounds = false,
 }: {
-  /** What stands when the character isn't chosen, is loading, or failed. */
+  /** What stands when no character is chosen or found, or it failed; never while one loads. */
   blob: ReactNode;
   /**
    * The character makes its sounds with its animations (model/clipSounds.ts):
@@ -114,15 +131,21 @@ export function VoiceAvatar({
   /** The character that failed to load: the blob stands until another is chosen. */
   const [failed, setFailed] = useState("");
   const standing = !!vroid && failed !== vroid.character;
-  const bundled = useBundledVoice();
+  /** The character that has its first pose on: the loading circle goes then. */
+  const [readyFor, setReadyFor] = useState("");
+  const prefs = useAvatarPreferences();
+  const { looking, voice: bundled } = useBundledVoiceLookup();
   // The recorded laughs it has; a sound playing stops when the character goes.
   useEffect(() => setSoundFiles(bundled?.sounds ?? []), [bundled]);
   useEffect(() => (sounds && standing ? () => stopClipSound() : undefined), [sounds, standing]);
+  // Nothing to draw yet, but the shipped character is still being looked for.
+  if (!vroid && looking && vroidSupported() && prefs.kind === "vroid") return <CharacterLoading />;
   if (!vroid || !standing) return <>{blob}</>;
   const { character, folders, files, bundledClips } = vroid;
   return (
     <Fallback key={character} blob={blob}>
-      <Suspense fallback={blob}>
+      {readyFor === character ? null : <CharacterLoading />}
+      <Suspense fallback={null}>
         <VrmAvatar
           character={character}
           folders={folders}
@@ -135,6 +158,7 @@ export function VoiceAvatar({
           said={said}
           side={side}
           onClipStart={sounds ? (clip) => void playClipSound(clip) : undefined}
+          onReady={() => setReadyFor(character)}
           onError={(cause) => {
             setFailed(character);
             reportError("voice:avatar", "Couldn't show the VRoid character", avatarFailure(character, cause));

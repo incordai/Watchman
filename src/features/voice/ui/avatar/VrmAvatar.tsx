@@ -62,6 +62,8 @@ export interface VrmAvatarProps {
   onClipStart?: (clip: string) => void;
   /** Where the figure stands, so it walks in from that side. */
   side?: Side;
+  /** The character is showing, its first pose on: VoiceAvatar.tsx takes its loading circle away. */
+  onReady?: () => void;
   onError?: (message: string) => void;
 }
 
@@ -78,7 +80,7 @@ type Stage = {
 
 type Live = Pick<
   VrmAvatarProps,
-  "speaking" | "level" | "onError" | "folders" | "files" | "bundledClips" | "side" | "onClipStart"
+  "speaking" | "level" | "onError" | "onReady" | "folders" | "files" | "bundledClips" | "side" | "onClipStart"
 >;
 
 /** What the stage's parts share, changed as the character loads and goes. */
@@ -207,18 +209,29 @@ function animateModel(model: VRM, mixer: THREE.AnimationMixer | null, face: Face
 
 /**
  * Draws every animation frame until the returned stop is called.
- * Called by `mountStage`; calls `newFace`, `animateModel`, the renderer.
+ * Called by `mountStage`; calls `newFace`, `animateModel`, the renderer, and
+ * `onReady` once, on the first frame the character is visible (voiceAvatar.test.ts).
  */
-function startFrameLoop(view: StageView, state: StageState, live: { current: Live }) {
+export function startFrameLoop(
+  view: Pick<StageView, "renderer" | "scene" | "camera">,
+  state: Pick<StageState, "vrm" | "mixer">,
+  live: { current: Live },
+) {
   const face = newFace();
   const clock = new THREE.Clock();
   let raf = 0;
+  let announced = false;
   const tick = () => {
     raf = requestAnimationFrame(tick);
     const delta = Math.min(clock.getDelta(), 0.1);
     const model = state.vrm;
     if (model) animateModel(model, state.mixer, face, live.current, delta);
     view.renderer.render(view.scene, view.camera);
+    // Said after the frame that draws it, so nothing empty shows between the circle and the character.
+    if (model?.scene.visible && !announced) {
+      announced = true;
+      live.current.onReady?.();
+    }
   };
   raf = requestAnimationFrame(tick);
   return () => cancelAnimationFrame(raf);
