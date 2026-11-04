@@ -11,6 +11,7 @@ import {
   GitPullRequest,
   Pin,
   Share,
+  X,
   Zap,
 } from "../../shared/ui/icons";
 import {
@@ -40,6 +41,7 @@ import { TerminalSpinner } from "../../features/sessions/ui/TerminalSpinner";
 import { LAYER } from "../../shared/lib/layers";
 import { Popover } from "../../shared/ui/Popover";
 import { SessionMemoryMark } from "../../features/sessions/ui/SessionMemoryMark";
+import type { CloseStage } from "../../features/sessions/model/closeSession";
 
 /*
  * One conversation in the session sidebar (`Sidebar.tsx` → `SidebarSessionList.tsx`):
@@ -79,6 +81,10 @@ export type SessionCardProps = {
   onArchive?: (sessionId: string, archived: boolean) => void;
   onRename?: (sessionId: string) => void;
   onDelete?: (sessionId: string) => void;
+  /** The X: closes the chat and clears its worktree, asking first only when the agent is working. */
+  onClose?: (sessionId: string) => void;
+  /** A close is running: the card says where, and its X is off so it cannot start a second one. */
+  closeStage?: CloseStage;
 };
 
 /** The folder or card a dragged card would land on, under the pointer. */
@@ -238,14 +244,23 @@ function useSessionPrefetch(sessionId: string, onPrefetch?: (sessionId: string) 
   return { schedule, cancel };
 }
 
-function statusTone(card: Pick<SessionCardProps, "needsApproval" | "busy" | "done">, draft: boolean): string {
+function statusTone(card: Pick<SessionCardProps, "needsApproval" | "busy" | "done" | "closeStage">, draft: boolean): string {
+  if (card.closeStage) return "text-accent";
   if (card.needsApproval) return "text-amber-400";
   if (card.busy) return "text-accent";
   if (card.done) return "text-emerald-400";
   return draft ? "text-content/55" : "text-content/45";
 }
 
-function StatusLabel({ card, draft, time, orchestrated }: { card: Pick<SessionCardProps, "needsApproval" | "busy" | "done">; draft: boolean; time: string; orchestrated: boolean }) {
+function StatusLabel({ card, draft, time, orchestrated }: { card: Pick<SessionCardProps, "needsApproval" | "busy" | "done" | "closeStage">; draft: boolean; time: string; orchestrated: boolean }) {
+  if (card.closeStage) {
+    return (
+      <>
+        <TerminalSpinner className="inline-block w-3 select-none text-center text-[11px] leading-none text-accent" />
+        <span>{card.closeStage === "saving" ? "Saving to memory…" : "Closing…"}</span>
+      </>
+    );
+  }
   if (card.needsApproval) {
     return (
       <>
@@ -424,7 +439,7 @@ function OrchestrationBadge({ props, orchestration }: { props: SessionCardProps;
 
 /** The card's last line: branch, then archive, linked work, automation and orchestrator. */
 function CardFooter({ props, title }: { props: SessionCardProps; title: string }) {
-  const { session, onArchive } = props;
+  const { session, onArchive, onClose, closeStage } = props;
   const gitLabel = session.worktreeRemoved ? NO_BRANCH_LABEL : formatGitLabel(session.repo, session.branch);
   const archiveLabel = session.archived ? "Unarchive" : "Archive";
   return (
@@ -470,6 +485,29 @@ function CardFooter({ props, title }: { props: SessionCardProps; title: string }
           </span>
         ) : null}
         {session.orchestration ? <OrchestrationBadge props={props} orchestration={session.orchestration} /> : null}
+        {onClose ? (
+          // THE X (the owner, 2026-11-04): closes the chat in one press, asking
+          // first only when something could be lost (`closeSession.ts`). Hover
+          // reveals it as it does Archive; where there is no hover (a phone, a
+          // tablet) it is always shown, and larger.
+          <button
+            type="button"
+            data-no-drag
+            data-tauri-drag-region="false"
+            data-close-session={session.id}
+            title={closeStage ? "Closing this chat" : "Close this chat"}
+            aria-label={`Close ${title}`}
+            disabled={!!closeStage}
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.stopPropagation();
+              if (!closeStage) onClose(session.id);
+            }}
+            className="pointer-events-none grid size-5 place-items-center rounded-md text-content/50 opacity-0 hover:bg-red-500/15 hover:text-red-400 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:size-7 [@media(hover:none)]:opacity-100"
+          >
+            <X className="size-3 shrink-0" strokeWidth={1.75} />
+          </button>
+        ) : null}
       </span>
     </span>
   );

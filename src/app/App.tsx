@@ -109,6 +109,7 @@ import {
   DeleteSessionDialog,
   type SessionDeleteChoice,
 } from "../features/sessions/ui/DeleteSessionDialog";
+import type { CloseConfirmation } from "../features/sessions/model/closeSession";
 import {
   type WorktreeFocus,
   useWorktreeFocus,
@@ -517,7 +518,8 @@ function Workspace({
   );
   const [sessionDeleteDialog, setSessionDeleteDialog] = useState<{
     title: string;
-    unusedWorktree: string;
+    unusedWorktree?: string;
+    close?: CloseConfirmation;
     resolve: (choice: SessionDeleteChoice) => void;
   }>();
   const switchingWorktrees = useRef(new Map<string, string>());
@@ -2292,6 +2294,8 @@ function Workspace({
     onPinHistorySessions,
     onDeleteWorktreeSessions,
     onDeleteHistorySession,
+    onCloseHistorySession,
+    closeStages,
     onDeleteHistorySessions,
     onArchiveTitleTab,
     onDeleteTitleTab,
@@ -2319,6 +2323,7 @@ function Workspace({
     invalidateLoadedSession,
     stopSessionForRemoval,
     onRemoveWorktree,
+    onCheckWorktreeRemoval,
     refreshHistory,
     tabCloseScope,
     sidebarCwd,
@@ -3370,6 +3375,8 @@ function Workspace({
               onSetReminders={sessionReminders.schedule}
               onCancelReminders={sessionReminders.cancel}
               onDeleteSession={onDeleteHistorySession}
+              onCloseSession={onCloseHistorySession}
+              closeStages={closeStages}
               onDeleteSessions={onDeleteHistorySessions}
               onOpenFile={onOpenFile}
               onOpenTerminal={whereItWorks("files:open-terminal", onOpenTerminal)}
@@ -3963,6 +3970,7 @@ function Workspace({
             <DeleteSessionDialog
               title={sessionDeleteDialog.title}
               unusedWorktree={sessionDeleteDialog.unusedWorktree}
+              close={sessionDeleteDialog.close}
               onClose={(choice) => {
                 sessionDeleteDialog.resolve(choice);
                 setSessionDeleteDialog(undefined);

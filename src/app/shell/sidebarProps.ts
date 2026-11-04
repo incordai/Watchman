@@ -8,6 +8,7 @@ import type { HarnessId, LinkedWorkItem } from "../../features/sessions/model/se
 import type { LiveAgent } from "../../features/sessions/model/liveAgents";
 import type { WorktreeActions, WorktreeAgent } from "../../features/source-control/model/worktreeActivity";
 import type { SessionSummary } from "../../features/sessions/data/sessionStore";
+import type { CloseStage } from "../../features/sessions/model/closeSession";
 import type { SettingsSectionId } from "../../features/settings/model/settings";
 import type { InstalledUpdate } from "../model/updateNotice";
 import type { RecentProject } from "../../features/projects/model/recents";
@@ -74,6 +75,10 @@ export type SidebarProps = {
   onSetReminders?: (sessionIds: readonly string[], dueAt: number) => void;
   onCancelReminders?: (sessionIds: readonly string[]) => void;
   onDeleteSession?: (sessionId: string) => void;
+  /** The card's X: removes the chat from Watchman only (memory is never touched). */
+  onCloseSession?: (sessionId: string) => void;
+  /** Where each running close is, by session id: the card says "Saving to memory…" and turns its X off. */
+  closeStages?: ReadonlyMap<string, CloseStage>;
   onDeleteSessions?: (sessionIds: readonly string[]) => void;
   onOpenFile: OpenFileFn;
   onOpenTerminal?: (cwd: string) => void;

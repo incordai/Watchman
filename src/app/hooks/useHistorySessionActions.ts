@@ -1,5 +1,7 @@
 import {
   useCallback,
+  useRef,
+  useState,
   type Dispatch,
   type MutableRefObject,
   type SetStateAction,
@@ -11,6 +13,7 @@ import {
   type Session,
 } from "../../features/sessions/model/session";
 import {
+  readSession,
   setSessionArchived,
   setSessionLinkedWorkItem,
   setSessionPinned,
@@ -19,6 +22,8 @@ import {
   type SessionSummary,
 } from "../../features/sessions/data/sessionStore";
 import { rememberLoadedSession } from "../../features/sessions/data/sessionCache";
+import { saveSessionToMemory } from "../../features/sessions/model/sessionSaver";
+import { engineCapturesSession } from "../../features/sessions/model/sessionMemory";
 import {
   mergeHistorySummary,
   mergeProjectHistorySummary,
@@ -29,7 +34,14 @@ import { archiveFocusedSession } from "../../features/sessions/model/archiveShor
 import type { SessionDeleteChoice } from "../../features/sessions/ui/DeleteSessionDialog";
 import { releaseOrchestrationWorker } from "../../features/orchestration/model/orchestrationWorkspace";
 import {
+  closeSession,
+  type CloseConfirmation,
+  type CloseStage,
+} from "../../features/sessions/model/closeSession";
+import {
   listWorktrees,
+  mergeWorktree,
+  reviewWorktreeMerge,
   worktreeSessionIds,
 } from "../../features/source-control/model/worktrees";
 import {
@@ -59,7 +71,10 @@ export type LinkedWorkItemPanelState = {
 
 type SessionDeleteDialogState = {
   title: string;
-  unusedWorktree: string;
+  /** The right-click Delete's offer to delete a worktree only this session used. */
+  unusedWorktree?: string;
+  /** The X's popup: what the owner is told before the chat is closed. */
+  close?: CloseConfirmation;
   resolve: (choice: SessionDeleteChoice) => void;
 };
 
@@ -89,6 +104,8 @@ export type HistorySessionActionsInput = {
   invalidateLoadedSession: (sessionId: string) => void;
   stopSessionForRemoval: (sessionId: string) => Promise<Session | undefined>;
   onRemoveWorktree: (cwd: string, path: string, force: boolean, keepSessions?: boolean) => Promise<void>;
+  /** The read-only preflight of a removal (`useWorktreeRemoval.ts`): open files, terminals, uncommitted work. */
+  onCheckWorktreeRemoval: (cwd: string, path: string, force: boolean) => Promise<void>;
   refreshHistory: (cwd: string) => Promise<void>;
   tabCloseScope: "workspace";
   sidebarCwd: string;
@@ -134,6 +151,7 @@ export function useHistorySessionActions(input: HistorySessionActionsInput) {
     invalidateLoadedSession,
     stopSessionForRemoval,
     onRemoveWorktree,
+    onCheckWorktreeRemoval,
     refreshHistory,
     tabCloseScope,
     sidebarCwd,
@@ -572,6 +590,105 @@ export function useHistorySessionActions(input: HistorySessionActionsInput) {
     [onRemoveHistorySession],
   );
 
+  // THE CARD'S X (`closeSession.ts`): removes the chat from Watchman through the
+  // same removal as Delete, never touching memory; its worktree is merged and
+  // cleared first, or nothing is closed and the reason is shown.
+  const closingSessions = useRef(new Set<string>());
+  // Where each running close is, for the card ("Saving to memory…"); the card's
+  // X is off while it is in the map, so one card never starts a second close.
+  const [closeStages, setCloseStages] = useState<ReadonlyMap<string, CloseStage>>(() => new Map());
+  const onCloseHistorySession = useCallback(
+    async (sessionId: string): Promise<boolean> => {
+      if (
+        closingSessions.current.has(sessionId) ||
+        removingSessionIds.current.has(sessionId) ||
+        switchingWorktrees.current.has(sessionId) ||
+        deleteConfirmationPending.current
+      )
+        return false;
+      const open = sessionsRef.current.find((session) => session.id === sessionId);
+      const seed = open ?? history.find((entry) => entry.id === sessionId);
+      if (!seed) return false;
+      const title = sessionDisplayTitle(seed.title, seed.harness);
+      closingSessions.current.add(sessionId);
+      try {
+        const outcome = await closeSession(
+          {
+            id: sessionId,
+            title,
+            cwd: seed.cwd,
+            worktreeCwd: seed.worktreeCwd,
+            worktreeRemoved: seed.worktreeRemoved,
+            busy: !!open?.busy,
+          },
+          {
+            openSessions: () => sessionsRef.current,
+            confirm: (confirmation) => {
+              deleteConfirmationPending.current = true;
+              return new Promise<boolean>((resolve) => {
+                setSessionDeleteDialog({
+                  title,
+                  close: confirmation,
+                  resolve: (choice) => {
+                    deleteConfirmationPending.current = false;
+                    resolve(choice.confirmed);
+                  },
+                });
+              });
+            },
+            stopAgent: stopSessionForRemoval,
+            saved: async (id) => {
+              // Memory reads a hooked Claude chat from Claude's own file: nothing to read or send.
+              if (engineCapturesSession(seed)) return { saved: true };
+              // The open copy has every block; a saved one is read whole.
+              const full = open ?? (await readSession(id).catch(() => null));
+              if (!full) return { saved: false, reason: "This chat could not be read to save it." };
+              return saveSessionToMemory(full);
+            },
+            stage: (stage) => setCloseStages((current) => new Map(current).set(sessionId, stage)),
+            worktrees: {
+              list: listWorktrees,
+              review: reviewWorktreeMerge,
+              merge: mergeWorktree,
+              checkRemoval: (project, path) => onCheckWorktreeRemoval(project, path, false),
+              // Never forced; the one session using it is kept until it is removed next.
+              remove: (project, path) => onRemoveWorktree(project, path, false, true),
+            },
+            removeSession: (id) => onRemoveHistorySession(id, "delete", true),
+          },
+        );
+        if (outcome.kind === "blocked") {
+          void message(`Could not close this chat.\n\n${outcome.reason}`, {
+            title: "Watchman",
+            kind: "warning",
+          });
+        }
+        return outcome.kind === "closed";
+      } catch (error) {
+        void message(`Could not close this chat.\n\n${String(error)}`, {
+          title: "Watchman",
+          kind: "error",
+        });
+        return false;
+      } finally {
+        closingSessions.current.delete(sessionId);
+        setCloseStages((current) => {
+          if (!current.has(sessionId)) return current;
+          const next = new Map(current);
+          next.delete(sessionId);
+          return next;
+        });
+      }
+    },
+    [
+      history,
+      onCheckWorktreeRemoval,
+      onRemoveHistorySession,
+      onRemoveWorktree,
+      stopSessionForRemoval,
+    ],
+  );
+
   const onDeleteHistorySessions = useCallback(
     async (sessionIds: readonly string[]) => {
       if (sessionIds.length === 0) return;
@@ -626,6 +743,8 @@ export function useHistorySessionActions(input: HistorySessionActionsInput) {
     onPinHistorySessions,
     onDeleteWorktreeSessions,
     onDeleteHistorySession,
+    onCloseHistorySession,
+    closeStages,
     onDeleteHistorySessions,
     onArchiveTitleTab,
     onDeleteTitleTab,
