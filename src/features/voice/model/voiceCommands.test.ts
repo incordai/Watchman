@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isOwnEcho, matchVoiceCommand } from "./voiceCommands";
+import { isOwnEcho, matchVoiceCommand, voiceCommandGuide } from "./voiceCommands";
 
 describe("matchVoiceCommand", () => {
   it.each([
@@ -41,6 +41,29 @@ describe("matchVoiceCommand", () => {
 });
 
 describe("isOwnEcho", () => {
+  it.each(["bye", "Bye!", "Goodbye.", "good bye", "bye bye", "See you later."])("hears %j as goodbye", (text) => {
+    expect(matchVoiceCommand(text)).toBe("bye");
+  });
+
+  it.each(["say goodbye to the old api", "bye the way, fix this", "see you fixed it"])(
+    "leaves %j for the agent: goodbye is the whole utterance",
+    (text) => {
+      expect(matchVoiceCommand(text)).toBeNull();
+    },
+  );
+
+  it("lists every command in the popup's guide, with phrases that really work", () => {
+    const guide = voiceCommandGuide();
+    expect(guide.map((row) => row.command).sort()).toEqual(
+      ["approve", "bye", "chat", "deny", "end", "quiet", "sleep", "start", "stop", "wake", "work"].sort(),
+    );
+    for (const row of guide) {
+      expect(row.does).not.toBe("");
+      expect(row.say.length).toBeGreaterThan(0);
+      for (const phrase of row.say) expect(matchVoiceCommand(phrase)).toBe(row.command);
+    }
+  });
+
   it("knows a command among the words being said is the character's own voice", () => {
     expect(isOwnEcho("Stop.", "I had to stop there. The rest is fine.")).toBe(true);
   });

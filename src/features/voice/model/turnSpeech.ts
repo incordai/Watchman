@@ -1,5 +1,6 @@
 import type { ApprovalDecision, HarnessEvent } from "../../../integrations/harness/core/types";
-import { noteAgentEvent } from "./agentActivity";
+import { announceWorkMoment, noteAgentEvent } from "./agentActivity";
+import { VERY_LONG_WORK_MS } from "./workGestures";
 import { isVoiceModeOpen, voiceModeSessionId } from "./notificationSpeech";
 import { sayInOrder } from "./readAloud";
 import { SentenceStream } from "./sentenceStream";
@@ -140,11 +141,61 @@ export function observeTurnEvent(sessionId: string, event: HarnessEvent) {
 /** A new turn: nothing of the last one carries over (useSubmitSession.ts, after the composer stopped speech). */
 export function beginTurnSpeech(sessionId: string) {
   streams.delete(sessionId);
+  turnStarted.set(sessionId, Date.now());
+}
+
+/** When each session's turn began, to tell real work from a quick answer. */
+const turnStarted = new Map<string, number>();
+
+/** A turn at least this long was real work; a quick answer gets no closing line. */
+export const WORK_DONE_MIN_MS = 90_000;
+/** What the character says when real work ends (the owner's words, 2026-11-04). */
+export const WORK_DONE_LINE =
+  "I think the work is done from the agent's side. You can test around, and use the wake up command when you spot any issue or want to add something else to the project. Until then, good luck and take care.";
+
+/**
+ * Whether the turn just ended calls for `WORK_DONE_LINE`: it ran long enough to
+ * be work, ended well, and doesn't leave the owner a question to answer. In chat
+ * mode the side conversation goes on, and `AGENT_FINISHED_LINE` already told them.
+ */
+export function workDoneDue(input: { ok: boolean; turnMs: number; chat: boolean; reply: string }): boolean {
+  return input.ok && !input.chat && input.turnMs >= WORK_DONE_MIN_MS && !input.reply.trimEnd().endsWith("?");
+}
+
+const workDoneListeners = new Set<() => void>();
+/** Told once the line has been said whole, not cut off (VoiceButton.tsx: the character then walks off). */
+export function subscribeWorkDone(listener: () => void) {
+  workDoneListeners.add(listener);
+  return () => {
+    workDoneListeners.delete(listener);
+  };
+}
+
+/**
+ * The turn ended: says the closing line after the reply, when it is due.
+ * Called by useSubmitSession.ts once the reply is on its way; `ok` is that the
+ * turn built and its provider didn't fail. A stopped turn never gets here
+ * with a start time (`cancelTurnSpeech`).
+ */
+export function sayWorkDone(sessionId: string, ok: boolean, reply: string, now = Date.now()) {
+  const started = turnStarted.get(sessionId);
+  turnStarted.delete(sessionId);
+  if (started === undefined || !isVoiceSession(sessionId)) return;
+  if (!ok) announceWorkMoment("turn_failed");
+  if (!workDoneDue({ ok, turnMs: now - started, chat: chatMode, reply })) return;
+  announceWorkMoment(now - started >= VERY_LONG_WORK_MS ? "very_long_work_done" : "long_work_done");
+  announceWorkMoment("signing_off");
+  const interrupts = speechInterrupts();
+  void speechQueue.say(SPEECH_RANK.progress, WORK_DONE_LINE).then(() => {
+    if (speechInterrupts() !== interrupts) return;
+    for (const listener of workDoneListeners) listener();
+  });
 }
 
 /** The owner stopped the agent: what it was about to say goes too. */
 export function cancelTurnSpeech(sessionId: string) {
   streams.delete(sessionId);
+  turnStarted.delete(sessionId);
   if (isVoiceSession(sessionId)) stopSpeaking();
 }
 

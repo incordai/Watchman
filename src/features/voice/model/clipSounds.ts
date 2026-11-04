@@ -9,7 +9,7 @@ import { loadVoicePreferences } from "./voicePreferences";
 
 /*
  * The short sounds the VRoid character makes with its animations (the owner,
- * 2026-10-31): "yeehaa!" as it jumps for joy, "hmmmm" when bored, a laugh
+ * 2026-10-31): "yahoooo!" as it jumps for joy, "hmmmm" when bored, a laugh
  * with a laugh. One table, clip → sound (`CLIP_SOUNDS`), beside the gesture
  * table (gestures.ts); every clip there has one (clipSounds.test.ts).
  *
@@ -53,13 +53,14 @@ export type ClipSound = { say: string } | { laugh: "big" | "light" };
  * of `hmmm` 1.17 s, 17 letters 1.44 s; `ahh` is 0.32 s and more `h`s add nothing
  * (`ahhhhhhhhhhhhhh` 0.35 s). `aaaah` is 1.04 s at 14 `a`s, its longest in one breath:
  * from 15 `a`s the engine breaks it into parts with silence between (0.3 s at 19), which
- * sounds like two "ah"s, not a long one.
+ * sounds like two "ah"s, not a long one. `yahoo!` is 0.47 s and `yahooooo!` hardly
+ * more (0.51 s); 14 `o`s give 0.81 s, in one breath.
  */
 export const CLIP_SOUNDS: Readonly<Record<string, ClipSound>> = {
   bored: { say: "hmmmmmmmmmmmmmmmm" },
   bow: { say: "bye!" },
   bragging: { say: "ta-da!" },
-  cheer_jump: { say: "yeehaa!" },
+  cheer_jump: { say: "yahoooooooooooooo!" },
   clap: { say: "woo!" },
   dance_groove: { say: "la-la-la" },
   dancing: { say: "la-la-la" },

@@ -188,6 +188,15 @@ export function nextGesture(names: readonly string[], byName: ReadonlyMap<string
 export type Side = "left" | "right" | "center";
 
 /**
+ * How the character leaves (the owner, 2026-11-04: on "bye", "we have left to
+ * right walking"): the left-to-right walk, started from where it stands
+ * (avatar/VrmAvatar.tsx `Stage.say`), silent, so it walks out of view on the right.
+ */
+export const WALK_OFF_CLIP = "walk_in_from_left";
+/** How long the walk takes, ms: measured, the bundled walk moves for 4 s; a moment more for its cross-fade. */
+export const WALK_OFF_MS = 4200;
+
+/**
  * The clip (a path) to play for `clips`' names, from the owner's `byName`:
  * the next one after `previous`, so a moment's clips take turns; the arrival
  * from the side the figure stands on (from the centre, they take turns too).

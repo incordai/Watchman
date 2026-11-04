@@ -89,6 +89,19 @@ export function createGestureQueue(options: GestureQueueOptions) {
       const moment = momentForReply(text);
       if (moment) gesture(clipsForMoment(moment, gestures), "center", true);
     },
+    /**
+     * Plays `clip` at once, silent, over whatever is playing, with everything
+     * waiting dropped (VrmAvatar.tsx, walking off); false when this character has none.
+     */
+    now(clip: string): boolean {
+      const path = gestures.get(clip);
+      if (!path) return false;
+      queue.length = 0;
+      gesturing = null;
+      busy = false;
+      add(path, true);
+      return true;
+    },
     /** A clip ran to its end: when it was the gesture, the next one, or back to the automatic animations. */
     finished(action: THREE.AnimationAction) {
       if (action === gesturing) {

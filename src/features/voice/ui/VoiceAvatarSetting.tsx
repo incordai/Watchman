@@ -237,7 +237,7 @@ function ClipSoundsRow({ Row, on }: { Row: Row; on: boolean }) {
   return (
     <Row
       label="Sounds with animations"
-      description="A short sound with each move, in the replies' voice: “yeehaa!” as it jumps, a laugh when something's funny. Never over a reply; still on while the microphone is muted."
+      description="A short sound with each move, in the replies' voice: “yahoooo!” as it jumps, a laugh when something's funny. Never over a reply; still on while the microphone is muted."
     >
       <Switch label="Sounds with animations" on={on} onChange={saveClipSounds} />
     </Row>

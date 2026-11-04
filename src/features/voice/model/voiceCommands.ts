@@ -4,7 +4,7 @@
  * Add a phrase here and `VoiceButton.tsx` acts on it.
  */
 
-export type VoiceCommand = "sleep" | "wake" | "stop" | "start" | "quiet" | "approve" | "deny" | "chat" | "work" | "end";
+export type VoiceCommand = "sleep" | "wake" | "stop" | "start" | "quiet" | "approve" | "deny" | "chat" | "work" | "end" | "bye";
 
 const PHRASES: Record<VoiceCommand, readonly string[]> = {
   sleep: ["sleep", "go to sleep", "hide", "hide yourself"],
@@ -17,7 +17,36 @@ const PHRASES: Record<VoiceCommand, readonly string[]> = {
   chat: ["chat mode", "personal mode"],
   work: ["work mode", "back to work"],
   end: ["end voice mode", "turn off voice mode"],
+  bye: ["bye", "bye bye", "goodbye", "good bye", "bye for now", "see you", "see you later"],
 };
+
+/**
+ * What each command does, in the order the hands-free popup lists them
+ * (ui/VoiceButton.tsx; the owner, 2026-11-04: "so users know what works"). A
+ * Record, so a new command can't be added without saying here what it does.
+ */
+const WHAT_IT_DOES: Record<VoiceCommand, string> = {
+  stop: "Keeps listening but writes nothing. A red circle shows on the mic.",
+  start: "Back to normal after stop.",
+  quiet: "Stops it talking.",
+  sleep: "The character walks away, and the mic stays on.",
+  wake: "Brings the character back.",
+  chat: "Your words go to the /btw side thread while the agent keeps working.",
+  work: "Your words go to the agent again.",
+  approve: "Allows what the agent is asking approval for.",
+  deny: "Refuses it.",
+  bye: "The character walks off and the mic closes. Tap the mic to come back.",
+  end: "Closes voice mode.",
+};
+
+/** The popup's rows: the phrases to say, the two plainest of each command's, and what it does. */
+export function voiceCommandGuide(): { command: VoiceCommand; say: readonly string[]; does: string }[] {
+  return (Object.keys(WHAT_IT_DOES) as VoiceCommand[]).map((command) => ({
+    command,
+    say: PHRASES[command].slice(0, 2),
+    does: WHAT_IT_DOES[command],
+  }));
+}
 
 const BY_PHRASE = new Map<string, VoiceCommand>(
   (Object.entries(PHRASES) as [VoiceCommand, readonly string[]][]).flatMap(([command, phrases]) =>
@@ -48,4 +77,4 @@ export function isOwnEcho(text: string, sayingNow: string): boolean {
 }
 
 /** The word hint for a command-only phrase (`prompt` on the engine's transcribe route, as dictation.ts `SEND_PROMPT`). */
-export const COMMAND_PROMPT = "Start. Stop. Sleep. Wake. Quiet.";
+export const COMMAND_PROMPT = "Start. Stop. Sleep. Wake. Quiet. Goodbye.";

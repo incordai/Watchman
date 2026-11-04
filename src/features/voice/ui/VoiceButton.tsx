@@ -9,8 +9,9 @@ import { effectPlaying, isSpeaking, stopSpeaking, subscribeSpeaking, unlockSpeec
 import { acknowledgeSend, prepareAcknowledgements, setVoiceModeOpen } from "../model/readAloud";
 import { resetClipSoundTurns } from "../model/clipSounds";
 import { setOwnerTalking, sayVoiceLine } from "../model/speechQueue";
-import { answerApprovalByVoice, setChatMode } from "../model/turnSpeech";
-import { isOwnEcho, type VoiceCommand } from "../model/voiceCommands";
+import { WALK_OFF_MS } from "../model/gestures";
+import { answerApprovalByVoice, setChatMode, subscribeWorkDone } from "../model/turnSpeech";
+import { isOwnEcho, voiceCommandGuide, type VoiceCommand } from "../model/voiceCommands";
 import { VoiceRouter } from "../model/voiceRouter";
 import { MicStoppedMark } from "./MicStoppedMark";
 import { VoiceMode, keepFocus } from "./VoiceMode";
@@ -28,6 +29,7 @@ const COMMAND_LINES: Partial<Record<VoiceCommand, string>> = {
   work: "Work mode. Your words go to the agent again.",
 };
 const NO_ASIDE_LINE = "Chat mode needs a coding session with an agent.";
+const GOODBYE_LINE = "Bye, take care.";
 const ASIDE_REFUSED_LINE = "I can't ask on the side right now. It needs a finished turn to ask beside, and an agent that takes side questions.";
 
 /**
@@ -160,6 +162,24 @@ export function VoiceButton({
   const [stopped, setStopped] = useState(false);
   const [chat, setChat] = useState(false);
   const [asleep, setAsleep] = useState(false);
+  // Real work ended and its closing line was said whole: the character walks off,
+  // and the microphone stays open for "wake up" (turnSpeech.ts). A new turn brings
+  // it back, unless it was the owner who sent it away.
+  const leftAfterWork = useRef(false);
+  useEffect(
+    () =>
+      subscribeWorkDone(() => {
+        if (!voiceModeRef.current) return;
+        leftAfterWork.current = true;
+        setAsleep(true);
+      }),
+    [],
+  );
+  useEffect(() => {
+    if (!busy || !leftAfterWork.current) return;
+    leftAfterWork.current = false;
+    setAsleep(false);
+  }, [busy]);
 
   const handlers = useRef({ onText, onSend, onAside });
   handlers.current = { onText, onSend, onAside };
@@ -288,6 +308,7 @@ export function VoiceButton({
     mounted.current = true;
     return () => {
       mounted.current = false;
+      goodbyeRun.current += 1;
       cancelSend();
       dictation.current?.abort();
       if (voicePanelOwner === panelOwner.current) voicePanelOwner = null;
@@ -382,18 +403,48 @@ export function VoiceButton({
   };
   /** The button: the real off switch, from normal or from stopped. Only it, or a click, turns it on again. */
   const toggleAuto = () => {
+    cancelGoodbye();
     stopSpeaking();
     pausedForSpeech.current = false;
     clearStopped();
     dictation.current?.setCommandsOnly(false);
     if (auto) {
-      cancelSend();
-      setAuto(false);
-      setOwnerTalking(false);
-      dictation.current?.stop();
+      closeMic();
       return;
     }
+    // Turned on again after "bye": it comes back with the microphone.
+    setAsleep(false);
     whenReady(startHandsFree);
+  };
+  /** The microphone really closes: only the button opens it again. */
+  const closeMic = () => {
+    cancelSend();
+    setAuto(false);
+    setOwnerTalking(false);
+    dictation.current?.stop();
+  };
+  /**
+   * "Bye" (the owner, 2026-11-04): it says so and walks off (VoiceMode.tsx), what
+   * is heard meanwhile goes nowhere, and once both are over the microphone closes.
+   * "Wake" or the button in that moment calls it off (`cancelGoodbye`).
+   */
+  const goodbyeRun = useRef(0);
+  const cancelGoodbye = () => {
+    goodbyeRun.current += 1;
+  };
+  const sayGoodbye = () => {
+    const run = ++goodbyeRun.current;
+    stopSpeaking();
+    cancelSend();
+    routerRef.current!.stop();
+    dictation.current?.setCommandsOnly(true);
+    setAsleep(true);
+    const walked = new Promise((resolve) => window.setTimeout(resolve, WALK_OFF_MS));
+    void Promise.all([sayVoiceLine(GOODBYE_LINE), walked]).then(() => {
+      if (goodbyeRun.current !== run) return;
+      clearStopped();
+      closeMic();
+    });
   };
 
   /** The waves button: hands-free in the voice panel, with every reply's summary spoken. */
@@ -422,6 +473,8 @@ export function VoiceButton({
     });
   const endVoiceMode = () => {
     if (voicePanelOwner === panelOwner.current) voicePanelOwner = null;
+    cancelGoodbye();
+    leftAfterWork.current = false;
     stopSpeaking();
     pausedForSpeech.current = false;
     cancelSend();
@@ -455,6 +508,9 @@ export function VoiceButton({
         setAsleep(true);
         break;
       case "wake":
+        cancelGoodbye();
+        if (!stopped) clearStopped();
+        leftAfterWork.current = false;
         setAsleep(false);
         break;
       case "stop":
@@ -492,6 +548,9 @@ export function VoiceButton({
         break;
       case "end":
         endVoiceMode();
+        return true;
+      case "bye":
+        sayGoodbye();
         return true;
     }
     const line = COMMAND_LINES[command];
@@ -571,11 +630,13 @@ export function VoiceButton({
           side="top"
           align="end"
           gap={6}
-          width={260}
+          width={300}
+          maxHeight={480}
           role="menu"
           aria-label="Hands-free options"
           onDismiss={() => setMenuOpen(false)}
-          className="p-1"
+          // Taller now it lists the commands: it scrolls rather than leave the window.
+          className="overflow-y-auto overscroll-contain p-1"
         >
           <div className="px-2 pt-1.5 pb-1 text-[11px] font-medium text-content/45">Auto sends after a pause of</div>
           {AUTO_SEND_CHOICES.map((choice) => {
@@ -599,6 +660,19 @@ export function VoiceButton({
           <div className="flex items-center gap-3 px-2 py-1.5">
             <span className="min-w-0 flex-1 text-[12.5px] text-content/75">Say “send” or “go” to send</span>
             <Switch label="Say send or go to send" on={prefs.spokenSend} onChange={saveSpokenSend} />
+          </div>
+          <div className="my-1 border-t border-stroke" />
+          <div role="group" aria-label="What you can say" data-voice-command-guide="">
+            <div className="px-2 pt-1 text-[11px] font-medium text-content/45">What you can say</div>
+            <p className="px-2 pb-1 text-[11px] leading-snug text-content/45">
+              Say it on its own. Inside a sentence it goes to the agent.
+            </p>
+            {voiceCommandGuide().map((row) => (
+              <div key={row.command} className="px-2 py-1 text-[12px] leading-snug">
+                <div className="font-medium text-content/85">{row.say.map((phrase) => `“${phrase}”`).join(" or ")}</div>
+                <div className="text-content/55">{row.does}</div>
+              </div>
+            ))}
           </div>
         </Popover>
       ) : null}

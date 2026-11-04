@@ -50,6 +50,7 @@ const WORKING_PHASE: Record<WorkPhase, readonly string[]> = {
   web: ["The agent is looking something up on the web.", "It's checking something online."],
   command: ["The agent is running a command.", "It's waiting on a command to finish."],
   helper: ["A helper agent is working on part of this.", "A helper agent is on a piece of it now."],
+  shipping: ["The agent is committing its work.", "It's saving its work to the repository."],
 };
 
 const IDLE: ((name: string) => string)[] = [

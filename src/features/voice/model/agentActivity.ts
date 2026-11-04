@@ -6,14 +6,17 @@ import type { HarnessEvent } from "../../../integrations/harness/core/types";
  * this and never claim more than it knows.
  */
 
-export type WorkPhase = "testing" | "reading" | "editing" | "searching" | "web" | "command" | "helper";
+export type WorkPhase = "testing" | "reading" | "editing" | "searching" | "web" | "command" | "helper" | "shipping";
 
 /** A sign of work this recent still counts: the agent between two tools is still working. */
 export const WORK_RECENT_MS = 30_000;
 
 const TEST_RUN =
   /\b(?:vitest|jest|pytest|playwright|rspec|mocha|ctest|(?:cargo|go|dotnet|mvn|gradle|deno|bun) test|(?:npm|yarn|pnpm)(?: run)? test)\b/i;
+const SHIPPING = /\bgit (?:commit|push|merge)\b/i;
 const FINISHED = new Set(["completed", "success", "failed", "error", "cancelled", "canceled"]);
+const WENT_WELL = new Set(["completed", "success"]);
+const WENT_WRONG = new Set(["failed", "error"]);
 
 /** The phase a tool call shows, from what it really is; null when it can't be told. */
 export function phaseOfTool(tool: { kind?: string; title?: string; preview?: { kind?: string; title?: string } }): WorkPhase | null {
@@ -21,6 +24,7 @@ export function phaseOfTool(tool: { kind?: string; title?: string; preview?: { k
   const words = `${tool.title ?? ""} ${tool.preview?.title ?? ""}`;
   const shell = /shell|bash|command|exec|terminal/.test(kind);
   if ((shell || !kind.trim()) && TEST_RUN.test(words)) return "testing";
+  if ((shell || !kind.trim()) && SHIPPING.test(words)) return "shipping";
   if (/web|fetch|browser/.test(kind)) return "web";
   if (/agent|task/.test(kind)) return "helper";
   if (/edit|write|patch|diff/.test(kind)) return "editing";
@@ -47,17 +51,65 @@ export function setAgentBusy(next: boolean, now = Date.now()) {
   }
 }
 
+/**
+ * Something the agent's work just came to, for the character to react to
+ * (workGestures.ts). Only what the events really say: a test run's tool ending
+ * well, not that any particular test passed.
+ */
+export type WorkMoment =
+  | "tests_passed"
+  | "tests_failed"
+  | "tool_failed"
+  | "edited"
+  | "shipped"
+  | "helper_started"
+  | "asks_owner"
+  | "owner_answered"
+  | "long_work_done"
+  | "very_long_work_done"
+  | "signing_off"
+  | "turn_failed";
+
+const momentListeners = new Set<(moment: WorkMoment) => void>();
+/** Told each moment as it happens (ui/VoiceMode.tsx). */
+export function subscribeWorkMoments(listener: (moment: WorkMoment) => void) {
+  momentListeners.add(listener);
+  return () => {
+    momentListeners.delete(listener);
+  };
+}
+/** Tells the listeners; also called by turnSpeech.ts when a turn ends. */
+export function announceWorkMoment(moment: WorkMoment) {
+  for (const listener of momentListeners) listener(moment);
+}
+
+/** What a tool in `phase` ending with `status` comes to; null for what isn't worth reacting to. */
+export function momentOfFinishedTool(phase: WorkPhase | null, status: string): WorkMoment | null {
+  if (WENT_WRONG.has(status)) return phase === "testing" ? "tests_failed" : "tool_failed";
+  if (!WENT_WELL.has(status)) return null;
+  if (phase === "testing") return "tests_passed";
+  if (phase === "editing") return "edited";
+  if (phase === "shipping") return "shipped";
+  return null;
+}
+
 /** An event of voice mode's session. */
 export function noteAgentEvent(event: HarnessEvent, now = Date.now()) {
   switch (event.type) {
-    case "tool.started":
+    case "tool.started": {
       lastWorkAt = now;
-      tools.set(event.callId, phaseOfTool(event));
+      const phase = phaseOfTool(event);
+      tools.set(event.callId, phase);
+      if (phase === "helper") announceWorkMoment("helper_started");
       break;
+    }
     case "tool.updated":
       lastWorkAt = now;
-      if (event.status && FINISHED.has(event.status)) tools.delete(event.callId);
-      else if (event.title || event.kind) tools.set(event.callId, phaseOfTool(event));
+      if (event.status && FINISHED.has(event.status)) {
+        const moment = momentOfFinishedTool(tools.get(event.callId) ?? null, event.status);
+        tools.delete(event.callId);
+        if (moment) announceWorkMoment(moment);
+      } else if (event.title || event.kind) tools.set(event.callId, phaseOfTool(event));
       break;
     case "agent.step":
     case "reasoning.delta":
@@ -69,10 +121,12 @@ export function noteAgentEvent(event: HarnessEvent, now = Date.now()) {
       break;
     case "approval.requested":
       waitingOnOwner = true;
+      announceWorkMoment("asks_owner");
       break;
     case "approval.resolved":
       waitingOnOwner = false;
       lastWorkAt = now;
+      announceWorkMoment("owner_answered");
       break;
     default:
       break;

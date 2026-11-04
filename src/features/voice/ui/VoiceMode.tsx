@@ -19,7 +19,9 @@ import { useVoiceOnBar } from "../../minibar/hooks/useVoiceOnBar";
 import { useAvatarSize, useVroidCharacter } from "./avatar/VoiceAvatar";
 import { VoiceStage } from "./VoiceStage";
 import { scaleStage, stageFits, type StageSize } from "../model/avatar";
-import type { Said } from "../model/gestures";
+import { subscribeWorkMoments } from "../model/agentActivity";
+import { WALK_OFF_CLIP, WALK_OFF_MS, type Said } from "../model/gestures";
+import { createWorkGestures } from "../model/workGestures";
 
 /**
  * A mouse press on a voice button leaves focus where it was (the chat box), as
@@ -29,10 +31,6 @@ import type { Said } from "../model/gestures";
  * Used by this panel and by VoiceButton.tsx's microphone and waves.
  */
 export const keepFocus = (event: { preventDefault: () => void }) => event.preventDefault();
-
-/** The clip it leaves with, and how long before the figure goes. */
-const LEAVING_CLIP = "exiting_hello";
-const LEAVING_MS = 2500;
 
 /** The microphone's three states: normal, stopped (red circle, listening, thrown away), off. */
 export const micState = (muted: boolean, stopped: boolean) => (muted ? "off" : stopped ? "stopped" : "normal");
@@ -182,6 +180,14 @@ export function VoiceMode({
   // (model/gestures.ts), here and on the floating bar.
   const [said, setSaid] = useState<Said | null>(null);
   useEffect(() => subscribeSpokenReply((text, clip) => setSaid((prev) => ({ id: (prev?.id ?? 0) + 1, text, clip }))), []);
+  // What the agent's work comes to: tests passing, a tool failing, a question for the owner.
+  useEffect(() => {
+    const gestureFor = createWorkGestures();
+    return subscribeWorkMoments((moment) => {
+      const clip = gestureFor(moment);
+      if (clip) setSaid((prev) => ({ id: (prev?.id ?? 0) + 1, text: "", clip }));
+    });
+  }, []);
 
   useEffect(() => {
     if (!interrupted) return;
@@ -222,16 +228,17 @@ export function VoiceMode({
     return () => cancelAnimationFrame(frame);
   }, []);
 
-  // The character leaving: its goodbye clip plays, then the figure goes and its
-  // WebGL with it. Back in a moment it walks in again (VrmAvatar.tsx).
+  // The character leaving: it walks off (gestures.ts `WALK_OFF_CLIP`, the owner,
+  // 2026-11-04), then the figure goes and its WebGL with it. Back in a moment it
+  // walks in again (VrmAvatar.tsx).
   const [gone, setGone] = useState(asleep);
   useEffect(() => {
     if (!asleep) {
       setGone(false);
       return;
     }
-    setSaid((prev) => ({ id: (prev?.id ?? 0) + 1, text: "", clip: LEAVING_CLIP }));
-    const timer = window.setTimeout(() => setGone(true), LEAVING_MS);
+    setSaid((prev) => ({ id: (prev?.id ?? 0) + 1, text: "", clip: WALK_OFF_CLIP }));
+    const timer = window.setTimeout(() => setGone(true), WALK_OFF_MS);
     return () => window.clearTimeout(timer);
   }, [asleep]);
 

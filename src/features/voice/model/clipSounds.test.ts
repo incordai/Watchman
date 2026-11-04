@@ -160,7 +160,7 @@ describe("the clip → sound table", () => {
     for (const [clip, sound] of Object.entries(CLIP_SOUNDS)) {
       if ("say" in sound) expect(sound.say.trim(), clip).not.toBe("");
     }
-    expect(CLIP_SOUNDS.cheer_jump).toEqual({ say: "yeehaa!" });
+    expect(CLIP_SOUNDS.cheer_jump).toEqual({ say: "yahoooooooooooooo!" });
     expect(CLIP_SOUNDS.bored).toEqual({ say: "hmmmmmmmmmmmmmmmm" });
     expect(CLIP_SOUNDS.laugh_big).toEqual({ laugh: "big" });
     expect(CLIP_SOUNDS.laugh_small).toEqual({ laugh: "light" });
@@ -176,12 +176,12 @@ describe("a clip's sound", () => {
       await playing;
     }
     expect(synthesize).toHaveBeenCalledTimes(1);
-    expect(synthesize).toHaveBeenCalledWith("yeehaa!", "af_bella");
+    expect(synthesize).toHaveBeenCalledWith("yahoooooooooooooo!", "af_bella");
     expect(h.effects).toHaveLength(2);
     h.prefs.engineVoice = "bm_george";
     void playClipSound("cheer_jump");
     await settle();
-    expect(synthesize).toHaveBeenLastCalledWith("yeehaa!", "bm_george");
+    expect(synthesize).toHaveBeenLastCalledWith("yahoooooooooooooo!", "bm_george");
   });
 
   it("is said in this computer's voice when the owner chose it", async () => {
