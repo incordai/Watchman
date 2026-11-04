@@ -1,5 +1,6 @@
 import { DEFAULTS, PhraseSegmenter, isNonSpeech, toPcm16, type Phrase } from "./voiceSegmenter";
 import { transcribePhrase, VoiceError } from "./voiceEngine";
+import { COMMAND_PROMPT, matchVoiceCommand } from "./voiceCommands";
 import { isWebClient } from "../../../platform/web/mode";
 
 /*
@@ -109,7 +110,18 @@ export interface DictationEvents {
   onSpeaking?: (speaking: boolean) => void;
   /** How loud the microphone is, 0 to 1, per block of samples: the voice mode's blob follows it. */
   onLevel?: (level: number) => void;
+  /** The character's own short sound is playing: the room's audio now is not the owner, and is left out. */
+  deaf?: () => boolean;
+  /** Spoken commands mean something now (hands-free): a lone command is kept, however short. */
+  commandWords?: () => boolean;
 }
+
+/**
+ * The longest phrase looked at for a command, ms. Anything longer can't be a
+ * command, so while only commands count it is dropped unheard: not one word of
+ * a long sentence reaches the speech model.
+ */
+export const COMMAND_PHRASE_MS = 2_500;
 
 /** The loudness of one block of samples, 0 to 1 (RMS, scaled so ordinary speech reaches the top half). */
 export function micLevel(samples: Float32Array): number {
@@ -152,6 +164,10 @@ export class Dictation {
   private pending = 0;
   /** The last sentence heard, replayed as context before a lone word (`hearInContext`). */
   private previous: { samples: Float32Array; text: string } | null = null;
+  /** Only a whole command gets through (`setCommandsOnly`). */
+  private commandsOnly = false;
+  /** Moves on with `setCommandsOnly`: a phrase heard before the change is dropped. */
+  private era = 0;
 
   constructor(
     private readonly events: DictationEvents,
@@ -182,6 +198,20 @@ export class Dictation {
     );
   }
 
+  /**
+   * Only commands from now on, or everything again. While on, the microphone
+   * listens and `onText` hears only a phrase that is wholly a command; all else
+   * is thrown away, and nothing is remembered. What was half-heard goes either way.
+   */
+  setCommandsOnly(on: boolean): void {
+    if (on === this.commandsOnly) return;
+    this.commandsOnly = on;
+    this.era += 1;
+    this.previous = null;
+    if (this.segmenter.speaking) this.events.onSpeaking?.(false);
+    this.segmenter = new PhraseSegmenter(isWebClient() ? { maxMs: WEB_PHRASE_MS } : {});
+  }
+
   /** Stops listening; the phrase in progress is still transcribed. */
   stop(): void {
     if (!this.live) return;
@@ -206,19 +236,50 @@ export class Dictation {
   samples(samples: Float32Array): void {
     if (!this.live) return;
     this.events.onLevel?.(micLevel(samples));
+    if (this.events.deaf?.()) return;
     const was = this.segmenter.speaking;
     for (const phrase of this.segmenter.push(samples)) this.enqueue(phrase);
-    if (this.segmenter.speaking !== was) this.events.onSpeaking?.(this.segmenter.speaking);
+    if (!this.commandsOnly && this.segmenter.speaking !== was) this.events.onSpeaking?.(this.segmenter.speaking);
+  }
+
+  /**
+   * While only commands count: a short phrase is heard by the speech model just
+   * to compare it with the commands, then forgotten. No state changes, so the
+   * box never reads "Writing what you said".
+   */
+  private enqueueCommand(phrase: Phrase): void {
+    if (phrase.samples.length > (COMMAND_PHRASE_MS * MODEL_RATE) / 1000) return;
+    const era = this.era;
+    const pcm = toPcm16(phrase.samples);
+    this.queue = this.queue.then(async () => {
+      try {
+        if (this.failed || era !== this.era) return;
+        const text = (await this.transcribe(pcm, this.language(), COMMAND_PROMPT)).trim();
+        if (!this.failed && era === this.era && matchVoiceCommand(text)) this.events.onText(text);
+      } catch (reason) {
+        this.fail(reason instanceof VoiceError ? reason.message : `Voice failed: ${String(reason)}`);
+      }
+    });
   }
 
   private enqueue(phrase: Phrase): void {
+    if (this.commandsOnly) {
+      this.enqueueCommand(phrase);
+      return;
+    }
+    const era = this.era;
     const pcm = toPcm16(phrase.samples);
     this.pending++;
     this.events.onState("transcribing");
     this.queue = this.queue.then(async () => {
       try {
-        if (this.failed) return;
+        if (this.failed || era !== this.era) return;
         let text = (await this.transcribe(pcm, this.language(), SEND_PROMPT)).trim();
+        // A command is whole as heard: it needs no second hearing to be sure of.
+        if (this.events.commandWords?.() && matchVoiceCommand(text)) {
+          if (!this.failed && era === this.era) this.events.onText(text);
+          return;
+        }
         const lone = phrase.short || wordCount(text) <= LONE_WORDS;
         if (lone && !this.failed) {
           const again = await this.hearInContext(phrase.samples);
@@ -231,7 +292,7 @@ export class Dictation {
         // A phrase too short to be a sentence counts only as a spoken send: a
         // model handed a cough or an "mm" otherwise writes a word for it.
         const kept = !isNonSpeech(text) && (!phrase.short || isSendWord(text));
-        if (!this.failed && kept) this.events.onText(text);
+        if (!this.failed && era === this.era && kept) this.events.onText(text);
       } catch (reason) {
         this.fail(reason instanceof VoiceError ? reason.message : `Voice failed: ${String(reason)}`);
       } finally {

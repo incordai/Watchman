@@ -15,3 +15,10 @@ command = "node scripts/checks/mcp-news.mjs"
 every_minutes = 60
 timeout_secs = 90
 paths = ["src-tauri/src/mcp_sources.rs", "src/features/plugins/model/mcpSources.ts", "scripts/checks/mcp-news.mjs"]
+
+[[check]]
+name = "voice mode's clock says its lines at their times and leaves when idle"
+command = "node scripts/checks/voice-companion.mjs"
+every_minutes = 1440
+timeout_secs = 120
+paths = ["src/features/voice/ui/VoiceMode.tsx", "src/features/voice/model/companion.ts", "scripts/checks/voice-companion.mjs"]

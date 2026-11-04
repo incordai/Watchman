@@ -640,6 +640,7 @@ export const SessionPane = memo(function SessionPane({
         onSubmit(session.id, text, attachments, options)
       }
       onBtwCommand={btw.openWith}
+      onVoiceAside={btw.askAside}
       onStop={() => onStop(session.id)}
       onCompactContext={() => onCompactContext(session.id)}
       onPlaceInFolder={(target) => onPlaceSessionInFolder(session.id, target)}

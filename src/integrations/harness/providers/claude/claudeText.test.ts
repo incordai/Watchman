@@ -83,6 +83,16 @@ describe("textSettings", () => {
     expect(settings.permissionMode).toBeUndefined();
   });
 
+  it("gives a /btw the web and the project's files, pre-approved, and nothing that can change anything", () => {
+    const settings = textSettings("m", undefined, "plan", true, false, [], true);
+    expect(settings.tools).toEqual(["WebSearch", "WebFetch", "Read", "Glob", "Grep"]);
+    expect(settings.allowedTools).toEqual(settings.tools);
+    expect(settings.permissionMode).toBeUndefined();
+    // Reading before answering takes turns: one limit ended it before a tool's answer came back.
+    expect(settings.maxTurns).toBeUndefined();
+    expect(settings.key).not.toBe(textSettings("m", undefined, "plan", true, false, []).key);
+  });
+
   it("starts a new process when research is switched on or off", () => {
     expect(textSettings("m", undefined, "plan", true).key).not.toBe(textSettings("m", undefined, "plan").key);
   });

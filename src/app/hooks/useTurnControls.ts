@@ -6,6 +6,7 @@ import {
   type SetStateAction,
 } from "react";
 import { orchestrator } from "../../features/orchestration/model/orchestrator";
+import { cancelTurnSpeech, setApprovalResponder } from "../../features/voice/model/turnSpeech";
 import { sessionWorkCwd, type Session } from "../../features/sessions/model/session";
 import {
   completeHandoff,
@@ -89,6 +90,7 @@ export function useTurnControls(input: TurnControlsInput) {
       }
       const session = sessionsRef.current.find((s) => s.id === sessionId);
       turnGen.current.set(sessionId, (turnGen.current.get(sessionId) ?? 0) + 1);
+      cancelTurnSpeech(sessionId);
       flushHarnessEvents();
       if (session) {
         for (const id of sessionChildHarnesses(session)) {
@@ -190,6 +192,11 @@ export function useTurnControls(input: TurnControlsInput) {
   useDesktopApprovalAnswers(!isWebClient(), ({ sessionId, requestId, decision }) =>
     onApproval(sessionId, requestId, decision),
   );
+  // A spoken "approve" or "deny" in voice mode goes the same way as the card's buttons.
+  useEffect(() => {
+    setApprovalResponder(onApproval);
+    return () => setApprovalResponder(null);
+  }, [onApproval]);
 
   const onQuestionReply = useCallback(
     (sessionId: string, requestId: number, reply: UserQuestionReply) => {

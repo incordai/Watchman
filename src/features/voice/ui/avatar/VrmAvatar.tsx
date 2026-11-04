@@ -151,9 +151,10 @@ function createClipPlayer(state: StageState, clips: ClipCache, onClipStart: (pat
     current = next;
     currentLoops = !once;
     reveal(model, mixer);
-    // A gesture always makes its sound; a loop only the first after the pose
-    // changed (into thinking, say), not at each turn of the rotation.
-    if (clipSoundDue(sound, once, loopSoundDue)) onClipStart(path);
+    // A gesture always asks to make its sound; a loop the first after the pose
+    // changed, and at each turn while it works (thinking): clipSounds.ts decides
+    // whether the agent's work calls for one, at most one a while.
+    if (clipSoundDue(sound, once, loopSoundDue || state.pose.role === "thinking")) onClipStart(path);
     if (!once) loopSoundDue = false;
     return true;
   };

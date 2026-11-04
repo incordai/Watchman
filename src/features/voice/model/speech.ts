@@ -21,6 +21,18 @@ let speaking = false;
 let engineAbort: AbortController | null = null;
 let playing: AudioBufferSourceNode | null = null;
 let output: { context: AudioContext; analyser: AnalyserNode } | null = null;
+/** The words being said: a command heard meanwhile that is among them is this voice coming back (voiceCommands.ts). */
+let sayingNow = "";
+export const wordsBeingSaid = () => (speaking ? sayingNow : "");
+/** How many short sounds are playing (`playEffect`, `sayEffect`): the microphone leaves them out of what it hears. */
+let effects = 0;
+export const effectPlaying = () => effects > 0;
+function countEffect(done: Promise<void>) {
+  effects += 1;
+  void done.then(() => {
+    effects -= 1;
+  });
+}
 
 function setSpeaking(next: boolean) {
   if (speaking === next) return;
@@ -76,6 +88,7 @@ export type SpeakOptions = {
 export function speak(text: string, options: SpeakOptions = {}): Promise<void> {
   cut();
   const mine = ++run;
+  sayingNow = text;
   if (options.source === "engine" && typeof AudioContext !== "undefined") {
     const parts = sentences(text);
     if (parts.length === 0) return Promise.resolve();
@@ -220,6 +233,7 @@ export function playEffect(buffer: AudioBuffer): { done: Promise<void>; stop: ()
   const done = new Promise<void>((resolve) => {
     source.onended = () => resolve();
   });
+  countEffect(done);
   void (context.state === "suspended" ? context.resume() : Promise.resolve()).then(
     () => source.start(),
     () => source.onended?.(new Event("ended")),
@@ -251,6 +265,7 @@ export function sayEffect(text: string, voiceName?: string, lang?: string): { do
     utterance.onend = () => resolve();
     utterance.onerror = () => resolve();
   });
+  countEffect(done);
   engine.speak(utterance);
   return { done, stop: () => engine.cancel() };
 }

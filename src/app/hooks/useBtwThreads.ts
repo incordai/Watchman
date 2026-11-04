@@ -5,6 +5,13 @@ import {
   type SetStateAction,
 } from "react";
 import { runHarnessTextPrompt } from "../../integrations/harness";
+import { canResearch } from "../../features/chat/model/research";
+import {
+  dropAside,
+  failAside,
+  finishAside,
+  observeAsideEvent,
+} from "../../features/voice/model/turnSpeech";
 import {
   HARNESS_TITLE,
   sessionWorkCwd,
@@ -135,12 +142,16 @@ export function useBtwThreads(input: BtwThreadsInput) {
       harness: HarnessId;
     }) => {
       const harness = input.harness;
-      if (!supportsBtwHarness(harness)) return;
+      if (!supportsBtwHarness(harness)) {
+        failAside(input.thread.id);
+        return;
+      }
       const cwd = sessionWorkCwd(input.source);
       const model = nativeModelId(
         input.thread.model ?? input.source.model,
       ).trim();
       if (!cwd || cwd === "~") {
+        failAside(input.thread.id);
         updateBtwThread(
           input.sessionId,
           input.userBlockId,
@@ -159,6 +170,7 @@ export function useBtwThreads(input: BtwThreadsInput) {
         return;
       }
       if (!model && harness === "codex") {
+        failAside(input.thread.id);
         updateBtwThread(
           input.sessionId,
           input.userBlockId,
@@ -184,6 +196,7 @@ export function useBtwThreads(input: BtwThreadsInput) {
           cwd,
         });
       } catch (error) {
+        failAside(input.thread.id);
         updateBtwThread(
           input.sessionId,
           input.userBlockId,
@@ -242,6 +255,8 @@ export function useBtwThreads(input: BtwThreadsInput) {
         },
         onEvent: (event) => {
           if (controller.signal.aborted) return;
+          // A thread voice asked is answered aloud as it is written (chat mode).
+          observeAsideEvent(input.thread.id, event);
           updateBtwThread(
             input.sessionId,
             input.userBlockId,
@@ -263,6 +278,10 @@ export function useBtwThreads(input: BtwThreadsInput) {
           );
         },
         intent: "plan",
+        // A side question can look things up, on the web and in the owner's
+        // sources, where the agent has that; it stays unable to change anything.
+        research: canResearch(harness),
+        readFiles: true,
         prompt,
         signal: controller.signal,
       })
@@ -274,6 +293,7 @@ export function useBtwThreads(input: BtwThreadsInput) {
               `${HARNESS_TITLE[harness]} returned an empty side answer.`,
             );
           }
+          finishAside(input.thread.id, text);
           updateBtwThread(
             input.sessionId,
             input.userBlockId,
@@ -312,6 +332,7 @@ export function useBtwThreads(input: BtwThreadsInput) {
         })
         .catch((error: unknown) => {
           if (controller.signal.aborted) return;
+          failAside(input.thread.id);
           const message =
             error instanceof Error
               ? error.message
@@ -333,6 +354,7 @@ export function useBtwThreads(input: BtwThreadsInput) {
           );
         })
         .finally(() => {
+          dropAside(input.thread.id);
           if (btwRequestsRef.current.get(key)?.controller === controller) {
             btwRequestsRef.current.delete(key);
           }

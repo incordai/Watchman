@@ -9,11 +9,13 @@ import {
   warmAcknowledgements,
   type AckKind,
 } from "./acknowledgements";
+import { afterClip } from "./gestures";
 import { playPrepared, speak, speechInterrupts } from "./speech";
 import { spokenApproval, spokenReply } from "./spokenReply";
 import { loadVoicePreferences } from "./voicePreferences";
 import { isVoiceModeOpen, speakNotification, voiceModeSessionId } from "./notificationSpeech";
 import { logSpeech } from "./speechLog";
+import { SPEECH_RANK, acknowledgementDone, setAcknowledging, speechQueue, type SpeechRank } from "./speechQueue";
 
 /** The voice mode's flag lives with the notifications that keep quiet while it is open. */
 export { setVoiceModeOpen } from "./notificationSpeech";
@@ -101,8 +103,41 @@ function speakWithPreferences(words: string) {
   });
 }
 
-/** The acknowledgement being said, if any: a reply waits for it to end rather than cut it off. */
-let acknowledging: Promise<void> = Promise.resolve();
+/**
+ * The gesture for `words`, and its sound before them, never over them: at most
+ * `LEAD_IN_MS`. Skipped when `interrupted` says the owner stopped speech meanwhile.
+ * Answers what is left to say: a laugh the clip performed is not read out too.
+ */
+async function leadInFor(words: string, interrupted: () => boolean): Promise<string> {
+  let lead: ReturnType<ReplyLeadIn> = null;
+  try {
+    lead = leadIn?.(words) ?? null;
+  } catch {
+    lead = null;
+  }
+  for (const listener of spokenListeners) listener(words, lead?.clip ?? null);
+  if (lead && !interrupted()) {
+    await Promise.race([lead.done, new Promise<void>((resolve) => setTimeout(resolve, LEAD_IN_MS))]);
+  }
+  return afterClip(words, lead?.clip);
+}
+
+/**
+ * A sentence of a reply, in its turn in voice mode's line (speechQueue.ts). The
+ * first of a message (`opening`) brings the character's gesture; the rest would
+ * make it wave at every full stop.
+ */
+export function sayInOrder(words: string, rank: SpeechRank, opening: boolean): Promise<void> {
+  if (!opening) return speechQueue.say(rank, words);
+  const interrupts = speechInterrupts();
+  return speechQueue.run(rank, async () => {
+    const interrupted = () => speechInterrupts() !== interrupts;
+    await acknowledgementDone();
+    if (!isVoiceModeOpen() || interrupted()) return;
+    const left = await leadInFor(words, interrupted);
+    if (left && !interrupted()) await speakWithPreferences(left);
+  });
+}
 
 /**
  * The moment a message is sent with hands-free open, a short line by the
@@ -119,15 +154,17 @@ export function acknowledgeSend(kind: AckKind): void {
   const line = nextAcknowledgement(kind, firstName(profileSnapshot()));
   const made = preparedAcknowledgement(line);
   if (made) {
-    acknowledging = playPrepared(made);
+    setAcknowledging(playPrepared(made));
     return;
   }
   const prefs = loadVoicePreferences();
-  acknowledging = speak(line, {
-    source: "system",
-    voiceName: prefs.speechVoice || undefined,
-    lang: prefs.language || undefined,
-  });
+  setAcknowledging(
+    speak(line, {
+      source: "system",
+      voiceName: prefs.speechVoice || undefined,
+      lang: prefs.language || undefined,
+    }),
+  );
 }
 
 /**
@@ -188,10 +225,10 @@ export async function readReplyAloud(input: {
   // The owner stopping speech (a tap on the figure, starting to talk) drops
   // what was waiting too (speech.ts `speechInterrupts`).
   const interrupts = speechInterrupts();
-  const turn = replyQueue.then(async () => {
+  await speechQueue.run(SPEECH_RANK.main, async () => {
     if (speechInterrupts() !== interrupts) return;
     // A reply that came quickly waits for the acknowledgement to end.
-    await acknowledging;
+    await acknowledgementDone();
     // Asked again: voice mode may have ended, the switch been turned off, or
     // the owner left the session, while it was summarized or waiting its turn.
     const still = replyAllowedBy();
@@ -199,33 +236,31 @@ export async function readReplyAloud(input: {
     logSpeech("reply", { ...state(), step: "speak", allowedBy: wanted ? still : null, chars: words.length });
     if (!still || !wanted || speechInterrupts() !== interrupts) return;
     // The gesture's sound first, with its clip; the reply after it, never over it.
-    let lead: ReturnType<ReplyLeadIn> = null;
-    try {
-      lead = leadIn?.(words) ?? null;
-    } catch {
-      lead = null;
-    }
-    for (const listener of spokenListeners) listener(words, lead?.clip ?? null);
-    if (lead) await Promise.race([lead.done, new Promise<void>((resolve) => setTimeout(resolve, LEAD_IN_MS))]);
-    if (speechInterrupts() !== interrupts) return;
-    await speakWithPreferences(words);
+    const left = await leadInFor(words, () => false);
+    if (!left || speechInterrupts() !== interrupts) return;
+    await speakWithPreferences(left);
   });
-  replyQueue = turn.catch(() => undefined);
-  await turn;
 }
 
-/** The replies waiting to be said, one after another (`readReplyAloud`). */
-let replyQueue: Promise<void> = Promise.resolve();
-
 /**
- * Says an approval request's main line, as a notification (notificationSpeech.ts). `fromProxy` is set when the memory
- * proxy reviewed it and handed it back. Called by app/App.tsx for the open
- * session.
+ * Says an approval request's main line. As a notification (notificationSpeech.ts),
+ * which keeps quiet while voice mode is open; in voice mode's own session it is
+ * said in voice mode's line instead, with how to answer, so a hands-free owner
+ * hears it and can say "approve" or "deny" (turnSpeech.ts). `fromProxy` is set
+ * when the memory proxy reviewed it and handed it back. Called by
+ * app/hooks/useHarnessPipeline.ts.
  */
 export async function readApprovalAloud(
   harness: HarnessId,
   request: { title: string; preview?: ToolPreview },
   fromProxy = false,
+  /** Voice mode's own session is asking: said aloud with how to answer. */
+  inVoiceMode = false,
 ): Promise<void> {
-  await speakNotification(spokenApproval(HARNESS_TITLE[harness] ?? harness, request, fromProxy), "approval");
+  const line = spokenApproval(HARNESS_TITLE[harness] ?? harness, request, fromProxy);
+  if (inVoiceMode) {
+    await speechQueue.say(SPEECH_RANK.approval, `${line} Say approve or deny.`);
+    return;
+  }
+  await speakNotification(line, "approval");
 }

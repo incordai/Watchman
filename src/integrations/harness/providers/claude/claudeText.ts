@@ -50,6 +50,8 @@ const RESEARCH_MAX_TURNS = 8;
  * instructions made Claude refuse to search at all ("I can only read and plan").
  */
 const RESEARCH_TOOLS = ["WebSearch", "WebFetch"] as const;
+/** What a side question reads the project with; none of them can change anything. */
+const READ_TOOLS = ["Read", "Glob", "Grep"] as const;
 
 /**
  * The owner's news sources switched on (Settings › Plugins › MCP sources,
@@ -121,6 +123,8 @@ export function textSettings(
   noTools = false,
   /** The owner's MCP sources; a research reply gets the ones switched on. */
   sources: readonly McpSource[] = research ? loadMcpSources() : [],
+  /** With research: the project's files can be read too (a /btw). */
+  readFiles = false,
 ): TextSettings {
   const news = research ? newsSourceTools(sources) : { servers: {}, allowed: [] };
   const effort = modelSettings?.effort?.trim() || undefined;
@@ -133,20 +137,29 @@ export function textSettings(
   if (fast) settings.fastMode = true;
   if (isClaudeUltracodeEffort(effort)) settings.ultracode = true;
   return {
-    key: JSON.stringify({ effort, context, thinking, fast, readOnly, research, noTools, news: news.servers }),
+    key: JSON.stringify({ effort, context, thinking, fast, readOnly, research, readFiles, noTools, news: news.servers }),
     launchModel: resolveClaudeApiModelId(model, context),
     effort: normalizeClaudeCliEffort(effort, model),
     promptEffort: effort,
     settings,
     // A read-only side question may read files and search to answer, so it
     // gets no turn limit: one turn ended it before any tool's answer came back.
-    ...(research
+    // A /btw (useBtwThreads.ts, `readFiles`) has the web and the project's files,
+    // all pre-approved, no plan mode: plan mode's instructions make Claude refuse
+    // to search (`RESEARCH_TOOLS`). Still no edit or shell tool.
+    ...(research && readFiles
       ? {
-          maxTurns: RESEARCH_MAX_TURNS,
-          tools: RESEARCH_TOOLS,
-          allowedTools: [...RESEARCH_TOOLS, ...news.allowed],
+          tools: [...RESEARCH_TOOLS, ...READ_TOOLS],
+          allowedTools: [...RESEARCH_TOOLS, ...READ_TOOLS, ...news.allowed],
           mcpServers: news.servers,
         }
+      : research
+        ? {
+            maxTurns: RESEARCH_MAX_TURNS,
+            tools: RESEARCH_TOOLS,
+            allowedTools: [...RESEARCH_TOOLS, ...news.allowed],
+            mcpServers: news.servers,
+          }
       : readOnly
         ? { permissionMode: "plan" as const }
         : noTools
@@ -190,6 +203,8 @@ export async function runClaudeTextPrompt(input: {
   modelSettings?: Record<string, string>;
   intent?: TurnIntent;
   research?: boolean;
+  /** With research: the project's files can be read too (a /btw). */
+  readFiles?: boolean;
   /** Text only: no built-in tools (Watchman's own titles and git helpers). */
   noTools?: boolean;
   prompt: string;
@@ -214,6 +229,7 @@ async function promptOnLive(input: {
   modelSettings?: Record<string, string>;
   intent?: TurnIntent;
   research?: boolean;
+  readFiles?: boolean;
   noTools?: boolean;
   prompt: string;
   attachments?: Attachment[];
@@ -229,6 +245,8 @@ async function promptOnLive(input: {
     input.intent,
     input.research,
     input.noTools,
+    undefined,
+    input.readFiles,
   );
   const session = await ensureLive(
     input.cwd,

@@ -2,14 +2,33 @@ import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } fro
 import { ChevronDown, LoaderCircle, Mic } from "../../../shared/ui/icons";
 import { Popover } from "../../../shared/ui/Popover";
 import { Switch } from "../../memory/ui/Switch";
+import { isWebClient } from "../../../platform/web/mode";
 import { Dictation, spokenSend, type DictationState } from "../model/dictation";
 import { languageCode } from "../model/voiceEngine";
-import { stopSpeaking, subscribeSpeaking, unlockSpeech } from "../model/speech";
-import { prepareAcknowledgements, setVoiceModeOpen } from "../model/readAloud";
+import { effectPlaying, isSpeaking, stopSpeaking, subscribeSpeaking, unlockSpeech, wordsBeingSaid } from "../model/speech";
+import { acknowledgeSend, prepareAcknowledgements, setVoiceModeOpen } from "../model/readAloud";
+import { resetClipSoundTurns } from "../model/clipSounds";
+import { setOwnerTalking, sayVoiceLine } from "../model/speechQueue";
+import { answerApprovalByVoice, setChatMode } from "../model/turnSpeech";
+import { isOwnEcho, type VoiceCommand } from "../model/voiceCommands";
+import { VoiceRouter } from "../model/voiceRouter";
+import { MicStoppedMark } from "./MicStoppedMark";
 import { VoiceMode, keepFocus } from "./VoiceMode";
 
 /** How long after a spoken reply ends before hands-free listens again. */
 const SPEECH_TAIL_MS = 400;
+
+/** What is said back to a spoken command: hands-free, the owner may not be looking. */
+const COMMAND_LINES: Partial<Record<VoiceCommand, string>> = {
+  sleep: "Okay, I'll step away. Say wake when you need me.",
+  wake: "I'm back.",
+  stop: "Stopped. Nothing gets written until you say start.",
+  start: "Listening again.",
+  chat: "Chat mode. Your words go to the side thread, and the agent keeps working.",
+  work: "Work mode. Your words go to the agent again.",
+};
+const NO_ASIDE_LINE = "Chat mode needs a coding session with an agent.";
+const ASIDE_REFUSED_LINE = "I can't ask on the side right now. It needs a finished turn to ask beside, and an agent that takes side questions.";
 
 /**
  * The chat box whose voice panel is open. Every chat box has its own
@@ -97,12 +116,19 @@ function unavailableText(status: VoiceStatus | null): string | null {
 export function VoiceButton({
   onText,
   onSend,
+  onAside,
   disabled = false,
   busy = false,
   sessionId,
 }: {
   onText: (text: string) => void;
   onSend?: () => void;
+  /**
+   * Chat mode's way to the session's /btw side thread, with the chat box and the
+   * main agent left alone; false when it can't take the question now. None where
+   * there is no agent to talk beside (the Chat page).
+   */
+  onAside?: (text: string) => boolean;
   disabled?: boolean;
   /**
    * The session this chat box belongs to (none on the Chat page): its replies
@@ -131,8 +157,12 @@ export function VoiceButton({
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const micLevel = useRef(0);
 
-  const handlers = useRef({ onText, onSend });
-  handlers.current = { onText, onSend };
+  const [stopped, setStopped] = useState(false);
+  const [chat, setChat] = useState(false);
+  const [asleep, setAsleep] = useState(false);
+
+  const handlers = useRef({ onText, onSend, onAside });
+  handlers.current = { onText, onSend, onAside };
   const autoRef = useRef(false);
   autoRef.current = auto;
 
@@ -141,9 +171,21 @@ export function VoiceButton({
   const sendTimer = useRef<number | null>(null);
   const unsent = useRef(false);
   const speaking = useRef(false);
+  const transcribing = useRef(false);
+  /**
+   * Whether the owner is talking or has words on the way to being sent: voice
+   * mode's line (speechQueue.ts) waits meanwhile, because starting speech closes
+   * the microphone on them and cancels what was waiting to be sent.
+   */
+  const updateOwnerTalking = () => {
+    const router = routerRef.current;
+    const handsFree = autoRef.current && voiceModeRef.current && !router?.stopped;
+    setOwnerTalking(!!handsFree && (speaking.current || transcribing.current || sendTimer.current !== null));
+  };
   const cancelSend = () => {
     if (sendTimer.current !== null) window.clearTimeout(sendTimer.current);
     sendTimer.current = null;
+    updateOwnerTalking();
   };
   const armSend = () => {
     cancelSend();
@@ -151,9 +193,43 @@ export function VoiceButton({
     sendTimer.current = window.setTimeout(() => {
       sendTimer.current = null;
       unsent.current = false;
-      handlers.current.onSend?.();
+      routerRef.current?.sendNow();
+      updateOwnerTalking();
     }, loadVoicePreferences().autoSendMs);
+    updateOwnerTalking();
   };
+
+  const routerRef = useRef<VoiceRouter | null>(null);
+  const commandRef = useRef<(command: VoiceCommand, heard: string) => boolean>(() => false);
+  if (!routerRef.current) {
+    routerRef.current = new VoiceRouter({
+      write: (text) => {
+        handlers.current.onText(text);
+        unsent.current = true;
+      },
+      send: () => {
+        cancelSend();
+        unsent.current = false;
+        handlers.current.onSend?.();
+      },
+      askAside: (text) => {
+        // The side thread's question is a message of its own: what was being said gives way.
+        cancelSend();
+        unsent.current = false;
+        stopSpeaking();
+        const asked = handlers.current.onAside?.(text) ?? false;
+        if (asked) acknowledgeSend("answer");
+        return asked;
+      },
+      asideRefused: () => void sayVoiceLine(ASIDE_REFUSED_LINE),
+      command: (command, heard) => commandRef.current(command, heard),
+      armSend: () => {
+        unsent.current = true;
+        armSend();
+      },
+      spokenSend: (text) => (loadVoicePreferences().spokenSend ? spokenSend(text) : { text, send: false }),
+    });
+  }
 
   const dictation = useRef<Dictation | null>(null);
   if (!dictation.current) {
@@ -161,6 +237,10 @@ export function VoiceButton({
       {
         onText: (text) => {
           clearError("voice:dictation");
+          if (voiceModeRef.current && autoRef.current) {
+            routerRef.current?.heard(text);
+            return;
+          }
           const spoken = loadVoicePreferences().spokenSend ? spokenSend(text) : { text, send: false };
           if (spoken.text) {
             handlers.current.onText(spoken.text);
@@ -175,7 +255,11 @@ export function VoiceButton({
           }
           armSend();
         },
-        onState: setState,
+        onState: (next) => {
+          setState(next);
+          transcribing.current = next === "transcribing";
+          updateOwnerTalking();
+        },
         onError: (message) => {
           cancelSend();
           setAuto(false);
@@ -189,7 +273,10 @@ export function VoiceButton({
           speaking.current = now;
           if (now) cancelSend();
           else armSend();
+          updateOwnerTalking();
         },
+        deaf: effectPlaying,
+        commandWords: () => voiceModeRef.current && autoRef.current,
       },
       () => languageCode(dictationLanguage()),
     );
@@ -204,13 +291,20 @@ export function VoiceButton({
       cancelSend();
       dictation.current?.abort();
       if (voicePanelOwner === panelOwner.current) voicePanelOwner = null;
-      if (voiceModeRef.current) setVoiceModeOpen(false);
+      if (voiceModeRef.current) {
+        setOwnerTalking(false);
+        setVoiceModeOpen(false);
+        setChatMode(false);
+      }
     };
   }, []);
 
   // Hands-free hears the room, and a spoken reply is in the room: it would be
-  // typed and sent back as the owner's message. Listening pauses while a reply
-  // is spoken (dropping anything half-heard) and resumes once it is said.
+  // typed and sent back as the owner's message. While a reply is spoken only a
+  // whole command gets through ("quiet", "stop": the owner's way to talk over
+  // it), and everything half-heard is dropped; normal listening resumes once it
+  // is said. The phone has no echo control to count on, so there the microphone
+  // closes meanwhile.
   const pausedForSpeech = useRef(false);
   useEffect(() => {
     let resume: number | null = null;
@@ -221,14 +315,18 @@ export function VoiceButton({
         if (!autoRef.current) return;
         cancelSend();
         unsent.current = false;
+        speaking.current = false;
         pausedForSpeech.current = true;
-        dictation.current?.abort();
+        if (isWebClient()) dictation.current?.abort();
+        else dictation.current?.setCommandsOnly(true);
       } else if (pausedForSpeech.current) {
         // A moment for the speaker to fall silent before the microphone opens.
         resume = window.setTimeout(() => {
           resume = null;
           pausedForSpeech.current = false;
-          if (autoRef.current) dictation.current?.start();
+          if (!autoRef.current) return;
+          dictation.current?.setCommandsOnly(!!routerRef.current?.stopped);
+          dictation.current?.start();
         }, SPEECH_TAIL_MS);
       }
     });
@@ -276,12 +374,22 @@ export function VoiceButton({
     setAuto(true);
     dictation.current?.start();
   };
+  /** Out of "stopped", back to normal listening. */
+  const clearStopped = () => {
+    routerRef.current!.stopped = false;
+    setStopped(false);
+    if (!pausedForSpeech.current) dictation.current?.setCommandsOnly(false);
+  };
+  /** The button: the real off switch, from normal or from stopped. Only it, or a click, turns it on again. */
   const toggleAuto = () => {
     stopSpeaking();
     pausedForSpeech.current = false;
+    clearStopped();
+    dictation.current?.setCommandsOnly(false);
     if (auto) {
       cancelSend();
       setAuto(false);
+      setOwnerTalking(false);
       dictation.current?.stop();
       return;
     }
@@ -301,6 +409,7 @@ export function VoiceButton({
       setVoiceError(null);
       setVoiceModeOpen(true, sessionId);
       setVoiceMode(true);
+      resetClipSoundTurns();
       // Sound may start from this tap, and the lines said as each message
       // is sent are made now, so the first one plays at once.
       unlockSpeech();
@@ -317,9 +426,17 @@ export function VoiceButton({
     pausedForSpeech.current = false;
     cancelSend();
     setAuto(false);
+    setOwnerTalking(false);
+    routerRef.current!.stopped = false;
+    routerRef.current!.setChat(false);
+    setStopped(false);
+    setChat(false);
+    setAsleep(false);
+    dictation.current?.setCommandsOnly(false);
     dictation.current?.stop();
     micLevel.current = 0;
     setVoiceModeOpen(false);
+    setChatMode(false);
     setVoiceMode(false);
   };
 
@@ -328,9 +445,65 @@ export function VoiceButton({
   const panelOwner = useRef({ end: endVoiceMode });
   panelOwner.current.end = endVoiceMode;
 
+  /** A spoken command (model/voiceCommands.ts). False: it doesn't apply now, so the words are ordinary speech. */
+  commandRef.current = (command, heard) => {
+    // The character's own voice coming back through the microphone is not the owner.
+    if (isSpeaking() && isOwnEcho(heard, wordsBeingSaid())) return true;
+    const router = routerRef.current!;
+    switch (command) {
+      case "sleep":
+        setAsleep(true);
+        break;
+      case "wake":
+        setAsleep(false);
+        break;
+      case "stop":
+        stopSpeaking();
+        cancelSend();
+        router.stop();
+        setStopped(true);
+        dictation.current?.setCommandsOnly(true);
+        break;
+      case "start":
+        clearStopped();
+        break;
+      case "quiet":
+        stopSpeaking();
+        break;
+      case "approve":
+        return answerApprovalByVoice("allow");
+      case "deny":
+        return answerApprovalByVoice("deny");
+      case "chat":
+        if (!handlers.current.onAside) {
+          void sayVoiceLine(NO_ASIDE_LINE);
+          return true;
+        }
+        cancelSend();
+        router.setChat(true);
+        setChat(true);
+        setChatMode(true);
+        break;
+      case "work":
+        cancelSend();
+        router.setChat(false);
+        setChat(false);
+        setChatMode(false);
+        break;
+      case "end":
+        endVoiceMode();
+        return true;
+    }
+    const line = COMMAND_LINES[command];
+    if (line) void sayVoiceLine(line);
+    return true;
+  };
+
   const micLabel = listening && !auto ? "Stop dictating" : (unavailable ?? "Dictate (say “send” or “go” to send)");
   const autoLabel = voiceMode
-    ? "End voice mode"
+    ? stopped
+      ? "Stopped: listening, nothing is written. End voice mode"
+      : "End voice mode"
     : (unavailable ?? "Hands-free voice: talk, it sends when you pause and speaks the answer");
 
   return (
@@ -372,11 +545,12 @@ export function VoiceButton({
           disabled={disabled && !voiceMode}
           onMouseDown={keepFocus}
           onClick={voiceMode ? endVoiceMode : openVoiceMode}
-          className={`group grid h-7 w-7 place-items-center rounded-l-md transition-colors disabled:cursor-default disabled:opacity-50 ${
+          className={`group relative grid h-7 w-7 place-items-center rounded-l-md transition-colors disabled:cursor-default disabled:opacity-50 ${
             auto ? "text-accent" : "text-content hover:bg-content/10"
           }`}
         >
           <VoiceWaves moving={auto} className="size-[18px]" />
+          {stopped && auto ? <MicStoppedMark /> : null}
         </button>
         <button
           type="button"
@@ -440,6 +614,11 @@ export function VoiceButton({
           micLevel={() => micLevel.current}
           onToggleMic={toggleAuto}
           onEnd={endVoiceMode}
+          stopped={stopped}
+          chat={chat}
+          asleep={asleep}
+          onSleep={() => setAsleep(true)}
+          onWake={() => setAsleep(false)}
         />
       ) : null}
     </span>

@@ -54,6 +54,7 @@ import { ProfileCard } from "../../profile/ui/ProfileForm";
 import { useUserProfile } from "../../profile/ui/ProfilePage";
 import { clearError, reasonText, reportError, reportInfo } from "../../notifications/model/errorNotices";
 import { acknowledgeSend, readReplyAloud } from "../../voice/model/readAloud";
+import { beginChatSpeech, finishChatSpeech, observeChatText } from "../../voice/model/turnSpeech";
 import { tabTarget, targetTab, type ChatTarget } from "../model/chatTarget";
 import { projectLabel } from "../../automations/ui/builtin/ProxyEditor";
 import { ChatSidebar, type SidebarChat } from "./ChatSidebar";
@@ -362,6 +363,7 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
     setBusy(true);
     setLive({ id: reply.id, text: "" });
     // Hands-free says it heard, by name, while the answer is made.
+    beginChatSpeech();
     acknowledgeSend(withResearch ? "research" : "answer");
 
     const setReply = (next: string) =>
@@ -415,7 +417,10 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
       // What each step of this reply used, for the turn's usage footer (chatUsage.ts).
       const turn = newReplyTurn();
       const hooks: ReplyHooks = {
-        onText: (next) => setLive({ id: reply.id, text: next }),
+        onText: (next) => {
+          setLive({ id: reply.id, text: next });
+          observeChatText(next);
+        },
         onProgress: setResearchProgress,
         notice: notify,
         fail: (thing, title, detail) => reportError(errorKey(thing), title, detail),
@@ -444,7 +449,9 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
         clearError(errorKey("reply"));
         // Chat answers through its own call, not a session turn, so it is
         // read aloud here (when the owner turned that on).
-        void readReplyAloud({ from: "chat", reply: said, harness, cwd: turn.cwd ?? "" }).catch(() => undefined);
+        if (!finishChatSpeech()) {
+          void readReplyAloud({ from: "chat", reply: said, harness, cwd: turn.cwd ?? "" }).catch(() => undefined);
+        }
       } catch (reason) {
         const streamed = turn.streamed;
         if (controller.signal.aborted) {

@@ -44,6 +44,7 @@ vi.mock("./Composer", () => ({
 }));
 
 import { BtwSheet, useBtwConversation, type BtwConversation } from "./BtwSheet";
+import { isAnsweringAside, resetTurnSpeechForTests } from "../../voice/model/turnSpeech";
 import type { Block, BtwThread } from "../model/session";
 
 function thread(id: string, question: string, createdAt: number): BtwThread {
@@ -121,6 +122,31 @@ describe("BTW conversation", () => {
     act(() => root.unmount());
     container.remove();
     vi.unstubAllGlobals();
+  });
+
+  it("asks chat mode's question with the sheet left closed, so the owner stays in the main chat", async () => {
+    const onSubmit = vi.fn(() => true);
+    await render({ onSubmit });
+    let asked = false;
+    await act(async () => {
+      asked = btw.askAside("what is the weather");
+    });
+    expect(asked).toBe(true);
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(onSubmit.mock.calls[0]).toContain("what is the weather");
+    expect(btw.open).toBe(false);
+    expect(container.querySelector("[data-btw-overlay]")).toBeNull();
+  });
+
+  it("answers false when chat mode's question can't be taken, and marks nothing as voice's", async () => {
+    resetTurnSpeechForTests();
+    await render({ onSubmit: vi.fn(() => false) });
+    let asked = true;
+    await act(async () => {
+      asked = btw.askAside("what is the weather");
+    });
+    expect(asked).toBe(false);
+    expect(isAnsweringAside()).toBe(false);
   });
 
   it("stays hidden until opened", async () => {

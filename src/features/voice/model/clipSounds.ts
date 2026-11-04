@@ -1,4 +1,6 @@
 import { readBinaryFile } from "../../../platform/tauri/fs";
+import { agentWorkingNow } from "./agentActivity";
+import { isOwnerTalking, speechQueue } from "./speechQueue";
 import { synthesize } from "./engineSpeech";
 import { clipsForMoment, GESTURE_CLIPS, momentForReply, type Moment } from "./gestures";
 import { isVoiceModeOpen } from "./notificationSpeech";
@@ -23,7 +25,13 @@ import { loadVoicePreferences } from "./voicePreferences";
  * The rules (the owner's): never over a reply, or while one is being made
  * ready; a reply starting stops a sound; mute is the microphone only, so the
  * sounds go on while muted; none outside voice mode, or with Settings ›
- * Voice "Sounds with animations" off. Two ways in:
+ * Voice "Sounds with animations" off. The filler sounds ("ahh", "hmm") go by
+ * the agent's work, not by the animations (the owner, 2026-11-04: "not just
+ * random"): only while voice mode's session is really working, at most one in
+ * `FILLER_MIN_GAP_MS`, never over speech or the owner talking (`fillerAllowed`);
+ * silent when nothing runs. A hello plays once each time voice mode opens, not
+ * each time the owner comes back to its page and the character walks in again.
+ * Two ways in:
  *   - a gesture or loop the character starts on its own (arriving, waving,
  *     thinking, the idle stages): `playClipSound`, from ui/avatar/
  *     VoiceAvatar.tsx as VrmAvatar.tsx starts the clip;
@@ -177,13 +185,54 @@ async function play(sound: ClipSound, allowed: () => boolean): Promise<void> {
 /** No reply is being said or made ready, and sounds are on. */
 const quiet = () => soundsOn() && !isSpeaking() && !replyPending();
 
+/** The least time between two filler sounds. */
+export const FILLER_MIN_GAP_MS = 45_000;
+
+/** The clips that say hello: a sound of the moment voice mode opens, not a filler. */
+const HELLO_CLIPS = new Set(["walk_in_from_left", "walk_in_from_right", "wave_hello", "wave_hello_left_hand"]);
+
+/** Whether a filler sound may play now. */
+export function fillerAllowed(input: {
+  working: boolean;
+  ownerTalking: boolean;
+  speechWaiting: boolean;
+  sinceLastMs: number;
+}): boolean {
+  return input.working && !input.ownerTalking && !input.speechWaiting && input.sinceLastMs >= FILLER_MIN_GAP_MS;
+}
+
+let lastFillerAt = -Infinity;
+let helloSaid = false;
+
+/** Voice mode opened: the character says hello once, and the next filler may come. */
+export function resetClipSoundTurns() {
+  helloSaid = false;
+  lastFillerAt = -Infinity;
+}
+
 /**
  * The character started `clip` on its own (a gesture, or a loop it moved
- * to): its sound, when nothing is being said or made ready. Never rejects.
+ * to): its sound, when nothing is being said or made ready and the moment
+ * calls for it. Never rejects.
  */
 export async function playClipSound(clip: string): Promise<void> {
-  const sound = CLIP_SOUNDS[clipName(clip)];
+  const name = clipName(clip);
+  const sound = CLIP_SOUNDS[name];
   if (!sound || !quiet()) return;
+  if (HELLO_CLIPS.has(name)) {
+    if (helloSaid) return;
+    helloSaid = true;
+  } else {
+    const now = Date.now();
+    const allowed = fillerAllowed({
+      working: agentWorkingNow(now),
+      ownerTalking: isOwnerTalking(),
+      speechWaiting: speechQueue.busy(),
+      sinceLastMs: now - lastFillerAt,
+    });
+    if (!allowed) return;
+    lastFillerAt = now;
+  }
   try {
     await play(sound, quiet);
   } catch {

@@ -98,6 +98,26 @@ export function momentForReply(text: string): Moment | null {
   return SPOKEN_MOMENTS.find((entry) => entry.words.test(read))?.moment ?? null;
 }
 
+/** A laugh written out, with the marks after it. "funny" or "joking" are real words, and stay. */
+const WRITTEN_LAUGH = /\b(?:ha(?:[ -]?ha)+h?|he(?:[ -]?he)+|lol|lmao|rofl)\b[!.,…~]*\s*/gi;
+
+/**
+ * The words to say once the character has laughed for them (the owner: "it
+ * laughed and after that it says hahaha also"): a laugh clip performs the
+ * written laugh, so the voice doesn't read it out as well. Any other clip, or
+ * none, leaves the words alone. "" when the laugh was all there was to say.
+ */
+export function afterClip(words: string, clip: string | null | undefined): string {
+  if (!clip || !(MOMENT_CLIPS.laugh.includes(clip) || MOMENT_CLIPS.giggle.includes(clip))) return words;
+  const left = words
+    .replace(WRITTEN_LAUGH, "")
+    .replace(/\(\s*\)|\[\s*\]/g, "")
+    .replace(/\s+([.,!?;:])/g, "$1")
+    .trim()
+    .replace(/[,;:]$/, ".");
+  return /[\p{L}\p{N}]/u.test(left) ? left : "";
+}
+
 /**
  * The idle stages: with nothing said or changed this long (ms), the clip for
  * the stage plays — waiting, then relaxed, then bored, and at last a little

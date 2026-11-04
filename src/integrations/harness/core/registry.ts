@@ -48,6 +48,8 @@ export type TextPromptInput = {
    * harness that honours it allows only its web tools, never edits.
    */
   research?: boolean;
+  /** With research: the project's files can be read too (a /btw). */
+  readFiles?: boolean;
   prompt: string;
   /**
    * The conversation as plain turns, for a provider that takes them as they
