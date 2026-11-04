@@ -1,5 +1,6 @@
 import { ENGINE_API } from "../../../config/engineApi";
-import { saveTurns, type SavedTurn } from "../../chat/model/chatMemory";
+import type { SavedTurn } from "../../chat/model/chatMemory";
+import { saveSessionToMemory } from "./sessionSaver";
 import { fetchEngine, list, record } from "../../memory/model/memoryEngine";
 import { EngineAnswered, readTopics, sessionTopicId, topicIdsLine } from "../../memory/model/topicMemory";
 import { loadProfile, profileBlock, profileSnapshot } from "../../profile/model/userProfile";
@@ -372,19 +373,21 @@ export function lastTurn(session: Pick<Session, "blocks">): SavedTurn[] | null {
 }
 
 /**
- * Keep the turn that just ended in the session's project memory, so the next
- * session on its topics starts from it. Only a session linked to a project
- * (a folder in no project would land in personal memory), never an
+ * Keep what the finished turn added in memory, so the next session on its
+ * topics starts from it: every block worth saving not yet sent, not only the
+ * last turn (`sessionSaver.ts`). A session with no project link is placed by
+ * its folder (a folder in no project lands in personal memory). Never an
  * orchestration's own, and not when the engine captures the agent's own
- * transcript. Saving a turn twice stores it once (stable ids).
+ * transcript. Sending a block twice stores it once (stable ids); a failure
+ * throws and what was not sent goes with the next turn.
  */
 export async function saveSessionTurn(session: Session): Promise<boolean> {
-  const link = session.memoryLink;
-  if (!link || session.inboxAsk || session.orchestrationLeadId || engineCapturesSession(session)) return false;
-  const turn = lastTurn(session);
-  if (!turn) return false;
-  await saveTurns(`${SESSION_ID_PREFIX}${session.id}`, turn, { space: link.project });
-  return true;
+  if (session.inboxAsk || session.orchestrationLeadId || engineCapturesSession(session)) return false;
+  const saved = await saveSessionToMemory(session);
+  // Thrown, so the caller reports it; what was not sent stays unsent and goes
+  // with the next turn (and with the X, which will not close the chat without it).
+  if (!saved.saved) throw new Error(saved.reason);
+  return "sent" in saved && saved.sent > 0;
 }
 
 const TAG = "incord_memory";

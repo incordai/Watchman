@@ -468,6 +468,7 @@ describe("saving a finished turn", () => {
   });
 
   it("saves it under the session's project, as its own conversation", async () => {
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ ingested: 5 })));
     expect(await saveSessionTurn(session())).toBe(true);
     const [url, init] = fetchMock.mock.calls.at(-1) as [string, RequestInit];
     expect(String(url)).toMatch(/\/v1\/memory\/messages\/batch$/);
@@ -476,21 +477,42 @@ describe("saving a finished turn", () => {
     expect(body.space).toBe("proj-w");
     expect(body.cwd).toBeUndefined();
     expect(body.user_chat).toBeUndefined();
+    // Every block worth keeping goes, not only the last turn (`sessionSaver.ts`).
+    expect(body.messages).toHaveLength(5);
     expect(body.messages.map((m: { content: string }) => m.content)).toEqual([
+      "earlier",
+      "earlier reply",
       "Fix the ranking",
+      "Looking.",
       "Ranked by recency; tests pass.",
     ]);
-    expect(body.messages[1].client_msg_id).toBe(`${SESSION_ID_PREFIX}s1:a2`);
+    expect(body.messages.at(-1).client_msg_id).toBe(`${SESSION_ID_PREFIX}s1:a2`);
   });
 
-  it("saves nothing without a project link, for an orchestration's session, or when the engine captures the agent itself", async () => {
+  it("saves nothing for an orchestration's session, or when the engine captures the agent itself", async () => {
     fetchMock.mockClear();
-    expect(await saveSessionTurn(session({ memoryLink: undefined }))).toBe(false);
     expect(await saveSessionTurn(session({ orchestrationLeadId: "lead" }))).toBe(false);
     expect(await saveSessionTurn(session({ harness: "claude" }))).toBe(false);
     expect(fetchMock).not.toHaveBeenCalled();
     // A Claude session on a named account writes its transcript where the engine doesn't look.
     expect(engineCapturesSession({ harness: "claude", providerAccountId: "work" })).toBe(false);
-    expect(await saveSessionTurn(session({ harness: "claude", providerAccountId: "work" }))).toBe(true);
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ ingested: 5 })));
+    expect(await saveSessionTurn(session({ id: "s-named", harness: "claude", providerAccountId: "work" }))).toBe(true);
+  });
+
+  it("saves a session with no project link too, placed by its folder", async () => {
+    fetchMock.mockClear();
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ ingested: 5 })));
+    expect(await saveSessionTurn(session({ id: "s-unlinked", memoryLink: undefined }))).toBe(true);
+    const body = JSON.parse(String((fetchMock.mock.calls.at(-1) as [string, RequestInit])[1].body));
+    expect(body.cwd).toBe("/repo");
+    expect(body.space).toBeUndefined();
+  });
+
+  it("reports a failed save, so the next turn sends it again", async () => {
+    fetchMock.mockResolvedValue(new Response("{}", { status: 503 }));
+    await expect(saveSessionTurn(session({ id: "s-retry" }))).rejects.toThrow(/503/);
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ ingested: 5 })));
+    expect(await saveSessionTurn(session({ id: "s-retry" }))).toBe(true);
   });
 });
