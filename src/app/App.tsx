@@ -228,7 +228,11 @@ import {
   formatDesignCapture,
   type DesignCapture,
 } from "../features/browser/model/designCapture";
-import { OPEN_BROWSER_TAB_EVENT } from "../features/browser/model/browserTabs";
+import {
+  noteOpenedBrowserTab,
+  OPEN_BROWSER_TAB_EVENT,
+  type OpenBrowserTab,
+} from "../features/browser/model/browserTabs";
 import { TerminalAgentDialog } from "../features/terminal/ui/TerminalAgentDialog";
 import {
   DEFAULT_PROVIDER_ACCOUNT_ID,
@@ -1804,17 +1808,23 @@ function Workspace({
    * Callers: the Open Browser menu item, palette entry and title-bar button
    * (`openBrowserDialog`), and `browser_open` (`browser.rs`: links clicked in
    * chats and sessions through `openLink.ts`, the agent's `browser.open`),
-   * which sends OPEN_BROWSER_TAB_EVENT.
+   * which sends OPEN_BROWSER_TAB_EVENT. `request`, when that opening asks, is
+   * told which tab it became (`browserTabs.ts` openInBrowserTab).
    */
   const openBrowserTab = useCallback(
-    (url: string) => {
+    (url: string, request?: string | null) => {
       const active = tabsRef.current.find((tab) => tab.id === activeTabIdRef.current);
       const shown = active && focusedFileTab(active);
-      if (url && shown?.browser?.url === url) return;
+      if (url && shown?.browser?.url === url) {
+        if (request) noteOpenedBrowserTab(request, shown.id);
+        return;
+      }
       const cwd = projectCwdRef.current;
-      const created = newEditorWorkspaceTab(newBrowserFile(url, cwd));
+      const file = newBrowserFile(url, cwd);
+      const created = newEditorWorkspaceTab(file);
       appendTab(created, cwd === "~" ? undefined : cwd);
       activateTab(created.id, created.focusedId, "workspace");
+      if (request) noteOpenedBrowserTab(request, file.id);
     },
     [appendTab, activateTab],
   );
@@ -1825,7 +1835,9 @@ function Workspace({
     const webview = getCurrentWebviewWindow();
     const stops = [
       webview.listen("open_browser", () => openBrowserTab("")),
-      webview.listen<string>(OPEN_BROWSER_TAB_EVENT, (event) => openBrowserTab(event.payload)),
+      webview.listen<OpenBrowserTab>(OPEN_BROWSER_TAB_EVENT, ({ payload }) =>
+        openBrowserTab(payload.url, payload.request),
+      ),
     ];
     return () => stops.forEach((stop) => void stop.then((unlisten) => unlisten()));
   }, [openBrowserTab]);

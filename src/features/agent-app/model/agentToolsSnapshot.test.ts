@@ -12,7 +12,7 @@ const shot = (view: string): BrowserShot => ({ view, path: `/cache/${view}.png`,
 function fixture(snapshot: AgentToolsHost["browser"]["snapshot"]) {
   const source = newSession("codex", "/tmp/project", "codex:test");
   const host = {
-    openBrowser: vi.fn(async () => {}),
+    openBrowser: vi.fn(async (): Promise<string | null> => "new-tab"),
     wait: vi.fn(async () => {}),
     browser: {
       read: vi.fn(async () => ({ url: "http://localhost:3000/", title: "App", text: "", elements: [] })),
@@ -93,16 +93,40 @@ describe("the picture that comes back on its own", () => {
     expect(answer.snapshot).toEqual(shot("current"));
   });
 
-  it("comes with browser.open once the new tab exists", async () => {
-    let asked = 0;
-    const { source, host } = fixture(async () => {
-      asked += 1;
-      if (asked < 3) throw new Error("No Watchman Browser page is open.");
-      return [shot("current")];
-    });
+  // Finding 1: the picture is of the tab the page opened in, never the tab shown
+  // last, which still has a page. Finding 8: asked once, with one bound in Rust
+  // (`snapshot.rs` Moment::budget), not four tries of up to 10 s each.
+  it("comes with browser.open, of the tab the page opened in", async () => {
+    const { source, host, taken } = fixture(async (tab) => (tab === "new-tab" ? [shot("current")] : [shot("wrong")]));
     const answer = await handleAgentTool(source, "browser.open", { url: "http://localhost:3000" }, host);
-    expect(answer).toEqual({ opened: true, url: "http://localhost:3000", snapshot: shot("current") });
-    expect(asked).toBe(3);
+    expect(answer).toEqual({ opened: true, url: "http://localhost:3000", tab: "new-tab", snapshot: shot("current") });
+    expect(taken).toHaveBeenCalledTimes(1);
+    expect(taken).toHaveBeenCalledWith("new-tab", [], false, "opened");
+  });
+
+  // Finding 1: no picture rather than a wrong one.
+  it("is not taken of any tab when browser.open can't say which tab it opened", async () => {
+    const { source, host, taken } = fixture(async () => [shot("wrong")]);
+    host.openBrowser = vi.fn(async () => null);
+    const answer = await handleAgentTool(source, "browser.open", { url: "http://localhost:3000" }, host);
+    expect(answer).toEqual({ opened: true, url: "http://localhost:3000" });
+    expect(taken).not.toHaveBeenCalled();
+  });
+
+  // Finding 4: Rust waits for what the action started (`snapshot.rs` wait_for_action).
+  it.each([
+    ["browser.click", { ref: 1 }],
+    ["browser.type", { ref: 1, text: "hi" }],
+  ])("after %s, waits for what it started", async (action, input) => {
+    const { source, host, taken } = fixture(current);
+    await handleAgentTool(source, action, input, host);
+    expect(taken).toHaveBeenCalledWith(undefined, [], false, "acted");
+  });
+
+  it("after browser.read, is of the page as it is", async () => {
+    const { source, host, taken } = fixture(current);
+    await handleAgentTool(source, "browser.read", {}, host);
+    expect(taken).toHaveBeenCalledWith(undefined, [], false, "now");
   });
 
   it("never fails the action: with no picture to be had it just has none", async () => {
@@ -113,6 +137,16 @@ describe("the picture that comes back on its own", () => {
     await expect(handleAgentTool(source, "browser.open", { url: "http://localhost:3000" }, host)).resolves.toEqual({
       opened: true,
       url: "http://localhost:3000",
+      tab: "new-tab",
     });
+  });
+});
+
+// Finding 9, on this side of the CLI (`control_cli.rs` validate_tool).
+describe("browser.type", () => {
+  it("clears a field with empty text", async () => {
+    const { source, host } = fixture(async () => []);
+    await handleAgentTool(source, "browser.type", { ref: 5, text: "" }, host);
+    expect(host.browser.act).toHaveBeenCalledWith(undefined, "type", { ref: 5, selector: undefined, text: "" });
   });
 });

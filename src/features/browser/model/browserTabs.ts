@@ -11,6 +11,10 @@ import { invoke } from "@tauri-apps/api/core";
 export const BROWSER_TAB_EVENT = "browser-tab-state";
 /** Sent by `browser_open` (links, the agent's `browser.open`): open a tab. */
 export const OPEN_BROWSER_TAB_EVENT = "browser-open-tab";
+/** What that event carries (`browser.rs` OpenTab). */
+export type OpenBrowserTab = { url: string; request: string | null };
+/** `browser.rs` OPEN_TAB_KNOWN_WAIT, which `control_cli.rs` counts against the reply's timeout. */
+export const OPEN_TAB_KNOWN_MS = 3000;
 
 export type DeviceView = "desktop" | "phone" | "ipad" | "ipad-landscape";
 export const DEVICE_VIEWS: readonly DeviceView[] = ["desktop", "phone", "ipad", "ipad-landscape"];
@@ -116,6 +120,44 @@ export function noteShownBrowserTab(id: string, open: boolean): void {
 /** The browser tab the owner showed last: the one an agent's browser.read drives (`useOrchestrationHost.ts`). */
 export function shownBrowserTab(): string | null {
   return shown;
+}
+
+const openings = new Map<string, (id: string | null) => void>();
+
+/** Called by `App.tsx` openBrowserTab: the opening `request` went to tab `id`. */
+export function noteOpenedBrowserTab(request: string, id: string): void {
+  openings.get(request)?.(id);
+}
+
+/**
+ * Opens `url` in a browser tab and answers which one, from the same place that
+ * made it (the owner, 2026-11-04: an agent must never get a picture of another
+ * page labelled as this one, and the tab shown last says nothing until the new
+ * one mounts). Null when it opened elsewhere (Linux's browser window) or that
+ * window did not say in `OPEN_TAB_KNOWN_MS`. Called by `useOrchestrationHost.ts`
+ * for the agent's `browser.open`.
+ */
+export async function openInBrowserTab(url: string): Promise<string | null> {
+  const request = crypto.randomUUID();
+  // Before asking: the event can arrive before `browser_open` answers.
+  const opened = new Promise<string | null>((resolve) => {
+    const answer = (id: string | null) => {
+      clearTimeout(timer);
+      openings.delete(request);
+      resolve(id);
+    };
+    const timer = setTimeout(() => answer(null), OPEN_TAB_KNOWN_MS);
+    openings.set(request, answer);
+  });
+  const stop = () => openings.get(request)?.(null);
+  try {
+    const toTab = await invoke<boolean>("browser_open", { url, request });
+    if (!toTab) stop();
+  } catch (reason) {
+    stop();
+    throw reason;
+  }
+  return opened;
 }
 
 export const browserTab = {

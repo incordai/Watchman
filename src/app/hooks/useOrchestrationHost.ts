@@ -62,7 +62,7 @@ import {
   type ShellState,
 } from "../../features/agent-app/model/agentTools";
 import type { BrowserRead, BrowserShot } from "../../features/agent-app/model/agentTools";
-import { shownBrowserTab } from "../../features/browser/model/browserTabs";
+import { openInBrowserTab, shownBrowserTab } from "../../features/browser/model/browserTabs";
 import {
   orchestrationCheckoutCwd,
   orchestrationProjectCwd,
@@ -742,7 +742,7 @@ export function useOrchestrationHost(input: OrchestrationHostInput) {
                 }),
               resolveCwd: (cwd, roots) =>
                 invoke<string>("agent_resolve_cwd", { cwd, roots }),
-              openBrowser: (url) => invoke<void>("browser_open", { url }),
+              openBrowser: openInBrowserTab,
               browser: {
                 read: (tab) =>
                   invoke<BrowserRead>("browser_agent_read", { id: tab ?? shownBrowserTab() ?? "" }),
@@ -754,11 +754,12 @@ export function useOrchestrationHost(input: OrchestrationHostInput) {
                     selector: target.selector ?? null,
                     text: target.text ?? null,
                   }),
-                snapshot: (tab, views, full) =>
+                snapshot: (tab, views, full, moment) =>
                   invoke<BrowserShot[]>("browser_agent_snapshot", {
                     id: tab ?? shownBrowserTab() ?? "",
                     views,
                     full,
+                    moment: moment ?? null,
                   }),
                 pick: (tab, target) =>
                   invoke<unknown>("browser_agent_pick", {

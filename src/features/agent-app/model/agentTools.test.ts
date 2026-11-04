@@ -45,7 +45,7 @@ function fixture(terminals: AgentTerminal[] = []) {
         throw new Error("cwd must be inside this session's project or worktree");
       return cwd;
     }),
-    openBrowser: vi.fn(async () => {}),
+    openBrowser: vi.fn(async (): Promise<string | null> => "new-tab"),
     browser: {
       read: vi.fn(async () => ({
         url: "http://localhost:5173/",

@@ -161,10 +161,16 @@ export function BrowserTabView({
   const act = (action: BrowserAction) => void browserTab.go(id, action).catch((reason) => setError(String(reason)));
 
   const choose = (next: DeviceView) => {
+    const before = view;
     setView(next);
     rememberDeviceView(next);
     setError(null);
-    if (opened) void browserTab.view(id, next).catch((reason) => setError(String(reason)));
+    if (!opened) return;
+    // The page stayed as it was (`tabs.rs` replace_page), and the bar says so.
+    void browserTab.view(id, next).catch((reason) => {
+      setView(before);
+      setError(String(reason));
+    });
   };
 
   const ipad = view === "ipad" || view === "ipad-landscape";
