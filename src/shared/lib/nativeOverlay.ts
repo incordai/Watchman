@@ -128,6 +128,21 @@ const isModal = (element: Element) =>
   element.matches('[aria-modal="true"], [role="dialog"], [role="alertdialog"]') &&
   !element.closest("[data-popover-side], [data-notice-stack]");
 
+/** Less of a panel than this over the page, either way, is a line or an edge, not something to read. */
+const LEAST_PANEL_PX = 12;
+
+/**
+ * Whether a panel found by a probe is really drawn over `box`, and not a line
+ * beside it: a split's 1px separator (`PaneTree.tsx` Sash), whose grab area its
+ * probe finds, or a neighbour that only touches the edge took a strip off the
+ * page for good. Too thin itself, or too little of it inside, does not count.
+ */
+function reachesInto(panel: Box, box: Box): boolean {
+  const across = Math.min(panel.right, box.right) - Math.max(panel.left, box.left);
+  const down = Math.min(panel.bottom, box.bottom) - Math.max(panel.top, box.top);
+  return across >= LEAST_PANEL_PX && down >= LEAST_PANEL_PX;
+}
+
 /**
  * How far in from each edge of `box` the native view must stay to show beside
  * what the app draws over it; null when it must hide: a modal is open, or too
@@ -137,7 +152,8 @@ const isModal = (element: Element) =>
 export function pageRoom(doc: Document, host: Element, box: Box): Box | null {
   const marked = coveringOverlays(doc, host, box);
   if (marked.some(isModal)) return null;
-  const panels = new Set<Element>([...marked, ...drawnPanels(doc, host, box)]);
+  const drawn = [...drawnPanels(doc, host, box)].filter((panel) => reachesInto(panel.getBoundingClientRect(), box));
+  const panels = new Set<Element>([...marked, ...drawn]);
   const room = roomBeside(box, [...panels].map((panel) => panel.getBoundingClientRect()));
   if (!room) return null;
   return {
@@ -168,9 +184,14 @@ export function usePageRoom(ref: RefObject<Element | null>, enabled = true): Box
       return;
     }
     let frame = 0;
+    let waiting = false;
+    // One look per frame, and a look already waiting stays: something writing a
+    // style every frame must not keep pushing it back, or the page never moves.
     const check = () => {
-      cancelAnimationFrame(frame);
+      if (waiting) return;
+      waiting = true;
       frame = requestAnimationFrame(() => {
+        waiting = false;
         const next = pageRoom(document, host, host.getBoundingClientRect());
         setInsets((current) => (sameInsets(current, next) ? current : next));
       });
