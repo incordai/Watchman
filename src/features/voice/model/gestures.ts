@@ -195,6 +195,38 @@ export type Side = "left" | "right" | "center";
 export const WALK_OFF_CLIP = "walk_in_from_left";
 /** How long the walk takes, ms: measured, the bundled walk moves for 4 s; a moment more for its cross-fade. */
 export const WALK_OFF_MS = 4200;
+/**
+ * Not a clip: said when it is woken before the walk is over (ui/VoiceMode.tsx),
+ * so it drops where it had got to and walks in afresh (avatar/VrmAvatar.tsx `Stage.say`).
+ */
+export const WALK_BACK_CLIP = "\u0000walk_back";
+
+/**
+ * What the character is told to do, one commit at a time. A moment announced
+ * right after another in one tick (joy, then the bow) would otherwise be
+ * batched by React into one `said`, and only the last would play. `show` sets
+ * the state; `shown` is called with the id once it is committed, and the next
+ * goes then. Used by ui/VoiceMode.tsx.
+ */
+export function createSaidLine(show: (said: Said) => void) {
+  const waiting: Said[] = [];
+  let showing: number | null = null;
+  let lastId = 0;
+  const pump = () => {
+    const next = waiting.shift();
+    showing = next ? next.id : null;
+    if (next) show(next);
+  };
+  return {
+    push(text: string, clip?: string | null) {
+      waiting.push({ id: ++lastId, text, clip });
+      if (showing === null) pump();
+    },
+    shown(id: number | undefined) {
+      if (id !== undefined && id === showing) pump();
+    },
+  };
+}
 
 /**
  * The clip (a path) to play for `clips`' names, from the owner's `byName`:

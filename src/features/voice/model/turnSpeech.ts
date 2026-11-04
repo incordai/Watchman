@@ -138,14 +138,39 @@ export function observeTurnEvent(sessionId: string, event: HarnessEvent) {
   }
 }
 
-/** A new turn: nothing of the last one carries over (useSubmitSession.ts, after the composer stopped speech). */
-export function beginTurnSpeech(sessionId: string) {
+/** When one turn began; `sayWorkDone` tells that turn from a newer one by it. */
+export type TurnClock = { at: number };
+
+/**
+ * A new turn: nothing of the last one carries over (useSubmitSession.ts, after
+ * the composer stopped speech, which a queued follow-up doesn't go through). Its
+ * closing line gives way too, waiting or being said: "the work is done" is no
+ * longer true, and its end would send the character away from this turn.
+ */
+export function beginTurnSpeech(sessionId: string): TurnClock {
+  if (closing?.sessionId === sessionId) {
+    closing = null;
+    stopSpeaking();
+  }
   streams.delete(sessionId);
-  turnStarted.set(sessionId, Date.now());
+  const clock = { at: Date.now() };
+  turnStarted.set(sessionId, clock);
+  return clock;
 }
 
 /** When each session's turn began, to tell real work from a quick answer. */
-const turnStarted = new Map<string, number>();
+const turnStarted = new Map<string, TurnClock>();
+/** The closing line waiting or being said: a new turn of its session calls it off. */
+let closing: { sessionId: string } | null = null;
+/**
+ * Whether "wake up" would be heard: the microphone is open and no goodbye is
+ * closing it. Set by VoiceButton.tsx. The closing line says to use that command,
+ * so without it there is none (the owner, 2026-11-04).
+ */
+let wakeCanBeHeard = true;
+export function setWakeCanBeHeard(heard: boolean) {
+  wakeCanBeHeard = heard;
+}
 
 /** A turn at least this long was real work; a quick answer gets no closing line. */
 export const WORK_DONE_MIN_MS = 90_000;
@@ -175,18 +200,26 @@ export function subscribeWorkDone(listener: () => void) {
  * The turn ended: says the closing line after the reply, when it is due.
  * Called by useSubmitSession.ts once the reply is on its way; `ok` is that the
  * turn built and its provider didn't fail. A stopped turn never gets here
- * with a start time (`cancelTurnSpeech`).
+ * with a start time (`cancelTurnSpeech`). `turn` is the turn that ended: its
+ * reply can take long enough to summarize that the next one has begun, and that
+ * one's start is not this one's to use up.
  */
-export function sayWorkDone(sessionId: string, ok: boolean, reply: string, now = Date.now()) {
+export function sayWorkDone(sessionId: string, ok: boolean, reply: string, now = Date.now(), turn?: TurnClock) {
   const started = turnStarted.get(sessionId);
+  if (turn && started !== turn) return;
   turnStarted.delete(sessionId);
   if (started === undefined || !isVoiceSession(sessionId)) return;
   if (!ok) announceWorkMoment("turn_failed");
-  if (!workDoneDue({ ok, turnMs: now - started, chat: chatMode, reply })) return;
-  announceWorkMoment(now - started >= VERY_LONG_WORK_MS ? "very_long_work_done" : "long_work_done");
+  const turnMs = now - started.at;
+  if (!wakeCanBeHeard || !workDoneDue({ ok, turnMs, chat: chatMode, reply })) return;
+  announceWorkMoment(turnMs >= VERY_LONG_WORK_MS ? "very_long_work_done" : "long_work_done");
   announceWorkMoment("signing_off");
   const interrupts = speechInterrupts();
+  const mine = { sessionId };
+  closing = mine;
   void speechQueue.say(SPEECH_RANK.progress, WORK_DONE_LINE).then(() => {
+    if (closing !== mine) return;
+    closing = null;
     if (speechInterrupts() !== interrupts) return;
     for (const listener of workDoneListeners) listener();
   });

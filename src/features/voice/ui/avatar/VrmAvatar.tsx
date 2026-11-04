@@ -4,7 +4,7 @@ import { VRMUtils, type VRM } from "@pixiv/three-vrm";
 import { clipRole, clipRotation, keepsPlaying, type Bounds, type ClipRole } from "../../model/avatar";
 import type { WorkState } from "../blob/WorkBlob";
 import { agentPhase } from "../../model/agentActivity";
-import { MOMENT_CLIPS, WALK_OFF_CLIP, type Said, type Side } from "../../model/gestures";
+import { MOMENT_CLIPS, WALK_BACK_CLIP, WALK_OFF_CLIP, type Said, type Side } from "../../model/gestures";
 import { createClipCache, findClips, loadCharacter, type ClipCache } from "./vrmLoad";
 import { createStageView, frame, PLACEHOLDER, restBounds, restPose, reveal, type StageView } from "./vrmView";
 import { newFace, stepBlink, stepMouth, type FaceState } from "./vrmFace";
@@ -94,8 +94,6 @@ type StageState = {
   mixer: THREE.AnimationMixer | null;
   pose: { role: ClipRole };
   bounds: Bounds;
-  /** The next clip started is the character walking off (`Stage.say`). */
-  walkOffNext: boolean;
   /** It is walking off: the frame loop moves its root with the clip's weight. */
   walk: { action: THREE.AnimationAction; travel: ClipTravel } | null;
 };
@@ -119,8 +117,13 @@ function startAction(action: THREE.AnimationAction, once: boolean) {
  * The clip player: one action at a time on the stage's mixer, cross-faded.
  * Called by `mountStage`; its play by the rotation and the gesture queue;
  * calls `clips.at`, `keepsPlaying`, `startAction`, `restPose`, `reveal`, `onClipStart`.
+ * Exported for voiceWalk.test.ts.
  */
-function createClipPlayer(state: StageState, clips: ClipCache, onClipStart: (path: string) => void) {
+export function createClipPlayer(
+  state: Pick<StageState, "disposed" | "vrm" | "mixer" | "pose" | "walk">,
+  clips: Pick<ClipCache, "at">,
+  onClipStart: (path: string) => void,
+) {
   let current: THREE.AnimationAction | null = null;
   /** `current` was started as a loop; false when it played once (a gesture). */
   let currentLoops = false;
@@ -130,6 +133,9 @@ function createClipPlayer(state: StageState, clips: ClipCache, onClipStart: (pat
 
   const stand = (model: VRM) => {
     current = null;
+    // Nothing plays now, so nothing else would put it back on its place.
+    state.walk = null;
+    model.scene.position.set(0, 0, 0);
     state.mixer?.stopAllAction();
     restPose(model);
     reveal(model, state.mixer);
@@ -139,9 +145,10 @@ function createClipPlayer(state: StageState, clips: ClipCache, onClipStart: (pat
   /**
    * Plays `path` on a loop, or whole and once (`once`, a gesture); true when
    * it started. A clip newly started makes its sound (`onClipStart`), unless
-   * `sound` is off (a reply's gesture).
+   * `sound` is off (a reply's gesture). `walkOff`: it is the character leaving,
+   * asked of this clip alone, so it can't fall to whatever plays next.
    */
-  const play = async (path: string, once = false, sound = true): Promise<boolean> => {
+  const play = async (path: string, once = false, sound = true, walkOff = false): Promise<boolean> => {
     wanted = path;
     const model = state.vrm;
     if (!model || !state.mixer) return false;
@@ -159,8 +166,7 @@ function createClipPlayer(state: StageState, clips: ClipCache, onClipStart: (pat
     startAction(next, once);
     // Walking off starts where it stands and where the clip sets off, past its
     // standing still; any other clip puts it back on its place.
-    const travel = state.walkOffNext ? clipTravel(got.clip) : null;
-    state.walkOffNext = false;
+    const travel = walkOff ? clipTravel(got.clip) : null;
     state.walk = travel ? { action: next, travel } : null;
     if (travel) next.time = travel.startsAt;
     else model.scene.position.set(0, 0, 0);
@@ -183,6 +189,14 @@ function createClipPlayer(state: StageState, clips: ClipCache, onClipStart: (pat
     /** Forgets the action (the stage is going). */
     forget: () => {
       current = null;
+    },
+    /**
+     * Woken mid-walk: where it had walked to and the clip it was on are dropped,
+     * with no cross-fade from them, for the walk in that follows (`Stage.say`).
+     */
+    restart: () => {
+      wanted = "";
+      if (state.vrm) stand(state.vrm);
     },
     /** The pose changed: the next loop started makes its sound. */
     soundDue: () => {
@@ -295,6 +309,15 @@ async function loadClips({ state, clips, pools, gestures, applyPose }: StagePart
 }
 
 /**
+ * It walks in onto its place, then says hello.
+ * Called by `loadStage`, and `Stage.say` when it is woken mid-walk.
+ */
+function walkIn(gestures: GestureQueue, side: Side | undefined) {
+  gestures.gesture(MOMENT_CLIPS.arrive, side ?? "center");
+  gestures.gesture(MOMENT_CLIPS.greet);
+}
+
+/**
  * Loads the character, finds its clips, walks it in and says hello, then
  * loads the clips. A failure is reported (`onError`) unless the stage is gone.
  * Called by `mountStage`; calls `loadCharacter`, `placeModel`, `findClips`,
@@ -312,9 +335,8 @@ async function loadStage(parts: StageParts, character: string) {
     const paths = await findClips(live.current.folders, live.current.files, live.current.bundledClips);
     if (state.disposed) return;
     gestures.learn(paths);
-    // Voice mode opens: it walks in onto its place, then says hello.
-    gestures.gesture(MOMENT_CLIPS.arrive, live.current.side ?? "center");
-    gestures.gesture(MOMENT_CLIPS.greet);
+    // Voice mode opens.
+    walkIn(gestures, live.current.side);
     await loadClips(parts, model, paths);
   } catch (error) {
     if (!state.disposed) live.current.onError?.(error instanceof Error ? error.message : String(error));
@@ -372,7 +394,6 @@ function mountStage(
     mixer: null,
     pose: initial,
     bounds: PLACEHOLDER,
-    walkOffNext: false,
     walk: null,
   };
   const pools = newClipPools();
@@ -414,8 +435,14 @@ function mountStage(
     say: (text, clip) => {
       idle.activity();
       if (clip === WALK_OFF_CLIP) {
-        state.walkOffNext = true;
-        if (!gestures.now(clip)) state.walkOffNext = false;
+        gestures.walkOff(clip);
+        return;
+      }
+      if (clip === WALK_BACK_CLIP) {
+        if (!gestures.comeBack()) return;
+        player.restart();
+        walkIn(gestures, live.current.side);
+        if (!gestures.busy()) applyPose();
         return;
       }
       gestures.say(text, clip);
