@@ -5,25 +5,20 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 /*
  * The project's terminal panel (useTerminalDock.ts), driven as the owner
- * would: closing its last terminal hides the panel and keeps that terminal's
- * shell; with a program running, it is stopped first if the owner agrees.
- * The terminal process and the dialog are stand-ins.
+ * would: closing its last terminal closes it and the panel; with a program
+ * running, only when the owner agrees. The terminal process and the dialog are
+ * stand-ins.
  */
 
 const pty = vi.hoisted(() => ({
   foreground: null as string | null,
   gone: false,
-  writes: [] as { id: string; data: string }[],
 }));
 const answer = vi.hoisted(() => ({ stop: true, asked: 0 }));
 vi.mock("../../platform/tauri/pty", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../platform/tauri/pty")>()),
   getPtyStatus: () =>
     pty.gone ? Promise.reject(new Error("no such terminal")) : Promise.resolve({ foreground: pty.foreground }),
-  writePty: (id: string, data: string) => {
-    pty.writes.push({ id, data });
-    return Promise.resolve();
-  },
 }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({
   ask: () => {
@@ -46,7 +41,6 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   pty.foreground = null;
   pty.gone = false;
-  pty.writes.length = 0;
   answer.stop = true;
   answer.asked = 0;
   host = document.createElement("div");
@@ -106,32 +100,29 @@ async function mount(docks: Dock[]) {
   };
 }
 
-it("hides the panel and keeps the shell when its last terminal is closed", async () => {
+// The owner, 2026-11-04: the X kept the terminal open "no matter what".
+it("really closes its last terminal, and the panel goes with it", async () => {
   const shell = newTerminalFile(PROJECT);
   const panel = await mount([createProjectTerminal(PROJECT, shell, "right")]);
   await panel.close(shell.id);
-  expect(panel.docks()).toHaveLength(1);
-  expect(panel.docks()[0]).toMatchObject({ open: false, side: "right" });
-  expect(panel.docks()[0]!.pane.files.map((file) => file.id)).toEqual([shell.id]);
+  expect(panel.docks()).toEqual([]);
   expect(panel.focused.current).toBe(false);
   expect(answer.asked).toBe(0);
-  expect(pty.writes).toEqual([]);
 });
 
-it("stops a running program before hiding, only when the owner agrees", async () => {
+it("asks first with a program running, and leaves it open when told no", async () => {
   const shell = newTerminalFile(PROJECT, "dev");
   pty.foreground = "vite";
   answer.stop = false;
   const panel = await mount([createProjectTerminal(PROJECT, shell, "right")]);
   await panel.close(shell.id);
-  expect(panel.docks()[0]!.open).toBe(true);
-  expect(pty.writes).toEqual([]);
+  expect(answer.asked).toBe(1);
+  expect(panel.docks()).toHaveLength(1);
+  expect(panel.focused.current).toBe(true);
 
   answer.stop = true;
   await panel.close(shell.id);
-  expect(pty.writes).toEqual([{ id: shell.id, data: "\u0003" }]);
-  expect(panel.docks()[0]).toMatchObject({ open: false });
-  expect(panel.docks()[0]!.pane.files).toHaveLength(1);
+  expect(panel.docks()).toEqual([]);
 });
 
 it("still closes a terminal when others are left, and a last one whose shell is gone", async () => {

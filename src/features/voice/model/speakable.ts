@@ -5,7 +5,7 @@
  */
 
 /** A path to a file with an extension: spoken, only its file name matters. */
-const FILE_PATH = /(?:[A-Za-z]:)?(?:[\w.@-]+[\\/])+([\w@-]+\.[A-Za-z0-9]{1,8})\b/g;
+const FILE_PATH = /(?:[A-Za-z]:)?[\\/]?(?:[\w.@-]+[\\/])+([\w@-]+\.[A-Za-z0-9]{1,8})\b/g;
 
 export interface SpeakableOptions {
   /**
@@ -37,6 +37,27 @@ export function speakableText(markdown: string, options: SpeakableOptions = {}):
     .filter(Boolean)
     .map((line) => (/[.!?:;,]$/.test(line) ? line : `${line}.`))
     .join(" ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * What a voice can say of `text`, the last step before any speech (speech.ts
+ * `speak`): a computer's voice says every mark it sees (the owner, 2026-11-04:
+ * notifications read out "dash", "slash", the whole command). A command's flags
+ * and a path's folders go, and a dash or marks become a pause or a space. Words
+ * and numbers stay, `3.5` and `app.ts` too.
+ */
+export function sayableText(text: string): string {
+  return text
+    .replace(FILE_PATH, "$1")
+    .replace(/(^|\s)--?[A-Za-z][\w-]*(=\S*)?(?=\s|$)/g, "$1") // a command's flags
+    .replace(/\s*[—–]\s*|\s+-+\s+/g, ", ") // a dash between words is a pause
+    .replace(/([A-Za-z0-9])[-_/\\]+(?=[A-Za-z0-9])/g, "$1 ") // kebab-case, snake_case, either/or
+    .replace(/[`*_#|<>=~^{}[\]()"\\/]+/g, " ") // marks nobody says
+    .replace(/(^|\s)-+(?=\s|$)/g, "$1") // a dash left alone
+    .replace(/\s+([,.!?:;])/g, "$1")
+    .replace(/([,:;])(?:\s*[,:;])+/g, "$1")
     .replace(/\s+/g, " ")
     .trim();
 }

@@ -86,17 +86,28 @@ it("does not deliver an input event observed during a mute after expiry", async 
   }
 });
 
-it("plays the input cue only when the question banner is not sent", async () => {
+// The owner, 2026-11-04: approvals made no sound. A banner's own sound is the OS's to
+// play, so a waiting agent always makes Watchman's, and the banner stays silent.
+it("plays the input cue with or without a banner, and a muted project stays silent", async () => {
   const session = newSession("claude", "/work");
   const event = { kind: "question" as const, requestId: 1 };
   await announceSessionInput(session, event, false);
-  expect(play).not.toHaveBeenCalled();
+  expect(play.mock.calls).toEqual([["arrival"]]);
+  const banner = invoke.mock.calls.find(([command]) => command === "show_notification");
+  expect(banner?.[1]).toMatchObject({ sound: false });
 
   invoke.mockRejectedValue(new Error("No native bridge"));
   await announceSessionInput(session, event, false);
-  expect(play.mock.calls).toEqual([["arrival"]]);
+  expect(play).toHaveBeenCalledTimes(2);
 
   updateNotificationPreferences(["local:/work"], { mutedUntil: null });
   await announceSessionInput(session, event, false);
-  expect(play).toHaveBeenCalledTimes(1);
+  expect(play).toHaveBeenCalledTimes(2);
+});
+
+it("leaves a finished turn's banner its own sound, with no cue over it", async () => {
+  await announceSessionFinished(newSession("claude", "/work"), false);
+  const banner = invoke.mock.calls.find(([command]) => command === "show_notification");
+  expect(banner?.[1]).toMatchObject({ sound: true });
+  expect(play).not.toHaveBeenCalled();
 });

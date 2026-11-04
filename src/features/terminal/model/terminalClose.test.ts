@@ -1,19 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { newTerminalFile } from "../../workspace/model/layout";
-import {
-  confirmCloseTerminal,
-  confirmCloseTerminals,
-  lastTerminalCloseAction,
-  stopForegroundProgram,
-} from "./terminalClose";
+import { confirmCloseTerminal, confirmCloseTerminals } from "./terminalClose";
 
 const getPtyStatus = vi.fn();
-const writePty = vi.fn();
 const ask = vi.fn();
 
 vi.mock("../../../platform/tauri/pty", () => ({
   getPtyStatus: (...args: unknown[]) => getPtyStatus(...args),
-  writePty: (...args: unknown[]) => writePty(...args),
 }));
 
 vi.mock("@tauri-apps/plugin-dialog", () => ({
@@ -71,41 +64,15 @@ describe("confirmCloseTerminals", () => {
   });
 });
 
-describe("closing the terminal panel's last terminal", () => {
+describe("a terminal whose shell is already gone", () => {
   afterEach(() => {
     getPtyStatus.mockReset();
-    writePty.mockReset();
     ask.mockReset();
   });
 
-  it("hides the panel and keeps the shell when nothing is running", async () => {
-    getPtyStatus.mockResolvedValue({ foreground: null });
-    await expect(lastTerminalCloseAction(newTerminalFile("/repo"))).resolves.toBe("hide");
-    expect(ask).not.toHaveBeenCalled();
-  });
-
-  it("asks before stopping a running program, and does nothing when told no", async () => {
-    const file = newTerminalFile("/repo", "dev");
-    getPtyStatus.mockResolvedValue({ foreground: "vite" });
-    ask.mockResolvedValue(true);
-    await expect(lastTerminalCloseAction(file)).resolves.toBe("stop");
-    expect(ask).toHaveBeenCalledWith(
-      '"vite" is still running in dev. Stop it and hide the terminal panel?',
-      { title: "Watchman", kind: "warning", okLabel: "Stop", cancelLabel: "Cancel" },
-    );
-    ask.mockResolvedValue(false);
-    await expect(lastTerminalCloseAction(file)).resolves.toBe("cancel");
-  });
-
-  it("closes a terminal whose shell is already gone", async () => {
+  it("closes without asking", async () => {
     getPtyStatus.mockRejectedValue(new Error("no such terminal"));
-    await expect(lastTerminalCloseAction(newTerminalFile("/repo"))).resolves.toBe("close");
-  });
-
-  it("stops the program with the terminal's own interrupt", async () => {
-    const file = newTerminalFile("/repo");
-    writePty.mockResolvedValue(undefined);
-    await stopForegroundProgram(file);
-    expect(writePty).toHaveBeenCalledWith(file.id, "\u0003");
+    await expect(confirmCloseTerminal(newTerminalFile("/repo"))).resolves.toBe(true);
+    expect(ask).not.toHaveBeenCalled();
   });
 });

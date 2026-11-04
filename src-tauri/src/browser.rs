@@ -99,6 +99,7 @@ macro_rules! hardened {
 // Their commands are registered by path in `lib.rs` (`browser::tabs::…`):
 // a re-export would leave tauri's generated command items behind.
 pub mod agent;
+pub mod snapshot;
 pub mod tabs;
 use tabs::DeviceView;
 
@@ -490,7 +491,11 @@ fn bring_forward(window: &WebviewWindow) -> Result<(), String> {
 #[tauri::command]
 pub async fn browser_open(
     app: AppHandle,
-    caller: WebviewWindow,
+    // A `Window`, and the target found with `app_window`: a window that
+    // already holds a browser tab is not a `WebviewWindow`, so this command
+    // failed there, and `get_webview_window` missed it and the link opened in
+    // the separate browser window instead of a tab (localtest89).
+    caller: tauri::Window,
     url: String,
 ) -> Result<(), String> {
     let url = normalize_url(&url)?;
@@ -500,11 +505,13 @@ pub async fn browser_open(
         } else {
             "main".to_string()
         };
-        if let Some(window) = app.get_webview_window(&label) {
+        if let Some(window) = crate::window::app_window(&app, &label) {
             window
                 .emit_to(label.as_str(), OPEN_TAB_EVENT, url.as_str())
                 .map_err(|e| e.to_string())?;
-            return bring_forward(&window);
+            let _ = window.unminimize();
+            window.show().map_err(|e| e.to_string())?;
+            return window.set_focus().map_err(|e| e.to_string());
         }
     }
     let view = WINDOW_VIEW.lock().unwrap_or_else(|e| e.into_inner()).0;
@@ -550,7 +557,7 @@ fn open_window(app: &AppHandle, caller: &str, url: Url, view: DeviceView) -> Res
         .build()
         .map_err(|e| format!("could not open the browser: {e}"))?;
     // window-state has put it back where it was last; that screen may be gone.
-    crate::screen_fit::keep_on_screen(&window, MIN_WINDOW);
+    crate::screen_fit::keep_on_screen(&window.as_ref().window(), MIN_WINDOW);
     WINDOW_VIEW.lock().unwrap_or_else(|e| e.into_inner()).0 = DeviceView::Desktop;
     if view != DeviceView::Desktop {
         size_window(&window, view);

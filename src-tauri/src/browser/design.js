@@ -355,6 +355,12 @@
       read: function () {
         return stringify(readPage());
       },
+      // browser.pick: what the element picker gives for a pick, for an element
+      // the agent names. Nothing is sent or highlighted; the owner's pick stays.
+      inspect: function (ref, selector) {
+        var el = findTarget(ref, selector);
+        return el && el.isConnected ? stringify(capture(el)) : null;
+      },
       click: function (ref, selector) {
         return act(ref, selector, null);
       },

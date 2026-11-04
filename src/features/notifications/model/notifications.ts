@@ -306,7 +306,10 @@ async function announceSession(
     sessionVisible,
     subject,
   );
-  if (sent) return log("banner_sent_cue_skipped");
+  // An agent waiting on the owner always makes Watchman's own sound, banner or
+  // not (the owner, 2026-11-04: approvals made no sound): a banner's sound is the
+  // OS's to play, and do-not-disturb or a muted app silences it.
+  if (sent && finished) return;
   const played = playCue(finished ? "turnFinished" : "inputRequested", subject);
   log(played ? "cue_played" : "cue_refused");
   // On the floating bar the window's webview is hidden: whether its audio may run.
@@ -384,8 +387,9 @@ export const INCORD_NOTIFICATION_PREFIX = "incord-";
 /**
  * Announces something the Incord engine needs the owner for — a decision card
  * or the proxy's reply (`ui/IncordCardToasts.tsx`) — once per `id`: an OS
- * banner while Watchman is in the background, otherwise the in-app cue, since
- * the card is already on screen. A project the owner muted stays silent.
+ * banner too while Watchman is in the background, and always the in-app cue,
+ * since a banner's own sound is the OS's to play or not. A project the owner
+ * muted stays silent.
  */
 const announcedIncord = new Set<string>();
 
@@ -412,11 +416,10 @@ export async function announceIncord(
         title: text.title,
         subtitle: text.subtitle,
         body: clip(text.body),
-        sound: loadSoundsEnabled(),
+        sound: false,
       });
-      return;
     } catch {
-      // No banner reached the screen: the cue stands in.
+      // No banner reached the screen; the cue below still says so.
     }
   }
   playCue("decisionWaiting");
@@ -444,7 +447,8 @@ async function notifyProjectSession(
       title,
       subtitle,
       body,
-      sound: loadSoundsEnabled(),
+      // A waiting agent's sound is Watchman's own (`announceSession`), so it isn't heard twice.
+      sound: event === "finished" && loadSoundsEnabled(),
     });
     return true;
   } catch {

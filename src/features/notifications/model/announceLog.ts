@@ -20,8 +20,6 @@ export type AnnounceOutcome =
   | "inbox_ask"
   /** Its folder is not a known project, so neither sound nor speech. */
   | "project_unknown"
-  /** An OS banner was sent, so the in-app cue was skipped. */
-  | "banner_sent_cue_skipped"
   /** The in-app cue was played. */
   | "cue_played"
   /** The cue was refused: sounds off, the project's rule, or raised before sounds were turned on. */

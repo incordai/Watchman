@@ -26,6 +26,11 @@ const ACTION_LABELS: Record<string, string> = {
   "terminal.list": "List terminals",
   "terminal.run_admin": "Run as administrator",
   "browser.open": "Open in the browser",
+  "browser.read": "Read the browser page",
+  "browser.click": "Click in the browser",
+  "browser.type": "Type in the browser",
+  "browser.snapshot": "Take a picture of the browser page",
+  "browser.pick": "Inspect an element in the browser",
 };
 
 /** Conservatively parse one shell invocation; compound commands use the shell row. */

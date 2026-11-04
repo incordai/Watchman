@@ -54,6 +54,8 @@ function fixture(terminals: AgentTerminal[] = []) {
         elements: [{ ref: 1, tag: "button", name: "Save" }],
       })),
       act: vi.fn(async () => "ok"),
+      snapshot: vi.fn(async () => []),
+      pick: vi.fn(async () => ({ element: { tag: "button" } })),
     },
     digest: vi.fn(async () => "d".repeat(64)),
     askOwner: vi.fn(async () => true),
@@ -81,9 +83,11 @@ const POSIX_PREFIX = "\x03";
 const POSIX_LINE = (line: string) => `\x05\x15${line}\r`;
 
 describe("agent tools", () => {
-  it("names the same ten actions as the CLI", () => {
+  it("names the same twelve actions as the CLI", () => {
     expect([...AGENT_TOOL_ACTIONS].sort()).toEqual(
       [
+        "browser.snapshot",
+        "browser.pick",
         "browser.open",
         "browser.read",
         "browser.click",

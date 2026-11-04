@@ -41,7 +41,7 @@ export async function spokenReply(
 }
 
 /** A notification is heard by its main line only, at most this many words; the rest is on screen. */
-export const NOTIFICATION_WORD_LIMIT = 16;
+export const NOTIFICATION_WORD_LIMIT = 12;
 
 /** The first sentence of `text`, spoken-clean with paths whole, cut to `NOTIFICATION_WORD_LIMIT` words, without its full stop. */
 function mainLine(text: string): string {

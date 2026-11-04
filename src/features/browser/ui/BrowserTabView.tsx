@@ -11,7 +11,7 @@ import {
   Smartphone,
   Tablet,
 } from "../../../shared/ui/icons";
-import { useCoveredByOverlay } from "../../../shared/lib/nativeOverlay";
+import { usePageRoom } from "../../../shared/lib/nativeOverlay";
 import type { TerminalMetaPatch } from "../../terminal/model/terminalTab";
 import {
   BROWSER_PICKER_EVENT,
@@ -61,8 +61,9 @@ export function BrowserTabView({
   const [error, setError] = useState<string | null>(null);
   const [scale, setScale] = useState(1);
   const [picker, setPicker] = useState<PickerState>({ minimised: false, picking: false });
-  const covered = useCoveredByOverlay(box, visible && opened);
-  const shown = visible && !covered;
+  // The page keeps clear of what the app draws over it, hiding only when it can't.
+  const insets = usePageRoom(box, visible && opened);
+  const shown = visible && insets !== null;
   const meta = useRef(onMetaChange);
   meta.current = onMetaChange;
 
@@ -75,8 +76,18 @@ export function BrowserTabView({
 
   const area = useCallback(() => {
     const rect = box.current?.getBoundingClientRect();
-    return rect ? toLogical(rect, scale) : { x: 0, y: 0, width: 0, height: 0 };
-  }, [scale]);
+    if (!rect) return { x: 0, y: 0, width: 0, height: 0 };
+    const inset = insets ?? { left: 0, top: 0, right: 0, bottom: 0 };
+    return toLogical(
+      {
+        left: rect.left + inset.left,
+        top: rect.top + inset.top,
+        width: rect.width - inset.left - inset.right,
+        height: rect.height - inset.top - inset.bottom,
+      },
+      scale,
+    );
+  }, [scale, insets]);
 
   const go = useCallback(
     (target: string) => {
@@ -152,6 +163,7 @@ export function BrowserTabView({
   const choose = (next: DeviceView) => {
     setView(next);
     rememberDeviceView(next);
+    setError(null);
     if (opened) void browserTab.view(id, next).catch((reason) => setError(String(reason)));
   };
 

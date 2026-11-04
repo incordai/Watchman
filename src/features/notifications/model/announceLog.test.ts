@@ -114,12 +114,14 @@ describe("an approval's announcement, in the app log", () => {
     expect(outcomes()).toEqual(["spoke", "cue_played"]);
   });
 
-  it("names an OS banner that stood in for the cue", async () => {
+  // The owner, 2026-11-04: approvals made no sound. A banner's sound is the OS's to
+  // play, and the cue that was skipped for it was the only one Watchman controls.
+  it("plays the cue for a waiting agent even when a banner went out", async () => {
     await probeNotificationPermission();
     saveNotificationsEnabled(true);
     setWindowFocused(false);
     await announceSessionInput(session(), approval, false);
-    expect(outcomes()).toEqual(["speech_off", "banner_sent_cue_skipped"]);
+    expect(outcomes()).toEqual(["speech_off", "cue_played"]);
   });
 
   it("on the floating bar, says whether the hidden window's audio could run", async () => {

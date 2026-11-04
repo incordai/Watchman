@@ -11,9 +11,7 @@
 //! Only a page Watchman opened is driven: tab `id`'s (`tabs::page`), or on
 //! Linux the browser window. With none open the answer says so plainly.
 //!
-//! A screenshot is not offered: tauri has no capture of a webview, and each
-//! OS's own (WebView2 CapturePreview, WKWebView takeSnapshot, WebKitGTK
-//! get_snapshot) would need its own platform code.
+//! Pictures of the page, in each device view, are `super::snapshot`'s.
 
 use std::sync::mpsc;
 use std::time::Duration;
@@ -21,7 +19,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 
-use super::{clip, tabs};
+use super::{clip, read_pick, tabs, DesignCapture};
 
 /// How long a page has to answer.
 const ANSWER: Duration = Duration::from_secs(3);
@@ -94,6 +92,7 @@ pub fn command_script(
     let selector = literal(selector.map_or(serde_json::Value::Null, |s| s.into()));
     let call = match action {
         "read" => "d.read()".to_string(),
+        "inspect" => format!("d.inspect({number},{selector})"),
         "click" => format!("d.click({number},{selector})"),
         "type" => format!("d.type({number},{selector},{})", literal(text?.into())),
         _ => return None,
@@ -132,6 +131,26 @@ pub async fn browser_agent_read(app: AppHandle, id: String) -> Result<PageRead, 
         .await
         .map_err(|e| e.to_string())??;
     read_page(&json).ok_or_else(|| "The page did not answer; it may still be loading.".to_string())
+}
+
+/// `browser.pick`: what the owner's element picker gives for a pick, for one
+/// element by its number from the last read or a CSS selector. Bounded as a real
+/// pick is (`super::read_pick`), and only ever page data.
+#[tauri::command]
+pub async fn browser_agent_pick(
+    app: AppHandle,
+    id: String,
+    number: Option<u32>,
+    selector: Option<String>,
+) -> Result<DesignCapture, String> {
+    if number.is_none() && selector.as_deref().is_none_or(str::is_empty) {
+        return Err("Give the element's ref (from browser.read) or a selector.".into());
+    }
+    let script = command_script("inspect", number, selector.as_deref(), None).ok_or("Not a browser action.")?;
+    let json = tauri::async_runtime::spawn_blocking(move || ask(&app, &id, &script))
+        .await
+        .map_err(|e| e.to_string())??;
+    read_pick(&json).ok_or_else(|| "No such element; read the page again.".to_string())
 }
 
 /// `browser.click` and `browser.type`: one control, by its number from the

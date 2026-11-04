@@ -10,7 +10,8 @@
  * (VoiceMode.tsx).
  */
 
-import { sentences } from "./speakable";
+import { appLog } from "../../../shared/appLog";
+import { sayableText, sentences } from "./speakable";
 import { synthesize } from "./engineSpeech";
 import type { VoiceSource } from "./voicePreferences";
 
@@ -79,15 +80,22 @@ export type SpeakOptions = {
   source?: VoiceSource;
   /** The engine voice; "" for its default. */
   engineVoice?: string;
+  /**
+   * When the engine's voice fails: false says nothing more rather than change
+   * voice (notifications, whose cue has already played: the owner, 2026-11-04,
+   * heard them read in the computer's voice). A reply carries on in the computer's.
+   */
+  systemFallback?: boolean;
 };
 
 /**
  * Speaks `text`, replacing anything already being said. Resolves when it has
  * been said or was stopped; never rejects.
  */
-export function speak(text: string, options: SpeakOptions = {}): Promise<void> {
+export function speak(words: string, options: SpeakOptions = {}): Promise<void> {
   cut();
   const mine = ++run;
+  const text = sayableText(words);
   sayingNow = text;
   if (options.source === "engine" && typeof AudioContext !== "undefined") {
     const parts = sentences(text);
@@ -129,9 +137,21 @@ function speakWithSystem(chunks: string[], mine: number, options: SpeakOptions):
 }
 
 /**
+ * The engine's voice failed with `rest` still to say: logged, since a change of
+ * voice was otherwise unexplained, then the system's voice says it, or nothing
+ * does when `systemFallback` is off.
+ */
+function afterEngineFailed(rest: string[], mine: number, options: SpeakOptions, error: unknown): Promise<void> {
+  const fallBack = options.systemFallback !== false;
+  appLog("speech.engine_failed", `fallback=${fallBack} left=${rest.length} error=${String(error).slice(0, 160)}`);
+  if (fallBack) return speakWithSystem(speechChunks(rest.join(" ")), mine, options);
+  setSpeaking(false);
+  return Promise.resolve();
+}
+
+/**
  * The engine's voice, one sentence at a time: sentence n+1 is being made while
- * sentence n plays. A sentence the engine cannot make hands it and the rest to
- * the system's voice, so a reply is never cut short by the engine.
+ * sentence n plays. A sentence the engine cannot make goes to `afterEngineFailed`.
  */
 async function speakWithEngine(parts: string[], mine: number, options: SpeakOptions): Promise<void> {
   const abort = new AbortController();
@@ -143,10 +163,9 @@ async function speakWithEngine(parts: string[], mine: number, options: SpeakOpti
     let wav: ArrayBuffer;
     try {
       wav = await next;
-    } catch {
+    } catch (error) {
       if (run !== mine) return;
-      // The engine has no voice or failed: the rest in the system's voice.
-      return speakWithSystem(speechChunks(parts.slice(i).join(" ")), mine, options);
+      return afterEngineFailed(parts.slice(i), mine, options, error);
     }
     if (run !== mine) return;
     if (i + 1 < parts.length) {
@@ -155,9 +174,9 @@ async function speakWithEngine(parts: string[], mine: number, options: SpeakOpti
     }
     try {
       await play(wav, mine);
-    } catch {
+    } catch (error) {
       if (run !== mine) return;
-      return speakWithSystem(speechChunks(parts.slice(i).join(" ")), mine, options);
+      return afterEngineFailed(parts.slice(i), mine, options, error);
     }
     if (run !== mine) return;
   }

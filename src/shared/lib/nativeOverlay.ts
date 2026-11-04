@@ -4,16 +4,26 @@ import { useEffect, useState, type RefObject } from "react";
  * Whether one of Watchman's own overlays covers a native view, which the app's
  * HTML can never draw over: a child webview sits above the whole app
  * (Watchman Browser's page, `features/browser/ui/BrowserTabView.tsx`, the one
- * user today). The native view is hidden while this is true and shown again
- * after.
+ * user today). The native view moves aside for it (`pageRoom`), and hides only
+ * for a modal or when too little of it would be left.
  *
  * One query finds every open overlay, by what each kind already carries:
  * `Modal.tsx` (`role="dialog"`, `aria-modal`), `Popover.tsx` frames
  * (`data-popover-side`), `ExplorerMenu.tsx` and other menus (`role="menu"`),
- * listboxes, toasts (`ErrorToasts.tsx` `role="alert"`/`"status"` with
- * `data-notice-tone`) and tooltips (`role="tooltip"`). An overlay counts only
- * where it overlaps the view's box, and nothing inside the view's own host
- * (its bar's status text, say) counts.
+ * listboxes and toasts (`ErrorToasts.tsx` `role="alert"`/`"status"` with
+ * `data-notice-tone`). An overlay counts only where it overlaps the view's
+ * box, and nothing inside the view's own host (its bar's status text, say)
+ * counts.
+ *
+ * NOT TOOLTIPS (the owner, 2026-11-03, localtest89: "when I hover on another
+ * tab the browser tab goes away"): `GlobalTooltip`'s hint under a hovered tab
+ * reached into the page's box and hid the whole page for a hover. A tooltip
+ * is left drawn behind the page instead.
+ *
+ * AND ANYTHING ELSE DRAWN OVER IT ([`drawnPanels`]): the chat panel and popups
+ * that carry none of these marks went behind the page ("chat and popups go
+ * behind the browser tab"), so the box is also probed point by point for
+ * whatever the app draws on top of it.
  */
 export const OVERLAY_SELECTOR = [
   '[role="dialog"]',
@@ -21,10 +31,47 @@ export const OVERLAY_SELECTOR = [
   '[aria-modal="true"]',
   '[role="menu"]',
   '[role="listbox"]',
-  '[role="tooltip"]',
   "[data-popover-side]",
   "[data-notice-tone]",
 ].join(",");
+
+/** What never hides the page, wherever it is drawn. */
+const NEVER_COVERS = '[role="tooltip"]';
+
+/** Points across `box`, a 5 by 5 grid inset from its edges. */
+export function probePoints(box: Box): [number, number][] {
+  const points: [number, number][] = [];
+  const width = box.right - box.left;
+  const height = box.bottom - box.top;
+  if (width <= 4 || height <= 4) return points;
+  for (let i = 0; i < 5; i++) {
+    for (let j = 0; j < 5; j++) {
+      points.push([box.left + 2 + ((width - 4) * i) / 4, box.top + 2 + ((height - 4) * j) / 4]);
+    }
+  }
+  return points;
+}
+
+/**
+ * What the app draws of its own over `host`'s box: at some point of the box the
+ * topmost element is neither the host, inside it, nor one of its ancestors
+ * (which shows through where the host draws nothing), and is not a tooltip. It
+ * gives the whole panel that holds such an element, not the word under the
+ * point. Elements that take no pointer (`pointer-events: none`) are passed over,
+ * as `elementFromPoint` does.
+ */
+export function drawnPanels(doc: Document, host: Element, box: Box): Set<Element> {
+  const panels = new Set<Element>();
+  if (typeof doc.elementFromPoint !== "function") return panels;
+  for (const [x, y] of probePoints(box)) {
+    const top = doc.elementFromPoint(x, y);
+    if (!top || host.contains(top) || top.contains(host) || top.closest(NEVER_COVERS)) continue;
+    let panel = top;
+    while (panel.parentElement && !panel.parentElement.contains(host)) panel = panel.parentElement;
+    panels.add(panel);
+  }
+  return panels;
+}
 
 type Box = { left: number; top: number; right: number; bottom: number };
 
@@ -33,34 +80,99 @@ export function boxesOverlap(a: Box, b: Box): boolean {
   return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
 }
 
-/** Whether an open overlay in `doc`, outside `host`, overlaps `box`. */
-export function overlayCovers(doc: Document, host: Element, box: Box): boolean {
-  for (const element of doc.querySelectorAll(OVERLAY_SELECTOR)) {
-    if (host.contains(element)) continue;
+/**
+ * A tooltip, or what holds one: `Popover.tsx` puts `data-popover-side` on its
+ * frame, with the tooltip's role on what is inside it (`GlobalTooltip.tsx`), so
+ * the frame alone looked like an overlay and a hover hid the page (the owner,
+ * 2026-11-04: a gray window on any hover).
+ */
+const isTooltip = (element: Element) => !!element.closest(NEVER_COVERS) || !!element.querySelector(NEVER_COVERS);
+
+/** The open overlays in `doc`, outside `host`, that overlap `box`. */
+export function coveringOverlays(doc: Document, host: Element, box: Box): Element[] {
+  return [...doc.querySelectorAll(OVERLAY_SELECTOR)].filter((element) => {
+    if (host.contains(element) || isTooltip(element)) return false;
     const rect = element.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) continue;
-    if (boxesOverlap(rect, box)) return true;
-  }
-  return false;
+    return rect.width > 0 && rect.height > 0 && boxesOverlap(rect, box);
+  });
 }
 
+/** Space left between the page and an overlay it moved aside for. */
+const ROOM_GAP_PX = 8;
+/** With less than this share of its box left, the page hides rather than show a sliver. */
+const LEAST_ROOM = 0.35;
+
+const areaOf = (box: Box) => Math.max(0, box.right - box.left) * Math.max(0, box.bottom - box.top);
+
 /**
- * Tracks `overlayCovers` for the element `ref` points at: checked when the DOM
- * changes (an overlay opens, moves or closes) and when the window resizes.
+ * What is left of `box` once it keeps clear of `overlays`: for each one it gives
+ * up the side that costs it least. Null when too little is left to be of use.
  */
-export function useCoveredByOverlay(ref: RefObject<Element | null>, enabled = true): boolean {
-  const [covered, setCovered] = useState(false);
+export function roomBeside(box: Box, overlays: readonly Box[]): Box | null {
+  let room = box;
+  for (const overlay of overlays) {
+    if (!boxesOverlap(overlay, room)) continue;
+    const choices: Box[] = [
+      { ...room, right: overlay.left - ROOM_GAP_PX },
+      { ...room, left: overlay.right + ROOM_GAP_PX },
+      { ...room, bottom: overlay.top - ROOM_GAP_PX },
+      { ...room, top: overlay.bottom + ROOM_GAP_PX },
+    ];
+    room = choices.reduce((best, next) => (areaOf(next) > areaOf(best) ? next : best));
+  }
+  return areaOf(room) >= areaOf(box) * LEAST_ROOM ? room : null;
+}
+
+/** A real modal: it asks for the whole window. A popover's or notice's role doesn't make it one. */
+const isModal = (element: Element) =>
+  element.matches('[aria-modal="true"], [role="dialog"], [role="alertdialog"]') &&
+  !element.closest("[data-popover-side], [data-notice-stack]");
+
+/**
+ * How far in from each edge of `box` the native view must stay to show beside
+ * what the app draws over it; null when it must hide: a modal is open, or too
+ * little would be left. All zero with nothing over it.
+ * Called by `usePageRoom`; calls `coveringOverlays`, `drawnPanels`, `roomBeside`.
+ */
+export function pageRoom(doc: Document, host: Element, box: Box): Box | null {
+  const marked = coveringOverlays(doc, host, box);
+  if (marked.some(isModal)) return null;
+  const panels = new Set<Element>([...marked, ...drawnPanels(doc, host, box)]);
+  const room = roomBeside(box, [...panels].map((panel) => panel.getBoundingClientRect()));
+  if (!room) return null;
+  return {
+    left: room.left - box.left,
+    top: room.top - box.top,
+    right: box.right - room.right,
+    bottom: box.bottom - room.bottom,
+  };
+}
+
+const NO_INSETS: Box = { left: 0, top: 0, right: 0, bottom: 0 };
+const sameInsets = (a: Box | null, b: Box | null) =>
+  a === b || (!!a && !!b && a.left === b.left && a.top === b.top && a.right === b.right && a.bottom === b.bottom);
+
+/**
+ * Tracks `pageRoom` for the element `ref` points at: checked when the DOM
+ * changes (an overlay opens, moves or closes) and when the window resizes.
+ * Called by features/browser/ui/BrowserTabView.tsx, which moves the page aside
+ * by these insets, or hides it on null, so a notice no longer blanks the page
+ * (the owner, 2026-11-04).
+ */
+export function usePageRoom(ref: RefObject<Element | null>, enabled = true): Box | null {
+  const [insets, setInsets] = useState<Box | null>(NO_INSETS);
   useEffect(() => {
     const host = ref.current;
     if (!enabled || !host || typeof MutationObserver === "undefined") {
-      setCovered(false);
+      setInsets(NO_INSETS);
       return;
     }
     let frame = 0;
     const check = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
-        setCovered(overlayCovers(document, host, host.getBoundingClientRect()));
+        const next = pageRoom(document, host, host.getBoundingClientRect());
+        setInsets((current) => (sameInsets(current, next) ? current : next));
       });
     };
     const observer = new MutationObserver(check);
@@ -71,12 +183,18 @@ export function useCoveredByOverlay(ref: RefObject<Element | null>, enabled = tr
       attributeFilter: ["style", "class", "role", "aria-modal", "data-popover-side", "hidden"],
     });
     window.addEventListener("resize", check);
+    // A panel that slides in changes no attribute once its move has begun:
+    // look again when a move ends, where it then sits.
+    document.addEventListener("transitionend", check, true);
+    document.addEventListener("animationend", check, true);
     check();
     return () => {
       cancelAnimationFrame(frame);
       observer.disconnect();
       window.removeEventListener("resize", check);
+      document.removeEventListener("transitionend", check, true);
+      document.removeEventListener("animationend", check, true);
     };
   }, [ref, enabled]);
-  return covered;
+  return insets;
 }

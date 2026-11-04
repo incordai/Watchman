@@ -197,6 +197,7 @@ describe("input notification delivery", () => {
       "other",
     );
     expect(banners()).toHaveLength(1);
-    expect(play).toHaveBeenCalledTimes(2);
+    // The session with a banner still makes Watchman's own sound (the owner, 2026-11-04).
+    expect(play).toHaveBeenCalledTimes(3);
   });
 });

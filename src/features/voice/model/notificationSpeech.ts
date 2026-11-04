@@ -51,6 +51,7 @@ export function speakNotification(words: string, what = "notification"): Promise
     lang: prefs.language || undefined,
     source: prefs.notifySource,
     engineVoice: prefs.notifyEngineVoice,
+    systemFallback: false,
   });
 }
 

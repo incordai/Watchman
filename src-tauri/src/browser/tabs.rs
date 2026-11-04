@@ -34,7 +34,7 @@ use std::sync::Mutex;
 use serde::{Deserialize, Serialize};
 use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Url, Webview, WebviewBuilder,
-    WebviewUrl, WebviewWindow,
+    WebviewUrl,
 };
 
 use super::{allowed_navigation, normalize_url, web_page, MACOS_DATA_STORE, START_PAGE};
@@ -163,6 +163,10 @@ struct TabPage {
     /// The tab's element picker, as its page last reported it; a minimised
     /// one is minimised again on every new page (`super::picker_after_load`).
     picker: super::PickerState,
+    /// The web address it last went to. A new page reports its own blank start
+    /// page until it has loaded, so changing the view twice quickly failed with
+    /// "no address to reopen" when asked of the webview alone (`browser_tab_view`).
+    address: Url,
 }
 
 /// Sent to the tab's window when its picker is minimised, shown or picking
@@ -300,6 +304,13 @@ fn build(
             let started = payload.event() == tauri::webview::PageLoadEvent::Started;
             super::picker_after_load(&webview, started, picker_minimised(&load_id));
             if web_page(payload.url()) {
+                if let Some(tab) = TABS
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get_mut(&load_id)
+                {
+                    tab.address = payload.url().clone();
+                }
                 let url = Some(clipped(payload.url().as_str(), 2048));
                 tell(
                     &load_app,
@@ -339,7 +350,9 @@ fn build(
 #[tauri::command]
 pub async fn browser_tab_open(
     app: AppHandle,
-    caller: WebviewWindow,
+    // A `Window`: once its first tab is open the caller is no longer a
+    // `WebviewWindow`, and a second tab failed to open (`window::app_window`).
+    caller: tauri::Window,
     id: String,
     url: String,
     area: Area,
@@ -353,10 +366,13 @@ pub async fn browser_tab_open(
     }
     let existing = page(&app, &id);
     if let Some(webview) = existing {
+        if let Some(tab) = TABS.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&id) {
+            tab.address = url.clone();
+        }
         return webview.navigate(url).map_err(|e| e.to_string());
     }
-    let owner = caller.as_ref().window();
-    let label = build(&app, &owner, &id, view, area, visible, url)?;
+    let owner = caller;
+    let label = build(&app, &owner, &id, view, area, visible, url.clone())?;
     TABS.lock().unwrap_or_else(|e| e.into_inner()).insert(
         id,
         TabPage {
@@ -366,6 +382,7 @@ pub async fn browser_tab_open(
             area: area.finite(),
             visible,
             picker: super::PickerState::default(),
+            address: url,
         },
     );
     Ok(())
@@ -411,6 +428,12 @@ pub fn browser_tab_place(
     Ok(())
 }
 
+/// The address to reopen a page at: the webview's own when it is on a web page,
+/// else the one it last went to (it is on its blank start page while loading).
+fn reopen_address(current: Option<Url>, last: Url) -> Url {
+    current.filter(web_page).unwrap_or(last)
+}
+
 /// Switches tab `id` to `view`. A change of user agent reopens the page at its
 /// current address (a webview's agent is fixed when it is made).
 #[tauri::command]
@@ -422,24 +445,21 @@ pub async fn browser_tab_view(app: AppHandle, id: String, view: DeviceView) -> R
     let Some(webview) = page(&app, &id) else {
         return Ok(());
     };
-    let (before, area, visible, owner) = {
+    let (before, area, visible, owner, address) = {
         let mut tabs = TABS.lock().unwrap_or_else(|e| e.into_inner());
         let Some(tab) = tabs.get_mut(&id) else {
             return Ok(());
         };
         let before = tab.view;
         tab.view = view;
-        (before, tab.area, tab.visible, tab.owner.clone())
+        (before, tab.area, tab.visible, tab.owner.clone(), tab.address.clone())
     };
     if before.user_agent() == view.user_agent() {
         set_bounds(&webview, view, area, visible);
         return Ok(());
     }
-    let url = webview
-        .url()
-        .ok()
-        .filter(web_page)
-        .ok_or("The page has no address to reopen.")?;
+    // Where the page is now, or while it is still loading, where it was going.
+    let url = reopen_address(webview.url().ok(), address);
     let window = app.get_window(&owner).ok_or("The tab's window is gone.")?;
     let _ = webview.close();
     let label = build(&app, &window, &id, view, area, visible, url)?;
@@ -486,6 +506,7 @@ pub fn browser_tab_close(app: AppHandle, id: String) -> Result<(), String> {
     if let Some(webview) = tab.and_then(|tab| app.get_webview(&tab.label)) {
         let _ = webview.close();
     }
+    super::snapshot::forget(&app, &id);
     Ok(())
 }
 
