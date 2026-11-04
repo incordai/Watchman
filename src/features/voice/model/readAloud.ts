@@ -10,6 +10,7 @@ import {
   type AckKind,
 } from "./acknowledgements";
 import { afterClip } from "./gestures";
+import { pathsAsWords } from "./speakable";
 import { playPrepared, speak, speechInterrupts } from "./speech";
 import { spokenApproval, spokenReply } from "./spokenReply";
 import { loadVoicePreferences } from "./voicePreferences";
@@ -257,7 +258,8 @@ export async function readApprovalAloud(
   /** Voice mode's own session is asking: said aloud with how to answer. */
   inVoiceMode = false,
 ): Promise<void> {
-  const line = spokenApproval(HARNESS_TITLE[harness] ?? harness, request, fromProxy);
+  // Whole, and said as words: `speak` would otherwise cut a path to its file name.
+  const line = pathsAsWords(spokenApproval(HARNESS_TITLE[harness] ?? harness, request, fromProxy));
   if (inVoiceMode) {
     await speechQueue.say(SPEECH_RANK.approval, `${line} Say approve or deny.`);
     return;
