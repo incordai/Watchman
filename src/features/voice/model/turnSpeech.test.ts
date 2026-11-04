@@ -20,7 +20,7 @@ vi.mock("./voicePreferences", () => ({
   loadVoicePreferences: () => ({ readAloud: false, speechVoice: "", language: "", voiceSource: "engine", engineVoice: "" }),
 }));
 
-const { setReplyLeadIn, setVoiceModeOpen } = await import("./readAloud");
+const { readApprovalAloud, setReplyLeadIn, setVoiceModeOpen } = await import("./readAloud");
 const { replyLeadIn } = await import("./clipSounds");
 const { afterClip } = await import("./gestures");
 const {
@@ -246,6 +246,13 @@ describe("afterClip", () => {
 });
 
 describe("approvals by voice", () => {
+  it("says the request in voice mode's line, with how to answer it", async () => {
+    await readApprovalAloud("claude", { title: "Run `npm publish`" }, false, true);
+    await settle();
+    expect(spoken).toHaveLength(1);
+    expect(spoken[0]).toMatch(/is asking to: Run npm publish\. Say approve or deny\.$/);
+  });
+
   it("answers the one offered, once, the same way the card's buttons do", () => {
     const respond = vi.fn();
     setApprovalResponder(respond);
