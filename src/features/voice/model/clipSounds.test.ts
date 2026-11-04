@@ -161,7 +161,7 @@ describe("the clip → sound table", () => {
       if ("say" in sound) expect(sound.say.trim(), clip).not.toBe("");
     }
     expect(CLIP_SOUNDS.cheer_jump).toEqual({ say: "yeehaa!" });
-    expect(CLIP_SOUNDS.bored).toEqual({ say: "hmmmm" });
+    expect(CLIP_SOUNDS.bored).toEqual({ say: "hmmmmmmmmmmmmmmmm" });
     expect(CLIP_SOUNDS.laugh_big).toEqual({ laugh: "big" });
     expect(CLIP_SOUNDS.laugh_small).toEqual({ laugh: "light" });
   });
@@ -187,7 +187,7 @@ describe("a clip's sound", () => {
   it("is said in this computer's voice when the owner chose it", async () => {
     h.prefs.voiceSource = "system";
     await playClipSound("bored");
-    expect(h.said).toEqual(["hmmmm"]);
+    expect(h.said).toEqual(["hmmmmmmmmmmmmmmmm"]);
     expect(synthesize).not.toHaveBeenCalled();
   });
 

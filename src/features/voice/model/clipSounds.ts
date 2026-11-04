@@ -44,9 +44,19 @@ import { loadVoicePreferences } from "./voicePreferences";
 /** What a clip says: a few words, spoken; or a laugh, recorded. */
 export type ClipSound = { say: string } | { laugh: "big" | "light" };
 
-/** Every clip in the gesture table, and its sound. */
+/**
+ * Every clip in the gesture table, and its sound.
+ *
+ * THE LONG SPELLINGS ARE MEASURED, on the engine's voice (the owner, 2026-11-04: "hm"
+ * sounded cut short, it should be a long "hmmmm"). Speech length follows the letters
+ * the engine can draw out, and not all of them: `hm` is 0.31 s of sound, 13 letters
+ * of `hmmm` 1.17 s, 17 letters 1.44 s; `ahh` is 0.32 s and more `h`s add nothing
+ * (`ahhhhhhhhhhhhhh` 0.35 s). `aaaah` is 1.04 s at 14 `a`s, its longest in one breath:
+ * from 15 `a`s the engine breaks it into parts with silence between (0.3 s at 19), which
+ * sounds like two "ah"s, not a long one.
+ */
 export const CLIP_SOUNDS: Readonly<Record<string, ClipSound>> = {
-  bored: { say: "hmmmm" },
+  bored: { say: "hmmmmmmmmmmmmmmmm" },
   bow: { say: "bye!" },
   bragging: { say: "ta-da!" },
   cheer_jump: { say: "yeehaa!" },
@@ -55,17 +65,17 @@ export const CLIP_SOUNDS: Readonly<Record<string, ClipSound>> = {
   dancing: { say: "la-la-la" },
   exiting_hello: { say: "bye!" },
   finger_shot: { say: "pew!" },
-  idle_relaxed: { say: "ahh" },
+  idle_relaxed: { say: "aaaaaaaaaaaaaah" },
   laugh_big: { laugh: "big" },
   laugh_small: { laugh: "light" },
   nod_yes: { say: "mm-hm" },
   posing: { say: "ta-da!" },
   shake_no: { say: "nuh-uh" },
-  shrug: { say: "hmm?" },
-  thinking: { say: "hmmm…" },
-  thinking_left_hand: { say: "hmm, let's see" },
+  shrug: { say: "hmmmmmmmm?" },
+  thinking: { say: "hmmmmmmmmmmmm" },
+  thinking_left_hand: { say: "hmmmmmmmm, let's see" },
   victory: { say: "yes!" },
-  waiting: { say: "hm" },
+  waiting: { say: "hmmmmmmmmmmmm" },
   walk_in_from_left: { say: "hey!" },
   walk_in_from_right: { say: "hey!" },
   wave_hello: { say: "hi!" },
