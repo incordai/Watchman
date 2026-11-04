@@ -15,6 +15,18 @@ export const NOTICE_FLOOR_SELECTOR = "[data-composer], [data-usage-footer], [dat
 /** Space between the stack and what it keeps clear of, and the window's edge. */
 export const NOTICE_GAP_PX = 12;
 
+/**
+ * What the stack leaves above itself: the top bar, 40px tall on the desktop and the
+ * phone, its buttons in reach (the owner, 2026-11-04: in a short window the cards
+ * ran over the window's buttons, and over the phone's menu), and a gap.
+ */
+export const NOTICE_TOP_PX = 40 + 8;
+
+/** How tall the stack may be: from where it ends up to what it leaves above. */
+export function noticeStackMaxHeight(bottom: number): string {
+  return `calc(100dvh - ${bottom + NOTICE_TOP_PX}px - env(safe-area-inset-top))`;
+}
+
 type Box = { top: number; bottom: number; left: number; right: number };
 
 /**
@@ -59,6 +71,9 @@ export const PHONE_SPAN =
 export function NoticeStack() {
   const [element, setElement] = useState<HTMLDivElement | null>(null);
   const [bottom, setBottom] = useState(NOTICE_GAP_PX);
+  // Takes the pointer only while it scrolls, so its slider can be dragged and the
+  // wheel works in the gaps between cards; otherwise clicks pass through it.
+  const [scrolls, setScrolls] = useState(false);
 
   useEffect(() => {
     setNoticeStack(element);
@@ -85,6 +100,8 @@ export function NoticeStack() {
       if (floors.length !== watching.length || floors.some((floor, i) => floor !== watching[i])) {
         sizes.disconnect();
         for (const floor of floors) sizes.observe(floor);
+        // Its own box too: whether it scrolls changes when its height does.
+        sizes.observe(element);
         watching = floors;
       }
       const span = element.getBoundingClientRect();
@@ -101,6 +118,7 @@ export function NoticeStack() {
       }
       lastBottom = next;
       setBottom(next);
+      setScrolls(element.scrollHeight > element.clientHeight + 1);
     };
     const schedule = () => {
       if (!frame) frame = requestAnimationFrame(measure);
@@ -138,13 +156,15 @@ export function NoticeStack() {
         // A phone's layer comes from `phone.css` .notice-stack.
         zIndex: phone ? undefined : LAYER.toast,
         bottom,
-        maxHeight: `calc(100dvh - ${bottom + NOTICE_GAP_PX}px - env(safe-area-inset-top))`,
+        maxHeight: noticeStackMaxHeight(bottom),
       }}
       // The empty ::before takes the room above the cards, so they sit at the
       // bottom yet all of them scroll into view when they outgrow the window
       // (justify-end would leave the top ones out of reach). p-1: room for the
       // cards' shadow inside the scroller (`index.css` .liquid-glass).
-      className={`notice-stack pointer-events-none fixed flex flex-col gap-2 overflow-y-auto overscroll-contain p-1 empty:hidden before:mt-auto before:content-[''] ${
+      className={`notice-stack ${
+        scrolls ? "pointer-events-auto" : "pointer-events-none"
+      } fixed flex flex-col gap-2 overflow-y-auto overscroll-contain p-1 empty:hidden before:mt-auto before:content-[''] ${
         phone ? PHONE_SPAN : DESKTOP_SPAN
       }`}
     />

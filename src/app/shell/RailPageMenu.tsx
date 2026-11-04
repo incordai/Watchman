@@ -99,7 +99,7 @@ function FoldedMenuIcon({ label, icon: Icon, onClick, onOpenContextMenu, active,
 }
 
 function foldClass(shown: boolean): string {
-  return `grid transition-[grid-template-rows,opacity] duration-200 ease-out motion-reduce:transition-none ${
+  return `grid min-h-0 transition-[grid-template-rows,opacity] duration-200 ease-out motion-reduce:transition-none ${
     shown ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"
   }`;
 }
@@ -147,12 +147,14 @@ export function RailBrandMenu({
   onFold: (folded: boolean) => void;
 }) {
   return (
-    <div className="flex shrink-0 flex-col px-2 pb-2 pt-0.5">
+    // Shrinks in a short window (the owner, 2026-11-04): the rows scroll, and the list
+    // below keeps its own least height (ProjectRail.tsx), so neither runs off the rail.
+    <div className="flex min-h-0 flex-col px-2 pb-2 pt-0.5">
       {/* Incord's brand: the owner's INCORD wordmark, an orange light running through
           its letters' gaps, over "Watchman". The swirl mark shows only on the
           collapsed rail (`Sidebar.tsx`), so the full one has room (the owner,
           2026-10-26). Then light or dark, and the button that shows or hides the menu. */}
-      <div className="mb-1.5 flex h-11 items-center gap-1">
+      <div className="mb-1.5 flex h-11 shrink-0 items-center gap-1">
         <div className="flex min-w-0 flex-1 items-center px-1.5 text-content">
           <span className="flex min-w-0 flex-col leading-[1.05]">
             {/* The wordmark in the theme's text colour (white on dark, black on light),
@@ -171,7 +173,7 @@ export function RailBrandMenu({
       </div>
       {/* Unfolded: Search and the pages as rows. */}
       <div className={foldClass(!folded)} inert={folded || undefined}>
-        <div className="flex min-h-0 flex-col gap-px overflow-hidden">
+        <div className={`flex min-h-0 flex-col gap-px overflow-x-hidden overscroll-contain ${folded ? "overflow-y-hidden" : "overflow-y-auto"}`}>
           {items.map((item) => (
             <RailAction key={item.label} {...item} />
           ))}

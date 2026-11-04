@@ -724,7 +724,8 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
         className={`min-h-0 min-w-0 flex-1 flex-col ${scope.chatWindow && target ? "hidden" : "flex"}`}
         aria-label="Conversation"
       >
-        <div className="min-h-0 flex-1">
+        {/* Clips what doesn't fit, so with no room left the heading can't draw over the card below. */}
+        <div className="min-h-0 flex-1 overflow-hidden">
           {activeChat ? (
             <AgentTranscript
               blocks={blocks}
@@ -751,7 +752,9 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
         </div>
 
         {profile.status === "none" && !profileDismissed ? (
-          <div className="shrink-0 px-3 pb-2">
+          // Gives way before the message box does (the owner, 2026-11-04: in a short
+          // window it pushed the box out of view): it shrinks and scrolls inside.
+          <div className="max-h-[70%] min-h-0 overflow-y-auto overscroll-contain px-3 pb-2" data-profile-card-slot>
             <ProfileCard onClose={() => setProfileDismissed(true)} onSaved={() => setProfileDismissed(false)} />
           </div>
         ) : null}

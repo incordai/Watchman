@@ -619,7 +619,9 @@ export function ProjectRail(props: Props) {
               lockOverscroll(el);
               scrollRef.current = el;
             }}
-            className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-none pb-2"
+            // The least height is what's left to the lists when the menu above shrinks
+            // in a short window (`RailPageMenu.tsx`), so they never close to nothing.
+            className="flex min-h-24 flex-1 flex-col overflow-y-auto overscroll-none pb-2"
           >
             {/* Pinned, groups and the rest under one header, in a list of five rows that scrolls on its own (RailSection.tsx). */}
             <RailSectionFrame id="projects" place={phone ? undefined : places.projects}>

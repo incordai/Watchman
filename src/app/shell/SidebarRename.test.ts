@@ -1584,6 +1584,14 @@ describe("collapsed rail Inbox actions", () => {
     expect(
       rail.querySelector("[data-compact-rail-actions]")?.className,
     ).toContain("gap-1.5");
+    // A short window: the icons scroll, with Settings outside them, always in view.
+    const actions = rail.querySelector("[data-compact-rail-actions]")!;
+    expect(actions.className).toContain("overflow-y-auto");
+    expect(actions.className).toContain("min-h-0");
+    expect(actions.className).not.toContain("shrink-0");
+    const settings = rail.querySelector('button[aria-label^="Settings"]')!;
+    expect(actions.contains(settings)).toBe(false);
+    expect(settings.parentElement?.className).toContain("shrink-0");
     expect(
       Array.from(rail.querySelectorAll("button"), (button) =>
         button.getAttribute("aria-label")?.replace(/ \(.+\)$/, ""),

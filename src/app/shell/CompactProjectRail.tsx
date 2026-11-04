@@ -185,7 +185,12 @@ export function CompactProjectRail(p: CompactRailProps) {
         data-compact-rail-divider
         className={`pointer-events-none absolute bottom-0 right-0 w-px bg-stroke ${p.titleBarAbove ? "top-0" : "top-10"}`}
       />
-      <div data-compact-rail-actions className="flex w-full shrink-0 flex-col items-center gap-1.5 py-1.5">
+      {/* Scrolls when the window is too short for them all (the owner, 2026-11-04:
+          the icons ran off the bottom), with Settings still in view below. */}
+      <div
+        data-compact-rail-actions
+        className="flex min-h-0 w-full flex-1 flex-col items-center gap-1.5 overflow-y-auto overflow-x-hidden overscroll-contain py-1.5"
+      >
         {/* Incord's turbine, as at the top of the full rail (ProjectRail.tsx), spinning while hovered. */}
         <span className="group/logo grid size-8 place-items-center text-content" aria-label="Incord" role="img">
           <IncordMark className="size-6 text-logo group-hover/logo:animate-spin group-hover/logo:[animation-duration:1.4s] motion-reduce:animate-none" />
@@ -221,8 +226,7 @@ export function CompactProjectRail(p: CompactRailProps) {
         <CompactRailAction label="Agents" icon={Bot} onClick={p.onTogglePanel} />
         <CompactRailAction label="Companies" icon={Building} onClick={p.onTogglePanel} />
       </div>
-      <div className="min-h-2 flex-1" />
-      <div className="flex w-full flex-col items-center gap-1 py-1.5">
+      <div className="flex w-full shrink-0 flex-col items-center gap-1 py-1.5">
         {/* Light or dark, just above Settings while the rail is folded (the
             owner, 2026-10-26), drawn as one of the rail's own buttons; the
             full rail has it beside its logo (ProjectRail.tsx). */}

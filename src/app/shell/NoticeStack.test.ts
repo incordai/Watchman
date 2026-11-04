@@ -3,7 +3,7 @@ import { act, createElement, Fragment } from "react";
 import { createPortal } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { NOTICE_GAP_PX, NoticeStack, noticeStackBottom } from "./NoticeStack";
+import { NOTICE_GAP_PX, NOTICE_TOP_PX, NoticeStack, noticeStackBottom, noticeStackMaxHeight } from "./NoticeStack";
 import { NOTICE_ORDER, noticeGroup, useNoticeLayer, type NoticeKind } from "./noticeLayer";
 
 const box = (top: number, bottom: number, left = 0, right = 1000) => ({ top, bottom, left, right });
@@ -27,6 +27,11 @@ describe("where the stack ends", () => {
 
   it("keeps clear of the highest of several", () => {
     expect(noticeStackBottom([box(792, 820), box(640, 780, 600, 990)], span, 820)).toBe(820 - 640 + NOTICE_GAP_PX);
+  });
+
+  it("stops under the top bar, so the window's buttons and the phone's menu stay in reach", () => {
+    expect(NOTICE_TOP_PX).toBeGreaterThanOrEqual(40);
+    expect(noticeStackMaxHeight(100)).toBe(`calc(100dvh - ${100 + NOTICE_TOP_PX}px - env(safe-area-inset-top))`);
   });
 });
 
@@ -56,6 +61,27 @@ describe("the stack", () => {
         )
       : null;
   }
+
+  it("takes the pointer only while it scrolls, so its slider can be dragged", async () => {
+    act(() => root.render(createElement(NoticeStack)));
+    const stack = document.querySelector<HTMLElement>("[data-notice-stack]")!;
+    expect(stack.className).toContain("pointer-events-none");
+
+    const sized = async (scroll: number, client: number) => {
+      Object.defineProperty(stack, "scrollHeight", { configurable: true, value: scroll });
+      Object.defineProperty(stack, "clientHeight", { configurable: true, value: client });
+      await act(async () => {
+        window.dispatchEvent(new Event("resize"));
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      });
+    };
+    await sized(600, 300);
+    expect(stack.className).toContain("pointer-events-auto");
+    expect(stack.className).not.toContain("pointer-events-none");
+
+    await sized(300, 300);
+    expect(stack.className).toContain("pointer-events-none");
+  });
 
   it("holds every kind of notice in one column, ordered by kind whatever mounted first", () => {
     const kinds = Object.keys(NOTICE_ORDER) as NoticeKind[];
