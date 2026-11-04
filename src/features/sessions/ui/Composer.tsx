@@ -302,6 +302,8 @@ type Props = {
     options?: ComposerTurnOptions,
   ) => boolean | void;
   /** `draft` opens the side question with the text unsent, for a typed `/btw `. */
+  /** Voice chat mode's way to the /btw side thread, leaving this box alone (VoiceButton.tsx). */
+  onVoiceAside?: (text: string) => boolean;
   onBtwCommand?: (
     text: string,
     options?: { draft?: boolean },
@@ -590,6 +592,7 @@ export function Composer({
   onQuoteRequestConsumed,
   onInboxCardDismiss,
   onBtwCommand,
+  onVoiceAside,
   onNoteCardDismiss,
   onHandoffCardDismiss,
   onQuestionReply,
@@ -2673,6 +2676,7 @@ export function Composer({
                 busy={busy}
                 onText={insertDictation}
                 onSend={() => submit(ref.current?.value ?? "", true)}
+                onAside={onVoiceAside}
               />
               <ComposerAction
                 busy={busy}

@@ -32,6 +32,7 @@ vi.mock("../model/dictation", () => ({
     start() {}
     stop() {}
     abort() {}
+    setCommandsOnly() {}
   },
   spokenSend: (text: string) => ({ text, send: false }),
 }));

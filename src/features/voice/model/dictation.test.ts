@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  COMMAND_PHRASE_MS,
   Dictation,
   WEB_PHRASE_MS,
   microphoneError,
@@ -28,6 +29,79 @@ function setup(transcribe = vi.fn((_pcm: Uint8Array, _lang: string) => Promise.r
   const dictation = new Dictation(events, () => "en", open, transcribe);
   return { dictation, events, stopMic, transcribe };
 }
+
+describe("listening for commands only", () => {
+  it("hands on a whole command, thrown away anything else, and shows no writing", async () => {
+    const transcribe = vi.fn(async (_pcm: Uint8Array, _lang: string) => "something else");
+    const { dictation, events } = setup(transcribe);
+    dictation.start();
+    await flush();
+    dictation.setCommandsOnly(true);
+    events.onState.mockClear();
+    dictation.samples(quiet(500));
+    dictation.samples(voice(1000));
+    dictation.samples(quiet(900));
+    await flush();
+    expect(transcribe).toHaveBeenCalledTimes(1);
+    expect(events.onText).not.toHaveBeenCalled();
+    expect(events.onState).not.toHaveBeenCalled();
+    transcribe.mockImplementation(async () => "Start.");
+    dictation.samples(voice(600));
+    dictation.samples(quiet(900));
+    await flush();
+    expect(events.onText).toHaveBeenCalledWith("Start.");
+  });
+
+  it("never lets a long phrase reach the speech model", async () => {
+    const { dictation, transcribe } = setup();
+    dictation.start();
+    await flush();
+    dictation.setCommandsOnly(true);
+    dictation.samples(quiet(500));
+    dictation.samples(voice(COMMAND_PHRASE_MS + 500));
+    dictation.samples(quiet(900));
+    await flush();
+    expect(transcribe).not.toHaveBeenCalled();
+  });
+
+  it("drops what was half-heard when the listening changes", async () => {
+    const { dictation, events, transcribe } = setup();
+    dictation.start();
+    await flush();
+    dictation.samples(quiet(500));
+    dictation.samples(voice(600));
+    dictation.setCommandsOnly(true);
+    dictation.setCommandsOnly(false);
+    dictation.samples(quiet(900));
+    await flush();
+    expect(transcribe).not.toHaveBeenCalled();
+    expect(events.onText).not.toHaveBeenCalled();
+  });
+
+  it("leaves out the room while the character's own short sound plays", async () => {
+    const transcribe = vi.fn(async (_pcm: Uint8Array, _lang: string) => "hmm let's see");
+    const events = { onText: vi.fn(), onState: vi.fn(), onError: vi.fn(), deaf: () => true };
+    const dictation = new Dictation(events, () => "en", () => Promise.resolve({ stop: vi.fn() }), transcribe);
+    dictation.start();
+    await flush();
+    dictation.samples(voice(1000));
+    dictation.samples(quiet(900));
+    await flush();
+    expect(transcribe).not.toHaveBeenCalled();
+  });
+
+  it("types a lone command as a word when commands mean nothing here (plain dictation)", async () => {
+    const { dictation, events, transcribe } = setup(vi.fn(async (_pcm: Uint8Array, _lang: string) => "Stop."));
+    dictation.start();
+    await flush();
+    dictation.samples(quiet(500));
+    dictation.samples(voice(1000));
+    dictation.samples(quiet(900));
+    await flush();
+    expect(transcribe).toHaveBeenCalled();
+    expect(events.onText).toHaveBeenCalledWith("Stop.");
+  });
+});
 
 describe("dictation", () => {
   it("reports how loud the microphone is, block by block, for the voice mode", async () => {

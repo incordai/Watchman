@@ -3,18 +3,22 @@ import * as THREE from "three";
 import { VRMUtils, type VRM } from "@pixiv/three-vrm";
 import { clipRole, clipRotation, keepsPlaying, type Bounds, type ClipRole } from "../../model/avatar";
 import type { WorkState } from "../blob/WorkBlob";
-import { MOMENT_CLIPS, type Said, type Side } from "../../model/gestures";
+import { agentPhase } from "../../model/agentActivity";
+import { MOMENT_CLIPS, WALK_OFF_CLIP, type Said, type Side } from "../../model/gestures";
 import { createClipCache, findClips, loadCharacter, type ClipCache } from "./vrmLoad";
 import { createStageView, frame, PLACEHOLDER, restBounds, restPose, reveal, type StageView } from "./vrmView";
 import { newFace, stepBlink, stepMouth, type FaceState } from "./vrmFace";
 import {
   clearClipPools,
   clipSoundDue,
+  clipTravel,
   idleAllowed,
   newClipPools,
   poolLoadedClip,
   rotationPool,
+  walkOffset,
   type ClipPools,
+  type ClipTravel,
 } from "./vrmClips";
 import { createGestureQueue, startIdleWatch, type GestureQueue } from "./vrmGestures";
 
@@ -62,6 +66,8 @@ export interface VrmAvatarProps {
   onClipStart?: (clip: string) => void;
   /** Where the figure stands, so it walks in from that side. */
   side?: Side;
+  /** The character is showing, its first pose on: VoiceAvatar.tsx takes its loading circle away. */
+  onReady?: () => void;
   onError?: (message: string) => void;
 }
 
@@ -78,7 +84,7 @@ type Stage = {
 
 type Live = Pick<
   VrmAvatarProps,
-  "speaking" | "level" | "onError" | "folders" | "files" | "bundledClips" | "side" | "onClipStart"
+  "speaking" | "level" | "onError" | "onReady" | "folders" | "files" | "bundledClips" | "side" | "onClipStart"
 >;
 
 /** What the stage's parts share, changed as the character loads and goes. */
@@ -88,6 +94,10 @@ type StageState = {
   mixer: THREE.AnimationMixer | null;
   pose: { role: ClipRole };
   bounds: Bounds;
+  /** The next clip started is the character walking off (`Stage.say`). */
+  walkOffNext: boolean;
+  /** It is walking off: the frame loop moves its root with the clip's weight. */
+  walk: { action: THREE.AnimationAction; travel: ClipTravel } | null;
 };
 
 /**
@@ -147,13 +157,21 @@ function createClipPlayer(state: StageState, clips: ClipCache, onClipStart: (pat
     // it is started again as a loop (avatar.ts `keepsPlaying`).
     if (keepsPlaying(next === current, once, currentLoops)) return true;
     startAction(next, once);
+    // Walking off starts where it stands and where the clip sets off, past its
+    // standing still; any other clip puts it back on its place.
+    const travel = state.walkOffNext ? clipTravel(got.clip) : null;
+    state.walkOffNext = false;
+    state.walk = travel ? { action: next, travel } : null;
+    if (travel) next.time = travel.startsAt;
+    else model.scene.position.set(0, 0, 0);
     if (current && current !== next) current.crossFadeTo(next, FADE, true);
     current = next;
     currentLoops = !once;
     reveal(model, mixer);
-    // A gesture always makes its sound; a loop only the first after the pose
-    // changed (into thinking, say), not at each turn of the rotation.
-    if (clipSoundDue(sound, once, loopSoundDue)) onClipStart(path);
+    // A gesture always asks to make its sound; a loop the first after the pose
+    // changed, and at each turn while it works (thinking): clipSounds.ts decides
+    // whether the agent's work calls for one, at most one a while.
+    if (clipSoundDue(sound, once, loopSoundDue || state.pose.role === "thinking")) onClipStart(path);
     if (!once) loopSoundDue = false;
     return true;
   };
@@ -206,18 +224,33 @@ function animateModel(model: VRM, mixer: THREE.AnimationMixer | null, face: Face
 
 /**
  * Draws every animation frame until the returned stop is called.
- * Called by `mountStage`; calls `newFace`, `animateModel`, the renderer.
+ * Called by `mountStage`; calls `newFace`, `animateModel`, the renderer, and
+ * `onReady` once, on the first frame the character is visible (voiceAvatar.test.ts).
  */
-function startFrameLoop(view: StageView, state: StageState, live: { current: Live }) {
+export function startFrameLoop(
+  view: Pick<StageView, "renderer" | "scene" | "camera">,
+  state: Pick<StageState, "vrm" | "mixer" | "walk">,
+  live: { current: Live },
+) {
   const face = newFace();
   const clock = new THREE.Clock();
   let raf = 0;
+  let announced = false;
   const tick = () => {
     raf = requestAnimationFrame(tick);
     const delta = Math.min(clock.getDelta(), 0.1);
     const model = state.vrm;
     if (model) animateModel(model, state.mixer, face, live.current, delta);
+    if (model && state.walk) {
+      const at = walkOffset(state.walk.travel, model.scene.rotation.y, state.walk.action.getEffectiveWeight());
+      model.scene.position.set(at.x, model.scene.position.y, at.z);
+    }
     view.renderer.render(view.scene, view.camera);
+    // Said after the frame that draws it, so nothing empty shows between the circle and the character.
+    if (model?.scene.visible && !announced) {
+      announced = true;
+      live.current.onReady?.();
+    }
   };
   raf = requestAnimationFrame(tick);
   return () => cancelAnimationFrame(raf);
@@ -333,13 +366,21 @@ function mountStage(
   live: { current: Live },
   initial: { role: ClipRole },
 ): Stage {
-  const state: StageState = { disposed: false, vrm: null, mixer: null, pose: initial, bounds: PLACEHOLDER };
+  const state: StageState = {
+    disposed: false,
+    vrm: null,
+    mixer: null,
+    pose: initial,
+    bounds: PLACEHOLDER,
+    walkOffNext: false,
+    walk: null,
+  };
   const pools = newClipPools();
   const clips = createClipCache();
   const view = createStageView(canvas, () => state.bounds);
   const player = createClipPlayer(state, clips, (path) => live.current.onClipStart?.(path));
   const rotation = clipRotation({
-    clips: () => rotationPool(state.pose.role, pools),
+    clips: () => rotationPool(state.pose.role, pools, agentPhase()),
     play: (path) => void player.play(path),
   });
   const gestures = createGestureQueue({
@@ -372,6 +413,11 @@ function mountStage(
     },
     say: (text, clip) => {
       idle.activity();
+      if (clip === WALK_OFF_CLIP) {
+        state.walkOffNext = true;
+        if (!gestures.now(clip)) state.walkOffNext = false;
+        return;
+      }
       gestures.say(text, clip);
     },
     dispose: () => disposeStage(parts),

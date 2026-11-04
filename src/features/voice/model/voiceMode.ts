@@ -10,6 +10,10 @@ import type { DictationState } from "./dictation";
 export type VoiceModeInputs = {
   /** The microphone is off (the owner muted it). */
   muted: boolean;
+  /** Said "stop": listening, but what is heard is thrown away (voiceRouter.ts). */
+  stopped?: boolean;
+  /** Said "chat mode": what is said goes to /btw (voiceRouter.ts). */
+  chat?: boolean;
   dictation: DictationState;
   /** A turn is running: the agent is working on what was said. */
   busy: boolean;
@@ -32,10 +36,15 @@ export function voiceModeView(input: VoiceModeInputs): VoiceModeView {
   if (input.speaking) return { state: "running", status: "Speaking — tap to interrupt" };
   if (input.preparing) return { state: "thinking", status: "Getting the answer ready" };
   if (input.dictation === "transcribing") return { state: "writing", status: "Writing what you said" };
-  if (input.busy) return { state: "thinking", status: "Thinking" };
-  if (input.muted) return { state: "idle", status: "Muted" };
-  return { state: "idle", status: "Listening" };
+  if (input.muted) return { state: input.busy ? "thinking" : "idle", status: input.busy ? "Thinking" : "Muted" };
+  if (input.stopped) return { state: input.busy ? "thinking" : "idle", status: STOPPED_STATUS };
+  if (input.busy) return { state: "thinking", status: input.chat ? CHAT_STATUS : "Thinking" };
+  return { state: "idle", status: input.chat ? CHAT_STATUS : "Listening" };
 }
+
+/** Where the owner's words are going, in words, for the panel and a screen reader. */
+export const STOPPED_STATUS = "Stopped: nothing is written. Say “start”";
+export const CHAT_STATUS = "Chat mode: your words go to /btw. Say “work mode” to return";
 
 /**
  * The blob's colour IS the conversation's state, the owner's choice: green

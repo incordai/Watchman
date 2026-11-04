@@ -41,8 +41,31 @@ vi.mock("../../../platform/tauri/fs", () => ({
 vi.mock("./notificationSpeech", () => ({ isVoiceModeOpen: () => h.voiceMode }));
 vi.mock("./voicePreferences", () => ({ loadVoicePreferences: () => h.prefs }));
 
-const { CLIP_SOUNDS, nextLaugh, playClipSound, replyLeadIn, setReplyPending, setSoundFiles, laughFiles } = await import("./clipSounds");
+const {
+  CLIP_SOUNDS,
+  FILLER_MIN_GAP_MS,
+  fillerAllowed,
+  nextLaugh,
+  playClipSound: playAtItsTime,
+  replyLeadIn,
+  resetClipSoundTurns,
+  setReplyPending,
+  setSoundFiles,
+  laughFiles,
+} = await import("./clipSounds");
 const { GESTURE_CLIPS } = await import("./gestures");
+const { noteAgentEvent, resetAgentActivityForTests, setAgentBusy } = await import("./agentActivity");
+const { setOwnerTalking } = await import("./speechQueue");
+
+/** The tests of how a sound is made: with the agent at work and no sound just before, so its timing doesn't come into it. */
+const playClipSound = (clip: string) => {
+  resetClipSoundTurns();
+  return playAtItsTime(clip);
+};
+const agentAtWork = () => {
+  setAgentBusy(true);
+  noteAgentEvent({ type: "tool.started", callId: "t1", title: "Run", kind: "command" });
+};
 
 const LAUGHS = ["/r/voice/sounds/giggle-female.mp3", "/r/voice/sounds/laugh-girl.mp3", "/r/voice/sounds/laugh-sweet.mp3"];
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -58,6 +81,76 @@ beforeEach(() => {
   synthesize.mockClear();
   setReplyPending(() => false);
   setSoundFiles(LAUGHS);
+  resetAgentActivityForTests();
+  setOwnerTalking(false);
+  resetClipSoundTurns();
+  agentAtWork();
+});
+
+describe("when a filler sound plays (the owner: not just random)", () => {
+  const FILLERS = ["idle_relaxed", "bored", "thinking", "thinking_left_hand", "waiting"];
+
+  it("is silent while nothing is running, whichever clip the character moves to", async () => {
+    resetAgentActivityForTests();
+    for (const clip of FILLERS) await playAtItsTime(clip);
+    expect(h.effects).toHaveLength(0);
+    expect(synthesize).not.toHaveBeenCalled();
+  });
+
+  it("is silent while a turn runs with no sign of work, as a Chat page answer has none", async () => {
+    resetAgentActivityForTests();
+    setAgentBusy(true);
+    await playAtItsTime("thinking");
+    expect(h.effects).toHaveLength(0);
+  });
+
+  it("plays while a tool is really running, and not once the agent waits on an approval", async () => {
+    const playing = playAtItsTime("thinking");
+    await settle();
+    expect(h.effects).toHaveLength(1);
+    h.effects[0]!.end();
+    await playing;
+    noteAgentEvent({ type: "approval.requested", requestId: 1, title: "Edit a file" });
+    await playClipSound("thinking");
+    expect(h.effects).toHaveLength(1);
+  });
+
+  it("keeps a gap: a second filler right after the first stays silent", async () => {
+    const playing = playAtItsTime("thinking");
+    await settle();
+    expect(h.effects).toHaveLength(1);
+    h.effects[0]!.end();
+    await playing;
+    await playAtItsTime("waiting");
+    expect(h.effects).toHaveLength(1);
+  });
+
+  it("is silent while the owner is talking", async () => {
+    setOwnerTalking(true);
+    await playAtItsTime("thinking");
+    expect(h.effects).toHaveLength(0);
+    setOwnerTalking(false);
+  });
+
+  it("is decided by work, gap, owner and waiting speech together", () => {
+    const yes = { working: true, ownerTalking: false, speechWaiting: false, sinceLastMs: FILLER_MIN_GAP_MS };
+    expect(fillerAllowed(yes)).toBe(true);
+    expect(fillerAllowed({ ...yes, working: false })).toBe(false);
+    expect(fillerAllowed({ ...yes, ownerTalking: true })).toBe(false);
+    expect(fillerAllowed({ ...yes, speechWaiting: true })).toBe(false);
+    expect(fillerAllowed({ ...yes, sinceLastMs: FILLER_MIN_GAP_MS - 1 })).toBe(false);
+  });
+
+  it("says hello once each time voice mode opens, not each time the character walks in again", async () => {
+    resetAgentActivityForTests();
+    const first = playAtItsTime("wave_hello");
+    await settle();
+    expect(h.effects).toHaveLength(1);
+    h.effects[0]!.end();
+    await first;
+    await playAtItsTime("walk_in_from_right");
+    expect(h.effects).toHaveLength(1);
+  });
 });
 
 describe("the clip → sound table", () => {
@@ -67,8 +160,8 @@ describe("the clip → sound table", () => {
     for (const [clip, sound] of Object.entries(CLIP_SOUNDS)) {
       if ("say" in sound) expect(sound.say.trim(), clip).not.toBe("");
     }
-    expect(CLIP_SOUNDS.cheer_jump).toEqual({ say: "yeehaa!" });
-    expect(CLIP_SOUNDS.bored).toEqual({ say: "hmmmm" });
+    expect(CLIP_SOUNDS.cheer_jump).toEqual({ say: "yahoooooooooooooo!" });
+    expect(CLIP_SOUNDS.bored).toEqual({ say: "hmmmmmmmmmmmmmmmm" });
     expect(CLIP_SOUNDS.laugh_big).toEqual({ laugh: "big" });
     expect(CLIP_SOUNDS.laugh_small).toEqual({ laugh: "light" });
   });
@@ -83,18 +176,18 @@ describe("a clip's sound", () => {
       await playing;
     }
     expect(synthesize).toHaveBeenCalledTimes(1);
-    expect(synthesize).toHaveBeenCalledWith("yeehaa!", "af_bella");
+    expect(synthesize).toHaveBeenCalledWith("yahoooooooooooooo!", "af_bella");
     expect(h.effects).toHaveLength(2);
     h.prefs.engineVoice = "bm_george";
     void playClipSound("cheer_jump");
     await settle();
-    expect(synthesize).toHaveBeenLastCalledWith("yeehaa!", "bm_george");
+    expect(synthesize).toHaveBeenLastCalledWith("yahoooooooooooooo!", "bm_george");
   });
 
   it("is said in this computer's voice when the owner chose it", async () => {
     h.prefs.voiceSource = "system";
     await playClipSound("bored");
-    expect(h.said).toEqual(["hmmmm"]);
+    expect(h.said).toEqual(["hmmmmmmmmmmmmmmmm"]);
     expect(synthesize).not.toHaveBeenCalled();
   });
 

@@ -77,17 +77,26 @@ export function bundledVoice(): Promise<BundledVoice | null> {
   return found;
 }
 
-/** The bundled voice, once it is found; null until then. */
-export function useBundledVoice(): BundledVoice | null {
-  const [voice, setVoice] = useState<BundledVoice | null>(null);
+/**
+ * The bundled voice and whether it is still being looked for: `voice` null with
+ * `looking` false means there is none, so the two moments can look different
+ * (ui/avatar/VoiceAvatar.tsx: a loading circle, then the blob only if none).
+ */
+export function useBundledVoiceLookup(): { looking: boolean; voice: BundledVoice | null } {
+  const [lookup, setLookup] = useState<{ looking: boolean; voice: BundledVoice | null }>({ looking: true, voice: null });
   useEffect(() => {
     let live = true;
-    void bundledVoice().then((next) => {
-      if (live) setVoice(next);
+    void bundledVoice().then((voice) => {
+      if (live) setLookup({ looking: false, voice });
     });
     return () => {
       live = false;
     };
   }, []);
-  return voice;
+  return lookup;
+}
+
+/** The bundled voice, once it is found; null until then. */
+export function useBundledVoice(): BundledVoice | null {
+  return useBundledVoiceLookup().voice;
 }

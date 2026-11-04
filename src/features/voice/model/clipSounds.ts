@@ -1,4 +1,6 @@
 import { readBinaryFile } from "../../../platform/tauri/fs";
+import { agentWorkingNow } from "./agentActivity";
+import { isOwnerTalking, speechQueue } from "./speechQueue";
 import { synthesize } from "./engineSpeech";
 import { clipsForMoment, GESTURE_CLIPS, momentForReply, type Moment } from "./gestures";
 import { isVoiceModeOpen } from "./notificationSpeech";
@@ -7,7 +9,7 @@ import { loadVoicePreferences } from "./voicePreferences";
 
 /*
  * The short sounds the VRoid character makes with its animations (the owner,
- * 2026-10-31): "yeehaa!" as it jumps for joy, "hmmmm" when bored, a laugh
+ * 2026-10-31): "yahoooo!" as it jumps for joy, "hmmmm" when bored, a laugh
  * with a laugh. One table, clip → sound (`CLIP_SOUNDS`), beside the gesture
  * table (gestures.ts); every clip there has one (clipSounds.test.ts).
  *
@@ -23,7 +25,13 @@ import { loadVoicePreferences } from "./voicePreferences";
  * The rules (the owner's): never over a reply, or while one is being made
  * ready; a reply starting stops a sound; mute is the microphone only, so the
  * sounds go on while muted; none outside voice mode, or with Settings ›
- * Voice "Sounds with animations" off. Two ways in:
+ * Voice "Sounds with animations" off. The filler sounds ("ahh", "hmm") go by
+ * the agent's work, not by the animations (the owner, 2026-11-04: "not just
+ * random"): only while voice mode's session is really working, at most one in
+ * `FILLER_MIN_GAP_MS`, never over speech or the owner talking (`fillerAllowed`);
+ * silent when nothing runs. A hello plays once each time voice mode opens, not
+ * each time the owner comes back to its page and the character walks in again.
+ * Two ways in:
  *   - a gesture or loop the character starts on its own (arriving, waving,
  *     thinking, the idle stages): `playClipSound`, from ui/avatar/
  *     VoiceAvatar.tsx as VrmAvatar.tsx starts the clip;
@@ -36,28 +44,39 @@ import { loadVoicePreferences } from "./voicePreferences";
 /** What a clip says: a few words, spoken; or a laugh, recorded. */
 export type ClipSound = { say: string } | { laugh: "big" | "light" };
 
-/** Every clip in the gesture table, and its sound. */
+/**
+ * Every clip in the gesture table, and its sound.
+ *
+ * THE LONG SPELLINGS ARE MEASURED, on the engine's voice (the owner, 2026-11-04: "hm"
+ * sounded cut short, it should be a long "hmmmm"). Speech length follows the letters
+ * the engine can draw out, and not all of them: `hm` is 0.31 s of sound, 13 letters
+ * of `hmmm` 1.17 s, 17 letters 1.44 s; `ahh` is 0.32 s and more `h`s add nothing
+ * (`ahhhhhhhhhhhhhh` 0.35 s). `aaaah` is 1.04 s at 14 `a`s, its longest in one breath:
+ * from 15 `a`s the engine breaks it into parts with silence between (0.3 s at 19), which
+ * sounds like two "ah"s, not a long one. `yahoo!` is 0.47 s and `yahooooo!` hardly
+ * more (0.51 s); 14 `o`s give 0.81 s, in one breath.
+ */
 export const CLIP_SOUNDS: Readonly<Record<string, ClipSound>> = {
-  bored: { say: "hmmmm" },
+  bored: { say: "hmmmmmmmmmmmmmmmm" },
   bow: { say: "bye!" },
   bragging: { say: "ta-da!" },
-  cheer_jump: { say: "yeehaa!" },
+  cheer_jump: { say: "yahoooooooooooooo!" },
   clap: { say: "woo!" },
   dance_groove: { say: "la-la-la" },
   dancing: { say: "la-la-la" },
   exiting_hello: { say: "bye!" },
   finger_shot: { say: "pew!" },
-  idle_relaxed: { say: "ahh" },
+  idle_relaxed: { say: "aaaaaaaaaaaaaah" },
   laugh_big: { laugh: "big" },
   laugh_small: { laugh: "light" },
   nod_yes: { say: "mm-hm" },
   posing: { say: "ta-da!" },
   shake_no: { say: "nuh-uh" },
-  shrug: { say: "hmm?" },
-  thinking: { say: "hmmm…" },
-  thinking_left_hand: { say: "hmm, let's see" },
+  shrug: { say: "hmmmmmmmm?" },
+  thinking: { say: "hmmmmmmmmmmmm" },
+  thinking_left_hand: { say: "hmmmmmmmm, let's see" },
   victory: { say: "yes!" },
-  waiting: { say: "hm" },
+  waiting: { say: "hmmmmmmmmmmmm" },
   walk_in_from_left: { say: "hey!" },
   walk_in_from_right: { say: "hey!" },
   wave_hello: { say: "hi!" },
@@ -177,13 +196,54 @@ async function play(sound: ClipSound, allowed: () => boolean): Promise<void> {
 /** No reply is being said or made ready, and sounds are on. */
 const quiet = () => soundsOn() && !isSpeaking() && !replyPending();
 
+/** The least time between two filler sounds. */
+export const FILLER_MIN_GAP_MS = 45_000;
+
+/** The clips that say hello: a sound of the moment voice mode opens, not a filler. */
+const HELLO_CLIPS = new Set(["walk_in_from_left", "walk_in_from_right", "wave_hello", "wave_hello_left_hand"]);
+
+/** Whether a filler sound may play now. */
+export function fillerAllowed(input: {
+  working: boolean;
+  ownerTalking: boolean;
+  speechWaiting: boolean;
+  sinceLastMs: number;
+}): boolean {
+  return input.working && !input.ownerTalking && !input.speechWaiting && input.sinceLastMs >= FILLER_MIN_GAP_MS;
+}
+
+let lastFillerAt = -Infinity;
+let helloSaid = false;
+
+/** Voice mode opened: the character says hello once, and the next filler may come. */
+export function resetClipSoundTurns() {
+  helloSaid = false;
+  lastFillerAt = -Infinity;
+}
+
 /**
  * The character started `clip` on its own (a gesture, or a loop it moved
- * to): its sound, when nothing is being said or made ready. Never rejects.
+ * to): its sound, when nothing is being said or made ready and the moment
+ * calls for it. Never rejects.
  */
 export async function playClipSound(clip: string): Promise<void> {
-  const sound = CLIP_SOUNDS[clipName(clip)];
+  const name = clipName(clip);
+  const sound = CLIP_SOUNDS[name];
   if (!sound || !quiet()) return;
+  if (HELLO_CLIPS.has(name)) {
+    if (helloSaid) return;
+    helloSaid = true;
+  } else {
+    const now = Date.now();
+    const allowed = fillerAllowed({
+      working: agentWorkingNow(now),
+      ownerTalking: isOwnerTalking(),
+      speechWaiting: speechQueue.busy(),
+      sinceLastMs: now - lastFillerAt,
+    });
+    if (!allowed) return;
+    lastFillerAt = now;
+  }
   try {
     await play(sound, quiet);
   } catch {

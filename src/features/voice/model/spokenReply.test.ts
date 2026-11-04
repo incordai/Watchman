@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { firstSentences, speakableText } from "./speakable";
+import { firstSentences, speakableText, wordCount } from "./speakable";
 import { NOTIFICATION_WORD_LIMIT, SPOKEN_WORD_LIMIT, spokenApproval, spokenCard, spokenReply } from "./spokenReply";
 
 describe("spokenCard", () => {
@@ -78,13 +78,27 @@ describe("spokenReply", () => {
     expect(summarize.mock.calls[0]![0]).toContain("This sentence has exactly seven words");
   });
 
-  it("falls back to the reply's opening when the summary fails", async () => {
-    const long = "First point here. ".repeat(30);
-    const spoken = await spokenReply(long, async () => {
+  // The owner: "the last audio was cut on How I'd build it". The reply's opening
+  // alone stopped at whatever line came just before the word limit.
+  const OPENING = "This opening sentence has exactly nine words in it. ".repeat(6);
+  const WITH_HEADING = `${OPENING}\n\n## How I'd build it\n\nFirst the model comes along. Then the screen follows it.`;
+  const SAID_WHOLE = `${OPENING.trim()} How I'd build it. First the model comes along. Then the screen follows it.`;
+
+  it("says all of a long reply when the summary fails, past a heading at the word limit", async () => {
+    expect(wordCount(speakableText(WITH_HEADING))).toBeGreaterThan(SPOKEN_WORD_LIMIT);
+    const spoken = await spokenReply(WITH_HEADING, async () => {
       throw new Error("offline");
     });
-    expect(spoken.startsWith("First point here.")).toBe(true);
-    expect(spoken.split(" ").length).toBeLessThanOrEqual(SPOKEN_WORD_LIMIT);
+    expect(spoken).toBe(SAID_WHOLE);
+  });
+
+  it("says all of a long reply when the summary comes back longer than a summary", async () => {
+    const spoken = await spokenReply(WITH_HEADING, async () => "word ".repeat(SPOKEN_WORD_LIMIT * 2 + 1));
+    expect(spoken).toBe(SAID_WHOLE);
+  });
+
+  it("says all of a long reply when there is no one to summarize it", async () => {
+    await expect(spokenReply(WITH_HEADING)).resolves.toBe(SAID_WHOLE);
   });
 });
 

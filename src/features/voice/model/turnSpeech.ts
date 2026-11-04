@@ -1,0 +1,348 @@
+import type { ApprovalDecision, HarnessEvent } from "../../../integrations/harness/core/types";
+import { announceWorkMoment, noteAgentEvent } from "./agentActivity";
+import { VERY_LONG_WORK_MS } from "./workGestures";
+import { isVoiceModeOpen, voiceModeSessionId } from "./notificationSpeech";
+import { sayInOrder } from "./readAloud";
+import { SentenceStream } from "./sentenceStream";
+import { speechInterrupts, stopSpeaking } from "./speech";
+import { SPEECH_RANK, speechQueue } from "./speechQueue";
+import { speakableText, sentences } from "./speakable";
+
+/*
+ * Voice mode says the agent's prose as it is written (the owner: "any complete
+ * text can be sent before agent completes its task"): each whole sentence goes
+ * in line the moment it exists, prose between tool calls too, and the end of
+ * the turn says only what is left. Only `message.delta` text comes here, so no
+ * tool output or code (sentenceStream.ts drops the code in the prose).
+ *
+ * Fed by app/hooks/useHarnessPipeline.ts with every event of every session;
+ * only voice mode's own session is said. A session elsewhere stays with
+ * readAloud.ts `readReplyAloud`, at the end of its turn.
+ *
+ * The owner stopping speech (a tap, "quiet", a message sent mid-turn) silences
+ * the rest of the message being written, not the turn: the next message is
+ * heard, or a tap would not hold past the very next sentence.
+ *
+ * CHAT MODE: the owner's words go to the /btw side thread (voiceRouter.ts). The
+ * main agent is not touched and goes on, but it does not talk over the side
+ * conversation: its sentences are kept, in order, and said when the owner goes
+ * back to work mode. When it finishes meanwhile, that alone is said.
+ */
+
+type TurnStream = {
+  sentences: SentenceStream;
+  /** Any of the turn's text came this way. */
+  heard: boolean;
+  /** The next sentence is a message's first: the character gestures by it. */
+  opening: boolean;
+  /** The owner stopped speech: the rest of this message is not said. */
+  muted: boolean;
+  interrupts: number;
+};
+
+const CHAT_PAGE = "\u0000chat";
+const streams = new Map<string, TurnStream>();
+
+const newStream = (): TurnStream => ({
+  sentences: new SentenceStream(),
+  heard: false,
+  opening: true,
+  muted: false,
+  interrupts: speechInterrupts(),
+});
+
+function streamFor(key: string): TurnStream {
+  let stream = streams.get(key);
+  if (!stream) {
+    stream = newStream();
+    streams.set(key, stream);
+  }
+  return stream;
+}
+
+let chatMode = false;
+/** The main agent's sentences waiting for chat mode to end. */
+let held: string[] = [];
+
+export const isChatMode = () => chatMode;
+
+const chatModeListeners = new Set<() => void>();
+export function subscribeChatMode(listener: () => void) {
+  chatModeListeners.add(listener);
+  return () => {
+    chatModeListeners.delete(listener);
+  };
+}
+
+/** Chat mode on or off. Off, what the main agent wrote meanwhile is said, after any answer still being said. */
+export function setChatMode(on: boolean) {
+  if (on === chatMode) return;
+  chatMode = on;
+  for (const stream of streams.values()) stream.interrupts = speechInterrupts();
+  if (!on) {
+    const waiting = held;
+    held = [];
+    for (const words of waiting) void speechQueue.say(SPEECH_RANK.main, words);
+  }
+  for (const listener of chatModeListeners) listener();
+}
+
+function deliver(stream: TurnStream, words: string[]) {
+  for (const sentence of words) {
+    if (chatMode) {
+      held.push(sentence);
+      continue;
+    }
+    if (stream.muted) continue;
+    const opening = stream.opening;
+    stream.opening = false;
+    void sayInOrder(sentence, SPEECH_RANK.main, opening);
+  }
+}
+
+function checkInterrupt(stream: TurnStream) {
+  const now = speechInterrupts();
+  if (now === stream.interrupts) return;
+  stream.interrupts = now;
+  if (!chatMode) stream.muted = true;
+}
+
+function feed(stream: TurnStream, text: string) {
+  stream.heard = true;
+  checkInterrupt(stream);
+  deliver(stream, stream.sentences.push(text));
+}
+
+function endMessage(stream: TurnStream) {
+  checkInterrupt(stream);
+  deliver(stream, stream.sentences.endOfMessage());
+  stream.muted = false;
+  stream.opening = true;
+}
+
+const isVoiceSession = (sessionId: string) => isVoiceModeOpen() && voiceModeSessionId() === sessionId;
+
+/** An event of a session (useHarnessPipeline.ts). */
+export function observeTurnEvent(sessionId: string, event: HarnessEvent) {
+  if (!isVoiceSession(sessionId)) return;
+  noteAgentEvent(event);
+  if (event.type === "approval.resolved") forgetApproval(event.requestId);
+  if (event.type === "message.delta") {
+    feed(streamFor(sessionId), event.text);
+    return;
+  }
+  // The message before a tool call is whole, even with no end mark.
+  if (event.type === "message.completed" || event.type === "tool.started") {
+    const stream = streams.get(sessionId);
+    if (stream) endMessage(stream);
+  }
+}
+
+/** A new turn: nothing of the last one carries over (useSubmitSession.ts, after the composer stopped speech). */
+export function beginTurnSpeech(sessionId: string) {
+  streams.delete(sessionId);
+  turnStarted.set(sessionId, Date.now());
+}
+
+/** When each session's turn began, to tell real work from a quick answer. */
+const turnStarted = new Map<string, number>();
+
+/** A turn at least this long was real work; a quick answer gets no closing line. */
+export const WORK_DONE_MIN_MS = 90_000;
+/** What the character says when real work ends (the owner's words, 2026-11-04). */
+export const WORK_DONE_LINE =
+  "I think the work is done from the agent's side. You can test around, and use the wake up command when you spot any issue or want to add something else to the project. Until then, good luck and take care.";
+
+/**
+ * Whether the turn just ended calls for `WORK_DONE_LINE`: it ran long enough to
+ * be work, ended well, and doesn't leave the owner a question to answer. In chat
+ * mode the side conversation goes on, and `AGENT_FINISHED_LINE` already told them.
+ */
+export function workDoneDue(input: { ok: boolean; turnMs: number; chat: boolean; reply: string }): boolean {
+  return input.ok && !input.chat && input.turnMs >= WORK_DONE_MIN_MS && !input.reply.trimEnd().endsWith("?");
+}
+
+const workDoneListeners = new Set<() => void>();
+/** Told once the line has been said whole, not cut off (VoiceButton.tsx: the character then walks off). */
+export function subscribeWorkDone(listener: () => void) {
+  workDoneListeners.add(listener);
+  return () => {
+    workDoneListeners.delete(listener);
+  };
+}
+
+/**
+ * The turn ended: says the closing line after the reply, when it is due.
+ * Called by useSubmitSession.ts once the reply is on its way; `ok` is that the
+ * turn built and its provider didn't fail. A stopped turn never gets here
+ * with a start time (`cancelTurnSpeech`).
+ */
+export function sayWorkDone(sessionId: string, ok: boolean, reply: string, now = Date.now()) {
+  const started = turnStarted.get(sessionId);
+  turnStarted.delete(sessionId);
+  if (started === undefined || !isVoiceSession(sessionId)) return;
+  if (!ok) announceWorkMoment("turn_failed");
+  if (!workDoneDue({ ok, turnMs: now - started, chat: chatMode, reply })) return;
+  announceWorkMoment(now - started >= VERY_LONG_WORK_MS ? "very_long_work_done" : "long_work_done");
+  announceWorkMoment("signing_off");
+  const interrupts = speechInterrupts();
+  void speechQueue.say(SPEECH_RANK.progress, WORK_DONE_LINE).then(() => {
+    if (speechInterrupts() !== interrupts) return;
+    for (const listener of workDoneListeners) listener();
+  });
+}
+
+/** The owner stopped the agent: what it was about to say goes too. */
+export function cancelTurnSpeech(sessionId: string) {
+  streams.delete(sessionId);
+  turnStarted.delete(sessionId);
+  if (isVoiceSession(sessionId)) stopSpeaking();
+}
+
+/** What is said when the main agent finishes during chat mode. */
+export const AGENT_FINISHED_LINE = "The agent has finished its turn. Say work mode to hear it.";
+
+/**
+ * The turn ended: says what has not been said. True when this handled the
+ * reply; false leaves it to `readReplyAloud` (not voice mode's session, or none
+ * of its text came this way, as when voice mode opened at the very end).
+ */
+export function finishTurnSpeech(sessionId: string, reply: string): boolean {
+  const stream = streams.get(sessionId);
+  streams.delete(sessionId);
+  if (!isVoiceSession(sessionId)) return false;
+  if (chatMode) {
+    if (stream?.heard) endMessage(stream);
+    else held.push(...sentences(speakableText(reply)));
+    void speechQueue.say(SPEECH_RANK.main, AGENT_FINISHED_LINE);
+    return true;
+  }
+  if (!stream?.heard) return false;
+  endMessage(stream);
+  return true;
+}
+
+/*
+ * The Chat page answers through its own call (ChatPage.tsx), reporting the whole
+ * text so far, and has no tools or chat mode.
+ */
+let chatSeen = "";
+const onChatPage = () => isVoiceModeOpen() && voiceModeSessionId() === null;
+
+export function beginChatSpeech() {
+  chatSeen = "";
+  streams.delete(CHAT_PAGE);
+}
+
+export function observeChatText(text: string) {
+  if (!onChatPage()) return;
+  const grew = text.startsWith(chatSeen);
+  const fresh = grew ? text.slice(chatSeen.length) : "";
+  chatSeen = text;
+  if (fresh) feed(streamFor(CHAT_PAGE), fresh);
+}
+
+/** The chat's reply ended; as `finishTurnSpeech`. */
+export function finishChatSpeech(): boolean {
+  const stream = streams.get(CHAT_PAGE);
+  streams.delete(CHAT_PAGE);
+  chatSeen = "";
+  if (!onChatPage() || !stream?.heard) return false;
+  endMessage(stream);
+  return true;
+}
+
+/*
+ * The side thread's answer, said as it is written. Only a thread voice asked
+ * (`markVoiceAside`): a /btw typed by hand keeps its own quiet tab.
+ */
+const asides = new Map<string, { sentences: SentenceStream; heard: boolean }>();
+const asideListeners = new Set<() => void>();
+
+export function markVoiceAside(threadId: string) {
+  asides.set(threadId, { sentences: new SentenceStream(), heard: false });
+  for (const listener of asideListeners) listener();
+}
+export const isAnsweringAside = () => asides.size > 0;
+export function subscribeAsides(listener: () => void) {
+  asideListeners.add(listener);
+  return () => {
+    asideListeners.delete(listener);
+  };
+}
+
+const sayAside = (words: string[]) => {
+  for (const sentence of words) void speechQueue.say(SPEECH_RANK.btw, sentence);
+};
+
+/** An event of a /btw thread (useBtwThreads.ts). */
+export function observeAsideEvent(threadId: string, event: HarnessEvent) {
+  const aside = asides.get(threadId);
+  if (!aside) return;
+  if (event.type === "message.delta") {
+    aside.heard = true;
+    sayAside(aside.sentences.push(event.text));
+  } else if (event.type === "message.completed" || event.type === "tool.started") {
+    sayAside(aside.sentences.endOfMessage());
+  }
+}
+
+/** The thread's answer is complete. `answer` is said only when none of it came as it was written. */
+export function finishAside(threadId: string, answer: string) {
+  const aside = asides.get(threadId);
+  if (!aside) return;
+  asides.delete(threadId);
+  sayAside(aside.heard ? aside.sentences.endOfMessage() : sentences(speakableText(answer)));
+  for (const listener of asideListeners) listener();
+}
+
+/** The thread stopped without an answer (the owner stopped it): nothing more to say. */
+export function dropAside(threadId: string) {
+  if (asides.delete(threadId)) for (const listener of asideListeners) listener();
+}
+
+/** The thread failed: said plainly, once. */
+export function failAside(threadId: string) {
+  if (!asides.delete(threadId)) return;
+  for (const listener of asideListeners) listener();
+  void speechQueue.say(SPEECH_RANK.btw, "I couldn't get an answer on the side.");
+}
+
+/*
+ * An approval said aloud can be answered aloud ("approve", "deny"): the newest
+ * one offered, in voice mode's session. Only one the owner was told about: the
+ * memory proxy may be deciding the rest.
+ */
+type Offer = { sessionId: string; requestId: number };
+let offered: Offer | null = null;
+let respond: ((sessionId: string, requestId: number, decision: ApprovalDecision) => void) | null = null;
+
+export function setApprovalResponder(next: typeof respond) {
+  respond = next;
+}
+export function offerApproval(sessionId: string, requestId: number) {
+  offered = { sessionId, requestId };
+}
+function forgetApproval(requestId: number) {
+  if (offered?.requestId === requestId) offered = null;
+}
+export const hasOfferedApproval = () => offered !== null;
+
+/** The spoken answer; false when there is nothing to answer, so the words are ordinary speech. */
+export function answerApprovalByVoice(decision: ApprovalDecision): boolean {
+  if (!offered || !respond) return false;
+  const { sessionId, requestId } = offered;
+  offered = null;
+  respond(sessionId, requestId, decision);
+  return true;
+}
+
+export function resetTurnSpeechForTests() {
+  streams.clear();
+  asides.clear();
+  held = [];
+  chatMode = false;
+  chatSeen = "";
+  offered = null;
+  respond = null;
+}

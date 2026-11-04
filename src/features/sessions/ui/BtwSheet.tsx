@@ -13,6 +13,7 @@ import {
   sessionBtwThreads,
 } from "../model/btw";
 import { groupTurns } from "../model/transcriptActivity";
+import { dropAside, markVoiceAside } from "../../voice/model/turnSpeech";
 import {
   DEFAULT_RUNTIME_MODE,
   HARNESS_TITLE,
@@ -103,6 +104,8 @@ export function useBtwConversation({
   if (open && !rendered) setRendered(true);
   const [drafts, setDrafts] = useState<{ id: string; turnId: string }[]>([]);
   const draftTextsRef = useRef<Record<string, string>>({});
+  /** The side thread chat mode is talking in (`askAside`). */
+  const voiceThread = useRef<string | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [draftModel, setDraftModel] = useState<string | null>(null);
   const [draftModelSettings, setDraftModelSettings] = useState<Record<
@@ -343,6 +346,46 @@ export function useBtwConversation({
       }
       setRequestedOpen(true);
       return true;
+    },
+    /**
+     * Chat mode's question (voice/ui/VoiceButton.tsx): asked with the sheet left
+     * closed, so the owner stays in the main chat and the answer shows on the
+     * turn (BtwInline.tsx) and is said aloud (voice/model/turnSpeech.ts). The same
+     * thread goes on while it can, so the side conversation keeps its context.
+     * False when no thread can take it now.
+     */
+    askAside(text: string): boolean {
+      const question = text.trim();
+      if (!available || !question) return false;
+      const ask = (tab: BtwTab): boolean => {
+        const tabModel = tab.thread?.model ?? baseModelFor(tab);
+        const askHarness = tabHarnessFor(blocks, tab, harness);
+        if (!askHarness) return false;
+        markVoiceAside(tab.id);
+        const accepted = send(
+          tab,
+          question,
+          tabModel,
+          preferredModelSettings(resolveModel(askHarness, tabModel), modelSettings),
+        );
+        if (!accepted) dropAside(tab.id);
+        return accepted;
+      };
+      const going = tabs.find(
+        (tab) =>
+          tab.id === voiceThread.current &&
+          tab.thread &&
+          tab.thread.status !== "running",
+      );
+      if (going && ask(going)) return true;
+      const fresh = startDraft();
+      if (!fresh) return false;
+      if (ask(fresh)) {
+        voiceThread.current = fresh.id;
+        return true;
+      }
+      setDrafts((current) => current.filter((entry) => entry.id !== fresh.id));
+      return false;
     },
     startDraft() {
       startDraft();

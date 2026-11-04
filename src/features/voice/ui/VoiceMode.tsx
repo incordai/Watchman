@@ -7,12 +7,21 @@ import type { DictationState } from "../model/dictation";
 import { isPreparingReply, setReplyLeadIn, subscribePreparing, subscribeSpokenReply } from "../model/readAloud";
 import { replyLeadIn, setReplyPending } from "../model/clipSounds";
 import { isSpeaking, speechLevel, stopSpeaking, subscribeSpeaking } from "../model/speech";
-import { voiceColours, voiceModeView } from "../model/voiceMode";
+import { CHAT_STATUS, STOPPED_STATUS, voiceColours, voiceModeView } from "../model/voiceMode";
+import { agentBusyFor, agentPhase, agentWaitsOnOwner, setAgentBusy } from "../model/agentActivity";
+import { COMPANION_TICK_MS, createCompanion } from "../model/companion";
+import { firstName } from "../model/acknowledgements";
+import { SPEECH_RANK, isOwnerTalking, speechQueue } from "../model/speechQueue";
+import { isAnsweringAside } from "../model/turnSpeech";
+import { profileSnapshot } from "../../profile/model/userProfile";
+import { MicStoppedMark } from "./MicStoppedMark";
 import { useVoiceOnBar } from "../../minibar/hooks/useVoiceOnBar";
 import { useAvatarSize, useVroidCharacter } from "./avatar/VoiceAvatar";
 import { VoiceStage } from "./VoiceStage";
 import { scaleStage, stageFits, type StageSize } from "../model/avatar";
-import type { Said } from "../model/gestures";
+import { subscribeWorkMoments } from "../model/agentActivity";
+import { WALK_OFF_CLIP, WALK_OFF_MS, type Said } from "../model/gestures";
+import { createWorkGestures } from "../model/workGestures";
 
 /**
  * A mouse press on a voice button leaves focus where it was (the chat box), as
@@ -22,6 +31,9 @@ import type { Said } from "../model/gestures";
  * Used by this panel and by VoiceButton.tsx's microphone and waves.
  */
 export const keepFocus = (event: { preventDefault: () => void }) => event.preventDefault();
+
+/** The microphone's three states: normal, stopped (red circle, listening, thrown away), off. */
+export const micState = (muted: boolean, stopped: boolean) => (muted ? "off" : stopped ? "stopped" : "normal");
 
 /** How long "Stopped" shows after the owner cuts a reply off. */
 const INTERRUPTED_MS = 1200;
@@ -125,6 +137,11 @@ export function VoiceMode({
   micLevel,
   onToggleMic,
   onEnd,
+  stopped = false,
+  chat = false,
+  asleep = false,
+  onSleep,
+  onWake,
 }: {
   /**
    * Its chat box's page is the one showing (VoiceButton.tsx `useOnShownPage`).
@@ -142,6 +159,15 @@ export function VoiceMode({
   micLevel: () => number;
   onToggleMic: () => void;
   onEnd: () => void;
+  /** Said "stop": listening, what is heard is thrown away; the red circle (MicStoppedMark.tsx). */
+  stopped?: boolean;
+  /** Said "chat mode": what is said goes to /btw. */
+  chat?: boolean;
+  /** The character has left: only its bar stands, and WebGL is freed. */
+  asleep?: boolean;
+  /** It leaves on its own, or the owner brings it back. */
+  onSleep?: () => void;
+  onWake?: () => void;
 }) {
   const [speaking, setSpeaking] = useState(isSpeaking);
   const [preparing, setPreparing] = useState(false);
@@ -154,6 +180,14 @@ export function VoiceMode({
   // (model/gestures.ts), here and on the floating bar.
   const [said, setSaid] = useState<Said | null>(null);
   useEffect(() => subscribeSpokenReply((text, clip) => setSaid((prev) => ({ id: (prev?.id ?? 0) + 1, text, clip }))), []);
+  // What the agent's work comes to: tests passing, a tool failing, a question for the owner.
+  useEffect(() => {
+    const gestureFor = createWorkGestures();
+    return subscribeWorkMoments((moment) => {
+      const clip = gestureFor(moment);
+      if (clip) setSaid((prev) => ({ id: (prev?.id ?? 0) + 1, text: "", clip }));
+    });
+  }, []);
 
   useEffect(() => {
     if (!interrupted) return;
@@ -194,7 +228,57 @@ export function VoiceMode({
     return () => cancelAnimationFrame(frame);
   }, []);
 
-  const view = voiceModeView({ muted, dictation, busy, preparing, speaking, interrupted, error });
+  // The character leaving: it walks off (gestures.ts `WALK_OFF_CLIP`, the owner,
+  // 2026-11-04), then the figure goes and its WebGL with it. Back in a moment it
+  // walks in again (VrmAvatar.tsx).
+  const [gone, setGone] = useState(asleep);
+  useEffect(() => {
+    if (!asleep) {
+      setGone(false);
+      return;
+    }
+    setSaid((prev) => ({ id: (prev?.id ?? 0) + 1, text: "", clip: WALK_OFF_CLIP }));
+    const timer = window.setTimeout(() => setGone(true), WALK_OFF_MS);
+    return () => window.clearTimeout(timer);
+  }, [asleep]);
+
+  // The turn's state for what follows the agent's work, and the character's own
+  // lines by the clock (model/companion.ts).
+  useEffect(() => {
+    setAgentBusy(busy);
+    return () => setAgentBusy(false);
+  }, [busy]);
+  const companionInputs = useRef({ busy, speaking, preparing, asleep, onSleep });
+  companionInputs.current = { busy, speaking, preparing, asleep, onSleep };
+  useEffect(() => {
+    const companion = createCompanion({
+      say: (line) => void speechQueue.say(SPEECH_RANK.progress, line),
+      leave: () => companionInputs.current.onSleep?.(),
+    });
+    const tick = () => {
+      const now = Date.now();
+      const live = companionInputs.current;
+      speechQueue.pump();
+      companion.tick({
+        now,
+        busy: live.busy,
+        busyFor: agentBusyFor(now),
+        phase: agentPhase(),
+        waitingOnOwner: agentWaitsOnOwner(),
+        answeringAside: isAnsweringAside(),
+        speaking: live.speaking,
+        ownerTalking: isOwnerTalking(),
+        speechPending: live.preparing || speechQueue.busy(),
+        asleep: live.asleep,
+        name: firstName(profileSnapshot()),
+      });
+    };
+    tick();
+    const timer = window.setInterval(tick, COMPANION_TICK_MS);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const view = voiceModeView({ muted, stopped, chat, dictation, busy, preparing, speaking, interrupted, error });
   const interrupt = () => {
     if (!isSpeaking()) return;
     stopSpeaking();
@@ -202,11 +286,15 @@ export function VoiceMode({
   };
   // While Watchman is minimized to its floating bar, the blob rides on the bar.
   useVoiceOnBar(
-    { state: view.state, status: view.status, muted, speaking, said },
+    { state: view.state, status: view.status, muted, stopped, asleep: gone, speaking, said },
     () => (live.current.speaking ? speechLevel() : live.current.muted ? 0 : live.current.micLevel()),
     { "toggle-mic": onToggleMic, end: onEnd, interrupt },
   );
-  const micLabel = muted ? "Unmute the microphone" : "Mute the microphone";
+  const micLabel = muted
+    ? "Unmute the microphone"
+    : stopped
+      ? "Stopped: listening, nothing is written. Turn the microphone off"
+      : "Mute the microphone";
   const phone = isPhoneMode();
   const iconButton = "btn btn-ghost btn-sm btn-icon";
   const anchor = useAnchor(anchorRef, shown && !phone);
@@ -214,7 +302,7 @@ export function VoiceMode({
   const room = anchor ? anchor.room : windowRoom(window.innerHeight);
   const size = minimised ? PILL_STAGE : phone ? PHONE_STAGE : panelStage(figureSize.scale, room);
   // Too little room above the chat box for even a half-size figure: the bar alone stands there.
-  const figureFits = minimised || phone || stageFits(PANEL_STAGE, room);
+  const figureFits = (minimised || phone || stageFits(PANEL_STAGE, room)) && !gone;
   const standsOnBox = !phone && anchor !== null;
 
   return createPortal(
@@ -268,11 +356,18 @@ export function VoiceMode({
               aria-label={micLabel}
               title={micLabel}
               aria-pressed={!muted}
+              data-mic-state={micState(muted, stopped)}
               // The app's glass button (`.btn`, styles/index.css), round: brighter while it listens.
-              className={`btn ${muted ? "" : "btn-primary"} size-8 rounded-full p-0`}
+              className={`btn ${muted ? "" : "btn-primary"} relative size-8 rounded-full p-0`}
             >
               {muted ? <MicOff className="size-4" strokeWidth={2} /> : <Mic className="size-4" strokeWidth={2} />}
+              {stopped && !muted ? <MicStoppedMark /> : null}
             </button>
+            {asleep && onWake ? (
+              <button type="button" onClick={onWake} aria-label="Bring the character back" title="Bring the character back" className={iconButton}>
+                <Maximize2 className="size-3.5" />
+              </button>
+            ) : null}
             {minimised ? (
               <button type="button" onClick={() => setMinimised(false)} aria-label="Open the voice panel" title="Open" className={iconButton}>
                 <Maximize2 className="size-3.5" />
@@ -291,8 +386,18 @@ export function VoiceMode({
       <span role="status" className="sr-only">
         {view.status}
       </span>
-      {/* Only a failure is put into words: the panel has nothing else to say. */}
+      {/* A failure is put into words, and where the owner's words are going
+          when that is not the usual place: they must never have to wonder. */}
       {error && !minimised ? <p className="mt-1.5 max-w-[240px] text-center text-[12px] text-red-400">{error}</p> : null}
+      {!error && !muted && stopped ? (
+        <p data-voice-where="stopped" className="mt-1.5 max-w-[240px] text-center text-[12px] text-red-400">
+          {STOPPED_STATUS}
+        </p>
+      ) : !error && !muted && chat ? (
+        <p data-voice-where="chat" className="mt-1.5 max-w-[240px] text-center text-[12px] text-accent">
+          {CHAT_STATUS}
+        </p>
+      ) : null}
     </div>,
     document.body,
   );

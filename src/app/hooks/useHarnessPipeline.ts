@@ -13,6 +13,8 @@ import { mergeModelSettings, resolveModel } from "../../features/sessions/model/
 import { createProxyReviewer } from "../../features/sessions/model/proxyReviewer";
 import { usesProxyReview } from "../../features/memory/model/proxyReview";
 import { readApprovalAloud } from "../../features/voice/model/readAloud";
+import { isVoiceModeOpen, voiceModeSessionId } from "../../features/voice/model/notificationSpeech";
+import { observeTurnEvent, offerApproval } from "../../features/voice/model/turnSpeech";
 import { syncDockBadge } from "../../features/notifications/model/dockBadge";
 import { orchestrator } from "../../features/orchestration/model/orchestrator";
 import { leafIds, type WorkspaceTab } from "../../features/workspace/model/layout";
@@ -163,7 +165,9 @@ export function useHarnessPipeline(input: HarnessPipelineInput) {
         onOwnerDecides: (sessionId, event) => {
           const session = sessionsRef.current.find((s) => s.id === sessionId);
           if (!session) return;
-          void readApprovalAloud(session.harness, event, true).catch(() => undefined);
+          const inVoiceMode = isVoiceModeOpen() && voiceModeSessionId() === sessionId;
+          if (inVoiceMode) offerApproval(sessionId, event.requestId);
+          void readApprovalAloud(session.harness, event, true, inVoiceMode).catch(() => undefined);
         },
       }),
     [],
@@ -173,6 +177,7 @@ export function useHarnessPipeline(input: HarnessPipelineInput) {
     (sessionId: string, event: HarnessEvent) => {
       memoryPrimed.current.observe(sessionId, event);
       toolsPrimed.current.observe(sessionId, event);
+      observeTurnEvent(sessionId, event);
       if (deliversImmediately(event)) {
         applyApprovalEvent(sessionId, event);
         if (event.type === "approval.requested") {
@@ -180,12 +185,14 @@ export function useHarnessPipeline(input: HarnessPipelineInput) {
           // Said only when the owner is the one deciding: the proxy may have
           // answered before the sentence ends.
           const asking = sessionsRef.current.find((s) => s.id === sessionId);
+          const inVoiceMode = isVoiceModeOpen() && voiceModeSessionId() === sessionId;
           if (
             asking &&
-            sessionId === getActiveSessionId() &&
+            (sessionId === getActiveSessionId() || inVoiceMode) &&
             !usesProxyReview(asking.harness, asking.runtimeMode)
           ) {
-            void readApprovalAloud(asking.harness, event).catch(() => undefined);
+            if (inVoiceMode) offerApproval(sessionId, event.requestId);
+            void readApprovalAloud(asking.harness, event, false, inVoiceMode).catch(() => undefined);
           }
         }
         if (event.type === "approval.resolved") proxyReviewer.onResolved(sessionId, event);

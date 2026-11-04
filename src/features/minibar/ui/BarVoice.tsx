@@ -3,6 +3,7 @@ import { emit, listen } from "@tauri-apps/api/event";
 import { Mic, MicOff, X } from "../../../shared/ui/icons";
 import { voiceColours } from "../../voice/model/voiceMode";
 import { useAvatarSize, useVroidCharacter } from "../../voice/ui/avatar/VoiceAvatar";
+import { MicStoppedMark } from "../../voice/ui/MicStoppedMark";
 import { VoiceStage } from "../../voice/ui/VoiceStage";
 import { scaleStage, type StageSize } from "../../voice/model/avatar";
 import {
@@ -143,6 +144,7 @@ export function BarVoiceBlob({ voice }: { voice: BarVoiceState }) {
         swell={swell}
         said={voice.said}
         side="center"
+        figure={!voice.asleep}
         onFigureClick={() => voice.speaking && send("interrupt")}
       />
       <span role="status" className="sr-only">
@@ -155,7 +157,12 @@ export function BarVoiceBlob({ voice }: { voice: BarVoiceState }) {
 
 /** Voice mode's microphone and end buttons, inside the bar beside its label. */
 export function BarVoiceControls({ voice }: { voice: BarVoiceState }) {
-  const micLabel = voice.muted ? "Unmute the microphone" : "Mute the microphone";
+  const stopped = !voice.muted && !!voice.stopped;
+  const micLabel = voice.muted
+    ? "Unmute the microphone"
+    : stopped
+      ? "Stopped: listening, nothing is written. Turn the microphone off"
+      : "Mute the microphone";
   return (
     <div role="group" aria-label="Voice mode" className="flex shrink-0 items-center gap-1">
       <button
@@ -164,11 +171,12 @@ export function BarVoiceControls({ voice }: { voice: BarVoiceState }) {
         aria-label={micLabel}
         title={micLabel}
         aria-pressed={!voice.muted}
-        className={`grid size-8 shrink-0 place-items-center rounded-lg transition-colors ${
+        className={`relative grid size-8 shrink-0 place-items-center rounded-lg transition-colors ${
           voice.muted ? "bg-content/10 text-content/70 hover:bg-content/15" : "primary-action"
         }`}
       >
         {voice.muted ? <MicOff className="size-4" strokeWidth={2} /> : <Mic className="size-4" strokeWidth={2} />}
+        {stopped ? <MicStoppedMark /> : null}
       </button>
       <button
         type="button"

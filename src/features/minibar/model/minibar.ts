@@ -38,6 +38,10 @@ export type BarVoice = {
   /** What it is doing, in words, for a screen reader. */
   status: string;
   muted: boolean;
+  /** Said "stop": listening, what is heard is thrown away; the red circle on the mic. */
+  stopped?: boolean;
+  /** The character has left ("sleep", or idle): only the buttons stand. */
+  asleep?: boolean;
   /** A reply is being spoken: a tap on the blob interrupts it. */
   speaking: boolean;
   /** The reply last spoken, by id: the character on the bar gestures by its words too (voice/model/gestures.ts). */

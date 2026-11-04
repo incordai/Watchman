@@ -1,5 +1,5 @@
 import type { ToolPreview } from "../../sessions/model/session";
-import { firstSentences, sentences, speakableText, wordCount } from "./speakable";
+import { sentences, speakableText, wordCount } from "./speakable";
 
 /** Past this many words a reply is summarized before it is spoken. */
 export const SPOKEN_WORD_LIMIT = 60;
@@ -20,18 +20,16 @@ export function spokenSummaryPrompt(reply: string): string {
 /**
  * The words to speak for a finished reply. A short one is spoken as it is,
  * cleaned of code and marks; a long one is summarized. If the summary fails,
- * its opening sentences are spoken instead: the turn still says something.
+ * the whole reply is spoken: its opening alone stopped at whatever line reached
+ * the word limit (the owner heard a reply end on its heading "How I'd build
+ * it"), and a tap stops a long one.
  */
 export async function spokenReply(
   reply: string,
   summarize?: (prompt: string) => Promise<string>,
 ): Promise<string> {
   const clean = speakableText(reply);
-  if (!clean || wordCount(clean) <= SPOKEN_WORD_LIMIT || !summarize) {
-    return clean && wordCount(clean) > SPOKEN_WORD_LIMIT
-      ? firstSentences(clean, SPOKEN_WORD_LIMIT)
-      : clean;
-  }
+  if (!clean || wordCount(clean) <= SPOKEN_WORD_LIMIT || !summarize) return clean;
   try {
     const summary = speakableText(await summarize(spokenSummaryPrompt(reply)));
     // A summary longer than the reply's own opening is no summary.
@@ -39,7 +37,7 @@ export async function spokenReply(
   } catch {
     // Spoken from the reply itself below.
   }
-  return firstSentences(clean, SPOKEN_WORD_LIMIT);
+  return clean;
 }
 
 /** A notification is heard by its main line only, at most this many words; the rest is on screen. */
@@ -55,8 +53,8 @@ function mainLine(text: string): string {
 
 /**
  * An approval request as a notification: its main line, never the proxy's
- * reasoning or a summary. It is answered on screen, not by voice: a spoken
- * "allow" would be sent as a message, not as the approval.
+ * reasoning or a summary. Answered on screen; in voice mode, also by a spoken
+ * "approve" or "deny" as a whole phrase (voiceCommands.ts, turnSpeech.ts).
  */
 export function spokenApproval(
   agent: string,

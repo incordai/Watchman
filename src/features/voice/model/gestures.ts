@@ -98,6 +98,26 @@ export function momentForReply(text: string): Moment | null {
   return SPOKEN_MOMENTS.find((entry) => entry.words.test(read))?.moment ?? null;
 }
 
+/** A laugh written out, with the marks after it. "funny" or "joking" are real words, and stay. */
+const WRITTEN_LAUGH = /\b(?:ha(?:[ -]?ha)+h?|he(?:[ -]?he)+|lol|lmao|rofl)\b[!.,…~]*\s*/gi;
+
+/**
+ * The words to say once the character has laughed for them (the owner: "it
+ * laughed and after that it says hahaha also"): a laugh clip performs the
+ * written laugh, so the voice doesn't read it out as well. Any other clip, or
+ * none, leaves the words alone. "" when the laugh was all there was to say.
+ */
+export function afterClip(words: string, clip: string | null | undefined): string {
+  if (!clip || !(MOMENT_CLIPS.laugh.includes(clip) || MOMENT_CLIPS.giggle.includes(clip))) return words;
+  const left = words
+    .replace(WRITTEN_LAUGH, "")
+    .replace(/\(\s*\)|\[\s*\]/g, "")
+    .replace(/\s+([.,!?;:])/g, "$1")
+    .trim()
+    .replace(/[,;:]$/, ".");
+  return /[\p{L}\p{N}]/u.test(left) ? left : "";
+}
+
 /**
  * The idle stages: with nothing said or changed this long (ms), the clip for
  * the stage plays — waiting, then relaxed, then bored, and at last a little
@@ -166,6 +186,15 @@ export function nextGesture(names: readonly string[], byName: ReadonlyMap<string
 
 /** Where the figure stands: which way it walks in. */
 export type Side = "left" | "right" | "center";
+
+/**
+ * How the character leaves (the owner, 2026-11-04: on "bye", "we have left to
+ * right walking"): the left-to-right walk, started from where it stands
+ * (avatar/VrmAvatar.tsx `Stage.say`), silent, so it walks out of view on the right.
+ */
+export const WALK_OFF_CLIP = "walk_in_from_left";
+/** How long the walk takes, ms: measured, the bundled walk moves for 4 s; a moment more for its cross-fade. */
+export const WALK_OFF_MS = 4200;
 
 /**
  * The clip (a path) to play for `clips`' names, from the owner's `byName`:

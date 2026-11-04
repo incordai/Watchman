@@ -1,0 +1,82 @@
+import { describe, expect, it } from "vitest";
+import { SentenceStream } from "./sentenceStream";
+
+/** Feeds `text` a few characters at a time, as a stream does; every sentence out, with how much had gone in. */
+function streamed(text: string, step = 3) {
+  const stream = new SentenceStream();
+  const out: { sentence: string; after: number }[] = [];
+  for (let at = 0; at < text.length; at += step) {
+    for (const sentence of stream.push(text.slice(at, at + step))) out.push({ sentence, after: at + step });
+  }
+  for (const sentence of stream.endOfMessage()) out.push({ sentence, after: text.length });
+  return out;
+}
+const said = (text: string, step?: number) => streamed(text, step).map((item) => item.sentence);
+
+describe("SentenceStream", () => {
+  it("gives a sentence only once it is whole, never half of one", () => {
+    const stream = new SentenceStream();
+    expect(stream.push("I fixed the bu")).toEqual([]);
+    expect(stream.push("g.")).toEqual([]);
+    expect(stream.push(" Now I'll")).toEqual(["I fixed the bug."]);
+    expect(stream.endOfMessage()).toEqual(["Now I'll."]);
+  });
+
+  it("gives each sentence as soon as it exists, before the message ends", () => {
+    const text = "First I read the file. Then I changed it. Last";
+    const out = streamed(text);
+    expect(out.map((item) => item.sentence)).toEqual(["First I read the file.", "Then I changed it.", "Last."]);
+    expect(out[0]!.after).toBeLessThan(text.indexOf("Then") + 3);
+  });
+
+  it("says a heading with no end mark, and everything after it", () => {
+    expect(said("Here is the plan.\n\n## How I'd build it\n\nFirst the model. Then the screen.\n")).toEqual([
+      "Here is the plan.",
+      "How I'd build it.",
+      "First the model.",
+      "Then the screen.",
+    ]);
+  });
+
+  it("never says code, in a fence however it arrives", () => {
+    const text = "Look at this.\n```ts\nconst a = 1. b = 2.\nrun();\n```\nThat is all.\n";
+    expect(said(text, 1)).toEqual(["Look at this.", "That is all."]);
+    expect(said(text, 200)).toEqual(["Look at this.", "That is all."]);
+  });
+
+  it("drops a fence still open when the message ends", () => {
+    expect(said("Look.\n```ts\nconst a = 1;\n")).toEqual(["Look."]);
+  });
+
+  it("does not stop at a dot inside a word, a path, inline code or a link's words", () => {
+    expect(said("Fixed app.ts in Node.js today. Next `a. b` is code. See [the. docs](http://x.y) now.\n", 2)).toEqual([
+      "Fixed app.ts in Node.js today.",
+      "Next a. b is code.",
+      "See the. docs now.",
+    ]);
+  });
+
+  it("does not stop at an abbreviation or a list number", () => {
+    expect(said("Use tools e.g. grep here. Fine.\n1. First thing\n2. Second thing\n", 2)).toEqual([
+      "Use tools e.g. grep here.",
+      "Fine.",
+      "First thing.",
+      "Second thing.",
+    ]);
+  });
+
+  it("waits for a table row's whole line and says none of it", () => {
+    expect(said("Table next.\n| a. b | c. d |\n|---|---|\nDone.\n", 2)).toEqual(["Table next.", "Done."]);
+  });
+
+  it("leaves no stray marks from emphasis cut by a sentence end", () => {
+    expect(said("**One thing. Two things.** Three.\n")).toEqual(["One thing.", "Two things.", "Three."]);
+  });
+
+  it("says each sentence once however the text is cut", () => {
+    const text = "One here. Two here! Three here?\n\nFour here.\n";
+    for (const step of [1, 2, 3, 5, 7, 50]) {
+      expect(said(text, step)).toEqual(["One here.", "Two here!", "Three here?", "Four here."]);
+    }
+  });
+});

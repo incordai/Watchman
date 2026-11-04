@@ -251,3 +251,81 @@ describe("the voice avatar setting", () => {
     );
   });
 });
+
+describe("while the character is on its way", () => {
+  const circle = () => host.querySelector("[data-voice-loading]");
+
+  it("shows a loading circle and no blob from the first moment, before the shipped character is even found", async () => {
+    // Rendered and not yet settled: the lookup's answer hasn't arrived.
+    act(() => {
+      root.render(
+        createElement(VoiceAvatar, {
+          state: "idle",
+          muted: false,
+          speaking: false,
+          level: () => 0,
+          blob: createElement("div", { "data-blob": "" }),
+        }),
+      );
+    });
+    expect(circle()).not.toBeNull();
+    expect(blob()).toBeNull();
+    await show();
+  });
+
+  it("keeps the circle, and no blob, while the character's file loads", async () => {
+    saveAvatarPreferences(vroid);
+    await show();
+    expect(character()).not.toBeNull();
+    expect(circle()).not.toBeNull();
+    expect(blob()).toBeNull();
+  });
+
+  it("shows only the blob, no circle, when the blob is chosen", async () => {
+    saveAvatarPreferences({ ...vroid, kind: "blob" });
+    await show();
+    expect(blob()).not.toBeNull();
+    expect(circle()).toBeNull();
+  });
+
+  it("shows only the blob, no circle, in the phone and browser app", async () => {
+    made.web = true;
+    await show();
+    expect(blob()).not.toBeNull();
+    expect(circle()).toBeNull();
+  });
+
+  it("swaps the circle for the blob when the character fails to load", async () => {
+    made.parse = () => Promise.reject(new Error("broken file"));
+    saveAvatarPreferences(vroid);
+    await show();
+    expect(blob()).not.toBeNull();
+    expect(circle()).toBeNull();
+  });
+
+  it("says the character is ready once, on the first frame it is visible", async () => {
+    const { startFrameLoop } = await import("./VrmAvatar");
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (next: FrameRequestCallback) => frames.push(next));
+    const render = vi.fn();
+    const onReady = vi.fn();
+    const model = { scene: { visible: false }, update: vi.fn() };
+    const state = { vrm: null as unknown, mixer: null };
+    const live = { current: { speaking: false, level: () => 0, onReady, folders: [], files: [], bundledClips: [] } };
+    const step = () => frames.pop()!(0);
+
+    startFrameLoop({ renderer: { render }, scene: {}, camera: {} } as never, state as never, live);
+    step();
+    expect(onReady).not.toHaveBeenCalled(); // No character yet.
+
+    state.vrm = model;
+    step();
+    expect(onReady).not.toHaveBeenCalled(); // On the stage, but hidden until its first pose.
+
+    model.scene.visible = true;
+    step();
+    step();
+    expect(onReady).toHaveBeenCalledTimes(1);
+    expect(render).toHaveBeenCalledTimes(4);
+  });
+});
