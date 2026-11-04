@@ -12,6 +12,7 @@ import type { MemoryPriming } from "../../features/sessions/model/memoryPriming"
 import { mergeModelSettings, resolveModel } from "../../features/sessions/model/models";
 import { createProxyReviewer } from "../../features/sessions/model/proxyReviewer";
 import { usesProxyReview } from "../../features/memory/model/proxyReview";
+import { announceApprovalHandedBack } from "../../features/notifications/model/notifications";
 import { readApprovalAloud } from "../../features/voice/model/readAloud";
 import { isVoiceModeOpen, voiceModeSessionId } from "../../features/voice/model/notificationSpeech";
 import { observeTurnEvent, offerApproval } from "../../features/voice/model/turnSpeech";
@@ -167,6 +168,7 @@ export function useHarnessPipeline(input: HarnessPipelineInput) {
           if (!session) return;
           const inVoiceMode = isVoiceModeOpen() && voiceModeSessionId() === sessionId;
           if (inVoiceMode) offerApproval(sessionId, event.requestId);
+          void announceApprovalHandedBack(session, event.requestId, sessionId === getActiveSessionId());
           void readApprovalAloud(session.harness, event, true, inVoiceMode).catch(() => undefined);
         },
       }),
