@@ -123,6 +123,26 @@ fn the_shipped_file_holds_incords_own_addresses_and_an_override_changes_one() {
     assert_eq!(over.setup_sources["hosts"]["pair_page"], hosts["pair_page"]);
 }
 
+/// THE INBROWSE PLUGIN'S NAMES ARE DATA, BUT THEY NAME FILES THAT SHIP WITH THE
+/// APP: the marketplace's own `marketplace.json` and the bundle's resource path
+/// in `tauri.conf.json`. The settings may change what Watchman asks Claude Code
+/// for only together with those files, so this fails when they drift apart.
+#[test]
+fn the_inbrowse_plugin_names_in_the_settings_match_the_files_that_ship() {
+    let cfg = EngineConfig::load(None, &machine()).unwrap();
+    let p = &cfg.watchman["inbrowse_plugin"];
+    let (id, name, dir) = (p["id"].as_str().unwrap(), p["name"].as_str().unwrap(), p["resource_dir"].as_str().unwrap());
+
+    let market: Value = serde_json::from_str(include_str!("../../resources/inbrowse-marketplace/.claude-plugin/marketplace.json")).unwrap();
+    let listed: Vec<&str> = market["plugins"].as_array().unwrap().iter().map(|x| x["name"].as_str().unwrap()).collect();
+    assert!(listed.contains(&name), "the bundled marketplace lists {name}: {listed:?}");
+    assert_eq!(id, format!("{name}@{}", market["name"].as_str().unwrap()), "<plugin>@<marketplace>");
+
+    let conf: Value = serde_json::from_str(include_str!("../../tauri.conf.json")).unwrap();
+    let shipped = conf["bundle"]["resources"].as_object().unwrap();
+    assert!(shipped.values().any(|to| to.as_str() == Some(&format!("{dir}/"))), "tauri.conf.json bundles the marketplace as {dir}/");
+}
+
 /// THE FILE THE ENGINE READS IS THE SETTINGS, OVERRIDE INCLUDED, written whole.
 #[test]
 fn the_engine_is_given_the_settings_with_the_override_laid_over_them() {

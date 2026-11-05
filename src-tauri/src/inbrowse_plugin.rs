@@ -21,10 +21,23 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Manager};
 
 /// The plugin as Claude Code names it: `<plugin>@<marketplace>`.
-pub(crate) const ID: &str = "inbrowse@inbrowse";
-const NAME: &str = "inbrowse";
+pub(crate) fn id() -> String {
+    setting("id")
+}
+
+fn name() -> String {
+    setting("name")
+}
+
 /// The bundled marketplace's folder among the app's resources.
-pub(crate) const RESOURCE_DIR: &str = "inbrowse-marketplace";
+fn resource_dir() -> String {
+    setting("resource_dir")
+}
+
+/// One of the plugin's names, from the settings file (`watchman.inbrowse_plugin`).
+fn setting(key: &str) -> String {
+    crate::memory_engine::settings().watchman["inbrowse_plugin"][key].as_str().unwrap_or_default().to_string()
+}
 const TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Where the plugin stands in Claude Code's list.
@@ -39,7 +52,7 @@ pub(crate) enum Installed {
 pub(crate) fn installed(list: &Value) -> Installed {
     let entries = list.as_array().or_else(|| list.get("installed").and_then(Value::as_array));
     for entry in entries.into_iter().flatten() {
-        if entry.get("id").and_then(Value::as_str) == Some(ID) {
+        if entry.get("id").and_then(Value::as_str) == Some(id().as_str()) {
             return if entry.get("enabled").and_then(Value::as_bool) == Some(false) { Installed::Off } else { Installed::On };
         }
     }
@@ -48,7 +61,7 @@ pub(crate) fn installed(list: &Value) -> Installed {
 
 /// The bundled marketplace, when this build carries one.
 pub(crate) fn marketplace_dir(app: &AppHandle) -> Option<PathBuf> {
-    let dir = app.path().resource_dir().ok()?.join(RESOURCE_DIR);
+    let dir = app.path().resource_dir().ok()?.join(resource_dir());
     dir.join(".claude-plugin").join("marketplace.json").is_file().then_some(dir)
 }
 
@@ -62,7 +75,7 @@ pub(crate) fn install_args(marketplace: &Path, reader: &Path, engine_origin: &st
     vec![
         "plugin".into(),
         "install".into(),
-        NAME.into(),
+        name(),
         "--marketplace".into(),
         crate::agent_tools::plain_path(&marketplace.to_string_lossy()),
         "--scope".into(),
@@ -116,7 +129,7 @@ pub(crate) fn ensure(app: &AppHandle, list: &Value) -> Result<&'static str, Stri
     };
     // Set every time: a moved install, or the engine's key, changes them.
     let values = serde_json::to_vec(&option_values(&reader, &origin, key)).map_err(|e| e.to_string())?;
-    claude(&["plugin".into(), "configure".into(), ID.into(), "--values-stdin".into()], Some(&values))?;
+    claude(&["plugin".into(), "configure".into(), id(), "--values-stdin".into()], Some(&values))?;
     Ok(did)
 }
 

@@ -95,6 +95,24 @@
   "retired_mcp_sources": [
     { "name": "trendkia", "old": "https://mcp.trendkia.com/mcp", "now": "https://mcp.trendkia.com" }
   ],
+  "tools": {
+    "inbrowse": {
+      "releases_url": "https://api.github.com/repos/incordai/Inbrowse/releases?per_page=100",
+      "checksums_file": "SHA256SUMS",
+      "assets": [
+        { "os": "linux", "arch": ["x86_64", "aarch64"], "name": "inbrowse-{arch}-{os}.tar.gz" },
+        { "os": "macos", "arch": ["x86_64", "aarch64"], "name": "inbrowse-{arch}-{os}.tar.gz" },
+        { "os": "windows", "arch": ["x86_64"], "name": "inbrowse-{arch}-{os}.zip" }
+      ]
+    }
+  },
+  "watchman": {
+    "inbrowse_plugin": {
+      "id": "inbrowse@inbrowse",
+      "name": "inbrowse",
+      "resource_dir": "inbrowse-marketplace"
+    }
+  },
   "env": {
     "MEMORY_MODEL_DIR": "{incord_home}/models/incord-rag",
     "MEMORY_BIND": "{address}",
