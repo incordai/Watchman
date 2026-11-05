@@ -21,7 +21,7 @@ vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: () => ({ scaleFactor: async () => 1 }),
 }));
 
-import { deviceSize, lastDeviceView, turned } from "../model/browserTabs";
+import { deviceSize, focusBrowserAddress, lastDeviceView, turned } from "../model/browserTabs";
 import { BrowserTabView } from "./BrowserTabView";
 
 let root: Root;
@@ -164,6 +164,48 @@ describe("the page over the tab", () => {
     expect(picking.querySelector("[data-picker-minimised]")).toBeNull();
     act(() => events.get("browser-picker-state")!({ payload: { id: "other", minimised: true, picking: false } }));
     expect(icon()).toBeNull();
+  });
+
+  // The title-bar icon makes a tab with no address: with nothing focused and
+  // an empty box it looked as if the click had done nothing.
+  it("puts the cursor in the Address box of a tab made with no address, and says what to do", async () => {
+    await render("");
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    const address = host.querySelector<HTMLInputElement>('input[aria-label="Address"]')!;
+    expect(document.activeElement).toBe(address);
+    expect(host.querySelector("[data-browser-empty]")?.textContent).toContain("Type an address in the box above");
+    expect(calls("browser_tab_open")).toEqual([]);
+  });
+
+  it("brings the cursor back to the Address box when the icon is pressed again, for this tab only", async () => {
+    await render("");
+    const address = host.querySelector<HTMLInputElement>('input[aria-label="Address"]')!;
+    const wait = () =>
+      act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      });
+    await wait();
+    address.blur();
+    expect(document.activeElement).not.toBe(address);
+
+    focusBrowserAddress("another-tab");
+    await wait();
+    expect(document.activeElement).not.toBe(address);
+
+    focusBrowserAddress("tab-1");
+    await wait();
+    expect(document.activeElement).toBe(address);
+  });
+
+  it("leaves the cursor alone in a tab that has an address", async () => {
+    await render("http://localhost:5173/");
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(document.activeElement).not.toBe(host.querySelector('input[aria-label="Address"]'));
+    expect(host.querySelector("[data-browser-empty]")).toBeNull();
   });
 
   it("runs the bar's buttons in the page", async () => {

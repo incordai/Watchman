@@ -185,6 +185,7 @@ import {
 } from "../features/search/model/search";
 
 import { pathKey, projectName } from "../shared/lib/paths";
+import { appLog } from "../shared/appLog";
 import {
   rememberProjectLocation,
   synchronizeProjectLocation,
@@ -229,6 +230,7 @@ import {
   type DesignCapture,
 } from "../features/browser/model/designCapture";
 import {
+  focusBrowserAddress,
   noteOpenedBrowserTab,
   OPEN_BROWSER_TAB_EVENT,
   type OpenBrowserTab,
@@ -1813,22 +1815,42 @@ function Workspace({
    */
   const openBrowserTab = useCallback(
     (url: string, request?: string | null) => {
-      const active = tabsRef.current.find((tab) => tab.id === activeTabIdRef.current);
-      const shown = active && focusedFileTab(active);
-      if (url && shown?.browser?.url === url) {
-        if (request) noteOpenedBrowserTab(request, shown.id);
-        return;
+      try {
+        const active = tabsRef.current.find((tab) => tab.id === activeTabIdRef.current);
+        const shown = active && focusedFileTab(active);
+        if (url && shown?.browser?.url === url) {
+          appLog("browser.tab_shown", `${shown.id} ${url}`);
+          if (request) noteOpenedBrowserTab(request, shown.id);
+          return;
+        }
+        // Asked again for a tab with no address while one is still waiting for it:
+        // back to that tab's Address box, not a second empty tab.
+        if (!url && shown?.browser && !shown.browser.url) {
+          appLog("browser.tab_waiting", shown.id);
+          focusBrowserAddress(shown.id);
+          return;
+        }
+        const cwd = projectCwdRef.current;
+        const file = newBrowserFile(url, cwd);
+        const created = newEditorWorkspaceTab(file);
+        appendTab(created, cwd === "~" ? undefined : cwd);
+        activateTab(created.id, created.focusedId, "workspace");
+        appLog("browser.tab_new", `${file.id} ${url || "(no address: waiting for one)"}`);
+        if (request) noteOpenedBrowserTab(request, file.id);
+      } catch (reason) {
+        appLog("browser.tab_failed", `${url || "(no address)"} ${String(reason)}`);
+        throw reason;
       }
-      const cwd = projectCwdRef.current;
-      const file = newBrowserFile(url, cwd);
-      const created = newEditorWorkspaceTab(file);
-      appendTab(created, cwd === "~" ? undefined : cwd);
-      activateTab(created.id, created.focusedId, "workspace");
-      if (request) noteOpenedBrowserTab(request, file.id);
     },
     [appendTab, activateTab],
   );
-  const openBrowserDialog = useCallback(() => openBrowserTab(""), [openBrowserTab]);
+  // The title-bar icon, menu item and palette entry. The log line is written
+  // before the tab opens, so a click that reached this handler is always in
+  // the log, and one that is not there never got this far.
+  const openBrowserDialog = useCallback(() => {
+    appLog("browser.icon_clicked");
+    openBrowserTab("");
+  }, [openBrowserTab]);
 
   useEffect(() => {
     if (isWebClient()) return;
