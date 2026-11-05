@@ -208,6 +208,37 @@ describe("the page over the tab", () => {
     expect(host.querySelector("[data-browser-empty]")).toBeNull();
   });
 
+  // A link's page that would not open in the tab is not a dead end.
+  it("offers the system browser when its page would not open, and sends the address there", async () => {
+    const original = mocks.invoke.getMockImplementation();
+    mocks.invoke.mockImplementation(async (command: string) => {
+      if (command === "browser_capability") return { tabs: true, note: null };
+      if (command === "browser_tab_open") throw "could not open the page";
+      return undefined;
+    });
+    try {
+      await render("https://news.example.com/story?token=x");
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+      const offer = host.querySelector<HTMLButtonElement>("button[data-open-in-system]");
+      expect(offer).not.toBeNull();
+      expect(host.textContent).toContain("could not open the page");
+      await act(async () => offer!.click());
+      expect(calls("plugin:opener|open_url")).toEqual([{ url: "https://news.example.com/story?token=x" }]);
+    } finally {
+      if (original) mocks.invoke.mockImplementation(original);
+    }
+  });
+
+  it("offers nothing when the page opened", async () => {
+    await render("https://news.example.com/story");
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(host.querySelector("button[data-open-in-system]")).toBeNull();
+  });
+
   it("runs the bar's buttons in the page", async () => {
     await render();
     await act(async () => button("Back").click());
