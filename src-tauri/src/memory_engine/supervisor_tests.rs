@@ -185,6 +185,23 @@ fn the_launch_agent_and_the_unit_carry_the_same_environment() {
     assert!(unit.contains(&format!("ExecStart=\"{}\" \"serve\"", engine.display())));
 }
 
+/// A launch agent already loaded with this very definition is not bootstrapped again
+/// (bootout stops the engine): a login starts the engine, Watchman registers moments
+/// later, and the engine was killed mid-start and its stores repaired (2026-11-05).
+/// FAILS if a changed or missing definition is taken for a current one, or an identical
+/// one is not.
+#[test]
+fn a_service_with_the_same_definition_is_not_registered_again() {
+    let home = TestDir::new("supervisor");
+    let cfg = cfg_in(&home, None);
+    let engine = Path::new("/Applications/Watchman.app/Contents/MacOS/incord-memory-service");
+    let plist = macos_plist(&cfg, engine);
+    assert!(service_is_current(Some(&plist), &plist));
+    assert!(!service_is_current(None, &plist), "no file yet");
+    let moved = macos_plist(&cfg, Path::new("/Users/x/Watchman.app/Contents/MacOS/incord-memory-service"));
+    assert!(!service_is_current(Some(&moved), &plist), "the engine moved: register it again");
+}
+
 /// Registers a real task under a test name, reads back what Windows kept, and
 /// removes it. Nothing runs: the task fires only at log-on, and is never run.
 #[cfg(windows)]
