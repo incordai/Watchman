@@ -1,0 +1,8 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "$comment": "The macOS app with its memory engine and web reader beside it (npm run build:macos). Like tauri.engine.windows.conf.json, it names every external binary, since configs merge with lists replaced. createUpdaterArtifacts is off: a local build has no updater signing key, and tauri build fails without one while it is on; a release build needs its own config with the key.",
+  "bundle": {
+    "createUpdaterArtifacts": false,
+    "externalBin": ["binaries/incord-memory-service", "binaries/web-reader"]
+  }
+}

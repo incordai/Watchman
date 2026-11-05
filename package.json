@@ -26,6 +26,7 @@
     "build:localtest": "node scripts/build-localtest.mjs",
     "test:scripts": "node --test scripts/build-localtest.test.mjs scripts/installer-hooks.test.mjs scripts/voice-characters.test.mjs scripts/voice-sounds.test.mjs",
     "build:windows": "set\"RUSTUP_TOOLCHAIN=stable-x86_64-pc-windows-msvc\" && npm run stage:engine && npm run stage:web-reader && tauri build --bundles nsis --config src-tauri/tauri.engine.windows.conf.json",
+    "build:macos": "npm run stage:engine && npm run stage:web-reader && tauri build --bundles app --config src-tauri/tauri.engine.macos.conf.json",
     "release:windows": "node scripts/release-windows.mjs"
   },
   "dependencies": {
