@@ -168,7 +168,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     label: "Voice",
     description:
       "The speech model the Incord engine uses for the chat box's microphone, and how dictation behaves.",
-    keywords: "voice microphone mic dictation speech talk transcribe model download language",
+    keywords: "voice microphone mic dictation speech talk transcribe model download language teach train accent commands",
     // The engine's speech model, reached through the desktop, and the phone's own voices.
     phone: true,
   },
