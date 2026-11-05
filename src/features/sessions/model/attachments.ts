@@ -292,7 +292,7 @@ export async function prepareAttachments(
   files: Attachment[],
   readLocally: boolean = loadReadAttachmentsLocally(),
 ): Promise<Attachment[]> {
-  return Promise.all(
+  const prepared = await Promise.all(
     files.map(async (file) => {
       // Read already in the input box (`readAttachment`), or tried there and
       // failed; otherwise (a quick launch, a pasted path) read now.
@@ -314,6 +314,38 @@ export async function prepareAttachments(
       }
     }),
   );
+  // A silent video's frames follow it as pictures.
+  const withFrames = await Promise.all(prepared.map(async (file) => [file, ...(await videoFrameImages(file))]));
+  return withFrames.flat();
+}
+
+/**
+ * The frames read from a video with no speech (`AttachmentRead.frames`), as
+ * image attachments a model that sees pictures is sent after the video's text,
+ * so it gets an idea of what the video shows (the owner, 2026-11-03). A frame
+ * that cannot be read is left out.
+ */
+export async function videoFrameImages(file: Attachment): Promise<Attachment[]> {
+  const frames = file.read?.frames ?? [];
+  const images = await Promise.all(
+    frames.map(async (path, index): Promise<Attachment | null> => {
+      try {
+        const data = await invoke<string>("read_file_base64", { path });
+        return {
+          id: `${file.id}-frame-${index + 1}`,
+          name: `${file.name} — frame ${index + 1}.png`,
+          mimeType: "image/png",
+          kind: "image",
+          size: Math.floor((data.length * 3) / 4),
+          path,
+          data,
+        };
+      } catch {
+        return null;
+      }
+    }),
+  );
+  return images.filter((image): image is Attachment => image !== null);
 }
 
 export function promptBlocks(

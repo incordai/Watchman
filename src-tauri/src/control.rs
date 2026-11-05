@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 const APP_TURN_INACTIVE: &str = "Watchman app access is inactive. Use /operator once in this thread to enable it, then call the CLI during an active agent turn. Retrying this request now will not enable access.";
 /// The agent tools (`control_cli.rs` TOOL_ACTIONS) need no /operator, only a
@@ -321,7 +321,7 @@ fn serve(mut stream: TcpStream, app: &AppHandle, inner: &Arc<Mutex<Inner>>) {
 
 #[tauri::command]
 pub fn control_enable(
-    window: WebviewWindow,
+    window: tauri::Window,
     host: State<'_, ControlHost>,
     session_id: String,
     cwd: String,
@@ -371,7 +371,7 @@ pub fn control_enable(
 
 #[tauri::command]
 pub fn control_disable(
-    window: WebviewWindow,
+    window: tauri::Window,
     host: State<'_, ControlHost>,
     session_id: String,
 ) -> Result<(), String> {
@@ -394,7 +394,7 @@ pub fn control_disable(
 
 #[tauri::command]
 pub fn control_attach_worker(
-    window: WebviewWindow,
+    window: tauri::Window,
     host: State<'_, ControlHost>,
     lead_id: String,
     session_id: String,
@@ -454,7 +454,9 @@ fn turn_workdir(cwd: &str) -> Result<PathBuf, String> {
 /// Called before every local turn by `src/integrations/harness/core/registry.ts`.
 #[tauri::command]
 pub fn control_authorize_turn(
-    window: WebviewWindow,
+    // A `Window`: one holding a browser tab is not a `WebviewWindow`, and every
+    // turn started there failed (`window::app_window`).
+    window: tauri::Window,
     host: State<'_, ControlHost>,
     session_id: String,
     cwd: String,
@@ -543,7 +545,7 @@ pub fn app_cli_path() -> Result<String, String> {
 
 #[tauri::command]
 pub fn control_reply(
-    window: WebviewWindow,
+    window: tauri::Window,
     host: State<'_, ControlHost>,
     id: String,
     response: Value,

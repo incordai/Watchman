@@ -168,7 +168,19 @@ export function desktopCopyToShow(input: {
 }): Session | null {
   const { before, current, stored } = input;
   if (!stored || current !== before) return null;
-  if (!mayTakeDesktopCopy(current, input.savedFingerprint, input.saving)) return null;
+  // AN APPROVAL OR QUESTION ANSWERED ON THE DESKTOP (the owner, 2026-11-03:
+  // "the phone does not clear approval popups already approved on the
+  // desktop"). The phone keeps its copy while it waits on input, so an answer
+  // given at the desktop never reached it and the card stayed. When the
+  // desktop's copy no longer waits on anything, the wait is over: the phone
+  // takes it, as long as it holds nothing unsaved and is not saving.
+  const answeredOnDesktop =
+    sessionNeedsInput(current) &&
+    !sessionNeedsInput(stored) &&
+    !input.saving &&
+    input.savedFingerprint !== undefined &&
+    input.savedFingerprint === persistFingerprint(current);
+  if (!answeredOnDesktop && !mayTakeDesktopCopy(current, input.savedFingerprint, input.saving)) return null;
   const same =
     JSON.stringify(sanitizeSessionForPersist(stored)) === JSON.stringify(sanitizeSessionForPersist(current));
   return same ? null : stored;

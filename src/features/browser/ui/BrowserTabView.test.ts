@@ -95,6 +95,25 @@ describe("device views", () => {
   });
 });
 
+describe("a view the page could not change to", () => {
+  // Finding 6: `tabs.rs` replace_page leaves the page as it was, so the bar must
+  // not stay on a view the page isn't in.
+  it("takes the bar back, and says why", async () => {
+    await render();
+    await act(async () => button("iPad").click());
+    expect(button("Turn the iPad")).not.toBeNull();
+    mocks.invoke.mockImplementationOnce(async () => {
+      throw "could not open the page";
+    });
+    await act(async () => button("Phone").click());
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(button("Turn the iPad")).not.toBeNull();
+    expect(host.textContent).toContain("could not open the page");
+  });
+});
+
 describe("the page over the tab", () => {
   it("is hidden while an overlay covers it, and closed with the tab", async () => {
     vi.stubGlobal("requestAnimationFrame", (run: () => void) => (run(), 1));

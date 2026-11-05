@@ -20,7 +20,7 @@ import { useAvatarSize, useVroidCharacter } from "./avatar/VoiceAvatar";
 import { VoiceStage } from "./VoiceStage";
 import { scaleStage, stageFits, type StageSize } from "../model/avatar";
 import { subscribeWorkMoments } from "../model/agentActivity";
-import { WALK_OFF_CLIP, WALK_OFF_MS, type Said } from "../model/gestures";
+import { createSaidLine, WALK_BACK_CLIP, WALK_OFF_CLIP, WALK_OFF_MS, type Said } from "../model/gestures";
 import { createWorkGestures } from "../model/workGestures";
 
 /**
@@ -179,15 +179,17 @@ export function VoiceMode({
   // Each reply as it starts to be said: the character gestures by its words
   // (model/gestures.ts), here and on the floating bar.
   const [said, setSaid] = useState<Said | null>(null);
-  useEffect(() => subscribeSpokenReply((text, clip) => setSaid((prev) => ({ id: (prev?.id ?? 0) + 1, text, clip }))), []);
+  const [saidLine] = useState(() => createSaidLine(setSaid));
+  useEffect(() => saidLine.shown(said?.id), [said?.id, saidLine]);
+  useEffect(() => subscribeSpokenReply((text, clip) => saidLine.push(text, clip)), [saidLine]);
   // What the agent's work comes to: tests passing, a tool failing, a question for the owner.
   useEffect(() => {
     const gestureFor = createWorkGestures();
     return subscribeWorkMoments((moment) => {
       const clip = gestureFor(moment);
-      if (clip) setSaid((prev) => ({ id: (prev?.id ?? 0) + 1, text: "", clip }));
+      if (clip) saidLine.push("", clip);
     });
-  }, []);
+  }, [saidLine]);
 
   useEffect(() => {
     if (!interrupted) return;
@@ -230,17 +232,25 @@ export function VoiceMode({
 
   // The character leaving: it walks off (gestures.ts `WALK_OFF_CLIP`, the owner,
   // 2026-11-04), then the figure goes and its WebGL with it. Back in a moment it
-  // walks in again (VrmAvatar.tsx).
+  // walks in again: a new stage does when it had gone (VrmAvatar.tsx), and the one
+  // still there is told to (`WALK_BACK_CLIP`) when it was woken mid-walk.
   const [gone, setGone] = useState(asleep);
+  const walking = useRef(false);
   useEffect(() => {
     if (!asleep) {
       setGone(false);
+      if (walking.current) saidLine.push("", WALK_BACK_CLIP);
+      walking.current = false;
       return;
     }
-    setSaid((prev) => ({ id: (prev?.id ?? 0) + 1, text: "", clip: WALK_OFF_CLIP }));
-    const timer = window.setTimeout(() => setGone(true), WALK_OFF_MS);
+    walking.current = true;
+    saidLine.push("", WALK_OFF_CLIP);
+    const timer = window.setTimeout(() => {
+      walking.current = false;
+      setGone(true);
+    }, WALK_OFF_MS);
     return () => window.clearTimeout(timer);
-  }, [asleep]);
+  }, [asleep, saidLine]);
 
   // The turn's state for what follows the agent's work, and the character's own
   // lines by the clock (model/companion.ts).

@@ -3,6 +3,19 @@
   "binary": "incord-memory-service",
   "address": "127.0.0.1:9180",
   "health_path": "/v1/memory/health",
+  "ready_paths": [
+    "/v1/memory/health",
+    "/v1/memory/skills",
+    "/v1/memory/user/profile",
+    "/v1/memory/rules",
+    "/v1/memory/catalog",
+    "/v1/memory/settings/projects",
+    "/v1/memory/registry/spaces",
+    "/v1/memory/notifications",
+    "/v1/owner/pending",
+    "/v1/owner/proxy",
+    "/v1/owner/history"
+  ],
   "incord_home": "{home}/.incord",
   "agent_config_dir": "{home}/.claude",
   "log_file": "{incord_home}/incord-memory-service.log",
@@ -14,7 +27,9 @@
     "health_ms": 3000,
     "start_secs": 60,
     "stop_wait_secs": 25,
-    "poll_ms": 500
+    "poll_ms": 500,
+    "ready_ms": 30000,
+    "ready_overdue_secs": 120
   },
   "models": [
     {

@@ -16,33 +16,88 @@
 //! macOS (WKWebView takeSnapshot) and Linux (WebKitGTK get_snapshot) have no
 //! DevTools protocol to speak and need their own code: there the call says so
 //! plainly and the agent still has `browser.read`.
+//!
+//! One picture at a time per tab (`super::turns`), so a saved file always matches
+//! its view's name; everything a call does is bounded ([`Moment::budget`]), and
+//! `control_cli.rs` replies_wait_longer_than_the_steps_behind_them holds that
+//! under `control.rs` reply_timeout.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use base64::Engine;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager, Webview};
 
 use super::tabs::{self, DeviceView};
+use super::turns::TabTurns;
 
 /// How long the page has to answer one command.
-#[cfg(windows)]
 const ANSWER: Duration = Duration::from_secs(10);
+/// How long one command putting the page back gets. Each is sent whatever went
+/// before it, so they sit outside a call's budget ([`SNAPSHOT_WORST`]).
+const RESTORE_ANSWER: Duration = Duration::from_secs(3);
+/// All a picture may take, from asking to writing the file, queueing behind
+/// another on the same tab included.
+const SNAPSHOT_BUDGET: Duration = Duration::from_secs(25);
+/// The same for the picture after a click or type, which has waited for the
+/// click itself first (`agent.rs` ACT_TURN_WAIT and ANSWER).
+const ACTED_BUDGET: Duration = Duration::from_secs(20);
+/// The longest `browser_agent_snapshot` can run: its budget, then the last
+/// view's two commands putting the page back.
+pub(crate) const SNAPSHOT_WORST: Duration =
+    Duration::from_secs(SNAPSHOT_BUDGET.as_secs() + 2 * RESTORE_ANSWER.as_secs());
 /// How long a page gets to finish loading before it is drawn as it is.
 const READY_WAIT: Duration = Duration::from_secs(6);
 const READY_POLL: Duration = Duration::from_millis(200);
 /// Time for the page to lay itself out again at a new size.
 const SETTLE: Duration = Duration::from_millis(500);
+/// Time a click or type gets to change the page, and a new address to draw.
+const ACTION_SETTLE: Duration = Duration::from_millis(600);
+/// The longest a page that is leaving, or between two documents, is waited for.
+const NAVIGATION_WAIT: Duration = Duration::from_secs(5);
+const ACTION_POLL: Duration = Duration::from_millis(100);
 /// The desktop view's size. A tab's own "desktop" is whatever size its box is,
 /// which says nothing about a desktop layout when the window is narrow.
 const DESKTOP_SIZE: (f64, f64) = (1280.0, 800.0);
+/// The agent a desktop picture is drawn with. A tab in Phone or iPad view was
+/// made with a mobile agent, which no longer showing the device would not undo.
+const DESKTOP_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0";
 /// The tallest whole-page picture: browsers can't draw a bigger one.
 const MAX_FULL_HEIGHT: f64 = 16_000.0;
 
 const NO_PAGE: &str = "No Watchman Browser page is open. Open one with browser.open first.";
+const NO_ANSWER: &str = "The page did not draw in time; it may be hidden behind another tab.";
+const BUSY: &str = "Another picture of this page is still being taken; try again shortly.";
+const NOT_OPENED: &str = "The new page did not open in time.";
+const NOT_ON_THIS_SYSTEM: &str =
+    "Pictures of a page aren't available on this system yet; use browser.read for its text and controls.";
 const CACHE_FOLDER: &str = "browser-snapshots";
+
+/// When a picture is asked for, which decides what it waits for first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Moment {
+    /// `browser.snapshot`, `browser.read`: the page as it is.
+    #[default]
+    Now,
+    /// `browser.open`: the tab's page may not exist yet, or may still be on its
+    /// blank start page.
+    Opened,
+    /// `browser.click`, `browser.type`: what that did may not have happened yet.
+    Acted,
+}
+
+impl Moment {
+    /// All a call at this moment may take, before putting the page back.
+    pub(crate) const fn budget(self) -> Duration {
+        match self {
+            Moment::Now | Moment::Opened => SNAPSHOT_BUDGET,
+            Moment::Acted => ACTED_BUDGET,
+        }
+    }
+}
 
 /// One picture of the page.
 #[derive(Debug, Serialize)]
@@ -125,51 +180,157 @@ pub fn page_is_ready(answer: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Sends one DevTools command to the page and waits for its answer, as JSON.
-#[cfg(windows)]
-fn command(page: &Webview, method: &'static str, params: &Value) -> Result<String, String> {
-    use std::sync::mpsc;
-    use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
-    use webview2_windows_core::{HSTRING, PCWSTR};
+/// What a page's document says about itself after a click, from
+/// [`STAMP_QUESTION`]. The page can lie here; all that costs is a bounded wait.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PageStamp {
+    href: String,
+    origin: f64,
+    /// `document.readyState` is "complete".
+    ready: bool,
+    /// The click started leaving this document (`design.js` `leaving`).
+    leaving: bool,
+}
 
-    let params = params.to_string();
-    let (send, answer) = mpsc::channel::<Result<String, String>>();
-    let failed = send.clone();
-    page.with_webview(move |platform| {
-        let name = HSTRING::from(method);
-        let params = HSTRING::from(params);
-        let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |result, json| {
-            let _ = send.send(result.map(|_| json).map_err(|error| error.to_string()));
-            Ok(())
-        }));
-        // SAFETY: on the webview's own thread, where `with_webview` runs this; the
-        // strings live until the call returns, and WebView2 copies them.
-        let sent = unsafe {
-            platform.controller().CoreWebView2().and_then(|core| {
-                core.CallDevToolsProtocolMethod(PCWSTR(name.as_ptr()), PCWSTR(params.as_ptr()), &handler)
-            })
-        };
-        if let Err(error) = sent {
-            let _ = failed.send(Err(error.to_string()));
-        }
+const STAMP_QUESTION: &str = "(function(){var d=window.__watchmanDesign;return {href:location.href,origin:performance.timeOrigin,state:document.readyState,leaving:!!(d&&d.leaving&&d.leaving())}})()";
+
+/// The stamp in `Runtime.evaluate`'s answer to [`STAMP_QUESTION`].
+pub fn page_stamp(answer: &str) -> Option<PageStamp> {
+    let answer: Value = serde_json::from_str(answer).ok()?;
+    let value = answer.pointer("/result/value")?;
+    Some(PageStamp {
+        href: value.get("href")?.as_str()?.to_string(),
+        origin: value.get("origin")?.as_f64()?,
+        ready: value.get("state")?.as_str()? == "complete",
+        leaving: value.get("leaving")?.as_bool()?,
     })
-    .map_err(|error| error.to_string())?;
-    answer
-        .recv_timeout(ANSWER)
-        .map_err(|_| "The page did not draw in time; it may be hidden behind another tab.".to_string())?
 }
 
-#[cfg(not(windows))]
-fn command(_page: &Webview, _method: &'static str, _params: &Value) -> Result<String, String> {
-    Err("Pictures of a page aren't available on this system yet; use browser.read for its text and controls.".into())
+/// Whether a page has finished what a click or type started, with `now` its
+/// latest stamp (`None`: no answer, so between two documents), `quiet` since its
+/// address last changed and `waited` since asking. Every click gets
+/// [`ACTION_SETTLE`]; a page leaving or loading is waited for up to
+/// [`NAVIGATION_WAIT`], and is then drawn as it is.
+pub fn action_is_settled(now: Option<&PageStamp>, quiet: Duration, waited: Duration) -> bool {
+    if waited >= NAVIGATION_WAIT {
+        return true;
+    }
+    quiet >= ACTION_SETTLE && now.is_some_and(|stamp| stamp.ready && !stamp.leaving)
 }
 
-/// Waits for the page to finish loading, up to `READY_WAIT`; it is then drawn as it is.
-fn wait_until_loaded(page: &Webview) -> Result<(), String> {
+/// The commands a picture is drawn through: a tab's page, or a test's stand-in.
+trait Page {
+    /// Sends one DevTools command and waits up to `wait` for its answer, as JSON.
+    fn command(&self, method: &'static str, params: &Value, wait: Duration) -> Result<String, String>;
+    /// Whether it is on a web page, not its blank start page.
+    fn on_web_page(&self) -> bool;
+}
+
+impl Page for Webview {
+    #[cfg(windows)]
+    fn command(&self, method: &'static str, params: &Value, wait: Duration) -> Result<String, String> {
+        use std::sync::mpsc;
+        use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
+        use webview2_windows_core::{HSTRING, PCWSTR};
+
+        let params = params.to_string();
+        let (send, answer) = mpsc::channel::<Result<String, String>>();
+        let failed = send.clone();
+        self.with_webview(move |platform| {
+            let name = HSTRING::from(method);
+            let params = HSTRING::from(params);
+            let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |result, json| {
+                let _ = send.send(result.map(|_| json).map_err(|error| error.to_string()));
+                Ok(())
+            }));
+            // SAFETY: on the webview's own thread, where `with_webview` runs this; the
+            // strings live until the call returns, and WebView2 copies them.
+            let sent = unsafe {
+                platform.controller().CoreWebView2().and_then(|core| {
+                    core.CallDevToolsProtocolMethod(PCWSTR(name.as_ptr()), PCWSTR(params.as_ptr()), &handler)
+                })
+            };
+            if let Err(error) = sent {
+                let _ = failed.send(Err(error.to_string()));
+            }
+        })
+        .map_err(|error| error.to_string())?;
+        answer.recv_timeout(wait).map_err(|_| NO_ANSWER.to_string())?
+    }
+
+    #[cfg(not(windows))]
+    fn command(&self, _method: &'static str, _params: &Value, _wait: Duration) -> Result<String, String> {
+        Err(NOT_ON_THIS_SYSTEM.to_string())
+    }
+
+    fn on_web_page(&self) -> bool {
+        self.url().is_ok_and(|url| super::web_page(&url))
+    }
+}
+
+/// Sends one command with what is left of the call's time.
+fn ask(page: &impl Page, method: &'static str, params: &Value, deadline: Instant) -> Result<String, String> {
+    let left = deadline.saturating_duration_since(Instant::now());
+    if left.is_zero() {
+        return Err(NO_ANSWER.to_string());
+    }
+    page.command(method, params, left.min(ANSWER))
+}
+
+/// Waits for a just-opened tab to have its page, and that page to be going
+/// somewhere rather than on its blank start page. Holds no turn:
+/// `tabs::browser_tab_open` needs one to make the page.
+fn wait_until_opened<P: Page>(find: &impl Fn() -> Option<P>, deadline: Instant) -> Result<(), String> {
+    loop {
+        if find().is_some_and(|page| page.on_web_page()) {
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            return Err(NOT_OPENED.to_string());
+        }
+        std::thread::sleep(READY_POLL);
+    }
+}
+
+/// Gives a click or type time to change the page, and a navigation it started
+/// time to land: the old document still answers "complete" until the new one
+/// commits, and `el.click()` returned long before that.
+fn wait_for_action(page: &impl Page, deadline: Instant) {
+    let question = json!({ "expression": STAMP_QUESTION, "returnByValue": true });
+    let asked = Instant::now();
+    let mut quiet_since = asked;
+    let mut address: Option<(String, f64)> = None;
+    loop {
+        let now = ask(page, "Runtime.evaluate", &question, deadline)
+            .ok()
+            .and_then(|answer| page_stamp(&answer));
+        if let Some(stamp) = &now {
+            let here = (stamp.href.clone(), stamp.origin);
+            if address.as_ref().is_some_and(|before| *before != here) {
+                quiet_since = Instant::now();
+            }
+            address = Some(here);
+        }
+        if action_is_settled(now.as_ref(), quiet_since.elapsed(), asked.elapsed()) || Instant::now() >= deadline {
+            return;
+        }
+        std::thread::sleep(ACTION_POLL);
+    }
+}
+
+/// Waits for the page to finish loading, up to `READY_WAIT`; it is then drawn as
+/// it is. A page that answers with an error is between two documents and is
+/// asked again; one that doesn't answer at all won't draw either.
+fn wait_until_loaded(page: &impl Page, deadline: Instant) -> Result<(), String> {
     let asked = Instant::now();
     let question = json!({ "expression": "document.readyState", "returnByValue": true });
     loop {
-        if page_is_ready(&command(page, "Runtime.evaluate", &question)?) || asked.elapsed() >= READY_WAIT {
+        match ask(page, "Runtime.evaluate", &question, deadline) {
+            Ok(answer) if page_is_ready(&answer) => return Ok(()),
+            Err(error) if error == NO_ANSWER => return Err(error),
+            _ => {}
+        }
+        if asked.elapsed() >= READY_WAIT {
             return Ok(());
         }
         std::thread::sleep(READY_POLL);
@@ -177,33 +338,79 @@ fn wait_until_loaded(page: &Webview) -> Result<(), String> {
 }
 
 /// Takes one picture of the page as it is laid out now and writes it to `path`.
-fn draw(page: &Webview, full: bool, path: PathBuf, view: &str) -> Result<Shot, String> {
+fn draw(page: &impl Page, full: bool, path: PathBuf, view: &str, deadline: Instant) -> Result<Shot, String> {
     let content = if full {
-        content_size(&command(page, "Page.getLayoutMetrics", &json!({}))?)
+        content_size(&ask(page, "Page.getLayoutMetrics", &json!({}), deadline)?)
     } else {
         None
     };
-    let answer = command(page, "Page.captureScreenshot", &capture_params(content))?;
+    let answer = ask(page, "Page.captureScreenshot", &capture_params(content), deadline)?;
     let bytes = picture_of(&answer).ok_or("The page gave no picture.")?;
     let (width, height) = png_size(&bytes).ok_or("The page gave no picture.")?;
     std::fs::write(&path, &bytes).map_err(|error| format!("Could not save the picture: {error}"))?;
     Ok(Shot { view: view.to_string(), path: path.to_string_lossy().into_owned(), width, height })
 }
 
-/// Lays the page out as `view`, draws it, and always puts the page back.
-fn draw_as(page: &Webview, view: DeviceView, full: bool, path: PathBuf) -> Result<Shot, String> {
-    command(page, "Emulation.setDeviceMetricsOverride", &metrics_for(view))?;
-    let agent = view.user_agent();
-    if let Some(agent) = agent {
-        let _ = command(page, "Emulation.setUserAgentOverride", &json!({ "userAgent": agent }));
-    }
+/// The agent a picture in `view` is drawn with: always one, so a desktop picture
+/// of a tab in Phone view is not a phone's.
+pub fn capture_agent(view: DeviceView) -> &'static str {
+    view.user_agent().unwrap_or(DESKTOP_AGENT)
+}
+
+/// Lays the page out as `view` and draws it.
+fn lay_out_and_draw(page: &impl Page, view: DeviceView, full: bool, path: PathBuf, deadline: Instant) -> Result<Shot, String> {
+    ask(page, "Emulation.setDeviceMetricsOverride", &metrics_for(view), deadline)?;
+    ask(page, "Emulation.setUserAgentOverride", &json!({ "userAgent": capture_agent(view) }), deadline)?;
     std::thread::sleep(SETTLE);
-    let shot = draw(page, full, path, view_name(view));
-    if agent.is_some() {
-        let _ = command(page, "Emulation.setUserAgentOverride", &json!({ "userAgent": "" }));
-    }
-    let _ = command(page, "Emulation.clearDeviceMetricsOverride", &json!({}));
+    draw(page, full, path, view_name(view), deadline)
+}
+
+/// Lays the page out as `view`, draws it, and always puts the page back: also
+/// after a command that timed out, since a busy page can still apply it later,
+/// and commands reach it in order. An empty agent drops the override.
+fn draw_as(page: &impl Page, view: DeviceView, full: bool, path: PathBuf, deadline: Instant) -> Result<Shot, String> {
+    let shot = lay_out_and_draw(page, view, full, path, deadline);
+    let _ = page.command("Emulation.setUserAgentOverride", &json!({ "userAgent": "" }), RESTORE_ANSWER);
+    let _ = page.command("Emulation.clearDeviceMetricsOverride", &json!({}), RESTORE_ANSWER);
     shot
+}
+
+/// What was asked of [`snapshot_tab`].
+struct Request<'a> {
+    views: &'a [DeviceView],
+    full: bool,
+    moment: Moment,
+    deadline: Instant,
+}
+
+/// Takes the pictures in tab `id`'s turn. The page is found in the turn, since a
+/// view change before it may have replaced the page.
+fn snapshot_tab<P: Page>(
+    turns: &TabTurns,
+    id: &str,
+    find: impl Fn() -> Option<P>,
+    folder: &Path,
+    request: Request<'_>,
+) -> Result<Vec<Shot>, String> {
+    let Request { views, full, moment, deadline } = request;
+    if moment == Moment::Opened {
+        wait_until_opened(&find, deadline)?;
+    }
+    let left = deadline.saturating_duration_since(Instant::now());
+    let _turn = turns.enter(id, left).ok_or(BUSY)?;
+    let page = find().ok_or(NO_PAGE)?;
+    if moment == Moment::Acted {
+        wait_for_action(&page, deadline);
+    }
+    wait_until_loaded(&page, deadline)?;
+    std::fs::create_dir_all(folder).map_err(|error| format!("Could not save the picture: {error}"))?;
+    if views.is_empty() {
+        return Ok(vec![draw(&page, full, folder.join("current.png"), "current", deadline)?]);
+    }
+    views
+        .iter()
+        .map(|view| draw_as(&page, *view, full, folder.join(format!("{}.png", view_name(*view))), deadline))
+        .collect()
 }
 
 /// This tab's folder of pictures.
@@ -216,18 +423,24 @@ fn folder_of(app: &AppHandle, id: &str) -> Result<PathBuf, String> {
 }
 
 /// Takes tab `id`'s pictures of `views`, or of the page as it is on screen with none.
-fn take(app: &AppHandle, id: &str, views: &[DeviceView], full: bool) -> Result<Vec<Shot>, String> {
-    let page = tabs::page(app, id).ok_or(NO_PAGE)?;
-    wait_until_loaded(&page)?;
-    let folder = folder_of(app, id)?;
-    std::fs::create_dir_all(&folder).map_err(|error| format!("Could not save the picture: {error}"))?;
-    if views.is_empty() {
-        return Ok(vec![draw(&page, full, folder.join("current.png"), "current")?]);
+fn take(app: &AppHandle, id: &str, views: &[DeviceView], full: bool, moment: Moment) -> Result<Vec<Shot>, String> {
+    if !cfg!(windows) {
+        return Err(NOT_ON_THIS_SYSTEM.to_string());
     }
-    views
-        .iter()
-        .map(|view| draw_as(&page, *view, full, folder.join(format!("{}.png", view_name(*view)))))
-        .collect()
+    let deadline = Instant::now() + moment.budget();
+    let folder = folder_of(app, id)?;
+    let shots = snapshot_tab(
+        tabs::turns(),
+        id,
+        || tabs::page(app, id),
+        &folder,
+        Request { views, full, moment, deadline },
+    );
+    // Closed while it was drawn: `browser_tab_close` can't wait for the turn.
+    if tabs::page(app, id).is_none() {
+        forget(app, id);
+    }
+    shots
 }
 
 /// Removes a closed tab's pictures. Called by `tabs::browser_tab_close`.
@@ -238,15 +451,19 @@ pub(super) fn forget(app: &AppHandle, id: &str) {
 }
 
 /// `browser.snapshot`: pictures of tab `id`, one per view in `views`, or as it is
-/// on screen with none; `full` draws the whole page rather than what fits.
+/// on screen with none; `full` draws the whole page rather than what fits. Each
+/// `browser.open`, `click`, `type` and `read` also comes here, saying which
+/// `moment` it is. Called by `useOrchestrationHost.ts`.
 #[tauri::command]
 pub async fn browser_agent_snapshot(
     app: AppHandle,
     id: String,
     views: Vec<DeviceView>,
     full: bool,
+    moment: Option<Moment>,
 ) -> Result<Vec<Shot>, String> {
-    tauri::async_runtime::spawn_blocking(move || take(&app, &id, &views, full))
+    let moment = moment.unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || take(&app, &id, &views, full, moment))
         .await
         .map_err(|error| error.to_string())?
 }
@@ -254,6 +471,8 @@ pub async fn browser_agent_snapshot(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::VecDeque;
+    use std::sync::{Arc, Mutex};
 
     /// A real PNG's first bytes for a `width` by `height` picture.
     fn png(width: u32, height: u32) -> Vec<u8> {
@@ -301,6 +520,321 @@ mod tests {
         assert!(picture_of(&json!({ "data": html }).to_string()).is_none());
         assert!(picture_of(&json!({ "data": "%%%" }).to_string()).is_none());
         assert!(picture_of("{}").is_none());
+    }
+
+    /// A page answering the commands as a real one does: one layout and one
+    /// agent, which whoever sent the last command decides.
+    #[derive(Clone, Default)]
+    struct FakePage(Arc<Mutex<FakeState>>);
+
+    #[derive(Default)]
+    struct FakeState {
+        size: Option<(u32, u32)>,
+        agent: String,
+        log: Vec<String>,
+        /// The next answers to the stamp question: (document, ready, leaving),
+        /// or `None` for an error between two documents. The last one stays.
+        stamps: VecDeque<Option<(&'static str, bool, bool)>>,
+        document: &'static str,
+        /// These methods time out.
+        fails: Vec<&'static str>,
+        /// Every command takes its whole wait and times out.
+        hangs: bool,
+        /// `on_web_page` says no this many times first.
+        blank_for: usize,
+    }
+
+    impl Page for FakePage {
+        fn command(&self, method: &'static str, params: &Value, wait: Duration) -> Result<String, String> {
+            let mut state = self.0.lock().unwrap();
+            state.log.push(method.to_string());
+            if state.hangs {
+                drop(state);
+                std::thread::sleep(wait);
+                return Err(NO_ANSWER.to_string());
+            }
+            if state.fails.contains(&method) {
+                return Err(NO_ANSWER.to_string());
+            }
+            match method {
+                "Emulation.setDeviceMetricsOverride" => {
+                    let side = |name: &str| params[name].as_f64().unwrap() as u32;
+                    state.size = Some((side("width"), side("height")));
+                    Ok("{}".into())
+                }
+                "Emulation.clearDeviceMetricsOverride" => {
+                    state.size = None;
+                    Ok("{}".into())
+                }
+                "Emulation.setUserAgentOverride" => {
+                    state.agent = params["userAgent"].as_str().unwrap().to_string();
+                    Ok("{}".into())
+                }
+                "Page.captureScreenshot" => {
+                    let (width, height) = state.size.unwrap_or((800, 600));
+                    let line = format!("drawn on {} as {}", state.document, state.agent);
+                    state.log.push(line);
+                    let data = base64::engine::general_purpose::STANDARD.encode(png(width, height));
+                    Ok(json!({ "data": data }).to_string())
+                }
+                "Runtime.evaluate" if params["expression"] == STAMP_QUESTION => {
+                    let stamp = if state.stamps.len() > 1 {
+                        state.stamps.pop_front().flatten()
+                    } else {
+                        state.stamps.front().copied().flatten()
+                    };
+                    let Some((document, ready, leaving)) = stamp else {
+                        return Err("Inspected target navigated or closed".to_string());
+                    };
+                    state.document = document;
+                    let page = json!({
+                        "href": document,
+                        "origin": 1.0,
+                        "state": if ready { "complete" } else { "loading" },
+                        "leaving": leaving,
+                    });
+                    Ok(json!({ "result": { "value": page } }).to_string())
+                }
+                "Runtime.evaluate" => Ok(json!({ "result": { "value": "complete" } }).to_string()),
+                _ => Ok("{}".into()),
+            }
+        }
+
+        fn on_web_page(&self) -> bool {
+            let mut state = self.0.lock().unwrap();
+            if state.blank_for > 0 {
+                state.blank_for -= 1;
+                return false;
+            }
+            true
+        }
+    }
+
+    /// A folder of its own for one test's pictures.
+    fn folder(test: &str) -> PathBuf {
+        let folder = std::env::temp_dir().join(format!("watchman-snapshot-{}-{test}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        folder
+    }
+
+    fn soon(wait: Duration) -> Instant {
+        Instant::now() + wait
+    }
+
+    fn request(views: &[DeviceView], moment: Moment, wait: Duration) -> Request<'_> {
+        Request { views, full: false, moment, deadline: soon(wait) }
+    }
+
+    /// Finding 3: parallel snapshots of one tab. Fails without the tab's turn:
+    /// one's layout is drawn under another's name, or at the tab's own size.
+    #[test]
+    fn overlapping_pictures_of_a_tab_each_show_their_own_view() {
+        let page = FakePage::default();
+        let turns = TabTurns::new();
+        let saved = folder("overlap");
+        let asks: [&[DeviceView]; 5] = [
+            &[DeviceView::Phone],
+            &[DeviceView::Desktop],
+            &[],
+            &[DeviceView::Ipad],
+            &[DeviceView::IpadLandscape],
+        ];
+        let shots: Vec<Shot> = std::thread::scope(|scope| {
+            let runs: Vec<_> = asks
+                .iter()
+                .map(|views| {
+                    let (page, turns, saved) = (page.clone(), &turns, saved.clone());
+                    scope.spawn(move || {
+                        let find = || Some(page.clone());
+                        snapshot_tab(turns, "tab", find, &saved, request(views, Moment::Now, Duration::from_secs(20)))
+                            .unwrap()
+                    })
+                })
+                .collect();
+            runs.into_iter().flat_map(|run| run.join().unwrap()).collect()
+        });
+        assert_eq!(shots.len(), asks.len());
+        for shot in shots {
+            let expected = match shot.view.as_str() {
+                "current" => (800, 600),
+                "desktop" => (1280, 800),
+                "phone" => (390, 844),
+                "ipad" => (820, 1180),
+                "ipad-landscape" => (1180, 820),
+                other => panic!("{other}"),
+            };
+            assert_eq!((shot.width, shot.height), expected, "{}", shot.view);
+            let file = std::fs::read(&shot.path).unwrap();
+            assert_eq!(png_size(&file), Some(expected), "{}", shot.view);
+        }
+        let state = page.0.lock().unwrap();
+        assert_eq!((state.size, state.agent.as_str()), (None, ""), "the page is put back");
+        drop(state);
+        let _ = std::fs::remove_dir_all(saved);
+    }
+
+    /// Finding 5: a tab in Phone view keeps its mobile agent unless told
+    /// otherwise. Fails if a desktop picture sends no agent of its own, or the
+    /// override is left on.
+    #[test]
+    fn a_desktop_picture_is_drawn_as_a_desktop_and_the_agent_is_put_back() {
+        for agent in [DESKTOP_AGENT, capture_agent(DeviceView::Desktop)] {
+            assert!(!["iPhone", "iPad", "Mobile"].iter().any(|word| agent.contains(word)), "{agent}");
+        }
+        assert!(capture_agent(DeviceView::Phone).contains("iPhone"));
+        let page = FakePage::default();
+        let saved = folder("agent");
+        let find = || Some(page.clone());
+        let shots = snapshot_tab(
+            &TabTurns::new(),
+            "tab",
+            find,
+            &saved,
+            request(&[DeviceView::Desktop], Moment::Now, Duration::from_secs(5)),
+        );
+        assert_eq!(shots.unwrap().len(), 1);
+        let state = page.0.lock().unwrap();
+        let drawn = format!("drawn on  as {DESKTOP_AGENT}");
+        assert!(state.log.contains(&drawn), "{:?}", state.log);
+        assert_eq!(state.agent, "", "the tab's own agent is back");
+        drop(state);
+        let _ = std::fs::remove_dir_all(saved);
+    }
+
+    /// Finding 7: fails if a set that timed out skips the clear. A busy page can
+    /// still apply it later, which left the owner's page at device size.
+    #[test]
+    fn the_page_is_put_back_whatever_failed() {
+        for failing in ["Emulation.setDeviceMetricsOverride", "Emulation.setUserAgentOverride", "Page.captureScreenshot"] {
+            let page = FakePage::default();
+            page.0.lock().unwrap().fails.push(failing);
+            let saved = folder("restore");
+            let find = || Some(page.clone());
+            let shots = snapshot_tab(
+                &TabTurns::new(),
+                "tab",
+                find,
+                &saved,
+                request(&[DeviceView::Phone], Moment::Now, Duration::from_secs(5)),
+            );
+            assert!(shots.is_err(), "{failing}");
+            let state = page.0.lock().unwrap();
+            let sent_after = |method: &str| {
+                let failed = state.log.iter().position(|line| line == failing).unwrap();
+                state.log[failed + 1..].iter().any(|line| line == method)
+            };
+            assert!(sent_after("Emulation.clearDeviceMetricsOverride"), "{failing}: {:?}", state.log);
+            assert!(state.log.ends_with(&[
+                "Emulation.setUserAgentOverride".to_string(),
+                "Emulation.clearDeviceMetricsOverride".to_string(),
+            ]), "{failing}: {:?}", state.log);
+            assert_eq!(state.size, None, "{failing}");
+            drop(state);
+            let _ = std::fs::remove_dir_all(saved);
+        }
+    }
+
+    /// Finding 4: fails if the picture after a click doesn't wait: the old
+    /// document answers "complete" until the new one commits.
+    #[test]
+    fn the_picture_after_a_click_shows_where_it_went() {
+        let page = FakePage::default();
+        page.0.lock().unwrap().stamps = VecDeque::from([
+            Some(("old", true, false)),
+            Some(("old", true, true)),
+            Some(("old", true, true)),
+            None,
+            Some(("new", false, false)),
+            Some(("new", true, false)),
+        ]);
+        let saved = folder("click");
+        let find = || Some(page.clone());
+        let shots = snapshot_tab(&TabTurns::new(), "tab", find, &saved, request(&[], Moment::Acted, Duration::from_secs(5)));
+        assert_eq!(shots.unwrap().len(), 1);
+        let state = page.0.lock().unwrap();
+        assert!(state.log.iter().any(|line| line.starts_with("drawn on new")), "{:?}", state.log);
+        assert!(!state.log.iter().any(|line| line.starts_with("drawn on old")), "{:?}", state.log);
+        drop(state);
+        let _ = std::fs::remove_dir_all(saved);
+    }
+
+    /// Finding 4, the waits themselves. Fails if a leaving, loading or silent page
+    /// counts as settled, or is waited for without end.
+    #[test]
+    fn a_click_is_given_a_short_settle_and_a_bounded_wait_for_a_navigation() {
+        let stamp = |ready, leaving| PageStamp { href: "a".into(), origin: 1.0, ready, leaving };
+        let long = ACTION_SETTLE * 2;
+        assert!(!action_is_settled(Some(&stamp(true, false)), Duration::ZERO, Duration::ZERO));
+        assert!(action_is_settled(Some(&stamp(true, false)), long, long));
+        assert!(!action_is_settled(Some(&stamp(true, true)), long, long));
+        assert!(!action_is_settled(Some(&stamp(false, false)), long, long));
+        assert!(!action_is_settled(None, long, long));
+        for now in [Some(stamp(true, true)), Some(stamp(false, false)), None] {
+            assert!(action_is_settled(now.as_ref(), long, NAVIGATION_WAIT));
+        }
+        // An address that just changed (a client-side route) gets to draw.
+        assert!(!action_is_settled(Some(&stamp(true, false)), Duration::ZERO, long));
+    }
+
+    #[test]
+    fn reads_a_pages_stamp() {
+        let page = json!({ "href": "http://a/", "origin": 2.5, "state": "complete", "leaving": true });
+        let stamp = page_stamp(&json!({ "result": { "value": page } }).to_string()).unwrap();
+        assert_eq!(stamp, PageStamp { href: "http://a/".into(), origin: 2.5, ready: true, leaving: true });
+        assert!(page_stamp(&json!({ "result": { "type": "object" } }).to_string()).is_none());
+        assert!(page_stamp("not json").is_none());
+    }
+
+    /// Finding 1: fails if a new tab's blank start page is drawn as the page.
+    #[test]
+    fn a_page_just_opened_is_drawn_once_it_has_left_its_start_page() {
+        let page = FakePage::default();
+        page.0.lock().unwrap().blank_for = 3;
+        let saved = folder("opened");
+        let find = || Some(page.clone());
+        let shots = snapshot_tab(&TabTurns::new(), "tab", find, &saved, request(&[], Moment::Opened, Duration::from_secs(5)));
+        assert_eq!(shots.unwrap().len(), 1);
+        assert_eq!(page.0.lock().unwrap().blank_for, 0);
+        let _ = std::fs::remove_dir_all(saved);
+    }
+
+    /// Findings 1 and 8: a tab that never gets a page is no picture, in time.
+    #[test]
+    fn a_tab_that_never_opens_gives_no_picture_in_time() {
+        let find = || None::<FakePage>;
+        let asked = Instant::now();
+        let shots = snapshot_tab(
+            &TabTurns::new(),
+            "tab",
+            find,
+            &folder("never"),
+            request(&[], Moment::Opened, Duration::from_millis(300)),
+        );
+        assert_eq!(shots.err().as_deref(), Some(NOT_OPENED));
+        assert!(asked.elapsed() < Duration::from_secs(2));
+    }
+
+    /// Finding 8: fails if a command gets its own 10 s whatever the call has left.
+    #[test]
+    fn a_page_that_wont_answer_is_bounded_by_the_calls_budget() {
+        let page = FakePage::default();
+        page.0.lock().unwrap().hangs = true;
+        let find = || Some(page.clone());
+        let asked = Instant::now();
+        let shots = snapshot_tab(&TabTurns::new(), "tab", find, &folder("hung"), request(&[], Moment::Now, Duration::from_millis(300)));
+        assert_eq!(shots.err().as_deref(), Some(NO_ANSWER));
+        assert!(asked.elapsed() < Duration::from_secs(3), "{:?}", asked.elapsed());
+    }
+
+    /// Finding 3: a queued picture gives up inside its budget, not after it.
+    #[test]
+    fn a_picture_queued_behind_a_stuck_one_gives_up_in_time() {
+        let turns = TabTurns::new();
+        let _held = turns.enter("tab", Duration::ZERO).unwrap();
+        let page = FakePage::default();
+        let find = || Some(page.clone());
+        let shots = snapshot_tab(&turns, "tab", find, &folder("queued"), request(&[], Moment::Now, Duration::from_millis(100)));
+        assert_eq!(shots.err().as_deref(), Some(BUSY));
     }
 
     #[test]

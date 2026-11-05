@@ -96,10 +96,105 @@
         inset: 0;
         z-index: 2147483647;
         display: flex;
+        flex-direction: column;
+        gap: 16px;
         align-items: center;
         justify-content: center;
         pointer-events: none;
         transition: opacity 0.16s ease;
+      }
+
+      /* The memory check. Only one of it and the logo shows at a time. */
+      #boot-check {
+        display: none;
+        position: relative;
+        width: 300px;
+        height: 300px;
+        align-items: center;
+        justify-content: center;
+      }
+
+      #boot-splash.boot-checking #boot-check {
+        display: flex;
+      }
+
+      #boot-splash.boot-checking img {
+        display: none;
+      }
+
+      #boot-ring {
+        position: absolute;
+        inset: 0;
+      }
+
+      .boot-ring-line {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: 4px;
+        height: 36px;
+        margin-left: -2px;
+        margin-top: -36px;
+        border-radius: 4px;
+        background: linear-gradient(to bottom, #9c9c9c, rgba(127, 127, 127, 0.15));
+        transform-origin: center bottom;
+        transform: rotate(var(--boot-ring-angle)) translateY(-92px);
+        transition: height 0.4s cubic-bezier(0.25, 1, 0.5, 1),
+          margin-top 0.4s cubic-bezier(0.25, 1, 0.5, 1),
+          width 0.4s ease,
+          margin-left 0.4s ease;
+      }
+
+      .boot-ring-line.boot-ring-active {
+        width: 6px;
+        height: 54px;
+        margin-left: -3px;
+        margin-top: -54px;
+        background: linear-gradient(to bottom, #ff6b4a, #4a150a);
+      }
+
+      .boot-ring-line.boot-ring-done {
+        background: linear-gradient(to bottom, #22c55e, #064e3b);
+        box-shadow: 0 0 8px rgba(34, 197, 94, 0.3);
+      }
+
+      #boot-ring-percent {
+        font: 700 56px/1 system-ui, -apple-system, "Segoe UI", sans-serif;
+        letter-spacing: -2px;
+        color: #ffffff;
+      }
+
+      html.theme-light #boot-ring-percent {
+        color: #1a1a1a;
+      }
+
+      #boot-splash.boot-check-done #boot-splash-status {
+        color: #22c55e;
+      }
+
+      #boot-splash-status {
+        margin: 0;
+        padding: 0 24px;
+        max-width: 560px;
+        min-height: 1.4em;
+        text-align: center;
+        font: 500 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+        color: var(--color-text-muted, #9a9aa5);
+      }
+
+      #boot-splash-open {
+        pointer-events: auto;
+        padding: 8px 16px;
+        border: 1px solid rgba(127, 127, 127, 0.4);
+        border-radius: 8px;
+        background: transparent;
+        color: inherit;
+        font: 500 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+        cursor: pointer;
+      }
+
+      #boot-splash-open[hidden] {
+        display: none;
       }
 
       html.has-native-glass #boot-splash {
@@ -200,8 +295,15 @@
     </script>
   </head>
   <body>
-    <div id="boot-splash" aria-hidden="true">
+    <div id="boot-splash">
       <img src="/watchman.png" alt="" />
+      <!-- The memory check: drawn by src/app/engineGate.ts, in place of the logo. -->
+      <div id="boot-check">
+        <div id="boot-ring"></div>
+        <div id="boot-ring-percent">0%</div>
+      </div>
+      <p id="boot-splash-status" role="status"></p>
+      <button id="boot-splash-open" type="button" hidden>Open anyway</button>
     </div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>

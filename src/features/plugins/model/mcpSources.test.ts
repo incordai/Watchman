@@ -17,6 +17,25 @@ vi.mock("@tauri-apps/api/core", () => ({
 const model = await import("./mcpSources");
 
 const HOUR = model.NEWS_EVERY_MS;
+
+describe("the TrendKia address (mcpSources.ts)", () => {
+  afterEach(() => localStorage.clear());
+
+  it("defaults to the one right address", () => {
+    expect(model.DEFAULT_MCP_SOURCES.map((s) => s.url)).toEqual(["https://mcp.trendkia.com"]);
+  });
+
+  it("reads a list saved with the wrong address as the right one, and leaves any other alone", () => {
+    localStorage.setItem(
+      "watchman.mcpSources",
+      JSON.stringify([
+        { id: "trendkia", label: "TrendKia news", url: "https://mcp.trendkia.com/mcp", enabled: true },
+        { id: "other", label: "Other", url: "https://other.example/mcp", enabled: false },
+      ]),
+    );
+    expect(model.loadMcpSources().map((s) => s.url)).toEqual(["https://mcp.trendkia.com", "https://other.example/mcp"]);
+  });
+});
 const item = (title: string, topic: string, brief = {}) => ({
   title,
   url: `https://trendkia.com/en/x/${title}`,
@@ -41,7 +60,7 @@ afterEach(() => localStorage.clear());
 describe("the MCP sources' news", () => {
   it("starts with TrendKia as the one source, switched on", () => {
     expect(model.loadMcpSources()).toEqual([
-      { id: "trendkia", label: "TrendKia news", url: "https://mcp.trendkia.com/mcp", enabled: true },
+      { id: "trendkia", label: "TrendKia news", url: "https://mcp.trendkia.com", enabled: true },
     ]);
   });
 
@@ -49,8 +68,8 @@ describe("the MCP sources' news", () => {
     answer = (command) => (command === "mcp_source_categories" ? [] : [item("Flint", "coding")]);
     await model.refreshInterestNews(["coding", "movies"], 1_000);
     expect(asked).toEqual([
-      ["mcp_source_categories", { url: "https://mcp.trendkia.com/mcp" }],
-      ["mcp_source_news", { url: "https://mcp.trendkia.com/mcp", topics: ["coding", "movies"], categories: [] }],
+      ["mcp_source_categories", { url: "https://mcp.trendkia.com" }],
+      ["mcp_source_news", { url: "https://mcp.trendkia.com", topics: ["coding", "movies"], categories: [] }],
     ]);
     await model.refreshInterestNews(["coding", "movies"], 1_000 + HOUR - 1);
     expect(asked).toHaveLength(2);

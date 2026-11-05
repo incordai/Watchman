@@ -306,6 +306,12 @@ export type AttachmentRead = {
   text: string;
   truncated: boolean;
   notes: string[];
+  /**
+   * A video with no speech: a few of its frames (PNG paths), sent to a model
+   * that sees pictures so it gets an idea of what the video shows
+   * (`attachment_read.rs` read_media, `attachments.ts` videoFrameImages).
+   */
+  frames?: string[];
 };
 
 export type QueuedMessage = {

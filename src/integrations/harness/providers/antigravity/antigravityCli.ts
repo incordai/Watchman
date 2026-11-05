@@ -7,6 +7,7 @@ import {
   writeChild,
 } from "../../core/child";
 import type { HarnessEvent, SendTurnInput } from "../../core/types";
+import { antigravitySpawnTail } from "./antigravity";
 import {
   AgyCliTranslator,
   agyCliArgs,
@@ -227,7 +228,8 @@ async function startLive(
   // Published before the spawn resolves, so a cancel mid-launch can kill it.
   liveByThread.set(input.sessionId, live);
   try {
-    await spawnChild(live.childKey, path, agyCliArgs(config, resumedFrom), input.cwd, undefined, "agy");
+    // Settings › Providers › Subagents: off rides on the process (`subagentPrefs.ts`).
+    await spawnChild(live.childKey, path, agyCliArgs(config, resumedFrom), input.cwd, undefined, "agy", ...antigravitySpawnTail());
   } catch (error) {
     const retiredByUser = live.closed || cancelled();
     await retire(live);

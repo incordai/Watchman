@@ -256,6 +256,9 @@ struct Spawn {
     cwd: String,
     #[serde(default)]
     account: Option<HarnessAccount>,
+    /// Subagents off for agy, as the window's `harness_spawn` takes it.
+    #[serde(default)]
+    subagents_off: Option<bool>,
 }
 
 /// Answers the process id, as the window's `harness_spawn` does.
@@ -276,6 +279,7 @@ fn agents_spawn(host: &dyn Host, params: Spawn) -> Result<u32, RpcError> {
         params.account,
         Some(params.agent),
         configured,
+        params.subagents_off,
     )
     .map_err(failed)?;
     let mut servers = lock_servers();

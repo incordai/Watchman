@@ -23,6 +23,11 @@
 //! be set when a webview is created, so switching to or from one reopens the
 //! page at the same URL with it (`browser_tab_view`).
 //!
+//! Making or replacing a page takes the tab's turn (`super::turns`), and the tab
+//! always names a page that is open or being made: the new page takes over
+//! before the old one closes, and a tab closed meanwhile closes what was being
+//! made. So no page is left over above the app.
+//!
 //! Commands, registered in `lib.rs`: `browser_capability`, `browser_tab_open`,
 //! `browser_tab_place`, `browser_tab_view`, `browser_tab_go`,
 //! `browser_tab_close`. Callers: `src/features/browser/model/browserTabs.ts`.
@@ -30,6 +35,7 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tauri::{
@@ -37,6 +43,7 @@ use tauri::{
     WebviewUrl,
 };
 
+use super::turns::TabTurns;
 use super::{allowed_navigation, normalize_url, web_page, MACOS_DATA_STORE, START_PAGE};
 
 /// Whether a browser tab can hold its page (Windows, macOS) or drives the
@@ -213,6 +220,20 @@ fn picker_minimised(id: &str) -> bool {
 
 static TABS: Mutex<BTreeMap<String, TabPage>> = Mutex::new(BTreeMap::new());
 static NEXT: AtomicU64 = AtomicU64::new(0);
+static TURNS: TabTurns = TabTurns::new();
+/// How long making or replacing a page waits for a picture of the tab to finish.
+const TURN_WAIT: Duration = Duration::from_secs(super::snapshot::SNAPSHOT_WORST.as_secs() + 5);
+const TAB_BUSY: &str = "This page is busy; try again shortly.";
+
+/// Whose turn each tab's page is (`snapshot.rs`, `agent.rs`, and here).
+pub(super) fn turns() -> &'static TabTurns {
+    &TURNS
+}
+
+/// A new page's label, `browser-tab-<id>-<n>`.
+fn next_label(id: &str) -> String {
+    format!("{TAB_PREFIX}{id}-{}", NEXT.fetch_add(1, Ordering::SeqCst))
+}
 
 /// A tab id from the UI (`crypto.randomUUID()`): it names a webview label, so
 /// nothing but letters, digits and dashes.
@@ -273,23 +294,25 @@ fn clipped(text: &str, max: usize) -> String {
     text.trim().chars().take(max).collect()
 }
 
-/// Builds tab `id`'s page in `owner` and goes to `url`.
-fn build(
-    app: &AppHandle,
-    owner: &tauri::Window,
-    id: &str,
+/// The page [`build`] makes.
+struct NewPage<'a> {
+    label: &'a str,
+    id: &'a str,
     view: DeviceView,
     area: Area,
     visible: bool,
     url: Url,
-) -> Result<String, String> {
-    let label = format!("{TAB_PREFIX}{id}-{}", NEXT.fetch_add(1, Ordering::SeqCst));
+}
+
+/// Builds tab `id`'s page, `label`, in `owner` and goes to `url`.
+fn build(app: &AppHandle, owner: &tauri::Window, new: NewPage<'_>) -> Result<(), String> {
+    let NewPage { label, id, view, area, visible, url } = new;
     let dir = super::profile_dir(app)?;
     let (title_app, title_owner, title_id) =
         (app.clone(), owner.label().to_string(), id.to_string());
     let (load_app, load_owner, load_id) = (app.clone(), owner.label().to_string(), id.to_string());
     // First Watchman's own blank page, then the address: see `browser.rs`.
-    let builder = WebviewBuilder::new(&label, WebviewUrl::App(START_PAGE.into()))
+    let builder = WebviewBuilder::new(label, WebviewUrl::App(START_PAGE.into()))
         .initialization_script(super::design_script(false));
     let mut builder = hardened!(builder, dir, app, label)
         .on_document_title_changed(move |_, title| {
@@ -339,10 +362,11 @@ fn build(
         let _ = webview.hide();
     }
     super::ensure_poller(app.clone());
-    webview
-        .navigate(url)
-        .map_err(|e| format!("could not open the page: {e}"))?;
-    Ok(label)
+    if let Err(error) = webview.navigate(url) {
+        let _ = webview.close();
+        return Err(format!("could not open the page: {error}"));
+    }
+    Ok(())
 }
 
 /// Opens `url` in browser tab `id` of the calling window, building its page
@@ -364,28 +388,62 @@ pub async fn browser_tab_open(
     if !TABS_SUPPORTED {
         return super::open_window(&app, caller.label(), url, view);
     }
-    let existing = page(&app, &id);
-    if let Some(webview) = existing {
-        if let Some(tab) = TABS.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&id) {
-            tab.address = url.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _turn = TURNS.enter(&id, TURN_WAIT).ok_or(TAB_BUSY)?;
+        if let Some(webview) = page(&app, &id) {
+            if let Some(tab) = TABS.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&id) {
+                tab.address = url.clone();
+            }
+            return webview.navigate(url).map_err(|e| e.to_string());
         }
-        return webview.navigate(url).map_err(|e| e.to_string());
-    }
-    let owner = caller;
-    let label = build(&app, &owner, &id, view, area, visible, url.clone())?;
-    TABS.lock().unwrap_or_else(|e| e.into_inner()).insert(
-        id,
-        TabPage {
-            label,
-            owner: owner.label().to_string(),
+        let label = next_label(&id);
+        let tab = TabPage {
+            label: label.clone(),
+            owner: caller.label().to_string(),
             view,
             area: area.finite(),
             visible,
             picker: super::PickerState::default(),
-            address: url,
-        },
-    );
-    Ok(())
+            address: url.clone(),
+        };
+        let kept = make_first_page(&id, tab, || {
+            let new = NewPage { label: &label, id: &id, view, area, visible, url };
+            build(&app, &caller, new)
+        })?;
+        if !kept {
+            close_page(&app, &label);
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Records tab `id` as `tab`, then makes its page: recorded first, so a close
+/// while it is made is seen, since `browser_tab_close` takes no turn. `Ok(false)`:
+/// the tab was closed meanwhile, and the page just made must go too.
+fn make_first_page(
+    id: &str,
+    tab: TabPage,
+    make: impl FnOnce() -> Result<(), String>,
+) -> Result<bool, String> {
+    let label = tab.label.clone();
+    TABS.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(id.to_string(), tab);
+    let made = make();
+    let mut tabs = TABS.lock().unwrap_or_else(|e| e.into_inner());
+    let current = tabs.get(id).is_some_and(|tab| tab.label == label);
+    if made.is_err() && current {
+        tabs.remove(id);
+    }
+    made.map(|()| current)
+}
+
+fn close_page(app: &AppHandle, label: &str) {
+    if let Some(webview) = app.get_webview(label) {
+        let _ = webview.close();
+    }
 }
 
 fn set_bounds(webview: &Webview, view: DeviceView, area: Area, visible: bool) {
@@ -442,31 +500,98 @@ pub async fn browser_tab_view(app: AppHandle, id: String, view: DeviceView) -> R
     if !TABS_SUPPORTED {
         return super::window_view(&app, view);
     }
-    let Some(webview) = page(&app, &id) else {
-        return Ok(());
-    };
+    tauri::async_runtime::spawn_blocking(move || view_in_turn(&app, &id, view))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// `browser_tab_view` in the tab's turn, so it waits for a picture being taken
+/// and for a view change before it, and each sees the page the last one left.
+fn view_in_turn(app: &AppHandle, id: &str, view: DeviceView) -> Result<(), String> {
+    let _turn = TURNS.enter(id, TURN_WAIT).ok_or(TAB_BUSY)?;
     let (before, area, visible, owner, address) = {
         let mut tabs = TABS.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(tab) = tabs.get_mut(&id) else {
+        let Some(tab) = tabs.get_mut(id) else {
             return Ok(());
         };
         let before = tab.view;
         tab.view = view;
         (before, tab.area, tab.visible, tab.owner.clone(), tab.address.clone())
     };
+    let webview = page(app, id);
     if before.user_agent() == view.user_agent() {
-        set_bounds(&webview, view, area, visible);
+        if let Some(webview) = webview {
+            set_bounds(&webview, view, area, visible);
+        }
         return Ok(());
     }
     // Where the page is now, or while it is still loading, where it was going.
-    let url = reopen_address(webview.url().ok(), address);
-    let window = app.get_window(&owner).ok_or("The tab's window is gone.")?;
-    let _ = webview.close();
-    let label = build(&app, &window, &id, view, area, visible, url)?;
-    if let Some(tab) = TABS.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&id) {
-        tab.label = label;
+    let url = reopen_address(webview.and_then(|webview| webview.url().ok()), address);
+    let reopened = match app.get_window(&owner) {
+        Some(window) => replace_page(id, before, |label| {
+            build(app, &window, NewPage { label, id, view, area, visible, url })
+        }),
+        None => {
+            take_back_view(id, before);
+            Err("The tab's window is gone.".to_string())
+        }
+    }?;
+    match reopened {
+        Reopened::Replaced { new, old } => {
+            // Where the tab is now: it may have moved, or gone under an overlay,
+            // while the page was made.
+            let placed = TABS
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(id)
+                .map(|tab| (tab.area, tab.visible));
+            if let (Some((area, visible)), Some(webview)) = (placed, app.get_webview(&new)) {
+                set_bounds(&webview, view, area, visible);
+            }
+            close_page(app, &old);
+        }
+        Reopened::TabClosed { built } => close_page(app, &built),
     }
     Ok(())
+}
+
+/// What became of a page made for a new user agent.
+#[derive(Debug, PartialEq)]
+enum Reopened {
+    /// The tab now shows `new`; `old` is to be closed.
+    Replaced { new: String, old: String },
+    /// The tab closed while it was made: `built` is to be closed too.
+    TabClosed { built: String },
+}
+
+/// The tab's view goes back to `before`: its page could not be reopened.
+fn take_back_view(id: &str, before: DeviceView) {
+    if let Some(tab) = TABS.lock().unwrap_or_else(|e| e.into_inner()).get_mut(id) {
+        tab.view = before;
+    }
+}
+
+/// Makes tab `id`'s next page, then has the tab take it over. The old page stays
+/// open and named until then, so `page` never answers with a closed page or
+/// nothing, and a failure leaves the tab as it was.
+fn replace_page(
+    id: &str,
+    before: DeviceView,
+    make: impl FnOnce(&str) -> Result<(), String>,
+) -> Result<Reopened, String> {
+    let label = next_label(id);
+    if let Err(error) = make(&label) {
+        take_back_view(id, before);
+        return Err(error);
+    }
+    let mut tabs = TABS.lock().unwrap_or_else(|e| e.into_inner());
+    Ok(match tabs.get_mut(id) {
+        Some(tab) => Reopened::Replaced {
+            new: label.clone(),
+            old: std::mem::replace(&mut tab.label, label),
+        },
+        None => Reopened::TabClosed { built: label },
+    })
 }
 
 /// The bar's buttons: what each evaluates in the page. Fixed scripts only;
@@ -502,9 +627,11 @@ pub fn browser_tab_close(app: AppHandle, id: String) -> Result<(), String> {
     if !TABS_SUPPORTED {
         return Ok(());
     }
+    // No turn here: this runs on the main thread, which a page's commands need.
+    // Whoever holds the turn finds the record gone and closes what it made.
     let tab = TABS.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
-    if let Some(webview) = tab.and_then(|tab| app.get_webview(&tab.label)) {
-        let _ = webview.close();
+    if let Some(tab) = tab {
+        close_page(&app, &tab.label);
     }
     super::snapshot::forget(&app, &id);
     Ok(())
@@ -513,6 +640,99 @@ pub fn browser_tab_close(app: AppHandle, id: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn tab(label: &str, view: DeviceView) -> TabPage {
+        TabPage {
+            label: label.to_string(),
+            owner: "main".to_string(),
+            view,
+            area: Area { x: 0.0, y: 0.0, width: 100.0, height: 100.0 },
+            visible: true,
+            picker: super::super::PickerState::default(),
+            address: Url::parse("https://example.com/").unwrap(),
+        }
+    }
+
+    fn label_of(id: &str) -> Option<String> {
+        TABS.lock().unwrap().get(id).map(|tab| tab.label.clone())
+    }
+
+    fn view_of(id: &str) -> Option<DeviceView> {
+        TABS.lock().unwrap().get(id).map(|tab| tab.view)
+    }
+
+    /// Finding 6. Fails if the old page's name goes before the new page exists:
+    /// a second view change saw no page and returned without updating the view.
+    #[test]
+    fn the_old_page_stays_the_tabs_until_the_new_one_is_made() {
+        let id = "reopen-a";
+        TABS.lock().unwrap().insert(id.into(), tab("old-page", DeviceView::Phone));
+        let mut named_while_made = None;
+        let reopened = replace_page(id, DeviceView::Desktop, |new| {
+            named_while_made = label_of(id);
+            assert!(new.starts_with(&format!("{TAB_PREFIX}{id}-")));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(named_while_made.as_deref(), Some("old-page"));
+        let new = label_of(id).unwrap();
+        assert_eq!(reopened, Reopened::Replaced { new, old: "old-page".into() });
+        TABS.lock().unwrap().remove(id);
+    }
+
+    /// Finding 6. Fails if a tab closed while its new page is made leaves that
+    /// page open: an orphan above the app that nothing could close.
+    #[test]
+    fn a_tab_closed_while_its_page_is_made_closes_that_page_too() {
+        let id = "reopen-b";
+        TABS.lock().unwrap().insert(id.into(), tab("old-page", DeviceView::Phone));
+        let mut made = String::new();
+        let reopened = replace_page(id, DeviceView::Desktop, |new| {
+            made = new.to_string();
+            TABS.lock().unwrap().remove(id);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(reopened, Reopened::TabClosed { built: made });
+        assert_eq!(label_of(id), None, "the closed tab stays closed");
+    }
+
+    /// Finding 6. Fails if a failed reopen leaves the tab naming a page that does
+    /// not exist, or on a view its page is not in.
+    #[test]
+    fn a_page_that_cannot_be_made_leaves_the_tab_as_it_was() {
+        let id = "reopen-c";
+        TABS.lock().unwrap().insert(id.into(), tab("old-page", DeviceView::Phone));
+        let result = replace_page(id, DeviceView::Desktop, |_| Err("no".to_string()));
+        assert_eq!(result, Err("no".to_string()));
+        assert_eq!(label_of(id).as_deref(), Some("old-page"));
+        assert_eq!(view_of(id), Some(DeviceView::Desktop));
+        TABS.lock().unwrap().remove(id);
+    }
+
+    /// Finding 6, `browser_tab_open`. Fails if the tab is recorded only after its
+    /// page is made: a close meanwhile finds nothing, and the page is orphaned.
+    #[test]
+    fn a_tab_closed_while_its_first_page_is_made_closes_that_page_too() {
+        let id = "first-a";
+        let kept = make_first_page(id, tab("first", DeviceView::Desktop), || {
+            assert_eq!(label_of(id).as_deref(), Some("first"), "recorded first");
+            TABS.lock().unwrap().remove(id);
+            Ok(())
+        });
+        assert_eq!(kept, Ok(false));
+        assert_eq!(label_of(id), None);
+
+        let id = "first-b";
+        assert_eq!(make_first_page(id, tab("first", DeviceView::Desktop), || Ok(())), Ok(true));
+        assert_eq!(label_of(id).as_deref(), Some("first"));
+        TABS.lock().unwrap().remove(id);
+
+        let id = "first-c";
+        let failed = make_first_page(id, tab("first", DeviceView::Desktop), || Err("no".to_string()));
+        assert_eq!(failed, Err("no".to_string()));
+        assert_eq!(label_of(id), None, "no tab is left naming a page that was never made");
+    }
 
     fn area(x: f64, y: f64, width: f64, height: f64) -> Area {
         Area {

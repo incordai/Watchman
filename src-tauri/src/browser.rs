@@ -58,6 +58,11 @@ const MIN_WINDOW: (f64, f64) = (360.0, 360.0);
 /// Sent to a Watchman window to open an address as a browser tab
 /// (`App.tsx` listens; `browser_open` sends it on Windows and macOS).
 pub const OPEN_TAB_EVENT: &str = "browser-open-tab";
+/// How long the agent's `browser.open` waits to hear which tab its page opened
+/// in. `browserTabs.ts` OPEN_TAB_KNOWN_MS is the same, and waits it; here it
+/// counts towards `control.rs` reply_timeout (`control_cli.rs`'s test of it).
+#[cfg(test)]
+pub(crate) const OPEN_TAB_KNOWN_WAIT: Duration = Duration::from_secs(3);
 
 /// Whether the pick poller (`ensure_poller`) is running.
 static POLLING: AtomicBool = AtomicBool::new(false);
@@ -101,6 +106,7 @@ macro_rules! hardened {
 pub mod agent;
 pub mod snapshot;
 pub mod tabs;
+mod turns;
 use tabs::DeviceView;
 
 /// `localhost:5173` and other host:port go to http, anything scheme-less else
@@ -483,11 +489,21 @@ fn bring_forward(window: &WebviewWindow) -> Result<(), String> {
     window.set_focus().map_err(|e| e.to_string())
 }
 
+/// What `OPEN_TAB_EVENT` carries. `request` names this opening for whoever needs
+/// to know which tab it became (`browserTabs.ts` openInBrowserTab), and comes
+/// back from `App.tsx` by `noteOpenedBrowserTab`.
+#[derive(Clone, Serialize)]
+struct OpenTab<'a> {
+    url: &'a str,
+    request: Option<&'a str>,
+}
+
 /// Opens `url` as a browser tab of a Watchman window (Windows, macOS: the
 /// calling window when it has tabs, else `main`; its `App.tsx` gets
 /// `OPEN_TAB_EVENT` and opens the tab), or on Linux in the browser window.
-/// Callers: `openLink.ts` (chat and session links), `useOrchestrationHost.ts`
-/// (the agent's `browser.open`).
+/// Answers whether it went to a tab, so `request` will be answered.
+/// Callers: `openLink.ts` (chat and session links), `browserTabs.ts`
+/// openInBrowserTab (the agent's `browser.open`).
 #[tauri::command]
 pub async fn browser_open(
     app: AppHandle,
@@ -497,7 +513,8 @@ pub async fn browser_open(
     // the separate browser window instead of a tab (localtest89).
     caller: tauri::Window,
     url: String,
-) -> Result<(), String> {
+    request: Option<String>,
+) -> Result<bool, String> {
     let url = normalize_url(&url)?;
     if tabs::TABS_SUPPORTED {
         let label = if crate::window::is_workspace_window(caller.label()) {
@@ -506,16 +523,22 @@ pub async fn browser_open(
             "main".to_string()
         };
         if let Some(window) = crate::window::app_window(&app, &label) {
+            let tab = OpenTab {
+                url: url.as_str(),
+                request: request.as_deref(),
+            };
             window
-                .emit_to(label.as_str(), OPEN_TAB_EVENT, url.as_str())
+                .emit_to(label.as_str(), OPEN_TAB_EVENT, tab)
                 .map_err(|e| e.to_string())?;
             let _ = window.unminimize();
             window.show().map_err(|e| e.to_string())?;
-            return window.set_focus().map_err(|e| e.to_string());
+            window.set_focus().map_err(|e| e.to_string())?;
+            return Ok(true);
         }
     }
     let view = WINDOW_VIEW.lock().unwrap_or_else(|e| e.into_inner()).0;
-    open_window(&app, caller.label(), url, view)
+    open_window(&app, caller.label(), url, view)?;
+    Ok(false)
 }
 
 /// Opens `url` in the browser window, or in a new one; picks go to `caller`.

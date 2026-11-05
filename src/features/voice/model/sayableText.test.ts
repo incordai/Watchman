@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { sayableText } from "./speakable";
+import { pathsAsWords, sayableText, sentences, speakableText } from "./speakable";
 
 /*
  * What a voice is given to say (the owner, 2026-11-04: the computer's voice read
@@ -46,5 +46,121 @@ describe("what a voice is given to say", () => {
 
   it("keeps a negative number", () => {
     expect(sayableText("It moved by -5 points")).toBe("It moved by -5 points");
+  });
+});
+
+/*
+ * Finding 17, every example in its tables, with the owner's decisions on each
+ * (2026-11-04): flags go wherever they end, and ordinary meaning stays.
+ */
+describe("a flag before punctuation or a closing mark", () => {
+  it.each([
+    ["git push --force.", "git push."],
+    ["--force,", ""],
+    ["`rm -rf`", "rm"],
+    ["Run git push --force, then stop.", "Run git push, then stop."],
+    ["Claude is asking to: Run tool --mode=fast.", "Claude is asking to: Run tool."],
+    ["(use --force)", "use"],
+    ["Run it with --mode=a.b,c now", "Run it with now"],
+  ])("%j says %j", (input, said) => {
+    expect(sayableText(input)).toBe(said);
+  });
+});
+
+describe("numbers and marks that mean something", () => {
+  it.each([
+    ["3-5 minutes", "3 to 5 minutes"],
+    ["3–5 minutes", "3 to 5 minutes"],
+    ["Wait 3-5.", "Wait 3 to 5."],
+    ["1.5-2.5 GB", "1.5 to 2.5 GB"],
+    ["10 - 5", "10 minus 5"],
+    ["pages 10 - 20", "pages 10 to 20"],
+    ["24/7", "24/7"],
+    ["1/2", "1/2"],
+    ["2026-11-04", "2026-11-04"],
+    ["11/04/2026", "11/04/2026"],
+    ["x > 5", "x > 5"],
+    ["a = b", "a = b"],
+    ["a >= b", "a >= b"],
+    ["C#", "C#"],
+    ["Written in C#.", "Written in C#."],
+    ["is .5", "is .5"],
+    ["the .env file", "the .env file"],
+    ["3.5/4.5", "3.5/4.5"],
+    ["Node.js/Express.js", "Node.js Express.js"],
+  ])("%j says %j", (input, said) => {
+    expect(sayableText(input)).toBe(said);
+  });
+
+  it.each([
+    ["3.5", "3.5"],
+    ["3:30", "3:30"],
+    ["v1.2.3", "v1.2.3"],
+    ["-5", "-5"],
+    ["well-known", "well known"],
+    ["यह काम हो गया है", "यह काम हो गया है"],
+    ["काम-काज", "काम-काज"],
+  ])("%j stays %j", (input, said) => {
+    expect(sayableText(input)).toBe(said);
+  });
+
+  it("still handles a list's dash at a line's start", () => {
+    expect(sayableText("- item")).toBe("item");
+  });
+});
+
+describe("what is shortened as a path", () => {
+  it("leaves a raw address unmangled, as a reply has it", () => {
+    expect(sayableText("See https://example.com/foo/bar.html.")).toBe("See a link.");
+    expect(sayableText("https://example.com/foo/bar")).toBe("a link");
+    expect(sayableText("Open www.example.com/a/b now")).toBe("Open a link now");
+  });
+
+  it.each([
+    ["Edit src/features/voice/speech.ts now", "Edit speech.ts now"],
+    ["Open ./src/app.ts", "Open app.ts"],
+    ["Open ../app.test.ts", "Open app.test.ts"],
+    ["Open ~/notes/todo.md", "Open todo.md"],
+    ["Edit src/.env now", "Edit .env now"],
+  ])("shortens a real path: %j", (input, said) => {
+    expect(sayableText(input)).toBe(said);
+  });
+
+  it("in a reply, keeps both parts too", () => {
+    expect(speakableText("Use 3.5/4.5 with Node.js/Express.js.")).toBe("Use 3.5/4.5 with Node.js/Express.js.");
+    expect(speakableText("See src/app/App.tsx.")).toBe("See App.tsx.");
+  });
+});
+
+describe("sentences", () => {
+  it("ends one at Hindi's danda", () => {
+    expect(sentences("काम हो गया। अब जाँच करें। ठीक है?")).toEqual(["काम हो गया।", "अब जाँच करें।", "ठीक है?"]);
+  });
+});
+
+/*
+ * Finding 18: an approval must say what will change (the owner, 2026-11-04), and
+ * the complaint was symbols read out, not paths.
+ */
+describe("a path in an approval", () => {
+  it.each([
+    ["Run rm -rf /etc/app.conf.", "Run rm etc app.conf."],
+    ["Edit /etc/hosts", "Edit etc hosts"],
+    ["Write C:\\repo\\src\\main.rs", "Write C drive repo src main.rs"],
+    ["Write file, on src/config.ts.", "Write file, on src config.ts."],
+    ["Open ~/notes/todo.md", "Open notes todo.md"],
+    ["Open ./src/app.ts", "Open src app.ts"],
+  ])("%j is said whole, as words: %j", (input, said) => {
+    expect(sayableText(pathsAsWords(input))).toBe(said);
+  });
+
+  it("leaves what is not a path", () => {
+    for (const text of ["either/or", "3.5/4.5", "Node.js/Express.js", "24/7"]) {
+      expect(pathsAsWords(text)).toBe(text);
+    }
+  });
+
+  it("has no slash left for a voice to read", () => {
+    expect(pathsAsWords("/usr/local/bin/tool")).not.toMatch(/[\\/]/);
   });
 });

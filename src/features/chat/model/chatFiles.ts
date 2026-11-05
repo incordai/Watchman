@@ -1,4 +1,4 @@
-import { isAttachmentFolder, isVisionImage, persistableAttachment } from "../../sessions/model/attachments";
+import { isAttachmentFolder, isVisionImage, persistableAttachment, videoFrameImages } from "../../sessions/model/attachments";
 import type { Attachment } from "../../sessions/model/session";
 import type { ChatHarness } from "./chatStore";
 
@@ -32,7 +32,7 @@ export const chatSeesImages = (harness: ChatHarness): boolean => SEES_IMAGES.has
 const READ_AS = {
   document: "the document's text",
   image: "the text in the image",
-  video: "the video's captions, on-screen text and speech",
+  video: "for a silent video what its frames show, else the video's captions and speech",
   audio: "the audio's speech",
 } as const;
 
@@ -64,14 +64,24 @@ export async function readChatFiles(
       // Read on this computer in the input box (`sessions/model/attachments.ts`
       // readAttachment): a document's, image's, video's or audio's text goes,
       // never the file, to every model, Incord Mini too (the owner, 2026-11-03).
-      if (room <= 0) {
+      // A video's or recording's words go whole (the owner, 2026-11-03:
+      // "cutting is not an option", a piece of a video does not help the
+      // work), except to Incord Mini, whose whole request is 4,096 tokens.
+      const speech = file.read.kind === "video" || file.read.kind === "audio";
+      const whole = `(${READ_AS[file.read.kind]}, read on the user's computer)\n${file.read.text}`;
+      if (speech && harness !== "local") {
+        out.files.push({ ...persistableAttachment(file), text: whole });
+      } else if (room <= 0) {
         out.refused.push({ name: file.name, why: "this message already carries as much file text as it can" });
       } else {
-        const whole = `(${READ_AS[file.read.kind]}, read on the user's computer)\n${file.read.text}`;
         const cap = Math.min(CHAT_FILE_CHARS, room);
         const text = whole.length > cap ? `${whole.slice(0, cap)}\n…(the rest of the file was cut)` : whole;
         room -= Math.min(whole.length, cap);
         out.files.push({ ...persistableAttachment(file), text });
+      }
+      // A silent video's frames, as pictures, to a model that sees them.
+      if (file.read.frames?.length && chatSeesImages(harness)) {
+        out.images.push(...(await videoFrameImages(file)));
       }
     } else if (isVisionImage(file.mimeType)) {
       if (!chatSeesImages(harness)) {

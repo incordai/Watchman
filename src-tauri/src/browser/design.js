@@ -125,12 +125,24 @@
     return null;
   }
 
+  // Whether the last browser.click started leaving this document. It keeps
+  // answering "complete" until the next one commits, so the picture after a
+  // click asks this (snapshot.rs `STAMP_QUESTION`). Listening only for an agent's
+  // click leaves the owner's own browsing alone.
+  var leaving = false;
+  var listen = window.addEventListener.bind(window);
+  function markLeaving() {
+    leaving = true;
+  }
+
   function act(ref, selector, text) {
     var el = findTarget(ref, selector);
     if (!el || !el.isConnected) return "No such element; read the page again.";
     if (el.scrollIntoView) el.scrollIntoView({ block: "center" });
     if (el.focus) el.focus();
     if (text == null) {
+      leaving = false;
+      listen("beforeunload", markLeaving, { capture: true, once: true });
       el.click();
       return "ok";
     }
@@ -327,6 +339,9 @@
 
   Object.defineProperty(window, "__watchmanDesign", {
     value: Object.freeze({
+      leaving: function () {
+        return leaving;
+      },
       // A string or null, never an object: Rust reads this through the
       // webview's own serializer, which a NaN or a getter could break.
       take: function () {

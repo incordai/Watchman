@@ -22,7 +22,10 @@ use tauri::AppHandle;
 use super::{clip, read_pick, tabs, DesignCapture};
 
 /// How long a page has to answer.
-const ANSWER: Duration = Duration::from_secs(3);
+pub(crate) const ANSWER: Duration = Duration::from_secs(3);
+/// How long a click or type waits for a picture of the same tab to finish.
+pub(crate) const ACT_TURN_WAIT: Duration = Duration::from_secs(8);
+const BUSY: &str = "A picture of this page is being taken; try again shortly.";
 /// A read is the page's text (20,000 characters) and 300 controls; anything
 /// much bigger is not one.
 const MAX_READ_BYTES: usize = 512 * 1024;
@@ -172,9 +175,14 @@ pub async fn browser_agent_act(
     }
     let script = command_script(&action, number, selector.as_deref(), text.as_deref())
         .ok_or("browser.type needs the text to type.")?;
-    let json = tauri::async_runtime::spawn_blocking(move || ask(&app, &id, &script))
-        .await
-        .map_err(|e| e.to_string())??;
+    // In the tab's turn: a click must not land on a page laid out as a device
+    // for another picture, or on one a view change is replacing.
+    let json = tauri::async_runtime::spawn_blocking(move || {
+        let _turn = tabs::turns().enter(&id, ACT_TURN_WAIT).ok_or(BUSY)?;
+        ask(&app, &id, &script)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     Ok(short_answer(&json))
 }
 

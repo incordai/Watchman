@@ -31,8 +31,17 @@ use tauri::AppHandle;
 pub(crate) const MAX_TEXT_CHARS: usize = 40_000;
 /// Seconds of audio per speech-to-text call (the engine takes at most 30).
 pub(crate) const CHUNK_SECS: usize = 28;
-/// The most audio transcribed per file.
-pub(crate) const MAX_AUDIO_SECS: usize = 20 * 60;
+/// The most audio transcribed per file: a safety stop, not a sample (the
+/// owner, 2026-11-03: "cutting is not an option", a short piece of a video
+/// does not help the work). Three hours.
+pub(crate) const MAX_AUDIO_SECS: usize = 3 * 60 * 60;
+/// The most text a video's or recording's words hand on (its whole
+/// transcript, where [`MAX_TEXT_CHARS`] holds a document).
+pub(crate) const MAX_SPEECH_CHARS: usize = 400_000;
+/// Frames of a video with no speech sent as pictures, spread over its length.
+pub(crate) const SILENT_FRAMES: usize = 4;
+/// Speech-to-text calls made at once.
+const STT_PARALLEL: usize = 2;
 const STT_RATE: usize = 16_000;
 
 /// What a file was read as.
@@ -67,12 +76,22 @@ pub(crate) struct AttachmentText {
     pub(crate) truncated: bool,
     /// What could not be read, in words (the frames OCR could not reach, …).
     pub(crate) notes: Vec<String>,
+    /// A few frames of a video with no speech, as PNG files, sent to the
+    /// model as pictures so it gets an idea of what the video shows
+    /// ([`read_media`]); empty otherwise.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) frames: Vec<String>,
 }
 
 /// `text` held to [`MAX_TEXT_CHARS`] characters; whether it was cut.
 pub(crate) fn capped(text: &str) -> (String, bool) {
+    capped_to(text, MAX_TEXT_CHARS)
+}
+
+/// `text` held to `max` characters; whether it was cut.
+pub(crate) fn capped_to(text: &str, max: usize) -> (String, bool) {
     let text = text.trim();
-    match text.char_indices().nth(MAX_TEXT_CHARS) {
+    match text.char_indices().nth(max) {
         Some((at, _)) => (text[..at].to_string(), true),
         None => (text.to_string(), false),
     }
@@ -99,6 +118,8 @@ pub(crate) fn ocr_text(json: &Value) -> String {
 pub(crate) struct MediaReport {
     pub(crate) captions: Vec<String>,
     pub(crate) frames: Vec<(f64, String)>,
+    /// Every frame's PNG, with or without text on it.
+    pub(crate) frame_paths: Vec<String>,
     pub(crate) audio: Option<String>,
     pub(crate) warnings: Vec<String>,
 }
@@ -120,9 +141,10 @@ pub(crate) fn media_report(json: &Value) -> MediaReport {
             (!text.is_empty()).then(|| (f.get("time_secs").and_then(Value::as_f64).unwrap_or(0.0), text.to_string()))
         })
         .collect();
+    let frame_paths = list("frames").iter().filter_map(|f| f.get("path").and_then(Value::as_str)).map(str::to_string).collect();
     let audio = json.get("audio").and_then(|a| a.get("path")).and_then(Value::as_str).map(str::to_string);
     let warnings = list("warnings").iter().filter_map(Value::as_str).map(str::to_string).collect();
-    MediaReport { captions, frames, audio, warnings }
+    MediaReport { captions, frames, frame_paths, audio, warnings }
 }
 
 /// A 16 kHz mono PCM16 WAV's samples as WAV files of at most [`CHUNK_SECS`]
@@ -177,14 +199,22 @@ fn transcribe(wav: Vec<u8>) -> Result<String, String> {
 /// within `timeout`; its stdout as JSON.
 fn reader_json(reader: &Path, args: &[&str], timeout: Duration) -> Result<Value, String> {
     let mut cmd = Command::new(reader);
-    cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    // Its error output is kept: "could not read this file" alone named no
+    // cause (localtest89, an image read that failed once and not again).
+    cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     crate::hide_window_console(&mut cmd);
     crate::web_reader::point_at_engine(&mut cmd);
     let mut child = cmd.spawn().map_err(|e| format!("couldn't start the reader: {e}"))?;
     let mut stdout = child.stdout.take().ok_or("the reader gave no output")?;
+    let mut stderr = child.stderr.take().ok_or("the reader gave no output")?;
     let reading = std::thread::spawn(move || {
         let mut out = Vec::new();
         let _ = stdout.read_to_end(&mut out);
+        out
+    });
+    let erring = std::thread::spawn(move || {
+        let mut out = Vec::new();
+        let _ = stderr.read_to_end(&mut out);
         out
     });
     let deadline = Instant::now() + timeout;
@@ -201,7 +231,16 @@ fn reader_json(reader: &Path, args: &[&str], timeout: Duration) -> Result<Value,
         }
     }
     let out = reading.join().map_err(|_| "the reader's output was lost".to_string())?;
-    serde_json::from_slice(&out).map_err(|_| "the reader could not read this file".to_string())
+    let err = erring.join().unwrap_or_default();
+    serde_json::from_slice(&out).map_err(|_| {
+        let said = String::from_utf8_lossy(&err);
+        let last = said.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
+        if last.is_empty() {
+            "the reader could not read this file".to_string()
+        } else {
+            format!("the reader could not read this file: {}", last.chars().take(300).collect::<String>())
+        }
+    })
 }
 
 /// The text of `path`, read on this computer; `None` for a file of a kind
@@ -232,7 +271,7 @@ pub fn attachment_read(app: AppHandle, path: String) -> Option<AttachmentText> {
 fn read_document(reader: &Path, path: &str) -> Result<Option<AttachmentText>, String> {
     let json = reader_json(reader, &["extract", path], Duration::from_secs(90))?;
     let (text, truncated) = capped(&extract_text(&json));
-    Ok((!text.is_empty()).then_some(AttachmentText { kind: Kind::Document, text, truncated, notes: Vec::new() }))
+    Ok((!text.is_empty()).then_some(AttachmentText { kind: Kind::Document, text, truncated, notes: Vec::new(), frames: Vec::new() }))
 }
 
 fn read_image(reader: &Path, path: &str) -> Result<Option<AttachmentText>, String> {
@@ -240,25 +279,31 @@ fn read_image(reader: &Path, path: &str) -> Result<Option<AttachmentText>, Strin
     let (text, truncated) = capped(&ocr_text(&json));
     // An image with no text in it is only its picture: it goes as it is.
     Ok((text.chars().filter(|c| c.is_alphanumeric()).count() >= 8)
-        .then_some(AttachmentText { kind: Kind::Image, text, truncated, notes: Vec::new() }))
+        .then_some(AttachmentText { kind: Kind::Image, text, truncated, notes: Vec::new(), frames: Vec::new() }))
 }
 
+/// A video or a recording, read for its WORDS first (the owner, 2026-11-03:
+/// "if the video has the transcript get it and use it; if no voice then read
+/// some frames only to get an idea of what it is"): its captions and its
+/// whole speech, transcribed [`STT_PARALLEL`] pieces at a time. A video with
+/// neither gets [`SILENT_FRAMES`] frames spread over its length, sent to the
+/// model as pictures ([`AttachmentText::frames`]) with any text read off them.
+/// Frames are taken without OCR (about 1 s for a 30 s video, against 5.4 s
+/// with OCR on 12 frames, measured that evening), so a video with speech
+/// never pays for reading pictures it does not need.
 fn read_media(reader: &Path, file: &Path, kind: Kind) -> Result<Option<AttachmentText>, String> {
     let out = std::env::temp_dir().join(format!("watchman-attachment-{}", uuid::Uuid::new_v4()));
+    let mut keep_frames = false;
     let read = (|| {
         let wav_in = file.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("wav"));
         let (report, wav) = if wav_in {
-            (MediaReport { captions: Vec::new(), frames: Vec::new(), audio: None, warnings: Vec::new() }, std::fs::read(file).ok())
+            let none = MediaReport { captions: Vec::new(), frames: Vec::new(), frame_paths: Vec::new(), audio: None, warnings: Vec::new() };
+            (none, std::fs::read(file).ok())
         } else {
             let path = file.to_string_lossy();
             let out_dir = out.to_string_lossy();
-            let mut args = vec!["media", "--out-dir", &out_dir, "--max-frames", "12"];
-            if kind == Kind::Video {
-                args.push("--ocr");
-            } else {
-                args.push("--no-scene-changes");
-            }
-            args.push(&path);
+            let frames = SILENT_FRAMES.to_string();
+            let args = ["media", "--out-dir", &out_dir, "--max-frames", &frames, "--no-scene-changes", &path];
             let report = media_report(&reader_json(reader, &args, Duration::from_secs(300))?);
             let wav = report.audio.as_deref().and_then(|p| std::fs::read(p).ok());
             (report, wav)
@@ -268,35 +313,66 @@ fn read_media(reader: &Path, file: &Path, kind: Kind) -> Result<Option<Attachmen
         if !report.captions.is_empty() {
             parts.push(format!("Captions:\n{}", report.captions.join("\n")));
         }
-        if !report.frames.is_empty() {
-            let lines: Vec<String> = report.frames.iter().map(|(t, text)| format!("[{t:.0}s] {text}")).collect();
-            parts.push(format!("Text on screen:\n{}", lines.join("\n")));
-        }
         if let Some(wav) = wav {
             let (chunks, cut) = wav_chunks(&wav);
-            let mut spoken = Vec::new();
-            for chunk in chunks {
-                match transcribe(chunk) {
-                    Ok(text) if !text.is_empty() => spoken.push(text),
-                    Ok(_) => {}
-                    Err(why) => {
-                        notes.push(why);
-                        break;
-                    }
-                }
-            }
+            let (spoken, failed) = transcribe_all(chunks);
+            notes.extend(failed);
             if !spoken.is_empty() {
                 parts.push(format!("Speech:\n{}", spoken.join(" ")));
             }
             if cut {
-                notes.push(format!("only the first {} minutes of sound were transcribed", MAX_AUDIO_SECS / 60));
+                notes.push(format!("only the first {} hours of sound were transcribed", MAX_AUDIO_SECS / 3600));
             }
         }
-        let (text, truncated) = capped(&parts.join("\n\n"));
-        Ok((!text.is_empty()).then_some(AttachmentText { kind, text, truncated, notes }))
+        if parts.is_empty() && kind == Kind::Video && !report.frame_paths.is_empty() {
+            // No voice: a few frames, as pictures, and any text on them.
+            let seen: Vec<String> = report
+                .frame_paths
+                .iter()
+                .filter_map(|p| reader_json(reader, &["ocr", p], Duration::from_secs(60)).ok())
+                .map(|json| ocr_text(&json).trim().to_string())
+                .filter(|t| !t.is_empty())
+                .collect();
+            let mut text = format!(
+                "A video with no speech or captions; {} frames spread over it follow as pictures.",
+                report.frame_paths.len()
+            );
+            if !seen.is_empty() {
+                text.push_str(&format!("\n\nText on screen:\n{}", seen.join("\n")));
+            }
+            keep_frames = true;
+            return Ok(Some(AttachmentText { kind, text, truncated: false, notes, frames: report.frame_paths.clone() }));
+        }
+        let (text, truncated) = capped_to(&parts.join("\n\n"), MAX_SPEECH_CHARS);
+        Ok((!text.is_empty()).then_some(AttachmentText { kind, text, truncated, notes, frames: Vec::new() }))
     })();
-    let _ = std::fs::remove_dir_all(&out);
+    // A silent video's frames stay for the turn to send (the system's temp
+    // folder, cleared by the system); everything else goes now.
+    if !keep_frames {
+        let _ = std::fs::remove_dir_all(&out);
+    }
     read
+}
+
+/// Every piece's text, in order, [`STT_PARALLEL`] calls at a time; the
+/// first failure stops it and is named.
+fn transcribe_all(chunks: Vec<Vec<u8>>) -> (Vec<String>, Option<String>) {
+    let mut spoken = Vec::new();
+    let mut chunks = chunks.into_iter();
+    loop {
+        let batch: Vec<Vec<u8>> = chunks.by_ref().take(STT_PARALLEL).collect();
+        if batch.is_empty() {
+            return (spoken, None);
+        }
+        let calls: Vec<_> = batch.into_iter().map(|c| std::thread::spawn(move || transcribe(c))).collect();
+        for call in calls {
+            match call.join().unwrap_or_else(|_| Err("speech-to-text: a call stopped".to_string())) {
+                Ok(text) if !text.is_empty() => spoken.push(text),
+                Ok(_) => {}
+                Err(why) => return (spoken, Some(why)),
+            }
+        }
+    }
 }
 
 #[cfg(test)]

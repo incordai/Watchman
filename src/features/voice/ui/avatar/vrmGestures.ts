@@ -14,8 +14,11 @@ import {
 export const IDLE_CHECK_MS = 5000;
 
 type GestureQueueOptions = {
-  /** Plays a clip (VrmAvatar.tsx `play`): `once` for a gesture, `sound` off for a reply's. */
-  play: (path: string, once: boolean, sound: boolean) => Promise<boolean>;
+  /**
+   * Plays a clip (VrmAvatar.tsx `play`): `once` for a gesture, `sound` off for a
+   * reply's, `walkOff` for the one clip the character leaves by.
+   */
+  play: (path: string, once: boolean, sound: boolean, walkOff: boolean) => Promise<boolean>;
   /** The action playing now. */
   current: () => THREE.AnimationAction | null;
   /** Stops the automatic animations while gestures play. */
@@ -28,6 +31,12 @@ type GestureQueueOptions = {
 /**
  * Gestures (model/gestures.ts): each played whole and once, in order, then
  * the automatic animations take over again.
+ *
+ * Walking off is the one clip nothing comes after (the owner, 2026-11-04): from
+ * `walkOff` until `comeBack` the queue stays busy, so neither a gesture, the
+ * idle watch, a clip still loading nor the walk's own end can start another clip
+ * and put the character back on its place before it goes.
+ *
  * Called by `mountStage` (VrmAvatar.tsx); calls `play`, `stopRotation`,
  * `applyPose`, `nextGestureClip`, `momentForReply`, `clipsForMoment`.
  */
@@ -37,6 +46,9 @@ export function createGestureQueue(options: GestureQueueOptions) {
   const gestures = new Map<string, string>();
   let gesturing: THREE.AnimationAction | null = null;
   let busy = false;
+  let leaving = false;
+  /** The latest clip asked for: the answer to an older `play` moves nothing on. */
+  let latest = 0;
 
   const nextGesture = () => {
     const next = queue.shift();
@@ -48,18 +60,21 @@ export function createGestureQueue(options: GestureQueueOptions) {
     }
     busy = true;
     options.stopRotation();
-    void options.play(next.path, true, !next.silent).then((started) => {
-      if (options.disposed()) return;
+    const mine = ++latest;
+    void options.play(next.path, true, !next.silent, false).then((started) => {
+      if (options.disposed() || mine !== latest) return;
       if (started) gesturing = options.current();
       else nextGesture();
     });
   };
   const add = (path: string, silent: boolean) => {
+    if (leaving) return;
     queue.push({ path, silent });
     if (!busy) nextGesture();
   };
   /** Plays a gesture for `names`; `silent` for a reply's, whose sound came before the reply. */
   const gesture = (names: readonly string[], side: Side = "center", silent = false) => {
+    if (leaving) return false;
     // Turns kept across mounts (gestures.ts `nextGesture`), so each of a moment's clips comes round.
     const path = nextGestureClip(names, gestures, side);
     if (!path) return false;
@@ -81,6 +96,7 @@ export function createGestureQueue(options: GestureQueueOptions) {
      * character has it; so the gesture itself is silent.
      */
     say(text: string, clip?: string | null) {
+      if (leaving) return;
       const chosen = clip ? gestures.get(clip) : undefined;
       if (chosen) {
         add(chosen, true);
@@ -90,20 +106,39 @@ export function createGestureQueue(options: GestureQueueOptions) {
       if (moment) gesture(clipsForMoment(moment, gestures), "center", true);
     },
     /**
-     * Plays `clip` at once, silent, over whatever is playing, with everything
-     * waiting dropped (VrmAvatar.tsx, walking off); false when this character has none.
+     * Walks off by `clip` at once, silent, over whatever is playing, with
+     * everything waiting dropped (VrmAvatar.tsx `Stage.say`); false when this
+     * character has none, as on a new stage asked by a replayed `said`.
      */
-    now(clip: string): boolean {
+    walkOff(clip: string): boolean {
       const path = gestures.get(clip);
       if (!path) return false;
       queue.length = 0;
       gesturing = null;
+      busy = true;
+      leaving = true;
+      latest += 1;
+      options.stopRotation();
+      void options.play(path, true, false, true);
+      return true;
+    },
+    /**
+     * Back before it was gone (VrmAvatar.tsx `Stage.say`): the queue works again,
+     * and the stage walks it in afresh. False when it wasn't leaving.
+     */
+    comeBack(): boolean {
+      if (!leaving) return false;
+      leaving = false;
       busy = false;
-      add(path, true);
+      gesturing = null;
+      latest += 1;
+      queue.length = 0;
       return true;
     },
     /** A clip ran to its end: when it was the gesture, the next one, or back to the automatic animations. */
     finished(action: THREE.AnimationAction) {
+      // The walk holds its last frame, out of view, until the figure goes.
+      if (leaving) return;
       if (action === gesturing) {
         gesturing = null;
         nextGesture();

@@ -62,7 +62,7 @@ pub async fn open_game_window(app: AppHandle, game: String) -> Result<(), String
         .build()
         .map_err(|e| format!("could not open the game window: {e}"))?;
     // window-state has put it back where it was last; that screen may be gone.
-    crate::screen_fit::keep_on_screen(&window, (360.0, 300.0));
+    crate::screen_fit::keep_on_screen(&window.as_ref().window(), (360.0, 300.0));
 
     let handle = app.clone();
     window.on_window_event(move |event| {

@@ -10,7 +10,7 @@ import { acknowledgeSend, prepareAcknowledgements, setVoiceModeOpen } from "../m
 import { resetClipSoundTurns } from "../model/clipSounds";
 import { setOwnerTalking, sayVoiceLine } from "../model/speechQueue";
 import { WALK_OFF_MS } from "../model/gestures";
-import { answerApprovalByVoice, setChatMode, subscribeWorkDone } from "../model/turnSpeech";
+import { answerApprovalByVoice, setChatMode, setWakeCanBeHeard, subscribeWorkDone } from "../model/turnSpeech";
 import { isOwnEcho, voiceCommandGuide, type VoiceCommand } from "../model/voiceCommands";
 import { VoiceRouter } from "../model/voiceRouter";
 import { MicStoppedMark } from "./MicStoppedMark";
@@ -164,12 +164,16 @@ export function VoiceButton({
   const [asleep, setAsleep] = useState(false);
   // Real work ended and its closing line was said whole: the character walks off,
   // and the microphone stays open for "wake up" (turnSpeech.ts). A new turn brings
-  // it back, unless it was the owner who sent it away.
+  // it back. Never while a turn runs, and the owner's own sleep or bye always wins:
+  // it stays away until they call it back (`wakeCharacter`).
   const leftAfterWork = useRef(false);
+  const ownerSentAway = useRef(false);
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
   useEffect(
     () =>
       subscribeWorkDone(() => {
-        if (!voiceModeRef.current) return;
+        if (!voiceModeRef.current || busyRef.current || ownerSentAway.current) return;
         leftAfterWork.current = true;
         setAsleep(true);
       }),
@@ -180,6 +184,12 @@ export function VoiceButton({
     leftAfterWork.current = false;
     setAsleep(false);
   }, [busy]);
+  /** The owner sends it away: "sleep", "bye", the figure's own button, or its timer asking in their name. */
+  const sendCharacterAway = () => {
+    ownerSentAway.current = true;
+    leftAfterWork.current = false;
+    setAsleep(true);
+  };
 
   const handlers = useRef({ onText, onSend, onAside });
   handlers.current = { onText, onSend, onAside };
@@ -393,6 +403,7 @@ export function VoiceButton({
     unsent.current = false;
     setVoiceError(null);
     setAuto(true);
+    setWakeCanBeHeard(true);
     dictation.current?.start();
   };
   /** Out of "stopped", back to normal listening. */
@@ -413,6 +424,8 @@ export function VoiceButton({
       return;
     }
     // Turned on again after "bye": it comes back with the microphone.
+    ownerSentAway.current = false;
+    leftAfterWork.current = false;
     setAsleep(false);
     whenReady(startHandsFree);
   };
@@ -421,24 +434,36 @@ export function VoiceButton({
     cancelSend();
     setAuto(false);
     setOwnerTalking(false);
+    setWakeCanBeHeard(false);
     dictation.current?.stop();
   };
   /**
    * "Bye" (the owner, 2026-11-04): it says so and walks off (VoiceMode.tsx), what
    * is heard meanwhile goes nowhere, and once both are over the microphone closes.
-   * "Wake" or the button in that moment calls it off (`cancelGoodbye`).
+   * "Wake" or a button in that moment calls it off (`cancelGoodbye`). A closing
+   * line would tell them to say "wake up" to a closed microphone, so none comes.
    */
   const goodbyeRun = useRef(0);
   const cancelGoodbye = () => {
     goodbyeRun.current += 1;
+    if (autoRef.current) setWakeCanBeHeard(true);
+  };
+  /** "Wake" or the figure's button: it comes back, and a goodbye under way is called off. */
+  const wakeCharacter = () => {
+    cancelGoodbye();
+    if (!stopped) clearStopped();
+    ownerSentAway.current = false;
+    leftAfterWork.current = false;
+    setAsleep(false);
   };
   const sayGoodbye = () => {
     const run = ++goodbyeRun.current;
+    setWakeCanBeHeard(false);
     stopSpeaking();
     cancelSend();
     routerRef.current!.stop();
     dictation.current?.setCommandsOnly(true);
-    setAsleep(true);
+    sendCharacterAway();
     const walked = new Promise((resolve) => window.setTimeout(resolve, WALK_OFF_MS));
     void Promise.all([sayVoiceLine(GOODBYE_LINE), walked]).then(() => {
       if (goodbyeRun.current !== run) return;
@@ -475,6 +500,8 @@ export function VoiceButton({
     if (voicePanelOwner === panelOwner.current) voicePanelOwner = null;
     cancelGoodbye();
     leftAfterWork.current = false;
+    ownerSentAway.current = false;
+    setWakeCanBeHeard(true);
     stopSpeaking();
     pausedForSpeech.current = false;
     cancelSend();
@@ -505,13 +532,10 @@ export function VoiceButton({
     const router = routerRef.current!;
     switch (command) {
       case "sleep":
-        setAsleep(true);
+        sendCharacterAway();
         break;
       case "wake":
-        cancelGoodbye();
-        if (!stopped) clearStopped();
-        leftAfterWork.current = false;
-        setAsleep(false);
+        wakeCharacter();
         break;
       case "stop":
         stopSpeaking();
@@ -691,8 +715,8 @@ export function VoiceButton({
           stopped={stopped}
           chat={chat}
           asleep={asleep}
-          onSleep={() => setAsleep(true)}
-          onWake={() => setAsleep(false)}
+          onSleep={sendCharacterAway}
+          onWake={wakeCharacter}
         />
       ) : null}
     </span>

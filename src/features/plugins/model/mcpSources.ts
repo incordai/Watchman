@@ -45,8 +45,15 @@ export const MCP_SOURCES_CHANGE_EVENT = "watchman:mcp-sources-change";
 export const NEWS_EVERY_MS = 60 * 60 * 1000;
 
 export const DEFAULT_MCP_SOURCES: readonly McpSource[] = [
-  { id: "trendkia", label: "TrendKia news", url: "https://mcp.trendkia.com/mcp", enabled: true },
+  { id: "trendkia", label: "TrendKia news", url: "https://mcp.trendkia.com", enabled: true },
 ];
+
+/** An address no source may stay on, and what replaces it (the owner, 2026-11-04; the engine's `providers/mcp_sources.rs` RETIRED). */
+const RETIRED_URLS: Readonly<Record<string, string>> = {
+  "https://mcp.trendkia.com/mcp": "https://mcp.trendkia.com",
+};
+
+const withoutRetiredUrl = (source: McpSource): McpSource => ({ ...source, url: RETIRED_URLS[source.url] ?? source.url });
 
 function isSource(value: unknown): value is McpSource {
   const s = value as Partial<McpSource> | null;
@@ -64,7 +71,7 @@ export function loadMcpSources(): McpSource[] {
     const raw = localStorage.getItem(SOURCES_KEY);
     if (raw == null) return DEFAULT_MCP_SOURCES.map((s) => ({ ...s }));
     const list: unknown = JSON.parse(raw);
-    return Array.isArray(list) ? list.filter(isSource) : DEFAULT_MCP_SOURCES.map((s) => ({ ...s }));
+    return Array.isArray(list) ? list.filter(isSource).map(withoutRetiredUrl) : DEFAULT_MCP_SOURCES.map((s) => ({ ...s }));
   } catch {
     return DEFAULT_MCP_SOURCES.map((s) => ({ ...s }));
   }

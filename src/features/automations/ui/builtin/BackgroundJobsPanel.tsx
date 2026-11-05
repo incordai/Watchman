@@ -46,6 +46,11 @@ interface Draft {
 /** The card's trigger line for the title job (`AutomationsView.tsx` list rows). */
 export const JOBS_TRIGGER = "Between sessions";
 
+/** Whether two drafts hold the same setup. */
+export function sameDraft(a: Draft, b: Draft): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
 /** The highest hourly cap the engine keeps (`settings.rs` MAX_JOBS_CALLS_PER_HOUR). */
 const MAX_CALLS_PER_HOUR = 600;
 
@@ -177,7 +182,9 @@ export function BackgroundJobsPanel({
 
   const settings = draft.settings;
   const on = jobsOn(settings);
-  const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
+  const dirty = !sameDraft(draft, initial);
+  // The defaults, keeping the engine's own fields this screen never edits.
+  const defaultDraft: Draft = { ...fresh(), settings: { ...fresh().settings, extra: settings.extra } };
   const patch = (next: Partial<Draft>) => {
     setMessage(null);
     setDraft({ ...draft, ...next });
@@ -300,8 +307,16 @@ export function BackgroundJobsPanel({
             <button type="button" className={ACTION_OUTLINE} onClick={onCancel}>
               Cancel
             </button>
-          ) : dirty ? (
-            <button type="button" className={ACTION_OUTLINE} onClick={() => setDraft(initial)}>
+          ) : !sameDraft(draft, defaultDraft) ? (
+            // RESET IS THE DEFAULTS (the owner, 2026-11-03: "on reset it should
+            // go to the default setup"): it used to undo only unsaved edits, so
+            // a saved change could never be put back. Save applies it.
+            <button
+              type="button"
+              className={ACTION_OUTLINE}
+              title="Put the default setup back; Save applies it"
+              onClick={() => patch(defaultDraft)}
+            >
               Reset
             </button>
           ) : null}

@@ -30,6 +30,10 @@ export type AnnounceOutcome =
   | "speech_on_screen"
   /** Speech: the proxy reviews this approval first. */
   | "speech_proxy_review"
+  /** Speech: the proxy handed it back, and `readApprovalAloud` says it. */
+  | "speech_proxy_hand_back"
+  /** No banner and no cue: the proxy is deciding, and the owner isn't asked yet. */
+  | "proxy_deciding"
   /** Speech: the read-aloud setting for notifications is off. */
   | "speech_off"
   /** Speech: handed to the speaker (`readNotificationAloud`). */

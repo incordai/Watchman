@@ -33,6 +33,11 @@ pub struct Timeouts {
     pub start_secs: u64,
     pub stop_wait_secs: u64,
     pub poll_ms: u64,
+    /// How long one start-up API may take to answer before it is asked again.
+    pub ready_ms: u64,
+    /// How long the loading screen waits before it says which APIs are not
+    /// answering and offers to open anyway.
+    pub ready_overdue_secs: u64,
 }
 
 /// A model bundle `install` downloads, passed to it through its environment.
@@ -75,6 +80,7 @@ struct Raw {
     binary: String,
     address: String,
     health_path: String,
+    ready_paths: Vec<String>,
     incord_home: String,
     agent_config_dir: String,
     log_file: String,
@@ -96,6 +102,9 @@ pub struct EngineConfig {
     /// `host:port` the engine answers on, for Watchman.
     pub address: String,
     pub health_path: String,
+    /// The engine's APIs the app needs at start: its window renders only once
+    /// each has answered 200 (`ready_window.rs`).
+    pub ready_paths: Vec<String>,
     pub incord_home: PathBuf,
     /// The engine's own log: it writes it itself, where `MEMORY_LOG_PATH`
     /// (set from this) says. The file to read when something went wrong.
@@ -246,6 +255,7 @@ fn resolve(raw: Raw, machine: &Machine) -> EngineConfig {
         binary: raw.binary.clone(),
         address: raw.address.clone(),
         health_path: raw.health_path.clone(),
+        ready_paths: raw.ready_paths.clone(),
         incord_home: PathBuf::from(native(&incord_home)),
         log_file: path(&log_file),
         console_log: path(&raw.console_log),

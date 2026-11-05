@@ -5,6 +5,7 @@ import ReactDOM from "react-dom/client";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { AppErrorBoundary } from "./app/AppErrorBoundary";
+import { showMainWindow, whenMemoryReady } from "./app/engineGate";
 import {
   activateWindowAppearance,
   initAppearance,
@@ -156,6 +157,9 @@ function bootDesktop() {
 
   initAppearance();
   initSounds();
+  // The loading screen is drawn by now, so the window comes up showing it, and
+  // stays on it until memory answers (`app/engineGate.ts`).
+  if (!isWebClient() && getCurrentWebviewWindow().label === "main") showMainWindow();
   // In a browser the page menu is the browser's own, so only the desktop
   // webview hides it.
   if (!isWebClient()) installNativeContextMenuGuard();
@@ -198,6 +202,9 @@ function bootDesktop() {
     // connect, and every call would wait forever (`platform/web/install.ts`).
     // Settled at once in the desktop window and once a token is stored.
     whenSignedIn(),
+    // The desktop app renders once every API it starts on has answered 200, so
+    // nothing fails against a memory engine that is still opening its stores.
+    isWebClient() ? undefined : whenMemoryReady(),
   ]).then(
     ([
       ,

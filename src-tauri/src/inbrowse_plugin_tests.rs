@@ -26,6 +26,16 @@ fn the_install_uses_the_bundled_marketplace_and_this_watchmans_reader() {
     assert!(args.contains(&"ocr_url=http://127.0.0.1:9180".to_string()), "{joined}");
 }
 
+/// Tauri's resource folder on Windows is the verbatim `\\?\C:\...` form,
+/// which Claude Code refuses as a marketplace source ("Invalid marketplace
+/// source format", localtest89); the install passes it plain.
+#[test]
+fn a_verbatim_resource_folder_reaches_claude_code_in_plain_form() {
+    let args = install_args(Path::new(r"\\?\C:\Users\x\AppData\Local\Watchman\inbrowse-marketplace"), Path::new("r.exe"), "http://127.0.0.1:9180");
+    let at = args.iter().position(|a| a == "--marketplace").expect("a --marketplace argument");
+    assert_eq!(args[at + 1], r"C:\Users\x\AppData\Local\Watchman\inbrowse-marketplace");
+}
+
 /// The engine's key is never on a command line: it goes only in the values
 /// read from stdin, and only when the engine wants one.
 #[test]

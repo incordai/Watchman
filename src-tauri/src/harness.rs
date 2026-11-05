@@ -21,6 +21,8 @@ const STDOUT_EVENT: &str = "harness-stdout";
 const STDERR_EVENT: &str = "harness-stderr";
 const EXIT_EVENT: &str = "harness-exit";
 const SSE_EVENT: &str = "harness-sse";
+/// The engine's subagent switch (engine `cli/subagent_switch.rs` ENV).
+const SUBAGENTS_ENV: &str = "INCORD_SUBAGENTS";
 const SSE_END_EVENT: &str = "harness-sse-end";
 
 const DEFAULT_PROVIDER_ACCOUNT_ID: &str = "default";
@@ -539,6 +541,7 @@ pub fn harness_spawn(
     account: Option<HarnessAccount>,
     binary_provider: Option<String>,
     binary_path: Option<String>,
+    subagents_off: Option<bool>,
 ) -> Result<u32, String> {
     let workdir = expand_home(&cwd);
     if !workdir.is_dir() {
@@ -565,6 +568,13 @@ pub fn harness_spawn(
         .stderr(Stdio::piped());
     prepare_child(&mut cmd, &command);
     apply_provider_account(&app, &mut cmd, account.as_ref())?;
+    if subagents_off == Some(true) {
+        // Settings › Providers › Subagents off, for an agent with no switch of
+        // its own (agy): the engine's pre-tool hook, which agy runs with this
+        // environment, refuses its subagent tools (engine `cli/subagent_switch.rs`;
+        // set from `subagentPrefs.ts` through `child.ts` spawnChild).
+        cmd.env(SUBAGENTS_ENV, "off");
+    }
 
     crate::control::configure_child(&app, &session_id, &mut cmd);
 

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // Watchman's own log (`announceLog.ts`), so a silent approval names its cause.
 
 const lines = vi.hoisted(() => [] as { event: string; detail: string }[]);
+const cues = vi.hoisted(() => [] as string[]);
 const state = vi.hoisted(() => ({
   project: true as boolean,
   allowed: true,
@@ -37,11 +38,16 @@ vi.mock("../../memory/model/proxyReview", () => ({
 }));
 vi.mock("../../settings/model/sounds", () => ({
   loadSoundsEnabled: () => true,
-  playCue: () => state.cue,
+  playCue: (cue: string) => {
+    cues.push(cue);
+    return state.cue;
+  },
   cueAudioState: async () => state.audio,
 }));
 
+const { invoke } = await import("@tauri-apps/api/core");
 const {
+  announceApprovalHandedBack,
   announceSessionInput,
   logInputDecision,
   probeNotificationPermission,
@@ -63,8 +69,12 @@ const approval = { kind: "approval" as const, requestId: 7 };
 const outcomes = () =>
   lines.filter((l) => l.event === "notify.input").map((l) => /outcome=(\S+)/.exec(l.detail)![1]);
 
+const cuesPlayed = () => [...cues];
+const bannersSent = () => vi.mocked(invoke).mock.calls.filter(([command]) => command === "show_notification").length;
+
 beforeEach(() => {
   lines.length = 0;
+  cues.length = 0;
   Object.assign(state, { project: true, allowed: true, speak: false, cue: true, proxy: false, audio: { state: "running" } });
   saveNotificationsEnabled(false);
   setOnFloatingBar(false);
@@ -102,10 +112,38 @@ describe("an approval's announcement, in the app log", () => {
     expect(outcomes()).toEqual(["speech_project_muted", "cue_refused"]);
   });
 
-  it("names an approval the proxy reviews first", async () => {
+  // Finding 19, changed deliberately: this expected "cue_played" too, which is the
+  // defect. An Auto session's tool calls dinged with nothing asked of the owner.
+  it("names an approval the proxy reviews first, and stays silent while it decides", async () => {
     state.proxy = true;
     await announceSessionInput(session(), approval, false);
-    expect(outcomes()).toEqual(["speech_proxy_review", "cue_played"]);
+    expect(outcomes()).toEqual(["speech_proxy_review", "proxy_deciding"]);
+    expect(cuesPlayed()).toEqual([]);
+  });
+
+  it("plays the cue when the proxy hands the approval back, once", async () => {
+    state.proxy = true;
+    await announceApprovalHandedBack(session(), 71, false);
+    await announceApprovalHandedBack(session(), 71, false);
+    expect(outcomes()).toEqual(["speech_proxy_hand_back", "cue_played"]);
+    expect(cuesPlayed()).toEqual(["inputRequested"]);
+  });
+
+  it("sends a banner only once the proxy hands it back", async () => {
+    state.proxy = true;
+    await probeNotificationPermission();
+    saveNotificationsEnabled(true);
+    setWindowFocused(false);
+    await announceSessionInput(session(), approval, false);
+    expect(bannersSent()).toBe(0);
+    await announceApprovalHandedBack(session(), 72, false);
+    expect(bannersSent()).toBe(1);
+  });
+
+  it("still sounds for a question in a session the proxy reviews: only the owner answers those", async () => {
+    state.proxy = true;
+    await announceSessionInput(session(), { kind: "question", requestId: 7 }, false);
+    expect(cuesPlayed()).toEqual(["inputRequested"]);
   });
 
   it("names speech handed to the speaker", async () => {

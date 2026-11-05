@@ -53,14 +53,18 @@ pub(crate) fn marketplace_dir(app: &AppHandle) -> Option<PathBuf> {
 }
 
 /// `claude plugin install` from the bundled marketplace, for the user, with
-/// the two options Watchman knows.
+/// the two options Watchman knows. The marketplace comes from Tauri's
+/// `resource_dir`, which canonicalizes, so on Windows it is `\\?\C:\...`;
+/// Claude Code refuses that as "Invalid marketplace source format"
+/// (localtest89, 2026-11-03), so it is passed in plain form
+/// (`agent_tools::plain_path`).
 pub(crate) fn install_args(marketplace: &Path, reader: &Path, engine_origin: &str) -> Vec<String> {
     vec![
         "plugin".into(),
         "install".into(),
         NAME.into(),
         "--marketplace".into(),
-        marketplace.to_string_lossy().into_owned(),
+        crate::agent_tools::plain_path(&marketplace.to_string_lossy()),
         "--scope".into(),
         "user".into(),
         "--json".into(),

@@ -6,13 +6,20 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  * hearing it through.
  */
 
-const speech = vi.hoisted(() => ({ said: [] as string[], interrupts: 0, cutOff: false }));
+const speech = vi.hoisted(() => ({
+  said: [] as string[],
+  interrupts: 0,
+  cutOff: false,
+  /** The line takes until this settles: said mid-way, as a real one is. */
+  until: null as Promise<void> | null,
+}));
 
 vi.mock("./speechQueue", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./speechQueue")>()),
   speechQueue: {
     say: async (_rank: number, words: string) => {
       speech.said.push(words);
+      if (speech.until) await speech.until;
       if (speech.cutOff) speech.interrupts += 1;
     },
     pump: () => undefined,
@@ -26,8 +33,17 @@ vi.mock("./speech", async (importOriginal) => ({
 }));
 
 const { setVoiceModeOpen } = await import("./notificationSpeech");
-const { beginTurnSpeech, cancelTurnSpeech, sayWorkDone, setChatMode, subscribeWorkDone, workDoneDue, WORK_DONE_LINE, WORK_DONE_MIN_MS } =
-  await import("./turnSpeech");
+const {
+  beginTurnSpeech,
+  cancelTurnSpeech,
+  sayWorkDone,
+  setChatMode,
+  setWakeCanBeHeard,
+  subscribeWorkDone,
+  workDoneDue,
+  WORK_DONE_LINE,
+  WORK_DONE_MIN_MS,
+} = await import("./turnSpeech");
 
 const LONG = WORK_DONE_MIN_MS + 1_000;
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -66,6 +82,8 @@ describe("saying it", () => {
     speech.said.length = 0;
     speech.interrupts = 0;
     speech.cutOff = false;
+    speech.until = null;
+    setWakeCanBeHeard(true);
     left.mockClear();
     setChatMode(false);
     setVoiceModeOpen(true, "s1");
@@ -110,6 +128,54 @@ describe("saying it", () => {
     sayWorkDone("s1", true, reply, Date.now() + LONG);
     await settle();
     expect(speech.said).toHaveLength(1);
+  });
+
+  // Finding 11: the owner said "bye", and the microphone is closing or closed.
+  it("isn't said when \"wake up\" couldn't be heard, and doesn't send the character anywhere", async () => {
+    setWakeCanBeHeard(false);
+    beginTurnSpeech("s1");
+    sayWorkDone("s1", true, reply, Date.now() + LONG);
+    await settle();
+    expect(speech.said).toEqual([]);
+    expect(left).not.toHaveBeenCalled();
+  });
+
+  // Finding 13: a queued follow-up doesn't go through the composer's stop.
+  it("gives way to a new turn: the character stays for it", async () => {
+    let finishLine = () => undefined as void;
+    speech.until = new Promise((resolve) => (finishLine = resolve));
+    beginTurnSpeech("s1");
+    sayWorkDone("s1", true, reply, Date.now() + LONG);
+    await settle();
+    expect(speech.said).toEqual([WORK_DONE_LINE]);
+    beginTurnSpeech("s1");
+    finishLine();
+    await settle();
+    expect(left).not.toHaveBeenCalled();
+  });
+
+  it("doesn't give way to another session's turn", async () => {
+    let finishLine = () => undefined as void;
+    speech.until = new Promise((resolve) => (finishLine = resolve));
+    beginTurnSpeech("s1");
+    sayWorkDone("s1", true, reply, Date.now() + LONG);
+    await settle();
+    beginTurnSpeech("other");
+    finishLine();
+    await settle();
+    expect(left).toHaveBeenCalledTimes(1);
+  });
+
+  // Finding 13: a reply being summarized can take until the next turn has begun.
+  it("of an older turn is dropped, and leaves the new turn its own", async () => {
+    const older = beginTurnSpeech("s1");
+    const newer = beginTurnSpeech("s1");
+    sayWorkDone("s1", true, reply, Date.now() + LONG, older);
+    await settle();
+    expect(speech.said).toEqual([]);
+    sayWorkDone("s1", true, reply, Date.now() + LONG, newer);
+    await settle();
+    expect(speech.said).toEqual([WORK_DONE_LINE]);
   });
 
   it("mentions the wake command the owner comes back with", () => {

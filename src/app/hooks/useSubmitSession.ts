@@ -576,7 +576,7 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
 
       const gen = (turnGen.current.get(sessionId) ?? 0) + 1;
       turnGen.current.set(sessionId, gen);
-      beginTurnSpeech(sessionId);
+      const turnClock = beginTurnSpeech(sessionId);
       const proposalId =
         intent === "orchestrate" ? crypto.randomUUID() : undefined;
       let proposalDraft: OrchestrationProposal | undefined = proposalId
@@ -1596,7 +1596,7 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
               // Voice mode's own session has said its sentences as they were
               // written: only what is left goes now (turnSpeech.ts). The closing
               // line after real work follows the reply, however it was said.
-              if (finishTurnSpeech(sessionId, reply)) sayWorkDone(sessionId, workOk, reply);
+              if (finishTurnSpeech(sessionId, reply)) sayWorkDone(sessionId, workOk, reply, Date.now(), turnClock);
               else {
                 void readReplyAloud({
                   from: visible ? "session-on-screen" : "voice-mode-session",
@@ -1609,7 +1609,7 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
                   cwd: sessionWorkCwd(finished),
                 })
                   .catch(() => undefined)
-                  .then(() => sayWorkDone(sessionId, workOk, reply));
+                  .then(() => sayWorkDone(sessionId, workOk, reply, Date.now(), turnClock));
               }
             }
           }, 0);

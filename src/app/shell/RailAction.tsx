@@ -57,7 +57,7 @@ export function RailAction({
       }
       disabled={!onClick}
       aria-label={ariaLabel ?? label}
-      className={`relative flex w-full items-center gap-2 rounded-md px-2 h-8  text-left ${
+      className={`relative flex w-full shrink-0 items-center gap-2 rounded-md px-2 h-8  text-left ${
         active
           ? "bg-selection text-content"
           : "text-content/50 hover:bg-content/10 hover:text-content"

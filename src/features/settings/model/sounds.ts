@@ -6,6 +6,7 @@ import {
 } from "../../notifications/model/notificationPreferences";
 import { inboxNotificationProject } from "../../notifications/model/notificationProjects";
 import { readNotificationAloud } from "../../voice/model/notificationSpeech";
+import { isWebClient } from "../../../platform/web/mode";
 
 const KEY = "watchman.sounds";
 const ENABLED_AT_KEY = "watchman.soundsEnabledAt";
@@ -73,6 +74,40 @@ function applySoundEngine() {
 /** Apply the stored mute/volume before the first cue. */
 export function initSounds() {
   applySoundEngine();
+  if (isWebClient()) unlockOnGesture();
+}
+
+/**
+ * A PHONE'S BROWSER STARTS SOUND ONLY INSIDE A TAP (the owner, 2026-11-03:
+ * "mobile still gets no notification sound for allow/deny popups"). An audio
+ * context made or resumed outside a tap stays suspended there, silently, and
+ * the engine made its context at the first cue, which on the phone was the
+ * approval itself, never a tap. So on the web client every tap makes the
+ * context (silently, at volume 0) or wakes it, and [`scheduleSuspend`] never
+ * puts it back to sleep: a suspended context could only be woken by the next
+ * tap, which an approval arriving in the background never gives. The desktop
+ * window plays without a tap and keeps its suspend.
+ */
+let gestureUnlock = false;
+export function unlockOnGesture() {
+  if (gestureUnlock || typeof document === "undefined") return;
+  gestureUnlock = true;
+  const unlock = () => {
+    if (audioContext) {
+      if (audioContext.state !== "running") void audioContext.resume().catch(() => undefined);
+      return;
+    }
+    if (!loadSoundsEnabled()) return;
+    setVolume(0);
+    try {
+      captureAudioContext(() => play("toggle"));
+    } finally {
+      setVolume(SOUNDS_VOLUME);
+    }
+  };
+  for (const type of ["pointerdown", "touchend", "keydown"]) {
+    document.addEventListener(type, unlock, { capture: true, passive: true });
+  }
 }
 
 type ProjectSoundCue =
@@ -153,7 +188,8 @@ export async function cueAudioState(): Promise<{ state: string } | { error: stri
 }
 
 function scheduleSuspend() {
-  if (!audioContext) return;
+  // Never on the web client: there only a tap can wake it ([`unlockOnGesture`]).
+  if (!audioContext || isWebClient()) return;
   clearTimeout(suspendTimer);
   suspendTimer = setTimeout(() => {
     if (audioContext?.state === "running") {

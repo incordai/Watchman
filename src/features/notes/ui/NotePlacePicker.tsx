@@ -1,20 +1,33 @@
-import { useSyncExternalStore } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
+import { ChevronDown } from "../../../shared/ui/icons";
 import { loadChatState, subscribeChatState } from "../../chat/model/chatStore";
-import { SearchableProjectPicker } from "../../projects/ui/SearchableProjectPicker";
-import type { RecentProject } from "../../projects/model/recents";
+import { looksLikeProject, projectRailItems, type RecentProject } from "../../projects/model/recents";
+import { Popover } from "../../../shared/ui/Popover";
+import { projectName } from "../../../shared/lib/paths";
 import { notePlace } from "../notePlace";
 
-const PROJECT = "project";
+type Tab = "personal" | "projects";
 
 /**
- * Where the note is kept in memory (`notePlace.ts`), and moving it: a menu of
- * the Chat window's groups (Personal, Office, …) with "Project" while the
- * note is kept in its project, beside the project picker, which shows that
- * project and moves the note to another one (or, for a note in a chat group,
- * into a project). The groups are read live from the Chat window's index.
- * Called by `NoteEditorHeader` (NoteEditorHeader.tsx); calls `notePlace`,
- * `SearchableProjectPicker`, and `onMoveToGroup` / `onMoveToProject` (the
- * note editor's `useNoteSave` moveToGroup / moveToProject).
+ * The projects a note can move to, in the project rail's own order
+ * (`projectRailItems`: pinned, then the rest, and the open folder), with the
+ * note's own project first; each once.
+ */
+export function placeProjects(recents: RecentProject[], activeCwd?: string, current?: string): string[] {
+  const rail = projectRailItems(recents, activeCwd && looksLikeProject(activeCwd) ? activeCwd : "").map((r) => r.path);
+  const paths = [...(current ? [current] : []), ...rail];
+  return paths.filter((path, i) => paths.findIndex((p) => p.toLowerCase() === path.toLowerCase()) === i);
+}
+
+/**
+ * Where the note is kept in memory (`notePlace.ts`), and moving it: ONE
+ * picker with two tabs (the owner, 2026-11-03: "add tabs on the dropdown,
+ * Personal and Project … so the user cannot select both"). Personal lists the
+ * Chat window's groups (Personal, Work, …); Projects lists the projects. A
+ * note is in exactly one place, so choosing one leaves the other. The groups
+ * are read live from the Chat window's index. Called by `NoteEditorHeader`
+ * (NoteEditorHeader.tsx); calls `onMoveToGroup` / `onMoveToProject` (the note
+ * editor's `useNoteSave` moveToGroup / moveToProject).
  */
 export function NotePlacePicker({
   sourceCwd,
@@ -33,35 +46,107 @@ export function NotePlacePicker({
 }) {
   const chat = useSyncExternalStore(subscribeChatState, loadChatState);
   const place = notePlace({ sourceCwd, chatGroup }, chat);
-  const value =
-    place.kind === "project" ? PROJECT : place.kind === "group" ? place.id : (chat.workspaces[0]?.id ?? "");
+  const groupId = place.kind === "group" ? place.id : place.kind === "personal" ? (chat.workspaces[0]?.id ?? "") : null;
+  const label =
+    place.kind === "project"
+      ? projectName(place.cwd)
+      : (chat.workspaces.find((w) => w.id === groupId)?.name ?? "Personal");
+  const [open, setOpen] = useState(false);
+  const [tab, setTab] = useState<Tab>(place.kind === "project" ? "projects" : "personal");
+  const [filter, setFilter] = useState("");
+  const trigger = useRef<HTMLButtonElement>(null);
+  const projects = placeProjects(recents, activeCwd, place.kind === "project" ? place.cwd : undefined).filter((path) =>
+    projectName(path).toLowerCase().includes(filter.trim().toLowerCase()),
+  );
+  const close = () => {
+    setOpen(false);
+    setFilter("");
+  };
+  const tabButton = (id: Tab, text: string) => (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={tab === id}
+      className={`h-6 flex-1 rounded px-2 text-[12px] ${tab === id ? "bg-content/10 text-content" : "text-content/55 hover:bg-content/5"}`}
+      onClick={() => setTab(id)}
+    >
+      {text}
+    </button>
+  );
+  const item = (key: string, text: string, chosen: boolean, title: string, choose: () => void) => (
+    <button
+      key={key}
+      type="button"
+      role="option"
+      aria-selected={chosen}
+      title={title}
+      className={`flex h-7 w-full items-center truncate rounded px-2 text-left text-[12px] ${chosen ? "bg-selection text-content" : "text-content/75 hover:bg-content/8"}`}
+      onClick={() => {
+        close();
+        if (!chosen) choose();
+      }}
+    >
+      {text}
+    </button>
+  );
   return (
     <>
-      <select
-        aria-label="Note memory"
-        title="Which memory keeps this note"
-        value={value}
-        onChange={(event) => {
-          const next = event.target.value;
-          if (next !== PROJECT && next !== value) onMoveToGroup(next);
+      <button
+        ref={trigger}
+        type="button"
+        aria-label={`Move note to project or chat group (${label})`}
+        title="Which memory keeps this note: a chat group or a project"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        className="flex h-6.5 max-w-48 items-center gap-1 rounded-md px-1.5 text-[12px] text-content/60 hover:bg-content/5 hover:text-content"
+        onClick={() => {
+          setTab(place.kind === "project" ? "projects" : "personal");
+          setOpen((was) => !was);
         }}
-        className="h-6.5 max-w-40 rounded-md border-0 bg-transparent px-1.5 text-[12px] text-content/50 outline-none hover:bg-content/5 hover:text-content"
       >
-        {place.kind === "project" ? <option value={PROJECT}>Project</option> : null}
-        {chat.workspaces.map((group) => (
-          <option key={group.id} value={group.id}>
-            {group.name}
-          </option>
-        ))}
-      </select>
-      <SearchableProjectPicker
-        cwd={place.kind === "project" ? place.cwd : "~"}
-        recents={recents}
-        mode="move"
-        railCwd={activeCwd}
-        buttonClassName="px-1.5"
-        onSelectProject={onMoveToProject}
-      />
+        <span className="truncate">{label}</span>
+        <ChevronDown className="size-3 shrink-0" strokeWidth={1.75} />
+      </button>
+      {open ? (
+        <Popover anchor={trigger} side="bottom" align="start" width={240} onDismiss={close}>
+          <div className="flex flex-col gap-1 p-1">
+            <div role="tablist" aria-label="Note memory" className="flex gap-1">
+              {tabButton("personal", "Personal")}
+              {tabButton("projects", "Projects")}
+            </div>
+            {tab === "personal" ? (
+              <div role="listbox" aria-label="Chat groups" className="flex flex-col">
+                {chat.workspaces.map((group) =>
+                  item(group.id, group.name, place.kind !== "project" && group.id === groupId, group.name, () =>
+                    onMoveToGroup(group.id),
+                  ),
+                )}
+              </div>
+            ) : (
+              <div aria-label="Project picker" className="flex flex-col gap-1">
+                <input
+                  type="search"
+                  aria-label="Search projects"
+                  placeholder="Search projects..."
+                  autoFocus
+                  spellCheck={false}
+                  value={filter}
+                  onChange={(event) => setFilter(event.target.value)}
+                  className="h-7 rounded border border-content/10 bg-transparent px-2 text-[12px] text-content outline-none placeholder:text-content/35"
+                />
+                <div role="listbox" aria-label="Projects" className="flex max-h-64 flex-col overflow-y-auto">
+                  {projects.map((path) =>
+                    item(path, projectName(path), place.kind === "project" && place.cwd === path, path, () =>
+                      onMoveToProject(path),
+                    ),
+                  )}
+                  {projects.length === 0 ? <p className="px-2 py-1 text-[12px] text-content/40">No projects</p> : null}
+                </div>
+              </div>
+            )}
+          </div>
+        </Popover>
+      ) : null}
     </>
   );
 }

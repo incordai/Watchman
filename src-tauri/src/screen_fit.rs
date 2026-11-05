@@ -21,7 +21,9 @@
 //! maximized / full-screen mode and centres the window each launch. Watchman
 //! keeps the place where it is still on a screen and fixes only the rest.
 
-use tauri::{PhysicalPosition, PhysicalSize, WebviewWindow};
+// A `Window`, not a `WebviewWindow`: a workspace window holding a browser tab
+// is no longer a `WebviewWindow` (`window::app_window`).
+use tauri::{PhysicalPosition, PhysicalSize, Window};
 
 /// A rectangle in physical px, in the desktop's coordinates (a monitor left of
 /// or above the primary one has negative x or y).
@@ -128,7 +130,7 @@ pub(crate) fn fit_window(
 
 /// The monitors there now as `Screen`s, and the index of the primary one (0
 /// when the system names none).
-pub(crate) fn screens(window: &WebviewWindow) -> (Vec<Screen>, usize) {
+pub(crate) fn screens(window: &Window) -> (Vec<Screen>, usize) {
     let monitors = window.available_monitors().unwrap_or_default();
     let primary = window.primary_monitor().ok().flatten();
     let index = primary
@@ -160,7 +162,7 @@ pub(crate) fn screens(window: &WebviewWindow) -> (Vec<Screen>, usize) {
 /// it came back out of reach or too big (`fit_window`). A maximized,
 /// full-screen or minimized window is left to the system. `min` is the
 /// window's minimum size in logical px.
-pub(crate) fn keep_on_screen(window: &WebviewWindow, min: (f64, f64)) {
+pub(crate) fn keep_on_screen(window: &Window, min: (f64, f64)) {
     let left_alone = window.is_maximized().unwrap_or(true)
         || window.is_fullscreen().unwrap_or(true)
         || window.is_minimized().unwrap_or(true);

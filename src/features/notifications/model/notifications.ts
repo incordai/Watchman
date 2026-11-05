@@ -278,11 +278,29 @@ export function announceSessionInput(
   return announceSession(session, event, sessionVisible);
 }
 
+const handedBackApprovals = new Set<string>();
+/** Far more than can be open at once; only ever a guard against announcing one twice. */
+const HANDED_BACK_KEPT = 500;
+
+/**
+ * The proxy handed an approval back: now the agent really waits on the owner, so
+ * its banner and cue come now, once a request. Its words are `readApprovalAloud`'s.
+ * Called by `app/hooks/useHarnessPipeline.ts` onOwnerDecides.
+ */
+export function announceApprovalHandedBack(session: Session, requestId: number, sessionVisible: boolean): Promise<void> {
+  const key = `${session.id}:${requestId}`;
+  if (handedBackApprovals.has(key)) return Promise.resolve();
+  if (handedBackApprovals.size >= HANDED_BACK_KEPT) handedBackApprovals.clear();
+  handedBackApprovals.add(key);
+  return announceSession(session, { kind: "approval", requestId }, sessionVisible, true);
+}
+
 /** One policy decision covers both the OS banner and its in-app sound fallback. */
 async function announceSession(
   session: Session,
   event: NotificationEvent,
   sessionVisible: boolean,
+  handedBack = false,
 ): Promise<void> {
   // Each decision on an approval or a question is logged (`announceLog.ts`):
   // the owner heard nothing for one and the log names why.
@@ -299,7 +317,13 @@ async function announceSession(
     category: finished ? "agentFinished" : "agentInput",
     occurredAt,
   };
-  log(speakSession(session, event, sessionVisible, subject));
+  log(handedBack ? "speech_proxy_hand_back" : speakSession(session, event, sessionVisible, subject));
+  // The proxy is deciding, so nothing is asked of the owner yet: an Auto session's
+  // tool calls would ding one by one with nobody needed (review, 2026-11-04).
+  // `announceApprovalHandedBack` announces it if the proxy hands it back.
+  if (!handedBack && event !== "finished" && event.kind === "approval" && usesProxyReview(session.harness, session.runtimeMode)) {
+    return log("proxy_deciding");
+  }
   const sent = await notifyProjectSession(
     session,
     event,
@@ -345,7 +369,7 @@ function announceContext(session: Session, sessionVisible: boolean): AnnounceCon
  * (voice/model/readAloud.ts). The session on screen speaks for itself: its
  * reply is read by `readReplyAloud` and its approvals by `readApprovalAloud`
  * (both from App.tsx), so only its questions are said here. An approval the
- * proxy reviews is said only if the proxy hands it back (App.tsx
+ * proxy reviews is said only if the proxy hands it back (useHarnessPipeline.ts
  * `onOwnerDecides`).
  */
 function speakSession(

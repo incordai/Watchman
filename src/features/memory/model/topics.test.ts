@@ -11,10 +11,12 @@ vi.mock("./memoryEngine", async (actual) => ({
 }));
 
 import {
+  fetchRegistryProjects,
   fetchTopicMerges,
   fetchTopics,
   parseMerges,
   parseRegistryProjects,
+  parseRegistrySpaces,
   parseTopicView,
   parseTopics,
   renameTopic,
@@ -25,6 +27,22 @@ import {
 beforeEach(() => {
   sent.length = 0;
   answer = {};
+});
+
+describe("what the Topics page lists", () => {
+  it("lists the code projects, then the personal chat, chats, agents and companies", async () => {
+    answer = {
+      projects: [{ id: "code-1", name: "Code", last_activity_ms: 5 }],
+      spaces: [{ id: "personal", name: "Personal" }, { id: "agent-1", name: "Mail" }, { name: "no id" }],
+    };
+    const rows = await fetchRegistryProjects();
+    expect(rows.map((r) => r.id)).toEqual(["code-1", "personal", "agent-1"]);
+    expect(sent.map((s) => s.path).sort()).toEqual(["/v1/memory/registry/projects", "/v1/memory/registry/spaces?personal=1"]);
+  });
+
+  it("names a space by its id when it has no name", () => {
+    expect(parseRegistrySpaces({ spaces: [{ id: "x" }] })).toEqual([{ id: "x", name: "x", lastActivityMs: 0 }]);
+  });
 });
 
 describe("a project's topics", () => {
