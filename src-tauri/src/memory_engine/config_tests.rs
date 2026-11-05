@@ -111,6 +111,8 @@ fn the_shipped_file_holds_incords_own_addresses_and_an_override_changes_one() {
     for key in ["cloud", "site", "pair_page"] {
         assert!(hosts[key].as_str().is_some_and(|h| h.starts_with("https://")), "hosts.{key}");
     }
+    let contact = hosts["push_contact"].as_str().unwrap();
+    assert!(contact.starts_with("mailto:") || contact.starts_with("https://"), "push is signed with a real contact: {contact}");
     let page = hosts["pair_page"].as_str().unwrap().trim_end_matches('/');
     let trusted: Vec<&str> = hosts["trusted_origins"].as_array().unwrap().iter().map(|o| o.as_str().unwrap()).collect();
     assert!(trusted.contains(&page), "the pairing page's origin is trusted: {trusted:?}");

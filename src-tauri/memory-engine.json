@@ -36,7 +36,8 @@
     "cloud": "https://api.incord.ai",
     "site": "https://incord.ai",
     "pair_page": "https://watchman.incord.ai/",
-    "trusted_origins": ["https://watchman.incord.ai"]
+    "trusted_origins": ["https://watchman.incord.ai"],
+    "push_contact": "mailto:owner@incord.ai"
   },
   "model_base_url": "https://incord.ai/dl/models/",
   "models": [
