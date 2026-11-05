@@ -34,6 +34,7 @@ import {
   scheduleHarnessFlush,
   type ScheduledFlush,
 } from "../model/harnessFlush";
+import { finishSessionScratch } from "../../integrations/harness/core/sessionScratch";
 import { applyHarnessBatches } from "../model/sessionState";
 import {
   bindResumedSessions,
@@ -120,7 +121,12 @@ export function useHarnessPipeline(input: HarnessPipelineInput) {
       const open = sessionsRef.current.find(
         (session) => session.id === sessionId,
       );
-      if (!open?.busy) return open;
+      // The session is going for good, and a killed agent runs no SessionEnd
+      // hook: the engine ends it and cleans the scratch files it made.
+      if (!open?.busy) {
+        void finishSessionScratch(open?.providerSessionId);
+        return open;
+      }
 
       turnGen.current.set(sessionId, (turnGen.current.get(sessionId) ?? 0) + 1);
       flushHarnessEvents();
@@ -130,6 +136,7 @@ export function useHarnessPipeline(input: HarnessPipelineInput) {
         ),
       );
       flushHarnessEvents();
+      void finishSessionScratch(open.providerSessionId);
       return sessionsRef.current.find((session) => session.id === sessionId);
     },
     [flushHarnessEvents],
