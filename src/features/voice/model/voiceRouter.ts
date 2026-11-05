@@ -1,4 +1,5 @@
 import { matchVoiceCommand, type VoiceCommand } from "./voiceCommands";
+import { loadPersonalPhrases } from "./personalPhrases";
 
 /*
  * Where what the owner just said goes, in voice mode. The three states of the
@@ -42,7 +43,7 @@ export class VoiceRouter {
 
   /** A phrase heard while hands-free is on. */
   heard(text: string): void {
-    const command = matchVoiceCommand(text);
+    const command = matchVoiceCommand(text, loadPersonalPhrases());
     if (command && this.actions.command(command, text)) return;
     if (this.stopped) return;
     const spoken = this.actions.spokenSend(text);

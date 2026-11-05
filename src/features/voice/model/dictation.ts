@@ -1,7 +1,9 @@
 import { DEFAULTS, PhraseSegmenter, isNonSpeech, toPcm16, type Phrase } from "./voiceSegmenter";
 import { transcribePhrase, VoiceError } from "./voiceEngine";
 import { COMMAND_PROMPT, matchVoiceCommand } from "./voiceCommands";
+import { loadPersonalPhrases } from "./personalPhrases";
 import { isWebClient } from "../../../platform/web/mode";
+import { appLog } from "../../../shared/appLog";
 
 /*
  * Dictation into a chat box: record the microphone, cut it into phrases at the
@@ -114,6 +116,13 @@ export interface DictationEvents {
   deaf?: () => boolean;
   /** Spoken commands mean something now (hands-free): a lone command is kept, however short. */
   commandWords?: () => boolean;
+  /**
+   * Command mode only: every short phrase as the speech model wrote it ("" for
+   * nothing), with its length in ms, matched or not. Settings' "Teach your
+   * voice" listens here; while set, a phrase that matched nothing is not logged
+   * (`logCommandMiss`), the popup being the one looking at it.
+   */
+  onHeard?: (text: string, ms: number) => void;
 }
 
 /**
@@ -122,6 +131,17 @@ export interface DictationEvents {
  * a long sentence reaches the speech model.
  */
 export const COMMAND_PHRASE_MS = 2_500;
+
+/**
+ * One line in watchman.log (shared/appLog.ts) for a short phrase heard in
+ * command mode that was no command: what the speech model wrote and how long
+ * the phrase was, so a command it mishears is read there, not guessed (the
+ * owner, 2026-11-05: "sleep" not heard). It stays on this device, and it is the
+ * one place the heard words are logged; no audio is.
+ */
+export function logCommandMiss(heard: string, ms: number): void {
+  appLog("voice.command_miss", `ms=${ms} chars=${heard.length} heard=${JSON.stringify(heard.slice(0, 60))}`);
+}
 
 /** The loudness of one block of samples, 0 to 1 (RMS, scaled so ordinary speech reaches the top half). */
 export function micLevel(samples: Float32Array): number {
@@ -255,7 +275,11 @@ export class Dictation {
       try {
         if (this.failed || era !== this.era) return;
         const text = (await this.transcribe(pcm, this.language(), COMMAND_PROMPT)).trim();
-        if (!this.failed && era === this.era && matchVoiceCommand(text)) this.events.onText(text);
+        if (this.failed || era !== this.era) return;
+        const ms = Math.round((phrase.samples.length * 1000) / MODEL_RATE);
+        this.events.onHeard?.(text, ms);
+        if (matchVoiceCommand(text, loadPersonalPhrases())) this.events.onText(text);
+        else if (!this.events.onHeard) logCommandMiss(text, ms);
       } catch (reason) {
         this.fail(reason instanceof VoiceError ? reason.message : `Voice failed: ${String(reason)}`);
       }
@@ -276,7 +300,7 @@ export class Dictation {
         if (this.failed || era !== this.era) return;
         let text = (await this.transcribe(pcm, this.language(), SEND_PROMPT)).trim();
         // A command is whole as heard: it needs no second hearing to be sure of.
-        if (this.events.commandWords?.() && matchVoiceCommand(text)) {
+        if (this.events.commandWords?.() && matchVoiceCommand(text, loadPersonalPhrases())) {
           if (!this.failed && era === this.era) this.events.onText(text);
           return;
         }
