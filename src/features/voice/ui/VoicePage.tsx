@@ -2,7 +2,9 @@ import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react
 import { LoaderCircle } from "../../../shared/ui/icons";
 import { SearchableSelect } from "../../../shared/ui/SearchableSelect";
 import { Switch } from "../../memory/ui/Switch";
+import { speechUnavailableText } from "../model/modelDownloads";
 import { fetchVoiceStatus, type VoiceStatus } from "../model/voiceEngine";
+import { EngineModelRows } from "./EngineModelRows";
 import {
   loadVoicePreferences,
   saveEngineVoice,
@@ -24,9 +26,9 @@ import { VoiceAvatarSetting } from "./VoiceAvatarSetting";
 const preferencesSnapshot = () => JSON.stringify(loadVoicePreferences());
 
 /**
- * Settings › Voice: the state of the speech-to-text model the Incord engine
- * keeps for the chat box's microphone (it ships with the engine, so there is
- * nothing to download here), and how dictation behaves.
+ * Settings › Voice: where each model the Incord engine keeps stands (the
+ * engine downloads them itself, in the background, so there is nothing to
+ * download here; `EngineModelRows.tsx`), and how dictation behaves.
  */
 export function VoicePage() {
   const [status, setStatus] = useState<VoiceStatus | null>(null);
@@ -60,16 +62,16 @@ export function VoicePage() {
 
   return (
     <div className="space-y-8">
-      <Card title="Voice model" description="Speech is turned into text by the Incord engine, with its own model, beside the one it uses for memory.">
-        <SettingRow label="Speech-to-text model" description={modelDescription(status, unreachable)}>
+      <Card
+        title="Models"
+        description="The Incord engine downloads its models by itself, one at a time, in the background. There is nothing to press: this shows where each one stands."
+      >
+        <SettingRow label="Microphone" description={modelDescription(status, unreachable)}>
           {!status ? (
             unreachable ? null : <LoaderCircle className="size-4 animate-spin text-content/45" />
-          ) : status.installed ? (
-            <span className="text-[12px] text-content/60">
-              {status.loaded ? "Ready" : "Loads on first use"}
-            </span>
           ) : null}
         </SettingRow>
+        <EngineModelRows Row={SettingRow} onSpeechReady={announceVoiceStatus} />
       </Card>
 
       <Card title="Dictation" description="How the microphone in the chat box behaves.">
@@ -221,7 +223,7 @@ function modelDescription(status: VoiceStatus | null, unreachable: boolean): str
     return "This Incord engine has no voice support yet. Updating Watchman brings it.";
   }
   if (!status.installed) {
-    return "This Incord engine has no speech model, so the microphone in the chat box is off. Updating Watchman brings it.";
+    return `The microphone in the chat box is off. ${speechUnavailableText(status.download)}`;
   }
   const where =
     status.servedBy === "shared"

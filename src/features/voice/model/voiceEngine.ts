@@ -1,5 +1,6 @@
 import { ENGINE_API } from "../../../config/engineApi";
 import { engineJson, fetchEngine, record } from "../../memory/model/memoryEngine";
+import { parseDownload, type ModelDownload } from "./modelDownloads";
 
 /** The first phrase also loads the model; far longer than a read may take. */
 const TRANSCRIBE_TIMEOUT_MS = 120_000;
@@ -41,6 +42,11 @@ export interface VoiceStatus {
   servedBy: string;
   /** Why the engine could not be asked at all; "" when it answered. */
   unreachable: string;
+  /**
+   * Where the speech model's download stands, as the engine reports it. Absent
+   * from an engine too old to fetch models itself.
+   */
+  download?: ModelDownload;
 }
 
 export const NO_VOICE: VoiceStatus = {
@@ -54,6 +60,7 @@ export const NO_VOICE: VoiceStatus = {
 
 export function parseVoiceStatus(body: unknown): VoiceStatus {
   const s = record(body);
+  const download = parseDownload(s.download);
   return {
     available: true,
     installed: s.available === true,
@@ -61,6 +68,7 @@ export function parseVoiceStatus(body: unknown): VoiceStatus {
     device: typeof s.device === "string" ? s.device : "",
     servedBy: typeof s.served_by === "string" ? s.served_by : "none",
     unreachable: "",
+    ...(download ? { download } : {}),
   };
 }
 
@@ -127,9 +135,14 @@ export async function transcribePhrase(pcm: Uint8Array, language: string, prompt
     throw new VoiceError("unavailable", "This Incord engine has no voice yet.");
   }
   if (response.status === 503) {
+    // The engine says where the model's download stands ("…is downloading (40%)…").
+    const said = await response.json().then(
+      (body: unknown) => record(body).error,
+      () => undefined,
+    );
     throw new VoiceError(
       "not-installed",
-      "This Incord engine has no speech model. Updating Watchman brings it.",
+      typeof said === "string" && said ? said : "This Incord engine has no speech model yet.",
     );
   }
   if (response.status === 413) {

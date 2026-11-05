@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { unlessServing } from "../../../platform/tauri/serving";
 import { reasonText } from "../../notifications/model/errorNotices";
+import { isUnderWay, isWaiting } from "../model/modelDownloads";
 import { fetchVoiceStatus, NO_VOICE, type VoiceStatus } from "../model/voiceEngine";
 
 /*
@@ -30,14 +31,29 @@ function cancelRetry() {
   retry = null;
 }
 
-function scheduleRetry() {
+function scheduleRetry(fixedMs?: number) {
   cancelRetry();
   if (watchers.size === 0) return;
   retry = setTimeout(() => {
     retry = null;
     void recheckVoiceStatus();
-  }, retryMs);
-  retryMs = Math.min(retryMs * 2, RETRY_MAX_MS);
+  }, fixedMs ?? retryMs);
+  if (fixedMs === undefined) retryMs = Math.min(retryMs * 2, RETRY_MAX_MS);
+}
+
+/**
+ * While the engine is still downloading the speech model, ask again so the
+ * microphone turns on the moment it lands, with no restart: soon while it is
+ * coming, rarely while the engine is waiting to try again.
+ */
+const DOWNLOAD_CHECK_MS = 5_000;
+const DOWNLOAD_WAIT_CHECK_MS = 60_000;
+
+export function nextDownloadCheck(status: VoiceStatus): number | null {
+  if (!status.available || status.installed || !status.download) return null;
+  if (isUnderWay(status.download)) return DOWNLOAD_CHECK_MS;
+  if (isWaiting(status.download)) return DOWNLOAD_WAIT_CHECK_MS;
+  return null;
 }
 
 /** Asks the engine now (one question at a time, shared), and tells every chat box. */
@@ -52,7 +68,11 @@ export function recheckVoiceStatus(): Promise<VoiceStatus> {
       known = next;
       for (const watcher of watchers) watcher(next);
       if (next.unreachable) scheduleRetry();
-      else retryMs = RETRY_FIRST_MS;
+      else {
+        retryMs = RETRY_FIRST_MS;
+        const soon = nextDownloadCheck(next);
+        if (soon !== null) scheduleRetry(soon);
+      }
       return next;
     });
   return asking;

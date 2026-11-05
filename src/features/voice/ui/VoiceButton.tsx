@@ -4,6 +4,7 @@ import { Popover } from "../../../shared/ui/Popover";
 import { Switch } from "../../memory/ui/Switch";
 import { isWebClient } from "../../../platform/web/mode";
 import { Dictation, spokenSend, type DictationState } from "../model/dictation";
+import { speechUnavailableText } from "../model/modelDownloads";
 import { languageCode } from "../model/voiceEngine";
 import { effectPlaying, isSpeaking, stopSpeaking, subscribeSpeaking, unlockSpeech, wordsBeingSaid } from "../model/speech";
 import { acknowledgeSend, prepareAcknowledgements, setVoiceModeOpen } from "../model/readAloud";
@@ -95,7 +96,7 @@ function unavailableText(status: VoiceStatus | null): string | null {
   if (status.unreachable) return `Couldn't reach the Incord engine for voice: ${status.unreachable}`;
   if (!status.available)
     return "Voice needs the Incord engine's voice support, which isn't installed yet. Updating Watchman brings it.";
-  if (!status.installed) return "This Incord engine has no speech model yet. Updating Watchman brings it.";
+  if (!status.installed) return speechUnavailableText(status.download);
   return null;
 }
 

@@ -1,0 +1,151 @@
+import { ENGINE_API } from "../../../config/engineApi";
+import { engineJson, record } from "../../memory/model/memoryEngine";
+
+/*
+ * The models the Incord engine keeps (speech, voice, the local language model,
+ * text recognition, search) and where each one stands. The engine fetches them
+ * itself, in the background, one at a time, and says here what it is doing:
+ * downloading with its progress, failed with the reason, or ready. Watchman
+ * downloads nothing and writes nothing; it only reads this and says it plainly.
+ */
+
+export type DownloadState =
+  | "ready"
+  | "queued"
+  | "downloading"
+  | "installing"
+  | "failed"
+  | "low_disk"
+  | "blocked"
+  | "none";
+
+const STATES: readonly DownloadState[] = [
+  "ready",
+  "queued",
+  "downloading",
+  "installing",
+  "failed",
+  "low_disk",
+  "blocked",
+  "none",
+];
+
+export interface ModelDownload {
+  state: DownloadState;
+  receivedBytes: number;
+  totalBytes: number;
+  /** Why it is not here, in words a person can act on; "" when there is no problem. */
+  reason: string;
+  /** Seconds until the engine tries again, when it is waiting to. */
+  retryInSecs: number | null;
+}
+
+export interface EngineModel {
+  /** "search", "text", "speech", "voice" or "language". */
+  id: string;
+  label: string;
+  download: ModelDownload;
+}
+
+const count = (value: unknown) =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
+
+/** The engine's `download` object; null when the engine did not send one (an older engine). */
+export function parseDownload(body: unknown): ModelDownload | null {
+  if (typeof body !== "object" || body === null) return null;
+  const d = record(body);
+  const state = STATES.find((s) => s === d.state);
+  if (!state) return null;
+  return {
+    state,
+    receivedBytes: count(d.received_bytes),
+    totalBytes: count(d.total_bytes),
+    reason: typeof d.reason === "string" ? d.reason : "",
+    retryInSecs: typeof d.retry_in_secs === "number" ? count(d.retry_in_secs) : null,
+  };
+}
+
+export function parseModels(body: unknown): EngineModel[] {
+  const list = record(body).models;
+  if (!Array.isArray(list)) return [];
+  const models: EngineModel[] = [];
+  for (const item of list) {
+    const m = record(item);
+    const download = parseDownload(m.download);
+    if (typeof m.id !== "string" || typeof m.label !== "string" || !download) continue;
+    models.push({ id: m.id, label: m.label, download });
+  }
+  return models;
+}
+
+/** An engine without the route has no models to report (it also fetches none). */
+export async function fetchModels(): Promise<EngineModel[]> {
+  try {
+    return parseModels(await engineJson(ENGINE_API.voice.models));
+  } catch (reason) {
+    if (reason instanceof Error && /\b404\b/.test(reason.message)) return [];
+    throw reason;
+  }
+}
+
+/** Whole percent downloaded, or null when the size is not known yet. */
+export function percentDone(d: ModelDownload): number | null {
+  if (d.totalBytes <= 0) return null;
+  return Math.min(100, Math.floor((d.receivedBytes * 100) / d.totalBytes));
+}
+
+/** The engine is working on it now or about to: worth asking again soon. */
+export function isUnderWay(d: ModelDownload): boolean {
+  return d.state === "queued" || d.state === "downloading" || d.state === "installing";
+}
+
+/** Not here, and the engine will try again by itself later. */
+export function isWaiting(d: ModelDownload): boolean {
+  return d.state === "failed" || d.state === "low_disk" || d.state === "blocked";
+}
+
+function waitText(seconds: number): string {
+  if (seconds < 90) return `${Math.max(1, Math.round(seconds))} seconds`;
+  if (seconds < 5400) return `${Math.round(seconds / 60)} minutes`;
+  return `${Math.round(seconds / 3600)} hours`;
+}
+
+/** One plain sentence on where a model stands. `label` is e.g. "The speech model". */
+export function downloadSentence(d: ModelDownload, label: string): string {
+  switch (d.state) {
+    case "ready":
+      return `${label} is ready.`;
+    case "queued":
+      return `${label} will start downloading shortly.`;
+    case "downloading": {
+      const pct = percentDone(d);
+      return pct === null
+        ? `${label} is downloading.`
+        : `${label} is downloading (${pct}%). It works when that finishes.`;
+    }
+    case "installing":
+      return `${label} has downloaded and is being set up.`;
+    case "failed":
+    case "low_disk":
+    case "blocked": {
+      const why = d.reason || "it could not be downloaded.";
+      const again =
+        d.retryInSecs === null ? "" : ` The engine tries again in ${waitText(d.retryInSecs)}.`;
+      return `${label} is not here yet: ${why}${again}`;
+    }
+    case "none":
+      return `${label} is not installed.`;
+  }
+}
+
+/**
+ * Why there is no speech model, for the microphone. The engine downloads it by
+ * itself, so this says where that stands; an engine too old to report it is
+ * told apart, because only a newer engine fetches anything.
+ */
+export function speechUnavailableText(download: ModelDownload | undefined): string {
+  if (!download) {
+    return "This Incord engine has no speech model, and it is too old to download one. Updating Watchman installs an engine that does.";
+  }
+  return `${downloadSentence(download, "The speech model")} The microphone works once it is ready.`;
+}

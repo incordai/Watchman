@@ -361,6 +361,14 @@ export const ENGINE_API = {
     speak: "/v1/memory/tts/speak",
     voices: "/v1/memory/tts/voices",
     speechStatus: "/v1/memory/tts/status",
+    /**
+     * → { models: [{ id: "search"|"text"|"speech"|"voice"|"language", label,
+     *     download: { state: ready|queued|downloading|installing|failed|low_disk|blocked|none,
+     *       received_bytes, total_bytes, reason?, retry_in_secs? } }] }: every model the engine keeps
+     * and where each one stands (engine `voice_models.rs`). The engine fetches them itself, in the
+     * background, one at a time. 404 on an engine without it.
+     */
+    models: "/v1/memory/models/status",
   },
 
   /* The Watchman recorder: how past tool calls ran, per project (`task`). */

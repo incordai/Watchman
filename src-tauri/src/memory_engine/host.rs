@@ -236,7 +236,7 @@ pub fn ensure(
             status,
             report,
             Stage::Preparing,
-            "Preparing the memory engine (the first run downloads its models)…".into(),
+            "Preparing the memory engine (the first run downloads its search model)…".into(),
         );
         let installed = ops.install(&mut |line| {
             push_output(status, line);
