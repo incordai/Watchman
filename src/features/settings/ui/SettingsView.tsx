@@ -974,19 +974,17 @@ function GeneralPage({
             />
           </Row>
         )}
-        {IS_WIN && (
-          <Row
-            id="minimize-to-bar"
+        <Row
+          id="minimize-to-bar"
+          label="Minimize to a floating bar"
+          description="Minimizing hides Watchman into a small bar that floats on your screen, showing how many agents are working and a dot when one needs you. Click it to come back; drag its grip to move it."
+        >
+          <Toggle
             label="Minimize to a floating bar"
-            description="Minimizing hides Watchman into a small bar that floats on your screen, showing how many agents are working and a dot when one needs you. Click it to come back; drag its grip to move it."
-          >
-            <Toggle
-              label="Minimize to a floating bar"
-              on={minimizeToBar}
-              onChange={onMinimizeToBar}
-            />
-          </Row>
-        )}
+            on={minimizeToBar}
+            onChange={onMinimizeToBar}
+          />
+        </Row>
       </Group>
 
       {/* The phone leaves out the update row (and its version read) but keeps the links. */}

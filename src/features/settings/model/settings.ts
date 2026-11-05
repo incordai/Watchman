@@ -501,14 +501,14 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
           label: "Close to tray",
           keywords: "minimize background quit exit window taskbar windows",
         },
-        {
-          id: "minimize-to-bar",
-          section: "general" as const,
-          label: "Minimize to a floating bar",
-          keywords: "minimize floating bar widget mini taskbar desktop restore",
-        },
       ]
     : []),
+  {
+    id: "minimize-to-bar",
+    section: "general",
+    label: "Minimize to a floating bar",
+    keywords: "minimize floating bar widget mini taskbar dock desktop restore",
+  },
   {
     id: "theme",
     section: "appearance",

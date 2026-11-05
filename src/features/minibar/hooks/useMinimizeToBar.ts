@@ -220,6 +220,26 @@ export function useFinishedAgents(sessions: readonly Pick<Session, "id" | "title
   return finished;
 }
 
+/** How many times a window that just lost focus is asked whether it is minimized, and the gap between. */
+export const MINIMIZED_CHECKS = 8;
+export const MINIMIZED_CHECK_GAP_MS = 100;
+
+/**
+ * Whether the window is minimized, asked up to `checks` times `MINIMIZED_CHECK_GAP_MS`
+ * apart: macOS answers "no" until its minimize animation has finished.
+ */
+export async function minimizedWithin(
+  isMinimized: () => Promise<boolean>,
+  checks: number,
+  wait: (ms: number) => Promise<void> = (ms) => new Promise((done) => setTimeout(done, ms)),
+): Promise<boolean> {
+  for (let asked = 0; asked < checks; asked += 1) {
+    if (await isMinimized().catch(() => false)) return true;
+    if (asked + 1 < checks) await wait(MINIMIZED_CHECK_GAP_MS);
+  }
+  return false;
+}
+
 export function useMinimizeToBar(sessions: readonly Session[], handlers: BarAskHandlers) {
   // A Chat reply counts as an agent at work, and says "Done" when it ends, as a session does.
   const chats = useChatReplies();
@@ -249,12 +269,26 @@ export function useMinimizeToBar(sessions: readonly Session[], handlers: BarAskH
     let live = true;
     const stops: Array<() => void> = [];
     const keep = (stop: () => void) => (live ? stops.push(stop) : stop());
-    // Windows reports a minimize as a resize to a minimized state.
-    void win
-      .onResized(async () => {
-        if (!loadMinimizeToBar()) return;
+    // A minimized window is told two ways, and both end here. Windows reports a
+    // resize to a minimized state. macOS reports no resize at all: the window
+    // loses focus, and is minimized a moment later when its animation is done.
+    let going = false;
+    const toBarIfMinimized = async (checks: number) => {
+      if (going || !loadMinimizeToBar()) return;
+      going = true;
+      try {
         // On the bar, its popups stand in for the OS banners until the window is back.
-        if (await win.isMinimized()) await goToBar().then(() => setOnFloatingBar(true), () => undefined);
+        if (await minimizedWithin(() => win.isMinimized(), checks)) {
+          await goToBar().then(() => setOnFloatingBar(true), () => undefined);
+        }
+      } finally {
+        going = false;
+      }
+    };
+    void win.onResized(() => toBarIfMinimized(1)).then(keep, () => undefined);
+    void win
+      .onFocusChanged(({ payload: focused }) => {
+        if (!focused) void toBarIfMinimized(MINIMIZED_CHECKS);
       })
       .then(keep, () => undefined);
     void listen(MINIBAR_HELLO_EVENT, () => send(true)).then(keep, () => undefined);
