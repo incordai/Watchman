@@ -270,7 +270,7 @@ pub(crate) fn passwd_identity() -> Option<PasswdIdentity> {
 
 #[tauri::command]
 fn set_traffic_lights_visible(
-    #[allow(unused_variables)] window: tauri::WebviewWindow,
+    #[allow(unused_variables)] window: tauri::Window,
     #[allow(unused_variables)] visible: bool,
 ) {
     #[cfg(target_os = "macos")]
@@ -279,7 +279,7 @@ fn set_traffic_lights_visible(
 
 #[tauri::command]
 fn set_window_background_blur(
-    #[allow(unused_variables)] window: tauri::WebviewWindow,
+    #[allow(unused_variables)] window: tauri::Window,
     #[allow(unused_variables)] radius: u8,
 ) {
     #[cfg(target_os = "macos")]
@@ -288,7 +288,7 @@ fn set_window_background_blur(
 
 #[tauri::command]
 fn set_dock_badge(
-    #[allow(unused_variables)] window: tauri::WebviewWindow,
+    #[allow(unused_variables)] window: tauri::Window,
     #[allow(unused_variables)] count: u32,
 ) {
     #[cfg(target_os = "macos")]
