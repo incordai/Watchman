@@ -25,7 +25,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
@@ -57,6 +57,10 @@ pub fn origin() -> String {
 pub struct EngineHost {
     status: Mutex<EngineStatus>,
     running: AtomicBool,
+    /// Which start-up APIs have answered 200 (`ready_window.rs`).
+    readiness: Arc<ready_window::Readiness>,
+    /// The main window was brought up for this start (`show_main_window`).
+    window_shown: AtomicBool,
 }
 
 /// Load the settings and start the first pass. Never fails the app: a broken
@@ -74,37 +78,74 @@ pub fn init(app: &tauri::AppHandle) {
     let cfg = CONFIG.get_or_init(|| cfg);
     let mut status = EngineStatus::new(cfg, bundled_engine(cfg).map(|p| p.display().to_string()));
     status.problems.extend(problem);
+    // The app waits for memory (`ready_window.rs`); a build with no engine has
+    // nothing to wait for.
+    let paths = if bundled_engine(cfg).is_some() { cfg.ready_paths.clone() } else { Vec::new() };
+    let readiness = Arc::new(ready_window::Readiness::new(paths, Duration::from_secs(cfg.timeouts.ready_overdue_secs)));
     app.manage(EngineHost {
         status: Mutex::new(status),
         running: AtomicBool::new(false),
+        readiness: Arc::clone(&readiness),
+        window_shown: AtomicBool::new(false),
     });
     spawn_pass(app.clone());
-    // The window waits for memory (`ready_window.rs`); a build with no engine
-    // has nothing to wait for. Not when it opens quietly on purpose: a server,
-    // or a start with the computer (`lib.rs` setup keeps those out of sight).
+    std::thread::spawn(move || {
+        let timeout = Duration::from_millis(cfg.timeouts.ready_ms);
+        let key = crate::runtime::engine::engine_key();
+        let answers = |path: &str| {
+            let url = format!("{}{}", cfg.origin(), path);
+            // The health check also says it is our engine on that port.
+            if path == cfg.health_path { healthy(&url, timeout, &cfg.binary, key) } else { answers_200(&url, timeout, key) }
+        };
+        readiness.watch(answers, Duration::from_millis(cfg.timeouts.poll_ms), std::thread::sleep);
+    });
+    // Should the page never ask (`memory_engine_show_window`), the window still
+    // comes up. Not when it opens quietly on purpose (see `show_main_window`).
+    let late = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(WINDOW_SHOWN_BY);
+        show_main_window(&late);
+    });
+}
+
+/// How long the page has to ask for the window before it is shown anyway.
+const WINDOW_SHOWN_BY: Duration = Duration::from_secs(3);
+
+/// Show the main window, once per start: the page asks as soon as its loading
+/// screen is drawn, so nobody sees it empty. Not when it opens quietly on purpose:
+/// a server, or a start with the computer (`lib.rs` setup keeps those out of sight,
+/// and the tray reopens it).
+fn show_main_window(app: &tauri::AppHandle) {
     if crate::runtime::serve::options().is_some() || crate::autostart::launched_at_login() {
         return;
     }
-    let limit = Duration::from_secs(cfg.timeouts.start_secs);
-    let every = Duration::from_millis(cfg.timeouts.poll_ms);
-    let ready = move || {
-        bundled_engine(cfg).is_none()
-            || healthy(
-                &format!("{}{}", cfg.origin(), cfg.health_path),
-                Duration::from_millis(cfg.timeouts.health_ms),
-                &cfg.binary,
-                crate::runtime::engine::engine_key(),
-            )
-    };
-    ready_window::show_when_ready(app.clone(), ready, limit, every, move |app| {
-        if let Some(host) = app.try_state::<EngineHost>() {
-            let note = format!("Memory did not answer within {} s; Watchman opened without it.", limit.as_secs());
-            let mut status = host.status.lock().unwrap_or_else(|p| p.into_inner());
-            if !status.problems.contains(&note) {
-                status.problems.insert(0, note);
-            }
-        }
-    });
+    let Some(host) = app.try_state::<EngineHost>() else { return };
+    if host.window_shown.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+/// Asked by the main window's page when its loading screen is up (`src/main.tsx`).
+#[tauri::command]
+pub fn memory_engine_show_window(app: tauri::AppHandle) {
+    show_main_window(&app);
+}
+
+/// Whether the app may render: every start-up API has answered 200
+/// (`src/app/engineGate.ts`).
+#[tauri::command]
+pub fn memory_engine_ready(host: tauri::State<'_, EngineHost>) -> ready_window::ReadyStatus {
+    host.readiness.status()
+}
+
+/// Whether `url` answers 200. `ureq` turns any other status into an error.
+fn answers_200(url: &str, timeout: Duration, key: Option<&str>) -> bool {
+    let agent = ureq::AgentBuilder::new().timeout(timeout).build();
+    crate::runtime::engine::with_key(agent.get(url), key).call().is_ok_and(|r| r.status() == 200)
 }
 
 /// Run one pass on its own thread, unless one is running.
