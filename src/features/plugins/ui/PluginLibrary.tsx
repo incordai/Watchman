@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { clearError, reasonText, reportError } from "../../notifications/model/errorNotices";
+import { Select } from "../../settings/ui/settingsControls";
 import {
   filterPlugins,
   healthBadge,
@@ -183,19 +184,13 @@ function PluginToolbar({
           onChange={(event) => onQuery(event.target.value)}
         />
       </label>
-      <select
-        aria-label="Category"
-        className="h-7 rounded-md border border-content/10 bg-transparent px-2 text-[12px] text-content"
+      {/* The app's own dropdown, never an OS-drawn select (the owner, 2026-11-03). */}
+      <Select
+        label="Category"
         value={category}
-        onChange={(event) => onCategory(event.target.value)}
-      >
-        <option value="">All categories</option>
-        {categories.map((name) => (
-          <option key={name} value={name}>
-            {name}
-          </option>
-        ))}
-      </select>
+        onChange={onCategory}
+        options={[{ value: "", label: "All categories" }, ...categories.map((name) => ({ value: name, label: name }))]}
+      />
       <button type="button" className="btn btn-sm" disabled={!canCheck} onClick={onCheck}>
         {checking ? "Checking…" : "Check for updates"}
       </button>
