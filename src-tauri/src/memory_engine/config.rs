@@ -88,7 +88,12 @@ struct Raw {
     log_roll_bytes: u64,
     stamp_file: String,
     timeouts: Timeouts,
+    setup_file: String,
+    model_base_url: String,
     models: Vec<Model>,
+    model_packs: Vec<Value>,
+    mcp_sources: Vec<Value>,
+    retired_mcp_sources: Vec<Value>,
     env: BTreeMap<String, String>,
     commands: Commands,
     supervisor: Supervisor,
@@ -118,6 +123,11 @@ pub struct EngineConfig {
     pub stamp_file: PathBuf,
     pub timeouts: Timeouts,
     pub models: Vec<Model>,
+    /// Where the engine reads what to download and connect from.
+    pub setup_file: PathBuf,
+    /// What is written there: the model packs, their base address and the MCP
+    /// sources, with the owner's override already laid over them.
+    pub setup_sources: Value,
     /// The environment the engine runs with, for every starter.
     pub env: Vec<(String, String)>,
     pub commands: Commands,
@@ -262,7 +272,18 @@ fn resolve(raw: Raw, machine: &Machine) -> EngineConfig {
         log_roll_bytes: raw.log_roll_bytes,
         stamp_file: path(&raw.stamp_file),
         timeouts: raw.timeouts.clone(),
-        models: raw.models.clone(),
+        models: raw
+            .models
+            .iter()
+            .map(|m| Model { url: m.url.replace("{model_base_url}", &raw.model_base_url), ..m.clone() })
+            .collect(),
+        setup_file: path(&raw.setup_file),
+        setup_sources: serde_json::json!({
+            "model_base_url": raw.model_base_url,
+            "model_packs": raw.model_packs,
+            "mcp_sources": raw.mcp_sources,
+            "retired_mcp_sources": raw.retired_mcp_sources,
+        }),
         env: raw
             .env
             .iter()

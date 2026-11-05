@@ -1,5 +1,5 @@
 {
-  "$comment": "The Incord memory engine Watchman ships and supervises. Every value the install, start, stop and staging steps use lives here; the code holds none of its own (src-tauri/src/memory_engine/config.rs reads it at run time, scripts/stage-engine.mjs at build time). An installed Watchman also reads memory-engine.json in its app config folder and lays it over this file, key by key. Placeholders: {home} the user's home folder; {incord_home} INCORD_HOME, else the value below; {agent_config_dir} CLAUDE_CONFIG_DIR, else the value below; {user} the OS account; {address} the address below; {log_file} the engine's own log below (it writes it itself, from MEMORY_LOG_PATH); {stop_wait_secs} timeouts.stop_wait_secs. console_log takes what the engine prints, which is only a crash's output.",
+  "$comment": "The Incord memory engine Watchman ships and supervises. Every value the install, start, stop and staging steps use lives here, and every model and MCP source a new install downloads or connects; the code holds none of its own (src-tauri/src/memory_engine/config.rs reads it at run time, scripts/stage-engine.mjs at build time, the window imports the sources, and the engine reads what Watchman writes to setup_file before running it). A model with no whole hash and size is not fetched. An installed Watchman also reads memory-engine.json in its app config folder and lays it over this file, key by key. Placeholders: {home} the user's home folder; {incord_home} INCORD_HOME, else the value below; {agent_config_dir} CLAUDE_CONFIG_DIR, else the value below; {user} the OS account; {address} the address below; {log_file} the engine's own log below (it writes it itself, from MEMORY_LOG_PATH); {stop_wait_secs} timeouts.stop_wait_secs. console_log takes what the engine prints, which is only a crash's output.",
   "binary": "incord-memory-service",
   "address": "127.0.0.1:9180",
   "health_path": "/v1/memory/health",
@@ -31,14 +31,42 @@
     "ready_ms": 30000,
     "ready_overdue_secs": 120
   },
+  "setup_file": "{incord_home}/setup-sources.json",
+  "model_base_url": "https://incord.ai/dl/models/",
   "models": [
     {
       "name": "embedder",
-      "url": "https://incord.ai/dl/models/incord-rag-v2.tar.gz",
+      "url": "{model_base_url}incord-rag-v2.tar.gz",
       "sha256": "85548b517bfa3441f12d93e76041295d9b35c9bc4fbee8101b73cd972edaab0a",
       "url_env": "INCORD_MODEL_URL",
       "sha256_env": "INCORD_MODEL_SHA256"
     }
+  ],
+  "model_packs": [
+    {
+      "id": "speech",
+      "label": "The speech model",
+      "archive": "incord-stt-small-v1.tar.gz",
+      "sha256": "590ab8b6207dd815e8dd3b3cf39f845b9fa0bb665d8d2e93c0c121d8e7a504d7",
+      "archive_bytes": 248604332,
+      "unpacked_bytes": 270261274,
+      "files": ["config.json", "model.incord-stt-small", "tokenizer.json"]
+    },
+    {
+      "id": "voice",
+      "label": "The voice model",
+      "archive": "incord-tts-v1.tar.gz",
+      "sha256": "b1993d3878b34f53107d3bee98c3322a2a42ddc71d8883fa0c4059d95b720999",
+      "archive_bytes": 332146831,
+      "unpacked_bytes": 366788382,
+      "files": ["config.json", "lexicon.json", "model.safetensors", "voices.safetensors"]
+    }
+  ],
+  "mcp_sources": [
+    { "name": "trendkia", "label": "TrendKia news", "url": "https://mcp.trendkia.com", "enabled": true }
+  ],
+  "retired_mcp_sources": [
+    { "name": "trendkia", "old": "https://mcp.trendkia.com/mcp", "now": "https://mcp.trendkia.com" }
   ],
   "env": {
     "MEMORY_MODEL_DIR": "{incord_home}/models/incord-rag",

@@ -53,6 +53,22 @@ pub fn origin() -> String {
     settings().origin()
 }
 
+/// Writes `cfg.setup_sources` to `cfg.setup_file` whole: the engine never reads a
+/// half-written file, and an unchanged file is not touched.
+pub(crate) fn write_setup_sources(cfg: &EngineConfig) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(&cfg.setup_sources).map_err(|e| e.to_string())?;
+    if std::fs::read_to_string(&cfg.setup_file).is_ok_and(|now| now == text) {
+        return Ok(());
+    }
+    let place = cfg.setup_file.display();
+    if let Some(dir) = cfg.setup_file.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    let part = cfg.setup_file.with_extension("json.part");
+    std::fs::write(&part, &text).map_err(|e| format!("{place}: {e}"))?;
+    std::fs::rename(&part, &cfg.setup_file).map_err(|e| format!("{place}: {e}"))
+}
+
 /// The engine pass's state, held by the app.
 pub struct EngineHost {
     status: Mutex<EngineStatus>,
@@ -78,6 +94,11 @@ pub fn init(app: &tauri::AppHandle) {
     let cfg = CONFIG.get_or_init(|| cfg);
     let mut status = EngineStatus::new(cfg, bundled_engine(cfg).map(|p| p.display().to_string()));
     status.problems.extend(problem);
+    // Before the first pass runs any engine command, so `setup` and `serve` both
+    // read what this launch's settings say to download and connect.
+    if let Err(e) = write_setup_sources(cfg) {
+        status.problems.push(format!("What to download and connect could not be saved: {e}"));
+    }
     // The app waits for memory (`ready_window.rs`); a build with no engine has
     // nothing to wait for.
     let paths = if bundled_engine(cfg).is_some() { cfg.ready_paths.clone() } else { Vec::new() };

@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { mcp_sources, retired_mcp_sources } from "../../../../src-tauri/memory-engine.json";
 import { loadProfile } from "../../profile/model/userProfile";
 import { appLog } from "../../../shared/appLog";
 
@@ -44,14 +45,16 @@ export const MCP_SOURCES_CHANGE_EVENT = "watchman:mcp-sources-change";
 /** How often the headlines are fetched again. */
 export const NEWS_EVERY_MS = 60 * 60 * 1000;
 
-export const DEFAULT_MCP_SOURCES: readonly McpSource[] = [
-  { id: "trendkia", label: "TrendKia news", url: "https://mcp.trendkia.com", enabled: true },
-];
+/** The list before the owner saved one: the settings file's, the one the engine wires. */
+export const DEFAULT_MCP_SOURCES: readonly McpSource[] = mcp_sources.map((s) => ({
+  id: s.name,
+  label: s.label,
+  url: s.url,
+  enabled: s.enabled,
+}));
 
-/** An address no source may stay on, and what replaces it (the owner, 2026-11-04; the engine's `providers/mcp_sources.rs` RETIRED). */
-const RETIRED_URLS: Readonly<Record<string, string>> = {
-  "https://mcp.trendkia.com/mcp": "https://mcp.trendkia.com",
-};
+/** An address no source may stay on, and what replaces it: the settings file's list. */
+const RETIRED_URLS: Readonly<Record<string, string>> = Object.fromEntries(retired_mcp_sources.map((r) => [r.old, r.now]));
 
 const withoutRetiredUrl = (source: McpSource): McpSource => ({ ...source, url: RETIRED_URLS[source.url] ?? source.url });
 
@@ -65,7 +68,7 @@ function isSource(value: unknown): value is McpSource {
   );
 }
 
-/** The saved sources; TrendKia until the owner changes the list. */
+/** The saved sources; the settings file's list until the owner changes it. */
 export function loadMcpSources(): McpSource[] {
   try {
     const raw = localStorage.getItem(SOURCES_KEY);

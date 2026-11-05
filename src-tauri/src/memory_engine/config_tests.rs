@@ -66,6 +66,61 @@ fn the_shipped_file_resolves_for_a_machine() {
     assert!(cfg.env.iter().all(|(k, _)| k != "MEMORY_RERANK_MODEL_DIR"));
 }
 
+/// EVERY DOWNLOAD COMES FROM THE ONE FILE (the owner, 2026-11-05): a model's
+/// address is the file's one base and its archive's name, each with a whole hash
+/// and real sizes, and the engine is handed the sources as the file lists them.
+#[test]
+fn the_shipped_file_holds_every_download_and_source() {
+    let cfg = EngineConfig::load(None, &machine()).unwrap();
+    let setup = &cfg.setup_sources;
+    let base = setup["model_base_url"].as_str().unwrap();
+    assert!(base.starts_with("https://") && base.ends_with('/'), "{base}");
+    assert!(cfg.models.iter().all(|m| m.url.starts_with(base) && !m.url.contains('{')), "one base, resolved");
+    assert_eq!(cfg.setup_file, PathBuf::from(sep("/home/ada/.incord/setup-sources.json")));
+
+    let packs = setup["model_packs"].as_array().unwrap();
+    let ids: Vec<&str> = packs.iter().map(|p| p["id"].as_str().unwrap()).collect();
+    for id in ["speech", "voice"] {
+        assert!(ids.contains(&id), "{id} in {ids:?}");
+    }
+    for p in packs {
+        let id = p["id"].as_str().unwrap();
+        let sha = p["sha256"].as_str().unwrap();
+        assert!(sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()), "{id}");
+        assert!(p["archive"].as_str().unwrap().ends_with(".tar.gz"), "{id}");
+        let (packed, unpacked) = (p["archive_bytes"].as_u64().unwrap(), p["unpacked_bytes"].as_u64().unwrap());
+        assert!(packed > 1_000_000 && unpacked >= packed, "{id}");
+        assert!(!p["files"].as_array().unwrap().is_empty(), "{id}");
+    }
+
+    let sources = setup["mcp_sources"].as_array().unwrap();
+    assert!(sources.iter().all(|s| s["url"].as_str().unwrap().starts_with("https://")));
+    let retired = setup["retired_mcp_sources"].as_array().unwrap();
+    for r in retired {
+        assert!(sources.iter().all(|s| s["url"] != r["old"]), "a default is never a retired address: {r}");
+    }
+}
+
+/// THE FILE THE ENGINE READS IS THE SETTINGS, OVERRIDE INCLUDED, written whole.
+#[test]
+fn the_engine_is_given_the_settings_with_the_override_laid_over_them() {
+    let dir = TestDir::new("setup-sources");
+    std::fs::write(
+        dir.path().join(OVERRIDE_FILE),
+        r#"{ "model_base_url": "https://mirror.example.test/", "mcp_sources": [] }"#,
+    )
+    .unwrap();
+    let mut cfg = EngineConfig::load(Some(dir.path()), &machine()).unwrap();
+    assert!(cfg.models.iter().all(|m| m.url.starts_with("https://mirror.example.test/")), "the base moves every model");
+    cfg.setup_file = dir.path().join("deep").join("setup-sources.json");
+
+    crate::memory_engine::write_setup_sources(&cfg).unwrap();
+    let written: Value = serde_json::from_str(&std::fs::read_to_string(&cfg.setup_file).unwrap()).unwrap();
+    assert_eq!(written["model_base_url"], "https://mirror.example.test/");
+    assert_eq!(written["mcp_sources"], serde_json::json!([]), "the owner's list won");
+    assert!(!cfg.setup_file.with_extension("json.part").exists(), "no half file stays");
+}
+
 #[test]
 fn incord_home_and_the_agent_profile_follow_the_environment() {
     let m = Machine {
