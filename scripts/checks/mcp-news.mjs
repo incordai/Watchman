@@ -6,7 +6,7 @@
 // the shape `parse_articles` and `article_brief` depend on. Read-only: nothing is written.
 // Registered in .incord/watch.toml. Run: node scripts/checks/mcp-news.mjs [url]
 
-const URL_ = process.argv[2] ?? "https://mcp.trendkia.com/mcp";
+const URL_ = process.argv[2] ?? "https://mcp.trendkia.com";
 const HEADERS = { "content-type": "application/json", accept: "application/json, text/event-stream" };
 
 function message(body) {
