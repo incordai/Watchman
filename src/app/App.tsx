@@ -232,6 +232,7 @@ import {
 import {
   findWaitingBrowserTab,
   focusBrowserAddress,
+  linkPlace,
   noteOpenedBrowserTab,
   OPEN_BROWSER_TAB_EVENT,
   type OpenBrowserTab,
@@ -1820,7 +1821,7 @@ function Workspace({
         const active = tabsRef.current.find((tab) => tab.id === activeTabIdRef.current);
         const shown = active && focusedFileTab(active);
         if (url && shown?.browser?.url === url) {
-          appLog("browser.tab_shown", `${shown.id} ${url}`);
+          appLog("browser.tab_shown", `${shown.id} ${linkPlace(url)}`);
           if (request) noteOpenedBrowserTab(request, shown.id);
           return;
         }
@@ -1841,10 +1842,10 @@ function Workspace({
         const created = newEditorWorkspaceTab(file);
         appendTab(created, cwd === "~" ? undefined : cwd);
         activateTab(created.id, created.focusedId, "workspace");
-        appLog("browser.tab_new", `${file.id} ${url || "(no address: waiting for one)"}`);
+        appLog("browser.tab_new", `${file.id} ${url ? linkPlace(url) : "(no address: waiting for one)"}`);
         if (request) noteOpenedBrowserTab(request, file.id);
       } catch (reason) {
-        appLog("browser.tab_failed", `${url || "(no address)"} ${String(reason)}`);
+        appLog("browser.tab_failed", `${url ? linkPlace(url) : "(no address)"} ${String(reason)}`);
         throw reason;
       }
     },
@@ -1858,17 +1859,23 @@ function Workspace({
     openBrowserTab("");
   }, [openBrowserTab]);
 
+  // Listened to ONCE, calling the latest `openBrowserTab`: it used to listen again each time
+  // that callback changed, and a listener is added and removed through async calls, so a link
+  // clicked in between (the event is sent once) met no listener and opened nothing.
+  const openBrowserTabRef = useRef(openBrowserTab);
+  openBrowserTabRef.current = openBrowserTab;
   useEffect(() => {
     if (isWebClient()) return;
     const webview = getCurrentWebviewWindow();
     const stops = [
-      webview.listen("open_browser", () => openBrowserTab("")),
-      webview.listen<OpenBrowserTab>(OPEN_BROWSER_TAB_EVENT, ({ payload }) =>
-        openBrowserTab(payload.url, payload.request),
-      ),
+      webview.listen("open_browser", () => openBrowserTabRef.current("")),
+      webview.listen<OpenBrowserTab>(OPEN_BROWSER_TAB_EVENT, ({ payload }) => {
+        appLog("browser.open_event", payload.url ? linkPlace(payload.url) : "(no address)");
+        openBrowserTabRef.current(payload.url, payload.request);
+      }),
     ];
     return () => stops.forEach((stop) => void stop.then((unlisten) => unlisten()));
-  }, [openBrowserTab]);
+  }, []);
 
   // Set once `onUsageLimitAccountChange` is defined further down.
   const usageLimitAccountChangeRef = useRef<

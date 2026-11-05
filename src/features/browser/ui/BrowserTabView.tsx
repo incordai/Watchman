@@ -18,6 +18,8 @@ import {
   BROWSER_PICKER_EVENT,
   BROWSER_TAB_EVENT,
   FOCUS_BROWSER_ADDRESS_EVENT,
+  linkPlace,
+  openInSystemBrowser,
   pickerAction,
   type PickerState,
   browserCapability,
@@ -91,12 +93,16 @@ export function BrowserTabView({
     );
   }, [scale, insets]);
 
+  // The address last asked for, so a page that would not open can be sent to the system browser.
+  const attempted = useRef("");
   const go = useCallback(
     (target: string) => {
       if (!target.trim()) return;
       setError(null);
       const where = area();
-      appLog("browser.open", `${id} ${view} shown=${shown} area=${Math.round(where.x)},${Math.round(where.y)} ${Math.round(where.width)}x${Math.round(where.height)} scale=${scale} ${target}`);
+      attempted.current = target;
+      // The site only: the path and query of an address can carry a token or a page's title.
+      appLog("browser.open", `${id} ${view} shown=${shown} area=${Math.round(where.x)},${Math.round(where.y)} ${Math.round(where.width)}x${Math.round(where.height)} scale=${scale} ${linkPlace(target)}`);
       browserTab.open(id, target, where, shown, view).then(
         () => {
           appLog("browser.opened", id);
@@ -278,7 +284,24 @@ export function BrowserTabView({
             <p className="mt-1 text-content/55">Type an address in the box above and press Enter, for example localhost:5173.</p>
           </div>
         ) : null}
-        {error ? <p className="absolute bottom-2 left-2 text-[12px] text-red-400">{error}</p> : null}
+        {error ? (
+          <div className="absolute bottom-2 left-2 flex items-center gap-3 text-[12px] text-red-400">
+            <p>{error}</p>
+            {!opened && attempted.current ? (
+              <button
+                type="button"
+                data-open-in-system
+                className="text-content/70 underline hover:text-content"
+                onClick={() => {
+                  appLog("link.system_from_tab", `${id} ${linkPlace(attempted.current)}`);
+                  void openInSystemBrowser(attempted.current).catch((reason) => setError(String(reason)));
+                }}
+              >
+                Open in the system browser
+              </button>
+            ) : null}
+          </div>
+        ) : null}
       </div>
     </div>
   );

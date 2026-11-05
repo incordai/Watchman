@@ -1,7 +1,8 @@
-import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { isWebClient } from "../../../platform/web/mode";
+import { appLog } from "../../../shared/appLog";
 import { loadOpenLinksInWatchman } from "../../settings/model/displayPrefs";
+import { askForBrowserTab, linkPlace, OPEN_TAB_KNOWN_MS } from "./browserTabs";
 
 /** Where `openLink` sent a link; `"none"` when it opened nothing. */
 export type LinkTarget = "watchman-browser" | "system" | "none";
@@ -34,19 +35,51 @@ const MAIL = /^mailto:/i;
  */
 export async function openLink(url: string): Promise<LinkTarget> {
   const link = url.trim();
+  const where = linkPlace(link);
+  appLog("link.clicked", where);
   if (MAIL.test(link)) {
-    await openUrl(link);
+    await openInSystem(link, where);
     return "system";
   }
-  if (!WEB.test(link)) return "none";
+  if (!WEB.test(link)) {
+    appLog("link.refused", `${where} (only web and mail links open)`);
+    return "none";
+  }
   if (!isWebClient() && loadOpenLinksInWatchman()) {
     try {
-      await invoke<void>("browser_open", { url: link });
-      return "watchman-browser";
+      const opening = await askForBrowserTab(link);
+      if (opening.how !== "unconfirmed") {
+        appLog("link.opened", `${where} in=${opening.how === "tab" ? "watchman-tab" : "watchman-window"}`);
+        return "watchman-browser";
+      }
+      // Sent to a Watchman window and nothing came of it (on macOS this was a click that
+      // did nothing at all): the system browser, so a link always opens somewhere.
+      appLog("link.unconfirmed", `${where} no Watchman tab opened within ${OPEN_TAB_KNOWN_MS} ms; using the system browser`);
     } catch (error) {
+      appLog("link.failed", `${where} Watchman Browser: ${reasonWithout(error, link)}; using the system browser`);
       console.warn("Watchman Browser did not open the link; using the system browser:", error);
     }
   }
-  await openUrl(link);
+  await openInSystem(link, where);
   return "system";
+}
+
+/**
+ * The system browser, with the outcome in the log: where it went, or why it did not
+ * (and then the failure goes on to the caller as before).
+ */
+async function openInSystem(link: string, where: string): Promise<void> {
+  try {
+    await openUrl(link);
+  } catch (error) {
+    appLog("link.failed", `${where} system browser: ${reasonWithout(error, link)}`);
+    throw error;
+  }
+  appLog("link.opened", `${where} in=system`);
+}
+
+/** Why something failed, with the link's own text taken out of it and cut short. */
+function reasonWithout(error: unknown, link: string): string {
+  const text = String(error instanceof Error ? error.message : error);
+  return text.split(link).join("(link)").replace(/\s+/g, " ").slice(0, 160);
 }

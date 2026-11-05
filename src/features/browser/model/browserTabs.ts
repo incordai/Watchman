@@ -168,6 +168,21 @@ export function noteOpenedBrowserTab(request: string, id: string): void {
  * for the agent's `browser.open`.
  */
 export async function openInBrowserTab(url: string): Promise<string | null> {
+  const opening = await askForBrowserTab(url);
+  return opening.how === "tab" ? opening.id : null;
+}
+
+/**
+ * What asking for a browser tab came to: the window made `id` (`tab`), the page
+ * went to the separate browser window (`window`: Linux, which has no tabs), or
+ * the backend sent the request to a Watchman window and none answered within
+ * `OPEN_TAB_KNOWN_MS` (`unconfirmed`: the window never got it, or could not make
+ * the tab). A link then goes to the system browser instead of to nothing.
+ */
+export type TabOpening = { how: "tab"; id: string } | { how: "window" } | { how: "unconfirmed" };
+
+/** [`openInBrowserTab`]'s asking, with the answer told apart; throws what `browser_open` refuses. */
+export async function askForBrowserTab(url: string): Promise<TabOpening> {
   const request = crypto.randomUUID();
   // Before asking: the event can arrive before `browser_open` answers.
   const opened = new Promise<string | null>((resolve) => {
@@ -180,14 +195,38 @@ export async function openInBrowserTab(url: string): Promise<string | null> {
     openings.set(request, answer);
   });
   const stop = () => openings.get(request)?.(null);
+  let toTab = false;
   try {
-    const toTab = await invoke<boolean>("browser_open", { url, request });
+    toTab = await invoke<boolean>("browser_open", { url, request });
     if (!toTab) stop();
   } catch (reason) {
     stop();
     throw reason;
   }
-  return opened;
+  const id = await opened;
+  if (id) return { how: "tab", id };
+  return toTab ? { how: "unconfirmed" } : { how: "window" };
+}
+
+/**
+ * A link as the log names it: scheme and host, never the path or the query, which can
+ * carry a token or the page's title (the news a reply links to).
+ */
+export function linkPlace(link: string): string {
+  try {
+    const parsed = new URL(link.trim());
+    return parsed.protocol === "mailto:" ? "mailto:" : `${parsed.protocol}//${parsed.host}`;
+  } catch {
+    return "(not an address)";
+  }
+}
+
+/**
+ * The system browser, through the opener plugin's own command (`opener:default` allows
+ * http, https, mailto and tel): what a tab that could not show its page offers.
+ */
+export function openInSystemBrowser(url: string): Promise<void> {
+  return invoke<void>("plugin:opener|open_url", { url });
 }
 
 export const browserTab = {
