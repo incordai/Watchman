@@ -191,15 +191,19 @@ pub fn ensure(
         return;
     };
 
-    match ops.register() {
-        Ok(()) => status.supervised = true,
-        Err(e) => {
-            status.supervised = false;
-            status.problems.push(format!("The OS service could not be set up, so nothing restarts the engine if it stops: {e}"));
-        }
-    }
-
+    // THE OS SERVICE IS REGISTERED AFTER `install` WHEN NO ENGINE RUNS. Registering
+    // starts it on macOS (launchd's `RunAtLoad` starts a service the moment it is
+    // bootstrapped), and the engine then exits with "MEMORY_ADMIN_TOKEN required"
+    // because `install` has not yet written its config, and launchd starts it again
+    // every 10 s until `install` ends. A machine whose engine already runs has its
+    // config, so it is registered at once as before.
     let mut up = ops.engine_up();
+    let mut registered = false;
+    if up {
+        register_service(ops, status);
+        registered = true;
+        up = ops.engine_up();
+    }
     // THE INSTALLER ALREADY STARTED THIS VERY ENGINE. An update replaces the
     // engine and restarts it without this stamp, which only a start below
     // writes; taking it for "another engine" stopped it while it was still
@@ -250,6 +254,10 @@ pub fn ensure(
                 format!("The memory engine could not be prepared: {e}"),
             );
             return;
+        }
+        if !registered {
+            // The config is written now, so a service that starts at once finds it.
+            register_service(ops, status);
         }
         set(
             status,
@@ -346,6 +354,18 @@ pub fn ensure(
         Stage::Ready,
         format!("The memory engine is running at {}.", cfg.origin()),
     );
+}
+
+/// Register the OS service; whether it could be is `status.supervised`, and why
+/// not is a problem shown to the owner.
+fn register_service(ops: &dyn Ops, status: &mut EngineStatus) {
+    match ops.register() {
+        Ok(()) => status.supervised = true,
+        Err(e) => {
+            status.supervised = false;
+            status.problems.push(format!("The OS service could not be set up, so nothing restarts the engine if it stops: {e}"));
+        }
+    }
 }
 
 /// Keep `line`, and only the newest [`OUTPUT_LINES`].

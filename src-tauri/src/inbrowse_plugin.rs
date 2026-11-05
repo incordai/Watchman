@@ -75,6 +75,32 @@ pub(crate) fn install_args(marketplace: &Path, reader: &Path, engine_origin: &st
     ]
 }
 
+/// What an older Claude Code (2.1.88 has no `--marketplace`, `--json` or `--config` on
+/// `plugin install`, and no `plugin configure`) says to an option or command it does
+/// not know: its argument parser's own words.
+pub(crate) fn too_old(failure: &str) -> bool {
+    let said = failure.to_ascii_lowercase();
+    said.contains("unknown option") || said.contains("unknown command") || said.contains("too many arguments")
+}
+
+/// What the app says when the installed Claude Code cannot take the plugin.
+/// Watchman tries again at every launch and every six hours (`claude_plugins.rs`
+/// `maintain`), so updating Claude Code is all it takes.
+pub(crate) const NEEDS_NEWER_CLAUDE: &str = "Inbrowse is not set up in Claude Code: this Claude Code is too old to take its plugin options. Update Claude Code and Watchman sets it up on its own at the next start; it tries again every six hours.";
+
+/// The two steps an older Claude Code takes instead: the marketplace by its folder, then the plugin by name.
+pub(crate) fn two_step_args(marketplace: &Path) -> [Vec<String>; 2] {
+    [
+        vec!["plugin".into(), "marketplace".into(), "add".into(), crate::agent_tools::plain_path(&marketplace.to_string_lossy())],
+        vec!["plugin".into(), "install".into(), ID.into(), "--scope".into(), "user".into()],
+    ]
+}
+
+/// Whether a failed `marketplace add` only says the marketplace is already there.
+pub(crate) fn already_added(failure: &str) -> bool {
+    failure.to_ascii_lowercase().contains("already")
+}
+
 /// The option values `claude plugin configure --values-stdin` reads. The
 /// engine's key goes only here, on stdin, never on a command line, and only
 /// when the engine wants one (a cloud box's; a desktop's wants none).
@@ -107,17 +133,74 @@ pub(crate) fn ensure(app: &AppHandle, list: &Value) -> Result<&'static str, Stri
     let reader = crate::web_reader::reader_path(app).ok_or("this build carries no web reader")?;
     let origin = crate::runtime::engine::default_origin();
     let key = crate::runtime::engine::engine_key();
-    let did = match installed(list) {
+    let state = installed(list);
+    let marker = app.path().app_data_dir().ok().map(|dir| dir.join(ENABLED_MARKER));
+    let marked = marker.as_ref().is_some_and(|m| m.is_file());
+    let did = match state {
         Installed::No => {
-            claude(&install_args(&marketplace, &reader, &origin), None)?;
+            match claude(&install_args(&marketplace, &reader, &origin), None) {
+                Ok(_) => {}
+                // An older Claude Code: the marketplace first, then the plugin by name.
+                Err(failure) if too_old(&failure) => {
+                    let [add, install] = two_step_args(&marketplace);
+                    match claude(&add, None) {
+                        Ok(_) => {}
+                        Err(failure) if already_added(&failure) => {}
+                        Err(failure) => return Err(failure),
+                    }
+                    claude(&install, None)?;
+                }
+                Err(failure) => return Err(failure),
+            }
             "installed"
         }
         Installed::On | Installed::Off => "pointed at this Watchman",
     };
-    // Set every time: a moved install, or the engine's key, changes them.
+    // Set every time: a moved install, or the engine's key, changes them. A Claude
+    // Code with no `plugin configure` cannot take them, and the app says so plainly.
     let values = serde_json::to_vec(&option_values(&reader, &origin, key)).map_err(|e| e.to_string())?;
-    claude(&["plugin".into(), "configure".into(), ID.into(), "--values-stdin".into()], Some(&values))?;
+    claude(&["plugin".into(), "configure".into(), ID.into(), "--values-stdin".into()], Some(&values))
+        .map_err(|failure| if too_old(&failure) { NEEDS_NEWER_CLAUDE.to_string() } else { failure })?;
+    // On by default (the owner, 2026-11-03). Switched on once per machine, for a fresh
+    // install and for one that is off with no mark that Watchman ever switched it on (the
+    // engine's lean start used to switch it off right after the install); after that the
+    // owner's own switch is respected.
+    if should_enable(state, marked) {
+        let enabled = claude(&["plugin".into(), "enable".into(), ID.into()], None);
+        if let Err(failure) = enabled {
+            if !already_enabled(&failure) {
+                return Err(failure);
+            }
+        }
+    }
+    if !marked {
+        if let Some(marker) = &marker {
+            if let Some(dir) = marker.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            let _ = std::fs::write(marker, b"Watchman has set Inbrowse up and switched it on once\n");
+        }
+    }
     Ok(did)
+}
+
+/// The file in Watchman's data folder that says it has switched Inbrowse on once.
+const ENABLED_MARKER: &str = "inbrowse-plugin-enabled";
+
+/// Whether to switch the plugin on now: right after installing it, and once for one that
+/// is off while Watchman has never marked it on. Never for one that is on, and never again
+/// after the mark: an owner who turns it off keeps it off.
+pub(crate) fn should_enable(state: Installed, marked: bool) -> bool {
+    match state {
+        Installed::No => true,
+        Installed::Off => !marked,
+        Installed::On => false,
+    }
+}
+
+/// Whether a failed `plugin enable` only says the plugin is already on.
+pub(crate) fn already_enabled(failure: &str) -> bool {
+    failure.to_ascii_lowercase().contains("already")
 }
 
 #[cfg(test)]

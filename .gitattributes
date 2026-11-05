@@ -1,0 +1,6 @@
+# Files whose line endings matter to the tool that reads them. A Windows checkout or
+# `git archive` with core.autocrlf turned these into CRLF, and codesign then refused the
+# Mac app's entitlements ("AMFIUnserializeXML: syntax error near line 1").
+src-tauri/Entitlements.plist text eol=lf
+src-tauri/Info.plist text eol=lf
+*.sh text eol=lf

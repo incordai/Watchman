@@ -1,5 +1,4 @@
 import { invoke } from "@tauri-apps/api/core";
-import { IS_WIN } from "../../../platform/tauri/platform";
 import type { ApprovalDecision } from "../../../integrations/harness/core/types";
 import type { OwnerCard } from "../../memory/model/ownerConsole";
 import type { UserQuestionOption } from "../../sessions/model/userQuestion";
@@ -158,9 +157,8 @@ export function barLabel(
   return said || "Idle";
 }
 
-/** On by default where it is built (Windows); elsewhere a minimized window behaves as the system does. */
+/** On by default, the same on every desktop system (Windows and macOS). */
 export function loadMinimizeToBar(): boolean {
-  if (!IS_WIN) return false;
   try {
     const raw = localStorage.getItem(ENABLED_KEY);
     return raw == null ? true : raw === "1";
