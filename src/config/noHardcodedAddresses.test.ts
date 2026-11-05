@@ -295,6 +295,11 @@ export function allowedBecause(file: string, host: string): string | null {
   return null;
 }
 
+/** Every `[line, host]` written in `text`, the source of `file`, that is not allowed there: what the scan reports. */
+export function spelledIn(file: string, text: string): Array<[number, string]> {
+  return addressesIn(codeOnly(text, file.endsWith(".rs"))).filter(([, host]) => !allowedBecause(file, host));
+}
+
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 
 function isTestFile(path: string): boolean {
@@ -324,9 +329,8 @@ describe("no address of ours is written into the code", () => {
     expect(files.length, "the scan found the sources").toBeGreaterThan(300);
     const spelled: string[] = [];
     for (const file of files) {
-      const code = codeOnly(readFileSync(join(ROOT, file.split("/").join(sep)), "utf8"), file.endsWith(".rs"));
-      for (const [line, host] of addressesIn(code)) {
-        if (!allowedBecause(file, host)) spelled.push(`${file}:${line}  ${host}`);
+      for (const [line, host] of spelledIn(file, readFileSync(join(ROOT, file.split("/").join(sep)), "utf8"))) {
+        spelled.push(`${file}:${line}  ${host}`);
       }
     }
     expect(
@@ -355,8 +359,15 @@ describe("no address of ours is written into the code", () => {
       "}",
       'const D: &str = r#"{ "url": "https://raw.net/x" }"#;', // line 9: found, after the test module
     ].join("\n");
-    const hosts = addressesIn(codeOnly(rust, true));
-    expect(hosts).toEqual([
+    // What the scan SEES: loopback included (it only reads), but not the comment, the
+    // test module or the bare scheme.
+    expect(addressesIn(codeOnly(rust, true))).toEqual([
+      [1, "api.cloud.real.net"],
+      [3, "127.0.0.1"],
+      [9, "raw.net"],
+    ]);
+    // What it REPORTS: only the two written ones, loopback being allowed.
+    expect(spelledIn("src-tauri/src/x.rs", rust)).toEqual([
       [1, "api.cloud.real.net"],
       [9, "raw.net"],
     ]);
