@@ -1,4 +1,5 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { watchman } from "../../../src-tauri/memory-engine.json";
 import { useEffect, useSyncExternalStore } from "react";
 import {
   githubWatchmanStarStatus,
@@ -6,7 +7,7 @@ import {
 } from "../../features/inbox/model/githubTasks";
 import { Loader, Star, X } from "../../shared/ui/icons";
 
-const WATCHMAN_GITHUB_URL = "https://github.com/incordai/Watchman";
+const WATCHMAN_GITHUB_URL = watchman.links.repo;
 const DISMISSED_STORAGE_KEY = "watchman.githubStarPrompt.dismissed.v1";
 
 type PromptSnapshot = "loading" | "visible" | "starring" | "hidden";

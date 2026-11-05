@@ -4,6 +4,8 @@
  * About, on the desktop and the phone). README.md carries the same links as
  * badges, since a README cannot import this.
  */
+import { watchman } from "../../../src-tauri/memory-engine.json";
+
 export type SocialLinkId = "github" | "x" | "linkedin" | "youtube";
 
 export type SocialLink = {
@@ -14,8 +16,8 @@ export type SocialLink = {
 };
 
 export const SOCIAL_LINKS: readonly SocialLink[] = [
-  { id: "github", label: "Incord on GitHub", url: "https://github.com/incordai" },
-  { id: "x", label: "Incord on X", url: "https://x.com/incordai" },
-  { id: "linkedin", label: "Incord on LinkedIn", url: "https://www.linkedin.com/company/incordai" },
-  { id: "youtube", label: "Incord on YouTube", url: "https://www.youtube.com/@incordai" },
+  { id: "github", label: "Incord on GitHub", url: watchman.links.github },
+  { id: "x", label: "Incord on X", url: watchman.links.x },
+  { id: "linkedin", label: "Incord on LinkedIn", url: watchman.links.linkedin },
+  { id: "youtube", label: "Incord on YouTube", url: watchman.links.youtube },
 ];

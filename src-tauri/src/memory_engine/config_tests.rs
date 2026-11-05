@@ -138,6 +138,37 @@ fn the_shipped_tools_are_https_addresses_with_the_files_the_engine_needs() {
     }
 }
 
+/// EVERY AGENT THE ENGINE SETS UP IS LISTED WITH WHAT IT TAKES (the owner,
+/// 2026-11-05: "all agents available should be set up automatically"): each has an
+/// id, a label and a folder under the home, every path stays inside that folder, and
+/// the MCP shape is one the engine writes (`providers/settings_agents.rs`).
+#[test]
+fn every_listed_agent_names_a_folder_and_only_paths_inside_it() {
+    let cfg = EngineConfig::load(None, &machine()).unwrap();
+    let agents = cfg.setup_sources["agents"].as_array().unwrap();
+    let ids: Vec<&str> = agents.iter().map(|a| a["id"].as_str().unwrap()).collect();
+    for id in ["fx", "grok", "hermes", "incode", "omp", "pi"] {
+        assert!(ids.contains(&id), "{id} is listed: {ids:?}");
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for a in agents {
+        let id = a["id"].as_str().unwrap();
+        assert!(seen.insert(id), "{id} listed twice");
+        assert!(a["label"].as_str().is_some_and(|l| !l.is_empty()), "{id} has a label");
+        let home = a["home"].as_str().unwrap();
+        assert!(!home.is_empty() && !home.starts_with('/') && !home.contains("..") && !home.contains(':'), "{id} home {home}");
+        let mut inside = vec![a["instructions"].as_str(), a["skills"].as_str(), a["mcp"]["file"].as_str()];
+        inside.retain(|p| p.is_some());
+        for p in inside.into_iter().flatten() {
+            assert!(!p.is_empty() && !p.starts_with('/') && !p.contains("..") && !p.contains(':'), "{id} path {p}");
+        }
+        if let Some(shape) = a["mcp"]["shape"].as_str() {
+            assert!(["mcp_servers_url", "mcp_servers_typed_http"].contains(&shape), "{id} shape {shape}");
+        }
+        assert!(a["note"].as_str().is_some_and(|n| !n.is_empty()), "{id} says what was verified and what was not");
+    }
+}
+
 /// WHERE TO GET EACH AGENT CLI IS IN THE FILE (the owner, 2026-11-05): the
 /// "not found" sentence is built from the entry, so each says its own name, where
 /// to get it and how to sign in, and an agent the file does not list is named by id.

@@ -91,6 +91,7 @@ struct Raw {
     setup_file: String,
     model_base_url: String,
     hosts: Value,
+    agents: Value,
     tools: Value,
     watchman: Value,
     models: Vec<Model>,
@@ -286,6 +287,7 @@ fn resolve(raw: Raw, machine: &Machine) -> EngineConfig {
         setup_file: path(&raw.setup_file),
         setup_sources: serde_json::json!({
             "hosts": raw.hosts,
+            "agents": raw.agents,
             "tools": raw.tools,
             "model_base_url": raw.model_base_url,
             "model_packs": raw.model_packs,

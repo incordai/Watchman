@@ -1,0 +1,371 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+
+/*
+ * NO ADDRESS OF OURS IS WRITTEN INTO THE CODE (the owner, 2026-11-05: "stop
+ * hardcoding anything, all should be in settings").
+ *
+ * Every address Incord ships (its cloud, site and pairing page, where models and
+ * tools are downloaded, the TrendKia source, Inbrowse, install links, its own
+ * social pages) is in `src-tauri/memory-engine.json`. This reads every non-test
+ * source file of the window (`src`) and the app (`src-tauri/src`) and fails when
+ * one spells an http(s) address anywhere else, so the next fix cannot put one back.
+ *
+ * What it does not count, the whole list of exceptions and why:
+ *   - this machine (`127.*`, `localhost`, `[::1]`, `0.0.0.0`) and addresses built
+ *     at run time (`https://${host}`, `http://{base}`);
+ *   - reserved example names (`*.example`, `*.test`, `*.invalid`, `example.com`);
+ *   - XML names that are written into a file and never fetched (GLOBAL_HOSTS);
+ *   - the third-party services the owner connects to or the app reads, by FILE
+ *     (THIRD_PARTY): a file may spell only the hosts listed for it, so a new host
+ *     in one of them, or any address in another file, fails here;
+ *   - comments, `#[cfg(test)]` items and test files.
+ */
+
+/** Spelled anywhere: not services we reach. */
+const GLOBAL_HOSTS: Record<string, string> = {
+  "www.w3.org": "an XML/SVG namespace, written into a document and never fetched",
+  "schemas.microsoft.com": "the Windows Task Scheduler XML namespace in the task file",
+  "www.apple.com": "the property-list DOCTYPE in a launch agent file",
+};
+
+interface Group {
+  why: string;
+  files: string[];
+  hosts: string[];
+}
+
+/** Third-party services, by the files that talk to them. `*.x` is any subdomain of x. */
+const THIRD_PARTY: Group[] = [
+  {
+    why: "the code hosts and trackers the owner connects (GitHub, GitLab, Azure DevOps, Linear, Jira): their APIs and the pages and images they serve",
+    files: [
+      "src-tauri/src/fs.rs",
+      "src-tauri/src/social_calls.rs",
+      "src-tauri/src/gitlab.rs",
+      "src-tauri/src/azure_devops.rs",
+      "src-tauri/src/linear.rs",
+      "src-tauri/src/runtime/web.rs",
+      "src/features/inbox/model/githubTasks.ts",
+      "src/features/inbox/model/inboxMedia.ts",
+      "src/features/inbox/model/ciRepair.ts",
+      "src/features/inbox/model/githubPrChecks.ts",
+      "src/features/inbox/ui/CheckEvidence.tsx",
+      "src/features/sessions/data/sessionStore.ts",
+      "src/features/sessions/model/sessionWorkItem.ts",
+      "src/features/sessions/ui/LinkSessionWorkItemDialog.tsx",
+      "src/features/settings/ui/InboxSettings.tsx",
+      "src/features/settings/ui/JiraSettings.tsx",
+    ],
+    hosts: [
+      "api.github.com",
+      "github.com",
+      "www.github.com",
+      "cli.github.com",
+      "*.githubusercontent.com",
+      "gitlab.com",
+      "dev.azure.com",
+      "api.linear.app",
+      "uploads.linear.app",
+      "id.atlassian.com",
+      "lh3.googleusercontent.com",
+      "www.reddit.com",
+    ],
+  },
+  {
+    why: "the AI vendors' own usage and identity endpoints, read for the owner's account",
+    files: ["src-tauri/src/rate_limits.rs", "src-tauri/src/pi_usage.rs", "src-tauri/src/account_identity.rs"],
+    hosts: ["api.anthropic.com", "chatgpt.com", "opencode.ai", "api.openai.com"],
+  },
+  {
+    why: "the web search and page-reading providers the owner chooses between, and their sign-up pages",
+    files: ["src-tauri/src/web_search_api.rs", "src-tauri/src/web_reader.rs", "src/features/chat/model/research/webProviders.ts"],
+    hosts: [
+      "api.exa.ai",
+      "docs.exa.ai",
+      "api.perplexity.ai",
+      "docs.perplexity.ai",
+      "api.search.brave.com",
+      "api-dashboard.search.brave.com",
+      "api.tavily.com",
+      "docs.tavily.com",
+      "customsearch.googleapis.com",
+      "developers.google.com",
+      "s.jina.ai",
+      "jina.ai",
+      "serpapi.com",
+      "html.duckduckgo.com",
+      "www.bing.com",
+    ],
+  },
+  {
+    why: "the social sites' own sign-in pages, opened in the app's browser so the owner can sign in",
+    files: ["src-tauri/src/social_login.rs"],
+    hosts: [
+      "accounts.google.com",
+      "www.facebook.com",
+      "www.instagram.com",
+      "www.linkedin.com",
+      "www.reddit.com",
+      "www.tiktok.com",
+      "www.youtube.com",
+      "x.com",
+    ],
+  },
+  {
+    why: "the shape of an address in a usage message (`http://HOST:PORT`), not an address",
+    files: ["src-tauri/src/runtime/serve.rs"],
+    hosts: ["host"],
+  },
+  {
+    why: "the public sources a chat reads when it researches (GitHub, Hacker News, Polymarket, Reddit, YouTube)",
+    files: ["src/features/chat/model/research/sources/"],
+    hosts: [
+      "api.github.com",
+      "github.com",
+      "hn.algolia.com",
+      "news.ycombinator.com",
+      "gamma-api.polymarket.com",
+      "polymarket.com",
+      "www.reddit.com",
+      "www.youtube.com",
+    ],
+  },
+  {
+    why: "a sample link in the chat prompt's instructions, showing the model how to write a link; the app never opens it",
+    files: ["src/features/chat/model/chatPrompt.ts"],
+    hosts: ["www.imdb.com"],
+  },
+];
+
+const isReserved = (host: string): boolean =>
+  /(^|\.)(example|test|invalid|localhost)$/.test(host) || /(^|\.)example\.(com|org|net)$/.test(host);
+
+const isLocal = (host: string): boolean =>
+  host.startsWith("127.") || host === "localhost" || host.startsWith("[::1]") || host === "0.0.0.0";
+
+const hostMatches = (pattern: string, host: string): boolean =>
+  pattern.startsWith("*.") ? host.endsWith(pattern.slice(1)) : pattern === host;
+
+/** The end of a comment starting at `i`, or -1. */
+function commentEnd(b: string, i: number): number {
+  if (b.startsWith("//", i)) {
+    const nl = b.indexOf("\n", i);
+    return nl < 0 ? b.length : nl;
+  }
+  if (b.startsWith("/*", i)) {
+    let depth = 1;
+    let j = i + 2;
+    while (j < b.length && depth > 0) {
+      if (b.startsWith("/*", j)) {
+        depth += 1;
+        j += 2;
+      } else if (b.startsWith("*/", j)) {
+        depth -= 1;
+        j += 2;
+      } else j += 1;
+    }
+    return j;
+  }
+  return -1;
+}
+
+/** The end of a string or character literal starting at `i`, or -1. `rust` also reads raw strings and tells a lifetime from a character. */
+function literalEnd(b: string, i: number, rust: boolean): number {
+  const c = b[i]!;
+  if (rust) {
+    const prevWord = i > 0 && /[A-Za-z0-9_]/.test(b[i - 1]!);
+    const rawAt = c === "r" && !prevWord ? i + 1 : c === "b" && !prevWord && b[i + 1] === "r" ? i + 2 : -1;
+    if (rawAt >= 0) {
+      let j = rawAt;
+      let hashes = 0;
+      while (b[j] === "#") {
+        hashes += 1;
+        j += 1;
+      }
+      if (b[j] === '"') {
+        const close = `"${"#".repeat(hashes)}`;
+        const end = b.indexOf(close, j + 1);
+        return end < 0 ? b.length : end + close.length;
+      }
+    }
+    if (c === "'") {
+      if (b[i + 1] === "\\") {
+        const end = b.indexOf("'", i + 3);
+        return end < 0 ? b.length : end + 1;
+      }
+      return b[i + 2] === "'" ? i + 3 : -1;
+    }
+  }
+  if (c === '"' || (!rust && (c === "'" || c === "`"))) {
+    let j = i + 1;
+    while (j < b.length) {
+      if (b[j] === "\\") j += 2;
+      else if (b[j] === c) return j + 1;
+      else if (b[j] === "\n" && c !== "`" && !rust) return -1;
+      else j += 1;
+    }
+    return rust || c === "`" ? b.length : -1;
+  }
+  return -1;
+}
+
+/** The end of the item a Rust `#[cfg(test)]` stands before. */
+function skipItem(b: string, start: number): number {
+  let braces = 0;
+  let nest = 0;
+  let entered = false;
+  let i = start;
+  while (i < b.length) {
+    const skip = commentEnd(b, i);
+    const lit = skip < 0 ? literalEnd(b, i, true) : -1;
+    if (skip >= 0 || lit >= 0) {
+      i = Math.max(skip, lit);
+      continue;
+    }
+    const c = b[i]!;
+    if (c === "(" || c === "[") nest += 1;
+    else if (c === ")" || c === "]") nest = Math.max(0, nest - 1);
+    else if (c === "{") {
+      braces += 1;
+      entered = true;
+    } else if (c === "}") {
+      braces = Math.max(0, braces - 1);
+      if (entered && braces === 0) return i + 1;
+    } else if (c === ";" && !entered && nest === 0) return i + 1;
+    i += 1;
+  }
+  return i;
+}
+
+/** The source as code only: comments (and, in Rust, `#[cfg(test)]` items) blanked, strings kept, newlines kept. */
+export function codeOnly(src: string, rust: boolean): string {
+  let out = "";
+  let i = 0;
+  const newlines = (from: number, to: number) => src.slice(from, to).replace(/[^\n]/g, "");
+  while (i < src.length) {
+    const comment = commentEnd(src, i);
+    if (comment >= 0) {
+      out += newlines(i, comment);
+      i = comment;
+    } else if (rust && src.startsWith("#[cfg(test)]", i)) {
+      const end = skipItem(src, i + "#[cfg(test)]".length);
+      out += newlines(i, end);
+      i = end;
+    } else {
+      const lit = literalEnd(src, i, rust);
+      if (lit >= 0) {
+        out += src.slice(i, lit);
+        i = lit;
+      } else {
+        out += src[i];
+        i += 1;
+      }
+    }
+  }
+  return out;
+}
+
+/** Every `[line, host]` of an http(s) address in `code`. */
+export function addressesIn(code: string): Array<[number, string]> {
+  const found: Array<[number, string]> = [];
+  code.split("\n").forEach((line, n) => {
+    for (const m of line.matchAll(/https?:\/\/([A-Za-z0-9\-._[\]{}$:]*)/g)) {
+      const raw = m[1]!;
+      if (!raw || raw.startsWith("{") || raw.startsWith("$")) continue;
+      const host = (raw.startsWith("[") ? raw : raw.split(":")[0]!).toLowerCase();
+      if (host) found.push([n + 1, host]);
+    }
+  });
+  return found;
+}
+
+/** Why `host` may be spelled in `file`, or null when it may not. */
+export function allowedBecause(file: string, host: string): string | null {
+  if (isLocal(host)) return "this machine";
+  if (isReserved(host)) return "a reserved example name";
+  if (GLOBAL_HOSTS[host]) return GLOBAL_HOSTS[host]!;
+  for (const g of THIRD_PARTY) {
+    if (g.files.some((f) => file === f || (f.endsWith("/") && file.startsWith(f))) && g.hosts.some((h) => hostMatches(h, host))) {
+      return g.why;
+    }
+  }
+  return null;
+}
+
+const ROOT = fileURLToPath(new URL("../..", import.meta.url));
+
+function isTestFile(path: string): boolean {
+  const parts = path.split("/");
+  const name = parts[parts.length - 1]!;
+  return (
+    /\.(test|spec)\.tsx?$/.test(name) ||
+    name.endsWith(".d.ts") ||
+    name.endsWith("_tests.rs") ||
+    name === "tests.rs" ||
+    parts.some((p) => ["__tests__", "tests", "node_modules", ".backups", "target"].includes(p))
+  );
+}
+
+function sources(dir: string, into: string[] = []): string[] {
+  for (const entry of readdirSync(join(ROOT, dir), { withFileTypes: true })) {
+    const rel = `${dir}/${entry.name}`;
+    if (entry.isDirectory()) sources(rel, into);
+    else if (/\.(tsx?|rs)$/.test(entry.name) && !isTestFile(rel)) into.push(rel);
+  }
+  return into;
+}
+
+describe("no address of ours is written into the code", () => {
+  it("every non-test source spells only what the exceptions list allows", () => {
+    const files = [...sources("src"), ...sources("src-tauri/src")];
+    expect(files.length, "the scan found the sources").toBeGreaterThan(300);
+    const spelled: string[] = [];
+    for (const file of files) {
+      const code = codeOnly(readFileSync(join(ROOT, file.split("/").join(sep)), "utf8"), file.endsWith(".rs"));
+      for (const [line, host] of addressesIn(code)) {
+        if (!allowedBecause(file, host)) spelled.push(`${file}:${line}  ${host}`);
+      }
+    }
+    expect(
+      spelled,
+      "an address is written into the code: put it in src-tauri/memory-engine.json and read it from there, or, if it is a third-party service the app talks to, add it to THIRD_PARTY with its reason",
+    ).toEqual([]);
+  });
+
+  it("reads the settings file's addresses from the file and nowhere else", () => {
+    // The addresses that moved are still in the one file, so the scan has something to protect.
+    const settings = readFileSync(join(ROOT, "src-tauri", "memory-engine.json"), "utf8");
+    for (const host of ["api.incord.ai", "watchman.incord.ai", "mcp.trendkia.com", "api.github.com/repos/incordai/Inbrowse"]) {
+      expect(settings, host).toContain(host);
+    }
+  });
+
+  it("finds a planted address and ignores comments, tests and what is not a service", () => {
+    const rust = [
+      'const A: &str = "https://api.cloud.real.net/v1";', // line 1: found
+      '// const B: &str = "https://commented.net";',
+      'fn me() -> &\'static str { "http://127.0.0.1:9180/v1" }',
+      'fn only_a_scheme(u: &str) -> bool { u.starts_with("https://") }',
+      "#[cfg(test)]",
+      "mod tests {",
+      '    fn braces() -> (char, &\'static str) { (\'{\', "}{ https://still-a-test.net") }',
+      "}",
+      'const D: &str = r#"{ "url": "https://raw.net/x" }"#;', // line 9: found, after the test module
+    ].join("\n");
+    const hosts = addressesIn(codeOnly(rust, true));
+    expect(hosts).toEqual([
+      [1, "api.cloud.real.net"],
+      [9, "raw.net"],
+    ]);
+    const ts = ['const a = "https://real.net/x"; // https://in-a-comment.net', "const b = `https://${host}/v1`;", "/* https://block.net */"].join("\n");
+    expect(addressesIn(codeOnly(ts, false))).toEqual([[1, "real.net"]]);
+    // The exceptions are by file and by host: the same host elsewhere is refused.
+    expect(allowedBecause("src-tauri/src/linear.rs", "api.linear.app")).not.toBeNull();
+    expect(allowedBecause("src-tauri/src/other.rs", "api.linear.app")).toBeNull();
+    expect(allowedBecause("src-tauri/src/linear.rs", "api.incord.ai")).toBeNull();
+    expect(allowedBecause("src/features/inbox/model/inboxMedia.ts", "raw.githubusercontent.com")).not.toBeNull();
+  });
+});
