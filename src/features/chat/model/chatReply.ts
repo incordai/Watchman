@@ -244,7 +244,7 @@ export async function produceReply(req: ReplyRequest, hooks: ReplyHooks, turn: R
     memory,
     topic: req.topic,
     // As the engine's own hooks put it for its agents.
-    who: profileBlock(profile),
+    who: profileBlock(profile, req.history.some((m) => m.role === "assistant" && m.text.trim() !== "")),
     instructions: scope.instructions,
     agentTools: tools.agentTools,
     // Only when this reply really has the news source's tools (chatTools.ts chatNewsTools).

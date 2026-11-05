@@ -260,19 +260,29 @@ export async function refreshInterestNews(interests: readonly string[], now = Da
   const failures: string[] = [];
   for (const source of sources) {
     try {
-      // News is never skipped for want of interests (the owner, 2026-11-05):
-      // with none, the source's general top news; with some, theirs.
-      if (!topics.length) {
-        const general = await invoke<NewsItem[]>("mcp_source_latest", { url: source.url, topic: undefined, limit: GENERAL_HEADLINES });
-        appLog("news.source", `${source.label}: ${general.length} general headlines`);
-        items.push(...general);
-        continue;
+      // News is never skipped for want of interests, and interests only rank it
+      // (the owner, 2026-11-05): the source's general top news is always
+      // fetched, and the articles on the interests, when there are any, go first.
+      let found: NewsItem[] = [];
+      let categories: string[] = [];
+      if (topics.length) {
+        const offered = await invoke<string[]>("mcp_source_categories", { url: source.url }).catch(() => []);
+        categories = await interestCategories(topics, offered);
+        found = await invoke<NewsItem[]>("mcp_source_news", { url: source.url, topics, categories });
       }
-      const offered = await invoke<string[]>("mcp_source_categories", { url: source.url }).catch(() => []);
-      const categories = await interestCategories(topics, offered);
-      const found = await invoke<NewsItem[]>("mcp_source_news", { url: source.url, topics, categories });
-      appLog("news.source", `${source.label}: ${found.length} headlines (categories: ${categories.join(", ") || "none"})`);
-      items.push(...found);
+      // With interests the general news only fills in behind theirs, so its failure alone is not one.
+      const general = await invoke<NewsItem[]>("mcp_source_latest", { url: source.url, topic: undefined, limit: GENERAL_HEADLINES }).catch(
+        (reason: unknown) => {
+          if (!topics.length) throw reason;
+          return [] as NewsItem[];
+        },
+      );
+      const taken = new Set(found.map((item) => item.url));
+      appLog(
+        "news.source",
+        `${source.label}: ${found.length} on the interests (categories: ${categories.join(", ") || "none"}), ${general.length} general headlines`,
+      );
+      items.push(...found, ...general.filter((item) => !taken.has(item.url)));
     } catch (reason) {
       appLog("news.failed", `${source.label}: ${String(reason)}`);
       failures.push(`${source.label}: ${String(reason)}`);

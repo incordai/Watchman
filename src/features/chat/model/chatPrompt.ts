@@ -309,8 +309,10 @@ function systemTurn(context: LocalContext, wished: boolean, trim: SystemTrim): P
   const name = trim.profile ? (context.owner?.name.trim() ?? "") : "";
   const lines = [LOCAL_IDENTITY, `Today is ${dateWords(now)}.`];
   // The greeting and the model's name are for a chat's first reply only: given
-  // on every reply, a small model opened each one with both.
-  if (context.chatStarted) {
+  // on every reply, a small model opened each one with both. It is the last
+  // thing given up with the name (`trim.profile`), so the shortest system turn,
+  // which must fit the engine's limit, stays as short as before.
+  if (context.chatStarted && trim.profile) {
     lines.push("This chat is already going: do not greet the user or say your name again, and answer only their last message, never repeating an earlier answer.");
   }
   if (name) {
