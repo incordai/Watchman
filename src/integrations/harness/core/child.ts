@@ -285,6 +285,8 @@ export async function spawnChild(
   cwd: string,
   account?: { provider: "claude" | "codex"; id: string },
   binaryProvider?: SpawnBinaryProvider,
+  /** Subagents off for an agent with no switch of its own (agy; `subagentPrefs.ts`). */
+  options?: { subagentsOff?: boolean },
 ): Promise<void> {
   livePid.delete(sessionId);
   pendingExit.delete(sessionId);
@@ -298,6 +300,7 @@ export async function spawnChild(
     account,
     binaryProvider,
     binaryPath,
+    ...(options?.subagentsOff ? { subagentsOff: true } : {}),
   });
   if (typeof pid !== "number" || pid <= 0) return;
   livePid.set(sessionId, pid);

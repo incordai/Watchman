@@ -206,6 +206,8 @@ export const ROUTES: Record<string, Route> = {
       args: args.args,
       cwd: args.cwd,
       account: args.account ?? null,
+      // Subagents off for agy (`subagentPrefs.ts`); sent only when set.
+      ...(args.subagentsOff === true ? { subagentsOff: true } : {}),
     }),
   },
   harness_write: { method: "agents.write", params: pick("sessionId", "line") },

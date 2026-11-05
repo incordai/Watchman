@@ -5,11 +5,19 @@ import {
   subscribeHarnessAvailability,
 } from "../../../integrations/harness/core/availability";
 import { refreshHarnessCatalogs } from "../../../integrations/harness/core/registry";
-import { getModelSnapshot, modelsFor, subscribeModels } from "../../sessions/model/models";
+import {
+  defaultModelId,
+  getModelSnapshot,
+  modelEffortSetting,
+  modelsFor,
+  subscribeModels,
+  type AgentModel,
+} from "../../sessions/model/models";
 import { HARNESS_TITLE } from "../../sessions/model/session";
 import {
   saveSubagentPref,
   SUBAGENT_PROVIDERS,
+  subagentModelChoice,
   useSubagentPref,
   type SubagentProvider,
 } from "../../providers/model/subagentPrefs";
@@ -22,28 +30,68 @@ function cliModelId(model: { id: string; nativeId?: string }): string {
   return model.nativeId ?? model.id;
 }
 
+/**
+ * The effort levels the subagents' model offers (`modelEffortSetting`): the
+ * chosen model's, or the provider default model's when none is chosen. A
+ * saved level the model does not offer still shows as chosen.
+ */
+export function subagentEffortOptions(
+  models: AgentModel[],
+  chosenModel: string,
+  defaultId: string,
+  savedEffort: string,
+): { value: string; label: string }[] {
+  const model =
+    models.find((m) => cliModelId(m) === chosenModel) ??
+    models.find((m) => m.id === defaultId || cliModelId(m) === defaultId) ??
+    models[0];
+  const offered = (model ? modelEffortSetting(model)?.options : undefined) ?? [];
+  return [
+    { value: DEFAULT, label: "Model default" },
+    ...offered.map((choice) => ({ value: choice.value, label: choice.label })),
+    ...(savedEffort && !offered.some((choice) => choice.value === savedEffort)
+      ? [{ value: savedEffort, label: savedEffort }]
+      : []),
+  ];
+}
+
+function describe(provider: SubagentProvider, title: string, enabled: boolean, pref: { model: string; effort: string }): string {
+  if (!isHarnessAvailable(provider)) return `${title} is not installed; this applies once it is.`;
+  const after = "Applies to sessions started after a change.";
+  if (!enabled) return `${title} does every task itself, with no subagents. ${after}`;
+  if (!subagentModelChoice(provider)) {
+    return `${title} may hand parts of a task to subagents. They use the session's own model and effort: ${title} has no separate setting for them. ${after}`;
+  }
+  const model = pref.model ? "the model chosen here" : "its own default model";
+  const effort = pref.effort ? `at ${pref.effort} effort` : "at the model's default effort";
+  return `${title} may hand parts of a task to subagents, on ${model} ${effort}. ${after}`;
+}
+
 function ProviderSubagents({ provider }: { provider: SubagentProvider }) {
   const pref = useSubagentPref(provider);
   const models = modelsFor(provider);
   const title = HARNESS_TITLE[provider];
+  const choose = subagentModelChoice(provider);
   return (
     <Row
       id={`subagents-${provider}`}
       label={`${title} subagents`}
-      description={
-        !isHarnessAvailable(provider)
-          ? `${title} is not installed; this applies once it is.`
-          : pref.enabled
-            ? `${title} may hand parts of a task to subagents, on ${pref.model ? "the model chosen here" : "its own default model"}. Applies to sessions started after a change.`
-            : `${title} does every task itself, with no subagents. Applies to sessions started after a change.`
-      }
+      description={describe(provider, title, pref.enabled, pref)}
     >
       <Toggle
         label={`${title} subagents`}
         on={pref.enabled}
         onChange={(enabled) => saveSubagentPref(provider, { ...pref, enabled })}
       />
-      {pref.enabled ? (
+      {pref.enabled && choose ? (
+        <Select
+          label={`Effort for ${title} subagents`}
+          value={pref.effort || DEFAULT}
+          onChange={(value) => saveSubagentPref(provider, { ...pref, effort: value === DEFAULT ? "" : value })}
+          options={subagentEffortOptions(models, pref.model, defaultModelId(provider), pref.effort)}
+        />
+      ) : null}
+      {pref.enabled && choose ? (
         <Select
           label={`Model for ${title} subagents`}
           value={pref.model || DEFAULT}
@@ -67,10 +115,11 @@ function ProviderSubagents({ provider }: { provider: SubagentProvider }) {
 
 /**
  * Settings › Providers › Subagents (the owner, 2026-11-03): for each agent
- * that has subagents, whether it may use them and on which model
- * (`providers/model/subagentPrefs.ts`, read when a session starts by
- * `claude.ts` and `codex.ts`). Antigravity has no such control in its CLI, so
- * it is named as having none. Only installed agents are listed.
+ * that has subagents, whether it may use them, on which model and at which
+ * effort (`providers/model/subagentPrefs.ts`, read when a session starts by
+ * `claude.ts`, `codex.ts`, `antigravity.ts` and `antigravityCli.ts`).
+ * Antigravity's subagents can be turned off but run on the session's model
+ * and effort: agy has no separate setting for them.
  */
 export function SubagentSettings() {
   useSyncExternalStore(subscribeModels, getModelSnapshot, getModelSnapshot);
@@ -87,15 +136,6 @@ export function SubagentSettings() {
       {SUBAGENT_PROVIDERS.map((provider) => (
         <ProviderSubagents key={provider} provider={provider} />
       ))}
-      {isHarnessAvailable("antigravity") ? (
-        <Row
-          id="subagents-antigravity"
-          label={HARNESS_TITLE.antigravity}
-          description="Antigravity's CLI has no subagent setting, so there is nothing to turn on or off here."
-        >
-          {null}
-        </Row>
-      ) : null}
     </Group>
   );
 }

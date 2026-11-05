@@ -735,13 +735,19 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     id: "subagents-claude",
     section: "providers",
     label: "Claude subagents",
-    keywords: "subagent sub agent agent tool task helper model haiku sonnet opus off on",
+    keywords: "subagent sub agent agent tool task helper model haiku sonnet opus effort low medium high off on",
   },
   {
     id: "subagents-codex",
     section: "providers",
     label: "Codex subagents",
-    keywords: "subagent sub agent multi_agent spawn helper model off on",
+    keywords: "subagent sub agent multi_agent spawn helper model effort reasoning low medium high off on",
+  },
+  {
+    id: "subagents-antigravity",
+    section: "providers",
+    label: "agy subagents",
+    keywords: "subagent sub agent antigravity agy gemini invoke helper off on",
   },
   {
     id: "provider-accounts",

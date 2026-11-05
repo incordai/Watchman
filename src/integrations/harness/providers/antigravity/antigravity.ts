@@ -1,4 +1,16 @@
 import { nativeModelId } from "../../../../features/sessions/model/models";
+import { agySpawnOptions, loadSubagentPref } from "../../../../features/providers/model/subagentPrefs";
+
+/**
+ * What agy's spawn gets after its usual arguments: Settings › Providers ›
+ * Subagents off rides on the process as `INCORD_SUBAGENTS=off`
+ * (`subagentPrefs.ts` agySpawnOptions, `harness.rs` harness_spawn); nothing
+ * while they are on. Read at each session start, so a change applies to the
+ * next one. Used by [`startLive`] and `antigravityCli.ts`.
+ */
+export function antigravitySpawnTail(): [] | [{ subagentsOff: true }] {
+  return agySpawnOptions(loadSubagentPref("antigravity"));
+}
 import { AcpSubagents } from "../../core/acpSubagents";
 import type { RuntimeMode } from "../../../../features/sessions/model/session";
 import { AcpClient, type AcpHandlers } from "../../core/acp";
@@ -469,6 +481,7 @@ async function startLive(input: SendTurnInput, life: number): Promise<Live> {
       antigravitySpawnCwd(path, input.cwd),
       undefined,
       "antigravity",
+      ...antigravitySpawnTail(),
     );
     if (retired()) throw new Error("Antigravity session stopped during startup");
     try {
