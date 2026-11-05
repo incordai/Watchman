@@ -95,6 +95,54 @@
   "retired_mcp_sources": [
     { "name": "trendkia", "old": "https://mcp.trendkia.com/mcp", "now": "https://mcp.trendkia.com" }
   ],
+  "agents": [
+    {
+      "id": "fx",
+      "label": "fx",
+      "home": ".fx",
+      "mcp": { "file": "mcp.json", "shape": "mcp_servers_typed_http" },
+      "instructions": "AGENTS.md",
+      "skills": "skills",
+      "note": "From fx's own docs: MCP servers in ~/.fx/mcp.json under mcpServers (type http, url); your own instructions in ~/.fx/AGENTS.md; skills in ~/.fx/skills. fx documents no hooks, so none are written."
+    },
+    {
+      "id": "grok",
+      "label": "Grok Build",
+      "home": ".grok",
+      "home_env": "GROK_HOME",
+      "instructions": "AGENTS.md",
+      "skills": "skills",
+      "note": "From Grok Build's own docs: global rules are the AGENTS.md in ~/.grok (or GROK_HOME); skills in ~/.grok/skills. It reads MCP servers from ~/.claude.json and .cursor/mcp.json and hooks from Claude Code's settings, which Incord already writes, so nothing is written to its config.toml or hooks folder: it would run them twice."
+    },
+    {
+      "id": "pi",
+      "label": "Pi",
+      "home": ".pi/agent",
+      "mcp": { "file": "mcp.json", "shape": "mcp_servers_url" },
+      "instructions": "AGENTS.md",
+      "note": "From Pi's own docs: MCP servers in <agent dir>/mcp.json under mcpServers (url), user instructions in <agent dir>/AGENTS.md. Its docs name ~/.agents/skills for skills but not a folder of its own, and its hooks are TypeScript extensions, so no skills folder and no hooks are written."
+    },
+    {
+      "id": "omp",
+      "label": "omp",
+      "home": ".omp/agent",
+      "mcp": { "file": "mcp.json", "shape": "mcp_servers_typed_http" },
+      "instructions": "AGENTS.md",
+      "note": "From omp's own docs: MCP servers in ~/.omp/agent/mcp.json under mcpServers (type http, url), user instructions in ~/.omp/agent/AGENTS.md. Its hooks are TypeScript extensions and its skills folder is not stated, so neither is written."
+    },
+    {
+      "id": "hermes",
+      "label": "Hermes Agent",
+      "home": ".hermes",
+      "note": "Not wired. From Hermes's own docs: MCP servers go in ~/.hermes/config.yaml under mcp_servers (url), which needs a YAML writer that keeps the owner's comments; project instructions are read from the folder you work in, and the only global file is SOUL.md, which is its personality; hooks are a hooks block in that same YAML."
+    },
+    {
+      "id": "incode",
+      "label": "Incord Code",
+      "home": ".incode",
+      "note": "Not wired, and needs none: incode fires Incord's memory lifecycle itself on every route and reads CLAUDE.md and AGENTS.md itself (the engine's Antigravity hooks stand down when incode says it delivers them)."
+    }
+  ],
   "tools": {
     "geolite": { "url": "https://github.com/P3TERX/GeoLite.mmdb/raw/download/GeoLite2-City.mmdb" },
     "inbrowse": {
