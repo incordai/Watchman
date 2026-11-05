@@ -8,7 +8,7 @@
 //! the bar its status (`minibar:status`) when the bar asks (`minibar:hello`).
 
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tauri::{
     AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
@@ -31,6 +31,27 @@ static HIDDEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// The workspace windows on their way to the bar (`minibar_show`): their focus events
 /// are the minimize animation settling, not the window coming back.
 static GOING: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// When a workspace window last came back from the bar (or was brought to the front).
+static LAST_BACK: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// How long after a window came back a new "minimized" is not believed: macOS goes on
+/// reporting a window as minimized while its restore animation runs, and the focus lost
+/// to the system at that moment sent the window straight back to the bar, again and
+/// again (the owner, 2026-11-05: "when I minimize it opens back again").
+const BOUNCE_MS: u128 = 2000;
+
+/// Whether `since_back` (time since a window came back, if one did) is too short to
+/// believe a minimize.
+fn bounced(since_back: Option<Duration>) -> bool {
+    since_back.is_some_and(|d| d.as_millis() < BOUNCE_MS)
+}
+
+fn note_back() {
+    if let Ok(mut last) = LAST_BACK.lock() {
+        *last = Some(Instant::now());
+    }
+}
 
 /// `step` up to `tries` times, `gap` apart, until it answers true; whether it did.
 fn until(tries: u32, gap: Duration, mut step: impl FnMut() -> bool) -> bool {
@@ -134,6 +155,12 @@ pub async fn minibar_show(
 ) -> Result<(), String> {
     if !crate::window::is_workspace_window(window.label()) {
         return Err("Only a workspace window minimizes to the bar.".into());
+    }
+    // A window that has only just come back is not minimized again: its restore animation
+    // still says so, and it would go straight back to the bar.
+    let since_back = LAST_BACK.lock().ok().and_then(|last| last.map(|at| at.elapsed()));
+    if bounced(since_back) {
+        return Ok(());
     }
     let monitor = window
         .current_monitor()
@@ -239,7 +266,8 @@ pub(crate) fn window_is_back(app: &AppHandle, label: &str) {
     if GOING.lock().map(|going| going.iter().any(|l| l == label)).unwrap_or(false) {
         return;
     }
-    let close =HIDDEN.lock().map(|mut hidden| bar_closes_when_back(&mut hidden, label)).unwrap_or(false);
+    note_back();
+    let close = HIDDEN.lock().map(|mut hidden| bar_closes_when_back(&mut hidden, label)).unwrap_or(false);
     if close {
         if let Some(bar) = app.get_webview_window(LABEL) {
             let _ = bar.destroy();
@@ -265,6 +293,7 @@ pub async fn minibar_restore(app: AppHandle) -> Result<(), String> {
 /// The work of [`minibar_restore`].
 pub(crate) fn restore_hidden(app: &AppHandle) {
     let app = app.clone();
+    note_back();
     let mut labels = HIDDEN
         .lock()
         .map(|mut h| std::mem::take(&mut *h))
@@ -361,6 +390,19 @@ mod tests {
 
         let mut stray: Vec<String> = Vec::new();
         assert!(bar_closes_when_back(&mut stray, "main"), "a bar with nothing hidden for it goes");
+    }
+
+    /// A window that has only just come back is not sent to the bar again: macOS still says
+    /// "minimized" while the restore animation runs, which bounced the window back to the
+    /// bar as it opened. After the quiet time a minimize is believed again.
+    /// FAILS if a minimize right after a restore is believed, or one long after is not.
+    #[test]
+    fn a_minimize_right_after_a_restore_is_not_believed() {
+        assert!(bounced(Some(Duration::from_millis(200))));
+        assert!(bounced(Some(Duration::from_millis(1999))));
+        assert!(!bounced(Some(Duration::from_millis(2000))));
+        assert!(!bounced(Some(Duration::from_secs(30))));
+        assert!(!bounced(None), "no restore yet: believed");
     }
 
     /// A window is waited on, then hidden until it stays hidden: `until` stops at the first
