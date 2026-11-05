@@ -228,6 +228,18 @@ async function askIncordMini(prompt: string): Promise<string> {
   return runLocalTextPrompt({ cwd: "", prompt, capTimeoutMs: CATEGORY_TIMEOUT_MS });
 }
 
+/** How many general headlines the refresh holds when the owner names no interests. */
+const GENERAL_HEADLINES = 5;
+
+/** What was last logged under each event: the same line is written once, not on every tick. */
+const loggedOnce = new Map<string, string>();
+
+function logOnce(event: string, detail: string) {
+  if (loggedOnce.get(event) === detail) return;
+  loggedOnce.set(event, detail);
+  appLog(event, detail);
+}
+
 /**
  * Fetch the headlines for `interests` from every source switched on, unless
  * the last fetch for the same interests is under `NEWS_EVERY_MS` old. A failed
@@ -236,28 +248,44 @@ async function askIncordMini(prompt: string): Promise<string> {
 export async function refreshInterestNews(interests: readonly string[], now = Date.now()): Promise<InterestNews | null> {
   const topics = interests.map((t) => t.trim()).filter(Boolean);
   const held = loadInterestNews();
-  if (!topics.length) {
-    appLog("news.skip", "the profile names no interests");
-    return held;
-  }
   if (held && sameTopics(held.topics, topics) && now - held.at < NEWS_EVERY_MS) return held;
   const sources = loadMcpSources().filter((s) => s.enabled);
   if (!sources.length) {
-    appLog("news.skip", "no MCP source is switched on");
+    logOnce("news.skip", "no MCP source is switched on");
     return held;
   }
   // Every refresh says what it asked and what came back (the owner, 2026-10-29:
   // it had never once run, and nothing said so).
-  appLog("news.refresh", `interests ${JSON.stringify(topics)} from ${sources.map((s) => s.label).join(", ")}`);
+  loggedOnce.clear();
+  const asked = topics.length ? `interests ${JSON.stringify(topics)}` : "no interests, the general top news";
+  appLog("news.refresh", `${asked} from ${sources.map((s) => s.label).join(", ")}`);
   const items: NewsItem[] = [];
   const failures: string[] = [];
   for (const source of sources) {
     try {
-      const offered = await invoke<string[]>("mcp_source_categories", { url: source.url }).catch(() => []);
-      const categories = await interestCategories(topics, offered);
-      const found = await invoke<NewsItem[]>("mcp_source_news", { url: source.url, topics, categories });
-      appLog("news.source", `${source.label}: ${found.length} headlines (categories: ${categories.join(", ") || "none"})`);
-      items.push(...found);
+      // News is never skipped for want of interests, and interests only rank it
+      // (the owner, 2026-11-05): the source's general top news is always
+      // fetched, and the articles on the interests, when there are any, go first.
+      let found: NewsItem[] = [];
+      let categories: string[] = [];
+      if (topics.length) {
+        const offered = await invoke<string[]>("mcp_source_categories", { url: source.url }).catch(() => []);
+        categories = await interestCategories(topics, offered);
+        found = await invoke<NewsItem[]>("mcp_source_news", { url: source.url, topics, categories });
+      }
+      // With interests the general news only fills in behind theirs, so its failure alone is not one.
+      const general = await invoke<NewsItem[]>("mcp_source_latest", { url: source.url, topic: undefined, limit: GENERAL_HEADLINES }).catch(
+        (reason: unknown) => {
+          if (!topics.length) throw reason;
+          return [] as NewsItem[];
+        },
+      );
+      const taken = new Set(found.map((item) => item.url));
+      appLog(
+        "news.source",
+        `${source.label}: ${found.length} on the interests (categories: ${categories.join(", ") || "none"}), ${general.length} general headlines`,
+      );
+      items.push(...found, ...general.filter((item) => !taken.has(item.url)));
     } catch (reason) {
       appLog("news.failed", `${source.label}: ${String(reason)}`);
       failures.push(`${source.label}: ${String(reason)}`);
@@ -277,8 +305,9 @@ export async function refreshNewsWhenDue(): Promise<void> {
   if (refreshing) return;
   refreshing = true;
   try {
-    const profile = await loadProfile();
-    if (profile.status === "saved") await refreshInterestNews(profile.profile.interests);
+    // No profile, or one that cannot be read, still gets news: interests only decide which come first.
+    const profile = await loadProfile().catch(() => null);
+    await refreshInterestNews(profile?.status === "saved" ? profile.profile.interests : []);
   } catch (reason) {
     // The next tick tries again.
     appLog("news.failed", String(reason));

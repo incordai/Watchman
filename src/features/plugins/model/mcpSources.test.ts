@@ -75,14 +75,30 @@ describe("the MCP sources' news", () => {
   it("asks every source switched on for its categories and the interests, then not again within the hour", async () => {
     answer = (command) => (command === "mcp_source_categories" ? [] : [item("Flint", "coding")]);
     await model.refreshInterestNews(["coding", "movies"], 1_000);
+    // The owner, 2026-11-05: interests only rank the news, so the general top news is fetched too.
     expect(asked).toEqual([
       ["mcp_source_categories", { url: DEFAULT_URL }],
       ["mcp_source_news", { url: DEFAULT_URL, topics: ["coding", "movies"], categories: [] }],
+      ["mcp_source_latest", { url: DEFAULT_URL, topic: undefined, limit: 5 }],
     ]);
     await model.refreshInterestNews(["coding", "movies"], 1_000 + HOUR - 1);
-    expect(asked).toHaveLength(2);
+    expect(asked).toHaveLength(3);
     await model.refreshInterestNews(["coding", "movies"], 1_000 + HOUR);
-    expect(asked).toHaveLength(4);
+    expect(asked).toHaveLength(6);
+  });
+
+  it("holds the interests' articles first and the general news behind them, once each", async () => {
+    answer = (command) =>
+      command === "mcp_source_news" ? [item("Mine", "coding")] : command === "mcp_source_latest" ? [item("General", "latest"), item("Mine", "latest")] : [];
+    const news = await model.refreshInterestNews(["coding"], 1_000);
+    expect(news?.items.map((i) => i.title)).toEqual(["Mine", "General"]);
+  });
+
+  it("keeps the interests' articles when only the general news fails", async () => {
+    answer = (command) => (command === "mcp_source_latest" ? new Error("down") : command === "mcp_source_news" ? [item("Mine", "coding")] : []);
+    const news = await model.refreshInterestNews(["coding"], 1_000);
+    expect(news?.items.map((i) => i.title)).toEqual(["Mine"]);
+    expect(news?.error).toBeUndefined();
   });
 
   it("asks at once when the interests change", async () => {
