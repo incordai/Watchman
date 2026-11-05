@@ -122,6 +122,14 @@ pub async fn minibar_show(
         .ok()
         .flatten()
         .or_else(|| app.primary_monitor().ok().flatten());
+    // A MINIMIZED WINDOW THAT IS ONLY HIDDEN STAYS IN THE DOCK on macOS as a minimized
+    // thumbnail, so the app showed twice, the bar and a minimized window (the owner,
+    // 2026-11-05). Brought back first, it is hidden whole and leaves no thumbnail. Windows
+    // has no such thumbnail (a hidden window leaves the taskbar), so it is hidden as it is.
+    #[cfg(target_os = "macos")]
+    if window.is_minimized().unwrap_or(false) {
+        let _ = window.unminimize();
+    }
     window.hide().map_err(|e| e.to_string())?;
     if let Ok(mut hidden) = HIDDEN.lock() {
         let label = window.label().to_string();
