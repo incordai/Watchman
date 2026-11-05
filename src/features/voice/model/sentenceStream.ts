@@ -1,4 +1,4 @@
-import { speakableText } from "./speakable";
+import { heardAs, speakableText } from "./speakable";
 
 /*
  * Assistant text as it is written, cut into whole sentences to say (the owner:
@@ -29,12 +29,6 @@ function endsCleanly(candidate: string): boolean {
   return count(candidate, "[") <= count(candidate, "]");
 }
 
-/** A piece of raw markdown as words to say, or none: code and marks gone, emphasis a sentence end cut in two too. */
-function spoken(raw: string): string[] {
-  const words = speakableText(raw.replace(/\*\*|~~/g, ""));
-  return SAYABLE.test(words) ? [words] : [];
-}
-
 /** Where the first whole sentence of `text` ends; -1 when none has. */
 function nextEnd(text: string): number {
   for (const match of text.matchAll(SENTENCE_END)) {
@@ -44,21 +38,41 @@ function nextEnd(text: string): number {
   return -1;
 }
 
-/** A whole line's sentences. A table row or a heading is judged whole: its dots end nothing. */
-function lineSentences(line: string): string[] {
-  if (WHOLE_LINE.test(line)) return spoken(line);
-  const out: string[] = [];
-  let rest = line;
-  for (let end = nextEnd(rest); end >= 0; end = nextEnd(rest)) {
-    out.push(...spoken(rest.slice(0, end)));
-    rest = rest.slice(end).trimStart();
-  }
-  return [...out, ...spoken(rest)];
-}
-
 export class SentenceStream {
   private buffer = "";
   private inFence = false;
+  /** Words were said from this paragraph already: a link alone after them is their label, not news to say. */
+  private said = false;
+  /** The last sentence given out as it is heard: the same words are never given twice in a row. */
+  private last = "";
+
+  /**
+   * A piece of raw markdown as words to say, or none: code and marks gone, emphasis
+   * a sentence end cut in two too, links without their label or address when the
+   * words before them already said it (speakable.ts `speakableText`), and never
+   * the sentence just given again.
+   */
+  private spoken(raw: string): string[] {
+    const words = speakableText(raw.replace(/\*\*|~~/g, ""), { afterProse: this.said });
+    if (!SAYABLE.test(words)) return [];
+    this.said = true;
+    const heard = heardAs(words);
+    if (heard && heard === this.last) return [];
+    this.last = heard;
+    return [words];
+  }
+
+  /** A whole line's sentences. A table row or a heading is judged whole: its dots end nothing. */
+  private lineSentences(line: string): string[] {
+    if (WHOLE_LINE.test(line)) return this.spoken(line);
+    const out: string[] = [];
+    let rest = line;
+    for (let end = nextEnd(rest); end >= 0; end = nextEnd(rest)) {
+      out.push(...this.spoken(rest.slice(0, end)));
+      rest = rest.slice(end).trimStart();
+    }
+    return [...out, ...this.spoken(rest)];
+  }
 
   /** More of the text: the sentences it completed, in order. */
   push(text: string): string[] {
@@ -73,7 +87,10 @@ export class SentenceStream {
     this.buffer = "";
     const open = this.inFence || FENCE.test(rest);
     this.inFence = false;
-    return open ? out : [...out, ...lineSentences(rest)];
+    const all = open ? out : [...out, ...this.lineSentences(rest)];
+    // The next message is a new paragraph.
+    this.said = false;
+    return all;
   }
 
   private drain(): string[] {
@@ -84,13 +101,14 @@ export class SentenceStream {
         const line = this.buffer.slice(0, newline);
         this.buffer = this.buffer.slice(newline + 1);
         if (FENCE.test(line)) this.inFence = !this.inFence;
-        else if (!this.inFence) out.push(...lineSentences(line));
+        else if (!line.trim()) this.said = false; // a new paragraph
+        else if (!this.inFence) out.push(...this.lineSentences(line));
         continue;
       }
       if (this.inFence || WAIT_FOR_LINE.test(this.buffer)) return out;
       const end = nextEnd(this.buffer);
       if (end < 0) return out;
-      out.push(...spoken(this.buffer.slice(0, end)));
+      out.push(...this.spoken(this.buffer.slice(0, end)));
       this.buffer = this.buffer.slice(end).trimStart();
     }
   }
