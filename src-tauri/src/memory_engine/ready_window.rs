@@ -35,11 +35,20 @@ pub(crate) struct Readiness {
     total: usize,
     started: Instant,
     overdue_after: Duration,
+    /// The health check: while it does not answer, the engine is not serving, so the
+    /// other APIs are not asked this round (each would only wait out its timeout).
+    gate: Option<String>,
 }
 
 impl Readiness {
     pub(crate) fn new(paths: Vec<String>, overdue_after: Duration) -> Self {
-        Self { total: paths.len(), waiting: Mutex::new(paths), started: Instant::now(), overdue_after }
+        Self { total: paths.len(), waiting: Mutex::new(paths), started: Instant::now(), overdue_after, gate: None }
+    }
+
+    /// Ask `path` (the health check) first each round, and the rest only once it answers.
+    pub(crate) fn gated_by(mut self, path: &str) -> Self {
+        self.gate = Some(path.to_string());
+        self
     }
 
     pub(crate) fn status(&self) -> ReadyStatus {
@@ -52,32 +61,22 @@ impl Readiness {
         }
     }
 
-    /// Ask every API still waiting, all at once so a slow one holds up no other,
-    /// and keep those that did not answer. Whether none is left.
+    /// Ask the APIs still waiting ONE AT A TIME, in their order (the owner,
+    /// 2026-11-05: so each answer is its own step on the loading screen), and take
+    /// each off the waiting list the moment it answers, so the window sees it. The
+    /// ones that do not answer stay. If the health check (the gate) does not answer,
+    /// the engine is not serving and the others wait for the next round. Whether
+    /// none is left.
     fn ask(&self, answers: &(impl Fn(&str) -> bool + Sync)) -> bool {
         let asking = self.waiting.lock().unwrap_or_else(|p| p.into_inner()).clone();
-        let still: Vec<String> = std::thread::scope(|s| {
-            let asked: Vec<_> = asking
-                .into_iter()
-                .map(|path| {
-                    s.spawn(move || {
-                        let answered = answers(&path);
-                        (path, answered)
-                    })
-                })
-                .collect();
-            asked
-                .into_iter()
-                .filter_map(|run| match run.join() {
-                    Ok((_, true)) => None,
-                    Ok((path, false)) => Some(path),
-                    Err(_) => None,
-                })
-                .collect()
-        });
-        let done = still.is_empty();
-        *self.waiting.lock().unwrap_or_else(|p| p.into_inner()) = still;
-        done
+        for path in &asking {
+            if answers(path.as_str()) {
+                self.waiting.lock().unwrap_or_else(|p| p.into_inner()).retain(|waiting| waiting != path);
+            } else if self.gate.as_deref() == Some(path.as_str()) {
+                break;
+            }
+        }
+        self.waiting.lock().unwrap_or_else(|p| p.into_inner()).is_empty()
     }
 
     /// Ask until every API has answered 200, with `sleep(every)` between rounds.
@@ -150,16 +149,45 @@ mod tests {
         assert_eq!(asks["/late"], 4, "asked each round until it answered");
     }
 
-    /// A SLOW API HOLDS UP NO OTHER: they are asked at the same time, so one taking
-    /// a minute does not make the rest wait for their turn.
+    /// ONE AT A TIME, IN ORDER, each shown as it answers (the owner, 2026-11-05: each
+    /// API is a step of the loading screen, so they are not asked in one round).
     #[test]
-    fn apis_are_asked_at_the_same_time() {
+    fn apis_are_asked_one_at_a_time_in_order_and_each_answer_shows_at_once() {
         let r = Readiness::new(paths(&["/a", "/b", "/c"]), LONG);
-        let meet = std::sync::Barrier::new(3);
-        assert!(r.ask(&|_: &str| {
-            meet.wait();
+        let order: Mutex<Vec<String>> = Mutex::default();
+        let seen_while_asking: Mutex<Vec<usize>> = Mutex::default();
+        assert!(r.ask(&|p: &str| {
+            order.lock().unwrap().push(p.to_string());
+            // What the window would read between two asks: only the earlier answers are gone.
+            seen_while_asking.lock().unwrap().push(r.status().waiting.len());
             true
-        }), "all three were in flight together, or this barrier would never open");
+        }));
+        assert_eq!(*order.lock().unwrap(), ["/a", "/b", "/c"]);
+        assert_eq!(*seen_while_asking.lock().unwrap(), [3, 2, 1], "each answer left the waiting list before the next was asked");
+    }
+
+    /// THE HEALTH CHECK GOES FIRST: with the engine not serving, the others would each
+    /// wait out their own timeout, so they are not asked until it answers.
+    #[test]
+    fn the_others_are_not_asked_while_the_health_check_does_not_answer() {
+        let r = Readiness::new(paths(&["/health", "/a", "/b"]), LONG).gated_by("/health");
+        let asked: Mutex<Vec<String>> = Mutex::default();
+        assert!(!r.ask(&|p: &str| {
+            asked.lock().unwrap().push(p.to_string());
+            false
+        }));
+        assert_eq!(*asked.lock().unwrap(), ["/health"], "nothing else is asked behind a health check that fails");
+        assert_eq!(r.status().waiting, ["/health", "/a", "/b"]);
+        assert!(r.ask(&|_: &str| true));
+        assert!(r.status().ready);
+    }
+
+    /// A FAILING API HOLDS UP NO LATER ONE once the engine is serving: each is asked in turn.
+    #[test]
+    fn an_api_that_fails_does_not_stop_the_ones_after_it() {
+        let r = Readiness::new(paths(&["/health", "/a", "/b"]), LONG).gated_by("/health");
+        assert!(!r.ask(&|p: &str| p != "/a"));
+        assert_eq!(r.status().waiting, ["/a"]);
     }
 
     /// NEVER OPENS BY ITSELF, AND NEVER TRAPS: past the limit it only says so, the
