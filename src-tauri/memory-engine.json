@@ -6,6 +6,7 @@
   "ready_paths": [
     "/v1/memory/health",
     "/v1/memory/skills",
+    "/v1/memory/user/profile",
     "/v1/memory/rules",
     "/v1/memory/catalog",
     "/v1/memory/settings/projects",
