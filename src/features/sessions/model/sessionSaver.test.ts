@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { newSession, type Block, type Session } from "./session";
-import { isFiller, isMeta, SAVE_CHUNK, saveSessionToMemory, unsentBlocks, worthSaving } from "./sessionSaver";
+import { isFiller, isMeta, SAVE_CHUNK, SAVE_CHUNK_CHARS, saveSessionToMemory, unsentBlocks, worthSaving } from "./sessionSaver";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -233,6 +233,40 @@ describe("saveSessionToMemory: the gate's answer", () => {
     const asked = engine();
     expect(await saveSessionToMemory(chat([user("u1", "Fix it")], { orchestrationLeadId: "lead" }))).toEqual({ saved: true, sent: 0 });
     expect(asked).toHaveLength(0);
+  });
+
+  it("keeps every request under the engine's body limit: chunks are cut by size as well as by count", async () => {
+    const asked = engine();
+    const big = "x".repeat(SAVE_CHUNK_CHARS - 10);
+    const blocks = [user("u1", big), assistant("a1", big), user("u2", "short")];
+    expect(await saveSessionToMemory(chat(blocks))).toEqual({ saved: true, sent: 3 });
+    expect(asked.length).toBeGreaterThan(1);
+    for (const request of asked) {
+      const chars = (request.body.messages as { content: string }[]).reduce((sum, m) => sum + m.content.length, 0);
+      expect(chars).toBeLessThanOrEqual(SAVE_CHUNK_CHARS);
+    }
+  });
+
+  it("a single block over the limit is sent in pieces with their own ids, so one huge reply never blocks a chat", async () => {
+    const asked = engine();
+    const huge = "y".repeat(SAVE_CHUNK_CHARS * 2 + 5);
+    const session = chat([assistant("a1", huge)]);
+    expect(await saveSessionToMemory(session)).toEqual({ saved: true, sent: 1 });
+    const messages = asked.flatMap((request) => request.body.messages as { content: string; client_msg_id: string }[]);
+    expect(messages.map((m) => m.client_msg_id)).toEqual([
+      `wsession-${session.id}:a1~1`,
+      `wsession-${session.id}:a1~2`,
+      `wsession-${session.id}:a1~3`,
+    ]);
+    expect(messages.map((m) => m.content).join("")).toBe(huge);
+  });
+
+  it("a block cut in pieces is not marked sent until its last piece is accepted, then goes again whole", async () => {
+    const asked = engine((n) => (n === 2 ? new Response("{}", { status: 413 }) : ok()));
+    const session = chat([assistant("a1", "z".repeat(SAVE_CHUNK_CHARS + 1))]);
+    expect((await saveSessionToMemory(session)).saved).toBe(false);
+    expect(await saveSessionToMemory(session)).toEqual({ saved: true, sent: 1 });
+    expect(asked).toHaveLength(4);
   });
 
   it("two saves at once send a block once", async () => {

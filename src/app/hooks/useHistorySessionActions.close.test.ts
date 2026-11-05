@@ -2,24 +2,29 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { MemorySaved } from "../../features/sessions/model/closeSession";
-import { newSession, type Session } from "../../features/sessions/model/session";
+import type { SessionSummary } from "../../features/sessions/data/sessionStore";
+import { COLD_SESSION_MS, type CloseConfirmation } from "../../features/sessions/model/closeSession";
+import { newSession, type Block, type Session } from "../../features/sessions/model/session";
 import type { MergeReview, Worktree } from "../../features/source-control/model/worktrees";
 import { useHistorySessionActions, type HistorySessionActionsInput } from "./useHistorySessionActions";
 
 const mocks = vi.hoisted(() => ({
-  message: vi.fn(async () => undefined),
   remove: vi.fn(async () => true),
   listWorktrees: vi.fn(),
   reviewWorktreeMerge: vi.fn(),
   mergeWorktree: vi.fn(async () => "main"),
-  saved: vi.fn(async (): Promise<MemorySaved> => ({ saved: true })),
+  readOlderBlocks: vi.fn(),
+  reportError: vi.fn(),
+  clearError: vi.fn(),
+  web: { value: false },
 }));
 
-vi.mock("@tauri-apps/plugin-dialog", () => ({ message: mocks.message }));
-vi.mock("../../features/sessions/model/sessionSaver", () => ({ saveSessionToMemory: mocks.saved }));
 vi.mock("../../features/sessions/model/sessionRemoval", () => ({
   createSessionRemover: () => ({ remove: mocks.remove }),
+}));
+vi.mock("../../features/sessions/data/sessionStore", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../features/sessions/data/sessionStore")>()),
+  readOlderBlocks: mocks.readOlderBlocks,
 }));
 vi.mock("../../features/source-control/model/worktrees", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../features/source-control/model/worktrees")>()),
@@ -27,8 +32,17 @@ vi.mock("../../features/source-control/model/worktrees", async (importOriginal) 
   reviewWorktreeMerge: mocks.reviewWorktreeMerge,
   mergeWorktree: mocks.mergeWorktree,
 }));
+vi.mock("../../features/notifications/model/errorNotices", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../features/notifications/model/errorNotices")>()),
+  reportError: mocks.reportError,
+  clearError: mocks.clearError,
+}));
+vi.mock("../../platform/web/mode", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../platform/web/mode")>()),
+  isWebClient: () => mocks.web.value,
+}));
 
-// The X's wiring in the real hook: its popup, its worktree steps and the one removal Delete also uses.
+// The X in the real hook, with the real saver and a fake engine: what it checks, asks, and removes.
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let container: HTMLDivElement;
@@ -38,9 +52,9 @@ let actions: ReturnType<typeof useHistorySessionActions>;
 beforeEach(() => {
   container = document.createElement("div");
   root = createRoot(container);
-  for (const mock of Object.values(mocks)) mock.mockClear();
+  for (const mock of Object.values(mocks)) if (typeof mock === "function") mock.mockClear();
   mocks.remove.mockResolvedValue(true);
-  mocks.saved.mockResolvedValue({ saved: true });
+  mocks.web.value = false;
 });
 
 afterEach(() => {
@@ -53,7 +67,7 @@ const TREE = "/work/app-trees/feature";
 
 const tree = (over: Partial<Worktree> = {}): Worktree => ({
   path: TREE,
-  branch: "feature",
+  branch: "mc/feature",
   head: "abc",
   isMain: false,
   locked: false,
@@ -64,9 +78,8 @@ const tree = (over: Partial<Worktree> = {}): Worktree => ({
   sessionIds: [],
   ...over,
 });
-
 const review = (over: Partial<MergeReview> = {}): MergeReview => ({
-  branch: "feature",
+  branch: "mc/feature",
   target: "main",
   head: "abc",
   conflicts: [],
@@ -78,12 +91,55 @@ const review = (over: Partial<MergeReview> = {}): MergeReview => ({
   ...over,
 });
 
-function mount(session: Session) {
+type Engine = { saved: boolean; reason?: string; status?: number };
+/** A fake engine: batch saves are accepted; the saved-state route answers `state`. Returns what was asked. */
+function engine(state: Engine = { saved: true }) {
+  const asked: { method?: string; path: string; body: Record<string, unknown> }[] = [];
+  const control = { state };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      const path = new URL(String(url)).pathname;
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      asked.push({ method: init?.method, path, body });
+      if (path === "/v1/memory/messages/batch") return new Response(JSON.stringify({ ingested: 1 }));
+      if (control.state.status) return new Response("{}", { status: control.state.status });
+      const id = (body.sessions as { id: string }[])[0].id;
+      return new Response(
+        JSON.stringify({
+          sessions: [{ id, saved: control.state.saved, reason: control.state.reason ?? "", messages: 24, tool_records: 310, claude_file: "present" }],
+        }),
+      );
+    }),
+  );
+  return { asked, control };
+}
+
+const blocks = (): Block[] => [
+  { id: "u1", role: "user", text: "Fix the login" },
+  { id: "a1", role: "assistant", text: "Fixed it." },
+  { id: "t1", role: "tool", text: "ls" },
+  { id: "t2", role: "tool", text: "cat" },
+];
+
+let counter = 0;
+function mount(session: Session, updatedAt = Date.now() - 2 * COLD_SESSION_MS) {
   const flag = { current: false };
+  const row: SessionSummary = {
+    id: session.id,
+    cwd: session.cwd,
+    harness: session.harness,
+    model: session.model,
+    runtimeMode: session.runtimeMode,
+    title: session.title,
+    createdAt: 1,
+    updatedAt,
+    worktreeCwd: session.worktreeCwd,
+  };
   const input: HistorySessionActionsInput = {
     sessionsRef: { current: [session] },
     setSessions: vi.fn(),
-    history: [],
+    history: [row],
     setHistory: vi.fn(),
     setStoredLinkedSessions: vi.fn(),
     tabsRef: { current: [] },
@@ -130,145 +186,213 @@ function mount(session: Session) {
   return input;
 }
 
-/** A codex chat: no file of its own for memory to read, so Watchman saves it and the X waits on that. */
-const idle = (): Session => ({ ...newSession("codex", PROJECT), id: "s1", title: "Fix it", busy: false });
-const working = (): Session => ({ ...idle(), busy: true });
-const inTree = (session: Session): Session => ({ ...session, worktreeCwd: TREE });
-
-/** The popup the hook asked for, answered with `confirmed`. */
-function answerPopup(input: HistorySessionActionsInput, confirmed: boolean) {
-  const [state] = vi.mocked(input.setSessionDeleteDialog).mock.calls[0] as [
-    { close?: unknown; resolve: (choice: { confirmed: boolean; deleteWorktree: boolean }) => void },
-  ];
-  act(() => state.resolve({ confirmed, deleteWorktree: false }));
-  return state;
+/** A codex chat: no file of its own for memory to read, so Watchman saves it itself. */
+function chat(over: Partial<Session> = {}): Session {
+  counter += 1;
+  return { ...newSession("codex", PROJECT), id: `hook-${counter}`, title: "Fix it", busy: false, blocks: blocks(), ...over };
 }
 
-describe("the X, wired in the real hook", () => {
-  it("closes an idle chat at once: no popup, the one removal runs, nothing is sent to the engine", async () => {
-    const fetchSpy = vi.fn(async () => new Response("{}"));
-    vi.stubGlobal("fetch", fetchSpy);
-    const input = mount(idle());
-    let closed = false;
+/** Starts a close and waits until the popup is up; returns the popup's content and a way to answer it. */
+async function pressX(input: HistorySessionActionsInput, id: string) {
+  let pending: Promise<boolean> = Promise.resolve(false);
+  await act(async () => {
+    pending = actions.onCloseHistorySession(id);
+    for (let tick = 0; tick < 20 && !vi.mocked(input.setSessionDeleteDialog).mock.calls.length; tick += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+  });
+  const [state] = vi.mocked(input.setSessionDeleteDialog).mock.calls[0] ?? [];
+  const popup = state as { close?: CloseConfirmation; resolve: (choice: { confirmed: boolean; deleteWorktree: boolean }) => void } | undefined;
+  const answer = async (confirmed: boolean) => {
+    let result = false;
     await act(async () => {
-      closed = await actions.onCloseHistorySession("s1");
+      popup?.resolve({ confirmed, deleteWorktree: false });
+      result = await pending;
     });
-    expect(closed).toBe(true);
-    expect(input.setSessionDeleteDialog).not.toHaveBeenCalled();
-    expect(mocks.remove).toHaveBeenCalledExactlyOnceWith("s1");
-    expect(fetchSpy).not.toHaveBeenCalled();
+    return result;
+  };
+  return { popup, answer, pending: () => pending };
+}
+
+describe("when the X may show (canCloseHistorySession)", () => {
+  it("is yes for a cold chat that memory has saved", async () => {
+    engine();
+    const session = chat();
+    mount(session);
+    expect(await actions.canCloseHistorySession(session.id)).toBe(true);
   });
 
-  it("opens the popup for a working agent and deletes nothing until the owner answers", async () => {
-    const input = mount(working());
-    let pending: Promise<boolean> = Promise.resolve(false);
-    await act(async () => {
-      pending = actions.onCloseHistorySession("s1");
-      await Promise.resolve();
+  it("is no while the chat is working, has a message queued, or waits on a question", async () => {
+    const { asked } = engine();
+    for (const over of [{ busy: true }, { queuedMessages: [{ id: "q", text: "x" }] as never }]) {
+      const session = chat(over);
+      mount(session);
+      expect(await actions.canCloseHistorySession(session.id)).toBe(false);
+    }
+    expect(asked).toHaveLength(0);
+  });
+
+  it("is no for a chat active within the last hour, and asks the engine nothing", async () => {
+    const { asked } = engine();
+    const session = chat();
+    mount(session, Date.now() - COLD_SESSION_MS + 60_000);
+    expect(await actions.canCloseHistorySession(session.id)).toBe(false);
+    expect(asked).toHaveLength(0);
+  });
+
+  it("is no when memory says not saved, errors, or has no such route yet", async () => {
+    for (const state of [{ saved: false, reason: "Still reading." }, { saved: true, status: 404 }, { saved: true, status: 500 }]) {
+      engine(state);
+      const session = chat();
+      mount(session);
+      expect(await actions.canCloseHistorySession(session.id)).toBe(false);
+    }
+  });
+
+  it("is no for a chat with a worktree in the phone or browser app, where the removal check has no route", async () => {
+    engine();
+    mocks.web.value = true;
+    const session = chat({ worktreeCwd: TREE });
+    mount(session);
+    expect(await actions.canCloseHistorySession(session.id)).toBe(false);
+    mocks.web.value = false;
+    expect(await actions.canCloseHistorySession(session.id)).toBe(true);
+  });
+
+  it("loads a chat held in part before saving and counting it", async () => {
+    const { asked } = engine();
+    mocks.readOlderBlocks.mockResolvedValue({
+      blocks: [
+        { id: "u0", role: "user", text: "first ask" },
+        { id: "a0", role: "assistant", text: "first reply" },
+      ],
+      olderBlocks: 0,
     });
-    expect(input.setSessionDeleteDialog).toHaveBeenCalledOnce();
+    const session = chat({ blocks: [{ id: "u9", role: "user", text: "newest" }], olderBlocks: 2 });
+    const input = mount(session);
+    const press = await pressX(input, session.id);
+    expect(press.popup?.close?.removal.messages).toBe(3);
+    const batch = asked.find((request) => request.path === "/v1/memory/messages/batch");
+    expect((batch?.body.messages as unknown[]).length).toBe(3);
+    await press.answer(false);
+  });
+
+  it("is no when the rest of a chat held in part cannot be loaded", async () => {
+    engine();
+    mocks.readOlderBlocks.mockRejectedValue(new Error("gone"));
+    const session = chat({ blocks: [{ id: "u9", role: "user", text: "newest" }], olderBlocks: 2 });
+    mount(session);
+    expect(await actions.canCloseHistorySession(session.id)).toBe(false);
+  });
+});
+
+describe("pressing the X", () => {
+  it("opens the popup with real numbers, and removes nothing until the owner answers", async () => {
+    engine();
+    const session = chat();
+    const input = mount(session);
+    const press = await pressX(input, session.id);
+    expect(press.popup?.close).toMatchObject({
+      title: "Fix it",
+      removal: { messages: 2, toolResults: 2, pastedFiles: 0, generatedImages: 0 },
+      stays: { messages: 24, toolRecords: 310, claudeFile: "present" },
+      worktree: { kind: "none" },
+    });
     expect(mocks.remove).not.toHaveBeenCalled();
-    const state = answerPopup(input, true);
-    expect(state.close).toMatchObject({ agentWorking: true, title: "Fix it" });
-    await act(async () => {
-      expect(await pending).toBe(true);
-    });
-    expect(mocks.remove).toHaveBeenCalledExactlyOnceWith("s1");
+    await press.answer(false);
   });
 
-  it("Keep changes nothing: the agent is not stopped and the chat is not removed", async () => {
-    const input = mount(working());
-    let pending: Promise<boolean> = Promise.resolve(true);
-    await act(async () => {
-      pending = actions.onCloseHistorySession("s1");
-      await Promise.resolve();
-    });
-    answerPopup(input, false);
-    await act(async () => {
-      expect(await pending).toBe(false);
-    });
+  it("Remove from Watchman removes the chat through the one removal, after looking again", async () => {
+    const { asked } = engine();
+    const session = chat();
+    const input = mount(session);
+    const press = await pressX(input, session.id);
+    expect(await press.answer(true)).toBe(true);
+    expect(mocks.remove).toHaveBeenCalledExactlyOnceWith(session.id);
+    // The chat is looked at before the popup, after it, and just before the removal.
+    expect(asked.filter((request) => request.path === "/v1/memory/session/saved-state")).toHaveLength(3);
+    // Nothing is deleted from memory: only the save and the read-only state route are ever called.
+    expect(asked.every((request) => request.method === "POST" && /messages\/batch$|saved-state$/.test(request.path))).toBe(true);
     expect(input.stopSessionForRemoval).not.toHaveBeenCalled();
+  });
+
+  it("Keep changes nothing: no second look, no removal, nothing reported", async () => {
+    const { asked } = engine();
+    const session = chat();
+    const input = mount(session);
+    const press = await pressX(input, session.id);
+    expect(await press.answer(false)).toBe(false);
     expect(mocks.remove).not.toHaveBeenCalled();
+    expect(asked.filter((request) => request.path === "/v1/memory/session/saved-state")).toHaveLength(1);
+    expect(mocks.reportError).not.toHaveBeenCalled();
     expect(input.deleteConfirmationPending.current).toBe(false);
   });
 
-  it("merges and clears the chat's worktree, then removes the chat", async () => {
-    mocks.listWorktrees.mockResolvedValue({ worktrees: [tree({ path: PROJECT, isMain: true, branch: "main" }), tree({ sessionIds: ["s1"] })] });
-    mocks.reviewWorktreeMerge.mockResolvedValue(review());
-    const input = mount(inTree(idle()));
-    await act(async () => {
-      expect(await actions.onCloseHistorySession("s1")).toBe(true);
+  it("removes nothing, and explains in the app's own notice, when memory stops saying saved between the popup and the click", async () => {
+    const { control } = engine();
+    const session = chat();
+    const input = mount(session);
+    const press = await pressX(input, session.id);
+    control.state = { saved: false, reason: "Tool records are being read again." };
+    expect(await press.answer(true)).toBe(false);
+    expect(mocks.remove).not.toHaveBeenCalled();
+    expect(mocks.reportError).toHaveBeenCalledOnce();
+    expect(String(mocks.reportError.mock.calls[0]?.[2])).toContain("Tool records are being read again.");
+    expect(input.onRemoveWorktree).not.toHaveBeenCalled();
+  });
+
+  it("removes nothing when the chat wakes between the popup and the click", async () => {
+    engine();
+    const session = chat();
+    const input = mount(session);
+    const press = await pressX(input, session.id);
+    input.sessionsRef.current = [{ ...session, busy: true }];
+    expect(await press.answer(true)).toBe(false);
+    expect(mocks.remove).not.toHaveBeenCalled();
+    expect(String(mocks.reportError.mock.calls[0]?.[2])).toContain("not cold");
+  });
+
+  it("merges and clears an agent's worktree, naming the real target, then removes the chat", async () => {
+    engine();
+    mocks.listWorktrees.mockResolvedValue({
+      worktrees: [tree({ path: PROJECT, isMain: true, branch: "release" }), tree({ sessionIds: [] })],
     });
+    mocks.reviewWorktreeMerge.mockResolvedValue(review({ target: "release" }));
+    const session = chat({ worktreeCwd: TREE });
+    const input = mount(session);
+    const press = await pressX(input, session.id);
+    expect(press.popup?.close?.worktree).toMatchObject({ kind: "clear", branch: "mc/feature", target: "release" });
+    expect(await press.answer(true)).toBe(true);
     expect(mocks.mergeWorktree).toHaveBeenCalledWith(PROJECT, TREE, "abc");
-    expect(input.onCheckWorktreeRemoval).toHaveBeenCalledWith(PROJECT, TREE, false);
     expect(input.onRemoveWorktree).toHaveBeenCalledWith(PROJECT, TREE, false, true);
-    expect(mocks.remove).toHaveBeenCalledExactlyOnceWith("s1");
+    expect(mocks.remove).toHaveBeenCalledExactlyOnceWith(session.id);
   });
 
-  it("on conflicts keeps the chat and the worktree and tells the owner why", async () => {
-    mocks.listWorktrees.mockResolvedValue({ worktrees: [tree({ path: PROJECT, isMain: true, branch: "main" }), tree({ sessionIds: ["s1"] })] });
+  it("with conflicts the popup shows why, and the chat and worktree stay", async () => {
+    engine();
+    mocks.listWorktrees.mockResolvedValue({ worktrees: [tree({ path: PROJECT, isMain: true, branch: "main" }), tree()] });
     mocks.reviewWorktreeMerge.mockResolvedValue(review({ conflicts: ["a.ts"] }));
-    const input = mount(inTree(idle()));
-    await act(async () => {
-      expect(await actions.onCloseHistorySession("s1")).toBe(false);
-    });
+    const session = chat({ worktreeCwd: TREE });
+    const input = mount(session);
+    const press = await pressX(input, session.id);
+    expect(press.popup?.close?.worktree).toMatchObject({ kind: "blocked" });
+    await press.answer(true);
     expect(mocks.mergeWorktree).not.toHaveBeenCalled();
     expect(input.onRemoveWorktree).not.toHaveBeenCalled();
     expect(mocks.remove).not.toHaveBeenCalled();
-    expect(mocks.message).toHaveBeenCalledOnce();
-    expect(String(mocks.message.mock.calls[0]?.[0])).toContain("a.ts");
   });
 
-  it("a Claude chat on its default account has no memory gate: it closes without asking memory anything", async () => {
-    const fetchSpy = vi.fn(async () => new Response("{}"));
-    vi.stubGlobal("fetch", fetchSpy);
-    mocks.saved.mockResolvedValue({ saved: false, reason: "must not be asked" });
-    mount({ ...idle(), harness: "claude", providerAccountId: undefined });
-    await act(async () => {
-      expect(await actions.onCloseHistorySession("s1")).toBe(true);
-    });
-    expect(mocks.saved).not.toHaveBeenCalled();
-    expect(fetchSpy).not.toHaveBeenCalled();
-    expect(mocks.remove).toHaveBeenCalledExactlyOnceWith("s1");
-  });
-
-  it("when memory says not saved, removes nothing, never touches the worktree, shows why, and the card returns to normal", async () => {
-    mocks.saved.mockResolvedValue({ saved: false, reason: "Memory is still saving this chat." });
-    const input = mount(inTree(idle()));
-    await act(async () => {
-      expect(await actions.onCloseHistorySession("s1")).toBe(false);
-    });
-    expect(mocks.remove).not.toHaveBeenCalled();
-    expect(mocks.listWorktrees).not.toHaveBeenCalled();
-    expect(mocks.mergeWorktree).not.toHaveBeenCalled();
-    expect(input.onRemoveWorktree).not.toHaveBeenCalled();
-    expect(String(mocks.message.mock.calls[0]?.[0])).toContain("Memory is still saving this chat.");
-    expect(actions.closeStages.size).toBe(0);
-  });
-
-  it("while memory is asked the card says so; a second press on it starts nothing; the app is not blocked", async () => {
-    let answer: (saved: MemorySaved) => void = () => undefined;
-    mocks.saved.mockImplementation(() => new Promise<MemorySaved>((resolve) => (answer = resolve)));
-    const input = mount(idle());
-    let first: Promise<boolean> = Promise.resolve(false);
-    await act(async () => {
-      first = actions.onCloseHistorySession("s1");
-      await Promise.resolve();
-    });
-    expect(actions.closeStages.get("s1")).toBe("saving");
+  it("a second press on a chat being closed does nothing", async () => {
+    engine();
+    const session = chat();
+    const input = mount(session);
+    const press = await pressX(input, session.id);
     let second = true;
     await act(async () => {
-      second = await actions.onCloseHistorySession("s1");
+      second = await actions.onCloseHistorySession(session.id);
     });
     expect(second).toBe(false);
-    expect(mocks.saved).toHaveBeenCalledOnce();
-    // Other work is not held: no dialog is pending and no removal lock is taken yet.
-    expect(input.deleteConfirmationPending.current).toBe(false);
-    await act(async () => {
-      answer({ saved: true });
-      expect(await first).toBe(true);
-    });
-    expect(mocks.remove).toHaveBeenCalledExactlyOnceWith("s1");
-    expect(actions.closeStages.size).toBe(0);
+    expect(vi.mocked(input.setSessionDeleteDialog)).toHaveBeenCalledOnce();
+    await press.answer(false);
   });
 });

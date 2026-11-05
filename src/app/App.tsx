@@ -2295,6 +2295,7 @@ function Workspace({
     onDeleteWorktreeSessions,
     onDeleteHistorySession,
     onCloseHistorySession,
+    canCloseHistorySession,
     closeStages,
     onDeleteHistorySessions,
     onArchiveTitleTab,
@@ -3376,6 +3377,7 @@ function Workspace({
               onCancelReminders={sessionReminders.cancel}
               onDeleteSession={onDeleteHistorySession}
               onCloseSession={onCloseHistorySession}
+              canCloseSession={canCloseHistorySession}
               closeStages={closeStages}
               onDeleteSessions={onDeleteHistorySessions}
               onOpenFile={onOpenFile}

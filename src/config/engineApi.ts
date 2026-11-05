@@ -88,6 +88,13 @@ export const ENGINE_API = {
      */
     session: (sessionId: string) => `/v1/memory/session?session_id=${enc(sessionId)}`,
     /**
+     * THE ENGINE ROUTE FOR THE X (not built yet; Watchman is written against this contract):
+     * POST ← { sessions: [{ id (Watchman's), engine_ids, transcript_ids }] } (no user_id)
+     * → { sessions: [{ id, saved, reason (plain words), messages, tool_records,
+     *     claude_file: "present" | "cleaned" | "missing" }] }. Read by `savedState.ts`.
+     */
+    sessionSavedState: "/v1/memory/session/saved-state",
+    /**
      * → { packet, session_id, project, tokens, record, handoff, warnings }: ONE
      * session's memory, rendered as the engine's session-start packet renders
      * it — its record (open items first), its handoff and their topics, capped

@@ -77,7 +77,9 @@ export type SidebarProps = {
   onDeleteSession?: (sessionId: string) => void;
   /** The card's X: removes the chat from Watchman only (memory is never touched). */
   onCloseSession?: (sessionId: string) => void;
-  /** Where each running close is, by session id: the card says "Saving to memory…" and turns its X off. */
+  /** Whether a chat is cold and saved in memory, which is when its X is drawn (`closeSession.ts`). */
+  canCloseSession?: (sessionId: string) => Promise<boolean>;
+  /** Where each running close is, by session id: the card says "Closing…" and has no X. */
   closeStages?: ReadonlyMap<string, CloseStage>;
   onDeleteSessions?: (sessionIds: readonly string[]) => void;
   onOpenFile: OpenFileFn;

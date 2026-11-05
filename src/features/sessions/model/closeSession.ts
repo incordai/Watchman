@@ -1,48 +1,98 @@
 import { pathKey } from "../../../shared/lib/paths";
-import { worktreeSessionIds, type MergeReview, type Worktree } from "../../source-control/model/worktrees";
+import { agentMade, worktreeSessionIds, type MergeReview, type Worktree } from "../../source-control/model/worktrees";
 import type { Session } from "./session";
 
 /*
- * THE X ON A SESSION CARD (the owner, 2026-11-04). It closes a chat: the chat
- * leaves Watchman through the one removal every delete uses
- * (`sessionRemoval.ts`, wired by `useHistorySessionActions.ts`
- * onCloseHistorySession). Memory is NEVER written or deleted by it, because a
- * new session reads the old one's work from memory. Claude's own transcript is
- * not touched either.
+ * THE X ON A SESSION CARD (the owner, 2026-11-04). It removes a chat from
+ * Watchman, and ONLY from Watchman: the chat row, its pasted files and generated
+ * images (the existing removal, `sessionRemoval.ts`), plus its worktree, merged
+ * first. Nothing in Incord memory or in Claude's files is written or deleted.
  *
- * THE ORDER IS FIXED, and every step before the last can stop the close with
- * nothing removed (the chat and its worktree stay, the owner is told why, and
- * pressing X again retries):
- *   1. ask first, only when the agent is working (it will be stopped first)
- *   2. stop the agent, if it is working
- *   3. memory confirms the chat is saved (`MemorySaved`, `sessionSaver.ts`);
- *      no answer, an error or a timeout is "not saved", and there is NO
- *      override anywhere. A Claude chat on the default account is saved by
- *      memory reading Claude's own file, so its answer is yes with no call
- *   4. the worktree is merged into the project's branch and cleared
- *      (`settleWorktree`), or the close stops with the reason
- *   5. the chat is removed from Watchman
+ * WHEN IT SHOWS: only on a chat that is cold (`isCold`: nothing running, nothing
+ * queued, quiet for `COLD_SESSION_MS`) and that memory has saved everything of
+ * (`SavedState`, asked through `savedState.ts`). Otherwise it is not drawn at
+ * all: not while it is checked, not when the check failed or timed out
+ * (`SidebarSessionCard.tsx`, `closeEligibility.ts`).
  *
- * `closeConfirmation` is the one place that decides when the popup shows.
+ * WHAT A PRESS DOES (`closeSession`):
+ *   1. look again: still cold, memory still says saved, the worktree reviewed
+ *   2. ask, always, with real numbers: what leaves Watchman, what stays saved
+ *   3. on Remove, look again; if anything changed, remove nothing and say so
+ *   4. merge and clear the worktree, then remove the chat
  */
 
-/** What the owner is told before a close goes ahead; `null` from `closeConfirmation` means no popup. */
-export type CloseConfirmation = {
-  title: string;
-  /** The agent is working and will be stopped first. */
-  agentWorking: boolean;
-};
+/** A chat is cold when nothing has happened in it for this long. */
+export const COLD_SESSION_MS = 60 * 60 * 1000;
 
-/** WHEN THE X MUST ASK FIRST. Change this and only this to make X ask more or less. */
-export function closeConfirmation(facts: { title: string; agentWorking: boolean }): CloseConfirmation | null {
-  return facts.agentWorking ? { title: facts.title, agentWorking: true } : null;
+/** Nothing running, nothing waiting on an answer, nothing queued, and no activity for `COLD_SESSION_MS`. */
+export function isCold(facts: {
+  busy: boolean;
+  needsApproval: boolean;
+  queued: boolean;
+  /** When the chat last changed (ms); unknown counts as not cold. */
+  updatedAt: number | undefined;
+  now: number;
+}): boolean {
+  if (facts.busy || facts.needsApproval || facts.queued) return false;
+  if (typeof facts.updatedAt !== "number") return false;
+  return facts.now - facts.updatedAt >= COLD_SESSION_MS;
 }
 
-/** Memory's answer to "is this chat saved?": yes, or why not, in words the owner can read. */
-export type MemorySaved = { saved: true } | { saved: false; reason: string };
+export type ClaudeFile = "present" | "cleaned" | "missing";
 
-/** Where a close is, for the card: waiting on memory, or past that and working through the rest. */
-export type CloseStage = "saving" | "closing";
+/** What memory says about a chat: saved with what it holds, or why not, in words the owner can read. */
+export type SavedState =
+  | { saved: true; messages: number; toolRecords: number; claudeFile: ClaudeFile }
+  | { saved: false; reason: string };
+
+/** What leaves Watchman, counted from the chat itself. */
+export type RemovalCounts = {
+  messages: number;
+  toolResults: number;
+  pastedFiles: number;
+  generatedImages: number;
+};
+
+export function removalCounts(session: Pick<Session, "blocks">): RemovalCounts {
+  const counts: RemovalCounts = { messages: 0, toolResults: 0, pastedFiles: 0, generatedImages: 0 };
+  for (const block of session.blocks) {
+    if (block.role === "user" || block.role === "assistant") counts.messages += 1;
+    else if (block.role === "tool") counts.toolResults += 1;
+    else if (block.role === "image") counts.generatedImages += 1;
+    counts.pastedFiles += block.attachments?.length ?? 0;
+  }
+  return counts;
+}
+
+/** The chat as the X sees it right now. */
+export type Inspection =
+  | {
+      kind: "ready";
+      saved: Extract<SavedState, { saved: true }>;
+      removal: RemovalCounts;
+      /** The chat's folders as they are NOW (read from the live chat, never from what was captured at the click). */
+      target: Pick<CloseTarget, "cwd" | "worktreeCwd" | "worktreeRemoved">;
+    }
+  | { kind: "blocked"; reason: string };
+
+/** What happens to the chat's worktree. */
+export type WorktreePlan =
+  /** No worktree, or it is gone already. */
+  | { kind: "none" }
+  /** It stays and only the chat goes: other chats use it, or it is not one an agent made (a worktree made by hand is never merged or deleted by an X). */
+  | { kind: "leave"; why: "shared" | "hand-made" }
+  /** Merged into `target`, the branch the main checkout has out, then cleared. */
+  | { kind: "clear"; branch: string; target: string; project: string; path: string; head: string; changed: number }
+  /** Not safe to touch; the reason is shown before the button. */
+  | { kind: "blocked"; reason: string };
+
+/** What the owner reads before pressing Remove. */
+export type CloseConfirmation = {
+  title: string;
+  removal: RemovalCounts;
+  stays: { messages: number; toolRecords: number; claudeFile: ClaudeFile };
+  worktree: WorktreePlan;
+};
 
 export type CloseTarget = {
   id: string;
@@ -51,8 +101,6 @@ export type CloseTarget = {
   cwd: string;
   worktreeCwd?: string;
   worktreeRemoved?: boolean;
-  /** The agent is working now. */
-  busy: boolean;
 };
 
 export type CloseOutcome =
@@ -63,15 +111,16 @@ export type CloseOutcome =
   /** Nothing was removed and the owner is told why; the chat and its worktree stay. */
   | { kind: "blocked"; reason: string };
 
+/** Where a running close is, for the card. */
+export type CloseStage = "closing";
+
 export type CloseDeps = {
   /** The sessions open now, for who else uses the worktree. */
   openSessions: () => readonly Pick<Session, "id" | "cwd" | "worktreeCwd" | "worktreeRemoved">[];
-  /** Shows the popup; resolves true for the owner's go-ahead, false for Keep. */
+  /** The chat's state right now: cold and saved, or why it cannot be closed. Never throws. */
+  inspect: (sessionId: string) => Promise<Inspection>;
+  /** Shows the popup; resolves true for Remove, false for Keep. */
   confirm: (confirmation: CloseConfirmation) => Promise<boolean>;
-  /** Stops the chat's agent and anything it started. */
-  stopAgent: (sessionId: string) => Promise<unknown>;
-  /** Asks memory whether the chat is saved. A throw counts as "not saved". */
-  saved: (sessionId: string) => Promise<MemorySaved>;
   /** Tells the card where the close is. */
   stage?: (stage: CloseStage) => void;
   worktrees: {
@@ -79,7 +128,7 @@ export type CloseDeps = {
     /** Changes nothing: what a merge would do. */
     review: (project: string, path: string) => Promise<MergeReview>;
     merge: (project: string, path: string, expectedHead: string) => Promise<unknown>;
-    /** Changes nothing: throws when the worktree could not be removed now (uncommitted work, open files, terminals). */
+    /** Changes nothing: throws when the worktree could not be removed now (open files, terminals, uncommitted work). */
     checkRemoval: (project: string, path: string) => Promise<void>;
     /** Never forced. */
     remove: (project: string, path: string) => Promise<void>;
@@ -88,7 +137,7 @@ export type CloseDeps = {
   removeSession: (sessionId: string) => Promise<boolean>;
 };
 
-const STAYS = "The chat and its worktree were kept. Press X again to retry.";
+const STAYS = "Nothing was removed. The chat and its worktree were kept.";
 
 function reasonOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -99,104 +148,150 @@ function blocked(reason: string): CloseOutcome {
 }
 
 /**
- * Bring the chat's worktree into the project and clear it, or say why not.
- * Returns a blocked outcome to stop the close, or `null` to go on. A worktree
- * other chats use is left as it is; one the chat alone used is merged
- * (changes committed already, no conflicts) and removed, never forced.
+ * What would happen to the chat's worktree, changing nothing. A worktree other
+ * chats use stays; one this chat alone used is merged into the main checkout's
+ * branch, the target the owner is shown, and cleared, never forced.
  */
-async function settleWorktree(target: CloseTarget, worktreePath: string, deps: CloseDeps): Promise<CloseOutcome | null> {
-  const listed = await deps.worktrees.list(target.cwd);
-  const tree = listed.worktrees.find((entry) => pathKey(entry.path) === pathKey(worktreePath));
-  // Gone already, or the project's own folder: there is nothing to merge or clear.
-  if (!tree || tree.isMain || tree.missing || tree.prunable) return null;
-  const others = worktreeSessionIds(tree, deps.openSessions()).filter((id) => id !== target.id);
-  if (others.length) return null;
-  if (tree.locked) return blocked("This worktree is locked in Git. Unlock it first.");
-  if (!tree.branch) return blocked("This worktree has no branch to merge. Create a branch for it first.");
-  if (tree.dirty) {
-    return blocked(
-      `This worktree has uncommitted changes (${tree.branch}). Commit or discard them first; closing never discards work.`,
-    );
-  }
-  const project = listed.worktrees.find((entry) => entry.isMain)?.path ?? target.cwd;
-  // Before anything is merged: files open in the worktree, terminals in it, or
-  // changes made since the list would stop the removal, and a merge with no
-  // removal after it is a half-done close.
+export async function planWorktree(target: CloseTarget, deps: CloseDeps): Promise<WorktreePlan> {
+  const worktreePath = target.worktreeRemoved ? undefined : target.worktreeCwd;
+  if (!worktreePath) return { kind: "none" };
   try {
-    await deps.worktrees.checkRemoval(project, tree.path);
+    const listed = await deps.worktrees.list(target.cwd);
+    const tree = listed.worktrees.find((entry) => pathKey(entry.path) === pathKey(worktreePath));
+    // Gone already, or the project's own folder: there is nothing to merge or clear.
+    if (!tree || tree.isMain || tree.missing || tree.prunable) return { kind: "none" };
+    if (worktreeSessionIds(tree, deps.openSessions()).some((id) => id !== target.id)) return { kind: "leave", why: "shared" };
+    const main = listed.worktrees.find((entry) => entry.isMain);
+    // Only a worktree an agent made is merged and cleared; one made by hand may be long-lived.
+    if (!agentMade(tree, main?.path, Date.now())) return { kind: "leave", why: "hand-made" };
+    if (tree.locked) return { kind: "blocked", reason: "This worktree is locked in Git. Unlock it first." };
+    if (!tree.branch) {
+      return { kind: "blocked", reason: "This worktree has no branch to merge. Create a branch for it first." };
+    }
+    if (tree.dirty) {
+      return {
+        kind: "blocked",
+        reason: `This worktree has uncommitted changes (${tree.branch}). Commit or discard them first; removing a chat never discards work.`,
+      };
+    }
+    if (!main?.branch) {
+      return { kind: "blocked", reason: "The project's main checkout has no branch checked out to merge into." };
+    }
+    const project = main.path;
+    // Files open in the worktree, terminals in it, or changes since the list
+    // would stop the removal, and a merge with no removal after it is half done.
+    try {
+      await deps.worktrees.checkRemoval(project, tree.path);
+    } catch (error) {
+      return { kind: "blocked", reason: `The worktree cannot be cleared yet: ${reasonOf(error)}` };
+    }
+    const review = await deps.worktrees.review(project, tree.path);
+    if (review.conflicts.length) {
+      return {
+        kind: "blocked",
+        reason: `${review.branch} and ${review.target} both changed ${review.conflicts.join(", ")}. Nothing would be merged; bring ${review.target} into the worktree and resolve it there first.`,
+      };
+    }
+    return {
+      kind: "clear",
+      branch: tree.branch,
+      target: review.target,
+      project,
+      path: tree.path,
+      head: review.head,
+      changed: review.changed.length,
+    };
   } catch (error) {
-    return blocked(`The worktree cannot be cleared yet: ${reasonOf(error)}`);
+    return { kind: "blocked", reason: `The worktree could not be checked: ${reasonOf(error)}` };
   }
-  let review: MergeReview;
-  try {
-    review = await deps.worktrees.review(project, tree.path);
-  } catch (error) {
-    return blocked(`The worktree could not be reviewed for merging: ${reasonOf(error)}`);
-  }
-  if (review.conflicts.length) {
-    return blocked(
-      `${review.branch} and ${review.target} both changed ${review.conflicts.join(", ")}. Nothing was merged; bring ${review.target} into the worktree and resolve it there first.`,
-    );
-  }
+}
+
+/** Merge (when there is something to bring in) and clear the worktree the plan names. */
+async function clearWorktree(
+  plan: Extract<WorktreePlan, { kind: "clear" }>,
+  targetId: string,
+  deps: CloseDeps,
+): Promise<CloseOutcome | null> {
   let merged = false;
   try {
-    if (review.changed.length) {
-      await deps.worktrees.merge(project, tree.path, review.head);
+    if (plan.changed) {
+      await deps.worktrees.merge(plan.project, plan.path, plan.head);
       merged = true;
     }
-    await deps.worktrees.remove(project, tree.path);
+    // The removal detaches every chat still using the worktree: a chat opened
+    // into it during the merge would lose it, so look at who uses it now.
+    const listed = await deps.worktrees.list(plan.project);
+    const tree = listed.worktrees.find((entry) => pathKey(entry.path) === pathKey(plan.path));
+    if (tree && worktreeSessionIds(tree, deps.openSessions()).some((id) => id !== targetId)) {
+      return blocked(
+        `${merged ? `The work was merged into ${plan.target}, but another` : "Another"} chat started using this worktree meanwhile, so it was kept.`,
+      );
+    }
+    await deps.worktrees.remove(plan.project, plan.path);
   } catch (error) {
     return blocked(
       merged
-        ? `The work was merged into ${review.target}, but the worktree could not be removed: ${reasonOf(error)}`
-        : `The worktree could not be merged into ${review.target}: ${reasonOf(error)}`,
+        ? `The work was merged into ${plan.target}, but the worktree could not be removed: ${reasonOf(error)}`
+        : `The worktree could not be merged into ${plan.target}: ${reasonOf(error)}`,
     );
   }
   return null;
 }
 
-/** Memory's answer, with a failure of the asking itself counted as "not saved". */
-async function askMemory(sessionId: string, deps: CloseDeps): Promise<MemorySaved> {
-  try {
-    return await deps.saved(sessionId);
-  } catch (error) {
-    return { saved: false, reason: reasonOf(error) };
+/** Whether the second look agrees with what the owner was shown. */
+function changedSince(shown: WorktreePlan, now: WorktreePlan): string | null {
+  if (now.kind === "blocked") return now.reason;
+  if (shown.kind !== now.kind) return "The chat's worktree changed while you were deciding.";
+  if (shown.kind === "clear" && now.kind === "clear") {
+    if (shown.target !== now.target) {
+      return `The main checkout moved from ${shown.target} to ${now.target} while you were deciding. You were shown ${shown.target}.`;
+    }
+    if (shown.branch !== now.branch || shown.path !== now.path) return "The chat's worktree changed while you were deciding.";
   }
+  return null;
 }
 
 /**
- * Close one chat, in the fixed order above. Every step before the removal can
- * stop the close with nothing deleted.
+ * Close one chat. Every step before the removal can stop the close with
+ * nothing removed; the chat and its worktree stay and the owner is told why.
  */
 export async function closeSession(target: CloseTarget, deps: CloseDeps): Promise<CloseOutcome> {
-  const confirmation = closeConfirmation({ title: target.title, agentWorking: target.busy });
-  if (confirmation && !(await deps.confirm(confirmation))) return { kind: "kept" };
-
-  // A running agent could still be saving turns, or writing into its worktree.
-  if (target.busy) {
-    try {
-      await deps.stopAgent(target.id);
-    } catch (error) {
-      return blocked(`The agent could not be stopped: ${reasonOf(error)}`);
-    }
-  }
-
-  deps.stage?.("saving");
-  const memory = await askMemory(target.id, deps);
-  if (!memory.saved) {
-    return blocked(`Memory has not confirmed that this chat is saved, so it was not closed. ${memory.reason}`);
-  }
+  const first = await deps.inspect(target.id);
+  if (first.kind === "blocked") return blocked(first.reason);
+  const shown = await planWorktree({ ...target, ...first.target }, deps);
+  const asked = await deps.confirm({
+    title: target.title,
+    removal: first.removal,
+    stays: { messages: first.saved.messages, toolRecords: first.saved.toolRecords, claudeFile: first.saved.claudeFile },
+    worktree: shown,
+  });
+  if (!asked) return { kind: "kept" };
+  if (shown.kind === "blocked") return blocked(shown.reason);
 
   deps.stage?.("closing");
-  const worktreePath = target.worktreeRemoved ? undefined : target.worktreeCwd;
-  if (worktreePath) {
-    try {
-      const stopped = await settleWorktree(target, worktreePath, deps);
-      if (stopped) return stopped;
-    } catch (error) {
-      return blocked(`The worktree could not be checked: ${reasonOf(error)}`);
-    }
+  // Look again: the chat may have woken, or memory or the worktree changed, since the popup.
+  const second = await deps.inspect(target.id);
+  if (second.kind === "blocked") return blocked(second.reason);
+  const now = await planWorktree({ ...target, ...second.target }, deps);
+  const changed = changedSince(shown, now);
+  if (changed) return blocked(changed);
+  let cleared = false;
+  if (now.kind === "clear") {
+    const failed = await clearWorktree(now, target.id, deps);
+    if (failed) return failed;
+    cleared = true;
   }
-
-  return (await deps.removeSession(target.id)) ? { kind: "closed" } : { kind: "kept" };
+  // A prompt sent during the merge adds blocks that would go with the chat and
+  // were never saved: look once more, immediately before removing.
+  const last = await deps.inspect(target.id);
+  if (last.kind === "blocked") {
+    const reason = `The chat changed meanwhile and was kept: ${last.reason}`;
+    return cleared
+      ? { kind: "blocked", reason: `The worktree was merged and cleared. ${reason}` }
+      : blocked(reason);
+  }
+  if (await deps.removeSession(target.id)) return { kind: "closed" };
+  return cleared
+    ? { kind: "blocked", reason: "The worktree was merged and cleared, but the chat could not be removed and stays in Watchman." }
+    : { kind: "kept" };
 }

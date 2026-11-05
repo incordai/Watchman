@@ -152,7 +152,7 @@ const OTHER_TOOL_WORKTREE_DIR = "/.claude/worktrees/";
  * Orchestrator's `mc/orch-`, which it removes itself), or another agent tool
  * in its own folder of the project, untouched for `OTHER_TOOL_IDLE_MS`.
  */
-function agentMade(tree: Worktree, mainPath: string | undefined, now: number): boolean {
+export function agentMade(tree: Worktree, mainPath: string | undefined, now: number): boolean {
   if (tree.branch?.startsWith("mc/")) return !tree.branch.startsWith("mc/orch-");
   return (
     !!tree.branch &&

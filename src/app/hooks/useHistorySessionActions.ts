@@ -9,10 +9,12 @@ import {
 import { message } from "@tauri-apps/plugin-dialog";
 import {
   sessionDisplayTitle,
+  sessionNeedsInput,
   type LinkedWorkItem,
   type Session,
 } from "../../features/sessions/model/session";
 import {
+  readOlderBlocks,
   readSession,
   setSessionArchived,
   setSessionLinkedWorkItem,
@@ -22,8 +24,9 @@ import {
   type SessionSummary,
 } from "../../features/sessions/data/sessionStore";
 import { rememberLoadedSession } from "../../features/sessions/data/sessionCache";
-import { saveSessionToMemory } from "../../features/sessions/model/sessionSaver";
-import { engineCapturesSession } from "../../features/sessions/model/sessionMemory";
+import { sessionSavedState } from "../../features/sessions/data/savedState";
+import { clearError, reasonText, reportError } from "../../features/notifications/model/errorNotices";
+import { isWebClient } from "../../platform/web/mode";
 import {
   mergeHistorySummary,
   mergeProjectHistorySummary,
@@ -35,8 +38,11 @@ import type { SessionDeleteChoice } from "../../features/sessions/ui/DeleteSessi
 import { releaseOrchestrationWorker } from "../../features/orchestration/model/orchestrationWorkspace";
 import {
   closeSession,
+  isCold,
+  removalCounts,
   type CloseConfirmation,
   type CloseStage,
+  type Inspection,
 } from "../../features/sessions/model/closeSession";
 import {
   listWorktrees,
@@ -79,6 +85,26 @@ type SessionDeleteDialogState = {
 };
 
 type Flag = { readonly current: boolean };
+
+const closeNoticeKey = (sessionId: string) => `session:close:${sessionId}`;
+
+/**
+ * The chat with every block: one loaded in part (a phone holds the newest
+ * pages) is completed from the store, because the save and the popup's counts
+ * must see all of it. Null when the rest cannot be read.
+ */
+async function withAllBlocks(session: Session): Promise<Session | null> {
+  let blocks = session.blocks;
+  let older = session.olderBlocks ?? 0;
+  for (let page = 0; older > 0 && page < 500; page += 1) {
+    const got = await readOlderBlocks(session.id, older).catch(() => null);
+    if (!got?.blocks.length) return null;
+    blocks = [...got.blocks, ...blocks];
+    older = got.olderBlocks;
+  }
+  if (older > 0) return null;
+  return blocks === session.blocks ? session : { ...session, blocks, olderBlocks: undefined };
+}
 
 export type HistorySessionActionsInput = {
   sessionsRef: MutableRefObject<Session[]>;
@@ -594,6 +620,50 @@ export function useHistorySessionActions(input: HistorySessionActionsInput) {
   // same removal as Delete, never touching memory; its worktree is merged and
   // cleared first, or nothing is closed and the reason is shown.
   const closingSessions = useRef(new Set<string>());
+  // The chat as the X sees it: cold (`isCold`) and saved in memory
+  // (`savedState.ts`), with what leaves Watchman counted from the chat. Read-only.
+  const inspectForClose = useCallback(
+    async (sessionId: string): Promise<Inspection> => {
+      const open = sessionsRef.current.find((session) => session.id === sessionId);
+      const summary = history.find((entry) => entry.id === sessionId);
+      if (!open && !summary) return { kind: "blocked", reason: "This chat is no longer in the list." };
+      if (removingSessionIds.current.has(sessionId) || switchingWorktrees.current.has(sessionId)) {
+        return { kind: "blocked", reason: "This chat is being changed right now." };
+      }
+      const cold = isCold({
+        busy: !!open?.busy || !!open?.pendingSwitch,
+        needsApproval: !!open && sessionNeedsInput(open),
+        queued: !!open?.queuedMessages?.length,
+        updatedAt: summary?.updatedAt,
+        now: Date.now(),
+      });
+      if (!cold) return { kind: "blocked", reason: "This chat is not cold: it was active within the last hour, or something is running or waiting in it." };
+      // The open copy has every block; a saved one is read whole.
+      const full = open ?? (await readSession(sessionId).catch(() => null));
+      if (!full) return { kind: "blocked", reason: "This chat could not be read." };
+      // `git_worktree_check_remove` has no route to the desktop from a phone or
+      // browser, so a worktree chat could never get past its own check there.
+      if (isWebClient() && full.worktreeCwd && !full.worktreeRemoved) {
+        return { kind: "blocked", reason: "A chat with a worktree is removed from the desktop app." };
+      }
+      const whole = await withAllBlocks(full);
+      if (!whole) return { kind: "blocked", reason: "The whole chat could not be loaded." };
+      const saved = await sessionSavedState(whole);
+      if (!saved.saved) return { kind: "blocked", reason: saved.reason };
+      return {
+        kind: "ready",
+        saved,
+        removal: removalCounts(whole),
+        target: { cwd: whole.cwd, worktreeCwd: whole.worktreeCwd, worktreeRemoved: whole.worktreeRemoved },
+      };
+    },
+    [history],
+  );
+  // Whether the card draws its X: cold and saved (`closeEligibility.ts` asks once per change).
+  const canCloseHistorySession = useCallback(
+    async (sessionId: string): Promise<boolean> => (await inspectForClose(sessionId)).kind === "ready",
+    [inspectForClose],
+  );
   // Where each running close is, for the card ("Saving to memory…"); the card's
   // X is off while it is in the map, so one card never starts a second close.
   const [closeStages, setCloseStages] = useState<ReadonlyMap<string, CloseStage>>(() => new Map());
@@ -619,7 +689,6 @@ export function useHistorySessionActions(input: HistorySessionActionsInput) {
             cwd: seed.cwd,
             worktreeCwd: seed.worktreeCwd,
             worktreeRemoved: seed.worktreeRemoved,
-            busy: !!open?.busy,
           },
           {
             openSessions: () => sessionsRef.current,
@@ -636,15 +705,7 @@ export function useHistorySessionActions(input: HistorySessionActionsInput) {
                 });
               });
             },
-            stopAgent: stopSessionForRemoval,
-            saved: async (id) => {
-              // Memory reads a hooked Claude chat from Claude's own file: nothing to read or send.
-              if (engineCapturesSession(seed)) return { saved: true };
-              // The open copy has every block; a saved one is read whole.
-              const full = open ?? (await readSession(id).catch(() => null));
-              if (!full) return { saved: false, reason: "This chat could not be read to save it." };
-              return saveSessionToMemory(full);
-            },
+            inspect: inspectForClose,
             stage: (stage) => setCloseStages((current) => new Map(current).set(sessionId, stage)),
             worktrees: {
               list: listWorktrees,
@@ -657,18 +718,13 @@ export function useHistorySessionActions(input: HistorySessionActionsInput) {
             removeSession: (id) => onRemoveHistorySession(id, "delete", true),
           },
         );
-        if (outcome.kind === "blocked") {
-          void message(`Could not close this chat.\n\n${outcome.reason}`, {
-            title: "Watchman",
-            kind: "warning",
-          });
-        }
+        // Shown in the app's own notices, which a phone has too (the dialog
+        // plugin's box has no route there).
+        if (outcome.kind === "blocked") reportError(closeNoticeKey(sessionId), "Could not remove this chat", outcome.reason);
+        else clearError(closeNoticeKey(sessionId));
         return outcome.kind === "closed";
       } catch (error) {
-        void message(`Could not close this chat.\n\n${String(error)}`, {
-          title: "Watchman",
-          kind: "error",
-        });
+        reportError(closeNoticeKey(sessionId), "Could not remove this chat", reasonText(error));
         return false;
       } finally {
         closingSessions.current.delete(sessionId);
@@ -682,10 +738,10 @@ export function useHistorySessionActions(input: HistorySessionActionsInput) {
     },
     [
       history,
+      inspectForClose,
       onCheckWorktreeRemoval,
       onRemoveHistorySession,
       onRemoveWorktree,
-      stopSessionForRemoval,
     ],
   );
 
@@ -744,6 +800,7 @@ export function useHistorySessionActions(input: HistorySessionActionsInput) {
     onDeleteWorktreeSessions,
     onDeleteHistorySession,
     onCloseHistorySession,
+    canCloseHistorySession,
     closeStages,
     onDeleteHistorySessions,
     onArchiveTitleTab,

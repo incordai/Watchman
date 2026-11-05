@@ -41,7 +41,8 @@ import { TerminalSpinner } from "../../features/sessions/ui/TerminalSpinner";
 import { LAYER } from "../../shared/lib/layers";
 import { Popover } from "../../shared/ui/Popover";
 import { SessionMemoryMark } from "../../features/sessions/ui/SessionMemoryMark";
-import type { CloseStage } from "../../features/sessions/model/closeSession";
+import { isCold, type CloseStage } from "../../features/sessions/model/closeSession";
+import { closeEligibility } from "../../features/sessions/model/closeEligibility";
 
 /*
  * One conversation in the session sidebar (`Sidebar.tsx` → `SidebarSessionList.tsx`):
@@ -81,9 +82,15 @@ export type SessionCardProps = {
   onArchive?: (sessionId: string, archived: boolean) => void;
   onRename?: (sessionId: string) => void;
   onDelete?: (sessionId: string) => void;
-  /** The X: closes the chat and clears its worktree, asking first only when the agent is working. */
+  /** The X: opens the popup that removes the chat from Watchman (`closeSession.ts`). */
   onClose?: (sessionId: string) => void;
-  /** A close is running: the card says where, and its X is off so it cannot start a second one. */
+  /**
+   * Whether the chat is cold and memory has saved it (`closeSession.ts`): the X
+   * is drawn only when this resolves true, asked once per change of the chat and
+   * never while the list is drawn (`closeEligibility.ts`).
+   */
+  canClose?: (sessionId: string) => Promise<boolean>;
+  /** A close is running: the card says so and has no X. */
   closeStage?: CloseStage;
 };
 
@@ -257,7 +264,7 @@ function StatusLabel({ card, draft, time, orchestrated }: { card: Pick<SessionCa
     return (
       <>
         <TerminalSpinner className="inline-block w-3 select-none text-center text-[11px] leading-none text-accent" />
-        <span>{card.closeStage === "saving" ? "Saving to memory…" : "Closing…"}</span>
+        <span>Closing…</span>
       </>
     );
   }
@@ -437,9 +444,35 @@ function OrchestrationBadge({ props, orchestration }: { props: SessionCardProps;
   );
 }
 
+/**
+ * Whether the X is drawn: the chat is cold (`isCold`) and memory has saved it
+ * (`canClose`). Not drawn until both are known, so not while it is checked and
+ * not when the check failed, was refused or timed out.
+ */
+function useCloseVisible(props: SessionCardProps): boolean {
+  const { session, canClose, busy, needsApproval, now } = props;
+  // The card knows nothing of queued messages; `canClose` looks at the chat itself.
+  const cold = isCold({ busy, needsApproval, queued: false, updatedAt: session.updatedAt, now });
+  const [saved, setSaved] = useState(false);
+  useEffect(() => {
+    if (!canClose || !cold) return;
+    let live = true;
+    // What was known of the chat before it changed no longer counts.
+    setSaved(false);
+    void closeEligibility(session.id, String(session.updatedAt), () => canClose(session.id)).then((ok) => {
+      if (live) setSaved(ok);
+    });
+    return () => {
+      live = false;
+    };
+  }, [canClose, cold, session.id, session.updatedAt]);
+  return !!canClose && cold && saved;
+}
+
 /** The card's last line: branch, then archive, linked work, automation and orchestrator. */
 function CardFooter({ props, title }: { props: SessionCardProps; title: string }) {
   const { session, onArchive, onClose, closeStage } = props;
+  const closable = useCloseVisible(props);
   const gitLabel = session.worktreeRemoved ? NO_BRANCH_LABEL : formatGitLabel(session.repo, session.branch);
   const archiveLabel = session.archived ? "Unarchive" : "Archive";
   return (
@@ -485,23 +518,22 @@ function CardFooter({ props, title }: { props: SessionCardProps; title: string }
           </span>
         ) : null}
         {session.orchestration ? <OrchestrationBadge props={props} orchestration={session.orchestration} /> : null}
-        {onClose ? (
-          // THE X (the owner, 2026-11-04): closes the chat in one press, asking
-          // first only when something could be lost (`closeSession.ts`). Hover
+        {onClose && closable && !closeStage ? (
+          // THE X (the owner, 2026-11-04): drawn only on a cold chat that memory
+          // has saved (`useCloseVisible`), never while that is checked. Hover
           // reveals it as it does Archive; where there is no hover (a phone, a
-          // tablet) it is always shown, and larger.
+          // tablet) it is always shown, and larger. It opens a popup.
           <button
             type="button"
             data-no-drag
             data-tauri-drag-region="false"
             data-close-session={session.id}
-            title={closeStage ? "Closing this chat" : "Close this chat"}
-            aria-label={`Close ${title}`}
-            disabled={!!closeStage}
+            title="Remove this chat from Watchman"
+            aria-label={`Remove ${title} from Watchman`}
             onPointerDown={(event) => event.stopPropagation()}
             onClick={(event) => {
               event.stopPropagation();
-              if (!closeStage) onClose(session.id);
+              onClose(session.id);
             }}
             className="pointer-events-none grid size-5 place-items-center rounded-md text-content/50 opacity-0 hover:bg-red-500/15 hover:text-red-400 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:size-7 [@media(hover:none)]:opacity-100"
           >

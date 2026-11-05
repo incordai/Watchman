@@ -1,6 +1,5 @@
 import { ENGINE_API } from "../../../config/engineApi";
 import { engineJson, record } from "../../memory/model/memoryEngine";
-import type { MemorySaved } from "./closeSession";
 import { engineCapturesSession, SESSION_ID_PREFIX } from "./sessionMemory";
 import type { Block, Session } from "./session";
 
@@ -88,17 +87,56 @@ const sentBlocks = new Map<string, Set<string>>();
 /** One save at a time per chat, so the turn's save and the X's never send the same chunk at once. */
 const queues = new Map<string, Promise<unknown>>();
 
-export type SessionSave = MemorySaved | { saved: true; sent: number };
+export type SessionSave = { saved: true; sent: number } | { saved: false; reason: string };
 
-function saveRequest(session: Session, convId: string, blocks: readonly Block[], at: number) {
+/**
+ * The most text one request carries. The engine refuses a body over 4 MB by
+ * default (`MEMORY_BODY_LIMIT_KB`, engine `boot.rs`); a refusal would stop the
+ * chat being saved for good, so a request stays well under it.
+ */
+export const SAVE_CHUNK_CHARS = 400_000;
+
+/** A block, or one piece of a block too large for a request, as it is sent. */
+type Part = { block: Block; key: string; text: string; last: boolean };
+
+/** A block's pieces: itself, or slices of at most `SAVE_CHUNK_CHARS` (each its own id, so every piece is idempotent). */
+function partsOf(block: Block): Part[] {
+  if (block.text.length <= SAVE_CHUNK_CHARS) return [{ block, key: block.id, text: block.text, last: true }];
+  const count = Math.ceil(block.text.length / SAVE_CHUNK_CHARS);
+  return Array.from({ length: count }, (_, index) => ({
+    block,
+    key: `${block.id}~${index + 1}`,
+    text: block.text.slice(index * SAVE_CHUNK_CHARS, (index + 1) * SAVE_CHUNK_CHARS),
+    last: index === count - 1,
+  }));
+}
+
+/** Parts in order, grouped by `SAVE_CHUNK` pieces and `SAVE_CHUNK_CHARS` characters. */
+export function chunkParts(blocks: readonly Block[]): Part[][] {
+  const chunks: Part[][] = [];
+  let chars = 0;
+  for (const part of blocks.flatMap(partsOf)) {
+    const current = chunks[chunks.length - 1];
+    if (!current || current.length >= SAVE_CHUNK || chars + part.text.length > SAVE_CHUNK_CHARS) {
+      chunks.push([part]);
+      chars = part.text.length;
+    } else {
+      current.push(part);
+      chars += part.text.length;
+    }
+  }
+  return chunks;
+}
+
+function saveRequest(session: Session, convId: string, parts: readonly Part[], at: number) {
   const place = session.memoryLink ? { space: session.memoryLink.project } : { cwd: session.cwd };
   return {
     conv_id: convId,
     ...place,
-    messages: blocks.map((block) => ({
+    messages: parts.map(({ block, key, text }) => ({
       role: block.role,
-      content: block.text,
-      client_msg_id: `${convId}:${block.id}`,
+      content: text,
+      client_msg_id: `${convId}:${key}`,
       timestamp: Math.floor((block.startedAt ?? block.sentAt ?? at) / 1000),
     })),
   };
@@ -111,8 +149,7 @@ async function send(session: Session, timeoutMs: number): Promise<{ saved: true;
   const pending = unsentBlocks(session, sent);
   const now = Date.now();
   let count = 0;
-  for (let from = 0; from < pending.length; from += SAVE_CHUNK) {
-    const chunk = pending.slice(from, from + SAVE_CHUNK);
+  for (const chunk of chunkParts(pending)) {
     try {
       const answer = record(
         await engineJson(ENGINE_API.memory.messagesBatch, {
@@ -129,8 +166,14 @@ async function send(session: Session, timeoutMs: number): Promise<{ saved: true;
       const detail = error instanceof Error ? error.message : String(error);
       return { saved: false, reason: `Memory could not be reached to save this chat (${detail}).` };
     }
-    for (const block of chunk) sent.add(block.id);
-    count += chunk.length;
+    // A block counts as sent once its last piece is accepted; a block cut in
+    // pieces is sent again whole after a failure, and its accepted pieces are skipped by the engine.
+    for (const part of chunk) {
+      if (part.last) {
+        sent.add(part.block.id);
+        count += 1;
+      }
+    }
   }
   return { saved: true, sent: count };
 }

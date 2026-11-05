@@ -1,12 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MergeReview, Worktree } from "../../source-control/model/worktrees";
 import {
-  closeConfirmation,
   closeSession,
+  COLD_SESSION_MS,
+  isCold,
+  removalCounts,
+  type CloseConfirmation,
   type CloseDeps,
-  type CloseStage,
   type CloseTarget,
-  type MemorySaved,
+  type Inspection,
 } from "./closeSession";
 
 afterEach(() => {
@@ -16,17 +18,12 @@ afterEach(() => {
 const PROJECT = "/work/app";
 const TREE = "/work/app-trees/feature";
 
-const target = (over: Partial<CloseTarget> = {}): CloseTarget => ({
-  id: "s1",
-  title: "Fix the login",
-  cwd: PROJECT,
-  busy: false,
-  ...over,
-});
+const target = (over: Partial<CloseTarget> = {}): CloseTarget => ({ id: "s1", title: "Fix the login", cwd: PROJECT, ...over });
 
+/** An agent-made worktree (an `mc/` branch), used by this chat only. */
 const worktree = (over: Partial<Worktree> = {}): Worktree => ({
   path: TREE,
-  branch: "feature",
+  branch: "mc/feature",
   head: "abc123",
   isMain: false,
   locked: false,
@@ -37,15 +34,15 @@ const worktree = (over: Partial<Worktree> = {}): Worktree => ({
   sessionIds: ["s1"],
   ...over,
 });
-
-const mainTree = (): Worktree => worktree({ path: PROJECT, branch: "main", isMain: true, sessionIds: [] });
+const mainTree = (over: Partial<Worktree> = {}): Worktree =>
+  worktree({ path: PROJECT, branch: "main", isMain: true, sessionIds: [], ...over });
 
 const review = (over: Partial<MergeReview> = {}): MergeReview => ({
-  branch: "feature",
+  branch: "mc/feature",
   target: "main",
   head: "abc123",
   conflicts: [],
-  changed: ["src/a.ts"],
+  changed: ["src/a.ts", "src/b.ts"],
   overlaps: [],
   stat: "",
   diff: "",
@@ -53,24 +50,36 @@ const review = (over: Partial<MergeReview> = {}): MergeReview => ({
   ...over,
 });
 
-const NOT_SAVED: MemorySaved = { saved: false, reason: "Memory is still saving this chat." };
+const READY: Inspection = {
+  kind: "ready",
+  saved: { saved: true, messages: 24, toolRecords: 310, claudeFile: "present" },
+  removal: { messages: 24, toolResults: 310, pastedFiles: 2, generatedImages: 1 },
+  target: { cwd: PROJECT, worktreeCwd: undefined, worktreeRemoved: undefined },
+};
+const WITH_TREE: Inspection = { ...READY, target: { cwd: PROJECT, worktreeCwd: TREE } } as Inspection;
+const NOT_SAVED: Inspection = { kind: "blocked", reason: "Memory has not saved this chat yet." };
 
-/** Deps that record every call in order; `over` replaces any of them. */
-function deps(over: Partial<CloseDeps> = {}, trees: Worktree[] = [mainTree(), worktree()]) {
+/** Deps recording every call in order; `over` replaces any of them. */
+function deps(over: Partial<CloseDeps> = {}, trees: Worktree[] = [mainTree(), worktree()], inspections: Inspection[] = [READY]) {
   const calls: string[] = [];
+  let looks = 0;
   const note = <T>(name: string, value: T) => async (...args: unknown[]): Promise<T> => {
     calls.push(args.length ? `${name}(${args.join(", ")})` : name);
     return value;
   };
+  const asked: CloseConfirmation[] = [];
   const all: CloseDeps = {
     openSessions: () => [],
-    confirm: async () => {
+    inspect: async () => {
+      calls.push("inspect");
+      return inspections[Math.min(looks++, inspections.length - 1)];
+    },
+    confirm: async (confirmation) => {
       calls.push("confirm");
+      asked.push(confirmation);
       return true;
     },
-    stopAgent: note("stop", undefined),
-    saved: note<MemorySaved>("saved", { saved: true }),
-    stage: (stage: CloseStage) => calls.push(`stage:${stage}`),
+    stage: (stage) => calls.push(`stage:${stage}`),
     worktrees: {
       list: note("list", { worktrees: trees }),
       review: note("review", review()),
@@ -81,132 +90,169 @@ function deps(over: Partial<CloseDeps> = {}, trees: Worktree[] = [mainTree(), wo
     removeSession: note("removeSession", true),
     ...over,
   };
-  return { deps: all, calls };
+  return { deps: all, calls, asked };
 }
 
 const touchedTree = (calls: string[]) => calls.some((call) => /^(list|review|merge|remove\(|checkRemoval)/.test(call));
+const reasonOf = (outcome: Awaited<ReturnType<typeof closeSession>>) => (outcome.kind === "blocked" ? outcome.reason : "");
 
-describe("closeConfirmation: when the X asks first", () => {
-  it("does not ask when the agent is idle", () => {
-    expect(closeConfirmation({ title: "t", agentWorking: false })).toBeNull();
+describe("isCold: when a chat may show its X", () => {
+  const base = { busy: false, needsApproval: false, queued: false, updatedAt: 1_000_000, now: 1_000_000 + COLD_SESSION_MS };
+  it("is cold after an hour of quiet with nothing running, waiting or queued", () => {
+    expect(isCold(base)).toBe(true);
   });
-
-  it("asks, saying the agent is working, when it is", () => {
-    expect(closeConfirmation({ title: "t", agentWorking: true })).toEqual({ title: "t", agentWorking: true });
+  it("is not cold a millisecond short of the hour", () => {
+    expect(isCold({ ...base, now: base.now - 1 })).toBe(false);
+  });
+  it("is not cold while a turn runs, an approval waits, or messages are queued", () => {
+    expect(isCold({ ...base, busy: true })).toBe(false);
+    expect(isCold({ ...base, needsApproval: true })).toBe(false);
+    expect(isCold({ ...base, queued: true })).toBe(false);
+  });
+  it("is not cold when its last activity is unknown", () => {
+    expect(isCold({ ...base, updatedAt: undefined })).toBe(false);
+  });
+  it("COLD_SESSION_MS is one hour", () => {
+    expect(COLD_SESSION_MS).toBe(3_600_000);
   });
 });
 
-describe("closeSession: the fixed order", () => {
-  it("stops the agent, confirms memory saved, merges and clears the worktree, then removes the chat", async () => {
-    const { deps: d, calls } = deps();
-    expect(await closeSession(target({ busy: true, worktreeCwd: TREE }), d)).toEqual({ kind: "closed" });
+describe("removalCounts: what leaves Watchman, counted from the chat", () => {
+  it("counts messages, tool results, pasted files and generated images", () => {
+    const attachment = { id: "a" } as never;
+    expect(
+      removalCounts({
+        blocks: [
+          { id: "1", role: "user", text: "hi", attachments: [attachment, attachment] },
+          { id: "2", role: "assistant", text: "yo" },
+          { id: "3", role: "tool", text: "ls" },
+          { id: "4", role: "tool", text: "cat" },
+          { id: "5", role: "reasoning", text: "…" },
+          { id: "6", role: "image", text: "" },
+        ],
+      }),
+    ).toEqual({ messages: 2, toolResults: 2, pastedFiles: 2, generatedImages: 1 });
+  });
+});
+
+describe("closeSession: the popup and the order", () => {
+  it("asks, always, with the real numbers from the chat and from memory", async () => {
+    const { deps: d, asked } = deps();
+    await closeSession(target(), d);
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toMatchObject({
+      title: "Fix the login",
+      removal: { messages: 24, toolResults: 310, pastedFiles: 2, generatedImages: 1 },
+      stays: { messages: 24, toolRecords: 310, claudeFile: "present" },
+      worktree: { kind: "none" },
+    });
+  });
+
+  it("looks, asks, looks again, merges, clears, looks once more, then removes: in that order", async () => {
+    const { deps: d, calls } = deps({}, [mainTree(), worktree()], [WITH_TREE]);
+    expect(await closeSession(target({ worktreeCwd: TREE }), d)).toEqual({ kind: "closed" });
     expect(calls).toEqual([
+      "inspect",
+      `list(${PROJECT})`,
+      `checkRemoval(${PROJECT}, ${TREE})`,
+      `review(${PROJECT}, ${TREE})`,
       "confirm",
-      "stop(s1)",
-      "stage:saving",
-      "saved(s1)",
       "stage:closing",
+      "inspect",
       `list(${PROJECT})`,
       `checkRemoval(${PROJECT}, ${TREE})`,
       `review(${PROJECT}, ${TREE})`,
       `merge(${PROJECT}, ${TREE}, abc123)`,
+      `list(${PROJECT})`,
       `remove(${PROJECT}, ${TREE})`,
+      "inspect",
       "removeSession(s1)",
     ]);
   });
 
-  it("an idle chat with no worktree: no popup, no stop, memory asked, then removed", async () => {
-    const { deps: d, calls } = deps();
-    const confirm = vi.fn(async () => true);
-    expect(await closeSession(target(), { ...d, confirm })).toEqual({ kind: "closed" });
-    expect(confirm).not.toHaveBeenCalled();
-    expect(calls).toEqual(["stage:saving", "saved(s1)", "stage:closing", "removeSession(s1)"]);
+  it("names the real target branch of the main checkout and the changed files in the popup", async () => {
+    const { deps: d, asked } = deps({}, [mainTree({ branch: "release" }), worktree()], [WITH_TREE]);
+    d.worktrees.review = async () => review({ target: "release", changed: ["a", "b", "c"] });
+    await closeSession(target({ worktreeCwd: TREE }), d);
+    expect(asked[0].worktree).toMatchObject({ kind: "clear", branch: "mc/feature", target: "release", changed: 3 });
   });
 
-  it("asks first when the agent is working, naming the title", async () => {
-    const { deps: d } = deps();
-    const confirm = vi.fn(async () => true);
-    await closeSession(target({ busy: true }), { ...d, confirm });
-    expect(confirm).toHaveBeenCalledWith({ title: "Fix the login", agentWorking: true });
+  it("Keep changes nothing: no second look, no merge, no removal", async () => {
+    const { deps: d, calls } = deps({ confirm: async () => false }, [mainTree(), worktree()], [WITH_TREE]);
+    expect(await closeSession(target({ worktreeCwd: TREE }), d)).toEqual({ kind: "kept" });
+    expect(calls.filter((call) => call === "inspect")).toHaveLength(1);
+    expect(calls.some((call) => /^(merge|remove|stage)/.test(call))).toBe(false);
   });
 
-  it("changes nothing when the owner keeps the chat: no stop, no memory question, no removal", async () => {
-    const { deps: d, calls } = deps({ confirm: async () => false });
-    expect(await closeSession(target({ busy: true, worktreeCwd: TREE }), d)).toEqual({ kind: "kept" });
-    expect(calls).toEqual([]);
+  it("is blocked, with no popup, when the chat is not cold or memory has not saved it", async () => {
+    const { deps: d, calls } = deps({}, undefined, [NOT_SAVED]);
+    const outcome = await closeSession(target(), d);
+    expect(reasonOf(outcome)).toContain("Memory has not saved this chat yet.");
+    expect(calls).toEqual(["inspect"]);
   });
 
-  it("is kept, not closed, when the removal itself declines", async () => {
+  it("removes nothing when something changed between the popup and the click", async () => {
+    const woke: Inspection = { kind: "blocked", reason: "This chat is not cold: it was active within the last hour." };
+    const { deps: d, calls } = deps({}, [mainTree(), worktree()], [WITH_TREE, woke]);
+    const outcome = await closeSession(target({ worktreeCwd: TREE }), d);
+    expect(reasonOf(outcome)).toContain("not cold");
+    expect(reasonOf(outcome)).toContain("Nothing was removed");
+    expect(calls.some((call) => /^(merge|remove|removeSession)/.test(call))).toBe(false);
+  });
+
+  it("removes nothing when memory stops saying saved after the popup", async () => {
+    const { deps: d, calls } = deps({}, undefined, [READY, NOT_SAVED]);
+    expect((await closeSession(target(), d)).kind).toBe("blocked");
+    expect(calls).not.toContain("removeSession(s1)");
+  });
+
+  it("refuses, before merging, when the main checkout moved to another branch since the popup named one", async () => {
+    let moved = false;
+    const { deps: d, calls } = deps({}, [mainTree(), worktree()], [WITH_TREE]);
+    d.confirm = async () => {
+      moved = true;
+      return true;
+    };
+    d.worktrees.review = async () => review({ target: moved ? "feature-x" : "main" });
+    const outcome = await closeSession(target({ worktreeCwd: TREE }), d);
+    expect(reasonOf(outcome)).toContain("moved from main to feature-x");
+    expect(calls.some((call) => /^(merge|remove\(|removeSession)/.test(call))).toBe(false);
+  });
+
+  it("refuses when a prompt sent during the merge changed the chat: it stays, and the owner is told the worktree went", async () => {
+    const { deps: d, calls } = deps({}, [mainTree(), worktree()], [WITH_TREE, WITH_TREE, NOT_SAVED]);
+    const outcome = await closeSession(target({ worktreeCwd: TREE }), d);
+    expect(reasonOf(outcome)).toContain("The worktree was merged and cleared");
+    expect(reasonOf(outcome)).toContain("kept");
+    expect(calls).not.toContain("removeSession(s1)");
+  });
+
+  it("tells the owner when the worktree went but the removal declined", async () => {
+    const { deps: d } = deps({ removeSession: async () => false }, [mainTree(), worktree()], [WITH_TREE]);
+    const outcome = await closeSession(target({ worktreeCwd: TREE }), d);
+    expect(reasonOf(outcome)).toContain("merged and cleared, but the chat could not be removed");
+  });
+
+  it("is kept, with nothing to say, when the removal declines and no worktree was touched", async () => {
     const { deps: d } = deps({ removeSession: async () => false });
     expect(await closeSession(target(), d)).toEqual({ kind: "kept" });
   });
-});
 
-describe("closeSession: the memory gate", () => {
-  it("removes nothing and never touches the worktree when memory says not saved", async () => {
-    const { deps: d, calls } = deps({ saved: async () => NOT_SAVED });
-    const outcome = await closeSession(target({ worktreeCwd: TREE }), d);
-    expect(outcome.kind).toBe("blocked");
-    expect(outcome.kind === "blocked" && outcome.reason).toContain("Memory is still saving this chat.");
-    expect(outcome.kind === "blocked" && outcome.reason).toContain("Press X again to retry");
-    expect(touchedTree(calls)).toBe(false);
-    expect(calls).not.toContain("removeSession(s1)");
-    expect(calls).not.toContain("stage:closing");
-  });
-
-  it("counts a memory check that throws as not saved", async () => {
-    const { deps: d, calls } = deps({
-      saved: async () => {
-        throw new Error("engine unreachable");
-      },
-    });
-    const outcome = await closeSession(target({ worktreeCwd: TREE }), d);
-    expect(outcome.kind === "blocked" && outcome.reason).toContain("engine unreachable");
-    expect(touchedTree(calls)).toBe(false);
-    expect(calls).not.toContain("removeSession(s1)");
-  });
-
-  it("stops a working agent before memory is asked, so it cannot save more turns after the check", async () => {
-    const { deps: d, calls } = deps({ saved: async () => NOT_SAVED });
-    await closeSession(target({ busy: true }), d);
-    expect(calls.indexOf("stop(s1)")).toBeGreaterThan(-1);
-    expect(calls.indexOf("stop(s1)")).toBeLessThan(calls.indexOf("stage:saving"));
-  });
-
-  it("can be retried: the same close succeeds once memory says saved", async () => {
-    let saved: MemorySaved = NOT_SAVED;
-    const { deps: d, calls } = deps({ saved: async () => saved });
-    expect((await closeSession(target(), d)).kind).toBe("blocked");
-    saved = { saved: true };
-    expect(await closeSession(target(), d)).toEqual({ kind: "closed" });
-    expect(calls.filter((call) => call === "removeSession(s1)")).toHaveLength(1);
-  });
-
-  it("has no override: every refusal is final for that press and offers only a retry", async () => {
-    const { deps: d, calls } = deps({ saved: async () => NOT_SAVED });
-    const confirm = vi.fn(async () => true);
-    const outcome = await closeSession(target(), { ...d, confirm });
-    expect(outcome.kind).toBe("blocked");
-    expect(confirm).not.toHaveBeenCalled();
-    expect(outcome.kind === "blocked" && outcome.reason.toLowerCase()).not.toContain("anyway");
-    expect(calls).not.toContain("removeSession(s1)");
-  });
-
-  it("never touches memory itself: no request of any kind leaves closeSession", async () => {
+  it("makes no call that could delete from memory or from Claude: nothing leaves closeSession but the injected steps", async () => {
     const fetchSpy = vi.fn(async () => new Response("{}"));
     vi.stubGlobal("fetch", fetchSpy);
-    const { deps: d } = deps();
-    await closeSession(target({ busy: true, worktreeCwd: TREE }), d);
-    await closeSession(target(), d);
+    const { deps: d } = deps({}, [mainTree(), worktree()], [WITH_TREE]);
+    await closeSession(target({ worktreeCwd: TREE }), d);
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 });
 
-describe("closeSession: a chat with a worktree", () => {
-  const withTree = (over: Partial<CloseTarget> = {}) => target({ worktreeCwd: TREE, ...over });
+describe("closeSession: the worktree", () => {
+  const withTree = () => target({ worktreeCwd: TREE });
+  const live = (trees: Worktree[] = [mainTree(), worktree()]) => deps({}, trees, [WITH_TREE]);
 
   it("clears the worktree without a merge when it has nothing to bring in", async () => {
-    const { deps: d, calls } = deps();
+    const { deps: d, calls } = live();
     d.worktrees.review = async () => review({ changed: [] });
     await closeSession(withTree(), d);
     expect(calls.some((call) => call.startsWith("merge"))).toBe(false);
@@ -215,104 +261,115 @@ describe("closeSession: a chat with a worktree", () => {
 
   it("never forces the removal", async () => {
     const remove = vi.fn(async () => undefined);
-    const { deps: d } = deps();
+    const { deps: d } = live();
     d.worktrees.remove = remove;
     await closeSession(withTree(), d);
-    expect(remove).toHaveBeenCalledWith(PROJECT, TREE);
-    expect(remove.mock.calls[0]).toHaveLength(2);
+    expect(remove.mock.calls[0]).toEqual([PROJECT, TREE]);
   });
 
-  it("keeps the chat and the worktree when the review reports conflicts", async () => {
-    const { deps: d, calls } = deps();
-    d.worktrees.review = async () => review({ conflicts: ["src/a.ts", "src/b.ts"] });
+  it("shows conflicts in the popup, with no way to remove, and removes nothing", async () => {
+    const { deps: d, asked, calls } = live();
+    d.worktrees.review = async () => review({ conflicts: ["src/a.ts"] });
+    d.confirm = async (confirmation) => {
+      asked.push(confirmation);
+      return true;
+    };
     const outcome = await closeSession(withTree(), d);
-    expect(outcome.kind).toBe("blocked");
-    expect(outcome.kind === "blocked" && outcome.reason).toContain("src/a.ts, src/b.ts");
-    expect(outcome.kind === "blocked" && outcome.reason).toContain("kept");
-    expect(calls.some((call) => call.startsWith("merge") || call.startsWith("remove"))).toBe(false);
+    expect(asked[0].worktree).toMatchObject({ kind: "blocked" });
+    expect(reasonOf(outcome)).toContain("src/a.ts");
+    expect(calls.some((call) => /^(merge|remove|removeSession)/.test(call))).toBe(false);
   });
 
-  it("keeps both when the worktree has uncommitted changes, and never reviews or merges it", async () => {
-    const { deps: d, calls } = deps({}, [mainTree(), worktree({ dirty: true })]);
+  it("shows uncommitted changes as a refusal and never reviews or merges", async () => {
+    const { deps: d, asked, calls } = deps({}, [mainTree(), worktree({ dirty: true })], [WITH_TREE]);
     const outcome = await closeSession(withTree(), d);
-    expect(outcome.kind === "blocked" && outcome.reason).toContain("uncommitted changes");
+    expect(asked[0].worktree).toMatchObject({ kind: "blocked" });
+    expect(reasonOf(outcome)).toContain("uncommitted changes");
     expect(calls.some((call) => /^(review|merge|remove|checkRemoval)/.test(call))).toBe(false);
   });
 
-  it("keeps both when the worktree is locked or has no branch", async () => {
-    for (const over of [{ locked: true }, { branch: null }]) {
-      const { deps: d, calls } = deps({}, [mainTree(), worktree(over)]);
-      const outcome = await closeSession(withTree(), d);
-      expect(outcome.kind).toBe("blocked");
-      expect(calls.some((call) => /^(review|merge|remove)/.test(call))).toBe(false);
+  it("refuses a locked worktree and a main checkout with no branch to merge into", async () => {
+    for (const trees of [
+      [mainTree(), worktree({ locked: true })],
+      [mainTree({ branch: null }), worktree()],
+    ]) {
+      const { deps: d, calls } = deps({}, trees, [WITH_TREE]);
+      expect((await closeSession(withTree(), d)).kind).toBe("blocked");
+      expect(calls.some((call) => /^(merge|remove|removeSession)/.test(call))).toBe(false);
     }
   });
 
   it("merges nothing when the removal preflight fails (open files, terminals)", async () => {
-    const { deps: d, calls } = deps();
+    const { deps: d, calls } = live();
     d.worktrees.checkRemoval = async () => {
       throw new Error("Close the terminals using this worktree first.");
     };
-    const outcome = await closeSession(withTree(), d);
-    expect(outcome.kind === "blocked" && outcome.reason).toContain("Close the terminals");
-    expect(calls.some((call) => /^(review|merge|remove)/.test(call))).toBe(false);
+    expect(reasonOf(await closeSession(withTree(), d))).toContain("Close the terminals");
+    expect(calls.some((call) => /^(merge|remove|removeSession)/.test(call))).toBe(false);
   });
 
-  it("keeps both and says so when the merge fails", async () => {
-    const { deps: d, calls } = deps();
+  it("keeps both when the merge fails", async () => {
+    const { deps: d, calls } = live();
     d.worktrees.merge = async () => {
-      throw new Error("Could not merge feature into main: dirty tree");
+      throw new Error("Could not merge: dirty tree");
     };
-    const outcome = await closeSession(withTree(), d);
-    expect(outcome.kind === "blocked" && outcome.reason).toContain("could not be merged");
-    expect(calls.some((call) => /^(remove)/.test(call))).toBe(false);
+    expect(reasonOf(await closeSession(withTree(), d))).toContain("could not be merged");
+    expect(calls.some((call) => /^(remove\(|removeSession)/.test(call))).toBe(false);
   });
 
-  it("keeps the chat, and says the work is already merged, when the removal fails after the merge", async () => {
-    const { deps: d, calls } = deps();
+  it("keeps the chat, saying the work is merged, when the removal fails after the merge", async () => {
+    const { deps: d, calls } = live();
     d.worktrees.remove = async () => {
       throw new Error("worktree is busy");
     };
-    const outcome = await closeSession(withTree(), d);
-    expect(outcome.kind === "blocked" && outcome.reason).toContain("was merged into main");
-    expect(outcome.kind === "blocked" && outcome.reason).toContain("worktree is busy");
+    const reason = reasonOf(await closeSession(withTree(), d));
+    expect(reason).toContain("was merged into main");
+    expect(reason).toContain("worktree is busy");
     expect(calls).not.toContain("removeSession(s1)");
   });
 
-  it("removes only the chat and leaves the worktree when another chat uses it", async () => {
-    const { deps: d, calls } = deps({ openSessions: () => [{ id: "s2", cwd: PROJECT, worktreeCwd: TREE }] });
+  it("leaves the worktree, saying so, when another chat uses it, and removes only the chat", async () => {
+    const { deps: d, asked, calls } = deps({ openSessions: () => [{ id: "s2", cwd: PROJECT, worktreeCwd: TREE }] }, undefined, [WITH_TREE]);
     expect(await closeSession(withTree(), d)).toEqual({ kind: "closed" });
+    expect(asked[0].worktree).toEqual({ kind: "leave", why: "shared" });
     expect(calls.some((call) => /^(review|merge|remove\(|checkRemoval)/.test(call))).toBe(false);
-    expect(calls).toContain("removeSession(s1)");
   });
 
-  it("leaves the worktree when a saved chat of the worktree is not open", async () => {
-    const { deps: d, calls } = deps({}, [mainTree(), worktree({ sessionIds: ["s1", "saved-2"] })]);
+  it("leaves a worktree an agent did not make, saying so, and removes only the chat", async () => {
+    const { deps: d, asked, calls } = deps({}, [mainTree(), worktree({ branch: "my-long-lived-branch" })], [WITH_TREE]);
     expect(await closeSession(withTree(), d)).toEqual({ kind: "closed" });
-    expect(calls.some((call) => /^(review|merge|remove\()/.test(call))).toBe(false);
+    expect(asked[0].worktree).toEqual({ kind: "leave", why: "hand-made" });
+    expect(calls.some((call) => /^(review|merge|remove\(|checkRemoval)/.test(call))).toBe(false);
   });
 
-  it("skips the worktree when it is already gone", async () => {
-    const { deps: d, calls } = deps({}, [mainTree()]);
-    expect(await closeSession(withTree(), d)).toEqual({ kind: "closed" });
-    expect(calls.some((call) => /^(review|merge|remove\()/.test(call))).toBe(false);
-  });
-
-  it("does not touch a worktree the chat already left", async () => {
-    const { deps: d, calls } = deps();
-    await closeSession(withTree({ worktreeRemoved: true }), d);
-    expect(touchedTree(calls)).toBe(false);
-  });
-
-  it("keeps both when the agent cannot be stopped, and asks memory nothing", async () => {
-    const { deps: d, calls } = deps({
-      stopAgent: async () => {
-        throw new Error("stuck");
-      },
-    });
-    const outcome = await closeSession(withTree({ busy: true }), d);
-    expect(outcome.kind === "blocked" && outcome.reason).toContain("could not be stopped");
+  it("does not remove a worktree that another chat opened into during the merge", async () => {
+    let listed = 0;
+    const { deps: d, calls } = live();
+    d.worktrees.list = async () => {
+      listed += 1;
+      // The fourth look (after the merge) finds a second chat in the worktree.
+      return { worktrees: [mainTree(), worktree({ sessionIds: listed >= 3 ? ["s1", "s2"] : ["s1"] })] };
+    };
+    const outcome = await closeSession(withTree(), d);
+    expect(reasonOf(outcome)).toContain("another chat started using this worktree");
+    expect(calls.some((call) => /^remove\(/.test(call))).toBe(false);
     expect(calls).not.toContain("removeSession(s1)");
-    expect(calls).not.toContain("saved(s1)");
+  });
+
+  it("skips the worktree when it is already gone, or the chat already left it", async () => {
+    const gone = deps({}, [mainTree()], [WITH_TREE]);
+    expect(await closeSession(withTree(), gone.deps)).toEqual({ kind: "closed" });
+    expect(gone.calls.some((call) => /^(review|merge|remove\()/.test(call))).toBe(false);
+    const left = deps({}, undefined, [READY]);
+    await closeSession(target({ worktreeRemoved: true, worktreeCwd: TREE }), left.deps);
+    expect(touchedTree(left.calls)).toBe(false);
+  });
+
+  it("plans from the chat's live worktree, not the one captured at the click", async () => {
+    const moved: Inspection = { ...READY, target: { cwd: PROJECT, worktreeCwd: "/work/app-trees/other" } };
+    const { deps: d, calls } = deps({}, [mainTree(), worktree({ path: "/work/app-trees/other", sessionIds: ["s1"] })], [moved]);
+    await closeSession(target({ worktreeCwd: TREE }), d);
+    expect(calls).toContain(`checkRemoval(${PROJECT}, /work/app-trees/other)`);
+    expect(calls).not.toContain(`checkRemoval(${PROJECT}, ${TREE})`);
   });
 });
