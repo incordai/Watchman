@@ -47,8 +47,8 @@
       "id": "speech",
       "label": "The speech model",
       "archive": "incord-stt-small-v1.tar.gz",
-      "sha256": "590ab8b6207dd815e8dd3b3cf39f845b9fa0bb665d8d2e93c0c121d8e7a504d7",
-      "archive_bytes": 248604332,
+      "sha256": "d950922c71139014bb143ecfce316c01bb2ecb292231580e8a4284e6c4497319",
+      "archive_bytes": 248714134,
       "unpacked_bytes": 270261274,
       "files": ["config.json", "model.incord-stt-small", "tokenizer.json"]
     },
@@ -56,10 +56,31 @@
       "id": "voice",
       "label": "The voice model",
       "archive": "incord-tts-v1.tar.gz",
-      "sha256": "b1993d3878b34f53107d3bee98c3322a2a42ddc71d8883fa0c4059d95b720999",
-      "archive_bytes": 332146831,
+      "sha256": "09a4901c06a3f36731abe1363f775c24514b1961e0721f1bed95edba5fd8d355",
+      "archive_bytes": 332159375,
       "unpacked_bytes": 366788382,
       "files": ["config.json", "lexicon.json", "model.safetensors", "voices.safetensors"]
+    },
+    {
+      "id": "language",
+      "label": "The local language model",
+      "archive": "incord-mini-v1.tar.gz",
+      "sha256": "1f1478c5e4fb15142e44fbd459c9fe665cdb2ea34224cb0181688c55207974d6",
+      "archive_bytes": 1221627492,
+      "unpacked_bytes": 1430025592,
+      "files": ["model.incord", "tokenizer.json"]
+    },
+    {
+      "id": "text",
+      "label": "The text-recognition model",
+      "archive": "incord-ocr-v1.tar.gz",
+      "sha256": "7329fce497484b974b26eb8e809f2a58b36848417677d50b77ae12cbe0235366",
+      "archive_bytes": 27382439,
+      "unpacked_bytes": 31352054,
+      "files": [
+        "det/config.json", "det/model.safetensors", "det/preprocessor_config.json",
+        "rec/config.json", "rec/model.safetensors", "rec/preprocessor_config.json"
+      ]
     }
   ],
   "mcp_sources": [
