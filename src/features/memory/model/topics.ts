@@ -159,8 +159,21 @@ export function topicsQuery(project: string, opts: { kind: TopicKind; find: stri
   return query.toString();
 }
 
+/** The personal chat, chat groups, agents and companies (`GET /v1/memory/registry/spaces`): no projects, but each has topics. */
+export function parseRegistrySpaces(body: unknown): RegistryProject[] {
+  return list(record(body).spaces)
+    .map(record)
+    .filter((s) => str(s.id))
+    .map((s) => ({ id: str(s.id), name: str(s.name) || str(s.id), lastActivityMs: 0 }));
+}
+
+/** Everything that has topics: the code projects, then the rest, which the project list does not hold. */
 export async function fetchRegistryProjects(): Promise<RegistryProject[]> {
-  return parseRegistryProjects(await engineJson(ENGINE_API.registry.projects));
+  const [projects, spaces] = await Promise.all([
+    engineJson(ENGINE_API.registry.projects),
+    engineJson(`${ENGINE_API.registry.spaces}?personal=1`),
+  ]);
+  return [...parseRegistryProjects(projects), ...parseRegistrySpaces(spaces)];
 }
 
 export async function fetchTopics(
