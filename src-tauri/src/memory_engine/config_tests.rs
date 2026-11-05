@@ -123,6 +123,21 @@ fn the_shipped_file_holds_incords_own_addresses_and_an_override_changes_one() {
     assert_eq!(over.setup_sources["hosts"]["pair_page"], hosts["pair_page"]);
 }
 
+/// THE TOOLS THE ENGINE DOWNLOADS ARE ADDRESSED IN THE FILE, over https only.
+#[test]
+fn the_shipped_tools_are_https_addresses_with_the_files_the_engine_needs() {
+    let cfg = EngineConfig::load(None, &machine()).unwrap();
+    let tools = &cfg.setup_sources["tools"];
+    let geo = tools["geolite"]["url"].as_str().unwrap();
+    let releases = tools["inbrowse"]["releases_url"].as_str().unwrap();
+    assert!(geo.starts_with("https://") && releases.starts_with("https://"), "{geo} {releases}");
+    let rules = tools["inbrowse"]["assets"].as_array().unwrap();
+    assert!(!rules.is_empty() && rules.iter().all(|r| r["name"].as_str().unwrap().contains("{arch}")), "one archive per machine");
+    for os in ["linux", "macos", "windows"] {
+        assert!(rules.iter().any(|r| r["os"] == os), "a build rule for {os}");
+    }
+}
+
 /// WHERE TO GET EACH AGENT CLI IS IN THE FILE (the owner, 2026-11-05): the
 /// "not found" sentence is built from the entry, so each says its own name, where
 /// to get it and how to sign in, and an agent the file does not list is named by id.
