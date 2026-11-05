@@ -158,7 +158,17 @@ import {
 } from "../features/projects/model/projectTerminal";
 import { insertTabBesideActive } from "../features/workspace/model/tabGroups";
 import { type WindowTransferPayload } from "./model/windowTransfer";
-import { listRunningTerminals } from "../features/terminal/model/terminalTab";
+import { listRunningTerminals, type TerminalMetaPatch } from "../features/terminal/model/terminalTab";
+import {
+  closeChatTab,
+  NO_CHAT_BROWSER,
+  openInChat,
+  opensInChat,
+  patchChatTab,
+  selectChatTab,
+  type ChatBrowser,
+} from "../features/browser/model/chatBrowserTabs";
+import { ChatBrowserPanel } from "../features/browser/ui/ChatBrowserPanel";
 import {
   bindHarnessSession,
   isLiveHarness,
@@ -234,6 +244,7 @@ import {
   focusBrowserAddress,
   linkPlace,
   noteOpenedBrowserTab,
+  openingOrigin,
   OPEN_BROWSER_TAB_EVENT,
   type OpenBrowserTab,
 } from "../features/browser/model/browserTabs";
@@ -610,6 +621,19 @@ function Workspace({
   const [memoryViewOpen, setMemoryViewOpen] = useState(false);
   const [networkViewOpen, setNetworkViewOpen] = useState(false);
   const [chatViewOpen, setChatViewOpen] = useState(false);
+  // The Chat page's own Watchman Browser tabs, shown beside the chat (`ChatBrowserPanel`).
+  // A link clicked while the Chat page is shown opens here, not in a project's workspace
+  // under it; the ref is the latest state for `openBrowserTab`, called from event handlers.
+  const [chatBrowser, setChatBrowser] = useState<ChatBrowser>(NO_CHAT_BROWSER);
+  const chatBrowserRef = useRef<ChatBrowser>(NO_CHAT_BROWSER);
+  const chatViewOpenRef = useRef(false);
+  chatViewOpenRef.current = chatViewOpen;
+  const updateChatBrowser = useCallback((change: (state: ChatBrowser) => ChatBrowser) => {
+    const next = change(chatBrowserRef.current);
+    if (next === chatBrowserRef.current) return;
+    chatBrowserRef.current = next;
+    setChatBrowser(next);
+  }, []);
   // The agent, company or department whose chat fills the main pane, if any.
   const [spaceSelection, setSpaceSelection] = useState<SpaceSelection | null>(
     null,
@@ -1818,9 +1842,23 @@ function Workspace({
   const openBrowserTab = useCallback(
     (url: string, request?: string | null) => {
       try {
+        // WHERE THE OWNER IS LOOKING. While the Chat page is shown, a link clicked in a chat
+        // and the Open Browser icon open a tab in the Chat page's own browser; the workspace
+        // tabs are under the Chat page, so a tab opened there could not be seen (the owner,
+        // 2026-11-06). An agent's `browser.open` is its session's, and stays in the workspace.
+        const site = url ? linkPlace(url) : "(no address)";
+        if (opensInChat(chatViewOpenRef.current, request ? openingOrigin(request) : null, Boolean(request))) {
+          const opening = openInChat(chatBrowserRef.current, url, () => newBrowserFile(url, projectCwdRef.current));
+          updateChatBrowser(() => opening.state);
+          appLog("link.placed", `${site} in=chat ${opening.how} tab=${opening.id}`);
+          if (opening.how === "waiting") focusBrowserAddress(opening.id);
+          if (request) noteOpenedBrowserTab(request, opening.id);
+          return;
+        }
         const active = tabsRef.current.find((tab) => tab.id === activeTabIdRef.current);
         const shown = active && focusedFileTab(active);
         if (url && shown?.browser?.url === url) {
+          appLog("link.placed", `${site} in=project shown tab=${shown.id}`);
           appLog("browser.tab_shown", `${shown.id} ${linkPlace(url)}`);
           if (request) noteOpenedBrowserTab(request, shown.id);
           return;
@@ -1830,6 +1868,7 @@ function Workspace({
         // empty tab.
         const waiting = url ? null : findWaitingBrowserTab(tabsRef.current, activeTabIdRef.current);
         if (waiting) {
+          appLog("link.placed", `${site} in=project waiting tab=${waiting.fileId}`);
           appLog("browser.tab_waiting", waiting.fileId);
           if (waiting.tabId !== activeTabIdRef.current) {
             activateTab(waiting.tabId, waiting.paneId, "workspace");
@@ -1842,6 +1881,7 @@ function Workspace({
         const created = newEditorWorkspaceTab(file);
         appendTab(created, cwd === "~" ? undefined : cwd);
         activateTab(created.id, created.focusedId, "workspace");
+        appLog("link.placed", `${site} in=project new tab=${file.id}`);
         appLog("browser.tab_new", `${file.id} ${url ? linkPlace(url) : "(no address: waiting for one)"}`);
         if (request) noteOpenedBrowserTab(request, file.id);
       } catch (reason) {
@@ -1849,7 +1889,20 @@ function Workspace({
         throw reason;
       }
     },
-    [appendTab, activateTab],
+    [appendTab, activateTab, updateChatBrowser],
+  );
+  // The Chat page's browser tabs: shown, closed, and named by their pages.
+  const onSelectChatBrowserTab = useCallback(
+    (id: string) => updateChatBrowser((state) => selectChatTab(state, id)),
+    [updateChatBrowser],
+  );
+  const onCloseChatBrowserTab = useCallback(
+    (id: string) => updateChatBrowser((state) => closeChatTab(state, id)),
+    [updateChatBrowser],
+  );
+  const onChatBrowserTabMeta = useCallback(
+    (id: string, patch: TerminalMetaPatch) => updateChatBrowser((state) => patchChatTab(state, id, patch)),
+    [updateChatBrowser],
   );
   // The title-bar icon, menu item and palette entry. The log line is written
   // before the tab opens, so a click that reached this handler is always in
@@ -3808,6 +3861,16 @@ function Workspace({
                     onNewAgentTerminal: whereItWorks("workspace:agent-terminal", openTerminalAgentDialog),
                     onSearch: whereItWorks("footer:search", onOpenSearch),
                   }}
+                  browser={
+                    <ChatBrowserPanel
+                      tabs={chatBrowser.tabs}
+                      active={chatBrowser.active}
+                      visible={chatViewOpen}
+                      onSelect={onSelectChatBrowserTab}
+                      onClose={onCloseChatBrowserTab}
+                      onMetaChange={onChatBrowserTabMeta}
+                    />
+                  }
                 />
               </KeptOpen>
               <KeptOpen name="space" open={spaceSelection !== null}>

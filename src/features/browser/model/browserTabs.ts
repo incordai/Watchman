@@ -173,6 +173,20 @@ export async function openInBrowserTab(url: string): Promise<string | null> {
 }
 
 /**
+ * Who asked for a tab: `link` is the owner clicking a link in a chat or a session,
+ * `agent` is the agent's `browser.open`. A link opens where the owner is looking (the
+ * Chat page's browser while the Chat page is shown); an agent's page belongs to its
+ * session's workspace.
+ */
+export type OpenOrigin = "link" | "agent";
+const origins = new Map<string, OpenOrigin>();
+
+/** Who asked for the opening `request` names; null once it is answered, or for a request that is none of these. */
+export function openingOrigin(request: string | null | undefined): OpenOrigin | null {
+  return request ? (origins.get(request) ?? null) : null;
+}
+
+/**
  * What asking for a browser tab came to: the window made `id` (`tab`), the page
  * went to the separate browser window (`window`: Linux, which has no tabs), or
  * the backend sent the request to a Watchman window and none answered within
@@ -182,13 +196,15 @@ export async function openInBrowserTab(url: string): Promise<string | null> {
 export type TabOpening = { how: "tab"; id: string } | { how: "window" } | { how: "unconfirmed" };
 
 /** [`openInBrowserTab`]'s asking, with the answer told apart; throws what `browser_open` refuses. */
-export async function askForBrowserTab(url: string): Promise<TabOpening> {
+export async function askForBrowserTab(url: string, origin: OpenOrigin = "agent"): Promise<TabOpening> {
   const request = crypto.randomUUID();
+  origins.set(request, origin);
   // Before asking: the event can arrive before `browser_open` answers.
   const opened = new Promise<string | null>((resolve) => {
     const answer = (id: string | null) => {
       clearTimeout(timer);
       openings.delete(request);
+      origins.delete(request);
       resolve(id);
     };
     const timer = setTimeout(() => answer(null), OPEN_TAB_KNOWN_MS);

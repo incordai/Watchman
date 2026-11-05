@@ -47,7 +47,7 @@ export async function openLink(url: string): Promise<LinkTarget> {
   }
   if (!isWebClient() && loadOpenLinksInWatchman()) {
     try {
-      const opening = await askForBrowserTab(link);
+      const opening = await askForBrowserTab(link, "link");
       if (opening.how !== "unconfirmed") {
         appLog("link.opened", `${where} in=${opening.how === "tab" ? "watchman-tab" : "watchman-window"}`);
         return "watchman-browser";

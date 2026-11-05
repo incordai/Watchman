@@ -1,4 +1,4 @@
-import { useState, type ComponentProps } from "react";
+import { useState, type ComponentProps, type ReactNode } from "react";
 import { ChatListHeaderActions, ChatTopBarActions, ChatTopBarSlot, type ChatPageActions } from "./chatTopBar";
 import { OverlayNav } from "../../../app/shell/TitleBar";
 import { WorkspaceTitleActions } from "../../../app/shell/TitleBarControls";
@@ -17,6 +17,8 @@ type Props = {
    * same handlers `App.tsx` gives the workspace title bar.
    */
   titleActions?: ComponentProps<typeof WorkspaceTitleActions>;
+  /** The Chat page's Watchman Browser (`ChatBrowserPanel`), beside the chat while it has a tab. */
+  browser?: ReactNode;
 };
 
 /** The Chat surface: the same window chrome as Memory, around the standalone chat. */
@@ -26,6 +28,7 @@ export function ChatView({
   onClose,
   onToggleSidebar,
   titleActions,
+  browser,
 }: Props) {
   // Where the chat page puts its tabs (`chatTopBar.ts`).
   const [tabSlot, setTabSlot] = useState<HTMLDivElement | null>(null);
@@ -61,15 +64,18 @@ export function ChatView({
         {inList ? null : <WorkspaceTitleActions {...actions} />}
         {IS_MAC ? null : <WindowControls />}
       </div>
-      <main className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <ChatTopBarSlot.Provider value={tabSlot}>
-          <ChatTopBarActions.Provider value={setPageActions}>
-            <ChatListHeaderActions.Provider value={inList ? actions : null}>
-              <ChatPage />
-            </ChatListHeaderActions.Provider>
-          </ChatTopBarActions.Provider>
-        </ChatTopBarSlot.Provider>
-      </main>
+      <div className="flex min-h-0 min-w-0 flex-1">
+        <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <ChatTopBarSlot.Provider value={tabSlot}>
+            <ChatTopBarActions.Provider value={setPageActions}>
+              <ChatListHeaderActions.Provider value={inList ? actions : null}>
+                <ChatPage />
+              </ChatListHeaderActions.Provider>
+            </ChatTopBarActions.Provider>
+          </ChatTopBarSlot.Provider>
+        </main>
+        {browser}
+      </div>
     </div>
   );
 }
