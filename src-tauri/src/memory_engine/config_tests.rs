@@ -165,7 +165,7 @@ fn every_listed_agent_names_a_folder_and_only_paths_inside_it() {
             assert!(!p.is_empty() && !p.starts_with('/') && !p.contains("..") && !p.contains(':'), "{id} path {p}");
         }
         if let Some(shape) = a["mcp"]["shape"].as_str() {
-            assert!(["mcp_servers_url", "mcp_servers_typed_http"].contains(&shape), "{id} shape {shape}");
+            assert!(["mcp_servers_url", "mcp_servers_typed_http", "yaml_mcp_servers"].contains(&shape), "{id} shape {shape}");
         }
         assert!(a["note"].as_str().is_some_and(|n| !n.is_empty()), "{id} says what was verified and what was not");
     }

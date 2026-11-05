@@ -135,7 +135,9 @@
       "id": "hermes",
       "label": "Hermes Agent",
       "home": ".hermes",
-      "note": "Not wired. From Hermes's own docs: MCP servers go in ~/.hermes/config.yaml under mcp_servers (url), which needs a YAML writer that keeps the owner's comments; project instructions are read from the folder you work in, and the only global file is SOUL.md, which is its personality; hooks are a hooks block in that same YAML."
+      "home_env": "HERMES_HOME",
+      "mcp": { "file": "config.yaml", "shape": "yaml_mcp_servers" },
+      "note": "From Hermes's own docs: MCP servers go in ~/.hermes/config.yaml (or HERMES_HOME) under mcp_servers, each with a url; written as a line edit that keeps every comment and refuses a form it does not understand. Hermes has its own `hermes mcp add <name> --url`, but its docs do not say how it behaves with no terminal or with the engine not yet up, so a tested file edit is used instead. Not written: project instructions are read from the folder you work in (the only global file is SOUL.md, its personality), and its hooks are a hooks block in that same YAML, in a form its docs do not give."
     },
     {
       "id": "incode",
