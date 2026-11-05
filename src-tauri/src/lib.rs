@@ -835,6 +835,24 @@ pub fn run() {
         } => {
             let _ = window::show_hidden_or_open_new(handle);
         }
+        // The Dock's click while the bar is up: the bar is itself a visible window, so
+        // macOS says a window is visible and the click used to do nothing.
+        #[cfg(target_os = "macos")]
+        tauri::RunEvent::Reopen {
+            has_visible_windows: true,
+            ..
+        } if minibar::has_hidden() => {
+            minibar::restore_hidden(handle);
+        }
+        // A workspace window in front again, however it came back: the bar has nothing
+        // left to stand for once none is hidden. The same on every OS.
+        tauri::RunEvent::WindowEvent {
+            label,
+            event: tauri::WindowEvent::Focused(true),
+            ..
+        } => {
+            minibar::window_is_back(handle, &label);
+        }
         tauri::RunEvent::Ready => {
             #[cfg(target_os = "macos")]
             {

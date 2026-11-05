@@ -166,10 +166,50 @@ pub async fn minibar_show(
     bar.show().map_err(|e| e.to_string())
 }
 
+/// Whether the bar must close now that `back` is in front again: `hidden` loses it, and the
+/// bar goes once no window is hidden for it. A bar with nothing hidden for it (a window
+/// brought back some other way, or a record lost) closes at the next window in front.
+/// The bar shows only while a workspace window is really hidden for it.
+fn bar_closes_when_back(hidden: &mut Vec<String>, back: &str) -> bool {
+    hidden.retain(|label| label != back);
+    hidden.is_empty()
+}
+
+/// A workspace window is in front again, however it came back: the Dock, a notification, a
+/// reminder, the app reopened, the bar's own button. macOS sends no resize or other
+/// event on the bar's side, so the bar was left open over a visible window (2026-11-05);
+/// only the bar's own click closed it. Called from `lib.rs` for every window that gains
+/// focus, the same on every OS.
+pub(crate) fn window_is_back(app: &AppHandle, label: &str) {
+    if !crate::window::is_workspace_window(label) {
+        return;
+    }
+    let close = HIDDEN.lock().map(|mut hidden| bar_closes_when_back(&mut hidden, label)).unwrap_or(false);
+    if close {
+        if let Some(bar) = app.get_webview_window(LABEL) {
+            let _ = bar.destroy();
+        }
+    }
+}
+
+/// Whether windows are hidden for the bar now.
+pub(crate) fn has_hidden() -> bool {
+    HIDDEN.lock().map(|hidden| !hidden.is_empty()).unwrap_or(false)
+}
+
 /// Brings back the windows hidden for the bar (the main window when none are
-/// recorded) and closes the bar. Called by the bar's click.
+/// recorded) and closes the bar. Called by the bar's click, and by the Dock's
+/// reopen while the bar is up (the bar is a visible window, so the Dock's click
+/// found one and did nothing).
 #[tauri::command]
 pub async fn minibar_restore(app: AppHandle) -> Result<(), String> {
+    restore_hidden(&app);
+    Ok(())
+}
+
+/// The work of [`minibar_restore`].
+pub(crate) fn restore_hidden(app: &AppHandle) {
+    let app = app.clone();
     let mut labels = HIDDEN
         .lock()
         .map(|mut h| std::mem::take(&mut *h))
@@ -187,7 +227,6 @@ pub async fn minibar_restore(app: AppHandle) -> Result<(), String> {
     if let Some(bar) = app.get_webview_window(LABEL) {
         let _ = bar.destroy();
     }
-    Ok(())
 }
 
 /// Resizes the bar to its content, `width` x `height` logical px, growing
@@ -243,6 +282,30 @@ mod tests {
             },
             scale,
         }
+    }
+
+    /// The bar shows only while a workspace window is really hidden for it: it closes when
+    /// the last hidden window is back, however that window came back, and stays while
+    /// another is still hidden or a different window is the one in front.
+    /// FAILS if the bar stays after the last hidden window returns, closes while another
+    /// is still hidden, or ignores a stray bar with nothing hidden.
+    #[test]
+    fn the_bar_closes_when_the_last_hidden_window_is_back() {
+        let mut hidden = vec!["main".to_string()];
+        assert!(bar_closes_when_back(&mut hidden, "main"), "the only hidden window is back");
+        assert!(hidden.is_empty());
+
+        let mut two = vec!["main".to_string(), "w2".to_string()];
+        assert!(!bar_closes_when_back(&mut two, "main"), "another is still hidden");
+        assert_eq!(two, ["w2"]);
+        assert!(bar_closes_when_back(&mut two, "w2"));
+
+        let mut other_in_front = vec!["main".to_string()];
+        assert!(!bar_closes_when_back(&mut other_in_front, "w3"), "a window that was never hidden coming to the front leaves it");
+        assert_eq!(other_in_front, ["main"]);
+
+        let mut stray: Vec<String> = Vec::new();
+        assert!(bar_closes_when_back(&mut stray, "main"), "a bar with nothing hidden for it goes");
     }
 
     #[test]
