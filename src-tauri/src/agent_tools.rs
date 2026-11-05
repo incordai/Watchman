@@ -996,7 +996,9 @@ mod tests {
         let cwd = r"C:\it's ‘odd’; $(x)";
         let launch = elevation_launch(Os::Windows, NASTY, cwd, out);
         assert!(
-            launch.program.ends_with(r"\System32\WindowsPowerShell\v1.0\powershell.exe") && Path::new(&launch.program).is_absolute(),
+            // Drive-rooted by its text, not by `Path::is_absolute`, which says no to a
+            // Windows path when this test runs on a Mac or Linux host.
+            launch.program.ends_with(r"\System32\WindowsPowerShell\v1.0\powershell.exe") && launch.program.get(1..3) == Some(r":\"),
             "PowerShell by its system path, never PATH: {}",
             launch.program
         );

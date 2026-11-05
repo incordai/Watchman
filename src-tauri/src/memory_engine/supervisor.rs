@@ -249,6 +249,12 @@ fn run(program: &str, args: &[&str]) -> Result<(), String> {
     ))
 }
 
+/// Whether the definition on disk is the one wanted, byte for byte: then the OS
+/// has nothing to change and a running service need not be stopped to be registered.
+pub fn service_is_current(on_disk: Option<&str>, wanted: &str) -> bool {
+    on_disk == Some(wanted)
+}
+
 /// Write the service definition for `engine` and register it with the OS,
 /// replacing an older one by the same name. Does not start it.
 pub fn register(cfg: &EngineConfig, engine: &Path) -> Result<(), String> {
@@ -276,9 +282,19 @@ pub fn register(cfg: &EngineConfig, engine: &Path) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         let s = &cfg.supervisor;
-        write(&s.macos_plist, macos_plist(cfg, engine).as_bytes())?;
+        let wanted = macos_plist(cfg, engine);
         let target = format!("gui/{}", macos_uid()?);
         let label = format!("{target}/{}", s.macos_label);
+        // A SERVICE THAT IS ALREADY LOADED WITH THIS VERY DEFINITION IS LEFT RUNNING.
+        // `bootout` stops the engine; at a login launchd starts it, Watchman starts
+        // moments later and registered again, so the engine was killed mid-start,
+        // its stores were repaired as "not closed cleanly" and its models loaded a
+        // second time (2026-11-05: starts at 12:35:02 and 12:35:12).
+        let on_disk = std::fs::read_to_string(&s.macos_plist).ok();
+        if service_is_current(on_disk.as_deref(), &wanted) && run("launchctl", &["print", &label]).is_ok() {
+            return Ok(());
+        }
+        write(&s.macos_plist, wanted.as_bytes())?;
         // `bootout` returns before launchd has finished unloading; bootstrapping
         // the label mid-teardown fails, so wait (bounded) for it to be gone.
         let _ = run("launchctl", &["bootout", &label]);

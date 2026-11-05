@@ -155,8 +155,8 @@ fn a_machine_with_no_engine_gets_it_installed_started_and_stamped() {
     assert_eq!(
         fake.calls(),
         [
-            "register",
             "install",
+            "register",
             "start_supervised",
             "wait_up",
             "write_stamp",
@@ -305,8 +305,8 @@ fn without_the_os_service_the_engine_is_started_directly_and_that_is_said() {
     assert_eq!(
         fake.calls(),
         [
-            "register",
             "install",
+            "register",
             "start_direct",
             "wait_up",
             "write_stamp",
@@ -331,8 +331,8 @@ fn a_service_that_will_not_start_falls_back_to_a_direct_start() {
     assert_eq!(
         fake.calls(),
         [
-            "register",
             "install",
+            "register",
             "start_supervised",
             "start_direct",
             "wait_up",
@@ -356,7 +356,7 @@ fn an_engine_that_never_answers_is_an_error_naming_its_log_and_not_stamped() {
     let (status, _) = run(&fake, Some(ours()));
     assert_eq!(
         fake.calls(),
-        ["register", "install", "start_supervised", "wait_up"]
+        ["install", "register", "start_supervised", "wait_up"]
     );
     assert_eq!(status.stage, Stage::Error);
     // It names the log the engine itself writes, the one with the reason.
@@ -378,9 +378,29 @@ fn a_failed_install_stops_before_starting_anything() {
         ..Fake::default()
     };
     let (status, _) = run(&fake, Some(ours()));
-    assert_eq!(fake.calls(), ["register", "install"]);
+    assert_eq!(fake.calls(), ["install"], "no service is registered for an engine that cannot be prepared");
     assert_eq!(status.stage, Stage::Error);
     assert!(status.message.contains("checksum mismatch"));
+}
+
+/// A service that starts the moment it is registered (launchd's `RunAtLoad`) must find
+/// the config `install` writes, or the engine exits with "MEMORY_ADMIN_TOKEN required"
+/// and restarts every 10 s until the install ends. With no engine running the service is
+/// registered only after `install` has finished; with one running it is registered at
+/// once, as before.
+/// FAILS if `register` runs before `install` on a machine with no engine.
+#[test]
+fn the_service_is_registered_only_after_install_has_written_the_config() {
+    let fresh = Fake { start_brings_up: true, ..Fake::default() };
+    run(&fresh, Some(ours()));
+    let calls = fresh.calls();
+    let at = |name: &str| calls.iter().position(|c| *c == name).unwrap_or_else(|| panic!("{name} not called: {calls:?}"));
+    assert!(at("install") < at("register"), "{calls:?}");
+    assert!(at("register") < at("start_supervised"), "{calls:?}");
+
+    let running = Fake { up: RefCell::new(true), stamp: RefCell::new(Some(ours())), ..Fake::default() };
+    run(&running, Some(ours()));
+    assert_eq!(running.calls().first(), Some(&"register"), "a running engine keeps its service registered first");
 }
 
 #[test]

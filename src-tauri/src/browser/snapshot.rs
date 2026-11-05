@@ -13,9 +13,23 @@
 //! replaced each time and removed with the tab (`tabs::browser_tab_close`), and
 //! never sent anywhere. The answer is its path.
 //!
-//! macOS (WKWebView takeSnapshot) and Linux (WebKitGTK get_snapshot) have no
-//! DevTools protocol to speak and need their own code: there the call says so
-//! plainly and the agent still has `browser.read`.
+//! macOS has no DevTools protocol, so it answers the two commands a picture
+//! needs from WKWebView itself (`snapshot_mac.rs`): `Runtime.evaluate` through
+//! `evaluateJavaScript` and `Page.captureScreenshot` through `takeSnapshot`.
+//! What the web view cannot do there is not faked ([`snapshot_tab_as_shown`]):
+//!   * a device view cannot be laid out over the page. `Emulation.*` has no
+//!     counterpart, and a user agent can only be set when a page is made, so a
+//!     picture is of the page as its tab shows it now, in the view the tab was
+//!     opened in. Asking for any other view is refused in words, not answered
+//!     with a picture that looks like it;
+//!   * a whole-page picture is refused too: `takeSnapshot` draws what the web
+//!     view shows, and growing the view to the page's height is not something
+//!     this has been checked to do;
+//!   * the picture is the web view's own pixels, so a Retina screen gives twice
+//!     the width and height of `Emulation`'s one-to-one picture, and a tab
+//!     hidden behind another draws nothing ([`NO_ANSWER`]).
+//! Linux (WebKitGTK `get_snapshot`) has no code yet: the call says so plainly
+//! and the agent still has `browser.read`.
 //!
 //! One picture at a time per tab (`super::turns`), so a saved file always matches
 //! its view's name; everything a call does is bounded ([`Moment::budget`]), and
@@ -52,6 +66,7 @@ pub(crate) const SNAPSHOT_WORST: Duration =
 const READY_WAIT: Duration = Duration::from_secs(6);
 const READY_POLL: Duration = Duration::from_millis(200);
 /// Time for the page to lay itself out again at a new size.
+#[cfg(any(not(target_os = "macos"), test))]
 const SETTLE: Duration = Duration::from_millis(500);
 /// Time a click or type gets to change the page, and a new address to draw.
 const ACTION_SETTLE: Duration = Duration::from_millis(600);
@@ -74,6 +89,13 @@ const NOT_OPENED: &str = "The new page did not open in time.";
 const NOT_ON_THIS_SYSTEM: &str =
     "Pictures of a page aren't available on this system yet; use browser.read for its text and controls.";
 const CACHE_FOLDER: &str = "browser-snapshots";
+/// What macOS says to a whole-page picture ([`snapshot_tab_as_shown`]).
+#[cfg(any(target_os = "macos", test))]
+const NO_FULL_PAGE: &str = "A whole-page picture isn't available on macOS; ask without full for the page as it fits on screen.";
+
+#[cfg(target_os = "macos")]
+#[path = "snapshot_mac.rs"]
+mod mac;
 
 /// When a picture is asked for, which decides what it waits for first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
@@ -180,6 +202,48 @@ pub fn page_is_ready(answer: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// The script macOS runs for a `Runtime.evaluate` expression: `evaluateJavaScript`
+/// hands back a value, not DevTools' result object, so the expression's value
+/// is made a JSON string there and read back by [`evaluate_answer`].
+#[cfg(any(target_os = "macos", test))]
+fn stringified(expression: &str) -> String {
+    format!("JSON.stringify({expression})")
+}
+
+/// `Runtime.evaluate`'s answer from what [`stringified`] gave back, `None` when
+/// the expression had no value. The shape the helpers above read.
+#[cfg(any(target_os = "macos", test))]
+fn evaluate_answer(json: Option<&str>) -> Result<String, String> {
+    let Some(json) = json else {
+        return Ok(json!({ "result": {} }).to_string());
+    };
+    let value: Value = serde_json::from_str(json).map_err(|_| "The page gave an answer that isn't JSON.".to_string())?;
+    Ok(json!({ "result": { "value": value } }).to_string())
+}
+
+/// `Page.captureScreenshot`'s answer for a picture: what [`picture_of`] reads.
+#[cfg(any(target_os = "macos", test))]
+fn screenshot_answer(png: &[u8]) -> String {
+    json!({ "data": base64::engine::general_purpose::STANDARD.encode(png) }).to_string()
+}
+
+/// The views macOS draws for a request: none for "as it is on screen", else
+/// only the view the tab is in, or an error saying what cannot be done.
+#[cfg(any(target_os = "macos", test))]
+fn views_to_draw(views: &[DeviceView], full: bool, shown: DeviceView) -> Result<Vec<DeviceView>, String> {
+    if full {
+        return Err(NO_FULL_PAGE.to_string());
+    }
+    if let Some(other) = views.iter().find(|view| **view != shown) {
+        return Err(format!(
+            "On macOS a picture shows the page as its tab shows it now, in {} view; it can't be laid out as {} without reopening the page. Ask without views for the tab as it is, or switch the tab's device view first.",
+            view_name(shown),
+            view_name(*other),
+        ));
+    }
+    Ok(if views.is_empty() { Vec::new() } else { vec![shown] })
+}
+
 /// What a page's document says about itself after a click, from
 /// [`STAMP_QUESTION`]. The page can lie here; all that costs is a bounded wait.
 #[derive(Debug, Clone, PartialEq)]
@@ -258,7 +322,18 @@ impl Page for Webview {
         answer.recv_timeout(wait).map_err(|_| NO_ANSWER.to_string())?
     }
 
-    #[cfg(not(windows))]
+    /// Only the two commands a picture of the page as it is needs; the
+    /// `Emulation.*` ones have nothing to map to ([`snapshot_tab_as_shown`]).
+    #[cfg(target_os = "macos")]
+    fn command(&self, method: &'static str, params: &Value, wait: Duration) -> Result<String, String> {
+        match method {
+            "Runtime.evaluate" => mac::evaluate(self, params, wait),
+            "Page.captureScreenshot" => mac::capture(self, wait),
+            other => Err(format!("{other} isn't available for a page on macOS.")),
+        }
+    }
+
+    #[cfg(not(any(windows, target_os = "macos")))]
     fn command(&self, _method: &'static str, _params: &Value, _wait: Duration) -> Result<String, String> {
         Err(NOT_ON_THIS_SYSTEM.to_string())
     }
@@ -358,6 +433,7 @@ pub fn capture_agent(view: DeviceView) -> &'static str {
 }
 
 /// Lays the page out as `view` and draws it.
+#[cfg(any(not(target_os = "macos"), test))]
 fn lay_out_and_draw(page: &impl Page, view: DeviceView, full: bool, path: PathBuf, deadline: Instant) -> Result<Shot, String> {
     ask(page, "Emulation.setDeviceMetricsOverride", &metrics_for(view), deadline)?;
     ask(page, "Emulation.setUserAgentOverride", &json!({ "userAgent": capture_agent(view) }), deadline)?;
@@ -368,6 +444,7 @@ fn lay_out_and_draw(page: &impl Page, view: DeviceView, full: bool, path: PathBu
 /// Lays the page out as `view`, draws it, and always puts the page back: also
 /// after a command that timed out, since a busy page can still apply it later,
 /// and commands reach it in order. An empty agent drops the override.
+#[cfg(any(not(target_os = "macos"), test))]
 fn draw_as(page: &impl Page, view: DeviceView, full: bool, path: PathBuf, deadline: Instant) -> Result<Shot, String> {
     let shot = lay_out_and_draw(page, view, full, path, deadline);
     let _ = page.command("Emulation.setUserAgentOverride", &json!({ "userAgent": "" }), RESTORE_ANSWER);
@@ -385,6 +462,7 @@ struct Request<'a> {
 
 /// Takes the pictures in tab `id`'s turn. The page is found in the turn, since a
 /// view change before it may have replaced the page.
+#[cfg(any(not(target_os = "macos"), test))]
 fn snapshot_tab<P: Page>(
     turns: &TabTurns,
     id: &str,
@@ -413,6 +491,39 @@ fn snapshot_tab<P: Page>(
         .collect()
 }
 
+/// [`snapshot_tab`] for a system that cannot lay a page out as a device (macOS):
+/// the same turn, waits and files, but the page is drawn as its tab shows it,
+/// named for the view the tab is in (`shown`, read in the turn since a view
+/// change before it may have replaced the page). What cannot be drawn is refused
+/// before anything waits ([`views_to_draw`]).
+#[cfg(any(target_os = "macos", test))]
+fn snapshot_tab_as_shown<P: Page>(
+    turns: &TabTurns,
+    id: &str,
+    find: impl Fn() -> Option<P>,
+    shown: impl Fn() -> Option<DeviceView>,
+    folder: &Path,
+    request: Request<'_>,
+) -> Result<Vec<Shot>, String> {
+    let Request { views, full, moment, deadline } = request;
+    if moment == Moment::Opened {
+        wait_until_opened(&find, deadline)?;
+    }
+    let left = deadline.saturating_duration_since(Instant::now());
+    let _turn = turns.enter(id, left).ok_or(BUSY)?;
+    let page = find().ok_or(NO_PAGE)?;
+    let drawn = views_to_draw(views, full, shown().ok_or(NO_PAGE)?)?;
+    if moment == Moment::Acted {
+        wait_for_action(&page, deadline);
+    }
+    wait_until_loaded(&page, deadline)?;
+    std::fs::create_dir_all(folder).map_err(|error| format!("Could not save the picture: {error}"))?;
+    match drawn.first() {
+        None => Ok(vec![draw(&page, false, folder.join("current.png"), "current", deadline)?]),
+        Some(view) => Ok(vec![draw(&page, false, folder.join(format!("{}.png", view_name(*view))), view_name(*view), deadline)?]),
+    }
+}
+
 /// This tab's folder of pictures.
 fn folder_of(app: &AppHandle, id: &str) -> Result<PathBuf, String> {
     if !tabs::valid_id(id) {
@@ -424,18 +535,16 @@ fn folder_of(app: &AppHandle, id: &str) -> Result<PathBuf, String> {
 
 /// Takes tab `id`'s pictures of `views`, or of the page as it is on screen with none.
 fn take(app: &AppHandle, id: &str, views: &[DeviceView], full: bool, moment: Moment) -> Result<Vec<Shot>, String> {
-    if !cfg!(windows) {
+    if !cfg!(any(windows, target_os = "macos")) {
         return Err(NOT_ON_THIS_SYSTEM.to_string());
     }
     let deadline = Instant::now() + moment.budget();
     let folder = folder_of(app, id)?;
-    let shots = snapshot_tab(
-        tabs::turns(),
-        id,
-        || tabs::page(app, id),
-        &folder,
-        Request { views, full, moment, deadline },
-    );
+    let request = Request { views, full, moment, deadline };
+    #[cfg(target_os = "macos")]
+    let shots = snapshot_tab_as_shown(tabs::turns(), id, || tabs::page(app, id), || tabs::shown_view(id), &folder, request);
+    #[cfg(not(target_os = "macos"))]
+    let shots = snapshot_tab(tabs::turns(), id, || tabs::page(app, id), &folder, request);
     // Closed while it was drawn: `browser_tab_close` can't wait for the turn.
     if tabs::page(app, id).is_none() {
         forget(app, id);
@@ -857,5 +966,84 @@ mod tests {
         for view in [DeviceView::Phone, DeviceView::Ipad, DeviceView::IpadLandscape, DeviceView::Desktop] {
             assert!(view_name(view).chars().all(|c| c.is_ascii_lowercase() || c == '-'));
         }
+    }
+
+    // macOS: no `Emulation.*`, so a picture is of the page as its tab shows it.
+
+    fn drawn_as_shown(test: &str, page: &FakePage, shown: DeviceView, views: &[DeviceView], full: bool) -> Result<Vec<Shot>, String> {
+        let saved = folder(test);
+        let find = || Some(page.clone());
+        let request = Request { views, full, moment: Moment::Now, deadline: soon(Duration::from_secs(5)) };
+        let shots = snapshot_tab_as_shown(&TabTurns::new(), "tab", find, || Some(shown), &saved, request);
+        let _ = std::fs::remove_dir_all(saved);
+        shots
+    }
+
+    /// FAILS if a view the system can't lay out is answered with a picture
+    /// named for it, or a whole page with the page it fits on screen.
+    #[test]
+    fn a_view_the_tab_is_not_in_and_a_whole_page_are_refused_in_words() {
+        let phone = DeviceView::Phone;
+        assert_eq!(views_to_draw(&[], false, phone), Ok(vec![]));
+        assert_eq!(views_to_draw(&[phone, phone], false, phone), Ok(vec![phone]));
+        assert_eq!(views_to_draw(&[], true, phone), Err(NO_FULL_PAGE.to_string()));
+        let refused = views_to_draw(&[phone, DeviceView::Ipad], false, phone).unwrap_err();
+        assert!(refused.contains("phone view") && refused.contains("as ipad"), "{refused}");
+    }
+
+    /// FAILS if a macOS picture sends an `Emulation.*` command (the web view has
+    /// none to answer it) or writes a different file than the Windows one.
+    #[test]
+    fn a_picture_of_the_tabs_own_view_sends_no_emulation_and_keeps_the_file_name() {
+        let page = FakePage::default();
+        let shots = drawn_as_shown("shown", &page, DeviceView::Phone, &[DeviceView::Phone], false).unwrap();
+        assert_eq!(shots.len(), 1);
+        assert_eq!(shots[0].view, "phone");
+        assert!(shots[0].path.ends_with("phone.png"), "{}", shots[0].path);
+        let log = page.0.lock().unwrap().log.clone();
+        assert!(!log.iter().any(|line| line.starts_with("Emulation.")), "{log:?}");
+        assert!(log.contains(&"Page.captureScreenshot".to_string()), "{log:?}");
+
+        let none = FakePage::default();
+        let current = drawn_as_shown("current", &none, DeviceView::Desktop, &[], false).unwrap();
+        assert_eq!((current[0].view.as_str(), current[0].path.ends_with("current.png")), ("current", true));
+    }
+
+    /// FAILS if a refused request still waits for the page or draws it.
+    #[test]
+    fn a_refused_request_draws_nothing() {
+        let page = FakePage::default();
+        let refused = drawn_as_shown("refused", &page, DeviceView::Desktop, &[DeviceView::Phone], false);
+        assert!(refused.unwrap_err().contains("desktop view"));
+        let whole = drawn_as_shown("full", &page, DeviceView::Desktop, &[], true);
+        assert_eq!(whole.err().as_deref(), Some(NO_FULL_PAGE));
+        assert!(page.0.lock().unwrap().log.is_empty(), "{:?}", page.0.lock().unwrap().log);
+    }
+
+    #[test]
+    fn a_tab_with_no_page_or_view_gives_no_picture() {
+        let saved = folder("nopage");
+        let none = || None::<FakePage>;
+        let request = Request { views: &[], full: false, moment: Moment::Now, deadline: soon(Duration::from_secs(1)) };
+        let shots = snapshot_tab_as_shown(&TabTurns::new(), "tab", none, || Some(DeviceView::Desktop), &saved, request);
+        assert_eq!(shots.err().as_deref(), Some(NO_PAGE));
+    }
+
+    /// What the web view hands back is read back as the DevTools answers the
+    /// waits and the picture are written for.
+    #[test]
+    fn the_web_views_answers_read_as_devtools_answers() {
+        assert_eq!(stringified("document.readyState"), "JSON.stringify(document.readyState)");
+        assert!(page_is_ready(&evaluate_answer(Some("\"complete\"")).unwrap()));
+        assert!(!page_is_ready(&evaluate_answer(Some("\"loading\"")).unwrap()));
+        assert!(!page_is_ready(&evaluate_answer(None).unwrap()));
+        let stamp = json!({ "href": "http://a/", "origin": 2.5, "state": "complete", "leaving": false }).to_string();
+        let read = page_stamp(&evaluate_answer(Some(&stamp)).unwrap()).unwrap();
+        assert_eq!(read, PageStamp { href: "http://a/".into(), origin: 2.5, ready: true, leaving: false });
+        assert!(evaluate_answer(Some("not json")).is_err());
+
+        let bytes = png(390, 844);
+        assert_eq!(picture_of(&screenshot_answer(&bytes)), Some(bytes));
+        assert!(picture_of(&screenshot_answer(b"<html>")).is_none());
     }
 }

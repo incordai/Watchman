@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
-import { LoaderCircle, X } from "../../../shared/ui/icons";
+import { LoaderCircle, Mic, X } from "../../../shared/ui/icons";
+import { TellAboutYouModal } from "./TellAboutYouModal";
 import {
   EMPTY_PROFILE,
   parseInterests,
@@ -45,6 +46,8 @@ export function ProfileForm({
   const [saving, setSaving] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [telling, setTelling] = useState(false);
+  const [filledFromNote, setFilledFromNote] = useState(false);
 
   const profile: UserProfile = { ...draft, interests: parseInterests(interests) };
   const problems = profileProblems(profile);
@@ -76,6 +79,30 @@ export function ProfileForm({
         save();
       }}
     >
+      <button
+        type="button"
+        onClick={() => setTelling(true)}
+        className="inline-flex h-8 w-fit items-center gap-2 rounded-lg border border-content/15 px-3 text-[12.5px] text-content/80 hover:border-content/30 hover:bg-content/10 hover:text-content"
+      >
+        <Mic className="size-3.5" strokeWidth={2} />
+        Tell me about yourself
+      </button>
+      {filledFromNote ? (
+        <p className="text-[11.5px] text-content/55">Filled in from what you said. Check it, then press {submitLabel}.</p>
+      ) : null}
+      {telling ? (
+        <TellAboutYouModal
+          existing={profile}
+          onClose={() => setTelling(false)}
+          onUse={(next) => {
+            // Only fills the fields: what is saved is what the owner checks and saves below.
+            setDraft({ ...next });
+            setInterests(next.interests.join(", "));
+            setSaved(false);
+            setFilledFromNote(true);
+          }}
+        />
+      ) : null}
       <Field label="Your name *" error={error("name")}>
         <input
           className={INPUT}

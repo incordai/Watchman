@@ -22,6 +22,7 @@ import { DEFAULT_ENGINE_VOICE, fetchEngineVoices } from "../model/engineSpeech";
 import { clearError, reasonText, reportError } from "../../notifications/model/errorNotices";
 import { announceVoiceStatus } from "./useVoiceStatus";
 import { VoiceAvatarSetting } from "./VoiceAvatarSetting";
+import { TeachVoiceModal } from "./TeachVoiceModal";
 
 const preferencesSnapshot = () => JSON.stringify(loadVoicePreferences());
 
@@ -34,6 +35,7 @@ export function VoicePage() {
   const [status, setStatus] = useState<VoiceStatus | null>(null);
   /** The engine did not answer: there is no state to show until it does. */
   const [unreachable, setUnreachable] = useState(false);
+  const [teaching, setTeaching] = useState(false);
   const prefs = JSON.parse(
     useSyncExternalStore(subscribeVoicePreferences, preferencesSnapshot, preferencesSnapshot),
   ) as ReturnType<typeof loadVoicePreferences>;
@@ -92,6 +94,21 @@ export function VoicePage() {
           <Switch label="Say send or go to send" on={prefs.spokenSend} onChange={saveSpokenSend} />
         </SettingRow>
       </Card>
+
+      <Card title="Voice commands" description="Short spoken commands such as “sleep” and “stop”.">
+        <SettingRow
+          label="Teach your voice"
+          description="If a command is not heard the way you say it, say it three times here. Watchman keeps the words it heard, on this device, as your own way to say it."
+        >
+          <button type="button" onClick={() => setTeaching(true)} className="btn btn-sm">
+            Teach…
+          </button>
+        </SettingRow>
+      </Card>
+
+      {teaching ? (
+        <TeachVoiceModal status={status} unreachable={unreachable} onClose={() => setTeaching(false)} />
+      ) : null}
 
       <Card
         title="Replies"

@@ -12,7 +12,8 @@ import { resetClipSoundTurns } from "../model/clipSounds";
 import { setOwnerTalking, sayVoiceLine } from "../model/speechQueue";
 import { WALK_OFF_MS } from "../model/gestures";
 import { answerApprovalByVoice, setChatMode, setWakeCanBeHeard, subscribeWorkDone } from "../model/turnSpeech";
-import { isOwnEcho, voiceCommandGuide, type VoiceCommand } from "../model/voiceCommands";
+import { isOwnEcho, personalApprovalEcho, voiceCommandGuide, type VoiceCommand } from "../model/voiceCommands";
+import { loadPersonalPhrases } from "../model/personalPhrases";
 import { VoiceRouter } from "../model/voiceRouter";
 import { MicStoppedMark } from "./MicStoppedMark";
 import { VoiceMode, keepFocus } from "./VoiceMode";
@@ -552,9 +553,13 @@ export function VoiceButton({
         stopSpeaking();
         break;
       case "approve":
-        return answerApprovalByVoice("allow");
-      case "deny":
-        return answerApprovalByVoice("deny");
+      case "deny": {
+        const answered = answerApprovalByVoice(command === "approve" ? "allow" : "deny");
+        // A phrase the owner taught is repeated back, so a misheard word is heard to have acted.
+        const echo = answered ? personalApprovalEcho(command, heard, loadPersonalPhrases()) : null;
+        if (echo) void sayVoiceLine(echo);
+        return answered;
+      }
       case "chat":
         if (!handlers.current.onAside) {
           void sayVoiceLine(NO_ASIDE_LINE);

@@ -168,7 +168,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     label: "Voice",
     description:
       "The speech model the Incord engine uses for the chat box's microphone, and how dictation behaves.",
-    keywords: "voice microphone mic dictation speech talk transcribe model download language",
+    keywords: "voice microphone mic dictation speech talk transcribe model download language teach train accent commands",
     // The engine's speech model, reached through the desktop, and the phone's own voices.
     phone: true,
   },
@@ -501,14 +501,14 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
           label: "Close to tray",
           keywords: "minimize background quit exit window taskbar windows",
         },
-        {
-          id: "minimize-to-bar",
-          section: "general" as const,
-          label: "Minimize to a floating bar",
-          keywords: "minimize floating bar widget mini taskbar desktop restore",
-        },
       ]
     : []),
+  {
+    id: "minimize-to-bar",
+    section: "general",
+    label: "Minimize to a floating bar",
+    keywords: "minimize floating bar widget mini taskbar dock desktop restore",
+  },
   {
     id: "theme",
     section: "appearance",

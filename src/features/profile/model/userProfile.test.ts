@@ -52,6 +52,12 @@ describe("reading the profile", () => {
     fetchMock.mockImplementation(async () => json({ error: "profile: disk full" }, 500));
     await expect(fetchUserProfile()).rejects.toThrow("profile: disk full");
   });
+
+  it("takes the engine's empty profile (200, no name, saved false) as no profile yet, so the form asks", async () => {
+    // What the engine answers before a profile exists (user_profile_api.rs `no_profile`).
+    fetchMock.mockImplementation(async () => json({ profile: { name: "", updated_at_ms: 0 }, line: "", saved: false }));
+    expect(await fetchUserProfile()).toEqual({ status: "none" });
+  });
 });
 
 describe("the form", () => {

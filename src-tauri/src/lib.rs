@@ -103,7 +103,7 @@ fn default_cwd() -> String {
 /// Watchman's own files; home is used instead.
 pub(crate) fn default_cwd_path() -> String {
     if let Ok(cwd) = std::env::current_dir() {
-        if !in_watchman_install_dir(&cwd) {
+        if !in_watchman_install_dir(&cwd) && !is_filesystem_root(&cwd) {
             return fs::path_to_js(&cwd);
         }
     }
@@ -123,6 +123,13 @@ pub(crate) fn in_watchman_install_dir(path: &std::path::Path) -> bool {
     inside_install_dir(path, install_dir.as_deref())
 }
 
+/// Whether `path` is the top of a drive (`/`, `C:\`). macOS starts an app opened from the
+/// Dock, Finder or `open` with `/` as its working folder; that is no project, and a new
+/// session there would run its agent over the whole disk.
+fn is_filesystem_root(path: &std::path::Path) -> bool {
+    path.parent().is_none()
+}
+
 /// Whether `cwd` is the folder Watchman runs from, or inside it.
 fn inside_install_dir(cwd: &std::path::Path, install_dir: Option<&std::path::Path>) -> bool {
     let Some(install_dir) = install_dir else {
@@ -136,7 +143,18 @@ fn inside_install_dir(cwd: &std::path::Path, install_dir: Option<&std::path::Pat
 
 #[cfg(test)]
 mod default_cwd_tests {
-    use super::inside_install_dir;
+    use super::{inside_install_dir, is_filesystem_root};
+
+    /// An app opened from the Dock or `open` starts in `/`, which is no project.
+    /// FAILS if a drive's top is taken for a project folder, or a real folder is not.
+    #[test]
+    fn the_top_of_a_drive_is_never_a_sessions_default() {
+        assert!(is_filesystem_root(std::path::Path::new("/")));
+        let here = std::env::temp_dir();
+        assert!(!is_filesystem_root(&here));
+        let top = here.ancestors().last().unwrap().to_path_buf();
+        assert!(is_filesystem_root(&top), "{top:?}");
+    }
 
     #[test]
     fn the_install_folder_is_never_a_sessions_default() {
@@ -568,6 +586,7 @@ pub fn run() {
             browser::snapshot::browser_agent_snapshot,
             game_window::open_game_window,
             minibar::minibar_show,
+            minibar::minibar_set_enabled,
             minibar::minibar_restore,
             minibar::minibar_fit,
             agents_live::agents_live,
@@ -816,6 +835,24 @@ pub fn run() {
             ..
         } => {
             let _ = window::show_hidden_or_open_new(handle);
+        }
+        // The Dock's click while the bar is up: the bar is itself a visible window, so
+        // macOS says a window is visible and the click used to do nothing.
+        #[cfg(target_os = "macos")]
+        tauri::RunEvent::Reopen {
+            has_visible_windows: true,
+            ..
+        } if minibar::has_hidden() => {
+            minibar::restore_hidden(handle);
+        }
+        // A workspace window in front again, however it came back: the bar has nothing
+        // left to stand for once none is hidden. The same on every OS.
+        tauri::RunEvent::WindowEvent {
+            label,
+            event: tauri::WindowEvent::Focused(true),
+            ..
+        } => {
+            minibar::window_is_back(handle, &label);
         }
         tauri::RunEvent::Ready => {
             #[cfg(target_os = "macos")]

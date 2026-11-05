@@ -79,6 +79,7 @@ pub fn install(window: &WebviewWindow) {
     // not a frosted desktop. Glass turns on after the first UI paint.
     prepare_launch(window);
     let _ = pin(window);
+    intercept_minimize(window);
 
     let event_window = window.clone();
     window.on_window_event(move |event| match event {
@@ -459,6 +460,57 @@ thread_local! {
         const { RefCell::new(None) };
 }
 
+struct MinimizeTargetIvars {
+    app: AppHandle,
+    label: String,
+}
+
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[name = "WatchmanMinimizeTarget"]
+    #[ivars = MinimizeTargetIvars]
+    struct MinimizeTarget;
+
+    impl MinimizeTarget {
+        #[unsafe(method(minimize:))]
+        fn minimize(&self, _sender: Option<&NSObject>) {
+            crate::minibar::minimize_requested(&self.ivars().app, &self.ivars().label);
+        }
+    }
+);
+
+thread_local! {
+    /// The yellow buttons' targets: a button holds its target weakly, so they are kept here.
+    static MINIMIZE_TARGETS: RefCell<Vec<Retained<MinimizeTarget>>> =
+        const { RefCell::new(Vec::new()) };
+}
+
+/// Points the window's yellow button at Watchman's own minimize (`minibar::minimize_requested`)
+/// instead of the system's. The system's plays the minimize animation to the Dock before
+/// the app hears of it, so a floating bar opened after that trip could only follow it; this
+/// way the window goes to the bar at once with the setting on, and minimizes as it always
+/// did with it off. Cmd-M and Window > Minimize do the same (`menu.rs`). A minimize from
+/// elsewhere (the Dock's menu, a double-click on the title bar, AppleScript) is still
+/// followed after the fact (`useMinimizeToBar.ts`).
+fn intercept_minimize(window: &Window) {
+    let Some(ns_window) = ns_window(window) else {
+        return;
+    };
+    let Some(button) = ns_window.standardWindowButton(objc2_app_kit::NSWindowButton::MiniaturizeButton) else {
+        return;
+    };
+    let target = MinimizeTarget::alloc().set_ivars(MinimizeTargetIvars {
+        app: window.app_handle().clone(),
+        label: window.label().to_string(),
+    });
+    let target: Retained<MinimizeTarget> = unsafe { msg_send![super(target), init] };
+    unsafe {
+        button.setTarget(Some(&target));
+        button.setAction(Some(sel!(minimize:)));
+    }
+    MINIMIZE_TARGETS.with(|targets| targets.borrow_mut().push(target));
+}
+
 /// Since macOS 12, `NSDockTile` badge updates are ignored unless the app has
 /// requested `UNUserNotificationCenter` authorization with the badge option.
 /// Must run on the main thread after launch (`RunEvent::Ready`), not in setup.
@@ -740,7 +792,9 @@ fn dev_bundle_plist(app_name: &str) -> Vec<u8> {
     .into_bytes()
 }
 
-#[cfg(test)]
+// The dev-bundle helpers these test exist only in a debug build (`cfg(debug_assertions)`
+// above), so `cargo test --release` failed to compile them (5 unresolved names).
+#[cfg(all(test, debug_assertions))]
 mod tests {
     use super::*;
     use std::path::{Path, PathBuf};

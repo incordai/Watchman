@@ -278,6 +278,13 @@ pub(crate) fn page(app: &AppHandle, id: &str) -> Option<Webview> {
     app.get_webview(&label)
 }
 
+/// The device view tab `id`'s page was opened in: what a picture of it shows
+/// when the system cannot lay the page out as another one (`snapshot.rs`, macOS).
+#[cfg(target_os = "macos")]
+pub(crate) fn shown_view(id: &str) -> Option<DeviceView> {
+    TABS.lock().unwrap_or_else(|e| e.into_inner()).get(id).map(|tab| tab.view)
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct TabState {
@@ -361,6 +368,10 @@ fn build(app: &AppHandle, owner: &tauri::Window, new: NewPage<'_>) -> Result<(),
     if !visible {
         let _ = webview.hide();
     }
+    crate::app_log::line(
+        "browser.page_built",
+        &format!("{id} {label} at {},{} {}x{} zoom={zoom} visible={visible}", rect.x, rect.y, rect.width, rect.height),
+    );
     super::ensure_poller(app.clone());
     if let Err(error) = webview.navigate(url) {
         let _ = webview.close();
@@ -417,6 +428,11 @@ pub async fn browser_tab_open(
     })
     .await
     .map_err(|e| e.to_string())?
+    // A page that fails to open said why only to the tab's own corner; the log keeps it.
+    .map_err(|why: String| {
+        crate::app_log::line("browser.tab_open_failed", &why);
+        why
+    })
 }
 
 /// Records tab `id` as `tab`, then makes its page: recorded first, so a close

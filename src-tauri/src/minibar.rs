@@ -7,10 +7,12 @@
 //! closes the bar. The workspace window keeps running while hidden: it sends
 //! the bar its status (`minibar:status`) when the bar asks (`minibar:hello`).
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use tauri::{
-    AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder,
 };
 
@@ -26,6 +28,79 @@ const BOTTOM_GAP: f64 = 24.0;
 
 /// The workspace windows hidden for the bar, brought back by `minibar_restore`.
 static HIDDEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// The workspace windows on their way to the bar (`minibar_show`): their focus events
+/// are the minimize animation settling, not the window coming back.
+static GOING: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// When a workspace window last came back from the bar (or was brought to the front).
+static LAST_BACK: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// How long after a window came back a new "minimized" is not believed: macOS goes on
+/// reporting a window as minimized while its restore animation runs, and the focus lost
+/// to the system at that moment sent the window straight back to the bar, again and
+/// again (the owner, 2026-11-05: "when I minimize it opens back again").
+const BOUNCE_MS: u128 = 2000;
+
+/// Whether `since_back` (time since a window came back, if one did) is too short to
+/// believe a minimize.
+fn bounced(since_back: Option<Duration>) -> bool {
+    since_back.is_some_and(|d| d.as_millis() < BOUNCE_MS)
+}
+
+fn note_back() {
+    if let Ok(mut last) = LAST_BACK.lock() {
+        *last = Some(Instant::now());
+    }
+}
+
+/// What a workspace window is sent when the owner asks to minimize it and the bar is on:
+/// it goes to the bar at once (`goToBar` in `model/minibar.ts`, which knows where the
+/// owner left the bar). The yellow button, Cmd-M and Window > Minimize all end here
+/// (macOS: `macos::intercept_minimize`, `menu.rs`), so the window never makes the trip to
+/// the Dock that an after-the-fact check could only follow.
+pub(crate) const MINIMIZE_EVENT: &str = "minibar:minimize";
+
+/// Whether "Minimize to a floating bar" is on: the page tells (`minibar_set_enabled`);
+/// on by default, as the setting is.
+static ENABLED: AtomicBool = AtomicBool::new(true);
+
+/// The page says whether "Minimize to a floating bar" is on, at start and when it changes.
+#[tauri::command]
+pub fn minibar_set_enabled(on: bool) {
+    ENABLED.store(on, Ordering::Relaxed);
+}
+
+/// Whether a minimize request goes to the bar: only with the setting on, and only for a
+/// workspace window.
+fn goes_to_bar(enabled: bool, workspace_window: bool) -> bool {
+    enabled && workspace_window
+}
+
+/// The owner asked to minimize window `label` (its yellow button, Cmd-M, Window >
+/// Minimize). To the bar when that is on; else the window minimizes as it always did.
+pub(crate) fn minimize_requested(app: &AppHandle, label: &str) {
+    let workspace = crate::window::is_workspace_window(label);
+    if goes_to_bar(ENABLED.load(Ordering::Relaxed), workspace) && app.emit_to(label, MINIMIZE_EVENT, ()).is_ok() {
+        return;
+    }
+    if let Some(window) = crate::window::app_window(app, label) {
+        let _ = window.minimize();
+    }
+}
+
+/// `step` up to `tries` times, `gap` apart, until it answers true; whether it did.
+fn until(tries: u32, gap: Duration, mut step: impl FnMut() -> bool) -> bool {
+    for attempt in 0..tries {
+        if step() {
+            return true;
+        }
+        if attempt + 1 < tries {
+            std::thread::sleep(gap);
+        }
+    }
+    false
+}
 
 /// Where the bar opens (physical px): where the owner moved it before
 /// (`saved`: the bar's bottom-centre point, which stays put as the bar grows
@@ -117,17 +192,59 @@ pub async fn minibar_show(
     if !crate::window::is_workspace_window(window.label()) {
         return Err("Only a workspace window minimizes to the bar.".into());
     }
+    // A window that has only just come back is not minimized again: its restore animation
+    // still says so, and it would go straight back to the bar.
+    let since_back = LAST_BACK.lock().ok().and_then(|last| last.map(|at| at.elapsed()));
+    // (A window that is not minimized, sent here by the owner's own minimize request, is
+    // believed at once.)
+    if bounced(since_back) && window.is_minimized().unwrap_or(false) {
+        return Ok(());
+    }
     let monitor = window
         .current_monitor()
         .ok()
         .flatten()
         .or_else(|| app.primary_monitor().ok().flatten());
-    window.hide().map_err(|e| e.to_string())?;
+    // A MINIMIZED WINDOW THAT IS ONLY HIDDEN STAYS IN THE DOCK on macOS as a minimized
+    // thumbnail, so the app showed twice, the bar and a minimized window (the owner,
+    // 2026-11-05). Brought back first, it is hidden whole and leaves no thumbnail. Windows
+    // has no such thumbnail (a hidden window leaves the taskbar), so it is hidden as it is.
+    //
+    // THE UNMINIMIZE IS AN ANIMATION, and hiding the window while it runs lost: the window
+    // came back whole when the animation ended, its focus closed the bar, and the owner saw
+    // neither (macOS 26, 2026-11-05). So the window is waited on until it is no longer
+    // minimized, given a moment to finish, and hidden until it stays hidden; its focus
+    // events meanwhile are not "back" (`GOING`).
+    let label = window.label().to_string();
+    if let Ok(mut going) = GOING.lock() {
+        going.push(label.clone());
+    }
+    #[cfg(target_os = "macos")]
+    if window.is_minimized().unwrap_or(false) {
+        let _ = window.unminimize();
+        let w = window.clone();
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            until(75, Duration::from_millis(20), || !w.is_minimized().unwrap_or(false));
+            std::thread::sleep(Duration::from_millis(300));
+        })
+        .await;
+    }
+    let w = window.clone();
+    let hidden_now = tauri::async_runtime::spawn_blocking(move || {
+        until(8, Duration::from_millis(150), || w.hide().is_ok() && !w.is_visible().unwrap_or(false))
+    })
+    .await
+    .unwrap_or(false);
     if let Ok(mut hidden) = HIDDEN.lock() {
-        let label = window.label().to_string();
-        if !hidden.contains(&label) {
-            hidden.push(label);
+        if hidden_now && !hidden.contains(&label) {
+            hidden.push(label.clone());
         }
+    }
+    if let Ok(mut going) = GOING.lock() {
+        going.retain(|l| l != &label);
+    }
+    if !hidden_now {
+        return Err("The window would not hide, so it stays and the bar is not shown.".into());
     }
 
     if let Some(bar) = app.get_webview_window(LABEL) {
@@ -166,10 +283,55 @@ pub async fn minibar_show(
     bar.show().map_err(|e| e.to_string())
 }
 
+/// Whether the bar must close now that `back` is in front again: `hidden` loses it, and the
+/// bar goes once no window is hidden for it. A bar with nothing hidden for it (a window
+/// brought back some other way, or a record lost) closes at the next window in front.
+/// The bar shows only while a workspace window is really hidden for it.
+fn bar_closes_when_back(hidden: &mut Vec<String>, back: &str) -> bool {
+    hidden.retain(|label| label != back);
+    hidden.is_empty()
+}
+
+/// A workspace window is in front again, however it came back: the Dock, a notification, a
+/// reminder, the app reopened, the bar's own button. macOS sends no resize or other
+/// event on the bar's side, so the bar was left open over a visible window (2026-11-05);
+/// only the bar's own click closed it. Called from `lib.rs` for every window that gains
+/// focus, the same on every OS.
+pub(crate) fn window_is_back(app: &AppHandle, label: &str) {
+    if !crate::window::is_workspace_window(label) {
+        return;
+    }
+    if GOING.lock().map(|going| going.iter().any(|l| l == label)).unwrap_or(false) {
+        return;
+    }
+    note_back();
+    let close = HIDDEN.lock().map(|mut hidden| bar_closes_when_back(&mut hidden, label)).unwrap_or(false);
+    if close {
+        if let Some(bar) = app.get_webview_window(LABEL) {
+            let _ = bar.destroy();
+        }
+    }
+}
+
+/// Whether windows are hidden for the bar now.
+pub(crate) fn has_hidden() -> bool {
+    HIDDEN.lock().map(|hidden| !hidden.is_empty()).unwrap_or(false)
+}
+
 /// Brings back the windows hidden for the bar (the main window when none are
-/// recorded) and closes the bar. Called by the bar's click.
+/// recorded) and closes the bar. Called by the bar's click, and by the Dock's
+/// reopen while the bar is up (the bar is a visible window, so the Dock's click
+/// found one and did nothing).
 #[tauri::command]
 pub async fn minibar_restore(app: AppHandle) -> Result<(), String> {
+    restore_hidden(&app);
+    Ok(())
+}
+
+/// The work of [`minibar_restore`].
+pub(crate) fn restore_hidden(app: &AppHandle) {
+    let app = app.clone();
+    note_back();
     let mut labels = HIDDEN
         .lock()
         .map(|mut h| std::mem::take(&mut *h))
@@ -187,7 +349,6 @@ pub async fn minibar_restore(app: AppHandle) -> Result<(), String> {
     if let Some(bar) = app.get_webview_window(LABEL) {
         let _ = bar.destroy();
     }
-    Ok(())
 }
 
 /// Resizes the bar to its content, `width` x `height` logical px, growing
@@ -243,6 +404,75 @@ mod tests {
             },
             scale,
         }
+    }
+
+    /// The bar shows only while a workspace window is really hidden for it: it closes when
+    /// the last hidden window is back, however that window came back, and stays while
+    /// another is still hidden or a different window is the one in front.
+    /// FAILS if the bar stays after the last hidden window returns, closes while another
+    /// is still hidden, or ignores a stray bar with nothing hidden.
+    #[test]
+    fn the_bar_closes_when_the_last_hidden_window_is_back() {
+        let mut hidden = vec!["main".to_string()];
+        assert!(bar_closes_when_back(&mut hidden, "main"), "the only hidden window is back");
+        assert!(hidden.is_empty());
+
+        let mut two = vec!["main".to_string(), "w2".to_string()];
+        assert!(!bar_closes_when_back(&mut two, "main"), "another is still hidden");
+        assert_eq!(two, ["w2"]);
+        assert!(bar_closes_when_back(&mut two, "w2"));
+
+        let mut other_in_front = vec!["main".to_string()];
+        assert!(!bar_closes_when_back(&mut other_in_front, "w3"), "a window that was never hidden coming to the front leaves it");
+        assert_eq!(other_in_front, ["main"]);
+
+        let mut stray: Vec<String> = Vec::new();
+        assert!(bar_closes_when_back(&mut stray, "main"), "a bar with nothing hidden for it goes");
+    }
+
+    /// A minimize request goes to the bar only when the setting is on and the window is a
+    /// workspace window; otherwise the window minimizes as it always did.
+    /// FAILS if the bar is used with the setting off, or for a window that is no workspace.
+    #[test]
+    fn a_minimize_request_goes_to_the_bar_only_when_it_is_on_for_a_workspace_window() {
+        assert!(goes_to_bar(true, true));
+        assert!(!goes_to_bar(false, true), "setting off: normal minimize");
+        assert!(!goes_to_bar(true, false), "not a workspace window");
+        assert!(!goes_to_bar(false, false));
+    }
+
+    /// A window that has only just come back is not sent to the bar again: macOS still says
+    /// "minimized" while the restore animation runs, which bounced the window back to the
+    /// bar as it opened. After the quiet time a minimize is believed again.
+    /// FAILS if a minimize right after a restore is believed, or one long after is not.
+    #[test]
+    fn a_minimize_right_after_a_restore_is_not_believed() {
+        assert!(bounced(Some(Duration::from_millis(200))));
+        assert!(bounced(Some(Duration::from_millis(1999))));
+        assert!(!bounced(Some(Duration::from_millis(2000))));
+        assert!(!bounced(Some(Duration::from_secs(30))));
+        assert!(!bounced(None), "no restore yet: believed");
+    }
+
+    /// A window is waited on, then hidden until it stays hidden: `until` stops at the first
+    /// try that answers true, tries no more than asked, and reports a miss.
+    /// FAILS if it gives up before its tries are spent, runs past the first success, or
+    /// reports a miss as a success.
+    #[test]
+    fn until_tries_again_and_stops_at_the_first_success() {
+        let gap = Duration::from_millis(1);
+        let mut calls = 0;
+        assert!(until(5, gap, || {
+            calls += 1;
+            calls == 3
+        }));
+        assert_eq!(calls, 3, "stops at the first success");
+        let mut misses = 0;
+        assert!(!until(4, gap, || {
+            misses += 1;
+            false
+        }));
+        assert_eq!(misses, 4, "spends exactly its tries");
     }
 
     #[test]

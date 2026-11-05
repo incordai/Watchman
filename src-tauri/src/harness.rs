@@ -2064,8 +2064,70 @@ pub(crate) fn resolve_claude() -> Option<PathBuf> {
     candidates.push(PathBuf::from("/usr/bin/claude"));
     candidates.push(PathBuf::from("/snap/bin/claude"));
 
-    first_binary(candidates)
+    newest_claude(candidates)
 }
+
+/// A `claude` version as numbers: `2.1.318 (Claude Code)` is `[2, 1, 318]`.
+pub(crate) fn parse_claude_version(said: &str) -> Option<[u64; 3]> {
+    let word = said.split_whitespace().find(|w| w.chars().next().is_some_and(|c| c.is_ascii_digit()) && w.contains('.'))?;
+    let mut parts = word.split('.').map(|p| p.chars().take_while(char::is_ascii_digit).collect::<String>().parse::<u64>().ok());
+    Some([parts.next()??, parts.next()??, parts.next().flatten().unwrap_or(0)])
+}
+
+/// The install to use among several: the one with the highest version, and the
+/// earliest listed of equals. One whose version could not be read only wins when none
+/// could. THE OLD INSTALL MUST NOT SHADOW THE NEW ONE: an npm `claude` 2.1.88 in
+/// `/usr/local/bin` kept winning over a native 2.1.318 in `~/.local/bin`, and it has no
+/// `plugin configure`, so Inbrowse could not be set up (macOS, 2026-11-05).
+pub(crate) fn pick_newest_claude(found: &[(PathBuf, Option<[u64; 3]>)]) -> Option<PathBuf> {
+    let mut best: Option<&(PathBuf, Option<[u64; 3]>)> = None;
+    for entry in found {
+        if best.map_or(true, |b| entry.1 > b.1) {
+            best = Some(entry);
+        }
+    }
+    best.map(|(path, _)| path.clone())
+}
+
+/// [`pick_newest_claude`] over the installs that exist, each asked its version (a few
+/// seconds at most each), the answer kept for ten minutes so the many callers of
+/// `resolve_claude` ask once.
+fn newest_claude(candidates: Vec<PathBuf>) -> Option<PathBuf> {
+    use std::sync::Mutex;
+    static CACHE: Mutex<Option<(std::time::Instant, Option<PathBuf>)>> = Mutex::new(None);
+    if let Ok(cache) = CACHE.lock() {
+        if let Some((at, found)) = cache.as_ref() {
+            if at.elapsed() < Duration::from_secs(600) && found.as_ref().map_or(true, |p| p.is_file()) {
+                return found.clone();
+            }
+        }
+    }
+    let mut seen: Vec<PathBuf> = Vec::new();
+    let mut found: Vec<(PathBuf, Option<[u64; 3]>)> = Vec::new();
+    for path in candidates.into_iter().filter(|p| p.is_file()) {
+        let real = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+        if seen.contains(&real) {
+            continue;
+        }
+        seen.push(real);
+        let version = exec_output(&path.to_string_lossy(), &["--version".to_string()], None, Duration::from_secs(8))
+            .ok()
+            .and_then(|out| parse_claude_version(&String::from_utf8_lossy(&out.stdout)));
+        found.push((path, version));
+    }
+    let picked = pick_newest_claude(&found);
+    // Only an install that was found is kept: one installed a minute later is found next time.
+    if picked.is_some() {
+        if let Ok(mut cache) = CACHE.lock() {
+            *cache = Some((std::time::Instant::now(), picked.clone()));
+        }
+    }
+    picked
+}
+
+#[cfg(test)]
+#[path = "harness_claude_tests.rs"]
+mod claude_pick_tests;
 
 fn resolve_pi() -> Option<PathBuf> {
     let home = dirs_home().map(PathBuf::from);

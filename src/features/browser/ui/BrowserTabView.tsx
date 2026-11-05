@@ -11,6 +11,7 @@ import {
   Smartphone,
   Tablet,
 } from "../../../shared/ui/icons";
+import { appLog } from "../../../shared/appLog";
 import { usePageRoom } from "../../../shared/lib/nativeOverlay";
 import type { TerminalMetaPatch } from "../../terminal/model/terminalTab";
 import {
@@ -93,14 +94,28 @@ export function BrowserTabView({
     (target: string) => {
       if (!target.trim()) return;
       setError(null);
-      browserTab.open(id, target, area(), shown, view).then(
-        () => setOpened(true),
-        (reason) => setError(String(reason)),
+      const where = area();
+      appLog("browser.open", `${id} ${view} shown=${shown} area=${Math.round(where.x)},${Math.round(where.y)} ${Math.round(where.width)}x${Math.round(where.height)} scale=${scale} ${target}`);
+      browserTab.open(id, target, where, shown, view).then(
+        () => {
+          appLog("browser.opened", id);
+          setOpened(true);
+        },
+        (reason) => {
+          appLog("browser.open_failed", `${id} ${String(reason)}`);
+          setError(String(reason));
+        },
       );
     },
     // `shown` and `view` are read when the address is entered.
-    [id, area, shown, view],
+    [id, area, shown, view, scale],
   );
+
+  // A page that is open but hidden because the app draws over its box is the commonest
+  // reason a tab looks empty: say so in the log, once per change.
+  useEffect(() => {
+    if (opened && visible && insets === null) appLog("browser.page_hidden", `${id}: something the app draws covers the page's box`);
+  }, [id, opened, visible, insets]);
 
   // The tab's first address (a link, the agent's browser.open).
   const first = useRef(url);
