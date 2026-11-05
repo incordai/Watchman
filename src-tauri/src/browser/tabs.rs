@@ -278,6 +278,13 @@ pub(crate) fn page(app: &AppHandle, id: &str) -> Option<Webview> {
     app.get_webview(&label)
 }
 
+/// The device view tab `id`'s page was opened in: what a picture of it shows
+/// when the system cannot lay the page out as another one (`snapshot.rs`, macOS).
+#[cfg(target_os = "macos")]
+pub(crate) fn shown_view(id: &str) -> Option<DeviceView> {
+    TABS.lock().unwrap_or_else(|e| e.into_inner()).get(id).map(|tab| tab.view)
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct TabState {
