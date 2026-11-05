@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { newSession, type Session } from "../model/session";
+import { MEMORY_LINK_SESSIONS, newSession, type Session } from "../model/session";
 import { parseSavedState, savedStateRequest, sessionSavedState } from "./savedState";
 
 afterEach(() => {
@@ -41,11 +41,31 @@ const saved = (id: string) =>
   new Response(JSON.stringify({ sessions: [{ id, saved: true, reason: "", messages: 24, tool_records: 310, claude_file: "present" }] }));
 
 describe("savedStateRequest", () => {
-  it("names this chat's own ids only, never the ids a memory link lists, and no user_id", () => {
-    const body = savedStateRequest(chat({ id: "w1", harness: "claude", providerSessionId: "claude-7" }));
-    expect(body).toEqual({ sessions: [{ id: "w1", engine_ids: ["wsession-w1", "claude-7"], transcript_ids: ["claude-7"] }] });
+  it("names every id memory knows the chat's work by, the earlier agent sessions it ran under included, and no user_id", () => {
+    const body = savedStateRequest(
+      chat({
+        id: "w1",
+        harness: "claude",
+        providerSessionId: "claude-7",
+        memoryLink: { project: "proj", topics: [], sessions: ["older-1", "claude-7", "older-2"], at: 1 },
+      }),
+    );
+    expect(body).toEqual({
+      sessions: [
+        {
+          id: "w1",
+          engine_ids: ["wsession-w1", "claude-7", "older-1", "older-2"],
+          transcript_ids: ["claude-7", "older-1", "older-2"],
+        },
+      ],
+    });
     expect(JSON.stringify(body)).not.toContain("user_id");
-    expect(JSON.stringify(body)).not.toContain("other-chat-1");
+  });
+
+  it("names Claude's transcripts only for a Claude chat", () => {
+    const body = savedStateRequest(chat({ id: "w3", harness: "codex" }));
+    expect(body.sessions[0].engine_ids).toContain("other-chat-1");
+    expect(body.sessions[0].transcript_ids).toEqual([]);
   });
 
   it("has no transcript ids for an agent that is not Claude", () => {
@@ -92,6 +112,50 @@ describe("sessionSavedState", () => {
     expect(asked).toHaveLength(1);
     expect(asked[0]).toMatchObject({ path: "/v1/memory/session/saved-state", method: "POST" });
     expect(JSON.stringify(asked[0].body)).not.toContain("user_id");
+  });
+
+  it("is not saved when memory has not saved an EARLIER agent session of the chat: its older id is asked about, and a no stops the X", async () => {
+    const resumed = chat({
+      harness: "claude",
+      providerAccountId: undefined,
+      providerSessionId: "claude-now",
+      memoryLink: { project: "proj", topics: [], sessions: ["claude-old", "claude-now"], at: 1 },
+    });
+    const asked = engine((body) => {
+      const ids = (body.sessions as { engine_ids: string[] }[])[0].engine_ids;
+      // The engine says saved only if it is asked about the older session too.
+      const verified = ids.includes("claude-old");
+      return new Response(
+        JSON.stringify({
+          sessions: [
+            verified
+              ? { id: resumed.id, saved: false, reason: "The earlier Claude session claude-old is not read yet." }
+              : { id: resumed.id, saved: true, reason: "", messages: 1, tool_records: 1, claude_file: "present" },
+          ],
+        }),
+      );
+    });
+    const answer = await sessionSavedState(resumed);
+    expect(answer).toEqual({ saved: false, reason: "The earlier Claude session claude-old is not read yet." });
+    expect((asked[0].body.sessions as { engine_ids: string[] }[])[0].engine_ids).toContain("claude-old");
+  });
+
+  it("is not saved, with no engine call, for a chat that ran under as many agent sessions as the link keeps: older ones may have been dropped", async () => {
+    const ids = Array.from({ length: MEMORY_LINK_SESSIONS }, (_, index) => `agent-${index}`);
+    const asked = engine(() => saved("x"));
+    const answer = await sessionSavedState(
+      chat({ harness: "claude", providerAccountId: undefined, memoryLink: { project: "proj", topics: [], sessions: ids, at: 1 } }),
+    );
+    expect(answer.saved).toBe(false);
+    expect(answer.saved === false && answer.reason).toContain("more agent sessions than Watchman keeps track of");
+    expect(asked).toHaveLength(0);
+  });
+
+  it("is still checked one agent session below the cap", async () => {
+    const ids = Array.from({ length: MEMORY_LINK_SESSIONS - 1 }, (_, index) => `agent-${index}`);
+    const below = chat({ harness: "claude", providerAccountId: undefined, memoryLink: { project: "proj", topics: [], sessions: ids, at: 1 } });
+    engine(() => saved(below.id));
+    expect((await sessionSavedState(below)).saved).toBe(true);
   });
 
   it("sends a chat memory cannot read from a file first, then asks the route", async () => {

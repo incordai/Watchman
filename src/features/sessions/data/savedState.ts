@@ -1,7 +1,8 @@
 import { ENGINE_API } from "../../../config/engineApi";
 import { engineJson, list, record } from "../../memory/model/memoryEngine";
 import type { SavedState } from "../model/closeSession";
-import type { Session } from "../model/session";
+import { MEMORY_LINK_SESSIONS, type Session } from "../model/session";
+import { engineIdsOf } from "./engineSessions";
 import { engineCapturesSession, SESSION_ID_PREFIX } from "../model/sessionMemory";
 import { saveSessionToMemory } from "../model/sessionSaver";
 
@@ -23,18 +24,34 @@ export const SAVED_STATE_TIMEOUT_MS = 15_000;
 
 const CLAUDE_FILE = new Set(["present", "cleaned", "missing"]);
 
-/** The request body: this chat's own ids only (never the ids a memory link names, which can belong to other chats). */
-export function savedStateRequest(session: Pick<Session, "id" | "harness" | "providerSessionId">) {
-  const own = session.providerSessionId ? [session.providerSessionId] : [];
+/**
+ * The request body: every id memory knows this chat's work by (`engineIdsOf`:
+ * its own, its current agent's, and the ids of the agent sessions it ran under
+ * before, `memoryLink.sessions`). A chat resumed under several agent sessions
+ * has its earlier messages under the earlier ids, so a check that left them out
+ * could answer "saved" for work it never looked at. For a Claude chat the
+ * agent ids are also the names of Claude's transcript files.
+ */
+export function savedStateRequest(session: Pick<Session, "id" | "harness" | "providerSessionId" | "memoryLink">) {
+  const engineIds = [...new Set(engineIdsOf(session))];
   return {
     sessions: [
       {
         id: session.id,
-        engine_ids: [`${SESSION_ID_PREFIX}${session.id}`, ...own],
-        transcript_ids: session.harness === "claude" ? own : [],
+        engine_ids: engineIds,
+        transcript_ids: session.harness === "claude" ? engineIds.filter((id) => !id.startsWith(SESSION_ID_PREFIX)) : [],
       },
     ],
   };
+}
+
+/**
+ * The link keeps only the newest `MEMORY_LINK_SESSIONS` agent session ids and
+ * drops the oldest as it grows. A chat at the cap may have dropped some, so
+ * memory cannot be checked for all of it: "not saved" is the only safe answer.
+ */
+function ranUnderTooManyAgentSessions(session: Pick<Session, "memoryLink">): boolean {
+  return (session.memoryLink?.sessions.length ?? 0) >= MEMORY_LINK_SESSIONS;
 }
 
 function notSaved(reason: string): SavedState {
@@ -68,6 +85,11 @@ export function parseSavedState(body: unknown, sessionId: string): SavedState {
  * chat's unsent blocks first when memory cannot read them from a file.
  */
 export async function sessionSavedState(session: Session, timeoutMs: number = SAVED_STATE_TIMEOUT_MS): Promise<SavedState> {
+  if (ranUnderTooManyAgentSessions(session)) {
+    return notSaved(
+      "This chat ran under more agent sessions than Watchman keeps track of, so memory cannot be checked for all of it.",
+    );
+  }
   if (!engineCapturesSession(session)) {
     const sent = await saveSessionToMemory(session);
     if (!sent.saved) return sent;
