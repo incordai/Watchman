@@ -384,6 +384,80 @@ pub async fn mcp_source_news(url: String, topics: Vec<String>, categories: Optio
     tauri::async_runtime::spawn_blocking(move || source_news(&url, &topics, &categories)).await.map_err(|e| e.to_string())?
 }
 
+/// The most articles one chat ask for news returns, however many are wanted.
+const LATEST_MOST: usize = 10;
+/// How many of them are read for a brief and an English title (the feed titles
+/// even English articles in Hindi): the five a chat reply tells by default.
+const CHAT_BRIEFED: usize = 5;
+
+/// What a chat reply is handed when the owner asks for news (`produceReply`,
+/// `src/features/chat/model/chatNews.ts`), whichever model answers: the
+/// source's articles on `topic` when it names one and the source has any, else
+/// its latest, `limit` of them (at most `LATEST_MOST`), with no article twice.
+pub(crate) fn pick_latest(searched: Vec<NewsItem>, recent: &[NewsItem], limit: usize) -> Vec<NewsItem> {
+    let limit = limit.clamp(1, LATEST_MOST);
+    let mut seen = HashSet::new();
+    let pool: Vec<NewsItem> = if searched.is_empty() { recent.to_vec() } else { searched };
+    pool.into_iter().filter(|item| seen.insert(item.url.clone())).take(limit).collect()
+}
+
+/// The source's news for one chat message: a search for `topic` when given
+/// (then the latest if it found none), the first `CHAT_BRIEFED` read for their
+/// brief and English title as in `source_news`. Unlike the hourly refresh a
+/// failure is never swallowed into an empty list: with nothing to hand back,
+/// the reason is returned, so the reply can say plainly why there is no news.
+fn source_latest(url: &str, topic: Option<&str>, limit: usize) -> Result<Vec<NewsItem>, String> {
+    let session = Session::open(url)?;
+    let mut next_id = 2u64;
+    let mut failed = None;
+    let mut searched = Vec::new();
+    if let Some(topic) = topic {
+        let asked = json!({ "query": topic, "limit": limit.clamp(1, LATEST_MOST), "lang": "en" });
+        match session.call_text(next_id, "search_articles", asked) {
+            Ok(text) => searched = parse_articles(&text, topic),
+            Err(why) => failed = Some(why),
+        }
+        next_id += 1;
+    }
+    let recent = if searched.is_empty() {
+        recent_articles(&session, next_id).unwrap_or_else(|why| {
+            failed = Some(why);
+            Vec::new()
+        })
+    } else {
+        Vec::new()
+    };
+    next_id += 1;
+    let mut news = pick_latest(searched, &recent, limit);
+    if news.is_empty() {
+        return match failed {
+            Some(why) => Err(why),
+            None => Ok(news),
+        };
+    }
+    for item in news.iter_mut().take(CHAT_BRIEFED) {
+        let read = session.call_text(next_id, "get_article", json!({ "url": item.url, "fmt": "json" }));
+        next_id += 1;
+        if let Some(article) = read.ok().and_then(|text| serde_json::from_str::<Value>(&text).ok()) {
+            english_title(item, &article);
+            article_brief(item, &article);
+        }
+    }
+    Ok(news)
+}
+
+/// The news for one chat message (`source_latest`): the page's own ask, from
+/// whichever model the owner chats with.
+#[tauri::command]
+pub async fn mcp_source_latest(url: String, topic: Option<String>, limit: Option<u32>) -> Result<Vec<NewsItem>, String> {
+    let url = source_url(&url)?;
+    let topic = topic
+        .map(|t| t.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(MAX_TOPIC_CHARS).collect::<String>())
+        .filter(|t| !t.is_empty());
+    let limit = limit.unwrap_or(5) as usize;
+    tauri::async_runtime::spawn_blocking(move || source_latest(&url, topic.as_deref(), limit)).await.map_err(|e| e.to_string())?
+}
+
 fn source_news(url: &str, topics: &[String], categories: &[String]) -> Result<Vec<NewsItem>, String> {
     let session = Session::open(url)?;
     let mut failed = None;
@@ -532,6 +606,22 @@ mod tests {
         assert_eq!(item.title, "An English title");
     }
 
+    // The owner, 2026-11-05: asking a chat model "any news" must hand it real articles.
+    #[test]
+    fn a_chat_ask_gets_the_topics_articles_else_the_latest_with_no_repeats() {
+        let recent: Vec<NewsItem> = (1..=12).map(|i| latest(&format!("https://trendkia.com/en/world/x-{i}"))).collect();
+        let found = vec![latest("https://trendkia.com/en/technology/ai-1"), latest("https://trendkia.com/en/technology/ai-1"), latest("https://trendkia.com/en/technology/ai-2")];
+        let names = |news: &[NewsItem]| news.iter().map(|i| i.url.rsplit('/').next().unwrap().to_string()).collect::<Vec<_>>();
+        // A topic that found articles: those, once each, not the latest.
+        assert_eq!(names(&pick_latest(found, &recent, 5)), ["ai-1", "ai-2"]);
+        // A topic that found none, or none named: the latest, as many as asked.
+        assert_eq!(names(&pick_latest(Vec::new(), &recent, 3)), ["x-1", "x-2", "x-3"]);
+        // Never more than the most, never none asked for, nothing from an empty source.
+        assert_eq!(pick_latest(Vec::new(), &recent, 99).len(), LATEST_MOST);
+        assert_eq!(pick_latest(Vec::new(), &recent, 0).len(), 1);
+        assert!(pick_latest(Vec::new(), &[], 5).is_empty());
+    }
+
     fn mostly_english(title: &str) -> bool {
         title.chars().filter(char::is_ascii_alphabetic).count() * 2 > title.chars().filter(|c| !c.is_whitespace()).count()
     }
@@ -559,6 +649,20 @@ mod tests {
         let picked: Vec<String> = std::env::var("WATCHMAN_NEWS_CATEGORIES").unwrap_or_default().split(',').map(|c| c.trim().to_ascii_lowercase()).filter(|c| !c.is_empty()).collect();
         let matched = source_news(&url, &topics, &picked).expect("matched news");
         println!("NEWS-JSON\n{}\nNEWS-JSON", serde_json::to_string(&matched).unwrap());
+        // A chat ask for news (`source_latest`): the latest with no topic, a search with one.
+        let asked = source_latest(&url, None, 5).expect("latest news for a chat");
+        for item in &asked {
+            println!("chat-latest [{}] {} | {}", item.category, item.title, item.url);
+        }
+        assert_eq!(asked.len(), 5);
+        assert!(asked.iter().all(|item| item.url.starts_with("https://")), "every article carries its link");
+        assert!(asked.iter().all(|item| mostly_english(&item.title)), "English titles");
+        println!("CHAT-JSON\n{}\nCHAT-JSON", serde_json::to_string(&asked).unwrap());
+        let on_topic = source_latest(&url, Some("technology"), 4).expect("news on a topic for a chat");
+        for item in &on_topic {
+            println!("chat-topic [{}] {} | {}", item.category, item.title, item.url);
+        }
+        assert!(!on_topic.is_empty());
     }
 
     #[test]
