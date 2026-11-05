@@ -91,6 +91,8 @@ struct Raw {
     setup_file: String,
     model_base_url: String,
     hosts: Value,
+    tools: Value,
+    watchman: Value,
     models: Vec<Model>,
     model_packs: Vec<Value>,
     mcp_sources: Vec<Value>,
@@ -129,6 +131,9 @@ pub struct EngineConfig {
     /// What is written there: the model packs, their base address and the MCP
     /// sources, with the owner's override already laid over them.
     pub setup_sources: Value,
+    /// What only Watchman uses (the Inbrowse plugin's names, the agents' install
+    /// hints, how an agent is updated): the engine is not given it.
+    pub watchman: Value,
     /// The environment the engine runs with, for every starter.
     pub env: Vec<(String, String)>,
     pub commands: Commands,
@@ -281,11 +286,13 @@ fn resolve(raw: Raw, machine: &Machine) -> EngineConfig {
         setup_file: path(&raw.setup_file),
         setup_sources: serde_json::json!({
             "hosts": raw.hosts,
+            "tools": raw.tools,
             "model_base_url": raw.model_base_url,
             "model_packs": raw.model_packs,
             "mcp_sources": raw.mcp_sources,
             "retired_mcp_sources": raw.retired_mcp_sources,
         }),
+        watchman: raw.watchman.clone(),
         env: raw
             .env
             .iter()

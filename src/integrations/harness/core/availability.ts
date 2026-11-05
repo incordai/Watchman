@@ -1,3 +1,4 @@
+import { watchman } from "../../../../src-tauri/memory-engine.json";
 import type { HarnessId } from "../../../features/sessions/model/session";
 import { HARNESSES } from "../../../features/sessions/model/session";
 import {
@@ -36,26 +37,7 @@ export {
  * We only ever check whether the binary exists, never whether it is
  * authenticated, so the hint must not blame a login.
  */
-const CLI: Record<Exclude<HarnessId, "local">, { name: string; install?: string }> = {
-  claude: { name: "Claude Code CLI" },
-  codex: { name: "Codex CLI" },
-  incode: { name: "Incord Code CLI (incode)" },
-  cursor: { name: "Cursor CLI" },
-  grok: {
-    name: "Grok Build CLI",
-    install: "curl -fsSL https://x.ai/cli/install.sh | bash",
-  },
-  opencode: { name: "OpenCode CLI" },
-  pi: { name: "Pi CLI", install: "npm i -g @earendil-works/pi-coding-agent" },
-  omp: { name: "omp CLI", install: "curl -fsSL https://omp.sh/install | sh" },
-  fx: { name: "fx CLI", install: "curl -fsSL https://fx.sh/setup.sh | bash" },
-  hermes: {
-    name: "Hermes Agent CLI",
-    install:
-      "Install from hermes-agent.nousresearch.com, then run hermes model",
-  },
-  antigravity: { name: "Antigravity CLI (agy) or ACP server (agy_acp_server.par)" },
-};
+const CLI: Record<string, { name: string; install_command?: string; install_url?: string }> = watchman.agent_cli;
 
 let inflight: Promise<void> | null = null;
 
@@ -71,8 +53,8 @@ export function harnessUnavailableHint(id: HarnessId): string {
   if (id === "local") {
     return "Incord Mini isn't ready: the memory engine on this PC has no local model to run. Start Incord Memory, or update it.";
   }
-  const { name, install } = CLI[id];
-  const how = install ? ` (\`${install}\`)` : "";
+  const { name = id, install_command: command, install_url: url } = CLI[id] ?? {};
+  const how = command ? ` (\`${command}\`)` : url ? ` (${url})` : "";
   return `${name} not found${how}. Install it, or restart Watchman if it is already installed.`;
 }
 

@@ -350,10 +350,25 @@ pub fn harness_resolve_codex() -> Result<CursorBinary, String> {
         .map(|path| CursorBinary {
             path: path.to_string_lossy().into_owned(),
         })
-        .ok_or_else(|| {
-            "Codex CLI not found. Install it from https://developers.openai.com/codex/cli and run `codex login`, then retry."
-                .into()
-        })
+        .ok_or_else(|| cli_not_found("codex"))
+}
+
+/// "<name> not found. Install it …, then retry." for an agent CLI, from the
+/// settings file's `watchman.agent_cli`: the name, where to get it (its address,
+/// else its install command) and how to sign in.
+pub(crate) fn cli_not_found(id: &str) -> String {
+    let entry = &crate::memory_engine::settings().watchman["agent_cli"][id];
+    let name = entry["name"].as_str().unwrap_or(id);
+    let how = match (entry["install_url"].as_str(), entry["install_command"].as_str()) {
+        (Some(url), _) => format!(" from {url}"),
+        (None, Some(command)) => format!(" with `{command}`"),
+        _ => String::new(),
+    };
+    let then = match entry["login"].as_str() {
+        Some(login) => format!(" and run `{login}`"),
+        None => " and authenticate".to_string(),
+    };
+    format!("{name} not found. Install it{how}{then}, then retry.")
 }
 
 /// Resolve the OpenCode CLI (`opencode`).
@@ -363,10 +378,7 @@ pub fn harness_resolve_opencode() -> Result<CursorBinary, String> {
         .map(|path| CursorBinary {
             path: path.to_string_lossy().into_owned(),
         })
-        .ok_or_else(|| {
-            "OpenCode CLI not found. Install it from https://opencode.ai and run `opencode auth login`, then retry."
-                .into()
-        })
+        .ok_or_else(|| cli_not_found("opencode"))
 }
 
 #[tauri::command(async)]
@@ -408,10 +420,7 @@ pub fn harness_resolve_claude() -> Result<CursorBinary, String> {
         .map(|path| CursorBinary {
             path: path.to_string_lossy().into_owned(),
         })
-        .ok_or_else(|| {
-            "Claude Code CLI not found. Install it from https://claude.com/product/claude-code and run `claude auth login`, then retry."
-                .into()
-        })
+        .ok_or_else(|| cli_not_found("claude"))
 }
 
 /// Resolve the Pi coding agent CLI (`pi`).
@@ -421,10 +430,7 @@ pub fn harness_resolve_pi() -> Result<CursorBinary, String> {
         .map(|path| CursorBinary {
             path: path.to_string_lossy().into_owned(),
         })
-        .ok_or_else(|| {
-            "Pi CLI not found. Install it with `npm install -g @earendil-works/pi-coding-agent` and authenticate, then retry."
-                .into()
-        })
+        .ok_or_else(|| cli_not_found("pi"))
 }
 
 /// Resolve the omp (oh-my-pi) coding agent CLI.
@@ -434,10 +440,7 @@ pub fn harness_resolve_omp() -> Result<CursorBinary, String> {
         .map(|path| CursorBinary {
             path: path.to_string_lossy().into_owned(),
         })
-        .ok_or_else(|| {
-            "omp CLI not found. Install it with `curl -fsSL https://omp.sh/install | sh` and authenticate, then retry."
-                .into()
-        })
+        .ok_or_else(|| cli_not_found("omp"))
 }
 
 /// Resolve the Vercel fx coding agent CLI (`fx`), never the JSON viewer of the same name.
@@ -447,9 +450,7 @@ pub fn harness_resolve_fx() -> Result<CursorBinary, String> {
         .map(|path| CursorBinary {
             path: path.to_string_lossy().into_owned(),
         })
-        .ok_or_else(|| {
-            "fx CLI not found. Install it from https://fx.sh and run `fx login`, then retry.".into()
-        })
+        .ok_or_else(|| cli_not_found("fx"))
 }
 
 /// Resolve xAI Grok Build (`grok`).
@@ -459,9 +460,7 @@ pub fn harness_resolve_grok() -> Result<CursorBinary, String> {
         .map(|path| CursorBinary {
             path: path.to_string_lossy().into_owned(),
         })
-        .ok_or_else(|| {
-            "Grok Build CLI not found. Install it with `curl -fsSL https://x.ai/cli/install.sh | bash` and run `grok login`, then retry.".into()
-        })
+        .ok_or_else(|| cli_not_found("grok"))
 }
 
 /// Resolve Nous Research Hermes Agent (`hermes`).
@@ -471,10 +470,7 @@ pub fn harness_resolve_hermes() -> Result<CursorBinary, String> {
         .map(|path| CursorBinary {
             path: path.to_string_lossy().into_owned(),
         })
-        .ok_or_else(|| {
-            "Hermes Agent CLI not found. Install it from https://hermes-agent.nousresearch.com, run `hermes model`, then retry."
-                .into()
-        })
+        .ok_or_else(|| cli_not_found("hermes"))
 }
 
 /// Resolve Incord Code (`incode`), which speaks ACP under `--acp`.

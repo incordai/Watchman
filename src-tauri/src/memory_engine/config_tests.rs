@@ -123,6 +123,67 @@ fn the_shipped_file_holds_incords_own_addresses_and_an_override_changes_one() {
     assert_eq!(over.setup_sources["hosts"]["pair_page"], hosts["pair_page"]);
 }
 
+/// THE TOOLS THE ENGINE DOWNLOADS ARE ADDRESSED IN THE FILE, over https only.
+#[test]
+fn the_shipped_tools_are_https_addresses_with_the_files_the_engine_needs() {
+    let cfg = EngineConfig::load(None, &machine()).unwrap();
+    let tools = &cfg.setup_sources["tools"];
+    let geo = tools["geolite"]["url"].as_str().unwrap();
+    let releases = tools["inbrowse"]["releases_url"].as_str().unwrap();
+    assert!(geo.starts_with("https://") && releases.starts_with("https://"), "{geo} {releases}");
+    let rules = tools["inbrowse"]["assets"].as_array().unwrap();
+    assert!(!rules.is_empty() && rules.iter().all(|r| r["name"].as_str().unwrap().contains("{arch}")), "one archive per machine");
+    for os in ["linux", "macos", "windows"] {
+        assert!(rules.iter().any(|r| r["os"] == os), "a build rule for {os}");
+    }
+}
+
+/// WHERE TO GET EACH AGENT CLI IS IN THE FILE (the owner, 2026-11-05): the
+/// "not found" sentence is built from the entry, so each says its own name, where
+/// to get it and how to sign in, and an agent the file does not list is named by id.
+#[test]
+fn an_agent_that_is_not_found_is_told_where_to_get_it_from_the_settings() {
+    use crate::harness::cli_not_found as said;
+    assert_eq!(
+        said("fx"),
+        "fx CLI not found. Install it from https://fx.sh and run `fx login`, then retry."
+    );
+    assert_eq!(
+        said("pi"),
+        "Pi CLI not found. Install it with `npm install -g @earendil-works/pi-coding-agent` and authenticate, then retry."
+    );
+    assert!(said("grok").contains("curl -fsSL https://x.ai/cli/install.sh | bash") && said("grok").contains("`grok login`"));
+    assert!(said("hermes").contains("https://hermes-agent.nousresearch.com") && said("hermes").contains("`hermes model`"));
+    assert!(said("codex").starts_with("Codex CLI not found. Install it from https://developers.openai.com/codex/cli"));
+    assert_eq!(said("nothing-listed"), "nothing-listed not found. Install it and authenticate, then retry.");
+    // Every listed agent has a name, and nothing it shows is a placeholder.
+    let cfg = EngineConfig::load(None, &machine()).unwrap();
+    for (id, e) in cfg.watchman["agent_cli"].as_object().unwrap() {
+        assert!(e["name"].as_str().is_some_and(|n| !n.is_empty()), "{id} has a name");
+        assert!(!said(id).contains('{'), "{id}");
+    }
+}
+
+/// THE INBROWSE PLUGIN'S NAMES ARE DATA, BUT THEY NAME FILES THAT SHIP WITH THE
+/// APP: the marketplace's own `marketplace.json` and the bundle's resource path
+/// in `tauri.conf.json`. The settings may change what Watchman asks Claude Code
+/// for only together with those files, so this fails when they drift apart.
+#[test]
+fn the_inbrowse_plugin_names_in_the_settings_match_the_files_that_ship() {
+    let cfg = EngineConfig::load(None, &machine()).unwrap();
+    let p = &cfg.watchman["inbrowse_plugin"];
+    let (id, name, dir) = (p["id"].as_str().unwrap(), p["name"].as_str().unwrap(), p["resource_dir"].as_str().unwrap());
+
+    let market: Value = serde_json::from_str(include_str!("../../resources/inbrowse-marketplace/.claude-plugin/marketplace.json")).unwrap();
+    let listed: Vec<&str> = market["plugins"].as_array().unwrap().iter().map(|x| x["name"].as_str().unwrap()).collect();
+    assert!(listed.contains(&name), "the bundled marketplace lists {name}: {listed:?}");
+    assert_eq!(id, format!("{name}@{}", market["name"].as_str().unwrap()), "<plugin>@<marketplace>");
+
+    let conf: Value = serde_json::from_str(include_str!("../../tauri.conf.json")).unwrap();
+    let shipped = conf["bundle"]["resources"].as_object().unwrap();
+    assert!(shipped.values().any(|to| to.as_str() == Some(&format!("{dir}/"))), "tauri.conf.json bundles the marketplace as {dir}/");
+}
+
 /// THE FILE THE ENGINE READS IS THE SETTINGS, OVERRIDE INCLUDED, written whole.
 #[test]
 fn the_engine_is_given_the_settings_with_the_override_laid_over_them() {
