@@ -105,7 +105,9 @@ pub fn init(app: &tauri::AppHandle) {
     // The app waits for memory (`ready_window.rs`); a build with no engine has
     // nothing to wait for.
     let paths = if bundled_engine(cfg).is_some() { cfg.ready_paths.clone() } else { Vec::new() };
-    let readiness = Arc::new(ready_window::Readiness::new(paths, Duration::from_secs(cfg.timeouts.ready_overdue_secs)));
+    let readiness = Arc::new(
+        ready_window::Readiness::new(paths, Duration::from_secs(cfg.timeouts.ready_overdue_secs)).gated_by(&cfg.health_path),
+    );
     app.manage(EngineHost {
         status: Mutex::new(status),
         running: AtomicBool::new(false),
