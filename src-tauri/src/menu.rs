@@ -129,6 +129,13 @@ pub fn dispatch(app: &AppHandle, id: &str) {
             let _ = app.emit("toggle_autosave", enabled);
         }
         "quit" => crate::window::request_quit(app),
+        // Cmd-M and Window > Minimize: the focused window, to the bar when that is on.
+        "window_minimize" => {
+            let windows = crate::window::workspace_windows(app);
+            if let Some(window) = windows.iter().find(|window| window.is_focused().unwrap_or(false)) {
+                crate::minibar::minimize_requested(app, window.label());
+            }
+        }
         "new_tab" | "close_tab" | "close_other_tabs" | "next_tab" | "prev_tab" | "back_tab"
         | "forward_tab" | "split_right" | "split_down" | "focus_left" | "focus_right"
         | "focus_up" | "focus_down" | "sidebar_opacity" | "open_project" | "go_to_file"
@@ -518,8 +525,14 @@ fn build(
             .build()?;
         // Tauri registers this submenu via NSApp.setWindowsMenu:, which throws
         // on macOS 12 when the menu is empty and aborts the app at launch.
+        // Minimize is Watchman's own item, not the system's: the system's plays the
+        // minimize animation to the Dock before the app hears of it, and the floating bar
+        // opened after that trip (`minibar::minimize_requested`).
+        let minimize = MenuItemBuilder::with_id("window_minimize", "Minimize")
+            .accelerator("CmdOrCtrl+M")
+            .build(app)?;
         let window_menu = SubmenuBuilder::with_id(app, tauri::menu::WINDOW_SUBMENU_ID, "Window")
-            .minimize()
+            .item(&minimize)
             .maximize()
             .build()?;
         return Menu::with_items(app, &[&app_menu, &file, &edit, &view, &window_menu]);

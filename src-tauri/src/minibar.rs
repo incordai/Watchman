@@ -7,11 +7,12 @@
 //! closes the bar. The workspace window keeps running while hidden: it sends
 //! the bar its status (`minibar:status`) when the bar asks (`minibar:hello`).
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use tauri::{
-    AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder,
 };
 
@@ -50,6 +51,41 @@ fn bounced(since_back: Option<Duration>) -> bool {
 fn note_back() {
     if let Ok(mut last) = LAST_BACK.lock() {
         *last = Some(Instant::now());
+    }
+}
+
+/// What a workspace window is sent when the owner asks to minimize it and the bar is on:
+/// it goes to the bar at once (`goToBar` in `model/minibar.ts`, which knows where the
+/// owner left the bar). The yellow button, Cmd-M and Window > Minimize all end here
+/// (macOS: `macos::intercept_minimize`, `menu.rs`), so the window never makes the trip to
+/// the Dock that an after-the-fact check could only follow.
+pub(crate) const MINIMIZE_EVENT: &str = "minibar:minimize";
+
+/// Whether "Minimize to a floating bar" is on: the page tells (`minibar_set_enabled`);
+/// on by default, as the setting is.
+static ENABLED: AtomicBool = AtomicBool::new(true);
+
+/// The page says whether "Minimize to a floating bar" is on, at start and when it changes.
+#[tauri::command]
+pub fn minibar_set_enabled(on: bool) {
+    ENABLED.store(on, Ordering::Relaxed);
+}
+
+/// Whether a minimize request goes to the bar: only with the setting on, and only for a
+/// workspace window.
+fn goes_to_bar(enabled: bool, workspace_window: bool) -> bool {
+    enabled && workspace_window
+}
+
+/// The owner asked to minimize window `label` (its yellow button, Cmd-M, Window >
+/// Minimize). To the bar when that is on; else the window minimizes as it always did.
+pub(crate) fn minimize_requested(app: &AppHandle, label: &str) {
+    let workspace = crate::window::is_workspace_window(label);
+    if goes_to_bar(ENABLED.load(Ordering::Relaxed), workspace) && app.emit_to(label, MINIMIZE_EVENT, ()).is_ok() {
+        return;
+    }
+    if let Some(window) = crate::window::app_window(app, label) {
+        let _ = window.minimize();
     }
 }
 
@@ -159,7 +195,9 @@ pub async fn minibar_show(
     // A window that has only just come back is not minimized again: its restore animation
     // still says so, and it would go straight back to the bar.
     let since_back = LAST_BACK.lock().ok().and_then(|last| last.map(|at| at.elapsed()));
-    if bounced(since_back) {
+    // (A window that is not minimized, sent here by the owner's own minimize request, is
+    // believed at once.)
+    if bounced(since_back) && window.is_minimized().unwrap_or(false) {
         return Ok(());
     }
     let monitor = window
@@ -390,6 +428,17 @@ mod tests {
 
         let mut stray: Vec<String> = Vec::new();
         assert!(bar_closes_when_back(&mut stray, "main"), "a bar with nothing hidden for it goes");
+    }
+
+    /// A minimize request goes to the bar only when the setting is on and the window is a
+    /// workspace window; otherwise the window minimizes as it always did.
+    /// FAILS if the bar is used with the setting off, or for a window that is no workspace.
+    #[test]
+    fn a_minimize_request_goes_to_the_bar_only_when_it_is_on_for_a_workspace_window() {
+        assert!(goes_to_bar(true, true));
+        assert!(!goes_to_bar(false, true), "setting off: normal minimize");
+        assert!(!goes_to_bar(true, false), "not a workspace window");
+        assert!(!goes_to_bar(false, false));
     }
 
     /// A window that has only just come back is not sent to the bar again: macOS still says

@@ -586,6 +586,7 @@ pub fn run() {
             browser::snapshot::browser_agent_snapshot,
             game_window::open_game_window,
             minibar::minibar_show,
+            minibar::minibar_set_enabled,
             minibar::minibar_restore,
             minibar::minibar_fit,
             agents_live::agents_live,
