@@ -406,7 +406,9 @@ fn healthy(url: &str, timeout: Duration, service: &str, key: Option<&str>) -> bo
 /// How often a session start asks the engine to look for agents installed since
 /// its last pass: starts closer together than this share one ask.
 const WIRE_AGENTS_GAP_MS: u64 = 5_000;
-static LAST_WIRE_AGENTS_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// When each agent (and "no agent in particular", under "") was last asked about:
+/// starting a second agent right after the first still asks for the second.
+static LAST_WIRE_AGENTS_MS: Mutex<std::collections::BTreeMap<String, u64>> = Mutex::new(std::collections::BTreeMap::new());
 
 /// Whether a start at `now_ms` should ask, the last ask having been at `last_ms`
 /// (0: never).
@@ -418,9 +420,20 @@ fn wire_agents_due(last_ms: u64, now_ms: u64) -> bool {
 /// pass now, which wires any installed agent that is missing something. `true`
 /// when the engine answered 2xx; an engine that is not up, or any refusal, changes
 /// nothing here: the session starts regardless.
-fn ask_engine_to_wire_agents(origin: &str, key: Option<&str>, timeout: Duration) -> bool {
+///
+/// `starting` names the agent being launched (`{"agent": "claude"}`): the engine then
+/// makes and wires its config folder even if the agent has never run, so its FIRST
+/// session already has memory. No name: only agents whose folder already exists.
+fn ask_engine_to_wire_agents(origin: &str, key: Option<&str>, timeout: Duration, starting: Option<&str>) -> bool {
+    let body = match starting {
+        Some(id) => serde_json::json!({ "agent": id }),
+        None => serde_json::json!({}),
+    };
     let agent = ureq::AgentBuilder::new().timeout(timeout).build();
-    crate::runtime::engine::with_key(agent.post(&format!("{origin}/v1/memory/agents/heal")), key).call().is_ok()
+    crate::runtime::engine::with_key(agent.post(&format!("{origin}/v1/memory/agents/heal")), key)
+        .set("Content-Type", "application/json")
+        .send_string(&body.to_string())
+        .is_ok()
 }
 
 /// Before an agent's session starts (`harness_spawn`): have the engine wire any
@@ -428,18 +441,30 @@ fn ask_engine_to_wire_agents(origin: &str, key: Option<&str>, timeout: Duration)
 /// already has memory — the timed self-heal runs only every few minutes. Cheap (a
 /// loopback call that reads a few files), never starts an agent, never fails the
 /// session, and says nothing when the engine is not up or there is nothing to do.
-pub(crate) fn wire_agents_before_start() {
+///
+/// `starting` is the agent being launched, when known (`harness_spawn`'s
+/// `binary_provider`): the engine makes and wires that one's folder even on its very
+/// first run.
+pub(crate) fn wire_agents_before_start(starting: Option<&str>) {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0);
-    let last = LAST_WIRE_AGENTS_MS.load(std::sync::atomic::Ordering::Relaxed);
-    if !wire_agents_due(last, now) {
-        return;
+    let key = starting.unwrap_or("").to_string();
+    {
+        let mut asked = LAST_WIRE_AGENTS_MS.lock().unwrap_or_else(|e| e.into_inner());
+        if !wire_agents_due(asked.get(&key).copied().unwrap_or(0), now) {
+            return;
+        }
+        asked.insert(key, now);
     }
-    LAST_WIRE_AGENTS_MS.store(now, std::sync::atomic::Ordering::Relaxed);
     let cfg = settings();
-    let _ = ask_engine_to_wire_agents(&cfg.origin(), crate::runtime::engine::engine_key(), Duration::from_millis(cfg.timeouts.health_ms));
+    let _ = ask_engine_to_wire_agents(
+        &cfg.origin(),
+        crate::runtime::engine::engine_key(),
+        Duration::from_millis(cfg.timeouts.health_ms),
+        starting,
+    );
 }
 
 #[cfg(test)]

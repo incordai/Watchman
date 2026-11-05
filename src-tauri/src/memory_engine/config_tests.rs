@@ -149,7 +149,9 @@ fn every_listed_agent_names_a_folder_and_only_paths_inside_it() {
     let cfg = EngineConfig::load(None, &machine()).unwrap();
     let agents = cfg.setup_sources["agents"].as_array().unwrap();
     let ids: Vec<&str> = agents.iter().map(|a| a["id"].as_str().unwrap()).collect();
-    for id in ["fx", "grok", "hermes", "incode", "omp", "pi"] {
+    // Every agent Watchman can start and the engine wires has an entry, for the
+    // folder the engine makes when Watchman names it as the one it is starting.
+    for id in ["claude", "codex", "opencode", "cursor", "antigravity", "fx", "grok", "hermes", "incode", "omp", "pi"] {
         assert!(ids.contains(&id), "{id} is listed: {ids:?}");
     }
     let mut seen = std::collections::BTreeSet::new();

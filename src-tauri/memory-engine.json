@@ -98,6 +98,38 @@
   ],
   "agents": [
     {
+      "id": "claude",
+      "label": "Claude Code",
+      "home": ".claude",
+      "home_env": "CLAUDE_CONFIG_DIR",
+      "note": "Wired by the engine's own Claude Code code (hooks, mod, MCP, CLAUDE.md, skills); listed here only for its folder, which the engine makes when Watchman names Claude as the agent it is starting, so a first run on a new machine already has memory. Claude's own account and first-run state live in ~/.claude.json, which the engine never creates; ~/.claude/settings.json is the user-edited settings file its docs describe."
+    },
+    {
+      "id": "codex",
+      "label": "Codex",
+      "home": ".codex",
+      "home_env": "CODEX_HOME",
+      "note": "Wired by the engine's own Codex code; listed here for its folder, made when Watchman names Codex as the agent it is starting."
+    },
+    {
+      "id": "opencode",
+      "label": "OpenCode",
+      "home": ".config/opencode",
+      "note": "Wired by the engine's own OpenCode code; listed here for its folder, made when Watchman names OpenCode as the agent it is starting."
+    },
+    {
+      "id": "cursor",
+      "label": "Cursor",
+      "home": ".cursor",
+      "note": "Wired by the engine's own Cursor code; listed here for its folder, made when Watchman names Cursor as the agent it is starting."
+    },
+    {
+      "id": "antigravity",
+      "label": "Antigravity",
+      "home": ".gemini",
+      "note": "Wired by the engine's own Antigravity code; listed here for its folder, made when Watchman names Antigravity as the agent it is starting."
+    },
+    {
       "id": "fx",
       "label": "fx",
       "home": ".fx",
