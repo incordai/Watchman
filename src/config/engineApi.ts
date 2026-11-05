@@ -7,6 +7,8 @@
  * query are functions, which also do the encoding.
  */
 
+import { hosts } from "../../src-tauri/memory-engine.json";
+
 const enc = encodeURIComponent;
 
 /** The engine's address. Set `VITE_ENGINE_ORIGIN` to point Watchman at another one. */
@@ -442,7 +444,7 @@ export const ENGINE_API = {
 } as const;
 
 /** The Incord cloud gateway: the account, its plan and its API keys. Set `VITE_CLOUD_ORIGIN` to use another. */
-export const CLOUD_ORIGIN: string = (import.meta.env.VITE_CLOUD_ORIGIN || "https://api.incord.ai").replace(/\/$/, "");
+export const CLOUD_ORIGIN: string = (import.meta.env.VITE_CLOUD_ORIGIN || hosts.cloud).replace(/\/$/, "");
 
 /**
  * The phone link's relay (`server/src/link/` in the gateway): pairing, and the
@@ -452,7 +454,7 @@ export const CLOUD_ORIGIN: string = (import.meta.env.VITE_CLOUD_ORIGIN || "https
 export const LINK_RELAY_ORIGIN: string = (import.meta.env.VITE_LINK_RELAY_ORIGIN || CLOUD_ORIGIN).replace(/\/$/, "");
 
 /** The Incord website, where the browser lands after signing in. Set `VITE_CLOUD_WEB_ORIGIN` to use another. */
-export const CLOUD_WEB_ORIGIN: string = (import.meta.env.VITE_CLOUD_WEB_ORIGIN || "https://incord.ai").replace(/\/$/, "");
+export const CLOUD_WEB_ORIGIN: string = (import.meta.env.VITE_CLOUD_WEB_ORIGIN || hosts.site).replace(/\/$/, "");
 
 /** Pages on the website (joined to its origin, `memoryServer.ts`). */
 export const CLOUD_WEB = {

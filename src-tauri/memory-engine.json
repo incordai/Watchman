@@ -32,6 +32,12 @@
     "ready_overdue_secs": 120
   },
   "setup_file": "{incord_home}/setup-sources.json",
+  "hosts": {
+    "cloud": "https://api.incord.ai",
+    "site": "https://incord.ai",
+    "pair_page": "https://watchman.incord.ai/",
+    "trusted_origins": ["https://watchman.incord.ai"]
+  },
   "model_base_url": "https://incord.ai/dl/models/",
   "models": [
     {
