@@ -1015,7 +1015,8 @@ mod tests {
         let page = FakePage::default();
         let refused = drawn_as_shown("refused", &page, DeviceView::Desktop, &[DeviceView::Phone], false);
         assert!(refused.unwrap_err().contains("desktop view"));
-        assert_eq!(drawn_as_shown("full", &page, DeviceView::Desktop, &[], true), Err(NO_FULL_PAGE.to_string()));
+        let whole = drawn_as_shown("full", &page, DeviceView::Desktop, &[], true);
+        assert_eq!(whole.err().as_deref(), Some(NO_FULL_PAGE));
         assert!(page.0.lock().unwrap().log.is_empty(), "{:?}", page.0.lock().unwrap().log);
     }
 
