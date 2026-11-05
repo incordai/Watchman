@@ -77,6 +77,11 @@ export const DEFAULTS: SegmenterOptions = {
 export interface Phrase {
   samples: Float32Array;
   short: boolean;
+  /**
+   * How long the speaking lasted, ms: from the first voiced frame to the last,
+   * without the audio kept from before it (`preRollMs`) or the pause that ended it.
+   */
+  speechMs: number;
 }
 
 export function rms(frame: Float32Array): number {
@@ -123,6 +128,8 @@ export class PhraseSegmenter {
   private inPhrase = false;
   private voicedFrames = 0;
   private sinceVoiced = 0;
+  /** Frames of pre-roll at the front of the phrase under way. */
+  private leadFrames = 0;
   /** Recent frame levels, for the background estimate. */
   private levels: number[] = [];
 
@@ -197,6 +204,7 @@ export class PhraseSegmenter {
       }
       this.inPhrase = true;
       this.phrase = [...this.preRoll, f];
+      this.leadFrames = this.preRoll.length;
       this.preRoll = [];
       this.voicedFrames = 1;
       this.sinceVoiced = 0;
@@ -218,6 +226,7 @@ export class PhraseSegmenter {
   private finish(): Phrase | null {
     const voiced = this.voicedFrames;
     const frames = this.phrase;
+    const speechFrames = Math.max(0, frames.length - this.leadFrames - this.sinceVoiced);
     this.inPhrase = false;
     this.phrase = [];
     this.voicedFrames = 0;
@@ -225,7 +234,7 @@ export class PhraseSegmenter {
     if (voiced < this.frames(this.o.minCommandMs)) return null;
     const out = new Float32Array(frames.length * this.frameLen);
     frames.forEach((f, i) => out.set(f, i * this.frameLen));
-    return { samples: out, short: voiced < this.frames(this.o.minVoicedMs) };
+    return { samples: out, short: voiced < this.frames(this.o.minVoicedMs), speechMs: speechFrames * this.o.frameMs };
   }
 }
 
