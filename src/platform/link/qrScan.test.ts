@@ -24,7 +24,7 @@ function photo(text: string, scale: number, margin: number) {
   return { pixels, extent };
 }
 
-const LINK = "https://watchman.incord.ai/#v=1&a=u1&c=K7M2Q9XA&k=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&e=pc";
+const LINK = "https://pair.example.test/#v=1&a=u1&c=K7M2Q9XA&k=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&e=pc";
 
 describe("reading the pairing code in the phone app", () => {
   it("finds the pairing link in a camera frame with the code somewhere in it", () => {

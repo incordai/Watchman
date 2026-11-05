@@ -176,12 +176,12 @@ describe("signed-in calls", () => {
 describe("the sign-in redirect", () => {
   it("asks for a PKCE code for the loopback redirect", () => {
     const url = new URL(
-      authorizeUrl("https://api.incord.ai/oauth/authorize", {
+      authorizeUrl("https://api.cloud.example.test/oauth/authorize", {
         clientId: "c1",
         redirectUri: "http://localhost:5555/",
         challenge: "ch",
         state: "st",
-        resource: "https://api.incord.ai/mcp",
+        resource: "https://api.cloud.example.test/mcp",
       }),
     );
     expect(Object.fromEntries(url.searchParams)).toEqual({
@@ -192,7 +192,7 @@ describe("the sign-in redirect", () => {
       code_challenge_method: "S256",
       state: "st",
       scope: "memory.read memory.write",
-      resource: "https://api.incord.ai/mcp",
+      resource: "https://api.cloud.example.test/mcp",
     });
   });
 
@@ -206,7 +206,7 @@ describe("the sign-in redirect", () => {
   });
 
   it("opens only https or loopback addresses", () => {
-    expect(isSafeEndpoint("https://api.incord.ai/oauth/authorize")).toBe(true);
+    expect(isSafeEndpoint("https://api.cloud.example.test/oauth/authorize")).toBe(true);
     expect(isSafeEndpoint("http://localhost:8080/authorize")).toBe(true);
     expect(isSafeEndpoint("http://evil.example.test/")).toBe(false);
     expect(isSafeEndpoint("javascript:alert(1)")).toBe(false);
