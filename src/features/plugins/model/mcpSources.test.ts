@@ -1,5 +1,11 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mcp_sources, retired_mcp_sources } from "../../../../src-tauri/memory-engine.json";
+
+// The addresses are the settings file's, the one the engine wires: the test says
+// what the model does with them, not what they are.
+const DEFAULT_URL = mcp_sources[0].url;
+const RETIRED = retired_mcp_sources[0];
 
 const asked: Array<[string, unknown]> = [];
 let answer: (command: string) => unknown = () => [];
@@ -21,24 +27,26 @@ const HOUR = model.NEWS_EVERY_MS;
 describe("the TrendKia address (mcpSources.ts)", () => {
   afterEach(() => localStorage.clear());
 
-  it("defaults to the one right address", () => {
-    expect(model.DEFAULT_MCP_SOURCES.map((s) => s.url)).toEqual(["https://mcp.trendkia.com"]);
+  it("defaults to the settings file's list, and never to a retired address", () => {
+    expect(model.DEFAULT_MCP_SOURCES.map((s) => s.url)).toEqual(mcp_sources.map((s) => s.url));
+    expect(model.DEFAULT_MCP_SOURCES.some((s) => s.url === RETIRED.old)).toBe(false);
+    expect(RETIRED.old).not.toBe(RETIRED.now);
   });
 
   it("reads a list saved with the wrong address as the right one, and leaves any other alone", () => {
     localStorage.setItem(
       "watchman.mcpSources",
       JSON.stringify([
-        { id: "trendkia", label: "TrendKia news", url: "https://mcp.trendkia.com/mcp", enabled: true },
+        { id: RETIRED.name, label: "TrendKia news", url: RETIRED.old, enabled: true },
         { id: "other", label: "Other", url: "https://other.example/mcp", enabled: false },
       ]),
     );
-    expect(model.loadMcpSources().map((s) => s.url)).toEqual(["https://mcp.trendkia.com", "https://other.example/mcp"]);
+    expect(model.loadMcpSources().map((s) => s.url)).toEqual([RETIRED.now, "https://other.example/mcp"]);
   });
 });
 const item = (title: string, topic: string, brief = {}) => ({
   title,
-  url: `https://trendkia.com/en/x/${title}`,
+  url: `https://news.example.test/en/x/${title}`,
   category: "AI",
   topic,
   summary: "",
@@ -60,7 +68,7 @@ afterEach(() => localStorage.clear());
 describe("the MCP sources' news", () => {
   it("starts with TrendKia as the one source, switched on", () => {
     expect(model.loadMcpSources()).toEqual([
-      { id: "trendkia", label: "TrendKia news", url: "https://mcp.trendkia.com", enabled: true },
+      { id: mcp_sources[0].name, label: mcp_sources[0].label, url: DEFAULT_URL, enabled: true },
     ]);
   });
 
@@ -68,8 +76,8 @@ describe("the MCP sources' news", () => {
     answer = (command) => (command === "mcp_source_categories" ? [] : [item("Flint", "coding")]);
     await model.refreshInterestNews(["coding", "movies"], 1_000);
     expect(asked).toEqual([
-      ["mcp_source_categories", { url: "https://mcp.trendkia.com" }],
-      ["mcp_source_news", { url: "https://mcp.trendkia.com", topics: ["coding", "movies"], categories: [] }],
+      ["mcp_source_categories", { url: DEFAULT_URL }],
+      ["mcp_source_news", { url: DEFAULT_URL, topics: ["coding", "movies"], categories: [] }],
     ]);
     await model.refreshInterestNews(["coding", "movies"], 1_000 + HOUR - 1);
     expect(asked).toHaveLength(2);
