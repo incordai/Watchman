@@ -178,6 +178,10 @@ export const ROUTES: Record<string, Route> = {
   // What the window asks about the desktop it runs on
   // (`src-tauri/src/runtime/desk.rs`).
   home_dir: { method: "desk.homeDir" },
+  // The phone's own log lines (`shared/appLog.ts`), kept in the desktop's
+  // watchman.log as `device.<event>` (`runtime/desk.rs` app.log): a sound the
+  // phone did not play names its reason there.
+  app_log: { method: "app.log", params: pick("event", "detail") },
   default_cwd: { method: "desk.defaultCwd" },
   ...Object.fromEntries(
     AGENTS.map((agent) => [

@@ -37,6 +37,11 @@ pub fn all() -> Vec<Method> {
     vec![
         method("desk.homeDir", "The desktop user's home folder.", desk_home_dir),
         method(
+            "app.log",
+            "One line of a device's own app log {event, detail}, kept in the desktop's log as `device.<event>`.",
+            app_log_line,
+        ),
+        method(
             "desk.defaultCwd",
             "The folder a new session starts in when none is picked.",
             desk_default_cwd,
@@ -151,6 +156,58 @@ fn failed(error: String) -> RpcError {
 fn desk_home_dir(_: &dyn Host, _: NoParams) -> Result<String, RpcError> {
     Ok(crate::home_dir_path())
 }
+
+/// One line of a device's app log (`src/shared/appLog.ts` on the phone).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct LogLine {
+    event: String,
+    detail: String,
+}
+
+/// The phone's own log, on the desktop (the owner, 2026-11-03: an approval
+/// rang on the desktop and not on the phone, and the phone's reasons,
+/// `notify.input` lines, were dropped there unseen). The event is held to a
+/// short name of letters, digits, `.` and `_`, and the detail to one line of
+/// at most [`DEVICE_LOG_CHARS`], so a device cannot flood or forge lines.
+fn app_log_line(_: &dyn Host, line: LogLine) -> Result<(), RpcError> {
+    let (event, detail) = device_log_parts(&line)?;
+    crate::app_log::line(&event, &detail);
+    Ok(())
+}
+
+/// The event name (`device.` and the device's own) and detail as kept.
+pub(crate) fn device_log_parts(line: &LogLine) -> Result<(String, String), RpcError> {
+    let event: String = line
+        .event
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '_')
+        .take(40)
+        .collect();
+    if event.is_empty() {
+        return Err(RpcError::new(ErrorCode::InvalidParams, "event is empty"));
+    }
+    let detail: String = line.detail.chars().filter(|c| !c.is_control()).take(DEVICE_LOG_CHARS).collect();
+    Ok((format!("device.{event}"), detail))
+}
+
+#[cfg(test)]
+mod device_log_tests {
+    use super::*;
+
+    #[test]
+    fn a_device_line_is_one_short_line_under_its_own_name() {
+        let line = LogLine { event: "notify.input\n<x>".into(), detail: format!("outcome=cue_refused\r\n{}", "y".repeat(900)) };
+        let (event, detail) = device_log_parts(&line).unwrap();
+        assert_eq!(event, "device.notify.inputx");
+        assert!(!detail.contains('\n') && !detail.contains('\r'));
+        assert_eq!(detail.chars().count(), DEVICE_LOG_CHARS);
+        assert!(device_log_parts(&LogLine { event: "<>".into(), detail: String::new() }).is_err());
+    }
+}
+
+/// The longest detail a device's log line keeps.
+const DEVICE_LOG_CHARS: usize = 500;
 
 fn desk_default_cwd(_: &dyn Host, _: NoParams) -> Result<String, RpcError> {
     Ok(crate::default_cwd_path())
