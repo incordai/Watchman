@@ -1,5 +1,7 @@
 import {
   useCallback,
+  useRef,
+  useState,
   type Dispatch,
   type MutableRefObject,
   type SetStateAction,
@@ -7,10 +9,13 @@ import {
 import { message } from "@tauri-apps/plugin-dialog";
 import {
   sessionDisplayTitle,
+  sessionNeedsInput,
   type LinkedWorkItem,
   type Session,
 } from "../../features/sessions/model/session";
 import {
+  readOlderBlocks,
+  readSession,
   setSessionArchived,
   setSessionLinkedWorkItem,
   setSessionPinned,
@@ -19,6 +24,9 @@ import {
   type SessionSummary,
 } from "../../features/sessions/data/sessionStore";
 import { rememberLoadedSession } from "../../features/sessions/data/sessionCache";
+import { sessionSavedState } from "../../features/sessions/data/savedState";
+import { clearError, reasonText, reportError } from "../../features/notifications/model/errorNotices";
+import { isWebClient } from "../../platform/web/mode";
 import {
   mergeHistorySummary,
   mergeProjectHistorySummary,
@@ -29,7 +37,17 @@ import { archiveFocusedSession } from "../../features/sessions/model/archiveShor
 import type { SessionDeleteChoice } from "../../features/sessions/ui/DeleteSessionDialog";
 import { releaseOrchestrationWorker } from "../../features/orchestration/model/orchestrationWorkspace";
 import {
+  closeSession,
+  isCold,
+  removalCounts,
+  type CloseConfirmation,
+  type CloseStage,
+  type Inspection,
+} from "../../features/sessions/model/closeSession";
+import {
   listWorktrees,
+  mergeWorktree,
+  reviewWorktreeMerge,
   worktreeSessionIds,
 } from "../../features/source-control/model/worktrees";
 import {
@@ -59,11 +77,34 @@ export type LinkedWorkItemPanelState = {
 
 type SessionDeleteDialogState = {
   title: string;
-  unusedWorktree: string;
+  /** The right-click Delete's offer to delete a worktree only this session used. */
+  unusedWorktree?: string;
+  /** The X's popup: what the owner is told before the chat is closed. */
+  close?: CloseConfirmation;
   resolve: (choice: SessionDeleteChoice) => void;
 };
 
 type Flag = { readonly current: boolean };
+
+const closeNoticeKey = (sessionId: string) => `session:close:${sessionId}`;
+
+/**
+ * The chat with every block: one loaded in part (a phone holds the newest
+ * pages) is completed from the store, because the save and the popup's counts
+ * must see all of it. Null when the rest cannot be read.
+ */
+async function withAllBlocks(session: Session): Promise<Session | null> {
+  let blocks = session.blocks;
+  let older = session.olderBlocks ?? 0;
+  for (let page = 0; older > 0 && page < 500; page += 1) {
+    const got = await readOlderBlocks(session.id, older).catch(() => null);
+    if (!got?.blocks.length) return null;
+    blocks = [...got.blocks, ...blocks];
+    older = got.olderBlocks;
+  }
+  if (older > 0) return null;
+  return blocks === session.blocks ? session : { ...session, blocks, olderBlocks: undefined };
+}
 
 export type HistorySessionActionsInput = {
   sessionsRef: MutableRefObject<Session[]>;
@@ -89,6 +130,8 @@ export type HistorySessionActionsInput = {
   invalidateLoadedSession: (sessionId: string) => void;
   stopSessionForRemoval: (sessionId: string) => Promise<Session | undefined>;
   onRemoveWorktree: (cwd: string, path: string, force: boolean, keepSessions?: boolean) => Promise<void>;
+  /** The read-only preflight of a removal (`useWorktreeRemoval.ts`): open files, terminals, uncommitted work. */
+  onCheckWorktreeRemoval: (cwd: string, path: string, force: boolean) => Promise<void>;
   refreshHistory: (cwd: string) => Promise<void>;
   tabCloseScope: "workspace";
   sidebarCwd: string;
@@ -134,6 +177,7 @@ export function useHistorySessionActions(input: HistorySessionActionsInput) {
     invalidateLoadedSession,
     stopSessionForRemoval,
     onRemoveWorktree,
+    onCheckWorktreeRemoval,
     refreshHistory,
     tabCloseScope,
     sidebarCwd,
@@ -572,6 +616,135 @@ export function useHistorySessionActions(input: HistorySessionActionsInput) {
     [onRemoveHistorySession],
   );
 
+  // THE CARD'S X (`closeSession.ts`): removes the chat from Watchman through the
+  // same removal as Delete, never touching memory; its worktree is merged and
+  // cleared first, or nothing is closed and the reason is shown.
+  const closingSessions = useRef(new Set<string>());
+  // The chat as the X sees it: cold (`isCold`) and saved in memory
+  // (`savedState.ts`), with what leaves Watchman counted from the chat. Read-only.
+  const inspectForClose = useCallback(
+    async (sessionId: string): Promise<Inspection> => {
+      const open = sessionsRef.current.find((session) => session.id === sessionId);
+      const summary = history.find((entry) => entry.id === sessionId);
+      if (!open && !summary) return { kind: "blocked", reason: "This chat is no longer in the list." };
+      if (removingSessionIds.current.has(sessionId) || switchingWorktrees.current.has(sessionId)) {
+        return { kind: "blocked", reason: "This chat is being changed right now." };
+      }
+      const cold = isCold({
+        busy: !!open?.busy || !!open?.pendingSwitch,
+        needsApproval: !!open && sessionNeedsInput(open),
+        queued: !!open?.queuedMessages?.length,
+        updatedAt: summary?.updatedAt,
+        now: Date.now(),
+      });
+      if (!cold) return { kind: "blocked", reason: "This chat is not cold: it was active within the last hour, or something is running or waiting in it." };
+      // The open copy has every block; a saved one is read whole.
+      const full = open ?? (await readSession(sessionId).catch(() => null));
+      if (!full) return { kind: "blocked", reason: "This chat could not be read." };
+      // `git_worktree_check_remove` has no route to the desktop from a phone or
+      // browser, so a worktree chat could never get past its own check there.
+      if (isWebClient() && full.worktreeCwd && !full.worktreeRemoved) {
+        return { kind: "blocked", reason: "A chat with a worktree is removed from the desktop app." };
+      }
+      const whole = await withAllBlocks(full);
+      if (!whole) return { kind: "blocked", reason: "The whole chat could not be loaded." };
+      const saved = await sessionSavedState(whole);
+      if (!saved.saved) return { kind: "blocked", reason: saved.reason };
+      return {
+        kind: "ready",
+        saved,
+        removal: removalCounts(whole),
+        target: { cwd: whole.cwd, worktreeCwd: whole.worktreeCwd, worktreeRemoved: whole.worktreeRemoved },
+      };
+    },
+    [history],
+  );
+  // Whether the card draws its X: cold and saved (`closeEligibility.ts` asks once per change).
+  const canCloseHistorySession = useCallback(
+    async (sessionId: string): Promise<boolean> => (await inspectForClose(sessionId)).kind === "ready",
+    [inspectForClose],
+  );
+  // Where each running close is, for the card ("Saving to memory…"); the card's
+  // X is off while it is in the map, so one card never starts a second close.
+  const [closeStages, setCloseStages] = useState<ReadonlyMap<string, CloseStage>>(() => new Map());
+  const onCloseHistorySession = useCallback(
+    async (sessionId: string): Promise<boolean> => {
+      if (
+        closingSessions.current.has(sessionId) ||
+        removingSessionIds.current.has(sessionId) ||
+        switchingWorktrees.current.has(sessionId) ||
+        deleteConfirmationPending.current
+      )
+        return false;
+      const open = sessionsRef.current.find((session) => session.id === sessionId);
+      const seed = open ?? history.find((entry) => entry.id === sessionId);
+      if (!seed) return false;
+      const title = sessionDisplayTitle(seed.title, seed.harness);
+      closingSessions.current.add(sessionId);
+      try {
+        const outcome = await closeSession(
+          {
+            id: sessionId,
+            title,
+            cwd: seed.cwd,
+            worktreeCwd: seed.worktreeCwd,
+            worktreeRemoved: seed.worktreeRemoved,
+          },
+          {
+            openSessions: () => sessionsRef.current,
+            confirm: (confirmation) => {
+              deleteConfirmationPending.current = true;
+              return new Promise<boolean>((resolve) => {
+                setSessionDeleteDialog({
+                  title,
+                  close: confirmation,
+                  resolve: (choice) => {
+                    deleteConfirmationPending.current = false;
+                    resolve(choice.confirmed);
+                  },
+                });
+              });
+            },
+            inspect: inspectForClose,
+            stage: (stage) => setCloseStages((current) => new Map(current).set(sessionId, stage)),
+            worktrees: {
+              list: listWorktrees,
+              review: reviewWorktreeMerge,
+              merge: mergeWorktree,
+              checkRemoval: (project, path) => onCheckWorktreeRemoval(project, path, false),
+              // Never forced; the one session using it is kept until it is removed next.
+              remove: (project, path) => onRemoveWorktree(project, path, false, true),
+            },
+            removeSession: (id) => onRemoveHistorySession(id, "delete", true),
+          },
+        );
+        // Shown in the app's own notices, which a phone has too (the dialog
+        // plugin's box has no route there).
+        if (outcome.kind === "blocked") reportError(closeNoticeKey(sessionId), "Could not remove this chat", outcome.reason);
+        else clearError(closeNoticeKey(sessionId));
+        return outcome.kind === "closed";
+      } catch (error) {
+        reportError(closeNoticeKey(sessionId), "Could not remove this chat", reasonText(error));
+        return false;
+      } finally {
+        closingSessions.current.delete(sessionId);
+        setCloseStages((current) => {
+          if (!current.has(sessionId)) return current;
+          const next = new Map(current);
+          next.delete(sessionId);
+          return next;
+        });
+      }
+    },
+    [
+      history,
+      inspectForClose,
+      onCheckWorktreeRemoval,
+      onRemoveHistorySession,
+      onRemoveWorktree,
+    ],
+  );
+
   const onDeleteHistorySessions = useCallback(
     async (sessionIds: readonly string[]) => {
       if (sessionIds.length === 0) return;
@@ -626,6 +799,9 @@ export function useHistorySessionActions(input: HistorySessionActionsInput) {
     onPinHistorySessions,
     onDeleteWorktreeSessions,
     onDeleteHistorySession,
+    onCloseHistorySession,
+    canCloseHistorySession,
+    closeStages,
     onDeleteHistorySessions,
     onArchiveTitleTab,
     onDeleteTitleTab,

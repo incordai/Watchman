@@ -877,6 +877,13 @@ fn merge(root: &Path, path: &Path, expected_head: Option<&str>) -> Result<String
         }
     }
     let main_path = Path::new(&parties.trees[parties.main].path);
+    // The owner's own unfinished merge is theirs: refuse before starting, so the
+    // `merge --abort` below can only ever undo a merge this call began.
+    if git(main_path, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_ok() {
+        return Err(format!(
+            "The main checkout is in the middle of a merge. Finish or abort it first. Nothing was merged. ({branch} into {target})"
+        ));
+    }
     if let Err(error) = git(main_path, &["merge", "--no-edit", "--", branch]) {
         // A conflict leaves the merge half done in the main checkout; name
         // the files (Git reports them on stdout, which `error` lacks), then
@@ -1296,6 +1303,39 @@ mod tests {
         )
         .unwrap();
         Repo(dir)
+    }
+
+    #[test]
+    fn a_merge_never_touches_an_unfinished_merge_of_the_main_checkout() {
+        let repo = repo();
+        let root = repo.0.join("repo");
+        let commit = |dir: &Path, name: &str| {
+            std::fs::write(dir.join(name), name).unwrap();
+            git_checked(dir, &["add", name]).unwrap();
+            git_checked(
+                dir,
+                &["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", name],
+            )
+            .unwrap();
+        };
+        let tree = create(&root, "mc/test", "main", false).unwrap();
+        commit(Path::new(&tree.path), "work");
+        // The owner is mid-merge in the main checkout.
+        git_checked(&root, &["checkout", "-b", "side"]).unwrap();
+        commit(&root, "side");
+        git_checked(&root, &["checkout", "main"]).unwrap();
+        commit(&root, "main-work");
+        git_checked(
+            &root,
+            &["-c", "user.name=Test", "-c", "user.email=test@example.com", "merge", "--no-commit", "--no-ff", "side"],
+        )
+        .unwrap();
+        assert!(git(&root, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_ok());
+
+        let refused = merge(&root, Path::new(&tree.path), None).unwrap_err();
+        assert!(refused.contains("in the middle of a merge"), "{refused}");
+        // Their merge is still there, not aborted.
+        assert!(git(&root, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_ok());
     }
 
     #[test]

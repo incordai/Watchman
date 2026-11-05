@@ -235,6 +235,8 @@ function useCardActions(p: Props, s: SessionsState) {
       archive: (sessionId: string, archived: boolean) => latest.current.p.onArchiveSession?.(sessionId, archived),
       rename: (sessionId: string) => latest.current.s.menus.setRenamingSessionId(sessionId),
       delete: (sessionId: string) => latest.current.p.onDeleteSession?.(sessionId),
+      close: (sessionId: string) => latest.current.p.onCloseSession?.(sessionId),
+      canClose: async (sessionId: string) => (await latest.current.p.canCloseSession?.(sessionId)) === true,
     }),
     [],
   );
@@ -281,6 +283,9 @@ function useCardRenderer(p: Props, s: SessionsState, drop: ReturnType<typeof use
         onArchive={p.onArchiveSession ? actions.archive : undefined}
         onRename={p.onRenameSession ? actions.rename : undefined}
         onDelete={p.onDeleteSession ? actions.delete : undefined}
+        onClose={p.onCloseSession ? actions.close : undefined}
+        canClose={p.canCloseSession ? actions.canClose : undefined}
+        closeStage={p.closeStages?.get(session.id)}
       />
     );
 }
