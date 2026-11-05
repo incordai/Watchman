@@ -31,9 +31,15 @@ pub fn provider_account_codex_api_login(
     crate::harness::validate_provider_account("codex", &account_id)?;
     let home = crate::harness::provider_account_dir(&app, "codex", Some(&account_id))?
         .ok_or_else(|| "The default Codex account signs in through Codex itself.".to_string())?;
+    // This flow signs in with the key, so unlike `cli_not_found` it does not tell
+    // the owner to run `codex login`.
     let codex = crate::harness::resolve_codex().ok_or_else(|| {
-        "Codex CLI not found. Install it from https://developers.openai.com/codex/cli, then retry."
-            .to_string()
+        let entry = &crate::memory_engine::settings().watchman["agent_cli"]["codex"];
+        format!(
+            "{} not found. Install it from {}, then retry.",
+            entry["name"].as_str().unwrap_or("Codex CLI"),
+            entry["install_url"].as_str().unwrap_or("its website")
+        )
     })?;
     codex_api_login(&codex, &home, key)
 }

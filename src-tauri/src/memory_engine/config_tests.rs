@@ -123,6 +123,32 @@ fn the_shipped_file_holds_incords_own_addresses_and_an_override_changes_one() {
     assert_eq!(over.setup_sources["hosts"]["pair_page"], hosts["pair_page"]);
 }
 
+/// WHERE TO GET EACH AGENT CLI IS IN THE FILE (the owner, 2026-11-05): the
+/// "not found" sentence is built from the entry, so each says its own name, where
+/// to get it and how to sign in, and an agent the file does not list is named by id.
+#[test]
+fn an_agent_that_is_not_found_is_told_where_to_get_it_from_the_settings() {
+    use crate::harness::cli_not_found as said;
+    assert_eq!(
+        said("fx"),
+        "fx CLI not found. Install it from https://fx.sh and run `fx login`, then retry."
+    );
+    assert_eq!(
+        said("pi"),
+        "Pi CLI not found. Install it with `npm install -g @earendil-works/pi-coding-agent` and authenticate, then retry."
+    );
+    assert!(said("grok").contains("curl -fsSL https://x.ai/cli/install.sh | bash") && said("grok").contains("`grok login`"));
+    assert!(said("hermes").contains("https://hermes-agent.nousresearch.com") && said("hermes").contains("`hermes model`"));
+    assert!(said("codex").starts_with("Codex CLI not found. Install it from https://developers.openai.com/codex/cli"));
+    assert_eq!(said("nothing-listed"), "nothing-listed not found. Install it and authenticate, then retry.");
+    // Every listed agent has a name, and nothing it shows is a placeholder.
+    let cfg = EngineConfig::load(None, &machine()).unwrap();
+    for (id, e) in cfg.watchman["agent_cli"].as_object().unwrap() {
+        assert!(e["name"].as_str().is_some_and(|n| !n.is_empty()), "{id} has a name");
+        assert!(!said(id).contains('{'), "{id}");
+    }
+}
+
 /// THE INBROWSE PLUGIN'S NAMES ARE DATA, BUT THEY NAME FILES THAT SHIP WITH THE
 /// APP: the marketplace's own `marketplace.json` and the bundle's resource path
 /// in `tauri.conf.json`. The settings may change what Watchman asks Claude Code

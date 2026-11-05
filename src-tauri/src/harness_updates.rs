@@ -1,6 +1,9 @@
 //! Updates for the agent CLIs Watchman runs, offered from our own packages.
 //!
-//! Every value is in `src-tauri/harness-updates.json`: the registry, the
+//! Every value is in `src-tauri/memory-engine.json`, under `watchman.harness_updates`
+//! (which versions come from our own packages, never the makers': nothing is
+//! offered until we publish a newer one; `{package}` and `{version}` in
+//! `install` are the package and the version the registry names): the registry, the
 //! package we publish for each tool, and the install command. A tool is
 //! offered an update only when its package there has a newer version than
 //! the one installed (`src/features/providers/model/harnessUpdates.ts`
@@ -24,8 +27,6 @@ use serde_json::Value;
 
 use crate::harness::{exec_output, is_resolved_harness_binary, resolve_gui_binary};
 
-const SETTINGS: &str = include_str!("../harness-updates.json");
-
 #[derive(Debug, Deserialize)]
 struct Settings {
     registry: String,
@@ -38,7 +39,10 @@ struct Settings {
 
 fn settings() -> &'static Settings {
     static LOADED: OnceLock<Settings> = OnceLock::new();
-    LOADED.get_or_init(|| serde_json::from_str(SETTINGS).expect("harness-updates.json is valid"))
+    LOADED.get_or_init(|| {
+        serde_json::from_value(crate::memory_engine::settings().watchman["harness_updates"].clone())
+            .expect("memory-engine.json's watchman.harness_updates is valid")
+    })
 }
 
 /// Our package for `provider`; `None` for a tool we publish nothing for.
@@ -127,7 +131,7 @@ pub async fn harness_update(
         }
         let version = fetch_latest(settings, &package)?;
         let (program, args) = install_command(settings, &package, &version)
-            .ok_or_else(|| "harness-updates.json names no install command".to_string())?;
+            .ok_or_else(|| "memory-engine.json names no install command for agent updates".to_string())?;
         let program = resolve_gui_binary(&program)
             .ok_or_else(|| format!("{program} was not found on this computer's PATH"))?;
         let program = program.to_string_lossy().into_owned();
