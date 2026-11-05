@@ -84,6 +84,22 @@ async function open(body: unknown) {
 
 const hourly = () => container.querySelector<HTMLInputElement>('input[aria-label="Model calls per hour"]');
 
+const button = (label: string) =>
+  [...container.querySelectorAll("button")].find((b) => b.textContent?.trim() === label) ?? null;
+
+// The owner, 2026-11-03: "on reset it should go to the default setup".
+it("resets a saved setup to the defaults, and saves them", async () => {
+  await open({ settings: { ...settings, max_calls: 7, max_calls_per_hour: 9 } });
+  const reset = button("Reset");
+  expect(reset, "a saved non-default setup offers Reset").not.toBeNull();
+  await act(async () => reset!.click());
+  await act(async () => button("Save")!.click());
+  const defaults = parseJobs({}).settings;
+  const saved = engine.saved.at(-1) as { max_calls: number; max_calls_per_hour?: number };
+  expect(saved.max_calls).toBe(defaults.max_calls);
+  expect(saved.max_calls_per_hour).toBe(defaults.max_calls_per_hour ?? undefined);
+});
+
 it("shows the engine's hourly call cap and saves a change to it", async () => {
   await open({ settings: { ...settings, max_calls_per_hour: 30 }, env_locks: {} });
   const field = hourly();
