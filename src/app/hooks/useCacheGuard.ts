@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import type { HarnessEvent } from "../../integrations/harness";
 import { forgetHarnessSession, isLiveHarness } from "../../integrations/harness";
+import { finishSessionScratch } from "../../integrations/harness/core/sessionScratch";
 import { syncDockBadge } from "../../features/notifications/model/dockBadge";
 import { clearAtExpiry } from "../../features/sessions/model/memoryHandoff";
 import { requestOutgoingHandoff } from "../../features/sessions/model/handoffTurn";
@@ -137,6 +138,10 @@ function useClearAtExpiry(input: CacheGuardInput) {
         }
         guard.memoryPrimed.current.forget(sessionId);
         guard.toolsPrimed.current.forget(sessionId);
+        // This agent's conversation is over and its process was killed (no
+        // SessionEnd hook): the engine ends it and cleans the scratch files it
+        // made, leaving what was used in the last two hours.
+        void finishSessionScratch(current.providerSessionId);
         sayStatus(
           guard,
           sessionId,
