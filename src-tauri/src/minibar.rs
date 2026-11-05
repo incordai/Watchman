@@ -8,6 +8,7 @@
 //! the bar its status (`minibar:status`) when the bar asks (`minibar:hello`).
 
 use std::sync::Mutex;
+use std::time::Duration;
 
 use tauri::{
     AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
@@ -26,6 +27,23 @@ const BOTTOM_GAP: f64 = 24.0;
 
 /// The workspace windows hidden for the bar, brought back by `minibar_restore`.
 static HIDDEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// The workspace windows on their way to the bar (`minibar_show`): their focus events
+/// are the minimize animation settling, not the window coming back.
+static GOING: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// `step` up to `tries` times, `gap` apart, until it answers true; whether it did.
+fn until(tries: u32, gap: Duration, mut step: impl FnMut() -> bool) -> bool {
+    for attempt in 0..tries {
+        if step() {
+            return true;
+        }
+        if attempt + 1 < tries {
+            std::thread::sleep(gap);
+        }
+    }
+    false
+}
 
 /// Where the bar opens (physical px): where the owner moved it before
 /// (`saved`: the bar's bottom-centre point, which stays put as the bar grows
@@ -126,16 +144,42 @@ pub async fn minibar_show(
     // thumbnail, so the app showed twice, the bar and a minimized window (the owner,
     // 2026-11-05). Brought back first, it is hidden whole and leaves no thumbnail. Windows
     // has no such thumbnail (a hidden window leaves the taskbar), so it is hidden as it is.
+    //
+    // THE UNMINIMIZE IS AN ANIMATION, and hiding the window while it runs lost: the window
+    // came back whole when the animation ended, its focus closed the bar, and the owner saw
+    // neither (macOS 26, 2026-11-05). So the window is waited on until it is no longer
+    // minimized, given a moment to finish, and hidden until it stays hidden; its focus
+    // events meanwhile are not "back" (`GOING`).
+    let label = window.label().to_string();
+    if let Ok(mut going) = GOING.lock() {
+        going.push(label.clone());
+    }
     #[cfg(target_os = "macos")]
     if window.is_minimized().unwrap_or(false) {
         let _ = window.unminimize();
+        let w = window.clone();
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            until(75, Duration::from_millis(20), || !w.is_minimized().unwrap_or(false));
+            std::thread::sleep(Duration::from_millis(300));
+        })
+        .await;
     }
-    window.hide().map_err(|e| e.to_string())?;
+    let w = window.clone();
+    let hidden_now = tauri::async_runtime::spawn_blocking(move || {
+        until(8, Duration::from_millis(150), || w.hide().is_ok() && !w.is_visible().unwrap_or(false))
+    })
+    .await
+    .unwrap_or(false);
     if let Ok(mut hidden) = HIDDEN.lock() {
-        let label = window.label().to_string();
-        if !hidden.contains(&label) {
-            hidden.push(label);
+        if hidden_now && !hidden.contains(&label) {
+            hidden.push(label.clone());
         }
+    }
+    if let Ok(mut going) = GOING.lock() {
+        going.retain(|l| l != &label);
+    }
+    if !hidden_now {
+        return Err("The window would not hide, so it stays and the bar is not shown.".into());
     }
 
     if let Some(bar) = app.get_webview_window(LABEL) {
@@ -192,7 +236,10 @@ pub(crate) fn window_is_back(app: &AppHandle, label: &str) {
     if !crate::window::is_workspace_window(label) {
         return;
     }
-    let close = HIDDEN.lock().map(|mut hidden| bar_closes_when_back(&mut hidden, label)).unwrap_or(false);
+    if GOING.lock().map(|going| going.iter().any(|l| l == label)).unwrap_or(false) {
+        return;
+    }
+    let close =HIDDEN.lock().map(|mut hidden| bar_closes_when_back(&mut hidden, label)).unwrap_or(false);
     if close {
         if let Some(bar) = app.get_webview_window(LABEL) {
             let _ = bar.destroy();
@@ -314,6 +361,27 @@ mod tests {
 
         let mut stray: Vec<String> = Vec::new();
         assert!(bar_closes_when_back(&mut stray, "main"), "a bar with nothing hidden for it goes");
+    }
+
+    /// A window is waited on, then hidden until it stays hidden: `until` stops at the first
+    /// try that answers true, tries no more than asked, and reports a miss.
+    /// FAILS if it gives up before its tries are spent, runs past the first success, or
+    /// reports a miss as a success.
+    #[test]
+    fn until_tries_again_and_stops_at_the_first_success() {
+        let gap = Duration::from_millis(1);
+        let mut calls = 0;
+        assert!(until(5, gap, || {
+            calls += 1;
+            calls == 3
+        }));
+        assert_eq!(calls, 3, "stops at the first success");
+        let mut misses = 0;
+        assert!(!until(4, gap, || {
+            misses += 1;
+            false
+        }));
+        assert_eq!(misses, 4, "spends exactly its tries");
     }
 
     #[test]

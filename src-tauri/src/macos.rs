@@ -740,7 +740,9 @@ fn dev_bundle_plist(app_name: &str) -> Vec<u8> {
     .into_bytes()
 }
 
-#[cfg(test)]
+// The dev-bundle helpers these test exist only in a debug build (`cfg(debug_assertions)`
+// above), so `cargo test --release` failed to compile them (5 unresolved names).
+#[cfg(all(test, debug_assertions))]
 mod tests {
     use super::*;
     use std::path::{Path, PathBuf};
