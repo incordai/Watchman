@@ -19,6 +19,7 @@ import {
  * only shows it. Nothing here touches audio or storage.
  */
 
+export const TOO_LONG_MESSAGE = "That was too long, say just the word.";
 /** Takes asked for per command. */
 export const TAKES = 3;
 /** A taught phrase is a whole short utterance: longer is a sentence, which is the agent's. */
@@ -212,6 +213,12 @@ export function keepFailed(state: TeachState, phrase: string): TeachState {
         : take,
     ),
   };
+}
+
+/** The take being recorded came out as more speaking than a command (dictation.ts `onTooLong`): it is asked for again, at once. */
+export function tooLong(state: TeachState): TeachState {
+  const at = activeTake(state);
+  return at === null ? state : setTake(state, at, { status: "retry", message: TOO_LONG_MESSAGE, heard: "" });
 }
 
 /** Skips the take being recorded. */

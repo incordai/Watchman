@@ -123,12 +123,16 @@ export interface DictationEvents {
    * (`logCommandMiss`), the popup being the one looking at it.
    */
   onHeard?: (text: string, ms: number) => void;
+  /** Command mode only: a phrase of more speaking than `COMMAND_PHRASE_MS` was dropped unheard; its speaking time in ms. */
+  onTooLong?: (speechMs: number) => void;
 }
 
 /**
- * The longest phrase looked at for a command, ms. Anything longer can't be a
+ * The longest speaking looked at for a command, ms (`Phrase.speechMs`: the
+ * audio kept before the voice and the pause that ends the phrase are not
+ * counted, which used to take a second off it). Anything longer can't be a
  * command, so while only commands count it is dropped unheard: not one word of
- * a long sentence reaches the speech model.
+ * a long sentence reaches the speech model. A phrase dropped here is logged.
  */
 export const COMMAND_PHRASE_MS = 2_500;
 
@@ -139,8 +143,16 @@ export const COMMAND_PHRASE_MS = 2_500;
  * owner, 2026-11-05: "sleep" not heard). It stays on this device, and it is the
  * one place the heard words are logged; no audio is.
  */
-export function logCommandMiss(heard: string, ms: number): void {
-  appLog("voice.command_miss", `ms=${ms} chars=${heard.length} heard=${JSON.stringify(heard.slice(0, 60))}`);
+export function logCommandMiss(heard: string, ms: number, speechMs: number): void {
+  appLog(
+    "voice.command_miss",
+    `ms=${ms} speech=${speechMs} chars=${heard.length} heard=${JSON.stringify(heard.slice(0, 60))}`,
+  );
+}
+
+/** The same event for a phrase over `COMMAND_PHRASE_MS` of speech, which is dropped before it is heard: lengths only. */
+export function logCommandDropped(ms: number, speechMs: number): void {
+  appLog("voice.command_miss", `ms=${ms} speech=${speechMs} dropped=too_long`);
 }
 
 /** The loudness of one block of samples, 0 to 1 (RMS, scaled so ordinary speech reaches the top half). */
@@ -268,7 +280,13 @@ export class Dictation {
    * box never reads "Writing what you said".
    */
   private enqueueCommand(phrase: Phrase): void {
-    if (phrase.samples.length > (COMMAND_PHRASE_MS * MODEL_RATE) / 1000) return;
+    const ms = Math.round((phrase.samples.length * 1000) / MODEL_RATE);
+    if (phrase.speechMs > COMMAND_PHRASE_MS) {
+      // Not a word of it is heard, so only its lengths are written: they show a command said too slowly.
+      logCommandDropped(ms, phrase.speechMs);
+      this.events.onTooLong?.(phrase.speechMs);
+      return;
+    }
     const era = this.era;
     const pcm = toPcm16(phrase.samples);
     this.queue = this.queue.then(async () => {
@@ -276,10 +294,9 @@ export class Dictation {
         if (this.failed || era !== this.era) return;
         const text = (await this.transcribe(pcm, this.language(), COMMAND_PROMPT)).trim();
         if (this.failed || era !== this.era) return;
-        const ms = Math.round((phrase.samples.length * 1000) / MODEL_RATE);
         this.events.onHeard?.(text, ms);
         if (matchVoiceCommand(text, loadPersonalPhrases())) this.events.onText(text);
-        else if (!this.events.onHeard) logCommandMiss(text, ms);
+        else if (!this.events.onHeard) logCommandMiss(text, ms, phrase.speechMs);
       } catch (reason) {
         this.fail(reason instanceof VoiceError ? reason.message : `Voice failed: ${String(reason)}`);
       }

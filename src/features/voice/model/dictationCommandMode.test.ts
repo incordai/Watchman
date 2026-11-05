@@ -75,11 +75,15 @@ describe("a short phrase in command mode that matched nothing", () => {
     await say(700);
     expect(logged).toHaveLength(1);
     expect(logged[0].event).toBe("voice.command_miss");
-    expect(logged[0].detail).toMatch(/^ms=\d+ chars=19 heard="Sleeping now please"$/);
-    // 500 ms of lead-in is not kept; the phrase is the 300 ms before the voice, the voice, and the 700 ms after.
+    expect(logged[0].detail).toMatch(/^ms=\d+ speech=\d+ chars=19 heard="Sleeping now please"$/);
+    // The phrase holds the 300 ms before the voice, the voice, and the 700 ms pause after it.
     const ms = Number(/ms=(\d+)/.exec(logged[0].detail)![1]);
     expect(ms).toBeGreaterThan(700);
     expect(ms).toBeLessThan(2_500);
+    // The speech itself is the 700 ms, to a frame.
+    const speech = Number(/speech=(\d+)/.exec(logged[0].detail)![1]);
+    expect(speech).toBeGreaterThanOrEqual(660);
+    expect(speech).toBeLessThanOrEqual(750);
   });
 
   it("is not logged when it was a command", async () => {
@@ -107,12 +111,26 @@ describe("a short phrase in command mode that matched nothing", () => {
     expect(onHeard.mock.calls[0][1]).toBeGreaterThan(700);
     expect(logged).toEqual([]);
   });
+});
 
-  it("never logs a long phrase: it is not looked at at all", async () => {
+describe("how long a command may take to say", () => {
+  it("logs a long phrase that is not looked at, by its lengths only", async () => {
     const { say, transcribe } = commandMode("a long sentence about nothing");
     await flush();
     await say(3_500);
     expect(transcribe).not.toHaveBeenCalled();
+    expect(logged).toHaveLength(1);
+    expect(logged[0].event).toBe("voice.command_miss");
+    expect(logged[0].detail).toMatch(/^ms=\d+ speech=3[45]\d\d dropped=too_long$/);
+  });
+
+  it("hears a slow command: the pre-roll and the pause after it do not count against the limit", async () => {
+    // 2.2 s of speaking; with the 300 ms before it and the 700 ms pause the phrase is over 3 s.
+    const { say, transcribe, events } = commandMode("Turn off voice mode");
+    await flush();
+    await say(2_200);
+    expect(transcribe).toHaveBeenCalledTimes(1);
+    expect(events.onText).toHaveBeenCalledWith("Turn off voice mode");
     expect(logged).toEqual([]);
   });
 });
