@@ -190,6 +190,9 @@ async function chooseProject() {
     "The note header should offer a project picker",
   ).not.toBeNull();
   await act(async () => button!.click());
+  // The picker's Projects tab (one picker, two tabs: `NotePlacePicker.tsx`).
+  const tab = [...document.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((t) => t.textContent === "Projects");
+  if (tab) await act(async () => tab.click());
   const item = [
     ...document.querySelectorAll<HTMLButtonElement>(
       '[aria-label="Project picker"] button[title]',
@@ -551,7 +554,15 @@ function seedChatGroups() {
   resetChatStateCache();
 }
 
-const memorySelect = () => container.querySelector<HTMLSelectElement>('header select[aria-label="Note memory"]')!;
+// ONE place picker with two tabs (the owner, 2026-11-03): Personal (the chat
+// groups) and Projects, so a note is never in both.
+const placeTrigger = () => container.querySelector<HTMLButtonElement>('header button[aria-label^="Move note to project"]')!;
+const openTab = async (name: "Personal" | "Projects") => {
+  if (!document.querySelector('[role="tablist"][aria-label="Note memory"]')) await act(async () => placeTrigger().click());
+  const tab = [...document.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((t) => t.textContent === name)!;
+  await act(async () => tab.click());
+  return [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')];
+};
 const upserts = () =>
   invoke.mock.calls.filter(([command]) => command === "notes_upsert").map(([, args]) => (args as { note: NoteUpsert }).note);
 
@@ -573,25 +584,21 @@ it("keeps a new note made from the Chat tab in the open chat group, and one made
 it("shows where a note is kept and moves it between its project and a chat group", async () => {
   seedChatGroups();
   await render();
-  expect(memorySelect().value).toBe("project");
-  expect([...memorySelect().options].map((o) => o.textContent)).toEqual(["Project", "Personal", "Office"]);
-  expect(projectButton()?.textContent).toContain("Edefyn");
+  // A project's note: the picker names the project, and opens on Projects.
+  expect(placeTrigger().textContent).toContain("Edefyn");
+  const projectsTab = await openTab("Projects");
+  expect(projectsTab.find((o) => o.title === "/work/Edefyn")?.getAttribute("aria-selected")).toBe("true");
+  // Personal lists the chat groups only, never "Project".
+  const groups = await openTab("Personal");
+  expect(groups.map((o) => o.textContent)).toEqual(["Personal", "Office"]);
 
-  await act(async () => {
-    memorySelect().value = "ws-office";
-    memorySelect().dispatchEvent(new Event("change", { bubbles: true }));
-  });
+  await act(async () => groups.find((o) => o.textContent === "Office")!.click());
   expect(stored.chatGroup).toBe("ws-office");
-  expect(memorySelect().value).toBe("ws-office");
-  // In a chat group the project picker offers a project, not the one it came from.
-  expect(projectButton()).toBeNull();
-  expect(container.querySelector('header button[aria-label="Choose project for note"]')).not.toBeNull();
+  expect(placeTrigger().textContent).toContain("Office");
 
-  await act(async () => container.querySelector<HTMLButtonElement>('header button[aria-label="Choose project for note"]')!.click());
-  const item = [
-    ...document.querySelectorAll<HTMLButtonElement>('[aria-label="Project picker"] button[title]'),
-  ].find((element) => element.title === "/work/portognjeeen");
+  // From a chat group, into a project: one place, so the group is left.
+  const item = (await openTab("Projects")).find((element) => element.title === "/work/portognjeeen");
   await act(async () => item!.click());
   expect(upserts().at(-1)).toMatchObject({ sourceCwd: "/work/portognjeeen", chatGroup: "" });
-  expect(memorySelect().value).toBe("project");
+  expect(placeTrigger().textContent).toContain("portognjeeen");
 });
