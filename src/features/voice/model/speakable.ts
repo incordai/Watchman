@@ -77,6 +77,39 @@ export function speakableText(markdown: string, options: SpeakableOptions = {}):
     .trim();
 }
 
+/** Marks that carry meaning here, stood in for by private characters until the rest has gone. */
+const KEPT_MARKS = ["-", "/", "=", ">", "<", "#", "!"] as const;
+const FIRST_KEPT = 0xe000;
+const keptMark = (index: number) => String.fromCharCode(FIRST_KEPT + index);
+const ANY_KEPT = new RegExp(`[${keptMark(0)}-${keptMark(KEPT_MARKS.length - 1)}]`, "g");
+const keptAs = (text: string) =>
+  text.replace(/[-/=><#!]/g, (mark) => keptMark(KEPT_MARKS.indexOf(mark as (typeof KEPT_MARKS)[number])));
+
+const RAW_ADDRESS = /(?:\bhttps?:\/\/|\bwww\.)[^\s`"'<>)\]}]*[^\s`"'<>)\]}.,;:!?]/g;
+/** A command's flag: ends at a space, the end, a closing mark, or punctuation that ends a word. */
+const FLAG = /(^|[\s`'"([{])--?[A-Za-z][\w-]*(=\S*?)?(?=[.,;:!?]*(?:\s|$)|[`'")\]}])/g;
+const NUMBER = String.raw`\d+(?:\.\d+)?`;
+const COMPACT_RANGE = new RegExp(String.raw`(?<![\w${keptMark(0)}-]|\d\.)(${NUMBER})[-–—](${NUMBER})(?![\w-]|\.\d)`, "g");
+const SPACED_DASH = new RegExp(String.raw`(?<![\w.])(${NUMBER})\s+[-–—]\s+(${NUMBER})(?![\w-]|\.\d)`, "g");
+const DATE = /(?<![\w/-])(?:\d{4}([-/])\d{1,2}\1\d{1,2}|\d{1,2}([-/])\d{1,2}\2\d{2,4})(?![\w/-])/g;
+const RATIO = new RegExp(String.raw`(?<![\w./-])${NUMBER}/${NUMBER}(?![\w/-]|\.\d)`, "g");
+const COMPARISON = /(?<=[\w.)])\s(?:[<>=!]=|[<>=]|===|!==)\s(?=[-\w.(])/g;
+const ONE_LETTER_LANGUAGE = /(?<![\w#])[A-Za-z]#(?![\w#])/g;
+
+/** Numbers and comparisons, said by what they mean rather than dropped with the marks in them. */
+function keepMeaningfulMarks(text: string): string {
+  return text
+    .replace(DATE, keptAs)
+    .replace(RATIO, keptAs)
+    .replace(COMPACT_RANGE, "$1 to $2")
+    .replace(SPACED_DASH, (_whole: string, from: string, to: string) =>
+      // `10 - 20` counts up, a range; `10 - 5` can only be a subtraction.
+      Number(to) >= Number(from) ? `${from} to ${to}` : `${from} minus ${to}`,
+    )
+    .replace(COMPARISON, keptAs)
+    .replace(ONE_LETTER_LANGUAGE, keptAs);
+}
+
 /**
  * What a voice can say of `text`, the last step before any speech (speech.ts
  * `speak`): a computer's voice says every mark it sees (the owner, 2026-11-04:
@@ -97,39 +130,7 @@ export function sayableText(text: string): string {
     .replace(/\s+/g, " ")
     .replace(/^(?:[,;:]\s*|[.!?]+(?:\s+|$))+/, "") // what a flag alone left
     .trim();
-  return cleaned.replace(/[-]/g, (mark) => KEPT_MARKS[mark.charCodeAt(0) - 0xe000]!);
-}
-
-const RAW_ADDRESS = /(?:\bhttps?:\/\/|\bwww\.)[^\s`"'<>)\]}]*[^\s`"'<>)\]}.,;:!?]/g;
-/** A command's flag: ends at a space, the end, a closing mark, or punctuation that ends a word. */
-const FLAG = /(^|[\s`'"([{])--?[A-Za-z][\w-]*(=\S*?)?(?=[.,;:!?]*(?:\s|$)|[`'")\]}])/g;
-const NUMBER = String.raw`\d+(?:\.\d+)?`;
-const COMPACT_RANGE = new RegExp(String.raw`(?<![\w-]|\d\.)(${NUMBER})[-–—](${NUMBER})(?![\w-]|\.\d)`, "g");
-const SPACED_DASH = new RegExp(String.raw`(?<![\w.])(${NUMBER})\s+[-–—]\s+(${NUMBER})(?![\w-]|\.\d)`, "g");
-const DATE = /(?<![\w/-])(?:\d{4}([-/])\d{1,2}\1\d{1,2}|\d{1,2}([-/])\d{1,2}\2\d{2,4})(?![\w/-])/g;
-const RATIO = new RegExp(String.raw`(?<![\w./-])${NUMBER}/${NUMBER}(?![\w/-]|\.\d)`, "g");
-const COMPARISON = /(?<=[\w.)])\s(?:[<>=!]=|[<>=]|===|!==)\s(?=[-\w.(])/g;
-const ONE_LETTER_LANGUAGE = /(?<![\w#])[A-Za-z]#(?![\w#])/g;
-
-/** Marks that carry meaning here, stood in for by private characters until the rest has gone. */
-const KEPT_MARKS = ["-", "/", "=", ">", "<", "#", "!"] as const;
-const keptAs = (text: string) =>
-  text.replace(/[-/=><#!]/g, (mark) =>
-    String.fromCharCode(0xe000 + KEPT_MARKS.indexOf(mark as (typeof KEPT_MARKS)[number])),
-  );
-
-/** Numbers and comparisons, said by what they mean rather than dropped with the marks in them. */
-function keepMeaningfulMarks(text: string): string {
-  return text
-    .replace(DATE, keptAs)
-    .replace(RATIO, keptAs)
-    .replace(COMPACT_RANGE, "$1 to $2")
-    .replace(SPACED_DASH, (_whole: string, from: string, to: string) =>
-      // `10 - 20` counts up, a range; `10 - 5` can only be a subtraction.
-      Number(to) >= Number(from) ? `${from} to ${to}` : `${from} minus ${to}`,
-    )
-    .replace(COMPARISON, keptAs)
-    .replace(ONE_LETTER_LANGUAGE, keptAs);
+  return cleaned.replace(ANY_KEPT, (mark) => KEPT_MARKS[mark.charCodeAt(0) - FIRST_KEPT]!);
 }
 
 export function wordCount(text: string): number {
