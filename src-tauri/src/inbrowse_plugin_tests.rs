@@ -64,7 +64,7 @@ fn the_older_install_is_two_plain_steps() {
 /// repair that says why, so it is never only a line in a log.
 #[test]
 fn a_plugin_that_could_not_be_set_up_is_shown_with_its_reason() {
-    let notice = crate::claude_plugins::not_set_up(ID, NEEDS_NEWER_CLAUDE);
+    let notice = crate::claude_plugins::not_set_up(&id(), NEEDS_NEWER_CLAUDE);
     assert_eq!(notice.id, "inbrowse@inbrowse");
     assert_eq!(notice.reason.as_deref(), Some(NEEDS_NEWER_CLAUDE));
     assert!(NEEDS_NEWER_CLAUDE.contains("Update Claude Code"), "plain words, with what to do");
