@@ -105,7 +105,7 @@ pub(crate) const NEEDS_NEWER_CLAUDE: &str = "Inbrowse is not set up in Claude Co
 pub(crate) fn two_step_args(marketplace: &Path) -> [Vec<String>; 2] {
     [
         vec!["plugin".into(), "marketplace".into(), "add".into(), crate::agent_tools::plain_path(&marketplace.to_string_lossy())],
-        vec!["plugin".into(), "install".into(), ID.into(), "--scope".into(), "user".into()],
+        vec!["plugin".into(), "install".into(), id(), "--scope".into(), "user".into()],
     ]
 }
 
