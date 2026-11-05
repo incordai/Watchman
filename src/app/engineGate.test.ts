@@ -53,14 +53,16 @@ describe("the app waits for memory (engineGate.ts)", () => {
     const g = gate([state({}), state({ waiting: ["/v1/memory/b"] }), state({ ready: true, waiting: [] })]);
     await flush();
     expect(statusText()).toBe("Checking a, 1 of 3 ready");
-    expect(percentShown(), "1 of 3 answered").toBe("33%");
-    expect(lit(), "a third of the ring").toBe(19);
+    // The engine's own stages are behind it (no health check is waiting): 60 of 100,
+    // and the last stage, 40, a third full with 1 of 3 APIs answered.
+    expect(percentShown(), "1 of 3 answered").toBe("73%");
+    expect(lit(), "73% of the ring").toBe(43);
     expect(checking(), "the ring shows, not the logo").toBe(true);
     expect(g.isSettled(), "two APIs still waiting").toBe(false);
 
     await g.next();
     expect(statusText()).toBe("Checking b, 2 of 3 ready");
-    expect(percentShown()).toBe("66%");
+    expect(percentShown()).toBe("86%");
     expect(g.isSettled(), "one API still waiting").toBe(false);
 
     await g.next();
@@ -97,7 +99,7 @@ describe("the app waits for memory (engineGate.ts)", () => {
   it("names an API by its last word, and counts the percent from what answered", () => {
     expect(apiName("/v1/memory/user/profile")).toBe("profile");
     expect(apiName("/v1/owner/proxy?x=1")).toBe("proxy");
-    expect(percentReady(state({ waiting: ["/a"], total: 4 }))).toBe(75);
+    expect(percentReady(state({ waiting: ["/a"], total: 4 }))).toBe(90);
     expect(percentReady(state({ waiting: [], total: 0 }))).toBe(100);
     expect(percentReady(state({ ready: true, waiting: [] }))).toBe(100);
   });
