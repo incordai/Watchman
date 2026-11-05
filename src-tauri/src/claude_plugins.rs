@@ -571,7 +571,7 @@ fn maintain(app: &AppHandle) -> (Result<Vec<PluginUpdate>, String>, Vec<PluginHe
             Ok(did) => crate::app_log::line("plugins.inbrowse", did),
             Err(why) => {
                 crate::app_log::line("plugins.inbrowse", &format!("not set up: {why}"));
-                notices.push(not_set_up(crate::inbrowse_plugin::ID, &why));
+                notices.push(not_set_up(&crate::inbrowse_plugin::id(), &why));
             }
         },
         Err(why) => {
