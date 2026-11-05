@@ -1,4 +1,5 @@
 import { ask } from "@tauri-apps/plugin-dialog";
+import { hosts } from "../../../../src-tauri/memory-engine.json";
 import { useCallback, useEffect, useState } from "react";
 import { copyText } from "../../../platform/tauri/clipboard";
 import { QrCode } from "../../../shared/ui/QrCode";
@@ -23,6 +24,9 @@ export const CREATING_POLL_MS = 5_000;
 export const PAIRING_POLL_MS = 3_000;
 
 const secondsLeft = (pairing: Pairing, now: number) => Math.max(0, Math.round(pairing.expires_at - now / 1000));
+
+/** The phone app's address as people say it: the host of the settings file's pairing page. */
+const PHONE_APP_HOST = new URL(hosts.pair_page).host;
 
 function stateText(box: CloudBox): string {
   switch (box.state) {
@@ -183,7 +187,7 @@ export function CloudBoxCard() {
               <div className="flex min-w-0 flex-col gap-1.5">
                 <div className="text-[13px] font-medium text-content">Scan this with your phone</div>
                 <p className="text-[12px] leading-relaxed text-content/55">
-                  In the Watchman phone app (watchman.incord.ai), tap <strong className="font-medium">Scan QR code</strong>,
+                  In the Watchman phone app ({PHONE_APP_HOST}), tap <strong className="font-medium">Scan QR code</strong>,
                   or enter the code <strong className="font-mono font-medium">{pairing.code}</strong>. It works once, for{" "}
                   {Math.ceil(secondsLeft(pairing, now) / 60)} more minute{secondsLeft(pairing, now) > 60 ? "s" : ""}.
                 </p>

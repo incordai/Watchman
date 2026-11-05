@@ -59,7 +59,7 @@ beforeEach(() => {
       return {
         status: 200,
         body: {
-          url: "https://watchman.incord.ai/#v=1&a=u1&c=BOX12345&k=key&e=box",
+          url: "https://pair.example.test/#v=1&a=u1&c=BOX12345&k=key&e=box",
           account: "u1",
           code: "BOX12345",
           engine_id: "box",

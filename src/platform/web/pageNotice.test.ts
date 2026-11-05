@@ -54,9 +54,9 @@ describe("a part of the app that can no longer be loaded", () => {
   it("knows each browser's words for it", async () => {
     const { isChunkLoadError } = await import("./pageNotice");
     for (const message of [
-      "Failed to fetch dynamically imported module: https://watchman.incord.ai/assets/LinkSignIn-old.js",
+      "Failed to fetch dynamically imported module: https://pair.example.test/assets/LinkSignIn-old.js",
       "Importing a module script failed.",
-      "error loading dynamically imported module: https://watchman.incord.ai/assets/App-old.js",
+      "error loading dynamically imported module: https://pair.example.test/assets/App-old.js",
       "'text/html' is not a valid JavaScript MIME type.",
       'Failed to load module script: Expected a JavaScript-or-Wasm module script but the server responded with a MIME type of "text/html".',
       "Unable to preload CSS for /assets/App-old.css",

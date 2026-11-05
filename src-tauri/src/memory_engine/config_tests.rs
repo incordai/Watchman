@@ -111,6 +111,8 @@ fn the_shipped_file_holds_incords_own_addresses_and_an_override_changes_one() {
     for key in ["cloud", "site", "pair_page"] {
         assert!(hosts[key].as_str().is_some_and(|h| h.starts_with("https://")), "hosts.{key}");
     }
+    let contact = hosts["push_contact"].as_str().unwrap();
+    assert!(contact.starts_with("mailto:") || contact.starts_with("https://"), "push is signed with a real contact: {contact}");
     let page = hosts["pair_page"].as_str().unwrap().trim_end_matches('/');
     let trusted: Vec<&str> = hosts["trusted_origins"].as_array().unwrap().iter().map(|o| o.as_str().unwrap()).collect();
     assert!(trusted.contains(&page), "the pairing page's origin is trusted: {trusted:?}");
@@ -163,7 +165,7 @@ fn every_listed_agent_names_a_folder_and_only_paths_inside_it() {
             assert!(!p.is_empty() && !p.starts_with('/') && !p.contains("..") && !p.contains(':'), "{id} path {p}");
         }
         if let Some(shape) = a["mcp"]["shape"].as_str() {
-            assert!(["mcp_servers_url", "mcp_servers_typed_http"].contains(&shape), "{id} shape {shape}");
+            assert!(["mcp_servers_url", "mcp_servers_typed_http", "yaml_mcp_servers"].contains(&shape), "{id} shape {shape}");
         }
         assert!(a["note"].as_str().is_some_and(|n| !n.is_empty()), "{id} says what was verified and what was not");
     }

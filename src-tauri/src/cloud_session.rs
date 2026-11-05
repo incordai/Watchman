@@ -559,7 +559,7 @@ mod tests {
 
     #[test]
     fn a_token_response_becomes_a_session_and_keeps_the_rotated_refresh_token() {
-        let base = "https://api.incord.ai";
+        let base = "https://api.cloud.example.test";
         let session = session_from_token(
             &json!({ "access_token": "qat_b", "expires_in": 60 }),
             "c1",
@@ -613,22 +613,22 @@ mod tests {
     #[test]
     fn the_session_is_bound_only_to_an_https_or_loopback_gateway() {
         assert_eq!(
-            gateway_origin("https://api.incord.ai").unwrap(),
-            "https://api.incord.ai"
+            gateway_origin("https://api.cloud.example.test").unwrap(),
+            "https://api.cloud.example.test"
         );
         assert_eq!(
-            gateway_origin("https://api.incord.ai/").unwrap(),
-            "https://api.incord.ai"
+            gateway_origin("https://api.cloud.example.test/").unwrap(),
+            "https://api.cloud.example.test"
         );
         assert_eq!(
             gateway_origin("http://localhost:8080").unwrap(),
             "http://localhost:8080"
         );
         for bad in [
-            "http://api.incord.ai",
-            "https://api.incord.ai/v1",
-            "https://user:pw@api.incord.ai",
-            "https://api.incord.ai?x=1",
+            "http://api.cloud.example.test",
+            "https://api.cloud.example.test/v1",
+            "https://user:pw@api.cloud.example.test",
+            "https://api.cloud.example.test?x=1",
             "file:///etc/passwd",
             "javascript:alert(1)",
             "not a url",
@@ -696,15 +696,15 @@ mod tests {
     fn a_session_the_window_kept_is_imported_only_when_it_is_one() {
         let raw = json!({
             "access_token": "qat_a", "refresh_token": "r1", "client_id": "c1",
-            "base": "https://api.incord.ai/", "exp": 5
+            "base": "https://api.cloud.example.test/", "exp": 5
         })
         .to_string();
         let session = imported_session(&raw).unwrap();
-        assert_eq!(session.base, "https://api.incord.ai");
+        assert_eq!(session.base, "https://api.cloud.example.test");
         assert_eq!(session.refresh_token.as_deref(), Some("r1"));
         for bad in [
-            json!({ "access_token": "", "client_id": "c1", "base": "https://api.incord.ai", "exp": 5 }).to_string(),
-            json!({ "access_token": "a", "client_id": "", "base": "https://api.incord.ai", "exp": 5 }).to_string(),
+            json!({ "access_token": "", "client_id": "c1", "base": "https://api.cloud.example.test", "exp": 5 }).to_string(),
+            json!({ "access_token": "a", "client_id": "", "base": "https://api.cloud.example.test", "exp": 5 }).to_string(),
             json!({ "access_token": "a", "client_id": "c1", "base": "http://evil.example.test", "exp": 5 }).to_string(),
             "not json".to_string(),
         ] {

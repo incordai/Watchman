@@ -22,7 +22,7 @@ function draw(modules: boolean[][], scale: number) {
 
 describe("the pairing QR code", () => {
   it("reads back as the exact pairing link, key and all", () => {
-    const link = "https://watchman.incord.ai/#v=1&a=user_2x9QkLmN&c=K7M2Q9XA&k=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&e=pc-01.home";
+    const link = "https://phone.example.test/#v=1&a=user_2x9QkLmN&c=K7M2Q9XA&k=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&e=pc-01.home";
     const { pixels, extent } = draw(qrModules(link), 4);
     expect(jsQR(pixels, extent, extent)?.data).toBe(link);
   });

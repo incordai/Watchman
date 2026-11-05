@@ -35,8 +35,8 @@ function pair(value: string) {
 
 describe("the phone's pairing page", () => {
   it("hands on a pairing link", () => {
-    pair("https://watchman.incord.ai/#v=1&a=u1&c=K7M2Q9XA&k=abc&e=pc");
-    expect(given).toEqual(["https://watchman.incord.ai/#v=1&a=u1&c=K7M2Q9XA&k=abc&e=pc"]);
+    pair("https://pair.example.test/#v=1&a=u1&c=K7M2Q9XA&k=abc&e=pc");
+    expect(given).toEqual(["https://pair.example.test/#v=1&a=u1&c=K7M2Q9XA&k=abc&e=pc"]);
   });
 
   it("says plainly that the computer's home-network address is not a pairing link", () => {

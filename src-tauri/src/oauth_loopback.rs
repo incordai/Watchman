@@ -272,13 +272,13 @@ mod tests {
     fn a_destination_sends_the_browser_on_without_the_code() {
         let (_, res) = round_trip(
             b"GET /?code=abc123&state=xyz HTTP/1.1\r\nHost: localhost\r\n\r\n",
-            Some("https://incord.ai/dashboard/"),
+            Some("https://cloud.example.test/dashboard/"),
         );
         assert!(
             res.starts_with("HTTP/1.1 303"),
             "expected a redirect, got: {res}"
         );
-        assert!(res.contains("Location: https://incord.ai/dashboard/"));
+        assert!(res.contains("Location: https://cloud.example.test/dashboard/"));
         assert!(res.contains("Referrer-Policy: no-referrer"));
         assert!(
             !res.contains("abc123"),
@@ -289,8 +289,8 @@ mod tests {
     #[test]
     fn only_a_plausible_destination_is_honoured() {
         assert_eq!(
-            safe_return_to(Some("https://incord.ai/dashboard/".into())).as_deref(),
-            Some("https://incord.ai/dashboard/")
+            safe_return_to(Some("https://cloud.example.test/dashboard/".into())).as_deref(),
+            Some("https://cloud.example.test/dashboard/")
         );
         assert_eq!(
             safe_return_to(Some("http://localhost:3000/".into())).as_deref(),
@@ -300,7 +300,7 @@ mod tests {
             "javascript:alert(1)",
             "file:///etc/passwd",
             "http://evil.example.test/",
-            "https://incord.ai/\r\nSet-Cookie: a=b",
+            "https://cloud.example.test/\r\nSet-Cookie: a=b",
             "",
             "   ",
         ] {
