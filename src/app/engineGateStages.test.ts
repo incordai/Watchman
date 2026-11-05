@@ -1,9 +1,14 @@
 // @vitest-environment happy-dom
-// The loading screen follows the real stages of starting the engine (engineGate.ts).
+// The loading screen follows the real steps of starting: stages, APIs and models (engineGate.ts).
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { timeouts } from "../../src-tauri/memory-engine.json";
+import type { DownloadState, EngineModel } from "../features/voice/model/modelDownloads";
 import {
   BOOT_STAGES,
-  currentStage,
+  allDone,
+  bootSteps,
+  currentStep,
+  formatBytes,
   loadingText,
   percentReady,
   whenMemoryReady,
@@ -20,6 +25,13 @@ const PATHS = [
   "/v1/memory/catalog",
   "/v1/owner/pending",
 ];
+const MODEL_IDS = [
+  ["search", "The search model"],
+  ["text", "The text-recognition model"],
+  ["speech", "The speech model"],
+  ["voice", "The voice model"],
+  ["language", "The local language model"],
+] as const;
 
 /** The start-up APIs with `answered` of them 200, in the order they are listed. */
 const apis = (answered: number, over: Partial<EngineReady> = {}): EngineReady => ({
@@ -31,33 +43,71 @@ const apis = (answered: number, over: Partial<EngineReady> = {}): EngineReady =>
 });
 const engine = (stage: EngineStage, over: Partial<EngineProgress> = {}): EngineProgress => ({ stage, message: "", output: [], ...over });
 
+function model(id: string, label: string, state: DownloadState, received = 0, total = 0, reason = "", retryInSecs: number | null = null): EngineModel {
+  return { id, label, download: { state, receivedBytes: received, totalBytes: total, reason, retryInSecs } };
+}
+/** The five models, all in place except the ones named. */
+const models = (except: Partial<Record<string, EngineModel["download"]>> = {}): EngineModel[] =>
+  MODEL_IDS.map(([id, label]) => ({
+    id,
+    label,
+    download: except[id] ?? { state: "ready", receivedBytes: 1, totalBytes: 1, reason: "", retryInSecs: null },
+  }));
+const downloading = (received: number, total: number): EngineModel["download"] => ({
+  state: "downloading",
+  receivedBytes: received,
+  totalBytes: total,
+  reason: "",
+  retryInSecs: null,
+});
+const IN_PLACE: EngineModel[] = models();
+
 const flush = () => new Promise<void>((done) => setTimeout(done, 0));
 const percentShown = () => document.getElementById("boot-ring-percent")?.textContent;
 const statusText = () => document.getElementById("boot-splash-status")?.textContent ?? "";
+const openButton = () => document.getElementById("boot-splash-open") as HTMLButtonElement;
+const checking = () => document.getElementById("boot-splash")?.classList.contains("boot-checking");
 
-/** A gate the test moves one look at a time, with each look's answer from the engine and from the APIs. */
-function gate(looks: { ready: EngineReady; engine: EngineProgress | null; at?: number }[]) {
+interface Look {
+  ready: EngineReady;
+  engine?: EngineProgress | null;
+  models?: EngineModel[] | null;
+  at?: number;
+}
+
+/**
+ * A gate the test moves one look at a time. Each look has the APIs, the engine's step, the
+ * models and the clock as they are then; `shown` records what was on screen at each look.
+ */
+function gate(looks: Look[], extra: { easeMs?: number } = {}) {
   let at = 0;
   let wake: (() => void) | null = null;
-  let clock = 0;
+  let settled = false;
+  const current = () => looks[Math.min(at, looks.length - 1)];
   const shown: { percent: number; text: string }[] = [];
-  const hold = () => (looks[Math.min(at, looks.length - 1)].ready.ready ? Promise.resolve() : new Promise<void>((go) => (wake = go)));
-  const done = whenMemoryReady(
-    async () => looks[Math.min(at, looks.length - 1)].ready,
-    async () => {
-      const percent = Number(percentShown()?.replace("%", ""));
-      if (statusText() && statusText() !== "All good") shown.push({ percent, text: statusText() });
-      await hold();
-    },
-    async () => looks[Math.min(at, looks.length - 1)].engine,
-    () => {
-      clock = looks[Math.min(at, looks.length - 1)].at ?? clock;
-      return clock;
-    },
-  );
+  const askModels = vi.fn(async () => current().models ?? null);
+  const hold = async (ms: number) => {
+    if (extra.easeMs && ms === extra.easeMs) return;
+    if (statusText() && statusText() !== "All good" && ms === 300) {
+      shown.push({ percent: Number(percentShown()?.replace("%", "")), text: statusText() });
+    }
+    if (!current().ready.ready || (current().models ?? []).some((m) => m.download.state !== "ready")) {
+      await new Promise<void>((go) => (wake = go));
+    }
+  };
+  const done = whenMemoryReady(async () => current().ready, hold, {
+    askEngine: async () => current().engine ?? null,
+    askModels,
+    now: () => current().at ?? 0,
+    easeMs: extra.easeMs ?? 0,
+  }).then(() => {
+    settled = true;
+  });
   return {
     done,
     shown,
+    askModels,
+    isSettled: () => settled,
     next: async () => {
       at += 1;
       wake?.();
@@ -71,57 +121,177 @@ beforeEach(() => {
   document.body.innerHTML = `<div id="boot-splash"><div id="boot-ring"></div><div id="boot-ring-percent"></div><p id="boot-splash-status"></p><button id="boot-splash-open" hidden></button></div>`;
 });
 
-describe("the ring follows the real stages of starting", () => {
-  it("moves up in steps as the stages finish, never down, and is not 100 until every API has answered", async () => {
-    const looks = [
-      { ready: apis(0), engine: engine("checking") },
-      { ready: apis(0), engine: engine("preparing") },
-      { ready: apis(0), engine: engine("starting") },
-      { ready: apis(1), engine: engine("provisioning") },
-      { ready: apis(3), engine: engine("provisioning") },
-      { ready: apis(5), engine: engine("provisioning") },
-      { ready: apis(6), engine: engine("ready") },
+describe("every step is an equal share, counted from the lists", () => {
+  it("is 100 divided by the stages, the APIs and the models: 3 + 6 + 5 = 14 steps", () => {
+    expect(BOOT_STAGES.length).toBe(3);
+    expect(bootSteps(apis(0), engine("checking"), IN_PLACE).steps).toBe(14);
+    const share = 100 / 14;
+    // The engine's start, one stage at a time.
+    expect(percentReady(apis(0), engine("checking"), null)).toBe(0);
+    expect(percentReady(apis(0), engine("preparing"), null)).toBe(Math.floor(share));
+    expect(percentReady(apis(0), engine("starting"), null)).toBe(Math.floor(2 * share));
+    // Serving: the three stages are behind it; each API then adds one share.
+    for (let answered = 1; answered < PATHS.length; answered += 1) {
+      expect(percentReady(apis(answered), engine("provisioning"), models({ language: downloading(0, 1) })), `${answered} APIs`).toBe(
+        Math.floor(((3 + answered + 4) / 14) * 100),
+      );
+    }
+  });
+
+  it("takes the count from the lists: a sixth model, a seventh API, makes every share smaller", () => {
+    const six = [...IN_PLACE, model("extra", "An extra model", "queued")];
+    expect(bootSteps(apis(0), engine("checking"), six).steps).toBe(15);
+    const seven = { ...apis(0), waiting: [...PATHS, "/v1/owner/extra"], total: 7 };
+    expect(bootSteps(seven, engine("checking"), IN_PLACE).steps).toBe(15);
+    // Until the engine says, the models are counted as the settings list them.
+    expect(bootSteps(apis(0), engine("checking"), null).steps).toBe(14);
+  });
+
+  it("moves up by one share as each step really finishes, never down, and is 100 only when all are", () => {
+    const states: { ready: EngineReady; engine: EngineProgress | null; models: EngineModel[] | null }[] = [
+      { ready: apis(0), engine: engine("checking"), models: null },
+      { ready: apis(0), engine: engine("preparing"), models: null },
+      { ready: apis(0), engine: engine("starting"), models: null },
+      ...Array.from({ length: PATHS.length }, (_, i) => ({
+        ready: apis(i + 1),
+        engine: engine("provisioning") as EngineProgress | null,
+        models: models({ language: model("language", "x", "queued").download }) as EngineModel[] | null,
+      })),
+      { ready: apis(PATHS.length), engine: engine("ready"), models: models({ language: downloading(500, 1000) }) },
+      { ready: apis(PATHS.length), engine: engine("ready"), models: models() },
+    ];
+    const seen = states.map((s) => percentReady(s.ready, s.engine, s.models));
+    for (let i = 1; i < seen.length; i += 1) expect(seen[i], `step ${i}`).toBeGreaterThan(seen[i - 1]);
+    expect(seen[seen.length - 1]).toBe(100);
+    expect(Math.max(...seen.slice(0, -1))).toBeLessThan(100);
+  });
+});
+
+describe("a model mid-download", () => {
+  it("moves its share with the bytes really received, and the words name it and its size", () => {
+    const at = (received: number) => models({ language: downloading(received, 1_200_000_000) });
+    const none = percentReady(apis(6), engine("ready"), at(0));
+    const half = percentReady(apis(6), engine("ready"), at(600_000_000));
+    const most = percentReady(apis(6), engine("ready"), at(1_100_000_000));
+    // 3 stages + 6 APIs + 4 models in place = 13 of 14 steps, and the language model's share by its bytes.
+    expect(none).toBe(Math.floor((13 / 14) * 100));
+    expect(half).toBe(Math.floor(((13 + 0.5) / 14) * 100));
+    expect(none).toBeLessThan(half);
+    expect(half).toBeLessThan(most);
+    expect(most).toBeLessThan(100);
+    expect(loadingText(apis(6), engine("ready"), 0, at(600_000_000), false)).toBe(
+      "Downloading the local language model, 600 MB of 1.2 GB",
+    );
+    expect(currentStep(apis(6), engine("ready"), at(600_000_000))).toBe("models");
+    expect(allDone(apis(6), at(600_000_000))).toBe(false);
+    expect(formatBytes(1_221_627_492)).toBe("1.2 GB");
+  });
+
+  it("holds the app on the start screen until the model is in place, then settles", async () => {
+    const looks: Look[] = [
+      { ready: apis(6), models: models({ language: downloading(0, 1_200_000_000) }) },
+      { ready: apis(6), models: models({ language: downloading(300_000_000, 1_200_000_000) }) },
+      { ready: apis(6), models: models({ language: downloading(900_000_000, 1_200_000_000) }) },
+      { ready: apis(6), models: models() },
     ];
     const g = gate(looks);
     await flush();
-    for (let i = 1; i < looks.length; i += 1) await g.next();
+    expect(statusText()).toBe("Downloading the local language model, 0 B of 1.2 GB");
+    expect(g.isSettled(), "the model is not here").toBe(false);
+    await g.next();
+    expect(statusText()).toBe("Downloading the local language model, 300 MB of 1.2 GB");
+    await g.next();
+    expect(statusText()).toBe("Downloading the local language model, 900 MB of 1.2 GB");
+    expect(g.isSettled()).toBe(false);
+    await g.next();
     await g.done;
+    expect(g.isSettled(), "in place: the app opens").toBe(true);
     const seen = g.shown.map((s) => s.percent);
-    expect(seen.length).toBeGreaterThanOrEqual(5);
-    for (let i = 1; i < seen.length; i += 1) expect(seen[i], `look ${i}`).toBeGreaterThanOrEqual(seen[i - 1]);
-    expect(new Set(seen).size, "many distinct steps, not one jump").toBeGreaterThanOrEqual(5);
-    // Every look before the last API answered shows less than 100 (the wave at the end is not a look).
+    expect(seen).toEqual([...seen].sort((a, b) => a - b));
     expect(Math.max(...seen)).toBeLessThan(100);
   });
+});
 
-  it("names the stage it is in, in the engine's own words, on every look", async () => {
-    const g = gate([
-      { ready: apis(0), engine: engine("checking") },
-      { ready: apis(0), engine: engine("replacing") },
-      { ready: apis(0), engine: engine("preparing", { output: ["model: 40%", "model: 55% of incord-rag-v2.tar.gz"] }) },
-      { ready: apis(0), engine: engine("starting") },
-      { ready: apis(2), engine: engine("provisioning") },
-      { ready: apis(6), engine: engine("ready") },
-    ]);
-    await flush();
-    for (let i = 0; i < 5; i += 1) await g.next();
-    await g.done;
-    const texts = g.shown.map((s) => s.text);
-    expect(texts[0]).toBe("Checking the memory engine");
-    expect(texts[1]).toMatch(/^Another memory engine is running/);
-    expect(texts[2]).toMatch(/^Setting up the memory engine on this computer\. The first start also downloads its search model/);
-    expect(texts[2]).toContain("model: 55% of incord-rag-v2.tar.gz");
-    expect(texts[3]).toBe("Starting the memory engine and opening its stores");
-    expect(texts[4]).toBe("Checking profile, 2 of 6 ready");
+describe("a model that fails, or has no network", () => {
+  const failed = (reason: string, retryInSecs: number | null = 30) =>
+    models({ language: { state: "failed", receivedBytes: 0, totalBytes: 0, reason, retryInSecs } });
+
+  it("is not counted as ready, and the words say why", () => {
+    const withFailure = failed("There is no network.");
+    expect(allDone(apis(6), withFailure)).toBe(false);
+    expect(percentReady(apis(6), engine("ready"), withFailure)).toBe(Math.floor((13 / 14) * 100));
+    expect(loadingText(apis(6), engine("ready"), 0, withFailure, false)).toBe(
+      "The local language model is not here yet: There is no network, trying again in 30 s.",
+    );
   });
 
-  it("sits at the stage the engine is really in, however long it takes, and says how long", async () => {
+  it("does not trap: past the limit it offers to open anyway, and the button opens the app", async () => {
+    const limit = timeouts.ready_overdue_secs * 1000;
+    const looks: Look[] = [
+      { ready: apis(6), models: failed("no network"), at: 0 },
+      { ready: apis(6), models: failed("no network"), at: limit - 1_000 },
+      { ready: apis(6), models: failed("no network"), at: limit + 1_000 },
+    ];
+    const g = gate(looks);
+    await flush();
+    expect(openButton().hidden, "not yet overdue").toBe(true);
+    await g.next();
+    expect(openButton().hidden, "just before the limit").toBe(true);
+    await g.next();
+    expect(openButton().hidden, "past the limit").toBe(false);
+    expect(statusText()).toContain("Open anyway to start now; it keeps trying in the background.");
+    expect(g.isSettled(), "only the owner's press opens it").toBe(false);
+    openButton().click();
+    await g.done;
+    expect(g.isSettled()).toBe(true);
+  });
+
+  it("also says which model it is when it has no room or is blocked", () => {
+    const noRoom = models({ speech: { state: "low_disk", receivedBytes: 0, totalBytes: 0, reason: "Not enough free space.", retryInSecs: null } });
+    expect(loadingText(apis(6), engine("ready"), 0, noRoom, false)).toBe("The speech model is not here yet: Not enough free space.");
+  });
+});
+
+describe("every model in place, or none to ask about", () => {
+  it("is not waited on: an engine already up goes straight to the logo", async () => {
+    const g = gate([{ ready: apis(6), models: models() }]);
+    await g.done;
+    expect(g.isSettled()).toBe(true);
+    expect(checking(), "no check was shown").toBe(false);
+    expect(percentShown()).toBe("");
+    expect(allDone(apis(6), models())).toBe(true);
+  });
+
+  it("is not waited on either when the list can't be read: the app is not held shut behind it", async () => {
+    const g = gate([{ ready: apis(6), models: null }]);
+    await g.done;
+    expect(g.isSettled()).toBe(true);
+    expect(checking()).toBe(false);
+  });
+
+  it("asks for the models only once the engine serves", async () => {
+    const g = gate([
+      { ready: apis(0), engine: engine("starting"), models: null },
+      { ready: apis(1), engine: engine("provisioning"), models: null },
+      { ready: apis(6), models: models() },
+    ]);
+    await flush();
+    expect(g.askModels, "the health check has not answered").not.toHaveBeenCalled();
+    await g.next();
+    expect(g.askModels).toHaveBeenCalled();
+    await g.next();
+    await g.done;
+  });
+});
+
+describe("the stages before the APIs", () => {
+  it("names the stage, holds the ring on a slow one and says the seconds really spent", async () => {
     const starting = engine("starting");
     const g = gate([
       { ready: apis(0), engine: starting, at: 1_000 },
       { ready: apis(0), engine: starting, at: 6_000 },
       { ready: apis(0), engine: starting, at: 14_000 },
-      { ready: apis(6), engine: engine("ready"), at: 15_000 },
+      { ready: apis(6), models: models(), at: 15_000 },
     ]);
     await flush();
     await g.next();
@@ -130,94 +300,60 @@ describe("the ring follows the real stages of starting", () => {
     await g.done;
     const waiting = g.shown.slice(0, 3);
     expect(new Set(waiting.map((s) => s.percent)).size, "a slow stage holds the ring still").toBe(1);
-    expect(waiting[0].percent, "the engine file and its set-up are behind it, nothing more").toBe(40);
-    expect(waiting[0].text).toBe("Starting the memory engine and opening its stores");
-    expect(waiting[1].text).toBe("Starting the memory engine and opening its stores (5 s)");
-    expect(waiting[2].text).toBe("Starting the memory engine and opening its stores (13 s)");
+    expect(waiting[0].percent, "the engine file and its set-up are behind it").toBe(Math.floor((2 / 14) * 100));
+    expect(waiting.map((s) => s.text)).toEqual([
+      "Starting the memory engine and opening its stores",
+      "Starting the memory engine and opening its stores (5 s)",
+      "Starting the memory engine and opening its stores (13 s)",
+    ]);
   });
 
-  it("never goes back when the engine's step goes back (a repair pass starts again)", async () => {
+  it("says plainly what failed when the engine could not start, and what a fresh install does", () => {
+    expect(loadingText(apis(0), engine("error", { message: "The memory engine could not be prepared: no disk space" }))).toBe(
+      "The memory engine could not be prepared: no disk space",
+    );
+    expect(loadingText(apis(0), engine("preparing", { output: ["model: 55%"] }))).toMatch(
+      /^Setting up the memory engine on this computer\. The first start also downloads its search model.*model: 55%$/,
+    );
+  });
+
+  it("never goes back when the engine's step goes back", async () => {
     const g = gate([
       { ready: apis(0), engine: engine("starting") },
       { ready: apis(0), engine: engine("checking") },
       { ready: apis(0), engine: engine("idle") },
-      { ready: apis(6), engine: engine("ready") },
+      { ready: apis(6), models: models() },
     ]);
     await flush();
     await g.next();
     await g.next();
     await g.next();
     await g.done;
-    const seen = g.shown.map((s) => s.percent);
-    expect(seen).toEqual([40, 40, 40]);
-  });
-
-  it("says plainly what failed when the engine could not start", async () => {
-    const g = gate([
-      { ready: apis(0), engine: engine("error", { message: "The memory engine could not be prepared: no disk space" }) },
-      { ready: apis(6), engine: engine("ready") },
-    ]);
-    await flush();
-    expect(statusText()).toBe("The memory engine could not be prepared: no disk space");
-    await g.next();
-    await g.done;
-  });
-
-  it("follows the APIs alone when the engine's own step can't be read", async () => {
-    const g = gate([
-      { ready: apis(0), engine: null },
-      { ready: apis(1), engine: null },
-      { ready: apis(6), engine: null },
-    ]);
-    await flush();
-    expect(percentShown(), "nothing known has happened yet").toBe("0%");
-    await g.next();
-    expect(Number(percentShown()?.replace("%", ""))).toBeGreaterThan(50);
-    await g.next();
-    await g.done;
+    expect(g.shown.map((s) => s.percent)).toEqual([14, 14, 14]);
   });
 });
 
-describe("what the percent is", () => {
-  it("is never 100 while any API is still waiting, whatever stage the engine reports", () => {
-    const stages: (EngineProgress | null)[] = [null, ...(["idle", "checking", "external", "replacing", "preparing", "starting", "provisioning", "ready", "error"] as const).map((s) => engine(s))];
-    for (const e of stages) {
-      for (let answered = 0; answered < PATHS.length; answered += 1) {
-        expect(percentReady(apis(answered), e), `${e?.stage} ${answered}`).toBeLessThan(100);
-      }
-    }
-    expect(percentReady(apis(PATHS.length), engine("ready"))).toBe(100);
-  });
-
-  it("adds a stage's share only when it has finished, and the stages' shares make the whole ring", () => {
-    expect(BOOT_STAGES.reduce((sum, s) => sum + s.weight, 0)).toBe(100);
-    expect(percentReady(apis(0), engine("checking"))).toBe(0);
-    expect(percentReady(apis(0), engine("preparing"))).toBe(10);
-    expect(percentReady(apis(0), engine("starting"))).toBe(40);
-    // Health answered: the engine, its set-up and its start are behind us, 60 of 100, and one API of six.
-    expect(percentReady(apis(1), engine("provisioning"))).toBe(66);
-    expect(percentReady(apis(5), engine("provisioning"))).toBe(93);
-  });
-
-  it("a fresh install says so: the set-up stage is named, and what is left is the engine starting", () => {
-    expect(currentStage(apis(0), engine("preparing"))).toBe("prepare");
-    expect(loadingText(apis(0), engine("preparing"))).toContain("first start also downloads its search model");
-    expect(currentStage(apis(0), engine("starting"))).toBe("start");
-    expect(currentStage(apis(2), null)).toBe("apis");
-  });
-
-  it("keeps the old way out: overdue still names what is not answering", () => {
-    expect(loadingText(apis(2, { overdue: true }), engine("starting"))).toBe(
-      "Memory isn't answering: profile, rules, catalog, pending. Still trying.",
+describe("the number eases up between two real values, never past one", () => {
+  it("rises a point at a time to the real percent, and no further", async () => {
+    const points: number[] = [];
+    const atLook: number[] = [];
+    let at = 0;
+    const looks = [apis(2), apis(2), apis(6)];
+    await whenMemoryReady(
+      async () => looks[Math.min(at++, looks.length - 1)],
+      async (ms) => {
+        const percent = Number(percentShown()?.replace("%", ""));
+        if (ms === 7) points.push(percent);
+        // The number at the end of each look: the real percent, not one point past it.
+        if (ms === 300) atLook.push(percent);
+      },
+      { askEngine: async () => engine("provisioning"), askModels: async () => models(), easeMs: 7, now: () => 0 },
     );
-  });
-});
-
-describe("an engine already up", () => {
-  it("skips the check and shows the logo at once", async () => {
-    const quiet = vi.fn(async () => undefined);
-    await whenMemoryReady(async () => apis(PATHS.length), quiet, async () => engine("ready"));
-    expect(document.getElementById("boot-splash")?.classList.contains("boot-checking")).toBe(false);
-    expect(percentShown()).toBe("");
+    const real = percentReady(apis(2), engine("provisioning"), models());
+    const climb = points.filter((p) => p <= real).slice(0, real);
+    expect(climb[0]).toBe(1);
+    for (let i = 1; i < climb.length; i += 1) expect(climb[i] - climb[i - 1], `point ${i}`).toBe(1);
+    expect(Math.max(...points.slice(0, real - 1))).toBeLessThan(real);
+    expect(atLook.slice(0, 2), "it stops at the real value").toEqual([real, real]);
   });
 });
