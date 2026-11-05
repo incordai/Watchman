@@ -83,3 +83,20 @@ fn the_engines_key_goes_only_on_stdin_and_only_when_there_is_one() {
     assert_eq!(keyed["ocr_key"], "k-1");
     assert_eq!(keyed["inbrowse_path"], "r.exe");
 }
+
+/// Inbrowse is on by default: switched on right after the install, and once for one found
+/// off with no mark that Watchman ever switched it on (the engine's lean start used to
+/// switch it off), never for one already on, and never again after the mark, so an owner
+/// who turns it off keeps it off.
+/// FAILS if a fresh install is left off, an owner's off is overridden after the mark, or an
+/// unmarked off install is left off for ever.
+#[test]
+fn inbrowse_is_switched_on_once_and_the_owners_off_is_kept_after() {
+    assert!(should_enable(Installed::No, false));
+    assert!(should_enable(Installed::Off, false), "off with no mark: the lean start did it");
+    assert!(!should_enable(Installed::Off, true), "off after the mark: the owner's choice");
+    assert!(!should_enable(Installed::On, false));
+    assert!(!should_enable(Installed::On, true));
+    assert!(already_enabled("Plugin inbrowse@inbrowse is already enabled"));
+    assert!(!already_enabled("Plugin not found"));
+}

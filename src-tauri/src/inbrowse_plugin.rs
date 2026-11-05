@@ -133,7 +133,10 @@ pub(crate) fn ensure(app: &AppHandle, list: &Value) -> Result<&'static str, Stri
     let reader = crate::web_reader::reader_path(app).ok_or("this build carries no web reader")?;
     let origin = crate::runtime::engine::default_origin();
     let key = crate::runtime::engine::engine_key();
-    let did = match installed(list) {
+    let state = installed(list);
+    let marker = app.path().app_data_dir().ok().map(|dir| dir.join(ENABLED_MARKER));
+    let marked = marker.as_ref().is_some_and(|m| m.is_file());
+    let did = match state {
         Installed::No => {
             match claude(&install_args(&marketplace, &reader, &origin), None) {
                 Ok(_) => {}
@@ -158,7 +161,46 @@ pub(crate) fn ensure(app: &AppHandle, list: &Value) -> Result<&'static str, Stri
     let values = serde_json::to_vec(&option_values(&reader, &origin, key)).map_err(|e| e.to_string())?;
     claude(&["plugin".into(), "configure".into(), ID.into(), "--values-stdin".into()], Some(&values))
         .map_err(|failure| if too_old(&failure) { NEEDS_NEWER_CLAUDE.to_string() } else { failure })?;
+    // On by default (the owner, 2026-11-03). Switched on once per machine, for a fresh
+    // install and for one that is off with no mark that Watchman ever switched it on (the
+    // engine's lean start used to switch it off right after the install); after that the
+    // owner's own switch is respected.
+    if should_enable(state, marked) {
+        let enabled = claude(&["plugin".into(), "enable".into(), ID.into()], None);
+        if let Err(failure) = enabled {
+            if !already_enabled(&failure) {
+                return Err(failure);
+            }
+        }
+    }
+    if !marked {
+        if let Some(marker) = &marker {
+            if let Some(dir) = marker.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            let _ = std::fs::write(marker, b"Watchman has set Inbrowse up and switched it on once\n");
+        }
+    }
     Ok(did)
+}
+
+/// The file in Watchman's data folder that says it has switched Inbrowse on once.
+const ENABLED_MARKER: &str = "inbrowse-plugin-enabled";
+
+/// Whether to switch the plugin on now: right after installing it, and once for one that
+/// is off while Watchman has never marked it on. Never for one that is on, and never again
+/// after the mark: an owner who turns it off keeps it off.
+pub(crate) fn should_enable(state: Installed, marked: bool) -> bool {
+    match state {
+        Installed::No => true,
+        Installed::Off => !marked,
+        Installed::On => false,
+    }
+}
+
+/// Whether a failed `plugin enable` only says the plugin is already on.
+pub(crate) fn already_enabled(failure: &str) -> bool {
+    failure.to_ascii_lowercase().contains("already")
 }
 
 #[cfg(test)]
