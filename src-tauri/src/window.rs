@@ -9,7 +9,14 @@ use serde::{Deserialize, Serialize};
 use tauri::window::Color;
 #[cfg(target_os = "windows")]
 use tauri::window::{Effect, EffectsBuilder};
-use tauri::{AppHandle, Emitter, EventTarget, Manager, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, EventTarget, Manager, WebviewWindow, WebviewWindowBuilder, Window};
+
+/// A window by label, whether or not it holds Watchman Browser tabs. Use this,
+/// not `get_webview_window`, for a workspace window: one with a browser tab has
+/// child webviews and `get_webview_window` no longer finds it ([`hide_window`]).
+pub fn app_window(app: &AppHandle, label: &str) -> Option<Window> {
+    app.get_window(label)
+}
 
 static WINDOW_COUNTER: AtomicU32 = AtomicU32::new(1);
 
@@ -125,7 +132,7 @@ pub fn open_session_window(app: &AppHandle, reveal: bool) -> Result<WebviewWindo
 
     // window-state has just put it back where a window of this label was;
     // that screen may be gone.
-    keep_workspace_on_screen(&window);
+    keep_workspace_on_screen(&window.as_ref().window());
     if reveal {
         let _ = window.set_focus();
     }
@@ -135,7 +142,7 @@ pub fn open_session_window(app: &AppHandle, reveal: bool) -> Result<WebviewWindo
 /// Moves a workspace window restored off every screen, or bigger than the one
 /// it is on, back onto a screen there now (`screen_fit::keep_on_screen`), never
 /// smaller than the main window's minimum size in tauri.conf.json.
-pub(crate) fn keep_workspace_on_screen(window: &WebviewWindow) {
+pub(crate) fn keep_workspace_on_screen(window: &Window) {
     let min = window
         .app_handle()
         .config()
@@ -175,7 +182,7 @@ impl Rgb {
 /// (`appearance.ts` syncWindowTheme), so Acrylic and the macOS backdrop match
 /// it; Linux has no system tint, only transparency.
 #[tauri::command]
-pub fn set_window_glass_enabled(window: WebviewWindow, enabled: bool, background: Rgb) {
+pub fn set_window_glass_enabled(window: Window, enabled: bool, background: Rgb) {
     #[cfg(target_os = "macos")]
     {
         if enabled {
@@ -212,15 +219,22 @@ pub fn set_window_glass_enabled(window: WebviewWindow, enabled: bool, background
 }
 
 /// Close with a running chat hides the webview so the harness child keeps going.
+///
+/// Every command about the CALLER'S WINDOW takes a `Window`, never a
+/// `WebviewWindow`: a window holding a Watchman Browser tab has child webviews
+/// (`browser/tabs.rs`), and tauri then answers a `WebviewWindow` argument with
+/// "current webview is not a WebviewWindow" and leaves it out of
+/// `get_webview_window` / `webview_windows` (localtest89: minimize to the bar
+/// and restore broke as soon as a browser tab was open). See [`app_window`].
 #[tauri::command]
-pub fn hide_window(window: WebviewWindow) -> Result<(), String> {
+pub fn hide_window(window: Window) -> Result<(), String> {
     window.hide().map_err(|err| err.to_string())
 }
 
 /// Finish an idle close. `destroy` skips CloseRequested so the JS handler
 /// does not loop; `close` would fire it again.
 #[tauri::command]
-pub fn destroy_window(window: WebviewWindow) -> Result<(), String> {
+pub fn destroy_window(window: Window) -> Result<(), String> {
     window.destroy().map_err(|err| err.to_string())
 }
 
@@ -234,10 +248,11 @@ pub fn is_workspace_window(label: &str) -> bool {
         || label.starts_with(QUICK_SESSION_PREFIX)
 }
 
-/// Every workspace window, sorted by label.
-pub fn workspace_windows(app: &AppHandle) -> Vec<WebviewWindow> {
-    let mut windows: Vec<WebviewWindow> = app
-        .webview_windows()
+/// Every workspace window, sorted by label — those holding a browser tab
+/// included, which `webview_windows()` leaves out ([`app_window`]).
+pub fn workspace_windows(app: &AppHandle) -> Vec<Window> {
+    let mut windows: Vec<Window> = app
+        .windows()
         .into_values()
         .filter(|window| is_workspace_window(window.label()))
         .collect();
@@ -413,7 +428,7 @@ pub fn request_quit(app: &AppHandle) {
 
 /// One window's live turn count, counted before anything is killed.
 #[tauri::command]
-pub fn quit_poll_reply(app: AppHandle, window: WebviewWindow, id: u32, in_flight: u32) {
+pub fn quit_poll_reply(app: AppHandle, window: Window, id: u32, in_flight: u32) {
     let next = record_reply(&mut QUIT_RUN.lock().unwrap(), id, window.label(), in_flight);
     if next == Next::Confirm {
         start_confirm(&app, id);
@@ -431,7 +446,7 @@ fn resurface_prompt(app: &AppHandle) {
         }
         run.prompt.clone()
     };
-    let Some(window) = label.and_then(|label| app.get_webview_window(&label)) else {
+    let Some(window) = label.and_then(|label| app_window(app, &label)) else {
         return;
     };
     let _ = window.unminimize();
@@ -441,7 +456,7 @@ fn resurface_prompt(app: &AppHandle) {
 
 /// The answer to the one dialog the whole app gets to show.
 #[tauri::command]
-pub fn quit_decision(app: AppHandle, window: WebviewWindow, id: u32, confirmed: bool) {
+pub fn quit_decision(app: AppHandle, window: Window, id: u32, confirmed: bool) {
     {
         let guard = QUIT_RUN.lock().unwrap();
         let Some(run) = guard.as_ref() else { return };
@@ -463,7 +478,7 @@ pub fn quit_decision(app: AppHandle, window: WebviewWindow, id: u32, confirmed: 
 /// One window has persisted. The last one out turns the lights off, so a slow
 /// window cannot lose its workspace to a faster window's exit.
 #[tauri::command]
-pub fn quit_ready(app: AppHandle, window: WebviewWindow, id: u32, persisted: bool) {
+pub fn quit_ready(app: AppHandle, window: Window, id: u32, persisted: bool) {
     // A window that could not save its workspace keeps the app open, the way a
     // failed persist did before the handshake existed. The windows that did
     // save are staying too, so take them back out of quitting.
@@ -562,7 +577,8 @@ fn start_commit(app: &AppHandle, id: u32) {
 /// listeners are live. A window still booting would swallow the dialog, and
 /// confirming has nothing to time out on.
 fn prompt_window(app: &AppHandle, replied: &HashSet<String>) -> Option<String> {
-    let windows = app.webview_windows();
+    // `windows()`: a window holding a browser tab is missing from `webview_windows()`.
+    let windows = app.windows();
     let labels = workspace_labels(app);
     let answered: Vec<String> = labels
         .iter()

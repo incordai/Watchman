@@ -108,7 +108,9 @@ fn fit_bounds(
 #[tauri::command]
 pub async fn minibar_show(
     app: AppHandle,
-    window: WebviewWindow,
+    // A `Window`: one holding a browser tab is not a `WebviewWindow`, and this
+    // command failed for it (`window::app_window`).
+    window: tauri::Window,
     x: Option<i32>,
     y: Option<i32>,
 ) -> Result<(), String> {
@@ -176,7 +178,7 @@ pub async fn minibar_restore(app: AppHandle) -> Result<(), String> {
         labels.push(crate::window::MAIN_LABEL.to_string());
     }
     for label in &labels {
-        if let Some(window) = app.get_webview_window(label) {
+        if let Some(window) = crate::window::app_window(&app, label) {
             let _ = window.show();
             let _ = window.unminimize();
             let _ = window.set_focus();
