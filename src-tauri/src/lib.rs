@@ -611,6 +611,7 @@ pub fn run() {
             social_calls::connector_social_search,
             mcp_sources::mcp_source_tools,
             mcp_sources::mcp_source_news,
+            mcp_sources::mcp_source_latest,
             mcp_sources::mcp_source_categories,
             social_login::social_login_status,
             social_login::social_login_close,
