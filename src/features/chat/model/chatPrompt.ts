@@ -231,6 +231,14 @@ export type LocalContext = {
   now?: Date;
   /** Headlines about the owner's interests (plugins/model/mcpSources.ts), best first. */
   news?: readonly string[];
+  /**
+   * `news` holds what the news source was just asked for because this message
+   * asks for news (`chatNews.ts`): it is shared, with each link, and is the
+   * last thing given up when the prompt must be cut to fit.
+   */
+  newsAsked?: boolean;
+  /** The message asked for news and the source gave none: why, so the reply says so instead of "no access". */
+  newsFailure?: string;
 };
 
 const sameMessage = (a: string, b: string) => {
@@ -265,11 +273,12 @@ function ordinal(n: number): string {
  * the shortest when none does. Its identity and date are always in it.
  */
 function localSystemTurn(context: LocalContext, wished: boolean, budget = Infinity): PlainTurn {
-  for (const trim of SYSTEM_TRIMS) {
+  const trims = context.newsAsked ? ASKED_NEWS_TRIMS : SYSTEM_TRIMS;
+  for (const trim of trims) {
     const turn = systemTurn(context, wished, trim);
     if (estimatedTokens([turn]) <= budget) return turn;
   }
-  return systemTurn(context, wished, SHORTEST_TRIM);
+  return systemTurn(context, wished, trims[trims.length - 1]!);
 }
 
 /** What Incord Mini's system turn holds besides its identity and the date. */
@@ -297,7 +306,13 @@ function systemTurn(context: LocalContext, wished: boolean, trim: SystemTrim): P
     const birthday = wished ? "" : birthdayLine(name, context.owner?.dob ?? "", now);
     if (birthday) lines.push(birthday);
   }
-  const news = newsLines(name, context.news ?? [], trim);
+  if (context.newsFailure?.trim()) {
+    lines.push(
+      `The user asked for news, and TrendKia, their news source, could not give any right now (${context.newsFailure.trim()}). ` +
+        "Say so plainly, with the reason. Do not say you have no access to news, and do not make up stories.",
+    );
+  }
+  const news = newsLines(name, context.news ?? [], trim, context.newsAsked === true);
   if (news) lines.push("", news);
   const notes = memoryNotes(context.memory ?? [], trim.memory);
   if (notes) lines.push("", notes);
@@ -338,18 +353,23 @@ export const LOCAL_NEWS_LINES = 3;
 export const NEWS_HEADING = (who: string) =>
   `Latest news for ${who}'s interests (share it when they ask for news; otherwise mention one only if it fits the chat):`;
 
+/** What heads news fetched for a message that asked for it (`LocalContext.newsAsked`). */
+export const NEWS_ASKED_HEADING =
+  "The user asked for news. TrendKia, their news source, just gave these articles: tell them in your own words, with each article's link, and say they are from TrendKia:";
+
 /**
  * The news block: `trim.news` items, each with its brief or, without
  * `trim.newsBriefs`, its first line alone, the headline
  * (`mcpSources.ts` interestHeadlines puts the brief's parts on the lines after it).
  */
-function newsLines(name: string, news: readonly string[], trim: SystemTrim): string {
+function newsLines(name: string, news: readonly string[], trim: SystemTrim, asked = false): string {
   const lines = news
     .map((line) => line.trim())
     .filter(Boolean)
     .slice(0, Math.min(trim.news, LOCAL_NEWS_LINES))
     .map((line) => `- ${trim.newsBriefs ? line : line.split("\n", 1)[0]!.trim()}`);
   if (!lines.length) return "";
+  if (asked) return `${NEWS_ASKED_HEADING}\n${lines.join("\n")}`;
   // "Mention one only if it fits" alone: asked "any news for me?", the model shared none.
   return `${NEWS_HEADING(name || "the user")}\n${lines.join("\n")}`;
 }
@@ -393,7 +413,24 @@ const SYSTEM_TRIMS: readonly SystemTrim[] = (() => {
   next({ profile: false });
   return trims;
 })();
-const SHORTEST_TRIM = SYSTEM_TRIMS[SYSTEM_TRIMS.length - 1]!;
+
+/**
+ * The same, when the news was asked for just now (`LocalContext.newsAsked`):
+ * the news is what the message wants, so memory and the profile's summary go
+ * first, then the briefs, then news items from the last back, the name last.
+ */
+const ASKED_NEWS_TRIMS: readonly SystemTrim[] = (() => {
+  let trim: SystemTrim = { news: LOCAL_NEWS_LINES, newsBriefs: true, memory: LOCAL_MEMORY_LINES, about: true, profile: true };
+  const trims = [trim];
+  const next = (change: Partial<SystemTrim>) => trims.push((trim = { ...trim, ...change }));
+  for (let n = LOCAL_MEMORY_LINES - 1; n >= 0; n--) next({ memory: n });
+  next({ about: false });
+  next({ newsBriefs: false });
+  for (let n = LOCAL_NEWS_LINES - 1; n >= 1; n--) next({ news: n });
+  next({ profile: false });
+  next({ news: 0 });
+  return trims;
+})();
 
 export function buildChatPrompt(opts: {
   history: ChatMessage[];
@@ -414,6 +451,8 @@ export function buildChatPrompt(opts: {
   agentTools?: boolean;
   /** This reply has a news source's tools (`chatTools.ts` chatNewsTools): with `agentTools`, the prompt says to ask it first for news. */
   newsSource?: boolean;
+  /** What the news source gave for this message, or why it gave none (`chatNews.ts` newsPromptBlock). */
+  newsBlock?: string;
   /** How much of the conversation to send back; HISTORY_CHARS unless the model's prompt is small. */
   historyChars?: number;
 }): string {
@@ -449,6 +488,7 @@ export function buildChatPrompt(opts: {
         opts.findings.trim(),
     );
   }
+  if (opts.newsBlock?.trim()) parts.push(opts.newsBlock.trim());
   parts.push(`User: ${opts.message.trim()}\n\nReply as the Assistant.`);
   return parts.join("\n\n");
 }
