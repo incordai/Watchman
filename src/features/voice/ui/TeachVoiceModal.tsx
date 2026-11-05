@@ -25,6 +25,7 @@ import {
   skipTake,
   startTeach,
   teachFinished,
+  tooLong,
   type Take,
   type TeachState,
 } from "../model/voiceTeach";
@@ -190,6 +191,8 @@ function TeachCommand({
           const kept = !outcome.save || addPersonalPhrase(command, outcome.save);
           apply(kept ? outcome.state : keepFailed(outcome.state, outcome.save!));
         },
+        // A take of more speaking than a command is dropped unheard: say so at once.
+        onTooLong: () => apply(tooLong(stateRef.current)),
       },
       () => languageCode(dictationLanguage()),
     );

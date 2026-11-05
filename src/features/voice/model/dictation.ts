@@ -123,6 +123,8 @@ export interface DictationEvents {
    * (`logCommandMiss`), the popup being the one looking at it.
    */
   onHeard?: (text: string, ms: number) => void;
+  /** Command mode only: a phrase of more speaking than `COMMAND_PHRASE_MS` was dropped unheard; its speaking time in ms. */
+  onTooLong?: (speechMs: number) => void;
 }
 
 /**
@@ -282,6 +284,7 @@ export class Dictation {
     if (phrase.speechMs > COMMAND_PHRASE_MS) {
       // Not a word of it is heard, so only its lengths are written: they show a command said too slowly.
       logCommandDropped(ms, phrase.speechMs);
+      this.events.onTooLong?.(phrase.speechMs);
       return;
     }
     const era = this.era;
