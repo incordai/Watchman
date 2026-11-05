@@ -87,4 +87,24 @@ describe("openInBrowserTab", () => {
     expect(app).toContain("noteOpenedBrowserTab(request, file.id)");
     expect(app).toContain("openBrowserTab(payload.url, payload.request)");
   });
+
+  // "I click the icon and nothing happens": the log says whether the click got
+  // to the handler (icon_clicked) and what it did (tab_new) or why it failed.
+  it("logs the title-bar icon's click, the tab it made and a failure", () => {
+    const app = readFileSync(new URL("../../../app/App.tsx", import.meta.url), "utf8");
+    expect(app).toContain('appLog("browser.icon_clicked")');
+    expect(app).toContain('appLog("browser.tab_new"');
+    expect(app).toContain('appLog("browser.tab_failed"');
+    // Pressed again while a tab is still waiting for an address: that tab, not another.
+    expect(app).toContain("if (!url && shown?.browser && !shown.browser.url)");
+    expect(app).toContain("focusBrowserAddress(shown.id)");
+  });
+
+  // The window takes the first click when Watchman is not the active app (macOS
+  // swallows it unless the webview accepts it; Windows has no such step).
+  it("lets the first click on an inactive window through", () => {
+    const config = JSON.parse(readFileSync(new URL("../../../../src-tauri/tauri.conf.json", import.meta.url), "utf8"));
+    const main = config.app.windows.find((window: { label: string }) => window.label === "main");
+    expect(main.acceptFirstMouse).toBe(true);
+  });
 });

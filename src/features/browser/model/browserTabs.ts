@@ -16,6 +16,13 @@ export type OpenBrowserTab = { url: string; request: string | null };
 /** `browser.rs` OPEN_TAB_KNOWN_WAIT, which `control_cli.rs` counts against the reply's timeout. */
 export const OPEN_TAB_KNOWN_MS = 3000;
 
+/** Asks a tab that is still waiting for an address to put the cursor in its Address box. */
+export const FOCUS_BROWSER_ADDRESS_EVENT = "watchman:browser-focus-address";
+export function focusBrowserAddress(id: string): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent<string>(FOCUS_BROWSER_ADDRESS_EVENT, { detail: id }));
+}
+
 export type DeviceView = "desktop" | "phone" | "ipad" | "ipad-landscape";
 export const DEVICE_VIEWS: readonly DeviceView[] = ["desktop", "phone", "ipad", "ipad-landscape"];
 

@@ -17,6 +17,7 @@ import type { TerminalMetaPatch } from "../../terminal/model/terminalTab";
 import {
   BROWSER_PICKER_EVENT,
   BROWSER_TAB_EVENT,
+  FOCUS_BROWSER_ADDRESS_EVENT,
   pickerAction,
   type PickerState,
   browserCapability,
@@ -116,6 +117,35 @@ export function BrowserTabView({
   useEffect(() => {
     if (opened && visible && insets === null) appLog("browser.page_hidden", `${id}: something the app draws covers the page's box`);
   }, [id, opened, visible, insets]);
+
+  // A tab made with no address (the title-bar icon) is waiting for one: the
+  // Address box takes the cursor, with what is in it selected, so the owner
+  // can type at once and sees where. Deferred a frame so the pane that
+  // activation focuses does not take it back.
+  useEffect(() => {
+    if (!visible || url || opened) return;
+    const takeCursor = () =>
+      requestAnimationFrame(() => {
+        const box = address.current;
+        if (!box) return;
+        box.focus();
+        box.select();
+        appLog("browser.address_focused", id);
+      });
+    let frame = takeCursor();
+    // The title-bar icon again while this tab is still waiting: back to its box
+    // (`App.tsx` openBrowserTab), not a second empty tab.
+    const again = (event: Event) => {
+      if ((event as CustomEvent<string>).detail !== id) return;
+      cancelAnimationFrame(frame);
+      frame = takeCursor();
+    };
+    window.addEventListener(FOCUS_BROWSER_ADDRESS_EVENT, again);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener(FOCUS_BROWSER_ADDRESS_EVENT, again);
+    };
+  }, [id, visible, url, opened]);
 
   // The tab's first address (a link, the agent's browser.open).
   const first = useRef(url);
@@ -243,7 +273,10 @@ export function BrowserTabView({
         {capability && !capability.tabs ? (
           <p className="p-6 text-[12px] text-content/55">{capability.note}</p>
         ) : !opened ? (
-          <p className="p-6 text-[12px] text-content/45">Enter an address above to open a page.</p>
+          <div role="status" data-browser-empty className="p-6 text-[13px] text-content/70">
+            <p className="font-medium text-content">New browser tab</p>
+            <p className="mt-1 text-content/55">Type an address in the box above and press Enter, for example localhost:5173.</p>
+          </div>
         ) : null}
         {error ? <p className="absolute bottom-2 left-2 text-[12px] text-red-400">{error}</p> : null}
       </div>
