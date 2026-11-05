@@ -22,9 +22,12 @@ import { useChatReplies, type ChatReply } from "./useChatReplies";
 import {
   MINIBAR_ANSWER_EVENT,
   MINIBAR_HELLO_EVENT,
+  MINIBAR_MINIMIZE_EVENT,
   MINIBAR_STATUS_EVENT,
+  MINIMIZE_TO_BAR_CHANGE_EVENT,
   goToBar,
   loadMinimizeToBar,
+  syncMinimizeToBar,
   type BarAsk,
   type MinibarAnswer,
   type BarAgent,
@@ -292,6 +295,19 @@ export function useMinimizeToBar(sessions: readonly Session[], handlers: BarAskH
       })
       .then(keep, () => undefined);
     void listen(MINIBAR_HELLO_EVENT, () => send(true)).then(keep, () => undefined);
+    // The owner's own minimize (the yellow button, Cmd-M, Window > Minimize) is answered at
+    // once, before the window has gone anywhere: the app is told whether the bar is on, and
+    // sends the window here when it is. With it off the window minimizes as it always did.
+    syncMinimizeToBar();
+    window.addEventListener(MINIMIZE_TO_BAR_CHANGE_EVENT, syncMinimizeToBar);
+    stops.push(() => window.removeEventListener(MINIMIZE_TO_BAR_CHANGE_EVENT, syncMinimizeToBar));
+    void listen(MINIBAR_MINIMIZE_EVENT, () => {
+      if (!loadMinimizeToBar()) {
+        void win.minimize().catch(() => undefined);
+        return;
+      }
+      void goToBar().then(() => setOnFloatingBar(true), () => undefined);
+    }).then(keep, () => undefined);
     // An answer applied shows on the bar with the sessions' next status; one
     // turned down is answered with the status as it stands, putting its popup back.
     void listen<MinibarAnswer>(MINIBAR_ANSWER_EVENT, (event) => {

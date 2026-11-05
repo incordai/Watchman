@@ -200,6 +200,22 @@ export function goToBar(): Promise<void> {
   return invoke("minibar_show", { x: at?.x ?? null, y: at?.y ?? null });
 }
 
+/**
+ * Sent to a workspace window when the owner asks to minimize it with the bar on (the
+ * yellow button, Cmd-M, Window > Minimize: `src-tauri/src/minibar.rs`): the window goes
+ * to the bar at once instead of making a trip to the Dock first.
+ */
+export const MINIBAR_MINIMIZE_EVENT = "minibar:minimize";
+
+/** Tells the app whether the bar is on, so a minimize request is answered by the bar or by a normal minimize. */
+export function syncMinimizeToBar(): void {
+  try {
+    void Promise.resolve(invoke("minibar_set_enabled", { on: loadMinimizeToBar() })).catch(() => undefined);
+  } catch {
+    // No app to tell (a test, or a page outside Watchman).
+  }
+}
+
 /** Brings the workspace back and closes the bar. */
 export function restoreFromBar(): Promise<void> {
   return invoke("minibar_restore");

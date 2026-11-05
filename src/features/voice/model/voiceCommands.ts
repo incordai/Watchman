@@ -54,17 +54,81 @@ const BY_PHRASE = new Map<string, VoiceCommand>(
   ),
 );
 
-const normalise = (text: string) =>
+/** The text as phrases are compared: lower case, no apostrophes or punctuation, single spaces. */
+export const normalisePhrase = (text: string) =>
   text
     .toLowerCase()
     .replace(/['’]/g, "")
     .replace(/[.,!?;:"“”()-]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
+const normalise = normalisePhrase;
 
-/** The command `text` is, whole; null when it is anything else, or holds anything more. */
-export function matchVoiceCommand(text: string): VoiceCommand | null {
-  return BY_PHRASE.get(normalise(text)) ?? null;
+/** The commands, in the order the popup lists them. */
+export const VOICE_COMMANDS = Object.keys(WHAT_IT_DOES) as VoiceCommand[];
+
+/** The phrases a command has built in. */
+export const builtinPhrases = (command: VoiceCommand): readonly string[] => PHRASES[command];
+
+/** The command a built-in phrase (already normalised) belongs to. */
+export const builtinCommandOf = (phrase: string): VoiceCommand | null => BY_PHRASE.get(phrase) ?? null;
+
+/**
+ * Commands that act on the owner's behalf with a permission: a personal phrase
+ * for one of these counts only once the owner confirmed it in the teaching
+ * popup (`confirmed`), so a misheard word never approves or denies anything.
+ */
+export const CONFIRMED_ONLY: readonly VoiceCommand[] = ["approve", "deny"];
+
+/** One phrase the owner taught, as the speech model writes it, normalised. */
+export interface PersonalPhrase {
+  phrase: string;
+  /** Set by the popup's separate confirm; required for `CONFIRMED_ONLY` commands. */
+  confirmed?: boolean;
+}
+/** The phrases the owner taught, per command (personalPhrases.ts keeps them on this device). */
+export type PersonalPhrases = Partial<Record<VoiceCommand, readonly PersonalPhrase[]>>;
+
+/** Whether a command is matched through a built-in phrase or one the owner taught. */
+export type MatchSource = "builtin" | "personal";
+
+/**
+ * The command `text` is, whole, and through which kind of phrase. Built-in
+ * phrases come first; a taught phrase counts only as a whole phrase too, and
+ * one taught for two commands counts for neither.
+ */
+export function matchVoiceCommandSource(
+  text: string,
+  personal: PersonalPhrases = {},
+): { command: VoiceCommand; source: MatchSource } | null {
+  const heard = normalise(text);
+  if (!heard) return null;
+  const builtin = BY_PHRASE.get(heard);
+  if (builtin) return { command: builtin, source: "builtin" };
+  const found = new Set<VoiceCommand>();
+  for (const [command, entries] of Object.entries(personal) as [VoiceCommand, readonly PersonalPhrase[]][]) {
+    if (!(command in PHRASES)) continue;
+    const allowed = (entry: PersonalPhrase) => !CONFIRMED_ONLY.includes(command) || entry.confirmed === true;
+    if (entries.some((entry) => allowed(entry) && normalise(entry.phrase) === heard)) found.add(command);
+  }
+  if (found.size !== 1) return null;
+  return { command: [...found][0], source: "personal" };
+}
+
+/**
+ * The command `text` is, whole; null when it is anything else, or holds
+ * anything more. `personal` are the owner's taught phrases, tried after the
+ * built-in ones (callers pass `loadPersonalPhrases()`).
+ */
+export function matchVoiceCommand(text: string, personal: PersonalPhrases = {}): VoiceCommand | null {
+  return matchVoiceCommandSource(text, personal)?.command ?? null;
+}
+
+/** What the character says back after an approval was answered through a taught phrase; null for a built-in one or another command. */
+export function personalApprovalEcho(command: VoiceCommand, heard: string, personal: PersonalPhrases): string | null {
+  if (!CONFIRMED_ONLY.includes(command)) return null;
+  if (matchVoiceCommandSource(heard, personal)?.source !== "personal") return null;
+  return command === "approve" ? "Okay, approved." : "Okay, denied.";
 }
 
 /**
