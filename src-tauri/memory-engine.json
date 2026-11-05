@@ -113,6 +113,14 @@
       "name": "inbrowse",
       "resource_dir": "inbrowse-marketplace"
     },
+    "links": {
+      "repo": "https://github.com/incordai/Watchman",
+      "releases": "https://github.com/incordai/Watchman/releases/latest",
+      "github": "https://github.com/incordai",
+      "x": "https://x.com/incordai",
+      "linkedin": "https://www.linkedin.com/company/incordai",
+      "youtube": "https://www.youtube.com/@incordai"
+    },
     "harness_updates": {
       "registry": "https://registry.npmjs.org",
       "user_agent": "Watchman",

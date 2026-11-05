@@ -1,4 +1,5 @@
 import { getVersion } from "@tauri-apps/api/app";
+import { watchman } from "../../../src-tauri/memory-engine.json";
 import { ask, message } from "@tauri-apps/plugin-dialog";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type DownloadEvent, type Update } from "@tauri-apps/plugin-updater";
@@ -90,7 +91,7 @@ export async function runUpdateFlow(
       onProgress?.(idle);
       if (manual) {
         await message(
-          "Automatic updates aren't configured for this build.\n\nDownload releases at https://github.com/incordai/Watchman/releases/latest",
+          `Automatic updates aren't configured for this build.\n\nDownload releases at ${watchman.links.releases}`,
           { title: "Watchman" },
         );
       }
