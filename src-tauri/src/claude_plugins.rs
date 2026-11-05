@@ -561,11 +561,21 @@ fn due(last_started: Option<Instant>, now: Instant) -> bool {
 /// plugin and repairs the broken ones. A failed update does not stop the check.
 fn maintain(app: &AppHandle) -> (Result<Vec<PluginUpdate>, String>, Vec<PluginHealth>) {
     // Inbrowse ships with Watchman and is on by default
-    // (`inbrowse_plugin.rs`); a failure is logged and the upkeep goes on.
-    if let Ok(list) = installed_list() {
-        match crate::inbrowse_plugin::ensure(app, &list) {
+    // (`inbrowse_plugin.rs`); a failure is logged AND shown on the Plugins page
+    // (as a repair that failed, with its reason), and the upkeep goes on. It is
+    // tried again at the next launch and six hours on, so the notice goes once the
+    // plugin is set up.
+    let mut notices = Vec::new();
+    match installed_list() {
+        Ok(list) => match crate::inbrowse_plugin::ensure(app, &list) {
             Ok(did) => crate::app_log::line("plugins.inbrowse", did),
-            Err(why) => crate::app_log::line("plugins.inbrowse", &format!("not set up: {why}")),
+            Err(why) => {
+                crate::app_log::line("plugins.inbrowse", &format!("not set up: {why}"));
+                notices.push(not_set_up(crate::inbrowse_plugin::ID, &why));
+            }
+        },
+        Err(why) => {
+            crate::app_log::line("plugins.inbrowse", &format!("not set up: Claude Code's plugin list was not read: {why}"));
         }
     }
     let list = installed_list();
@@ -573,7 +583,7 @@ fn maintain(app: &AppHandle) -> (Result<Vec<PluginUpdate>, String>, Vec<PluginHe
         Ok(list) => claude().map(|binary| update_official(&binary, list)),
         Err(reason) => Err(reason.clone()),
     };
-    let health = match plugins_dir() {
+    let mut health = match plugins_dir() {
         Some(plugins_dir) => {
             let records = read_installed(&plugins_dir);
             let mut fixer = CliFixer {
@@ -585,7 +595,21 @@ fn maintain(app: &AppHandle) -> (Result<Vec<PluginUpdate>, String>, Vec<PluginHe
         }
         None => Vec::new(),
     };
+    health.extend(notices);
     (updates, health)
+}
+
+/// A shipped plugin that could not be set up, in the Plugins page's own terms: a
+/// repair that failed, with `why` in words.
+pub(crate) fn not_set_up(id: &str, why: &str) -> PluginHealth {
+    PluginHealth {
+        id: id.to_string(),
+        scope: "user".to_string(),
+        project_path: None,
+        status: integrity::HealthStatus::RepairFailed,
+        missing: Vec::new(),
+        reason: Some(why.to_string()),
+    }
 }
 
 /// The page's "Check for updates": updates every installed official plugin

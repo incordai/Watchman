@@ -36,6 +36,41 @@ fn a_verbatim_resource_folder_reaches_claude_code_in_plain_form() {
     assert_eq!(args[at + 1], r"C:\Users\x\AppData\Local\Watchman\inbrowse-marketplace");
 }
 
+/// An older Claude Code (2.1.88: no `--marketplace`, no `plugin configure`) answers with its
+/// argument parser's words; any other failure is not "too old".
+/// FAILS if an old CLI is not told apart, so the install is never retried the old way.
+#[test]
+fn an_older_claude_codes_refusal_is_told_apart_from_other_failures() {
+    assert!(too_old("claude install failed: error: unknown option '--marketplace'"));
+    assert!(too_old("claude configure failed: error: unknown command 'configure'"));
+    assert!(!too_old("claude install failed: Plugin \"inbrowse\" not found in any marketplace"));
+    assert!(!too_old("claude install failed: network unreachable"));
+    assert!(already_added("Marketplace 'inbrowse' already exists"));
+    assert!(!already_added("Invalid marketplace source format"));
+}
+
+/// What an older Claude Code is sent instead: the marketplace by folder, in plain form, then the plugin by id.
+#[test]
+fn the_older_install_is_two_plain_steps() {
+    let [add, install] = two_step_args(Path::new(r"\\?\C:\W\inbrowse-marketplace"));
+    assert_eq!(add, ["plugin", "marketplace", "add", r"C:\W\inbrowse-marketplace"]);
+    assert_eq!(install, ["plugin", "install", "inbrowse@inbrowse", "--scope", "user"]);
+    for step in [&add, &install] {
+        assert!(!step.iter().any(|a| a == "--marketplace" || a == "--json" || a == "--config"), "{step:?}");
+    }
+}
+
+/// A plugin Watchman ships and could not set up shows on the Plugins page as a failed
+/// repair that says why, so it is never only a line in a log.
+#[test]
+fn a_plugin_that_could_not_be_set_up_is_shown_with_its_reason() {
+    let notice = crate::claude_plugins::not_set_up(ID, NEEDS_NEWER_CLAUDE);
+    assert_eq!(notice.id, "inbrowse@inbrowse");
+    assert_eq!(notice.reason.as_deref(), Some(NEEDS_NEWER_CLAUDE));
+    assert!(NEEDS_NEWER_CLAUDE.contains("Update Claude Code"), "plain words, with what to do");
+    assert_eq!(format!("{:?}", notice.status), "RepairFailed");
+}
+
 /// The engine's key is never on a command line: it goes only in the values
 /// read from stdin, and only when the engine wants one.
 #[test]
