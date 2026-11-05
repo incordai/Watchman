@@ -406,6 +406,49 @@ fn healthy(url: &str, timeout: Duration, service: &str, key: Option<&str>) -> bo
         .unwrap_or(false)
 }
 
+/// How often a session start asks the engine to look for agents installed since
+/// its last pass: starts closer together than this share one ask.
+const WIRE_AGENTS_GAP_MS: u64 = 5_000;
+static LAST_WIRE_AGENTS_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Whether a start at `now_ms` should ask, the last ask having been at `last_ms`
+/// (0: never).
+fn wire_agents_due(last_ms: u64, now_ms: u64) -> bool {
+    last_ms == 0 || now_ms < last_ms || now_ms - last_ms >= WIRE_AGENTS_GAP_MS
+}
+
+/// One `POST /v1/memory/agents/heal` to the engine at `origin`: it runs a self-heal
+/// pass now, which wires any installed agent that is missing something. `true`
+/// when the engine answered 2xx; an engine that is not up, or any refusal, changes
+/// nothing here: the session starts regardless.
+fn ask_engine_to_wire_agents(origin: &str, key: Option<&str>, timeout: Duration) -> bool {
+    let agent = ureq::AgentBuilder::new().timeout(timeout).build();
+    crate::runtime::engine::with_key(agent.post(&format!("{origin}/v1/memory/agents/heal")), key).call().is_ok()
+}
+
+/// Before an agent's session starts (`harness_spawn`): have the engine wire any
+/// agent that was installed since its last pass, so that agent's FIRST session
+/// already has memory — the timed self-heal runs only every few minutes. Cheap (a
+/// loopback call that reads a few files), never starts an agent, never fails the
+/// session, and says nothing when the engine is not up or there is nothing to do.
+pub(crate) fn wire_agents_before_start() {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let last = LAST_WIRE_AGENTS_MS.load(std::sync::atomic::Ordering::Relaxed);
+    if !wire_agents_due(last, now) {
+        return;
+    }
+    LAST_WIRE_AGENTS_MS.store(now, std::sync::atomic::Ordering::Relaxed);
+    let cfg = settings();
+    let _ = ask_engine_to_wire_agents(&cfg.origin(), crate::runtime::engine::engine_key(), Duration::from_millis(cfg.timeouts.health_ms));
+}
+
+#[cfg(test)]
+#[path = "wire_agents_tests.rs"]
+mod wire_agents_tests;
+
 /// The engine's health answer at `url`, or `None` when it does not answer.
 fn health_body(url: &str, timeout: Duration, key: Option<&str>) -> Option<serde_json::Value> {
     let agent = ureq::AgentBuilder::new().timeout(timeout).build();

@@ -550,6 +550,11 @@ pub fn harness_spawn(
         return Err("harness_spawn: not a resolved harness CLI".to_string());
     }
 
+    // FIRST, have the engine wire any agent installed since its last pass, so this
+    // agent's first session already has memory (it waits for no timed pass). Quiet,
+    // bounded, and never fails the start (`memory_engine::wire_agents_before_start`).
+    crate::memory_engine::wire_agents_before_start();
+
     let _reservation = crate::worktree_lifecycle::reserve_spawn(&workdir)?;
     let (epoch, kill_all, prev) = host.begin_spawn(&session_id);
     if let Some(prev) = prev {
