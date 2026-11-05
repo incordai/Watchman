@@ -231,6 +231,7 @@ import {
   type DesignCapture,
 } from "../features/browser/model/designCapture";
 import {
+  findWaitingBrowserTab,
   focusBrowserAddress,
   noteOpenedBrowserTab,
   OPEN_BROWSER_TAB_EVENT,
@@ -1825,11 +1826,16 @@ function Workspace({
           if (request) noteOpenedBrowserTab(request, shown.id);
           return;
         }
-        // Asked again for a tab with no address while one is still waiting for it:
-        // back to that tab's Address box, not a second empty tab.
-        if (!url && shown?.browser && !shown.browser.url) {
-          appLog("browser.tab_waiting", shown.id);
-          focusBrowserAddress(shown.id);
+        // Asked again for a tab with no address while one is still waiting for it,
+        // wherever it is: switch to that tab and its Address box, not a second
+        // empty tab.
+        const waiting = url ? null : findWaitingBrowserTab(tabsRef.current, activeTabIdRef.current);
+        if (waiting) {
+          appLog("browser.tab_waiting", waiting.fileId);
+          if (waiting.tabId !== activeTabIdRef.current) {
+            activateTab(waiting.tabId, waiting.paneId, "workspace");
+          }
+          focusBrowserAddress(waiting.fileId);
           return;
         }
         const cwd = projectCwdRef.current;

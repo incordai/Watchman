@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
 
-import { noteOpenedBrowserTab, OPEN_TAB_KNOWN_MS, openInBrowserTab } from "./browserTabs";
+import type { WorkspaceTab } from "../../workspace/model/layout";
+import { findWaitingBrowserTab, noteOpenedBrowserTab, OPEN_TAB_KNOWN_MS, openInBrowserTab } from "./browserTabs";
 
 type OpenArgs = { url: string; request: string };
 
@@ -96,8 +97,35 @@ describe("openInBrowserTab", () => {
     expect(app).toContain('appLog("browser.tab_new"');
     expect(app).toContain('appLog("browser.tab_failed"');
     // Pressed again while a tab is still waiting for an address: that tab, not another.
-    expect(app).toContain("if (!url && shown?.browser && !shown.browser.url)");
-    expect(app).toContain("focusBrowserAddress(shown.id)");
+    expect(app).toContain("findWaitingBrowserTab(tabsRef.current, activeTabIdRef.current)");
+    expect(app).toContain("focusBrowserAddress(waiting.fileId)");
+  });
+
+  // A second press goes back to the empty tab wherever it is, never a second empty tab.
+  describe("findWaitingBrowserTab", () => {
+    const file = (id: string, url: string | null) => ({ id, path: "Watchman Browser", cwd: "/p", ...(url === null ? {} : { browser: { url } }) });
+    const tab = (id: string, files: ReturnType<typeof file>[], activeFileId = files[0]?.id) =>
+      ({ id, editorPanes: [{ id: `${id}-pane`, files, activeFileId }] }) as unknown as WorkspaceTab;
+
+    it("finds an empty browser tab in a tab that is not the active one", () => {
+      const tabs = [tab("a", [file("f1", null)]), tab("b", [file("f2", "")])];
+      expect(findWaitingBrowserTab(tabs, "a")).toEqual({ tabId: "b", paneId: "b-pane", fileId: "f2" });
+    });
+
+    it("looks in the active tab first", () => {
+      const tabs = [tab("a", [file("f1", "")]), tab("b", [file("f2", "")])];
+      expect(findWaitingBrowserTab(tabs, "b")?.tabId).toBe("b");
+    });
+
+    it("ignores browser tabs that have an address, other files, and an empty one that is not shown", () => {
+      const tabs = [
+        tab("a", [file("f1", "http://localhost:5173/")]),
+        tab("b", [file("f2", null)]),
+        tab("c", [file("f3", ""), file("f4", "http://x/")], "f4"),
+      ];
+      expect(findWaitingBrowserTab(tabs, "a")).toBeNull();
+      expect(findWaitingBrowserTab([], null)).toBeNull();
+    });
   });
 
   // The window takes the first click when Watchman is not the active app (macOS

@@ -27,6 +27,7 @@ mod gitlab;
 mod harness;
 mod harness_updates;
 mod inbox_media;
+mod install_stamp;
 mod integration_tokens;
 mod jira;
 mod linear;
@@ -821,6 +822,7 @@ pub fn run() {
             terminal_history::terminal_history_retain,
             crash_log::crash_log_unseen,
             app_log::app_log,
+            install_stamp::install_stamp,
             project_logo::save_project_logo,
             project_logo::remove_project_logo,
             project_logo::forget_logo_file,

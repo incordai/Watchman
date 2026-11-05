@@ -22,6 +22,7 @@ import { homeDir } from "./platform/tauri/fs";
 import { setHomeDir } from "./shared/lib/paths";
 import { installNativeContextMenuGuard } from "./shared/lib/nativeContextMenu";
 import { consumeInstalledUpdate } from "./app/model/updateNotice";
+import { settleInstallStamp } from "./app/model/installStamp";
 import { initializeProviderBinaryPaths } from "./features/providers/model/providerBinaryPaths";
 import {
   isWebClient,
@@ -149,7 +150,16 @@ registerServiceWorker();
 
 // A phone runs the same app, laid out for its screen (`app/mobile/phoneLayout.ts`).
 document.documentElement.classList.toggle("is-phone", phone);
-bootDesktop();
+// The main window first checks that its saved state belongs to this install's
+// app data (`app/model/installStamp.ts`); state left by a removed install is
+// dropped and the page reloads, so nothing below reads it.
+if (!isWebClient() && getCurrentWebviewWindow().label === "main") {
+  void settleInstallStamp().then((reloading) => {
+    if (!reloading) bootDesktop();
+  });
+} else {
+  bootDesktop();
+}
 
 function bootDesktop() {
   // Let local boot IPC overlap loading/evaluating the workspace UI.
