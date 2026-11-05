@@ -4,10 +4,11 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // The owner, 2026-11-05: asked for any news, a chat reply said it had no
-// access; TrendKia must work for every chat model with nothing to set up. Only
-// the edges are stood in for: the native window, the source's answer (the
-// backend's `mcp_source_latest`) and the model call. The page, the reply, the
-// default source list and the prompt are real.
+// access; the news source must work for every chat model with nothing to set
+// up, and for any source the list holds. Only the edges are stood in for: the
+// native window, the source's answer (the backend's `mcp_source_latest`) and
+// the model call. The page, the reply, the saved source list and the prompt
+// are real.
 const asked: { command: string; args: unknown }[] = [];
 let sourceAnswer: () => unknown = () => [];
 
@@ -36,10 +37,13 @@ const { ChatView } = await import("./ChatView");
 const { chatStore } = await import("../model/chatStore");
 const { runHarnessTextPrompt } = await import("../../../integrations/harness/core/registry");
 const { NEWS_ASKED_HEADING, NEWS_SOURCE_RULE } = await import("../model/chatPrompt");
+const { NEWS_HINT } = await import("../model/chatNews");
 
+// The list's own entry: nothing in the code names it.
+const LISTED = { id: "wire", label: "Daily Wire", url: "https://news.example.org", enabled: true };
 const ARTICLES = [
-  { title: "Water crisis in Dehradun", url: "https://trendkia.com/en/india/water-crisis-1", category: "india", topic: "latest", summary: "Families face a shortage.", why: "", forYou: "", question: "", answer: "" },
-  { title: "Puri elected to Rajya Sabha", url: "https://trendkia.com/en/politics/puri-2", category: "politics", topic: "latest", summary: "", why: "", forYou: "", question: "", answer: "" },
+  { title: "Water crisis in Dehradun", url: "https://news.example.org/en/india/water-crisis-1", category: "india", topic: "latest", summary: "Families face a shortage.", why: "", forYou: "", question: "", answer: "" },
+  { title: "Puri elected to Rajya Sabha", url: "https://news.example.org/en/politics/puri-2", category: "politics", topic: "latest", summary: "", why: "", forYou: "", question: "", answer: "" },
 ];
 
 let host: HTMLDivElement;
@@ -48,6 +52,7 @@ let root: Root;
 beforeEach(() => {
   asked.length = 0;
   sourceAnswer = () => ARTICLES;
+  localStorage.setItem("watchman.mcpSources", JSON.stringify([LISTED]));
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("requestAnimationFrame", (run: FrameRequestCallback) => setTimeout(() => run(0), 0));
   vi.stubGlobal(
@@ -95,13 +100,20 @@ describe("asking for news in the chat", () => {
     ["Codex", "codex", "codex:gpt-5"],
     ["agy", "antigravity", "antigravity:gemini"],
     ["Claude", "claude", "claude:sonnet"],
-  ] as const)("gives %s TrendKia's articles with their links, with nothing set up", async (_name, harness, model) => {
+  ] as const)("gives %s the listed source's articles with their links, with nothing set up", async (_name, harness, model) => {
     const sent = await say(harness, model, "any news today?");
     expect(sent?.harness).toBe(harness);
-    expect(newsAsks()).toEqual([{ command: "mcp_source_latest", args: { url: "https://mcp.trendkia.com", topic: undefined, limit: 5 } }]);
-    expect(sent?.prompt).toContain("- Water crisis in Dehradun (india): https://trendkia.com/en/india/water-crisis-1\n  Summary: Families face a shortage.");
-    expect(sent?.prompt).toContain("- Puri elected to Rajya Sabha (politics): https://trendkia.com/en/politics/puri-2");
+    expect(newsAsks()).toEqual([{ command: "mcp_source_latest", args: { url: LISTED.url, topic: undefined, limit: 5 } }]);
+    expect(sent?.prompt).toContain("- Water crisis in Dehradun (india): https://news.example.org/en/india/water-crisis-1\n  Summary: Families face a shortage.");
+    expect(sent?.prompt).toContain("- Puri elected to Rajya Sabha (politics): https://news.example.org/en/politics/puri-2");
+    expect(sent?.prompt).toContain("news source (Daily Wire)");
     expect(sent?.prompt).toContain("Do not say you have no access to news");
+  });
+
+  it.each(["newz today", "kya khabar hai", "whats happning"])("reads the typed %s as asking for news", async (typed) => {
+    const sent = await say("codex", "codex:gpt-5", typed);
+    expect(newsAsks()).toHaveLength(1);
+    expect(sent?.prompt).toContain("--- articles (data) ---");
   });
 
   it("gives Claude its own news tools' rule too, and the others only the articles", async () => {
@@ -112,30 +124,42 @@ describe("asking for news in the chat", () => {
 
   it("gives Incord Mini the articles in its system turn, headed to be told with their links", async () => {
     const sent = await say("local", "local:incord-mini", "any news about water?");
-    expect(newsAsks()[0]?.args).toEqual({ url: "https://mcp.trendkia.com", topic: "water", limit: 5 });
+    expect(newsAsks()[0]?.args).toEqual({ url: LISTED.url, topic: "water", limit: 5 });
     const [head] = sent?.messages ?? [];
     expect(head?.role).toBe("system");
-    expect(head?.content).toContain(`${NEWS_ASKED_HEADING}\n- Water crisis in Dehradun (india): https://trendkia.com/en/india/water-crisis-1`);
+    expect(head?.content).toContain(`${NEWS_ASKED_HEADING("Daily Wire")}\n- Water crisis in Dehradun (india): https://news.example.org/en/india/water-crisis-1`);
   });
 
-  it("asks the source nothing for a message that is not about news", async () => {
+  it("asks the source nothing for a message that is not about news, or only mentions it, and tells the model how news reaches it", async () => {
     const sent = await say("codex", "codex:gpt-5", "write me a haiku about rain");
     expect(newsAsks()).toEqual([]);
-    expect(sent?.prompt).not.toContain("TrendKia");
+    expect(sent?.prompt).not.toContain("Daily Wire");
+    expect(sent?.prompt).toContain(NEWS_HINT);
+    vi.mocked(runHarnessTextPrompt).mockClear();
+    const mention = await say("codex", "codex:gpt-5", "I read the news yesterday and it made me sad");
+    expect(newsAsks()).toEqual([]);
+    expect(mention?.prompt).toContain(NEWS_HINT);
+  });
+
+  it("asks nothing and adds no hint when the list has no source switched on", async () => {
+    localStorage.setItem("watchman.mcpSources", JSON.stringify([{ ...LISTED, enabled: false }]));
+    const sent = await say("codex", "codex:gpt-5", "any news today?");
+    expect(newsAsks()).toEqual([]);
+    expect(sent?.prompt).not.toContain(NEWS_HINT);
   });
 
   it("tells the model plainly when the source could not be reached, instead of leaving it with no access", async () => {
     sourceAnswer = () => {
-      throw new Error("could not reach https://mcp.trendkia.com (connection refused)");
+      throw new Error("could not reach https://news.example.org (connection refused)");
     };
     const sent = await say("codex", "codex:gpt-5", "any news today?");
-    expect(sent?.prompt).toContain("did not give any: TrendKia news: could not reach https://mcp.trendkia.com (connection refused).");
-    expect(sent?.prompt).toContain("say plainly that TrendKia could not give news right now and why");
+    expect(sent?.prompt).toContain("did not give any: Daily Wire: could not reach https://news.example.org (connection refused).");
+    expect(sent?.prompt).toContain("say plainly that Daily Wire could not give news right now and why");
 
     vi.mocked(runHarnessTextPrompt).mockClear();
     root.unmount();
     root = createRoot(host);
     const mini = await say("local", "local:incord-mini", "any news today?");
-    expect(mini?.messages?.[0]?.content).toContain("could not give any right now (TrendKia news: could not reach https://mcp.trendkia.com (connection refused))");
+    expect(mini?.messages?.[0]?.content).toContain("could not give any right now (Daily Wire: could not reach https://news.example.org (connection refused))");
   });
 });

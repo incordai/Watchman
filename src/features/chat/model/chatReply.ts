@@ -28,7 +28,7 @@ import { recallAcross, recallChatMemory } from "./chatMemory";
 import { buildChatPrompt, plainChatTurns, recentHistory } from "./chatPrompt";
 import type { ChatScope } from "./chatScope";
 import type { ChatHarness, ChatMessage, ChatThread } from "./chatStore";
-import { lookupChatNews, newsArticleLine, newsFailureNotice, newsPromptBlock } from "./chatNews";
+import { NEWS_HINT, lookupChatNews, newsArticleLine, newsFailureNotice, newsPromptBlock, sourceNames } from "./chatNews";
 import { chatNewsTools, chatToolPlan } from "./chatTools";
 import { chatTopicMemory } from "./chatTopics";
 import { MetricsMeter, READER_NOTE, modelPart, readingSavings, researchParts, type ChatUsage } from "./chatUsage";
@@ -103,6 +103,30 @@ export async function recallForTurn(query: string, scope: ChatScope, chatId: str
   }
 }
 
+const plainText = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+/** Too short to say a turn of the chat from a memory line that merely contains it. */
+const OWN_TURN_MIN_CHARS = 20;
+
+/**
+ * The recalled memory lines without any that only repeat this chat's own
+ * turns. Recall leaves out the chat's own conversation by its id
+ * (`chatTopics.ts` chatTopicMemory), but a turn saved under another id (a chat
+ * saved twice, as `wsession-…` and a second id, the memory-quality plan's A3)
+ * comes back as "memory", and a model shown its own last reply as an earlier
+ * chat's note copies it into the new answer. A line is dropped when, as plain
+ * text, it holds or is held by one of this chat's turns or the message just
+ * asked; topic headings are kept.
+ */
+export function withoutOwnTurns(memory: readonly string[], history: readonly ChatMessage[], asked: string): string[] {
+  const own = [...history.map((m) => m.text), asked].map(plainText).filter((t) => t.length >= OWN_TURN_MIN_CHARS);
+  return memory.filter((line) => {
+    if (/^\s*-\s*(Topic |From an earlier chat)/.test(line)) return true;
+    const note = plainText(line.replace(/^\s*-\s*(\([^)]*\)\s*)?/, ""));
+    if (note.length < OWN_TURN_MIN_CHARS) return true;
+    return !own.some((turn) => turn.includes(note) || note.includes(turn));
+  });
+}
+
 /** One reply's question and settings. */
 export interface ReplyRequest {
   harness: ChatHarness;
@@ -166,12 +190,14 @@ export async function produceReply(req: ReplyRequest, hooks: ReplyHooks, turn: R
   // The local model is sent the chat as plain turns instead of a built prompt,
   // cut to the engine's limit of the moment: 1,024 tokens when the model is on
   // the processor, 4,096 on the GPU (localText.ts localMaxPromptTokens).
+  const memory = withoutOwnTurns(req.memory, req.history, req.asked);
   const plainTurns = local
     ? plainChatTurns(req.history, req.asked, {
-        memory: req.memory,
+        memory,
         owner,
         news: news?.articles.length ? news.articles.map(newsArticleLine) : interestHeadlines(),
         newsAsked: Boolean(news?.articles.length),
+        newsSource: news ? sourceNames(news) : undefined,
         newsFailure: noNews ? noNews.detail : undefined,
         maxPromptTokens: await localMaxPromptTokens(),
       })
@@ -215,7 +241,7 @@ export async function produceReply(req: ReplyRequest, hooks: ReplyHooks, turn: R
   const prompt = {
     history: req.history,
     message: req.asked,
-    memory: req.memory,
+    memory,
     topic: req.topic,
     // As the engine's own hooks put it for its agents.
     who: profileBlock(profile),
@@ -223,7 +249,8 @@ export async function produceReply(req: ReplyRequest, hooks: ReplyHooks, turn: R
     agentTools: tools.agentTools,
     // Only when this reply really has the news source's tools (chatTools.ts chatNewsTools).
     newsSource: chatNewsTools({ harness, agentTools: tools.agentTools, sources }).length > 0,
-    newsBlock: newsPromptBlock(news),
+    // Not read as asking for news while a source is on: the model is told how news reaches it, so a wrong guess is answered honestly.
+    newsBlock: newsPromptBlock(news) || (sources.some((source) => source.enabled && source.url.trim()) ? NEWS_HINT : ""),
   };
   // A plain reply may search the web itself, on this machine; Research plans its own searches.
   const webTool = tools.webTool;
