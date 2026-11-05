@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { WorkspaceTab } from "../../workspace/model/layout";
 
 /**
  * Watchman Browser tabs, the UI side of `src-tauri/src/browser/tabs.rs`: each
@@ -21,6 +22,28 @@ export const FOCUS_BROWSER_ADDRESS_EVENT = "watchman:browser-focus-address";
 export function focusBrowserAddress(id: string): void {
   if (typeof window === "undefined") return;
   window.dispatchEvent(new CustomEvent<string>(FOCUS_BROWSER_ADDRESS_EVENT, { detail: id }));
+}
+
+/** A browser tab that has no address yet: where it is, to go back to it. */
+export type WaitingBrowserTab = { tabId: string; paneId: string; fileId: string };
+
+/**
+ * The empty browser tab already open, if any, so pressing Open Browser again goes
+ * back to it instead of making another. Only one that is the shown file of its
+ * pane counts; the active workspace tab is looked in first.
+ */
+export function findWaitingBrowserTab(
+  tabs: readonly WorkspaceTab[],
+  activeTabId: string | null | undefined,
+): WaitingBrowserTab | null {
+  const ordered = [...tabs.filter((tab) => tab.id === activeTabId), ...tabs.filter((tab) => tab.id !== activeTabId)];
+  for (const tab of ordered) {
+    for (const pane of tab.editorPanes) {
+      const file = pane.files.find((entry) => entry.id === pane.activeFileId);
+      if (file?.browser && !file.browser.url) return { tabId: tab.id, paneId: pane.id, fileId: file.id };
+    }
+  }
+  return null;
 }
 
 export type DeviceView = "desktop" | "phone" | "ipad" | "ipad-landscape";
