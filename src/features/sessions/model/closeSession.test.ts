@@ -367,8 +367,10 @@ describe("closeSession: the worktree", () => {
 
   it("plans from the chat's live worktree, not the one captured at the click", async () => {
     const moved: Inspection = { ...READY, target: { cwd: PROJECT, worktreeCwd: "/work/app-trees/other" } };
-    const { deps: d, calls } = deps({}, [mainTree(), worktree({ path: "/work/app-trees/other", sessionIds: ["s1"] })], [moved]);
+    const { deps: d, calls, asked } = deps({}, [mainTree(), worktree({ path: "/work/app-trees/other", sessionIds: ["s1"] })], [moved]);
     await closeSession(target({ worktreeCwd: TREE }), d);
+    // What the owner is shown, and what is acted on, is the live worktree.
+    expect(asked[0].worktree).toMatchObject({ kind: "clear", path: "/work/app-trees/other" });
     expect(calls).toContain(`checkRemoval(${PROJECT}, /work/app-trees/other)`);
     expect(calls).not.toContain(`checkRemoval(${PROJECT}, ${TREE})`);
   });

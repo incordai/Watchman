@@ -74,6 +74,8 @@ describe("parseSavedState", () => {
       null,
       { sessions: [{ id: "other", saved: true, messages: 1, tool_records: 1, claude_file: "present" }] },
       { sessions: [{ id: "a", saved: "yes" }] },
+      { sessions: [{ id: "a", saved: "true", messages: 1, tool_records: 1, claude_file: "present" }] },
+      { sessions: [{ id: "a", saved: 1, messages: 1, tool_records: 1, claude_file: "present" }] },
       { sessions: [{ id: "a", saved: true, messages: 1, claude_file: "present" }] },
       { sessions: [{ id: "a", saved: true, messages: 1, tool_records: 1, claude_file: "deleted" }] },
     ]) {
