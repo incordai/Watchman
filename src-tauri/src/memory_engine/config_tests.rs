@@ -101,6 +101,28 @@ fn the_shipped_file_holds_every_download_and_source() {
     }
 }
 
+/// INCORD'S OWN ADDRESSES ARE IN THE ONE FILE TOO (the owner, 2026-11-05): the
+/// engine and the window read the same cloud, site, pairing page and trusted
+/// console origins, and an override changes one without losing the others.
+#[test]
+fn the_shipped_file_holds_incords_own_addresses_and_an_override_changes_one() {
+    let cfg = EngineConfig::load(None, &machine()).unwrap();
+    let hosts = &cfg.setup_sources["hosts"];
+    for key in ["cloud", "site", "pair_page"] {
+        assert!(hosts[key].as_str().is_some_and(|h| h.starts_with("https://")), "hosts.{key}");
+    }
+    let page = hosts["pair_page"].as_str().unwrap().trim_end_matches('/');
+    let trusted: Vec<&str> = hosts["trusted_origins"].as_array().unwrap().iter().map(|o| o.as_str().unwrap()).collect();
+    assert!(trusted.contains(&page), "the pairing page's origin is trusted: {trusted:?}");
+
+    let dir = TestDir::new("hosts-override");
+    std::fs::write(dir.path().join(OVERRIDE_FILE), r#"{ "hosts": { "cloud": "https://cloud.example.test" } }"#).unwrap();
+    let over = EngineConfig::load(Some(dir.path()), &machine()).unwrap();
+    assert_eq!(over.setup_sources["hosts"]["cloud"], "https://cloud.example.test");
+    assert_eq!(over.setup_sources["hosts"]["site"], hosts["site"], "the others stay");
+    assert_eq!(over.setup_sources["hosts"]["pair_page"], hosts["pair_page"]);
+}
+
 /// THE FILE THE ENGINE READS IS THE SETTINGS, OVERRIDE INCLUDED, written whole.
 #[test]
 fn the_engine_is_given_the_settings_with_the_override_laid_over_them() {

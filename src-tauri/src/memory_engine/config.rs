@@ -90,6 +90,7 @@ struct Raw {
     timeouts: Timeouts,
     setup_file: String,
     model_base_url: String,
+    hosts: Value,
     models: Vec<Model>,
     model_packs: Vec<Value>,
     mcp_sources: Vec<Value>,
@@ -279,6 +280,7 @@ fn resolve(raw: Raw, machine: &Machine) -> EngineConfig {
             .collect(),
         setup_file: path(&raw.setup_file),
         setup_sources: serde_json::json!({
+            "hosts": raw.hosts,
             "model_base_url": raw.model_base_url,
             "model_packs": raw.model_packs,
             "mcp_sources": raw.mcp_sources,
