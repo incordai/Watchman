@@ -109,7 +109,28 @@ type LiveText = {
   onEvent?: (event: HarnessEvent) => void;
   toolsByIndex: Map<number, InFlightTool>;
   toolsById: Map<string, InFlightTool>;
+  /** The MCP servers the process started with that did not connect (`mcpServerProblems`), from its init. */
+  mcpProblems: string[];
 };
+
+/**
+ * The MCP servers a Claude process's init line reports as anything but
+ * connected, as "<name> (<status>)". The chat process is given the news
+ * sources and nothing else (`--strict-mcp-config`): one that did not connect
+ * leaves Claude with no news tools, and without this it only said so by
+ * claiming it had no access.
+ */
+export function mcpServerProblems(init: Record<string, unknown>): string[] {
+  const servers = init.mcp_servers;
+  if (!Array.isArray(servers)) return [];
+  const problems: string[] = [];
+  for (const server of servers) {
+    const name = stringField(server as Record<string, unknown>, "name");
+    const status = stringField(server as Record<string, unknown>, "status");
+    if (name && status && status !== "connected") problems.push(`${name} (${status})`);
+  }
+  return problems;
+}
 
 let live: LiveText | null = null;
 let turns: Promise<void> = Promise.resolve();
@@ -258,6 +279,9 @@ async function promptOnLive(input: {
   session.output = "";
   session.collecting = true;
   session.onEvent = input.onEvent;
+  for (const problem of session.mcpProblems) {
+    input.onEvent?.({ type: "status", text: `The news source ${problem} did not connect`, key: "mcp-source" });
+  }
   session.toolsByIndex = new Map();
   session.toolsById = new Map();
   const timeoutMs = input.timeoutMs ?? REQUEST_TIMEOUT_MS;
@@ -362,6 +386,7 @@ async function startLive(
     readyDone: null,
     toolsByIndex: new Map(),
     toolsById: new Map(),
+    mcpProblems: [],
   };
 
   watchChild(
@@ -433,6 +458,7 @@ function handleLine(session: LiveText, line: string): void {
       stringField(rec, "subtype") === "initialized")
   ) {
     session.ready = true;
+    session.mcpProblems = mcpServerProblems(rec);
     session.readyDone?.();
     session.readyDone = null;
   }

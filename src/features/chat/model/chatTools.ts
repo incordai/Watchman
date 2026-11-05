@@ -19,7 +19,9 @@ import { newsSourceTools } from "../../../integrations/harness/providers/claude/
 /**
  * The harness whose chat reply is given the news sources' MCP servers: Claude
  * alone, whose isolated chat process gets them with its web tools
- * (`claudeText.ts` textSettings). Codex, Gemini and the rest have none.
+ * (`claudeText.ts` textSettings). Codex, Gemini and the rest have none; they
+ * are handed the articles instead, fetched by Watchman when a message asks for
+ * news (`chatNews.ts`), as is Claude, so every model has the source's news.
  */
 const NEWS_SOURCE_HARNESS: HarnessId = "claude";
 

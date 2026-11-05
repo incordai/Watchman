@@ -28,6 +28,7 @@ import { recallAcross, recallChatMemory } from "./chatMemory";
 import { buildChatPrompt, plainChatTurns, recentHistory } from "./chatPrompt";
 import type { ChatScope } from "./chatScope";
 import type { ChatHarness, ChatMessage, ChatThread } from "./chatStore";
+import { lookupChatNews, newsArticleLine, newsFailureNotice, newsPromptBlock } from "./chatNews";
 import { chatNewsTools, chatToolPlan } from "./chatTools";
 import { chatTopicMemory } from "./chatTopics";
 import { MetricsMeter, READER_NOTE, modelPart, readingSavings, researchParts, type ChatUsage } from "./chatUsage";
@@ -155,6 +156,13 @@ export async function produceReply(req: ReplyRequest, hooks: ReplyHooks, turn: R
   const profile = await loadProfile().catch(() => profileSnapshot());
   const owner =
     profile.status === "saved" ? { name: profile.profile.name, about: profile.line, dob: profile.profile.dob } : undefined;
+  // News asked for (chatNews.ts): the owner's news source is asked now, by
+  // Watchman, and its articles go to whichever model answers; a source that
+  // gave none is told to the owner and to the model, not left as "no access".
+  const sources = loadMcpSources();
+  const news = await lookupChatNews({ text: req.text, sources });
+  const noNews = news ? newsFailureNotice(news) : null;
+  if (noNews) hooks.notice("news-source", noNews.title, noNews.detail);
   // The local model is sent the chat as plain turns instead of a built prompt,
   // cut to the engine's limit of the moment: 1,024 tokens when the model is on
   // the processor, 4,096 on the GPU (localText.ts localMaxPromptTokens).
@@ -162,7 +170,9 @@ export async function produceReply(req: ReplyRequest, hooks: ReplyHooks, turn: R
     ? plainChatTurns(req.history, req.asked, {
         memory: req.memory,
         owner,
-        news: interestHeadlines(),
+        news: news?.articles.length ? news.articles.map(newsArticleLine) : interestHeadlines(),
+        newsAsked: Boolean(news?.articles.length),
+        newsFailure: noNews ? noNews.detail : undefined,
         maxPromptTokens: await localMaxPromptTokens(),
       })
     : undefined;
@@ -186,6 +196,10 @@ export async function produceReply(req: ReplyRequest, hooks: ReplyHooks, turn: R
         signal,
         onEvent: (event: HarnessEvent) => {
           meter.onEvent(event);
+          // A news source that did not connect to Claude's chat process (claudeText.ts mcpServerProblems).
+          if (event.type === "status" && event.key === "mcp-source") {
+            hooks.notice("news-source", "A news source did not connect", event.text);
+          }
           if (event.type === "message.delta") {
             turn.streamed += event.text;
             if (!holdSearch || !mayBeSearchRequest(turn.streamed)) hooks.onText(turn.streamed);
@@ -208,7 +222,8 @@ export async function produceReply(req: ReplyRequest, hooks: ReplyHooks, turn: R
     instructions: scope.instructions,
     agentTools: tools.agentTools,
     // Only when this reply really has the news source's tools (chatTools.ts chatNewsTools).
-    newsSource: chatNewsTools({ harness, agentTools: tools.agentTools, sources: loadMcpSources() }).length > 0,
+    newsSource: chatNewsTools({ harness, agentTools: tools.agentTools, sources }).length > 0,
+    newsBlock: newsPromptBlock(news),
   };
   // A plain reply may search the web itself, on this machine; Research plans its own searches.
   const webTool = tools.webTool;
