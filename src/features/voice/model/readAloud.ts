@@ -16,7 +16,16 @@ import { spokenApproval, spokenReply } from "./spokenReply";
 import { loadVoicePreferences } from "./voicePreferences";
 import { isVoiceModeOpen, speakNotification, voiceModeSessionId } from "./notificationSpeech";
 import { logSpeech } from "./speechLog";
-import { SPEECH_RANK, acknowledgementDone, setAcknowledging, speechQueue, type SpeechRank } from "./speechQueue";
+import {
+  SPEECH_RANK,
+  acknowledgementDone,
+  setAcknowledging,
+  setSpokenPartListener,
+  speechQueue,
+  tellSpokenPart,
+  type SpeechRank,
+} from "./speechQueue";
+import { sentenceGesture } from "./clipSounds";
 
 /** The voice mode's flag lives with the notifications that keep quiet while it is open. */
 export { setVoiceModeOpen } from "./notificationSpeech";
@@ -63,6 +72,28 @@ export function subscribeSpokenReply(listener: (words: string, clip: string | nu
   };
 }
 
+/**
+ * A sentence of a reply is starting to be said: the character gestures with `clip`
+ * (clipSounds.ts `sentenceGesture`, chosen by its tone), silent, since no sound
+ * goes with a sentence's gesture. Called by clipSounds.ts for each sentence.
+ */
+export function announceSpoken(words: string, clip: string) {
+  for (const listener of spokenListeners) listener(words, clip);
+}
+
+/**
+ * Each sentence of a reply gestures by its tone as it starts to be said: the clip its
+ * words call for (clipSounds.ts `sentenceGesture`), told to the character. The reply's
+ * first sentence has its own gesture (`leadInFor`); this is every sentence after it,
+ * and the whole of a side answer, in a reply of any length and for any model's words,
+ * with no tags asked of the model. (The owner, 2026-11-05: the character stood in one
+ * pose through a whole chat and through the news.)
+ */
+setSpokenPartListener((part) => {
+  const clip = sentenceGesture(part);
+  if (clip) announceSpoken(part, clip);
+});
+
 /** A finished reply is being summarized for speech: the voice mode shows it thinking. */
 let preparing = 0;
 const preparingListeners = new Set<(preparing: boolean) => void>();
@@ -94,6 +125,11 @@ export function subscribePreparing(listener: (preparing: boolean) => void) {
   };
 }
 
+/**
+ * `words` in the owner's voice. The first part has its gesture from the lead-in already
+ * (`leadInFor`); every part after it gestures by its own tone as it starts, so a long
+ * reply moves through the clips as it is said, not once at the start.
+ */
 function speakWithPreferences(words: string) {
   const prefs = loadVoicePreferences();
   return speak(words, {
@@ -101,6 +137,9 @@ function speakWithPreferences(words: string) {
     lang: prefs.language || undefined,
     source: prefs.voiceSource,
     engineVoice: prefs.engineVoice,
+    onPart: (part, index) => {
+      if (index >= 1) tellSpokenPart(part);
+    },
   });
 }
 
@@ -116,7 +155,10 @@ async function leadInFor(words: string, interrupted: () => boolean): Promise<str
   } catch {
     lead = null;
   }
-  for (const listener of spokenListeners) listener(words, lead?.clip ?? null);
+  // Words the lead-in found no moment for may still call for a tone (a win, a surprise, a thought):
+  // gestured silently, as every sentence after the first is.
+  const clip = lead?.clip ?? sentenceGesture(words);
+  for (const listener of spokenListeners) listener(words, clip);
   if (lead && !interrupted()) {
     await Promise.race([lead.done, new Promise<void>((resolve) => setTimeout(resolve, LEAD_IN_MS))]);
   }

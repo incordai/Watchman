@@ -101,6 +101,9 @@ export function momentForReply(text: string): Moment | null {
 /** A laugh written out, with the marks after it. "funny" or "joking" are real words, and stay. */
 const WRITTEN_LAUGH = /\b(?:ha(?:[ -]?ha)+h?|he(?:[ -]?he)+|lol|lmao|rofl)\b[!.,…~]*\s*/gi;
 
+/** Whether `words` have a laugh written out in them ("haha"): a laugh clip would perform it a second time, over the voice reading it. */
+export const hasWrittenLaugh = (words: string): boolean => new RegExp(WRITTEN_LAUGH.source, "i").test(words);
+
 /**
  * The words to say once the character has laughed for them (the owner: "it
  * laughed and after that it says hahaha also"): a laugh clip performs the

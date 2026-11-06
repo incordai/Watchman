@@ -32,8 +32,8 @@ type Entry = {
 };
 
 export function createSpeechQueue(options: {
-  /** Says words to their end; resolves when said or stopped. */
-  say: (words: string) => Promise<void>;
+  /** Says words to their end; resolves when said or stopped. `rank` is the line they belong to. */
+  say: (words: string, rank: SpeechRank) => Promise<void>;
   /** The owner is talking: nothing starts now. */
   blocked: () => boolean;
   /** How many times speech was stopped (speech.ts `speechInterrupts`). */
@@ -76,7 +76,7 @@ export function createSpeechQueue(options: {
     if (batch.length === 0) return;
     running = true;
     const first = batch[0]!;
-    const work = first.run ? first.run() : options.say(batch.map((entry) => entry.words).join(" "));
+    const work = first.run ? first.run() : options.say(batch.map((entry) => entry.words).join(" "), first.rank);
     void work
       .catch(() => undefined)
       .then(() => {
@@ -113,16 +113,36 @@ export function setAcknowledging(line: Promise<void>) {
 }
 export const acknowledgementDone = () => acknowledging;
 
+/**
+ * Told each sentence of a reply (and of a side answer) as it starts to be said, so the
+ * character can gesture by it (readAloud.ts sets this to `gestureForSpoken`). Nothing
+ * for the lines that are voice mode's own: a command's confirmation, "all done".
+ */
+let spokenPart: ((part: string) => void) | null = null;
+export function setSpokenPartListener(listener: ((part: string) => void) | null) {
+  spokenPart = listener;
+}
+
+/** A sentence is starting to be said by something other than voice mode's own line (readAloud.ts, a whole reply). */
+export function tellSpokenPart(part: string) {
+  spokenPart?.(part);
+}
+
+/** The lines whose sentences the character gestures by: the reply, and the side thread's answer. */
+const GESTURED_RANKS: readonly SpeechRank[] = [SPEECH_RANK.main, SPEECH_RANK.btw];
+
 /** Words in the owner's chosen reply voice. Voice mode only: this line belongs to it. */
-async function sayInVoiceMode(words: string): Promise<void> {
+async function sayInVoiceMode(words: string, rank: SpeechRank): Promise<void> {
   await acknowledging;
   if (!isVoiceModeOpen()) return;
   const prefs = loadVoicePreferences();
+  const gesture = GESTURED_RANKS.includes(rank) ? spokenPart : null;
   await speak(words, {
     voiceName: prefs.speechVoice || undefined,
     lang: prefs.language || undefined,
     source: prefs.voiceSource,
     engineVoice: prefs.engineVoice,
+    onPart: gesture ? (part) => gesture(part) : undefined,
   });
 }
 

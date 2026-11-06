@@ -72,6 +72,20 @@ export function createGestureQueue(options: GestureQueueOptions) {
     queue.push({ path, silent });
     if (!busy) nextGesture();
   };
+  /** The clip a reply's sentence last asked for: it is never asked for twice in a row. */
+  let lastReplyPath = "";
+  /**
+   * A reply's gesture, queued so the character keeps up with what is being said: one
+   * waiting at most, the newest (a sentence said while the clip before it still plays
+   * would otherwise make the character gesture for words long gone), and never the
+   * clip it just played. Between gestures it is back in its automatic animations.
+   */
+  const addReply = (path: string) => {
+    if (leaving || path === lastReplyPath) return;
+    lastReplyPath = path;
+    for (let i = queue.length - 1; i >= 0; i -= 1) if (queue[i]!.silent) queue.splice(i, 1);
+    add(path, true);
+  };
   /** Plays a gesture for `names`; `silent` for a reply's, whose sound came before the reply. */
   const gesture = (names: readonly string[], side: Side = "center", silent = false) => {
     if (leaving) return false;
@@ -99,11 +113,13 @@ export function createGestureQueue(options: GestureQueueOptions) {
       if (leaving) return;
       const chosen = clip ? gestures.get(clip) : undefined;
       if (chosen) {
-        add(chosen, true);
+        addReply(chosen);
         return;
       }
       const moment = momentForReply(text);
-      if (moment) gesture(clipsForMoment(moment, gestures), "center", true);
+      if (!moment) return;
+      const path = nextGestureClip(clipsForMoment(moment, gestures), gestures, "center");
+      if (path) addReply(path);
     },
     /**
      * Walks off by `clip` at once, silent, over whatever is playing, with

@@ -2,7 +2,8 @@ import { readBinaryFile } from "../../../platform/tauri/fs";
 import { agentWorkingNow } from "./agentActivity";
 import { isOwnerTalking, speechQueue } from "./speechQueue";
 import { synthesize } from "./engineSpeech";
-import { clipsForMoment, GESTURE_CLIPS, momentForReply, type Moment } from "./gestures";
+import { clipsForMoment, GESTURE_CLIPS, hasWrittenLaugh, momentForReply, type Moment } from "./gestures";
+import { TONE_CLIPS, callFor, graveTone, type Call } from "./gestureTone";
 import { isVoiceModeOpen } from "./notificationSpeech";
 import { decodeSound, isSpeaking, playEffect, sayEffect, subscribeSpeaking } from "./speech";
 import { loadVoicePreferences } from "./voicePreferences";
@@ -254,15 +255,57 @@ export async function playClipSound(clip: string): Promise<void> {
 /** The longest a reply waits for its gesture's sound. */
 export const LEAD_IN_MS = 2500;
 
-const lastOfMoment = new Map<Moment, string>();
-/** The reply moment's clip, by name, taking turns, from the clips Watchman ships (all of them have a name in the table). */
-function replyClip(moment: Moment): string {
-  const names = clipsForMoment(moment, new Map([...GESTURE_CLIPS].map((name) => [name, name])));
+/** The clip last played for each moment or tone, for taking turns. */
+const lastOfKey = new Map<string, string>();
+/** The clip last chosen for any reply or sentence: the same clip is never asked for twice in a row. */
+let lastGesture = "";
+/**
+ * The next of `names` after the one `key` last had, from the clips Watchman ships
+ * (all of them have a name in the table), taking turns. Never the clip chosen just
+ * before it, whatever its key: a list with only that clip gives none this time.
+ */
+function pick(key: string, names: readonly string[], mustPlay = false): string {
   if (names.length === 0) return "";
-  const at = names.indexOf(lastOfMoment.get(moment) ?? "");
-  const next = names[(at + 1) % names.length]!;
-  lastOfMoment.set(moment, next);
+  const at = names.indexOf(lastOfKey.get(key) ?? "");
+  let next = names[(at + 1) % names.length]!;
+  if (next === lastGesture) next = names[(at + 2) % names.length]!;
+  // A laugh the voice would otherwise read out is performed even a second time running (`afterClip`).
+  if (next === lastGesture && !mustPlay) return "";
+  lastOfKey.set(key, next);
+  lastGesture = next;
   return next;
+}
+
+/** The reply moment's clip, by name, taking turns, from the clips Watchman ships. */
+const replyClip = (moment: Moment, mustPlay = false): string =>
+  pick(moment, clipsForMoment(moment, new Map([...GESTURE_CLIPS].map((name) => [name, name]))), mustPlay);
+
+/** The clip a call is played with: a moment's or a tone's. */
+function clipFor(call: Call): string {
+  return call.kind === "moment" ? replyClip(call.moment) : pick(call.tone, TONE_CLIPS[call.tone]);
+}
+
+/**
+ * The gesture for one sentence as it is being said (readAloud.ts, per sentence): the
+ * clip its tone calls for (gestureTone.ts `callFor`: grief, bad news, good news, a
+ * party, a laugh, a surprise, a thought, an explanation, and a chat's own moments),
+ * taking turns, never the one before. Null for a sentence that calls for none, which
+ * leaves the character in its automatic animations until the next moment. A laugh
+ * written out is left to the voice and the words (a laugh clip would perform it
+ * again), and no sound goes with a sentence's gesture. Called per sentence, so a long
+ * reply or a list of news stories moves through the clips instead of keeping one pose.
+ */
+export function sentenceGesture(words: string): string | null {
+  const call = callFor(words);
+  if (!call) return null;
+  if (call.kind === "moment" && (call.moment === "laugh" || call.moment === "giggle") && hasWrittenLaugh(words)) return null;
+  return clipFor(call) || null;
+}
+
+/** Forget the clip last chosen (a new conversation, and tests). */
+export function resetSentenceGestures(): void {
+  lastGesture = "";
+  lastOfKey.clear();
 }
 
 /**
@@ -273,9 +316,15 @@ function replyClip(moment: Moment): string {
  * Null when the words call for no gesture.
  */
 export function replyLeadIn(words: string): { clip: string; done: Promise<void> } | null {
+  // Grief and bad news: the gesture alone, no cheerful sound before the words.
+  const grave = graveTone(words);
+  if (grave) {
+    const clip = pick(grave, TONE_CLIPS[grave]);
+    return clip ? { clip, done: Promise.resolve() } : null;
+  }
   const moment = momentForReply(words);
   if (!moment) return null;
-  const clip = replyClip(moment);
+  const clip = replyClip(moment, moment === "laugh" || moment === "giggle");
   if (!clip) return null;
   const sound = CLIP_SOUNDS[clip];
   // Nothing is being said yet: the reply waits for this.
