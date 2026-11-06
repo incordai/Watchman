@@ -49,6 +49,10 @@ export const ENGINE_API = {
   memory: {
     search: "/v1/memory/search",
     messagesBatch: "/v1/memory/messages/batch",
+    /** ← { conv_id, cwd } → { marked } — a turn's start: the project's state, for what changes in it (engine `api/run_api.rs`). */
+    runBegin: "/v1/memory/run/begin",
+    /** ← { conv_id, events } → { turns, shadow } — a turn's end: what was said and run, filtered by the one rule (`sessionRunLog.ts`). */
+    runClose: "/v1/memory/run/close",
     /**
      * ← { item_ids?, sessions?, to_project } → { to_project, moved: [{ from, items, sessions }], not_found, failed }
      * — moves memory items by id and captured sessions (whole conversations) by session id into

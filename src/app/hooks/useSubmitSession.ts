@@ -76,6 +76,7 @@ import {
   sessionMemory,
   withSessionMemory,
 } from "../../features/sessions/model/sessionMemory";
+import { beginRun, closeRun } from "../../features/sessions/model/sessionRunLog";
 import { shouldGenerateSessionTitle } from "../../features/sessions/model/sessionTitle";
 import { resolveLinkedWorkItem } from "../../features/sessions/model/sessionWorkItem";
 import { dequeueQueuedMessage, queuedMessageForSubmit } from "../../features/sessions/model/messageQueue";
@@ -1407,6 +1408,8 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
             ),
           );
           sendText = withSessionMemory(sendText, agentMemory);
+          // The project's state, before the agent can change it (sessionRunLog.ts).
+          await beginRun(current, sessionWorkCwd(current));
           // Every agent Watchman runs is told it has Watchman's terminal and
           // browser (owner Ravi, 2026-10-24), on the memory's schedule. Not a
           // native command, an Inbox question or an orchestration's agents:
@@ -1587,6 +1590,8 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
               void saveSessionTurn(finished).catch((error: unknown) =>
                 console.error("Could not save the turn to memory", error),
               );
+            // The one record of a run, for every agent (sessionRunLog.ts): shadow until compared.
+            if (finished) void closeRun(finished);
             // The conversation on screen speaks, and voice mode's own session
             // wherever the owner is (readAloud.ts `speaksSessionReply`): any
             // other background session talking over it would be noise.

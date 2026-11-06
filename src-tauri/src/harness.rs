@@ -23,6 +23,8 @@ const EXIT_EVENT: &str = "harness-exit";
 const SSE_EVENT: &str = "harness-sse";
 /// The engine's subagent switch (engine `cli/subagent_switch.rs` ENV).
 const SUBAGENTS_ENV: &str = "INCORD_SUBAGENTS";
+/// Who records an agent's run. Read by the engine's hooks (`run_log.rs`).
+const RECORDED_BY_ENV: &str = "INCORD_RECORDED_BY";
 const SSE_END_EVENT: &str = "harness-sse-end";
 
 const DEFAULT_PROVIDER_ACCOUNT_ID: &str = "default";
@@ -577,6 +579,9 @@ pub fn harness_spawn(
         // set from `subagentPrefs.ts` through `child.ts` spawnChild).
         cmd.env(SUBAGENTS_ENV, "off");
     }
+    // An agent running here is recorded by Watchman, so the engine's hooks stay out of the way
+    // (engine `run_log.rs` `watchman_records`, `sessionRunLog.ts`).
+    cmd.env(RECORDED_BY_ENV, "watchman");
 
     crate::control::configure_child(&app, &session_id, &mut cmd);
 
