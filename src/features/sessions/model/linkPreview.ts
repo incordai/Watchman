@@ -161,7 +161,10 @@ export function siteIcon(site: string): Promise<string | null> {
   const known = siteIcons.get(site);
   if (known) return known;
   const pending = fetchLinkPreviewMetadata(`${site}/`).then(
-    (metadata) => metadata.faviconDataUrl,
+    // A command that answers nothing (the phone/web client's bridge, a backend with no
+    // preview) is a site with no icon: reading it must not throw, which no handler below
+    // catches and which surfaced as an unhandled rejection for every link in a reply.
+    (metadata) => metadata?.faviconDataUrl ?? null,
     () => {
       siteIcons.delete(site);
       return null;
