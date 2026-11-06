@@ -623,11 +623,10 @@ function Workspace({
   const [chatViewOpen, setChatViewOpen] = useState(false);
   // The Chat page's own Watchman Browser tabs, shown beside the chat (`ChatBrowserPanel`).
   // A link clicked while the Chat page is shown opens here, not in a project's workspace
-  // under it; the ref is the latest state for `openBrowserTab`, called from event handlers.
+  // under it; the ref is the latest state for `openBrowserTab`, called from event handlers
+  // (whether the Chat page is shown is `chatViewOpenRef`, below).
   const [chatBrowser, setChatBrowser] = useState<ChatBrowser>(NO_CHAT_BROWSER);
   const chatBrowserRef = useRef<ChatBrowser>(NO_CHAT_BROWSER);
-  const chatViewOpenRef = useRef(false);
-  chatViewOpenRef.current = chatViewOpen;
   const updateChatBrowser = useCallback((change: (state: ChatBrowser) => ChatBrowser) => {
     const next = change(chatBrowserRef.current);
     if (next === chatBrowserRef.current) return;
