@@ -86,6 +86,13 @@ export type SpeakOptions = {
    * heard them read in the computer's voice). A reply carries on in the computer's.
    */
   systemFallback?: boolean;
+  /**
+   * Told each part of the words as it starts to be said (a sentence with the engine's
+   * voice, a group of sentences with the system's), with its place among them from 0:
+   * the character gestures by it (readAloud.ts `gestureForSpoken`), so a long reply
+   * moves through its clips as it goes, not once at the start.
+   */
+  onPart?: (part: string, index: number) => void;
 };
 
 /**
@@ -97,6 +104,12 @@ export function speak(words: string, options: SpeakOptions = {}): Promise<void> 
   const mine = ++run;
   const text = sayableText(words);
   sayingNow = text;
+  // The parts told in order across both voices: one the engine could not make, said by the system's, carries on the count.
+  if (options.onPart) {
+    const told = options.onPart;
+    let parts = 0;
+    options = { ...options, onPart: (part) => told(part, parts++) };
+  }
   if (options.source === "engine" && typeof AudioContext !== "undefined") {
     const parts = sentences(text);
     if (parts.length === 0) return Promise.resolve();
@@ -128,6 +141,9 @@ function speakWithSystem(chunks: string[], mine: number, options: SpeakOptions):
       const done = () => {
         left -= 1;
         if (run !== mine || left === 0) finish();
+      };
+      utterance.onstart = () => {
+        if (run === mine) options.onPart?.(chunk, 0);
       };
       utterance.onend = done;
       utterance.onerror = done;
@@ -172,6 +188,7 @@ async function speakWithEngine(parts: string[], mine: number, options: SpeakOpti
       next = synthesize(parts[i + 1]!, voice, abort.signal);
       next.catch(() => undefined); // read (and handled) on the next turn of the loop
     }
+    options.onPart?.(parts[i]!, i);
     try {
       await play(wav, mine);
     } catch (error) {
