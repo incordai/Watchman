@@ -143,7 +143,9 @@ describe("AgentMarkdown file link context menu", () => {
     const event = await clickLink("[Website](https://example.com/docs)");
 
     expect(event.defaultPrevented).toBe(true);
-    expect(actions.invoke).toHaveBeenCalledWith("browser_open", { url: "https://example.com/docs" });
+    // `request` is the opening's id, which `openLink` sends so the tab can confirm it
+    // (`browserTabs.ts` askForBrowserTab); the address is what this test is about.
+    expect(actions.invoke).toHaveBeenCalledWith("browser_open", expect.objectContaining({ url: "https://example.com/docs" }));
     expect(actions.openUrl).not.toHaveBeenCalled();
     expect(props.onOpenFile).not.toHaveBeenCalled();
   });
