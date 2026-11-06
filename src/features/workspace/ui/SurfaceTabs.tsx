@@ -6,6 +6,7 @@ import { copyText } from "../../../platform/tauri/clipboard";
 import { basename, openPathWithDefaultApp, revealPath } from "../../../platform/tauri/fs";
 import {
   isAgentTab,
+  isBrowserTab,
   isChangesTab,
   isCommitTab,
   isFilesystemTab,
@@ -16,6 +17,7 @@ import {
   isTerminalTab,
   type FilePaneTab,
 } from "../model/layout";
+import { BrowserTabIcon } from "../../browser/ui/BrowserTabIcon";
 import { displayPath } from "../../../shared/lib/paths";
 import { IS_MAC, IS_WIN } from "../../../platform/tauri/platform";
 import { releaseNotesTitle } from "../../../app/model/releaseNotes";
@@ -373,6 +375,8 @@ export function SurfaceTabs({
                   className="size-3.5 shrink-0"
                   strokeWidth={1.75}
                 />
+              ) : isBrowserTab(file) ? (
+                <BrowserTabIcon url={file.browser.url} />
               ) : (
                 <FileTypeIcon name={iconName} isDir={false} size={14} />
               )}

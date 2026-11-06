@@ -1901,6 +1901,15 @@ function Workspace({
     (id: string) => updateChatBrowser((state) => closeChatTab(state, id)),
     [updateChatBrowser],
   );
+  // The shared tab bar lets a tab be dragged, as it does in a session (`SurfaceTabs`).
+  const onReorderChatBrowserTabs = useCallback(
+    (ids: string[]) =>
+      updateChatBrowser((state) => ({
+        ...state,
+        tabs: ids.flatMap((id) => state.tabs.filter((tab) => tab.id === id)),
+      })),
+    [updateChatBrowser],
+  );
   const onChatBrowserTabMeta = useCallback(
     (id: string, patch: TerminalMetaPatch) => updateChatBrowser((state) => patchChatTab(state, id, patch)),
     [updateChatBrowser],
@@ -3876,6 +3885,7 @@ function Workspace({
                       visible={chatViewOpen}
                       onSelect={onSelectChatBrowserTab}
                       onClose={onCloseChatBrowserTab}
+                      onReorder={onReorderChatBrowserTabs}
                       onMetaChange={onChatBrowserTabMeta}
                     />
                   }

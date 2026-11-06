@@ -30,6 +30,7 @@ async function render(props: Partial<Parameters<typeof ChatBrowserPanel>[0]> = {
     visible: true,
     onSelect: vi.fn(),
     onClose: vi.fn(),
+    onReorder: vi.fn(),
     onMetaChange: vi.fn(),
     ...props,
   };
@@ -71,9 +72,9 @@ describe("the Chat page's browser panel", () => {
 
   it("lists the tabs by their pages' titles, the active one shown and the others kept hidden", async () => {
     await render();
-    const labels = [...host.querySelectorAll("[data-chat-browser-tab]")].map((node) => node.textContent);
-    expect(labels).toEqual(["Alpha×", "Beta×"]);
-    expect(host.querySelector('[data-chat-browser-tab="a"]')?.getAttribute("aria-selected")).toBe("true");
+    const labels = [...host.querySelectorAll('[role="tab"]')].map((node) => node.textContent);
+    expect(labels).toEqual(["Alpha", "Beta"]);
+    expect(host.querySelector('[data-tab-slot-id="a"] [role="tab"]')?.getAttribute("aria-selected")).toBe("true");
     expect(host.querySelector<HTMLElement>('[data-chat-browser-page="a"]')?.hidden).toBe(false);
     expect(host.querySelector<HTMLElement>('[data-chat-browser-page="b"]')?.hidden).toBe(true);
     // Both pages are mounted, so a tab switched away from keeps its page.
@@ -98,9 +99,9 @@ describe("the Chat page's browser panel", () => {
 
   it("selects a tab and closes one with its own buttons", async () => {
     const props = await render();
-    await act(async () => host.querySelector<HTMLButtonElement>('[data-chat-browser-tab="b"] button')!.click());
+    await act(async () => host.querySelector<HTMLElement>('[data-tab-slot-id="b"] [role="tab"]')!.click());
     expect(props.onSelect).toHaveBeenCalledWith("b");
-    await act(async () => host.querySelector<HTMLButtonElement>('[data-chat-browser-tab="b"] button[aria-label^="Close"]')!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-tab-slot-id="b"] button[aria-label^="Close"]')!.click());
     expect(props.onClose).toHaveBeenCalledWith("b");
   });
 
