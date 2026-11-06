@@ -42,6 +42,110 @@ export function pathsAsWords(text: string): string {
   });
 }
 
+/** Words in `text`: letters and digits in runs, so marks and brackets count for none. */
+const wordsIn = (text: string): string[] => text.match(/[\p{L}\p{N}]+/gu) ?? [];
+/** Text compared as it is heard: case, marks and spacing do not tell two readings apart. */
+export const heardAs = (text: string): string => wordsIn(text.toLowerCase()).join(" ");
+
+/** A markdown link, an angle-bracket address, or a bare address, in the order they come. */
+const ANY_LINK =
+  /\[([^\]]*)\]\(([^)]*)\)|<(https?:\/\/[^>\s]+)>|(https?:\/\/[^\s<>]*[^\s<>.,;:!?)\]]|\bwww\.[^\s<>]*[^\s<>.,;:!?)\]])/g;
+const looksLikeAddress = (text: string) => /^(?:https?:\/\/|www\.)|:\/\//i.test(text.trim());
+/** Words before a link at the end of a sentence that make the sentence complete without it. */
+const NEWS_WORDS = 3;
+/** A word that cannot end a sentence: it points at what follows ("logs are at", "see", "here:"). */
+const LEAD_INS = new Set(
+  "at on in to from via by for with of into onto is are was see visit open check read here there and or as".split(" "),
+);
+
+/** Whether `before`, the words ahead of an address or link ending the sentence, say enough without it. */
+function completeWithoutLink(before: string): boolean {
+  const words = wordsIn(before);
+  return words.length >= NEWS_WORDS && !/:\s*$/.test(before) && !LEAD_INS.has(words[words.length - 1].toLowerCase());
+}
+/** A line that starts a new item or heading: what it says is not the rest of the line before it. */
+const STARTS_ITEM = /^\s*(?:[-*+]|\d+[.)]|#{1,6})\s+/;
+
+/**
+ * One line with its links turned into what a voice should say (the owner,
+ * 2026-11-05: it read the news and then the link's own label, "News from India",
+ * and whole addresses). The prose says the news, so a link's label and address
+ * are not said again:
+ *   - a link at the END of the line, after words, goes (the sentence is complete without it);
+ *   - a line that is nothing but a link says its label once, because the story would
+ *     otherwise be skipped, but not when the line before it already said words
+ *     (`continues`: "Read more" under a headline);
+ *   - a link in the MIDDLE of a sentence keeps its label as words, which the sentence
+ *     needs, unless the sentence already says them; an address there is "a link".
+ */
+function linksInLine(line: string, continues: boolean): { text: string; said: boolean } {
+  const pieces: string[] = [];
+  const links: { at: number; label: string; address: boolean }[] = [];
+  let last = 0;
+  for (const match of line.matchAll(ANY_LINK)) {
+    pieces.push(line.slice(last, match.index));
+    const label = match[1] ?? "";
+    links.push({ at: pieces.length, label, address: match[1] === undefined || looksLikeAddress(label) || !wordsIn(label).length });
+    last = match.index + match[0].length;
+  }
+  pieces.push(line.slice(last));
+  if (!links.length) return { text: line, said: wordsIn(line.replace(STARTS_ITEM, "")).length > 0 };
+
+  // A list number or heading mark in front is not a word of the sentence.
+  const countable = pieces.map((piece, i) => (i === 0 ? piece.replace(STARTS_ITEM, "") : piece));
+  const proseWords = (from: number, to: number) => wordsIn(countable.slice(from, to).join(" ")).length;
+  const inLine = heardAs(countable.join(" "));
+  const spokenAt = new Map<number, string>();
+  if (proseWords(0, pieces.length) === 0) {
+    // Nothing but links: the first one's label, once, unless the line above already said the news.
+    const first = links.find((link) => !link.address);
+    if (first && !continues) spokenAt.set(first.at, first.label.trim());
+  } else {
+    for (const link of links) {
+      const after = proseWords(link.at, pieces.length);
+      // At the end of a sentence that says something: the prose is the news. A short
+      // lead-in ("See ...") has nothing without it, so it keeps what the link is.
+      if (after === 0 && completeWithoutLink(countable.slice(0, link.at).join(" "))) continue;
+      if (link.address) spokenAt.set(link.at, "a link");
+      else if (!` ${inLine} `.includes(` ${heardAs(link.label)} `)) spokenAt.set(link.at, link.label.trim());
+    }
+  }
+  let text = pieces[0];
+  links.forEach((link, i) => {
+    text += (spokenAt.get(link.at) ?? "") + pieces[i + 1];
+  });
+  text = text
+    .replace(/\(\s*\)|\[\s*\]/g, "") // brackets a dropped link left empty
+    .replace(/\s{2,}/g, " ")
+    .replace(/[\s—–\-:|·•,;(]+$/, "") // a dash or colon that led into the link
+    .trim();
+  // A list number or dash with nothing left after it is no line at all.
+  if (!wordsIn(text.replace(/^\s*(?:[-*+]|\d+[.)]|#{1,6})\s*/, "")).length) return { text: "", said: false };
+  return { text, said: true };
+}
+
+/**
+ * `markdown` with its links dealt with, line by line (`linksInLine`). `afterProse`:
+ * the text before this (the same paragraph, a sentence or line already said) said
+ * words, so a link alone on its first line is a label of what was said.
+ */
+function withoutLinks(markdown: string, afterProse: boolean): string {
+  let continuing = afterProse;
+  return markdown
+    .split("\n")
+    .map((line) => {
+      if (!line.trim()) {
+        continuing = false;
+        return line;
+      }
+      const out = linksInLine(line, continuing && !STARTS_ITEM.test(line));
+      // A line that said nothing (a link dropped) leaves the paragraph as it was.
+      if (out.said) continuing = true;
+      return out.text;
+    })
+    .join("\n");
+}
+
 export interface SpeakableOptions {
   /**
    * Keep paths whole, not shortened to a file name: an approval names exactly
@@ -49,6 +153,12 @@ export interface SpeakableOptions {
    * `pathsAsWords` then says them without their slashes.
    */
   keepPaths?: boolean;
+  /**
+   * The text goes on from words already said (a sentence cut from a line, a line
+   * under one): a link standing alone is then only the label of that, not said.
+   * Passed by sentenceStream.ts, which cuts a reply into sentences as they come.
+   */
+  afterProse?: boolean;
 }
 
 export function speakableText(markdown: string, options: SpeakableOptions = {}): string {
@@ -56,8 +166,7 @@ export function speakableText(markdown: string, options: SpeakableOptions = {}):
   text = text.replace(/```[\s\S]*?(?:```|$)/g, "\n"); // fenced code: shown, not said
   text = text.replace(/^\s*\|.*\|\s*$/gm, ""); // table rows
   text = text.replace(/!\[[^\]]*\]\([^)]*\)/g, ""); // images
-  text = text.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1"); // links keep their words
-  text = text.replace(/https?:\/\/\S+/g, "a link");
+  text = withoutLinks(text, options.afterProse === true); // links: never their label twice, never an address
   text = text.replace(/`([^`]+)`/g, "$1"); // inline code keeps its words
   if (!options.keepPaths) text = shortenPaths(text);
   text = text.replace(/^\s{0,3}#{1,6}\s+/gm, ""); // headings
@@ -67,14 +176,29 @@ export function speakableText(markdown: string, options: SpeakableOptions = {}):
   // Emphasis marks, only where they wrap words: `snake_case` keeps its `_`.
   text = text.replace(/(^|[^\w])(\*\*|__|\*|_|~~)(?=\S)([^*_~\n]+?)\2(?=[^\w]|$)/gm, "$1$3");
   // Each remaining line is a clause; end it so the voice pauses there.
-  return text
+  const clauses = text
     .split("\n")
     .map((line) => line.trim())
     .filter(Boolean)
-    .map((line) => (/[.!?:;,]$/.test(line) ? line : `${line}.`))
+    .map((line) => (/[.!?:;,]$/.test(line) ? line : `${line}.`));
+  // The same words are never said twice in a row (a headline and the link under it).
+  return withoutRepeats(clauses)
     .join(" ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+/** `parts` without any that is heard as the one before it. */
+export function withoutRepeats(parts: readonly string[]): string[] {
+  const kept: string[] = [];
+  let before = "";
+  for (const part of parts) {
+    const now = heardAs(part);
+    if (now && now === before) continue;
+    kept.push(part);
+    if (now) before = now;
+  }
+  return kept;
 }
 
 /** Marks that carry meaning here, stood in for by private characters until the rest has gone. */
@@ -86,6 +210,17 @@ const keptAs = (text: string) =>
   text.replace(/[-/=><#!]/g, (mark) => keptMark(KEPT_MARKS.indexOf(mark as (typeof KEPT_MARKS)[number])));
 
 const RAW_ADDRESS = /(?:\bhttps?:\/\/|\bwww\.)[^\s`"'<>)\]}]*[^\s`"'<>)\]}.,;:!?]/g;
+/**
+ * Each raw address as nothing when it ends words that already say something (at
+ * least `NEWS_WORDS` before it, nothing after), and as "a link" otherwise, where the
+ * sentence would break without it ("See a link", "Open a link now").
+ */
+function addressesAsWords(text: string): string {
+  return text.replace(RAW_ADDRESS, (address: string, at: number) =>
+    wordsIn(text.slice(at + address.length)).length === 0 && completeWithoutLink(text.slice(0, at)) ? "" : "a link",
+  );
+}
+
 /** A command's flag: ends at a space, the end, a closing mark, or punctuation that ends a word. */
 const FLAG = /(^|[\s`'"([{])--?[A-Za-z][\w-]*(=\S*?)?(?=[.,;:!?]*(?:\s|$)|[`'")\]}])/g;
 const NUMBER = String.raw`\d+(?:\.\d+)?`;
@@ -120,7 +255,7 @@ function keepMeaningfulMarks(text: string): string {
  * `2026-11-04`, `24/7`, `3.5/4.5`, `x > 5`, `a = b`, `C#` and `.env` stay as written.
  */
 export function sayableText(text: string): string {
-  const cleaned = keepMeaningfulMarks(shortenPaths(text.replace(RAW_ADDRESS, "a link")).replace(FLAG, "$1"))
+  const cleaned = keepMeaningfulMarks(shortenPaths(addressesAsWords(text)).replace(FLAG, "$1"))
     .replace(/\s*[—–]\s*|\s+-+\s+/g, ", ") // a dash between words is a pause
     .replace(/([A-Za-z0-9])[-_/\\]+(?=[A-Za-z0-9])/g, "$1 ") // kebab-case, snake_case, either/or
     .replace(/[`*_#|<>=~^{}[\]()"\\/]+/g, " ") // marks nobody says
@@ -143,10 +278,12 @@ export function wordCount(text: string): number {
  * `app.ts` or `Node.js` is part of a word, not the end of a sentence.
  */
 export function sentences(text: string): string[] {
-  return text
-    .split(/(?<=[.!?।])\s+/)
-    .map((sentence) => sentence.trim())
-    .filter(Boolean);
+  return withoutRepeats(
+    text
+      .split(/(?<=[.!?।])\s+/)
+      .map((sentence) => sentence.trim())
+      .filter(Boolean),
+  );
 }
 
 /** Whole sentences from the start, up to about `maxWords` words. */
