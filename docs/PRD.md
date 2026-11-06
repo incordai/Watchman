@@ -1,5 +1,17 @@
 # Watchman PRD
 
+## Index
+- problem: what is broken without Watchman
+- what it is: the desktop app, its sessions, worktrees and proxy review
+- what it is not: what people mistake it for
+- users: who it is for
+- scope: what is in the product now
+- non-goals: what is deliberately not being built
+- must never: what the proxy must never approve here
+- governance: maintainer, setup, security reporting, license
+- risks: open risks and gaps
+- open questions: what still needs the owner
+
 ## Problem
 Developers running multiple AI coding-agent CLIs (Claude Code, Codex, Cursor, etc.) have no unified interface: each lives in its own terminal, with no shared view of parallel work, no safe way to merge concurrent agent edits, and no memory of past mistakes or decisions across sessions.
 
@@ -17,9 +29,9 @@ Typing `/operator` (aliases `/mono`, `/monocode`) at the start of a composer mes
 - CHANGELOG.md is currently empty (just the title heading) — no version-by-version history is tracked there despite the file existing.
 
 ## Users
-Not established in indexed docs — open question.
+Developers who run several AI coding agents, and new coders who have never used git: nothing may depend on a project having a repository (the owner, 2026-11-06). The owner's own use on Windows and an 8 GB Mac is the test of every release.
 
-## Scope (current, per CHANGELOG through 1.0.5, README, CONTRIBUTING.md, and runtime-api-roadmap)
+## Scope
 - Multi-provider agent sessions (10 providers), on-demand worktree isolation, merge/discard via Incord proxy review.
 - Bundled Incord memory engine, syncs to Incord Cloud or self-hosted server.
 - Phone pairing (1.0.4) and Cloud box, end-to-end encrypted; phone pairing reachable via watchman.incord.ai (confirmed in README), paired from Watchman's Settings › Phones.
@@ -37,12 +49,20 @@ Not established in indexed docs — open question.
 - Windows prebuilt installer (`Watchman_x64-setup.exe`, self-updating) is the only prebuilt package; macOS/Linux require building from source (`.deb`, AppImage, or `.rpm`), confirmed in README.
 - Fedora/Enterprise Linux 10 build path documented, requiring EPEL (and on Oracle Linux 10, `oracle-epel-release-el10` + the `ol10_developer_EPEL` repo) — native `.rpm` avoids a Wayland/Mesa EGL crash the Ubuntu-built AppImage can hit.
 
-## Non-goals (as stated in adjacent docs)
+## Non-goals
 - New provider adapters explicitly paused (CONTRIBUTING.md, also restated in README) until existing ten converge on shared session lifecycle, catalog probes, usage, approvals, and slash-command/skill wiring — a PR adding a new provider is closed on sight, even if the work is good; this section of CONTRIBUTING.md goes away once the pause lifts.
 - No autonomous merging to main; no training/fine-tuning of frontier models.
 - Any product-direction change (new surface, new provider behavior, shape-changing refactor) requires an issue opened first, per CONTRIBUTING.md — framed explicitly as "I'd rather you hear 'I'm already halfway through that' before you write it than after," not gatekeeping. New-provider PRs are not accepted even from a pre-opened issue until the pause lifts.
 
-## Governance / project health
+## Must never
+- Merge, push or deploy without the review or the owner's approval the action requires.
+- Switch off a guard, or route around a guard's or the proxy's refusal.
+- Put a secret, key or cookie in memory, logs, findings, errors or the frontend.
+- Pass a user id to an Incord service, or read the OS credential store without the owner's approval.
+- Need a paid outside service to work, or hand steps after a clean install.
+- Work on only one system: Windows, macOS and Linux share the same code.
+
+## Governance
 - Single maintainer; project explicitly "early," small focused PRs land faster than large ambitious ones. CONTRIBUTING.md: the maintainer may close a PR, ask to shrink it, or implement the idea differently — "a call about scope and timing, not about you or the quality of your work." Contributor Covenant (v2.1) applies to conduct; maintainer may warn, restrict, or ban. Conduct reports go through GitHub to maintainers, with an option to request privacy.
 - Dev setup: Node.js 20+, current stable Rust, at least one provider CLI installed/logged in (one is enough — missing CLIs are disabled with an install hint, not a blocker). Pre-push gate: `npm run check` (vitest, `tsc --noEmit`, `cargo fmt`, `cargo clippy`, `cargo test` — same as CI), splittable into `check:web`/`check:rust`.
 - Codebase layout (confirmed by CONTRIBUTING.md): `src/app/` (application composition, startup, window shell, release/update UI), `src/features/` (product behavior grouped by feature, UI+model+data+hooks+tests together), `src/integrations/harness/` (provider-independent harness core plus one folder per provider adapter), `src/platform/tauri/` (browser-to-Tauri adapters for filesystem, PTY, clipboard, platform behavior), `src/shared/` (reusable UI/hooks/utilities with no feature behavior), `src-tauri/src/` (Rust: PTYs, filesystem/git, session storage, native window). Each provider adapter under `src/integrations/harness/providers/<name>` pairs a lifecycle adapter (e.g. `claudeAdapter.ts`) with a pure, unit-tested protocol module (e.g. `claudeProtocol.ts`) — the entry point for provider-side bug fixes, fixable with only one provider CLI installed.
@@ -51,7 +71,7 @@ Not established in indexed docs — open question.
 - No sandboxing claim beyond worktree isolation — a Watchman session can edit files and run commands exactly as the underlying CLI would in a terminal; treat a bad prompt with that level of trust. Watchman itself holds no GitHub token (`gh` holds the login).
 - MIT license, © 2026 Incord AI; design credited to MonoCode by Nick, whose MIT notice is retained in LICENSE; provider names/logos are trademarks of their owners (NOTICE).
 
-## Risks / open items
+## Risks
 - Runtime API cloud mode (steps 8-10) unbuilt; step 6 deferred pending memory engine's per-project database work.
 - Several engine routes Watchman already calls are not yet served.
 - Security model depends on treating agent CLIs as if run directly in a terminal — confirmed verbatim in SECURITY.md.
@@ -62,4 +82,4 @@ Not established in indexed docs — open question.
 - CHANGELOG.md is empty (title only) — no recorded version history to cross-check version-specific claims (e.g. 1.0.4/1.0.5 feature attribution) against.
 
 ## Open questions
-See `questions` field.
+Whether SECURITY.md's `watchman issue` and `watchman improve --pr` text is current, legacy or planned: see ASSUMPTIONS.md.
