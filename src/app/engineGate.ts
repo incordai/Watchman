@@ -22,14 +22,15 @@ import type { EngineModel } from "../features/voice/model/modelDownloads";
  * EVERY STEP IS AN EQUAL SHARE OF THE RING: 100 divided by the number of steps,
  * counted from the lists: the start stages (`BOOT_STAGES`; the engine opening its
  * stores is as many steps as the engine says it has), each start-up API the engine
- * answers, and each model the engine keeps. A step moves the ring by its share when
- * it has really finished; a model being downloaded moves its share with the bytes
- * really received. THE RING NEVER RUNS AHEAD OF WHAT HAS HAPPENED: no timer is behind
- * the percent, it never goes down, and it is not 100 until every API has answered and
- * every model is in place. A step whose length nobody knows holds the ring where it
- * is and says which step it is in, with the seconds really spent in it. Between two
- * real values the number may ease up one point at a time (`EASE_MS`), never past the
- * real one.
+ * answers, and each model the engine keeps that is coming (`counted`). A step moves
+ * the ring by its share when it has really finished; a model being downloaded moves
+ * its share with the bytes really received, and an engine step with parts of its own
+ * (the search model compiling its shapes) with the parts really done. THE RING NEVER
+ * RUNS AHEAD OF WHAT HAS HAPPENED: no timer is behind the percent, it never goes down,
+ * and it is not 100 until every API has answered and every model is in place. A step
+ * whose length nobody knows holds the ring where it is and says which step it is in,
+ * with the seconds really spent in it. Between two real values the number may ease up
+ * one point at a time (`EASE_MS`), never past the real one.
  *
  * It never opens by itself while memory is down or a model is missing: past the
  * limit the screen names what is not answering, or why a model is not here, and
@@ -77,6 +78,8 @@ export interface EngineBoot {
   of: number;
   /** What the engine is doing, in its own words. */
   label: string;
+  /** Part-way through this step, when the step has parts of its own (the search model's shapes compiling). */
+  sub?: { done: number; of: number };
 }
 
 const LOOK_AGAIN_MS = 300;
@@ -91,7 +94,7 @@ export const EASE_MS = 18;
 const SHOW_SECONDS_AFTER_MS = 3_000;
 /** The longest line of `install`'s output shown. */
 const OUTPUT_LINE_CHARS = 90;
-/** A model that is downloading is never counted whole before it is in place. */
+/** A model that is downloading, or a step with parts, is never counted whole before it is. */
 const NEARLY_WHOLE = 0.99;
 
 export type BootStageId = "engine" | "prepare" | "start";
@@ -103,11 +106,19 @@ export type BootStageId = "engine" | "prepare" | "start";
  */
 export const BOOT_STAGES: readonly BootStageId[] = ["engine", "prepare", "start"];
 
+/** The engine's name for a model memory-engine.json calls something else. */
+const ENGINE_ID_OF_BUNDLED: Record<string, string> = { embedder: "search" };
+
 /**
- * How many models the engine keeps, as memory-engine.json lists them, until the
- * engine itself says (its list wins once it answers).
+ * The models memory-engine.json lists, by the engine's ids: these are coming on any
+ * engine that runs this settings file, and a count of them stands in until the engine
+ * says which it keeps.
  */
-const EXPECTED_MODELS = engineModels.length + model_packs.length;
+const LISTED_MODELS: ReadonlySet<string> = new Set([
+  ...engineModels.map((model) => ENGINE_ID_OF_BUNDLED[model.name] ?? model.name),
+  ...model_packs.map((pack) => pack.id),
+]);
+const EXPECTED_MODELS = LISTED_MODELS.size;
 /** How long a start may take before the screen offers to open anyway: the settings' own limit. */
 const OVERDUE_MS = timeouts.ready_overdue_secs * 1000;
 
@@ -150,8 +161,22 @@ export function startSteps(state: EngineReady, boot: EngineBoot | null): { steps
   const steps = boot && boot.of > 0 ? Math.floor(boot.of) : 1;
   if (engineServing(state)) return { steps, done: steps };
   if (!boot) return { steps, done: 0 };
-  const done = boot.stage === "serving" ? steps : Math.floor(boot.step) - 1;
+  if (boot.stage === "serving") return { steps, done: steps };
+  // The steps before this one are done; a step with parts counts the parts that are, never the whole before it ends.
+  const part = boot.sub && boot.sub.of > 0 ? Math.min(NEARLY_WHOLE, boot.sub.done / boot.sub.of) : 0;
+  const done = Math.floor(boot.step) - 1 + part;
   return { steps, done: Math.max(0, Math.min(steps, done)) };
+}
+
+/**
+ * The models that are coming: every one the engine lists, except one that is in no state
+ * to come (`none`, nothing started, nothing waiting) and that memory-engine.json does not
+ * list either. A listed model in that state is still coming, and counts. A cloud box with no
+ * place for models lists none, or only these, and has nothing to wait for. `null` stays
+ * `null`: a list that could not be read.
+ */
+export function counted(models: EngineModel[] | null): EngineModel[] | null {
+  return models && models.filter((model) => model.download.state !== "none" || LISTED_MODELS.has(model.id));
 }
 
 /** A model that is in place. */
@@ -168,7 +193,8 @@ function modelShare(model: EngineModel): number {
 
 /** Whether a model is still to come: asked and not in place. A list that could not be read waits for nothing. */
 export function modelsWaiting(models: EngineModel[] | null): boolean {
-  return models !== null && models.some((model) => !inPlace(model));
+  const list = counted(models);
+  return list !== null && list.some((model) => !inPlace(model));
 }
 
 /** Every step finished: every API answered and every model in place. */
@@ -185,11 +211,12 @@ export function bootSteps(
 ): { steps: number; done: number } {
   const stages = stagesDone(state, engine, boot);
   const start = startSteps(state, boot);
-  const modelCount = models ? models.length : EXPECTED_MODELS;
+  const list = counted(models);
+  const modelCount = list ? list.length : EXPECTED_MODELS;
   const apisDone = state.ready ? state.total : Math.max(0, state.total - state.waiting.length);
   const before = BOOT_STAGES.filter((id) => id !== "start");
   const stagesCount = before.filter((id) => stages[id]).length;
-  const modelsDone = models ? models.reduce((sum, model) => sum + modelShare(model), 0) : 0;
+  const modelsDone = list ? list.reduce((sum, model) => sum + modelShare(model), 0) : 0;
   return {
     steps: before.length + start.steps + state.total + modelCount,
     done: stagesCount + start.done + apisDone + modelsDone,
@@ -310,14 +337,15 @@ export function loadingText(
     }
     case "start":
       return boot && boot.stage === "opening" && boot.label
-        ? `Starting the memory engine: ${boot.label}, step ${boot.step} of ${boot.of}${spent}`
+        ? `Starting the memory engine: ${boot.label}, step ${boot.step} of ${boot.of}${boot.sub ? `, ${boot.sub.done} of ${boot.sub.of} parts` : ""}${spent}`
         : `Starting the memory engine and opening its stores${spent}`;
     case "apis": {
       const done = state.total - state.waiting.length;
       return `Checking ${apiName(state.waiting[0] ?? "memory")}, ${done} of ${state.total} ready`;
     }
     case "models": {
-      const model = models ? modelInFocus(models) : undefined;
+      const list = counted(models);
+      const model = list ? modelInFocus(list) : undefined;
       return model ? modelText(model, overdue) : "Checking the models";
     }
   }
@@ -407,7 +435,15 @@ export function parseEngineBoot(raw: unknown): EngineBoot | null {
   const of = file.of;
   if (!stage || typeof step !== "number" || typeof of !== "number" || !Number.isFinite(step) || !Number.isFinite(of)) return null;
   if (of < 1 || step < 1) return null;
-  return { stage, step: Math.min(step, of), of, label: typeof file.label === "string" ? file.label : "" };
+  const boot: EngineBoot = { stage, step: Math.min(step, of), of, label: typeof file.label === "string" ? file.label : "" };
+  const sub = file.sub;
+  if (typeof sub === "object" && sub !== null) {
+    const { done, of: total } = sub as Record<string, unknown>;
+    if (typeof done === "number" && typeof total === "number" && Number.isFinite(done) && total >= 1 && done >= 0) {
+      boot.sub = { done: Math.min(done, total), of: total };
+    }
+  }
+  return boot;
 }
 
 /** Which of its own steps the engine says it is in; null when it says nothing (an older engine, or none starting). */
