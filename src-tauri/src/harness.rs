@@ -1977,11 +1977,41 @@ pub(crate) fn resolve_codex() -> Option<PathBuf> {
         .map(|local| PathBuf::from(local).join(r"Programs\OpenAI\Codex\bin\codex.exe"));
     #[cfg(not(windows))]
     let native = None;
-    first_binary(codex_candidates(
-        dirs_home().map(PathBuf::from),
-        native,
-        which_via_login_shell("codex"),
-    ))
+    let from_shell = which_via_login_shell("codex");
+    // The real program inside an npm install, in place of its wrapper, for the reason above.
+    let packaged = from_shell
+        .as_deref()
+        .filter(|_| cfg!(windows))
+        .and_then(Path::parent)
+        .and_then(|bin| codex_exe_in_package(&bin.join("node_modules").join("@openai").join("codex")));
+    let mut candidates = codex_candidates(dirs_home().map(PathBuf::from), native, from_shell);
+    if let Some(exe) = packaged {
+        candidates.insert(0, exe);
+    }
+    // THE OLD INSTALL MUST NOT SHADOW THE NEW ONE, as for Claude: the native 0.145 from July
+    // won over the 0.167 the terminal runs, so Watchman offered 3 models where the CLI offers
+    // 8 (the owner, 2026-11-06). The newest wins, wherever it is listed.
+    static CACHE: NewestCache = std::sync::Mutex::new(None);
+    newest_install(&CACHE, candidates)
+}
+
+/// The `bin/codex.exe` inside an npm install of Codex: npm keeps it in a platform package
+/// a few folders down, whose name holds the platform, so it is found rather than spelled out.
+fn codex_exe_in_package(root: &Path) -> Option<PathBuf> {
+    /// Far enough for `node_modules/@openai/<platform>/vendor/<triple>/bin`.
+    const DEPTH: usize = 7;
+    let mut stack = vec![(root.to_path_buf(), 0)];
+    while let Some((dir, depth)) = stack.pop() {
+        let exe = dir.join("bin").join("codex.exe");
+        if exe.is_file() {
+            return Some(exe);
+        }
+        if depth < DEPTH {
+            let entries = std::fs::read_dir(&dir).into_iter().flatten().flatten();
+            stack.extend(entries.map(|e| e.path()).filter(|p| p.is_dir()).map(|p| (p, depth + 1)));
+        }
+    }
+    None
 }
 
 /// `resolve_codex`'s search order, apart from the environment it reads.
@@ -2096,13 +2126,21 @@ pub(crate) fn pick_newest_claude(found: &[(PathBuf, Option<[u64; 3]>)]) -> Optio
     best.map(|(path, _)| path.clone())
 }
 
-/// [`pick_newest_claude`] over the installs that exist, each asked its version (a few
-/// seconds at most each), the answer kept for ten minutes so the many callers of
-/// `resolve_claude` ask once.
+/// One agent's last answer from [`newest_install`] and when it was found.
+type NewestCache = std::sync::Mutex<Option<(std::time::Instant, Option<PathBuf>)>>;
+
+/// The newest `claude` of those listed. Called by `resolve_claude`.
 fn newest_claude(candidates: Vec<PathBuf>) -> Option<PathBuf> {
-    use std::sync::Mutex;
-    static CACHE: Mutex<Option<(std::time::Instant, Option<PathBuf>)>> = Mutex::new(None);
-    if let Ok(cache) = CACHE.lock() {
+    static CACHE: NewestCache = std::sync::Mutex::new(None);
+    newest_install(&CACHE, candidates)
+}
+
+/// [`pick_newest_claude`] over the installs that exist, each asked its version (a few
+/// seconds at most each), the answer kept for ten minutes so the many callers of a
+/// resolver ask once. `claude --version` and `codex --version` both read through
+/// [`parse_claude_version`]. Called by `newest_claude` and `resolve_codex`.
+fn newest_install(cache: &NewestCache, candidates: Vec<PathBuf>) -> Option<PathBuf> {
+    if let Ok(cache) = cache.lock() {
         if let Some((at, found)) = cache.as_ref() {
             if at.elapsed() < Duration::from_secs(600) && found.as_ref().map_or(true, |p| p.is_file()) {
                 return found.clone();
@@ -2111,7 +2149,8 @@ fn newest_claude(candidates: Vec<PathBuf>) -> Option<PathBuf> {
     }
     let mut seen: Vec<PathBuf> = Vec::new();
     let mut found: Vec<(PathBuf, Option<[u64; 3]>)> = Vec::new();
-    for path in candidates.into_iter().filter(|p| p.is_file()) {
+    // Through `existing_binary`: on Windows a listed `codex` is really `codex.exe` or `codex.cmd`.
+    for path in candidates.into_iter().filter_map(existing_binary) {
         let real = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
         if seen.contains(&real) {
             continue;
@@ -2125,7 +2164,7 @@ fn newest_claude(candidates: Vec<PathBuf>) -> Option<PathBuf> {
     let picked = pick_newest_claude(&found);
     // Only an install that was found is kept: one installed a minute later is found next time.
     if picked.is_some() {
-        if let Ok(mut cache) = CACHE.lock() {
+        if let Ok(mut cache) = cache.lock() {
             *cache = Some((std::time::Instant::now(), picked.clone()));
         }
     }
@@ -2680,6 +2719,61 @@ mod codex_resolution_tests {
         let resolved = first_binary(codex_candidates(Some(home), None, None));
         assert_eq!(resolved, Some(local_bin));
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A runnable stand-in that answers `--version` as the real one does.
+    fn fake_codex_version(dir: &Path, version: &str) -> PathBuf {
+        std::fs::create_dir_all(dir).unwrap();
+        #[cfg(windows)]
+        let path = {
+            let path = dir.join("codex.cmd");
+            std::fs::write(&path, format!("@echo codex-cli {version}\r\n")).unwrap();
+            path
+        };
+        #[cfg(not(windows))]
+        let path = {
+            use std::os::unix::fs::PermissionsExt;
+            let path = dir.join("codex");
+            std::fs::write(&path, format!("#!/bin/sh\necho codex-cli {version}\n")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            path
+        };
+        path
+    }
+
+    /// The owner, 2026-11-06: Watchman ran the 0.145 listed first and offered 3 models, while
+    /// the terminal ran 0.167 and offered 8.
+    #[test]
+    fn the_newest_codex_wins_wherever_it_is_listed() {
+        let dir = std::env::temp_dir().join(format!("watchman-codex-newest-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let old = fake_codex_version(&dir.join("native"), "0.145.0");
+        let new = fake_codex_version(&dir.join("npm"), "0.167.0");
+        let cache: NewestCache = std::sync::Mutex::new(None);
+        assert_eq!(newest_install(&cache, vec![old.clone(), new.clone()]), Some(new.clone()));
+        let cache: NewestCache = std::sync::Mutex::new(None);
+        assert_eq!(newest_install(&cache, vec![new.clone(), old]), Some(new.clone()));
+        // Nothing listed exists: found next time, not remembered as missing.
+        let cache: NewestCache = std::sync::Mutex::new(None);
+        assert_eq!(newest_install(&cache, vec![dir.join("gone").join("codex")]), None);
+        assert_eq!(newest_install(&cache, vec![new.clone()]), Some(new));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The folders of a real npm install on Windows, 0.167.
+    #[test]
+    fn the_real_exe_is_found_inside_an_npm_package() {
+        let dir = std::env::temp_dir().join(format!("watchman-codex-package-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(codex_exe_in_package(&dir), None, "no package");
+        let bin = dir.join("node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        std::fs::write(dir.join("bin/codex.js"), "").unwrap();
+        assert_eq!(codex_exe_in_package(&dir), None, "the package's own bin holds only the wrapper script");
+        std::fs::write(bin.join("codex.exe"), "").unwrap();
+        assert_eq!(codex_exe_in_package(&dir), Some(bin.join("codex.exe")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -452,10 +452,13 @@ export async function transferHarnessSessionAccount(input: {
  * Boot used to refresh every adapter; that spawned unused CLIs (Pi with
  * extensions can sit at ~1GB) even when the workspace never touched them.
  */
-/** `force` re-reads a catalog that already loaded, e.g. after a CLI update. */
+/**
+ * `force` re-reads a catalog that already loaded, e.g. after a CLI update.
+ * `maxAgeMs` re-reads one loaded longer ago than that (`ModelPicker.tsx`).
+ */
 export async function refreshHarnessCatalogs(
   ids: Iterable<HarnessId>,
-  options?: { force?: boolean },
+  options?: { force?: boolean; maxAgeMs?: number },
 ): Promise<void> {
   const wanted = new Set(ids);
   if (wanted.size === 0) return;
@@ -464,7 +467,7 @@ export async function refreshHarnessCatalogs(
       .filter((adapter) => wanted.has(adapter.id))
       .map(async (adapter) => {
         if (!adapter.refreshCatalog) return;
-        if (!options?.force && hasLiveCatalog(adapter.id)) return;
+        if (!options?.force && hasLiveCatalog(adapter.id, options?.maxAgeMs)) return;
         await adapter.refreshCatalog().catch((error: unknown) => {
           console.debug(`[watchman] ${adapter.id} catalog`, error);
         });

@@ -19,6 +19,7 @@ import {
   type ReactNode,
 } from "react";
 import {
+  CATALOG_MAX_AGE_MS,
   coerceModelPickerTab,
   findModel,
   getModelSnapshot,
@@ -490,7 +491,7 @@ export function ModelPicker({
   useEffect(() => {
     if (!open) return;
     void probeHarnessAvailability();
-    void refreshHarnessCatalogs([current.harness]);
+    void refreshHarnessCatalogs([current.harness], { maxAgeMs: CATALOG_MAX_AGE_MS });
     setTab(
       coerceModelPickerTab(current.harness, (id) =>
         pickerHarnesses.includes(id),
@@ -513,7 +514,7 @@ export function ModelPicker({
     if (!open || submenu?.kind !== "models" || visibleTab === "favorites") {
       return;
     }
-    void refreshHarnessCatalogs([visibleTab]);
+    void refreshHarnessCatalogs([visibleTab], { maxAgeMs: CATALOG_MAX_AGE_MS });
   }, [open, submenu?.kind, visibleTab]);
 
   useEffect(() => {

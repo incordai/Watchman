@@ -250,6 +250,13 @@ const EMPTY_MODELS: AgentModel[] = [];
 
 let overlays: Partial<Record<HarnessId, AgentModel[]>> = {};
 let overlayDefaults: Partial<Record<HarnessId, string>> = {};
+/** When each harness's live list was last read, for `hasLiveCatalog`. */
+let overlayLoadedAt: Partial<Record<HarnessId, number>> = {};
+/**
+ * How old a live list may be when the model picker opens before it is read again.
+ * Long enough that a picker opened all day does not keep starting a CLI.
+ */
+export const CATALOG_MAX_AGE_MS = 60 * 60 * 1000;
 let catalogVersion = 0;
 const listeners = new Set<() => void>();
 
@@ -275,6 +282,7 @@ export function getModelSnapshot(): number {
 export function setHarnessModels(harness: HarnessId, models: AgentModel[]) {
   if (models.length === 0) return;
   overlays = { ...overlays, [harness]: models };
+  overlayLoadedAt = { ...overlayLoadedAt, [harness]: Date.now() };
   overlayDefaults = {
     ...overlayDefaults,
     [harness]: pickDefaultId(harness, models),
@@ -282,14 +290,21 @@ export function setHarnessModels(harness: HarnessId, models: AgentModel[]) {
   emit();
 }
 
-/** True after a live CLI catalog has replaced the built-in fallback list. */
-export function hasLiveCatalog(harness: HarnessId): boolean {
-  return overlays[harness] != null;
+/**
+ * True after a live CLI catalog has replaced the built-in fallback list. With
+ * `maxAgeMs`, only one loaded that recently: a CLI gains models while Watchman
+ * stays open, and a list loaded once was never read again until a restart.
+ */
+export function hasLiveCatalog(harness: HarnessId, maxAgeMs?: number): boolean {
+  if (overlays[harness] == null) return false;
+  if (maxAgeMs == null) return true;
+  return Date.now() - (overlayLoadedAt[harness] ?? 0) < maxAgeMs;
 }
 
 /** Test seam. */
 export function resetHarnessModelOverlays() {
   overlays = {};
+  overlayLoadedAt = {};
   overlayDefaults = {};
   emit();
 }
