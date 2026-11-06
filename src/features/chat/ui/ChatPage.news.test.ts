@@ -36,7 +36,7 @@ vi.mock("../../../integrations/harness/core/registry", async (real) => ({
 const { ChatView } = await import("./ChatView");
 const { chatStore } = await import("../model/chatStore");
 const { runHarnessTextPrompt } = await import("../../../integrations/harness/core/registry");
-const { NEWS_ASKED_HEADING, NEWS_SOURCE_RULE } = await import("../model/chatPrompt");
+const { NEWS_SOURCE_RULE } = await import("../model/chatPrompt");
 const { NEWS_HINT } = await import("../model/chatNews");
 
 // The list's own entry: nothing in the code names it.
@@ -94,6 +94,13 @@ async function say(harness: "claude" | "codex" | "antigravity" | "local", model:
 }
 
 const newsAsks = () => asked.filter((call) => call.command === "mcp_source_latest");
+/** The newest reply saved in any chat. */
+const lastReply = () =>
+  chatStore()
+    .load()
+    .chats.flatMap((chat) => chat.messages)
+    .filter((m) => m.role === "assistant")
+    .at(-1)?.text;
 
 describe("asking for news in the chat", () => {
   it.each([
@@ -122,12 +129,11 @@ describe("asking for news in the chat", () => {
     expect((await say("codex", "codex:gpt-5", "any news today?"))?.prompt).not.toContain(NEWS_SOURCE_RULE.trim());
   });
 
-  it("gives Incord Mini the articles in its system turn, headed to be told with their links", async () => {
+  it("answers Incord Mini's news in code, the headlines with their links, and does not ask the model", async () => {
     const sent = await say("local", "local:incord-mini", "any news about water?");
+    expect(sent).toBeUndefined();
     expect(newsAsks()[0]?.args).toEqual({ url: LISTED.url, topic: "water", limit: 5 });
-    const [head] = sent?.messages ?? [];
-    expect(head?.role).toBe("system");
-    expect(head?.content).toContain(`${NEWS_ASKED_HEADING("Daily Wire")}\n- Water crisis in Dehradun (india): https://news.example.org/en/india/water-crisis-1`);
+    expect(lastReply()).toContain("1. [Water crisis in Dehradun](https://news.example.org/en/india/water-crisis-1)");
   });
 
   it("asks the source nothing for a message that is not about news, or only mentions it, and tells the model how news reaches it", async () => {
@@ -160,6 +166,7 @@ describe("asking for news in the chat", () => {
     root.unmount();
     root = createRoot(host);
     const mini = await say("local", "local:incord-mini", "any news today?");
-    expect(mini?.messages?.[0]?.content).toContain("could not give any right now (Daily Wire: could not reach https://news.example.org (connection refused))");
+    expect(mini).toBeUndefined();
+    expect(lastReply()).toBe("Daily Wire could not give news right now: Daily Wire: could not reach https://news.example.org (connection refused).");
   });
 });

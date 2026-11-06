@@ -80,6 +80,15 @@ export const STOPPED_MARK = "_(stopped)_";
  */
 export const COPY_SIMILARITY = 0.9;
 
+/**
+ * A message that is only a greeting ("Hi. How are you?"). Its exchange is not
+ * sent back to Incord Mini: its reply is the model's introduction, and shown
+ * the introduction as the turn before, the model said it again at the start of
+ * the next answer (the owner's real chat, 2026-11-05).
+ */
+export const GREETING =
+  /^\s*(?:(?:hi+|hello+|hey+|hola|yo|namaste|good (?:morning|afternoon|evening)|how are you|how r u|how's it going|what's up|sup|kya haal(?: hai)?)[\s.,!?]*)+$/i;
+
 function trigrams(text: string): Map<string, number> {
   const t = text.toLowerCase().replace(/\s+/g, " ").trim();
   const counts = new Map<string, number>();
@@ -147,7 +156,7 @@ export function plainChatTurns(history: ChatMessage[], message: string, given: L
     }
   });
   const pairs = exchanges
-    .filter((_, i) => !copied.has(i))
+    .filter((e, i) => !copied.has(i) && !GREETING.test(e.ask))
     .map((e): PlainTurn[] => [
       { role: "user", content: e.ask },
       { role: "assistant", content: e.reply },
