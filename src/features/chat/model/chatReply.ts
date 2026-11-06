@@ -25,10 +25,20 @@ import { sessionTopicId } from "../../memory/model/topicMemory";
 import { reasonText } from "../../notifications/model/errorNotices";
 import { readChatFiles, type ReadChatFiles } from "./chatFiles";
 import { recallAcross, recallChatMemory } from "./chatMemory";
-import { buildChatPrompt, plainChatTurns, recentHistory } from "./chatPrompt";
+import { STOPPED_MARK, buildChatPrompt, plainChatTurns, recentHistory } from "./chatPrompt";
 import type { ChatScope } from "./chatScope";
 import type { ChatHarness, ChatMessage, ChatThread } from "./chatStore";
-import { NEWS_HINT, lookupChatNews, newsArticleLine, newsFailureNotice, newsPromptBlock, sourceNames } from "./chatNews";
+import { appLog } from "../../../shared/appLog";
+import {
+  NEWS_HINT,
+  lookupChatNews,
+  newsFailureNotice,
+  newsFailureReply,
+  newsHeadlinesReply,
+  newsPromptBlock,
+  newsTopic,
+} from "./chatNews";
+import { NO_NEW_ANSWER, cleanLocalReply, localCannot } from "./localReply";
 import { chatNewsTools, chatToolPlan } from "./chatTools";
 import { chatTopicMemory } from "./chatTopics";
 import { MetricsMeter, READER_NOTE, modelPart, readingSavings, researchParts, type ChatUsage } from "./chatUsage";
@@ -157,6 +167,24 @@ export async function produceReply(req: ReplyRequest, hooks: ReplyHooks, turn: R
   const { harness, model, scope, signal } = req;
   const local = harness === "local";
   if (!req.asked.trim()) throw new Error("None of the files could be read, and the message had no words.");
+  // News asked for (chatNews.ts): the owner's news source is asked now, by
+  // Watchman, and its articles go to whichever model answers; a source that
+  // gave none is told to the owner and to the model, not left as "no access".
+  const sources = loadMcpSources();
+  const news = await lookupChatNews({ text: req.text, sources });
+  const noNews = news ? newsFailureNotice(news) : null;
+  if (noNews) hooks.notice("news-source", noNews.title, noNews.detail);
+  // One line for every message, no words of it: whether news was asked, of which
+  // sources, how many articles came and how they were used (the owner reads it in watchman.log).
+  const asking = sources.filter((source) => source.enabled && source.url.trim()).map((source) => source.label);
+  const used = !news ? "none" : local ? (news.articles.length ? "headlines-by-code" : "reason-by-code") : news.articles.length ? "prompt" : "reason-in-prompt";
+  appLog("news.chat", `asked=${news ? "yes" : "no"} sources=${asking.join(", ") || "none"} found=${news?.articles.length ?? 0} used=${used}`);
+  // Incord Mini has no tools and a small model that did not use what it was
+  // handed: for news, and for a request to search or save, the answer is written
+  // here, never left to the model (the owner, 2026-11-05).
+  if (local && news) return news.articles.length ? newsHeadlinesReply(news, newsTopic(req.text)) : newsFailureReply(news);
+  const cannot = local ? localCannot(req.text) : null;
+  if (cannot) return cannot;
   // The first reply after a start or 10 idle minutes loads the model first.
   if (local && (await localModelLoaded()) === false) {
     hooks.notice("model-start", "Starting Incord Mini on this PC", "This first reply takes about 20 seconds longer.");
@@ -180,31 +208,18 @@ export async function produceReply(req: ReplyRequest, hooks: ReplyHooks, turn: R
   const profile = await loadProfile().catch(() => profileSnapshot());
   const owner =
     profile.status === "saved" ? { name: profile.profile.name, about: profile.line, dob: profile.profile.dob } : undefined;
-  // News asked for (chatNews.ts): the owner's news source is asked now, by
-  // Watchman, and its articles go to whichever model answers; a source that
-  // gave none is told to the owner and to the model, not left as "no access".
-  const sources = loadMcpSources();
-  const news = await lookupChatNews({ text: req.text, sources });
-  const noNews = news ? newsFailureNotice(news) : null;
-  if (noNews) hooks.notice("news-source", noNews.title, noNews.detail);
   // The local model is sent the chat as plain turns instead of a built prompt,
   // cut to the engine's limit of the moment: 1,024 tokens when the model is on
   // the processor, 4,096 on the GPU (localText.ts localMaxPromptTokens).
   const memory = withoutOwnTurns(req.memory, req.history, req.asked);
-  const plainTurns = local
-    ? plainChatTurns(req.history, req.asked, {
-        memory,
-        owner,
-        news: news?.articles.length ? news.articles.map(newsArticleLine) : interestHeadlines(),
-        newsAsked: Boolean(news?.articles.length),
-        newsSource: news ? sourceNames(news) : undefined,
-        newsFailure: noNews ? noNews.detail : undefined,
-        maxPromptTokens: await localMaxPromptTokens(),
-      })
-    : undefined;
+  const maxPromptTokens = local ? await localMaxPromptTokens() : undefined;
+  const plainFor = (history: ChatMessage[]) =>
+    plainChatTurns(history, req.asked, { memory, owner, news: interestHeadlines(), maxPromptTokens });
+  const plainTurns = local ? plainFor(req.history) : undefined;
   // One call of the picked model, its use recorded as one step. `holdSearch`:
   // the reply may be a search request (webTool.ts), not shown while it may be.
-  const ask = async (prompt: string, holdSearch: boolean): Promise<string> => {
+  // `messages`: what Incord Mini is sent, the chat's by default.
+  const ask = async (prompt: string, holdSearch: boolean, messages = plainTurns): Promise<string> => {
     const meter = new MetricsMeter();
     turn.streamed = "";
     try {
@@ -216,7 +231,7 @@ export async function produceReply(req: ReplyRequest, hooks: ReplyHooks, turn: R
         intent: "plan",
         research: tools.agentTools,
         prompt,
-        messages: plainTurns,
+        messages,
         attachments: req.images.length ? req.images : undefined,
         timeoutMs: REPLY_TIMEOUT_MS,
         signal,
@@ -228,7 +243,8 @@ export async function produceReply(req: ReplyRequest, hooks: ReplyHooks, turn: R
           }
           if (event.type === "message.delta") {
             turn.streamed += event.text;
-            if (!holdSearch || !mayBeSearchRequest(turn.streamed)) hooks.onText(turn.streamed);
+            // Incord Mini's reply is cleaned in code (localReply.ts) before it is shown, so it is not streamed.
+            if (!local && (!holdSearch || !mayBeSearchRequest(turn.streamed))) hooks.onText(turn.streamed);
           }
         },
       });
@@ -255,6 +271,16 @@ export async function produceReply(req: ReplyRequest, hooks: ReplyHooks, turn: R
   // A plain reply may search the web itself, on this machine; Research plans its own searches.
   const webTool = tools.webTool;
   const said = await ask(buildChatPrompt({ ...prompt, findings, tools: webTool ? WEB_TOOL_RULES : undefined }), webTool);
+  if (local) {
+    // Incord Mini's reply is cleaned in code (localReply.ts): what it repeats of an
+    // earlier reply and any claimed action are cut; with nothing left it is asked
+    // once more without the chat, and then the answer says so.
+    const earlier = req.history.filter((m) => m.role === "assistant").map((m) => m.text.replace(STOPPED_MARK, ""));
+    const first = cleanLocalReply(said, earlier);
+    const again = first.text ? null : cleanLocalReply(await ask(req.asked, false, plainFor([])), []);
+    appLog("chat.local", `copied=${first.copied} claims=${first.claims} retried=${again ? "yes" : "no"} left=${(again ?? first).text ? "some" : "none"}`);
+    return (again ?? first).text || NO_NEW_ANSWER;
+  }
   const searches = webTool && reader ? searchRequests(said) : null;
   if (!searches || !reader) return said;
   turn.parts[turn.parts.length - 1] = { ...turn.parts[turn.parts.length - 1]!, label: `Deciding to search the web · ${answerer}` };

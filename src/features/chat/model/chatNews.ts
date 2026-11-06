@@ -251,6 +251,37 @@ export function newsPromptBlock(news: ChatNews | null): string {
   );
 }
 
+/** What a headline's line shows of its summary. */
+const HEADLINE_SUMMARY_CHARS = 160;
+
+/**
+ * Incord Mini's whole answer to an ask for news, written here and not by the
+ * model (the owner, 2026-11-05: a small model ignored the articles it was
+ * handed, repeated its first reply and offered to "check"): each headline with
+ * its link and a clipped summary, from the source or sources the list holds.
+ * When a topic was asked and the source had nothing on it (its articles then
+ * are its latest, `topic` "latest"), the answer says so and does not pass the
+ * latest off as the topic's.
+ */
+export function newsHeadlinesReply(news: ChatNews, topic?: string): string {
+  const shown = news.articles.map(readable).filter((item): item is NewsItem => item !== null);
+  const names = sourceNames(news);
+  const offTopic = Boolean(topic) && shown.length > 0 && shown.every((item) => item.topic === "latest");
+  const intro = offTopic ? `${names} had nothing on "${topic}". Its latest news instead:` : `The news from ${names}:`;
+  const lines = shown.map((item, i) => {
+    const summary = oneLine(item.summary, HEADLINE_SUMMARY_CHARS);
+    const title = item.title.replace(/[[\]]/g, "");
+    return `${i + 1}. [${title}](${item.url.replace(/\)/g, "%29")})${summary ? ` — ${summary}` : ""}`;
+  });
+  return `${intro}\n\n${lines.join("\n")}`;
+}
+
+/** Incord Mini's answer when the source gave no news: the plain reason, no offer. */
+export function newsFailureReply(news: ChatNews): string {
+  const why = oneLine(news.failures.join("; "), FAILURE_CHARS) || "it gave no articles";
+  return `${sourceNames(news)} could not give news right now: ${why}.`;
+}
+
 /**
  * For a message that was not read as asking for news while a news source is
  * on: the model is told how news reaches it, so a wrong guess is answered
