@@ -37,6 +37,10 @@ mod macos;
 #[cfg(target_os = "macos")]
 mod macos_background;
 pub mod memory_engine;
+/// Which step of starting the engine is in, for the loading screen; it sits with the
+/// engine's files and is declared here, beside `memory_engine`, which it reads.
+#[path = "memory_engine/boot_status.rs"]
+mod memory_engine_boot_status;
 mod menu;
 mod notes;
 mod notifications;
@@ -448,6 +452,7 @@ pub fn run() {
             memory_engine::memory_engine_status,
             memory_engine::memory_engine_repair,
             memory_engine::memory_engine_ready,
+            memory_engine_boot_status::memory_engine_boot,
             memory_engine::memory_engine_show_window,
             orch_runs::orch_run_token_save,
             orch_runs::orch_run_token_forget,
