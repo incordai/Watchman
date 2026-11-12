@@ -3,10 +3,25 @@
 // first start (src-tauri/src/web_reader.rs `reader_path` runs the one shipped
 // beside watchman.exe).
 //
-// The reader is Inbrowse (`inbrowse.exe`, github.com/incordai/Inbrowse; the
-// old `obscura` builds are not accepted), named by WATCHMAN_WEB_READER_BIN;
-// without it, a copy staged by an earlier run is reused. Either way it is
-// checked twice before it can ship, so a wrong, broken or outdated file fails
+// The reader is Inbrowse (github.com/incordai/Inbrowse; the old `obscura`
+// builds are not accepted), staged as `binaries/web-reader-<target triple>`
+// for the BUILD TARGET, which is the machine this runs on unless --target,
+// WATCHMAN_TARGET, TAURI_ENV_TARGET_TRIPLE or CARGO_BUILD_TARGET names another:
+// 1. WATCHMAN_WEB_READER_BIN names a local build: it wins, always;
+// 2. else the release the settings pin (`tools.inbrowse.bundled_tag` in
+//    src-tauri/memory-engine.json) is downloaded for the target's operating
+//    system and architecture, checked against the release's SHA-256 and unpacked
+//    (stage-web-reader-lib.mjs); an earlier run's copy of that release, or a
+//    local build staged before, is reused;
+// 3. else the build fails, saying so: a release the machine cannot reach is not
+//    shipped around.
+// This is the offline floor of Inbrowse: the engine fetches a newer release
+// itself, on its own schedule, and falls back to this one (Inmem
+// src/agents/inbrowse_update.rs).
+//
+// What is staged is checked twice before it can ship, when this machine can run
+// it (a build for another OS or architecture cannot be run here, so it is not
+// run; its SHA-256 check stands), so a wrong, broken or outdated file fails
 // the build instead of every search and every agent's browser call:
 // - it must load about:blank and print a script's result through the command
 //   line web_reader.rs uses (`fetch <url> --timeout <secs> --eval <script>`);
@@ -22,9 +37,11 @@
 // `stage:engine` (scripts/stage-engine.mjs stages the engine the same way).
 
 import { execFileSync, spawnSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { LOCAL_RECORD, releaseRecord, reusable, stageFromRelease, targetOf } from './stage-web-reader-lib.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SOURCE_ENV = 'WATCHMAN_WEB_READER_BIN'
@@ -48,9 +65,22 @@ const line = execFileSync('rustc', ['-vV'], { encoding: 'utf8' })
   .split('\n')
   .find((l) => l.startsWith('host:'))
 if (!line) throw new Error('could not read the host triple from `rustc -vV`')
-const triple = line.slice('host:'.length).trim()
-const exe = process.platform === 'win32' ? '.exe' : ''
+const host = line.slice('host:'.length).trim()
+const targetArg = process.argv.indexOf('--target')
+const triple =
+  (targetArg >= 0 ? process.argv[targetArg + 1] : undefined) ||
+  process.env.WATCHMAN_TARGET ||
+  process.env.TAURI_ENV_TARGET_TRIPLE ||
+  process.env.CARGO_BUILD_TARGET ||
+  host
+// The program's suffix is the target's, not this machine's: a Windows build made elsewhere stages an .exe.
+const { exe } = targetOf(triple)
+/** Only a build for this machine can be run here to check it. */
+const runnable = triple === host
 const staged = join(root, 'src-tauri', `${BIN}-${triple}${exe}`)
+/** What says where the staged file came from: a local build, or the pinned release. */
+const recordFile = `${staged}.release`
+const settings = JSON.parse(readFileSync(join(root, 'src-tauri', 'memory-engine.json'), 'utf8')).tools.inbrowse
 
 /** Refuse `file` unless it runs a script on a page the way web_reader.rs runs it. */
 function selfCheck(file) {
@@ -100,21 +130,47 @@ function mcpCheck(file) {
 }
 
 const source = process.env[SOURCE_ENV]
+const readRecord = () => (existsSync(recordFile) ? readFileSync(recordFile, 'utf8') : '')
 if (source) {
   if (!existsSync(source)) throw new Error(`${SOURCE_ENV} names no file: ${source}`)
-  selfCheck(source)
-  mcpCheck(source)
+  if (runnable) {
+    selfCheck(source)
+    mcpCheck(source)
+  }
   mkdirSync(dirname(staged), { recursive: true })
   copyFileSync(source, staged)
-  console.log(`[web-reader] staged ${source}`)
-} else if (existsSync(staged)) {
-  console.log(`[web-reader] reusing the staged reader (set ${SOURCE_ENV} to stage another)`)
+  writeFileSync(recordFile, `${LOCAL_RECORD}\n`)
+  console.log(`[web-reader] staged ${source} (a local build; it wins over the pinned release)`)
+} else if (existsSync(staged) && reusable(readRecord(), settings.bundled_tag)) {
+  console.log(`[web-reader] reusing the staged reader (${readRecord().trim().split(/\s+/)[0]}; set ${SOURCE_ENV} to stage another)`)
 } else {
-  throw new Error(`no web reader to bundle: set ${SOURCE_ENV} to a built Inbrowse (inbrowse${exe})`)
+  // No local build: the release the settings pin, for this target's OS and architecture.
+  const workDir = mkdtempSync(join(tmpdir(), 'watchman-web-reader-'))
+  try {
+    const staged_release = await stageFromRelease({
+      source: settings,
+      triple,
+      outFile: staged,
+      workDir,
+      token: process.env.GITHUB_TOKEN || process.env.GH_TOKEN,
+    })
+    writeFileSync(recordFile, `${releaseRecord(staged_release)}\n`)
+    console.log(`[web-reader] downloaded ${staged_release.asset} of ${staged_release.tag} for ${triple} (SHA-256 ${staged_release.sha256})`)
+  } catch (error) {
+    throw new Error(
+      `no web reader to bundle for ${triple}: ${SOURCE_ENV} is not set and the pinned release could not be staged: ${error.message}. ` +
+        `Set ${SOURCE_ENV} to a built Inbrowse (inbrowse${exe}), or build when GitHub can be reached.`,
+    )
+  } finally {
+    rmSync(workDir, { recursive: true, force: true })
+  }
 }
 
-// The staged copy is checked too, whichever way it got there.
-selfCheck(staged)
-const tools = mcpCheck(staged)
+// The staged copy is checked too, whichever way it got there, when it can be run here.
+let tools = 'not run here: another target'
+if (runnable) {
+  selfCheck(staged)
+  tools = `Inbrowse MCP with ${mcpCheck(staged)} tools`
+}
 const mb = (statSync(staged).size / (1024 * 1024)).toFixed(1)
-console.log(`[web-reader] staged ${staged} (${mb} MB; runs a script on a page; Inbrowse MCP with ${tools} tools)`)
+console.log(`[web-reader] staged ${staged} (${mb} MB; ${runnable ? 'runs a script on a page; ' : ''}${tools})`)

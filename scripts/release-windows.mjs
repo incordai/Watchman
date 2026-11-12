@@ -9,7 +9,8 @@
 // (TAURI_SIGNING_PRIVATE_KEY, TAURI_SIGNING_PRIVATE_KEY_PASSWORD), which is
 // what the Tauri bundler reads. The engine to bundle comes as for any build
 // (INCORD_ENGINE_BIN, or a source build; see scripts/stage-engine.mjs), and
-// the web reader from WATCHMAN_WEB_READER_BIN (scripts/stage-web-reader.mjs).
+// the web reader from WATCHMAN_WEB_READER_BIN, else the pinned release
+// downloaded for the target (scripts/stage-web-reader.mjs).
 //
 // Run by `npm run release:windows`.
 
