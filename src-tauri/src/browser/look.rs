@@ -112,6 +112,26 @@ pub fn check(select: Option<&Target>, wait: Option<&WaitFor>) -> Result<(), Stri
     Ok(())
 }
 
+/// The views a look can draw. Where a page can be laid out as a device (Windows) all
+/// of them; where it cannot (macOS: `snapshot.rs`) only the view the tab is in, so a
+/// look that asks for several draws that one, as it is, and says what it left out
+/// rather than failing with no picture at all.
+pub fn drawable(asked: &[DeviceView], shown: DeviceView, can_lay_out: bool) -> (Vec<DeviceView>, Option<String>) {
+    if can_lay_out || asked.is_empty() {
+        return (asked.to_vec(), None);
+    }
+    let left_out: Vec<&DeviceView> = asked.iter().filter(|view| **view != shown).collect();
+    if left_out.is_empty() {
+        return (vec![shown], None);
+    }
+    let note = format!(
+        "On macOS a picture shows the page in the view the tab is in now ({}); the other views asked for were left out. browser.view changes the tab's view.",
+        serde_json::to_value(shown).ok().and_then(|name| name.as_str().map(str::to_string)).unwrap_or_default()
+    );
+    let kept = if asked.contains(&shown) { vec![shown] } else { Vec::new() };
+    (kept, Some(note))
+}
+
 /// The page finished loading, or `until` came first.
 pub(crate) fn wait_loaded(app: &AppHandle, id: &str, until: Instant) -> bool {
     poll(until, LOAD_POLL, || {
@@ -210,8 +230,10 @@ fn look_in(app: &AppHandle, id: &str, request: &LookRequest) -> Result<Looked, S
         }
     }
 
+    let (views, cannot) = drawable(views, looked.view, cfg!(not(target_os = "macos")));
+    looked.notes.extend(cannot);
     let want = Ask { full, target: select, moment: Moment::Now, deadline };
-    match take(app, id, views, want) {
+    match take(app, id, &views, want) {
         Ok(shots) => looked.pictures = shots,
         Err(why) if why.starts_with(AMBIGUOUS) => {
             looked.notes.push("Several elements fit select; name one by its ref and look again.".to_string());
@@ -295,6 +317,26 @@ mod tests {
         assert!(check(None, Some(&WaitFor::default())).is_err());
         let both = WaitFor { selector: Some("#a".into()), text: Some("b".into()) };
         assert!(check(None, Some(&both)).is_err());
+    }
+
+    /// FAILS if a look on macOS asked for all the views gets no picture at all, or
+    /// is silently given only one.
+    #[test]
+    fn where_views_cannot_be_laid_out_a_look_draws_the_tabs_own_and_says_what_it_left_out() {
+        use DeviceView::{Desktop, Ipad, Phone};
+        // Windows: every view asked for.
+        assert_eq!(drawable(&[Phone, Ipad, Desktop], Desktop, true), (vec![Phone, Ipad, Desktop], None));
+        // macOS, nothing asked: the page as it is. The tab's own view alone: that.
+        assert_eq!(drawable(&[], Phone, false), (vec![], None));
+        assert_eq!(drawable(&[Phone], Phone, false), (vec![Phone], None));
+        // Several: the tab's own, and the rest named as left out.
+        let (kept, note) = drawable(&[Phone, Ipad, Desktop], Phone, false);
+        assert_eq!(kept, vec![Phone]);
+        let note = note.unwrap();
+        assert!(note.contains("(phone)") && note.contains("browser.view"), "{note}");
+        // None of them the tab's own: the page as it is, and the same note.
+        let (kept, note) = drawable(&[Ipad], Desktop, false);
+        assert!(kept.is_empty() && note.unwrap().contains("(desktop)"));
     }
 
     #[test]

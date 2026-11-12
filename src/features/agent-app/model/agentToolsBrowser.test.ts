@@ -39,7 +39,7 @@ function fixture(tabs: BrowserTab[] = []) {
     tabs: vi.fn(async () => tabs),
     look: vi.fn(async (id: string): Promise<unknown> => ({ tab: id, url: "http://localhost:5173/", pictures: [shot("phone")] })),
     wait: vi.fn(async () => ({ satisfied: true, waitedMs: 120 })),
-    console: vi.fn(async () => ({ entries: [], errorCount: 0 })),
+    console: vi.fn(async (): Promise<unknown> => ({ entries: [], errorCount: 0 })),
     eval: vi.fn(async () => ({ value: "42" })),
     view: vi.fn(async () => {}),
   };
