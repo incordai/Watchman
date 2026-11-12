@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { applyHarnessEvent } from "../../core/apply";
 import { newSession } from "../../../../features/sessions/model/session";
-import type { HarnessEvent } from "../../core/types";
+import type { HarnessEvent, PromptPart } from "../../core/types";
 
 /*
  * The Claude stream through the real line handler (`claude.ts` handleLine): what the window
@@ -16,6 +16,8 @@ type Spawn = {
 };
 
 const sent: string[] = [];
+/** The origin each line was written with, in step with `sent`. */
+const origins: unknown[] = [];
 const spawned: Spawn[] = [];
 let onLine: ((line: string) => void) | undefined;
 
@@ -40,8 +42,9 @@ vi.mock("../../core/child", () => ({
   watchChild: (_id: string, line: (l: string) => void) => {
     onLine = line;
   },
-  writeChild: async (_id: string, line: string) => {
+  writeChild: async (_id: string, line: string, origin?: unknown) => {
     sent.push(line);
+    origins.push(origin);
   },
 }));
 
@@ -70,7 +73,11 @@ async function waitFor(pred: () => boolean, label: string) {
 }
 
 /** Sends one turn and answers the start-up handshake, like the live tests do. */
-async function startTurn(events: HarnessEvent[], text: string) {
+async function startTurn(
+  events: HarnessEvent[],
+  text: string,
+  promptParts?: PromptPart[],
+) {
   const before = users().length;
   const turn = sendClaudeTurn({
     sessionId: "s1",
@@ -80,6 +87,7 @@ async function startTurn(events: HarnessEvent[], text: string) {
     runtimeMode: "supervised",
     text,
     attachments: [],
+    ...(promptParts ? { promptParts } : {}),
     onEvent: (event) => events.push(event),
   });
   if (before === 0) {
@@ -99,6 +107,7 @@ async function startTurn(events: HarnessEvent[], text: string) {
 
 beforeEach(() => {
   sent.length = 0;
+  origins.length = 0;
   spawned.length = 0;
   onLine = undefined;
   setClaudeBinaryResolver(async () => ({ path: "/fake/claude" }));
@@ -122,6 +131,34 @@ describe("a chat's agent is logged", () => {
     const id = args[args.indexOf("--session-id") + 1];
     expect(id).toMatch(/^[0-9a-f-]{36}$/);
     expect(options?.eventLog).toEqual({ agent: "claude", providerSessionId: id });
+  });
+});
+
+describe("who wrote the prompt is sent with it", () => {
+  const userIndex = () =>
+    sent.findIndex((line) => (JSON.parse(line) as { type?: string }).type === "user");
+
+  /**
+   * The desktop logs the prompt as the owner's only on the strength of this mark.
+   * FAILS if the parts do not reach the write, or an unmarked turn carries any.
+   */
+  it("reaches the write for a marked turn and is absent for an unmarked one", async () => {
+    const parts: PromptPart[] = [
+      { origin: "automated:memory_packet", text: "<incord_memory>x</incord_memory>\n\n" },
+      { origin: "owner", text: "fix the build" },
+    ];
+    const marked: HarnessEvent[] = [];
+    const turn1 = await startTurn(marked, "<incord_memory>x</incord_memory>\n\nfix the build", parts);
+    expect(origins[userIndex()]).toEqual(parts);
+    emit({ type: "result", subtype: "success" });
+    await turn1;
+
+    const unmarked: HarnessEvent[] = [];
+    const turn2 = await startTurn(unmarked, "go on");
+    const second = sent.map((line, index) => ({ line, index })).filter(({ line }) => (JSON.parse(line) as { type?: string }).type === "user")[1];
+    expect(origins[second.index]).toBeUndefined();
+    emit({ type: "result", subtype: "success" });
+    await turn2;
   });
 });
 

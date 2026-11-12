@@ -261,7 +261,105 @@ fn feed(writer: &mut Writer, session: &str, direction: Direction, raw: &str, at_
         direction,
         raw: raw.to_string(),
         at_ms,
+        marks: Vec::new(),
     });
+}
+
+fn feed_sent(writer: &mut Writer, session: &str, raw: &str, marks: Vec<PromptPart>, at_ms: i64) {
+    writer.handle(Msg::Line {
+        session_id: session.to_string(),
+        direction: Direction::Out,
+        raw: raw.to_string(),
+        at_ms,
+        marks,
+    });
+}
+
+fn part(origin: &str, text: Option<&str>) -> PromptPart {
+    PromptPart {
+        origin: origin.to_string(),
+        text: text.map(str::to_string),
+    }
+}
+
+fn prompt_line(text: &str) -> String {
+    claude_line(json!({
+        "type": "user", "session_id": "", "parent_tool_use_id": null,
+        "message": { "role": "user", "content": [{ "type": "text", "text": text }] }
+    }))
+}
+
+/// A model switch mid-session: Watchman asks the outgoing agent for a hand-off, compacts, and
+/// starts the new agent with the memory packet in front of the owner's words, while the owner
+/// went on typing. The owner's prompts are `user_prompt` once each; everything Watchman wrote,
+/// whole writes and the packet inside the owner's turn, is `automated_prompt` with its reason;
+/// a write that did not say who wrote it is automated; Claude's compaction summary is not a
+/// user prompt.
+/// FAILS if any text Watchman added is a user prompt, an owner prompt is missing or repeated,
+/// or an unmarked write is taken for the owner's.
+#[test]
+fn a_model_switch_logs_only_the_owners_words_as_user_prompts() {
+    let store = store();
+    let conn = store.lock_conn().unwrap();
+    let mut writer = Writer::new();
+    register(&mut writer, S1, 1, Some(CLAUDE_FIRST));
+
+    feed_sent(&mut writer, S1, &prompt_line("first, add a login page"), vec![part("owner", None)], 10);
+    feed_sent(&mut writer, S1, &prompt_line("write a hand-off note"), vec![part("automated:handoff", None)], 20);
+    feed_sent(&mut writer, S1, &prompt_line("/compact keep the plan"), vec![part("automated:compaction", None)], 30);
+    let summary = claude_line(json!({
+        "type": "user", "uuid": "sum1", "session_id": CLAUDE_FIRST, "isCompactSummary": true,
+        "message": { "role": "user", "content": [{ "type": "text", "text": "Summary of the work so far" }] }
+    }));
+    feed(&mut writer, S1, Direction::In, &summary, 40);
+
+    let packet = "<incord_memory>the project's record</incord_memory>\n\n";
+    let words = "now make it use the new model";
+    let tail = "\n\nWatchman's terminal is available.";
+    feed_sent(
+        &mut writer,
+        S1,
+        &prompt_line(&format!("{packet}{words}{tail}")),
+        vec![
+            part("automated:memory_packet", Some(packet)),
+            part("owner", Some(words)),
+            part("automated:watchman_instructions", Some(tail)),
+        ],
+        50,
+    );
+    feed_sent(&mut writer, S1, &prompt_line("continue"), vec![part("automated:auto_continue", None)], 60);
+    feed_sent(&mut writer, S1, &prompt_line("a write whose sender did not say"), Vec::new(), 70);
+    writer.flush(&conn).unwrap();
+
+    let events = read_after(&conn, S1, 0, 100).unwrap().events;
+    let rows: Vec<(&str, Option<&str>)> = events.iter().map(|e| (e.kind.as_str(), e.origin.as_deref())).collect();
+    assert_eq!(
+        rows,
+        vec![
+            ("user_prompt", Some("owner")),
+            ("automated_prompt", Some("automated:handoff")),
+            ("automated_prompt", Some("automated:compaction")),
+            ("compaction_summary", None),
+            ("automated_prompt", Some("automated:memory_packet")),
+            ("user_prompt", Some("owner")),
+            ("automated_prompt", Some("automated:watchman_instructions")),
+            ("automated_prompt", Some("automated:auto_continue")),
+            ("automated_prompt", Some("automated:unmarked")),
+        ]
+    );
+    let owner_texts: Vec<String> = events
+        .iter()
+        .filter(|e| e.kind == "user_prompt")
+        .map(|e| {
+            let payload: Value = serde_json::from_str(&e.payload).unwrap();
+            payload["text"]
+                .as_str()
+                .map(str::to_string)
+                .unwrap_or_else(|| payload["message"]["content"][0]["text"].as_str().unwrap().to_string())
+        })
+        .collect();
+    assert_eq!(owner_texts, vec!["first, add a login page".to_string(), words.to_string()]);
+    assert!(events.iter().all(|e| !e.payload.contains("incord_memory") || e.kind == "automated_prompt"));
 }
 
 fn register(writer: &mut Writer, session: &str, token: u64, provider: Option<&str>) {
@@ -313,7 +411,7 @@ fn a_run_is_written_whole_with_times_ids_and_order() {
         "event": { "type": "content_block_delta", "delta": { "type": "text_delta", "text": "a" } }
     }));
 
-    feed(&mut writer, S1, Direction::Out, &prompt, 5_000);
+    feed_sent(&mut writer, S1, &prompt, vec![part("owner", None)], 5_000);
     for (n, raw) in [&init, &noise, &write, &noise, &big_result, &inner, &inner_result, &compact, &end]
         .into_iter()
         .enumerate()

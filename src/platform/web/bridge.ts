@@ -217,7 +217,7 @@ export const ROUTES: Record<string, Route> = {
       ...(args.eventLog ? { eventLog: args.eventLog } : {}),
     }),
   },
-  harness_write: { method: "agents.write", params: pick("sessionId", "line") },
+  harness_write: { method: "agents.write", params: (args) => ({ sessionId: args.sessionId, line: args.line, ...(args.origin ? { origin: args.origin } : {}) }) },
   harness_kill: { method: "agents.kill", params: pick("sessionId") },
   // OpenCode's server on the desktop's loopback: the desktop lets a device
   // reach only the port of a server it started there (`runtime/agents.rs`).

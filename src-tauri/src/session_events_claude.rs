@@ -6,15 +6,20 @@
 
 use serde_json::Value;
 
-use crate::session_events::{kind, Direction, EventDraft, Usage};
+use crate::session_events::{
+    clean_origin, kind, prompt_kind, Direction, EventDraft, PromptPart, Usage, UNMARKED,
+};
 
 /// The kind and the columns of one line, or None for a line that is not logged: `keep_alive`,
 /// which says nothing, and `stream_event`, the token-by-token partial messages whose text and
 /// tool inputs the complete `assistant` message repeats whole.
-pub(crate) fn classify(direction: Direction, raw: &str, received_ms: i64) -> Option<EventDraft> {
+///
+/// A line Watchman sent is one event, or one per part when `marks` says its text was written by
+/// different hands (the owner's words with a memory packet before them): see `classify_sent`.
+pub(crate) fn classify(direction: Direction, raw: &str, received_ms: i64, marks: &[PromptPart]) -> Vec<EventDraft> {
     match direction {
-        Direction::Out => classify_sent(raw, received_ms),
-        _ => classify_received(raw, received_ms),
+        Direction::Out => classify_sent(raw, received_ms, marks),
+        _ => classify_received(raw, received_ms).into_iter().collect(),
     }
 }
 
@@ -106,7 +111,16 @@ fn classify_received(raw: &str, received_ms: i64) -> Option<EventDraft> {
     if line_type == "keep_alive" || line_type == "stream_event" {
         return None;
     }
-    let (kind, tool_use_id) = kind_of(line_type, &rec);
+    let (kind, tool_use_id) = if rec.get("isReplay").and_then(Value::as_bool) == Some(true) {
+        // Sent again when a session is resumed; the first time it was logged as what it was.
+        (kind::REPLAY, None)
+    } else if line_type == "user" && rec.get("isCompactSummary").and_then(Value::as_bool) == Some(true) {
+        // Claude's own summary of the conversation, which it writes back as a user-role line:
+        // not something the owner said.
+        (kind::COMPACTION_SUMMARY, None)
+    } else {
+        kind_of(line_type, &rec)
+    };
     let stream_time = stream_time_ms(&rec);
     let mut draft = EventDraft::new(kind, Direction::In, stream_time.unwrap_or(received_ms), raw);
     if stream_time.is_some() {
@@ -211,10 +225,68 @@ fn result_kind(rec: &Value) -> &'static str {
 
 /// What Watchman wrote to Claude's stdin: the owner's prompt, an answer to a permission
 /// request, a request such as an interrupt. Claude does not echo any of them.
-fn classify_sent(raw: &str, received_ms: i64) -> Option<EventDraft> {
-    let rec = parse(raw)?;
-    let kind = match text(&rec, "type").unwrap_or("") {
-        "user" => kind::USER_PROMPT,
+///
+/// A prompt is the owner's only when its `marks` say so: the owner's own text is a
+/// `user_prompt` and everything Watchman wrote is an `automated_prompt` with its origin. A write
+/// that says nothing is automated.
+fn classify_sent(raw: &str, received_ms: i64, marks: &[PromptPart]) -> Vec<EventDraft> {
+    let Some(rec) = parse(raw) else {
+        return Vec::new();
+    };
+    let parent = text(&rec, "parent_tool_use_id").map(str::to_string);
+    let provider = provider_session_id(&rec);
+    let drafts = if text(&rec, "type") == Some("user") {
+        sent_prompts(raw, received_ms, marks)
+    } else {
+        vec![classify_sent_request(&rec, raw, received_ms)]
+    };
+    drafts
+        .into_iter()
+        .map(|mut draft| {
+            draft.parent_tool_use_id = parent.clone();
+            draft.provider_session_id = provider.clone();
+            draft
+        })
+        .collect()
+}
+
+/// The events of a prompt Watchman sent. One part, or none, is one event holding the line as
+/// written. Several parts are one event each holding that part's text (the line would put the
+/// owner's words and the memory packet in one row, and a reader cannot tell them apart); a
+/// part without its text, which cannot be split, makes the whole write one automated event.
+fn sent_prompts(raw: &str, received_ms: i64, marks: &[PromptPart]) -> Vec<EventDraft> {
+    let whole = |origin: String| {
+        let mut draft = EventDraft::new(prompt_kind(&origin), Direction::Out, received_ms, raw);
+        draft.origin = Some(origin);
+        vec![draft]
+    };
+    match marks {
+        [] => whole(UNMARKED.to_string()),
+        [only] => whole(clean_origin(&only.origin)),
+        parts if parts.iter().any(|part| part.text.is_none()) => whole(UNMARKED.to_string()),
+        parts => {
+            let split: Vec<EventDraft> = parts
+                .iter()
+                .filter_map(|part| {
+                    let part_text = part.text.as_deref().filter(|text| !text.is_empty())?;
+                    let origin = clean_origin(&part.origin);
+                    let payload = serde_json::json!({ "text": part_text }).to_string();
+                    let mut draft = EventDraft::new(prompt_kind(&origin), Direction::Out, received_ms, &payload);
+                    draft.origin = Some(origin);
+                    Some(draft)
+                })
+                .collect();
+            if split.is_empty() {
+                whole(UNMARKED.to_string())
+            } else {
+                split
+            }
+        }
+    }
+}
+
+fn classify_sent_request(rec: &Value, raw: &str, received_ms: i64) -> EventDraft {
+    let kind = match text(rec, "type").unwrap_or("") {
         "control_request" => {
             let subtype = rec.get("request").and_then(|request| text(request, "subtype"));
             if subtype == Some("interrupt") {
@@ -226,10 +298,7 @@ fn classify_sent(raw: &str, received_ms: i64) -> Option<EventDraft> {
         "control_response" => kind::SYSTEM,
         _ => kind::OTHER,
     };
-    let mut draft = EventDraft::new(kind, Direction::Out, received_ms, raw);
-    draft.parent_tool_use_id = text(&rec, "parent_tool_use_id").map(str::to_string);
-    draft.provider_session_id = provider_session_id(&rec);
-    Some(draft)
+    EventDraft::new(kind, Direction::Out, received_ms, raw)
 }
 
 #[cfg(test)]

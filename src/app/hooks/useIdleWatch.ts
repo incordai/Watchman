@@ -64,7 +64,7 @@ function resumeDeadAgent(input: IdleWatchInput, sessionId: string, reason: strin
         text: `The agent stopped mid-turn (${reason}). Resuming it: attempt ${verdict.attempt} of ${MAX_RESUMES}.`,
       });
       input.flushHarnessEvents();
-      input.onSubmit(sessionId, CONTINUE_PROMPT);
+      input.onSubmit(sessionId, CONTINUE_PROMPT, [], { origin: "automated:resume" });
     })();
   }, RESUME_DELAY_MS);
 }

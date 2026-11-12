@@ -215,7 +215,7 @@ export function useHandoffAndCompact(input: HandoffAndCompactInput) {
         ) {
           continue;
         }
-        onSubmit(id, CONTINUE_PROMPT);
+        onSubmit(id, CONTINUE_PROMPT, [], { origin: "automated:auto_continue" });
       }
     }, 0);
     return () => window.clearTimeout(timer);

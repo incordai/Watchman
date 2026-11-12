@@ -4,6 +4,7 @@ import {
   runtimeProviderBinaryPath,
   type ConfigurableBinaryProvider,
 } from "../../../features/providers/model/providerBinaryPaths";
+import type { PromptPart } from "./types";
 
 /**
  * What `harness_spawn`/`harness_exec` may launch: a provider's configured
@@ -325,8 +326,20 @@ export async function spawnChild(
   exitHandlers.get(sessionId)?.(exited.code);
 }
 
-export function writeChild(sessionId: string, line: string): Promise<void> {
-  return invoke("harness_write", { sessionId, line });
+/**
+ * `origin` says who wrote each part of a prompt line (`PromptPart` in `types.ts`), for the
+ * session event log; the agent never sees it. A line sent without it is logged as automated.
+ */
+export function writeChild(
+  sessionId: string,
+  line: string,
+  origin?: PromptPart[],
+): Promise<void> {
+  return invoke("harness_write", {
+    sessionId,
+    line,
+    ...(origin ? { origin } : {}),
+  });
 }
 
 /** Copy a native conversation into another account's home, so that account

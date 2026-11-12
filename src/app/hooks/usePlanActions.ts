@@ -83,6 +83,7 @@ export function usePlanActions(input: PlanActionsInput) {
         saveLastModelSettings(session.modelSettings, "fill");
       }
       onSubmit(sessionId, "Build approved plan", [], {
+        origin: "automated:plan_build",
         intent: "build",
         planBlockId: blockId,
         buildTarget: target,

@@ -298,6 +298,10 @@ fn agents_spawn(host: &dyn Host, params: Spawn) -> Result<u32, RpcError> {
 struct Write {
     session_id: String,
     line: String,
+    /// Who wrote each part of a prompt, as the window's `harness_write` takes it; a write
+    /// without it is logged as automated.
+    #[serde(default)]
+    origin: Option<Vec<crate::session_events::PromptPart>>,
 }
 
 fn agents_write(host: &dyn Host, params: Write) -> Result<(), RpcError> {
@@ -307,6 +311,7 @@ fn agents_write(host: &dyn Host, params: Write) -> Result<(), RpcError> {
         app.state(),
         params.session_id,
         params.line,
+        params.origin,
     ))
     .map_err(not_running)
 }

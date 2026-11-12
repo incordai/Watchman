@@ -90,6 +90,7 @@ import type {
   CompactContextInput,
   HarnessEvent,
   HarnessSessionInput,
+  PromptPart,
   SendTurnInput,
   SteerTurnInput,
 } from "../../core/types";
@@ -364,6 +365,8 @@ export async function compactClaudeContext(
           // remembered afterwards where a plain /compact lost it).
           text: `/compact ${COMPACT_KEEP_DROP}`,
           attachments: [],
+          // Watchman's own command, not the owner's words (`session_events.rs`).
+          promptParts: [{ origin: "automated:compaction" }],
         });
         // The turn that ended may be one still running when `/compact` was written, not the
         // compaction (the Mac, 2026-11-11: "did not confirm" at 20:22:03, Claude compacted at
@@ -395,7 +398,7 @@ export async function steerClaudeTurn(input: SteerTurnInput): Promise<void> {
   const content = (message.message as { content: unknown[] }).content;
   if (content.length === 0) return;
 
-  await writeJson(input.sessionId, message);
+  await writeJson(input.sessionId, message, input.promptParts);
 }
 
 export function respondClaudeApproval(
@@ -833,7 +836,7 @@ async function runTurn(live: Live, input: SendTurnInput): Promise<void> {
   settlePendingTurn(live);
 
   try {
-    await writeJson(input.sessionId, message);
+    await writeJson(input.sessionId, message, input.promptParts);
     settlePendingTurn(live);
     await turnPromise;
   } catch (error) {
@@ -2052,8 +2055,10 @@ function nextControlId(live: Live): string {
 function writeJson(
   sessionId: string,
   payload: Record<string, unknown>,
+  origin?: PromptPart[],
 ): Promise<void> {
-  return writeChild(sessionId, JSON.stringify(payload));
+  const line = JSON.stringify(payload);
+  return origin ? writeChild(sessionId, line, origin) : writeChild(sessionId, line);
 }
 
 function settingsKeyFor(input: HarnessSessionInput): string {

@@ -931,6 +931,7 @@ pub async fn harness_write(
     host: State<'_, HarnessHost>,
     session_id: String,
     line: String,
+    origin: Option<Vec<crate::session_events::PromptPart>>,
 ) -> Result<(), String> {
     let live = host
         .get(&session_id)
@@ -938,7 +939,9 @@ pub async fn harness_write(
     // What Watchman tells a logged agent (the owner's prompt, a permission answer, an
     // interrupt) is recorded before it is written: the agent may answer before this returns,
     // and the log keeps the order things happened in. The agent does not echo any of it.
-    crate::session_events::record_sent(&session_id, &line);
+    // `origin` says who wrote each part of a prompt (the owner, or Watchman and why); a write
+    // that does not say is logged as Watchman's, never as the owner's.
+    crate::session_events::record_sent(&session_id, &line, origin);
     tauri::async_runtime::spawn_blocking(move || {
         let mut stdin = live.stdin.lock().unwrap_or_else(|e| e.into_inner());
         stdin

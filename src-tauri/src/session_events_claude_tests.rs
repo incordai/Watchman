@@ -1,9 +1,14 @@
 //! Claude's stream-json lines as the event log classifies them. The lines are made up in the
 //! shape of the stream, never copied from a real conversation.
 
-use super::classify;
-use crate::session_events::{kind, Direction};
+use super::classify as classify_with;
+use crate::session_events::{kind, Direction, EventDraft, PromptPart};
 use serde_json::{json, Value};
+
+/// The first event of a line, for a line that is one event; what Watchman sent unmarked.
+fn classify(direction: Direction, raw: &str, received_ms: i64) -> Option<EventDraft> {
+    classify_with(direction, raw, received_ms, &[]).into_iter().next()
+}
 
 const SESSION: &str = "00000000-0000-4000-8000-0000000000a1";
 const RECEIVED: i64 = 1_700_000_000_000;
@@ -45,7 +50,7 @@ fn tool_result(uuid: &str, tool_use_id: &str, text: &str, parent: Option<&str>) 
     }))
 }
 
-fn received(raw: &str) -> crate::session_events::EventDraft {
+fn received(raw: &str) -> EventDraft {
     classify(Direction::In, raw, RECEIVED).expect("a logged line")
 }
 
@@ -270,15 +275,114 @@ fn only_partial_deltas_and_keep_alives_are_left_out() {
     assert_eq!(hook.provider_session_id, None, "a hook's id is not the conversation's");
 }
 
+fn sent_prompt(text: &str) -> String {
+    line(json!({
+        "type": "user", "session_id": "", "parent_tool_use_id": null,
+        "message": { "role": "user", "content": [{ "type": "text", "text": text }] }
+    }))
+}
+
+fn mark(origin: &str, text: Option<&str>) -> PromptPart {
+    PromptPart { origin: origin.to_string(), text: text.map(str::to_string) }
+}
+
+/// A prompt that says nothing about who wrote it is never taken for the owner's.
+/// FAILS if an unmarked write, or one with an origin that is not a plain reason, is a user prompt.
+#[test]
+fn an_unmarked_prompt_is_automated() {
+    let prompt = sent_prompt("fix the build");
+    let draft = classify(Direction::Out, &prompt, RECEIVED).unwrap();
+    assert_eq!(draft.kind, kind::AUTOMATED_PROMPT);
+    assert_eq!(draft.origin.as_deref(), Some("automated:unmarked"));
+    assert_eq!(draft.payload, prompt);
+
+    for odd in ["", "Owner", "automated:", "automated:Has Space", "user"] {
+        let drafts = classify_with(Direction::Out, &prompt, RECEIVED, &[mark(odd, None)]);
+        assert_eq!(drafts.len(), 1, "{odd}");
+        assert_eq!(drafts[0].kind, kind::AUTOMATED_PROMPT, "{odd}");
+        assert_eq!(drafts[0].origin.as_deref(), Some("automated:unmarked"), "{odd}");
+    }
+}
+
+/// A prompt written by one hand is one event, with the line as written.
+/// FAILS if the owner's prompt is not a user prompt, or an automated one is.
+#[test]
+fn a_marked_prompt_takes_its_origin() {
+    let prompt = sent_prompt("fix the build");
+    let owner = classify_with(Direction::Out, &prompt, RECEIVED, &[mark("owner", None)]);
+    assert_eq!(owner.len(), 1);
+    assert_eq!(owner[0].kind, kind::USER_PROMPT);
+    assert_eq!(owner[0].origin.as_deref(), Some("owner"));
+    assert_eq!(owner[0].payload, prompt);
+
+    let auto = classify_with(Direction::Out, &prompt, RECEIVED, &[mark("automated:compaction", None)]);
+    assert_eq!(auto[0].kind, kind::AUTOMATED_PROMPT);
+    assert_eq!(auto[0].origin.as_deref(), Some("automated:compaction"));
+}
+
+/// The owner's words with a memory packet before them and instructions after are one write and
+/// three events: the owner's text once as a user prompt, the rest automated with their reasons.
+/// FAILS if the packet is inside the user prompt, the owner's text is lost or repeated, or the
+/// order is not the order in the write.
+#[test]
+fn a_prompt_of_several_hands_is_split_by_origin() {
+    let packet = "<incord_memory>what is remembered</incord_memory>\n\n";
+    let words = "now fix the build";
+    let tail = "\n\nYou have Watchman's terminal.";
+    let prompt = sent_prompt(&format!("{packet}{words}{tail}"));
+    let marks = [
+        mark("automated:handoff", Some(packet)),
+        mark("owner", Some(words)),
+        mark("automated:watchman_instructions", Some(tail)),
+    ];
+    let drafts = classify_with(Direction::Out, &prompt, RECEIVED, &marks);
+    let kinds: Vec<&str> = drafts.iter().map(|d| d.kind).collect();
+    assert_eq!(kinds, vec!["automated_prompt", "user_prompt", "automated_prompt"]);
+    let origins: Vec<&str> = drafts.iter().map(|d| d.origin.as_deref().unwrap()).collect();
+    assert_eq!(origins, vec!["automated:handoff", "owner", "automated:watchman_instructions"]);
+    let texts: Vec<String> = drafts
+        .iter()
+        .map(|d| serde_json::from_str::<Value>(&d.payload).unwrap()["text"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(texts, vec![packet, words, tail]);
+
+    // Parts that cannot be split are not guessed at.
+    let unsplit = classify_with(
+        Direction::Out,
+        &prompt,
+        RECEIVED,
+        &[mark("owner", Some(words)), mark("automated:handoff", None)],
+    );
+    assert_eq!(unsplit.len(), 1);
+    assert_eq!(unsplit[0].kind, kind::AUTOMATED_PROMPT);
+}
+
+/// Claude's own compaction summary comes back as a user-role line and is not the owner's, and a
+/// replayed line is not logged again as what it was.
+/// FAILS if either is a user prompt.
+#[test]
+fn a_compact_summary_and_a_replay_are_not_user_prompts() {
+    let summary = received(&line(json!({
+        "type": "user", "uuid": "u-sum", "session_id": SESSION, "isCompactSummary": true,
+        "message": { "role": "user", "content": [{ "type": "text", "text": "This session is being continued..." }] }
+    })));
+    assert_eq!(summary.kind, kind::COMPACTION_SUMMARY);
+    let replay = received(&line(json!({
+        "type": "user", "uuid": "u-old", "session_id": SESSION, "isReplay": true,
+        "message": { "role": "user", "content": [{ "type": "text", "text": "an earlier question" }] }
+    })));
+    assert_eq!(replay.kind, kind::REPLAY);
+}
+
 /// The owner's prompt and an interrupt are logged as sent, since Claude does not echo them.
 /// FAILS if a prompt is not a user prompt, or an interrupt request is only a system line.
 #[test]
 fn what_watchman_sends_is_logged_as_sent() {
-    let prompt = line(json!({
-        "type": "user", "session_id": "", "parent_tool_use_id": null,
-        "message": { "role": "user", "content": [{ "type": "text", "text": "fix the build" }] }
-    }));
-    let draft = classify(Direction::Out, &prompt, RECEIVED).unwrap();
+    let prompt = sent_prompt("fix the build");
+    let draft = classify_with(Direction::Out, &prompt, RECEIVED, &[mark("owner", None)])
+        .into_iter()
+        .next()
+        .unwrap();
     assert_eq!(draft.kind, kind::USER_PROMPT);
     assert_eq!(draft.payload, prompt);
     assert_eq!(draft.provider_session_id, None);

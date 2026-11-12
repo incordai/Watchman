@@ -73,7 +73,18 @@ const PAGE_MAX_BYTES: usize = 8 * 1024 * 1024;
 const NOTE_MAX_BYTES: usize = 256 * 1024;
 
 pub(crate) mod kind {
+    /// What the owner wrote, and only that. Never anything Watchman added.
     pub const USER_PROMPT: &str = "user_prompt";
+    /// A prompt Watchman wrote to the agent itself (a compaction, a hand-off request or note,
+    /// the memory packet, a continue, an orchestration's prompt, or a write that did not say who
+    /// wrote it); its `origin` says which. Memory takes the owner's words by kind and origin,
+    /// never by wording.
+    pub const AUTOMATED_PROMPT: &str = "automated_prompt";
+    /// The summary Claude writes into the conversation when it compacts, which comes back on its
+    /// output as a user-role line.
+    pub const COMPACTION_SUMMARY: &str = "compaction_summary";
+    /// A line the agent sends again when a session is resumed, which it had already sent.
+    pub const REPLAY: &str = "replay";
     pub const ASSISTANT_TEXT: &str = "assistant_text";
     pub const REASONING: &str = "reasoning";
     pub const TOOL_CALL: &str = "tool_call";
@@ -134,6 +145,9 @@ pub(crate) struct EventDraft {
     pub tool_use_id: Option<String>,
     pub model: Option<String>,
     pub usage: Usage,
+    /// Who wrote a prompt Watchman sent: `owner`, or `automated:<reason>`. None on a line that is
+    /// not a prompt.
+    pub origin: Option<String>,
     pub payload: String,
 }
 
@@ -151,8 +165,46 @@ impl EventDraft {
             tool_use_id: None,
             model: None,
             usage: Usage::default(),
+            origin: None,
             payload: payload.to_string(),
         }
+    }
+}
+
+/// The reason given when a write does not say who wrote it. Unknown is never the owner.
+pub(crate) const UNMARKED: &str = "automated:unmarked";
+
+/// One stretch of the text of a prompt Watchman sent, and who wrote it (`child.ts`
+/// `PromptPart`). A prompt is often several: the owner's words with a memory packet before them
+/// and instructions after. `text` is needed only when there is more than one part.
+#[derive(Clone, Debug, Deserialize)]
+pub struct PromptPart {
+    pub origin: String,
+    #[serde(default)]
+    pub text: Option<String>,
+}
+
+/// `owner` or `automated:<reason>` with a plain reason; anything else is an unmarked write.
+pub(crate) fn clean_origin(origin: &str) -> String {
+    let reason = origin.strip_prefix("automated:");
+    let plain = |text: &str| {
+        !text.is_empty()
+            && text.len() <= 40
+            && text.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+    };
+    match reason {
+        _ if origin == "owner" => "owner".to_string(),
+        Some(reason) if plain(reason) => origin.to_string(),
+        _ => UNMARKED.to_string(),
+    }
+}
+
+/// The kind a prompt's origin gives it.
+pub(crate) fn prompt_kind(origin: &str) -> &'static str {
+    if origin == "owner" {
+        kind::USER_PROMPT
+    } else {
+        kind::AUTOMATED_PROMPT
     }
 }
 
@@ -183,6 +235,8 @@ pub struct StoredEvent {
     pub output_tokens: Option<i64>,
     pub cache_read_tokens: Option<i64>,
     pub cache_creation_tokens: Option<i64>,
+    /// Who wrote a prompt Watchman sent: `owner`, or `automated:<reason>`.
+    pub origin: Option<String>,
     /// The line as the agent wrote it.
     pub payload: String,
 }
@@ -228,6 +282,7 @@ pub(crate) fn ensure_tables(conn: &Connection) -> rusqlite::Result<()> {
            output_tokens INTEGER,
            cache_read_tokens INTEGER,
            cache_creation_tokens INTEGER,
+           origin TEXT,
            payload TEXT NOT NULL
          );
          CREATE UNIQUE INDEX IF NOT EXISTS session_events_seq_idx
@@ -262,8 +317,8 @@ pub(crate) fn append(conn: &Connection, events: &[NewEvent]) -> rusqlite::Result
             "INSERT OR IGNORE INTO session_events (
                session_id, seq, agent, provider_session_id, event_uid, message_id, kind,
                direction, at_ms, at_source, parent_tool_use_id, tool_use_id, model,
-               input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, payload
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+               input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, origin, payload
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
         )?;
         for event in events {
             let seq = match next.get(event.session_id.as_str()) {
@@ -293,6 +348,7 @@ pub(crate) fn append(conn: &Connection, events: &[NewEvent]) -> rusqlite::Result
                 draft.usage.output,
                 draft.usage.cache_read,
                 draft.usage.cache_creation,
+                draft.origin,
                 draft.payload,
             ])?;
             // A skipped event leaves its number for the next one, so a session's seqs have no gaps.
@@ -316,7 +372,7 @@ pub(crate) fn read_after(
     let mut statement = conn.prepare_cached(
         "SELECT seq, agent, provider_session_id, event_uid, message_id, kind, direction, at_ms,
                 at_source, parent_tool_use_id, tool_use_id, model, input_tokens, output_tokens,
-                cache_read_tokens, cache_creation_tokens, payload
+                cache_read_tokens, cache_creation_tokens, origin, payload
          FROM session_events WHERE session_id = ?1 AND seq > ?2 ORDER BY seq LIMIT ?3",
     )?;
     let mut rows = statement.query(params![session_id, after_seq, limit + 1])?;
@@ -341,7 +397,8 @@ pub(crate) fn read_after(
             output_tokens: row.get(13)?,
             cache_read_tokens: row.get(14)?,
             cache_creation_tokens: row.get(15)?,
-            payload: row.get(16)?,
+            origin: row.get(16)?,
+            payload: row.get(17)?,
         };
         let full = events.len() as i64 >= limit
             || (!events.is_empty() && bytes + event.payload.len() > PAGE_MAX_BYTES);
@@ -412,10 +469,19 @@ pub(crate) fn supports(agent: &str) -> bool {
     agent == "claude"
 }
 
-fn classify(agent: &str, direction: Direction, raw: &str, received_ms: i64) -> Option<EventDraft> {
+/// The events of one line: none for a line not logged, several for a prompt Watchman put
+/// together from parts of different origins. `marks` says who wrote a prompt Watchman sent
+/// and is empty for what the agent wrote.
+fn classify(
+    agent: &str,
+    direction: Direction,
+    raw: &str,
+    received_ms: i64,
+    marks: &[PromptPart],
+) -> Vec<EventDraft> {
     match agent {
-        "claude" => crate::session_events_claude::classify(direction, raw, received_ms),
-        _ => None,
+        "claude" => crate::session_events_claude::classify(direction, raw, received_ms, marks),
+        _ => Vec::new(),
     }
 }
 
@@ -444,6 +510,8 @@ enum Msg {
         direction: Direction,
         raw: String,
         at_ms: i64,
+        /// Who wrote each part of a prompt Watchman sent; empty for what the agent wrote.
+        marks: Vec<PromptPart>,
     },
     Note(NewEvent),
     Flush(Sender<()>),
@@ -498,24 +566,24 @@ impl Writer {
                 direction,
                 raw,
                 at_ms,
+                marks,
             } => {
                 let Some(source) = self.sources.get_mut(&session_id) else {
                     return;
                 };
-                let Some(mut draft) = classify(&source.agent, direction, &raw, at_ms) else {
-                    return;
-                };
-                // An agent session id the line names is the one from here on; a line that
-                // names none (what Watchman sent, a line without one) belongs to the last.
-                match draft.provider_session_id.clone() {
-                    Some(id) => source.provider_session_id = Some(id),
-                    None => draft.provider_session_id = source.provider_session_id.clone(),
+                for mut draft in classify(&source.agent, direction, &raw, at_ms, &marks) {
+                    // An agent session id the line names is the one from here on; a line that
+                    // names none (what Watchman sent, a line without one) belongs to the last.
+                    match draft.provider_session_id.clone() {
+                        Some(id) => source.provider_session_id = Some(id),
+                        None => draft.provider_session_id = source.provider_session_id.clone(),
+                    }
+                    self.pending.push(NewEvent {
+                        session_id: session_id.clone(),
+                        agent: source.agent.clone(),
+                        draft,
+                    });
                 }
-                self.pending.push(NewEvent {
-                    session_id,
-                    agent: source.agent.clone(),
-                    draft,
-                });
             }
             Msg::Note(event) => self.pending.push(event),
             Msg::Flush(ack) => self.acks.push(ack),
@@ -670,24 +738,26 @@ pub(crate) fn register(session_id: &str, request: &EventLogRequest) -> Option<u6
 /// A line the agent wrote. Called by the stdout thread in `harness.rs` for a session
 /// `register` accepted.
 pub(crate) fn record_line(session_id: &str, raw: &str) {
-    send_line(session_id, Direction::In, raw);
+    send_line(session_id, Direction::In, raw, Vec::new());
 }
 
-/// A line Watchman wrote to the agent. Called by `harness_write`; a session that is not logged
-/// is ignored.
-pub(crate) fn record_sent(session_id: &str, raw: &str) {
+/// A line Watchman wrote to the agent, with who wrote each part of it when it is a prompt.
+/// Called by `harness_write`; a session that is not logged is ignored. A prompt sent without
+/// marks is recorded as automated, never as the owner's.
+pub(crate) fn record_sent(session_id: &str, raw: &str, marks: Option<Vec<PromptPart>>) {
     if LOG.get().is_some_and(|log| log.is_active(session_id)) {
-        send_line(session_id, Direction::Out, raw);
+        send_line(session_id, Direction::Out, raw, marks.unwrap_or_default());
     }
 }
 
-fn send_line(session_id: &str, direction: Direction, raw: &str) {
+fn send_line(session_id: &str, direction: Direction, raw: &str, marks: Vec<PromptPart>) {
     if let Some(log) = LOG.get() {
         log.send(Msg::Line {
             session_id: session_id.to_string(),
             direction,
             raw: raw.to_string(),
             at_ms: now_millis(),
+            marks,
         });
     }
 }

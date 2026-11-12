@@ -834,6 +834,8 @@ export const SessionPane = memo(function SessionPane({
                             block.text,
                             block.attachments ?? [],
                             {
+                              // A draft the owner wrote and now sends.
+                              origin: "owner",
                               draftBlockId: block.id,
                               ...(block.appRequestId
                                 ? { appRequestId: block.appRequestId }
