@@ -1,11 +1,12 @@
 import { ENGINE_API } from "../../../config/engineApi";
 import { engineJson, record } from "../../memory/model/memoryEngine";
-import { engineCapturesSession, SESSION_ID_PREFIX } from "./sessionMemory";
+import { isInFullLog } from "./fullLog";
+import { SESSION_ID_PREFIX } from "./sessionMemory";
 import type { Block, Session } from "./session";
 
 /*
  * WATCHMAN SAVES ITS OWN CHATS TO MEMORY (the owner, 2026-11-04), for every
- * agent that does not already write its own memory. A save that depended on an
+ * agent that is not yet in the full session log. A save that depended on an
  * agent's own transcript file would not exist when the agent runs through an
  * API, and Watchman can choose what is worth saving.
  *
@@ -21,9 +22,13 @@ import type { Block, Session } from "./session";
  * folder (`cwd`): the engine files it under the project whose folder contains
  * it, else under `personal` (engine `api/ingest.rs` ingest_batch).
  *
- * A Claude chat on the default account is not saved here and not gated
- * (`engineCapturesSession`): memory reads Claude's own file, which stays until
- * it has, so Watchman's copy is free to go and the X asks the engine nothing.
+ * A chat of an agent in the full log (`fullLog.ts`, Claude today) is not saved
+ * here: the desktop sends everything that agent said and was told, from its own
+ * log, to the engine's capture route (`src-tauri/src/session_capture.rs`), and
+ * the engine does not read the agent's transcript file for it. Posting the
+ * text here as well would store the same turns twice, under another
+ * conversation. The close check asks the engine whether that capture is
+ * complete (`savedState.ts`), so there is nothing to send first.
  */
 
 /** Blocks per request. */
@@ -185,9 +190,9 @@ async function send(session: Session, timeoutMs: number): Promise<{ saved: true;
  */
 export function saveSessionToMemory(session: Session, timeoutMs: number = SAVE_CHUNK_TIMEOUT_MS): Promise<SessionSave> {
   const run = async (): Promise<SessionSave> => {
-    // Claude on its default account: memory reads Claude's own file (a separate
-    // engine job), and that file stays until it has. No engine call, no gate.
-    if (engineCapturesSession(session)) return { saved: true, sent: 0 };
+    // An agent in the full log reaches memory from the desktop's log, not from here.
+    // No engine call, no gate.
+    if (isInFullLog(session.harness)) return { saved: true, sent: 0 };
     // Orchestration workers and inbox asks are not saved as chats of their own.
     if (session.inboxAsk || session.orchestrationLeadId) return { saved: true, sent: 0 };
     if (session.olderBlocks) {

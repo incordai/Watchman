@@ -35,9 +35,10 @@
 //! stdout thread. Each needs a classifier that turns one of its lines into an `EventDraft`.
 //!
 //! `captured_seq` (per Watchman session and agent session) is the engine's acknowledgement of
-//! how far it has taken the log, written by the push that does not exist yet.
+//! how far it has taken the log, written by the sender (`session_capture.rs`), which also
+//! deletes a chat's rows once the engine holds them embedded.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Mutex, OnceLock};
 use std::thread;
@@ -301,7 +302,9 @@ pub(crate) fn ensure_tables(conn: &Connection) -> rusqlite::Result<()> {
            updated_at INTEGER NOT NULL,
            PRIMARY KEY (session_id, provider_session_id)
          );",
-    )
+    )?;
+    // What the sender keeps beside the log (`session_capture.rs`).
+    crate::session_capture::ensure_tables(conn)
 }
 
 /// Writes the events, giving each the next `seq` of its Watchman session, in one transaction.
@@ -419,13 +422,16 @@ pub(crate) fn read_after(
     })
 }
 
-/// Removes a session's events and its capture marks. Called by `session_store.rs`
-/// `delete_session`, and by the clean-up that follows a capture.
+/// Removes a session's events, its capture marks and what the sender kept for it. Called by
+/// `session_store.rs` `delete_session` (the chat is gone, whether the owner closed it or
+/// deleted it). The sender's own clean-up after the engine holds a chat's log is
+/// `session_capture.rs` `delete_captured`, which keeps the numbering.
 pub(crate) fn delete_for_session(conn: &Connection, session_id: &str) -> rusqlite::Result<usize> {
     conn.execute(
         "DELETE FROM session_event_capture WHERE session_id = ?1",
         [session_id],
     )?;
+    crate::session_capture::forget_session(conn, session_id)?;
     conn.execute("DELETE FROM session_events WHERE session_id = ?1", [session_id])
 }
 
@@ -698,16 +704,23 @@ fn write_pending(app: &AppHandle, writer: &mut Writer) {
         }
         return;
     };
+    let sessions: HashSet<String> = writer.pending.iter().map(|event| event.session_id.clone()).collect();
     let result = match store.lock_conn() {
         Ok(conn) => writer.flush(&conn),
         Err(error) => Err(error),
     };
     // Only the reason is logged: a line is an agent's output and may hold anything.
-    if let Err(error) = result {
-        eprintln!(
+    match result {
+        Ok(_) => {
+            // The sender looks at these chats shortly; this never waits on it.
+            for session in &sessions {
+                crate::session_capture::nudge(session);
+            }
+        }
+        Err(error) => eprintln!(
             "The session event log could not write {} events yet: {error}",
             writer.pending.len()
-        );
+        ),
     }
 }
 
@@ -782,6 +795,15 @@ pub(crate) fn finish(session_id: &str, token: u64) {
         session_id: session_id.to_string(),
         token,
     });
+    // The agent has ended: the sender closes its provider session at the engine.
+    crate::session_capture::nudge(session_id);
+}
+
+/// Whether an agent of this chat is running and being logged now. The sender ends a provider
+/// session at the engine only when this is false for the chat, or the chat has moved on to a
+/// newer provider session.
+pub(crate) fn is_logging(session_id: &str) -> bool {
+    LOG.get().is_some_and(|log| log.is_active(session_id))
 }
 
 /// A record Watchman makes itself rather than reads from a stream (a hand-off between agents).
