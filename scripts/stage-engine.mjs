@@ -114,7 +114,7 @@ if (prebuilt) {
   const source = named ? resolve(named) : isAbsolute(build.source) ? build.source : resolve(root, build.source)
   if (!existsSync(join(source, 'Cargo.toml'))) {
     throw new Error(
-      `no engine source at ${source}. Set ${build.source_env} to the Inmem repository (the engine, incord-memory-service), ` +
+      `no engine source at ${source}. Set ${build.source_env} to the Inmem repository (the engine, inmem), ` +
         `or ${build.prebuilt_env} to a built engine.`,
     )
   }
@@ -168,6 +168,16 @@ writeFileSync(
     '; Written by scripts/stage-engine.mjs from src-tauri/memory-engine.json. Do not edit.',
     `!define WATCHMAN_ENGINE_FILE "${nsis(settings.binary)}.exe"`,
     `!define WATCHMAN_ENGINE_TASK "${nsis(settings.supervisor.windows_task)}"`,
+    // The engine's file and task before it was `inmem`, for machines installed under the old name:
+    // the installer hooks stop and replace that engine, keep the old file name beside the new one for
+    // a release and re-enable the old task until the app swaps it for the new one. Goes in the
+    // release after this one.
+    ...(settings.old_names?.binary && settings.old_names?.windows_task
+      ? [
+          `!define WATCHMAN_OLD_ENGINE_FILE "${nsis(settings.old_names.binary)}.exe"`,
+          `!define WATCHMAN_OLD_ENGINE_TASK "${nsis(settings.old_names.windows_task)}"`,
+        ]
+      : []),
     `!define WATCHMAN_ENGINE_STOP "${commandLine('stop')}"`,
     `!define WATCHMAN_ENGINE_UNSETUP "${commandLine('unsetup')}"`,
     // Run by NSIS_HOOK_POSTINSTALL on every install and update, so the agents

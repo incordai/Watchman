@@ -46,7 +46,7 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(self.clients.claim());
 });
 
-// The engine's push (incord-memory-service `owner_web.rs` push_payload, and the
+// The engine's push (Inmem `owner_web.rs` push_payload, and the
 // crew message in `api/owner_feed.rs`): {title, body, source, tag?}. A decision
 // card carries no card text on purpose; its title says what kind it is. A push
 // must always show something, so one that can't be read still says Watchman.

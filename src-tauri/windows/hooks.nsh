@@ -37,6 +37,23 @@
     Delete "$INSTDIR\${WATCHMAN_ENGINE_FILE}.old"
     ClearErrors
   watchman_engine_absent:
+!ifdef WATCHMAN_OLD_ENGINE_FILE
+  ; For machines installed under the old name (the engine was called incord-memory-service):
+  ; its task is disabled and its file stopped and renamed aside the same way, so the new engine
+  ; never meets the old one on the port. Goes in the release after this one.
+  nsExec::ExecToLog 'schtasks /Change /TN "${WATCHMAN_OLD_ENGINE_TASK}" /DISABLE'
+  Pop $0
+  IfFileExists "$INSTDIR\${WATCHMAN_OLD_ENGINE_FILE}" 0 watchman_old_engine_absent
+    DetailPrint "Stopping the memory engine so it can be replaced…"
+    nsExec::ExecToLog '"$INSTDIR\${WATCHMAN_OLD_ENGINE_FILE}" ${WATCHMAN_ENGINE_STOP}'
+    Pop $0
+    ClearErrors
+    Delete "$INSTDIR\${WATCHMAN_OLD_ENGINE_FILE}.old"
+    Rename "$INSTDIR\${WATCHMAN_OLD_ENGINE_FILE}" "$INSTDIR\${WATCHMAN_OLD_ENGINE_FILE}.old"
+    Delete "$INSTDIR\${WATCHMAN_OLD_ENGINE_FILE}.old"
+    ClearErrors
+  watchman_old_engine_absent:
+!endif
   SetRebootFlag false
 !endif
 !macroend
@@ -49,6 +66,11 @@ Function .onInstFailed
   Pop $0
   nsExec::ExecToLog 'schtasks /Run /TN "${WATCHMAN_ENGINE_TASK}"'
   Pop $0
+!ifdef WATCHMAN_OLD_ENGINE_FILE
+  ; The old name's task too, for machines installed under it. Goes in the release after this one.
+  nsExec::ExecToLog 'schtasks /Change /TN "${WATCHMAN_OLD_ENGINE_TASK}" /ENABLE'
+  Pop $0
+!endif
 FunctionEnd
 !endif
 
@@ -72,6 +94,22 @@ FunctionEnd
     nsExec::ExecToLog 'schtasks /Run /TN "${WATCHMAN_ENGINE_TASK}"'
     Pop $0
   watchman_engine_no_task:
+!ifdef WATCHMAN_OLD_ENGINE_FILE
+  ; For machines installed under the old name. The old file name is kept as a HARD LINK to the new
+  ; engine (the System plugin, which this file already uses, makes it: no second copy of a file this
+  ; size, and the same signed bytes; the engine refreshes it at every start). The old task is turned
+  ; back on and run, so a machine that has no task by the new name yet is still served by its old one
+  ; (it starts the engine through the old name) until Watchman opens and replaces it
+  ; (src-tauri/src/memory_engine/supervisor.rs). Goes in the release after this one.
+  Delete "$INSTDIR\${WATCHMAN_OLD_ENGINE_FILE}"
+  System::Call 'Kernel32::CreateHardLinkW(w "$INSTDIR\${WATCHMAN_OLD_ENGINE_FILE}", w "$INSTDIR\${WATCHMAN_ENGINE_FILE}", i 0)i.r0'
+  nsExec::ExecToLog 'schtasks /Change /TN "${WATCHMAN_OLD_ENGINE_TASK}" /ENABLE'
+  Pop $0
+  StrCmp $0 "0" 0 watchman_old_task_absent
+    nsExec::ExecToLog 'schtasks /Run /TN "${WATCHMAN_OLD_ENGINE_TASK}"'
+    Pop $0
+  watchman_old_task_absent:
+!endif
 !ifdef WATCHMAN_ENGINE_SETUP
   ; The memory-engine.json `env` Watchman gives setup names the local user
   ; (MEMORY_LOCAL_USER = the OS account). Set the same here when it is not
@@ -111,6 +149,12 @@ FunctionEnd
 !ifdef WATCHMAN_ENGINE_FILE
   nsExec::ExecToLog 'schtasks /Change /TN "${WATCHMAN_ENGINE_TASK}" /DISABLE'
   Pop $0
+!ifdef WATCHMAN_OLD_ENGINE_FILE
+  ; The old name's task too, so it does not start the engine again while it is stopped.
+  ; Goes in the release after this one.
+  nsExec::ExecToLog 'schtasks /Change /TN "${WATCHMAN_OLD_ENGINE_TASK}" /DISABLE'
+  Pop $0
+!endif
   IfFileExists "$INSTDIR\${WATCHMAN_ENGINE_FILE}" 0 watchman_engine_gone
     nsExec::ExecToLog '"$INSTDIR\${WATCHMAN_ENGINE_FILE}" ${WATCHMAN_ENGINE_STOP}'
     Pop $0
@@ -141,5 +185,12 @@ FunctionEnd
 !ifdef WATCHMAN_ENGINE_FILE
   nsExec::ExecToLog 'schtasks /Delete /TN "${WATCHMAN_ENGINE_TASK}" /F'
   Pop $0
+!ifdef WATCHMAN_OLD_ENGINE_FILE
+  ; The old name's task, and the old file name kept beside the engine (it is not one of the files the
+  ; installer recorded, so the uninstaller would leave it). Goes in the release after this one.
+  nsExec::ExecToLog 'schtasks /Delete /TN "${WATCHMAN_OLD_ENGINE_TASK}" /F'
+  Pop $0
+  Delete "$INSTDIR\${WATCHMAN_OLD_ENGINE_FILE}"
+!endif
 !endif
 !macroend

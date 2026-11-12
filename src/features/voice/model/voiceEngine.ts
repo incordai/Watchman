@@ -13,7 +13,7 @@ const PCM_SAMPLE_RATE = 16_000;
  * embedding model and turns each phrase into text. The model ships with the
  * engine, so there is nothing to download or remove here.
  *
- * ENGINE CONTRACT (incord-memory-service, /v1/memory/stt):
+ * ENGINE CONTRACT (Inmem, /v1/memory/stt):
  *
  *   GET  /v1/memory/stt/status
  *          → { available: bool, served_by: "local"|"shared"|"none",

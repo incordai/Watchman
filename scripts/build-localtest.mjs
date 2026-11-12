@@ -105,7 +105,7 @@ function main() {
   for (const text of args.expect) {
     if (!bundled.some((js) => js.includes(text))) throw new Error(`--expect "${text}" is not in the built web assets (${assets})`)
   }
-  const staged = readdirSync(join(root, 'src-tauri', 'binaries')).find((f) => f.startsWith('incord-memory-service-') && f.endsWith('.exe'))
+  const staged = readdirSync(join(root, 'src-tauri', 'binaries')).find((f) => f.startsWith('inmem-') && f.endsWith('.exe'))
   if (!staged) throw new Error('no staged engine in src-tauri/binaries')
 
   console.log('\n[localtest] done')

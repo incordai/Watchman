@@ -9,7 +9,7 @@ import { fullWords } from "./speakable";
  * made. Called by speech.ts (`speak`), which plays what comes back and falls
  * back to the system's voices when the engine has none or fails.
  *
- * ENGINE CONTRACT (incord-memory-service, /v1/memory/tts):
+ * ENGINE CONTRACT (Inmem, /v1/memory/tts):
  *   POST /speak  {text, voice?, speed?} → audio/wav (24 kHz mono 16-bit),
  *                headers x-audio-seconds, x-synthesis-ms; text ≤ 5000 chars,
  *                speed 0.5–2.0; 400 bad voice/text/speed, 413 too long, 503 no model

@@ -32,7 +32,7 @@ const wire = {
   stage: "ready",
   message: "The memory engine is running at http://127.0.0.1:9180.",
   origin: "http://127.0.0.1:9180",
-  engine: "C:\\Users\\ada\\AppData\\Local\\Watchman\\incord-memory-service.exe",
+  engine: "C:\\Users\\ada\\AppData\\Local\\Watchman\\inmem.exe",
   logFile: "C:\\Users\\ada\\.incord\\engine-service.log",
   supervised: true,
   problems: [],
@@ -48,7 +48,7 @@ describe("parseEngineHostStatus", () => {
     const status = parseEngineHostStatus(wire);
     expect(status?.stage).toBe("ready");
     expect(status?.supervised).toBe(true);
-    expect(status?.engine).toContain("incord-memory-service.exe");
+    expect(status?.engine).toContain("inmem.exe");
     expect(status?.steps.map((s) => s.status)).toEqual(["ok", "failed"]);
   });
 

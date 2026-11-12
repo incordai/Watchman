@@ -36,7 +36,7 @@ fn the_shipped_file_resolves_for_a_machine() {
     assert_eq!(cfg.incord_home, PathBuf::from(sep("/home/ada/.incord")));
     assert_eq!(
         cfg.log_file,
-        PathBuf::from(sep("/home/ada/.incord/incord-memory-service.log"))
+        PathBuf::from(sep("/home/ada/.incord/inmem.log"))
     );
     // The engine is told where its own log goes: the file Watchman names.
     assert_eq!(
@@ -64,6 +64,38 @@ fn the_shipped_file_resolves_for_a_machine() {
     // bundle and its folder variable are no longer downloaded or set.
     assert!(cfg.models.iter().all(|m| !m.url.contains("minilm")));
     assert!(cfg.env.iter().all(|(k, _)| k != "MEMORY_RERANK_MODEL_DIR"));
+}
+
+/// THE ENGINE IS `inmem`, AND THE NAMES IT HAD BEFORE ARE KEPT FOR MACHINES INSTALLED UNDER THEM: the
+/// service has its own names, the old ones are listed apart (what the new service removes), and
+/// nothing is shared between the two lists, or removing the old service would remove the new one.
+#[test]
+fn the_engine_is_inmem_and_the_old_names_are_listed_apart() {
+    let cfg = EngineConfig::load(None, &machine()).unwrap();
+    assert_eq!(cfg.binary, "inmem");
+    assert_eq!(cfg.file_name(), if cfg!(windows) { "inmem.exe" } else { "inmem" });
+    assert_eq!(cfg.old_file_name(), if cfg!(windows) { "incord-memory-service.exe" } else { "incord-memory-service" });
+    assert_eq!(cfg.service_names(), vec!["inmem", "incord-memory-service"]);
+
+    let (new, old) = (&cfg.supervisor, &cfg.old);
+    assert_eq!((new.windows_task.as_str(), old.windows_task.as_str()), ("Inmem", "Incord Memory"));
+    assert_eq!((new.macos_label.as_str(), old.macos_label.as_str()), ("ai.incord.inmem", "ai.incord.memory"));
+    assert_eq!((new.linux_unit.as_str(), old.linux_unit.as_str()), ("inmem.service", "incord-memory.service"));
+    for (n, o) in [
+        (&new.windows_launcher, &old.windows_launcher),
+        (&new.windows_hidden_launcher, &old.windows_hidden_launcher),
+        (&new.windows_task_xml, &old.windows_task_xml),
+        (&new.macos_plist, &old.macos_plist),
+        (&new.linux_unit_file, &old.linux_unit_file),
+    ] {
+        assert_ne!(n, o, "the new service writes to its own file");
+        assert!(!o.as_os_str().is_empty(), "the old file is named");
+    }
+
+    // Settings that name no old binary leave only the engine's own name.
+    let none = EngineConfig::load(None, &machine()).map(|c| EngineConfig { old: Default::default(), ..c }).unwrap();
+    assert_eq!(none.service_names(), vec!["inmem"]);
+    assert_eq!(none.old_file_name(), "");
 }
 
 /// EVERY DOWNLOAD COMES FROM THE ONE FILE (the owner, 2026-11-05): a model's

@@ -7,7 +7,7 @@
  * holds whichever second the relay counts.
  *
  * Used by `relayClient.ts` (one per socket). Its twin on the engine's socket:
- * `incord-memory-service/src/sync/link/client.rs` Pacer.
+ * `Inmem/src/sync/link/client.rs` Pacer.
  */
 
 export const FRAMES_PER_SEC = 40;

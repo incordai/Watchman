@@ -37,7 +37,7 @@ export const ENGINE_HARNESSES: readonly HarnessId[] = ["claude", "codex", "antig
 
 /**
  * What the title job can run on: those CLIs, or the engine's own model on this
- * PC (`local`, the engine's agent `engine` — `incord-memory-service`
+ * PC (`local`, the engine's agent `engine` — `inmem`
  * title_job.rs) — enough for one-line titles, offline, with nothing billed.
  * The proxy and the auditor read files and reason at length, so they keep the CLIs.
  */

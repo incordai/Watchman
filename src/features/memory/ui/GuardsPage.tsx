@@ -303,7 +303,7 @@ export function GuardsPage({ header }: { header?: ReactNode }) {
             {state.dir ? (
               <>
                 {" "}Flags live in <span className="select-text font-mono">{state.dir}</span>; the CLI is{" "}
-                <span className="font-mono">incord-memory guard allow|block|once|status</span>.
+                <span className="font-mono">inmem guard allow|block|once|status</span>.
               </>
             ) : null}
           </p>

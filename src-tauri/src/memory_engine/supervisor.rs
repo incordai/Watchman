@@ -255,9 +255,110 @@ pub fn service_is_current(on_disk: Option<&str>, wanted: &str) -> bool {
     on_disk == Some(wanted)
 }
 
+/// What it takes to stop and remove the OS service an engine installed under the old name
+/// registered: OS commands (each may fail, because the service may not exist) and the files it
+/// wrote. As plain data so tests read it; `remove_old` runs it. For machines installed under
+/// the old name; goes in the release after this one.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Removal {
+    pub commands: Vec<Vec<String>>,
+    pub files: Vec<std::path::PathBuf>,
+}
+
+fn words(list: &[&str]) -> Vec<String> {
+    list.iter().map(|w| w.to_string()).collect()
+}
+
+/// The old Task Scheduler task, ended and deleted, and its launchers and definition.
+pub fn windows_removal(cfg: &EngineConfig) -> Removal {
+    let o = &cfg.old;
+    if o.windows_task.is_empty() {
+        return Removal::default();
+    }
+    Removal {
+        commands: vec![
+            words(&["schtasks", "/end", "/tn", &o.windows_task]),
+            words(&["schtasks", "/delete", "/f", "/tn", &o.windows_task]),
+        ],
+        files: vec![o.windows_launcher.clone(), o.windows_hidden_launcher.clone(), o.windows_task_xml.clone()],
+    }
+}
+
+/// The old LaunchAgent, booted out of the user's domain `target` (`gui/<uid>`) and its plist
+/// removed. Booting it out ends its engine the way the new definition's own replacement does:
+/// with the signal the engine treats as a request to stop.
+pub fn macos_removal(cfg: &EngineConfig, target: &str) -> Removal {
+    let o = &cfg.old;
+    if o.macos_label.is_empty() {
+        return Removal::default();
+    }
+    Removal {
+        commands: vec![words(&["launchctl", "bootout", &format!("{target}/{}", o.macos_label)])],
+        files: vec![o.macos_plist.clone()],
+    }
+}
+
+/// The old systemd user unit, disabled and stopped, and its file removed.
+pub fn linux_removal(cfg: &EngineConfig) -> Removal {
+    let o = &cfg.old;
+    if o.linux_unit.is_empty() {
+        return Removal::default();
+    }
+    Removal {
+        commands: vec![words(&["systemctl", "--user", "disable", "--now", &o.linux_unit])],
+        files: vec![o.linux_unit_file.clone()],
+    }
+}
+
+/// Run a [`Removal`]: every command, whatever the outcome of the one before (an old service that
+/// is not there is the ordinary case), then every file; a file that is already gone is fine.
+fn apply(removal: &Removal) {
+    for command in &removal.commands {
+        if let Some((program, args)) = command.split_first() {
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            let _ = run(program, &args);
+        }
+    }
+    for file in &removal.files {
+        let _ = std::fs::remove_file(file);
+    }
+}
+
+/// Stop and remove the service an engine installed under the old name registered, when this
+/// machine has one, so the engine the new service starts is the only one on the port: a
+/// service left behind would start the old engine again the moment it is stopped. Called by
+/// [`register`] before it writes the new definition. For machines installed under the old name;
+/// goes in the release after this one.
+fn remove_old(cfg: &EngineConfig) {
+    #[cfg(windows)]
+    {
+        let o = &cfg.old;
+        if !o.windows_task.is_empty() && run("schtasks", &["/query", "/tn", &o.windows_task]).is_ok() {
+            apply(&windows_removal(cfg));
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if cfg.old.macos_plist.is_file() {
+            if let Ok(uid) = macos_uid() {
+                apply(&macos_removal(cfg, &format!("gui/{uid}")));
+            }
+        }
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if cfg.old.linux_unit_file.is_file() {
+            apply(&linux_removal(cfg));
+            let _ = run("systemctl", &["--user", "daemon-reload"]);
+        }
+    }
+}
+
 /// Write the service definition for `engine` and register it with the OS,
-/// replacing an older one by the same name. Does not start it.
+/// replacing an older one by the same name, and the one an engine installed
+/// under the old name registered ([`remove_old`]). Does not start it.
 pub fn register(cfg: &EngineConfig, engine: &Path) -> Result<(), String> {
+    remove_old(cfg);
     #[cfg(windows)]
     {
         let s = &cfg.supervisor;

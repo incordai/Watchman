@@ -4,7 +4,7 @@ import { base64ToBytes, base64UrlToBytes, bytesToBase64, importLinkKey, open, Op
 /*
  * A known answer from an independent AES-256-GCM (a reference implementation,
  * not this file): key 00..1f, nonce 64..6f, the "ISL2" ++ key_id header as
- * associated data, exactly as `incord-memory-service/src/sync/p2p/seal.rs` seals.
+ * associated data, exactly as `Inmem/src/sync/p2p/seal.rs` seals.
  */
 const VECTOR = {
   key: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",

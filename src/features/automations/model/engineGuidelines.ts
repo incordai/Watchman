@@ -11,7 +11,7 @@ export interface EngineGuideline {
   /** When the engine uses it. */
   use: string;
   text: string;
-  /** Where it lives in incord-memory-service. */
+  /** Where it lives in Inmem. */
   source: string;
 }
 

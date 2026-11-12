@@ -25,7 +25,7 @@ import { SOURCE_IDS, SOURCE_NAMES, type RawFetcher, type SourceAdapter, type Sou
  *
  * Siblings that also research: the planned tasks (webReader.ts `readTask`),
  * the model workers with web tools (research.ts `workerPrompt`), and the
- * memory engine's own headless agent (incord-memory-service local_agent.rs,
+ * memory engine's own headless agent (Inmem local_agent.rs,
  * WebSearch/WebFetch), which drafts for the engine's chat and proxy and
  * shares nothing with this stage but the saved findings it may read.
  */

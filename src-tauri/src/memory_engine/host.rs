@@ -38,7 +38,7 @@ pub struct Stamp {
 }
 
 /// One line of `setup --json`, as the engine wrote it
-/// (`incord-memory-service` `cli/setup.rs`: step, label, status, detail).
+/// (`Inmem` `cli/setup.rs`: step, label, status, detail).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SetupStep {
     pub step: String,
