@@ -1,3 +1,4 @@
+import { watchman } from "../../../../src-tauri/memory-engine.json";
 import type { HarnessId } from "./session";
 import { CHAT_ONLY_HARNESSES, HARNESSES } from "./session";
 import { loadProjectProviderSettings } from "./projectProviders";
@@ -5,6 +6,16 @@ import {
   hasProbedHarnessAvailability,
   isHarnessAvailable,
 } from "../../../integrations/harness/core/availabilityState";
+import {
+  aliasModelFor,
+  comparableNativeId,
+  hasExactVersions,
+  keepsUnknownVersion,
+  launchNativeId,
+  unknownKeyNativeId,
+} from "../../../integrations/harness/core/modelIds";
+import { newestFamilyOf, resolveSpecModel } from "../../../integrations/harness/core/modelNewest";
+import { SEED_MODELS } from "../../../integrations/harness/core/seedModels";
 
 export type ModelSettingChoice = {
   value: string;
@@ -37,182 +48,44 @@ export type AgentModel = {
   contextWindow?: number;
 };
 
-export const MODELS: AgentModel[] = [
-  {
-    id: "claude:sonnet-5",
-    harness: "claude",
-    name: "Claude Sonnet 5",
-    nativeId: "claude-sonnet-5",
-  },
-  {
-    id: "claude:opus-5",
-    harness: "claude",
-    name: "Claude Opus 5",
-    nativeId: "claude-opus-5",
-  },
-  {
-    id: "claude:opus-5-5",
-    harness: "claude",
-    name: "Claude Opus 5.5",
-    nativeId: "claude-opus-5-5",
-  },
-  {
-    id: "claude:fable-5",
-    harness: "claude",
-    name: "Claude Fable 5",
-    nativeId: "claude-fable-5",
-  },
-  {
-    id: "claude:opus-4.6",
-    harness: "claude",
-    name: "Opus 4.6",
-    nativeId: "claude-opus-4-6",
-  },
-  {
-    id: "claude:sonnet-4.6",
-    harness: "claude",
-    name: "Sonnet 4.6",
-    nativeId: "claude-sonnet-4-6",
-  },
-  {
-    id: "claude:haiku-4.5",
-    harness: "claude",
-    name: "Haiku 4.5",
-    nativeId: "claude-haiku-4-5",
-  },
-  {
-    id: "claude:opus-4.5",
-    harness: "claude",
-    name: "Opus 4.5",
-    nativeId: "claude-opus-4-5",
-  },
+/**
+ * The models Watchman lists before a provider's CLI has answered with its own list: each
+ * provider's seed list, written in its own folder and gathered by
+ * `integrations/harness/core/seedModels.ts`. No provider's model ids are written here.
+ */
+export const MODELS: AgentModel[] = SEED_MODELS;
 
-  {
-    id: "cursor:composer-2.5",
-    harness: "cursor",
-    name: "Composer 2.5",
-    nativeId: "composer-2.5",
-  },
-  {
-    id: "cursor:gpt-5.4",
-    harness: "cursor",
-    name: "GPT-5.4",
-    nativeId: "gpt-5.4",
-  },
-  {
-    id: "cursor:claude-sonnet-4-6",
-    harness: "cursor",
-    name: "Sonnet 4.6",
-    nativeId: "claude-sonnet-4-6",
-  },
-  {
-    id: "cursor:grok-4.6",
-    harness: "cursor",
-    name: "Cursor Grok 4.6",
-    nativeId: "grok-4.6",
-  },
+/**
+ * The catalog id a provider starts on before its live catalog says otherwise, from
+ * `watchman.default_models` in `src-tauri/memory-engine.json` (the one settings file;
+ * nothing about it is written in code). An entry `"newest:<family>"` is the newest model of
+ * that family in `models` (the provider's live list, or its seed list before that), by the
+ * provider's own version ordering (`core/modelNewest.ts`), so a newer release is picked up
+ * without an edit; any other entry is a catalogue id the owner pinned. "" for a provider the
+ * file names none for, or a family `models` lists none of: its live catalog's first model is
+ * the default then (`pickDefaultId`). Called by `defaultModelId`, `pickDefaultId` and
+ * `automations/model/builtinSetups.ts` `engineChoice`.
+ */
+export function settingsDefaultModelId(
+  harness: HarnessId,
+  models: readonly AgentModel[] = modelsFor(harness),
+): string {
+  const named: Record<string, unknown> = watchman.default_models;
+  const id = named[harness];
+  if (typeof id !== "string") return "";
+  return newestFamilyOf(id) === null ? id.trim() : (resolveSpecModel(harness, id, models)?.id ?? "");
+}
 
-  {
-    id: "grok:grok-4.6",
-    harness: "grok",
-    name: "Grok 4.6",
-    nativeId: "grok-4.6",
-    contextWindow: 500_000,
-    settings: [
-      {
-        id: "effort",
-        label: "Reasoning",
-        kind: "select",
-        value: "high",
-        options: [
-          { value: "xhigh", label: "Extra High" },
-          { value: "high", label: "High" },
-          { value: "medium", label: "Medium" },
-          { value: "low", label: "Low" },
-        ],
-      },
-    ],
-  },
-  {
-    id: "grok:grok-4.5",
-    harness: "grok",
-    name: "Grok 4.5",
-    nativeId: "grok-4.5",
-    contextWindow: 500_000,
-    settings: [
-      {
-        id: "effort",
-        label: "Reasoning",
-        kind: "select",
-        value: "high",
-        options: [
-          { value: "high", label: "High" },
-          { value: "medium", label: "Medium" },
-          { value: "low", label: "Low" },
-        ],
-      },
-    ],
-  },
-  // No fixed OpenCode list: its models are whatever `opencode models` reports
-  // on this machine (opencodeCatalog.ts), each a provider/model id the turn
-  // needs (opencode.ts runTurn). A made-up list put a model no install had
-  // (GLM 5) on every new session started before the catalog arrived.
-  {
-    id: "pi:default",
-    harness: "pi",
-    name: "Default",
-    nativeId: "",
-  },
-  {
-    id: "omp:default",
-    harness: "omp",
-    name: "Default",
-    nativeId: "",
-  },
-  {
-    id: "fx:zai/glm-5.2-fast",
-    harness: "fx",
-    name: "GLM 5.2 Fast",
-    nativeId: "zai/glm-5.2-fast",
-  },
-  {
-    id: "hermes:default",
-    harness: "hermes",
-    name: "Configured model",
-    nativeId: "",
-  },
-  {
-    id: "antigravity:gemini-3.8-flash-high",
-    harness: "antigravity",
-    name: "Gemini 3.8 Flash (High)",
-    nativeId: "gemini-3.8-flash-high",
-  },
-  {
-    // The memory engine's own model, Chat window only (providers/local/localText.ts).
-    id: "local:incord-mini",
-    harness: "local",
-    name: "Incord Mini 2B",
-    nativeId: "incord-mini",
-  },
-];
-
-export const DEFAULT_MODEL_ID: Record<HarnessId, string> = {
-  claude: "claude:sonnet-5",
-  codex: "",
-  // No fixed list: the agents come from incode itself (incodeCatalog.ts), its
-  // current agent first, so that becomes the default.
-  incode: "",
-  cursor: "cursor:composer-2.5",
-  grok: "grok:grok-4.6",
-  // From the live catalog only (`pickDefaultId`), as for Codex.
-  opencode: "",
-  pi: "pi:default",
-  omp: "omp:default",
-  fx: "fx:zai/glm-5.2-fast",
-  hermes: "hermes:default",
-  antigravity: "antigravity:gemini-3.8-flash-high",
-  local: "local:incord-mini",
-};
+/**
+ * The native model ids a provider prefers for its default, best first, from
+ * `watchman.preferred_models` in memory-engine.json: the first one its live catalog
+ * lists wins (`pickDefaultId`). Empty for a provider the file names none for.
+ */
+function preferredModelNatives(harness: HarnessId): string[] {
+  const named: Record<string, unknown> = watchman.preferred_models;
+  const ids = named[harness];
+  return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string" && id.trim() !== "") : [];
+}
 
 const FAVORITES_KEY = "watchman.favoriteModels";
 const MODEL_PICKER_TAB_KEY = "watchman.modelPickerTab";
@@ -310,7 +183,7 @@ export function resetHarnessModelOverlays() {
 }
 
 export function defaultModelId(harness: HarnessId): string {
-  return overlayDefaults[harness] ?? DEFAULT_MODEL_ID[harness];
+  return overlayDefaults[harness] ?? settingsDefaultModelId(harness);
 }
 
 // `modelsFor`/`findModel` sit in render bodies (every session card, every
@@ -359,7 +232,7 @@ const bundledById = new Map(MODELS.map((model) => [model.id, model]));
  *
  * A live overlay replaces the bundled list rather than adding to it, so a
  * model the CLI stops advertising misses `findModel` entirely. Falling back to
- * the bundle keeps the full native id (`claude:opus-5-5` → `claude-opus-5-5`)
+ * the bundle keeps the full native id (a key `<provider>:<slug>` → the id the CLI takes)
  * instead of re-deriving one from the key, which strips the provider prefix
  * and hands the CLI an id it rejects.
  */
@@ -377,17 +250,12 @@ export function resolveModel(harness: HarnessId, id?: string): AgentModel {
       (model) => (model.nativeId ?? nativeIdFrom(model.id)) === slug,
     );
     if (byNative) return byNative;
-    // Keep moving Claude aliases as aliases until the CLI advertises them.
-    if (harness === "claude" && /^(opus|sonnet|haiku)$/.test(slug)) {
-      return {
-        id: `claude:${slug}`,
-        harness,
-        name: `Claude ${slug.charAt(0).toUpperCase()}${slug.slice(1)}`,
-        nativeId: slug,
-      };
-    }
-    // A versioned id may differ only by Claude's provider prefix. Do not
-    // resolve it to a moving alias or another version via a prefix match.
+    // Keep moving family aliases as aliases until the CLI advertises them.
+    const alias = aliasModelFor(harness, slug);
+    if (alias) return alias;
+    // A versioned id may differ only by the provider's prefix. Where the
+    // provider's id rules say so (`hasExactVersions`), do not resolve it to a
+    // moving alias or another version via a prefix match.
     const comparableSlug = comparableNativeId(harness, slug);
     const hits = available.filter((model) => {
       const native = model.nativeId ?? nativeIdFrom(model.id);
@@ -407,7 +275,7 @@ export function resolveModel(harness: HarnessId, id?: string): AgentModel {
       );
       if (same) return same;
       if (
-        harness !== "claude" &&
+        !hasExactVersions(harness) &&
         hits.length === 1 &&
         !/\d/.test(
           comparableNativeId(
@@ -427,10 +295,11 @@ export function resolveModel(harness: HarnessId, id?: string): AgentModel {
       return withAliasSettings(bundled, available);
     }
 
-    // A saved concrete Claude version may be absent from both catalogs.
-    // Keep the requested id so a new session does not silently switch models.
+    // A saved concrete version may be absent from both catalogs (the
+    // provider's id rules say which keys are one). Keep the requested id so a
+    // new session does not silently switch models.
     const requested = id.trim();
-    if (harness === "claude" && /^claude:[a-z][a-z0-9-]*-\d/.test(requested)) {
+    if (keepsUnknownVersion(harness, requested)) {
       const nativeId = nativeIdForUnknownKey(requested);
       return withAliasSettings(
         { id: requested, harness, name: nativeId, nativeId },
@@ -469,8 +338,9 @@ export function resolveModel(harness: HarnessId, id?: string): AgentModel {
 
 /**
  * A concrete version missing from the live catalog borrows the settings of the
- * alias that launches it. Claude lists Opus 5.5 only as `opus`, so a saved
- * `claude:opus-5-5` would otherwise lose its effort and fast options.
+ * alias that launches it. A provider that lists its newest model only as a
+ * family alias would otherwise leave a saved concrete version without its
+ * effort and fast options.
  */
 function withAliasSettings(
   model: AgentModel,
@@ -496,16 +366,21 @@ export function modelContextWindow(id: string): number | undefined {
   return window && window > 0 ? window : undefined;
 }
 
+/**
+ * The id a provider's CLI takes for a model: its native id, in the form the provider's own id
+ * conventions want (`integrations/harness/core/modelIds.ts` `launchNativeId`, written in each
+ * provider's folder).
+ */
 export function nativeModelId(model: AgentModel | string): string {
   if (typeof model !== "string") {
-    return claudeNativeId(
+    return launchNativeId(
       model.harness,
       model.nativeId ?? nativeIdFrom(model.id),
     );
   }
   const found = lookupModel(model);
   if (found) {
-    return claudeNativeId(
+    return launchNativeId(
       found.harness,
       found.nativeId ?? nativeIdFrom(found.id),
     );
@@ -514,35 +389,16 @@ export function nativeModelId(model: AgentModel | string): string {
 }
 
 /**
- * Last-resort native id for a saved key no catalog knows.
- *
- * Every concrete Claude model is `claude-` plus a digit-bearing slug
- * (`claude:opus-5-5` → `claude-opus-5-5`); only family aliases (`opus`,
- * `sonnet`) reach the CLI bare. Reconstructing from that convention keeps the
- * provider prefix instead of emitting `opus-5-5`, which the CLI rejects.
+ * Last-resort native id for a saved key no catalog knows: the slug after the
+ * provider prefix, in the form that provider's id conventions want
+ * (`modelIds.ts` `unknownKeyNativeId`).
  */
 function nativeIdForUnknownKey(id: string): string {
   const trimmed = id.trim();
   const slug = nativeIdFrom(trimmed);
   const colon = trimmed.indexOf(":");
   const harness = colon >= 0 ? trimmed.slice(0, colon).toLowerCase() : "";
-  // Picker keys can use dotted versions (`opus-4.8`), while Claude's CLI
-  // expects hyphenated native ids (`claude-opus-4-8`).
-  return harness === "claude"
-    ? claudeNativeId("claude", slug.replace(/\.(?=\d)/g, "-"))
-    : slug;
-}
-
-/**
- * Claude's CLI rejects digit-bearing slugs without the `claude-` prefix
- * (`opus-5-5` is invalid; `claude-opus-5-5` and the alias `opus` both work).
- * Live `list_models` can still advertise the short form as `value`.
- */
-function claudeNativeId(harness: HarnessId, native: string): string {
-  if (harness !== "claude" || !native || native.startsWith("claude-")) {
-    return native;
-  }
-  return /\d/.test(native) ? `claude-${native}` : native;
+  return unknownKeyNativeId(harness, slug);
 }
 
 export function defaultModelSettings(
@@ -990,63 +846,19 @@ function nativeIdFrom(id: string): string {
   return bracket >= 0 ? slug.slice(0, bracket) : slug;
 }
 
-/** Match Claude ids with and without the provider prefix. */
-function comparableNativeId(harness: HarnessId, id: string): string {
-  return harness === "claude" ? id.replace(/^claude-/, "") : id;
-}
-
+/**
+ * The model a provider's live catalog `models` starts on: the first of the provider's
+ * `watchman.preferred_models` (native ids, in order) the catalog lists; else the
+ * provider's `watchman.default_models` entry when listed; else the catalog's first model.
+ * Both lists are in memory-engine.json, the one settings file; a provider with no entry
+ * in either takes the catalog's first model, or "" for an empty catalog. Called by
+ * `setHarnessModels`; calls `preferredModelNatives` and `settingsDefaultModelId`.
+ */
 function pickDefaultId(harness: HarnessId, models: AgentModel[]): string {
-  if (harness === "claude") {
-    return (
-      models.find((model) => model.nativeId === "claude-sonnet-5")?.id ??
-      models.find((model) => model.nativeId === "sonnet")?.id ??
-      models.find((model) => model.id === DEFAULT_MODEL_ID.claude)?.id ??
-      models[0]?.id ??
-      DEFAULT_MODEL_ID.claude
-    );
+  for (const nativeId of preferredModelNatives(harness)) {
+    const hit = models.find((model) => model.nativeId === nativeId);
+    if (hit) return hit.id;
   }
-  if (harness === "cursor") {
-    return (
-      models.find((model) => model.nativeId === "composer-2.5")?.id ??
-      models.find(
-        (model) => model.nativeId === "default" || model.nativeId === "auto",
-      )?.id ??
-      models[0]?.id ??
-      DEFAULT_MODEL_ID.cursor
-    );
-  }
-  if (harness === "codex") {
-    return models[0]?.id ?? "";
-  }
-  if (harness === "grok") {
-    return (
-      models.find((model) => model.nativeId === "grok-4.6")?.id ??
-      models.find((model) => model.id === DEFAULT_MODEL_ID.grok)?.id ??
-      models[0]?.id ??
-      DEFAULT_MODEL_ID.grok
-    );
-  }
-  if (harness === "fx") {
-    const preferred = [
-      "zai/glm-5.2-fast",
-      "zai/glm-5.2",
-      "zai/glm-4.7-flash",
-      "zai/glm-4.7",
-      "openai/gpt-5.2",
-    ];
-    for (const nativeId of preferred) {
-      const hit = models.find((model) => model.nativeId === nativeId);
-      if (hit) return hit.id;
-    }
-    return (
-      models.find((model) => model.id === DEFAULT_MODEL_ID.fx)?.id ??
-      models[0]?.id ??
-      DEFAULT_MODEL_ID.fx
-    );
-  }
-  return (
-    models.find((model) => model.id === DEFAULT_MODEL_ID[harness])?.id ??
-    models[0]?.id ??
-    DEFAULT_MODEL_ID[harness]
-  );
+  const named = settingsDefaultModelId(harness, models);
+  return models.find((model) => model.id === named)?.id ?? models[0]?.id ?? named;
 }

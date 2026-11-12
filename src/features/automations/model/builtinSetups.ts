@@ -1,6 +1,9 @@
 import type { HarnessId } from "../../sessions/model/session";
-import { DEFAULT_MODEL_ID, modelsFor, nativeModelId } from "../../sessions/model/models";
+import { modelsFor, nativeModelId, settingsDefaultModelId } from "../../sessions/model/models";
 import { sameProject } from "../../memory/model/proxy";
+import { titleModelDefault } from "../../settings/model/backgroundModel";
+import { resolveSpecModel } from "../../../integrations/harness/core/modelNewest";
+import type { JobsRunsOn } from "../../memory/model/backgroundAgents";
 
 /*
  * The Incord built-ins (proxy, auditor, background jobs) the user has CREATED
@@ -120,11 +123,55 @@ export function engineChoice(
 ): { harness: HarnessId; model: string } {
   const harness = harnessForAgent(agent, among);
   const known = modelsFor(harness).find((m) => nativeModelId(m) === model);
-  return { harness, model: known?.id ?? DEFAULT_MODEL_ID[harness] };
+  return { harness, model: known?.id ?? settingsDefaultModelId(harness) };
 }
 
 /** `engineChoice` for the title job, which may also run on the engine's own model. */
 export const jobsChoice = (agent: string, model: string) => engineChoice(agent, model, JOBS_HARNESSES);
+
+/**
+ * What the title job starts on, and what Reset puts back: the title job's default,
+ * the engine's own local model on this machine (memory-engine.json
+ * `watchman.title_model_default`, read by `backgroundModel.ts`
+ * titleModelDefault; titles only, the owner, 2026-11-10), as `label` says it. Null where the settings name none or
+ * name one the title job cannot run on (`JOBS_HARNESSES`); the panel then keeps its own
+ * starting model. Called by `ui/builtin/BackgroundJobsPanel.tsx`.
+ */
+export function jobsDefaultChoice(): { harness: HarnessId; model: string; label: string } | null {
+  const model = titleModelDefault();
+  return model && JOBS_HARNESSES.includes(model.harness) ? model : null;
+}
+
+/**
+ * The title job's automatic choice as the engine runs it (`runsOn`, `title_job.rs` runs_on):
+ * where the engine writes titles on the agent CLIs alone (a machine under 10 GB never has the
+ * Mini LLM, the owner, 2026-11-11), the first of them on its cheapest model, the newest of its
+ * family in the live list (`resolveSpecModel`), with every agent named in `label` in the order
+ * the engine asks them; `automatic` marks it, so saving it keeps the engine's own choice
+ * (`agent: engine`) and its fallback from one agent to the next. Anywhere else the settings
+ * file's default (`jobsDefaultChoice`). Called by `ui/builtin/BackgroundJobsPanel.tsx`.
+ */
+export function jobsAutomaticChoice(
+  runsOn: JobsRunsOn | null,
+): { harness: HarnessId; model: string; label: string; automatic: boolean } | null {
+  if (runsOn?.kind !== "agents" || runsOn.agents.length === 0) {
+    const fallback = jobsDefaultChoice();
+    return fallback ? { ...fallback, automatic: false } : null;
+  }
+  const named = runsOn.agents.map(({ agent, model, effort }) => {
+    const harness = harnessForAgent(agent, JOBS_HARNESSES);
+    const found = model ? resolveSpecModel(harness, model, modelsFor(harness)) : null;
+    const name = found?.name ?? `${agent} on ${model || "its own model"}`;
+    return { harness, id: found?.id ?? settingsDefaultModelId(harness), text: `${name}${effort ? ` at ${effort} effort` : ""}` };
+  });
+  const first = named[0]!;
+  return {
+    harness: first.harness,
+    model: first.id,
+    label: `your agents, each on its cheapest model: ${named.map((n) => n.text).join(", then ")} (Incord Mini is not on this machine)`,
+    automatic: true,
+  };
+}
 
 /** One briefed project's proxy as the engine keeps it: its own switch, mode and model. */
 export interface EngineProxyProject {

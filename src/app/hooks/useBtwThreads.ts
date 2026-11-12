@@ -28,6 +28,7 @@ import {
   sealBtwResponseBlocks,
   supportsBtwHarness,
 } from "../../features/sessions/model/btw";
+import { btwStartModel, withBtwEffort } from "../../features/sessions/model/btwPrefs";
 import {
   nativeModelId,
   preferredModelSettings,
@@ -407,17 +408,22 @@ export function useBtwThreads(input: BtwThreadsInput) {
       const sourceBlock = sourceBlockEarly;
       if (!sourceBlock) return false;
       const existing = existingEarly;
+      // A question sent with no model (voice asks one so) starts on the side
+      // questions' own model for its agent (`btwPrefs.ts`), else the turn's.
       const selectedModel =
         model?.trim() ||
         existing?.model ||
+        btwStartModel(requestHarness) ||
         turnModel ||
         nativeModelId(source.model).trim();
+      const resolvedModel = resolveModel(requestHarness!, selectedModel || source.model);
       const selectedModelSettings =
         modelSettings ??
         existing?.modelSettings ??
-        preferredModelSettings(
-          resolveModel(requestHarness!, selectedModel || source.model),
-          source.modelSettings,
+        withBtwEffort(
+          requestHarness,
+          resolvedModel,
+          preferredModelSettings(resolvedModel, source.modelSettings),
         );
       if (existing?.status === "running") return false;
       if (existing && existing.sourceEndBlockId !== sourceEndBlockId) {

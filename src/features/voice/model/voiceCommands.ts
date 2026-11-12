@@ -6,17 +6,20 @@
 
 export type VoiceCommand = "sleep" | "wake" | "stop" | "start" | "quiet" | "approve" | "deny" | "chat" | "work" | "end" | "bye";
 
+// Short words first, several per action (the owner, 2026-11-11: "turn off, turn on, that is
+// sufficient" and "add more words per action, not one"). Approve and deny stay few and exact:
+// a mishearing must not answer an approval (`CONFIRMED_ONLY`, never near-matched).
 const PHRASES: Record<VoiceCommand, readonly string[]> = {
-  sleep: ["sleep", "go to sleep", "hide", "hide yourself"],
-  wake: ["wake", "wake up", "show", "show yourself", "come back"],
-  stop: ["stop", "stop listening"],
-  start: ["start", "start listening"],
-  quiet: ["quiet", "be quiet", "stop talking", "shut up", "silence", "hush", "enough"],
+  sleep: ["sleep", "go to sleep", "hide", "hide yourself", "sleep now", "go away"],
+  wake: ["wake", "wake up", "show", "show yourself", "come back", "come here", "appear"],
+  stop: ["stop", "stop listening", "mute", "mic off", "pause", "hold on"],
+  start: ["start", "turn on", "start listening", "unmute", "mic on", "resume", "listen"],
+  quiet: ["quiet", "be quiet", "stop talking", "shut up", "silence", "hush", "enough", "stop speaking"],
   approve: ["approve", "approve it", "allow", "allow it"],
   deny: ["deny", "deny it", "reject", "reject it", "dismiss", "dont allow", "do not allow"],
-  chat: ["chat mode", "personal mode"],
-  work: ["work mode", "back to work"],
-  end: ["end voice mode", "turn off voice mode"],
+  chat: ["chat mode", "personal mode", "talk mode", "side chat"],
+  work: ["work mode", "back to work", "code mode", "coding mode"],
+  end: ["turn off", "end voice mode", "turn off voice mode", "voice off", "exit voice", "close voice"],
   bye: ["bye", "bye bye", "goodbye", "good bye", "bye for now", "see you", "see you later"],
 };
 
@@ -111,8 +114,60 @@ export function matchVoiceCommandSource(
     const allowed = (entry: PersonalPhrase) => !CONFIRMED_ONLY.includes(command) || entry.confirmed === true;
     if (entries.some((entry) => allowed(entry) && normalise(entry.phrase) === heard)) found.add(command);
   }
-  if (found.size !== 1) return null;
-  return { command: [...found][0], source: "personal" };
+  if (found.size === 1) return { command: [...found][0], source: "personal" };
+  const near = nearestCommand(heard);
+  return near ? { command: near, source: "builtin" } : null;
+}
+
+/**
+ * How alike a heard phrase must be to a command's own words for it to run (the owner,
+ * 2026-11-11: "turn off voice mode" was typed into the chat instead of closing voice mode; with
+ * an accent the speech model writes a command a word or a letter off, so 50-60% alike counts).
+ */
+export const NEAR_MATCH = 0.6;
+/** A heard phrase this many words longer than the command's is something said, not the command. */
+const NEAR_EXTRA_WORDS = 2;
+
+/** 1 for the same text, 0 for nothing alike: one minus the edit distance over the longer length. */
+export function likeness(a: string, b: string): number {
+  if (a === b) return 1;
+  const longer = Math.max(a.length, b.length);
+  if (longer === 0) return 1;
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i += 1) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j += 1) {
+      next[j] = Math.min(row[j]! + 1, next[j - 1]! + 1, row[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+    row = next;
+  }
+  return 1 - row[b.length]! / longer;
+}
+
+/**
+ * The command a heard phrase is NEARLY (`NEAR_MATCH`), when exactly one command is the best:
+ * only multi-word phrases (a lone "stop" or "hide" stays exact, so "shop" never stops anything),
+ * never approve or deny (`CONFIRMED_ONLY`: a mishearing must not answer an approval), and not a
+ * phrase much longer than the command (`NEAR_EXTRA_WORDS`). Called by `matchVoiceCommandSource`.
+ */
+function nearestCommand(heard: string): VoiceCommand | null {
+  const heardWords = heard.split(" ").length;
+  let best: { command: VoiceCommand; score: number } | null = null;
+  let tie = false;
+  for (const [command, phrases] of Object.entries(PHRASES) as [VoiceCommand, readonly string[]][]) {
+    if (CONFIRMED_ONLY.includes(command)) continue;
+    for (const phrase of phrases) {
+      const words = phrase.split(" ").length;
+      if (words < 2 || heardWords > words + NEAR_EXTRA_WORDS) continue;
+      const score = likeness(heard, normalise(phrase));
+      if (score < NEAR_MATCH) continue;
+      if (!best || score > best.score) {
+        tie = false;
+        best = { command, score };
+      } else if (score === best.score && command !== best.command) tie = true;
+    }
+  }
+  return best && !tie ? best.command : null;
 }
 
 /**

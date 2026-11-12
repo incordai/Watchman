@@ -1,9 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { newSession, type Session } from "../../sessions/model/session";
+import { subagentName } from "../../sessions/model/transcriptActivity";
 import {
   agentFiles,
+  agentMascotSeed,
   agentsByWorktree,
+  agentStateMark,
   mainCheckoutInUse,
+  runningSubagents,
+  workingAgentCount,
+  worktreeAgentCount,
   worktreeAgentsFromSessions,
   worktreeCommitMessage,
   type WorktreeAgent,
@@ -156,6 +162,94 @@ describe("worktreeAgentsFromSessions", () => {
     const draft = newSession("claude", "D:/repo");
     const orphan = started("D:/repo", { worktreeCwd: "D:/repo-worktrees/gone", worktreeRemoved: true });
     expect(worktreeAgentsFromSessions([draft, orphan])).toEqual([]);
+  });
+});
+
+describe("subagents", () => {
+  type B = Session["blocks"][number];
+  // A delegated run as the provider leaves it on the parent's Agent call.
+  const run = (callId: string, name: string, status: string): B => ({
+    id: `b-${callId}`,
+    role: "tool",
+    text: name,
+    tool: { callId, kind: "agent", title: name, status },
+    agentRun: {
+      name,
+      model: "claude-sonnet-5-5",
+      steps: [
+        { id: `${callId}:1`, kind: "tool", text: "Read page.rs" },
+        { id: `${callId}:2`, kind: "message", text: "Now the fix." },
+        { id: `${callId}:3`, kind: "tool", text: "Edit page.rs" },
+      ],
+    },
+  });
+  const three = [
+    run("t1", "Fix forms, selection, console errors", "in_progress"),
+    run("t2", "Fix document extraction issues", "in_progress"),
+    run("t3", "Fix media timing and OCR tiling", "in_progress"),
+  ];
+
+  it("counts a working agent and its 3 running subagents as 4 agents, all 4 working", () => {
+    const s = started("D:/repo", { busy: true });
+    s.blocks = [...s.blocks, ...three];
+    const agents = worktreeAgentsFromSessions([s]);
+    expect(agents).toHaveLength(1);
+    expect(agents[0]!.subagents?.map((sub) => sub.name)).toEqual([
+      "Fix forms, selection, console errors",
+      "Fix document extraction issues",
+      "Fix media timing and OCR tiling",
+    ]);
+    expect(worktreeAgentCount(agents)).toBe(4);
+    expect(workingAgentCount(agents)).toBe(4);
+  });
+
+  it("does not count finished or failed subagents as working", () => {
+    const s = started("D:/repo", { busy: true });
+    s.blocks = [
+      ...s.blocks,
+      run("t1", "Fix forms", "in_progress"),
+      run("t2", "Fix extraction", "completed"),
+      run("t3", "Fix media", "failed"),
+    ];
+    const agents = worktreeAgentsFromSessions([s]);
+    expect(agents[0]!.subagents?.map((sub) => sub.callId)).toEqual(["t1"]);
+    expect(worktreeAgentCount(agents)).toBe(2);
+    expect(workingAgentCount(agents)).toBe(2);
+  });
+
+  it("lists none for an agent done with its turn, whatever its blocks still say", () => {
+    const s = started("D:/repo");
+    s.blocks = [...s.blocks, ...three];
+    const agents = worktreeAgentsFromSessions([s]);
+    expect(agents[0]!.subagents).toBeUndefined();
+    expect(worktreeAgentCount(agents)).toBe(1);
+    expect(workingAgentCount(agents)).toBe(0);
+  });
+
+  it("names each run as its transcript row does and says what it is on now", () => {
+    const [first] = runningSubagents(three);
+    expect(first!.name).toBe(subagentName(three[0]!));
+    expect(first!.brief).toBe("Fix forms, selection, console errors");
+    expect(first!.model).toBeTruthy();
+    expect(first!.activity).toBe("Edit page.rs");
+    // A call still waiting on approval is not a run yet.
+    const asking = { ...three[0]!, approval: { requestId: 1 } };
+    expect(runningSubagents([asking])).toEqual([]);
+  });
+
+  it("gives a subagent the mascot its transcript row has, and the main agent its own", () => {
+    const main = agent("s1", "D:/repo", "running");
+    const [sub] = runningSubagents(three);
+    expect(agentMascotSeed(main, sub)).toBe(subagentName(three[0]!));
+    expect(agentMascotSeed(main)).toBe("s1");
+    expect(agentMascotSeed(main)).not.toBe(agentMascotSeed(main, sub));
+  });
+
+  it("marks a working row with its provider's icon, not the app's", () => {
+    expect(agentStateMark("running", "claude")).toEqual({ kind: "working", harness: "claude" });
+    expect(agentStateMark("running", "codex")).toEqual({ kind: "working", harness: "codex" });
+    expect(agentStateMark("waiting", "claude")).toEqual({ kind: "waiting" });
+    expect(agentStateMark("idle", "claude")).toEqual({ kind: "done" });
   });
 });
 

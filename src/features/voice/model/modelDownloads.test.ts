@@ -58,6 +58,18 @@ describe("model downloads, as the engine reports them", () => {
     expect(parseModels({})).toEqual([]);
   });
 
+  it("keeps the choice the engine says for a model, and none for an engine that does not", () => {
+    const models = parseModels({
+      models: [
+        { id: "speech", label: "Fast", download: { state: "ready" }, choice: " small " },
+        { id: "voice", label: "Voice", download: { state: "ready" }, choice: null },
+        { id: "text", label: "Text", download: { state: "ready" } },
+      ],
+    });
+    expect(models.map((m) => m.choice)).toEqual(["small", undefined, undefined]);
+    expect("choice" in models[1]).toBe(false);
+  });
+
   it("asks the models route, and an engine without it has no models to report", async () => {
     const ok = reply(200, { models: [{ id: "speech", label: "S", download: { state: "ready" } }] });
     vi.stubGlobal("fetch", ok);

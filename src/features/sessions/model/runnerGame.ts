@@ -34,10 +34,17 @@ export let GAME_GRAVITY = 0;
 export let GAME_JUMP_SPEED = 0;
 /** How high a jump takes the mascot's feet, in px. */
 export let GAME_JUMP_PEAK = 0;
-/** How fast the bugs come at the start, the most they reach, and how fast they get there (px/s per second played). */
-export const GAME_START_SPEED = 150;
-export const GAME_MAX_SPEED = 300;
-export const GAME_SPEEDUP = 4;
+/**
+ * The pet's height the game was tuned at (Normal before 2026-11-11: 43 px × 1.3). At any other
+ * size the bugs come faster or slower in proportion (`speedScale`), so a bigger pet, which takes
+ * longer to clear in px, is not left a shorter moment to jump: at the Extra large default
+ * (2026-11-11) unscaled speeds left about 90 ms where the game was tuned for about 250.
+ */
+const TUNED_SIZE = 56;
+/** How fast the bugs come at the start, the most they reach, and how fast they get there (px/s per second played); all scaled with the pet. */
+export let GAME_START_SPEED = 150;
+export let GAME_MAX_SPEED = 300;
+export let GAME_SPEEDUP = 4;
 /** Seconds of running between two bugs at the current speed: at least the first, plus up to the second. */
 const GAP_MIN_S = 0.9;
 const GAP_SPREAD_S = 1.3;
@@ -54,6 +61,10 @@ onRunnerSize(() => {
   GAME_JUMP_SPEED = 400 * LIFT_SCALE * JUMP_PACE;
   GAME_JUMP_PEAK = (GAME_JUMP_SPEED * GAME_JUMP_SPEED) / (2 * GAME_GRAVITY);
   GAME_COIN_HEIGHT = 34 * LIFT_SCALE;
+  const speedScale = RUNNER_SIZE / TUNED_SIZE;
+  GAME_START_SPEED = 150 * speedScale;
+  GAME_MAX_SPEED = 300 * speedScale;
+  GAME_SPEEDUP = 4 * speedScale;
 });
 export const COIN_POINTS = 25;
 /** One point for each this many px run. */

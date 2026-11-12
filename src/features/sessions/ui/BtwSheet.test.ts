@@ -46,6 +46,7 @@ vi.mock("./Composer", () => ({
 import { BtwSheet, useBtwConversation, type BtwConversation } from "./BtwSheet";
 import { isAnsweringAside, resetTurnSpeechForTests } from "../../voice/model/turnSpeech";
 import type { Block, BtwThread } from "../model/session";
+import { defaultBtwChoice } from "../model/btwPrefs";
 
 function thread(id: string, question: string, createdAt: number): BtwThread {
   return {
@@ -248,8 +249,10 @@ describe("BTW conversation", () => {
       expect.any(String),
       expect.any(String),
       "something here...",
-      undefined,
-      {},
+      // The owner, 2026-11-07: a side question starts on the /btw model of its agent (`btwPrefs.ts`),
+      // not the turn's; its effort is checked in btwPrefs.test.ts.
+      defaultBtwChoice("claude").model,
+      expect.any(Object),
     );
     expect(tabs()[0].textContent).toBe("something here...");
     expect(btw.running).toBe(true);

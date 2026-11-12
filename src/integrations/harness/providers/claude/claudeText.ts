@@ -1,4 +1,6 @@
 import { modelsFor } from "../../../../features/sessions/model/models";
+import { textDefault } from "../../../../features/providers/model/subagentPrefs";
+import { resolveSpecModel } from "../../core/modelNewest";
 import {
   killChild,
   resolveClaudeBinary,
@@ -36,7 +38,6 @@ import { loadMcpSources, mcpServerName, type McpSource } from "../../../../featu
 const TEXT_CHILD_ID = "watchman-claude-text";
 const INIT_TIMEOUT_MS = 8_000;
 const REQUEST_TIMEOUT_MS = 45_000;
-const TEXT_MODEL = "claude-haiku-4-5";
 /**
  * A research reply looks up, then reads, then answers: each step is a turn.
  * One turn (a plain reply) ended at `error_max_turns` with no text as soon as
@@ -189,14 +190,49 @@ export function textSettings(
   };
 }
 
-function pickTextModel(requested?: string): string {
+/**
+ * The model a Claude text run uses: the one asked for, else the text tier's model for Claude
+ * (`textDefault("claude")`, `watchman.subagent_defaults.text.claude` in memory-engine.json: a family
+ * alias, which the CLI resolves to the newest of that family itself), else "" (the CLI's own
+ * default). No model or family is written in code. Called by `promptOnLive`.
+ */
+export function pickTextModel(requested?: string): string {
   const selected = requested?.trim();
   if (selected) return selected;
-  const models = modelsFor("claude");
-  const haiku = models.find((model) =>
-    /haiku/i.test(`${model.nativeId ?? ""} ${model.name} ${model.id}`),
-  );
-  return haiku?.nativeId ?? TEXT_MODEL;
+  return textDefault("claude").model;
+}
+
+/**
+ * The listed model a Claude text run's `model` stands for: an id as itself, a family alias as the
+ * newest of that family in Claude's live list (`resolveSpecModel`, the same reading the settings'
+ * `newest:` entries get). Called by `textRunSettings`, for the levels that model offers.
+ */
+function listedTextModel(model: string) {
+  return resolveSpecModel("claude", model, modelsFor("claude"));
+}
+
+/**
+ * The settings a Claude text run uses. Watchman's own helpers (`noTools`: a title from
+ * `claudeTitle.ts`, a commit message, PR text or branch name from `claudeGit.ts`) that ask for no
+ * effort run at the text tier's effort for Claude (`textDefault("claude")`, `watchman.subagent_defaults.text`
+ * in memory-engine.json: low, the owner, 2026-11-11: titles never at medium or high) when `model`
+ * offers that level in Claude's model list (`claudeCatalog.ts` `effortSetting`); a model with no
+ * effort setting gets none, as before. Any other run, or one that names an effort, is passed as given.
+ * Sibling: Codex's `pickTextEffort` (`providers/codex/codexText.ts`). Called by `promptOnLive` below.
+ */
+export function textRunSettings(
+  model: string,
+  modelSettings: Record<string, string> | undefined,
+  noTools: boolean | undefined,
+): Record<string, string> | undefined {
+  if (!noTools || modelSettings?.effort?.trim()) return modelSettings;
+  const tier = textDefault("claude").effort;
+  if (!tier) return modelSettings;
+  // A title names a family alias (`title_model_default.fallback`): its levels are the newest of that family's.
+  const row = listedTextModel(model);
+  const options = row?.settings?.find((entry) => entry.id === "effort")?.options?.map((option) => option.value) ?? [];
+  if (!options.includes(tier)) return modelSettings;
+  return { ...modelSettings, effort: tier };
 }
 
 export async function stopClaudeTextPrompt(): Promise<void> {
@@ -262,7 +298,7 @@ async function promptOnLive(input: {
   const model = pickTextModel(input.model);
   const settings = textSettings(
     model,
-    input.modelSettings,
+    textRunSettings(model, input.modelSettings, input.noTools),
     input.intent,
     input.research,
     input.noTools,

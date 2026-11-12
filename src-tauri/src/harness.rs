@@ -524,23 +524,61 @@ pub fn harness_free_port() -> Result<u16, String> {
         .map_err(|e| format!("Failed to reserve a local port: {e}"))
 }
 
+/// A command's whole argument object, read as one `T`. `T`'s fields are the
+/// keys the page sends (camelCase, as for plain command arguments), so a
+/// command with many arguments takes them as one struct and the call from the
+/// page is the same as if each were its own argument.
+pub struct Arguments<T>(pub T);
+
+impl<'de, T: serde::de::DeserializeOwned, R: tauri::Runtime> tauri::ipc::CommandArg<'de, R>
+    for Arguments<T>
+{
+    fn from_command(
+        command: tauri::ipc::CommandItem<'de, R>,
+    ) -> Result<Self, tauri::ipc::InvokeError> {
+        let tauri::ipc::InvokeBody::Json(value) = command.message.payload() else {
+            return Err(format!("command {} takes JSON arguments", command.name).into());
+        };
+        T::deserialize(value)
+            .map(Arguments)
+            .map_err(|e| tauri::Error::InvalidArgs(command.name, command.key, e).into())
+    }
+}
+
+/// What `harness_spawn` is asked to start: by the page (`child.ts` spawnChild)
+/// and by the control interface (`runtime/agents.rs` agents_spawn).
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpawnRequest {
+    pub(crate) session_id: String,
+    pub(crate) command: String,
+    pub(crate) args: Vec<String>,
+    pub(crate) cwd: String,
+    pub(crate) account: Option<HarnessAccount>,
+    pub(crate) binary_provider: Option<String>,
+    pub(crate) binary_path: Option<String>,
+    pub(crate) subagents_off: Option<bool>,
+}
+
 /// Off the main thread: fork/exec, and `apply_gui_env` can wait on the first
 /// login-shell read. Callers await this before writing to the child. Kill can
 /// still race the fork, so a cancelled spawn must not reinsert the child.
 #[tauri::command(async)]
-#[allow(clippy::too_many_arguments)]
 pub fn harness_spawn(
     app: AppHandle,
     host: State<'_, HarnessHost>,
-    session_id: String,
-    command: String,
-    args: Vec<String>,
-    cwd: String,
-    account: Option<HarnessAccount>,
-    binary_provider: Option<String>,
-    binary_path: Option<String>,
-    subagents_off: Option<bool>,
+    request: Arguments<SpawnRequest>,
 ) -> Result<u32, String> {
+    let SpawnRequest {
+        session_id,
+        command,
+        args,
+        cwd,
+        account,
+        binary_provider,
+        binary_path,
+        subagents_off,
+    } = request.0;
     let workdir = expand_home(&cwd);
     if !workdir.is_dir() {
         return Err(format!(
@@ -4187,7 +4225,7 @@ mod provider_account_env_tests {
     /// an invalid API key — so the key, not a sign-in, is what it ran on.
     /// Opt-in (`-- --ignored`); calls the Anthropic API with the placeholder.
     #[test]
-    #[ignore]
+    #[ignore = "live: needs the Claude Code CLI installed; calls its API with a placeholder key"]
     fn a_stored_account_key_reaches_claude() {
         let claude = resolve_claude().expect("claude installed");
         let id = format!("account-probe-{}", std::process::id());

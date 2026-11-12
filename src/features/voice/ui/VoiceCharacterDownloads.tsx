@@ -1,8 +1,9 @@
-import { useEffect, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
+import { useEffect, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { clearError, reasonText, reportError } from "../../notifications/model/errorNotices";
 import { updateAvatarPreferences } from "../model/avatar";
 import {
+  characterPictures,
   characterSnapshot,
   downloadCharacter,
   refreshCharacters,
@@ -33,6 +34,32 @@ export function useOfferedCharacters(): CharacterStore {
 
 const megabytes = (bytes: number) => `${(bytes / 1_048_576).toFixed(1)} MB`;
 
+/** Each character's picture by id (model/characterDownloads.ts `characterPictures`); empty until they come. */
+export function useCharacterPictures(): Record<string, string> {
+  const [pictures, setPictures] = useState<Record<string, string>>({});
+  useEffect(() => {
+    let live = true;
+    void characterPictures().then((found) => {
+      if (live) setPictures(found);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+  return pictures;
+}
+
+/** A character's picture, or a plain tile with its first letter while there is none. */
+export function CharacterPicture({ src, label }: { src: string | undefined; label: string }) {
+  return src ? (
+    <img src={src} alt="" data-character-picture="" className="size-14 shrink-0 rounded-lg bg-content/5 object-cover" />
+  ) : (
+    <span aria-hidden className="flex size-14 shrink-0 items-center justify-center rounded-lg bg-content/5 text-[16px] text-content/40">
+      {label.slice(0, 1)}
+    </span>
+  );
+}
+
 /**
  * Settings › Voice › More characters: each character the character gallery
  * offers (src-tauri/character-gallery.json, through model/characterDownloads.ts),
@@ -42,6 +69,7 @@ const megabytes = (bytes: number) => `${(bytes / 1_048_576).toFixed(1)} MB`;
  */
 export function VoiceCharacterDownloads({ Row, chosen, store }: { Row: Row; chosen: string; store: CharacterStore }) {
   const { characters, busy, galleryError } = store;
+  const pictures = useCharacterPictures();
 
   const download = async (character: OfferedCharacter) => {
     try {
@@ -82,6 +110,7 @@ export function VoiceCharacterDownloads({ Row, chosen, store }: { Row: Row; chos
           ) : null}
           {characters.map((character) => (
             <li key={character.id} data-character={character.id} className="flex items-start gap-3">
+              <CharacterPicture src={pictures[character.id]} label={character.label} />
               <div className="min-w-0 flex-1">
                 <div className="truncate text-content">
                   {character.label}

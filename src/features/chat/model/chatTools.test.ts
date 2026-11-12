@@ -54,7 +54,8 @@ describe("what Incord Mini, the small local model, is sent", () => {
   const said = (id: string, role: "user" | "assistant", text: string) => ({ id, role, text, at: 0 });
   /** The conversation after the leading system turn. */
   const talk = (turns: { role: string; content: string }[]) => turns.slice(1);
-  const ravi = { name: "Ravi", about: "Ravi · lives in Santa Rosa, Honduras · works as AI Developer" };
+  // A made-up owner: tests never carry a real person's profile.
+  const ada = { name: "Ada", about: "Ada · lives in Lisbon, Portugal · works as a software engineer" };
 
   // A leading system turn replaces the engine's own, which said who the model
   // is: without one of its own a new chat's model called itself ChatGPT.
@@ -68,39 +69,39 @@ describe("what Incord Mini, the small local model, is sent", () => {
 
   // The owner, 2026-10-29: "yesterday was my birthday, it should congratulate and wish".
   it("wishes the owner a happy birthday on the day and the day after, once a chat", () => {
-    const born = { ...ravi, dob: "1978-10-28" };
+    const born = { ...ada, dob: "1985-10-28" };
     const head = (now: Date, history: ReturnType<typeof said>[] = []) =>
       plainChatTurns(history, "hi", { owner: born, now })[0]!.content;
     expect(head(new Date(2026, 9, 28, 9))).toContain(
-      "Today, 28 October, is Ravi's birthday: they turn 48. Wish them a happy birthday.",
+      "Today, 28 October, is Ada's birthday: they turn 41. Wish them a happy birthday.",
     );
     expect(head(new Date(2026, 9, 29, 9))).toContain(
-      "Ravi's birthday was yesterday, 28 October: they turned 48. Wish them a happy belated birthday.",
+      "Ada's birthday was yesterday, 28 October: they turned 41. Wish them a happy belated birthday.",
     );
     expect(head(new Date(2026, 9, 30, 9))).not.toMatch(/birthday/i);
-    const wished = [said("u", "user", "hi"), said("a", "assistant", "Happy belated birthday, Ravi!")];
+    const wished = [said("u", "user", "hi"), said("a", "assistant", "Happy belated birthday, Ada!")];
     expect(head(new Date(2026, 9, 29, 9), wished)).not.toMatch(/birthday/i);
     // Over a new year: born on 31 December, asked on 1 January.
-    expect(birthdayLine("Ravi", "1978-12-31", new Date(2027, 0, 1, 9))).toContain("they turned 48");
-    expect(birthdayLine("Ravi", "not a date", new Date(2026, 9, 28))).toBe("");
+    expect(birthdayLine("Ada", "1985-12-31", new Date(2027, 0, 1, 9))).toContain("they turned 41");
+    expect(birthdayLine("Ada", "not a date", new Date(2026, 9, 28))).toBe("");
   });
 
   // The owner, 2026-10-29: news about their interests from an MCP source, every hour.
   it("gives the top 3 headlines about the owner's interests, as background", () => {
     const news = ["Rust 2.0 ships", "New OTT releases", "AI coding model", "a fourth one"];
-    const head = plainChatTurns([], "hi", { owner: ravi, news })[0]!.content;
-    expect(head).toContain(`${NEWS_HEADING("Ravi")}\n- Rust 2.0 ships`);
-    expect(NEWS_HEADING("Ravi")).toContain("share it when they ask for news");
+    const head = plainChatTurns([], "hi", { owner: ada, news })[0]!.content;
+    expect(head).toContain(`${NEWS_HEADING("Ada")}\n- Rust 2.0 ships`);
+    expect(NEWS_HEADING("Ada")).toContain("share it when they ask for news");
     expect(head).toContain("- AI coding model");
     expect(head).not.toContain("a fourth one");
     expect(plainChatTurns([], "hi")[0]!.content).not.toContain("Latest news");
   });
 
-  // The owner, 2026-10-29: "why did it not use my name", "Ravi is asking this".
+  // The owner, 2026-10-29: "why did it not use my name".
   it("tells the model who is asking, by name and profile, with no quoted answer to parrot", () => {
-    const head = plainChatTurns([], "hi", { owner: ravi })[0]!.content;
-    expect(head).toContain("The user is Ravi; greet and address them as Ravi.");
-    expect(head).toContain("About Ravi: Ravi · lives in Santa Rosa, Honduras");
+    const head = plainChatTurns([], "hi", { owner: ada })[0]!.content;
+    expect(head).toContain("The user is Ada; greet and address them as Ada.");
+    expect(head).toContain("About Ada: Ada · lives in Lisbon, Portugal");
     // A quoted ready answer was said to every message in the replay.
     expect(head).not.toMatch(/answer: "/);
   });
@@ -205,13 +206,13 @@ describe("what Incord Mini, the small local model, is sent", () => {
     // Twelve turns of ~600 characters: about 2,500 tokens of chat.
     const history = Array.from({ length: 12 }, (_, i) => turn(i, 590));
     const ask = (maxPromptTokens?: number) =>
-      plainChatTurns(history, "and next?", { owner: ravi, memory: ["we chose rust"], maxPromptTokens });
+      plainChatTurns(history, "and next?", { owner: ada, memory: ["we chose rust"], maxPromptTokens });
 
     it("at 1,024 tokens drops the oldest exchanges and keeps the system turn and the new message", () => {
       const turns = ask(1024);
       expect(estimatedTokens(turns)).toBeLessThanOrEqual(1024);
       expect(turns[0]!.role).toBe("system");
-      expect(turns[0]!.content).toContain("Ravi");
+      expect(turns[0]!.content).toContain("Ada");
       expect(turns.at(-1)).toEqual({ role: "user", content: "and next?" });
       // The newest exchange stays; the oldest went first.
       expect(turns.at(-2)!.content).toMatch(/^turn 11 /);
@@ -263,13 +264,13 @@ describe("what Incord Mini, the small local model, is sent", () => {
       const memory = ["rust", "movies", "travel"].map((m) => `${m} `.padEnd(240, m[0]));
       const chat = Array.from({ length: 6 }, (_, i) => turn(i, 100));
       const fit = (maxPromptTokens?: number, message = "and next?") =>
-        plainChatTurns(chat, message, { owner: ravi, memory, news, maxPromptTokens });
+        plainChatTurns(chat, message, { owner: ada, memory, news, maxPromptTokens });
       const held = (system: string) => ({
         news: (system.match(/^- Headline/gm) ?? []).length,
         briefs: (system.match(/^ {2}Summary:/gm) ?? []).length,
         memory: (system.match(/^- (rust|movies|travel) /gm) ?? []).length,
-        about: system.includes("About Ravi:"),
-        name: system.includes("The user is Ravi"),
+        about: system.includes("About Ada:"),
+        name: system.includes("The user is Ada"),
       });
 
       it("fits 1,024 tokens, keeping the newest exchange and the new message", () => {

@@ -25,7 +25,10 @@ use sha2::{Digest, Sha256};
 pub(crate) struct GallerySettings {
     pub base: String,
     pub catalog: String,
-    #[allow(dead_code)]
+    /// Read only by the tests here: the page shows it straight from the
+    /// settings file (`PetPicker.tsx`, `VoiceCharacterDownloads.tsx`), and
+    /// outside tests the key is skipped when the file is read.
+    #[cfg(test)]
     pub repository: String,
     pub user_agent: String,
     pub timeout_secs: u64,

@@ -266,20 +266,24 @@ export type StageSize = { width: number; height: number; blob: number };
  * How big voice mode's figure stands, the character or the blob alike (the
  * owner, 2026-10-30: "add a size in settings: large, extra large"), as the
  * pets' sizes are kept (terminal/arcade/pets.ts `PET_SIZES`): one table, by
- * id. Small is the size it stood at first, and the default. Each place keeps
- * its own Small space (VoiceMode.tsx's panel, BarVoice.tsx's floating bar)
- * and scales it by this (`scaleStage`).
+ * id. Each place keeps its own base space (VoiceMode.tsx's panel, BarVoice.tsx's
+ * floating bar) and scales it by this (`scaleStage`).
+ *
+ * Every size 20 % bigger than at first, and Extra large the default (the owner, 2026-11-11:
+ * "extra large 20 % bigger, and so on down to the small; by default extra large, both pets and
+ * voice characters"; terminal/arcade/pets.ts `PET_SIZES` moved the same way).
  */
 export const AVATAR_SIZES = [
-  { id: "small", label: "Small", scale: 1 },
-  { id: "medium", label: "Medium", scale: 1.3 },
-  { id: "large", label: "Large", scale: 1.65 },
-  { id: "extra-large", label: "Extra large", scale: 2 },
+  { id: "small", label: "Small", scale: 1.2 },
+  { id: "medium", label: "Medium", scale: 1.56 },
+  { id: "large", label: "Large", scale: 1.98 },
+  { id: "extra-large", label: "Extra large", scale: 2.4 },
 ] as const;
 export type AvatarSize = (typeof AVATAR_SIZES)[number];
 
 const SIZE_KEY = "watchman.voice.avatarSize";
-const DEFAULT_SIZE: AvatarSize = AVATAR_SIZES[0];
+/** Extra large until the owner picks another (2026-11-11). */
+const DEFAULT_SIZE: AvatarSize = AVATAR_SIZES[3];
 
 export function loadAvatarSize(): AvatarSize {
   let id: string | null = null;

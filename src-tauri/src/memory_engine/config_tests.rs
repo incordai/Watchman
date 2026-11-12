@@ -93,12 +93,76 @@ fn the_shipped_file_holds_every_download_and_source() {
         assert!(!p["files"].as_array().unwrap().is_empty(), "{id}");
     }
 
+    // Only q4 ships (the owner, 2026-11-10: "make only q4 model install on download, no q8 model
+    // from embedder, reranker or llm will be downloaded"): one pack each, and it is the q4 one.
+    for id in ["search", "language"] {
+        let of: Vec<&Value> = packs.iter().filter(|p| p["id"] == id).collect();
+        assert_eq!(of.len(), 1, "{id}: one pack, {of:?}");
+        assert!(of[0]["archive"].as_str().unwrap().contains("-q4-"), "{id}");
+    }
+    assert!(packs.iter().all(|p| !p["archive"].as_str().unwrap().contains("-q8-")), "no q8 pack");
+    // The engine reads each pack whole and refuses a key it does not know (`models::Pack`):
+    // the old `precision` key is gone from every pack.
+    assert!(packs.iter().all(|p| p.get("precision").is_none()), "no precision key");
+
     let sources = setup["mcp_sources"].as_array().unwrap();
     assert!(sources.iter().all(|s| s["url"].as_str().unwrap().starts_with("https://")));
     let retired = setup["retired_mcp_sources"].as_array().unwrap();
     for r in retired {
         assert!(sources.iter().all(|s| s["url"] != r["old"]), "a default is never a retired address: {r}");
     }
+
+    // The sub-agent defaults reach the engine as the file has them (the owner, 2026-11-07).
+    let defaults = &setup["subagent_defaults"];
+    assert_eq!(defaults, &cfg.watchman["subagent_defaults"]);
+    for choice in [&defaults["claude"], &defaults["codex"], &defaults["read_only"]["claude"], &defaults["read_only"]["codex"]] {
+        assert!(!choice["model"].as_str().unwrap_or("").is_empty(), "{choice}");
+        assert!(!choice["effort"].as_str().unwrap_or("").is_empty(), "{choice}");
+    }
+}
+
+/// THE TITLE JOB'S MODEL REACHES THE ENGINE (the owner, 2026-11-10): the engine's own title job reads
+/// the same `title_model_default` as Watchman's, as a top-level key of the setup file, unchanged. Every
+/// model in it and in `subagent_defaults` is a plain STRING (a family alias, `newest:<family>` or a pinned
+/// id): the engine reads them as `{ model: String, effort: String }` and refuses a whole settings file that
+/// holds an object there, so no model downloads and no MCP sources would follow.
+#[test]
+fn the_title_models_reach_the_engine_unchanged_and_every_model_is_a_plain_string() {
+    let cfg = EngineConfig::load(None, &machine()).unwrap();
+    let title = &cfg.setup_sources["title_model_default"];
+    assert_eq!(title, &cfg.watchman["title_model_default"]);
+    assert!(!title["model"].as_str().unwrap_or("").is_empty(), "{title}");
+    let fallback = title["fallback"].as_object().expect("the fallback map");
+    for agent in ["claude", "codex", "antigravity"] {
+        assert!(fallback[agent].as_str().is_some_and(|m| !m.is_empty()), "{agent}: {}", fallback[agent]);
+    }
+    let defaults = &cfg.setup_sources["subagent_defaults"];
+    for choice in [&defaults["claude"], &defaults["codex"], &defaults["read_only"]["claude"], &defaults["read_only"]["codex"]] {
+        assert!(choice["model"].is_string(), "{choice}");
+        assert!(choice["effort"].is_string(), "{choice}");
+    }
+    // The short-text tier (`subagent_defaults.text`, the owner, 2026-11-10: low effort) is laid out like
+    // `read_only` and has plain strings too, so the engine may read it as the same shape.
+    assert_eq!(defaults["text"]["codex"]["model"], "newest:luna");
+    assert_eq!(defaults["text"]["codex"]["effort"], "low");
+    assert_eq!(defaults["read_only"]["codex"]["effort"], "high");
+}
+
+/// A title default the owner overrides reaches the engine as the owner wrote it (laid over key by key).
+#[test]
+fn an_override_of_the_title_models_reaches_the_engine() {
+    let dir = TestDir::new("engine-config-title");
+    std::fs::write(
+        dir.path().join(OVERRIDE_FILE),
+        r#"{ "watchman": { "title_model_default": { "fallback": { "claude": "claude-haiku-5-5" } } } }"#,
+    )
+    .unwrap();
+    let cfg = EngineConfig::load(Some(dir.path()), &machine()).unwrap();
+    let title = &cfg.setup_sources["title_model_default"];
+    assert_eq!(title["fallback"]["claude"], "claude-haiku-5-5");
+    // Keys the override leaves out keep the shipped value.
+    assert_eq!(title["fallback"]["codex"], cfg.watchman["title_model_default"]["fallback"]["codex"]);
+    assert_eq!(title["harness"], "local");
 }
 
 /// INCORD'S OWN ADDRESSES ARE IN THE ONE FILE TOO (the owner, 2026-11-05): the
@@ -272,7 +336,7 @@ fn an_override_is_laid_over_the_shipped_file_key_by_key() {
     assert_eq!(env(&cfg, "MEMORY_BIND"), "127.0.0.1:9280");
     assert_eq!(env(&cfg, "MEMORY_EMBED_THREADS"), "8");
     // Keys the override leaves out keep the shipped value.
-    assert_eq!(env(&cfg, "MEMORY_JOBS_INTERVAL_SECS"), "600");
+    assert_eq!(env(&cfg, "MEMORY_JOBS_INTERVAL_SECS"), "60");
     assert_eq!(cfg.timeouts.start_secs, 5);
     assert_eq!(cfg.timeouts.stop_wait_secs, 25);
 }
@@ -297,4 +361,23 @@ fn no_override_file_is_the_shipped_settings() {
     let dir = TestDir::new("engine-config");
     let cfg = EngineConfig::load(Some(dir.path()), &machine()).unwrap();
     assert_eq!(cfg.address, "127.0.0.1:9180");
+}
+
+/// Spec change (2026-11-10): the embedder and reranker and the Mini LLM ship at q4 only (the
+/// owner: "remove all, we will use only q4"), so there is no precision setting. An owner's
+/// override written by an older Watchman that still says `model_precision`, in any form, loads
+/// as it did otherwise, and the word never reaches the engine. The speech choice stays a word.
+#[test]
+fn an_old_precision_in_the_override_is_passed_over_and_never_reaches_the_engine() {
+    let dir = TestDir::new("engine-config-precision");
+    let load = |text: &str| {
+        std::fs::write(dir.path().join(OVERRIDE_FILE), text).unwrap();
+        EngineConfig::load(Some(dir.path()), &machine())
+    };
+    assert!(EngineConfig::load(None, &machine()).unwrap().setup_sources.get("model_precision").is_none(), "the shipped file has none");
+    for old in [r#""q8""#, r#"{ "search": "q4", "language": "q8" }"#, "null", "7"] {
+        let cfg = load(&format!(r#"{{ "model_precision": {old}, "speech_model": "both" }}"#)).unwrap_or_else(|e| panic!("{old}: {e}"));
+        assert!(cfg.setup_sources.get("model_precision").is_none(), "{old}: not passed to the engine");
+        assert_eq!(cfg.setup_sources["speech_model"], serde_json::json!("both"), "{old}: the rest still loads");
+    }
 }

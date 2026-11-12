@@ -1,5 +1,5 @@
 import { useState, type ComponentProps, type ReactNode } from "react";
-import { ChatListHeaderActions, ChatTopBarActions, ChatTopBarSlot, type ChatPageActions } from "./chatTopBar";
+import { ChatBrowserBar, ChatBrowserPage, ChatListHeaderActions, ChatTopBarActions, ChatTopBarSlot, type ChatBrowserBarState, type ChatPageActions } from "./chatTopBar";
 import { OverlayNav } from "../../../app/shell/TitleBar";
 import { WorkspaceTitleActions } from "../../../app/shell/TitleBarControls";
 import { WindowControls } from "../../../app/shell/WindowControls";
@@ -12,13 +12,18 @@ type Props = {
   onClose: () => void;
   onToggleSidebar?: () => void;
   /**
-   * The session window's icons — Notes, Browser, Terminal, Search — in the
+   * The session window's icons — Notes, Browser, Search, with no terminal — in the
    * chat's top bar too (the owner, 2026-10-28), the same component and the
    * same handlers `App.tsx` gives the workspace title bar.
    */
   titleActions?: ComponentProps<typeof WorkspaceTitleActions>;
-  /** The Chat page's Watchman Browser (`ChatBrowserPanel`), beside the chat while it has a tab. */
+  /**
+   * The Chat page's Watchman Browser pages (`ChatBrowserPanel`): drawn by `ChatPage.tsx` in the
+   * conversation's place while one is active, the chat list staying beside it.
+   */
   browser?: ReactNode;
+  /** Those pages' tabs, on the top bar with the chats (`ChatTabs.tsx`). */
+  browserBar?: ChatBrowserBarState;
 };
 
 /** The Chat surface: the same window chrome as Memory, around the standalone chat. */
@@ -29,6 +34,7 @@ export function ChatView({
   onToggleSidebar,
   titleActions,
   browser,
+  browserBar,
 }: Props) {
   // Where the chat page puts its tabs (`chatTopBar.ts`).
   const [tabSlot, setTabSlot] = useState<HTMLDivElement | null>(null);
@@ -65,16 +71,21 @@ export function ChatView({
         {IS_MAC ? null : <WindowControls />}
       </div>
       <div className="flex min-h-0 min-w-0 flex-1">
+        {/* Never hidden: a browser page takes the conversation's place inside the page, so the
+            chat list stays where it is (`ChatPage.tsx`, `chatTopBar.ts` ChatBrowserPage). */}
         <main className="flex min-h-0 min-w-0 flex-1 flex-col">
           <ChatTopBarSlot.Provider value={tabSlot}>
             <ChatTopBarActions.Provider value={setPageActions}>
               <ChatListHeaderActions.Provider value={inList ? actions : null}>
-                <ChatPage />
+                <ChatBrowserBar.Provider value={browserBar ?? null}>
+                  <ChatBrowserPage.Provider value={browser ?? null}>
+                    <ChatPage />
+                  </ChatBrowserPage.Provider>
+                </ChatBrowserBar.Provider>
               </ChatListHeaderActions.Provider>
             </ChatTopBarActions.Provider>
           </ChatTopBarSlot.Provider>
         </main>
-        {browser}
       </div>
     </div>
   );

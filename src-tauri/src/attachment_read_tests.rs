@@ -39,10 +39,11 @@ fn documents_and_images_give_their_text() {
     assert_eq!(ocr_text(&lines_only), "first\nsecond");
 }
 
-/// `inbrowse media --ocr` on h264_aac.mp4, with the OCR text a newer engine
-/// adds to each frame and one caption.
+/// `inbrowse media` on h264_aac.mp4 with one caption: its captions, every
+/// frame's picture (with or without OCR text in the report, which is not read
+/// here; a silent video's frames are read one by one), its sound and warnings.
 #[test]
-fn a_videos_report_gives_captions_screen_text_and_its_sound() {
+fn a_videos_report_gives_captions_frames_and_its_sound() {
     let report = json!({
         "container": "mp4", "duration_secs": 2.0,
         "audio": { "format": "wav", "sample_rate": 16000, "channels": 1, "path": "C:/t/audio-16k-mono.wav" },
@@ -55,7 +56,7 @@ fn a_videos_report_gives_captions_screen_text_and_its_sound() {
     });
     let read = media_report(&report);
     assert_eq!(read.captions, vec!["Welcome back"]);
-    assert_eq!(read.frames, vec![(0.0, "Quarterly results".to_string())], "a frame without text adds nothing");
+    assert_eq!(read.frame_paths, vec!["C:/t/frame-0000-0ms.png", "C:/t/frame-0001-1000ms.png"], "every frame, with or without text");
     assert_eq!(read.audio.as_deref(), Some("C:/t/audio-16k-mono.wav"));
     assert_eq!(read.warnings.len(), 1);
 }

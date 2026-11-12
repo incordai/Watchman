@@ -119,6 +119,56 @@ describe("WorktreesSection", () => {
     expect(onSelectAgent).toHaveBeenCalledWith("s1");
   });
 
+  it("counts and lists every subagent under its agent, each with the provider's icon turning and its own mascot", async () => {
+    worktrees = [tree("/repo", "main", true)];
+    const onSelectAgent = vi.fn();
+    const sub = (callId: string, name: string) => ({ callId, name, brief: name });
+    await act(async () =>
+      root.render(
+        createElement(WorktreesSection, {
+          cwd: "/repo",
+          enabled: true,
+          onSelectAgent,
+          agents: [
+            {
+              sessionId: "s1",
+              workCwd: "/repo",
+              projectCwd: "/repo",
+              title: "Triage",
+              harness: "claude",
+              state: "running",
+              files: [],
+              subagents: [sub("t1", "Fix forms"), sub("t2", "Fix extraction"), sub("t3", "Fix media")],
+            },
+          ],
+        }),
+      ),
+    );
+    const row = container.querySelector('[data-worktree-row="/repo"]')!;
+    expect(row.textContent).toContain("4 agents");
+    expect(container.textContent).toContain("4 working");
+    // The main agent first, then its subagents in the order they started.
+    const agentRows = [...row.querySelectorAll("[data-worktree-agent], [data-worktree-subagent]")];
+    expect(agentRows.map((r) => r.getAttribute("data-worktree-agent") ?? r.getAttribute("data-worktree-subagent"))).toEqual([
+      "s1",
+      "t1",
+      "t2",
+      "t3",
+    ]);
+    expect(agentRows.slice(1).map((r) => r.textContent)).toEqual(["Fix forms", "Fix extraction", "Fix media"]);
+    // The turning mark is the provider's own icon, not the app's spinner.
+    for (const r of agentRows) {
+      const working = r.querySelector('[aria-label="Working"]')!;
+      expect(working.querySelector("[data-working-mark]")).toBeNull();
+      expect(working.querySelector("img")?.getAttribute("class")).toContain("motion-safe:animate-[spin_1.4s_linear_infinite]");
+      // A mascot that hops while it works.
+      expect(r.querySelector("svg.mascot-active")).not.toBeNull();
+    }
+    // A subagent's row opens the conversation it works for.
+    await act(async () => row.querySelector<HTMLButtonElement>('[data-worktree-subagent="t2"]')!.click());
+    expect(onSelectAgent).toHaveBeenCalledWith("s1");
+  });
+
   it("merges or discards a worktree from its card, never the main checkout or one an agent is at work in", async () => {
     worktrees = [
       tree("/repo", "main", true),

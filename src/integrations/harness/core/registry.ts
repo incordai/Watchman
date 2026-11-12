@@ -9,7 +9,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { transferProviderSession } from "./child";
 import type { GeneratedSessionTitle } from "../../../features/sessions/model/sessionTitle";
 import type { PrContent } from "../../../features/source-control/model/gitText";
-import { hasLiveCatalog } from "../../../features/sessions/model/models";
+import { hasLiveCatalog, type AgentModel } from "../../../features/sessions/model/models";
 import type { UserQuestionReply } from "../../../features/sessions/model/userQuestion";
 import type { NativeCommandProvider } from "./nativeCommands";
 import type {
@@ -138,6 +138,11 @@ export type HarnessAdapter = {
   runTextPrompt?(input: TextPromptInput): Promise<string>;
   /** Stop an isolated text-generation backend. */
   stopTextPrompt?(): Promise<void>;
+  /**
+   * The welcome scene this provider shows when `model` is picked ("opus"), or null for none.
+   * Asked of every provider by `modelWelcomeKind`.
+   */
+  modelWelcome?(model: AgentModel): string | null;
 };
 
 const adapters = new Map<HarnessId, HarnessAdapter>();
@@ -227,6 +232,20 @@ export function registerHarness(adapter: HarnessAdapter): void {
 
 export function getHarness(id: HarnessId): HarnessAdapter | undefined {
   return adapters.get(id);
+}
+
+/**
+ * The welcome scene a model brings when it is picked, if any provider knows it: the first
+ * answer of any registered adapter's `modelWelcome`. Any provider is asked, since the same
+ * model can be listed by several (Claude's Opus 5.5 by OpenCode and Pi too). Null for a
+ * model no provider welcomes. Called by `SessionPane.tsx` when the model is changed.
+ */
+export function modelWelcomeKind(model: AgentModel): string | null {
+  for (const adapter of adapters.values()) {
+    const kind = adapter.modelWelcome?.(model);
+    if (kind) return kind;
+  }
+  return null;
 }
 
 export function requireHarness(id: HarnessId): HarnessAdapter {

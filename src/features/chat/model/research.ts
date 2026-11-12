@@ -1,5 +1,7 @@
+import { resolveSpecModel } from "../../../integrations/harness/core/modelNewest";
 import { runHarnessTextPrompt } from "../../../integrations/harness/core/registry";
 import { modelEffortSetting, modelsFor, nativeModelId } from "../../sessions/model/models";
+import { settingsModelPattern } from "../../sessions/model/modelWords";
 import type { HarnessId } from "../../sessions/model/session";
 import { chatWorkspaceDir } from "./chatWorkspace";
 import {
@@ -13,6 +15,7 @@ import { LOCAL_READER_NAME, newTally, readTask, type ReadTally, type WebReader }
 import { MetricsMeter } from "./chatUsage";
 import type { TurnMetrics } from "../../sessions/model/session";
 import { pickedResearchModel } from "./research/researchSettings";
+import { readOnlyDefault, subagentModelChoice, SUBAGENT_PROVIDERS, type SubagentProvider } from "../../providers/model/subagentPrefs";
 import { runCommunityStage, stageLabel, stageWanted, type CommunityStage } from "./research/stage";
 
 /*
@@ -41,9 +44,9 @@ export function canResearch(harness: HarnessId): boolean {
 export const MAX_RESEARCH_TASKS = 4;
 /** How much of one worker's findings reaches the answer. */
 export const FINDINGS_CHARS = 6_000;
-/** Names the providers give their small, fast models. */
-const SMALL_MODEL = /(haiku|mini|nano|flash|lite)/i;
-/** Lowest reasoning effort first: the workers read, they don't reason deeply. */
+/** Names the providers give their small, fast models (`watchman.research_small_model_words` in memory-engine.json): the fallback when the settings file names no research tier. */
+const SMALL_MODEL = settingsModelPattern("research_small_model_words");
+/** Lowest reasoning effort first, where the research tier names none for the model. */
 const LOW_EFFORT = ["minimal", "low"];
 
 export type WorkerModel = {
@@ -64,25 +67,59 @@ export type ResearchProgress =
   | { stage: "answering" };
 
 /**
- * The model research plans and reads with, at its lowest effort: the one
- * Settings › Research names for this provider (`chosen`, research/
- * researchSettings.ts) when the provider still lists it, else the provider's
- * small model from its live catalog, else the chat's own.
+ * The model research plans and reads with: the one Settings › Research names
+ * for this provider (`chosen`, research/researchSettings.ts) when the provider
+ * still lists it; else the settings file's research tier
+ * (`subagentPrefs.ts` `readOnlyDefault`; the owner, 2026-11-07: a fast model at
+ * high effort, the same one the reading sub-agents run on); else the
+ * provider's small model by its name in the live catalog; else the chat's own.
+ * Its effort is the research tier's where the model offers it (the owner: high
+ * effort, since reading and summing up is most of the work), else the lowest.
+ *
+ * agy has no research tier: unless Settings › Research names a model, its
+ * workers run on the session's own model and settings (the owner, 2026-11-07:
+ * agy's sub-agents and search agents use the session's model and mode).
  */
 export function workerModel(harness: HarnessId, pickedModel: string, chosenModel?: string | null): WorkerModel {
   const models = modelsFor(harness);
+  const tier = readOnlyDefault(harness);
   const named = chosenModel ? models.find((m) => m.id === chosenModel) : undefined;
-  const small = named ?? models.find((m) => SMALL_MODEL.test(`${m.name} ${m.nativeId ?? ""} ${m.id}`));
+  if (!named && runsOnSessionModel(harness)) {
+    const own = models.find((m) => m.id === pickedModel);
+    return { model: pickedModel, name: own?.name ?? pickedModel, modelSettings: {}, small: false };
+  }
+  const preset = tier.model ? (resolveSpecModel(harness, tier.model, models) ?? undefined) : undefined;
+  const small = named ?? preset ?? models.find((m) => SMALL_MODEL.test(`${m.name} ${m.nativeId ?? ""} ${m.id}`));
   const chosen = small ?? models.find((m) => m.id === pickedModel);
   if (!chosen) return { model: pickedModel, name: pickedModel, modelSettings: {}, small: false };
   const effort = modelEffortSetting(chosen);
-  const low = effort ? LOW_EFFORT.find((value) => effort.options.some((o) => o.value === value)) : undefined;
+  const offered = (value: string) => !!effort?.options.some((o) => o.value === value);
+  const level = tier.effort && offered(tier.effort) ? tier.effort : LOW_EFFORT.find(offered);
   return {
     model: chosen.id,
     name: chosen.name,
-    modelSettings: effort && low ? { [effort.id]: low } : {},
+    modelSettings: effort && level ? { [effort.id]: level } : {},
     small: small !== undefined,
   };
+}
+
+/** A provider whose search agents run on the session's own model (`subagentPrefs.ts` `subagentModelChoice`: agy). */
+function runsOnSessionModel(harness: HarnessId): boolean {
+  return (SUBAGENT_PROVIDERS as readonly string[]).includes(harness) && !subagentModelChoice(harness as SubagentProvider);
+}
+
+/**
+ * What research runs on for `harness` when Settings › Research names no model, in words: the
+ * research tier's model by its catalog name and its effort ("Claude Haiku 5.5, high"), or the
+ * session's own model for agy. The same choice [`workerModel`] makes. Shown by
+ * `settings/ui/ResearchSettings.tsx`.
+ */
+export function researchDefaultLabel(harness: HarnessId): string {
+  if (runsOnSessionModel(harness)) return "the session's own model";
+  const tier = readOnlyDefault(harness);
+  if (!tier.model) return "the provider's small, fast model";
+  const listed = resolveSpecModel(harness, tier.model, modelsFor(harness));
+  return [listed?.name ?? tier.model, tier.effort].filter(Boolean).join(", ");
 }
 
 export function planPrompt(question: string, context: string, known: string[] = []): string {

@@ -131,7 +131,32 @@ export const IDLE_STAGES: readonly { after: number; clips: readonly string[] }[]
   { after: 45_000, clips: ["idle_relaxed"] },
   { after: 90_000, clips: ["bored"] },
   { after: 150_000, clips: ["dance_groove", "dancing"] },
+  // A long quiet: it dozes at its desk (the owner's pack, 2026-11-11), props and all (ui/avatar/vrmProps.ts).
+  { after: 240_000, clips: ["desk_sleepy"] },
 ];
+
+/**
+ * The owner's pack clips that sit at a desk, on the floor or hold a phone (2026-11-11): each
+ * needs its place and props (ui/avatar/vrmProps.ts), so they never join the general rotation.
+ * The work loops among them play while the agent works (workGestures.ts `WORK_LOOPS`).
+ */
+export const SCENE_CLIPS: ReadonlySet<string> = new Set([
+  "desk_typing",
+  "desk_thinking",
+  "desk_sleepy",
+  "floor_crosslegged",
+  "floor_laptop",
+  "floor_hug_knees",
+  "floor_side_sit",
+  "floor_lying_kick",
+  "phone_scroll",
+]);
+
+/**
+ * The loop while the owner speaks to it (the `listening` pose): standing, breathing, attentive
+ * (the owner, 2026-11-11: "idle_breathe we can use for some other case").
+ */
+export const LISTEN_CLIP = "idle_breathe";
 
 /** The idle stage reached after `quietMs` of quiet, or null before the first. */
 export function idleStage(quietMs: number): number | null {

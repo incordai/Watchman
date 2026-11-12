@@ -78,12 +78,17 @@ describe("the pet on the bar's top edge", () => {
     expect(host.querySelector("[data-bar-pet]")!.getAttribute("aria-hidden")).toBe("true");
   });
 
-  it("stands on the pill: the strip gives back the column's gap and the frame's empty bottom", () => {
+  it("stands on the pill: the strip gives back the column's gap and the frame's empty bottom", async () => {
+    // SPEC CHANGED 2026-11-11: Extra large is the default pet size now; this checks the Normal
+    // geometry, so it asks for Normal (the other sizes are covered just below).
+    localStorage.setItem("watchman.petSize", "normal");
+    (await import("../../sessions/model/composerRunner")).applyPetSize();
     show();
     const strip = host.querySelector<HTMLElement>("[data-bar-pet]")!;
-    // Normal pet size: a 56 px frame, a 25 px jump, feet 3 px above its bottom.
-    expect(sprite().style.height).toBe("56px");
-    expect(strip.style.height).toBe("81px");
+    // Normal pet size, 20 % bigger since 2026-11-11 (43 × 1.56): a 67 px frame, a 30 px jump
+    // (0.45 of it), feet 3 px above its bottom (10/208 of it); the strip's margin is unchanged.
+    expect(sprite().style.height).toBe("67px");
+    expect(strip.style.height).toBe("97px");
     expect(strip.style.marginBottom).toBe("-11px");
   });
 

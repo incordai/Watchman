@@ -7,6 +7,7 @@
 const LANGUAGE_KEY = "watchman.voice.language";
 const SPOKEN_SEND_KEY = "watchman.voice.spokenSend";
 const AUTO_SEND_KEY = "watchman.voice.autoSendMs";
+const AUTO_SEND_ON_KEY = "watchman.voice.autoSend";
 const READ_ALOUD_KEY = "watchman.voice.readAloud";
 const SPEECH_VOICE_KEY = "watchman.voice.speechVoice";
 const VOICE_SOURCE_KEY = "watchman.voice.source";
@@ -20,19 +21,28 @@ const CLIP_SOUNDS_KEY = "watchman.voice.clipSounds";
 /** Who speaks replies: the Incord engine's voice, or this computer's own. */
 export type VoiceSource = "engine" | "system";
 
-/** Hands-free sends the message once the speaker has been quiet this long. */
+/**
+ * Hands-free sends the message once the speaker has been quiet this long, while
+ * `autoSend` is on (off by default, the owner, 2026-11-11: with it off a message goes
+ * only on a spoken "send"/"go" or the send button).
+ */
 export const AUTO_SEND_CHOICES = [
-  { value: "1500", label: "1.5 seconds" },
+  { value: "1000", label: "1 second" },
   { value: "2000", label: "2 seconds" },
   { value: "3000", label: "3 seconds" },
+  { value: "5000", label: "5 seconds" },
 ] as const;
+/** The pause chosen when none is, or one no longer offered (1.5 s was) is stored. */
+const AUTO_SEND_DEFAULT_MS = 2000;
 const CHANGE_EVENT = "watchman:voice-preferences";
 
 export interface VoicePreferences {
   /** A BCP-47 tag, or "" for the system's language. */
   language: string;
   spokenSend: boolean;
-  /** Hands-free: how long a pause sends the message. */
+  /** Hands-free: a pause sends the message. Off by default: only "send"/"go" or the button sends. */
+  autoSend: boolean;
+  /** Hands-free, with `autoSend` on: how long a pause sends the message. */
   autoSendMs: number;
   /** Speak the open session's replies. Off by default. */
   readAloud: boolean;
@@ -78,9 +88,10 @@ export function loadVoicePreferences(): VoicePreferences {
   return {
     language: read(LANGUAGE_KEY) ?? "",
     spokenSend: read(SPOKEN_SEND_KEY) !== "false",
+    autoSend: read(AUTO_SEND_ON_KEY) === "true",
     autoSendMs: AUTO_SEND_CHOICES.some((c) => c.value === read(AUTO_SEND_KEY))
       ? Number(read(AUTO_SEND_KEY))
-      : 2000,
+      : AUTO_SEND_DEFAULT_MS,
     readAloud,
     speechVoice: read(SPEECH_VOICE_KEY) ?? "",
     voiceSource: read(VOICE_SOURCE_KEY) === "system" ? "system" : "engine",
@@ -96,6 +107,7 @@ export function loadVoicePreferences(): VoicePreferences {
 export const saveVoiceLanguage = (language: string) => write(LANGUAGE_KEY, language);
 export const saveSpokenSend = (on: boolean) => write(SPOKEN_SEND_KEY, String(on));
 export const saveAutoSendMs = (ms: string) => write(AUTO_SEND_KEY, ms);
+export const saveAutoSend = (on: boolean) => write(AUTO_SEND_ON_KEY, String(on));
 export const saveReadAloud = (on: boolean) => write(READ_ALOUD_KEY, String(on));
 export const saveSpeechVoice = (name: string) => write(SPEECH_VOICE_KEY, name);
 export const saveVoiceSource = (source: VoiceSource) => write(VOICE_SOURCE_KEY, source);

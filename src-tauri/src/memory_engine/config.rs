@@ -96,6 +96,10 @@ struct Raw {
     watchman: Value,
     models: Vec<Model>,
     model_packs: Vec<Value>,
+    /// `fast`, `small` or `both`: which speech model(s) the engine fetches
+    /// (the engine's `voice_models::speech_models`).
+    #[serde(default)]
+    speech_model: String,
     mcp_sources: Vec<Value>,
     retired_mcp_sources: Vec<Value>,
     env: BTreeMap<String, String>,
@@ -291,8 +295,18 @@ fn resolve(raw: Raw, machine: &Machine) -> EngineConfig {
             "tools": raw.tools,
             "model_base_url": raw.model_base_url,
             "model_packs": raw.model_packs,
+            "speech_model": raw.speech_model,
             "mcp_sources": raw.mcp_sources,
             "retired_mcp_sources": raw.retired_mcp_sources,
+            // The sub-agent models when the owner chose none (the owner, 2026-11-07): the engine
+            // writes them into each agent's own files (`providers::setup_sources::SubagentDefaults`)
+            // so a terminal session runs as a Watchman one does (`subagentPrefs.ts`).
+            "subagent_defaults": raw.watchman.get("subagent_defaults").cloned().unwrap_or(Value::Null),
+            // What the session title job runs on when the owner chose nothing, and the cheapest model
+            // of each agent it falls back to (the owner, 2026-11-10): the engine's own title job reads
+            // the same entry as Watchman's (`title_model_default`, `src/integrations/harness/core/textHarness.ts`).
+            // Passed as the file has it, plain strings only (a family alias, `newest:<family>`, or a pinned id).
+            "title_model_default": raw.watchman.get("title_model_default").cloned().unwrap_or(Value::Null),
         }),
         watchman: raw.watchman.clone(),
         env: raw

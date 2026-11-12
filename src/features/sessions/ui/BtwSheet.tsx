@@ -5,6 +5,7 @@ import { Composer } from "./Composer";
 import { AgentTranscript } from "./AgentTranscript";
 import { GlassBackdrop } from "../../../app/shell/GlassBackdrop";
 import { BtwQuestionBurst, type BurstRect } from "./BtwQuestionBurst";
+import { btwStartModel, withBtwEffort } from "../model/btwPrefs";
 import { preferredModelSettings, resolveModel } from "../model/models";
 import {
   btwOpenTargetTurnId,
@@ -154,8 +155,11 @@ export function useBtwConversation({
     ? tabHarnessFor(blocks, active, harness)
     : undefined;
   const composerHarness = tabHarness ?? harness;
+  // A new side thread starts on the side questions' own model for its agent
+  // (`model/btwPrefs.ts`), else on the turn's.
   const baseModelFor = (tab: BtwTab) =>
-    tab.turn.find((block) => block.role === "user")?.turnModel?.id ?? model;
+    btwStartModel(tabHarnessFor(blocks, tab, harness)) ||
+    (tab.turn.find((block) => block.role === "user")?.turnModel?.id ?? model);
 
   const optimisticForTab =
     optimistic?.threadId === activeTabId ? optimistic.message : undefined;
@@ -175,9 +179,11 @@ export function useBtwConversation({
   const selectedModelSettings = useMemo(() => {
     if (draftModelSettings) return draftModelSettings;
     if (persisted?.modelSettings) return persisted.modelSettings;
-    return preferredModelSettings(
-      resolveModel(composerHarness, selectedModel),
-      modelSettings,
+    const resolved = resolveModel(composerHarness, selectedModel);
+    return withBtwEffort(
+      composerHarness,
+      resolved,
+      preferredModelSettings(resolved, modelSettings),
     );
   }, [
     composerHarness,

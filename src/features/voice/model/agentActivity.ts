@@ -6,7 +6,27 @@ import type { HarnessEvent } from "../../../integrations/harness/core/types";
  * this and never claim more than it knows.
  */
 
-export type WorkPhase = "testing" | "reading" | "editing" | "searching" | "web" | "command" | "helper" | "shipping";
+/**
+ * What the agent is doing. The last three are waits the voice says too (the owner, 2026-11-11:
+ * "the voice agent must know everything happening"): `queued`, its build or test run waits in
+ * the engine's queue while another agent uses the machine; `background`, it waits on a job it
+ * left running; `compacting`, Watchman compacts the conversation in the background.
+ */
+export type WorkPhase =
+  | "testing"
+  | "reading"
+  | "editing"
+  | "searching"
+  | "web"
+  | "command"
+  | "helper"
+  | "shipping"
+  | "queued"
+  | "background"
+  | "compacting";
+
+/** The engine's answer to a run it queued (`cli/run_queue.rs` queued_reason), in a tool's result. */
+const QUEUED_ANSWER = "QUEUED, not refused";
 
 /** A sign of work this recent still counts: the agent between two tools is still working. */
 export const WORK_RECENT_MS = 30_000;
@@ -38,6 +58,8 @@ let busySince = 0;
 let lastWorkAt = -Infinity;
 const tools = new Map<string, WorkPhase | null>();
 let waitingOnOwner = false;
+/** What the agent waits on, when it waits (`queued`, `background`, `compacting`), else null. */
+let waitingOn: WorkPhase | null = null;
 
 /** Voice mode's session started or ended a turn (VoiceMode.tsx, from its `busy`). */
 export function setAgentBusy(next: boolean, now = Date.now()) {
@@ -100,11 +122,19 @@ export function noteAgentEvent(event: HarnessEvent, now = Date.now()) {
       lastWorkAt = now;
       const phase = phaseOfTool(event);
       tools.set(event.callId, phase);
+      // A job left running in the background is a wait; any other tool is work again.
+      waitingOn = event.background ? "background" : null;
       if (phase === "helper") announceWorkMoment("helper_started");
       break;
     }
     case "tool.updated":
       lastWorkAt = now;
+      if (event.detail?.includes(QUEUED_ANSWER)) {
+        // Not a failure: the engine queued the run behind another agent's.
+        tools.delete(event.callId);
+        waitingOn = "queued";
+        break;
+      }
       if (event.status && FINISHED.has(event.status)) {
         const moment = momentOfFinishedTool(tools.get(event.callId) ?? null, event.status);
         tools.delete(event.callId);
@@ -118,6 +148,17 @@ export function noteAgentEvent(event: HarnessEvent, now = Date.now()) {
     case "message.delta":
       // The agent is writing again: the tools it was waiting on have answered.
       tools.clear();
+      waitingOn = null;
+      break;
+    case "background.updated":
+      // The jobs left running: waiting on them while any is, not once all are done.
+      if (event.tasks.length > 0) waitingOn = "background";
+      else if (waitingOn === "background") waitingOn = null;
+      break;
+    case "status":
+      // Watchman's own compaction (`useHandoffAndCompact.ts`) says when it starts and ends.
+      if (event.text.startsWith("Compacting")) waitingOn = "compacting";
+      else if (event.text === "Compacted context" && waitingOn === "compacting") waitingOn = null;
       break;
     case "approval.requested":
       waitingOnOwner = true;
@@ -144,10 +185,10 @@ export function agentWorkingNow(now = Date.now()): boolean {
   return tools.size > 0 || now - lastWorkAt < WORK_RECENT_MS;
 }
 
-/** The phase of the newest tool out, when there is one and it can be told. */
+/** What the agent waits on, else the phase of the newest tool out, when it can be told. */
 export function agentPhase(): WorkPhase | null {
   if (waitingOnOwner) return null;
-  return [...tools.values()].pop() ?? null;
+  return waitingOn ?? [...tools.values()].pop() ?? null;
 }
 
 export function resetAgentActivityForTests() {
@@ -156,4 +197,5 @@ export function resetAgentActivityForTests() {
   lastWorkAt = -Infinity;
   tools.clear();
   waitingOnOwner = false;
+  waitingOn = null;
 }

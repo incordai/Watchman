@@ -74,10 +74,13 @@ const ACTION_SETTLE: Duration = Duration::from_millis(600);
 const NAVIGATION_WAIT: Duration = Duration::from_secs(5);
 const ACTION_POLL: Duration = Duration::from_millis(100);
 /// The desktop view's size. A tab's own "desktop" is whatever size its box is,
-/// which says nothing about a desktop layout when the window is narrow.
+/// which says nothing about a desktop layout when the window is narrow. Used by
+/// the DevTools capture, which macOS does not use (it draws the page itself).
+#[cfg(any(not(target_os = "macos"), test))]
 const DESKTOP_SIZE: (f64, f64) = (1280.0, 800.0);
 /// The agent a desktop picture is drawn with. A tab in Phone or iPad view was
 /// made with a mobile agent, which no longer showing the device would not undo.
+#[cfg(any(not(target_os = "macos"), test))]
 const DESKTOP_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0";
 /// The tallest whole-page picture: browsers can't draw a bigger one.
 const MAX_FULL_HEIGHT: f64 = 16_000.0;
@@ -142,7 +145,9 @@ fn view_name(view: DeviceView) -> &'static str {
     }
 }
 
-/// `Emulation.setDeviceMetricsOverride`'s parameters for `view`.
+/// `Emulation.setDeviceMetricsOverride`'s parameters for `view` (the DevTools
+/// capture; not on macOS).
+#[cfg(any(not(target_os = "macos"), test))]
 pub fn metrics_for(view: DeviceView) -> Value {
     let (width, height) = view.size().unwrap_or(DESKTOP_SIZE);
     json!({
@@ -427,7 +432,8 @@ fn draw(page: &impl Page, full: bool, path: PathBuf, view: &str, deadline: Insta
 }
 
 /// The agent a picture in `view` is drawn with: always one, so a desktop picture
-/// of a tab in Phone view is not a phone's.
+/// of a tab in Phone view is not a phone's (the DevTools capture; not on macOS).
+#[cfg(any(not(target_os = "macos"), test))]
 pub fn capture_agent(view: DeviceView) -> &'static str {
     view.user_agent().unwrap_or(DESKTOP_AGENT)
 }

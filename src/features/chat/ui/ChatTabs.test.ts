@@ -29,7 +29,7 @@ describe("the chat page's tab bar", () => {
     const onShow = vi.fn();
     act(() =>
       root.render(
-        createElement(ChatTabs, { tabs: ["a", "b", null], shown: "b", titleOf: (id: string) => titles[id]!, onShow, onClose: vi.fn(), onNew: vi.fn() }),
+        createElement(ChatTabs, { tabs: ["a", "b", null], shown: "b", titleOf: (id: string) => titles[id]!, harnessOf: () => null, onShow, onClose: vi.fn(), onNew: vi.fn() }),
       ),
     );
     const tabs = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
@@ -41,7 +41,7 @@ describe("the chat page's tab bar", () => {
 
   it("closes a tab from its ×, and leaves + and search to the bar's icon row", () => {
     const onClose = vi.fn();
-    act(() => root.render(createElement(ChatTabs, { tabs: ["a"], shown: "a", titleOf: (id: string) => titles[id]!, onShow: vi.fn(), onClose })));
+    act(() => root.render(createElement(ChatTabs, { tabs: ["a"], shown: "a", titleOf: (id: string) => titles[id]!, harnessOf: () => null, onShow: vi.fn(), onClose })));
     act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Close Hindi news plan"]')!.click());
     expect(onClose).toHaveBeenCalledWith("a");
     expect(host.querySelector('button[aria-label="Search chats"]')).toBeNull();

@@ -202,12 +202,18 @@ describe("the background model chosen in Settings", () => {
     );
   });
 
-  it("leaves both to the session's agent when none is chosen", async () => {
+  // Spec change, owner 2026-11-10: with none chosen and the local Mini LLM not ready (the
+  // state of every test here), the title is written by the session's agent on its CHEAPEST
+  // model, the one memory-engine.json `title_model_default.fallback` names for it (Claude: its
+  // `haiku` alias, which the CLI resolves to the newest Haiku), where it was written on the
+  // agent's own quick model. The branch
+  // name is not the title job's and is left to the agent's own quick model as before.
+  it("leaves the title to the session's agent on its cheapest model and the branch name to its own, when none is chosen", async () => {
     setHarnessAvailability({ ...NOTHING_INSTALLED, claude: true, codex: true });
     await firstSend("Fix the login redirect loop");
     expect(jobs).toEqual(
       expect.arrayContaining([
-        { job: "title", harness: "claude", model: undefined },
+        { job: "title", harness: "claude", model: "haiku" },
         { job: "branch", harness: "claude", model: undefined },
       ]),
     );

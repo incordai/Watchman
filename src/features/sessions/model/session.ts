@@ -622,6 +622,12 @@ export type Session = {
   worktreeBase?: string;
   /** Internal guard while the first turn creates its selected worktree. */
   worktreePreparing?: boolean;
+  /**
+   * Internal guard while Watchman compacts the session (`useHandoffAndCompact.ts`
+   * onCompactContext): a message sent meanwhile is queued, not steered into the
+   * compaction's hidden handoff turn (`followUpSend.ts` followUpBehaviorFor).
+   */
+  compacting?: boolean;
   /** Select a working copy before continuing after the previous one was deleted. */
   worktreeRemoved?: boolean;
   /** One-shot composer text when opening a session from Inbox. */

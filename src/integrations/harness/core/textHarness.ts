@@ -1,6 +1,13 @@
 import type { HarnessId } from "../../../features/sessions/model/session";
-import { nativeModelId } from "../../../features/sessions/model/models";
-import { loadBackgroundModel } from "../../../features/settings/model/backgroundModel";
+import { modelsFor, nativeModelId } from "../../../features/sessions/model/models";
+import { cheapestLaunchId, newestFamilyOf, resolveSpecModel } from "./modelNewest";
+import {
+  loadBackgroundModel,
+  titleFallbackHarnesses,
+  titleFallbackModel,
+  titleModelDefault,
+} from "../../../features/settings/model/backgroundModel";
+import { appLog } from "../../../shared/appLog";
 import { isHarnessAvailable } from "./availability";
 import type { PrContent } from "../../../features/source-control/model/gitText";
 import {
@@ -33,17 +40,8 @@ export function pickTextHarness(preferred?: HarnessId): HarnessId {
 /** Where a background job runs: an agent, and the provider's own model id (absent: that agent's quick model). */
 export type BackgroundText = { harness: HarnessId; model?: string };
 
-/**
- * The agent and model a background job runs on. The model chosen in
- * Settings › Providers › Background model (`backgroundModel.ts`) wins while
- * its agent is installed and can write text; otherwise Watchman's automatic
- * pick, `pickTextHarness(preferred)` on that agent's quick model. Called by
- * `warmupText`, `generateCommitMessage`, `generatePrContent` and
- * `backgroundTitleTarget` below, and by `useSubmitSession` for a new
- * worktree's branch name; calls `loadBackgroundModel`, `isHarnessAvailable`
- * and `nativeModelId`.
- */
-export function pickBackgroundText(preferred?: HarnessId): BackgroundText {
+/** The model the owner chose in Settings, when its agent is installed and can write text. */
+function chosenText(): BackgroundText | null {
   const chosen = loadBackgroundModel();
   if (
     chosen &&
@@ -55,7 +53,21 @@ export function pickBackgroundText(preferred?: HarnessId): BackgroundText {
       model: nativeModelId(chosen.model) || undefined,
     };
   }
-  return { harness: pickTextHarness(preferred) };
+  return null;
+}
+
+/**
+ * The agent and model a background job runs on. The model chosen in
+ * Settings › Providers › Background model (`backgroundModel.ts`) wins while
+ * its agent is installed and can write text; otherwise Watchman's automatic
+ * pick, `pickTextHarness(preferred)` on that agent's quick model. Called by
+ * `warmupText`, `generateCommitMessage` and `generatePrContent` below, and by
+ * `useSubmitSession` for a new worktree's branch name; calls `chosenText` and
+ * `pickTextHarness`. The session title job alone has a default of its own, see
+ * `backgroundTitleTarget`.
+ */
+export function pickBackgroundText(preferred?: HarnessId): BackgroundText {
+  return chosenText() ?? { harness: pickTextHarness(preferred) };
 }
 
 /** Starts the background model's agent ahead of a job; calls `warmupHarnessText`. */
@@ -90,25 +102,149 @@ export function generatePrContent(
   return generateHarnessPrContent(text.harness, cwd, text.model);
 }
 
-/** Where a session's title is written: the agent, its model, and the provider account to use. */
-export type TitleTarget = BackgroundText & { providerAccountId?: string };
+/**
+ * Where a session's title is written: the agent, its model, and the provider
+ * account to use. `byDefault` marks the title job's default model (the local Mini
+ * LLM), which `runTitleJob` may leave for the session's own agent.
+ */
+export type TitleTarget = BackgroundText & { providerAccountId?: string; byDefault?: true };
 
 /**
- * Where a session's title is written. With no background model chosen (or
- * its agent not installed) that is the session's own agent (`harness`) on its
- * provider account, as before; with one chosen, that model, keeping the
- * account only when it is the same agent. Called by `useSubmitSession`, which
- * hands the result to `generateHarnessTitle` (registry.ts); calls
- * `pickBackgroundText`.
+ * The title job's default model (memory-engine.json `watchman.title_model_default`,
+ * the local Mini LLM) while its provider is ready: for Mini, while the engine has
+ * the model downloaded and serves it (`availability.ts`). Null where the settings
+ * name none or it is not ready. Called by `backgroundTitleTarget`.
+ */
+function titleDefaultTarget(): TitleTarget | null {
+  const model = titleModelDefault();
+  if (!model || !isHarnessAvailable(model.harness)) return null;
+  return { harness: model.harness, model: nativeModelId(model.model) || undefined, byDefault: true };
+}
+
+/**
+ * The session's own agent (`harness`) on its provider account, writing a title on its
+ * cheapest model, the one `watchman.title_model_default.fallback` in memory-engine.json
+ * names for that agent (the owner, 2026-11-10); on its own quick model where the file
+ * names none. The entry is the newest of its family, never an old one (`core/modelNewest.ts`):
+ * `newest:<family>` is worked out against the agent's live model list now, at its lowest
+ * effort (agy's `-low` variant), and a family alias such as Claude's `haiku` goes to the CLI
+ * as it is for the CLI to resolve; a pinned id is kept. Where a title lands when the default
+ * cannot write it. Called by `backgroundTitleTarget` and by `useSubmitSession` (as
+ * `runTitleJob`'s `own`); calls `titleFallbackModel`, `resolveSpecModel` and `cheapestLaunchId`.
+ */
+export function titleFallbackTarget(harness: HarnessId, providerAccountId?: string): TitleTarget {
+  const spec = titleFallbackModel(harness);
+  let model = "";
+  if (spec && newestFamilyOf(spec) === null) {
+    model = spec;
+  } else if (spec) {
+    const found = resolveSpecModel(harness, spec, modelsFor(harness));
+    if (found) model = cheapestLaunchId(harness, found);
+  }
+  return { harness, providerAccountId, ...(model ? { model } : {}) };
+}
+
+/**
+ * Where a session's title is written, first that applies: the model the owner
+ * chose in Settings › Providers › Background model (`backgroundModel.ts`), keeping
+ * the account only when it is the same agent; else the title job's default, the
+ * local Mini LLM, while it is ready (the owner, 2026-11-10: titles only); else the
+ * session's own agent on its cheapest model (`titleFallbackTarget`) where the settings
+ * name a default, as before (its quick model) where they name none. Called by
+ * `useSubmitSession`, which hands the result to `generateHarnessTitle`
+ * (registry.ts) through `runTitleJob`; calls `chosenText`, `titleDefaultTarget` and
+ * `titleFallbackTarget`.
  */
 export function backgroundTitleTarget(
   harness: HarnessId,
   providerAccountId?: string,
 ): TitleTarget {
-  const chosen = pickBackgroundText(harness);
-  if (!chosen.model) return { harness, providerAccountId };
-  return {
-    ...chosen,
-    providerAccountId: chosen.harness === harness ? providerAccountId : undefined,
-  };
+  const chosen = chosenText();
+  if (chosen?.model) {
+    return {
+      ...chosen,
+      providerAccountId: chosen.harness === harness ? providerAccountId : undefined,
+    };
+  }
+  if (!titleModelDefault()) return { harness, providerAccountId };
+  return titleDefaultTarget() ?? titleFallbackTarget(harness, providerAccountId);
+}
+
+/**
+ * Says in the log that a title did not use the default model because it is not
+ * ready (not downloaded, or the engine cannot serve it): the title is written by
+ * `target`, the session's own agent. Nothing when the owner chose a model or the
+ * settings name no default. Called by `runTitleJob`.
+ */
+function noteTitleDefaultNotReady(target: TitleTarget): void {
+  const model = titleModelDefault();
+  if (!model || chosenText()?.model || isHarnessAvailable(model.harness)) return;
+  appLog(
+    "background.default",
+    `session title: ${model.label} is not ready (the engine has no local model to run), so this title uses ${target.harness} on ${target.model ?? "its quick model"}`,
+  );
+}
+
+/**
+ * The other installed agents a title goes to when the agent `except` cannot write it, in the
+ * order `watchman.title_model_default.fallback` names them (`titleFallbackHarnesses`), each on
+ * its cheapest model on its default account (`titleFallbackTarget`). Called by `runTitleJob`.
+ */
+export function titleBackupTargets(except: HarnessId): TitleTarget[] {
+  return titleFallbackHarnesses()
+    .filter((id) => id !== except && isHarnessAvailable(id))
+    .map((id) => titleFallbackTarget(id));
+}
+
+/** The words for a target in the log: its agent and model. */
+function targetName(target: TitleTarget): string {
+  return `${target.harness} on ${target.model ?? "its quick model"}`;
+}
+
+/**
+ * Writes one session title on `target`; where that is the title job's default
+ * model and it fails or has no usable answer (`null`), writes it again on `own`,
+ * the session's own agent on its cheapest model (`titleFallbackTarget`), and where
+ * that fails too (out of credit, not signed in), on each other installed agent in
+ * turn (`titleBackupTargets`; the owner, 2026-11-11: "if codex is out of money it
+ * will fall back to haiku"), saying each step in the log: a title never fails while
+ * an agent can write it. THE FALLBACK COVERS THIS TITLE ONLY: nothing remembers the
+ * failure, so the next title tries the default first again (the owner, 2026-11-10:
+ * it costs nothing), and the default is skipped only where the engine says it is
+ * not there at all (`backgroundTitleTarget`, a status read). A model the owner chose
+ * is run as it is, never swapped. The last try's answer or error is the title's.
+ * Sibling: the engine's own title job (`title_job.rs` `AgentChain`). Called by
+ * `useSubmitSession` with its own call as `run`; calls `noteTitleDefaultNotReady`,
+ * `titleBackupTargets` and `appLog`.
+ */
+export async function runTitleJob<R>(
+  target: TitleTarget,
+  own: TitleTarget,
+  run: (target: TitleTarget) => Promise<R>,
+): Promise<R> {
+  if (chosenText()?.model) return run(target);
+  if (!target.byDefault) noteTitleDefaultNotReady(target);
+  const queue = target.byDefault
+    ? [target, own, ...titleBackupTargets(own.harness)]
+    : [target, ...titleBackupTargets(target.harness)];
+  for (let i = 0; ; i += 1) {
+    const tried = queue[i];
+    const next = queue[i + 1];
+    if (!next) return run(tried);
+    let why: string;
+    try {
+      const done = await run(tried);
+      if (done !== null) return done;
+      why = "gave no usable answer";
+    } catch (error) {
+      why = error instanceof Error ? error.message : String(error);
+    }
+    const who = tried.byDefault
+      ? `the default model ${titleModelDefault()?.label ?? tried.harness}`
+      : targetName(tried);
+    appLog(
+      "background.fallback",
+      `session title: ${who} could not write it (${why}), so this title uses ${targetName(next)}`,
+    );
+  }
 }

@@ -75,7 +75,8 @@ function cacheTimes(session: Session): { ttlMs: number; lastUsedAt: number } | n
  * the compaction ahead of expiry) must never act on a running turn.
  */
 export function cacheState(session: Session, now: number): CacheState | null {
-  if (session.busy) return null;
+  // A compaction in the background is a request in flight too: nothing acts on it meanwhile.
+  if (session.busy || session.compacting) return null;
   const times = cacheTimes(session);
   const contextTokens = session.context?.used ?? 0;
   if (!times || contextTokens <= 0) return null;
@@ -271,6 +272,107 @@ export function restartPrompt(
       `${unfenced(sessionPacketSection(memory))}\n${fence} END OF SESSION MEMORY ${fence}`,
     `The owner's message:\n${text}`,
   ].join("\n\n");
+}
+
+/*
+ * COMPACTING BETWEEN TURNS FOLLOWS THE CACHE, AND MUST PAY FOR ITSELF (the owner, 2026-11-11,
+ * replacing the 40k growth rule of 2026-11-10, which compacted three times in 25 minutes on the
+ * Mac, once for nothing). In coding 100k of context is nothing, the cache lives an hour, and a
+ * cached read costs a tenth of a fresh one, so a compaction is worth it only when it saves more
+ * than it costs. Between turns, while the cache is warm, a session is compacted only when:
+ *  - it is nearly full (`NEAR_FULL_SHARE` of its window), or
+ *  - it pays for itself (`compactionPays`): what it costs now (the context read from the cache,
+ *    the summary written, what is left written into the hour cache again) is paid back within
+ *    `PAYBACK_REQUESTS` later requests by each of them reading that much less. What it drops is
+ *    the tool output it holds (`reclaimableTokens`, an estimate that is never above the truth).
+ * Otherwise it waits for `compactDue`: just before the cache would go cold.
+ */
+
+/** Nearly full: compact before the agent runs out of room. */
+export const NEAR_FULL_SHARE = 0.9;
+/**
+ * Prices as shares of a fresh input token (the provider's published ratios): a cache read is a
+ * tenth, a write into the one-hour cache twice, an output token five times.
+ */
+export const PRICE = { cacheRead: 0.1, cacheWriteHour: 2, output: 5 } as const;
+/** About what a summary adds back (Claude's, measured on the Mac: 19.6k-24k left in all, with the fixed start). */
+export const SUMMARY_TOKENS = 10_000;
+/** A compaction must pay for itself within this many later requests (a coding turn makes many). */
+export const PAYBACK_REQUESTS = 20;
+
+/**
+ * Whether compacting a context of `used` tokens, `reclaim` of them tool output, saves more than it
+ * costs within `PAYBACK_REQUESTS` requests, at `PRICE`. Called by `smartCompactDue`.
+ */
+export function compactionPays(used: number, reclaim: number): boolean {
+  const after = used - reclaim + SUMMARY_TOKENS;
+  if (after >= used) return false;
+  const cost = used * PRICE.cacheRead + SUMMARY_TOKENS * PRICE.output + after * PRICE.cacheWriteHour;
+  const savedPerRequest = (used - after) * PRICE.cacheRead;
+  return savedPerRequest * PAYBACK_REQUESTS >= cost;
+}
+/** Characters per token, for the estimate (the same rough rule the engine uses). */
+const CHARS_PER_TOKEN = 4;
+/** A compaction leaves this line in the transcript, whoever started it (`claudeProtocol.ts`, `useHandoffAndCompact.ts`). */
+const COMPACTED_MARK = "Compacted context";
+
+/**
+ * About how many tokens of tool output the conversation holds since its last compaction:
+ * the tool results Watchman kept (`apply.ts` keeps each up to 8,000 characters), so a larger
+ * output counts as 8,000 and the estimate is never above the truth: it errs toward NOT
+ * compacting. Sub-agents' work is in their own tool blocks and counts the same.
+ */
+export function reclaimableTokens(session: Pick<Session, "blocks">): number {
+  let chars = 0;
+  for (let i = session.blocks.length - 1; i >= 0; i -= 1) {
+    const block = session.blocks[i]!;
+    if (block.text === COMPACTED_MARK) break;
+    if (block.role === "tool") chars += (block.tool?.detail ?? "").length;
+  }
+  return Math.round(chars / CHARS_PER_TOKEN);
+}
+
+/**
+ * Why `session` should be compacted now, between turns, or null: idle, measured, its cache
+ * warm (`cacheState`), and nearly full or paying for itself (`compactionPays`, above).
+ * The spell is the reading it was decided on, so one state is acted on once.
+ */
+export function smartCompactDue(session: Session, now: number, done: ReadonlySet<string>): { spell: string; why: string } | null {
+  const usage = session.context;
+  if (session.busy || session.compacting || !usage || usage.compacted) return null;
+  const state = cacheState(session, now);
+  if (!state || state.expired) return null;
+  const spell = `${session.id}:smart:${state.lastUsedAt}`;
+  if (done.has(spell)) return null;
+  const ratio = usage.window ? usage.used / usage.window : 0;
+  if (ratio >= NEAR_FULL_SHARE) return { spell, why: `the context is ${Math.round(ratio * 100)}% full` };
+  const reclaim = reclaimableTokens(session);
+  if (compactionPays(usage.used, reclaim)) {
+    return { spell, why: `about ${Math.round(reclaim / 1000)}k of its ${Math.round(usage.used / 1000)}k is tool output, so it pays for itself` };
+  }
+  return null;
+}
+
+/**
+ * One tick of the smart rule, beside `expirySweep` on the cache guard's timer
+ * (`useCacheGuard.ts`): the sessions to compact now and why, each marked in `done`.
+ * Only agents that can compact (`canCompact`); one that cannot is left alone.
+ */
+export function smartSweep(
+  sessions: readonly Session[],
+  now: number,
+  done: Set<string>,
+  canCompact: (harness: Session["harness"]) => boolean,
+): { id: string; why: string }[] {
+  const out: { id: string; why: string }[] = [];
+  for (const session of sessions) {
+    if (!canCompact(session.harness)) continue;
+    const due = smartCompactDue(session, now, done);
+    if (due == null) continue;
+    done.add(due.spell);
+    out.push({ id: session.id, why: due.why });
+  }
+  return out;
 }
 
 /**

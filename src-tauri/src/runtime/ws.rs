@@ -162,9 +162,6 @@ fn accept(
     Ok(addr)
 }
 
-// The handshake check's `Result<Response, ErrorResponse>` is fixed by
-// tungstenite's `Callback` trait; its large error can't be boxed here.
-#[allow(clippy::result_large_err)]
 fn connection(
     stream: TcpStream,
     shared: Arc<Shared>,
@@ -356,9 +353,9 @@ fn handle_text(
         }
     }
     match field("method").as_deref() {
-        Some(name @ ("events.subscribe" | "events.unsubscribe")) => {
+        Some("events.subscribe" | "events.unsubscribe") => {
             let runtime_id = &shared.host.runtime().runtime_id;
-            let (id, outcome) = subscription(name, text, shared, owner_token, subscriptions);
+            let (id, outcome) = subscription(text, shared, owner_token, subscriptions);
             response(&id, runtime_id, outcome)
         }
         _ => dispatch(text, owner_token, &shared.registry, shared.host.as_ref()),
@@ -370,7 +367,7 @@ fn handle_text(
 struct SubscriptionRequest {
     id: String,
     token: String,
-    #[allow(dead_code)]
+    /// `events.subscribe` or `events.unsubscribe` (`handle_text` sends no other here).
     method: String,
     #[serde(default)]
     params: Option<Value>,
@@ -389,7 +386,6 @@ struct Unsubscribe {
 }
 
 fn subscription(
-    name: &str,
     text: &str,
     shared: &Shared,
     owner_token: Option<&str>,
@@ -416,7 +412,7 @@ fn subscription(
     }
     let params = request.params.unwrap_or_else(|| json!({}));
     let bad_params = |e: serde_json::Error| RpcError::new(ErrorCode::InvalidParams, e.to_string());
-    let outcome = if name == "events.subscribe" {
+    let outcome = if request.method == "events.subscribe" {
         match serde_json::from_value::<Subscribe>(params) {
             Err(e) => Err(bad_params(e)),
             Ok(_) if subscriptions.len() >= MAX_SUBSCRIPTIONS => Err(RpcError::new(

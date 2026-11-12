@@ -18,13 +18,17 @@ export type GalleryPet = {
   bytes: number;
 };
 
-type InstalledPet = { id: string; displayName: string; description: string; sheetPath: string };
+type InstalledPet = { id: string; displayName: string; description: string; sheetPath: string; sha256?: string };
 
-const asPet = (pet: InstalledPet): Pet => ({
+/**
+ * A downloaded pet as the picker shows it. Its sheet's address carries the sheet's hash, so a
+ * picture the gallery changed (`updateDownloadedPets`) is read anew, not from the webview's cache.
+ */
+export const asPet = (pet: InstalledPet): Pet => ({
   id: pet.id,
   name: pet.displayName,
   description: pet.description,
-  sheetUrl: convertFileSrc(pet.sheetPath),
+  sheetUrl: pet.sha256 ? `${convertFileSrc(pet.sheetPath)}?v=${pet.sha256.slice(0, 12)}` : convertFileSrc(pet.sheetPath),
 });
 
 /** The gallery's pets. */
@@ -36,6 +40,18 @@ export async function refreshDownloadedPets(): Promise<Pet[]> {
   const pets = (await invoke<InstalledPet[]>("pets_installed")).map(asPet);
   setDownloadedPets(pets);
   return pets;
+}
+
+/**
+ * Brings each downloaded pet whose picture the gallery changed up to date (`pets_update`,
+ * pets.rs), then reads the list again so the new picture shows; the names of those updated.
+ * Called once a run by `usePet.ts`.
+ */
+export async function updateDownloadedPets(): Promise<string[]> {
+  if (isWebClient()) return [];
+  const updated = await invoke<string[]>("pets_update");
+  if (updated.length) await refreshDownloadedPets();
+  return updated;
 }
 
 /** Downloads `id`, checked against the gallery's catalog, and makes it pickable. */

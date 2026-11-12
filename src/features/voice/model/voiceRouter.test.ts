@@ -93,13 +93,15 @@ describe("the three microphone states", () => {
     expect(JSON.stringify(t.router)).not.toContain("delete");
   });
 
-  it("stopped: \"start\" then \"hello\" writes hello, and not what was said while stopped", async () => {
+  it("stopped: \"start\" then a sentence writes it, and not what was said while stopped", async () => {
+    // SPEC CHANGED (the owner, 2026-11-11): a lone word with no sentence near it is noise in
+    // hands-free (`dictation.ts`), so this said "hello" alone and expected it written.
     await t.say("Stop.", 400);
     await t.say("this is private", 1000);
     await t.say("Start.", 400);
     expect(t.router.stopped).toBe(false);
-    await t.say("hello");
-    expect(t.box).toEqual(["hello"]);
+    await t.say("hello, now fix the parser", 1200);
+    expect(t.box).toEqual(["hello, now fix the parser"]);
     expect(t.armSend).toHaveBeenCalledTimes(1);
   });
 

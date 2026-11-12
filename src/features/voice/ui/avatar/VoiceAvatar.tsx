@@ -14,7 +14,7 @@ import {
   type VoiceSources,
 } from "../../model/avatar";
 import { useBundledVoice, useBundledVoiceLookup } from "../../model/bundledVoice";
-import { playClipSound, setSoundFiles, stopClipSound } from "../../model/clipSounds";
+import { playClipSound, stopClipSound } from "../../model/clipSounds";
 import type { WorkState } from "../blob/WorkBlob";
 import type { Said, Side } from "../../model/gestures";
 
@@ -134,9 +134,8 @@ export function VoiceAvatar({
   /** The character that has its first pose on: the loading circle goes then. */
   const [readyFor, setReadyFor] = useState("");
   const prefs = useAvatarPreferences();
-  const { looking, voice: bundled } = useBundledVoiceLookup();
-  // The recorded laughs it has; a sound playing stops when the character goes.
-  useEffect(() => setSoundFiles(bundled?.sounds ?? []), [bundled]);
+  const { looking } = useBundledVoiceLookup();
+  // A sound playing stops when the character goes.
   useEffect(() => (sounds && standing ? () => stopClipSound() : undefined), [sounds, standing]);
   // Nothing to draw yet, but the shipped character is still being looked for.
   if (!vroid && looking && vroidSupported() && prefs.kind === "vroid") return <CharacterLoading />;

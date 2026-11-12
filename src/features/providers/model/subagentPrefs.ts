@@ -1,4 +1,10 @@
 import { useSyncExternalStore } from "react";
+import { watchman } from "../../../../src-tauri/memory-engine.json";
+import { resolveSpecNative } from "../../../integrations/harness/core/modelNewest";
+import { getModelSnapshot, modelsFor, subscribeModels } from "../../sessions/model/models";
+import type { HarnessId } from "../../sessions/model/session";
+
+const subagent_defaults = watchman.subagent_defaults;
 
 /*
  * Subagents, per provider (the owner, 2026-11-03: "all providers should have
@@ -52,28 +58,80 @@ function readAll(): Partial<Record<SubagentProvider, SubagentPref>> {
   }
 }
 
-/** A model name a CLI can take as one argument value: no spaces, quotes or newlines. */
-function cleanModel(model: unknown): string {
+/** A model name a CLI can take as one argument value: no spaces, quotes or newlines. Also `btwPrefs.ts`. */
+export function cleanModel(model: unknown): string {
   return typeof model === "string" && /^[A-Za-z0-9._:/@-]{1,120}$/.test(model.trim()) ? model.trim() : "";
 }
 
-/** An effort level as the CLIs name them (`low`, `xhigh`, ...): one plain word. */
-function cleanEffort(effort: unknown): string {
+/** An effort level as the CLIs name them (`low`, `xhigh`, ...): one plain word. Also `btwPrefs.ts`. */
+export function cleanEffort(effort: unknown): string {
   return typeof effort === "string" && /^[a-z]{2,16}$/.test(effort.trim()) ? effort.trim() : "";
 }
 
-const cache = new Map<SubagentProvider, SubagentPref>();
+/** What `loadSubagentPref` held, and the model-list version it was worked out against (a newest-of-family default depends on the list). */
+const cache = new Map<SubagentProvider, { listVersion: number; pref: SubagentPref }>();
+
+/**
+ * A settings-file model entry (`watchman.subagent_defaults`, `read_only`, `btw_defaults`) as the
+ * CLI is given it: `"newest:<family>"` becomes the native id of that family's newest model in
+ * `harness`'s live list (empty where it lists none: the CLI's own default); a plain entry,
+ * Claude's family alias such as `sonnet` included, goes on as it is. Also `btwPrefs.ts`.
+ */
+export function tierModel(harness: string, raw: unknown): string {
+  const id = harness as HarnessId;
+  return resolveSpecNative(id, cleanModel(raw), modelsFor(id));
+}
+
+/**
+ * The model and effort a provider's sub-agents get when the owner chose none
+ * (`memory-engine.json` `watchman.subagent_defaults`, the one settings file; the model is the newest
+ * of its family, see `tierModel`). agy's sub-agents run on the session's model, so it has no
+ * sub-agent default here.
+ */
+export function defaultSubagentChoice(provider: SubagentProvider): { model: string; effort: string } {
+  if (!subagentModelChoice(provider)) return { model: "", effort: "" };
+  const row = (subagent_defaults as Record<string, { model?: unknown; effort?: unknown } | string>)[provider];
+  if (!row || typeof row === "string") return { model: "", effort: "" };
+  return { model: tierModel(provider, row.model), effort: cleanEffort(row.effort) };
+}
+
+/**
+ * The research and read-only tier for `harness` (`watchman.subagent_defaults.read_only`, the one
+ * settings file; the owner, 2026-11-07: a fast model at high effort for reading and looking up; the
+ * model is the newest of its family, see `tierModel`). Read by chat's Research mode
+ * (`chat/model/research.ts` `workerModel`); the engine writes the same entry into the reading agents'
+ * own files. Empty where the file names none.
+ */
+export function readOnlyDefault(harness: string): { model: string; effort: string } {
+  const row = (subagent_defaults.read_only as Record<string, { model?: unknown; effort?: unknown } | string>)[harness];
+  if (!row || typeof row === "string") return { model: "", effort: "" };
+  return { model: tierModel(harness, row.model), effort: cleanEffort(row.effort) };
+}
+
+/**
+ * The model and effort a short text job (a session title, a commit message, a side question) runs
+ * on for `harness` (`watchman.subagent_defaults.text`, the one settings file; the owner,
+ * 2026-11-10: low effort for short jobs, where the research tier above stays at high; the model
+ * is the newest of its family, see `tierModel`). Read by `providers/codex/codexText.ts`. Empty
+ * where the file names none.
+ */
+export function textDefault(harness: string): { model: string; effort: string } {
+  const row = (subagent_defaults.text as Record<string, { model?: unknown; effort?: unknown } | string>)[harness];
+  if (!row || typeof row === "string") return { model: "", effort: "" };
+  return { model: tierModel(harness, row.model), effort: cleanEffort(row.effort) };
+}
 
 export function loadSubagentPref(provider: SubagentProvider): SubagentPref {
   const held = cache.get(provider);
-  if (held) return held;
+  if (held && held.listVersion === getModelSnapshot()) return held.pref;
   const stored = readAll()[provider];
+  const fallback = defaultSubagentChoice(provider);
   const pref: SubagentPref = {
     enabled: typeof stored?.enabled === "boolean" ? stored.enabled : DEFAULT_SUBAGENT_PREF.enabled,
-    model: cleanModel(stored?.model),
-    effort: cleanEffort(stored?.effort),
+    model: cleanModel(stored?.model) || fallback.model,
+    effort: cleanEffort(stored?.effort) || fallback.effort,
   };
-  cache.set(provider, pref);
+  cache.set(provider, { listVersion: getModelSnapshot(), pref });
   return pref;
 }
 
@@ -85,13 +143,23 @@ export function saveSubagentPref(provider: SubagentProvider, pref: SubagentPref)
   } catch {
     // Storage full or off: the choice holds for this run only.
   }
-  cache.set(provider, next);
+  // What a session starts with: a model or effort left empty is the settings file's default.
+  const fallback = defaultSubagentChoice(provider);
+  cache.set(provider, {
+    listVersion: getModelSnapshot(),
+    pref: { ...next, model: next.model || fallback.model, effort: next.effort || fallback.effort },
+  });
   globalThis.dispatchEvent?.(new Event(CHANGE_EVENT));
 }
 
 function subscribe(onChange: () => void): () => void {
   globalThis.addEventListener?.(CHANGE_EVENT, onChange);
-  return () => globalThis.removeEventListener?.(CHANGE_EVENT, onChange);
+  // A newest-of-family default follows the model list when it arrives.
+  const unsubscribeModels = subscribeModels(onChange);
+  return () => {
+    globalThis.removeEventListener?.(CHANGE_EVENT, onChange);
+    unsubscribeModels();
+  };
 }
 
 export function useSubagentPref(provider: SubagentProvider): SubagentPref {

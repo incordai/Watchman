@@ -59,12 +59,48 @@ export interface JobsStatus {
   running: boolean;
 }
 
+/** One agent CLI that writes titles, as the engine names it, its model as the settings write it, and its effort. */
+export interface JobsAgent {
+  agent: string;
+  model: string;
+  effort: string;
+}
+
+/**
+ * What writes the titles now, as the engine decides it (`title_job.rs` runs_on): the local
+ * model (`engine`), the local model with agent CLIs behind it (`engine_then_agents`), the
+ * agent CLIs alone (`agents`, e.g. a machine under 10 GB, which never has the Mini LLM),
+ * nothing (`skip`) or the owner's saved choice (`as_saved`).
+ */
+export interface JobsRunsOn {
+  kind: "engine" | "engine_then_agents" | "agents" | "skip" | "as_saved" | "unknown";
+  agents: JobsAgent[];
+}
+
 export interface JobsState {
   settings: JobsSettings;
   /** Fields pinned by an environment variable, which the UI must not edit. */
   locks: Record<string, boolean>;
   /** Null from an engine that does not report it: nothing is claimed either way. */
   status: JobsStatus | null;
+  /** Null from an engine that does not report it. */
+  runsOn: JobsRunsOn | null;
+}
+
+const RUNS_ON_KINDS = ["engine", "engine_then_agents", "agents", "skip", "as_saved"] as const;
+
+function parseRunsOn(value: unknown): JobsRunsOn | null {
+  if (value === undefined || value === null) return null;
+  const r = record(value);
+  const kind = str(r.kind);
+  const agents = (Array.isArray(r.agents) ? r.agents : [])
+    .map((a) => record(a))
+    .map((a) => ({ agent: str(a.agent), model: str(a.model), effort: str(a.effort) }))
+    .filter((a) => a.agent !== "");
+  return {
+    kind: (RUNS_ON_KINDS as readonly string[]).includes(kind) ? (kind as JobsRunsOn["kind"]) : "unknown",
+    agents,
+  };
 }
 
 const JOB_FIELDS = [
@@ -135,6 +171,7 @@ export function parseJobs(body: unknown): JobsState {
     },
     locks,
     status: parseJobsStatus(root.status),
+    runsOn: parseRunsOn(root.runs_on),
   };
 }
 

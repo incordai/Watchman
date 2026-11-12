@@ -113,12 +113,13 @@ pub(crate) fn ocr_text(json: &Value) -> String {
         .unwrap_or_default()
 }
 
-/// What `inbrowse media` found besides the sound: its captions, the text on
-/// each frame with its time, and its warnings; and the WAV it wrote.
+/// What `inbrowse media` found besides the sound: its captions, its frames'
+/// pictures and its warnings; and the WAV it wrote. The frames are taken
+/// without OCR ([`read_media`] reads a silent video's frames itself), so the
+/// report carries their paths, not their text.
 pub(crate) struct MediaReport {
     pub(crate) captions: Vec<String>,
-    pub(crate) frames: Vec<(f64, String)>,
-    /// Every frame's PNG, with or without text on it.
+    /// Every frame's PNG.
     pub(crate) frame_paths: Vec<String>,
     pub(crate) audio: Option<String>,
     pub(crate) warnings: Vec<String>,
@@ -133,18 +134,10 @@ pub(crate) fn media_report(json: &Value) -> MediaReport {
         .filter(|t| !t.is_empty())
         .map(str::to_string)
         .collect();
-    let frames = list("frames")
-        .iter()
-        .filter_map(|f| {
-            let text = f.get("ocr").map(ocr_text).unwrap_or_default();
-            let text = text.trim();
-            (!text.is_empty()).then(|| (f.get("time_secs").and_then(Value::as_f64).unwrap_or(0.0), text.to_string()))
-        })
-        .collect();
     let frame_paths = list("frames").iter().filter_map(|f| f.get("path").and_then(Value::as_str)).map(str::to_string).collect();
     let audio = json.get("audio").and_then(|a| a.get("path")).and_then(Value::as_str).map(str::to_string);
     let warnings = list("warnings").iter().filter_map(Value::as_str).map(str::to_string).collect();
-    MediaReport { captions, frames, frame_paths, audio, warnings }
+    MediaReport { captions, frame_paths, audio, warnings }
 }
 
 /// A 16 kHz mono PCM16 WAV's samples as WAV files of at most [`CHUNK_SECS`]
@@ -297,7 +290,7 @@ fn read_media(reader: &Path, file: &Path, kind: Kind) -> Result<Option<Attachmen
     let read = (|| {
         let wav_in = file.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("wav"));
         let (report, wav) = if wav_in {
-            let none = MediaReport { captions: Vec::new(), frames: Vec::new(), frame_paths: Vec::new(), audio: None, warnings: Vec::new() };
+            let none = MediaReport { captions: Vec::new(), frame_paths: Vec::new(), audio: None, warnings: Vec::new() };
             (none, std::fs::read(file).ok())
         } else {
             let path = file.to_string_lossy();

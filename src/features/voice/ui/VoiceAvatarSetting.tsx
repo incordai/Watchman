@@ -14,8 +14,8 @@ import {
   type AvatarFile,
 } from "../model/avatar";
 import { BUNDLED_CHARACTER_LABEL, useBundledVoice } from "../model/bundledVoice";
-import { creditFor, downloadedCharacters } from "../model/characterDownloads";
-import { useOfferedCharacters, VoiceCharacterDownloads } from "./VoiceCharacterDownloads";
+import { creditFor, downloadedCharacters, pictureId } from "../model/characterDownloads";
+import { useCharacterPictures, useOfferedCharacters, VoiceCharacterDownloads } from "./VoiceCharacterDownloads";
 import { useAvatarPreferences, useAvatarSize, vroidSupported } from "./avatar/VoiceAvatar";
 import {
   characterDescription,
@@ -215,16 +215,21 @@ function VoiceCharacterRow({
   chosen: string;
   credit: string | null;
 }) {
+  const pictures = useCharacterPictures();
+  const picture = pictures[pictureId(chosen)];
   return (
     <Row label="Character" description={characterDescription(credit)}>
-      <SearchableSelect
-        variant="pill"
-        align="end"
-        label="Character"
-        value={chosen}
-        options={options(characters, chosen, BUNDLED_CHARACTER_LABEL)}
-        onChange={(value) => updateAvatarPreferences((p) => ({ ...p, character: value }))}
-      />
+      <span className="flex items-center gap-2.5">
+        {picture ? <img src={picture} alt="" data-chosen-picture="" className="size-10 shrink-0 rounded-lg bg-content/5 object-cover" /> : null}
+        <SearchableSelect
+          variant="pill"
+          align="end"
+          label="Character"
+          value={chosen}
+          options={options(characters, chosen, BUNDLED_CHARACTER_LABEL)}
+          onChange={(value) => updateAvatarPreferences((p) => ({ ...p, character: value }))}
+        />
+      </span>
     </Row>
   );
 }

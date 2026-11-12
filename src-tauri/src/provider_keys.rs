@@ -368,7 +368,7 @@ mod tests {
     /// Opt-in (`cargo test --lib provider_keys -- --ignored`) — it writes a
     /// dummy credential for the duration of the test.
     #[test]
-    #[ignore]
+    #[ignore = "writes a dummy key to the real OS credential store"]
     fn a_saved_key_reaches_only_the_child_and_is_removed() {
         let dummy = "watchman-test-not-a-real-key";
         provider_key_set("grok".into(), "XAI_API_KEY".into(), dummy.into()).expect("save");
@@ -454,7 +454,7 @@ mod tests {
     /// Against the real OS store: save an account key, read it back as a
     /// spawn would, remove it. Opt-in (`-- --ignored`).
     #[test]
-    #[ignore]
+    #[ignore = "writes a placeholder key to the real OS credential store"]
     fn an_account_key_round_trips_and_is_removed() {
         let id = format!("account-test-{}", std::process::id());
         let key = placeholder_key();
@@ -472,7 +472,7 @@ mod tests {
     /// kept. Without `STORE_LOCK`, Credential Manager lost about 1 in 160.
     /// Opt-in (`-- --ignored`).
     #[test]
-    #[ignore]
+    #[ignore = "writes many placeholder keys to the real OS credential store"]
     fn concurrent_saves_are_all_kept() {
         let pid = std::process::id();
         let handles: Vec<_> = (0..8)

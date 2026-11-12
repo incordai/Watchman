@@ -17,6 +17,7 @@ import {
   engineModel,
   findBuiltinSetup,
   JOBS_HARNESSES,
+  jobsAutomaticChoice,
   jobsChoice,
   recordBuiltinSetup,
 } from "../../model/builtinSetups";
@@ -112,12 +113,19 @@ export function BackgroundJobsPanel({
   defaults: BuiltinDefaults;
   onCancel: () => void;
 }) {
-  const fresh = (): Draft => ({
+  // The title job's default: what the engine itself writes titles on when nothing is chosen
+  // (`jobsAutomaticChoice` from its `runs_on`): the local Mini LLM where this machine has it,
+  // else the user's agent CLIs on their cheapest models (a machine under 10 GB never has the
+  // Mini LLM, the owner, 2026-11-11). Until the engine answers, the settings file's default;
+  // with neither, the model a new automation would start on.
+  const [jobsDefault, setJobsDefault] = useState(() => jobsAutomaticChoice(null));
+  const freshWith = (choice: typeof jobsDefault): Draft => ({
     settings: { ...parseJobs({}).settings, mode: "local" },
-    harness: defaults.harness,
-    model: defaults.model,
+    harness: choice?.harness ?? defaults.harness,
+    model: choice?.model ?? defaults.model,
     modelSettings: {},
   });
+  const fresh = () => freshWith(jobsDefault);
   const [initial, setInitial] = useState<Draft | null>(() => (isNew ? fresh() : null));
   const [draft, setDraft] = useState<Draft | null>(initial);
   const [locks, setLocks] = useState<Record<string, boolean>>({});
@@ -136,22 +144,36 @@ export function BackgroundJobsPanel({
   }, []);
 
   useEffect(() => {
-    if (isNew) return;
     let alive = true;
     fetchJobs()
       .then((state) => {
         if (!alive) return;
+        const automatic = jobsAutomaticChoice(state.runsOn);
+        setJobsDefault(automatic);
+        if (isNew) {
+          // A new setup starts on what the engine would run, not a model it cannot.
+          const start = freshWith(automatic);
+          setInitial(start);
+          setDraft(start);
+          return;
+        }
         const local = findBuiltinSetup("jobs", "");
-        // This machine's record of the choice, else what the engine is set to —
+        // Set to the engine's own choice where the engine writes titles on the agent CLIs:
+        // those are shown, never the Mini LLM this machine does not have, whatever an
+        // earlier save recorded here.
+        const onAgents = automatic?.automatic === true && state.settings.agent === engineAgent("local");
+        // Else this machine's record of the choice, else what the engine is set to —
         // so a job set to the engine's own model shows it, not a default CLI.
         const start: Draft = {
-          ...fresh(),
+          ...freshWith(automatic),
           settings: state.settings,
-          ...(local
-            ? { harness: local.harness, model: local.model, modelSettings: local.modelSettings }
-            : state.settings.agent
-              ? jobsChoice(state.settings.agent, state.settings.local_model)
-              : {}),
+          ...(onAgents
+            ? {}
+            : local
+              ? { harness: local.harness, model: local.model, modelSettings: local.modelSettings }
+              : state.settings.agent
+                ? jobsChoice(state.settings.agent, state.settings.local_model)
+                : {}),
         };
         setLocks(state.locks);
         setStatus(state.status);
@@ -161,7 +183,8 @@ export function BackgroundJobsPanel({
         clearError("jobs:load");
       })
       .catch((reason: unknown) => {
-        if (!alive) return;
+        // A new setup keeps the settings file's default; only an existing one needs the engine.
+        if (!alive || isNew) return;
         setUnavailable(true);
         reportUnavailable("jobs:load", "background jobs", reason);
       });
@@ -197,6 +220,12 @@ export function BackgroundJobsPanel({
     draft.model !== initial.model ||
     JSON.stringify(draft.modelSettings) !== JSON.stringify(initial.modelSettings);
 
+  // The automatic choice left as it is: saved as the engine's own choice, never pinned to one CLI.
+  const keepsAutomatic =
+    jobsDefault?.automatic === true &&
+    draft.harness === jobsDefault.harness &&
+    draft.model === jobsDefault.model &&
+    Object.keys(draft.modelSettings).length === 0;
   const save = async () => {
     setSaving(true);
     setMessage(null);
@@ -207,11 +236,14 @@ export function BackgroundJobsPanel({
         ...settings,
         extra: current.extra,
         ...(modelChanged
-          ? {
-              agent: engineAgent(draft.harness),
-              local_model: engineModel(draft.model),
-              effort: draft.modelSettings.effort ?? "",
-            }
+          ? keepsAutomatic
+            ? // The engine's own choice, so it keeps writing titles on the agent CLIs in turn.
+              { agent: engineAgent("local"), local_model: "", effort: "" }
+            : {
+                agent: engineAgent(draft.harness),
+                local_model: engineModel(draft.model),
+                effort: draft.modelSettings.effort ?? "",
+              }
           : {}),
       });
       recordBuiltinSetup({
@@ -360,6 +392,13 @@ export function BackgroundJobsPanel({
             onSettingsChange={(modelSettings) => patch({ modelSettings })}
           />
         </div>
+        {jobsDefault ? (
+          <p className="mt-2 px-1 text-[12px] text-content/45">
+            {draft.harness === jobsDefault.harness && draft.model === jobsDefault.model
+              ? `This is the default: ${jobsDefault.label}.`
+              : `The default is ${jobsDefault.label}; Reset puts it back.`}
+          </p>
+        ) : null}
       </section>
 
       <JobsStatusRows status={status} runNow={runNowRow} />

@@ -10,13 +10,18 @@ import {
 } from "../../../shared/ui/icons";
 import { displayPath, pathKey, projectName } from "../../../shared/lib/paths";
 import { HarnessIcon } from "../../sessions/ui/HarnessIcon";
-import { TerminalSpinner } from "../../sessions/ui/TerminalSpinner";
+import { ProjectMascot } from "../../projects/ui/ProjectMascot";
 import { formatLiveElapsed } from "../../sessions/model/liveAgents";
+import type { HarnessId } from "../../sessions/model/session";
 import { useProjectDiffStats } from "../hooks/useProjectDiffStats";
 import { useProjectWorktrees } from "../hooks/useProjectWorktrees";
 import { ConfirmDialog } from "../../team/ui/parts";
 import {
+  agentMascotSeed,
   agentsByWorktree,
+  agentStateMark,
+  workingAgentCount,
+  worktreeAgentCount,
   type MergeProgress,
   type MergeUi,
   type WorktreeActions,
@@ -68,7 +73,7 @@ export function WorktreesSection({
   );
   const byTree = useMemo(() => agentsByWorktree(trees, agents), [trees, agents]);
   const inProject = useMemo(() => [...byTree.values()].flat(), [byTree]);
-  const working = inProject.filter((agent) => agent.state !== "idle").length;
+  const working = workingAgentCount(inProject);
   const ticking = inProject.some((agent) => agent.state !== "idle" && agent.startedAt != null);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -220,11 +225,10 @@ export function WorktreeCard({
     );
   };
   const stats = useProjectDiffStats(path, enabled);
-  const state: WorktreeAgent["state"] | undefined = agents.some((a) => a.state === "waiting")
-    ? "waiting"
-    : agents.some((a) => a.state === "running")
-      ? "running"
-      : undefined;
+  // The card's state is its most pressing agent's, shown with that agent's provider.
+  const lead = agents.find((a) => a.state === "waiting") ?? agents.find((a) => a.state === "running");
+  const state: WorktreeAgent["state"] | undefined = lead?.state;
+  const count = worktreeAgentCount(agents);
   return (
     <li
       data-worktree-row={path}
@@ -232,8 +236,8 @@ export function WorktreeCard({
       title={path}
     >
       <div className="flex min-w-0 items-center gap-1.5">
-        {state ? (
-          <AgentStateIcon state={state} />
+        {lead ? (
+          <AgentStateIcon state={lead.state} harness={lead.harness} />
         ) : (
           <GitBranch className="size-3.5 shrink-0 text-content/45" strokeWidth={1.75} />
         )}
@@ -317,7 +321,7 @@ export function WorktreeCard({
             className="mt-1 flex w-full items-center justify-between rounded-md pr-1 pl-5 text-left text-[11px] text-content/55 hover:text-content"
           >
             <span>
-              {agents.length} {agents.length === 1 ? "agent" : "agents"}
+              {count} {count === 1 ? "agent" : "agents"}
             </span>
             {agentsOpen ? (
               <ChevronDown className="size-3 shrink-0" strokeWidth={1.75} />
@@ -448,12 +452,15 @@ function AgentRow({
       data-worktree-agent={agent.sessionId}
       onClick={() => onSelect?.(agent.sessionId)}
       title={[agent.title, STATE_LABEL[agent.state], agent.activity, elapsed].filter(Boolean).join("\n")}
-      className={`mt-0.5 flex h-6 w-full min-w-0 items-center gap-1.5 rounded-md pr-1 pl-1 text-left text-[12px] ${
-        selected ? "bg-selection" : "hover:bg-content/8"
-      }`}
+      className={`${AGENT_ROW} pl-1 ${selected ? "bg-selection" : "hover:bg-content/8"}`}
     >
-      <AgentStateIcon state={agent.state} />
-      <HarnessIcon harness={agent.harness} className="size-3.5 shrink-0" />
+      <AgentStateIcon state={agent.state} harness={agent.harness} />
+      {/* Its pixel mascot, hopping while it works, as the transcript draws a subagent's. */}
+      <ProjectMascot
+        project={agentMascotSeed(agent)}
+        active={agent.state === "running"}
+        className={`size-3.5 shrink-0 ${agent.state === "running" ? "text-content/70" : "text-content/45"}`}
+      />
       <span
         className={`min-w-0 flex-1 truncate ${agent.state === "waiting" ? "text-amber-400" : "text-content/80"}`}
       >
@@ -485,17 +492,38 @@ function AgentRow({
         })}
       </ul>
     ) : null}
+    {/* Its subagents, under it: each opens the conversation they work for. */}
+    {agent.subagents?.map((sub) => (
+      <button
+        key={sub.callId}
+        type="button"
+        data-worktree-subagent={sub.callId}
+        onClick={() => onSelect?.(agent.sessionId)}
+        title={[sub.brief, sub.model, STATE_LABEL.running, sub.activity].filter(Boolean).join("\n")}
+        className={`${AGENT_ROW} pl-5 hover:bg-content/8`}
+      >
+        <AgentStateIcon state="running" harness={agent.harness} />
+        <ProjectMascot project={agentMascotSeed(agent, sub)} active className="size-3.5 shrink-0 text-content/70" />
+        <span className="min-w-0 flex-1 truncate text-content/80">{sub.name}</span>
+      </button>
+    ))}
     </>
   );
 }
 
-function AgentStateIcon({ state }: { state: WorktreeAgent["state"] }) {
-  if (state === "waiting")
+const AGENT_ROW = "mt-0.5 flex h-6 w-full min-w-0 items-center gap-1.5 rounded-md pr-1 text-left text-[12px]";
+
+function AgentStateIcon({ state, harness }: { state: WorktreeAgent["state"]; harness: HarnessId }) {
+  const mark = agentStateMark(state, harness);
+  if (mark.kind === "waiting")
     return <CircleAlert aria-label="Needs you" className="size-3.5 shrink-0 text-amber-400" strokeWidth={1.75} />;
-  if (state === "running")
+  if (mark.kind === "working")
     return (
       <span aria-label="Working" className="grid w-3.5 shrink-0 place-items-center">
-        <TerminalSpinner className="inline-block select-none text-center text-[11px] leading-none text-accent" />
+        <HarnessIcon
+          harness={mark.harness}
+          className="size-3.5 shrink-0 motion-safe:animate-[spin_1.4s_linear_infinite]"
+        />
       </span>
     );
   return <Check aria-label="Done" className="size-3.5 shrink-0 text-emerald-400" strokeWidth={2.25} />;

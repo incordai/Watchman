@@ -19,6 +19,8 @@ const OWNER_CLIPS = [
   "finger_shot", "idle_relaxed", "laugh_big", "laugh_small", "nod_yes", "posing", "shake_no", "shrug", "thinking",
   "thinking_left_hand", "victory", "waiting", "walk_in_from_left", "walk_in_from_right",
   "wave_hello", "wave_hello_left_hand",
+  // The owner's pack (2026-11-11): dozing at the desk is the last idle stage.
+  "desk_sleepy",
 ];
 const owned = clipsByName(OWNER_CLIPS.map((name) => `C:/clips/${name}.vrma`));
 
@@ -113,12 +115,14 @@ describe("the gesture played for a moment", () => {
 });
 
 describe("the idle stages", () => {
-  it("go waiting, relaxed, bored, then a dance, by how long nothing happened", () => {
+  // SPEC CHANGED 2026-11-11 by the owner (his pack): after the dance, a long quiet ends dozing at the desk.
+  it("go waiting, relaxed, bored, a dance, then dozing at the desk, by how long nothing happened", () => {
     expect(idleStage(5_000)).toBe(null);
     expect(IDLE_STAGES[idleStage(20_000)!]!.clips).toEqual(["waiting"]);
     expect(IDLE_STAGES[idleStage(60_000)!]!.clips).toEqual(["idle_relaxed"]);
     expect(IDLE_STAGES[idleStage(100_000)!]!.clips).toEqual(["bored"]);
-    expect(IDLE_STAGES[idleStage(10 * 60_000)!]!.clips).toContain("dancing");
+    expect(IDLE_STAGES[idleStage(200_000)!]!.clips).toContain("dancing");
+    expect(IDLE_STAGES[idleStage(10 * 60_000)!]!.clips).toEqual(["desk_sleepy"]);
   });
 });
 
@@ -145,8 +149,9 @@ describe("every clip has its moment", () => {
     return got;
   }
 
-  it("all 24 of the owner's clips are in the tables, and nothing else", () => {
-    expect(OWNER_CLIPS).toHaveLength(24);
+  // SPEC CHANGED 2026-11-11 by the owner: desk_sleepy, from his pack, is an idle stage (24 → 25).
+  it("all 25 of the owner's gesture clips are in the tables, and nothing else", () => {
+    expect(OWNER_CLIPS).toHaveLength(25);
     expect([...GESTURE_CLIPS].sort()).toEqual([...OWNER_CLIPS].sort());
   });
 

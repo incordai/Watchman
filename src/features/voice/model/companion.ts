@@ -51,6 +51,18 @@ const WORKING_PHASE: Record<WorkPhase, readonly string[]> = {
   command: ["The agent is running a command.", "It's waiting on a command to finish."],
   helper: ["A helper agent is working on part of this.", "A helper agent is on a piece of it now."],
   shipping: ["The agent is committing its work.", "It's saving its work to the repository."],
+  queued: [
+    "The agent's run is waiting in the queue. Another agent is using the machine, and this one runs right after it.",
+    "It's waiting its turn: another agent's build is running, and this one runs by itself after it.",
+  ],
+  background: [
+    "The agent is waiting for a background job to finish.",
+    "A job is running in the background, and the agent waits for its result.",
+  ],
+  compacting: [
+    "I'm compacting this conversation in the background, so each next step costs less.",
+    "The conversation is being compacted in the background. Your next message goes right after.",
+  ],
 };
 
 const IDLE: ((name: string) => string)[] = [

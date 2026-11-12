@@ -6,7 +6,7 @@ import {
   watchChild,
   writeChild,
 } from "../../core/child";
-import type { HarnessEvent, SendTurnInput } from "../../core/types";
+import type { CompactContextInput, HarnessEvent, SendTurnInput } from "../../core/types";
 import { antigravitySpawnTail } from "./antigravity";
 import {
   AgyCliTranslator,
@@ -63,14 +63,33 @@ const cancelEpoch = new Map<string, number>();
 let childSeq = 0;
 
 export async function sendAgyCliTurn(input: SendTurnInput): Promise<void> {
-  const epoch = cancelEpoch.get(input.sessionId) ?? 0;
-  const cancelled = () => (cancelEpoch.get(input.sessionId) ?? 0) !== epoch;
   // Before anything starts: agy would edit without asking in these modes.
   const refusal = agyCliRefusal(input.runtimeMode, input.intent === "plan");
   if (refusal) throw new Error(refusal);
   const text = agyCliPromptText(input.text, input.attachments);
   if (!text.trim()) return;
+  await runAgyCliLine(input, text);
+}
 
+/** The one slash command Watchman sends agy itself (typed ones are refused, `agyCliPromptText`). */
+const AGY_COMPACT = "/compact";
+
+/**
+ * Compact the session's conversation: `/compact` on its agy process, as a turn.
+ * Measured on agy 1.5.4 (2026-11-10): the stream-json session answers it with an
+ * empty result and carries on in the same conversation. Nothing reports the
+ * rebuilt level until the next turn, so the reading held is marked stale.
+ * Called by `antigravityAdapter.ts` `compactContext` for a CLI-backed session.
+ */
+export async function compactAgyCliContext(input: CompactContextInput): Promise<void> {
+  await runAgyCliLine({ ...input, text: AGY_COMPACT }, AGY_COMPACT);
+  input.onEvent({ type: "context", compacted: true });
+}
+
+/** Write `text` as one turn on the session's agy process and wait for it to end. */
+async function runAgyCliLine(input: SendTurnInput, text: string): Promise<void> {
+  const epoch = cancelEpoch.get(input.sessionId) ?? 0;
+  const cancelled = () => (cancelEpoch.get(input.sessionId) ?? 0) !== epoch;
   const live = await ensureLive(input, cancelled);
   if (!live || cancelled()) return;
   if (live.turn) throw new Error("Antigravity is still running the previous turn.");

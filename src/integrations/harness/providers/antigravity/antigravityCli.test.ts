@@ -37,8 +37,9 @@ vi.mock("../../core/child", () => ({
   },
 }));
 
-const { bindAgyCliSession, cancelAgyCliTurn, forgetAgyCliSession, sendAgyCliTurn } =
+const { bindAgyCliSession, cancelAgyCliTurn, compactAgyCliContext, forgetAgyCliSession, sendAgyCliTurn } =
   await import("./antigravityCli");
+const { AGY_SLASH_REFUSAL } = await import("./antigravityCliProtocol");
 
 const CONV = "a75f353c-901a-49bc-86f6-2b6e9f52eeb0";
 const INIT = (id = CONV) =>
@@ -78,6 +79,24 @@ beforeEach(() => {
   child.spawns.length = 0;
   child.writes.length = 0;
   child.kills.length = 0;
+});
+
+describe("compacting Antigravity through the agy CLI", () => {
+  // Measured on agy 1.5.4 (2026-11-10, .claude/temp/agy-compact-probe.mjs): `/compact` on the
+  // stream-json session returns a result with an empty reply and the next turn carries on in the
+  // same conversation. It is the one slash command Watchman sends; a typed one is still refused.
+  it("sends /compact on the session's process and marks the context reading stale", async () => {
+    const { events, input } = session();
+    const compaction = compactAgyCliContext(input());
+    await settle();
+    expect(child.writes.map((write) => JSON.parse(write.line))).toEqual([
+      { event: "user", message: { content: "/compact" } },
+    ]);
+    feed(INIT(), RESULT());
+    await compaction;
+    expect(events.at(-1)).toEqual({ type: "context", compacted: true });
+    await expect(sendAgyCliTurn({ ...input(), text: "/compact" })).rejects.toThrow(AGY_SLASH_REFUSAL);
+  });
 });
 
 describe("Antigravity through the agy CLI", () => {

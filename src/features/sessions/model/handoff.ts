@@ -113,8 +113,12 @@ export function planComposerSwitch(
   };
 }
 
-/** Context above which a new model in the same agent does not re-read the chat. */
-export const MODEL_SWITCH_CARRY_TOKENS = 20_000;
+/**
+ * Context above which a new model in the same agent does not re-read the chat. 60k, was 20k
+ * (the owner, 2026-11-11: "20 is very low in coding"; on the Mac a Sonnet → Opus switch at 57k
+ * compacted for 72 s to save Opus about 13k of its first write).
+ */
+export const MODEL_SWITCH_CARRY_TOKENS = 60_000;
 
 /**
  * What a model change inside the same agent does with the chat so far (the

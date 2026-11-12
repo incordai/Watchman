@@ -5,7 +5,7 @@ import { allPets, loadPet, loadPetSize, PETS, subscribePet, type Pet, type PetSi
 export function usePetSize(): PetSize {
   return useSyncExternalStore(subscribePet, loadPetSize, loadPetSize);
 }
-import { refreshDownloadedPets } from "../arcade/petGallery";
+import { refreshDownloadedPets, updateDownloadedPets } from "../arcade/petGallery";
 
 const petId = () => loadPet().id;
 
@@ -18,8 +18,11 @@ export function usePet(): Pet {
   useEffect(() => {
     if (readDownloaded) return;
     readDownloaded = true;
-    // A pet picked from the gallery shows once the list is read; Ravi until then.
-    refreshDownloadedPets().catch(() => undefined);
+    // A pet picked from the gallery shows once the list is read; Ravi until then. Then any
+    // downloaded pet whose picture the gallery has changed is brought up to date (offline: next run).
+    refreshDownloadedPets()
+      .then(() => updateDownloadedPets())
+      .catch(() => undefined);
   }, []);
   return allPets().find((pet) => pet.id === id) ?? PETS[0]!;
 }

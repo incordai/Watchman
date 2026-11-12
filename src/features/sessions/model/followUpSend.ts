@@ -47,17 +47,24 @@ export type FollowUpTurn = {
   worktreePreparing?: boolean;
   /** The agent has yielded and only background work runs, which may never end (a dev server). */
   backgroundWork?: boolean;
+  /**
+   * Watchman is compacting the session (`useHandoffAndCompact.ts` onCompactContext): its
+   * handoff turn is a hidden one, and a message steered into it is answered out of sight while
+   * the screen still says "Compacting" (the owner, 2026-11-11, on the Mac).
+   */
+  compacting?: boolean;
 };
 
 /**
- * How a mid-turn message is delivered. Mode turns and a worktree still being
- * prepared always queue; once only background work is left the message goes
- * in now, since queuing would park it behind work that may never end; else
- * the owner's request stands. Called by `useSubmitSession.ts` (the send) and
+ * How a mid-turn message is delivered. Mode turns, a worktree still being
+ * prepared and a compaction always queue (the message goes, in sight, once it
+ * is done); once only background work is left the message goes in now, since
+ * queuing would park it behind work that may never end; else the owner's
+ * request stands. Called by `useSubmitSession.ts` (the send) and
  * `composerFollowUp` (the button's label); calls nothing.
  */
 export function followUpBehaviorFor(turn: FollowUpTurn): FollowUpBehavior {
-  if (turn.worktreePreparing || turn.modeTurn) return "queue";
+  if (turn.worktreePreparing || turn.modeTurn || turn.compacting) return "queue";
   if (turn.backgroundWork) return "steer";
   return turn.requested;
 }

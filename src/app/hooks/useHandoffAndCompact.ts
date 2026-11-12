@@ -230,7 +230,7 @@ export function useHandoffAndCompact(input: HandoffAndCompactInput) {
       const current = sessionsRef.current.find(
         (session) => session.id === sessionId,
       );
-      if (!current || current.busy || current.worktreeRemoved) return false;
+      if (!current || current.busy || current.compacting || current.worktreeRemoved) return false;
       if (!canCompactHarnessContext(current.harness)) {
         const unsupported = sessionsRef.current.map((session) =>
           session.id === sessionId
@@ -249,11 +249,14 @@ export function useHandoffAndCompact(input: HandoffAndCompactInput) {
       const gen = (turnGen.current.get(sessionId) ?? 0) + 1;
       turnGen.current.set(sessionId, gen);
       const workCwd = sessionWorkCwd(current);
+      // IN THE BACKGROUND (the owner, 2026-11-11: "the compact should not show a hang"): the
+      // session is not marked busy, only `compacting`, so nothing spins; a message sent
+      // meanwhile is queued and goes once it is done (`followUpSend.ts`, `useQueuedTurns.ts`).
       const started = sessionsRef.current.map((session) =>
         session.id === sessionId
           ? applyHarnessEvent(
-              { ...session, busy: true },
-              { type: "status", text: "Compacting context…" },
+              { ...session, compacting: true },
+              { type: "status", text: "Compacting context in the background…" },
             )
           : session,
       );
@@ -333,14 +336,14 @@ export function useHandoffAndCompact(input: HandoffAndCompactInput) {
                 : `${current.harness} could not compact this context`,
           });
         } finally {
-          if (turnGen.current.get(sessionId) !== gen) return;
           flushHarnessEvents();
-          const finished = sessionsRef.current.map((session) =>
-            session.id === sessionId ? { ...session, busy: false } : session,
+          // The compaction is over however it ended: what was queued meanwhile goes now.
+          const settled = sessionsRef.current.map((session) =>
+            session.id === sessionId && session.compacting ? { ...session, compacting: false } : session,
           );
-          sessionsRef.current = finished;
-          syncDockBadge(finished);
-          setSessions(finished);
+          sessionsRef.current = settled;
+          syncDockBadge(settled);
+          setSessions(settled);
         }
       })();
       return true;

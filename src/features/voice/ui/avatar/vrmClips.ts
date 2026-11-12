@@ -1,7 +1,15 @@
 import type { ClipRole, ScoredClip } from "../../model/avatar";
 import type { WorkPhase } from "../../model/agentActivity";
-import { FALLBACK_LOOPS, GESTURE_CLIPS, MOMENT_CLIPS, clipsByName } from "../../model/gestures";
-import { WORK_LOOPS } from "../../model/workGestures";
+import { FALLBACK_LOOPS, GESTURE_CLIPS, LISTEN_CLIP, MOMENT_CLIPS, SCENE_CLIPS, clipsByName } from "../../model/gestures";
+import { WORK_CLIPS, WORK_LOOPS } from "../../model/workGestures";
+
+/**
+ * Clips a moment of the agent's work plays once (workGestures.ts `WORK_CLIPS`: the cheer, the
+ * stretch and yawn at the end of a long turn, ...). Kept out of the general rotation: the pack's
+ * stretch_yawn, in no other table, became its ONLY clip and looped whenever she was not reading or
+ * listening (the owner, 2026-11-11: "it keeps doing one yawn animation all the time").
+ */
+const WORK_MOMENT_CLIPS: ReadonlySet<string> = new Set(Object.values(WORK_CLIPS).flat());
 
 /**
  * The owner's clips loaded so far, with how much each moves: what the
@@ -13,6 +21,10 @@ export type ClipPools = {
   general: ScoredClip[];
   working: ScoredClip[];
   fallback: ScoredClip[];
+  /** The owner's pack clips at a desk, on the floor or with a phone (gestures.ts `SCENE_CLIPS`): played by the work they fit. */
+  scene: ScoredClip[];
+  /** The loop while the owner speaks (gestures.ts `LISTEN_CLIP`). */
+  listen: ScoredClip[];
 };
 
 /**
@@ -20,11 +32,12 @@ export type ClipPools = {
  * Called by `mountStage` (VrmAvatar.tsx); calls nothing.
  */
 export function newClipPools(): ClipPools {
-  return { general: [], working: [], fallback: [] };
+  return { general: [], working: [], fallback: [], scene: [], listen: [] };
 }
 
 /**
- * Puts a loaded clip in the pools its name belongs to.
+ * Puts a loaded clip in the pools its name belongs to. A pack clip that sits or
+ * listens never joins the general rotation: it has a place and a time of its own.
  * Called by `loadClips` (VrmAvatar.tsx); calls `clipsByName`.
  */
 export function poolLoadedClip(pools: ClipPools, path: string, motion: number) {
@@ -32,21 +45,28 @@ export function poolLoadedClip(pools: ClipPools, path: string, motion: number) {
   const clip = { path, motion };
   if (MOMENT_CLIPS.working.includes(name)) pools.working.push(clip);
   if (FALLBACK_LOOPS.includes(name)) pools.fallback.push(clip);
-  if (!GESTURE_CLIPS.has(name)) pools.general.push(clip);
+  if (SCENE_CLIPS.has(name)) pools.scene.push(clip);
+  if (name === LISTEN_CLIP) pools.listen.push(clip);
+  const hasItsOwnTime = GESTURE_CLIPS.has(name) || SCENE_CLIPS.has(name) || name === LISTEN_CLIP || WORK_MOMENT_CLIPS.has(name);
+  if (!hasItsOwnTime) pools.general.push(clip);
 }
 
 /**
- * What the rotation plays from now: the thinking clips while it thinks (when
- * there are any), else the owner's general clips, else the calm fallbacks.
+ * What the rotation plays from now. While it works: the pack loop that fits what
+ * the agent is doing (workGestures.ts `WORK_LOOPS`: at the desk typing while it
+ * edits, the laptop on the floor while tests run, the phone on the web), else the
+ * standing thinking clips. While the owner speaks: the listening loop. Otherwise
+ * the owner's general clips, else the calm fallbacks.
  * Called by the rotation in `mountStage` (VrmAvatar.tsx); calls nothing.
  */
 export function rotationPool(role: ClipRole, pools: ClipPools, phase: WorkPhase | null = null): ScoredClip[] {
-  if (role === "thinking" && pools.working.length) {
-    // The loop that fits what the agent is doing now (workGestures.ts), when there is one.
+  if (role === "thinking") {
     const fits = phase ? WORK_LOOPS[phase] : undefined;
-    const fitting = fits ? pools.working.filter((clip) => clipsByName([clip.path]).has(fits)) : [];
-    return fitting.length ? fitting : pools.working;
+    const fitting = fits ? pools.scene.filter((clip) => clipsByName([clip.path]).has(fits)) : [];
+    if (fitting.length) return fitting;
+    if (pools.working.length) return pools.working;
   }
+  if (role === "listening" && pools.listen.length) return pools.listen;
   return pools.general.length ? pools.general : pools.fallback;
 }
 
@@ -55,9 +75,7 @@ export function rotationPool(role: ClipRole, pools: ClipPools, phase: WorkPhase 
  * Called by `disposeStage` (VrmAvatar.tsx); calls nothing.
  */
 export function clearClipPools(pools: ClipPools) {
-  pools.general.length = 0;
-  pools.working.length = 0;
-  pools.fallback.length = 0;
+  for (const pool of Object.values(pools)) pool.length = 0;
 }
 
 /**

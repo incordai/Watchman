@@ -172,14 +172,89 @@
         color: #22c55e;
       }
 
+      /* The terminal: a small panel under the ring (not full screen), shown only while the check
+         runs. Each row is a mark, a name and where it stands; the last line is the current step
+         with a cursor. */
+      #boot-terminal {
+        display: none;
+        box-sizing: border-box;
+        width: min(440px, calc(100vw - 32px));
+        padding: 10px 14px;
+        border: 1px solid rgba(127, 127, 127, 0.22);
+        border-radius: 10px;
+        background: rgba(0, 0, 0, 0.45);
+        font: 400 11.5px/1.65 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        color: #c8c8d0;
+      }
+
+      #boot-splash.boot-checking #boot-terminal {
+        display: block;
+      }
+
+      html.theme-light #boot-terminal {
+        background: rgba(255, 255, 255, 0.7);
+        color: #3a3a44;
+      }
+
+      #boot-terminal-lines {
+        max-height: calc(1.65em * 9);
+        overflow: hidden;
+        display: flex;
+        flex-direction: column;
+        justify-content: flex-end;
+      }
+
+      .boot-term-row {
+        display: grid;
+        grid-template-columns: 6ch 15ch 1fr;
+        gap: 1ch;
+        white-space: nowrap;
+      }
+
+      .boot-term-detail {
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .boot-term-ok .boot-term-mark {
+        color: #22c55e;
+      }
+
+      .boot-term-run .boot-term-mark {
+        color: #ff6b4a;
+        animation: boot-term-blink 1s steps(2, start) infinite;
+      }
+
+      .boot-term-wait {
+        opacity: 0.5;
+      }
+
+      .boot-term-fail .boot-term-mark,
+      .boot-term-fail .boot-term-detail {
+        color: #ef4444;
+      }
+
       #boot-splash-status {
-        margin: 0;
-        padding: 0 24px;
-        max-width: 560px;
-        min-height: 1.4em;
-        text-align: center;
-        font: 500 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+        margin: 4px 0 0;
+        min-height: 1.65em;
+        font: inherit;
         color: var(--color-text-muted, #9a9aa5);
+      }
+
+      #boot-splash-status::before {
+        content: "> ";
+        color: #ff6b4a;
+      }
+
+      #boot-splash-status::after {
+        content: "_";
+        animation: boot-term-blink 1s steps(2, start) infinite;
+      }
+
+      @keyframes boot-term-blink {
+        to {
+          visibility: hidden;
+        }
       }
 
       #boot-splash-open {
@@ -193,8 +268,27 @@
         cursor: pointer;
       }
 
-      #boot-splash-open[hidden] {
+      #boot-splash-open[hidden],
+      #boot-splash-restart[hidden] {
         display: none;
+      }
+
+      #boot-splash-restart {
+        pointer-events: auto;
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 16px;
+        border: 1px solid rgba(255, 107, 74, 0.6);
+        border-radius: 8px;
+        background: rgba(255, 107, 74, 0.12);
+        color: #ff6b4a;
+        font: 600 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+        cursor: pointer;
+      }
+
+      #boot-splash-restart:hover {
+        background: rgba(255, 107, 74, 0.22);
       }
 
       html.has-native-glass #boot-splash {
@@ -302,7 +396,19 @@
         <div id="boot-ring"></div>
         <div id="boot-ring-percent">0%</div>
       </div>
-      <p id="boot-splash-status" role="status"></p>
+      <!-- The terminal under the ring: each module, then each memory API answering 200 (engineGate.ts terminalLines). -->
+      <div id="boot-terminal">
+        <div id="boot-terminal-lines" aria-hidden="true"></div>
+        <p id="boot-splash-status" role="status"></p>
+      </div>
+      <!-- A download that failed part-way: restarts the engine's downloads (engineGate.ts showRestart). -->
+      <button id="boot-splash-restart" type="button" hidden>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 12a9 9 0 1 0 3-6.7" />
+          <path d="M3 4v5h5" />
+        </svg>
+        Restart installation
+      </button>
       <button id="boot-splash-open" type="button" hidden>Open anyway</button>
     </div>
     <div id="root"></div>

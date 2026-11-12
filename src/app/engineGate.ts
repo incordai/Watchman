@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { model_packs, models as engineModels, timeouts } from "../../src-tauri/memory-engine.json";
+import { model_packs, speech_model, timeouts } from "../../src-tauri/memory-engine.json";
 import type { EngineModel } from "../features/voice/model/modelDownloads";
 
 /*
@@ -32,10 +32,13 @@ import type { EngineModel } from "../features/voice/model/modelDownloads";
  * with the seconds really spent in it. Between two real values the number may ease up
  * one point at a time (`EASE_MS`), never past the real one.
  *
- * It never opens by itself while memory is down or a model is missing: past the
- * limit the screen names what is not answering, or why a model is not here, and
- * offers to open anyway, so a broken engine, or no network, cannot lock anyone out
- * of the app that repairs it. A download goes on in the background after that.
+ * It never opens by itself while memory is down or a model is missing. While models
+ * download or set up it waits to the end, 100 %, with no way to open early (the owner,
+ * 2026-11-11: "remove open anyway: models are still installing, so it will not work and
+ * the user gets errors; let the process finish 100 %"); a model that fails says why and
+ * when it tries again. Only a memory engine that never answers at all (`state.overdue`,
+ * `ready_window.rs`) offers to open anyway, so a broken engine cannot lock anyone out of
+ * the app that repairs it.
  */
 
 /** `ready_window.rs` ReadyStatus. */
@@ -106,21 +109,30 @@ export type BootStageId = "engine" | "prepare" | "start";
  */
 export const BOOT_STAGES: readonly BootStageId[] = ["engine", "prepare", "start"];
 
-/** The engine's name for a model memory-engine.json calls something else. */
-const ENGINE_ID_OF_BUNDLED: Record<string, string> = { embedder: "search" };
+/**
+ * Which speech pack ids the settings' `speech_model` fetches (`fast`, `small` or
+ * `both`; the engine's `voice_models::speech_models`): Fast alone unless it says otherwise.
+ */
+function speechIds(setting: string): ReadonlySet<string> {
+  const s = setting.trim().toLowerCase();
+  if (s === "small") return new Set(["speech-small"]);
+  if (s === "both") return new Set(["speech", "speech-small"]);
+  return new Set(["speech"]);
+}
+const SPEECH_IDS = speechIds(speech_model);
 
 /**
- * The models memory-engine.json lists, by the engine's ids: these are coming on any
- * engine that runs this settings file, and a count of them stands in until the engine
- * says which it keeps.
+ * The models memory-engine.json lists, by the engine's ids (a model offered at two
+ * precisions is one model; of the two speech models, the ones `speech_model` fetches):
+ * these are coming on any engine that runs this settings file, and a count of them
+ * stands in until the engine says which it keeps.
  */
-const LISTED_MODELS: ReadonlySet<string> = new Set([
-  ...engineModels.map((model) => ENGINE_ID_OF_BUNDLED[model.name] ?? model.name),
-  ...model_packs.map((pack) => pack.id),
-]);
+const LISTED_MODELS: ReadonlySet<string> = new Set(
+  model_packs
+    .map((pack) => pack.id)
+    .filter((id) => !id.startsWith("speech") || SPEECH_IDS.has(id)),
+);
 const EXPECTED_MODELS = LISTED_MODELS.size;
-/** How long a start may take before the screen offers to open anyway: the settings' own limit. */
-const OVERDUE_MS = timeouts.ready_overdue_secs * 1000;
 
 /** What an API is called on the screen: its last path word (`/v1/memory/skills` → skills). */
 export function apiName(path: string): string {
@@ -174,9 +186,21 @@ export function startSteps(state: EngineReady, boot: EngineBoot | null): { steps
  * list either. A listed model in that state is still coming, and counts. A cloud box with no
  * place for models lists none, or only these, and has nothing to wait for. `null` stays
  * `null`: a list that could not be read.
+ *
+ * A speech model the owner did not choose (Settings › Local models) is listed with `none` and
+ * is never pending: when the engine says its `choice`, that decides which of the two speech
+ * models is coming, instead of the shipped `speech_model`, so choosing Small never leaves the
+ * screen waiting on Fast, nor Fast on Small.
  */
 export function counted(models: EngineModel[] | null): EngineModel[] | null {
-  return models && models.filter((model) => model.download.state !== "none" || LISTED_MODELS.has(model.id));
+  return (
+    models &&
+    models.filter((model) => {
+      if (model.download.state !== "none") return true;
+      if (model.id.startsWith("speech") && model.choice) return speechIds(model.choice).has(model.id);
+      return LISTED_MODELS.has(model.id);
+    })
+  );
 }
 
 /** A model that is in place. */
@@ -279,29 +303,28 @@ function modelInFocus(models: EngineModel[]): EngineModel | undefined {
 /** "The local language model" read in a sentence: "the local language model". */
 const inSentence = (label: string) => label.replace(/^The /, "the ");
 
-/** What the screen says for a model that is not in place. */
-function modelText(model: EngineModel, overdue: boolean): string {
+/** What the screen says for a model that is not in place; it never offers to open early. */
+function modelText(model: EngineModel): string {
   const d = model.download;
   const name = inSentence(model.label);
-  const background = overdue ? " Open anyway to start now; it keeps downloading in the background." : "";
   switch (d.state) {
     case "downloading":
       return d.totalBytes > 0
-        ? `Downloading ${name}, ${formatBytes(d.receivedBytes)} of ${formatBytes(d.totalBytes)}${background}`
-        : `Downloading ${name}${background}`;
+        ? `Downloading ${name}, ${formatBytes(d.receivedBytes)} of ${formatBytes(d.totalBytes)}`
+        : `Downloading ${name}`;
     case "queued":
-      return `Waiting to download ${name}${background}`;
+      return `Waiting to download ${name}`;
     case "installing":
-      return `Setting up ${name}${background}`;
+      return `Setting up ${name}`;
     case "failed":
     case "low_disk":
     case "blocked": {
       const why = (d.reason || "it could not be downloaded").trim().replace(/[.!]+$/, "");
       const again = d.retryInSecs === null ? "" : `, trying again in ${Math.max(1, Math.round(d.retryInSecs))} s`;
-      return `${model.label} is not here yet: ${why}${again}.${overdue ? " Open anyway to start now; it keeps trying in the background." : ""}`;
+      return `${model.label} is not here yet: ${why}${again}.`;
     }
     default:
-      return `${model.label} is not installed yet${background}`;
+      return `${model.label} is not installed yet`;
   }
 }
 
@@ -346,9 +369,127 @@ export function loadingText(
     case "models": {
       const list = counted(models);
       const model = list ? modelInFocus(list) : undefined;
-      return model ? modelText(model, overdue) : "Checking the models";
+      return model ? modelText(model) : "Checking the models";
     }
   }
+}
+
+/** One line of the start screen's terminal: a mark, what it is about, and where it stands. */
+export interface TerminalLine {
+  mark: "ok" | "run" | "wait" | "fail";
+  name: string;
+  detail: string;
+}
+
+/** What the terminal calls each model, by the engine's id; any other keeps the engine's label. */
+const MODULE_NAMES: Record<string, string> = {
+  search: "rag module",
+  speech: "speech module",
+  "speech-small": "speech module (small)",
+  voice: "voice module",
+  text: "text module",
+  language: "llm module",
+};
+
+/** A model's line: "downloading" only while it really downloads (a first install); "ready" on every later start. */
+function moduleLine(model: EngineModel): TerminalLine {
+  const name = MODULE_NAMES[model.id] ?? model.label.replace(/^The /, "").toLowerCase();
+  const d = model.download;
+  switch (d.state) {
+    case "ready":
+      return { mark: "ok", name, detail: "ready" };
+    case "downloading":
+      return {
+        mark: "run",
+        name,
+        detail: d.totalBytes > 0 ? `downloading ${formatBytes(d.receivedBytes)} / ${formatBytes(d.totalBytes)}` : "downloading",
+      };
+    case "queued":
+      return { mark: "wait", name, detail: "queued" };
+    case "installing":
+      return { mark: "run", name, detail: "preparing" };
+    case "failed":
+    case "low_disk":
+    case "blocked": {
+      const why = (d.reason || "could not be downloaded").trim().replace(/[.!]+$/, "");
+      const again = d.retryInSecs === null ? "" : `, retry in ${Math.max(1, Math.round(d.retryInSecs))} s`;
+      return { mark: "fail", name, detail: `${why}${again}` };
+    }
+    default:
+      return { mark: "wait", name, detail: "waiting" };
+  }
+}
+
+/**
+ * The start screen's terminal (the owner, 2026-11-11: "like a computer terminal, not simple
+ * text"): the memory engine, each module (rag, speech, voice, text, llm), then the memory APIs,
+ * each one shown answering 200 before the app opens, on every start. `apis`: every API path seen
+ * waiting so far, in the order first seen; one no longer waiting has answered 200. Drawn by
+ * `showCheck`; the line under it (`boot-splash-status`) is `loadingText`.
+ */
+export function terminalLines(
+  state: EngineReady,
+  engine: EngineProgress | null,
+  models: EngineModel[] | null,
+  boot: EngineBoot | null,
+  apis: readonly string[] = [],
+  network: "online" | "offline" | null = null,
+): TerminalLine[] {
+  const serving = engineServing(state);
+  const done = stagesDone(state, engine, boot);
+  const lines: TerminalLine[] = [];
+  // Only while models are still to come (`network` null otherwise): they download from the internet.
+  if (network === "online") lines.push({ mark: "ok", name: "network", detail: "connected" });
+  if (network === "offline") lines.push({ mark: "fail", name: "network", detail: "no internet · waiting for a connection" });
+  if (serving) lines.push({ mark: "ok", name: "memory engine", detail: "running" });
+  else if (boot && boot.stage === "opening")
+    lines.push({ mark: "run", name: "memory engine", detail: `opening ${boot.step}/${boot.of}${boot.label ? ` · ${boot.label.toLowerCase()}` : ""}` });
+  else if (done.engine) lines.push({ mark: "run", name: "memory engine", detail: "preparing" });
+  else lines.push({ mark: "run", name: "memory engine", detail: engine?.stage === "replacing" ? "stopping another engine" : "checking" });
+
+  const list = counted(models);
+  if (list) lines.push(...list.map(moduleLine));
+  else for (const id of LISTED_MODELS) lines.push({ mark: "wait", name: MODULE_NAMES[id] ?? id, detail: serving ? "asking" : "waiting" });
+
+  if (!serving) {
+    lines.push({ mark: "wait", name: "memory APIs", detail: "waiting for the engine" });
+    return lines;
+  }
+  const answered = state.ready ? state.total : state.total - state.waiting.length;
+  lines.push(
+    state.ready
+      ? { mark: "ok", name: "memory APIs", detail: `${state.total}/${state.total} answered 200` }
+      : { mark: "run", name: "memory APIs", detail: `${answered}/${state.total} · testing ${apiName(state.waiting[0] ?? "")}` },
+  );
+  const waiting = new Set(state.ready ? [] : state.waiting);
+  for (const path of apis) {
+    lines.push(waiting.has(path) ? { mark: "run", name: `  ${apiName(path)}`, detail: "testing" } : { mark: "ok", name: `  ${apiName(path)}`, detail: "200" });
+  }
+  return lines;
+}
+
+const MARKS: Record<TerminalLine["mark"], string> = { ok: "[ ok ]", run: "[ .. ]", wait: "[    ]", fail: "[fail]" };
+
+/** Draws the terminal's lines (`terminalLines`) into `#boot-terminal-lines`; a page without it draws nothing. */
+function drawTerminal(lines: readonly TerminalLine[]) {
+  const box = byId("boot-terminal-lines");
+  if (!box) return;
+  const rows = lines.map((line) => {
+    const row = document.createElement("div");
+    row.className = `boot-term-row boot-term-${line.mark}`;
+    for (const [cls, text] of [
+      ["boot-term-mark", MARKS[line.mark]],
+      ["boot-term-name", line.name],
+      ["boot-term-detail", line.detail],
+    ] as const) {
+      const cell = document.createElement("span");
+      cell.className = cls;
+      cell.textContent = text;
+      row.appendChild(cell);
+    }
+    return row;
+  });
+  box.replaceChildren(...rows);
 }
 
 const byId = (id: string) => document.getElementById(id);
@@ -373,11 +514,25 @@ interface CheckView {
   percent: number;
   text: string;
   overdue: boolean;
+  /** The terminal's lines (`terminalLines`); left as they are when not given. */
+  lines?: readonly TerminalLine[];
+  /** A download failed part-way: "Restart installation" shows. */
+  stopped?: boolean;
 }
 
-/** Draw the check: the ring in place of the logo, the percent, the words. */
-function showCheck(view: CheckView, onOpen: () => void) {
+/** Shows or hides "Restart installation". */
+function showRestart(show: boolean, onRestart?: () => void) {
+  const button = byId("boot-splash-restart") as HTMLButtonElement | null;
+  if (!button) return;
+  button.hidden = !show;
+  if (onRestart) button.onclick = onRestart;
+}
+
+/** Draw the check: the ring in place of the logo, the percent, the terminal, the words. */
+function showCheck(view: CheckView, onOpen: () => void, onRestart?: () => void) {
   byId("boot-splash")?.classList.add("boot-checking");
+  if (view.lines) drawTerminal(view.lines);
+  showRestart(view.stopped === true, onRestart);
   const lit = Math.floor((view.percent / 100) * RING_LINES);
   ringLines().forEach((line, index) => line.classList.toggle("boot-ring-active", index < lit));
   const number = byId("boot-ring-percent");
@@ -396,6 +551,8 @@ function endCheck() {
   byId("boot-splash")?.classList.remove("boot-checking");
   const status = byId("boot-splash-status");
   if (status) status.textContent = "";
+  byId("boot-terminal-lines")?.replaceChildren();
+  showRestart(false);
   const open = byId("boot-splash-open") as HTMLButtonElement | null;
   if (open) open.hidden = true;
 }
@@ -464,6 +621,9 @@ async function askModelProgress(): Promise<EngineModel[] | null> {
   }
 }
 
+/** What the screen says while the engine serves but its model list could not be read yet. */
+export const MODELS_UNREAD_TEXT = "Asking the memory engine where its models stand";
+
 /** What the gate asks and how it waits; every part can be replaced by a test. */
 export interface GateDeps {
   askEngine?: () => Promise<EngineProgress | null>;
@@ -472,6 +632,36 @@ export interface GateDeps {
   now?: () => number;
   /** Milliseconds between points while the number eases up; 0 shows each real value at once. */
   easeMs?: number;
+  /** Whether this computer is on a network: the browser's own `navigator.onLine`. */
+  online?: () => boolean;
+  /** Restarts the engine's downloads (`replanModels`, `POST /v1/memory/models/replan`). */
+  restart?: () => Promise<unknown>;
+  /** Runs the engine's own setup again (`memory_engine_repair`, `memory_engine/mod.rs`): its first step downloads the search model. */
+  repair?: () => Promise<unknown>;
+}
+
+/** The models come from the internet: what the screen says while there is none. */
+export const OFFLINE_TEXT = "No internet connection. The models download from the internet: connect, and the installation goes on by itself.";
+
+/**
+ * A model that stopped part-way: its download failed, or the engine holds it back (no room on
+ * the disk, blocked). The screen offers to restart the installation, so a clean install on a
+ * nearly full disk, once room is made, is never stuck short of 100 % (the review, 2026-11-11).
+ */
+export function installStopped(models: EngineModel[] | null): boolean {
+  return (counted(models) ?? []).some((model) => ["failed", "low_disk", "blocked"].includes(model.download.state));
+}
+
+/**
+ * How long a serving engine may fail to say where its models stand before the screen offers to
+ * open anyway: that is the engine not answering, not an installation going on (the review,
+ * 2026-11-11: a status route that keeps failing held the screen at 99 % with no way out).
+ */
+export const MODELS_UNREAD_LIMIT_MS = timeouts.ready_overdue_secs * 1000;
+
+/** Restarts the engine's downloads; an engine that cannot be asked is left to retry by itself. */
+async function restartDownloads(): Promise<unknown> {
+  return (await import("../features/settings/model/localModelsApi")).replanModels();
 }
 
 /**
@@ -493,17 +683,34 @@ export function whenMemoryReady(
   return new Promise((done) => {
     let opened = false;
     let checking = false;
-    const startedAt = now();
     /** The highest real percent: the ring only ever moves forward. */
     let best = 0;
     /** The number on screen: eases up to `best`, never past it. */
     let shown = 0;
     /** When each step was first seen to be the current one (the engine's own steps each count). */
     const since = new Map<string, number>();
+    /** Every API path seen waiting, in the order first seen: the terminal shows each answer 200. */
+    const apis: string[] = [];
     const open = () => {
       opened = true;
       endCheck();
       done();
+    };
+    const online = deps.online ?? (() => (typeof navigator === "undefined" ? true : navigator.onLine));
+    const restart = deps.restart ?? restartDownloads;
+    const repair = deps.repair ?? (() => invoke("memory_engine_repair"));
+    /** Whether the last look found no network while the installation still needed it. */
+    let wasOffline = false;
+    /** When a serving engine was first seen failing to say where its models stand; null while it says. */
+    let unreadSince: number | null = null;
+    /** Whether the last look found the engine's own setup failed (`host.rs` Stage::Error). */
+    let setupFailed = false;
+    /** Starts the installation again where it stopped: the engine's setup, else its downloads. */
+    const again = () => (setupFailed ? repair() : restart());
+    /** The owner pressed "Restart installation": it starts again, the button goes until the next failure. */
+    const onRestart = () => {
+      showRestart(false);
+      void again().catch((reason) => console.error("[watchman] could not restart the installation", reason));
     };
     /** Raise the number to `to` one point at a time. */
     const easeTo = async (to: number, view: (percent: number) => CheckView) => {
@@ -528,10 +735,21 @@ export function whenMemoryReady(
         const serving = engineServing(state);
         const models = serving ? await askModels().catch(() => null) : null;
         if (opened) return;
-        if (allDone(state, models)) {
+        // A MODEL LIST THAT COULD NOT BE READ IS ASKED AGAIN, never taken as "nothing to wait
+        // for" (the owner, 2026-11-10: no API is called until every model is downloaded and
+        // set up). On the Mac's clean install one status request ran out while the new engine
+        // was busy loading its first model, the app opened with speech, voice and the language
+        // model still downloading, and the voice fell back to the computer's. An engine with
+        // no model list at all answers `[]` (`fetchModels`), which still waits for nothing.
+        const modelsUnread = serving && models === null;
+        unreadSince = modelsUnread ? (unreadSince ?? now()) : null;
+        for (const path of state.waiting) if (!apis.includes(path)) apis.push(path);
+        if (!modelsUnread && allDone(state, models)) {
           // Already up on the first look: no check to show, straight to the logo.
           if (checking) {
-            await easeTo(100, (percent) => ({ percent, text: "All good", overdue: false }));
+            // The closing look: every line ok, each API at 200.
+            const lines = terminalLines(state, null, models, null, apis);
+            await easeTo(100, (percent) => ({ percent, text: "All good", overdue: false, lines }));
             await finishCheck(sleep);
           }
           open();
@@ -545,13 +763,33 @@ export function whenMemoryReady(
         const step = currentStep(state, engine, models, boot);
         const key = step === "start" ? `start:${boot?.step ?? 0}` : step;
         if (!since.has(key)) since.set(key, now());
-        best = Math.max(best, percentReady(state, engine, models, boot));
-        // The limit the screen offers to open anyway at: the APIs' own (Rust), or, once they have all
-        // answered, the same wait on the models.
-        const overdue = state.overdue || (state.ready && now() - startedAt >= OVERDUE_MS);
-        const text = loadingText(state, engine, (now() - (since.get(key) ?? now())) / 1000, models, overdue, boot);
-        await easeTo(best, (percent) => ({ percent, text, overdue }));
-        showCheck({ percent: shown, text, overdue }, open);
+        // Unread models are not done: the ring stays short of 100 until they are read and in place.
+        const percent = percentReady(state, engine, models, boot);
+        best = Math.max(best, modelsUnread ? Math.min(99, percent) : percent);
+        // Only an engine that does not answer offers to open anyway: its APIs never answering
+        // (Rust's own limit), or its model list unread past `MODELS_UNREAD_LIMIT_MS`. Models
+        // that are downloading or setting up are waited out to 100 % (the owner, 2026-11-11).
+        const listStuck = unreadSince !== null && now() - unreadSince >= MODELS_UNREAD_LIMIT_MS;
+        const overdue = (state.overdue && !state.ready) || listStuck;
+        const text =
+          modelsUnread && state.ready
+            ? MODELS_UNREAD_TEXT
+            : loadingText(state, engine, (now() - (since.get(key) ?? now())) / 1000, models, overdue, boot);
+        // THE NETWORK (the owner, 2026-11-11): the models download from the internet, so while
+        // some are still to come and there is none, the screen says so and waits; when it comes
+        // back the downloads restart at once instead of on the engine's retry timer. A model that
+        // failed part-way offers "Restart installation". The engine's own setup (its first run
+        // downloads the search model) counts too: when it fails, the button runs it again.
+        setupFailed = engine?.stage === "error";
+        const installing = modelsWaiting(models) || setupFailed;
+        const isOffline = installing && !online();
+        if (wasOffline && !isOffline && installing) void again().catch(() => undefined);
+        wasOffline = isOffline;
+        const lines = terminalLines(state, engine, models, boot, apis, installing ? (isOffline ? "offline" : "online") : null);
+        const shownText = isOffline ? OFFLINE_TEXT : text;
+        const stopped = !isOffline && (setupFailed || installStopped(models));
+        await easeTo(best, (percent) => ({ percent, text: shownText, overdue, lines, stopped }));
+        showCheck({ percent: shown, text: shownText, overdue, lines, stopped }, open, onRestart);
         await sleep(LOOK_AGAIN_MS);
       }
     })();

@@ -64,7 +64,9 @@ export const DEFAULTS: SegmenterOptions = {
   minVoicedMs: 200,
   minCommandMs: 90,
   maxMs: 28_000,
-  preRollMs: 300,
+  // 500, was 300 (the owner, 2026-11-11: the first words were lost): a soft or unvoiced
+  // start before the first voiced frame is kept.
+  preRollMs: 500,
   minLevel: 0.008,
   aboveFloor: 3,
   floorWindowMs: 2_000,

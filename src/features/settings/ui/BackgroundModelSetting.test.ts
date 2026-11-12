@@ -6,7 +6,10 @@ import {
   resetHarnessModelOverlays,
   setHarnessModels,
 } from "../../sessions/model/models";
-import { setHarnessAvailability } from "../../../integrations/harness/core/availabilityState";
+import {
+  setHarnessAvailability,
+  type HarnessAvailability,
+} from "../../../integrations/harness/core/availabilityState";
 import { loadBackgroundModel } from "../model/backgroundModel";
 import { BackgroundModelSetting } from "./BackgroundModelSetting";
 
@@ -16,26 +19,28 @@ import { BackgroundModelSetting } from "./BackgroundModelSetting";
  * background job reads (`textHarness.ts` pickBackgroundText).
  */
 
+const INSTALLED: HarnessAvailability = {
+  claude: true,
+  codex: true,
+  incode: false,
+  cursor: false,
+  grok: false,
+  opencode: false,
+  pi: false,
+  omp: false,
+  fx: false,
+  hermes: false,
+  antigravity: false,
+  local: false,
+};
+
 let host: HTMLDivElement;
 let root: Root;
 
 beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   localStorage.clear();
-  setHarnessAvailability({
-    claude: true,
-    codex: true,
-    incode: false,
-    cursor: false,
-    grok: false,
-    opencode: false,
-    pi: false,
-    omp: false,
-    fx: false,
-    hermes: false,
-    antigravity: false,
-    local: false,
-  });
+  setHarnessAvailability(INSTALLED);
   setHarnessModels("codex", [
     { id: "codex-gpt-5", harness: "codex", name: "GPT-5", nativeId: "gpt-5" },
     { id: "codex-gpt-5-mini", harness: "codex", name: "GPT-5 mini", nativeId: "gpt-5-mini" },
@@ -66,11 +71,32 @@ async function choose(label: string, option: string) {
   await act(async () => item!.click());
 }
 
-it("starts on Automatic with no model to pick", () => {
+// Spec change, owner 2026-11-10: titles only. The local Mini LLM is the default of the
+// session TITLE job alone (memory-engine.json `watchman.title_model_default`); the first
+// option stays "Automatic" (each other job on its agent's own quick model, as before) and
+// the text says what titles run on.
+const AUTOMATIC = "Automatic";
+
+it("starts on Automatic with no model to pick, and says what titles run on", () => {
   expect(trigger("Agent for background jobs")!.getAttribute("aria-label")).toBe(
-    "Agent for background jobs: Automatic",
+    `Agent for background jobs: ${AUTOMATIC}`,
   );
   expect(trigger("Model for background jobs")).toBeUndefined();
+  // Mini is not downloaded in this test, and the page says what titles use until it is.
+  const text = document.body.textContent ?? "";
+  expect(text).toContain("Titles: Incord Mini, on this machine (not ready yet, so titles use their agent's cheapest model until it is)");
+  expect(text).toContain("The other jobs: Automatic, each on its agent's own quick model.");
+});
+
+it("says titles fall back to the session's agent only when the model can run now", async () => {
+  // `setHarnessAvailability` does not tell a page already drawn, so draw it again.
+  setHarnessAvailability({ ...INSTALLED, local: true });
+  await act(async () => root.render(createElement("div")));
+  await act(async () => root.render(createElement(BackgroundModelSetting)));
+  const text = document.body.textContent ?? "";
+  expect(text).toContain("Titles: Incord Mini, on this machine, and a title it cannot write is written by the session's agent on its cheapest model");
+  expect(text).not.toContain("not ready yet");
+  expect(text).toContain("The other jobs: Automatic");
 });
 
 it("saves an agent on its quick model, then the model the owner picks, then Automatic", async () => {
@@ -83,7 +109,7 @@ it("saves an agent on its quick model, then the model the owner picks, then Auto
   await choose("Model for background jobs", "GPT-5");
   expect(loadBackgroundModel()).toEqual({ harness: "codex", model: "codex-gpt-5" });
 
-  await choose("Agent for background jobs", "Automatic");
+  await choose("Agent for background jobs", AUTOMATIC);
   expect(loadBackgroundModel()).toBeNull();
   expect(trigger("Model for background jobs")).toBeUndefined();
 });

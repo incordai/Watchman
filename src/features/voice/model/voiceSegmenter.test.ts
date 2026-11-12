@@ -79,9 +79,11 @@ describe("cutting the microphone into phrases", () => {
     expect(out).toHaveLength(1);
     expect(out[0].short).toBe(false);
     const seconds = out[0].samples.length / RATE;
-    // 1.2 s of voice, plus up to 0.3 s before it and the 0.7 s pause that ended it.
+    // 1.2 s of voice, plus up to 0.5 s before it and the 0.7 s pause that ended it.
+    // SPEC CHANGED (the owner, 2026-11-11: the first words were lost): up to 0.3 s before
+    // it was kept, and this said under 2.4 s.
     expect(seconds).toBeGreaterThan(1.8);
-    expect(seconds).toBeLessThan(2.4);
+    expect(seconds).toBeLessThan(2.6);
   });
 
   it("cuts two phrases apart, and hands in the one still going on flush", () => {

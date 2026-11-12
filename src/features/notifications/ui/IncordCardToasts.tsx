@@ -105,7 +105,9 @@ export function IncordCardToasts() {
     const stream = supported ? new EventSource(`${MEMORY_ENGINE_ORIGIN}${ENGINE_API.owner.stream}`) : null;
     stream?.addEventListener("pending", cardsChanged);
     stream?.addEventListener("decided", cardsChanged);
-    // The engine's notification bus carries the proxy's replies; live arrivals only.
+    // The engine's notification bus carries the proxy's replies, and what a project's documents
+    // still need when an agent starts in it (`project_docs`, engine `cli/docs_gate.rs`; the owner,
+    // 2026-11-11: it was told to the agent only); live arrivals only.
     const bus = supported ? new EventSource(`${MEMORY_ENGINE_ORIGIN}${ENGINE_API.owner.notifications}`) : null;
     bus?.addEventListener("notification", (event) => {
       let note: Record<string, unknown>;
@@ -114,14 +116,16 @@ export function IncordCardToasts() {
       } catch {
         return;
       }
-      if (note.kind !== "proxy_reply") return;
+      const docs = note.kind === "project_docs";
+      if (note.kind !== "proxy_reply" && !docs) return;
       const reply: ProxyReply = {
-        id: `proxy-reply:${String(note.id)}:${String(note.count ?? 1)}`,
-        title: typeof note.title === "string" ? note.title : "Your proxy answered",
+        id: `${docs ? "project-docs" : "proxy-reply"}:${String(note.id)}:${String(note.count ?? 1)}`,
+        title: typeof note.title === "string" ? note.title : docs ? "Project documents to write first" : "Your proxy answered",
         body: typeof note.body === "string" ? note.body : "",
       };
       setReplies((current) => [...current.filter((r) => r.id !== reply.id), reply].slice(-REPLIES_SHOWN));
       void announceIncord(reply.id, { title: "Watchman", subtitle: reply.title, body: reply.body }, null);
+      if (docs) return;
       // Its own title only; one without is "a proxy notification".
       void readNotificationAloud("proxy", typeof note.title === "string" ? note.title : "", reply.id).catch(
         () => undefined,

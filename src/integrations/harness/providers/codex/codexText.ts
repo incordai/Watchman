@@ -1,4 +1,5 @@
 import { modelsFor } from "../../../../features/sessions/model/models";
+import { textDefault } from "../../../../features/providers/model/subagentPrefs";
 import {
   killChild,
   resolveCodexBinary,
@@ -24,8 +25,6 @@ const TEXT_CHILD_ID = "watchman-codex-text";
 const INIT_TIMEOUT_MS = 60_000;
 const REQUEST_TIMEOUT_MS = 45_000;
 const TEXT_RUNTIME_MODE = "supervised" as const;
-const TEXT_MODEL = "gpt-5.6-luna";
-const TEXT_EFFORT = "low";
 
 type LiveText = {
   rpc: JsonRpcClient;
@@ -48,17 +47,27 @@ type LiveText = {
 let live: LiveText | null = null;
 let turns: Promise<void> = Promise.resolve();
 
-function pickTextModel(requested?: string): string {
+/**
+ * The model a Codex text run (a title, a commit message, a side question) uses: the one asked
+ * for, else the text tier's model for Codex (`watchman.subagent_defaults.text.codex` in
+ * memory-engine.json, read through `textDefault`: the newest Luna of Codex's list), else the
+ * first model of Codex's own list. The research tier (`readOnlyDefault`) is a different
+ * entry and stays at high effort. Called by `ensureLive` and `startLive` below.
+ */
+export function pickTextModel(requested?: string): string {
   const selected = requested?.trim();
   if (selected) return selected;
-  const models = modelsFor("codex");
-  const luna = models.find((model) =>
-    /5\.6-luna/i.test(`${model.nativeId ?? ""} ${model.name} ${model.id}`),
-  );
-  return luna?.nativeId ?? TEXT_MODEL;
+  const tier = textDefault("codex").model;
+  return tier || (modelsFor("codex")[0]?.nativeId ?? "");
 }
 
-function pickTextEffort(
+/**
+ * The reasoning effort a Codex text run uses: the one asked for when the model offers it,
+ * else the text tier's effort for Codex (`textDefault`: low, the owner, 2026-11-10: short jobs
+ * use low) when it offers that, else the model's own default, else its first level. Called by
+ * `ensureLive` and `startLive` below.
+ */
+export function pickTextEffort(
   modelId: string,
   modelSettings?: Record<string, string>,
 ): string {
@@ -72,10 +81,10 @@ function pickTextEffort(
   if (requested && (options.length === 0 || options.includes(requested))) {
     return requested;
   }
-  if (options.includes("low")) return "low";
-  if (options.includes("none")) return "none";
+  const tier = textDefault("codex").effort;
+  if (tier && (options.length === 0 || options.includes(tier))) return tier;
   if (setting?.value && options.includes(setting.value)) return setting.value;
-  return TEXT_EFFORT;
+  return options[0] ?? tier;
 }
 
 function pickTextServiceTier(

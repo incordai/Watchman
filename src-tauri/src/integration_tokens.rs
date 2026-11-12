@@ -277,7 +277,7 @@ mod tests {
     /// store and rewritten without it, then read back from the store and
     /// removed. Opt-in (`cargo test --lib integration_tokens -- --ignored`).
     #[test]
-    #[ignore]
+    #[ignore = "writes a probe token to the real OS credential store"]
     fn a_legacy_settings_file_moves_its_token_to_the_store() {
         let (name, dir) = scratch();
         let path = dir.join("settings.json");
@@ -308,7 +308,7 @@ mod tests {
     /// Against the real OS store: Linear's old token file is moved into the
     /// store and deleted. Opt-in (`-- --ignored`).
     #[test]
-    #[ignore]
+    #[ignore = "writes a probe token to the real OS credential store"]
     fn a_legacy_token_file_moves_to_the_store_and_is_deleted() {
         let (name, dir) = scratch();
         let path = dir.join("token");

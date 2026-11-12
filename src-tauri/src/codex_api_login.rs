@@ -272,7 +272,7 @@ mod tests {
     /// placeholder key, and Codex then reports an API-key account for it.
     /// Opt-in (`-- --ignored`); set TMP/TMPDIR to choose where the profile goes.
     #[test]
-    #[ignore]
+    #[ignore = "live: needs the Codex CLI installed; signs a throwaway profile in"]
     fn a_placeholder_key_signs_a_throwaway_profile_in() {
         let codex = crate::harness::resolve_codex().expect("codex installed");
         let home =

@@ -22,6 +22,7 @@ import {
   stopClaudeTextPrompt,
   warmupClaudeText,
 } from "./claudeText";
+import { claudeModelWelcome } from "./claudeWelcome";
 import { registerHarness, type HarnessAdapter } from "../../core/registry";
 
 export const claudeAdapter: HarnessAdapter = {
@@ -45,6 +46,7 @@ export const claudeAdapter: HarnessAdapter = {
   warmupText: warmupClaudeText,
   runTextPrompt: runClaudeTextPrompt,
   stopTextPrompt: stopClaudeTextPrompt,
+  modelWelcome: claudeModelWelcome,
 };
 
 let registered = false;

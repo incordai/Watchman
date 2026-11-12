@@ -192,9 +192,12 @@ describe("composerRunner", () => {
 
     expect(hitsChevron(80 - half - 2, 0, 1, hurdle, false)).toBe(false);
     expect(hitsChevron(80 - half, 0, 1, hurdle, false)).toBe(true);
-    expect(hitsChevron(120, 0, 1, hurdle, false)).toBe(false);
+    // SPEC CHANGED 2026-11-11 (the owner: Extra large is the default pet size): "past the
+    // hurdle" and "before it" are now measured from the pet's own half width, not fixed at
+    // x 120 and 50, which a bigger pet still overlaps.
+    expect(hitsChevron(104 + half + 2, 0, 1, hurdle, false)).toBe(false);
     expect(hitsChevron(104 + half, 0, -1, hurdle, false)).toBe(true);
-    expect(hitsChevron(50, 0, -1, hurdle, false)).toBe(false);
+    expect(hitsChevron(80 - half - 2, 0, -1, hurdle, false)).toBe(false);
     expect(hitsChevron(80 - half, 8, 1, hurdle, false)).toBe(false);
     expect(hitsChevron(80 - half, 0, 1, hurdle, true)).toBe(false);
     expect(hitsChevron(80 - half, 0, 1, null, false)).toBe(false);

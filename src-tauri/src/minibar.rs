@@ -313,7 +313,9 @@ pub(crate) fn window_is_back(app: &AppHandle, label: &str) {
     }
 }
 
-/// Whether windows are hidden for the bar now.
+/// Whether windows are hidden for the bar now. Called by `lib.rs` for the Dock's click
+/// while the bar is up, which only macOS has, so only macOS builds it.
+#[cfg(target_os = "macos")]
 pub(crate) fn has_hidden() -> bool {
     HIDDEN.lock().map(|hidden| !hidden.is_empty()).unwrap_or(false)
 }

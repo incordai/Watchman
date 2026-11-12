@@ -2,18 +2,42 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const synthesize = vi.fn<(text: string, voice: string, signal?: AbortSignal) => Promise<ArrayBuffer>>();
-vi.mock("./engineSpeech", () => ({
-  synthesize: (text: string, voice: string, signal?: AbortSignal) => synthesize(text, voice, signal),
-}));
+/**
+ * The engine's streamed pieces per line. Spec change (2026-11-10): speech streams first; by default
+ * this engine has no streaming route (404), so the tests below the stream's own exercise the
+ * whole-sentence path it falls back to.
+ */
+const streamed = vi.fn<(text: string) => Float32Array[] | null>(() => null);
+vi.mock("./engineSpeech", () => {
+  class EngineSpeakError extends Error {
+    constructor(
+      message: string,
+      readonly status: number,
+    ) {
+      super(message);
+    }
+  }
+  return {
+    ENGINE_SAMPLE_RATE: 24_000,
+    EngineSpeakError,
+    synthesize: (text: string, voice: string, signal?: AbortSignal) => synthesize(text, voice, signal),
+    async *synthesizeStream(text: string) {
+      const pieces = streamed(text);
+      if (!pieces) throw new EngineSpeakError("no streaming route", 404);
+      for (const piece of pieces) yield piece;
+    },
+  };
+});
 
-import { isSpeaking, speak, speechChunks, stopSpeaking, subscribeSpeaking } from "./speech";
+import { isSpeaking, placeAfter, speak, speechChunks, stopSpeaking, subscribeSpeaking } from "./speech";
+import { pcm16Samples } from "./pcm16";
 
 /**
  * A WebAudio stand-in: records what was played; a sound ends when the test
  * says so. speech.ts keeps one audio output for the whole run, so every test
  * shares one record, emptied as each test starts.
  */
-const played: { bytes: number; end: () => void }[] = [];
+const played: { bytes: number; end: () => void; at?: number; duration?: number; stopped?: boolean; source?: unknown }[] = [];
 function installAudio() {
   played.length = 0;
   class FakeContext {
@@ -22,16 +46,24 @@ function installAudio() {
     createAnalyser() {
       return { fftSize: 512, connect: () => {}, getByteTimeDomainData: () => {} };
     }
+    currentTime = 0;
     async decodeAudioData(wav: ArrayBuffer) {
       return { bytes: wav.byteLength };
     }
+    createBuffer(_channels: number, length: number, rate: number) {
+      return { bytes: length * 2, duration: length / rate, copyToChannel: () => {} };
+    }
     createBufferSource() {
       const source = {
-        buffer: null as { bytes: number } | null,
+        buffer: null as { bytes: number; duration?: number } | null,
         onended: null as (() => void) | null,
         connect: () => {},
-        start: () => played.push({ bytes: source.buffer!.bytes, end: () => source.onended?.() }),
-        stop: () => source.onended?.(),
+        start: (at?: number) => played.push({ bytes: source.buffer!.bytes, at, duration: source.buffer!.duration, end: () => source.onended?.(), stopped: false, source }),
+        stop: () => {
+          const entry = played.find((p) => p.source === source);
+          if (entry) entry.stopped = true;
+          source.onended?.();
+        },
       };
       return source;
     }
@@ -66,6 +98,56 @@ function installSynth() {
 afterEach(() => {
   stopSpeaking();
   vi.unstubAllGlobals();
+});
+
+/**
+ * The owner, 2026-11-10: "voice should be streaming, not stopping and processing every line". The
+ * engine's pieces are placed on one timeline back to back, across lines, from the first piece.
+ */
+describe("streamed speech", () => {
+  it("places every piece of every line right where the last one ends", async () => {
+    installAudio();
+    const piece = (seconds: number) => new Float32Array(Math.round(seconds * 24_000));
+    streamed.mockImplementation((text) => (text.startsWith("One") ? [piece(0.5), piece(0.25)] : [piece(1)]));
+    const told: string[] = [];
+    const said = speak("One line here. Two line there.", { source: "engine", onPart: (part) => told.push(part) });
+    await settle();
+    await settle();
+    expect(played.map((p) => p.at)).toEqual([0.05, 0.55, 0.8]);
+    expect(played.map((p) => p.duration)).toEqual([0.5, 0.25, 1]);
+    expect(told).toEqual(["One line here.", "Two line there."]);
+    stopSpeaking();
+    await said;
+    streamed.mockReset();
+    streamed.mockImplementation(() => null);
+  });
+
+  it("stops every piece already placed", async () => {
+    installAudio();
+    streamed.mockImplementation(() => [new Float32Array(24_000), new Float32Array(24_000)]);
+    const said = speak("Stop me now.", { source: "engine" });
+    await settle();
+    await settle();
+    expect(played.length).toBe(2);
+    stopSpeaking();
+    await said;
+    expect(played.every((p) => p.stopped)).toBe(true);
+    streamed.mockImplementation(() => null);
+  });
+
+  it("starts a piece a moment from now when the timeline ran dry, never in the past", () => {
+    expect(placeAfter(0, 3, 1)).toEqual({ start: 3.05, end: 4.05 });
+    expect(placeAfter(5, 3, 1)).toEqual({ start: 5, end: 6 });
+  });
+
+  it("turns 16-bit PCM into samples, carrying a byte split across network chunks", () => {
+    const first = pcm16Samples(new Uint8Array([0x00, 0x40, 0x00]), null);
+    expect(Array.from(first.samples)).toEqual([0.5]);
+    expect(first.rest && Array.from(first.rest)).toEqual([0x00]);
+    const second = pcm16Samples(new Uint8Array([0xc0]), first.rest);
+    expect(Array.from(second.samples)).toEqual([-0.5]);
+    expect(second.rest).toBeNull();
+  });
 });
 
 describe("speechChunks", () => {

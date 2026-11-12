@@ -2,7 +2,7 @@ import { readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { momentOfFinishedTool, noteAgentEvent, phaseOfTool, subscribeWorkMoments, type WorkMoment } from "./agentActivity";
 import { CLIP_SOUNDS } from "./clipSounds";
-import { FALLBACK_LOOPS, IDLE_STAGES, MOMENT_CLIPS } from "./gestures";
+import { FALLBACK_LOOPS, GESTURE_CLIPS, IDLE_STAGES, LISTEN_CLIP, MOMENT_CLIPS, SCENE_CLIPS } from "./gestures";
 import { createWorkGestures, WORK_CLIPS, WORK_GESTURE_GAP_MS, WORK_LOOPS } from "./workGestures";
 
 /** The clips Watchman ships, from the folder itself, so a new one can't be left out unnoticed. */
@@ -15,25 +15,40 @@ describe("every clip Watchman ships", () => {
   const byMoment = new Set(Object.values(MOMENT_CLIPS).flat());
   const byIdle = new Set([...IDLE_STAGES.flatMap((stage) => stage.clips), ...FALLBACK_LOOPS]);
 
-  it("is the 24 the owner counted", () => {
-    expect(shipped).toHaveLength(24);
+  // SPEC CHANGED 2026-11-11 by the owner: his pack added 11 clips (all but its wave: "use all of
+  // them"), 24 → 35. Its work loops and the listening loop are silent loops chosen by what the agent
+  // is doing, so only a clip that plays as a gesture (GESTURE_CLIPS) needs a sound.
+  it("is the 35 the owner counted", () => {
+    expect(shipped).toHaveLength(35);
   });
 
-  it.each(shipped)("%s has a moment to play in, and a sound", (clip) => {
-    expect(followsWork.has(clip) || byMoment.has(clip) || byIdle.has(clip)).toBe(true);
-    expect(CLIP_SOUNDS[clip]).toBeDefined();
+  it.each(shipped)("%s has a moment to play in, and a sound when it plays as a gesture", (clip) => {
+    expect(followsWork.has(clip) || byMoment.has(clip) || byIdle.has(clip) || clip === LISTEN_CLIP).toBe(true);
+    if (GESTURE_CLIPS.has(clip)) expect(CLIP_SOUNDS[clip]).toBeDefined();
   });
 
   it("leaves only those with no part in an agent's work out of following it", () => {
-    // Coming and going, laughing at a joke and standing about: moments of their own.
+    // Coming and going, laughing at a joke, standing about, listening and dozing: moments of their own.
     expect(shipped.filter((clip) => !followsWork.has(clip)).sort()).toEqual([
       "bored",
+      "desk_sleepy",
+      "idle_breathe",
       "idle_relaxed",
       "laugh_big",
       "laugh_small",
+      // The standing thinking clips: no longer the loop of a kind of work (the pack's are), still
+      // the thinking loop when no kind of work has its own (vrmClips.ts `rotationPool`).
+      "thinking",
+      "thinking_left_hand",
+      "waiting",
       "walk_in_from_left",
       "walk_in_from_right",
     ]);
+  });
+
+  it("gives every pack clip that sits or holds something its props, and a loop for each kind of work", () => {
+    for (const clip of SCENE_CLIPS) expect(shipped).toContain(clip);
+    for (const clip of Object.values(WORK_LOOPS)) expect(SCENE_CLIPS.has(clip!)).toBe(true);
   });
 
   it("names only clips that exist", () => {
@@ -110,7 +125,9 @@ describe("how often it gestures", () => {
     const pick = createWorkGestures();
     expect(pick("long_work_done", 0)).toBe("cheer_jump");
     expect(pick("long_work_done", 1)).toBe("victory");
-    expect(pick("long_work_done", 2)).toBe("cheer_jump");
+    // SPEC CHANGED 2026-11-11 (the owner's pack): the stretch and yawn joined the end of a long turn.
+    expect(pick("long_work_done", 2)).toBe("stretch_yawn");
+    expect(pick("long_work_done", 3)).toBe("cheer_jump");
   });
 
   it("holds ordinary work to one gesture a while, so a run of edits isn't a fit", () => {
@@ -131,9 +148,13 @@ describe("how often it gestures", () => {
 });
 
 describe("the loop while a tool runs", () => {
+  // SPEC CHANGED 2026-11-11 by the owner ("most have a laptop and mobile: set them like agent is
+  // working, agent is testing"): the pack's desk, laptop and phone loops replace the standing ones.
   it("fits the kind of work", () => {
-    expect(WORK_LOOPS.reading).toBe("thinking");
-    expect(WORK_LOOPS.editing).toBe("thinking_left_hand");
-    expect(WORK_LOOPS.testing).toBe("waiting");
+    expect(WORK_LOOPS.reading).toBe("desk_thinking");
+    expect(WORK_LOOPS.editing).toBe("desk_typing");
+    expect(WORK_LOOPS.testing).toBe("floor_laptop");
+    expect(WORK_LOOPS.web).toBe("phone_scroll");
+    expect(WORK_LOOPS.queued).toBe("floor_hug_knees");
   });
 });

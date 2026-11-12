@@ -1,0 +1,208 @@
+// @vitest-environment happy-dom
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+/*
+ * HANDS-FREE SENDS ONLY WHEN THE OWNER IS DONE, AND NEVER THE VOICE'S OWN WORDS (the owner,
+ * 2026-11-11): "send after a pause" is a switch, off by default; nothing is sent while the
+ * owner talks, while a phrase is still being written, or while the voice speaks; what the
+ * owner says over the voice is written and goes once the voice is done; the voice heard back
+ * is dropped. The real chat box's voice button, with the microphone and the voice faked:
+ * what is said arrives as the dictation's events, the voice's speaking is switched by hand.
+ */
+
+vi.mock("../model/voiceEngine", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../model/voiceEngine")>();
+  return {
+    ...real,
+    fetchVoiceStatus: async () => real.parseVoiceStatus({ available: true, loaded: true, served_by: "local" }),
+  };
+});
+vi.mock("../../../platform/tauri/serving", () => ({
+  unlessServing: (start: () => (() => void) | void) => start() ?? (() => undefined),
+}));
+type Events = {
+  onText: (text: string) => void;
+  onState: (state: "idle" | "listening" | "transcribing") => void;
+  onSpeaking?: (now: boolean) => void;
+};
+const mic = vi.hoisted(() => ({ events: null as null | Events }));
+vi.mock("../model/dictation", () => ({
+  Dictation: class {
+    constructor(events: Events) {
+      mic.events = events;
+    }
+    start() {}
+    stop() {}
+    abort() {}
+    setCommandsOnly() {}
+  },
+  spokenSend: (text: string) => (text === "send" ? { text: "", send: true } : { text, send: false }),
+}));
+const voice = vi.hoisted(() => ({
+  listeners: [] as ((speaking: boolean) => void)[],
+  said: "",
+  now: "",
+}));
+vi.mock("../model/speech", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../model/speech")>()),
+  speak: async () => undefined,
+  subscribeSpeaking: (listener: (speaking: boolean) => void) => {
+    voice.listeners.push(listener);
+    return () => {
+      voice.listeners = voice.listeners.filter((l) => l !== listener);
+    };
+  },
+  saidRecently: () => voice.said,
+  wordsBeingSaid: () => voice.now,
+  outputDelayMs: () => 0,
+}));
+vi.mock("../../../integrations/harness/core/registry", () => ({ runHarnessTextPrompt: async () => "" }));
+vi.mock("../../../integrations/harness/core/textHarness", () => ({ pickTextHarness: (h: string) => h }));
+vi.mock("@tauri-apps/api/event", () => ({ listen: () => Promise.resolve(() => undefined), emit: () => Promise.resolve() }));
+
+const { VoiceButton } = await import("./VoiceButton");
+const { resetVoiceStatusForTests } = await import("./useVoiceStatus");
+const { setVoiceModeOpen } = await import("../model/notificationSpeech");
+const { saveAutoSend, saveAutoSendMs } = await import("../model/voicePreferences");
+
+let container: HTMLDivElement;
+let root: Root;
+const box = vi.fn();
+const send = vi.fn();
+
+const wait = (ms: number) => act(async () => await new Promise((resolve) => setTimeout(resolve, ms)));
+const say = async (text: string) => {
+  await act(async () => mic.events!.onText(text));
+  await wait(0);
+};
+/** The voice starts or stops a line. */
+const voiceSpeaks = async (now: boolean) => {
+  await act(async () => {
+    for (const listener of voice.listeners) listener(now);
+  });
+  await wait(0);
+};
+const written = () => box.mock.calls.map((call) => call[0]);
+
+beforeEach(async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  resetVoiceStatusForTests();
+  localStorage.clear();
+  setVoiceModeOpen(false);
+  box.mockClear();
+  send.mockClear();
+  voice.said = "";
+  voice.now = "";
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () => root.render(createElement(VoiceButton, { onText: box, onSend: send, sessionId: "s1" })));
+  await wait(0);
+  const waves = container.querySelector<HTMLButtonElement>('button[aria-label^="Hands-free voice"]')!;
+  await act(async () => waves.click());
+  await wait(0);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+  setVoiceModeOpen(false);
+  resetVoiceStatusForTests();
+  localStorage.clear();
+  vi.unstubAllGlobals();
+});
+
+describe("send after a pause", () => {
+  it("is off by default: a pause never sends, a spoken send does", async () => {
+    await say("fix the parser");
+    await wait(2300);
+    expect(send).not.toHaveBeenCalled();
+    await say("send");
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends after the chosen pause when switched on", async () => {
+    saveAutoSend(true);
+    saveAutoSendMs("1000");
+    await say("fix the parser");
+    await wait(600);
+    expect(send).not.toHaveBeenCalled();
+    await wait(600);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("never sends while a phrase is still being written: the pause starts once it is", async () => {
+    saveAutoSend(true);
+    saveAutoSendMs("1000");
+    await act(async () => mic.events!.onState("transcribing"));
+    await say("fix the parser");
+    await wait(1300);
+    expect(send).not.toHaveBeenCalled();
+    await say("and run the tests");
+    await act(async () => mic.events!.onState("listening"));
+    await wait(1200);
+    expect(written()).toEqual(["fix the parser", "and run the tests"]);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the owner talking while the voice speaks", () => {
+  it("writes the owner's words, sends nothing meanwhile, and sends once the voice is done", async () => {
+    saveAutoSend(true);
+    saveAutoSendMs("1000");
+    await voiceSpeaks(true);
+    voice.now = "Here is what I changed in the build.";
+    voice.said = voice.now;
+    await say("also check the docs");
+    expect(written()).toEqual(["also check the docs"]);
+    await wait(1300);
+    expect(send).not.toHaveBeenCalled();
+    // A gap between two lines: the voice is not done yet.
+    await voiceSpeaks(false);
+    await wait(300);
+    await voiceSpeaks(true);
+    await wait(1300);
+    expect(send).not.toHaveBeenCalled();
+    await voiceSpeaks(false);
+    // The tail (1 s), then the pause (1 s).
+    await wait(1500);
+    expect(send).not.toHaveBeenCalled();
+    await wait(800);
+    expect(send).toHaveBeenCalledTimes(1);
+    // It waits through two lines, the tail and the pause on real timers: about 5 s.
+  }, 15_000);
+
+  it("holds a spoken send until the voice is done, with the pause off", async () => {
+    await voiceSpeaks(true);
+    await say("check the docs");
+    await say("send");
+    expect(send).not.toHaveBeenCalled();
+    await voiceSpeaks(false);
+    await wait(1200);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops the voice heard back, and keeps what the owner says", async () => {
+    await voiceSpeaks(true);
+    voice.said = "I fixed the parser and ran all the tests, they pass.";
+    voice.now = voice.said;
+    await say("fixed the parser and ran all the tests");
+    await say("ran");
+    await say("great now update the changelog");
+    expect(written()).toEqual(["great now update the changelog"]);
+  });
+
+  it("drops the voice heard back just after it is done, but not later", async () => {
+    voice.said = "The build is green on the Mac.";
+    await voiceSpeaks(true);
+    await voiceSpeaks(false);
+    await wait(1100);
+    await say("the build is green on the Mac");
+    expect(written()).toEqual([]);
+    await wait(3100);
+    await say("the build is green on the Mac");
+    expect(written()).toEqual(["the build is green on the Mac"]);
+  });
+});

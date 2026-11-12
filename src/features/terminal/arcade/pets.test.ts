@@ -77,19 +77,19 @@ describe("pets", () => {
     expect(heard).toHaveBeenCalledTimes(3);
   });
 
-  // Normal is the size Large used to be (56 px for a 43 px frame), and the two
-  // larger sizes go beyond it (the owner, 2026-10-26).
-  it("draws the pet at the owner's size: Normal unless they chose another", () => {
-    expect(loadPetSize().id).toBe("normal");
-    expect(petPx(43)).toBe(56);
-    savePetSize("large");
-    expect(petPx(43)).toBe(71);
-    savePetSize("extra-large");
-    expect(petPx(43)).toBe(86);
-    savePetSize("giant");
+  // SPEC CHANGED 2026-11-11 by the owner ("extra large 20 % bigger, and so on down to the
+  // small; by default extra large"): every size is 20 % bigger and Extra large is the default.
+  it("draws the pet at the owner's size: Extra large unless they chose another", () => {
     expect(loadPetSize().id).toBe("extra-large");
+    expect(petPx(43)).toBe(103);
+    savePetSize("normal");
+    expect(petPx(43)).toBe(67);
+    savePetSize("large");
+    expect(petPx(43)).toBe(85);
+    savePetSize("giant");
+    expect(loadPetSize().id).toBe("large");
     kept.clear();
-    expect(loadPetSize().id).toBe("normal");
+    expect(loadPetSize().id).toBe("extra-large");
   });
 
   it("draws each pet from its own sheet, which ships with the app", () => {

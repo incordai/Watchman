@@ -20,6 +20,16 @@ finger_shot, idle_relaxed, laugh_big, laugh_small, nod_yes, posing, shake_no, sh
 thinking_left_hand, victory, waiting, walk_in_from_left, walk_in_from_right,
 wave_hello, wave_hello_left_hand.
 
+The 11 clips of Ravi's pack (2026-11-11), also © Ravi, made for Watchman:
+
+desk_sleepy, desk_thinking, desk_typing, floor_crosslegged, floor_hug_knees,
+floor_laptop, floor_lying_kick, floor_side_sit, idle_breathe, phone_scroll, stretch_yawn.
+
+## Props
+
+The props in `props/` the pack's clips sit at or hold (`desk_chair_laptop.glb`,
+`cushion.glb`, `laptop.glb`, the laptop lid carrying Watchman's own logo), © Ravi, made for Watchman.
+
 ## Sounds
 
 The recorded sounds in `sounds/`, played with the laugh clips (the

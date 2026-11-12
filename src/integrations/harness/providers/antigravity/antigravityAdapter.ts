@@ -10,6 +10,7 @@ import {
 import {
   bindAgyCliSession,
   cancelAgyCliTurn,
+  compactAgyCliContext,
   forgetAgyCliSession,
   sendAgyCliTurn,
   stopAgyCliSession,
@@ -18,7 +19,7 @@ import { refreshAntigravityCatalog } from "./antigravityCatalog";
 import { runAntigravityTextPrompt, stopAntigravityTextPrompt } from "./antigravityText";
 import { resolveAgyCliBinary, resolveAntigravityBinary } from "../../core/child";
 import { registerHarness, type HarnessAdapter } from "../../core/registry";
-import type { SendTurnInput } from "../../core/types";
+import type { CompactContextInput, SendTurnInput } from "../../core/types";
 
 type Backend = "acp" | "cli";
 
@@ -64,6 +65,22 @@ async function forgetSession(sessionId: string): Promise<void> {
   await Promise.all([forgetAntigravitySession(sessionId), forgetAgyCliSession(sessionId)]);
 }
 
+/**
+ * Compaction runs through the `agy` CLI (`/compact`, measured on 1.5.4). A session on the ACP
+ * server has no compact command Watchman has proven, so it says so instead of pretending.
+ */
+async function compactContext(input: CompactContextInput): Promise<void> {
+  let backend = backendByThread.get(input.sessionId);
+  if (!backend) {
+    backend = await chooseBackend();
+    backendByThread.set(input.sessionId, backend);
+  }
+  if (backend === "acp") {
+    throw new Error("This Antigravity session runs on its ACP server, where Watchman cannot compact it yet.");
+  }
+  return compactAgyCliContext(input);
+}
+
 function bindSession(threadId: string, providerSessionId: string, cwd: string): void {
   bindAntigravitySession(threadId, providerSessionId, cwd);
   bindAgyCliSession(threadId, providerSessionId);
@@ -81,6 +98,7 @@ export const antigravityAdapter: HarnessAdapter = {
   stopSession,
   forgetSession,
   bindSession,
+  compactContext,
   refreshCatalog: refreshAntigravityCatalog,
   // Through the `agy` CLI, which exists on Windows too (the ACP server does not).
   runTextPrompt: runAntigravityTextPrompt,

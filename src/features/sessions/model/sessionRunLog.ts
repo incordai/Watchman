@@ -95,10 +95,10 @@ export async function beginRun(session: Pick<Session, "id">, cwd: string): Promi
 }
 
 /** Send a finished turn to the record. */
-export async function closeRun(session: Pick<Session, "id" | "blocks">, now: number = Date.now()): Promise<void> {
+export async function closeRun(session: Pick<Session, "id" | "blocks" | "harness">, now: number = Date.now()): Promise<void> {
   try {
     await engineJson(ENGINE_API.memory.runClose, {
-      json: { conv_id: conversationOf(session), events: runEventsOf(session.blocks, now) },
+      json: { conv_id: conversationOf(session), harness: session.harness, events: runEventsOf(session.blocks, now) },
       timeoutMs: CLOSE_TIMEOUT_MS,
     });
   } catch (error) {

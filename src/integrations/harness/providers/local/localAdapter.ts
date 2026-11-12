@@ -1,12 +1,15 @@
+import { generateLocalSessionTitle } from "./localJobs";
 import { runLocalTextPrompt } from "./localText";
 import { registerHarness, type HarnessAdapter } from "../../core/registry";
 
 /*
- * Incord Mini on this PC, for the Chat window's one-shot replies only
- * (`chat/ui/ChatPage.tsx` → `runHarnessTextPrompt` → `runTextPrompt`). It has
- * no sessions: nothing lists it as a session provider (it is not in
- * `HARNESSES`), and a turn sent to it anyway is refused rather than dropped.
- * Registered with the rest by `core/register.ts`.
+ * Incord Mini on this PC, for the Chat window's one-shot replies
+ * (`chat/ui/ChatPage.tsx` → `runHarnessTextPrompt` → `runTextPrompt`) and for
+ * session titles, which run on it unless the owner chose another model (the
+ * owner, 2026-11-10: titles only; `localJobs.ts`, `core/textHarness.ts`). It has no sessions: nothing
+ * lists it as a session provider (it is not in `HARNESSES`), and a turn sent to
+ * it anyway is refused rather than dropped. Registered with the rest by
+ * `core/register.ts`.
  */
 
 const CHAT_ONLY = "Incord Mini answers in the Chat window only; pick Claude, Codex or agy for a session.";
@@ -28,6 +31,7 @@ export const localAdapter: HarnessAdapter = {
   forgetSession: nothing,
   bindSession: () => {},
   runTextPrompt: runLocalTextPrompt,
+  generateTitle: generateLocalSessionTitle,
 };
 
 let registered = false;

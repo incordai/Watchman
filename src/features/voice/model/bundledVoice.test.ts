@@ -4,7 +4,11 @@ import { describe, expect, it, vi } from "vitest";
 import type { FsEntry } from "../../../platform/tauri/fs";
 import { parseAvatarPreferences, voiceSources, withBundledClips, MAX_OWN_CLIPS } from "./avatar";
 import { BUNDLED_CHARACTER, BUNDLED_CLIPS, findBundledVoice } from "./bundledVoice";
-import { clipsByName, GESTURE_CLIPS } from "./gestures";
+import { clipsByName, GESTURE_CLIPS, LISTEN_CLIP, SCENE_CLIPS } from "./gestures";
+import { WORK_CLIPS } from "./workGestures";
+
+/** Every clip something plays: a moment or idle stage, the pack's sitting loops, the listening loop, a work gesture. */
+const PLAYED_BY_NAME = new Set([...GESTURE_CLIPS, ...SCENE_CLIPS, LISTEN_CLIP, ...Object.values(WORK_CLIPS).flat()]);
 
 vi.mock("@tauri-apps/api/path", () => ({ resolveResource: () => Promise.reject(new Error("not in a test")) }));
 
@@ -26,7 +30,9 @@ const list = (dir: string): Promise<FsEntry[]> =>
 const name = (path: string) => clipsByName([path]).keys().next().value!;
 
 describe("the bundled voice", () => {
-  it("with no saved preferences, voice mode shows the bundled rin and plays exactly the 24 bundled clips", async () => {
+  // SPEC CHANGED 2026-11-11 by the owner: his pack added 11 clips (all but its wave), 24 → 35; the
+  // pack's sitting and listening loops play by name too, not only the gesture table's clips.
+  it("with no saved preferences, voice mode shows the bundled rin and plays exactly the 35 bundled clips", async () => {
     const bundled = await findBundledVoice(resolve, list);
     const sources = voiceSources(parseAvatarPreferences(null), bundled);
     expect(sources).not.toBeNull();
@@ -36,10 +42,12 @@ describe("the bundled voice", () => {
     expect(sources!.files).toEqual([]);
 
     const played = withBundledClips([], sources!.bundledClips);
-    expect(played).toHaveLength(24);
+    expect(played).toHaveLength(35);
     expect(played.map(name)).toEqual(expect.arrayContaining(["laugh_big", "laugh_small"]));
-    // Exactly the clips the gesture table names: every moment and idle stage has its clip.
-    expect(new Set(played.map(name))).toEqual(GESTURE_CLIPS);
+    // Exactly the clips something plays by name: every moment, idle stage and kind of work has its clip.
+    expect(new Set(played.map(name))).toEqual(PLAYED_BY_NAME);
+    // And the props the sitting clips need, shipped beside them (ui/avatar/vrmProps.ts).
+    expect(bundled.props.map((p) => p.split(/[\\/]/).pop()).sort()).toEqual(["cushion.glb", "desk_chair_laptop.glb", "laptop.glb"]);
   });
 
   it("the owner's folders add their clips to the bundled ones, and their own of a name plays for it", async () => {
@@ -54,7 +62,7 @@ describe("the bundled voice", () => {
     const own = ["/mine/jump.vrma", "/mine/Wave_Hello.vrma", "/mine/ann.vrm", ...sources.files];
     const played = withBundledClips(own, sources.bundledClips);
     expect(played.slice(0, 3)).toEqual(["/mine/Wave_Hello.vrma", "/mine/jump.vrma", "/one/spin.vrma"]);
-    expect(played).toHaveLength(3 + 23);
+    expect(played).toHaveLength(3 + 34);
     // The owner's wave_hello plays, not the bundled one.
     expect(clipsByName(played).get("wave_hello")).toBe("/mine/Wave_Hello.vrma");
     expect(played.filter((path) => name(path) === "wave_hello")).toHaveLength(1);
@@ -65,7 +73,7 @@ describe("the bundled voice", () => {
     const bundled = await findBundledVoice(resolve, list);
     const mine = voiceSources(parseAvatarPreferences(JSON.stringify({ kind: "vroid", character: "/mine/ann.vrm" })), bundled)!;
     expect(mine.character).toBe("/mine/ann.vrm");
-    expect(mine.bundledClips).toHaveLength(24);
+    expect(mine.bundledClips).toHaveLength(35);
     expect(voiceSources(parseAvatarPreferences(JSON.stringify({ kind: "blob" })), bundled)).toBeNull();
     // Not found yet (or the phone): no character to show, so the blob stands meanwhile.
     expect(voiceSources(parseAvatarPreferences(null), null)).toBeNull();
@@ -80,7 +88,7 @@ describe("the bundled voice", () => {
 
   it("a clips folder that can't be read leaves the character standing", async () => {
     const bundled = await findBundledVoice(resolve, () => Promise.reject(new Error("denied")));
-    expect(bundled).toEqual({ character: join(RESOURCES, "voice", "rin.vrm"), clips: [], sounds: [] });
+    expect(bundled).toEqual({ character: join(RESOURCES, "voice", "rin.vrm"), clips: [], sounds: [], props: [] });
   });
 
   it("is in every platform's installer, with its licences", () => {

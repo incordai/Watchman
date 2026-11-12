@@ -17,7 +17,9 @@ import { agyModelArg, readAgyLine } from "./antigravityText";
  *  - there are no approval prompts for Watchman to answer, and no cancel
  *    message — only a kill;
  *  - an unknown `--conversation` only warns on stderr and starts a new one;
- *  - a slash command ends the stream-json session, so none is ever sent.
+ *  - a slash command ended the stream-json session on 1.2.13, so a typed one is
+ *    refused; on 1.5.4 `/compact` was measured to keep it (2026-11-10), and
+ *    Watchman sends that one itself (`antigravityCli.ts` `compactAgyCliContext`).
  */
 
 /** A conversation id is passed as its own argument; anything flag-shaped is refused. */

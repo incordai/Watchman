@@ -126,25 +126,30 @@ describe("the figure's size", () => {
   beforeEach(() => localStorage.clear());
   afterEach(() => localStorage.clear());
 
-  it("is Small until chosen, and saves and loads", () => {
-    expect(loadAvatarSize().id).toBe("small");
+  // SPEC CHANGED 2026-11-11 by the owner ("by default extra large, both pets and voice
+  // characters"; every size 20 % bigger): the default is Extra large, no longer Small.
+  it("is Extra large until chosen, and saves and loads", () => {
+    expect(loadAvatarSize().id).toBe("extra-large");
+    expect(loadAvatarSize().scale).toBe(2.4);
     for (const size of AVATAR_SIZES) {
       saveAvatarSize(size.id);
       expect(loadAvatarSize()).toBe(size);
     }
   });
 
-  it("falls back to Small from a broken saved value, and refuses to save one", () => {
+  it("falls back to Extra large from a broken saved value, and refuses to save one", () => {
     localStorage.setItem("watchman.voice.avatarSize", "gigantic");
-    expect(loadAvatarSize().id).toBe("small");
+    expect(loadAvatarSize().id).toBe("extra-large");
     saveAvatarSize("large");
     saveAvatarSize("gigantic");
     expect(loadAvatarSize().id).toBe("large");
   });
 
+  // SPEC CHANGED 2026-11-11 by the owner: every size 20 % bigger, so Small is 1.2, Extra large 2.4.
   it("grows from Small to Extra large", () => {
     const scales = AVATAR_SIZES.map((size) => size.scale);
-    expect(scales[0]).toBe(1);
+    expect(scales[0]).toBe(1.2);
+    expect(scales.at(-1)).toBe(2.4);
     expect(scales).toEqual([...scales].sort((a, b) => a - b));
   });
 

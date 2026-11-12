@@ -16,7 +16,8 @@ import {
   sessionChildHarnesses,
 } from "../../features/sessions/model/handoff";
 import { isWebClient } from "../../platform/web/mode";
-import { expirySweep } from "../../features/sessions/model/cacheGuard";
+import { expirySweep, smartSweep } from "../../features/sessions/model/cacheGuard";
+import { canCompactHarnessContext } from "../../integrations/harness/core/registry";
 import { loadCacheExpiryAction } from "../../features/settings/model/settings";
 import type { MemoryPriming } from "../../features/sessions/model/memoryPriming";
 
@@ -175,6 +176,17 @@ export function useCacheGuard(input: CacheGuardInput): (sessionId: string) => vo
       // The decision is `expirySweep`'s, tested there; this only carries it out.
       const due = expirySweep(sessionsRef.current, Date.now(), done, loadCacheExpiryAction(), isLiveHarness);
       for (const sessionId of due.clear) onClearAtExpiry(sessionId);
+      // The smart rule (`smartSweep`, tested there): compacted between turns only while the cache
+      // is warm, and only when nearly full or mostly tool output a summary drops.
+      for (const { id: sessionId, why } of smartSweep(sessionsRef.current, Date.now(), done, canCompactHarnessContext)) {
+        if (due.compact.includes(sessionId) || due.clear.includes(sessionId)) continue;
+        enqueueHarnessEvent(sessionId, {
+          type: "status",
+          text: `Compacting in the background: ${why}, so each next turn re-reads less.`,
+        });
+        flushHarnessEvents();
+        onCompactContext(sessionId);
+      }
       for (const sessionId of due.compact) {
         enqueueHarnessEvent(sessionId, {
           type: "status",

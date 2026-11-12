@@ -45,13 +45,10 @@ const {
   CLIP_SOUNDS,
   FILLER_MIN_GAP_MS,
   fillerAllowed,
-  nextLaugh,
   playClipSound: playAtItsTime,
   replyLeadIn,
   resetClipSoundTurns,
   setReplyPending,
-  setSoundFiles,
-  laughFiles,
 } = await import("./clipSounds");
 const { GESTURE_CLIPS } = await import("./gestures");
 const { noteAgentEvent, resetAgentActivityForTests, setAgentBusy } = await import("./agentActivity");
@@ -67,7 +64,6 @@ const agentAtWork = () => {
   noteAgentEvent({ type: "tool.started", callId: "t1", title: "Run", kind: "command" });
 };
 
-const LAUGHS = ["/r/voice/sounds/giggle-female.mp3", "/r/voice/sounds/laugh-girl.mp3", "/r/voice/sounds/laugh-sweet.mp3"];
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 beforeEach(() => {
@@ -80,7 +76,6 @@ beforeEach(() => {
   h.read.length = 0;
   synthesize.mockClear();
   setReplyPending(() => false);
-  setSoundFiles(LAUGHS);
   resetAgentActivityForTests();
   setOwnerTalking(false);
   resetClipSoundTurns();
@@ -156,14 +151,17 @@ describe("when a filler sound plays (the owner: not just random)", () => {
 describe("the clip → sound table", () => {
   it("gives every clip in the gesture table a sound, and only those", () => {
     expect(Object.keys(CLIP_SOUNDS).sort()).toEqual([...GESTURE_CLIPS].sort());
-    expect(Object.keys(CLIP_SOUNDS)).toHaveLength(24);
+    // SPEC CHANGED 2026-11-11 by the owner (the pack: "use all of them"): desk_sleepy joined the idle stages, 24 → 25.
+    expect(Object.keys(CLIP_SOUNDS)).toHaveLength(25);
+    // The owner, 2026-11-07: plain sentences, never a drawn-out sound or a laugh the speech model can't say.
     for (const [clip, sound] of Object.entries(CLIP_SOUNDS)) {
-      if ("say" in sound) expect(sound.say.trim(), clip).not.toBe("");
+      expect(sound.say.trim(), clip).not.toBe("");
+      expect(sound.say, clip).toMatch(/^[A-Z][^]*[.!?]$/);
+      expect(sound.say, clip).not.toMatch(/(.)\1\1|\bh[ae]h[ae]\b/i);
     }
-    expect(CLIP_SOUNDS.cheer_jump).toEqual({ say: "yahoooooooooooooo!" });
-    expect(CLIP_SOUNDS.bored).toEqual({ say: "hmmmmmmmmmmmmmmmm" });
-    expect(CLIP_SOUNDS.laugh_big).toEqual({ laugh: "big" });
-    expect(CLIP_SOUNDS.laugh_small).toEqual({ laugh: "light" });
+    expect(CLIP_SOUNDS.cheer_jump).toEqual({ say: "That worked!" });
+    expect(CLIP_SOUNDS.bored).toEqual({ say: "I'm here when you need me." });
+    expect(CLIP_SOUNDS.laugh_big).toEqual({ say: "That's really funny." });
   });
 });
 
@@ -176,18 +174,18 @@ describe("a clip's sound", () => {
       await playing;
     }
     expect(synthesize).toHaveBeenCalledTimes(1);
-    expect(synthesize).toHaveBeenCalledWith("yahoooooooooooooo!", "af_bella");
+    expect(synthesize).toHaveBeenCalledWith("That worked!", "af_bella");
     expect(h.effects).toHaveLength(2);
     h.prefs.engineVoice = "bm_george";
     void playClipSound("cheer_jump");
     await settle();
-    expect(synthesize).toHaveBeenLastCalledWith("yahoooooooooooooo!", "bm_george");
+    expect(synthesize).toHaveBeenLastCalledWith("That worked!", "bm_george");
   });
 
   it("is said in this computer's voice when the owner chose it", async () => {
     h.prefs.voiceSource = "system";
     await playClipSound("bored");
-    expect(h.said).toEqual(["hmmmmmmmmmmmmmmmm"]);
+    expect(h.said).toEqual(["I'm here when you need me."]);
     expect(synthesize).not.toHaveBeenCalled();
   });
 
@@ -223,36 +221,18 @@ describe("a clip's sound", () => {
 });
 
 describe("the laughs", () => {
-  it("are the recorded files, light for a giggle… file and big for any other", () => {
-    expect(laughFiles(LAUGHS)).toEqual({
-      light: ["/r/voice/sounds/giggle-female.mp3"],
-      big: ["/r/voice/sounds/laugh-girl.mp3", "/r/voice/sounds/laugh-sweet.mp3"],
-    });
-  });
-
-  it("take turns among the big ones; a light laugh is the giggle", () => {
-    const big = [nextLaugh("big"), nextLaugh("big"), nextLaugh("big")];
-    expect(new Set(big)).toEqual(new Set(["/r/voice/sounds/laugh-girl.mp3", "/r/voice/sounds/laugh-sweet.mp3"]));
-    expect(big[0]).not.toBe(big[1]);
-    expect(big[2]).toBe(big[0]);
-    expect(nextLaugh("light")).toBe("/r/voice/sounds/giggle-female.mp3");
-    // With no giggle file, a light laugh borrows a big one.
-    expect(nextLaugh("light", ["/r/voice/sounds/laugh-sweet.mp3"])).toBe("/r/voice/sounds/laugh-sweet.mp3");
-  });
-
-  it("play the file, never speech; with no laugh file, a laugh is silent", async () => {
+  // The owner, 2026-11-07: a laugh clip says a sentence, as every clip does; no recorded file is read.
+  it("are said in words in the reply voice, never a recorded file", async () => {
     const playing = playClipSound("laugh_big");
     await settle();
-    expect(h.read).toHaveLength(1);
     expect(h.effects).toHaveLength(1);
     h.effects[0]!.end();
     await playing;
-    setSoundFiles([]);
-    await playClipSound("laugh_big");
+    expect(synthesize).toHaveBeenCalledWith("That's really funny.", "af_bella");
+    h.prefs.voiceSource = "system";
     await playClipSound("laugh_small");
-    expect(h.effects).toHaveLength(1);
-    expect(synthesize).not.toHaveBeenCalled();
-    expect(h.said).toEqual([]);
+    expect(h.said).toEqual(["That's a good one."]);
+    expect(h.read).toEqual([]);
   });
 });
 

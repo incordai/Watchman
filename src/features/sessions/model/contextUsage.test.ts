@@ -87,6 +87,8 @@ describe("contextTooltip", () => {
   });
 });
 
+// The merge keeps no `start` again (the owner, 2026-11-11: the 40k growth rule that read it is
+// gone, `cacheGuard.ts` smartCompactDue), so these expect the reading alone, as before 2026-11-10.
 describe("mergeContextUsage", () => {
   it("replaces the level instead of accumulating", () => {
     const first = mergeContextUsage(undefined, { used: 30_000 });

@@ -12,6 +12,12 @@ vi.mock("./speech", () => ({
   stopSpeaking: () => {
     voice.interrupts += 1;
   },
+  // What a reply's lead-in sound (clipSounds.ts) plays through; unit tests never reach the
+  // engine's voice, so the lead-in fails and is silent, as with no voice at all.
+  subscribeSpeaking: () => () => undefined,
+  decodeSound: async (bytes: ArrayBuffer) => bytes,
+  playEffect: () => ({ done: Promise.resolve(), stop: () => undefined }),
+  sayEffect: () => ({ done: Promise.resolve(), stop: () => undefined }),
 }));
 const summarize = vi.fn(async () => "A summary.");
 vi.mock("../../../integrations/harness/core/registry", () => ({ runHarnessTextPrompt: () => summarize() }));

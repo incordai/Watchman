@@ -26,14 +26,21 @@ export const BUNDLED_CLIPS = "voice/clips";
 export const BUNDLED_CHARACTER_LABEL = "Rin (built in)";
 
 export const BUNDLED_SOUNDS = "voice/sounds";
+/** The props the owner's pack clips sit at or hold (ui/avatar/vrmProps.ts): desk set, cushion, laptop. */
+export const BUNDLED_PROPS = "voice/props";
 
 export type BundledVoice = {
   /** The bundled .vrm, as a path on this computer. */
   character: string;
   /** The bundled .vrma clips, as paths, sorted. */
   clips: string[];
-  /** The bundled recorded sounds (the laughs, model/clipSounds.ts), as paths, sorted. */
+  /**
+   * The bundled recorded sounds (the laughs), as paths, sorted. Nothing plays them since
+   * model/clipSounds.ts says plain sentences (the owner, 2026-11-07); kept for the emotion work.
+   */
   sounds: string[];
+  /** The bundled .glb props, as paths, sorted (ui/avatar/vrmProps.ts). */
+  props: string[];
 };
 
 /** A recorded sound the app can play. */
@@ -48,10 +55,11 @@ export async function findBundledVoice(
   resolve: (resource: string) => Promise<string>,
   list: (path: string) => Promise<FsEntry[]>,
 ): Promise<BundledVoice> {
-  const [character, folder, soundFolder] = await Promise.all([
+  const [character, folder, soundFolder, propFolder] = await Promise.all([
     resolve(BUNDLED_CHARACTER),
     resolve(BUNDLED_CLIPS),
     resolve(BUNDLED_SOUNDS),
+    resolve(BUNDLED_PROPS),
   ]);
   // A folder that can't be read gives nothing: no clips, the character stands; no sounds, it laughs silently.
   const files = async (dir: string, keep: (path: string) => boolean) => {
@@ -64,8 +72,12 @@ export async function findBundledVoice(
       return [];
     }
   };
-  const [clips, sounds] = await Promise.all([files(folder, isClipFile), files(soundFolder, isSoundFile)]);
-  return { character, clips, sounds };
+  const [clips, sounds, props] = await Promise.all([
+    files(folder, isClipFile),
+    files(soundFolder, isSoundFile),
+    files(propFolder, (path) => /\.glb$/i.test(path)),
+  ]);
+  return { character, clips, sounds, props };
 }
 
 let found: Promise<BundledVoice | null> | null = null;

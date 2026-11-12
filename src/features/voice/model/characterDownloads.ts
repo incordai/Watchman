@@ -36,6 +36,41 @@ export type OfferedCharacter = {
 
 type Listed = { characters: OfferedCharacter[]; problems: string[]; galleryError: string | null };
 
+/** The id the built-in character's picture is kept under (src-tauri voice_characters.rs `BUILT_IN`). */
+export const BUILT_IN_PICTURE = "rin";
+
+/**
+ * Whose picture the chosen character shows (`characterPictures`): the built-in one's for "", a
+ * gallery download's by its file name (`voice-characters/<id>.vrm`), and none ("") for the owner's
+ * own files, whose names may match a gallery character's by chance. Read by ui/VoiceAvatarSetting.tsx.
+ */
+export function pictureId(chosen: string): string {
+  if (!chosen) return BUILT_IN_PICTURE;
+  const parts = chosen.split(/[\\/]/);
+  if (parts[parts.length - 2] !== "voice-characters") return "";
+  return (parts[parts.length - 1] ?? "").replace(/\.vrm$/i, "").toLowerCase();
+}
+
+let pictures: Promise<Record<string, string>> | null = null;
+
+/**
+ * Each character's picture by id, the built-in one's under `BUILT_IN_PICTURE`, as `data:` URLs
+ * (`voice_character_pictures`, voice_characters.rs: fetched from the gallery, kept for offline).
+ * Asked once a run; none in the phone and browser app, or when they can't be had.
+ * Shown by ui/VoiceCharacterDownloads.tsx.
+ */
+export function characterPictures(): Promise<Record<string, string>> {
+  if (isWebClient()) return Promise.resolve({});
+  pictures ??= invoke<Record<string, string> | null | undefined>("voice_character_pictures")
+    // An engine or window that answers nothing gives no pictures, never a missing map.
+    .then((found) => found ?? {})
+    .catch(() => {
+      pictures = null;
+      return {};
+    });
+  return pictures;
+}
+
 export type CharacterStore = {
   /** Null until first read. */
   characters: OfferedCharacter[] | null;

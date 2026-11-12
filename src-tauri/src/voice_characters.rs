@@ -60,6 +60,10 @@ pub struct Character {
     pub credit: Option<String>,
     pub sha256: String,
     pub bytes: u64,
+    /// Its picture in the gallery when not `<id>.png` (`voice_character_pictures`); none in a
+    /// catalog from before pictures.
+    #[serde(default)]
+    pub picture: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -111,6 +115,85 @@ fn well_formed(c: &Character) -> bool {
 
 fn offered(catalog: Catalog) -> Vec<Character> {
     catalog.characters.into_iter().filter(well_formed).collect()
+}
+
+/// The largest picture fetched: a gallery picture is a ~50 KB thumbnail.
+const PICTURE_MAX_BYTES: u64 = 512 * 1024;
+/// The built-in character's id and picture in the gallery (Watchman ships rin itself).
+const BUILT_IN: (&str, &str) = ("rin", "rin.png");
+
+/// The picture of `c` in the gallery: the catalog's `picture` when it names one, else `<id>.png`.
+/// A name that is not a plain `.png` file name is refused, so it can never climb out of the gallery.
+fn picture_of(c: &Character) -> Option<String> {
+    let name = c.picture.clone().unwrap_or_else(|| format!("{}.png", c.id));
+    let stem = name.strip_suffix(".png")?;
+    valid_id(stem).then_some(name)
+}
+
+/// Whether `bytes` are a PNG (its eight-byte signature).
+fn is_png(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+}
+
+/// The picture of each character the gallery offers, and of the built-in one, as `data:` URLs
+/// (the window's image rules allow those, not the gallery's address), by character id (the
+/// owner, 2026-11-11: "I added the characters' png on GitHub, show them in the settings, not only
+/// the name"). Each is fetched from the gallery, checked to be a PNG of at most
+/// `PICTURE_MAX_BYTES`, and kept in `voice-character-pictures/`, which answers when the gallery
+/// cannot: offline, or a picture taken down. A character with no picture is left out.
+/// Called by the window (`characterDownloads.ts` `characterPictures`).
+#[tauri::command(async)]
+pub fn voice_character_pictures(app: AppHandle) -> Result<std::collections::HashMap<String, String>, String> {
+    use base64::Engine as _;
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?
+        .join("voice-character-pictures");
+    let gallery = settings();
+    let mut wanted: Vec<(String, String)> = vec![(BUILT_IN.0.to_string(), BUILT_IN.1.to_string())];
+    // The gallery answered: fetch fresh pictures. It did not: read the kept ones only, never a
+    // fetch per picture that would each wait out the timeout (the review, 2026-11-11).
+    let reachable = match gallery.fetch_catalog::<Catalog>(GALLERY) {
+        Ok(catalog) => {
+            wanted.extend(offered(catalog).iter().filter_map(|c| Some((c.id.clone(), picture_of(c)?))));
+            true
+        }
+        Err(_) => false,
+    };
+    if !reachable {
+        // Offline: the pictures kept before.
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if let Some(id) = name.strip_suffix(".png").filter(|id| valid_id(id) && *id != BUILT_IN.0) {
+                    wanted.push((id.to_string(), name.clone()));
+                }
+            }
+        }
+    }
+    let mut pictures = std::collections::HashMap::new();
+    for (id, name) in wanted {
+        let kept = dir.join(format!("{id}.png"));
+        let fresh = reachable
+            .then(|| gallery.fetch_file(&name, PICTURE_MAX_BYTES, &name).ok())
+            .flatten()
+            .filter(|bytes| is_png(bytes) && (bytes.len() as u64) <= PICTURE_MAX_BYTES);
+        let bytes = match fresh {
+            Some(bytes) => {
+                if std::fs::create_dir_all(&dir).is_ok() {
+                    let _ = write_whole(&kept, &bytes);
+                }
+                bytes
+            }
+            None => match std::fs::read(&kept) {
+                Ok(bytes) if is_png(&bytes) => bytes,
+                _ => continue,
+            },
+        };
+        pictures.insert(id, format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(&bytes)));
+    }
+    Ok(pictures)
 }
 
 fn characters_dir(app: &AppHandle) -> Result<PathBuf, String> {
@@ -330,7 +413,30 @@ mod tests {
             credit: None,
             sha256: downloads::sha256_hex(body),
             bytes: body.len() as u64,
+            picture: None,
         }
+    }
+
+    /// A CHARACTER'S PICTURE (the owner, 2026-11-11): `<id>.png` unless the catalog names
+    /// another; a name that is not a plain .png file name is never fetched.
+    #[test]
+    fn a_picture_is_the_catalogs_or_named_for_the_id_and_never_climbs() {
+        let mut c = character("mei", b"x");
+        assert_eq!(picture_of(&c).as_deref(), Some("mei.png"));
+        c.picture = Some("mie.png".into());
+        assert_eq!(picture_of(&c).as_deref(), Some("mie.png"));
+        for bad in ["../secret.png", "pics/mie.png", "mie.jpg", "Mie.png", ".png"] {
+            c.picture = Some(bad.into());
+            assert_eq!(picture_of(&c), None, "{bad}");
+        }
+        assert!(is_png(b"\x89PNG\r\n\x1a\nrest"));
+        assert!(!is_png(b"<html>not found</html>"));
+        // A catalog from before pictures still reads.
+        let old: Character = serde_json::from_str(
+            r#"{"id":"aoi","label":"Aoi","name":"A","file":"aoi.vrm","author":"x","licence":"y","licenceUrl":"https://z","credit":null,"sha256":"00","bytes":1}"#,
+        )
+        .unwrap();
+        assert_eq!(old.picture, None);
     }
 
     #[test]
@@ -489,7 +595,7 @@ mod tests {
     /// test --lib voice_characters:: -- --ignored`. Its catalog.json lists
     /// `aoi` as built, and `anubis`, whose file there is deliberately corrupted.
     #[test]
-    #[ignore]
+    #[ignore = "live: needs a gallery you serve: set WATCHMAN_CHARACTERS_TEST_BASE"]
     fn downloads_from_a_gallery_and_refuses_a_corrupted_file() {
         let base =
             std::env::var("WATCHMAN_CHARACTERS_TEST_BASE").expect("WATCHMAN_CHARACTERS_TEST_BASE");

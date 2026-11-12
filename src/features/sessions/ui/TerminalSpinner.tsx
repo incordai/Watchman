@@ -9,8 +9,9 @@ import { IncordMark } from "../../../shared/ui/IncordLogo";
  * colour. Still under reduced motion.
  *
  * Shown wherever a session is working: the title bar tab (`TitleBar.tsx`
- * `TabHarnesses`), session cards (`Sidebar.tsx`), worktrees, orchestration
- * agents and the transcript.
+ * `TabHarnesses`), session cards (`Sidebar.tsx`), orchestration agents and
+ * the transcript. A worktree's agent rows turn their provider's icon instead
+ * (`WorktreesSection.tsx` AgentStateIcon).
  */
 export function TerminalSpinner({
   className = "inline-block w-3.5 select-none text-center text-[11px] leading-none",

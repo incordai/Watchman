@@ -90,17 +90,21 @@ export function subscribePet(listener: () => void) {
  * (the owner, 2026-10-26: "make the normal the large size we have, and add
  * more size in large and extra large"). The ids are unchanged, so a saved
  * choice still loads.
+ *
+ * Every size 20 % bigger again, and Extra large the default (the owner, 2026-11-11: "extra
+ * large 20 % bigger, and so on down to the small; by default extra large, both pets and voice
+ * characters"; voice mode's `AVATAR_SIZES` moved the same way).
  */
 export const PET_SIZES = [
-  { id: "normal", label: "Normal", scale: 1.3 },
-  { id: "large", label: "Large", scale: 1.65 },
-  { id: "extra-large", label: "Extra large", scale: 2 },
+  { id: "normal", label: "Normal", scale: 1.56 },
+  { id: "large", label: "Large", scale: 1.98 },
+  { id: "extra-large", label: "Extra large", scale: 2.4 },
 ] as const;
 export type PetSize = (typeof PET_SIZES)[number];
 
 const SIZE_KEY = "watchman.petSize";
-/** Normal: the size the pets were drawn at before the sizes moved up. */
-const DEFAULT_SIZE: PetSize = PET_SIZES[0];
+/** Extra large until the owner picks another (2026-11-11). */
+const DEFAULT_SIZE: PetSize = PET_SIZES[2];
 
 export function loadPetSize(): PetSize {
   let id: string | null = null;

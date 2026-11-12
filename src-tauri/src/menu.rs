@@ -506,38 +506,33 @@ fn build(
         .item(&find)
         .build()?;
 
-    #[cfg(target_os = "macos")]
-    {
-        let quit = MenuItemBuilder::with_id("quit", "Quit Watchman")
-            .accelerator("CmdOrCtrl+Q")
-            .build(app)?;
-        let app_menu = SubmenuBuilder::new(app, "Watchman")
-            .about(Some(AboutMetadata::default()))
-            .separator()
-            .item(&open_settings)
-            .item(&check_for_updates)
-            .separator()
-            .hide()
-            .hide_others()
-            .show_all()
-            .separator()
-            .item(&quit)
-            .build()?;
-        // Tauri registers this submenu via NSApp.setWindowsMenu:, which throws
-        // on macOS 12 when the menu is empty and aborts the app at launch.
-        // Minimize is Watchman's own item, not the system's: the system's plays the
-        // minimize animation to the Dock before the app hears of it, and the floating bar
-        // opened after that trip (`minibar::minimize_requested`).
-        let minimize = MenuItemBuilder::with_id("window_minimize", "Minimize")
-            .accelerator("CmdOrCtrl+M")
-            .build(app)?;
-        let window_menu = SubmenuBuilder::with_id(app, tauri::menu::WINDOW_SUBMENU_ID, "Window")
-            .item(&minimize)
-            .maximize()
-            .build()?;
-        return Menu::with_items(app, &[&app_menu, &file, &edit, &view, &window_menu]);
-    }
-
-    #[allow(unreachable_code)]
-    Menu::with_items(app, &[&file, &edit, &view])
+    // `build` exists only on macOS (`install`), so the app menu is always added.
+    let quit = MenuItemBuilder::with_id("quit", "Quit Watchman")
+        .accelerator("CmdOrCtrl+Q")
+        .build(app)?;
+    let app_menu = SubmenuBuilder::new(app, "Watchman")
+        .about(Some(AboutMetadata::default()))
+        .separator()
+        .item(&open_settings)
+        .item(&check_for_updates)
+        .separator()
+        .hide()
+        .hide_others()
+        .show_all()
+        .separator()
+        .item(&quit)
+        .build()?;
+    // Tauri registers this submenu via NSApp.setWindowsMenu:, which throws
+    // on macOS 12 when the menu is empty and aborts the app at launch.
+    // Minimize is Watchman's own item, not the system's: the system's plays the
+    // minimize animation to the Dock before the app hears of it, and the floating bar
+    // opened after that trip (`minibar::minimize_requested`).
+    let minimize = MenuItemBuilder::with_id("window_minimize", "Minimize")
+        .accelerator("CmdOrCtrl+M")
+        .build(app)?;
+    let window_menu = SubmenuBuilder::with_id(app, tauri::menu::WINDOW_SUBMENU_ID, "Window")
+        .item(&minimize)
+        .maximize()
+        .build()?;
+    Menu::with_items(app, &[&app_menu, &file, &edit, &view, &window_menu])
 }

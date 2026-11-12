@@ -64,11 +64,60 @@ describe("a model in no state to come does not hold the screen", () => {
     expect(loadingText(apis(3), null, 0, comingLater, false)).toBe("The local language model is not installed yet");
   });
 
+  it("a machine under 10 GB, whose engine leaves out the Mini LLM, reaches 100 and opens with the rest in place", async () => {
+    // The 8 GB Mac, 2026-11-11: the engine listed the language model as `none` and the screen
+    // waited on it forever; now it is not listed at all (engine `models::plan`, `local_llm_fits`).
+    const small = listed("ready").filter((m) => m.id !== "language");
+    expect(modelsWaiting(small)).toBe(false);
+    expect(allDone(apis(3), small)).toBe(true);
+    expect(percentReady(apis(3), null, small)).toBe(100);
+    await whenMemoryReady(async () => apis(3), quiet, { askModels: async () => small, askEngine: async () => null, askBoot: async () => null, easeMs: 0 });
+    expect(document.getElementById("boot-splash-status")?.textContent ?? "").not.toMatch(/language model/i);
+  });
+
   it("an engine's model that is not listed and not started is left out, and one that is started counts", () => {
     const mixed = [...listed("ready"), model("extra", "none"), model("another", "downloading")];
     expect(counted(mixed)?.map((m) => m.id)).toEqual([...LISTED, "another"]);
     // The extra one that is not coming changes no share; the one downloading is one more step.
     expect(bootSteps(apis(0), null, mixed).steps).toBe(2 + 1 + 3 + 6);
+  });
+
+  it("a speech model nobody chose is listed as none and is never waited for, whichever one it is", async () => {
+    const chosen = (choice: string, fast: DownloadState, small: DownloadState): EngineModel[] => [
+      ...listed("ready").filter((m) => m.id !== "speech"),
+      { ...model("speech", fast), choice },
+      { ...model("speech-small", small), choice },
+    ];
+    // Fast chosen (the shipped setting): Small is `none` and not counted.
+    const fast = chosen("fast", "ready", "none");
+    expect(counted(fast)?.map((m) => m.id)).not.toContain("speech-small");
+    expect(modelsWaiting(fast)).toBe(false);
+    expect(allDone(apis(3), fast)).toBe(true);
+    // Small chosen over the shipped Fast: Fast is `none` and is not waited for either,
+    // though memory-engine.json lists it; Small, being fetched, is.
+    const small = chosen("small", "none", "downloading");
+    expect(counted(small)?.map((m) => m.id)).toContain("speech-small");
+    expect(counted(small)?.map((m) => m.id)).not.toContain("speech");
+    expect(modelsWaiting(small)).toBe(true);
+    const smallDone = chosen("small", "none", "ready");
+    expect(modelsWaiting(smallDone)).toBe(false);
+    expect(allDone(apis(3), smallDone)).toBe(true);
+    // Both chosen, Small not yet started: it is coming.
+    expect(modelsWaiting(chosen("both", "ready", "none"))).toBe(true);
+    // The app opens at once on the unchosen one: no ring is shown.
+    await whenMemoryReady(async () => apis(3), quiet, {
+      askModels: async () => smallDone,
+      askEngine: async () => null,
+      askBoot: async () => null,
+      easeMs: 0,
+    });
+    expect(document.getElementById("boot-splash")?.classList.contains("boot-checking")).toBe(false);
+  });
+
+  it("an engine that does not say the choice keeps the shipped speech setting", () => {
+    const old = [...listed("ready").filter((m) => m.id !== "speech"), model("speech", "none"), model("speech-small", "none")];
+    expect(counted(old)?.map((m) => m.id)).toContain("speech");
+    expect(counted(old)?.map((m) => m.id)).not.toContain("speech-small");
   });
 
   it("a list that could not be read stays unread, and waits for nothing", () => {

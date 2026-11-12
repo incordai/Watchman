@@ -15,18 +15,19 @@ afterEach(() => {
  * 2026-10-22). Picking a size now resizes the runner, its hitbox and the jump.
  */
 it("resizes the runner and its jump game as soon as the pet size changes", () => {
-  // Normal draws the runner at 56 px, the size Large used to (2026-10-26).
+  // SPEC CHANGED 2026-11-11 by the owner: every pet size 20 % bigger (Normal 1.3 → 1.56,
+  // Extra large 2 → 2.4).
   savePetSize("normal");
-  expect(runner.RUNNER_SIZE).toBe(Math.round(43 * 1.3));
+  expect(runner.RUNNER_SIZE).toBe(Math.round(43 * 1.56));
   const normalHalf = runner.RUNNER_HALF;
   const normalPeak = game.GAME_JUMP_PEAK;
 
   savePetSize("extra-large");
-  expect(runner.RUNNER_SIZE).toBe(Math.round(43 * 2));
+  expect(runner.RUNNER_SIZE).toBe(Math.round(43 * 2.4));
   expect(runner.RUNNER_HALF).toBeGreaterThan(normalHalf);
   expect(game.GAME_JUMP_PEAK).toBeGreaterThan(normalPeak);
 
   savePetSize("normal");
-  expect(runner.RUNNER_SIZE).toBe(Math.round(43 * 1.3));
+  expect(runner.RUNNER_SIZE).toBe(Math.round(43 * 1.56));
   expect(game.GAME_JUMP_PEAK).toBeCloseTo(normalPeak);
 });

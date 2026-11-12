@@ -29,18 +29,23 @@ fn handle_click(app: &AppHandle, identifier: &str) {
 #[cfg(target_os = "macos")]
 pub use platform::install_delegate;
 
-/// Each platform constructs only the variants it can reach, so the lint is
-/// silenced for the whole enum rather than per target.
-#[allow(dead_code)]
+/// What the page is told about notifications (`"prompt"`, `"granted"`,
+/// `"denied"`, `"unsupported"`). Each variant exists only on the platforms
+/// whose `platform` module can answer it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Permission {
-    /// Never asked, or not yet answered.
+    /// Never asked, or not yet answered. Only macOS asks.
+    #[cfg(target_os = "macos")]
     Prompt,
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     Granted,
-    /// Declined at the prompt, or alerts switched off in System Settings.
+    /// Declined at the prompt, or alerts switched off in System Settings
+    /// (macOS) or in Windows' notification settings.
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     Denied,
     /// No notification backend on this platform.
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     Unsupported,
 }
 

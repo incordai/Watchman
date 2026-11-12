@@ -27,6 +27,14 @@ describe("followUpSend", () => {
     expect(followUpBehaviorFor({ requested: "queue", modeTurn: false })).toBe("queue");
   });
 
+  it("queues a message sent while Watchman compacts, never steering it into the hidden handoff turn", () => {
+    // The Mac, 2026-11-11: steered into the handoff turn, the owner's message was answered out of
+    // sight for minutes while the screen still said "Compacting context…".
+    expect(followUpBehaviorFor({ requested: "steer", modeTurn: false, compacting: true })).toBe("queue");
+    expect(followUpBehaviorFor({ requested: "steer", modeTurn: false, compacting: true, backgroundWork: true })).toBe("queue");
+    expect(followUpBehaviorFor({ requested: "steer", modeTurn: false, compacting: false })).toBe("steer");
+  });
+
   it("labels nothing while idle, and never Steer for an agent that cannot steer", () => {
     const base = { steerable: true, alternate: false, modeTurn: false, preference: "steer" as const };
     expect(composerFollowUp({ ...base, busy: false })).toBeNull();

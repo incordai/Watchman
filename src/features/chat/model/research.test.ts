@@ -25,8 +25,9 @@ vi.mock("./chatWorkspace", () => ({ chatWorkspaceDir: async () => "C:/data/chat-
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { findingsBlock, parsePlan, parseTasks, research, workerModel, MAX_RESEARCH_TASKS } from "./research";
+import { findingsBlock, parsePlan, parseTasks, research, researchDefaultLabel, workerModel, MAX_RESEARCH_TASKS } from "./research";
 import { DEFAULT_RESEARCH_SETTINGS } from "./research/researchSettings";
+import { readOnlyDefault } from "../../providers/model/subagentPrefs";
 
 const NONE = { web: false, reddit: false, hackernews: false, youtube: false, polymarket: false, github: false };
 
@@ -54,14 +55,58 @@ beforeEach(() => {
 });
 
 describe("workerModel", () => {
-  it("picks the provider's small model at its lowest effort", () => {
+  // The owner, 2026-11-07: research runs at the research tier's effort (`read_only` in the settings
+  // file, high).
+  it("picks the provider's small model at the research tier's effort", () => {
+    const tier = readOnlyDefault("claude");
+    expect(tier.effort).toBe("high");
     expect(workerModel("claude", "claude:opus-5")).toEqual({
       model: "claude:haiku-4.5",
       name: "Claude Haiku 4.5",
-      modelSettings: { effort: "low" },
+      modelSettings: { effort: "high" },
       small: true,
     });
-    expect(workerModel("antigravity", "antigravity:gemini-3.8-flash").modelSettings).toEqual({ effort: "low" });
+  });
+
+  // Spec change, the owner's decision of 2026-11-07: agy's sub-agents and search agents run on the
+  // session's own model and mode. This test used to pin agy research to its small model at the
+  // lowest effort, against that decision.
+  it("runs agy research on the session's own model unless Settings names one", () => {
+    catalog.antigravity.push({ id: "antigravity:gemini-3.8-pro", name: "Gemini 3.8 Pro", harness: "antigravity" });
+    expect(workerModel("antigravity", "antigravity:gemini-3.8-pro")).toEqual({
+      model: "antigravity:gemini-3.8-pro",
+      name: "Gemini 3.8 Pro",
+      modelSettings: {},
+      small: false,
+    });
+    expect(workerModel("antigravity", "antigravity:gemini-3.8-pro", "antigravity:gemini-3.8-flash")).toMatchObject({
+      model: "antigravity:gemini-3.8-flash",
+    });
+  });
+
+  // Spec change, owner 2026-11-10: the research tier is the NEWEST of its family (Claude's `haiku`
+  // alias, Codex's `newest:luna`, memory-engine.json `subagent_defaults.read_only`), no longer a fixed
+  // id, so a Codex tier model exists only once Codex's list holds a Luna. These two tests read the
+  // tier from the file and list a Luna for Codex first.
+  it("names in Settings the default each provider really runs on", () => {
+    const claude = readOnlyDefault("claude");
+    expect(researchDefaultLabel("claude")).toBe(`${claude.model}, high`);
+    catalog.claude.push({ id: `claude:${claude.model}`, nativeId: claude.model, name: "Claude Research Tier", harness: "claude" });
+    expect(researchDefaultLabel("claude")).toBe("Claude Research Tier, high");
+    // Codex's list holds no Luna yet: the tier has no model to name.
+    expect(researchDefaultLabel("codex")).toBe("the provider's small, fast model");
+    catalog.codex.push({ id: "codex:gpt-6-luna", nativeId: "gpt-6-luna", name: "GPT-6 Luna", harness: "codex" });
+    expect(readOnlyDefault("codex").model).toBe("gpt-6-luna");
+    expect(researchDefaultLabel("codex")).toBe("GPT-6 Luna, high");
+    expect(researchDefaultLabel("antigravity")).toBe("the session's own model");
+  });
+
+  it("takes the settings file's research model over a name match when the provider lists it", () => {
+    const claude = readOnlyDefault("claude").model;
+    catalog.claude.push({ id: `claude:${claude}`, nativeId: claude, name: "Research tier", harness: "claude", settings: [effort(["low", "high"])] });
+    catalog.codex.push({ id: "codex:gpt-6-luna", nativeId: "gpt-6-luna", name: "Codex research tier", harness: "codex", settings: [effort(["low", "medium", "high"])] });
+    expect(workerModel("claude", "claude:opus-5")).toMatchObject({ model: `claude:${claude}`, modelSettings: { effort: "high" }, small: true });
+    expect(workerModel("codex", "codex:gpt-5.5")).toMatchObject({ model: "codex:gpt-6-luna", modelSettings: { effort: "high" }, small: true });
   });
 
   it("uses the picked model, and says so, when the provider lists no small one", () => {

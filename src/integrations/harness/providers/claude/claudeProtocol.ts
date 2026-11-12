@@ -29,8 +29,16 @@ import {
 import { streamTextDelta } from "../../core/streamText";
 import type { ApprovalDecision, HarnessEvent } from "../../core/types";
 
-/** Claude Code versions that first ship Opus 5.5 / Opus 5 / Sonnet 5 / Fable 5 / Opus 4.8 / 4.7. */
+/** Claude Code versions that first ship Opus 5.5 / Sonnet 5.5 / Opus 5 / Sonnet 5 / Fable 5 / Opus 4.8 / 4.7. */
 export const MINIMUM_CLAUDE_OPUS_5_5_VERSION = "2.1.280";
+/**
+ * Sonnet 5.5 comes with the 5.5 family, so the same release as Opus 5.5 (an assumption: no
+ * release note was read; the live model list of an installed CLI decides when it can, and
+ * this only gates the fallback list used when that list is unavailable).
+ */
+export const MINIMUM_CLAUDE_SONNET_5_5_VERSION = MINIMUM_CLAUDE_OPUS_5_5_VERSION;
+/** Haiku 5.5, likewise taken as the 5.5 family's release (the same assumption as Sonnet 5.5's). */
+export const MINIMUM_CLAUDE_HAIKU_5_5_VERSION = MINIMUM_CLAUDE_OPUS_5_5_VERSION;
 export const MINIMUM_CLAUDE_OPUS_5_VERSION = "2.1.219";
 export const MINIMUM_CLAUDE_SONNET_5_VERSION = "2.1.197";
 export const MINIMUM_CLAUDE_FABLE_5_VERSION = "2.1.169";

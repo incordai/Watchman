@@ -633,13 +633,15 @@ mod tests {
     /// printed as JSON between `NEWS-JSON` lines. Source: `WATCHMAN_NEWS_URL`.
     /// Run by hand: `cargo test --lib mcp_sources::tests::live -- --ignored --nocapture`.
     #[test]
-    #[ignore]
+    #[ignore = "live: needs a news source: set WATCHMAN_NEWS_URL"]
     fn live_source_categories_fallback_and_matched_news() {
         let url = std::env::var("WATCHMAN_NEWS_URL").expect("WATCHMAN_NEWS_URL");
         let categories = source_categories(&url).expect("categories");
         println!("categories: {categories:?}");
         assert!(!categories.is_empty());
-        let topics: Vec<String> = vec!["Codig".into(), "wachig movies".into()];
+        // Sample interests with no match among the categories, so the fallback
+        // is what answers.
+        let topics: Vec<String> = vec!["gardening".into(), "chess".into()];
         let fallback = source_news(&url, &topics, &[]).expect("fallback news");
         for item in &fallback {
             println!("fallback [{}] {} | {}", item.category, item.title, item.url);

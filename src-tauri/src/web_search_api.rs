@@ -563,7 +563,7 @@ mod tests {
     /// (`EXA_API_KEY`, …; Google also `GOOGLE_SEARCH_ENGINE_ID`). Run by hand:
     /// `cargo test -p watchman --lib -- --ignored live_search`.
     #[test]
-    #[ignore]
+    #[ignore = "live: searches with each provider whose key is in the environment"]
     fn live_search_each_provider_with_a_key_in_the_env() {
         for provider in ALL {
             let Ok(key) = std::env::var(provider.key_name()) else {

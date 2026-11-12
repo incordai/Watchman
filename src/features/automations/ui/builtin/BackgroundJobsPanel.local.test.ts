@@ -14,11 +14,18 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
  * lookups are stood in.
  */
 
-const engine = vi.hoisted(() => ({ body: {} as unknown, local: true }));
+const engine = vi.hoisted(() => ({ body: {} as unknown, local: true, saved: null as Record<string, unknown> | null }));
 
 vi.mock("../../../memory/model/backgroundAgents", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../../memory/model/backgroundAgents")>();
-  return { ...actual, fetchJobs: async () => actual.parseJobs(engine.body) };
+  return {
+    ...actual,
+    fetchJobs: async () => actual.parseJobs(engine.body),
+    saveJobs: async (settings: Parameters<typeof actual.jobsBody>[0]) => {
+      engine.saved = actual.jobsBody(settings);
+      return actual.parseJobs({ ...(engine.body as object), settings: engine.saved });
+    },
+  };
 });
 
 // What the engine answers at /v1/memory/llm/status.
@@ -129,4 +136,96 @@ it("does not offer Incord Mini when the engine has no model to run", async () =>
   await open(jobs("claude", "sonnet-5"));
   const models = await offered();
   expect(models.some((m) => m.includes("Incord Mini")), `offered: ${models.join(", ")}`).toBe(false);
+});
+
+/*
+ * THE TITLE JOB'S DEFAULT IS THE LOCAL MINI LLM (spec change, owner 2026-11-10:
+ * titles only; memory-engine.json `watchman.title_model_default`): this panel is the
+ * title job's alone, and a new setup of it starts on Mini whatever model a new
+ * automation would start on, and Reset puts it back. What the engine says it is set
+ * to is shown as it is.
+ */
+async function openNew() {
+  engine.body = {};
+  await act(async () => {
+    root.render(
+      createElement(BackgroundJobsPanel, {
+        isNew: true,
+        defaults: { project: "", harness: "claude", model: "claude:sonnet-5" },
+        onCancel: () => undefined,
+      }),
+    );
+  });
+}
+
+it("starts a new setup on the default, the local Mini LLM, and says so", async () => {
+  engine.local = true;
+  await probeHarnessAvailability({ force: true });
+  await openNew();
+  const trigger = container.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')!;
+  expect(trigger.textContent).toContain("Incord Mini 2B");
+  expect(container.textContent).toContain("This is the default: Incord Mini, on this machine.");
+});
+
+/*
+ * A MACHINE WITHOUT INCORD MINI IS NEVER SHOWN IT (the owner, 2026-11-11: no Mini LLM under
+ * 10 GB; "the new installation still shows Mini in the background job"): the engine says it
+ * writes titles on the agent CLIs (`runs_on`), and the panel shows those, the newest Haiku
+ * first, at low effort, for a new setup and for one set to the engine's own choice. Created as
+ * it is, it is saved as the engine's own choice, so the engine keeps going from one agent to
+ * the next rather than being pinned to Claude.
+ */
+const onAgents = (agent = "engine") => ({
+  ...jobs(agent, ""),
+  runs_on: {
+    kind: "agents",
+    agents: [
+      { agent: "claude", model: "haiku", effort: "low" },
+      { agent: "codex", model: "newest:luna", effort: "low" },
+    ],
+  },
+});
+
+it("shows the agent CLIs the engine writes titles on, never Incord Mini, on a machine without it", async () => {
+  engine.local = false;
+  await probeHarnessAvailability({ force: true });
+  await open(onAgents());
+  const trigger = container.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')!;
+  expect(trigger.textContent).not.toContain("Incord Mini");
+  // The picker names a model without its agent ("Haiku 5.5"); the note below gives the full name.
+  expect(trigger.textContent).toContain("Haiku 5.5");
+  expect(trigger.textContent).not.toContain("Haiku 4.5");
+  expect(container.textContent).toContain("This is the default: your agents, each on its cheapest model: Claude Haiku 5.5 at low effort, then");
+  expect(container.textContent).toContain("(Incord Mini is not on this machine)");
+});
+
+it("starts a new setup on the agent CLIs there, and creates it as the engine's own choice", async () => {
+  engine.local = false;
+  engine.saved = null;
+  await probeHarnessAvailability({ force: true });
+  engine.body = onAgents();
+  await act(async () => {
+    root.render(
+      createElement(BackgroundJobsPanel, {
+        isNew: true,
+        defaults: { project: "", harness: "claude", model: "claude:sonnet-5" },
+        onCancel: () => undefined,
+      }),
+    );
+  });
+  const trigger = container.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')!;
+  expect(trigger.textContent).toContain("Haiku 5.5");
+  expect(trigger.textContent).not.toContain("Incord Mini");
+  const create = [...container.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Create")!;
+  await act(async () => create.click());
+  expect(engine.saved).toMatchObject({ agent: "engine", local_model: "", effort: "" });
+});
+
+it("shows what the engine is set to, and names the default beside it", async () => {
+  engine.local = true;
+  await probeHarnessAvailability({ force: true });
+  await open(jobs("claude", "sonnet-5"));
+  const trigger = container.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')!;
+  expect(trigger.textContent).not.toContain("Incord Mini");
+  expect(container.textContent).toContain("The default is Incord Mini, on this machine; Reset puts it back.");
 });

@@ -307,6 +307,30 @@ export async function sendClaudeTurn(input: SendTurnInput): Promise<void> {
   await live.turns;
 }
 
+/** How long a `/compact` is waited for after a turn ended without its boundary (a 160k context took 72 s on the Mac). */
+export const COMPACT_CONFIRM_MS = 180_000;
+/** How often that wait looks. */
+const COMPACT_CONFIRM_POLL_MS = 250;
+/** The wait used, `COMPACT_CONFIRM_MS` but in tests (`__setClaudeCompactWaitForTests`). */
+let compactConfirmWait = COMPACT_CONFIRM_MS;
+
+/**
+ * Waits until `live` has seen its compaction boundary (`compactionConfirmed`, set by
+ * `handleLine` from `compactionFromSystem`), it is cancelled, or `limitMs` passes.
+ * Called by `compactClaudeContext`.
+ */
+export async function compactionConfirmed(
+  live: { compactionConfirmed: boolean; cancelled: boolean },
+  limitMs: number,
+  pollMs = COMPACT_CONFIRM_POLL_MS,
+): Promise<boolean> {
+  const until = Date.now() + limitMs;
+  while (!live.compactionConfirmed && !live.cancelled && Date.now() < until) {
+    await new Promise((resolve) => setTimeout(resolve, pollMs));
+  }
+  return live.compactionConfirmed;
+}
+
 export async function compactClaudeContext(
   input: CompactContextInput,
 ): Promise<void> {
@@ -341,7 +365,12 @@ export async function compactClaudeContext(
           text: `/compact ${COMPACT_KEEP_DROP}`,
           attachments: [],
         });
-        if (!live.compactionConfirmed) {
+        // The turn that ended may be one still running when `/compact` was written, not the
+        // compaction (the Mac, 2026-11-11: "did not confirm" at 20:22:03, Claude compacted at
+        // 20:23:04, and believing it failed Watchman compacted again 4 minutes later for
+        // nothing). Its boundary is waited for before it counts as failed.
+        if (!live.compactionConfirmed) await compactionConfirmed(live, compactConfirmWait);
+        if (!live.compactionConfirmed && !live.cancelled) {
           throw new Error("Claude Code did not confirm context compaction");
         }
       } catch (error) {
@@ -2061,7 +2090,13 @@ function launchOptions(
 }
 
 /** Exported for tests. */
+/** Tests wait this long for a late compaction boundary instead of `COMPACT_CONFIRM_MS`. */
+export function __setClaudeCompactWaitForTests(ms: number): void {
+  compactConfirmWait = ms;
+}
+
 export function __claudeTestReset(): void {
+  compactConfirmWait = COMPACT_CONFIRM_MS;
   liveByThread.clear();
   resumeByThread.clear();
   tasksByThread.clear();

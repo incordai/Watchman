@@ -90,6 +90,44 @@ describe("listening for commands only", () => {
     expect(transcribe).not.toHaveBeenCalled();
   });
 
+  it("drops a noise the speech model wrote a filler word for, and types a sentence that starts with one", async () => {
+    // The owner, 2026-11-11: with nobody talking, "yeah" and "ha" were typed.
+    const transcribe = vi.fn(async (_pcm: Uint8Array, _lang: string) => "Yeah.");
+    const { dictation, events } = setup(transcribe);
+    dictation.start();
+    await flush();
+    dictation.samples(quiet(500));
+    dictation.samples(voice(1000));
+    dictation.samples(quiet(900));
+    await flush();
+    expect(transcribe).toHaveBeenCalled();
+    expect(events.onText).not.toHaveBeenCalled();
+    transcribe.mockImplementation(async () => "Yeah, go ahead and fix the parser.");
+    dictation.samples(voice(1500));
+    dictation.samples(quiet(900));
+    await flush();
+    expect(events.onText).toHaveBeenCalledWith("Yeah, go ahead and fix the parser.");
+  });
+
+  it("drops a lone word with no sentence near it in hands-free, but keeps a plain answer and a send word", async () => {
+    // The owner, 2026-11-11: "I'm" alone was typed and sent.
+    const transcribe = vi.fn(async (_pcm: Uint8Array, _lang: string) => "I'm");
+    const events = { onText: vi.fn(), onState: vi.fn(), onError: vi.fn(), commandWords: () => true };
+    const dictation = new Dictation(events, () => "en", () => Promise.resolve({ stop: vi.fn() }), transcribe);
+    dictation.start();
+    await flush();
+    dictation.samples(quiet(500));
+    dictation.samples(voice(600));
+    dictation.samples(quiet(900));
+    await flush();
+    expect(events.onText).not.toHaveBeenCalled();
+    transcribe.mockImplementation(async () => "Yes.");
+    dictation.samples(voice(600));
+    dictation.samples(quiet(900));
+    await flush();
+    expect(events.onText).toHaveBeenCalledWith("Yes.");
+  });
+
   it("types a lone command as a word when commands mean nothing here (plain dictation)", async () => {
     const { dictation, events, transcribe } = setup(vi.fn(async (_pcm: Uint8Array, _lang: string) => "Stop."));
     dictation.start();

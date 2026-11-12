@@ -1,5 +1,6 @@
-import { createContext, type ComponentProps } from "react";
+import { createContext, type ComponentProps, type ReactNode } from "react";
 import type { WorkspaceTitleActions } from "../../../app/shell/TitleBarControls";
+import type { FilePaneTab } from "../../workspace/model/layout";
 
 /**
  * The space in the chat window's top bar (`ChatView.tsx`) that the chat page
@@ -20,10 +21,33 @@ export type ChatPageActions = { onSearch?: () => void; onNew?: () => void };
 export const ChatTopBarActions = createContext<(actions: ChatPageActions) => void>(() => {});
 
 /**
- * The icon row (Notes, Browser, Terminal, Search, +) for the chat list's own
+ * The icon row (Notes, Browser, Search, +) for the chat list's own
  * header, where a session's Workspace header holds it while the rail is open
  * (`app/shell/Sidebar.tsx` RailHeader; the owner, 2026-10-29: the same as the
  * session window). Null while the rail is minimised: then `ChatView.tsx` keeps
  * the row in the top bar, as `TitleBar.tsx` TitleBarTrailing does.
  */
 export const ChatListHeaderActions = createContext<ComponentProps<typeof WorkspaceTitleActions> | null>(null);
+
+/**
+ * The Chat page's browser pages on the top bar (`ChatTabs.tsx`), from `App.tsx` through
+ * `ChatView.tsx`. `active` is the page filling the view, or null while a chat does: `onLeave` puts
+ * the chat back and keeps the pages open. Null where the page has no browser (agent chats, tests).
+ */
+export type ChatBrowserBarState = {
+  tabs: FilePaneTab[];
+  active: string | null;
+  onSelect: (id: string) => void;
+  onClose: (id: string) => void;
+  onLeave: () => void;
+};
+export const ChatBrowserBar = createContext<ChatBrowserBarState | null>(null);
+
+/**
+ * Those pages themselves (`ChatBrowserPanel`, from `App.tsx` through `ChatView.tsx`), drawn by
+ * `ChatPage.tsx` in the conversation's place, right of the chat list. The list and the top bar's
+ * block over it stay as they are while a page is open (the owner, 2026-11-10, the third report:
+ * hiding the whole page hid the list, and the bar's block over it, sized from the list, shrank to
+ * nothing, so the tabs slid over to the left). Null where the page has no browser.
+ */
+export const ChatBrowserPage = createContext<ReactNode>(null);

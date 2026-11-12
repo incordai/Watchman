@@ -2,6 +2,7 @@ import { DEFAULTS, PhraseSegmenter, isNonSpeech, toPcm16, type Phrase } from "./
 import { transcribePhrase, VoiceError } from "./voiceEngine";
 import { COMMAND_PROMPT, matchVoiceCommand } from "./voiceCommands";
 import { loadPersonalPhrases } from "./personalPhrases";
+import { isFillerOnly } from "./voiceEcho";
 import { isWebClient } from "../../../platform/web/mode";
 import { appLog } from "../../../shared/appLog";
 
@@ -327,12 +328,23 @@ export class Dictation {
           // Heard differently in context than alone: the model is guessing at
           // unclear audio, so nothing is typed ("" counts as non-speech).
           if (again !== NO_CONTEXT) text = again ?? "";
+          // No sentence near it to belong to, in hands-free, which hears the room (the owner,
+          // 2026-11-11: "I'm" alone was typed and sent): a lone word or two is noise unless it is
+          // a send word or a plain answer. The mic button is pressed on purpose: kept there.
+          else if (this.events.commandWords?.() && !isSendWord(text) && !isPlainAnswer(text)) {
+            appLog("voice.noise_dropped", `speech=${phrase.speechMs} chars=${text.length} lone=true`);
+            text = "";
+          }
         } else if (!isNonSpeech(text)) {
           this.previous = { samples: phrase.samples, text };
         }
         // A phrase too short to be a sentence counts only as a spoken send: a
         // model handed a cough or an "mm" otherwise writes a word for it.
-        const kept = !isNonSpeech(text) && (!phrase.short || isSendWord(text));
+        // Only filler words ("yeah", "ha", "hmm") is a noise in the room the model put a
+        // word to (the owner, 2026-11-11): dropped, and the drop logged with its length.
+        const noise = isFillerOnly(text);
+        if (noise) appLog("voice.noise_dropped", `speech=${phrase.speechMs} chars=${text.length}`);
+        const kept = !noise && !isNonSpeech(text) && (!phrase.short || isSendWord(text));
         if (!this.failed && era === this.era && kept) this.events.onText(text);
       } catch (reason) {
         this.fail(reason instanceof VoiceError ? reason.message : `Voice failed: ${String(reason)}`);
@@ -429,4 +441,12 @@ function wordCount(text: string): number {
 function isSendWord(text: string): boolean {
   const spoken = spokenSend(text);
   return spoken.send && spoken.text === "";
+}
+
+/** A one-word answer the owner gives the agent on its own ("yes", "no"), never noise. */
+const PLAIN_ANSWER = /^\s*(?:yes|no|okay|ok|sure|nope)[.!?,]*\s*$/i;
+
+/** Whether `text` is a plain answer (`PLAIN_ANSWER`). Called by `Dictation.enqueue`. */
+function isPlainAnswer(text: string): boolean {
+  return PLAIN_ANSWER.test(text);
 }

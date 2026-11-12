@@ -413,8 +413,6 @@ mod tests {
     }
 
     #[test]
-    // This subprocess deliberately dies before it can wait; the parent verifies cleanup.
-    #[allow(clippy::zombie_processes)]
     fn abrupt_exit_kills_children() {
         const MARKER: &str = "WATCHMAN_JOB_TEST_CHILD";
         const PID_FILE: &str = "WATCHMAN_JOB_TEST_DESCENDANT_FILE";
@@ -530,6 +528,13 @@ mod tests {
             println!("TERMINAL_PID={}", terminal.process_id().unwrap());
             println!("DESCENDANT_PID={descendant_pid}");
             println!("EXTERNAL_PID={}", external.id());
+            // Each child is waited on by a thread of its own. This process
+            // dies just below before either exits (the managed one is then
+            // stopped by the job, the external one runs on: what the parent
+            // checks); the threads are what reaps them should it ever not.
+            for mut process in [child, external] {
+                std::thread::spawn(move || process.wait());
+            }
             std::io::stdout().flush().unwrap();
             // Skip every Rust destructor, as a forced termination would.
             unsafe {

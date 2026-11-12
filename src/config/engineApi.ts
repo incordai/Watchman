@@ -372,6 +372,8 @@ export const ENGINE_API = {
       `/v1/memory/stt/transcribe?language=${enc(language)}${prompt ? `&prompt=${enc(prompt)}` : ""}`,
     /* Text to speech (engine cddf386b+); see features/voice/model/engineSpeech.ts. */
     speak: "/v1/memory/tts/speak",
+    /** The same words as raw 16-bit PCM pieces sent as they are made (`speech.ts` streamWithEngine). */
+    speakStream: "/v1/memory/tts/speak/stream",
     voices: "/v1/memory/tts/voices",
     speechStatus: "/v1/memory/tts/status",
     /**
@@ -382,6 +384,20 @@ export const ENGINE_API = {
      * background, one at a time. 404 on an engine without it.
      */
     models: "/v1/memory/models/status",
+    /**
+     * Each model of `models` also carries (an older engine lacks them; "speech" and "speech-small"
+     * are the Fast and Small speech models): `choice` ("fast"|"small"|"both" for the speech ids,
+     * null otherwise; the embedder and reranker and the Mini LLM ship at q4 only), `installed` (the
+     * version in place: the archive name, "custom" for the owner's own model; null when absent),
+     * `offered` ([{ archive, archive_bytes, unpacked_bytes }]),
+     * `restart_needed` (bool) and `switching` (null, or { download } for a replacement being fetched
+     * while the model in place still reads ready). A speech model nobody chose is listed with
+     * download state `none`.
+     *
+     * POST, no body: the engine reads its settings again (what Settings › Local models just saved) and
+     * restarts its downloader; answers with the same body as `models`. 404 on an engine without it.
+     */
+    modelsReplan: "/v1/memory/models/replan",
   },
 
   /* The Watchman recorder: how past tool calls ran, per project (`task`). */

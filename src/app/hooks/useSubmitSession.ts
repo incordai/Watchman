@@ -15,10 +15,12 @@ import {
   pickBackgroundText,
   promoteLastAssistantToPlan,
   rewindHarnessLastTurn,
+  runTitleJob,
   sendHarnessTurn,
   steerHarnessTurn,
   stopHarnessSession,
   stopStreaming,
+  titleFallbackTarget,
   type HarnessEvent,
 } from "../../integrations/harness";
 import {
@@ -397,7 +399,9 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
 
       const pendingSwitch = pendingComposerSwitch(current);
 
-      if (current.busy && !pendingSwitch) {
+      // A compaction runs in the background without marking the session busy
+      // (`useHandoffAndCompact.ts`); a message sent meanwhile takes this path and is queued.
+      if ((current.busy || current.compacting) && !pendingSwitch) {
         if (
           operatorCommand.matched &&
           options?.queuedMessageId &&
@@ -420,6 +424,7 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
             operatorCommand.matched,
           worktreePreparing: Boolean(current.worktreePreparing),
           backgroundWork: Boolean(current.backgroundTasks?.length),
+          compacting: Boolean(current.compacting),
         });
         if (followUpBehavior === "queue") {
           setSessions((prev) =>
@@ -764,19 +769,26 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
         if (!generateTitle && !isFirstTurn) return;
         const titleMessage =
           harnessText || attachments.map((file) => file.name).join(", ");
-        // Written by the background model chosen in Settings, when one is.
+        // Written by the background model chosen in Settings, else the title
+        // job's default (the local Mini LLM, while it is ready); where that
+        // cannot write it, by the session's own agent, as before.
         const titleTarget = backgroundTitleTarget(
           current.harness,
           providerAccountId,
         );
         const generating = generateTitle
-          ? generateHarnessTitle(titleTarget.harness, {
-              sessionId,
-              cwd: workCwd,
-              message: titleMessage,
-              providerAccountId: titleTarget.providerAccountId,
-              model: titleTarget.model,
-            })
+          ? runTitleJob(
+              titleTarget,
+              titleFallbackTarget(current.harness, providerAccountId),
+              (target) =>
+                generateHarnessTitle(target.harness, {
+                  sessionId,
+                  cwd: workCwd,
+                  message: titleMessage,
+                  providerAccountId: target.providerAccountId,
+                  model: target.model,
+                }),
+            )
           : Promise.resolve(null);
         void generating
           .then(async (generated) => {

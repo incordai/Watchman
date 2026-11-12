@@ -26,22 +26,29 @@ export const WORK_CLIPS: Record<WorkMoment, readonly string[]> = {
   asks_owner: ["wave_hello_left_hand", "wave_hello"],
   owner_answered: ["nod_yes"],
   // The turn is over: joy by how long it took, then a bow as it says the closing line.
-  long_work_done: ["cheer_jump", "victory"],
+  long_work_done: ["cheer_jump", "victory", "stretch_yawn"],
   very_long_work_done: ["dance_groove", "dancing"],
   signing_off: ["bow", "exiting_hello"],
   turn_failed: ["shrug"],
 };
 
-/** The loop that fits each kind of work, by clip name; the thinking pool as usual for the rest. */
+/**
+ * The loop that fits each kind of work, by clip name; the thinking pool as usual for the rest.
+ * The working clips of the owner's pack, at a laptop, on a phone or on the floor (the owner,
+ * 2026-11-11: "most have a laptop and mobile, use them for agent working, agent testing").
+ */
 export const WORK_LOOPS: Partial<Record<WorkPhase, string>> = {
-  reading: "thinking",
-  searching: "thinking",
-  web: "thinking",
-  editing: "thinking_left_hand",
-  helper: "thinking_left_hand",
-  shipping: "thinking_left_hand",
-  testing: "waiting",
-  command: "waiting",
+  reading: "desk_thinking",
+  searching: "desk_thinking",
+  web: "phone_scroll",
+  editing: "desk_typing",
+  helper: "floor_crosslegged",
+  shipping: "desk_typing",
+  testing: "floor_laptop",
+  command: "floor_laptop",
+  queued: "floor_hug_knees",
+  background: "floor_lying_kick",
+  compacting: "floor_side_sit",
 };
 
 /** The least time between two gestures of ordinary work. */

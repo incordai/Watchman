@@ -60,6 +60,7 @@
       "resources/voice/rin.vrm": "voice/rin.vrm",
       "resources/voice/clips/*.vrma": "voice/clips/",
       "resources/voice/sounds/*.mp3": "voice/sounds/",
+      "resources/voice/props/*.glb": "voice/props/",
       "resources/voice/LICENSES.md": "voice/LICENSES.md",
       "resources/inbrowse-marketplace/": "inbrowse-marketplace/"
     },

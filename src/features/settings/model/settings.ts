@@ -46,6 +46,7 @@ export type SettingsSectionId =
   | "chat"
   | "research"
   | "voice"
+  | "local-models"
   | "providers"
   | "skills"
   | "plugins"
@@ -171,6 +172,18 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     keywords: "voice microphone mic dictation speech talk transcribe model download language teach train accent commands",
     // The engine's speech model, reached through the desktop, and the phone's own voices.
     phone: true,
+  },
+  {
+    id: "local-models",
+    group: "agents",
+    label: "Local models",
+    description:
+      "The models that run on this computer: what each is for, which version is installed, and the speech model choice.",
+    keywords:
+      "local models search embedder reranker rag mini llm language speech voice text recognition ocr q4 q8 quality download disk size precision restart engine",
+    // The choice is saved by the computer's own commands (local_models_choose,
+    // local_models_restart_engine), which the bridge does not carry.
+    phone: false,
   },
   {
     id: "providers",
@@ -641,6 +654,11 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     label: "Use Incord tools",
     keywords: "chat incord agent tools coming soon",
   },
+  { id: "local-model-search", section: "local-models", label: "Memory embedder and reranker version", keywords: "local model search memory embedder reranker rag q4 download disk restart" },
+  { id: "local-model-language", section: "local-models", label: "Mini LLM version", keywords: "local model mini llm language q4 download disk" },
+  { id: "local-model-speech", section: "local-models", label: "Speech to text version", keywords: "local model speech dictation microphone fast small both download disk" },
+  { id: "local-model-voice", section: "local-models", label: "Voice (text to speech) model", keywords: "local model voice text to speech read aloud status" },
+  { id: "local-model-text", section: "local-models", label: "Text recognition (OCR) model", keywords: "local model text recognition ocr images screenshots status" },
   { id: "research-model-claude", section: "research", label: "Claude research model", keywords: "research model haiku automatic" },
   { id: "research-model-codex", section: "research", label: "Codex research model", keywords: "research model mini automatic" },
   { id: "research-model-antigravity", section: "research", label: "agy research model", keywords: "research model gemini flash automatic" },
@@ -748,6 +766,18 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     section: "providers",
     label: "agy subagents",
     keywords: "subagent sub agent antigravity agy gemini invoke helper off on",
+  },
+  {
+    id: "btw-claude",
+    section: "providers",
+    label: "Claude side questions",
+    keywords: "btw side question aside model effort read only research",
+  },
+  {
+    id: "btw-codex",
+    section: "providers",
+    label: "Codex side questions",
+    keywords: "btw side question aside model effort read only research",
   },
   {
     id: "provider-accounts",

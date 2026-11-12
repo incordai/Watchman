@@ -45,6 +45,12 @@ export interface EngineModel {
   id: string;
   label: string;
   download: ModelDownload;
+  /**
+   * What the engine runs on for this model ("fast", "small" or "both" for the speech ids; the
+   * engine's newer status says it). Absent from an engine too old to; `engineGate.ts` `counted`
+   * reads it to tell a speech model nobody chose from one that is coming.
+   */
+  choice?: string;
 }
 
 const count = (value: unknown) =>
@@ -73,7 +79,12 @@ export function parseModels(body: unknown): EngineModel[] {
     const m = record(item);
     const download = parseDownload(m.download);
     if (typeof m.id !== "string" || typeof m.label !== "string" || !download) continue;
-    models.push({ id: m.id, label: m.label, download });
+    models.push({
+      id: m.id,
+      label: m.label,
+      download,
+      ...(typeof m.choice === "string" && m.choice.trim() ? { choice: m.choice.trim() } : {}),
+    });
   }
   return models;
 }

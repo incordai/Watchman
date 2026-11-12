@@ -124,7 +124,10 @@ describe("harness registry", () => {
       pi: true,
       omp: true,
       fx: false,
-      antigravity: false,
+      // SPEC CHANGED (2026-11-10, growth compaction for every agent that can): Antigravity
+      // compacts through the agy CLI's `/compact` (antigravityAdapter.ts compactContext,
+      // measured on agy 1.5.4); this said false.
+      antigravity: true,
       incode: false,
     });
   });

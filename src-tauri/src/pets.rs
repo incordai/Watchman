@@ -60,6 +60,11 @@ pub struct InstalledPet {
     /// The sheet on disk, for the window's asset URL.
     #[serde(default)]
     pub sheet_path: String,
+    /// The sheet's hash as downloaded: a gallery whose sheet's hash is now another has a new
+    /// picture for it (`pets_update`). Empty in a `pet.json` from before 2026-11-11: the sheet
+    /// on disk is hashed instead.
+    #[serde(default)]
+    pub sha256: String,
 }
 
 /// An id is lowercase letters, digits and dashes: it names a folder, so it
@@ -130,22 +135,73 @@ pub fn pet_install(app: AppHandle, id: String) -> Result<InstalledPet, String> {
         .into_iter()
         .find(|pet| pet.id == id)
         .ok_or_else(|| "the pet gallery no longer offers that pet".to_string())?;
-    let sheet = settings().fetch_file(&pet.sheet, pet.bytes, &pet.display_name)?;
-    verified(&sheet, &pet)?;
+    install(&pets_dir(&app)?, &pet)
+}
 
-    let dir = pets_dir(&app)?.join(&pet.id);
+/// Fetches `pet`'s sheet, checks it against the catalog, and writes it with its `pet.json`
+/// into `pets/<id>/`. Called by `pet_install` and `pets_update`.
+fn install(pets: &Path, pet: &GalleryPet) -> Result<InstalledPet, String> {
+    let sheet = settings().fetch_file(&pet.sheet, pet.bytes, &pet.display_name)?;
+    verified(&sheet, pet)?;
+    write_installed(pets, pet, &sheet)
+}
+
+/// Writes a checked sheet and its `pet.json` (with the sheet's hash) into `pets/<id>/`.
+fn write_installed(pets: &Path, pet: &GalleryPet, sheet: &[u8]) -> Result<InstalledPet, String> {
+    let dir = pets.join(&pet.id);
     std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
     let sheet_path = dir.join("spritesheet.webp");
-    write_whole(&sheet_path, &sheet)?;
+    write_whole(&sheet_path, sheet)?;
     let installed = InstalledPet {
         id: pet.id.clone(),
         display_name: pet.display_name.clone(),
         description: pet.description.clone(),
         sheet_path: String::new(),
+        sha256: pet.sha256.clone(),
     };
     let meta = serde_json::to_vec_pretty(&installed).map_err(|error| error.to_string())?;
     write_whole(&dir.join("pet.json"), &meta)?;
     Ok(InstalledPet { sheet_path: sheet_path.to_string_lossy().into_owned(), ..installed })
+}
+
+/// The downloaded pets whose picture the gallery has changed since (the owner, 2026-11-11:
+/// "I changed the pets Dario, Sundar and Mark on GitHub, update those too"): the catalog's
+/// hash for the pet is not the one it was downloaded with (or, for a `pet.json` from before
+/// the hash was kept, not the sheet's on disk).
+fn outdated(installed: &[InstalledPet], catalog: &[GalleryPet]) -> Vec<GalleryPet> {
+    installed
+        .iter()
+        .filter_map(|have| {
+            let offered = catalog.iter().find(|pet| pet.id == have.id)?;
+            let had = if have.sha256.is_empty() {
+                downloads::sha256_hex(&std::fs::read(&have.sheet_path).ok()?)
+            } else {
+                have.sha256.clone()
+            };
+            (!had.eq_ignore_ascii_case(&offered.sha256)).then(|| offered.clone())
+        })
+        .collect()
+}
+
+/// Brings every downloaded pet whose picture the gallery has changed up to date, each checked
+/// against the catalog as a first download is; answers the names of the pets updated. A pet
+/// that fails keeps its old picture and the next start tries again. Called once a run by the
+/// window (`petGallery.ts` `updateDownloadedPets`, from `usePet.ts`).
+#[tauri::command(async)]
+pub fn pets_update(app: AppHandle) -> Result<Vec<String>, String> {
+    let dir = pets_dir(&app)?;
+    let installed = installed_in(&dir);
+    if installed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut updated = Vec::new();
+    for pet in outdated(&installed, &fetch_catalog()?) {
+        match install(&dir, &pet) {
+            Ok(_) => updated.push(pet.display_name),
+            Err(error) => eprintln!("[pets] {} kept its old picture: {error}", pet.display_name),
+        }
+    }
+    Ok(updated)
 }
 
 /// The pets downloaded to this machine.
@@ -227,11 +283,33 @@ mod tests {
         assert!(pets[1].sheet_path.ends_with("spritesheet.webp"));
     }
 
+    /// A PICTURE CHANGED IN THE GALLERY IS FOUND: by the hash kept at download, or, in a
+    /// `pet.json` from before the hash was kept, by hashing the sheet on disk; an unchanged pet,
+    /// and one the gallery no longer offers, are left alone.
+    #[test]
+    fn a_downloaded_pet_whose_gallery_picture_changed_is_outdated() {
+        let dir = TestDir::new("pets-outdated");
+        let old = pet("dario", b"old sheet");
+        let new = pet("dario", b"new sheet");
+        let same = pet("doro", b"doro sheet");
+        write_installed(&dir, &old, b"old sheet").unwrap();
+        write_installed(&dir, &same, b"doro sheet").unwrap();
+        let installed = installed_in(&dir);
+        assert_eq!(outdated(&installed, &[new.clone(), same.clone()]), vec![new.clone()]);
+        assert!(outdated(&installed, &[same.clone()]).is_empty(), "no longer offered: left alone");
+        // A pet.json with no hash (downloaded before it was kept): the sheet on disk decides.
+        std::fs::write(dir.join("dario").join("pet.json"), r#"{"id":"dario","displayName":"Dario","description":""}"#).unwrap();
+        let installed = installed_in(&dir);
+        assert!(installed.iter().any(|p| p.id == "dario" && p.sha256.is_empty()));
+        assert_eq!(outdated(&installed, &[new.clone()]), vec![new]);
+        assert!(outdated(&installed, &[old]).is_empty(), "the sheet on disk is the catalog's");
+    }
+
     /// Against the published gallery (network, so run on purpose:
     /// `cargo test --lib pets:: -- --ignored`): its catalog offers pets, and
     /// the smallest downloads and matches its size and hash.
     #[test]
-    #[ignore]
+    #[ignore = "live: downloads from the published gallery"]
     fn the_live_gallery_serves_verified_pets() {
         let pets = fetch_catalog().expect("the gallery answers");
         assert!(!pets.is_empty(), "the gallery offers pets");

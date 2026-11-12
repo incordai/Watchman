@@ -193,6 +193,7 @@ export function toTitleTab(
     ),
     terminal: hasTerminal && agents.harnesses.length === 0,
     browser: focusedFileTab(tab)?.browser ? true : undefined,
+    browserUrl: focusedFileTab(tab)?.browser?.url,
     previewFileId: previewWorkspaceFile(tab)?.id,
     groupId: tab.groupId,
   };

@@ -52,6 +52,7 @@ import { OlderBlocks } from "./OlderBlocks";
 import { CacheNotice, useMinuteClock } from "./CacheNotice";
 import { CommitPill } from "../../source-control/ui/CommitPill";
 import { cacheDot } from "../model/cacheGuard";
+import { sessionWaitStatus } from "../model/waitStatus";
 import { PooledTranscript, type TranscriptPool } from "./TranscriptPool";
 import { TranscriptFind } from "./TranscriptFind";
 import {
@@ -73,11 +74,10 @@ import {
   loadNotesEnabled,
   subscribeNotesEnabled,
 } from "../../settings/model/settings";
-import { isLiveHarness } from "../../../integrations/harness/core/registry";
+import { isLiveHarness, modelWelcomeKind } from "../../../integrations/harness/core/registry";
 import { getComposerDraft, setComposerDraft } from "../model/draftCache";
 import { resolveModel } from "../model/models";
 import { isAstraModel } from "../model/astraWelcome";
-import { isOpus55Model } from "../model/opusWelcome";
 import { AstraWelcome } from "./AstraWelcome";
 import { OpusWelcome } from "./OpusWelcome";
 import { projectKey } from "../../../shared/lib/paths";
@@ -364,7 +364,8 @@ export const SessionPane = memo(function SessionPane({
   }, [session.id, editLastTurnSupported]);
   const modelWelcomeSequence = useRef(0);
   const [modelWelcome, setModelWelcome] = useState<{
-    kind: "astra" | "opus";
+    /** "astra", or the scene a provider names (`modelWelcomeKind`: "opus"). */
+    kind: string;
     run: number;
   } | null>(null);
   const dismissModelWelcome = useCallback(() => setModelWelcome(null), []);
@@ -616,10 +617,8 @@ export const SessionPane = memo(function SessionPane({
         // A new key restarts the animation and its cleanup timer on every pick.
         const kind = isAstraModel(selected)
           ? "astra"
-          : isOpus55Model(selected)
-            ? "opus"
-            : null;
-        setModelWelcome(kind && { kind, run: ++modelWelcomeSequence.current });
+          : modelWelcomeKind(selected);
+        setModelWelcome(kind ? { kind, run: ++modelWelcomeSequence.current } : null);
       }}
       onModelSettingsChange={(settings) =>
         onModelSettingsChange(session.id, settings)
@@ -703,9 +702,9 @@ export const SessionPane = memo(function SessionPane({
       {modelWelcome && visible ? (
         modelWelcome.kind === "astra" ? (
           <AstraWelcome key={modelWelcome.run} onDone={dismissModelWelcome} />
-        ) : (
+        ) : modelWelcome.kind === "opus" ? (
           <OpusWelcome key={modelWelcome.run} onDone={dismissModelWelcome} />
-        )
+        ) : null
       ) : null}
       {inSplit ? (
         <div
@@ -820,6 +819,8 @@ export const SessionPane = memo(function SessionPane({
                   modelSettings={session.modelSettings}
                   pendingQuestion={!!session.pendingQuestion}
                   backgroundTasks={session.backgroundTasks}
+                  // In the queue or waiting on a background job, said on the live line (`waitStatus.ts`).
+                  liveStatus={sessionWaitStatus(session)}
                   // No approval handler: the transcript shows a permission
                   // request read-only, and it is answered on its card
                   // (`ApprovalToasts.tsx`, fed by `approvalToast.ts`).

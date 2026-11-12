@@ -8,6 +8,8 @@ import {
   BACKGROUND_MODEL_CHANGE_EVENT,
   loadBackgroundModel,
   saveBackgroundModel,
+  titleFallbackModel,
+  titleModelDefault,
 } from "../../../features/settings/model/backgroundModel";
 import { setHarnessAvailability, type HarnessAvailability } from "./availabilityState";
 import { registerHarness, type HarnessAdapter } from "./registry";
@@ -16,7 +18,13 @@ import {
   generateCommitMessage,
   generatePrContent,
   pickBackgroundText,
+  runTitleJob,
+  titleFallbackTarget,
+  type TitleTarget,
 } from "./textHarness";
+
+const mocks = vi.hoisted(() => ({ appLog: vi.fn() }));
+vi.mock("../../../shared/appLog", () => ({ appLog: mocks.appLog }));
 
 /*
  * The one model Watchman's background jobs run on (Settings › Providers ›
@@ -66,6 +74,7 @@ function agent(id: "claude" | "codex"): HarnessAdapter {
 beforeEach(() => {
   localStorage.clear();
   calls.length = 0;
+  mocks.appLog.mockClear();
   setHarnessAvailability(INSTALLED);
   registerHarness(agent("claude"));
   registerHarness(agent("codex"));
@@ -96,6 +105,248 @@ describe("the background model setting", () => {
       localStorage.setItem("watchman.backgroundModel", raw);
       expect(loadBackgroundModel()).toBeNull();
     }
+  });
+});
+
+/*
+ * Spec change, owner 2026-11-10: titles only. The local Mini LLM is the default of
+ * the session TITLE job alone; commit messages, pull request text and worktree
+ * branch names stay on Automatic (the agent's own quick model), whether or not the
+ * Mini LLM is ready. These first held for every background job.
+ */
+
+/** The local Mini LLM as a stand-in: it writes a title, and would write a commit message and PR text if it were ever asked. */
+function mini(): HarnessAdapter {
+  return {
+    id: "local",
+    live: true,
+    async sendTurn() {},
+    async steerTurn() {},
+    async cancelTurn() {},
+    respondApproval() {},
+    async stopSession() {},
+    async forgetSession() {},
+    bindSession() {},
+    async generateTitle(input) {
+      calls.push({ harness: "local", job: "title", model: input.model });
+      return { title: "Mini title", workItem: null };
+    },
+    async generateCommitMessage(_cwd, _signal, model) {
+      calls.push({ harness: "local", job: "commit", model });
+      return "Mini must never write this";
+    },
+    async generatePrContent(_cwd, model) {
+      calls.push({ harness: "local", job: "pr", model });
+      return { title: "Mini", body: "", base: "main", head: "mc/x" };
+    },
+  };
+}
+
+describe("the title job's default model is the local Mini LLM", () => {
+  const own = (harness: "claude" | "codex" = "claude"): TitleTarget => titleFallbackTarget(harness);
+
+  it("is read from the settings file and names the local model", () => {
+    expect(titleModelDefault()).toEqual({
+      harness: "local",
+      model: "local:incord-mini",
+      label: "Incord Mini, on this machine",
+    });
+  });
+
+  it("is what a title is written on when nothing is chosen and the model is ready", async () => {
+    setHarnessAvailability({ ...INSTALLED, local: true });
+    registerHarness(mini());
+    const target = backgroundTitleTarget("claude", "work");
+    expect(target).toEqual({ harness: "local", model: "incord-mini", byDefault: true, providerAccountId: undefined });
+    const { generateHarnessTitle } = await import("./registry");
+    const run = (t: TitleTarget) =>
+      generateHarnessTitle(t.harness, { sessionId: "s", cwd: "/repo", message: "hi", model: t.model });
+    await expect(runTitleJob(target, own(), run)).resolves.toEqual({ title: "Mini title", workItem: null });
+    expect(calls).toEqual([{ harness: "local", job: "title", model: "incord-mini" }]);
+    expect(mocks.appLog).not.toHaveBeenCalled();
+  });
+
+  it("is beaten by the owner's own choice, keeping its account only on its own agent", () => {
+    setHarnessAvailability({ ...INSTALLED, local: true });
+    saveBackgroundModel({ harness: "codex", model: "codex-gpt-5" });
+    expect(backgroundTitleTarget("claude", "work")).toEqual({ harness: "codex", model: "gpt-5", providerAccountId: undefined });
+    expect(backgroundTitleTarget("codex", "work")).toEqual({ harness: "codex", model: "gpt-5", providerAccountId: "work" });
+  });
+
+  it("is not used while the model is not downloaded: the session's agent writes the title, and the log says so", async () => {
+    // INSTALLED has local: false, the state of an engine that has no local model yet.
+    // Not skipped by a remembered failure but by a status read: the engine says it has no model.
+    const target = backgroundTitleTarget("claude", "work");
+    expect(target).toEqual({ harness: "claude", providerAccountId: "work", model: "haiku" });
+    const run = vi.fn(async (t: TitleTarget) => t.harness);
+    await expect(runTitleJob(target, target, run)).resolves.toBe("claude");
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(mocks.appLog).toHaveBeenCalledTimes(1);
+    expect(mocks.appLog.mock.calls[0]).toEqual([
+      "background.default",
+      expect.stringContaining("session title: Incord Mini, on this machine is not ready"),
+    ]);
+    expect(mocks.appLog.mock.calls[0][1]).toContain("claude on haiku");
+  });
+
+  it("says nothing about the default when the owner chose a model", async () => {
+    saveBackgroundModel({ harness: "codex", model: "codex-gpt-5-mini" });
+    const target = backgroundTitleTarget("claude");
+    await runTitleJob(target, own(), async () => "x");
+    expect(mocks.appLog).not.toHaveBeenCalled();
+  });
+
+  it("writes the title on the session's agent when the model fails, and the title does not fail", async () => {
+    setHarnessAvailability({ ...INSTALLED, local: true });
+    const target = backgroundTitleTarget("claude", "work");
+    const run = vi.fn(async (t: TitleTarget) => {
+      if (t.byDefault) throw new Error("Incord Mini is busy with other replies.");
+      return `${t.harness}/${t.providerAccountId}/${t.model}`;
+    });
+    await expect(runTitleJob(target, titleFallbackTarget("claude", "work"), run)).resolves.toBe(
+      "claude/work/haiku",
+    );
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(mocks.appLog).toHaveBeenCalledWith(
+      "background.fallback",
+      expect.stringContaining("Incord Mini is busy with other replies."),
+    );
+    expect(mocks.appLog.mock.calls[0][1]).toContain("this title uses claude on haiku");
+  });
+
+  it("falls back to exactly the cheapest model the settings name for the agent used: the newest of its family", async () => {
+    setHarnessAvailability({ ...INSTALLED, local: true });
+    // Codex's live list: two Lunas and a Sol; agy's is the seed list (its newest Flash, lowest level).
+    const codexList = (...nativeIds: string[]) =>
+      setHarnessModels(
+        "codex",
+        nativeIds.map((nativeId) => ({ id: `codex-${nativeId}`, harness: "codex" as const, name: nativeId, nativeId })),
+      );
+    codexList("gpt-5.6-luna", "gpt-6-luna", "gpt-6.1-sol");
+    const cheapest: [harness: "claude" | "codex" | "antigravity" | "cursor", named: string | undefined, launched: string | undefined][] = [
+      // Claude's own alias: its CLI resolves the newest Haiku itself.
+      ["claude", "haiku", "haiku"],
+      ["codex", "newest:luna", "gpt-6-luna"],
+      ["antigravity", "newest:flash", "gemini-3.8-flash-low"],
+      // An agent the settings name none for runs its own quick model.
+      ["cursor", undefined, undefined],
+    ];
+    for (const [harness, named, launched] of cheapest) {
+      const ran: (string | undefined)[] = [];
+      // SPEC CHANGED (the owner, 2026-11-11): an agent that gives no title now hands it to the
+      // next installed agent, so the agent here answers; this test is about which model it runs.
+      const run = async (t: TitleTarget) => {
+        if (t.byDefault) throw new Error("Incord Mini could not load.");
+        ran.push(`${t.harness}:${t.model}`);
+        return "a title";
+      };
+      await runTitleJob(backgroundTitleTarget(harness), titleFallbackTarget(harness), run);
+      expect(ran, harness).toEqual([`${harness}:${launched}`]);
+      expect(titleFallbackModel(harness), harness).toBe(named);
+    }
+    // A newer Luna arrives in Codex's list: the very next title falls back to it, with no edit.
+    codexList("gpt-5.6-luna", "gpt-6-luna", "gpt-6.1-luna", "gpt-6.1-sol");
+    expect(titleFallbackTarget("codex").model).toBe("gpt-6.1-luna");
+    // A family the list does not hold runs the agent's own quick model, never an old id.
+    codexList("gpt-6.1-sol");
+    expect(titleFallbackTarget("codex").model).toBeUndefined();
+  });
+
+  it("tries the default first for every title: a failure covers that one title only", async () => {
+    setHarnessAvailability({ ...INSTALLED, local: true });
+    const answers = ["fail", "ok"];
+    registerHarness({
+      ...mini(),
+      async generateTitle(input) {
+        calls.push({ harness: "local", job: "title", model: input.model });
+        if (answers.shift() === "fail") throw new Error("Incord Mini is busy with other replies.");
+        return { title: "Mini title", workItem: null };
+      },
+    });
+    registerHarness({
+      ...agent("claude"),
+      async generateTitle(input) {
+        calls.push({ harness: "claude", job: "title", model: input.model });
+        return { title: "Claude title", workItem: null };
+      },
+    });
+    const { generateHarnessTitle } = await import("./registry");
+    const title = (sessionId: string) =>
+      runTitleJob(backgroundTitleTarget("claude"), titleFallbackTarget("claude"), (t) =>
+        generateHarnessTitle(t.harness, { sessionId, cwd: "/repo", message: "hi", model: t.model }),
+      );
+    // Job 1: Mini fails, so this one title is the agent's, on its cheapest model.
+    await expect(title("one")).resolves.toEqual({ title: "Claude title", workItem: null });
+    // Job 2: Mini is tried again, and writes it; nothing remembered the failure.
+    await expect(title("two")).resolves.toEqual({ title: "Mini title", workItem: null });
+    expect(calls).toEqual([
+      { harness: "local", job: "title", model: "incord-mini" },
+      { harness: "claude", job: "title", model: "haiku" },
+      { harness: "local", job: "title", model: "incord-mini" },
+    ]);
+    expect(mocks.appLog).toHaveBeenCalledTimes(1);
+    expect(mocks.appLog.mock.calls[0][0]).toBe("background.fallback");
+  });
+
+  it("writes it on the session's agent too when the model gives no usable title (null)", async () => {
+    setHarnessAvailability({ ...INSTALLED, local: true });
+    const target = backgroundTitleTarget("claude");
+    const run = vi.fn(async (t: TitleTarget) => (t.byDefault ? null : { title: "Agent title" }));
+    await expect(runTitleJob(target, own(), run)).resolves.toEqual({ title: "Agent title" });
+    expect(mocks.appLog.mock.calls[0][1]).toContain("gave no usable answer");
+  });
+
+  it("hands a title the session's agent cannot write to the next installed agent, each on its cheapest model", async () => {
+    // The Mac case (under 10 GB): no Mini LLM, so the session's agent goes first; Codex is out of credit.
+    const run = vi.fn(async (t: TitleTarget) => {
+      if (t.harness === "codex") throw new Error("You have run out of credits.");
+      return `${t.harness}/${t.model}`;
+    });
+    await expect(runTitleJob(backgroundTitleTarget("codex"), titleFallbackTarget("codex"), run)).resolves.toBe(
+      "claude/haiku",
+    );
+    expect(run.mock.calls.map(([t]) => t.harness)).toEqual(["codex", "claude"]);
+    expect(mocks.appLog).toHaveBeenLastCalledWith(
+      "background.fallback",
+      expect.stringContaining("could not write it (You have run out of credits.), so this title uses claude on haiku"),
+    );
+  });
+
+  it("goes on through the agents after the default fails, and the last one's answer is the title's", async () => {
+    setHarnessAvailability({ ...INSTALLED, local: true });
+    const run = vi.fn(async (t: TitleTarget) => (t.byDefault || t.harness === "claude" ? null : `${t.harness}`));
+    await expect(runTitleJob(backgroundTitleTarget("claude"), own(), run)).resolves.toBe("codex");
+    expect(run.mock.calls.map(([t]) => t.harness)).toEqual(["local", "claude", "codex"]);
+
+    const none = vi.fn(async (t: TitleTarget) => {
+      throw new Error(`${t.harness} is not signed in`);
+    });
+    await expect(runTitleJob(backgroundTitleTarget("claude"), own(), none)).rejects.toThrow("codex is not signed in");
+    expect(none).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not run a title again when the first try was the owner's choice", async () => {
+    saveBackgroundModel({ harness: "codex", model: "codex-gpt-5" });
+    const run = vi.fn(async () => null);
+    await runTitleJob(backgroundTitleTarget("claude"), own(), run);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it("is not the default of any other job, ready or not", async () => {
+    setHarnessAvailability({ ...INSTALLED, local: true });
+    registerHarness(mini());
+    expect(pickBackgroundText("claude")).toEqual({ harness: "claude" });
+    await generateCommitMessage("/repo", "claude");
+    await generatePrContent("/repo", "claude");
+    expect(calls).toEqual([
+      { harness: "claude", job: "commit", model: undefined },
+      { harness: "claude", job: "pr", model: undefined },
+    ]);
+    // And the log says nothing about it: these jobs never had the Mini default.
+    expect(mocks.appLog).not.toHaveBeenCalled();
+    setHarnessAvailability(INSTALLED);
+    await generateCommitMessage("/repo", "claude");
+    expect(mocks.appLog).not.toHaveBeenCalled();
   });
 });
 
@@ -130,9 +381,13 @@ describe("background jobs", () => {
   });
 
   it("title a session on the chosen model, keeping its account only on its own agent", () => {
+    // Spec change, owner 2026-11-10: with none chosen and the local Mini LLM not ready, the
+    // title is the session's agent on its cheapest model (memory-engine.json
+    // `title_model_default.fallback`), where it was the agent on its own quick model.
     expect(backgroundTitleTarget("claude", "work")).toEqual({
       harness: "claude",
       providerAccountId: "work",
+      model: "haiku",
     });
     saveBackgroundModel({ harness: "codex", model: "codex-gpt-5" });
     expect(backgroundTitleTarget("claude", "work")).toEqual({

@@ -3,8 +3,21 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// The chat itself is not under test here: only the window chrome around it.
-vi.mock("./ChatPage", () => ({ ChatPage: () => null }));
+// The chat itself is not under test here, only the window chrome around it: a stand-in page with
+// a chat list, drawing whatever browser panel it is handed where the real one does.
+vi.mock("./ChatPage", async () => {
+  const react = await import("react");
+  const { ChatBrowserPage } = await import("./chatTopBar");
+  return {
+    ChatPage: () =>
+      react.createElement(
+        "div",
+        { "data-fake-chat-page": "" },
+        react.createElement("nav", { "aria-label": "Chat history" }),
+        react.useContext(ChatBrowserPage),
+      ),
+  };
+});
 // The minimize/maximize/close buttons call the Tauri window, absent here.
 vi.mock("../../../app/shell/WindowControls", () => ({ WindowControls: () => null }));
 const { ChatView } = await import("./ChatView");
@@ -62,5 +75,21 @@ describe("the chat window's top bar", () => {
   it("leaves the icon row to the chat list while the rail is open", () => {
     act(() => root.render(createElement(ChatView, { besideRail: true, onClose: () => {}, titleActions: { onOpenNotes: vi.fn() } })));
     expect(host.querySelector('[data-app-chat] > div button[aria-label="Notes"]')).toBeNull();
+  });
+});
+
+describe("a browser page on the chat page", () => {
+  // The owner, 2026-11-10, the third report: opening a browser tab hid the whole chat page, the
+  // chat list with it, and the bar's block over the list (sized from the list) shrank to nothing,
+  // so the tabs slid left. The page stays; the browser takes only the conversation's place.
+  it("keeps the chat page and its list shown, and hands the page the browser to draw", () => {
+    const bar = { tabs: [], active: "page-1", onSelect: vi.fn(), onClose: vi.fn(), onLeave: vi.fn() };
+    const browser = createElement("div", { "data-test-browser": "" });
+    act(() => root.render(createElement(ChatView, { besideRail: true, onClose: () => {}, browserBar: bar, browser })));
+    const main = host.querySelector("main")!;
+    expect(main.className).not.toContain("hidden");
+    expect(main.querySelector('nav[aria-label="Chat history"]')).not.toBeNull();
+    expect(main.querySelector("[data-fake-chat-page] [data-test-browser]")).not.toBeNull();
+    expect(host.querySelectorAll("[data-test-browser]")).toHaveLength(1);
   });
 });

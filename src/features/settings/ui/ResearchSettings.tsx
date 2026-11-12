@@ -10,6 +10,7 @@ import {
 import type { Depth } from "../../chat/model/research/topic";
 import { SOURCE_IDS, SOURCE_NAMES, type SourceId } from "../../chat/model/research/types";
 import { WINDOW_CHOICES } from "../../chat/model/research/window";
+import { researchDefaultLabel } from "../../chat/model/research";
 import { modelsFor } from "../../sessions/model/models";
 import type { HarnessId } from "../../sessions/model/session";
 import { ResearchConnectors } from "./ResearchConnectors";
@@ -68,13 +69,13 @@ export function ResearchSettingsPage() {
             key={provider.id}
             id={`research-model-${provider.id}`}
             label={provider.name}
-            description="Automatic uses the provider's small, fast model at its lowest effort."
+            description={`Default runs on ${researchDefaultLabel(provider.id)}.`}
           >
             <Select
               label={`${provider.name} research model`}
               value={settings.models[provider.id] ?? AUTO_MODEL}
               options={[
-                { value: AUTO_MODEL, label: "Automatic" },
+                { value: AUTO_MODEL, label: `Default (${researchDefaultLabel(provider.id)})` },
                 ...provider.models.map((model) => ({ value: model.id, label: model.name })),
               ]}
               onChange={(value) => save({ ...settings, models: { ...settings.models, [provider.id]: value } })}

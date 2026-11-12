@@ -1901,13 +1901,9 @@ function Workspace({
     (id: string) => updateChatBrowser((state) => closeChatTab(state, id)),
     [updateChatBrowser],
   );
-  // The shared tab bar lets a tab be dragged, as it does in a session (`SurfaceTabs`).
-  const onReorderChatBrowserTabs = useCallback(
-    (ids: string[]) =>
-      updateChatBrowser((state) => ({
-        ...state,
-        tabs: ids.flatMap((id) => state.tabs.filter((tab) => tab.id === id)),
-      })),
+  // A chat tab was picked: the chat fills the view again, and the browser pages stay open.
+  const onLeaveChatBrowser = useCallback(
+    () => updateChatBrowser((state) => (state.active === null ? state : { ...state, active: null })),
     [updateChatBrowser],
   );
   const onChatBrowserTabMeta = useCallback(
@@ -3872,10 +3868,10 @@ function Workspace({
                   compactRail={compactRailActive}
                   onClose={onLeaveChat}
                   onToggleSidebar={onToggleSidebar}
+                  // No terminal here: one is not opened from a chat (the owner, 2026-11-06).
                   titleActions={{
                     onOpenNotes: notesEnabled ? onOpenNotes : undefined,
                     onOpenBrowser: whereItWorks("workspace:browser", openBrowserDialog),
-                    onNewAgentTerminal: whereItWorks("workspace:agent-terminal", openTerminalAgentDialog),
                     onSearch: whereItWorks("footer:search", onOpenSearch),
                   }}
                   browser={
@@ -3883,12 +3879,16 @@ function Workspace({
                       tabs={chatBrowser.tabs}
                       active={chatBrowser.active}
                       visible={chatViewOpen}
-                      onSelect={onSelectChatBrowserTab}
-                      onClose={onCloseChatBrowserTab}
-                      onReorder={onReorderChatBrowserTabs}
                       onMetaChange={onChatBrowserTabMeta}
                     />
                   }
+                  browserBar={{
+                    tabs: chatBrowser.tabs,
+                    active: chatBrowser.active,
+                    onSelect: onSelectChatBrowserTab,
+                    onClose: onCloseChatBrowserTab,
+                    onLeave: onLeaveChatBrowser,
+                  }}
                 />
               </KeptOpen>
               <KeptOpen name="space" open={spaceSelection !== null}>

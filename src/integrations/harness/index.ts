@@ -142,7 +142,9 @@ export {
   generatePrContent,
   pickBackgroundText,
   pickTextHarness,
+  runTitleJob,
   TEXT_HARNESSES,
+  titleFallbackTarget,
   warmupText,
 } from "./core/textHarness";
 export { warmupCursorText } from "./providers/cursor/cursorText";

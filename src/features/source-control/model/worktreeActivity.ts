@@ -8,6 +8,13 @@ import {
   type HarnessId,
   type Session,
 } from "../../sessions/model/session";
+import {
+  isSubagentBlock,
+  subagentBrief,
+  subagentModelName,
+  subagentName,
+  toolCallState,
+} from "../../sessions/model/transcriptActivity";
 import { isEqualOrInside, pathKey } from "../../../shared/lib/paths";
 import type { MergeJudgeStatus } from "./mergeJudge";
 import type { MergeReview } from "./worktrees";
@@ -34,7 +41,98 @@ export type WorktreeAgent = {
   files: string[];
   /** The file it is writing right now, while it works. */
   editing?: string;
+  /** Subagents it has running in its current turn, oldest first; absent when none. */
+  subagents?: WorktreeSubagent[];
 };
+
+/** A subagent at work for an agent: the delegated run its transcript shows a row for. */
+export type WorktreeSubagent = {
+  /** The tool call that spawned it. */
+  callId: string;
+  /** Its row name, the one the transcript shows (`subagentName`). */
+  name: string;
+  /** The whole brief it was given, for the tooltip. */
+  brief: string;
+  /** Its model, when the provider reported one for it. */
+  model?: string;
+  /** Its latest step, e.g. "Edit page.rs". */
+  activity?: string;
+};
+
+/**
+ * The subagents still running in a conversation, in the order they were
+ * spawned: the same delegated-run blocks the transcript draws as subagent rows
+ * (Claude's Agent/Task calls, other providers' subagent calls), each in flight
+ * until its provider reports it done. Called by `worktreeAgentsFromSessions`.
+ */
+export function runningSubagents(blocks: readonly Block[]): WorktreeSubagent[] {
+  const out: WorktreeSubagent[] = [];
+  for (const block of blocks) {
+    if (!isSubagentBlock(block) || toolCallState(block) !== "pending") continue;
+    const model = subagentModelName(block);
+    const steps = block.agentRun?.steps ?? [];
+    let activity: string | undefined;
+    for (let i = steps.length - 1; i >= 0; i--) {
+      if (steps[i]!.kind !== "tool") continue;
+      activity = steps[i]!.text.trim() || undefined;
+      break;
+    }
+    out.push({
+      callId: block.tool?.callId ?? block.id,
+      name: subagentName(block),
+      brief: subagentBrief(block),
+      ...(model ? { model } : {}),
+      ...(activity ? { activity } : {}),
+    });
+  }
+  return out;
+}
+
+/** Every agent in the list, each running subagent counted as one. Called by `WorktreeCard`. */
+export function worktreeAgentCount(agents: readonly WorktreeAgent[]): number {
+  return agents.reduce((n, agent) => n + 1 + (agent.subagents?.length ?? 0), 0);
+}
+
+/**
+ * The agents at work: each one in a turn or waiting on the user, and every
+ * subagent it has running. Called by `WorktreesSection` for "N working".
+ */
+export function workingAgentCount(agents: readonly WorktreeAgent[]): number {
+  return agents.reduce(
+    (n, agent) => (agent.state === "idle" ? n : n + 1 + (agent.subagents?.length ?? 0)),
+    0,
+  );
+}
+
+/**
+ * The seed of an agent row's pixel mascot. A subagent's is its name, the seed
+ * its transcript row hashes (`AgentTranscript.tsx` SubagentMascot), so it wears
+ * the same face in both places; the main agent's is its conversation, which
+ * stays put when the title is renamed. Called by `WorktreesSection` AgentRow.
+ */
+export function agentMascotSeed(
+  agent: Pick<WorktreeAgent, "sessionId">,
+  subagent?: Pick<WorktreeSubagent, "name">,
+): string {
+  return subagent ? subagent.name : agent.sessionId;
+}
+
+/** The icon that marks an agent row's state. */
+export type AgentStateMark =
+  | { kind: "working"; harness: HarnessId }
+  | { kind: "waiting" }
+  | { kind: "done" };
+
+/**
+ * What marks an agent row's state: its provider's icon, turning, while it
+ * works; an alert while it waits on the user; a check once done. Called by
+ * `WorktreesSection` AgentStateIcon.
+ */
+export function agentStateMark(state: WorktreeAgentState, harness: HarnessId): AgentStateMark {
+  if (state === "waiting") return { kind: "waiting" };
+  if (state === "running") return { kind: "working", harness };
+  return { kind: "done" };
+}
 
 /** At most this many files are listed per agent; the newest are kept. */
 const FILES_PER_AGENT = 8;
@@ -163,6 +261,8 @@ export function worktreeAgentsFromSessions(sessions: readonly Session[]): Worktr
       // (its home folder, a temp dir) are not the work, nor anyone's business here.
       const written = agentFiles(s.blocks, state === "running");
       const inside = (file: string) => isEqualOrInside(file, workCwd);
+      // Its subagents work in the same folder; only a live turn has any running.
+      const subagents = state === "idle" ? [] : runningSubagents(s.blocks);
       return {
         sessionId: s.id,
         workCwd,
@@ -174,6 +274,7 @@ export function worktreeAgentsFromSessions(sessions: readonly Session[]): Worktr
         ...(live ? { activity: live.activity, startedAt: live.startedAt } : {}),
         files: written.files.filter(inside),
         ...(written.editing && inside(written.editing) ? { editing: written.editing } : {}),
+        ...(subagents.length ? { subagents } : {}),
       };
     });
 }

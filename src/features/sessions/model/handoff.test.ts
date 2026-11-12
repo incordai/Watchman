@@ -281,6 +281,12 @@ describe("modelSwitchCarry", () => {
     expect(handoff.modelSwitchCarry({ ...big, providerSessionId: undefined }, "claude", "claude:sonnet-5", true)).toBe("none");
   });
 
+  it("just switches at 57k, as on the Mac: 60k, not 20k, is where carrying starts (the owner, 2026-11-11)", () => {
+    expect(handoff.MODEL_SWITCH_CARRY_TOKENS).toBe(60_000);
+    const mac = { ...big, context: { used: 56_822, window: 1_000_000 } };
+    expect(handoff.modelSwitchCarry(mac, "claude", "claude:sonnet-5", true)).toBe("none");
+  });
+
   // What App.tsx onModelChange runs.
   it("runs the compaction or the handoff it decided, and logs the change either way", () => {
     const run = () => ({ compact: vi.fn(), handoff: vi.fn(), log: vi.fn() });

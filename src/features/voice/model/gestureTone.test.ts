@@ -4,7 +4,18 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const synthesize = vi.hoisted(() => vi.fn(async () => new ArrayBuffer(8)));
-vi.mock("./engineSpeech", async (original) => ({ ...(await original<typeof import("./engineSpeech")>()), synthesize }));
+// Spec change (2026-11-10): speech streams first; this engine has no streaming route (404), so
+// these tests run the whole-sentence path, as before.
+vi.mock("./engineSpeech", async (original) => {
+  const real = await original<typeof import("./engineSpeech")>();
+  return {
+    ...real,
+    synthesize,
+    async *synthesizeStream(): AsyncGenerator<Float32Array> {
+      throw new real.EngineSpeakError("no streaming route", 404);
+    },
+  };
+});
 
 import { resetSentenceGestures, sentenceGesture } from "./clipSounds";
 import { GESTURE_CLIPS, MOMENT_CLIPS } from "./gestures";
@@ -31,9 +42,11 @@ const describeCall = (call: Call | null) => (call === null ? null : call.kind ==
 beforeEach(() => resetSentenceGestures());
 
 describe("the clips the tones play are the ones that really ship", () => {
-  it("are 24, and every tone's clip is one of them", () => {
-    expect(SHIPPED).toHaveLength(24);
-    expect([...GESTURE_CLIPS].sort()).toEqual(SHIPPED);
+  // SPEC CHANGED 2026-11-11 by the owner: his pack added 11 clips (24 → 35); its sitting and
+  // listening loops ship but are not gestures, so every gesture clip ships, not every clip is one.
+  it("are 35, every gesture clip is one of them, and every tone's clip too", () => {
+    expect(SHIPPED).toHaveLength(35);
+    for (const clip of GESTURE_CLIPS) expect(SHIPPED, clip).toContain(clip);
     for (const [tone, clips] of Object.entries(TONE_CLIPS)) {
       expect(clips.length, tone).toBeGreaterThan(0);
       for (const clip of clips) expect(SHIPPED, `${tone}: ${clip}`).toContain(clip);

@@ -130,13 +130,14 @@ describe("Settings › Voice › Voice mode", () => {
     expect(host.querySelector('[data-row="Character"] button')!.getAttribute("aria-label")).toBe("Character: Rin (built in)");
   });
 
-  it("offers the four sizes from the one table, Small first", async () => {
+  // SPEC CHANGED 2026-11-11 by the owner ("by default extra large"): it starts at Extra large.
+  it("offers the four sizes from the one table, Small first, Extra large until chosen", async () => {
     await show(DEFAULT_AVATAR);
     const size = host.querySelector('[data-row="Size"] button')!;
-    expect(size.getAttribute("aria-label")).toBe("Size: Small");
+    expect(size.getAttribute("aria-label")).toBe("Size: Extra large");
     expect(AVATAR_SIZES.map((s) => s.label)).toEqual(["Small", "Medium", "Large", "Extra large"]);
-    await act(async () => saveAvatarSize("extra-large"));
-    expect(host.querySelector('[data-row="Size"] button')!.getAttribute("aria-label")).toBe("Size: Extra large");
+    await act(async () => saveAvatarSize("small"));
+    expect(host.querySelector('[data-row="Size"] button')!.getAttribute("aria-label")).toBe("Size: Small");
   });
 
   it("asks only for the character and the files: the clips are chosen in code, never per pose", async () => {

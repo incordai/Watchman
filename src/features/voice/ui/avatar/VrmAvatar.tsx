@@ -21,6 +21,9 @@ import {
   type ClipTravel,
 } from "./vrmClips";
 import { createGestureQueue, startIdleWatch, type GestureQueue } from "./vrmGestures";
+import { createPropStage, type PropStage } from "./vrmProps";
+import { characterPresent, markCharacterArrived, markCharacterLeft } from "../../model/characterPresence";
+import { bundledVoice } from "../../model/bundledVoice";
 
 /*
  * The VRoid character in voice mode, drawn with three.js and pixiv's
@@ -42,8 +45,8 @@ import { createGestureQueue, startIdleWatch, type GestureQueue } from "./vrmGest
  *
  * The stage's parts live beside this file: loading (vrmLoad.ts), the
  * renderer and camera (vrmView.ts), the face's blink and mouth (vrmFace.ts),
- * the clip pools (vrmClips.ts), and the gesture queue and idle watch
- * (vrmGestures.ts).
+ * the clip pools (vrmClips.ts), the gesture queue and idle watch
+ * (vrmGestures.ts), and the props the owner's pack clips sit at or hold (vrmProps.ts).
  */
 
 export interface VrmAvatarProps {
@@ -96,6 +99,9 @@ type StageState = {
   bounds: Bounds;
   /** It is walking off: the frame loop moves its root with the clip's weight. */
   walk: { action: THREE.AnimationAction; travel: ClipTravel } | null;
+  /** The pack's props (vrmProps.ts), once loaded, and the clip on screen whose props show. */
+  props: PropStage | null;
+  shown: string | null;
 };
 
 /**
@@ -123,6 +129,8 @@ export function createClipPlayer(
   state: Pick<StageState, "disposed" | "vrm" | "mixer" | "pose" | "walk">,
   clips: Pick<ClipCache, "at">,
   onClipStart: (path: string) => void,
+  /** The clip now on screen, null when it stands with none: its props show (vrmProps.ts). */
+  onShow: (path: string | null) => void = () => undefined,
 ) {
   let current: THREE.AnimationAction | null = null;
   /** `current` was started as a loop; false when it played once (a gesture). */
@@ -139,6 +147,7 @@ export function createClipPlayer(
     state.mixer?.stopAllAction();
     restPose(model);
     reveal(model, state.mixer);
+    onShow(null);
     return false;
   };
 
@@ -173,6 +182,7 @@ export function createClipPlayer(
     if (current && current !== next) current.crossFadeTo(next, FADE, true);
     current = next;
     currentLoops = !once;
+    onShow(path);
     reveal(model, mixer);
     // A gesture always asks to make its sound; a loop the first after the pose
     // changed, and at each turn while it works (thinking): clipSounds.ts decides
@@ -315,6 +325,7 @@ async function loadClips({ state, clips, pools, gestures, applyPose }: StagePart
 function walkIn(gestures: GestureQueue, side: Side | undefined) {
   gestures.gesture(MOMENT_CLIPS.arrive, side ?? "center");
   gestures.gesture(MOMENT_CLIPS.greet);
+  markCharacterArrived();
 }
 
 /**
@@ -332,14 +343,38 @@ async function loadStage(parts: StageParts, character: string) {
       return;
     }
     placeModel(parts, model);
+    // The props load beside the clips, never holding them up; a prop that won't load is left out.
+    void loadProps(parts, model);
     const paths = await findClips(live.current.folders, live.current.files, live.current.bundledClips);
     if (state.disposed) return;
     gestures.learn(paths);
-    // Voice mode opens.
-    walkIn(gestures, live.current.side);
+    // Voice mode opens, or the character comes back from sleep: it walks in. A stage rebuilt
+    // because the page changed finds it already on its place and stands it there, no walk and
+    // no second wave (model/characterPresence.ts); the first clip loaded starts its pose.
+    if (!characterPresent()) walkIn(gestures, live.current.side);
     await loadClips(parts, model, paths);
   } catch (error) {
     if (!state.disposed) live.current.onError?.(error instanceof Error ? error.message : String(error));
+  }
+}
+
+/**
+ * The pack's props (vrmProps.ts) on the stage, showing those of the clip already on screen.
+ * Called by `loadStage`; calls `bundledVoice`, `createPropStage`.
+ */
+async function loadProps({ state, view }: StageParts, model: VRM) {
+  try {
+    const voice = await bundledVoice();
+    if (!voice?.props.length || state.disposed) return;
+    const props = await createPropStage(view.scene, model, voice.props);
+    if (state.disposed || state.vrm !== model) {
+      props.dispose();
+      return;
+    }
+    state.props = props;
+    props.show(state.shown);
+  } catch (error) {
+    console.warn("[voice] the props did not load", error);
   }
 }
 
@@ -362,6 +397,8 @@ function disposeStage(parts: StageParts) {
   }
   state.mixer = null;
   parts.player.forget();
+  state.props?.dispose();
+  state.props = null;
   if (state.vrm) {
     view.scene.remove(state.vrm.scene);
     VRMUtils.deepDispose(state.vrm.scene);
@@ -395,11 +432,21 @@ function mountStage(
     pose: initial,
     bounds: PLACEHOLDER,
     walk: null,
+    props: null,
+    shown: null,
   };
   const pools = newClipPools();
   const clips = createClipCache();
   const view = createStageView(canvas, () => state.bounds);
-  const player = createClipPlayer(state, clips, (path) => live.current.onClipStart?.(path));
+  const player = createClipPlayer(
+    state,
+    clips,
+    (path) => live.current.onClipStart?.(path),
+    (path) => {
+      state.shown = path;
+      state.props?.show(path);
+    },
+  );
   const rotation = clipRotation({
     clips: () => rotationPool(state.pose.role, pools, agentPhase()),
     play: (path) => void player.play(path),
@@ -435,6 +482,7 @@ function mountStage(
     say: (text, clip) => {
       idle.activity();
       if (clip === WALK_OFF_CLIP) {
+        markCharacterLeft();
         gestures.walkOff(clip);
         return;
       }

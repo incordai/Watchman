@@ -291,32 +291,49 @@ pub(crate) fn passwd_identity() -> Option<PasswdIdentity> {
     }
 }
 
+// The window chrome commands below act only on macOS (`macos.rs`). Each is
+// defined once per OS under the same name: on macOS with the arguments it
+// uses, elsewhere with none, as there is nothing to change (Windows and Linux
+// draw their own window controls, blur nothing behind the window and have no
+// Dock). The page sends the same call on every OS (`{ visible }`, `{ radius }`,
+// `{ count }`); a command ignores the arguments it does not declare, so the
+// call answers the same everywhere.
+
+/// Shows or hides the window's traffic lights (`App.tsx`).
+#[cfg(target_os = "macos")]
 #[tauri::command]
-fn set_traffic_lights_visible(
-    #[allow(unused_variables)] window: tauri::Window,
-    #[allow(unused_variables)] visible: bool,
-) {
-    #[cfg(target_os = "macos")]
+fn set_traffic_lights_visible(window: tauri::Window, visible: bool) {
     macos::set_visible(&window, visible);
 }
 
+/// No traffic lights off macOS: nothing to show or hide.
+#[cfg(not(target_os = "macos"))]
 #[tauri::command]
-fn set_window_background_blur(
-    #[allow(unused_variables)] window: tauri::Window,
-    #[allow(unused_variables)] radius: u8,
-) {
-    #[cfg(target_os = "macos")]
+fn set_traffic_lights_visible() {}
+
+/// The blur radius behind the window's glass (`appearance.ts`).
+#[cfg(target_os = "macos")]
+#[tauri::command]
+fn set_window_background_blur(window: tauri::Window, radius: u8) {
     macos::set_background_blur_radius(&window, radius);
 }
 
+/// No background blur off macOS: nothing to set.
+#[cfg(not(target_os = "macos"))]
 #[tauri::command]
-fn set_dock_badge(
-    #[allow(unused_variables)] window: tauri::Window,
-    #[allow(unused_variables)] count: u32,
-) {
-    #[cfg(target_os = "macos")]
+fn set_window_background_blur() {}
+
+/// This window's pending approvals on the Dock badge (`dockBadge.ts`).
+#[cfg(target_os = "macos")]
+#[tauri::command]
+fn set_dock_badge(window: tauri::Window, count: u32) {
     macos::set_window_badge(&window, count);
 }
+
+/// No Dock off macOS: no badge to set.
+#[cfg(not(target_os = "macos"))]
+#[tauri::command]
+fn set_dock_badge() {}
 
 // Async so the window is built off the main thread. Building it from a sync
 // command deadlocks WebView2 on Windows and leaves the new window blank
@@ -451,6 +468,9 @@ pub fn run() {
             control::control_unfinished,
             memory_engine::memory_engine_status,
             memory_engine::memory_engine_repair,
+            memory_engine::local_models::local_models_choices,
+            memory_engine::local_models::local_models_choose,
+            memory_engine::local_models::local_models_restart_engine,
             memory_engine::memory_engine_ready,
             memory_engine_boot_status::memory_engine_boot,
             memory_engine::memory_engine_show_window,
@@ -481,10 +501,12 @@ pub fn run() {
             pets::pet_gallery,
             pets::pet_install,
             pets::pets_installed,
+            pets::pets_update,
             pets::pet_remove,
             voice_characters::voice_characters,
             voice_characters::voice_character_install,
             voice_characters::voice_character_remove,
+            voice_characters::voice_character_pictures,
             reminders::reminder_list,
             reminders::reminder_set,
             reminders::reminder_clear,

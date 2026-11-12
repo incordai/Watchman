@@ -2,7 +2,7 @@ import { useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore 
 import { createPortal } from "react-dom";
 import { START_TABS, closeTab, openBeside, showInTabs, withNewTab, type ChatTab } from "../model/chatTabs";
 import { ChatTabs } from "./ChatTabs";
-import { ChatListHeaderActions, ChatTopBarActions, ChatTopBarSlot } from "./chatTopBar";
+import { ChatBrowserBar, ChatBrowserPage, ChatListHeaderActions, ChatTopBarActions, ChatTopBarSlot } from "./chatTopBar";
 import { WorkspaceTitleActions } from "../../../app/shell/TitleBarControls";
 import { canRunHarnessTextPrompt } from "../../../integrations/harness/core/registry";
 import { findModel, preferredModelId } from "../../sessions/model/models";
@@ -123,6 +123,10 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
   const [listEl, setListEl] = useState<HTMLElement | null>(null);
   const listEdge = useListEdge(tabSlot, listEl, split.beside);
   const listActions = useContext(ChatListHeaderActions);
+  // A browser page open on the top bar takes the conversation's place, right of
+  // the list; the list stays (`chatTopBar.ts` ChatBrowserPage).
+  const browserPage = useContext(ChatBrowserPage);
+  const browsing = useContext(ChatBrowserBar)?.active != null;
   const [memoryChats, setMemoryChats] = useState<MemoryChat[]>([]);
   const [busy, setBusy] = useState(false);
   // Every notice goes to a notification card, never into the chat window
@@ -668,7 +672,7 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
                   </div>
                 ) : null}
               </div>
-              <ChatTabs tabs={tabs} shown={shownTab} titleOf={titleOf} onShow={showTab} onClose={closeChatTab} />
+              <ChatTabs tabs={tabs} shown={shownTab} titleOf={titleOf} harnessOf={(tab) => (tab && tabTarget(tab) ? null : harness)} onShow={showTab} onClose={closeChatTab} />
               {/* No list beside the chat to head: the row stays in the bar. */}
               {listActions && !listEdge ? <WorkspaceTitleActions {...listActions} /> : null}
             </>,
@@ -697,7 +701,7 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
       />
 
       {scope.chatWindow && target?.kind === "proxy" ? (
-        <section className="flex min-h-0 min-w-0 flex-1 flex-col" aria-label="Conversation with the proxy">
+        <section className={`min-h-0 min-w-0 flex-1 flex-col ${browsing ? "hidden" : "flex"}`} aria-label="Conversation with the proxy">
           <ProxyChat
             key={target.project}
             project={target.project}
@@ -713,7 +717,7 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
       ) : null}
 
       {scope.chatWindow && target?.kind === "team" ? (
-        <section className="flex min-h-0 min-w-0 flex-1 flex-col" aria-label="Conversation with your team">
+        <section className={`min-h-0 min-w-0 flex-1 flex-col ${browsing ? "hidden" : "flex"}`} aria-label="Conversation with your team">
           <TeamChat
             harness={harness}
             model={model}
@@ -726,9 +730,9 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
         </section>
       ) : null}
 
-      {/* Hidden, not unmounted, while the proxy or the team is shown: a reply still streaming keeps going, and the chat is where it was on the way back. */}
+      {/* Hidden, not unmounted, while the proxy, the team or a browser page is shown: a reply still streaming keeps going, and the chat is where it was on the way back. */}
       <section
-        className={`min-h-0 min-w-0 flex-1 flex-col ${scope.chatWindow && target ? "hidden" : "flex"}`}
+        className={`min-h-0 min-w-0 flex-1 flex-col ${(scope.chatWindow && target) || browsing ? "hidden" : "flex"}`}
         aria-label="Conversation"
       >
         {/* Clips what doesn't fit, so with no room left the heading can't draw over the card below. */}
@@ -799,6 +803,10 @@ export function ChatPage({ scope: pageScope = CHAT_WINDOW_SCOPE }: { scope?: Cha
           />
         </div>
       </section>
+
+      {/* The browser pages, in the conversation's place while one is active; the panel hides
+          itself otherwise and stays mounted, so its pages keep their state. */}
+      {browserPage}
 
       {confirm ? (
         <ConfirmDialog

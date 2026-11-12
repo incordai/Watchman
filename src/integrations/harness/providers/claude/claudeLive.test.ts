@@ -64,6 +64,8 @@ vi.mock("../../core/child", () => ({
 const {
   bindClaudeSession,
   cancelClaudeTurn,
+  COMPACT_CONFIRM_MS,
+  __setClaudeCompactWaitForTests,
   compactClaudeContext,
   respondClaudeApproval,
   respondClaudeQuestion,
@@ -2731,7 +2733,8 @@ describe("claude manual compaction", () => {
     expect(readingEvents(events)).toEqual([{ type: "context", used: 31_000 }]);
   });
 
-  it("still fails a compaction the CLI never confirmed", async () => {
+  it("confirms a compaction whose boundary comes after the turn that was running ended", async () => {
+    // The Mac, 2026-11-11: "did not confirm" at 20:22:03, Claude compacted at 20:23:04.
     const { turn } = await startTurn("s1");
     emit({ type: "result", subtype: "success", session_id: "sess_1" });
     await turn;
@@ -2749,10 +2752,39 @@ describe("claude manual compaction", () => {
       "compact command",
     );
     emit({ type: "result", subtype: "success", session_id: "sess_1" });
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    emit({
+      type: "system",
+      subtype: "compact_boundary",
+      session_id: "sess_1",
+      compact_metadata: { trigger: "manual", pre_tokens: 142_064, post_tokens: 23_387 },
+    });
+    await expect(compact).resolves.toBeUndefined();
+  });
 
-    await expect(compact).rejects.toThrow(
-      "did not confirm context compaction",
+  it("still fails a compaction the CLI never confirmed, once its wait is over", async () => {
+    const { turn } = await startTurn("s1");
+    emit({ type: "result", subtype: "success", session_id: "sess_1" });
+    await turn;
+    sent.length = 0;
+
+    const compact = compactClaudeContext({
+      sessionId: "s1",
+      cwd: "/repo",
+      model: "claude:claude-sonnet-5",
+      runtimeMode: "supervised",
+      onEvent: () => undefined,
+    });
+    await waitFor(
+      () => parse().some((message) => message.type === "user"),
+      "compact command",
     );
+    // SPEC CHANGED (the owner, 2026-11-11): it fails only after waiting for a boundary that may
+    // come after the turn's end (COMPACT_CONFIRM_MS, 3 minutes; here 300 ms); it failed at once.
+    expect(COMPACT_CONFIRM_MS).toBe(180_000);
+    __setClaudeCompactWaitForTests(300);
+    emit({ type: "result", subtype: "success", session_id: "sess_1" });
+    await expect(compact).rejects.toThrow("did not confirm context compaction");
   });
 });
 

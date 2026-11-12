@@ -6,9 +6,19 @@ import { isWebClient } from "../../../platform/web/mode";
 import { Dictation, spokenSend, type DictationState } from "../model/dictation";
 import { speechUnavailableText } from "../model/modelDownloads";
 import { languageCode } from "../model/voiceEngine";
-import { effectPlaying, isSpeaking, stopSpeaking, subscribeSpeaking, unlockSpeech, wordsBeingSaid } from "../model/speech";
+import {
+  effectPlaying,
+  isSpeaking,
+  outputDelayMs,
+  saidRecently,
+  stopSpeaking,
+  subscribeSpeaking,
+  unlockSpeech,
+  wordsBeingSaid,
+} from "../model/speech";
 import { acknowledgeSend, prepareAcknowledgements, setVoiceModeOpen } from "../model/readAloud";
 import { resetClipSoundTurns } from "../model/clipSounds";
+import { markCharacterLeft } from "../model/characterPresence";
 import { setOwnerTalking, sayVoiceLine } from "../model/speechQueue";
 import { WALK_OFF_MS } from "../model/gestures";
 import { answerApprovalByVoice, setChatMode, setWakeCanBeHeard, subscribeWorkDone } from "../model/turnSpeech";
@@ -18,8 +28,14 @@ import { VoiceRouter } from "../model/voiceRouter";
 import { MicStoppedMark } from "./MicStoppedMark";
 import { VoiceMode, keepFocus } from "./VoiceMode";
 
-/** How long after a spoken reply ends before hands-free listens again. */
-const SPEECH_TAIL_MS = 400;
+/**
+ * How long after the voice's last line ends (plus the output's own delay, speech.ts
+ * `outputDelayMs`) before the voice counts as done: what the owner said meanwhile may be
+ * sent then. 1000, was 400 (the owner, 2026-11-11: the voice's tail was typed and sent).
+ */
+const SPEECH_TAIL_MS = 1000;
+/** How long after the voice is done a phrase is still checked for being its echo (`isVoiceEcho`). */
+const ECHO_AFTER_MS = 3000;
 
 /** What is said back to a spoken command: hands-free, the owner may not be looking. */
 const COMMAND_LINES: Partial<Record<VoiceCommand, string>> = {
@@ -80,11 +96,17 @@ import {
   AUTO_SEND_CHOICES,
   dictationLanguage,
   loadVoicePreferences,
+  saveAutoSend,
   saveAutoSendMs,
   saveSpokenSend,
   subscribeVoicePreferences,
 } from "../model/voicePreferences";
 import { clearError, reportError } from "../../notifications/model/errorNotices";
+import { isVoiceEcho } from "../model/voiceEcho";
+import { greetedBefore, greetingLine } from "../model/voiceGreeting";
+import { firstName } from "../model/acknowledgements";
+import { profileSnapshot } from "../../profile/model/userProfile";
+import { appLog } from "../../../shared/appLog";
 import { recheckVoiceStatus, useVoiceStatus, voiceReady } from "./useVoiceStatus";
 import { VoiceWaves } from "./VoiceWaves";
 import type { VoiceStatus } from "../model/voiceEngine";
@@ -204,6 +226,12 @@ export function VoiceButton({
   const unsent = useRef(false);
   const speaking = useRef(false);
   const transcribing = useRef(false);
+  /** The voice is speaking, or within its tail: nothing is sent meanwhile, what the owner says is written. */
+  const voiceTalking = useRef(false);
+  /** A spoken "send"/"go" heard while the voice spoke: the message goes once it is done. */
+  const sendWhenDone = useRef(false);
+  /** When the voice was last done (0: not yet): a phrase soon after is still checked for its echo. */
+  const voiceDoneAt = useRef(0);
   /**
    * Whether the owner is talking or has words on the way to being sent: voice
    * mode's line (speechQueue.ts) waits meanwhile, because starting speech closes
@@ -219,9 +247,19 @@ export function VoiceButton({
     sendTimer.current = null;
     updateOwnerTalking();
   };
+  /**
+   * Starts the pause that sends what was written, when everything allows it: hands-free
+   * on, the owner's "send after a pause" on (voicePreferences.ts `autoSend`, off by
+   * default), words waiting, and nobody busy: the owner not talking, no phrase still
+   * being written (`transcribing`; the owner, 2026-11-11: half sentences were sent while
+   * the rest was being transcribed), the voice not speaking (`voiceTalking`). Called by
+   * the router after a phrase is written, when the owner falls silent, when the last
+   * transcription is written (`onState`), and when the voice is done.
+   */
   const armSend = () => {
     cancelSend();
     if (!autoRef.current || !unsent.current || speaking.current) return;
+    if (transcribing.current || voiceTalking.current || !loadVoicePreferences().autoSend) return;
     sendTimer.current = window.setTimeout(() => {
       sendTimer.current = null;
       unsent.current = false;
@@ -241,6 +279,11 @@ export function VoiceButton({
       },
       send: () => {
         cancelSend();
+        // Never while the voice speaks (the owner, 2026-11-11): it goes once the voice is done.
+        if (voiceTalking.current) {
+          sendWhenDone.current = true;
+          return;
+        }
         unsent.current = false;
         handlers.current.onSend?.();
       },
@@ -270,6 +313,13 @@ export function VoiceButton({
         onText: (text) => {
           clearError("voice:dictation");
           if (voiceModeRef.current && autoRef.current) {
+            // The voice heard back through the microphone, while it speaks or just after: dropped,
+            // never typed (the owner, 2026-11-11). What the owner says over it is written.
+            const recent = voiceTalking.current || Date.now() - voiceDoneAt.current < ECHO_AFTER_MS;
+            if (recent && isVoiceEcho(text, saidRecently(), wordsBeingSaid())) {
+              appLog("voice.echo_dropped", `chars=${text.length} talking=${voiceTalking.current}`);
+              return;
+            }
             routerRef.current?.heard(text);
             return;
           }
@@ -289,7 +339,10 @@ export function VoiceButton({
         },
         onState: (next) => {
           setState(next);
+          const wasTranscribing = transcribing.current;
           transcribing.current = next === "transcribing";
+          // The last phrase is written: the pause to send starts now, not before.
+          if (wasTranscribing && !transcribing.current) armSend();
           updateOwnerTalking();
         },
         onError: (message) => {
@@ -332,12 +385,15 @@ export function VoiceButton({
     };
   }, []);
 
-  // Hands-free hears the room, and a spoken reply is in the room: it would be
-  // typed and sent back as the owner's message. While a reply is spoken only a
-  // whole command gets through ("quiet", "stop": the owner's way to talk over
-  // it), and everything half-heard is dropped; normal listening resumes once it
-  // is said. The phone has no echo control to count on, so there the microphone
-  // closes meanwhile.
+  // Hands-free hears the room, and a spoken reply is in the room. SPEC CHANGED (the owner,
+  // 2026-11-11): listening went to commands only while a reply was spoken, which threw away
+  // a sentence the owner started meanwhile, and between two lines it listened normally and
+  // typed the voice's own words. Now it keeps listening: what the owner says over the voice
+  // is written in the chat box, the voice heard back is dropped (`isVoiceEcho`, onText
+  // above), commands still work, and nothing is sent until the voice is done — its last
+  // line ended, `SPEECH_TAIL_MS` plus the output's delay later, with no line in between —
+  // then a spoken "send" heard meanwhile sends, or the pause starts (`armSend`). The phone
+  // has no echo control to count on, so there the microphone still closes meanwhile.
   const pausedForSpeech = useRef(false);
   useEffect(() => {
     let resume: number | null = null;
@@ -347,20 +403,26 @@ export function VoiceButton({
       if (now) {
         if (!autoRef.current) return;
         cancelSend();
-        unsent.current = false;
-        speaking.current = false;
+        voiceTalking.current = true;
         pausedForSpeech.current = true;
         if (isWebClient()) dictation.current?.abort();
-        else dictation.current?.setCommandsOnly(true);
+        updateOwnerTalking();
       } else if (pausedForSpeech.current) {
-        // A moment for the speaker to fall silent before the microphone opens.
+        // A moment for the speaker to fall silent; a next line within it keeps the voice talking.
         resume = window.setTimeout(() => {
           resume = null;
           pausedForSpeech.current = false;
+          voiceTalking.current = false;
+          voiceDoneAt.current = Date.now();
           if (!autoRef.current) return;
-          dictation.current?.setCommandsOnly(!!routerRef.current?.stopped);
           dictation.current?.start();
-        }, SPEECH_TAIL_MS);
+          if (sendWhenDone.current) {
+            sendWhenDone.current = false;
+            routerRef.current?.sendNow();
+          } else {
+            armSend();
+          }
+        }, SPEECH_TAIL_MS + outputDelayMs());
       }
     });
     return () => {
@@ -487,7 +549,9 @@ export function VoiceButton({
       setVoiceError(null);
       setVoiceModeOpen(true, sessionId);
       setVoiceMode(true);
-      resetClipSoundTurns();
+      // One greeting, said with the wave once the voice is ready (`voiceGreeting.ts`): the owner's
+      // name, hi or welcome back, then the next task in a coding session or a conversation in chat.
+      resetClipSoundTurns(greetingLine(firstName(profileSnapshot()), greetedBefore(), sessionId ? "code" : "chat"));
       // Sound may start from this tap, and the lines said as each message
       // is sent are made now, so the first one plays at once.
       unlockSpeech();
@@ -520,6 +584,8 @@ export function VoiceButton({
     setVoiceModeOpen(false);
     setChatMode(false);
     setVoiceMode(false);
+    // Voice mode really ended (not a page change): the next start walks the character in again.
+    markCharacterLeft();
   };
 
   // This chat box's entry in `voicePanelOwner`: the object stays the same,
@@ -668,8 +734,14 @@ export function VoiceButton({
           // Taller now it lists the commands: it scrolls rather than leave the window.
           className="overflow-y-auto overscroll-contain p-1"
         >
-          <div className="px-2 pt-1.5 pb-1 text-[11px] font-medium text-content/45">Auto sends after a pause of</div>
-          {AUTO_SEND_CHOICES.map((choice) => {
+          <div className="flex items-center gap-3 px-2 py-1.5">
+            <span className="min-w-0 flex-1 text-[12.5px] text-content/75">Send after a pause</span>
+            <Switch label="Hands-free sends after a pause" on={prefs.autoSend} onChange={saveAutoSend} />
+          </div>
+          {prefs.autoSend ? (
+            <div className="px-2 pt-1.5 pb-1 text-[11px] font-medium text-content/45">Sends after a pause of</div>
+          ) : null}
+          {(prefs.autoSend ? AUTO_SEND_CHOICES : []).map((choice) => {
             const selected = Number(choice.value) === prefs.autoSendMs;
             return (
               <button

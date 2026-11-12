@@ -145,22 +145,23 @@ describe("the MCP sources' news", () => {
   });
 });
 
-// The owner, 2026-10-29: "coding is technology, AI — why search 'Codig'".
+// The owner, 2026-10-29: an interest is matched to the source's own categories
+// by meaning, misspelt as people type it, not searched for word by word.
 describe("interestCategories", () => {
   const offered = ["technology", "bollywood", "market", "ai-tools"];
 
   it("asks one interest at a time and keeps the first of the source's own names in each answer", async () => {
     const answers: Record<string, string> = {
-      Codig: "Technology. (Maybe market too.)",
-      "wachig movies": "cinema, so: Bollywood",
+      programing: "Technology. (Maybe market too.)",
+      "watchng films": "cinema, so: Bollywood",
     };
     const ask = vi.fn(async (prompt: string) => answers[/"([^"]+)"/.exec(prompt)![1]!]!);
-    const picked = await model.interestCategories(["Codig", "wachig movies"], offered, ask);
+    const picked = await model.interestCategories(["programing", "watchng films"], offered, ask);
     expect(picked).toEqual(["technology", "bollywood"]);
     expect(ask).toHaveBeenCalledTimes(2);
     // Each was shown the interest as written and the list to pick from.
-    expect(ask.mock.calls[0]![0]).toContain('"Codig"');
-    expect(ask.mock.calls[1]![0]).toContain('"wachig movies"');
+    expect(ask.mock.calls[0]![0]).toContain('"programing"');
+    expect(ask.mock.calls[1]![0]).toContain('"watchng films"');
     expect(ask.mock.calls[0]![0]).toContain("technology, bollywood, market, ai-tools");
   });
 

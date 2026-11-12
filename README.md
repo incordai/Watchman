@@ -1,11 +1,17 @@
+<div align="center">
 <p align="center">
-  <img src="public/watchman.png" alt="Watchman" width="88" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/watchman-logo-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="assets/watchman-logo-light.svg">
+    <img alt="Watchman" src="assets/watchman-logo-light.svg" width="840">
+  </picture>
 </p>
+</div>
 
-<h1 align="center">Watchman</h1>
+<h1 align="center">Watchman Harness</h1>
 
 <p align="center">
-  <strong>A desktop UI for your coding agents, by Incord AI.</strong>
+  <strong>A harness for AI coding agents, by Incord AI.</strong>
 </p>
 
 <p align="center">
@@ -15,11 +21,13 @@
   <a href="https://www.youtube.com/@incordai"><img src="https://img.shields.io/badge/YouTube-@incordai-FF0000?logo=youtube&logoColor=white" alt="Incord on YouTube" /></a>
 </p>
 
-Works with your subscriptions on Claude Code, Codex, Cursor, Grok Build, OpenCode, Antigravity, Pi, omp, fx, and Hermes Agent. If they’re installed and logged in, Watchman can run them. Tabs are sessions. The composer is the input. Watchman does not sell tokens.
+Works with your own subscriptions on Claude Code, Codex, Cursor, Grok Build, OpenCode, Antigravity, Pi, omp, fx, Incord Code and Hermes. If they're installed and logged in, Watchman can run them. Tabs are sessions; chats, companies and their agents have pages of their own. The composer is the input. Watchman does not sell tokens.
+
+Under it runs **Inmem**, Incord's memory engine: it remembers every session, guards what agents do, and runs the local models for search, speech, voice and text recognition. Everything runs on your computer, and nothing is paid per use.
 
 ## Install
 
-> Install and log in to at least one provider first:
+> Install and log in to at least one agent first:
 >
 > - [Claude Code](https://claude.com/product/claude-code) - `claude auth login`
 > - [Codex](https://developers.openai.com/codex/cli) - `codex login`
@@ -32,11 +40,67 @@ Works with your subscriptions on Claude Code, Codex, Cursor, Grok Build, OpenCod
 > - [fx](https://fx.sh) - `curl -fsSL https://fx.sh/setup.sh | bash` then `fx login`
 > - [Hermes Agent](https://github.com/NousResearch/hermes-agent) - macOS/Linux: `curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash`; Windows PowerShell: `iex (irm https://hermes-agent.nousresearch.com/install.ps1)`; then run `hermes model`
 
-Windows (x86_64): download [Watchman_x64-setup.exe](https://incord.ai/dl/watchman/Watchman_x64-setup.exe) and run it. Watchman updates itself from then on.
+No releases are published yet: Watchman is being tested. Build it from source (below) on Windows, macOS or Linux. Once releases are out, Watchman updates itself.
 
-macOS and Linux: no prebuilt packages are published yet. Build from source (below); the Linux build makes a `.deb`, an AppImage or an `.rpm`.
+Phone: open [watchman.incord.ai](https://watchman.incord.ai) and pair it from Watchman's **Settings › Phones & devices**, with a QR code or a code, on the same network or through the relay.
 
-Phone: open [watchman.incord.ai](https://watchman.incord.ai) and pair it from Watchman's Settings › Phones.
+### First start
+
+The first start downloads the local models (about 3.1 GB) and sets up Inmem. A small terminal under the progress ring shows each step: the engine, each model (search, speech, voice, text recognition, the local language model) and then every memory API answering before the app opens. It needs the internet for the downloads; without it, it says so and goes on by itself when the connection is back. A download that stops part-way offers **Restart installation**. Later starts only check that everything answers.
+
+## Voice mode
+
+Talk to your agents hands-free.
+
+- **Speak, it types.** Your words go into the composer as you speak, transcribed on your computer. Turn on **Send after a pause** (off by default; 1, 2, 3 or 5 seconds) to send on its own, or say "send". It never sends while you are still talking, while your words are still being transcribed, or while the voice is speaking; anything you say meanwhile is kept and sent after.
+- **Voice commands**, each with several phrasings: stop or start listening, quiet, sleep and wake, end voice mode, goodbye, chat mode (to the `/btw` side thread) and work mode. Approve and deny take exact phrases only. Other commands also match close pronunciations, for accents; **Teach your voice** records three takes of a command so it learns how you say it.
+- **Clean input.** A voice detector cuts at your pauses, the character's own voice is never picked up again, and noise and filler words are dropped.
+- **Read aloud.** Replies, notifications and approval cards, in the engine's voice or your system's. Dictation in 12 languages.
+- **A character that works with you.** Rin, a 3D character, greets you ("Hi", or "Welcome back"), then acts out what the agent is doing: thinking at a desk while it reads, typing at a laptop while it edits, a laptop on her lap while tests run, a phone while it browses, waiting on the floor while it queues, a cheer when tests pass, a nod when you approve. Four sizes, extra large by default. Add your own `.vrm` characters and `.vrma` animations, or download more characters from the gallery; each download is checked against the gallery's list before use.
+
+Pets (Ravi, and more from the pet gallery) keep you company in the terminal and the floating bar.
+
+## Context that is never lost
+
+- **The cache, watched.** Each session shows whether its prompt cache is warm or cold and how long it has left. A cold cache on a long context warns before sending; sending anyway starts a fresh session that carries the work over.
+- **Compaction that pays for itself.** Between turns Watchman compacts only when the context is nearly full, or when compacting saves more than it costs within a few requests (cache reads are a tenth of the price of new input). Compaction runs in the background; a message you send meanwhile waits its turn.
+- **Before the cache goes cold** (Settings › General): hand off and clear, compact, or do nothing.
+- **Handoffs through Inmem.** Switching agent or model, starting a new session from a turn, or clearing the cache: the outgoing agent writes a handoff, and the next one starts from Inmem's session record, with the project's facts, topics and open items.
+
+## Memory and Inmem
+
+Watchman bundles Inmem and runs it on `127.0.0.1:9180`. On first start it installs it as a service of your OS (a scheduled task on Windows, a LaunchAgent on macOS, a systemd unit on Linux), and wires every agent it finds so they share one memory:
+
+- **Memory that fills itself.** Every session and every code edit is captured as it happens, filed by project, and handed back when it is needed. No "remember this".
+- **Guards and review.** Rules stop an agent mid-action before a bad call runs; the auditor reviews what an agent edited; the proxy answers permission requests the way you would, or asks you.
+- **One heavy job at a time.** Builds and test runs from every agent wait in one queue, so they never fight over the machine.
+- **Code understanding.** A code index for 11 languages that agents query instead of reading whole folders.
+
+See the [Inmem repository](https://github.com/incordai/Inmem) for the engine itself.
+
+## Local models, free
+
+Every model runs on your computer. They download once, from Incord, and nothing is paid per use.
+
+| Model | What for | Download |
+|---|---|---|
+| Search (Incord-RAG: embedder and reranker) | Finding memories and code by meaning | 692 MB |
+| Speech, Fast (Incord-STT-Fast) | Speech to text in voice mode | 434 MB |
+| Speech, Small (Incord-STT-Small), optional | More languages | 249 MB |
+| Voice (Incord-TTS) | Reading replies aloud | 332 MB |
+| Text recognition (Incord-OCR) | Reading text in images | 27 MB |
+| Mini (Incord-Mini) | Background jobs such as session titles | 1.64 GB |
+
+The Mini model needs at least 10 GB of memory. On a smaller computer it is not downloaded or shown, and background jobs are written by the agent you already use, on its cheapest model at low effort. Choose the speech model (Fast, Small or both) in **Settings › Local models**.
+
+Optional and outside this: cloud memory sync and cloud boxes need a memory plan, and Chat research can use a paid search provider with your own key (it searches locally by default).
+
+## Agents and background jobs
+
+- Permission modes: Supervised, Auto-accept edits, Auto, Full access. Proxy modes: Off, Recommend, Decide.
+- Sub-agents per agent, with their own model; `/btw` side questions on a cheap model at low effort.
+- Background jobs: session titles, the code auditor and the proxy, each in **Settings › Background jobs**, showing what runs them.
+- Terminals, a browser, notes, an Inbox for GitHub, GitLab, Linear and Jira, skills and plugins, companies, and team sync.
 
 ## Some notes
 
@@ -70,12 +134,15 @@ Finished worktrees also clean themselves up: Watchman removes an agent's worktre
 
 ### Agent access to Watchman
 
-Type `/operator` at the start of a composer message to enable Watchman access in that thread. For example, `/operator start two Codex sessions: one to inspect the API and one to review the UI`, or `/operator list my notes`. The slash picker also offers this command. The transcript shows only the request text in a translucent amber bubble; Watchman removes the command from the request sent to the agent and supplies the local `app` CLI path and instructions on that turn. Later turns in the same thread can use the CLI without repeating `/operator`; other threads receive no CLI instructions or app access. The CLI can act only during an active agent turn. The agent can run the shown `app --help` command for the exact JSON input fields.
+Every agent Watchman runs can use its terminals (open, send, key, read, list) and its browser (open, read, click, type, snapshot, pick) during its turn.
+
+Type `/operator` at the start of a composer message to give that thread access to the rest of Watchman. For example, `/operator start two Codex sessions: one to inspect the API and one to review the UI`, or `/operator list my notes`. The slash picker also offers this command. The transcript shows only the request text in a translucent amber bubble; Watchman removes the command from the request sent to the agent and supplies the local `app` CLI path and instructions on that turn. Later turns in the same thread can use the CLI without repeating `/operator`; other threads get only the terminal and browser tools. The CLI can act only during an active agent turn. The agent can run the shown `app --help` command for the exact JSON input fields.
 
 - `models.list` shows available providers, models, settings, and permission modes.
-- `sessions.start` opens a tab in the current project with a prompt. Set `placement: "right"` or `placement: "down"` to split the calling session's pane instead; `besideSessionId` selects another visible session pane in the project. Reuse the returned session ID as the next `besideSessionId` to build nested layouts. By default it submits the prompt; set `draft: true` to save it unsent without starting an agent turn. It accepts a provider, model, effort or other model settings, permission mode, and current checkout or new worktree choice. Set `worktreeCwd` to a path from `worktrees.list` for a specific existing checkout. Use `worktrees.create` to create a worktree on a named new or existing local branch, then pass its path as `worktreeCwd`. Omit `runtimeMode` to inherit the calling session's permission mode, or set it explicitly to override. It returns the new session ID as soon as the pane and prompt are accepted, so the agent can move it into a folder immediately.
+- `sessions.start` opens a tab in the current project with a prompt. Set `placement: "right"` or `placement: "down"` to split the calling session's pane instead; `besideSessionId` selects another visible session pane in the project. Reuse the returned session ID as the next `besideSessionId` to build nested layouts. By default it submits the prompt; set `draft: true` to save it unsent without starting an agent turn. It accepts a provider, model, effort or other model settings, permission mode, and current checkout or new worktree choice. Omit `runtimeMode` to inherit the calling session's permission mode, or set it explicitly to override. It returns the new session ID as soon as the pane and prompt are accepted, so the agent can move it into a folder immediately.
+- `worktrees.list` and `worktrees.create` list the project's checkouts and create a worktree on a named new or existing local branch; pass its path to `sessions.start` as `worktreeCwd`.
 - `sessions.list` shows project sessions. `sessions.read` returns up to three recent user/assistant exchanges, with a cursor for older exchanges and a per-message character cap. `sessions.send` submits a follow-up to an idle session, while `sessions.draft` saves an unsent message for the user to review. `folders.list` and `folders.move` organize project sessions in sidebar folders, including a new folder.
-- `notes.list` returns titles and short previews; `notes.read` returns one full note by ID.
+- `notes.list` returns titles and short previews; `notes.read` returns one full note by ID; `notes.write` saves one.
 
 Orchestration workers keep their existing scoped `control` workflow and do not receive this app access.
 
@@ -91,6 +158,15 @@ Need Node.js 20+ and a current stable Rust toolchain. On Linux, ensure standard 
 npm install
 npm run tauri dev
 ```
+
+### macOS packages
+
+```bash
+npm ci
+npm run build:macos
+```
+
+The macOS build emits the app and a disk image under `target/release/bundle/`.
 
 ### Ubuntu / Debian packages
 
@@ -146,8 +222,10 @@ Tauri loads `src-tauri/tauri.windows.conf.json` automatically for Windows develo
 
 ## Credits
 
-Watchman's design was inspired by [MonoCode](https://github.com/hardbeat920/monocode) by Nick. Thank you.
+Watchman's design was inspired by [MonoCode](https://github.com/hardbeat920/monocode) by Nick. Thank you. The models and libraries Watchman and Inmem use are credited in [NOTICE](NOTICE).
 
 ## License
 
-[MIT](LICENSE), © 2026 Incord AI. The parts that come from MonoCode keep their original MIT notice, in [LICENSE](LICENSE). Provider names and logos are trademarks of their owners - see [NOTICE](NOTICE).
+Watchman is source-available under the [Apache License 2.0 with the Commons Clause](LICENSE), © 2026 Incord AI. You may use, change and share it, including inside your company; you may not sell it, or a product or service whose value comes mainly from it, without a commercial licence from Incord. Because of that condition it is not called open source. The parts that come from MonoCode keep their original MIT notice, in [LICENSE](LICENSE).
+
+The memory engine Watchman runs, Inmem, is licensed separately under the Business Source License 1.1. Provider names and logos are trademarks of their owners - see [NOTICE](NOTICE).

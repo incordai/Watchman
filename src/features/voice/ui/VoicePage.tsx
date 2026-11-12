@@ -6,7 +6,10 @@ import { speechUnavailableText } from "../model/modelDownloads";
 import { fetchVoiceStatus, type VoiceStatus } from "../model/voiceEngine";
 import { EngineModelRows } from "./EngineModelRows";
 import {
+  AUTO_SEND_CHOICES,
   loadVoicePreferences,
+  saveAutoSend,
+  saveAutoSendMs,
   saveEngineVoice,
   saveReadAloud,
   saveSpeechVoice,
@@ -92,6 +95,24 @@ export function VoicePage() {
           description="Saying “send”, “send it”, “go”, “go ahead” or “submit” on its own, after a short pause, sends the message. “Send” also works at the end of what you say. A sentence that just ends in “go”, such as “let's go”, is typed."
         >
           <Switch label="Say send or go to send" on={prefs.spokenSend} onChange={saveSpokenSend} />
+        </SettingRow>
+        <SettingRow
+          label="Hands-free: send after a pause"
+          description="Off: hands-free sends only when you say “send” or “go”, or press send. On: it also sends once you have been quiet this long. It never sends while you are talking, while your words are still being written, or while the voice is speaking."
+        >
+          <div className="flex items-center gap-2">
+            {prefs.autoSend ? (
+              <SearchableSelect
+                variant="pill"
+                align="end"
+                label="Pause before sending"
+                value={String(prefs.autoSendMs)}
+                options={AUTO_SEND_CHOICES}
+                onChange={saveAutoSendMs}
+              />
+            ) : null}
+            <Switch label="Hands-free sends after a pause" on={prefs.autoSend} onChange={saveAutoSend} />
+          </div>
         </SettingRow>
       </Card>
 

@@ -41,8 +41,10 @@ export type Tab = {
   groupId?: string;
   dirty?: boolean;
   terminal?: boolean;
-  /** The tab is a Watchman Browser page (`layout.ts` isBrowserTab): a globe icon. */
+  /** The tab is a Watchman Browser page (`layout.ts` isBrowserTab): its site's icon. */
   browser?: boolean;
+  /** That page's address, which says whose icon to show (`BrowserTabIcon`). */
+  browserUrl?: string;
   /** File id when the whole tab is one preview file; double-click pins it. */
   previewFileId?: string;
 };

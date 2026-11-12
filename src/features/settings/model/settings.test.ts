@@ -678,6 +678,9 @@ describe("settings navigation", () => {
       "chat",
       "research",
       "voice",
+      // Spec change, 2026-11-10: Settings gained a "Local models" page (q4 or q8 for
+      // the search model and the Mini LLM), listed after Voice.
+      "local-models",
       "providers",
       "skills",
       "plugins",

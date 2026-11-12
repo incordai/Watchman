@@ -18,6 +18,7 @@
 
 pub mod config;
 pub mod host;
+pub mod local_models;
 /// An acceptance test run by hand on a Mac (`#[ignore]`d): see the file.
 #[cfg(all(test, target_os = "macos"))]
 mod fresh_start_tests;

@@ -41,18 +41,31 @@
   },
   "model_base_url": "https://incord.ai/dl/models/",
   "models": [
-    {
-      "name": "embedder",
-      "url": "{model_base_url}incord-rag-v2.tar.gz",
-      "sha256": "85548b517bfa3441f12d93e76041295d9b35c9bc4fbee8101b73cd972edaab0a",
-      "url_env": "INCORD_MODEL_URL",
-      "sha256_env": "INCORD_MODEL_SHA256"
-    }
   ],
+  "speech_model": "fast",
   "model_packs": [
+    {
+      "id": "search",
+      "label": "The memory embedder and reranker",
+      "archive": "incord-rag-q4-v3.tar.gz",
+      "sha256": "1b42cb86d9daa472cb54d602b3d1dbc665815c49007fc7d008bece42985f993a",
+      "archive_bytes": 692288802,
+      "unpacked_bytes": 771312271,
+      "files": ["rag-embed.incord-q4", "rag-embed.tokenizer.json", "rag-rerank.incord-q4", "rag-rerank.tokenizer.json"],
+      "replaces": [{ "file": "embed.incord-q8", "bytes": 321461205 }]
+    },
     {
       "id": "speech",
       "label": "The speech model",
+      "archive": "incord-stt-fast-v1.tar.gz",
+      "sha256": "9f0a1312d6d1661e91ffe341b6d23e9215ccb3a699b0102a9ca9f1fa9aac6232",
+      "archive_bytes": 434027411,
+      "unpacked_bytes": 470457927,
+      "files": ["model.safetensors", "tokens.json", "am.mvn"]
+    },
+    {
+      "id": "speech-small",
+      "label": "The multilingual speech model",
       "archive": "incord-stt-small-v1.tar.gz",
       "sha256": "d950922c71139014bb143ecfce316c01bb2ecb292231580e8a4284e6c4497319",
       "archive_bytes": 248714134,
@@ -71,11 +84,12 @@
     {
       "id": "language",
       "label": "The local language model",
-      "archive": "incord-mini-v1.tar.gz",
-      "sha256": "1f1478c5e4fb15142e44fbd459c9fe665cdb2ea34224cb0181688c55207974d6",
-      "archive_bytes": 1221627492,
-      "unpacked_bytes": 1430025592,
-      "files": ["model.incord", "tokenizer.json"]
+      "archive": "incord-mini-q4-v2.tar.gz",
+      "sha256": "d1f202b80651bd60d9e368f9d1a5592fa9c241bf1732b92e8ffa54895352bfb5",
+      "archive_bytes": 1635125861,
+      "unpacked_bytes": 1761899896,
+      "files": ["model.incord", "tokenizer.json"],
+      "replaces": [{ "file": "model.incord", "bytes": 1420131321 }]
     },
     {
       "id": "text",
@@ -191,6 +205,63 @@
     }
   },
   "watchman": {
+    "subagent_defaults": {
+      "$comment": "What a provider's sub-agents run on when the owner has chosen nothing in Settings > Providers > Subagents (src/features/providers/model/subagentPrefs.ts). The owner's choice always wins. Chosen 2026-11-07 from each CLI's own model list: the newest strong model at high effort. agy has no entry: its sub-agents and search agents always run on the session's own model and mode (the owner, 2026-11-07: the same mode for all of them, no separate setting). NEWEST OF A FAMILY, NEVER AN OLD ONE (the owner, standing rule, 2026-11-10), as a plain string, since the engine reads `{ model: String, effort: String }` and refuses the whole settings file for an object: Claude's own family alias (`sonnet`, `haiku`, `opus`), which the Claude CLI resolves to its newest; `newest:<family>` (Codex `newest:sol`), resolved against that agent's live model list by the engine and by Watchman (src/integrations/harness/core/modelNewest.ts); any other string is a model pinned by the owner.",
+      "claude": { "model": "sonnet", "effort": "high" },
+      "codex": { "model": "newest:sol", "effort": "high" },
+      "read_only": {
+        "$comment": "Research and read-only workers (search, read, summarise for the lead): a fast, cheaper model at high effort (the owner, 2026-11-07). The owner's choice still wins. The newest of the family, written as above.",
+        "claude": { "model": "haiku", "effort": "high" },
+        "codex": { "model": "newest:luna", "effort": "high" }
+      },
+      "text": {
+        "$comment": "Short text jobs (a session title, a commit message, a side question) for an agent whose text runner takes a model and effort (src/integrations/harness/providers/codex/codexText.ts; Claude's titles and git helpers: claude/claudeText.ts textRunSettings): the newest Luna and Haiku at LOW effort (the owner, 2026-11-10: short jobs use low; 2026-11-11: titles never at medium or high; the research tier above stays high). The newest of the family, written as above.",
+        "claude": { "model": "haiku", "effort": "low" },
+        "codex": { "model": "newest:luna", "effort": "low" }
+      }
+    },
+    "btw_defaults": {
+      "$comment": "What a /btw side question runs on when the owner has chosen nothing in Settings > Providers > Side questions (src/features/sessions/model/btwPrefs.ts): a side chat over the conversation, not coding, so the cheap model at LOW effort (the owner, 2026-11-11: \"/btw is only normal chat, not coding\"; it was high, 2026-11-07). The model picked in the /btw sheet still wins for that question. Agents not listed ask on the turn's own model. The newest of the family, written as under `subagent_defaults`.",
+      "claude": { "model": "haiku", "effort": "low" },
+      "codex": { "model": "newest:luna", "effort": "low" }
+    },
+    "title_model_default": {
+      "$comment": "What the session TITLE job runs on when the owner has chosen nothing (Settings > Providers > Background model, and a new Background jobs setup in Automations): the engine's own local model, on this machine (the owner, 2026-11-10: the title job only; commit messages, pull request text and worktree branch names stay on Automatic, each agent's own quick model). `harness` is the provider that serves it and `model` its catalogue id (src/features/sessions/model/models.ts). The owner's choice always wins. Every title tries this model first, however the last one went; where it is not downloaded, or cannot answer that one title, the title is written by the session's own agent on its model named in `fallback` (the owner, 2026-11-10: the cheapest of that agent) and the log line says so (src/integrations/harness/core/textHarness.ts). An agent `fallback` does not name runs its own quick model.",
+      "harness": "local",
+      "model": "local:incord-mini",
+      "label": "Incord Mini, on this machine",
+      "fallback": {
+        "$comment": "The cheapest model of each agent, by harness, as a plain string and the newest of its family (the owner, standing rule, 2026-11-10): `haiku` is Claude's own alias, which its CLI resolves to the newest Haiku (claude-haiku-5-5 answered on 2026-11-07); `newest:luna` is the newest Luna of Codex's live list (gpt-6-luna answered on 2026-11-10); `newest:flash` is the newest Flash of agy's list at its lowest effort, the `-low` variant (`agy models`, read 2026-11-10: gemini-3.8-flash-high|medium|low). Any other string is a model the owner pinned. The engine reads this map too and resolves the same strings.",
+        "claude": "haiku",
+        "codex": "newest:luna",
+        "antigravity": "newest:flash"
+      }
+    },
+    "default_models": {
+      "$comment": "The catalogue id each agent starts a session on before its live model list says otherwise (src/features/sessions/model/models.ts settingsDefaultModelId; the catalogue ids are those of each provider's own seed list, src/integrations/harness/providers/<name>/<name>Seed.ts, and its live catalogue). The model a person picked still wins. An agent not named here (codex, incode, opencode: their models come only from the agent itself) starts on the first model of its live list. Claude: Sonnet 5.5, the owner's coding default, by its catalogue id because the picker needs one (claude-sonnet-5-5 answered a real call on 2026-11-07). An entry written `newest:<family>` would instead be the newest of that family in the agent's live list; any other string is a catalogue id pinned by the owner.",
+      "claude": "claude:sonnet-5-5",
+      "cursor": "cursor:composer-2.5",
+      "grok": "grok:grok-4.6",
+      "pi": "pi:default",
+      "omp": "omp:default",
+      "fx": "fx:zai/glm-5.2-fast",
+      "hermes": "hermes:default",
+      "antigravity": "antigravity:gemini-3.8-flash-high",
+      "local": "local:incord-mini"
+    },
+    "preferred_models": {
+      "$comment": "The native model ids an agent prefers for its default, best first: the first one its live model list holds wins over `default_models` (src/features/sessions/model/models.ts pickDefaultId).",
+      "claude": ["claude-sonnet-5-5", "claude-sonnet-5", "sonnet"],
+      "cursor": ["composer-2.5", "default", "auto"],
+      "grok": ["grok-4.6"],
+      "fx": ["zai/glm-5.2-fast", "zai/glm-5.2", "zai/glm-4.7-flash", "zai/glm-4.7", "openai/gpt-5.2"]
+    },
+    "model_aliases": {
+      "$comment": "The moving family aliases an agent's CLI takes as --model (src/features/sessions/model/models.ts resolveModel keeps one as an alias until the CLI lists it).",
+      "claude": ["opus", "sonnet", "haiku"]
+    },
+    "research_small_model_words": ["haiku", "mini", "nano", "flash", "lite", "luna"],
+    "background_quick_model_words": ["haiku", "mini", "flash", "lite", "fast", "luna"],
     "inbrowse_plugin": {
       "id": "inbrowse@inbrowse",
       "name": "inbrowse",
@@ -237,10 +308,11 @@
     "MEMORY_SERVICE_BIND": "0.0.0.0:9180",
     "MEMORY_P2P_ENABLED": "1",
     "MEMORY_P2P_SYNC_INTERVAL_SECS": "2",
-    "MEMORY_JOBS_INTERVAL_SECS": "600",
+    "MEMORY_JOBS_INTERVAL_SECS": "60",
     "MEMORY_LOCAL_USER": "{user}",
     "MEMORY_SUPERVISED": "1",
     "MEMORY_EMBED_THREADS": "4",
+    "MEMORY_RERANK_TOPN": "10",
     "MEMORY_WATCHMAN_INTERVAL_SECS": "120",
     "MEMORY_TRANSCRIPTS_DIR": "{agent_config_dir}/projects",
     "CLAUDE_CONFIG_DIR": "{agent_config_dir}",

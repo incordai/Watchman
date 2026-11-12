@@ -1,12 +1,8 @@
-import type { AgentModel } from "./models";
-
-/** Matches Opus 5.5 across catalog IDs (`opus-5-5`), names (`Opus 5.5`), and dated native IDs. */
-export function isOpus55Model(model: AgentModel): boolean {
-  return [model.id, model.nativeId, model.name].some(
-    (value) =>
-      value != null && /(^|[^a-z0-9])opus[\s-]?5[.-]5(?![0-9.])/i.test(value),
-  );
-}
+/*
+ * The layout of the welcome scene shown when a model with one is picked. Which model brings
+ * it is the provider's to say (`integrations/harness/providers/claude/claudeWelcome.ts`,
+ * through `core/registry.ts` `modelWelcomeKind`); nothing here names a model.
+ */
 
 const MIN_STAGE_BELOW = 140;
 const MAX_STAGE_ABOVE = 240;

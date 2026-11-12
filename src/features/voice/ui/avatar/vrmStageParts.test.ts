@@ -11,31 +11,46 @@ import {
   walkOffset,
 } from "./vrmClips";
 
+// SPEC CHANGED 2026-11-11 by the owner ("most have a laptop and mobile: set them like agent is
+// working, agent is testing"): the loop that fits the work is now one of his pack's desk, floor and
+// phone clips (the `scene` pool); the standing thinking clips stay for work with no fitting loop.
 describe("the thinking loop by the agent's work", () => {
   const pools = {
-    general: [],
-    fallback: [],
+    ...newClipPools(),
     working: [
       { path: "/c/thinking.vrma", motion: 1 },
       { path: "/c/thinking_left_hand.vrma", motion: 1 },
       { path: "/c/waiting.vrma", motion: 1 },
     ],
+    scene: [
+      { path: "/c/desk_thinking.vrma", motion: 1 },
+      { path: "/c/desk_typing.vrma", motion: 1 },
+      { path: "/c/floor_laptop.vrma", motion: 1 },
+      { path: "/c/phone_scroll.vrma", motion: 1 },
+    ],
   };
   const names = (phase: Parameters<typeof rotationPool>[2]) => rotationPool("thinking", pools, phase).map((c) => c.path);
 
-  it("plays the loop that fits what is running", () => {
-    expect(names("reading")).toEqual(["/c/thinking.vrma"]);
-    expect(names("editing")).toEqual(["/c/thinking_left_hand.vrma"]);
-    expect(names("testing")).toEqual(["/c/waiting.vrma"]);
+  it("plays the pack loop that fits what is running", () => {
+    expect(names("reading")).toEqual(["/c/desk_thinking.vrma"]);
+    expect(names("editing")).toEqual(["/c/desk_typing.vrma"]);
+    expect(names("testing")).toEqual(["/c/floor_laptop.vrma"]);
+    expect(names("web")).toEqual(["/c/phone_scroll.vrma"]);
   });
 
-  it("keeps them all in turn with no tool out", () => {
-    expect(names(null)).toHaveLength(3);
+  it("keeps the standing thinking clips in turn with no tool out", () => {
+    expect(names(null)).toEqual(pools.working.map((c) => c.path));
   });
 
-  it("falls back to them all when this character lacks the one that fits", () => {
-    const without = { ...pools, working: pools.working.slice(0, 1) };
+  it("falls back to the standing ones when this character lacks the loop that fits", () => {
+    const without = { ...pools, scene: pools.scene.slice(0, 1) };
     expect(rotationPool("thinking", without, "testing")).toEqual(without.working);
+  });
+
+  it("breathes and listens while the owner speaks, when it has the clip", () => {
+    const listen = [{ path: "/c/idle_breathe.vrma", motion: 1 }];
+    expect(rotationPool("listening", { ...pools, listen })).toBe(listen);
+    expect(rotationPool("listening", pools)).toBe(pools.fallback);
   });
 });
 
@@ -129,6 +144,29 @@ describe("the VRoid clip pools", () => {
     expect(pools.general).toEqual([{ path: "/c/dance.vrma", motion: 3 }]);
   });
 
+  it("keeps the pack's sitting and listening clips out of the general rotation", () => {
+    const pools = newClipPools();
+    poolLoadedClip(pools, "/c/desk_typing.vrma", 1);
+    poolLoadedClip(pools, "/c/floor_hug_knees.vrma", 1);
+    poolLoadedClip(pools, "/c/idle_breathe.vrma", 1);
+    poolLoadedClip(pools, "/c/stretch_yawn.vrma", 1);
+    expect(pools.scene.map((c) => c.path)).toEqual(["/c/desk_typing.vrma", "/c/floor_hug_knees.vrma"]);
+    expect(pools.listen.map((c) => c.path)).toEqual(["/c/idle_breathe.vrma"]);
+    // The stretch plays once at the end of a long turn (workGestures.ts), never in the general
+    // rotation: as its only clip it looped all the time (the owner, 2026-11-11).
+    expect(pools.general).toEqual([]);
+  });
+
+  it("with only the shipped clips, the general rotation is empty, so idle and talking play the calm loops", () => {
+    const pools = newClipPools();
+    for (const name of ["stretch_yawn", "cheer_jump", "victory", "idle_relaxed", "waiting", "idle_breathe", "desk_typing"]) {
+      poolLoadedClip(pools, `/c/${name}.vrma`, 1);
+    }
+    expect(pools.general).toEqual([]);
+    expect(rotationPool("idle", pools).map((c) => c.path)).toEqual(["/c/idle_relaxed.vrma", "/c/waiting.vrma"]);
+    expect(rotationPool("talking", pools).map((c) => c.path)).toEqual(["/c/idle_relaxed.vrma", "/c/waiting.vrma"]);
+  });
+
   it("plays the thinking clips while it thinks, else the general ones, else the fallbacks", () => {
     const pools = newClipPools();
     expect(rotationPool("thinking", pools)).toBe(pools.fallback);
@@ -138,7 +176,7 @@ describe("the VRoid clip pools", () => {
     expect(rotationPool("thinking", pools)).toBe(pools.working);
     expect(rotationPool("talking", pools)).toBe(pools.general);
     clearClipPools(pools);
-    expect(pools).toEqual({ general: [], working: [], fallback: [] });
+    expect(pools).toEqual({ general: [], working: [], fallback: [], scene: [], listen: [] });
   });
 
   it("sounds a gesture always, a loop only when due, and never when silenced", () => {

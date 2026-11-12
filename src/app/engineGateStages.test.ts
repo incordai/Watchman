@@ -225,25 +225,26 @@ describe("a model that fails, or has no network", () => {
     );
   });
 
-  it("does not trap: past the limit it offers to open anyway, and the button opens the app", async () => {
+  // SPEC CHANGED 2026-11-11 by the owner ("remove open anyway: models are still installing, so it
+  // will not work and the user gets errors; let the process finish 100 %"). Before, past the
+  // limit a model wait offered to open anyway; now only an engine that never answers does.
+  it("never offers to open early while a model is missing, however long it takes", async () => {
     const limit = timeouts.ready_overdue_secs * 1000;
     const looks: Look[] = [
       { ready: apis(6), models: failed("no network"), at: 0 },
-      { ready: apis(6), models: failed("no network"), at: limit - 1_000 },
       { ready: apis(6), models: failed("no network"), at: limit + 1_000 },
+      { ready: apis(6), models: failed("no network"), at: 10 * limit },
     ];
     const g = gate(looks);
     await flush();
-    expect(openButton().hidden, "not yet overdue").toBe(true);
+    expect(openButton().hidden, "at the start").toBe(true);
     await g.next();
-    expect(openButton().hidden, "just before the limit").toBe(true);
+    expect(openButton().hidden, "past the limit").toBe(true);
     await g.next();
-    expect(openButton().hidden, "past the limit").toBe(false);
-    expect(statusText()).toContain("Open anyway to start now; it keeps trying in the background.");
-    expect(g.isSettled(), "only the owner's press opens it").toBe(false);
-    openButton().click();
-    await g.done;
-    expect(g.isSettled()).toBe(true);
+    expect(openButton().hidden, "long past the limit").toBe(true);
+    expect(statusText()).toBe("The local language model is not here yet: no network, trying again in 30 s.");
+    expect(statusText()).not.toContain("Open anyway");
+    expect(g.isSettled(), "it waits for the model").toBe(false);
   });
 
   it("also says which model it is when it has no room or is blocked", () => {

@@ -12,7 +12,7 @@
 
 import { appLog } from "../../../shared/appLog";
 import { sayableText, sentences } from "./speakable";
-import { synthesize } from "./engineSpeech";
+import { ENGINE_SAMPLE_RATE, EngineSpeakError, synthesize, synthesizeStream } from "./engineSpeech";
 import type { VoiceSource } from "./voicePreferences";
 
 const listeners = new Set<(speaking: boolean) => void>();
@@ -25,6 +25,35 @@ let output: { context: AudioContext; analyser: AnalyserNode } | null = null;
 /** The words being said: a command heard meanwhile that is among them is this voice coming back (voiceCommands.ts). */
 let sayingNow = "";
 export const wordsBeingSaid = () => (speaking ? sayingNow : "");
+/** How long what the voice said counts as something the microphone may hear back (`saidRecently`). */
+export const SAID_KEPT_MS = 30_000;
+/** What the voice said, each line with when it started: hands-free drops a phrase that is this voice heard back. */
+let said: { text: string; at: number }[] = [];
+function noteSaid(text: string, now = Date.now()) {
+  said = [...said.filter((s) => now - s.at < SAID_KEPT_MS), { text, at: now }];
+}
+/**
+ * Everything the voice said in the last `SAID_KEPT_MS`, as one text. Read by
+ * `ui/VoiceButton.tsx` through `voiceEcho.ts` `isVoiceEcho`: a phrase made of these words is
+ * the voice coming back through the microphone, not the owner (the owner, 2026-11-11).
+ */
+export function saidRecently(now = Date.now()): string {
+  return said
+    .filter((s) => now - s.at < SAID_KEPT_MS)
+    .map((s) => s.text)
+    .join(" ");
+}
+/**
+ * How long the sound takes from the engine voice's player to the speaker, ms: the
+ * output's own report (`outputLatency`, else `baseLatency`), 0 before it has played or
+ * where neither is reported. `ui/VoiceButton.tsx` waits this long on top of its tail
+ * before it counts the voice as done.
+ */
+export function outputDelayMs(): number {
+  const context = output?.context as (AudioContext & { outputLatency?: number }) | undefined;
+  const seconds = context?.outputLatency || context?.baseLatency || 0;
+  return Number.isFinite(seconds) ? Math.round(seconds * 1000) : 0;
+}
 /** How many short sounds are playing (`playEffect`, `sayEffect`): the microphone leaves them out of what it hears. */
 let effects = 0;
 export const effectPlaying = () => effects > 0;
@@ -104,6 +133,7 @@ export function speak(words: string, options: SpeakOptions = {}): Promise<void> 
   const mine = ++run;
   const text = sayableText(words);
   sayingNow = text;
+  noteSaid(text);
   // The parts told in order across both voices: one the engine could not make, said by the system's, carries on the count.
   if (options.onPart) {
     const told = options.onPart;
@@ -113,7 +143,7 @@ export function speak(words: string, options: SpeakOptions = {}): Promise<void> 
   if (options.source === "engine" && typeof AudioContext !== "undefined") {
     const parts = sentences(text);
     if (parts.length === 0) return Promise.resolve();
-    return speakWithEngine(parts, mine, options);
+    return streamWithEngine(parts, mine, options);
   }
   return speakWithSystem(speechChunks(text), mine, options);
 }
@@ -196,6 +226,78 @@ async function speakWithEngine(parts: string[], mine: number, options: SpeakOpti
       return afterEngineFailed(parts.slice(i), mine, options, error);
     }
     if (run !== mine) return;
+  }
+  if (run === mine) setSpeaking(false);
+}
+
+/** How far ahead of now a first piece is placed, so it is never placed in the past. */
+const STREAM_LEAD_S = 0.05;
+
+/**
+ * Where a piece of `duration` seconds starts on the audio timeline: right where the last one ends
+ * (`cursor`), so pieces and lines play back to back with no gap, or a moment from now when the
+ * timeline has run dry. Returns the start and the new end.
+ */
+export function placeAfter(cursor: number, now: number, duration: number): { start: number; end: number } {
+  const start = Math.max(cursor, now + STREAM_LEAD_S);
+  return { start, end: start + duration };
+}
+
+/** The streamed pieces placed and not yet ended, all stopped by `cut`. */
+const streamSources = new Set<AudioBufferSourceNode>();
+
+/**
+ * The engine's voice STREAMED (the owner, 2026-11-10: "voice should be streaming, not stopping
+ * and processing every line"): each line's pieces arrive while the next are made
+ * (`synthesizeStream`) and are placed on one audio timeline back to back (`placeAfter`), across
+ * lines too, so speech keeps flowing as long as the engine makes it faster than it plays. An
+ * engine without the streaming route (404) gets the whole-sentence path (`speakWithEngine`); a
+ * line the engine cannot make goes to `afterEngineFailed`.
+ */
+async function streamWithEngine(parts: string[], mine: number, options: SpeakOptions): Promise<void> {
+  const abort = new AbortController();
+  engineAbort = abort;
+  setSpeaking(true);
+  const voice = options.engineVoice ?? "";
+  const { context, analyser } = audioOutput();
+  if (context.state === "suspended") await context.resume();
+  let cursor = 0;
+  let placed = 0;
+  for (let i = 0; i < parts.length; i++) {
+    let first = true;
+    try {
+      for await (const samples of synthesizeStream(parts[i]!, voice, abort.signal)) {
+        if (run !== mine) return;
+        const buffer = context.createBuffer(1, samples.length, ENGINE_SAMPLE_RATE);
+        buffer.copyToChannel(samples, 0);
+        const source = context.createBufferSource();
+        source.buffer = buffer;
+        source.connect(analyser);
+        const at = placeAfter(cursor, context.currentTime, buffer.duration);
+        source.start(at.start);
+        cursor = at.end;
+        placed += 1;
+        streamSources.add(source);
+        playing = source;
+        source.onended = () => {
+          streamSources.delete(source);
+          if (playing === source) playing = null;
+        };
+        if (first) {
+          options.onPart?.(parts[i]!, i);
+          first = false;
+        }
+      }
+    } catch (error) {
+      if (run !== mine) return;
+      if (placed === 0 && error instanceof EngineSpeakError && error.status === 404) return speakWithEngine(parts, mine, options);
+      return afterEngineFailed(parts.slice(i), mine, options, error);
+    }
+    if (run !== mine) return;
+  }
+  // Every piece is placed: wait for the timeline to play out.
+  while (run === mine && context.currentTime < cursor) {
+    await new Promise((resolve) => setTimeout(resolve, Math.min(250, Math.max(20, (cursor - context.currentTime) * 1000))));
   }
   if (run === mine) setSpeaking(false);
 }
@@ -358,6 +460,14 @@ function cut() {
     // Already ended.
   }
   playing = null;
+  for (const source of streamSources) {
+    try {
+      source.stop();
+    } catch {
+      // Already ended.
+    }
+  }
+  streamSources.clear();
   synth()?.cancel();
   setSpeaking(false);
 }

@@ -51,7 +51,8 @@ export function useQueuedTurns(input: QueuedTurnsInput) {
     const scheduled = new Set<string>();
     for (const session of sessions) {
       const queued = session.queuedMessages ?? [];
-      if (session.busy || queued.length === 0) continue;
+      // A background compaction holds the queue too: its head goes once it is done.
+      if (session.busy || session.compacting || queued.length === 0) continue;
 
       if (session.queueStatus === "resuming") {
         setSessions((prev) =>

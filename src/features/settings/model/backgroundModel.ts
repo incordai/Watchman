@@ -1,4 +1,5 @@
-import { HARNESSES, type HarnessId } from "../../sessions/model/session";
+import { watchman } from "../../../../src-tauri/memory-engine.json";
+import { CHAT_ONLY_HARNESSES, HARNESSES, type HarnessId } from "../../sessions/model/session";
 
 /**
  * The one model Watchman's background jobs run on: session titles, worktree
@@ -6,9 +7,58 @@ import { HARNESSES, type HarnessId } from "../../sessions/model/session";
  * id (`sessions/model/models.ts` modelsFor), turned into the provider's own id
  * when a job runs (`integrations/harness/core/textHarness.ts`
  * pickBackgroundText). None chosen (`null`) keeps Watchman's automatic pick:
- * the session's agent, or the first installed one, on its own quick model.
+ * the session's agent, or the first installed one, on its own quick model;
+ * only the session TITLE job has a default of its own, `titleModelDefault`.
  */
 export type BackgroundModel = { harness: HarnessId; model: string };
+
+/** The model session titles run on when the owner chose none, as memory-engine.json names it. */
+export type TitleModelDefault = BackgroundModel & {
+  /** How the settings say it: "Incord Mini, on this machine". */
+  label: string;
+};
+
+/**
+ * The session title job's default model, read from `watchman.title_model_default`
+ * in `src-tauri/memory-engine.json` (the one settings file; nothing about it is
+ * written in code). Titles only (the owner, 2026-11-10): commit messages, pull
+ * request text and branch names have no default of their own. Null when the file
+ * names none or names an agent Watchman does not know, so titles then keep the
+ * automatic pick. Called by `textHarness.ts` backgroundTitleTarget, by
+ * `BackgroundModelSetting.tsx` and by `automations/model/builtinSetups.ts`
+ * jobsDefaultChoice.
+ */
+export function titleModelDefault(): TitleModelDefault | null {
+  const { harness, model, label } = watchman.title_model_default;
+  const known = [...HARNESSES, ...CHAT_ONLY_HARNESSES].find((id) => id === harness);
+  if (!known || !model.trim()) return null;
+  return { harness: known, model: model.trim(), label: label.trim() || model.trim() };
+}
+
+/**
+ * The model a title is written on by `harness` when the default cannot write it: the
+ * cheapest of that agent, as `watchman.title_model_default.fallback` names it in
+ * `src-tauri/memory-engine.json` (the agent's own model id, by harness). Undefined
+ * where the file names none for that agent, which then runs its own quick model.
+ * Called by `textHarness.ts` titleFallbackTarget.
+ */
+export function titleFallbackModel(harness: HarnessId): string | undefined {
+  const named: Record<string, unknown> = watchman.title_model_default.fallback;
+  const model = named[harness];
+  return typeof model === "string" && model.trim() ? model.trim() : undefined;
+}
+
+/**
+ * The agents `watchman.title_model_default.fallback` names, in the file's order (claude, codex,
+ * antigravity): the ones a title may go to, each on its cheapest model, when the agent before it
+ * cannot write it (the owner, 2026-11-11: "if codex is out of money it will fall back to haiku").
+ * Keys that are not a known agent (the `$comment`) are passed over. Called by `textHarness.ts`
+ * titleBackupTargets.
+ */
+export function titleFallbackHarnesses(): HarnessId[] {
+  const named = Object.keys(watchman.title_model_default.fallback);
+  return named.flatMap((key) => HARNESSES.filter((id) => id === key));
+}
 
 const BACKGROUND_MODEL_KEY = "watchman.backgroundModel";
 

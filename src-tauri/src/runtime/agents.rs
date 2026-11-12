@@ -269,19 +269,17 @@ fn agents_spawn(host: &dyn Host, params: Spawn) -> Result<u32, RpcError> {
     let (command, configured) = program(host, &params.agent)?;
     let app = app(host)?;
     let session_id = params.session_id.clone();
-    let pid = harness::harness_spawn(
-        app.clone(),
-        app.state(),
-        params.session_id,
+    let request = harness::SpawnRequest {
+        session_id: params.session_id,
         command,
-        params.args,
-        params.cwd,
-        params.account,
-        Some(params.agent),
-        configured,
-        params.subagents_off,
-    )
-    .map_err(failed)?;
+        args: params.args,
+        cwd: params.cwd,
+        account: params.account,
+        binary_provider: Some(params.agent),
+        binary_path: configured,
+        subagents_off: params.subagents_off,
+    };
+    let pid = harness::harness_spawn(app.clone(), app.state(), harness::Arguments(request)).map_err(failed)?;
     let mut servers = lock_servers();
     match port {
         Some(port) => servers.insert(session_id, port),

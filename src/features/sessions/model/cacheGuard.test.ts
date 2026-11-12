@@ -9,7 +9,10 @@ import {
   expiryAction,
   expiryPlan,
   expirySweep,
+  compactionPays,
   LARGE_CONTEXT_TOKENS,
+  reclaimableTokens,
+  smartSweep,
   restartPrompt,
   restartsCold,
 } from "./cacheGuard";
@@ -32,6 +35,68 @@ const session = (ttl: number | undefined, used: number, extra: Partial<Session> 
     ],
     ...extra,
   }) as unknown as Session;
+
+/**
+ * SPEC CHANGED (the owner, 2026-11-11): this was "the growth rule", a compaction once a
+ * conversation grew 40k past its start; on the Mac it compacted three times in 25 minutes,
+ * once for nothing. Now a session is compacted between turns only while its cache is warm,
+ * and only when nearly full or when most of it is tool output a summary drops; otherwise it
+ * waits for the cache's expiry (`compactDue`).
+ */
+describe("the smart rule", () => {
+  const can = () => true;
+  const NOW = 2_000;
+  /** A session holding `used` of a `window`, with `toolChars` of tool output since `compactedBefore`. */
+  const holding = (used: number, window: number, toolChars: number, extra: Partial<Session> = {}) => {
+    const base = session(HOUR, used, { context: { used, window }, ...extra });
+    const tools = [];
+    for (let left = toolChars; left > 0; left -= 8_000) {
+      tools.push({ id: `t${left}`, role: "tool", text: "", tool: { detail: "x".repeat(Math.min(8_000, left)) } });
+    }
+    return { ...base, blocks: [...base.blocks, ...tools] } as unknown as Session;
+  };
+
+  it("leaves 100k of an ordinary coding conversation alone: it is nothing", () => {
+    expect(smartSweep([holding(100_000, 1_000_000, 200_000)], NOW, new Set(), can)).toEqual([]);
+  });
+
+  it("compacts a nearly full one, once", () => {
+    const done = new Set<string>();
+    const full = holding(185_000, 200_000, 0);
+    expect(smartSweep([full], NOW, done, can)).toEqual([{ id: "s", why: "the context is 93% full" }]);
+    expect(smartSweep([full], NOW, done, can), "once for that reading").toEqual([]);
+  });
+
+  it("compacts only when it pays for itself: a cached read is a tenth of a fresh one (the owner)", () => {
+    // Like the Mac's first: 160k, 120k of it tool output (480k characters). It costs about 166k
+    // (16k read + 50k summary + 100k written to the hour cache) and saves 11k a request: 220k in 20.
+    expect(smartSweep([holding(160_000, 1_000_000, 480_000)], NOW, new Set(), can)).toEqual([
+      { id: "s", why: "about 120k of its 160k is tool output, so it pays for itself" },
+    ]);
+    expect(reclaimableTokens(holding(160_000, 1_000_000, 480_000))).toBe(120_000);
+    // 300k, 175k of it tool output: 350k to compact against 330k saved in 20 requests. Not worth it.
+    expect(smartSweep([holding(300_000, 1_000_000, 700_000)], NOW, new Set(), can)).toEqual([]);
+    expect(compactionPays(160_000, 120_000)).toBe(true);
+    expect(compactionPays(300_000, 175_000)).toBe(false);
+    expect(compactionPays(600_000, 500_000)).toBe(true);
+    expect(compactionPays(50_000, 5_000), "a summary that keeps more than it drops never pays").toBe(false);
+  });
+
+  it("counts only the tool output since the last compaction", () => {
+    const s = holding(300_000, 1_000_000, 700_000);
+    const after = { ...s, blocks: [...s.blocks, { id: "c", role: "system", text: "Compacted context" }] } as unknown as Session;
+    expect(reclaimableTokens(after)).toBe(0);
+  });
+
+  it("never with a cold cache, while a turn runs or a compaction is on, unmeasured, or on an agent that cannot compact", () => {
+    const full = () => holding(185_000, 200_000, 0);
+    expect(smartSweep([full()], NOW + 2 * HOUR, new Set(), can), "cold: the expiry rule's").toEqual([]);
+    expect(smartSweep([{ ...full(), busy: true } as Session], NOW, new Set(), can)).toEqual([]);
+    expect(smartSweep([{ ...full(), compacting: true } as Session], NOW, new Set(), can)).toEqual([]);
+    expect(smartSweep([holding(185_000, 200_000, 0, { context: { used: 185_000, window: 200_000, compacted: true } })], NOW, new Set(), can)).toEqual([]);
+    expect(smartSweep([full()], NOW, new Set(), () => false)).toEqual([]);
+  });
+});
 
 describe("the cache's lifetime comes from the agent's own report", () => {
   it("as Claude Code writes it in its usage", () => {

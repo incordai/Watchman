@@ -5,8 +5,12 @@ import { apiName, loadingText, percentReady, whenMemoryReady, type EngineReady }
 
 const state = (over: Partial<EngineReady>): EngineReady => ({ ready: false, waiting: ["/a", "/b"], total: 3, overdue: false, ...over });
 
-/** No engine step, no models, and no easing: these tests look at the check itself, each real value at once. */
-const plain = { easeMs: 0, askEngine: async () => null, askModels: async () => null };
+/**
+ * No engine step, no models, and no easing: these tests look at the check itself, each real value at once.
+ * Spec change (2026-11-10): "no models" is an engine that lists none (`[]`); `null`, a model list that
+ * could not be read, now keeps the gate waiting (`a model list that could not be read never opens the app`).
+ */
+const plain = { easeMs: 0, askEngine: async () => null, askModels: async () => [] };
 
 const flush = () => new Promise<void>((done) => setTimeout(done, 0));
 const statusText = () => document.getElementById("boot-splash-status")?.textContent;
@@ -57,15 +61,17 @@ describe("the app waits for memory (engineGate.ts)", () => {
     await flush();
     expect(statusText()).toBe("Checking a, 1 of 3 ready");
     // Every step is an equal share: the 3 start stages (behind it, no health check is
-    // waiting), the 3 APIs and the 5 models the settings list = 11 steps; 4 are done.
-    expect(percentShown(), "4 of 11 steps").toBe("36%");
-    expect(lit(), "36% of the ring").toBe(21);
+    // waiting) and the 3 APIs = 6 steps; 4 are done. SPEC CHANGED 2026-11-10 (found
+    // 2026-11-11, when this file first ran on the Mac): `plain` answers an engine that lists
+    // no models (`[]`), which adds no step; before, an unread list counted the 5 listed models.
+    expect(percentShown(), "4 of 6 steps").toBe("66%");
+    expect(lit(), "66% of the ring").toBe(39);
     expect(checking(), "the ring shows, not the logo").toBe(true);
     expect(g.isSettled(), "two APIs still waiting").toBe(false);
 
     await g.next();
     expect(statusText()).toBe("Checking b, 2 of 3 ready");
-    expect(percentShown(), "5 of 11 steps").toBe("45%");
+    expect(percentShown(), "5 of 6 steps").toBe("83%");
     expect(g.isSettled(), "one API still waiting").toBe(false);
 
     await g.next();
@@ -107,6 +113,31 @@ describe("the app waits for memory (engineGate.ts)", () => {
     expect(percentReady(state({ waiting: ["/a"], total: 4 }))).toBe(50);
     expect(percentReady(state({ waiting: [], total: 0 }))).toBe(100);
     expect(percentReady(state({ ready: true, waiting: [] }))).toBe(100);
+  });
+
+  it("a model list that could not be read never opens the app: it is asked again until every model is in place", async () => {
+    // The Mac's clean install, 2026-11-10: one status request ran out while the new engine was busy,
+    // and the app opened with three models still downloading.
+    const ready = { id: "voice", label: "The voice model", download: { state: "ready", receivedBytes: 1, totalBytes: 1 } };
+    const coming = { ...ready, download: { state: "downloading", receivedBytes: 1, totalBytes: 2 } };
+    const reads = [null, null, [coming], [ready]] as const;
+    let at = 0;
+    const askModels = vi.fn(async () => {
+      const r = reads[Math.min(at++, reads.length - 1)];
+      if (r === null) throw new Error("the request ran out");
+      return r as never;
+    });
+    let settled = false;
+    // Each look waits a real tick, as the app's own pause does: with a pause that returned at
+    // once the gate ran through all four answers before the test could look (found 2026-11-11).
+    const done = whenMemoryReady(async () => state({ ready: true, waiting: [] }), flush, { ...plain, askModels: async () => askModels().catch(() => null) }).then(() => {
+      settled = true;
+    });
+    for (let i = 0; i < 20 && askModels.mock.calls.length < 3; i += 1) await flush();
+    expect(settled, "two unread lists and a model still downloading: still waiting").toBe(false);
+    expect(Number.parseInt(percentShown() ?? "0", 10)).toBeLessThan(100);
+    await done;
+    expect(askModels.mock.calls.length, "it opened only once every model was in place").toBe(4);
   });
 
   it("never opens by itself while memory is down", async () => {

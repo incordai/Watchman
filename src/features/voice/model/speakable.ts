@@ -1,3 +1,5 @@
+import nlp from "compromise/two";
+
 /*
  * Agent replies are written to be read: code, tables, links and markdown
  * marks. Spoken, those are noise. This turns a reply into sentences a voice
@@ -221,6 +223,21 @@ function addressesAsWords(text: string): string {
   );
 }
 
+/**
+ * `text` with its English contractions said in full, by the grammar around them (`compromise`'s
+ * own reading: "he's gone" is "he has", "it's fine" is "it is", "I'd gone" is "I had"), never a
+ * word list (the owner, 2026-11-11: "I'm here" was not read clearly, and "we can't add them all").
+ * A possessive ("the agent's") is left as it is. Only a line with an apostrophe is parsed.
+ * Called by `sayableText` and `engineSpeech.ts` (every line the engine's voice is given).
+ */
+export function fullWords(text: string): string {
+  const plain = text.replace(/[’‘]/g, "'");
+  if (!plain.includes("'")) return plain;
+  const doc = nlp(plain);
+  doc.contractions().expand();
+  return doc.text();
+}
+
 /** A command's flag: ends at a space, the end, a closing mark, or punctuation that ends a word. */
 const FLAG = /(^|[\s`'"([{])--?[A-Za-z][\w-]*(=\S*?)?(?=[.,;:!?]*(?:\s|$)|[`'")\]}])/g;
 const NUMBER = String.raw`\d+(?:\.\d+)?`;
@@ -253,9 +270,10 @@ function keepMeaningfulMarks(text: string): string {
  * path's folders go, also before punctuation or a closing mark; a dash or marks
  * become a pause or a space. What the marks mean stays: `3-5` is "3 to 5", and
  * `2026-11-04`, `24/7`, `3.5/4.5`, `x > 5`, `a = b`, `C#` and `.env` stay as written.
+ * Contractions are said in full (`fullWords`).
  */
 export function sayableText(text: string): string {
-  const cleaned = keepMeaningfulMarks(shortenPaths(addressesAsWords(text)).replace(FLAG, "$1"))
+  const cleaned = keepMeaningfulMarks(shortenPaths(addressesAsWords(fullWords(text))).replace(FLAG, "$1"))
     .replace(/\s*[—–]\s*|\s+-+\s+/g, ", ") // a dash between words is a pause
     .replace(/([A-Za-z0-9])[-_/\\]+(?=[A-Za-z0-9])/g, "$1 ") // kebab-case, snake_case, either/or
     .replace(/[`*_#|<>=~^{}[\]()"\\/]+/g, " ") // marks nobody says

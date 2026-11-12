@@ -14,19 +14,21 @@ import {
   resolveModel,
   subscribeModels,
 } from "../../sessions/model/models";
+import { settingsModelPattern } from "../../sessions/model/modelWords";
 import { HARNESS_TITLE, type HarnessId } from "../../sessions/model/session";
 import {
   backgroundModelSnapshot,
   loadBackgroundModel,
   saveBackgroundModel,
   subscribeBackgroundModel,
+  titleModelDefault,
 } from "../model/backgroundModel";
 import { Group, Row, Select } from "./settingsControls";
 
 const AUTOMATIC = "automatic";
 
-/** Words that mark a provider's small, fast model: the natural pick for background jobs. */
-const QUICK_MODEL = /haiku|mini|flash|lite|fast|luna/i;
+/** Words that mark a provider's small, fast model: the natural pick for background jobs (`watchman.background_quick_model_words` in memory-engine.json). */
+const QUICK_MODEL = settingsModelPattern("background_quick_model_words");
 
 /**
  * The model a newly chosen agent starts on: its small, fast one when its
@@ -44,7 +46,11 @@ export function quickModelFor(harness: HarnessId): string | null {
 /**
  * Settings › Providers › Background model: the one model Watchman uses for
  * session titles, worktree branch names, commit messages and pull request
- * text, or Automatic (each job on its agent's own quick model, as before).
+ * text, or Automatic (each job on its agent's own quick model, as before) —
+ * except session titles, which Automatic writes on the engine's own local model,
+ * "Titles: Incord Mini, on this machine" (the owner, 2026-11-10: titles only;
+ * memory-engine.json `watchman.title_model_default`, read by `backgroundModel.ts`
+ * titleModelDefault), with the session's own agent where that cannot run.
  * Shown by `ProvidersPage.tsx`; reads and saves the choice through
  * `backgroundModel.ts`, which `textHarness.ts` pickBackgroundText reads for
  * every job. Lists only the agents that can write that text
@@ -64,6 +70,9 @@ export function BackgroundModelSetting() {
   );
   const chosen = loadBackgroundModel();
   const harness = chosen?.harness;
+  // What titles run on when none is chosen (memory-engine.json), and whether it can run now.
+  const titles = titleModelDefault();
+  const defaultReady = titles !== null && isHarnessAvailable(titles.harness);
 
   useEffect(() => {
     if (!harness || !isHarnessAvailable(harness) || hasLiveCatalog(harness))
@@ -95,8 +104,16 @@ export function BackgroundModelSetting() {
         label="Model for background jobs"
         description={
           chosen && !isHarnessAvailable(chosen.harness)
-            ? `${HARNESS_TITLE[chosen.harness]} is not installed, so each job runs on its agent's own quick model until it is.`
-            : "Writes session titles, worktree branch names, commit messages and pull request text. Automatic uses each session's agent on its own quick model."
+            ? `${HARNESS_TITLE[chosen.harness]} is not installed, so each job runs on its agent's own quick model${
+                defaultReady && titles ? `, and titles on ${titles.label},` : ""
+              } until it is.`
+            : titles
+              ? `Writes session titles, worktree branch names, commit messages and pull request text. Titles: ${titles.label}${
+                  defaultReady
+                    ? ", and a title it cannot write is written by the session's agent on its cheapest model"
+                    : " (not ready yet, so titles use their agent's cheapest model until it is)"
+                }. The other jobs: Automatic, each on its agent's own quick model.`
+              : "Writes session titles, worktree branch names, commit messages and pull request text. Automatic uses each session's agent on its own quick model."
         }
       >
         <Select
