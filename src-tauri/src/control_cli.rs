@@ -692,7 +692,7 @@ fn validate_tool(action: &str, input: &Value) -> Result<(), String> {
         "browser.click" | "browser.pick" => check_element(object, "text", Pointing::Required)?,
         "browser.type" => check_element(object, "find", Pointing::Required)?,
         "browser.snapshot" => {
-            check_element(object, "text", Pointing::OrRegion)?;
+            check_element(object, "text", Pointing::Optional)?;
             check_views(object)?;
             if object.get("full").is_some_and(|full| !full.is_boolean()) {
                 return Err("full must be true or false".into());
