@@ -54,6 +54,13 @@ import {
   userMessagesAfterHandoff,
 } from "../../features/sessions/model/handoff";
 import { requestOutgoingHandoff } from "../../features/sessions/model/handoffTurn";
+import { noteSessionEvent } from "../../features/sessions/data/sessionEvents";
+import {
+  promptParts,
+  submitOrigin,
+  UNMARKED_ORIGIN,
+} from "../../features/sessions/model/promptOrigin";
+import type { PromptOrigin, PromptPart } from "../../integrations/harness/core/types";
 import {
   createEditedResendAttempt,
   createEditedResendCoordinator,
@@ -496,17 +503,26 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
               sessionId,
               cwd: initialWorkCwd,
             });
+            const steerText = inboxAskPrompt(
+              rawCommand ? undefined : current.inboxAsk,
+              prompt,
+            );
             await steerHarnessTurn({
               harness: current.harness,
               sessionId,
               cwd: initialWorkCwd,
               model: current.model,
               modelSettings: current.modelSettings,
-              text: inboxAskPrompt(
-                rawCommand ? undefined : current.inboxAsk,
-                prompt,
-              ),
+              text: steerText,
               attachments: prepared,
+              promptParts: promptParts({
+                text: steerText,
+                origin: submitOrigin(options),
+                words: options?.ownerWords ?? prompt,
+                headLength: 0,
+                head: UNMARKED_ORIGIN,
+                tails: [],
+              }),
             });
           } catch (error: unknown) {
             const message =
@@ -1025,6 +1041,19 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
               flushHarnessEvents();
             }
           }
+          // The full log of the chat shows where one agent's part ends and the next one's begins.
+          void noteSessionEvent({
+            sessionId,
+            agent: pendingSwitch.from,
+            providerSessionId: pendingSwitch.fromProviderSessionId,
+            kind: "handoff",
+            payload: {
+              from: pendingSwitch.from,
+              to: current.harness,
+              fromModel: pendingSwitch.fromModel,
+              toModel: current.model,
+            },
+          });
           await forgetHarnessSession(pendingSwitch.from, sessionId);
           if (turnGen.current.get(sessionId) !== gen) return;
           // A fresh thread, even on the same agent (an account switch): it is
@@ -1389,7 +1418,11 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
               return;
             }
           }
-          const sendTurn = (text: string, turnAttachments = prepared) =>
+          const sendTurn = (
+            text: string,
+            turnAttachments = prepared,
+            parts?: PromptPart[],
+          ) =>
             sendHarnessTurn({
               harness: current.harness,
               sessionId,
@@ -1407,6 +1440,9 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
               appAccess: operatorAccess,
               text,
               attachments: turnAttachments,
+              // Who wrote each part of the text, for the session event log; left out, the
+              // write is logged as Watchman's.
+              ...(parts ? { promptParts: parts } : {}),
               ...(editedResend ? { onAccepted: acceptEditedResend } : {}),
               onEvent: routeTurnEvent,
             });
@@ -1419,7 +1455,13 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
                 : turnPrompt,
             ),
           );
+          // What Watchman put in front of the prompt (the memory block, after a switch the
+          // hand-off too) and after it, kept apart from the prompt's own words so the log can
+          // tell them from the owner's (`promptOrigin.ts`).
+          const bodyLength = sendText.length;
           sendText = withSessionMemory(sendText, agentMemory);
+          const headLength = sendText.length - bodyLength;
+          const tails: Array<{ start: number; origin: PromptOrigin }> = [];
           // The project's state, before the agent can change it (sessionRunLog.ts).
           await beginRun(current, sessionWorkCwd(current));
           // Every agent Watchman runs is told it has Watchman's terminal and
@@ -1437,17 +1479,20 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
             const exe = await invoke<string>("app_cli_path").catch(() => null);
             if (turnGen.current.get(sessionId) !== gen) return;
             if (exe) {
+              tails.push({ start: sendText.length, origin: "automated:watchman_instructions" });
               sendText += `\n\n${watchmanToolsInstructions(`${shellPath(exe)} app`)}`;
               toolsPrimed.current.mark(sessionId, current.harness);
             }
           }
           if (operatorCommand.matched) {
             const cli = `${shellPath(await invoke<string>("app_cli_path"))} app`;
-            sendText += `\n\n<watchman_app>\nThe user's Operator command enables app access in this thread, including later turns without the command. You can start sessions, list and create project worktrees, choose a new session's checkout, read and continue other project sessions, save unsent drafts, organize session folders, and read or write saved notes through its local CLI. Run \`${cli} --help\` for exact commands and JSON fields, then use it as needed for the user's request. When reading another session, start with its latest two or three user/assistant exchanges. Request older exchanges with nextBefore or a larger excerpt only if needed. The CLI uses a session credential already in your environment; never print it. New sessions inherit this session's permission mode unless runtimeMode is set explicitly. For a new session with a draft, call sessions.start with its prompt and draft:true; do not submit a seed prompt. Sessions you start appear in the user's sidebar without opening; the user opens them when they want. Only set placement right or down, or reveal:true, when the user asks to see a session open or side by side. The returned ID can be used as besideSessionId to split its pane again or moved into a folder immediately. A normal sessions.start submits its prompt but returns after acceptance, so do not wait for that agent to finish before organizing it.\n</watchman_app>`;
+            tails.push({ start: sendText.length, origin: "automated:watchman_instructions" });
+            sendText +=`\n\n<watchman_app>\nThe user's Operator command enables app access in this thread, including later turns without the command. You can start sessions, list and create project worktrees, choose a new session's checkout, read and continue other project sessions, save unsent drafts, organize session folders, and read or write saved notes through its local CLI. Run \`${cli} --help\` for exact commands and JSON fields, then use it as needed for the user's request. When reading another session, start with its latest two or three user/assistant exchanges. Request older exchanges with nextBefore or a larger excerpt only if needed. The CLI uses a session credential already in your environment; never print it. New sessions inherit this session's permission mode unless runtimeMode is set explicitly. For a new session with a draft, call sessions.start with its prompt and draft:true; do not submit a seed prompt. Sessions you start appear in the user's sidebar without opening; the user opens them when they want. Only set placement right or down, or reveal:true, when the user asks to see a session open or side by side. The returned ID can be used as besideSessionId to split its pane again or moved into a folder immediately. A normal sessions.start submits its prompt but returns after acceptance, so do not wait for that agent to finish before organizing it.\n</watchman_app>`;
           }
           // Research mode: small models of this provider look things up on
           // the web first, outside the project; the findings ride along.
           if (options?.research && !rawCommand && canResearch(current.harness)) {
+            const researchStart = sendText.length;
             sendText += await researchForTurn({
               harness: current.harness,
               pickedModel: current.model,
@@ -1460,9 +1505,21 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
                 flushHarnessEvents();
               },
             });
+            tails.push({ start: researchStart, origin: "automated:research" });
             if (turnGen.current.get(sessionId) !== gen) return;
           }
-          await sendTurn(sendText);
+          await sendTurn(
+            sendText,
+            undefined,
+            promptParts({
+              text: sendText,
+              origin: submitOrigin(options),
+              words: options?.ownerWords ?? prompt,
+              headLength,
+              head: wrap ? "automated:handoff" : "automated:memory_packet",
+              tails,
+            }),
+          );
           acceptEditedResend();
           if (proposalDraft && !providerFailureSeen) {
             // The engine judges its own card's answer, with its one repair.
@@ -1475,7 +1532,7 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
               async (repairPrompt) => {
                 proposalText = "";
                 nativeProposalText = "";
-                await sendTurn(repairPrompt, []);
+                await sendTurn(repairPrompt, [], [{ origin: "automated:orchestration" }]);
                 if (providerFailureSeen)
                   throw new Error(
                     controlOutcome.error ??

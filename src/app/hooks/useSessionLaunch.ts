@@ -142,6 +142,11 @@ function useOwnerSubmit(
                 // The same worktree, not a new one (`quickWorkspace.ts`).
                 ...(target.worktreeCwd ? { worktreeCwd: target.worktreeCwd } : {}),
                 reveal: true,
+                // The first send of this message: the old session never got it. It is the
+                // owner's when the owner sent it, with the memory packet around it
+                // Watchman's; anything else that reached here (a continue) is Watchman's.
+                origin: args[3]?.origin ?? "automated:unmarked",
+                ownerWords: args[1],
               },
               `cold-restart:${target.id}:${Date.now()}`,
             );
@@ -311,6 +316,8 @@ function useLaunchAutomation(input: SessionLaunchInput) {
         await submitWithSettlement({
           submit: (onSettled) =>
             submitSession(runSession.id, prompt, [], {
+              // A saved automation's prompt, run by Watchman, not typed now.
+              origin: "automated:automation",
               refreshTitle: eventRun,
               onSettled,
             }),
@@ -429,8 +436,13 @@ function useEngineResumes(
         )?.id ?? null,
       openSession: (id) => ensureOpenSessionRef.current(id),
       claim: claimDelivery,
-      submit: (id, prompt, requestId) =>
-        submitSessionRef.current(id, prompt, [], { appRequestId: requestId }),
+      // Watchman's go-ahead after an approval: marked by who approved (the owner, the proxy,
+      // or Watchman's relay when the card does not say).
+      submit: (id, prompt, requestId, mark) =>
+        submitSessionRef.current(id, prompt, [], {
+          appRequestId: requestId,
+          ...mark,
+        }),
       report: (problem) =>
         reportError("late-approval", "Couldn't resume the agent", problem),
       nowSecs: () => Math.floor(Date.now() / 1000),
@@ -448,8 +460,11 @@ function useEngineResumes(
       raise: raiseReplyAsk,
       fetchDecided: fetchDecidedCards,
       sessions: () => sessionsRef.current,
-      submit: (id, prompt, requestId) =>
-        submitSessionRef.current(id, prompt, [], { appRequestId: requestId }),
+      submit: (id, prompt, requestId, mark) =>
+        submitSessionRef.current(id, prompt, [], {
+          appRequestId: requestId,
+          ...mark,
+        }),
     });
     const timer = window.setInterval(() => {
       pass().catch(() => undefined);

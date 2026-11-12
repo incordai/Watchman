@@ -63,11 +63,44 @@ describe("a question an agent asks becomes a card the proxy or the owner answers
     sessions = [{ ...sessions[0]!, busy: true }, sessions[1]!];
     await pass();
     expect(submit).toHaveBeenCalledTimes(1);
-    expect(submit).toHaveBeenLastCalledWith("b", expect.stringContaining("Second"), "reply-ask:tok-b");
+    expect(submit).toHaveBeenLastCalledWith(
+      "b",
+      expect.stringContaining("Second"),
+      "reply-ask:tok-b",
+      expect.objectContaining({ origin: expect.any(String) }),
+    );
     // a's turn ends, but the owner already wrote in the chat: stale, nothing sent.
     sessions = [session("a", "Something else", false, "a-r3"), sessions[1]!];
     await pass();
     await pass();
     expect(submit).toHaveBeenCalledTimes(1);
+  });
+
+  /**
+   * The choice is the owner's, or the proxy's when it answered for the owner; the sentence
+   * around it is Watchman's, and a card that does not say who decided is Watchman's relay.
+   * FAILS if the proxy's answer is marked as the owner's, or an unnamed one is.
+   */
+  it.each([
+    ["owner", "owner"],
+    ["proxy", "proxy"],
+    ["", "automated:approval"],
+  ])("marks an answer decided by %j as %s", async (decidedBy, origin) => {
+    let sessions = [session("a", "Deploy?")];
+    let cards: OwnerCard[] = [];
+    const submit = vi.fn((..._args: unknown[]) => true);
+    const pass = createReplyAsks({
+      raise: async () => "tok-a",
+      fetchDecided: async () => cards,
+      sessions: () => sessions,
+      submit,
+    });
+    await pass();
+    sessions = [session("a", "Deploy now?", false, "a-r2")];
+    await pass();
+    cards = [decided("tok-a", "change:Yes", decidedBy)];
+    await pass();
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect(submit.mock.calls[0]![3]).toEqual({ origin, ownerWords: "Yes" });
   });
 });

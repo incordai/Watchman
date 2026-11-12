@@ -35,6 +35,7 @@ import type {
 } from "../../features/projects/model/projectTerminal";
 import type { useWorktreeFocus } from "../../features/source-control/model/worktreeFocus";
 import { keepSavedTerminalHistory } from "../model/appLifecycle";
+import { BUSY_PERSIST_MS, busySessionsToSave } from "../model/busyPersist";
 import type { WindowTransferPayload } from "../model/windowTransfer";
 import { openSessionIds } from "../workspaceSessionModel";
 import { lastUserBlockId } from "../workspaceTabModel";
@@ -45,7 +46,8 @@ import type { useWorkspaceNavigation } from "./useWorkspaceNavigation";
  * now (`persistSession`, skipped when its fingerprint is unchanged, so leaving
  * a session does not rewrite its whole transcript); every changed session
  * saved 650 ms after it settles (at once for a new provider binding or a new
- * user turn); the running turns' snapshot a crash restart reads
+ * user turn, and every `BUSY_PERSIST_MS` while its turn runs, `busyPersist.ts`);
+ * the running turns' snapshot a crash restart reads
  * (`inFlight.ts`); and the workspace snapshot the next start restores (tabs,
  * terminals, dock side; not for a window opened by a transfer). Sessions being
  * removed or switching worktree are never saved here.
@@ -204,6 +206,17 @@ export function useSessionPersistence(input: SessionPersistenceInput) {
     }, 650);
     return () => window.clearTimeout(timer);
   }, [persistSession, sessions]);
+
+  // A running turn is saved on a timer, not only when it ends: the debounce above never fires
+  // while a stream keeps changing the chat, and a visible busy chat is not queued for it.
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      for (const session of busySessionsToSave(observedSessions.current.values())) {
+        persistSession(session);
+      }
+    }, BUSY_PERSIST_MS);
+    return () => window.clearInterval(timer);
+  }, [persistSession]);
 
   useEffect(() => {
     const refs = inFlightRefs(sessions, tabs);

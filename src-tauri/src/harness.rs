@@ -558,6 +558,11 @@ pub struct SpawnRequest {
     pub(crate) binary_provider: Option<String>,
     pub(crate) binary_path: Option<String>,
     pub(crate) subagents_off: Option<bool>,
+    /// Set for a chat's agent: everything it says, and what Watchman sends it, goes to the
+    /// session event log (`session_events.rs`). Helper spawns (titles, model probes) leave it
+    /// out, so they are not logged as sessions.
+    #[serde(default)]
+    pub(crate) event_log: Option<crate::session_events::EventLogRequest>,
 }
 
 /// Off the main thread: fork/exec, and `apply_gui_env` can wait on the first
@@ -578,6 +583,7 @@ pub fn harness_spawn(
         binary_provider,
         binary_path,
         subagents_off,
+        event_log,
     } = request.0;
     let workdir = expand_home(&cwd);
     if !workdir.is_dir() {
@@ -662,11 +668,20 @@ pub fn harness_spawn(
         return Err(SPAWN_CANCELLED.to_string());
     }
 
+    // A chat's agent is logged in full as its output is read, here and not in the window, so
+    // the record does not depend on the window being open, visible or keeping up
+    // (`session_events.rs`).
+    let event_log = event_log
+        .as_ref()
+        .and_then(|request| crate::session_events::register(&session_id, request));
+
     let stdout_app = app.clone();
     let stdout_id = session_id.clone();
     thread::spawn(move || {
-        for line in BufReader::new(stdout).lines() {
-            let Ok(line) = line else { break };
+        for_each_line(BufReader::new(stdout), |line| {
+            if event_log.is_some() {
+                crate::session_events::record_line(&stdout_id, &line);
+            }
             let _ = stdout_app.emit(
                 STDOUT_EVENT,
                 HarnessLine {
@@ -674,6 +689,10 @@ pub fn harness_spawn(
                     line,
                 },
             );
+        });
+        // The output has ended: what has gathered is written before this thread does.
+        if let Some(token) = event_log {
+            crate::session_events::finish(&stdout_id, token);
         }
     });
 
@@ -681,8 +700,7 @@ pub fn harness_spawn(
     let stderr_id = session_id.clone();
     let (stderr_drained, stderr_done) = mpsc::channel::<()>();
     thread::spawn(move || {
-        for line in BufReader::new(stderr).lines() {
-            let Ok(line) = line else { break };
+        for_each_line(BufReader::new(stderr), |line| {
             let _ = stderr_app.emit(
                 STDERR_EVENT,
                 HarnessLine {
@@ -690,7 +708,7 @@ pub fn harness_spawn(
                     line,
                 },
             );
-        }
+        });
         drop(stderr_drained);
     });
 
@@ -719,6 +737,29 @@ pub fn harness_spawn(
     });
 
     Ok(pid)
+}
+
+/// Hands each line of a child's output to `each`, without its line ending. A line that is not
+/// valid UTF-8 is decoded with replacement characters instead of ending the read: `lines()`
+/// returns an error for it, and stopping there meant every later line of the child (its tool
+/// calls, its end-of-turn result) was never read, with nothing to say so. Only a read that
+/// really fails (the pipe closed) ends it.
+fn for_each_line<R: BufRead>(mut reader: R, mut each: impl FnMut(String)) {
+    let mut bytes = Vec::new();
+    loop {
+        bytes.clear();
+        match reader.read_until(b'\n', &mut bytes) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+        if bytes.last() == Some(&b'\n') {
+            bytes.pop();
+            if bytes.last() == Some(&b'\r') {
+                bytes.pop();
+            }
+        }
+        each(String::from_utf8_lossy(&bytes).into_owned());
+    }
 }
 
 /// A named account's own config folder, made if missing: what its CLI runs with
@@ -890,10 +931,17 @@ pub async fn harness_write(
     host: State<'_, HarnessHost>,
     session_id: String,
     line: String,
+    origin: Option<Vec<crate::session_events::PromptPart>>,
 ) -> Result<(), String> {
     let live = host
         .get(&session_id)
         .ok_or_else(|| "Harness process is not running".to_string())?;
+    // What Watchman tells a logged agent (the owner's prompt, a permission answer, an
+    // interrupt) is recorded before it is written: the agent may answer before this returns,
+    // and the log keeps the order things happened in. The agent does not echo any of it.
+    // `origin` says who wrote each part of a prompt (the owner, or Watchman and why); a write
+    // that does not say is logged as Watchman's, never as the owner's.
+    crate::session_events::record_sent(&session_id, &line, origin);
     tauri::async_runtime::spawn_blocking(move || {
         let mut stdin = live.stdin.lock().unwrap_or_else(|e| e.into_inner());
         stdin
@@ -2212,6 +2260,47 @@ fn newest_install(cache: &NewestCache, candidates: Vec<PathBuf>) -> Option<PathB
 #[cfg(test)]
 #[path = "harness_claude_tests.rs"]
 mod claude_pick_tests;
+
+#[cfg(test)]
+mod line_reading_tests {
+    use super::for_each_line;
+    use std::io::Cursor;
+
+    fn read(bytes: &[u8]) -> Vec<String> {
+        let mut lines = Vec::new();
+        for_each_line(Cursor::new(bytes.to_vec()), |line| lines.push(line));
+        lines
+    }
+
+    /// A line that is not valid UTF-8 must not end the read: `BufRead::lines()` failed on it
+    /// and the loop stopped, so every later line of the child was lost without a word.
+    /// FAILS if the lines after the bad one are not read, or the bad one is dropped.
+    #[test]
+    fn a_line_that_is_not_utf8_does_not_end_the_read() {
+        let lines = read(b"{\"n\":1}\n{\"bad\":\"\xff\xfe\"}\n{\"n\":3}\n");
+        assert_eq!(lines.len(), 3);
+        assert_eq!(lines[0], "{\"n\":1}");
+        assert!(lines[1].contains('\u{fffd}'));
+        assert_eq!(lines[2], "{\"n\":3}");
+    }
+
+    /// Line endings are removed as `lines()` removed them, and a last line with none is kept.
+    /// FAILS if a carriage return stays on a line, or the unterminated last line is lost.
+    #[test]
+    fn line_endings_are_removed_and_the_last_line_is_kept() {
+        assert_eq!(read(b"a\r\nb\n\nc"), vec!["a", "b", "", "c"]);
+        assert!(read(b"").is_empty());
+    }
+
+    /// A long line comes back whole, as a 177,184-character tool result does in the stream.
+    /// FAILS if a long line is split or cut.
+    #[test]
+    fn a_long_line_is_not_cut() {
+        let mut bytes = vec![b'x'; 177_184];
+        bytes.push(b'\n');
+        assert_eq!(read(&bytes)[0].len(), 177_184);
+    }
+}
 
 fn resolve_pi() -> Option<PathBuf> {
     let home = dirs_home().map(PathBuf::from);

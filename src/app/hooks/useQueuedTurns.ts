@@ -91,6 +91,8 @@ export function useQueuedTurns(input: QueuedTurnsInput) {
             return;
           }
           onSubmit(session.id, head.text, head.attachments, {
+            // Queued by the owner while the agent worked.
+            origin: "owner",
             queuedMessageId: head.id,
             noteCard: head.noteCard,
             handoffCard: head.handoffCard,
@@ -168,6 +170,7 @@ export function useQueuedTurns(input: QueuedTurnsInput) {
         return;
       }
       onSubmit(sessionId, message.text, message.attachments, {
+        origin: "owner",
         followUpBehavior: "steer",
         queuedMessageId: message.id,
         noteCard: message.noteCard,
@@ -199,6 +202,7 @@ export function useQueuedTurns(input: QueuedTurnsInput) {
         ),
       );
       onSubmit(sessionId, CONTINUE_PROMPT, [], {
+        origin: "automated:auto_continue",
         followUpBehavior: "steer",
       });
     },
@@ -238,7 +242,7 @@ export function useQueuedTurns(input: QueuedTurnsInput) {
       );
       if (!session?.usageLimit || session.busy) return;
       onUsageLimitDismiss(sessionId);
-      onSubmit(sessionId, CONTINUE_PROMPT);
+      onSubmit(sessionId, CONTINUE_PROMPT, [], { origin: "automated:auto_continue" });
     },
     [onSubmit, onUsageLimitDismiss],
   );

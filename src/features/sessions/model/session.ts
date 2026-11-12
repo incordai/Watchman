@@ -1,5 +1,6 @@
 import { dropContextWindow, type ContextUsage } from "./contextUsage";
 import type { UserQuestionPrompt } from "./userQuestion";
+import type { PromptOrigin } from "../../../integrations/harness/core/types";
 import type { HandoffComposerCard } from "./handoff";
 import type { InboxComposerCard } from "../../inbox/model/githubTasks";
 import type { InboxAskContext } from "../../inbox/model/inboxAsk";
@@ -119,6 +120,17 @@ export type ComposerTurnOptions = {
    * instructions (`sessionGitActions.ts` gitActionPrompt).
    */
   agentPrompt?: string;
+  /**
+   * Who wrote the text: `owner` for what the owner typed or said, `automated:<reason>` for
+   * anything Watchman sends on its own (a continue, a plan's Build, an orchestration's turn).
+   * Left out, the turn is logged as automated, never as the owner's (`PromptOrigin`).
+   */
+  origin?: PromptOrigin;
+  /**
+   * The part of the text the owner wrote, when Watchman composed the rest around it (a reply
+   * ask's answer, a cold restart's packet). Left out, the whole prompt is `origin`'s.
+   */
+  ownerWords?: string;
 };
 
 export type PlanStatus = "streaming" | "ready" | "building" | "built";

@@ -3,6 +3,7 @@ import {
   type RecentProject,
 } from "../../features/projects/model/recents";
 import type { QuickLaunch } from "../../features/quick-composer/model/quickComposer";
+import type { PromptOrigin } from "../../integrations/harness/core/types";
 import { applyQuickWorkspace } from "../../features/quick-composer/model/quickWorkspace";
 import { prepareAttachments } from "../../features/sessions/model/attachments";
 import {
@@ -35,6 +36,26 @@ export function appLaunchOpensTab(
   return !!placement || !!launch.reveal;
 }
 
+/**
+ * What a launch tells the send path about its first turn: the mode, and who wrote the prompt,
+ * so the session event log takes the owner's words as the owner's and anything else as
+ * Watchman's. An empty list when it says nothing, and the turn is then logged as automated.
+ */
+export function quickSubmitOptions(
+  launch: Pick<QuickLaunch, "intent" | "origin" | "ownerWords">,
+): Array<{
+  intent?: "plan" | "orchestrate";
+  origin?: PromptOrigin;
+  ownerWords?: string;
+}> {
+  const options = {
+    ...(launch.intent ? { intent: launch.intent } : {}),
+    ...(launch.origin ? { origin: launch.origin } : {}),
+    ...(launch.ownerWords ? { ownerWords: launch.ownerWords } : {}),
+  };
+  return Object.keys(options).length > 0 ? [options] : [];
+}
+
 /** Complete the workspace handoff before the receiver acknowledges the launch. */
 export async function acceptQuickLaunch(
   launch: QuickLaunch,
@@ -55,7 +76,11 @@ export async function acceptQuickLaunch(
       sessionId: string,
       text: string,
       attachments: Attachment[],
-      options?: { intent: "plan" | "orchestrate" },
+      options?: {
+        intent?: "plan" | "orchestrate";
+        origin?: PromptOrigin;
+        ownerWords?: string;
+      },
     ) => SubmissionAcceptance;
     saveDraft?: (
       sessionId: string,
@@ -135,7 +160,7 @@ export async function acceptQuickLaunch(
       session.id,
       launch.prompt,
       attachments,
-      ...(launch.intent ? [{ intent: launch.intent }] : []),
+      ...quickSubmitOptions(launch),
     ))
   ) {
     throw new Error("The workspace could not accept the queued session yet.");

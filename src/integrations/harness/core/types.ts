@@ -189,9 +189,34 @@ export type HarnessSessionInput = {
   onEvent: (event: HarnessEvent) => void;
 };
 
+/**
+ * Who wrote a prompt Watchman sends an agent: `owner` for the owner's own words, or
+ * `automated:<reason>` (lowercase letters, digits and `_`) for anything Watchman wrote itself:
+ * `compaction`, `handoff`, `memory_packet`, `watchman_instructions`, `auto_continue`,
+ * `orchestration`, ... The session event log keeps it so memory can take the owner's words by
+ * the mark and leave the rest, never by how a prompt reads (`src-tauri/src/session_events.rs`).
+ */
+export type PromptOrigin = "owner" | "proxy" | `automated:${string}`;
+
+/**
+ * Who answered an approval: the owner at the prompt, or the proxy that represents the owner.
+ * The proxy counts as the owner for memory and is kept apart by its own origin.
+ */
+export type ApprovalDecider = "owner" | "proxy";
+
+/**
+ * A stretch of a prompt's text and who wrote it. A prompt of one origin is `[{ origin }]`; one
+ * put together from several (the owner's words with a memory packet before them) lists every
+ * stretch in order with its `text`, and the texts joined are the prompt. A write that carries
+ * no parts is recorded as automated.
+ */
+export type PromptPart = { origin: PromptOrigin; text?: string };
+
 export type SendTurnInput = HarnessSessionInput & {
   text: string;
   attachments?: Attachment[];
+  /** Who wrote the text, part by part. Left out, the log records it as automated. */
+  promptParts?: PromptPart[];
   /** Called once the provider has accepted the user turn. */
   onAccepted?: () => void;
 };
@@ -205,6 +230,8 @@ export type SteerTurnInput = {
   modelSettings?: Record<string, string>;
   text: string;
   attachments?: Attachment[];
+  /** Who wrote the text, part by part. Left out, the log records it as automated. */
+  promptParts?: PromptPart[];
 };
 
 export type RewindLastTurnInput = CompactContextInput & {

@@ -68,6 +68,8 @@ mod reminders;
 pub mod runtime;
 mod screen_fit;
 mod search;
+mod session_events;
+mod session_events_claude;
 mod session_files;
 mod session_store;
 mod sessions_live;
@@ -395,6 +397,8 @@ pub fn run() {
             }
             harness::reap_orphaned_harness_processes();
             session_store::init(app.handle())?;
+            // After the store it writes to: the log of what agents say in a chat.
+            session_events::init(app.handle());
             control::init(app.handle())?;
             reminders::init(app.handle());
             checkpoint::init(app.handle())?;
@@ -781,6 +785,11 @@ pub fn run() {
             session_store::session_take_in_flight,
             session_store::workspace_set_snapshot,
             session_store::workspace_get_snapshot,
+            session_events::session_events_note,
+            session_events::session_events_read,
+            session_events::session_events_delete,
+            session_events::session_events_captured_get,
+            session_events::session_events_captured_set,
             notes::notes_list,
             notes::notes_get,
             notes::notes_upsert,

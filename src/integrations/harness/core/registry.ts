@@ -13,6 +13,7 @@ import { hasLiveCatalog, type AgentModel } from "../../../features/sessions/mode
 import type { UserQuestionReply } from "../../../features/sessions/model/userQuestion";
 import type { NativeCommandProvider } from "./nativeCommands";
 import type {
+  ApprovalDecider,
   ApprovalDecision,
   CompactContextInput,
   HarnessEvent,
@@ -90,11 +91,13 @@ export type HarnessAdapter = {
     sessionId: string,
     requestId: number,
     decision: ApprovalDecision,
+    decidedBy?: ApprovalDecider,
   ): void;
   respondQuestion?(
     sessionId: string,
     requestId: number,
     reply: UserQuestionReply,
+    decidedBy?: ApprovalDecider,
   ): void;
   /** Keep a timed question open once the user starts answering it. */
   keepQuestionOpen?(sessionId: string, requestId: number): void;
@@ -374,8 +377,9 @@ export function respondHarnessApproval(
   sessionId: string,
   requestId: number,
   decision: ApprovalDecision,
+  decidedBy?: ApprovalDecider,
 ): void {
-  getHarness(harness)?.respondApproval(sessionId, requestId, decision);
+  getHarness(harness)?.respondApproval(sessionId, requestId, decision, decidedBy);
 }
 
 export function respondHarnessQuestion(
@@ -383,8 +387,9 @@ export function respondHarnessQuestion(
   sessionId: string,
   requestId: number,
   reply: UserQuestionReply,
+  decidedBy?: ApprovalDecider,
 ): void {
-  getHarness(harness)?.respondQuestion?.(sessionId, requestId, reply);
+  getHarness(harness)?.respondQuestion?.(sessionId, requestId, reply, decidedBy);
 }
 
 export function keepHarnessQuestionOpen(

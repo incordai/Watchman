@@ -137,7 +137,7 @@ it("leaves a pasted GitHub pull request URL as editable text", async () => {
         .querySelector<HTMLButtonElement>('button[aria-label="Send"]')!
         .click(),
     );
-    expect(submit).toHaveBeenCalledWith(expected, [], { intent: "default" });
+    expect(submit).toHaveBeenCalledWith(expected, [], { intent: "default", origin: "owner" });
   } finally {
     act(() => root.unmount());
     container.remove();

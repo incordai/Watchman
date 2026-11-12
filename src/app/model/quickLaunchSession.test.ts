@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { rememberProject } from "../../features/projects/model/recents";
 import { ProjectNotFoundError } from "../../features/projects/model/projectLocationError";
 import { launchReceiver } from "../../features/quick-composer/model/launchDelivery";
@@ -16,7 +16,11 @@ import {
   type WorkspaceTab,
 } from "../../features/workspace/model/layout";
 import { filterTabsForProject } from "../../features/workspace/model/workspaceTabGroups";
-import { acceptQuickLaunch, appLaunchOpensTab } from "./quickLaunchSession";
+import {
+  acceptQuickLaunch,
+  appLaunchOpensTab,
+  quickSubmitOptions,
+} from "./quickLaunchSession";
 import {
   submitAfterProjectSync,
   type SubmissionAcceptance,
@@ -481,6 +485,45 @@ it("retains a missing project's prompt without automatic retries, then accepts a
   expect(commit).toHaveBeenCalledOnce();
   expect(ack).toHaveBeenCalledOnce();
   expect(workspace.appendTab).toHaveBeenCalledOnce();
+});
+
+describe("who wrote a quick launch's prompt", () => {
+  /**
+   * What the owner typed in the floating composer (or said, by voice, into it) reaches the send
+   * path marked as the owner's, so memory keeps it; a launch that does not say is not.
+   * FAILS if the owner's launch is not marked, or an unmarked one is.
+   */
+  it("passes the owner's words on as the owner's", async () => {
+    const { request, workspace } = setup();
+    await acceptQuickLaunch({ ...request, origin: "owner" }, "quick-session", workspace);
+    expect(workspace.submit).toHaveBeenCalledWith(
+      "quick-session",
+      request.prompt,
+      [],
+      { origin: "owner" },
+    );
+  });
+
+  it("passes on nothing for a launch that says nothing", () => {
+    expect(quickSubmitOptions({})).toEqual([]);
+  });
+
+  /**
+   * A cold restart sends the owner's message for the first time (the old session never got
+   * it) with Watchman's memory packet around it: the words are the owner's, the packet is not.
+   * A prompt already sent and logged would be marked `automated:resend`, so it is not counted
+   * twice.
+   * FAILS if the words and the origin do not reach the send path, or a resend is marked as
+   * the owner's.
+   */
+  it("carries a cold restart's owner words and a resend's mark", () => {
+    expect(
+      quickSubmitOptions({ origin: "owner", ownerWords: "fix the build" }),
+    ).toEqual([{ origin: "owner", ownerWords: "fix the build" }]);
+    expect(
+      quickSubmitOptions({ intent: "plan", origin: "automated:resend" }),
+    ).toEqual([{ intent: "plan", origin: "automated:resend" }]);
+  });
 });
 
 it("does not submit an accepted prompt again after a lost ACK", async () => {

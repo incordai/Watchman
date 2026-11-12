@@ -177,7 +177,8 @@ export function useTurnControls(input: TurnControlsInput) {
       const session = sessionsRef.current.find((s) => s.id === sessionId);
       if (!session || session.worktreeRemoved) return;
       if (holdsTurn(session, isWebClient())) {
-        respondHarnessApproval(session.harness, sessionId, requestId, decision);
+        // The owner at the prompt.
+        respondHarnessApproval(session.harness, sessionId, requestId, decision, "owner");
         return;
       }
       const errorKey = `approval:${sessionId}:${requestId}`;
@@ -202,7 +203,8 @@ export function useTurnControls(input: TurnControlsInput) {
     (sessionId: string, requestId: number, reply: UserQuestionReply) => {
       const session = sessionsRef.current.find((s) => s.id === sessionId);
       if (!session || session.worktreeRemoved) return;
-      respondHarnessQuestion(session.harness, sessionId, requestId, reply);
+      // The owner chose the option.
+      respondHarnessQuestion(session.harness, sessionId, requestId, reply, "owner");
     },
     [],
   );

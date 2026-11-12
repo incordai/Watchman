@@ -89,7 +89,9 @@ import type {
   ApprovalDecision,
   CompactContextInput,
   HarnessEvent,
+  ApprovalDecider,
   HarnessSessionInput,
+  PromptPart,
   SendTurnInput,
   SteerTurnInput,
 } from "../../core/types";
@@ -105,11 +107,15 @@ type PendingApproval = {
   requestId: string;
   input: Record<string, unknown>;
   resolve: (decision: ApprovalOutcome) => void;
+  /** Who answered, set just before `resolve`, for the session event log. */
+  decidedBy?: ApprovalDecider;
 };
 
 type PendingQuestion = {
   requestId: string;
   event: Extract<HarnessEvent, { type: "question.asked" }>;
+  /** Who answered, set just before `resolve`, for the session event log. */
+  decidedBy?: ApprovalDecider;
   resolve: (reply: UserQuestionReply | "cancelled") => void;
 };
 
@@ -364,6 +370,8 @@ export async function compactClaudeContext(
           // remembered afterwards where a plain /compact lost it).
           text: `/compact ${COMPACT_KEEP_DROP}`,
           attachments: [],
+          // Watchman's own command, not the owner's words (`session_events.rs`).
+          promptParts: [{ origin: "automated:compaction" }],
         });
         // The turn that ended may be one still running when `/compact` was written, not the
         // compaction (the Mac, 2026-11-11: "did not confirm" at 20:22:03, Claude compacted at
@@ -395,17 +403,19 @@ export async function steerClaudeTurn(input: SteerTurnInput): Promise<void> {
   const content = (message.message as { content: unknown[] }).content;
   if (content.length === 0) return;
 
-  await writeJson(input.sessionId, message);
+  await writeJson(input.sessionId, message, input.promptParts);
 }
 
 export function respondClaudeApproval(
   sessionId: string,
   requestId: number,
   decision: ApprovalDecision,
+  decidedBy?: ApprovalDecider,
 ): void {
   const live = liveByThread.get(sessionId);
   const pending = live?.approvals.get(requestId);
   if (!pending) return;
+  pending.decidedBy = decidedBy;
   pending.resolve(decision);
 }
 
@@ -413,10 +423,12 @@ export function respondClaudeQuestion(
   sessionId: string,
   requestId: number,
   reply: UserQuestionReply,
+  decidedBy?: ApprovalDecider,
 ): void {
   const live = liveByThread.get(sessionId);
   const pending = live?.questions.get(requestId);
   if (!pending) return;
+  pending.decidedBy = decidedBy;
   pending.resolve(reply);
 }
 
@@ -672,6 +684,9 @@ async function ensureLive(
       input.cwd,
       { provider: "claude", id: input.providerAccountId ?? "default" },
       "claude",
+      // The chat's whole stream goes to the session event log where the desktop reads
+      // it, whatever this window does with the lines (`session_events.rs`).
+      { eventLog: { agent: "claude", providerSessionId: claudeSessionId } },
     );
   } catch (error) {
     // The host refuses to register a child whose session was torn down while it
@@ -779,6 +794,25 @@ async function ensureLive(
   }
 }
 
+/** Agent calls remembered across turns; the oldest are forgotten past this. */
+const KEPT_AGENT_CALLS = 64;
+
+/**
+ * The calls a new turn starts from: the Agent calls of the earlier ones and nothing else. A
+ * subagent that was left running goes on sending messages in later turns, each naming the
+ * Agent call that started it (`parent_tool_use_id`), and `subagentParent` finds that call
+ * here. With every call forgotten at the start of a turn, the parent of those messages was
+ * gone and each call the subagent made after that was dropped without a row: the transcript
+ * showed fewer tool calls than the stream made.
+ */
+function keepAgentCalls(live: Live): void {
+  const agents = [...live.toolsById.values()]
+    .filter((tool) => isAgentToolName(tool.name))
+    .slice(-KEPT_AGENT_CALLS);
+  live.toolsById.clear();
+  for (const tool of agents) live.toolsById.set(tool.id, tool);
+}
+
 async function runTurn(live: Live, input: SendTurnInput): Promise<void> {
   const effort = input.modelSettings?.effort;
   const message = buildClaudeUserMessage({
@@ -793,7 +827,7 @@ async function runTurn(live: Live, input: SendTurnInput): Promise<void> {
   live.emittedReasoning = "";
   live.pendingAssistantBoundary = false;
   live.toolsByIndex.clear();
-  live.toolsById.clear();
+  keepAgentCalls(live);
   live.agentTasks.clear();
   live.backgroundTasks.clear();
   live.backgroundRows.clear();
@@ -811,7 +845,7 @@ async function runTurn(live: Live, input: SendTurnInput): Promise<void> {
   settlePendingTurn(live);
 
   try {
-    await writeJson(input.sessionId, message);
+    await writeJson(input.sessionId, message, input.promptParts);
     settlePendingTurn(live);
     await turnPromise;
   } catch (error) {
@@ -1311,6 +1345,7 @@ async function handleControlRequest(
       questions,
       callId: control.toolUseId,
     });
+    const askedQuestion = live.questions.get(uiId);
     showNextQuestion(live);
     const outcome = await pending;
     const decision =
@@ -1335,6 +1370,8 @@ async function handleControlRequest(
     await writeJson(
       sessionId,
       buildControlResponse(control.requestId, response),
+      // The option chosen goes to the log with who chose it (the owner, or the proxy).
+      askedQuestion?.decidedBy ? [{ origin: askedQuestion.decidedBy }] : undefined,
     );
     return;
   }
@@ -1381,6 +1418,8 @@ async function handleControlRequest(
 
   const uiId = live.nextApprovalUiId++;
   const pending = waitApproval(live, uiId, control.requestId, input);
+  // The executor ran, so the entry is there; it is gone once the answer lands.
+  const asked = live.approvals.get(uiId);
   live.onEvent({
     type: "approval.requested",
     requestId: uiId,
@@ -1398,6 +1437,9 @@ async function handleControlRequest(
       control.requestId,
       toClaudePermissionResult(decision, input),
     ),
+    // The answer goes to the session event log with who gave it: the proxy counts as the
+    // owner for memory, and says so. An answer nobody named is left unmarked.
+    asked?.decidedBy ? [{ origin: asked.decidedBy }] : undefined,
   );
 }
 
@@ -2030,8 +2072,10 @@ function nextControlId(live: Live): string {
 function writeJson(
   sessionId: string,
   payload: Record<string, unknown>,
+  origin?: PromptPart[],
 ): Promise<void> {
-  return writeChild(sessionId, JSON.stringify(payload));
+  const line = JSON.stringify(payload);
+  return origin ? writeChild(sessionId, line, origin) : writeChild(sessionId, line);
 }
 
 function settingsKeyFor(input: HarnessSessionInput): string {

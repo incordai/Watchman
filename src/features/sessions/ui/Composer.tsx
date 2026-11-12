@@ -1695,6 +1695,8 @@ export function Composer({
     );
     onDraftChange?.("");
     const accepted = onSubmit(submittedText, files, {
+      // What the owner typed in the composer.
+      origin: "owner",
       intent:
         planSelected || command.planning
           ? "plan"

@@ -577,6 +577,8 @@ export function useOrchestrationHost(input: OrchestrationHostInput) {
           model: session.model,
           modelSettings: session.modelSettings,
           text,
+          // The scheduler's turn for a worker, not the owner's words.
+          promptParts: [{ origin: "automated:orchestration" }],
         });
       },
       respondApproval: (id, requestId, decision) => {
@@ -830,8 +832,9 @@ export function useOrchestrationHost(input: OrchestrationHostInput) {
                 throw new Error("Session ID already has a different draft");
               // Started sessions wait in the sidebar until the user opens
               // one. Only an explicit split or a reveal opens a tab.
+              // A session another agent starts: its prompt is that agent's, not the owner's.
               await launchQuickSessionRef.current(
-                launch,
+                { ...launch, origin: "automated:agent_start" },
                 id,
                 placement,
                 appLaunchOpensTab(launch, placement),
@@ -1166,6 +1169,8 @@ export function useOrchestrationHost(input: OrchestrationHostInput) {
         )?.orchestration;
         if (!session || session.busy || !proposal) return;
         onSubmit(leadId, proposal.request, [], {
+          // The owner asked for the plan; the retry is Watchman's repair prompt.
+          origin: "automated:orchestration",
           intent: "orchestrate",
           orchestrationRetry: proposal,
         });

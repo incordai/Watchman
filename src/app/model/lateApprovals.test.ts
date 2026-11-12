@@ -44,6 +44,7 @@ function setup(over: Partial<LateApprovalDeps> = {}, open: Session | null = sess
   const sent: { id: string; prompt: string; requestId: string }[] = [];
   const claims: string[] = [];
   const reports: string[] = [];
+  const marks: string[] = [];
   const deps: LateApprovalDeps = {
     fetchDecided: async () => [card()],
     findSession: async (c) => (c.sessionId === "cli-123" ? "w1" : null),
@@ -52,15 +53,16 @@ function setup(over: Partial<LateApprovalDeps> = {}, open: Session | null = sess
       claims.push(token);
       return true;
     },
-    submit: (id, prompt, requestId) => {
+    submit: (id, prompt, requestId, mark) => {
       sent.push({ id, prompt, requestId });
+      marks.push(mark.origin);
       return true;
     },
     report: (problem) => reports.push(problem),
     nowSecs: () => NOW,
     ...over,
   };
-  return { run: createLateApprovalResumer(deps), sent, claims, reports };
+  return { run: createLateApprovalResumer(deps), sent, claims, reports, marks };
 }
 
 describe("awaitingApprovals", () => {
@@ -77,6 +79,23 @@ describe("awaitingApprovals", () => {
       card({ token: "o", wait_until: undefined }),
     ];
     expect(awaitingApprovals([...keep, ...drop], NOW).map((c) => c.token)).toEqual(["tok1", "s"]);
+  });
+});
+
+describe("who an approval is marked as", () => {
+  /**
+   * The proxy approves as the owner and memory counts both, by their own marks.
+   * FAILS if the proxy's approval is marked as the owner's or as Watchman's, or an approval
+   * nobody is named for is taken for either.
+   */
+  it.each([
+    ["owner", "owner"],
+    ["proxy", "proxy"],
+    ["", "automated:approval"],
+  ])("marks a card decided by %j as %s", async (decidedBy, origin) => {
+    const { run, marks } = setup({ fetchDecided: async () => [card({ decided_by: decidedBy })] });
+    await run();
+    expect(marks).toEqual([origin]);
   });
 });
 

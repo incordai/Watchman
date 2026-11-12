@@ -1,4 +1,5 @@
 import { parseQuickAttachments } from "./quickAttachments";
+import type { PromptOrigin } from "../../../integrations/harness/core/types";
 import { isHarnessAvailable } from "../../../integrations/harness/core/availability";
 import { invoke } from "@tauri-apps/api/core";
 import { IS_MAC } from "../../../platform/tauri/platform";
@@ -69,6 +70,14 @@ export type QuickLaunch = {
   worktreeCwd?: string;
   /** Bring the new session forward instead of starting it quietly. */
   reveal: boolean;
+  /**
+   * Who wrote the prompt (`PromptOrigin`), set by the code that launches, never read from the
+   * panel's payload (`parseQuickLaunch` drops it). Left out, the first turn is logged as
+   * automated.
+   */
+  origin?: PromptOrigin;
+  /** The part of `prompt` the owner wrote, when Watchman put text around it (a cold restart). */
+  ownerWords?: string;
 };
 
 /** The panel exists on macOS only; elsewhere the shortcut is never claimed. */

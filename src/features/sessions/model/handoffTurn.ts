@@ -37,6 +37,8 @@ export async function requestOutgoingHandoff(input: {
       providerAccountId: input.providerAccountId,
       runtimeMode: "supervised",
       text: input.prompt,
+      // Watchman asks the outgoing agent for its hand-off; it is not the owner's words.
+      promptParts: [{ origin: "automated:handoff" }],
       onEvent: (event) => {
         if (event.type === "message.delta") {
           brief = mergeStream(brief, event.text);
