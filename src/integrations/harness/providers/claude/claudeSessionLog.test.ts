@@ -49,6 +49,8 @@ vi.mock("../../core/child", () => ({
 }));
 
 const {
+  respondClaudeApproval,
+  respondClaudeQuestion,
   sendClaudeTurn,
   setClaudeBinaryResolver,
   stopClaudeSession,
@@ -159,6 +161,89 @@ describe("who wrote the prompt is sent with it", () => {
     expect(origins[second.index]).toBeUndefined();
     emit({ type: "result", subtype: "success" });
     await turn2;
+  });
+});
+
+describe("who decided an approval or a question is sent with the answer", () => {
+  const responseFor = (requestId: string) =>
+    sent
+      .map((line, index) => ({ rec: JSON.parse(line) as Record<string, unknown>, index }))
+      .find(
+        ({ rec }) =>
+          rec.type === "control_response" &&
+          (rec.response as { request_id?: string }).request_id === requestId,
+      );
+
+  /**
+   * The proxy answers as the owner and memory keeps both; the log tells them apart by this
+   * mark. A review's verdict reaches the agent as this same permission answer.
+   * FAILS if the answer is written without who gave it, or with the other one.
+   */
+  it.each([["owner"], ["proxy"]] as const)("marks a permission answer given by the %s", async (who) => {
+    const events: HarnessEvent[] = [];
+    const turn = await startTurn(events, "run the tests");
+    emit({
+      type: "control_request",
+      request_id: `perm_${who}`,
+      request: { subtype: "can_use_tool", tool_name: "Bash", input: { command: "ls" } },
+    });
+    await waitFor(() => events.some((event) => event.type === "approval.requested"), "approval");
+    const asked = events.find((event) => event.type === "approval.requested") as {
+      requestId: number;
+    };
+    respondClaudeApproval("s1", asked.requestId, "allow", who);
+    await waitFor(() => responseFor(`perm_${who}`) !== undefined, "permission answer");
+    expect(origins[responseFor(`perm_${who}`)!.index]).toEqual([{ origin: who }]);
+    emit({ type: "result", subtype: "success" });
+    await turn;
+  });
+
+  it("leaves a permission answer nobody named unmarked", async () => {
+    const events: HarnessEvent[] = [];
+    const turn = await startTurn(events, "run the tests");
+    emit({
+      type: "control_request",
+      request_id: "perm_none",
+      request: { subtype: "can_use_tool", tool_name: "Bash", input: { command: "ls" } },
+    });
+    await waitFor(() => events.some((event) => event.type === "approval.requested"), "approval");
+    const asked = events.find((event) => event.type === "approval.requested") as {
+      requestId: number;
+    };
+    respondClaudeApproval("s1", asked.requestId, "deny");
+    await waitFor(() => responseFor("perm_none") !== undefined, "permission answer");
+    expect(origins[responseFor("perm_none")!.index]).toBeUndefined();
+    emit({ type: "result", subtype: "success" });
+    await turn;
+  });
+
+  it.each([["owner"], ["proxy"]] as const)("marks the option chosen by the %s", async (who) => {
+    const events: HarnessEvent[] = [];
+    const turn = await startTurn(events, "pick one");
+    emit({
+      type: "control_request",
+      request_id: `ask_${who}`,
+      request: {
+        subtype: "can_use_tool",
+        tool_name: "AskUserQuestion",
+        input: { questions: [{ question: "Which first?", options: [{ label: "Engine" }] }] },
+      },
+    });
+    await waitFor(() => events.some((event) => event.type === "question.asked"), "question");
+    const asked = events.find((event) => event.type === "question.asked") as {
+      requestId: number;
+      questions: Array<{ id: string; options: Array<{ id: string }> }>;
+    };
+    respondClaudeQuestion(
+      "s1",
+      asked.requestId,
+      { kind: "answered", answers: { [asked.questions[0].id]: [asked.questions[0].options[0].id] } },
+      who,
+    );
+    await waitFor(() => responseFor(`ask_${who}`) !== undefined, "the chosen option");
+    expect(origins[responseFor(`ask_${who}`)!.index]).toEqual([{ origin: who }]);
+    emit({ type: "result", subtype: "success" });
+    await turn;
   });
 });
 

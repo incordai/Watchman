@@ -832,8 +832,9 @@ export function useOrchestrationHost(input: OrchestrationHostInput) {
                 throw new Error("Session ID already has a different draft");
               // Started sessions wait in the sidebar until the user opens
               // one. Only an explicit split or a reveal opens a tab.
+              // A session another agent starts: its prompt is that agent's, not the owner's.
               await launchQuickSessionRef.current(
-                launch,
+                { ...launch, origin: "automated:agent_start" },
                 id,
                 placement,
                 appLaunchOpensTab(launch, placement),

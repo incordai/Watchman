@@ -89,6 +89,7 @@ import type {
   ApprovalDecision,
   CompactContextInput,
   HarnessEvent,
+  ApprovalDecider,
   HarnessSessionInput,
   PromptPart,
   SendTurnInput,
@@ -106,11 +107,15 @@ type PendingApproval = {
   requestId: string;
   input: Record<string, unknown>;
   resolve: (decision: ApprovalOutcome) => void;
+  /** Who answered, set just before `resolve`, for the session event log. */
+  decidedBy?: ApprovalDecider;
 };
 
 type PendingQuestion = {
   requestId: string;
   event: Extract<HarnessEvent, { type: "question.asked" }>;
+  /** Who answered, set just before `resolve`, for the session event log. */
+  decidedBy?: ApprovalDecider;
   resolve: (reply: UserQuestionReply | "cancelled") => void;
 };
 
@@ -405,10 +410,12 @@ export function respondClaudeApproval(
   sessionId: string,
   requestId: number,
   decision: ApprovalDecision,
+  decidedBy?: ApprovalDecider,
 ): void {
   const live = liveByThread.get(sessionId);
   const pending = live?.approvals.get(requestId);
   if (!pending) return;
+  pending.decidedBy = decidedBy;
   pending.resolve(decision);
 }
 
@@ -416,10 +423,12 @@ export function respondClaudeQuestion(
   sessionId: string,
   requestId: number,
   reply: UserQuestionReply,
+  decidedBy?: ApprovalDecider,
 ): void {
   const live = liveByThread.get(sessionId);
   const pending = live?.questions.get(requestId);
   if (!pending) return;
+  pending.decidedBy = decidedBy;
   pending.resolve(reply);
 }
 
@@ -1336,6 +1345,7 @@ async function handleControlRequest(
       questions,
       callId: control.toolUseId,
     });
+    const askedQuestion = live.questions.get(uiId);
     showNextQuestion(live);
     const outcome = await pending;
     const decision =
@@ -1360,6 +1370,8 @@ async function handleControlRequest(
     await writeJson(
       sessionId,
       buildControlResponse(control.requestId, response),
+      // The option chosen goes to the log with who chose it (the owner, or the proxy).
+      askedQuestion?.decidedBy ? [{ origin: askedQuestion.decidedBy }] : undefined,
     );
     return;
   }
@@ -1406,6 +1418,8 @@ async function handleControlRequest(
 
   const uiId = live.nextApprovalUiId++;
   const pending = waitApproval(live, uiId, control.requestId, input);
+  // The executor ran, so the entry is there; it is gone once the answer lands.
+  const asked = live.approvals.get(uiId);
   live.onEvent({
     type: "approval.requested",
     requestId: uiId,
@@ -1423,6 +1437,9 @@ async function handleControlRequest(
       control.requestId,
       toClaudePermissionResult(decision, input),
     ),
+    // The answer goes to the session event log with who gave it: the proxy counts as the
+    // owner for memory, and says so. An answer nobody named is left unmarked.
+    asked?.decidedBy ? [{ origin: asked.decidedBy }] : undefined,
   );
 }
 

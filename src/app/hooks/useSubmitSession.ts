@@ -518,7 +518,7 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
               promptParts: promptParts({
                 text: steerText,
                 origin: submitOrigin(options),
-                words: prompt,
+                words: options?.ownerWords ?? prompt,
                 headLength: 0,
                 head: UNMARKED_ORIGIN,
                 tails: [],
@@ -1514,7 +1514,7 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
             promptParts({
               text: sendText,
               origin: submitOrigin(options),
-              words: prompt,
+              words: options?.ownerWords ?? prompt,
               headLength,
               head: wrap ? "automated:handoff" : "automated:memory_packet",
               tails,

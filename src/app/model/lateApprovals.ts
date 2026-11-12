@@ -1,4 +1,5 @@
 import type { OwnerCard } from "../../features/memory/model/ownerConsole";
+import { decidedMark, type PromptMark } from "../../features/sessions/model/promptOrigin";
 import { sessionDraftBlock, type Session } from "../../features/sessions/model/session";
 
 /*
@@ -75,7 +76,8 @@ export interface LateApprovalDeps {
   openSession: (id: string) => Promise<Session | null>;
   /** Takes the approval's single delivery; true only when Watchman won it. */
   claim: (token: string) => Promise<boolean>;
-  submit: (id: string, prompt: string, requestId: string) => boolean | Promise<boolean>;
+  /** `mark` says who approved, for the session event log. */
+  submit: (id: string, prompt: string, requestId: string, mark: PromptMark) => boolean | Promise<boolean>;
   /** Said to the owner when a won claim could not be sent, so the approval is not lost silently. */
   report: (problem: string) => void;
   nowSecs: () => number;
@@ -111,7 +113,7 @@ export function createLateApprovalResumer(deps: LateApprovalDeps) {
         const won = await deps.claim(card.token);
         settled.add(card.token);
         if (!won) continue;
-        const accepted = await deps.submit(id, lateApprovalPrompt(card), requestId);
+        const accepted = await deps.submit(id, lateApprovalPrompt(card), requestId, decidedMark(card.decidedBy));
         if (accepted) resumed.push(card.token);
         else
           deps.report(

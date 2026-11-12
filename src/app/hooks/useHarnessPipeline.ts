@@ -166,7 +166,9 @@ export function useHarnessPipeline(input: HarnessPipelineInput) {
         respond: (sessionId, requestId, decision) => {
           const session = sessionsRef.current.find((s) => s.id === sessionId);
           if (!session || session.worktreeRemoved) return;
-          respondHarnessApproval(session.harness, sessionId, requestId, decision);
+          // The proxy answers as the owner: kept apart from the owner's own click in the
+          // session event log, where memory counts both.
+          respondHarnessApproval(session.harness, sessionId, requestId, decision, "proxy");
         },
         // The proxy handed the request back: now it is the owner's to hear,
         // in whichever session it is.

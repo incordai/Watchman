@@ -196,7 +196,13 @@ export type HarnessSessionInput = {
  * `orchestration`, ... The session event log keeps it so memory can take the owner's words by
  * the mark and leave the rest, never by how a prompt reads (`src-tauri/src/session_events.rs`).
  */
-export type PromptOrigin = "owner" | `automated:${string}`;
+export type PromptOrigin = "owner" | "proxy" | `automated:${string}`;
+
+/**
+ * Who answered an approval: the owner at the prompt, or the proxy that represents the owner.
+ * The proxy counts as the owner for memory and is kept apart by its own origin.
+ */
+export type ApprovalDecider = "owner" | "proxy";
 
 /**
  * A stretch of a prompt's text and who wrote it. A prompt of one origin is `[{ origin }]`; one

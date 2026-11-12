@@ -193,7 +193,9 @@ pub(crate) fn clean_origin(origin: &str) -> String {
             && text.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
     };
     match reason {
-        _ if origin == "owner" => "owner".to_string(),
+        // The proxy represents the owner, so memory counts its words with the owner's, under
+        // its own mark.
+        _ if origin == "owner" || origin == "proxy" => origin.to_string(),
         Some(reason) if plain(reason) => origin.to_string(),
         _ => UNMARKED.to_string(),
     }
@@ -201,7 +203,7 @@ pub(crate) fn clean_origin(origin: &str) -> String {
 
 /// The kind a prompt's origin gives it.
 pub(crate) fn prompt_kind(origin: &str) -> &'static str {
-    if origin == "owner" {
+    if origin == "owner" || origin == "proxy" {
         kind::USER_PROMPT
     } else {
         kind::AUTOMATED_PROMPT

@@ -3,6 +3,7 @@ import { engineJson } from "../../features/memory/model/memoryEngine";
 import type { OwnerCard } from "../../features/memory/model/ownerConsole";
 import type { Session } from "../../features/sessions/model/session";
 import { pendingReplyQuestion, type ReplyQuestion } from "../../features/sessions/model/replyQuestion";
+import { decidedMark, type PromptMark } from "../../features/sessions/model/promptOrigin";
 
 /*
  * A question an agent ends its reply with, asked as a decision card (the
@@ -51,6 +52,12 @@ export function replyAskAnswer(card: Pick<OwnerCard, "verb" | "decidedBy">): str
   return `${who} answered your question: ${answer}\nContinue with that answer; do not ask it again.`;
 }
 
+/** The option chosen, as `replyAskAnswer` states it. */
+export function replyAskChoice(card: Pick<OwnerCard, "verb">): string | undefined {
+  if (!card.verb.startsWith("change:")) return undefined;
+  return card.verb.slice("change:".length).trim() || undefined;
+}
+
 export const replyAskRequestId = (token: string) => `reply-ask:${token}`;
 
 /** Raises the card on the engine; its token, or null when the engine declined it. */
@@ -63,7 +70,8 @@ export interface ReplyAskDeps {
   raise: (body: ReturnType<typeof replyAskCard>) => Promise<string | null>;
   fetchDecided: () => Promise<OwnerCard[]>;
   sessions: () => readonly Session[];
-  submit: (id: string, prompt: string, requestId: string) => boolean | Promise<boolean>;
+  /** `mark` says who gave the answer, for the session event log. */
+  submit: (id: string, prompt: string, requestId: string, mark: PromptMark) => boolean | Promise<boolean>;
 }
 
 /**
@@ -118,7 +126,9 @@ export function createReplyAsks(deps: ReplyAskDeps) {
           continue;
         }
         delivered.add(card.token);
-        await deps.submit(session.id, prompt, requestId);
+        // The choice is the owner's (or the proxy's, which answers as the owner); the
+        // sentence around it is Watchman's.
+        await deps.submit(session.id, prompt, requestId, decidedMark(card.decidedBy, replyAskChoice(card)));
       }
     } finally {
       running = false;

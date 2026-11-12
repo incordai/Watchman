@@ -238,7 +238,7 @@ fn classify_sent(raw: &str, received_ms: i64, marks: &[PromptPart]) -> Vec<Event
     let drafts = if text(&rec, "type") == Some("user") {
         sent_prompts(raw, received_ms, marks)
     } else {
-        vec![classify_sent_request(&rec, raw, received_ms)]
+        vec![classify_sent_request(&rec, raw, received_ms, marks)]
     };
     drafts
         .into_iter()
@@ -285,7 +285,10 @@ fn sent_prompts(raw: &str, received_ms: i64, marks: &[PromptPart]) -> Vec<EventD
     }
 }
 
-fn classify_sent_request(rec: &Value, raw: &str, received_ms: i64) -> EventDraft {
+/// A request or an answer Watchman sent. An answer (a permission decision, an option chosen)
+/// carries who gave it when the write says: `owner` at the prompt, or `proxy`, which answers as
+/// the owner. An answer that does not say has no origin; only prompts are presumed automated.
+fn classify_sent_request(rec: &Value, raw: &str, received_ms: i64, marks: &[PromptPart]) -> EventDraft {
     let kind = match text(rec, "type").unwrap_or("") {
         "control_request" => {
             let subtype = rec.get("request").and_then(|request| text(request, "subtype"));
@@ -298,7 +301,11 @@ fn classify_sent_request(rec: &Value, raw: &str, received_ms: i64) -> EventDraft
         "control_response" => kind::SYSTEM,
         _ => kind::OTHER,
     };
-    EventDraft::new(kind, Direction::Out, received_ms, raw)
+    let mut draft = EventDraft::new(kind, Direction::Out, received_ms, raw);
+    if let [only] = marks {
+        draft.origin = Some(clean_origin(&only.origin));
+    }
+    draft
 }
 
 #[cfg(test)]

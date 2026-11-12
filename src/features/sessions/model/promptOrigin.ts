@@ -30,6 +30,20 @@ export function submitOrigin(options?: {
   return UNMARKED_ORIGIN;
 }
 
+/** What a sender that composes its own text tells the send path about who wrote it. */
+export type PromptMark = { origin: PromptOrigin; ownerWords?: string };
+
+/**
+ * The mark for something the engine's cards decided (`OwnerCard.decidedBy`): the owner's
+ * own decision is the owner's, the proxy's is the proxy's, and a decision nobody named is
+ * Watchman's relay of it. `words` is the part of the text that states the decision.
+ */
+export function decidedMark(decidedBy: string, words?: string): PromptMark {
+  const origin: PromptOrigin =
+    decidedBy === "owner" ? "owner" : decidedBy === "proxy" ? "proxy" : "automated:approval";
+  return { origin, ...(words ? { ownerWords: words } : {}) };
+}
+
 type Tail = { start: number; origin: PromptOrigin };
 
 /**
@@ -60,7 +74,9 @@ export function promptParts(input: {
     { origin: input.head, start: 0, end: headLength },
   ];
   const wordsAt = words.trim() ? text.indexOf(words, headLength) : -1;
-  if (origin === "owner") {
+  // The owner's words and the proxy's, which speaks as the owner, are cut out from what
+  // Watchman wrote around them; anything else is one hand's from end to end.
+  if (origin === "owner" || origin === "proxy") {
     if (wordsAt < 0 || wordsAt + words.length > bodyEnd) {
       return [{ origin: "automated:unmarked" }];
     }

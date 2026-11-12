@@ -131,7 +131,11 @@ export function useOpenBeside(input: OpenBesideInput) {
         memoryLink: inheritedMemoryLink(source),
       };
       openSessionBeside(sourceId, session, source.cwd);
-      onSubmit(session.id, request.prompt, [], request.options);
+      // The review request Watchman writes, not the owner's words.
+      onSubmit(session.id, request.prompt, [], {
+        ...request.options,
+        origin: "automated:second_opinion",
+      });
     },
     [onSubmit, openSessionBeside],
   );

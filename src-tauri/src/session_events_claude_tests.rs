@@ -397,3 +397,59 @@ fn what_watchman_sends_is_logged_as_sent() {
     }));
     assert_eq!(classify(Direction::Out, &answer, RECEIVED).unwrap().kind, kind::SYSTEM);
 }
+
+fn answer_origin(raw: &str, who: Option<&str>) -> Option<String> {
+    let marks: Vec<PromptPart> = who.into_iter().map(|origin| mark(origin, None)).collect();
+    let drafts = classify_with(Direction::Out, raw, RECEIVED, &marks);
+    assert_eq!(drafts.len(), 1);
+    drafts[0].origin.clone()
+}
+
+/// The proxy answers as the owner and memory counts both, so each is marked by who decided:
+/// a permission answer, a review's verdict (it reaches the agent as that same answer) and an
+/// option chosen for a question, each with either decider.
+/// FAILS if an answer lacks who gave it, the proxy's is marked as the owner's or as
+/// Watchman's, or one that does not say is given an origin.
+#[test]
+fn an_approval_a_verdict_and_a_chosen_option_are_marked_by_who_decided() {
+    let permission = line(json!({
+        "type": "control_response",
+        "response": { "subtype": "success", "request_id": "r1", "response": { "behavior": "allow", "updatedInput": {} } }
+    }));
+    let denied = line(json!({
+        "type": "control_response",
+        "response": { "subtype": "success", "request_id": "r2", "response": { "behavior": "deny", "message": "no" } }
+    }));
+    let option = line(json!({
+        "type": "control_response",
+        "response": { "subtype": "success", "request_id": "r3",
+                      "response": { "behavior": "allow", "updatedInput": { "answers": { "Which?": "Second" } } } }
+    }));
+    for raw in [&permission, &denied, &option] {
+        assert_eq!(answer_origin(raw, Some("owner")).as_deref(), Some("owner"));
+        assert_eq!(answer_origin(raw, Some("proxy")).as_deref(), Some("proxy"));
+        assert_eq!(answer_origin(raw, None), None);
+        assert_eq!(classify_with(Direction::Out, raw, RECEIVED, &[mark("proxy", None)])[0].kind, kind::SYSTEM);
+    }
+}
+
+/// Words the proxy sends the agent in the owner's place are a user prompt, marked proxy and
+/// apart from the owner's, and the sentence Watchman puts around them is automated.
+/// FAILS if the proxy's words are an automated prompt, are marked owner, or the wrapper is not
+/// split off.
+#[test]
+fn what_the_proxy_says_is_a_user_prompt_marked_proxy() {
+    let prompt = sent_prompt("Your proxy answered your question: Second");
+    let one = classify_with(Direction::Out, &prompt, RECEIVED, &[mark("proxy", None)]);
+    assert_eq!(one[0].kind, kind::USER_PROMPT);
+    assert_eq!(one[0].origin.as_deref(), Some("proxy"));
+
+    let parts = [
+        mark("automated:reply_ask", Some("Your proxy answered your question: ")),
+        mark("proxy", Some("Second")),
+    ];
+    let split = classify_with(Direction::Out, &prompt, RECEIVED, &parts);
+    let origins: Vec<&str> = split.iter().map(|d| d.origin.as_deref().unwrap()).collect();
+    assert_eq!(origins, vec!["automated:reply_ask", "proxy"]);
+    assert_eq!(split[1].kind, kind::USER_PROMPT);
+}

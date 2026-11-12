@@ -41,7 +41,8 @@ export function useQuickComposerLaunches(
     let disposed = false;
     const receive = launchReceiver({
       take: () => invoke("quick_composer_take"),
-      accept: (launch, id) => onLaunchRef.current(launch, id),
+      // What the owner typed in the floating composer.
+      accept: (launch, id) => onLaunchRef.current({ ...launch, origin: "owner" }, id),
       ack: (id) => invoke("quick_composer_ack", { id }),
       disposed: () => disposed,
       accepted: accepted.current,

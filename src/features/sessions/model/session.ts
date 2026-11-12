@@ -126,6 +126,11 @@ export type ComposerTurnOptions = {
    * Left out, the turn is logged as automated, never as the owner's (`PromptOrigin`).
    */
   origin?: PromptOrigin;
+  /**
+   * The part of the text the owner wrote, when Watchman composed the rest around it (a reply
+   * ask's answer, a cold restart's packet). Left out, the whole prompt is `origin`'s.
+   */
+  ownerWords?: string;
 };
 
 export type PlanStatus = "streaming" | "ready" | "building" | "built";
