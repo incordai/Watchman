@@ -501,6 +501,17 @@ pub(crate) fn supports(agent: &str) -> bool {
         && agent.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
 }
 
+/// Agents whose logged chats are sent to the memory engine (`session_capture.rs`), which can read
+/// only their lines so far. The others are logged all the same and their rows stay, unsent and
+/// undeleted, until the engine reads them and they are added here. Keep it the same as
+/// `FULL_LOG_AGENTS` in `src/features/sessions/model/fullLog.ts`, which keeps the old saver off
+/// for exactly these.
+const SENT_TO_MEMORY: [&str; 1] = ["claude"];
+
+pub(crate) fn sent_to_memory(agent: &str) -> bool {
+    SENT_TO_MEMORY.contains(&agent)
+}
+
 /// The events of one line: none for a line not logged, several for a prompt Watchman put
 /// together from parts of different origins. `marks` says who wrote a prompt Watchman sent
 /// and is empty for what the agent wrote. `state` is what the agent's classifier has learned
