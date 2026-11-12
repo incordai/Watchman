@@ -309,6 +309,14 @@ fn the_inbrowse_plugin_names_in_the_settings_match_the_files_that_ship() {
     let listed: Vec<&str> = market["plugins"].as_array().unwrap().iter().map(|x| x["name"].as_str().unwrap()).collect();
     assert!(listed.contains(&name), "the bundled marketplace lists {name}: {listed:?}");
     assert_eq!(id, format!("{name}@{}", market["name"].as_str().unwrap()), "<plugin>@<marketplace>");
+    // The GitHub marketplace has the same name, so Claude Code holds one source under it at a time.
+    assert_eq!(p["marketplace"].as_str().unwrap(), market["name"].as_str().unwrap(), "both sources share the marketplace's name");
+    assert!(p["github"].as_str().unwrap().contains('/'), "the repository is owner/repo");
+
+    // The bundled copy is the release the settings pin (`tools.inbrowse.bundled_tag`).
+    let plugin: Value = serde_json::from_str(include_str!("../../resources/inbrowse-marketplace/plugin/inbrowse/.claude-plugin/plugin.json")).unwrap();
+    let pinned = cfg.setup_sources["tools"]["inbrowse"]["bundled_tag"].as_str().unwrap();
+    assert_eq!(format!("v{}", plugin["version"].as_str().unwrap()), pinned, "the bundled plugin is the pinned release");
 
     let conf: Value = serde_json::from_str(include_str!("../../tauri.conf.json")).unwrap();
     let shipped = conf["bundle"]["resources"].as_object().unwrap();
