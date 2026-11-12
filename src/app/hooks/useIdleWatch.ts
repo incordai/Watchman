@@ -15,6 +15,7 @@ import { CONTINUE_PROMPT } from "../../features/sessions/model/inFlight";
 import { clearError, reportError, reportInfo } from "../../features/notifications/model/errorNotices";
 import { sessionDisplayTitle, type Session } from "../../features/sessions/model/session";
 import { isWebClient } from "../../platform/web/mode";
+import type { Submit } from "../workspaceSubmit";
 
 /*
  * THE IDLE WATCH (`agentWatch.ts`), for the workspace (`App.tsx` Workspace),
@@ -29,7 +30,8 @@ export type IdleWatchInput = {
   agentResumes: MutableRefObject<ResumeLog>;
   enqueueHarnessEvent: (sessionId: string, event: HarnessEvent) => void;
   flushHarnessEvents: () => void;
-  onSubmit: (sessionId: string, text: string) => unknown;
+  /** The workspace's own send, so a resume can say it is Watchman's, not the owner's (`origin`). */
+  onSubmit: (...args: Parameters<Submit>) => unknown;
 };
 
 /** A session the watch acts on: settled, with an agent conversation, in a working copy that still exists. */
