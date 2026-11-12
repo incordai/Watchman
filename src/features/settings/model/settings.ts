@@ -348,6 +348,9 @@ export const PHONE_HIDDEN_SETTINGS: Readonly<Record<string, string>> = {
   "format-on-save": "Files are not written from the phone (no file-write route).",
   "open-links": "The phone has no Watchman Browser; its links open in the phone's own browser.",
   "browser-auto-snapshot": "The phone has no Watchman Browser tab to take a snapshot of.",
+  "session-capture": "Saved in the computer's database (session_capture_settings_*, not carried).",
+  "session-capture-send": "Saved in the computer's database (session_capture_settings_*, not carried).",
+  "session-capture-keep": "Saved in the computer's database (session_capture_settings_*, not carried).",
 };
 
 export function isSettingsSectionShown(
@@ -401,6 +404,24 @@ export type SettingsEntry = {
 };
 
 export const SETTINGS_INDEX: SettingsEntry[] = [
+  {
+    id: "session-capture",
+    section: "chat",
+    label: "Session log",
+    keywords: "session log capture memory engine send keep delete transcript chat history",
+  },
+  {
+    id: "session-capture-send",
+    section: "chat",
+    label: "Send the full session log to memory",
+    keywords: "session log capture memory engine send record transcript chat history incord",
+  },
+  {
+    id: "session-capture-keep",
+    section: "chat",
+    label: "Keep the log in Watchman for",
+    keywords: "session log capture memory delete keep days idle retention clean up chat history",
+  },
   {
     id: "orchestration-engine",
     section: "chat",

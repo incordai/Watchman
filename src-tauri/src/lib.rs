@@ -68,6 +68,7 @@ mod reminders;
 pub mod runtime;
 mod screen_fit;
 mod search;
+mod session_capture;
 mod session_events;
 mod session_events_claude;
 mod session_files;
@@ -399,6 +400,8 @@ pub fn run() {
             session_store::init(app.handle())?;
             // After the store it writes to: the log of what agents say in a chat.
             session_events::init(app.handle());
+            // Sends that log to the memory engine and clears it once the engine holds it.
+            session_capture::init(app.handle());
             control::init(app.handle())?;
             reminders::init(app.handle());
             checkpoint::init(app.handle())?;
@@ -796,6 +799,8 @@ pub fn run() {
             session_events::session_events_delete,
             session_events::session_events_captured_get,
             session_events::session_events_captured_set,
+            session_capture::session_capture_settings_get,
+            session_capture::session_capture_settings_set,
             notes::notes_list,
             notes::notes_get,
             notes::notes_upsert,

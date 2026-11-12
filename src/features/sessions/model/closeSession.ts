@@ -42,7 +42,9 @@ export type ClaudeFile = "present" | "cleaned" | "missing";
 
 /** What memory says about a chat: saved with what it holds, or why not, in words the owner can read. */
 export type SavedState =
-  | { saved: true; messages: number; toolRecords: number; claudeFile: ClaudeFile }
+  // A field the engine leaves out is not applicable to the chat (a chat kept from Watchman's own
+  // log has no Claude file), never a reason to call it unsaved.
+  | { saved: true; messages?: number; toolRecords?: number; claudeFile?: ClaudeFile }
   | { saved: false; reason: string };
 
 /** What leaves Watchman, counted from the chat itself. */
@@ -90,7 +92,7 @@ export type WorktreePlan =
 export type CloseConfirmation = {
   title: string;
   removal: RemovalCounts;
-  stays: { messages: number; toolRecords: number; claudeFile: ClaudeFile };
+  stays: { messages?: number; toolRecords?: number; claudeFile?: ClaudeFile };
   worktree: WorktreePlan;
 };
 
