@@ -14,15 +14,20 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
+// The engine is `inmem`; `incord-memory-service` is the name a machine installed under the old name still
+// has, so it is looked for second in each folder. It goes in the release after this one.
+const NAMES = ["inmem", "incord-memory-service"];
+
 function enginePath() {
   if (process.env.INCORD_ENGINE_BIN) return process.env.INCORD_ENGINE_BIN;
-  const candidates =
+  const ext = process.platform === "win32" ? ".exe" : "";
+  const dirs =
     process.platform === "win32"
-      ? [join(process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"), "Watchman", "incord-memory-service.exe")]
+      ? [join(process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"), "Watchman")]
       : process.platform === "darwin"
-        ? ["/Applications/Watchman.app/Contents/MacOS/incord-memory-service", join(homedir(), ".incord", "bin", "incord-memory-service")]
-        : [join(homedir(), ".local", "share", "watchman", "incord-memory-service"), join(homedir(), ".incord", "bin", "incord-memory-service")];
-  return candidates.find((p) => existsSync(p));
+        ? ["/Applications/Watchman.app/Contents/MacOS", join(homedir(), ".incord", "bin")]
+        : [join(homedir(), ".local", "share", "watchman"), join(homedir(), ".incord", "bin")];
+  return dirs.flatMap((dir) => NAMES.map((name) => join(dir, name + ext))).find((p) => existsSync(p));
 }
 
 function fail(why) {

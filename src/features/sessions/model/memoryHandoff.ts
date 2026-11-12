@@ -30,7 +30,7 @@ import { readSessionMemory, sessionPacketSection, type readSessionPacket } from 
  * reads the same handoff for Claude Code on its own.
  *
  * The engine side lives in
- * incord-memory-service: api/handoff_api.rs (post_handoff, get_handoff,
+ * Inmem: api/handoff_api.rs (post_handoff, get_handoff,
  * is_handoff_text); the marker is session_handoff.rs handoff_marker over
  * hooks.rs space_from_cwd; the sections and the floor are hooks_session.rs
  * handoff_instruction and HANDOFF_MIN_CHARS. Sibling writers of the same

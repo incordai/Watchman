@@ -167,7 +167,7 @@ fn the_task_file_is_utf16_with_its_mark() {
 fn the_launch_agent_and_the_unit_carry_the_same_environment() {
     let home = TestDir::new("supervisor");
     let cfg = cfg_in(&home, None);
-    let engine = Path::new("/Applications/Watchman.app/Contents/MacOS/incord-memory-service");
+    let engine = Path::new("/Applications/Watchman.app/Contents/MacOS/inmem");
     let plist = macos_plist(&cfg, engine);
     let unit = linux_unit(&cfg, engine);
     for (k, v) in &cfg.env {
@@ -194,12 +194,79 @@ fn the_launch_agent_and_the_unit_carry_the_same_environment() {
 fn a_service_with_the_same_definition_is_not_registered_again() {
     let home = TestDir::new("supervisor");
     let cfg = cfg_in(&home, None);
-    let engine = Path::new("/Applications/Watchman.app/Contents/MacOS/incord-memory-service");
+    let engine = Path::new("/Applications/Watchman.app/Contents/MacOS/inmem");
     let plist = macos_plist(&cfg, engine);
     assert!(service_is_current(Some(&plist), &plist));
     assert!(!service_is_current(None, &plist), "no file yet");
-    let moved = macos_plist(&cfg, Path::new("/Users/x/Watchman.app/Contents/MacOS/incord-memory-service"));
+    let moved = macos_plist(&cfg, Path::new("/Users/x/Watchman.app/Contents/MacOS/inmem"));
     assert!(!service_is_current(Some(&moved), &plist), "the engine moved: register it again");
+}
+
+/// THE NEW SERVICE HAS ITS OWN NAMES, AND THE OLD SERVICE IS NAMED FOR REMOVAL. A machine installed
+/// under the old name has a task, a LaunchAgent or a unit by the old names; installing the new service
+/// stops and removes that one, so the engine the new one starts is the only one on the port, and never
+/// touches the new one's own names (a removal that named the new service would stop the engine it just
+/// registered).
+#[test]
+fn the_old_service_is_removed_by_its_own_names_and_never_the_new_ones() {
+    let home = TestDir::new("supervisor");
+    let cfg = cfg_in(&home, None);
+    let s = &cfg.supervisor;
+    assert_eq!(
+        [s.windows_task.as_str(), s.macos_label.as_str(), s.linux_unit.as_str()],
+        ["Inmem", "ai.incord.inmem", "inmem.service"],
+        "the new service is named for the program"
+    );
+
+    let windows = windows_removal(&cfg);
+    assert_eq!(
+        windows.commands,
+        vec![
+            vec!["schtasks", "/end", "/tn", "Incord Memory"],
+            vec!["schtasks", "/delete", "/f", "/tn", "Incord Memory"],
+        ]
+    );
+    assert_eq!(
+        windows.files,
+        vec![cfg.old.windows_launcher.clone(), cfg.old.windows_hidden_launcher.clone(), cfg.old.windows_task_xml.clone()]
+    );
+    assert!(windows.files.iter().all(|f| f != &s.windows_launcher && f != &s.windows_hidden_launcher && f != &s.windows_task_xml));
+
+    let macos = macos_removal(&cfg, "gui/501");
+    assert_eq!(macos.commands, vec![vec!["launchctl", "bootout", "gui/501/ai.incord.memory"]]);
+    assert_eq!(macos.files, vec![cfg.old.macos_plist.clone()]);
+    assert_ne!(macos.files[0], s.macos_plist);
+
+    let linux = linux_removal(&cfg);
+    assert_eq!(linux.commands, vec![vec!["systemctl", "--user", "disable", "--now", "incord-memory.service"]]);
+    assert_eq!(linux.files, vec![cfg.old.linux_unit_file.clone()]);
+    assert_ne!(linux.files[0], s.linux_unit_file);
+
+    let text = format!("{windows:?} {macos:?} {linux:?}");
+    assert!(!text.contains("Inmem\"") && !text.contains("ai.incord.inmem") && !text.contains("\"inmem.service"), "{text}");
+}
+
+/// A machine that never had the old service, or settings that name none, has nothing to remove.
+#[test]
+fn with_no_old_names_nothing_is_removed() {
+    let home = TestDir::new("supervisor");
+    let cfg = cfg_in(
+        &home,
+        Some(r#"{ "old_names": { "windows_task": "", "macos_label": "", "linux_unit": "" } }"#),
+    );
+    assert_eq!(windows_removal(&cfg), Removal::default());
+    assert_eq!(macos_removal(&cfg, "gui/501"), Removal::default());
+    assert_eq!(linux_removal(&cfg), Removal::default());
+}
+
+/// The files of a removal go, a missing one is no error, and the commands all run.
+#[test]
+fn applying_a_removal_deletes_its_files_and_tolerates_missing_ones() {
+    let home = TestDir::new("supervisor");
+    let present = home.join("start-memory.cmd");
+    std::fs::write(&present, "old launcher").unwrap();
+    apply(&Removal { commands: vec![], files: vec![present.clone(), home.join("not-there.vbs")] });
+    assert!(!present.exists());
 }
 
 /// Registers a real task under a test name, reads back what Windows kept, and
@@ -212,7 +279,9 @@ fn windows_keeps_the_task_as_written() {
     let cfg = cfg_in(
         &home,
         Some(&format!(
-            r#"{{ "supervisor": {{ "windows_task": "{name}" }} }}"#
+            // The old task's name is emptied: registering must not remove a real old task from
+            // the machine that runs this test.
+            r#"{{ "supervisor": {{ "windows_task": "{name}" }}, "old_names": {{ "windows_task": "" }} }}"#
         )),
     );
     let engine = home.join(cfg.file_name());

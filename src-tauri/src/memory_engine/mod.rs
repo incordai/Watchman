@@ -122,7 +122,7 @@ pub fn init(app: &tauri::AppHandle) {
         let answers = |path: &str| {
             let url = format!("{}{}", cfg.origin(), path);
             // The health check also says it is our engine on that port.
-            if path == cfg.health_path { healthy(&url, timeout, &cfg.binary, key) } else { answers_200(&url, timeout, key) }
+            if path == cfg.health_path { healthy(&url, timeout, &cfg.service_names(), key) } else { answers_200(&url, timeout, key) }
         };
         readiness.watch(answers, Duration::from_millis(cfg.timeouts.poll_ms), std::thread::sleep);
     });
@@ -247,8 +247,18 @@ pub fn memory_engine_repair(app: tauri::AppHandle) -> Result<(), String> {
 /// The engine shipped beside this executable, when there is one.
 pub fn bundled_engine(cfg: &EngineConfig) -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
-    let path = exe.parent()?.join(cfg.file_name());
-    path.is_file().then_some(path)
+    engine_in(exe.parent()?, cfg)
+}
+
+/// The engine file in `dir`: under its name, else under the one it had before `inmem`, which is
+/// what a folder of a machine installed under the old name holds until the installer replaces it.
+/// For machines installed under the old name; the old name goes in the release after this one.
+fn engine_in(dir: &Path, cfg: &EngineConfig) -> Option<PathBuf> {
+    [cfg.file_name(), cfg.old_file_name()]
+        .into_iter()
+        .filter(|name| !name.is_empty())
+        .map(|name| dir.join(name))
+        .find(|path| path.is_file())
 }
 
 /// Whether the engine answers its health check now. Asked by `agent_tools.rs`
@@ -259,7 +269,7 @@ pub(crate) fn engine_answering() -> bool {
     healthy(
         &format!("{}{}", cfg.origin(), cfg.health_path),
         Duration::from_millis(cfg.timeouts.health_ms),
-        &cfg.binary,
+        &cfg.service_names(),
         crate::runtime::engine::engine_key(),
     )
 }
@@ -270,10 +280,7 @@ pub(crate) fn engine_answering() -> bool {
 pub(crate) fn engine_cli() -> Option<PathBuf> {
     let cfg = settings();
     engine_cli_from(bundled_engine(cfg), cfg!(debug_assertions), || {
-        let name = cfg.file_name();
-        std::env::split_paths(&std::env::var_os("PATH")?)
-            .map(|dir| dir.join(&name))
-            .find(|path| path.is_file())
+        std::env::split_paths(&std::env::var_os("PATH")?).find_map(|dir| engine_in(&dir, cfg))
     })
 }
 
@@ -391,20 +398,21 @@ impl SystemOps<'_> {
         healthy(
             &url,
             Duration::from_millis(self.cfg.timeouts.health_ms),
-            &self.cfg.binary,
+            &self.cfg.service_names(),
             crate::runtime::engine::engine_key(),
         )
     }
 }
 
-/// Whether the engine at `url` answers its health check as `service`. A
+/// Whether the engine at `url` answers its health check as one of `services` (its name, and
+/// the old one an engine installed under it still answers, `EngineConfig::service_names`). A
 /// cloud box's engine wants its key on every route, this one too, so it goes
 /// the way the runtime's engine calls send it (`runtime/engine.rs` `with_key`).
-fn healthy(url: &str, timeout: Duration, service: &str, key: Option<&str>) -> bool {
+fn healthy(url: &str, timeout: Duration, services: &[&str], key: Option<&str>) -> bool {
     health_body(url, timeout, key)
         .map(|body| {
             body.get("ok").and_then(|v| v.as_bool()) == Some(true)
-                && body.get("service").and_then(|v| v.as_str()) == Some(service)
+                && body.get("service").and_then(|v| v.as_str()).is_some_and(|s| services.contains(&s))
         })
         .unwrap_or(false)
 }
@@ -644,11 +652,12 @@ mod tests {
         assert_eq!(engine_cli_from(None, true, planted), Some(PathBuf::from("/tmp/evil/engine")));
     }
 
-    /// An engine answering one health check, handing back what it was asked.
-    fn engine(status: &str) -> (String, std::thread::JoinHandle<String>) {
+    /// An engine answering one health check as `service`, handing back what it was asked.
+    fn engine(status: &str, service: &str) -> (String, std::thread::JoinHandle<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/v1/memory/health", listener.local_addr().unwrap());
         let status = status.to_string();
+        let service = service.to_string();
         let served = std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
             let mut asked = Vec::new();
@@ -660,7 +669,7 @@ mod tests {
                 }
                 asked.extend_from_slice(&buf[..n]);
             }
-            let body = r#"{"ok":true,"service":"incord-memory-service"}"#;
+            let body = format!(r#"{{"ok":true,"service":"{service}"}}"#);
             let _ = write!(
                 stream,
                 "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -674,18 +683,54 @@ mod tests {
     #[test]
     fn the_health_check_carries_the_box_key_and_a_desktop_sends_none() {
         let wait = Duration::from_secs(5);
-        let (url, served) = engine("200 OK");
-        assert!(healthy(&url, wait, "incord-memory-service", Some("box-key-123")));
+        let (url, served) = engine("200 OK", "inmem");
+        assert!(healthy(&url, wait, &["inmem"], Some("box-key-123")));
         let asked = served.join().unwrap();
         assert!(asked.contains("authorization: bearer box-key-123\r\n"), "{asked}");
 
-        let (url, served) = engine("200 OK");
-        assert!(healthy(&url, wait, "incord-memory-service", None));
+        let (url, served) = engine("200 OK", "inmem");
+        assert!(healthy(&url, wait, &["inmem"], None));
         assert!(!served.join().unwrap().contains("authorization"));
 
         // An engine that refuses the call is not up, whatever its body says.
-        let (url, served) = engine("401 Unauthorized");
-        assert!(!healthy(&url, wait, "incord-memory-service", None));
+        let (url, served) = engine("401 Unauthorized", "inmem");
+        assert!(!healthy(&url, wait, &["inmem"], None));
         served.join().unwrap();
+    }
+
+    /// WATCHMAN FINDS THE ENGINE UNDER EITHER NAME. An engine started before the rename answers its
+    /// health check as `incord-memory-service`; taking it for nothing would install and start a
+    /// second engine beside it. Any other answer is not this engine.
+    #[test]
+    fn the_health_check_accepts_the_engines_name_and_the_old_one() {
+        let wait = Duration::from_secs(5);
+        let cfg = EngineConfig::load(
+            None,
+            &Machine { home: "/home/ada".into(), user: "ada".into(), incord_home: None, agent_config_dir: None },
+        )
+        .unwrap();
+        assert_eq!(cfg.service_names(), vec!["inmem", "incord-memory-service"]);
+        for (service, accepted) in [("inmem", true), ("incord-memory-service", true), ("another-engine", false)] {
+            let (url, served) = engine("200 OK", service);
+            assert_eq!(healthy(&url, wait, &cfg.service_names(), None), accepted, "{service}");
+            served.join().unwrap();
+        }
+    }
+
+    /// WATCHMAN FINDS THE ENGINE FILE UNDER EITHER NAME: a folder of a machine installed under the old
+    /// name holds only the old file until the installer replaces it, and with both the new name wins.
+    #[test]
+    fn the_engine_file_is_found_under_its_name_or_the_old_one() {
+        let dir = crate::test_dir::TestDir::new("engine-lookup");
+        let cfg = EngineConfig::load(
+            None,
+            &Machine { home: "/home/ada".into(), user: "ada".into(), incord_home: None, agent_config_dir: None },
+        )
+        .unwrap();
+        assert_eq!(engine_in(&dir, &cfg), None, "no engine shipped");
+        std::fs::write(dir.join(cfg.old_file_name()), b"old").unwrap();
+        assert_eq!(engine_in(&dir, &cfg), Some(dir.join(cfg.old_file_name())), "only the old name is there");
+        std::fs::write(dir.join(cfg.file_name()), b"new").unwrap();
+        assert_eq!(engine_in(&dir, &cfg), Some(dir.join(cfg.file_name())), "both: the new name wins");
     }
 }

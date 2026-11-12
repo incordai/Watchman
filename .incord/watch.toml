@@ -1,5 +1,5 @@
 # Watchman's own checks (GLOBAL RULE 22), run by the memory engine's watch loop
-# (incord-memory-service src/guard/watch_checks.rs). A failing check becomes an audit
+# (Inmem src/guard/watch_checks.rs). A failing check becomes an audit
 # finding; the next passing run resolves it.
 
 [[check]]

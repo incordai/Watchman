@@ -1,5 +1,5 @@
 //! Watchman's end of the phone link: the memory engine on this computer holds
-//! the link to the relay (`incord-memory-service` link client, plan
+//! the link to the relay (`Inmem` link client, plan
 //! `docs/phone-link-relay-plan.md` in the Chat repo) and hands the phone's
 //! requests for the desktop to Watchman over a loopback WebSocket,
 //! `ws://127.0.0.1:{engine}/v1/link/local`, in plaintext (the seal ends in the
@@ -41,7 +41,7 @@ use super::link_devices::LinkDeviceStore;
 use super::rpc::{call_as, Caller, ErrorCode, RpcError, MAX_ID_CHARS, MAX_REQUEST_BYTES};
 use super::server::Shared;
 
-/// The engine's route for Watchman (`incord-memory-service`, loopback only).
+/// The engine's route for Watchman (`Inmem`, loopback only).
 pub const PATH: &str = "/v1/link/local";
 /// Requests running at once; more are answered `busy`.
 const MAX_IN_FLIGHT: usize = 16;

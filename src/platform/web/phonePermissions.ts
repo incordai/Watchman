@@ -9,7 +9,7 @@ import { engineJson } from "../../features/memory/model/memoryEngine";
  * shown by `public/sw.js`.
  *
  * Notifications are the engine's own Web Push, as the old owner console had
- * them (incord-memory-service `assets/owner/owner.html`): the engine's key from
+ * them (Inmem `assets/owner/owner.html`): the engine's key from
  * GET /v1/owner/meta, `pushManager.subscribe` with it, and the subscription
  * recorded with POST /v1/owner/subscribe. On a phone both go to the computer
  * over the link (`platform/web/engine.ts`). The engine then pushes decision

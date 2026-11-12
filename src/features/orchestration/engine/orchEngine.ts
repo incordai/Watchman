@@ -6,7 +6,7 @@ import type { TaskStatus, WorkspacePolicy } from "../model/orchestrationState";
 
 /*
  * The engine's Orchestrator routes (`ENGINE_API.orch`), typed as the engine
- * serializes them (incord-memory-service `src/api/orch_api.rs`,
+ * serializes them (Inmem `src/api/orch_api.rs`,
  * `src/agents/orchestration/model.rs`, `machine.rs` `Fact`, `actions.rs` `view`).
  * Called by `engineOrchestrator.ts` and `engineProposal.ts`, and for the
  * planner's memory by `orchestrationMemory.ts`. Field names are the

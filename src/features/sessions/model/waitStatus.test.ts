@@ -31,7 +31,7 @@ describe("what the agent is waiting on", () => {
   });
 
   it("says it waits for its queued job while a background queue-wait runs", () => {
-    const wait = { title: "incord-memory-service queue-wait --ticket queued-1", background: true, status: "in_progress" };
+    const wait = { title: "inmem queue-wait --ticket queued-1", background: true, status: "in_progress" };
     expect(sessionWaitStatus(turn([{ detail: queuedAnswer }, wait]))).toBe("Waiting for its queued job to run and finish");
   });
 

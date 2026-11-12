@@ -1,6 +1,6 @@
 {
   "$comment": "The Incord memory engine Watchman ships and supervises. Every value the install, start, stop and staging steps use lives here, and every model and MCP source a new install downloads or connects; the code holds none of its own (src-tauri/src/memory_engine/config.rs reads it at run time, scripts/stage-engine.mjs at build time, the window imports the sources, and the engine reads what Watchman writes to setup_file before running it). A model with no whole hash and size is not fetched. An installed Watchman also reads memory-engine.json in its app config folder and lays it over this file, key by key. Placeholders: {home} the user's home folder; {incord_home} INCORD_HOME, else the value below; {agent_config_dir} CLAUDE_CONFIG_DIR, else the value below; {user} the OS account; {address} the address below; {log_file} the engine's own log below (it writes it itself, from MEMORY_LOG_PATH); {stop_wait_secs} timeouts.stop_wait_secs. console_log takes what the engine prints, which is only a crash's output.",
-  "binary": "incord-memory-service",
+  "binary": "inmem",
   "address": "127.0.0.1:9180",
   "health_path": "/v1/memory/health",
   "ready_paths": [
@@ -18,7 +18,7 @@
   ],
   "incord_home": "{home}/.incord",
   "agent_config_dir": "{home}/.claude",
-  "log_file": "{incord_home}/incord-memory-service.log",
+  "log_file": "{incord_home}/inmem.log",
   "console_log": "{incord_home}/engine-service.log",
   "log_roll_bytes": 52428800,
   "stamp_file": "{incord_home}/watchman-engine.json",
@@ -326,18 +326,30 @@
     "unsetup": ["unsetup"]
   },
   "supervisor": {
+    "windows_task": "Inmem",
+    "windows_launcher": "{incord_home}/start-inmem.cmd",
+    "windows_hidden_launcher": "{incord_home}/start-inmem.vbs",
+    "windows_task_xml": "{incord_home}/inmem-task.xml",
+    "windows_repeat": "PT1M",
+    "windows_repeat_from": "2026-01-01T00:00:00",
+    "windows_restart_count": 3,
+    "macos_label": "ai.incord.inmem",
+    "macos_plist": "{home}/Library/LaunchAgents/ai.incord.inmem.plist",
+    "linux_unit": "inmem.service",
+    "linux_unit_file": "{home}/.config/systemd/user/inmem.service",
+    "linux_restart_secs": 3
+  },
+  "old_names": {
+    "$comment": "What the engine and its OS service were called before the engine was inmem. For machines installed under the old name; goes in the release after this one. Watchman finds and health-checks the engine under `binary` as well, and its new service stops and removes the one named here (src-tauri/src/memory_engine/supervisor.rs remove_old) so two engines never contend for the port; the installer hooks (src-tauri/windows/hooks.nsh) do the same for the Windows task and keep the old file name beside the new one for a release.",
+    "binary": "incord-memory-service",
     "windows_task": "Incord Memory",
     "windows_launcher": "{incord_home}/start-memory.cmd",
     "windows_hidden_launcher": "{incord_home}/start-memory.vbs",
     "windows_task_xml": "{incord_home}/incord-memory-task.xml",
-    "windows_repeat": "PT1M",
-    "windows_repeat_from": "2026-01-01T00:00:00",
-    "windows_restart_count": 3,
     "macos_label": "ai.incord.memory",
     "macos_plist": "{home}/Library/LaunchAgents/ai.incord.memory.plist",
     "linux_unit": "incord-memory.service",
-    "linux_unit_file": "{home}/.config/systemd/user/incord-memory.service",
-    "linux_restart_secs": 3
+    "linux_unit_file": "{home}/.config/systemd/user/incord-memory.service"
   },
   "build": {
     "source": "../Inmem",

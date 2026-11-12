@@ -1,6 +1,6 @@
 /*
  * Phone mode: the desktop app laid out for a phone (`phoneLayout.ts`). The
- * glass follows the owner app (incord-memory-service assets/owner/owner.html);
+ * glass follows the owner app (Inmem assets/owner/owner.html);
  * colours come from the app's theme tokens, so light mode works too.
  * Used by `PhoneFooter.tsx` and, through `html.is-phone`, by the app shell
  * (`app/shell/Sidebar.tsx` drawer, the safe areas).

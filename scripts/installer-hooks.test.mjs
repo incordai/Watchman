@@ -39,3 +39,35 @@ test('the setup the installer runs is the one the app runs', () => {
   // commandLine refuses an argument the installer cannot pass.
   for (const arg of setup) assert.ok(arg && !/\s/.test(arg), `passable: "${arg}"`)
 })
+
+// A machine installed under the old name (the engine was `incord-memory-service`, its task "Incord
+// Memory") has that task and file. The installer must stop that engine, keep the old file name callable
+// beside the new one, and not leave the old task disabled with nothing to start the engine.
+test('the engine is inmem and the installer also handles the engine and task it had before', () => {
+  const settings = JSON.parse(read('src-tauri', 'memory-engine.json'))
+  assert.equal(settings.binary, 'inmem')
+  assert.equal(settings.old_names.binary, 'incord-memory-service')
+  assert.notEqual(settings.old_names.windows_task, settings.supervisor.windows_task, 'the old task is another task')
+  const stage = read('scripts', 'stage-engine.mjs')
+  assert.ok(stage.includes('!define WATCHMAN_OLD_ENGINE_FILE "${nsis(settings.old_names.binary)}.exe"'), 'engine.nsh names the old file')
+  assert.ok(stage.includes('!define WATCHMAN_OLD_ENGINE_TASK "${nsis(settings.old_names.windows_task)}"'), 'engine.nsh names the old task')
+  const bundled = JSON.parse(read('src-tauri', 'tauri.engine.conf.json')).bundle.externalBin
+  assert.deepEqual(bundled, ['binaries/inmem'], 'the app bundles the engine under its name only')
+})
+
+test('the installer stops, keeps and removes the old engine name as well as the new one', () => {
+  const hooks = read('src-tauri', 'windows', 'hooks.nsh')
+  const pre = macro(hooks, 'NSIS_HOOK_PREINSTALL')
+  assert.match(pre, /schtasks \/Change \/TN "\$\{WATCHMAN_OLD_ENGINE_TASK\}" \/DISABLE/, 'the old task is disabled before files change')
+  assert.match(pre, /Rename "\$INSTDIR\\\$\{WATCHMAN_OLD_ENGINE_FILE\}" "\$INSTDIR\\\$\{WATCHMAN_OLD_ENGINE_FILE\}\.old"/, 'the old file is renamed aside')
+  const post = macro(hooks, 'NSIS_HOOK_POSTINSTALL')
+  assert.match(post, /CreateHardLinkW\(w "\$INSTDIR\\\$\{WATCHMAN_OLD_ENGINE_FILE\}", w "\$INSTDIR\\\$\{WATCHMAN_ENGINE_FILE\}"/, 'the old name is a link to the new engine')
+  assert.match(post, /schtasks \/Change \/TN "\$\{WATCHMAN_OLD_ENGINE_TASK\}" \/ENABLE/, 'the old task is turned back on')
+  assert.match(macro(hooks, 'NSIS_HOOK_PREUNINSTALL'), /\/TN "\$\{WATCHMAN_OLD_ENGINE_TASK\}" \/DISABLE/)
+  const gone = macro(hooks, 'NSIS_HOOK_POSTUNINSTALL')
+  assert.match(gone, /schtasks \/Delete \/TN "\$\{WATCHMAN_OLD_ENGINE_TASK\}" \/F/, 'uninstall removes the old task')
+  assert.match(gone, /Delete "\$INSTDIR\\\$\{WATCHMAN_OLD_ENGINE_FILE\}"/, 'and the old file name kept beside the engine')
+  // Every piece is optional (a build with no old name leaves them out) and says when it goes.
+  assert.equal((hooks.match(/!ifdef WATCHMAN_OLD_ENGINE_FILE/g) ?? []).length, 5)
+  assert.ok((hooks.match(/Goes in the release after this one\./g) ?? []).length >= 5, 'each piece says it goes in the release after this one')
+})

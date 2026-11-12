@@ -5,7 +5,7 @@ import type { PlainTurn, TextPromptInput } from "../../core/registry";
  * The memory engine's own model on this PC (Incord Mini, on the GPU), as a
  * chat-only provider: one-shot replies, no tools, no coding sessions. The
  * engine serves it OpenAI-style at `/v1/memory/llm/chat/completions` and
- * reports it at `/v1/memory/llm/status` (`incord-memory-service` local_model.rs).
+ * reports it at `/v1/memory/llm/status` (`Inmem` local_model.rs).
  *
  * Registered by `localAdapter.ts`; offered only by the Chat window
  * (`chat/model/chatStore.ts` CHAT_HARNESSES), never by sessions
@@ -119,7 +119,7 @@ const BUSY_RETRY_SECONDS = 5;
 /**
  * What to tell the owner when the engine refuses a reply. The route answers
  * `{error:{message,type,code}}`; `code` says which case it is
- * (`incord-memory-service` local_model.rs), and its message is kept where it
+ * (`Inmem` local_model.rs), and its message is kept where it
  * carries detail, such as the real token count of a prompt that is too long.
  */
 async function refusal(response: Response): Promise<Error> {
@@ -331,7 +331,7 @@ async function askOnce(
  *
  * NEVER CUT. A request that ends at its length ("length") is continued: the
  * same turns plus the reply so far as an open assistant turn, which the engine
- * carries on from (`incord-memory-service` local_model.rs). Up to
+ * carries on from (`Inmem` local_model.rs). Up to
  * `LOCAL_MAX_ROUNDS` requests; only past that, or when a continuation is
  * refused, does the reply end with `LENGTH_NOTE`. Text already shown is never
  * dropped. The returned reply is exactly what was streamed, notes included.

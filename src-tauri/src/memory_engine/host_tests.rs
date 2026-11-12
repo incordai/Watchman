@@ -127,7 +127,7 @@ fn cfg() -> EngineConfig {
 
 fn ours() -> Stamp {
     Stamp {
-        engine: "/opt/watchman/incord-memory-service".into(),
+        engine: "/opt/watchman/inmem".into(),
         sha256: "a".repeat(64),
     }
 }

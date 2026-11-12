@@ -7,7 +7,7 @@ import { engineJson } from "../../../features/memory/model/memoryEngine";
  * hooks clean the temp they made"; 2026-11-05: 44,649 files, 1,672 MB).
  * The engine ends the session itself instead: `POST /v1/memory/session/temp`
  * with `op: "finish"` drops the session's record and removes what it made
- * there, exactly as the hook would have (incord-memory-service
+ * there, exactly as the hook would have (Inmem
  * `api/temp_api.rs`, `cli/temp_sweep.rs` finish_session).
  *
  * What was used within the last two hours stays: a turn Watchman cancelled a

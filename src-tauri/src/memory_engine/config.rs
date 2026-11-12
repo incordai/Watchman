@@ -74,6 +74,49 @@ pub struct Supervisor {
     pub linux_restart_secs: u64,
 }
 
+/// What the engine and its OS service were called before the engine was `inmem`,
+/// as the file writes them (`old_names`). Every name may be empty: nothing to look for or
+/// remove. For machines installed under the old name; goes in the release after this one.
+#[derive(Debug, Clone, Default, Deserialize)]
+struct OldNamesRaw {
+    #[serde(default)]
+    binary: String,
+    #[serde(default)]
+    windows_task: String,
+    #[serde(default)]
+    windows_launcher: String,
+    #[serde(default)]
+    windows_hidden_launcher: String,
+    #[serde(default)]
+    windows_task_xml: String,
+    #[serde(default)]
+    macos_label: String,
+    #[serde(default)]
+    macos_plist: String,
+    #[serde(default)]
+    linux_unit: String,
+    #[serde(default)]
+    linux_unit_file: String,
+}
+
+/// The names of `OldNamesRaw`, placeholders resolved. A machine installed under the old
+/// name has the old engine file and OS service; the new service replaces that one
+/// (`supervisor.rs` `remove_old`), and the engine is found under either file name
+/// (`mod.rs` `bundled_engine`, `healthy`). For machines installed under the old name;
+/// goes in the release after this one.
+#[derive(Debug, Clone, Default)]
+pub struct OldNames {
+    pub binary: String,
+    pub windows_task: String,
+    pub windows_launcher: PathBuf,
+    pub windows_hidden_launcher: PathBuf,
+    pub windows_task_xml: PathBuf,
+    pub macos_label: String,
+    pub macos_plist: PathBuf,
+    pub linux_unit: String,
+    pub linux_unit_file: PathBuf,
+}
+
 /// The file as written, placeholders unresolved.
 #[derive(Debug, Clone, Deserialize)]
 struct Raw {
@@ -105,6 +148,8 @@ struct Raw {
     env: BTreeMap<String, String>,
     commands: Commands,
     supervisor: Supervisor,
+    #[serde(default)]
+    old_names: OldNamesRaw,
 }
 
 /// The settings with every placeholder resolved for this machine.
@@ -143,6 +188,8 @@ pub struct EngineConfig {
     pub env: Vec<(String, String)>,
     pub commands: Commands,
     pub supervisor: ResolvedSupervisor,
+    /// The names before `inmem`, for machines installed under them.
+    pub old: OldNames,
 }
 
 #[derive(Debug, Clone)]
@@ -219,11 +266,33 @@ impl EngineConfig {
 
     /// The engine's file name on this platform.
     pub fn file_name(&self) -> String {
-        if cfg!(windows) {
-            format!("{}.exe", self.binary)
-        } else {
-            self.binary.clone()
-        }
+        file_name_of(&self.binary)
+    }
+
+    /// The engine's file name before `inmem`, on this platform; empty when the settings name none.
+    /// For machines installed under the old name; goes in the release after this one.
+    pub fn old_file_name(&self) -> String {
+        file_name_of(&self.old.binary)
+    }
+
+    /// The names the engine's health check answers as: its own, and the old one an engine
+    /// installed under it still answers. For machines installed under the old name; the old one
+    /// goes in the release after this one.
+    pub fn service_names(&self) -> Vec<&str> {
+        std::iter::once(self.binary.as_str())
+            .chain(Some(self.old.binary.as_str()).filter(|n| !n.is_empty()))
+            .collect()
+    }
+}
+
+/// `binary` with this platform's executable extension; empty stays empty.
+fn file_name_of(binary: &str) -> String {
+    if binary.is_empty() {
+        String::new()
+    } else if cfg!(windows) {
+        format!("{binary}.exe")
+    } else {
+        binary.to_string()
     }
 }
 
@@ -333,6 +402,17 @@ fn resolve(raw: Raw, machine: &Machine) -> EngineConfig {
             linux_unit: text(&s.linux_unit),
             linux_unit_file: path(&s.linux_unit_file),
             linux_restart_secs: s.linux_restart_secs,
+        },
+        old: OldNames {
+            binary: raw.old_names.binary.clone(),
+            windows_task: text(&raw.old_names.windows_task),
+            windows_launcher: path(&raw.old_names.windows_launcher),
+            windows_hidden_launcher: path(&raw.old_names.windows_hidden_launcher),
+            windows_task_xml: path(&raw.old_names.windows_task_xml),
+            macos_label: text(&raw.old_names.macos_label),
+            macos_plist: path(&raw.old_names.macos_plist),
+            linux_unit: text(&raw.old_names.linux_unit),
+            linux_unit_file: path(&raw.old_names.linux_unit_file),
         },
     }
 }

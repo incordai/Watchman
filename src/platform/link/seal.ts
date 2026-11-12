@@ -1,6 +1,6 @@
 /*
  * The phone link's end-to-end seal: the same envelope as the memory engine's
- * `incord-memory-service/src/sync/p2p/seal.rs` `seal`/`open_ring`, byte for byte,
+ * `Inmem/src/sync/p2p/seal.rs` `seal`/`open_ring`, byte for byte,
  * so a frame sealed here opens in the engine's link client and back.
  *
  *   base64( "ISL2" ++ key_id[8] ++ nonce[12] ++ ciphertext ++ tag[16] )
