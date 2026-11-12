@@ -197,6 +197,9 @@
     "inbrowse": {
       "releases_url": "https://api.github.com/repos/incordai/Inbrowse/releases?per_page=100",
       "checksums_file": "SHA256SUMS",
+      "bundled_tag": "v0.4.0",
+      "check_hours": 6,
+      "in_use_file": "inbrowse-in-use.json",
       "assets": [
         { "os": "linux", "arch": ["x86_64", "aarch64"], "name": "inbrowse-{arch}-{os}.tar.gz" },
         { "os": "macos", "arch": ["x86_64", "aarch64"], "name": "inbrowse-{arch}-{os}.tar.gz" },
@@ -265,7 +268,12 @@
     "inbrowse_plugin": {
       "id": "inbrowse@inbrowse",
       "name": "inbrowse",
-      "resource_dir": "inbrowse-marketplace"
+      "resource_dir": "inbrowse-marketplace",
+      "github": "incordai/Inbrowse",
+      "marketplace": "inbrowse",
+      "reach_url": "https://github.com/{repo}",
+      "reach_secs": 6,
+      "github_secs": 90
     },
     "links": {
       "repo": "https://github.com/incordai/Watchman",
