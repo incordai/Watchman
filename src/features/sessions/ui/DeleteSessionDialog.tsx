@@ -13,11 +13,17 @@ const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? on
 /** What the owner reads before the X removes a chat: real numbers, what goes, what stays saved. */
 function CloseNote({ close }: { close: CloseConfirmation }) {
   const { removal, stays, worktree } = close;
-  const claude = {
-    present: "In Claude: its own file for this chat is kept.",
-    cleaned: "In Claude: its file was already cleaned after memory read it.",
-    missing: "In Claude: there is no file for this chat.",
-  }[stays.claudeFile];
+  const claude = stays.claudeFile
+    ? {
+        present: "In Claude: its own file for this chat is kept.",
+        cleaned: "In Claude: its file was already cleaned after memory read it.",
+        missing: "In Claude: there is no file for this chat.",
+      }[stays.claudeFile]
+    : null;
+  const held = [
+    stays.messages === undefined ? null : count(stays.messages, "message"),
+    stays.toolRecords === undefined ? null : count(stays.toolRecords, "tool record"),
+  ].filter((part): part is string => part !== null);
   return (
     <div className="flex flex-col gap-3">
       <div data-close-section="removed">
@@ -50,9 +56,9 @@ function CloseNote({ close }: { close: CloseConfirmation }) {
       <div data-close-section="stays">
         <p className="font-medium">Stays saved</p>
         <p className="mt-1 text-content/75">
-          In Incord memory: {count(stays.messages, "message")} and {count(stays.toolRecords, "tool record")}.
+          {held.length ? `In Incord memory: ${held.join(" and ")}.` : "This chat is saved in Incord memory."}
         </p>
-        <p className="text-content/75">{claude}</p>
+        {claude ? <p className="text-content/75">{claude}</p> : null}
       </div>
       <p className="text-content/75">Nothing is removed from Incord memory or from Claude.</p>
     </div>

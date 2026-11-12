@@ -8,6 +8,7 @@ import { OrchEngineError, orchEngine } from "../../orchestration/engine/orchEngi
 import { registerEngineProject } from "../../projects/model/engineProjects";
 import { looksLikeProject } from "../../projects/model/recents";
 import { MEMORY_LINK_TOPICS } from "../data/sessionStore";
+import { isInFullLog } from "./fullLog";
 import { linkMemorySession, type Session, type SessionMemoryLink } from "./session";
 
 /*
@@ -210,7 +211,9 @@ export async function sessionMemory(
     sessions: previous?.sessions ?? [],
     at: now,
   };
-  if (!engineCapturesSession(session)) link = linkMemorySession(link, `${SESSION_ID_PREFIX}${session.id}`);
+  // A chat in the full log reaches memory under its agent's own session ids; only a chat
+  // Watchman saves itself has a `wsession-` conversation.
+  if (!isInFullLog(session.harness)) link = linkMemorySession(link, `${SESSION_ID_PREFIX}${session.id}`);
   link = linkMemorySession(link, session.providerSessionId);
   // Watchman's own conversation has turns and no record; an agent's id has both.
   const recorded = link.sessions.filter((id) => !id.startsWith(SESSION_ID_PREFIX) && id !== carried);
@@ -334,7 +337,7 @@ export async function linkedTopicsMemory(
  * twice. Empty without a profile or when it can't be read.
  */
 async function whoIsAsking(session: Pick<Session, "harness" | "providerAccountId">): Promise<string> {
-  if (engineCapturesSession(session)) return "";
+  if (engineHooksReach(session)) return "";
   return profileBlock(await loadProfile().catch(() => profileSnapshot()));
 }
 
@@ -342,12 +345,13 @@ async function whoIsAsking(session: Pick<Session, "harness" | "providerAccountId
 export const SESSION_ID_PREFIX = "wsession-";
 
 /**
- * Whether the engine keeps this session's turns itself: it captures Claude
- * Code's own transcripts, under Claude's session id, from the default config
- * folder (engine `auto_capture.rs`); a Claude session on a named account
- * writes them elsewhere, and no other agent's are captured on their own.
+ * Whether the engine's own hooks reach this session: Claude Code on its default
+ * account runs the engine's session-start hook (or the Incord mod that runs it).
+ * This says nothing about how the chat gets into memory: an agent in the full
+ * log (`fullLog.ts`) reaches it from Watchman's log, and the engine does not read
+ * any agent's transcript file for a chat Watchman runs.
  */
-export function engineCapturesSession(session: Pick<Session, "harness" | "providerAccountId">): boolean {
+export function engineHooksReach(session: Pick<Session, "harness" | "providerAccountId">): boolean {
   return session.harness === "claude" && !session.providerAccountId;
 }
 
@@ -377,12 +381,12 @@ export function lastTurn(session: Pick<Session, "blocks">): SavedTurn[] | null {
  * topics starts from it: every block worth saving not yet sent, not only the
  * last turn (`sessionSaver.ts`). A session with no project link is placed by
  * its folder (a folder in no project lands in personal memory). Never an
- * orchestration's own, and not when the engine captures the agent's own
- * transcript. Sending a block twice stores it once (stable ids); a failure
- * throws and what was not sent goes with the next turn.
+ * orchestration's own, and not for an agent in the full log (`fullLog.ts`),
+ * whose chat the desktop sends from its log. Sending a block twice stores it
+ * once (stable ids); a failure throws and what was not sent goes with the next turn.
  */
 export async function saveSessionTurn(session: Session): Promise<boolean> {
-  if (session.inboxAsk || session.orchestrationLeadId || engineCapturesSession(session)) return false;
+  if (session.inboxAsk || session.orchestrationLeadId || isInFullLog(session.harness)) return false;
   const saved = await saveSessionToMemory(session);
   // Thrown, so the caller reports it; what was not sent stays unsent and goes
   // with the next turn (and with the X, which will not close the chat without it).

@@ -1,6 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
 import { worksHere } from "../../../platform/web/surface";
 import {
+  DEFAULT_SESSION_CAPTURE,
+  KEEP_DAY_CHOICES,
+  loadSessionCaptureSettings,
+  saveSessionCaptureSettings,
+  type SessionCaptureSettings,
+} from "../../sessions/data/sessionCaptureSettings";
+import {
   orchestrationByEngine,
   setOrchestrationByEngine,
 } from "../../orchestration/engine/engineProposal";
@@ -499,6 +506,7 @@ export function SettingsView({
               ) : null}
               {section === "chat" ? <ChatPage /> : null}
               {section === "chat" ? <OrchestratorSetting /> : null}
+              {section === "chat" ? <SessionCaptureSetting /> : null}
               {section === "research" ? <ResearchSettingsPage /> : null}
               {section === "voice" ? <VoicePage /> : null}
               {section === "local-models" ? <LocalModelsSettings /> : null}
@@ -2571,6 +2579,65 @@ function OrchestratorSetting() {
             setOrchestrationByEngine(on);
             setByEngine(on);
           }}
+        />
+      </Row>
+    </Group>
+  );
+}
+
+/**
+ * The full session log (`src-tauri/src/session_capture.rs`): whether the desktop sends it to the
+ * memory engine, and how long a finished chat's rows stay in Watchman once the engine holds them.
+ * Saved in the desktop's database, so the sender follows them with no window open.
+ */
+function SessionCaptureSetting() {
+  const [settings, setSettings] = useState<SessionCaptureSettings>(DEFAULT_SESSION_CAPTURE);
+  useEffect(() => {
+    let current = true;
+    void loadSessionCaptureSettings().then((loaded) => {
+      if (current) setSettings(loaded);
+    });
+    return () => {
+      current = false;
+    };
+  }, []);
+  const change = (next: SessionCaptureSettings) => {
+    setSettings(next);
+    void saveSessionCaptureSettings(next).then(setSettings);
+  };
+  const choices = KEEP_DAY_CHOICES.includes(settings.keepDays)
+    ? KEEP_DAY_CHOICES
+    : [...KEEP_DAY_CHOICES, settings.keepDays].sort((a, b) => a - b);
+  return (
+    <Group
+      id="session-capture"
+      title="Session log"
+      description="Watchman keeps everything an agent says and is told in a chat, and sends it to memory."
+    >
+      <Row
+        id="session-capture-send"
+        label="Send the full session log to memory"
+        description="Each chat's log goes to the memory engine as it grows, whether or not a window is open. Turned off, nothing is sent and nothing is deleted from Watchman's log."
+      >
+        <Toggle
+          label="Send the full session log to memory"
+          on={settings.send}
+          onChange={(send) => change({ ...settings, send })}
+        />
+      </Row>
+      <Row
+        id="session-capture-keep"
+        label="Keep the log in Watchman for"
+        description="Once memory holds a chat's log embedded and complete, Watchman deletes its own copy after the chat has been idle this long. Closing a chat removes it at once. The chat you read in Watchman is not touched."
+      >
+        <Select
+          label="Keep the log in Watchman for"
+          value={String(settings.keepDays)}
+          options={choices.map((days) => ({
+            value: String(days),
+            label: days === 1 ? "1 day" : `${days} days`,
+          }))}
+          onChange={(value) => change({ ...settings, keepDays: Number(value) })}
         />
       </Row>
     </Group>

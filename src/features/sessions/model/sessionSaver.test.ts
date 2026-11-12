@@ -208,18 +208,22 @@ describe("saveSessionToMemory: the gate's answer", () => {
     expect(answer.saved === false && answer.reason).toContain("didn't answer within 2 s");
   });
 
-  it("has no gate for a Claude chat on its default account: saved, with no engine call at all", async () => {
+  it("posts no wsession- messages for an agent in the full log, on any account: saved, with no engine call at all", async () => {
     const asked = engine(() => new Response("{}", { status: 500 }));
-    const answer = await saveSessionToMemory(chat([user("u1", "Fix it")], { harness: "claude", providerAccountId: undefined }));
-    expect(answer).toEqual({ saved: true, sent: 0 });
+    for (const providerAccountId of [undefined, "work"]) {
+      const answer = await saveSessionToMemory(chat([user("u1", "Fix it")], { harness: "claude", providerAccountId }));
+      expect(answer).toEqual({ saved: true, sent: 0 });
+    }
     expect(asked).toHaveLength(0);
   });
 
-  it("saves a Claude chat on a named account itself", async () => {
+  it("still posts the chat of an agent that is not in the full log", async () => {
     const asked = engine();
-    const answer = await saveSessionToMemory(chat([user("u1", "Fix it")], { harness: "claude", providerAccountId: "work" }));
+    const answer = await saveSessionToMemory(chat([user("u1", "Fix it")], { harness: "codex" }));
     expect(answer).toEqual({ saved: true, sent: 1 });
     expect(asked).toHaveLength(1);
+    expect(asked[0].url).toContain("/v1/memory/messages/batch");
+    expect(String(asked[0].body.conv_id)).toMatch(/^wsession-/);
   });
 
   it("is not saved when only part of the chat is loaded", async () => {

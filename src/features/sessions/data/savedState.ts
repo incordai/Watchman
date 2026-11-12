@@ -3,7 +3,8 @@ import { engineJson, list, record } from "../../memory/model/memoryEngine";
 import type { SavedState } from "../model/closeSession";
 import { MEMORY_LINK_SESSIONS, type Session } from "../model/session";
 import { engineIdsOf } from "./engineSessions";
-import { engineCapturesSession, SESSION_ID_PREFIX } from "../model/sessionMemory";
+import { isInFullLog } from "../model/fullLog";
+import { SESSION_ID_PREFIX } from "../model/sessionMemory";
 import { saveSessionToMemory } from "../model/sessionSaver";
 
 /*
@@ -14,9 +15,13 @@ import { saveSessionToMemory } from "../model/sessionSaver";
  * a POST that reads (the body names the chat), carries no `user_id`, and
  * changes nothing in memory or in Claude's files.
  *
- * A chat memory cannot read from a file (every agent but Claude on its default
- * account) is sent by Watchman first (`sessionSaver.ts`), then asked about. Any
- * failure, an answer that is not clear, or a timeout is "not saved".
+ * A chat of an agent not yet in the full log (`fullLog.ts`) is sent by Watchman
+ * first (`sessionSaver.ts`), then asked about. A chat of an agent in the full log
+ * reaches the engine from the desktop's log (`src-tauri/src/session_capture.rs`);
+ * the engine counts it saved when every one of its agent sessions is accepted to
+ * the end and embedded, so it is only asked about, and it names no transcript
+ * file (the engine does not read them). Any failure, an answer that is not
+ * clear, or a timeout is "not saved".
  */
 
 /** How long the engine may take to answer; a stalled engine is "not saved". */
@@ -30,7 +35,9 @@ const CLAUDE_FILE = new Set(["present", "cleaned", "missing"]);
  * before, `memoryLink.sessions`). A chat resumed under several agent sessions
  * has its earlier messages under the earlier ids, so a check that left them out
  * could answer "saved" for work it never looked at. For a Claude chat the
- * agent ids are also the names of Claude's transcript files.
+ * agent ids are also the names of Claude's transcript files, which the engine
+ * reads only for a chat Watchman does not log (`transcript_ids`; none for an
+ * agent in the full log).
  */
 export function savedStateRequest(session: Pick<Session, "id" | "harness" | "providerSessionId" | "memoryLink">) {
   const engineIds = [...new Set(engineIdsOf(session))];
@@ -39,7 +46,10 @@ export function savedStateRequest(session: Pick<Session, "id" | "harness" | "pro
       {
         id: session.id,
         engine_ids: engineIds,
-        transcript_ids: session.harness === "claude" ? engineIds.filter((id) => !id.startsWith(SESSION_ID_PREFIX)) : [],
+        transcript_ids:
+          session.harness === "claude" && !isInFullLog(session.harness)
+            ? engineIds.filter((id) => !id.startsWith(SESSION_ID_PREFIX))
+            : [],
       },
     ],
   };
@@ -69,15 +79,22 @@ export function parseSavedState(body: unknown, sessionId: string): SavedState {
     return notSaved(said || "Memory has not saved this chat yet.");
   }
   const { messages, tool_records: toolRecords, claude_file: claudeFile } = entry;
+  // A field left out is not applicable (a chat kept from Watchman's own log has no Claude file and
+  // may carry no counts); a field that is there but is not what it should be is unclear.
+  const wrongType = (value: unknown, type: "number") => value !== undefined && value !== null && typeof value !== type;
   if (
-    typeof messages !== "number" ||
-    typeof toolRecords !== "number" ||
-    typeof claudeFile !== "string" ||
-    !CLAUDE_FILE.has(claudeFile)
+    wrongType(messages, "number") ||
+    wrongType(toolRecords, "number") ||
+    (claudeFile !== undefined && claudeFile !== null && (typeof claudeFile !== "string" || !CLAUDE_FILE.has(claudeFile)))
   ) {
     return notSaved("Memory said this chat is saved but did not say what it holds.");
   }
-  return { saved: true, messages, toolRecords, claudeFile: claudeFile as "present" | "cleaned" | "missing" };
+  return {
+    saved: true,
+    ...(typeof messages === "number" ? { messages } : {}),
+    ...(typeof toolRecords === "number" ? { toolRecords } : {}),
+    ...(typeof claudeFile === "string" ? { claudeFile: claudeFile as "present" | "cleaned" | "missing" } : {}),
+  };
 }
 
 /**
@@ -90,7 +107,7 @@ export async function sessionSavedState(session: Session, timeoutMs: number = SA
       "This chat ran under more agent sessions than Watchman keeps track of, so memory cannot be checked for all of it.",
     );
   }
-  if (!engineCapturesSession(session)) {
+  if (!isInFullLog(session.harness)) {
     const sent = await saveSessionToMemory(session);
     if (!sent.saved) return sent;
   }
