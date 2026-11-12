@@ -175,7 +175,7 @@ fn stdout_verdict(stdout: &str) -> Result<(), String> {
 }
 
 /// The guard's answer, read the way Claude Code reads it
-/// (`incord-memory-service/src/providers/claude/reply.rs`): exit 2 is a block
+/// (`incord-memory-service/src/agents/providers/claude/reply.rs`): exit 2 is a block
 /// with its reason on stderr; exit 0 is an allow unless its stdout
 /// (`stdout_verdict`) says otherwise. Anything else failed, and a failed guard
 /// refuses.

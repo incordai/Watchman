@@ -15,7 +15,7 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The file's name beside the engine's log; the engine writes the same name
-/// (`incord-memory-service/src/boot_progress.rs` `FILE_NAME`).
+/// (`incord-memory-service/src/app/boot_progress.rs` `FILE_NAME`).
 const BOOT_FILE: &str = "engine-boot.json";
 
 /// A step written longer ago than this belongs to an engine that is not starting now
