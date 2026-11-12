@@ -79,15 +79,22 @@ export function parseSavedState(body: unknown, sessionId: string): SavedState {
     return notSaved(said || "Memory has not saved this chat yet.");
   }
   const { messages, tool_records: toolRecords, claude_file: claudeFile } = entry;
+  // A field left out is not applicable (a chat kept from Watchman's own log has no Claude file and
+  // may carry no counts); a field that is there but is not what it should be is unclear.
+  const wrongType = (value: unknown, type: "number") => value !== undefined && value !== null && typeof value !== type;
   if (
-    typeof messages !== "number" ||
-    typeof toolRecords !== "number" ||
-    typeof claudeFile !== "string" ||
-    !CLAUDE_FILE.has(claudeFile)
+    wrongType(messages, "number") ||
+    wrongType(toolRecords, "number") ||
+    (claudeFile !== undefined && claudeFile !== null && (typeof claudeFile !== "string" || !CLAUDE_FILE.has(claudeFile)))
   ) {
     return notSaved("Memory said this chat is saved but did not say what it holds.");
   }
-  return { saved: true, messages, toolRecords, claudeFile: claudeFile as "present" | "cleaned" | "missing" };
+  return {
+    saved: true,
+    ...(typeof messages === "number" ? { messages } : {}),
+    ...(typeof toolRecords === "number" ? { toolRecords } : {}),
+    ...(typeof claudeFile === "string" ? { claudeFile: claudeFile as "present" | "cleaned" | "missing" } : {}),
+  };
 }
 
 /**

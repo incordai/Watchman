@@ -324,6 +324,11 @@ fn a_request_stays_under_500_events_and_3_mb() {
     let all: Vec<i64> = posts.iter().flat_map(wire_seqs).collect();
     assert_eq!(all, (1..=1200).collect::<Vec<i64>>());
     assert_eq!(marks(&store, "s1"), vec![("p1".to_string(), 1200)]);
+    // The payload is the stored line as a string, not a parsed object.
+    let first = &posts[0]["events"][0]["payload"];
+    assert!(first.is_string(), "{first}");
+    let line: Value = serde_json::from_str(first.as_str().unwrap()).unwrap();
+    assert_eq!(line["type"], json!("assistant"));
 
     add_session(&store, "s2", 1);
     add_events(&store, "s2", Some("p2"), 40, 200_000);

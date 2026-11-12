@@ -88,13 +88,20 @@ describe("parseSavedState", () => {
       claudeFile: "cleaned",
     });
   });
+  it("is saved, with the fields left out simply absent, for a logged chat the engine answers without them", () => {
+    expect(parseSavedState({ sessions: [{ id: "a", saved: true }] }, "a")).toEqual({ saved: true });
+    expect(parseSavedState({ sessions: [{ id: "a", saved: true, messages: 3, claude_file: null }] }, "a")).toEqual({
+      saved: true,
+      messages: 3,
+    });
+  });
   it("is not saved with the engine's reason in plain words", () => {
     expect(parseSavedState({ sessions: [{ id: "a", saved: false, reason: "Tool records are still being read." }] }, "a")).toEqual({
       saved: false,
       reason: "Tool records are still being read.",
     });
   });
-  it("is not saved when the answer is unclear: another chat, no verdict, missing numbers, an unknown file state", () => {
+  it("is not saved when the answer is unclear: another chat, no verdict, numbers of the wrong type, an unknown file state", () => {
     for (const body of [
       {},
       null,
@@ -102,7 +109,7 @@ describe("parseSavedState", () => {
       { sessions: [{ id: "a", saved: "yes" }] },
       { sessions: [{ id: "a", saved: "true", messages: 1, tool_records: 1, claude_file: "present" }] },
       { sessions: [{ id: "a", saved: 1, messages: 1, tool_records: 1, claude_file: "present" }] },
-      { sessions: [{ id: "a", saved: true, messages: 1, claude_file: "present" }] },
+      { sessions: [{ id: "a", saved: true, messages: "1", tool_records: 1, claude_file: "present" }] },
       { sessions: [{ id: "a", saved: true, messages: 1, tool_records: 1, claude_file: "deleted" }] },
     ]) {
       expect(parseSavedState(body, "a").saved).toBe(false);

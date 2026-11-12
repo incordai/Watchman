@@ -485,9 +485,8 @@ fn read_batch(
                 let parent_tool_use_id: Option<String> = row.get(7)?;
                 let model: Option<String> = row.get(8)?;
                 let payload: String = row.get(9)?;
-                // The line as the agent wrote it, as JSON when it is; a note or a line that is
-                // not JSON goes as text.
-                let payload = serde_json::from_str::<Value>(&payload).unwrap_or(Value::String(payload));
+                // The contract's payload is a string: the line exactly as received or sent,
+                // never parsed and written out again.
                 Ok(json!({
                     "seq": first_ordinal + index as i64,
                     "at_ms": at_ms,
