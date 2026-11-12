@@ -55,14 +55,20 @@ describe("savedStateRequest", () => {
         {
           id: "w1",
           engine_ids: ["wsession-w1", "claude-7", "older-1", "older-2"],
-          transcript_ids: ["claude-7", "older-1", "older-2"],
+          transcript_ids: [],
         },
       ],
     });
     expect(JSON.stringify(body)).not.toContain("user_id");
   });
 
-  it("names Claude's transcripts only for a Claude chat", () => {
+  it("names no transcript file for a chat in the full log: the engine does not read Claude's files for it", () => {
+    const body = savedStateRequest(chat({ id: "w4", harness: "claude", providerAccountId: "work", providerSessionId: "claude-9" }));
+    expect(body.sessions[0].engine_ids).toContain("claude-9");
+    expect(body.sessions[0].transcript_ids).toEqual([]);
+  });
+
+  it("names Claude's transcripts for nobody else", () => {
     const body = savedStateRequest(chat({ id: "w3", harness: "codex" }));
     expect(body.sessions[0].engine_ids).toContain("other-chat-1");
     expect(body.sessions[0].transcript_ids).toEqual([]);
@@ -82,13 +88,20 @@ describe("parseSavedState", () => {
       claudeFile: "cleaned",
     });
   });
+  it("is saved, with the fields left out simply absent, for a logged chat the engine answers without them", () => {
+    expect(parseSavedState({ sessions: [{ id: "a", saved: true }] }, "a")).toEqual({ saved: true });
+    expect(parseSavedState({ sessions: [{ id: "a", saved: true, messages: 3, claude_file: null }] }, "a")).toEqual({
+      saved: true,
+      messages: 3,
+    });
+  });
   it("is not saved with the engine's reason in plain words", () => {
     expect(parseSavedState({ sessions: [{ id: "a", saved: false, reason: "Tool records are still being read." }] }, "a")).toEqual({
       saved: false,
       reason: "Tool records are still being read.",
     });
   });
-  it("is not saved when the answer is unclear: another chat, no verdict, missing numbers, an unknown file state", () => {
+  it("is not saved when the answer is unclear: another chat, no verdict, numbers of the wrong type, an unknown file state", () => {
     for (const body of [
       {},
       null,
@@ -96,7 +109,7 @@ describe("parseSavedState", () => {
       { sessions: [{ id: "a", saved: "yes" }] },
       { sessions: [{ id: "a", saved: "true", messages: 1, tool_records: 1, claude_file: "present" }] },
       { sessions: [{ id: "a", saved: 1, messages: 1, tool_records: 1, claude_file: "present" }] },
-      { sessions: [{ id: "a", saved: true, messages: 1, claude_file: "present" }] },
+      { sessions: [{ id: "a", saved: true, messages: "1", tool_records: 1, claude_file: "present" }] },
       { sessions: [{ id: "a", saved: true, messages: 1, tool_records: 1, claude_file: "deleted" }] },
     ]) {
       expect(parseSavedState(body, "a").saved).toBe(false);
@@ -165,11 +178,13 @@ describe("sessionSavedState", () => {
     expect(asked.map((request) => request.path)).toEqual(["/v1/memory/messages/batch", "/v1/memory/session/saved-state"]);
   });
 
-  it("sends a Claude chat on a named account itself too", async () => {
-    const named = chat({ harness: "claude", providerAccountId: "work" });
-    const asked = engine(() => saved(named.id));
-    await sessionSavedState(named);
-    expect(asked.map((request) => request.path)).toEqual(["/v1/memory/messages/batch", "/v1/memory/session/saved-state"]);
+  it("sends no wsession- messages for a Claude chat on any account: the desktop's log reaches memory, so only the route is asked", async () => {
+    for (const providerAccountId of [undefined, "work"]) {
+      const claude = chat({ harness: "claude", providerAccountId });
+      const asked = engine(() => saved(claude.id));
+      await sessionSavedState(claude);
+      expect(asked.map((request) => request.path)).toEqual(["/v1/memory/session/saved-state"]);
+    }
   });
 
   it("does not ask the route when the save itself failed", async () => {

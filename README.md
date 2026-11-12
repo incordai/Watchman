@@ -8,6 +8,12 @@
 </p>
 </div>
 
+<div align="center">
+
+  <img src="/assets/readme-watchman-system.svg" alt="Watchman" width="100%">
+
+</div>
+
 <h1 align="center">Watchman Harness</h1>
 
 <p align="center">
@@ -220,9 +226,38 @@ npm run build:windows
 The Windows build emits an NSIS installer under `target/release/bundle/nsis/`.
 Tauri loads `src-tauri/tauri.windows.conf.json` automatically for Windows development and builds.
 
+## Contributors
+
+<a href="https://github.com/incordai/Watchman/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=incordai/Watchman" />
+</a>
+
+
+## Star History
+
+<a href="https://www.star-history.com/?repos=incordai%2Finbrowse%2Cincordai%2Fwatchman&type=timeline&legend=top-left">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=incordai/inbrowse%2Cincordai/watchman&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=incordai/inbrowse%2Cincordai/watchman&type=date&legend=top-left" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=incordai/inbrowse%2Cincordai/watchman&type=date&legend=top-left" />
+ </picture>
+</a>
+
 ## Credits
 
-Watchman's design was inspired by [MonoCode](https://github.com/hardbeat920/monocode) by Nick. Thank you. The models and libraries Watchman and Inmem use are credited in [NOTICE](NOTICE).
+Watchman stands on the work of these people and teams. Thank you, all of you.
+
+| Project | By | In Watchman | Licence |
+|---|---|---|---|
+| [MonoCode](https://github.com/hardbeat920/monocode) | Nick and [its contributors](https://github.com/hardbeat920/monocode/graphs/contributors) | Where Watchman began: its design, and the code Watchman forked from MonoCode v0.4.2, whose history is kept in this repository | MIT |
+| [SenseVoice-small](https://github.com/FunAudioLLM/SenseVoice) | FunAudioLLM, Tongyi Lab, Alibaba Group | Incord-STT-Fast: speech to text | [FunASR Model Licence v1.1](https://github.com/modelscope/FunASR/blob/main/MODEL_LICENSE) |
+| [Whisper small](https://github.com/openai/whisper) | OpenAI | Incord-STT-Small: speech to text in many languages | MIT |
+| [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) and [misaki](https://github.com/hexgrad/misaki) | hexgrad | Incord-TTS: the voice, and its English pronunciation rules | Apache 2.0 |
+| [PP-OCRv6 small](https://huggingface.co/PaddlePaddle/PP-OCRv6_small_det_safetensors) | PaddlePaddle | Incord-OCR: reading text in images | Apache 2.0 |
+| [Qwen3-Embedding-0.6B](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B) and [Qwen3-Reranker-0.6B](https://huggingface.co/Qwen/Qwen3-Reranker-0.6B) | The Qwen team, Alibaba Group | Incord-RAG: memory search | Apache 2.0 |
+| [MiniCPM5-2B](https://huggingface.co/openbmb/MiniCPM5-2B) | OpenBMB | Incord-Mini: the local language model | Apache 2.0 |
+
+Watchman and Inmem also use many open-source libraries, each under its own licence, listed in their `Cargo.toml` and `package.json`. The full notices, with the exact model versions, are in [NOTICE](NOTICE).
 
 ## License
 

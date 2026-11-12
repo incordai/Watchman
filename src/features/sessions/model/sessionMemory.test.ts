@@ -6,7 +6,7 @@ vi.stubGlobal("fetch", fetchMock);
 import { newSession, type Session } from "./session";
 import { MEMORY_LINK_TOPICS } from "../data/sessionStore";
 import {
-  engineCapturesSession,
+  engineHooksReach,
   inheritedMemoryLink,
   lastTurn,
   linkedTopicsMemory,
@@ -489,15 +489,18 @@ describe("saving a finished turn", () => {
     expect(body.messages.at(-1).client_msg_id).toBe(`${SESSION_ID_PREFIX}s1:a2`);
   });
 
-  it("saves nothing for an orchestration's session, or when the engine captures the agent itself", async () => {
+  it("saves nothing for an orchestration's session, or for an agent in the full log, on any account", async () => {
     fetchMock.mockClear();
     expect(await saveSessionTurn(session({ orchestrationLeadId: "lead" }))).toBe(false);
     expect(await saveSessionTurn(session({ harness: "claude" }))).toBe(false);
+    expect(await saveSessionTurn(session({ id: "s-named", harness: "claude", providerAccountId: "work" }))).toBe(false);
     expect(fetchMock).not.toHaveBeenCalled();
-    // A Claude session on a named account writes its transcript where the engine doesn't look.
-    expect(engineCapturesSession({ harness: "claude", providerAccountId: "work" })).toBe(false);
+    // Only Claude Code on its default account runs the engine's hooks.
+    expect(engineHooksReach({ harness: "claude", providerAccountId: "work" })).toBe(false);
+    expect(engineHooksReach({ harness: "claude", providerAccountId: undefined })).toBe(true);
+    // An agent that is not in the full log is still saved by Watchman.
     fetchMock.mockResolvedValue(new Response(JSON.stringify({ ingested: 5 })));
-    expect(await saveSessionTurn(session({ id: "s-named", harness: "claude", providerAccountId: "work" }))).toBe(true);
+    expect(await saveSessionTurn(session({ id: "s-codex", harness: "codex" }))).toBe(true);
   });
 
   it("saves a session with no project link too, placed by its folder", async () => {

@@ -10,6 +10,7 @@ import {
   currentStep,
   formatBytes,
   loadingText,
+  MODELS_UNREAD_TEXT,
   percentReady,
   whenMemoryReady,
   type EngineProgress,
@@ -91,7 +92,8 @@ function gate(looks: Look[], extra: { easeMs?: number } = {}) {
     if (statusText() && statusText() !== "All good" && ms === 300) {
       shown.push({ percent: Number(percentShown()?.replace("%", "")), text: statusText() });
     }
-    if (!current().ready.ready || (current().models ?? []).some((m) => m.download.state !== "ready")) {
+    // An unread list is waited out like a model still to come: the gate asks again, it does not open.
+    if (!current().ready.ready || current().models == null || current().models!.some((m) => m.download.state !== "ready")) {
       await new Promise<void>((go) => (wake = go));
     }
   };
@@ -263,11 +265,27 @@ describe("every model in place, or none to ask about", () => {
     expect(allDone(apis(6), models())).toBe(true);
   });
 
-  it("is not waited on either when the list can't be read: the app is not held shut behind it", async () => {
-    const g = gate([{ ready: apis(6), models: null }]);
+  // A LIST THAT CANNOT BE READ IS ASKED AGAIN, never taken as "nothing to wait for" (the owner,
+  // 2026-11-10: no API is called until every model is downloaded and set up). Only when it stays
+  // unread past the limit does the screen offer to open, as for an engine that does not answer.
+  it("is asked again when the list can't be read, and offers to open only past the limit", async () => {
+    const limit = timeouts.ready_overdue_secs * 1000;
+    const g = gate([
+      { ready: apis(6), models: null, at: 0 },
+      { ready: apis(6), models: null, at: limit + 1_000 },
+      { ready: apis(6), models: models(), at: limit + 2_000 },
+    ]);
+    await flush();
+    expect(g.isSettled(), "not opened on an unread list").toBe(false);
+    expect(statusText()).toBe(MODELS_UNREAD_TEXT);
+    expect(openButton().hidden, "no offer before the limit").toBe(true);
+    await g.next();
+    expect(g.isSettled(), "still asking past the limit").toBe(false);
+    expect(openButton().hidden, "past the limit it offers to open").toBe(false);
+    expect(g.askModels.mock.calls.length, "asked again at each look").toBeGreaterThanOrEqual(2);
+    await g.next();
     await g.done;
-    expect(g.isSettled()).toBe(true);
-    expect(checking()).toBe(false);
+    expect(g.isSettled(), "opens once the list is read and every model is in place").toBe(true);
   });
 
   it("asks for the models only once the engine serves", async () => {
