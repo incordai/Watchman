@@ -1,0 +1,200 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { applyHarnessEvent } from "../../core/apply";
+import { newSession } from "../../../../features/sessions/model/session";
+import type { HarnessEvent } from "../../core/types";
+
+/*
+ * The Claude stream through the real line handler (`claude.ts` handleLine): what the window
+ * does with a chat's lines, and what it asks the desktop to log of them. The full log itself
+ * is written in Rust where the output is read (`src-tauri/src/session_events.rs`), and has its
+ * own tests there; these cover this side of it.
+ */
+
+type Spawn = {
+  args: string[];
+  options?: { eventLog?: { agent: string; providerSessionId?: string } };
+};
+
+const sent: string[] = [];
+const spawned: Spawn[] = [];
+let onLine: ((line: string) => void) | undefined;
+
+vi.mock("../../../../shared/appLog", () => ({ appLog: vi.fn() }));
+
+vi.mock("../../core/child", () => ({
+  resolveClaudeBinary: async () => ({ path: "/fake/claude" }),
+  spawnChild: async (
+    _id: string,
+    _path: string,
+    args: string[],
+    _cwd: string,
+    _account: unknown,
+    _provider: unknown,
+    options?: Spawn["options"],
+  ) => {
+    spawned.push({ args, options });
+  },
+  killChild: async () => undefined,
+  spawnWasCancelled: () => false,
+  unwatchChild: () => undefined,
+  watchChild: (_id: string, line: (l: string) => void) => {
+    onLine = line;
+  },
+  writeChild: async (_id: string, line: string) => {
+    sent.push(line);
+  },
+}));
+
+const {
+  sendClaudeTurn,
+  setClaudeBinaryResolver,
+  stopClaudeSession,
+  __claudeTestReset,
+} = await import("./claude");
+
+const SESSION = "sess_log";
+
+function emit(rec: Record<string, unknown>) {
+  onLine!(JSON.stringify({ session_id: SESSION, ...rec }));
+}
+
+const users = () =>
+  sent.filter((line) => (JSON.parse(line) as { type?: string }).type === "user");
+
+async function waitFor(pred: () => boolean, label: string) {
+  for (let i = 0; i < 200; i++) {
+    if (pred()) return;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  throw new Error(`timed out waiting for ${label}`);
+}
+
+/** Sends one turn and answers the start-up handshake, like the live tests do. */
+async function startTurn(events: HarnessEvent[], text: string) {
+  const before = users().length;
+  const turn = sendClaudeTurn({
+    sessionId: "s1",
+    cwd: "/repo",
+    model: "claude:claude-test-model",
+    modelSettings: {},
+    runtimeMode: "supervised",
+    text,
+    attachments: [],
+    onEvent: (event) => events.push(event),
+  });
+  if (before === 0) {
+    await waitFor(
+      () => sent.some((line) => line.includes('"subtype":"initialize"')),
+      "the initialize request",
+    );
+    emit({ type: "system", subtype: "init" });
+    emit({
+      type: "control_response",
+      response: { subtype: "success", request_id: "watchman_1" },
+    });
+  }
+  await waitFor(() => users().length > before, `the prompt of "${text}"`);
+  return turn;
+}
+
+beforeEach(() => {
+  sent.length = 0;
+  spawned.length = 0;
+  onLine = undefined;
+  setClaudeBinaryResolver(async () => ({ path: "/fake/claude" }));
+  __claudeTestReset();
+});
+
+afterEach(async () => {
+  await stopClaudeSession("s1");
+  __claudeTestReset();
+});
+
+describe("a chat's agent is logged", () => {
+  it("asks the desktop to log the stream under the id the agent was started with", async () => {
+    const events: HarnessEvent[] = [];
+    const turn = await startTurn(events, "list the files");
+    emit({ type: "result", subtype: "success" });
+    await turn;
+
+    expect(spawned).toHaveLength(1);
+    const { args, options } = spawned[0];
+    const id = args[args.indexOf("--session-id") + 1];
+    expect(id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(options?.eventLog).toEqual({ agent: "claude", providerSessionId: id });
+  });
+});
+
+describe("calls made by a subagent after the turn that started it", () => {
+  /**
+   * A background subagent goes on working into later turns, and every message it sends names
+   * the Agent call that started it. The window forgot every call at the start of a turn, so
+   * the parent of those messages was gone and each call the subagent made was dropped without
+   * a row: the display showed fewer tool calls than the stream made.
+   * FAILS if a subagent's call, or its result, in a later turn does not reach its Agent row.
+   */
+  it("still reach their Agent row", async () => {
+    const first: HarnessEvent[] = [];
+    const turn1 = await startTurn(first, "explore in the background");
+    emit({
+      type: "assistant",
+      message: {
+        id: "msg_1",
+        content: [
+          {
+            type: "tool_use",
+            id: "toolu_agent",
+            name: "Agent",
+            input: { description: "Survey the build", subagent_type: "explore" },
+          },
+        ],
+      },
+    });
+    emit({
+      type: "user",
+      message: {
+        content: [
+          { type: "tool_result", tool_use_id: "toolu_agent", content: "Started in the background." },
+        ],
+      },
+    });
+    emit({ type: "result", subtype: "success" });
+    await turn1;
+
+    const second: HarnessEvent[] = [];
+    const turn2 = await startTurn(second, "and now?");
+    emit({
+      type: "assistant",
+      parent_tool_use_id: "toolu_agent",
+      message: {
+        id: "msg_sub",
+        content: [
+          { type: "tool_use", id: "toolu_inner", name: "Grep", input: { pattern: "build" } },
+        ],
+      },
+    });
+    emit({
+      type: "user",
+      parent_tool_use_id: "toolu_agent",
+      message: {
+        content: [{ type: "tool_result", tool_use_id: "toolu_inner", content: "3 matches" }],
+      },
+    });
+    emit({ type: "result", subtype: "success" });
+    await turn2;
+
+    const steps = second.filter((event) => event.type === "agent.step");
+    expect(steps.map((step) => (step as { stepId: string }).stepId)).toEqual([
+      "toolu_inner",
+      "toolu_inner",
+    ]);
+    expect(steps.every((step) => (step as { callId: string }).callId === "toolu_agent")).toBe(true);
+
+    let session = newSession("claude", "/repo");
+    for (const event of [...first, ...second]) session = applyHarnessEvent(session, event);
+    const agent = session.blocks.find((block) => block.tool?.callId === "toolu_agent");
+    const run = agent?.agentRun;
+    expect(run?.steps.map((step) => step.id)).toContain("toolu_inner");
+    expect(run?.steps.find((step) => step.id === "toolu_inner")?.status).toBe("completed");
+  });
+});

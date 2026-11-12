@@ -672,6 +672,9 @@ async function ensureLive(
       input.cwd,
       { provider: "claude", id: input.providerAccountId ?? "default" },
       "claude",
+      // The chat's whole stream goes to the session event log where the desktop reads
+      // it, whatever this window does with the lines (`session_events.rs`).
+      { eventLog: { agent: "claude", providerSessionId: claudeSessionId } },
     );
   } catch (error) {
     // The host refuses to register a child whose session was torn down while it
@@ -779,6 +782,25 @@ async function ensureLive(
   }
 }
 
+/** Agent calls remembered across turns; the oldest are forgotten past this. */
+const KEPT_AGENT_CALLS = 64;
+
+/**
+ * The calls a new turn starts from: the Agent calls of the earlier ones and nothing else. A
+ * subagent that was left running goes on sending messages in later turns, each naming the
+ * Agent call that started it (`parent_tool_use_id`), and `subagentParent` finds that call
+ * here. With every call forgotten at the start of a turn, the parent of those messages was
+ * gone and each call the subagent made after that was dropped without a row: the transcript
+ * showed fewer tool calls than the stream made.
+ */
+function keepAgentCalls(live: Live): void {
+  const agents = [...live.toolsById.values()]
+    .filter((tool) => isAgentToolName(tool.name))
+    .slice(-KEPT_AGENT_CALLS);
+  live.toolsById.clear();
+  for (const tool of agents) live.toolsById.set(tool.id, tool);
+}
+
 async function runTurn(live: Live, input: SendTurnInput): Promise<void> {
   const effort = input.modelSettings?.effort;
   const message = buildClaudeUserMessage({
@@ -793,7 +815,7 @@ async function runTurn(live: Live, input: SendTurnInput): Promise<void> {
   live.emittedReasoning = "";
   live.pendingAssistantBoundary = false;
   live.toolsByIndex.clear();
-  live.toolsById.clear();
+  keepAgentCalls(live);
   live.agentTasks.clear();
   live.backgroundTasks.clear();
   live.backgroundRows.clear();

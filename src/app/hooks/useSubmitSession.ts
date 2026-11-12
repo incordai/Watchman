@@ -54,6 +54,7 @@ import {
   userMessagesAfterHandoff,
 } from "../../features/sessions/model/handoff";
 import { requestOutgoingHandoff } from "../../features/sessions/model/handoffTurn";
+import { noteSessionEvent } from "../../features/sessions/data/sessionEvents";
 import {
   createEditedResendAttempt,
   createEditedResendCoordinator,
@@ -1025,6 +1026,19 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
               flushHarnessEvents();
             }
           }
+          // The full log of the chat shows where one agent's part ends and the next one's begins.
+          void noteSessionEvent({
+            sessionId,
+            agent: pendingSwitch.from,
+            providerSessionId: pendingSwitch.fromProviderSessionId,
+            kind: "handoff",
+            payload: {
+              from: pendingSwitch.from,
+              to: current.harness,
+              fromModel: pendingSwitch.fromModel,
+              toModel: current.model,
+            },
+          });
           await forgetHarnessSession(pendingSwitch.from, sessionId);
           if (turnGen.current.get(sessionId) !== gen) return;
           // A fresh thread, even on the same agent (an account switch): it is

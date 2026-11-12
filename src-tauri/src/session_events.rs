@@ -1,0 +1,794 @@
+//! The full, append-only log of what an agent run in a Watchman chat says and is told.
+//!
+//! WHY (the owner, 2026-11-12): a chat's record reaches memory from Watchman's own saved data
+//! only, never from the agent's transcript file, and both copies are deleted once captured.
+//! The display blocks in `sessions.blocks_json` cannot serve that: they are trimmed for the
+//! window (tool results to 8,000 characters, edits to a six-line excerpt, sub-agent steps to
+//! 300 of 2,000 characters), carry no per-call usage and no time but the user's, and they were
+//! seen to miss calls. This table keeps what arrived, whole.
+//!
+//! THE SHAPE: one row per line as the agent wrote it. The raw line is stored as received
+//! (`payload`), so nothing can be cut or lost to a parser that skips a field, and the columns
+//! beside it are only what a reader needs to find rows without parsing every payload: the kind,
+//! the agent's own ids, the time, the model and the tokens. A reader that wants more reads the
+//! payload. Splitting a line into one row per content block was rejected: it would store the
+//! line again for each block (a 177,000-character result twice) and the unique event id would
+//! no longer name a row. A line that carries several blocks has the one `kind` that matters
+//! most to a reader (a tool call before text before reasoning) and the rest is in the payload.
+//!
+//! WHERE IT IS WRITTEN: `harness.rs` reads every line of an agent's stdout on its own thread,
+//! before the window sees it, so the log does not depend on the window being open, visible or
+//! keeping up. That thread hands each raw line to `EventLog`, whose writer thread classifies
+//! it (`session_events_claude.rs` for Claude) and writes what has gathered in one transaction
+//! every `BATCH_WINDOW`, at once when a batch is full, and when the agent's output ends. A
+//! crash loses at most the last window. What Watchman sends the agent (the owner's prompt, a
+//! permission answer, an interrupt) is logged by `harness_write` the same way, since the agent
+//! does not echo it.
+//!
+//! DELIBERATELY NOT STORED: Claude's `stream_event` partial-message lines (every token delta
+//! and every fragment of a tool's input, several times the size of the rest together) and its
+//! `keep_alive` lines. The complete `assistant` message that follows carries all of that text
+//! and the whole tool input, and the agent's own transcript does not keep them either.
+//!
+//! OTHER AGENTS plug in by adding an arm to `classify` and `supports`: Codex (JSON-RPC
+//! notifications) and the ACP agents (Antigravity, Cursor) already pass through the same
+//! stdout thread. Each needs a classifier that turns one of its lines into an `EventDraft`.
+//!
+//! `captured_seq` (per Watchman session and agent session) is the engine's acknowledgement of
+//! how far it has taken the log, written by the push that does not exist yet.
+
+use std::collections::HashMap;
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::sync::{Mutex, OnceLock};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use rusqlite::{params, Connection};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use tauri::{AppHandle, Manager, State};
+
+use crate::session_store::{now_millis, validate_id, SessionStore};
+
+/// How long lines gather before they are written together. The log is written as the lines
+/// arrive, not at the end of a turn; this bounds the cost of a transaction per line.
+const BATCH_WINDOW: Duration = Duration::from_millis(250);
+
+/// A batch this large is written without waiting out the window.
+const MAX_BATCH: usize = 500;
+
+/// Lines kept for another attempt while the database cannot be written. Past this the oldest
+/// go, so a stuck database cannot grow Watchman's memory without bound.
+const MAX_PENDING: usize = 20_000;
+
+/// How long the end of an agent's output waits for its lines to reach the database.
+const FLUSH_WAIT: Duration = Duration::from_secs(3);
+
+/// Events in one page of `read_after`, and the payload bytes one page may carry (a page always
+/// holds at least one event, however large).
+const PAGE_MAX_EVENTS: i64 = 500;
+const PAGE_MAX_BYTES: usize = 8 * 1024 * 1024;
+
+/// A note's payload is Watchman's own short record (a hand-off), never an agent's output.
+const NOTE_MAX_BYTES: usize = 256 * 1024;
+
+pub(crate) mod kind {
+    pub const USER_PROMPT: &str = "user_prompt";
+    pub const ASSISTANT_TEXT: &str = "assistant_text";
+    pub const REASONING: &str = "reasoning";
+    pub const TOOL_CALL: &str = "tool_call";
+    pub const TOOL_RESULT: &str = "tool_result";
+    pub const USAGE: &str = "usage";
+    pub const SUBAGENT: &str = "subagent";
+    pub const COMPACTION: &str = "compaction";
+    pub const ERROR: &str = "error";
+    pub const INTERRUPT: &str = "interrupt";
+    pub const HANDOFF: &str = "handoff";
+    pub const SYSTEM: &str = "system";
+    pub const OTHER: &str = "other";
+}
+
+/// Which way a line went. `app` is Watchman's own note (a hand-off), not a line of the stream.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Direction {
+    In,
+    Out,
+    App,
+}
+
+impl Direction {
+    fn as_str(self) -> &'static str {
+        match self {
+            Direction::In => "in",
+            Direction::Out => "out",
+            Direction::App => "app",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Usage {
+    pub input: Option<i64>,
+    pub output: Option<i64>,
+    pub cache_read: Option<i64>,
+    pub cache_creation: Option<i64>,
+}
+
+/// One line of a stream, classified and ready to store. Built by an agent's classifier; the
+/// writer adds the Watchman session, the agent and, when the line names none, the agent's
+/// session id.
+#[derive(Clone, Debug)]
+pub(crate) struct EventDraft {
+    pub kind: &'static str,
+    pub direction: Direction,
+    /// The agent's own id for the event (Claude's `uuid`): what makes an insert idempotent.
+    pub event_uid: Option<String>,
+    /// The agent's id for the API call the event belongs to, so usage repeated on every line of
+    /// one call can be counted once.
+    pub message_id: Option<String>,
+    pub provider_session_id: Option<String>,
+    /// The event's own time when the stream carries one, else when Watchman received it.
+    pub at_ms: i64,
+    pub at_source: &'static str,
+    pub parent_tool_use_id: Option<String>,
+    pub tool_use_id: Option<String>,
+    pub model: Option<String>,
+    pub usage: Usage,
+    pub payload: String,
+}
+
+impl EventDraft {
+    pub(crate) fn new(kind: &'static str, direction: Direction, received_ms: i64, payload: &str) -> Self {
+        Self {
+            kind,
+            direction,
+            event_uid: None,
+            message_id: None,
+            provider_session_id: None,
+            at_ms: received_ms,
+            at_source: "received",
+            parent_tool_use_id: None,
+            tool_use_id: None,
+            model: None,
+            usage: Usage::default(),
+            payload: payload.to_string(),
+        }
+    }
+}
+
+/// A draft with the session and agent it belongs to.
+#[derive(Clone, Debug)]
+pub(crate) struct NewEvent {
+    pub session_id: String,
+    pub agent: String,
+    pub draft: EventDraft,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredEvent {
+    pub seq: i64,
+    pub agent: String,
+    pub provider_session_id: String,
+    pub event_uid: Option<String>,
+    pub message_id: Option<String>,
+    pub kind: String,
+    pub direction: String,
+    pub at_ms: i64,
+    pub at_source: String,
+    pub parent_tool_use_id: Option<String>,
+    pub tool_use_id: Option<String>,
+    pub model: Option<String>,
+    pub input_tokens: Option<i64>,
+    pub output_tokens: Option<i64>,
+    pub cache_read_tokens: Option<i64>,
+    pub cache_creation_tokens: Option<i64>,
+    /// The line as the agent wrote it.
+    pub payload: String,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct EventPage {
+    pub events: Vec<StoredEvent>,
+    /// Ask for the next page after this seq (the last event's, or the one asked after when the
+    /// page is empty).
+    pub next_after_seq: i64,
+    pub has_more: bool,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CaptureMark {
+    pub provider_session_id: String,
+    pub captured_seq: i64,
+    pub updated_at: i64,
+}
+
+/// Creates the log's tables and indexes when absent. Called by `session_store.rs` `migrate`,
+/// both for the version that introduced them and at the end for a database whose version row
+/// outlived the schema.
+pub(crate) fn ensure_tables(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS session_events (
+           session_id TEXT NOT NULL,
+           seq INTEGER NOT NULL,
+           agent TEXT NOT NULL,
+           provider_session_id TEXT NOT NULL DEFAULT '',
+           event_uid TEXT,
+           message_id TEXT,
+           kind TEXT NOT NULL,
+           direction TEXT NOT NULL,
+           at_ms INTEGER NOT NULL,
+           at_source TEXT NOT NULL,
+           parent_tool_use_id TEXT,
+           tool_use_id TEXT,
+           model TEXT,
+           input_tokens INTEGER,
+           output_tokens INTEGER,
+           cache_read_tokens INTEGER,
+           cache_creation_tokens INTEGER,
+           payload TEXT NOT NULL
+         );
+         CREATE UNIQUE INDEX IF NOT EXISTS session_events_seq_idx
+           ON session_events (session_id, seq);
+         CREATE INDEX IF NOT EXISTS session_events_provider_idx
+           ON session_events (provider_session_id, seq);
+         CREATE UNIQUE INDEX IF NOT EXISTS session_events_uid_idx
+           ON session_events (session_id, provider_session_id, event_uid)
+           WHERE event_uid IS NOT NULL;
+         CREATE TABLE IF NOT EXISTS session_event_capture (
+           session_id TEXT NOT NULL,
+           provider_session_id TEXT NOT NULL,
+           captured_seq INTEGER NOT NULL,
+           updated_at INTEGER NOT NULL,
+           PRIMARY KEY (session_id, provider_session_id)
+         );",
+    )
+}
+
+/// Writes the events, giving each the next `seq` of its Watchman session, in one transaction.
+/// An event whose id the session's agent session already holds is skipped, so a retry or a
+/// replayed line stores nothing twice. Returns how many were new.
+pub(crate) fn append(conn: &Connection, events: &[NewEvent]) -> rusqlite::Result<usize> {
+    if events.is_empty() {
+        return Ok(0);
+    }
+    let tx = conn.unchecked_transaction()?;
+    let mut next: HashMap<&str, i64> = HashMap::new();
+    let mut inserted = 0;
+    {
+        let mut insert = tx.prepare_cached(
+            "INSERT OR IGNORE INTO session_events (
+               session_id, seq, agent, provider_session_id, event_uid, message_id, kind,
+               direction, at_ms, at_source, parent_tool_use_id, tool_use_id, model,
+               input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, payload
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+        )?;
+        for event in events {
+            let seq = match next.get(event.session_id.as_str()) {
+                Some(seq) => *seq,
+                None => tx.query_row(
+                    "SELECT COALESCE(MAX(seq), 0) + 1 FROM session_events WHERE session_id = ?1",
+                    [&event.session_id],
+                    |row| row.get(0),
+                )?,
+            };
+            let draft = &event.draft;
+            let changed = insert.execute(params![
+                event.session_id,
+                seq,
+                event.agent,
+                draft.provider_session_id.as_deref().unwrap_or(""),
+                draft.event_uid,
+                draft.message_id,
+                draft.kind,
+                draft.direction.as_str(),
+                draft.at_ms,
+                draft.at_source,
+                draft.parent_tool_use_id,
+                draft.tool_use_id,
+                draft.model,
+                draft.usage.input,
+                draft.usage.output,
+                draft.usage.cache_read,
+                draft.usage.cache_creation,
+                draft.payload,
+            ])?;
+            // A skipped event leaves its number for the next one, so a session's seqs have no gaps.
+            next.insert(&event.session_id, if changed > 0 { seq + 1 } else { seq });
+            inserted += changed;
+        }
+    }
+    tx.commit()?;
+    Ok(inserted)
+}
+
+/// Events of a Watchman session after `after_seq`, in order, one page at a time. The
+/// next step (pushing to the memory engine) calls this with the last seq it was given.
+pub(crate) fn read_after(
+    conn: &Connection,
+    session_id: &str,
+    after_seq: i64,
+    limit: i64,
+) -> rusqlite::Result<EventPage> {
+    let limit = limit.clamp(1, PAGE_MAX_EVENTS);
+    let mut statement = conn.prepare_cached(
+        "SELECT seq, agent, provider_session_id, event_uid, message_id, kind, direction, at_ms,
+                at_source, parent_tool_use_id, tool_use_id, model, input_tokens, output_tokens,
+                cache_read_tokens, cache_creation_tokens, payload
+         FROM session_events WHERE session_id = ?1 AND seq > ?2 ORDER BY seq LIMIT ?3",
+    )?;
+    let mut rows = statement.query(params![session_id, after_seq, limit + 1])?;
+    let mut events: Vec<StoredEvent> = Vec::new();
+    let mut bytes = 0usize;
+    let mut has_more = false;
+    while let Some(row) = rows.next()? {
+        let event = StoredEvent {
+            seq: row.get(0)?,
+            agent: row.get(1)?,
+            provider_session_id: row.get(2)?,
+            event_uid: row.get(3)?,
+            message_id: row.get(4)?,
+            kind: row.get(5)?,
+            direction: row.get(6)?,
+            at_ms: row.get(7)?,
+            at_source: row.get(8)?,
+            parent_tool_use_id: row.get(9)?,
+            tool_use_id: row.get(10)?,
+            model: row.get(11)?,
+            input_tokens: row.get(12)?,
+            output_tokens: row.get(13)?,
+            cache_read_tokens: row.get(14)?,
+            cache_creation_tokens: row.get(15)?,
+            payload: row.get(16)?,
+        };
+        let full = events.len() as i64 >= limit
+            || (!events.is_empty() && bytes + event.payload.len() > PAGE_MAX_BYTES);
+        if full {
+            has_more = true;
+            break;
+        }
+        bytes += event.payload.len();
+        events.push(event);
+    }
+    let next_after_seq = events.last().map_or(after_seq, |event| event.seq);
+    Ok(EventPage {
+        events,
+        next_after_seq,
+        has_more,
+    })
+}
+
+/// Removes a session's events and its capture marks. Called by `session_store.rs`
+/// `delete_session`, and by the clean-up that follows a capture.
+pub(crate) fn delete_for_session(conn: &Connection, session_id: &str) -> rusqlite::Result<usize> {
+    conn.execute(
+        "DELETE FROM session_event_capture WHERE session_id = ?1",
+        [session_id],
+    )?;
+    conn.execute("DELETE FROM session_events WHERE session_id = ?1", [session_id])
+}
+
+/// How far the engine has taken this agent session's events. It only moves forward: a late or
+/// repeated acknowledgement cannot send the push back over events the engine holds.
+pub(crate) fn set_captured_seq(
+    conn: &Connection,
+    session_id: &str,
+    provider_session_id: &str,
+    seq: i64,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO session_event_capture (session_id, provider_session_id, captured_seq, updated_at)
+         VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(session_id, provider_session_id) DO UPDATE SET
+           captured_seq = MAX(captured_seq, excluded.captured_seq),
+           updated_at = excluded.updated_at",
+        params![session_id, provider_session_id, seq, now_millis()],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn captured_marks(conn: &Connection, session_id: &str) -> rusqlite::Result<Vec<CaptureMark>> {
+    let mut statement = conn.prepare_cached(
+        "SELECT provider_session_id, captured_seq, updated_at
+         FROM session_event_capture WHERE session_id = ?1 ORDER BY provider_session_id",
+    )?;
+    let marks = statement
+        .query_map([session_id], |row| {
+            Ok(CaptureMark {
+                provider_session_id: row.get(0)?,
+                captured_seq: row.get(1)?,
+                updated_at: row.get(2)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(marks)
+}
+
+/// Agents whose lines this log can classify. A request for any other is not logged rather than
+/// stored unclassified.
+pub(crate) fn supports(agent: &str) -> bool {
+    agent == "claude"
+}
+
+fn classify(agent: &str, direction: Direction, raw: &str, received_ms: i64) -> Option<EventDraft> {
+    match agent {
+        "claude" => crate::session_events_claude::classify(direction, raw, received_ms),
+        _ => None,
+    }
+}
+
+/// What the window asks for when it starts an agent that should be logged
+/// (`child.ts` spawnChild `eventLog`).
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EventLogRequest {
+    pub agent: String,
+    /// The agent's own session id at the start, when Watchman knows it (Claude: the id it
+    /// mints or resumes). Lines that carry one replace it.
+    #[serde(default)]
+    pub provider_session_id: Option<String>,
+}
+
+/// What the writer thread is told, in the order it happened.
+enum Msg {
+    Register {
+        session_id: String,
+        token: u64,
+        agent: String,
+        provider_session_id: Option<String>,
+    },
+    Line {
+        session_id: String,
+        direction: Direction,
+        raw: String,
+        at_ms: i64,
+    },
+    Note(NewEvent),
+    Flush(Sender<()>),
+    Forget {
+        session_id: String,
+        token: u64,
+    },
+}
+
+struct Source {
+    token: u64,
+    agent: String,
+    provider_session_id: Option<String>,
+}
+
+/// The writer's state: what each running agent is, and the events waiting for the database.
+/// Kept apart from the thread so a test can drive it message by message.
+struct Writer {
+    sources: HashMap<String, Source>,
+    pending: Vec<NewEvent>,
+    acks: Vec<Sender<()>>,
+}
+
+impl Writer {
+    fn new() -> Self {
+        Self {
+            sources: HashMap::new(),
+            pending: Vec::new(),
+            acks: Vec::new(),
+        }
+    }
+
+    fn handle(&mut self, msg: Msg) {
+        match msg {
+            Msg::Register {
+                session_id,
+                token,
+                agent,
+                provider_session_id,
+            } => {
+                self.sources.insert(
+                    session_id,
+                    Source {
+                        token,
+                        agent,
+                        provider_session_id,
+                    },
+                );
+            }
+            Msg::Line {
+                session_id,
+                direction,
+                raw,
+                at_ms,
+            } => {
+                let Some(source) = self.sources.get_mut(&session_id) else {
+                    return;
+                };
+                let Some(mut draft) = classify(&source.agent, direction, &raw, at_ms) else {
+                    return;
+                };
+                // An agent session id the line names is the one from here on; a line that
+                // names none (what Watchman sent, a line without one) belongs to the last.
+                match draft.provider_session_id.clone() {
+                    Some(id) => source.provider_session_id = Some(id),
+                    None => draft.provider_session_id = source.provider_session_id.clone(),
+                }
+                self.pending.push(NewEvent {
+                    session_id,
+                    agent: source.agent.clone(),
+                    draft,
+                });
+            }
+            Msg::Note(event) => self.pending.push(event),
+            Msg::Flush(ack) => self.acks.push(ack),
+            Msg::Forget { session_id, token } => {
+                if self.sources.get(&session_id).is_some_and(|source| source.token == token) {
+                    self.sources.remove(&session_id);
+                }
+            }
+        }
+    }
+
+    fn flush_requested(&self) -> bool {
+        !self.acks.is_empty()
+    }
+
+    /// Writes what is waiting. On a failure the events stay for the next attempt.
+    fn flush(&mut self, conn: &Connection) -> Result<usize, String> {
+        let written = append(conn, &self.pending).map_err(|error| error.to_string());
+        if written.is_ok() {
+            self.pending.clear();
+        } else if self.pending.len() > MAX_PENDING {
+            let excess = self.pending.len() - MAX_PENDING;
+            self.pending.drain(..excess);
+        }
+        for ack in self.acks.drain(..) {
+            let _ = ack.send(());
+        }
+        written
+    }
+}
+
+struct EventLog {
+    tx: Mutex<Sender<Msg>>,
+    active: Mutex<HashMap<String, u64>>,
+    next_token: Mutex<u64>,
+}
+
+static LOG: OnceLock<EventLog> = OnceLock::new();
+
+impl EventLog {
+    fn send(&self, msg: Msg) {
+        if let Ok(tx) = self.tx.lock() {
+            let _ = tx.send(msg);
+        }
+    }
+
+    fn is_active(&self, session_id: &str) -> bool {
+        self.active
+            .lock()
+            .map(|active| active.contains_key(session_id))
+            .unwrap_or(false)
+    }
+}
+
+/// Starts the writer thread. Called by `lib.rs` setup after `session_store::init`, which
+/// manages the store the thread writes to.
+pub fn init(app: &AppHandle) {
+    let (tx, rx) = mpsc::channel::<Msg>();
+    let app = app.clone();
+    let started = thread::Builder::new()
+        .name("session-events".into())
+        .spawn(move || run_writer(rx, app));
+    match started {
+        Ok(_) => {
+            let _ = LOG.set(EventLog {
+                tx: Mutex::new(tx),
+                active: Mutex::new(HashMap::new()),
+                next_token: Mutex::new(0),
+            });
+        }
+        Err(error) => eprintln!("The session event log could not start: {error}"),
+    }
+}
+
+fn run_writer(rx: mpsc::Receiver<Msg>, app: AppHandle) {
+    let mut writer = Writer::new();
+    loop {
+        let Ok(first) = rx.recv() else {
+            break;
+        };
+        writer.handle(first);
+        let deadline = Instant::now() + BATCH_WINDOW;
+        let mut closed = false;
+        while writer.pending.len() < MAX_BATCH && !writer.flush_requested() {
+            let now = Instant::now();
+            if now >= deadline {
+                break;
+            }
+            match rx.recv_timeout(deadline - now) {
+                Ok(msg) => writer.handle(msg),
+                Err(RecvTimeoutError::Timeout) => break,
+                Err(RecvTimeoutError::Disconnected) => {
+                    closed = true;
+                    break;
+                }
+            }
+        }
+        write_pending(&app, &mut writer);
+        if closed {
+            break;
+        }
+    }
+}
+
+fn write_pending(app: &AppHandle, writer: &mut Writer) {
+    let Some(store) = app.try_state::<SessionStore>() else {
+        eprintln!("The session event log has no store to write to");
+        for ack in writer.acks.drain(..) {
+            let _ = ack.send(());
+        }
+        return;
+    };
+    let result = match store.lock_conn() {
+        Ok(conn) => writer.flush(&conn),
+        Err(error) => Err(error),
+    };
+    // Only the reason is logged: a line is an agent's output and may hold anything.
+    if let Err(error) = result {
+        eprintln!(
+            "The session event log could not write {} events yet: {error}",
+            writer.pending.len()
+        );
+    }
+}
+
+/// Starts logging a session's agent output. Returns the token the end of that output hands to
+/// `finish`, or None when the request is for an agent this log cannot classify, an id that is
+/// not a Watchman session's, or the log is not running. Called by `harness.rs` `harness_spawn`.
+pub(crate) fn register(session_id: &str, request: &EventLogRequest) -> Option<u64> {
+    let log = LOG.get()?;
+    if !supports(&request.agent) || validate_id(session_id, "session").is_err() {
+        return None;
+    }
+    let token = {
+        let mut next = log.next_token.lock().ok()?;
+        *next += 1;
+        *next
+    };
+    log.active.lock().ok()?.insert(session_id.to_string(), token);
+    log.send(Msg::Register {
+        session_id: session_id.to_string(),
+        token,
+        agent: request.agent.clone(),
+        provider_session_id: request
+            .provider_session_id
+            .clone()
+            .filter(|id| !id.trim().is_empty()),
+    });
+    Some(token)
+}
+
+/// A line the agent wrote. Called by the stdout thread in `harness.rs` for a session
+/// `register` accepted.
+pub(crate) fn record_line(session_id: &str, raw: &str) {
+    send_line(session_id, Direction::In, raw);
+}
+
+/// A line Watchman wrote to the agent. Called by `harness_write`; a session that is not logged
+/// is ignored.
+pub(crate) fn record_sent(session_id: &str, raw: &str) {
+    if LOG.get().is_some_and(|log| log.is_active(session_id)) {
+        send_line(session_id, Direction::Out, raw);
+    }
+}
+
+fn send_line(session_id: &str, direction: Direction, raw: &str) {
+    if let Some(log) = LOG.get() {
+        log.send(Msg::Line {
+            session_id: session_id.to_string(),
+            direction,
+            raw: raw.to_string(),
+            at_ms: now_millis(),
+        });
+    }
+}
+
+/// The agent's output has ended: what has gathered is written before this returns (up to
+/// `FLUSH_WAIT`), then the session stops being logged unless a newer start has taken it over.
+pub(crate) fn finish(session_id: &str, token: u64) {
+    let Some(log) = LOG.get() else {
+        return;
+    };
+    let (ack, acked) = mpsc::channel();
+    log.send(Msg::Flush(ack));
+    let _ = acked.recv_timeout(FLUSH_WAIT);
+    if let Ok(mut active) = log.active.lock() {
+        if active.get(session_id) == Some(&token) {
+            active.remove(session_id);
+        }
+    }
+    log.send(Msg::Forget {
+        session_id: session_id.to_string(),
+        token,
+    });
+}
+
+/// A record Watchman makes itself rather than reads from a stream (a hand-off between agents).
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EventNote {
+    pub session_id: String,
+    pub agent: String,
+    #[serde(default)]
+    pub provider_session_id: Option<String>,
+    pub kind: String,
+    pub payload: Value,
+}
+
+#[tauri::command(async)]
+pub fn session_events_note(note: EventNote) -> Result<(), String> {
+    validate_id(&note.session_id, "session")?;
+    let kind = match note.kind.as_str() {
+        "handoff" => kind::HANDOFF,
+        "system" => kind::SYSTEM,
+        "error" => kind::ERROR,
+        _ => return Err("Unknown event kind".into()),
+    };
+    let payload = serde_json::to_string(&note.payload).map_err(|e| e.to_string())?;
+    if payload.len() > NOTE_MAX_BYTES {
+        return Err("The note is too large".into());
+    }
+    let mut draft = EventDraft::new(kind, Direction::App, now_millis(), &payload);
+    draft.provider_session_id = note.provider_session_id.filter(|id| !id.trim().is_empty());
+    let log = LOG.get().ok_or("The session event log is not running")?;
+    log.send(Msg::Note(NewEvent {
+        session_id: note.session_id,
+        agent: note.agent,
+        draft,
+    }));
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn session_events_read(
+    store: State<'_, SessionStore>,
+    session_id: String,
+    after_seq: i64,
+    limit: i64,
+) -> Result<EventPage, String> {
+    validate_id(&session_id, "session")?;
+    let conn = store.lock_conn()?;
+    read_after(&conn, &session_id, after_seq, limit).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+pub fn session_events_delete(store: State<'_, SessionStore>, session_id: String) -> Result<usize, String> {
+    validate_id(&session_id, "session")?;
+    let conn = store.lock_conn()?;
+    delete_for_session(&conn, &session_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+pub fn session_events_captured_get(
+    store: State<'_, SessionStore>,
+    session_id: String,
+) -> Result<Vec<CaptureMark>, String> {
+    validate_id(&session_id, "session")?;
+    let conn = store.lock_conn()?;
+    captured_marks(&conn, &session_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+pub fn session_events_captured_set(
+    store: State<'_, SessionStore>,
+    session_id: String,
+    provider_session_id: String,
+    seq: i64,
+) -> Result<(), String> {
+    validate_id(&session_id, "session")?;
+    let conn = store.lock_conn()?;
+    set_captured_seq(&conn, &session_id, &provider_session_id, seq).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+#[path = "session_events_tests.rs"]
+mod tests;

@@ -259,6 +259,10 @@ struct Spawn {
     /// Subagents off for agy, as the window's `harness_spawn` takes it.
     #[serde(default)]
     subagents_off: Option<bool>,
+    /// Log what the agent says in this chat, as the window's `harness_spawn` takes it: a
+    /// chat run from a phone is logged on the desktop, where its row is saved.
+    #[serde(default)]
+    event_log: Option<crate::session_events::EventLogRequest>,
 }
 
 /// Answers the process id, as the window's `harness_spawn` does.
@@ -278,6 +282,7 @@ fn agents_spawn(host: &dyn Host, params: Spawn) -> Result<u32, RpcError> {
         binary_provider: Some(params.agent),
         binary_path: configured,
         subagents_off: params.subagents_off,
+        event_log: params.event_log,
     };
     let pid = harness::harness_spawn(app.clone(), app.state(), harness::Arguments(request)).map_err(failed)?;
     let mut servers = lock_servers();

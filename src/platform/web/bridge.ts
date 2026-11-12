@@ -212,6 +212,9 @@ export const ROUTES: Record<string, Route> = {
       account: args.account ?? null,
       // Subagents off for agy (`subagentPrefs.ts`); sent only when set.
       ...(args.subagentsOff === true ? { subagentsOff: true } : {}),
+      // A chat's stream is logged on the desktop, where its row is saved
+      // (`session_events.rs`); sent only when the tab asks for it.
+      ...(args.eventLog ? { eventLog: args.eventLog } : {}),
     }),
   },
   harness_write: { method: "agents.write", params: pick("sessionId", "line") },

@@ -278,6 +278,18 @@ export function spawnWasCancelled(error: unknown): boolean {
   return text.includes("Harness start was cancelled");
 }
 
+/**
+ * Asks the desktop to log everything this agent says in a chat, and what Watchman sends it,
+ * to the session event log (`src-tauri/src/session_events.rs`), read where its output is read
+ * so no line depends on this window. Only a chat's agent asks; a helper spawn (title, model
+ * probe) does not. `agent` names the classifier the log has for it; one it lacks is not logged.
+ */
+export type SpawnEventLog = {
+  agent: string;
+  /** The agent's own session id at the start, when known; lines that carry one replace it. */
+  providerSessionId?: string;
+};
+
 export async function spawnChild(
   sessionId: string,
   command: string,
@@ -286,7 +298,7 @@ export async function spawnChild(
   account?: { provider: "claude" | "codex"; id: string },
   binaryProvider?: SpawnBinaryProvider,
   /** Subagents off for an agent with no switch of its own (agy; `subagentPrefs.ts`). */
-  options?: { subagentsOff?: boolean },
+  options?: { subagentsOff?: boolean; eventLog?: SpawnEventLog },
 ): Promise<void> {
   livePid.delete(sessionId);
   pendingExit.delete(sessionId);
@@ -301,6 +313,7 @@ export async function spawnChild(
     binaryProvider,
     binaryPath,
     ...(options?.subagentsOff ? { subagentsOff: true } : {}),
+    ...(options?.eventLog ? { eventLog: options.eventLog } : {}),
   });
   if (typeof pid !== "number" || pid <= 0) return;
   livePid.set(sessionId, pid);
