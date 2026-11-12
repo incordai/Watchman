@@ -347,6 +347,7 @@ export const PHONE_HIDDEN_SETTINGS: Readonly<Record<string, string>> = {
   // Chat
   "format-on-save": "Files are not written from the phone (no file-write route).",
   "open-links": "The phone has no Watchman Browser; its links open in the phone's own browser.",
+  "browser-auto-snapshot": "The phone has no Watchman Browser tab to take a snapshot of.",
 };
 
 export function isSettingsSectionShown(
@@ -405,6 +406,12 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     section: "chat",
     label: "Let the memory engine run the Orchestrator",
     keywords: "orchestrator orchestration lead agents workers incord memory engine plan",
+  },
+  {
+    id: "browser-auto-snapshot",
+    section: "chat",
+    label: "Auto snapshot after UI changes",
+    keywords: "browser watchman browser screenshot picture preview dev server localhost ui change agent console errors file kinds",
   },
   {
     id: "auto-worktree",

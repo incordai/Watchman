@@ -29,6 +29,7 @@ import { SecondaryButton } from "../../../shared/ui/SecondaryButton";
 import { SocialLinks } from "../../../shared/ui/SocialLinks";
 import { InboxPage } from "./InboxSettings";
 import { ProvidersPage } from "./ProvidersPage";
+import { BrowserSnapshotSettings } from "./BrowserSnapshotSettings";
 import {
   AccentColorPicker,
   AutosaveToggle,
@@ -499,6 +500,9 @@ export function SettingsView({
               ) : null}
               {section === "chat" ? <ChatPage /> : null}
               {section === "chat" ? <OrchestratorSetting /> : null}
+              {section === "chat" ? (
+                <BrowserSnapshotSettings cwd={cwd} recents={recents} />
+              ) : null}
               {section === "research" ? <ResearchSettingsPage /> : null}
               {section === "voice" ? <VoicePage /> : null}
               {section === "local-models" ? <LocalModelsSettings /> : null}
