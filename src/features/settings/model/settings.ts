@@ -404,6 +404,12 @@ export type SettingsEntry = {
 
 export const SETTINGS_INDEX: SettingsEntry[] = [
   {
+    id: "session-capture",
+    section: "chat",
+    label: "Session log",
+    keywords: "session log capture memory engine send keep delete transcript chat history",
+  },
+  {
     id: "session-capture-send",
     section: "chat",
     label: "Send the full session log to memory",

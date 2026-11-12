@@ -2610,6 +2610,7 @@ function SessionCaptureSetting() {
     : [...KEEP_DAY_CHOICES, settings.keepDays].sort((a, b) => a - b);
   return (
     <Group
+      id="session-capture"
       title="Session log"
       description="Watchman keeps everything an agent says and is told in a chat, and sends it to memory."
     >
