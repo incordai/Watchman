@@ -21,10 +21,17 @@ export const DEFAULT_SESSION_CAPTURE: SessionCaptureSettings = { send: true, kee
 /** The keep periods offered, in days. */
 export const KEEP_DAY_CHOICES: readonly number[] = [1, 3, 7, 14, 30, 90];
 
+/** An answer that is not the two settings (no desktop, or a stub) is not trusted. */
+function valid(value: unknown): value is SessionCaptureSettings {
+  const settings = value as Partial<SessionCaptureSettings> | null | undefined;
+  return typeof settings?.send === "boolean" && typeof settings.keepDays === "number";
+}
+
 /** The saved settings; the defaults on a device without the desktop's database. Never throws. */
 export async function loadSessionCaptureSettings(): Promise<SessionCaptureSettings> {
   try {
-    return await invoke<SessionCaptureSettings>("session_capture_settings_get");
+    const loaded = await invoke<unknown>("session_capture_settings_get");
+    return valid(loaded) ? loaded : DEFAULT_SESSION_CAPTURE;
   } catch {
     return DEFAULT_SESSION_CAPTURE;
   }
@@ -33,7 +40,8 @@ export async function loadSessionCaptureSettings(): Promise<SessionCaptureSettin
 /** Saves the settings and returns what the desktop kept (the keep period is bounded there). */
 export async function saveSessionCaptureSettings(settings: SessionCaptureSettings): Promise<SessionCaptureSettings> {
   try {
-    return await invoke<SessionCaptureSettings>("session_capture_settings_set", { settings });
+    const saved = await invoke<unknown>("session_capture_settings_set", { settings });
+    return valid(saved) ? saved : settings;
   } catch {
     return settings;
   }
