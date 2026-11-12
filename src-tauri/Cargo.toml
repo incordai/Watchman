@@ -5,7 +5,7 @@ edition.workspace = true
 description = "Watchman by Incord AI — one UI for every agent harness"
 authors = ["Incord AI"]
 repository = "https://github.com/incordai/Watchman"
-license.workspace = true
+license-file.workspace = true
 # `src/bin/watchman-cli.rs` is a second binary; `cargo run` and `tauri dev`
 # still start the app.
 default-run = "watchman"

@@ -6,7 +6,8 @@ exclude = ["vendor/portable-pty"]
 [workspace.package]
 version = "1.0.5"
 edition = "2021"
-license = "MIT"
+# Apache 2.0 with the Commons Clause, which has no SPDX id, so the file is named (LICENSE).
+license-file = "LICENSE"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
