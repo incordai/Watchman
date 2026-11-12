@@ -65,6 +65,10 @@ pub struct Target {
     /// In the page's own coordinates (CSS px), for a picture of a region.
     #[serde(default)]
     pub rect: Option<Rect>,
+    /// A picture of it without scrolling the page to it: the element the owner just
+    /// picked is on screen already, and their page must stay where it is.
+    #[serde(default)]
+    pub keep_scroll: bool,
 }
 
 fn present(value: &Option<String>) -> bool {

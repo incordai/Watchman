@@ -252,8 +252,9 @@ pub fn region_script(target: &Target) -> String {
         format!(r#"{{"x":{},"y":{},"width":{},"height":{}}}"#, rect.x, rect.y, rect.width, rect.height)
     });
     format!(
-        "(function(){{try{{var d=window.__watchmanDesign;return d?d.region({},{rect}):null}}catch(e){{return null}}}})()",
-        target.locator_arguments()
+        "(function(){{try{{var d=window.__watchmanDesign;return d?d.region({},{rect},{}):null}}catch(e){{return null}}}})()",
+        target.locator_arguments(),
+        target.keep_scroll
     )
 }
 
@@ -804,6 +805,43 @@ pub(crate) fn take(app: &AppHandle, id: &str, views: &[DeviceView], want: Ask<'_
         forget(app, id);
     }
     shots
+}
+
+/// How long the picture that goes with the owner's pick may take: the page is
+/// on screen, since they just clicked in it.
+const PICK_BUDGET: Duration = Duration::from_secs(8);
+/// How many of the owner's pick pictures are kept, each under its own name: one
+/// not yet sent must not be drawn over by the next pick.
+const PICK_SLOTS: u32 = 6;
+static PICKS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// The file name of the `count`th pick's picture.
+fn pick_file_name(count: u32) -> String {
+    format!("pick-{}.png", count % PICK_SLOTS)
+}
+
+/// A picture of just the element the owner picked in tab `id`, for the chat that
+/// gets the pick: drawn where the page is (it is not scrolled), in the view the
+/// tab is in, saved apart from the agent's own pictures. `None` when it could not
+/// be drawn (Linux, a page that would not answer, an element that has since gone):
+/// the pick still goes to the chat as text, as before.
+pub(crate) fn pick_picture(app: &AppHandle, id: &str, selector: &str) -> Option<String> {
+    if selector.trim().is_empty() {
+        return None;
+    }
+    let target = Target { selector: Some(selector.to_string()), keep_scroll: true, ..Target::default() };
+    let want = Ask { full: false, target: Some(&target), moment: Moment::Now, deadline: Instant::now() + PICK_BUDGET };
+    let shot = match take(app, id, &[], want) {
+        Ok(shots) => shots.into_iter().next()?,
+        Err(why) => {
+            crate::app_log::line("browser.pick_picture_failed", &why);
+            return None;
+        }
+    };
+    let count = PICKS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let kept = Path::new(&shot.path).with_file_name(pick_file_name(count));
+    std::fs::copy(&shot.path, &kept).ok()?;
+    Some(kept.to_string_lossy().into_owned())
 }
 
 /// Removes a closed tab's pictures. Called by `tabs::browser_tab_close`.
@@ -1390,11 +1428,14 @@ mod tests {
     #[test]
     fn the_page_is_asked_where_the_target_is_with_its_values_as_literals() {
         let script = region_script(&by_selector("#a\"),alert(1),(\""));
-        assert!(script.contains(r##"d.region(null,"#a\"),alert(1),(\"",null,null)"##), "{script}");
+        assert!(script.contains(r##"d.region(null,"#a\"),alert(1),(\"",null,null,false)"##), "{script}");
         let by_text = Target { text: Some("Save".into()), ..Target::default() };
-        assert!(region_script(&by_text).contains(r#"d.region(null,null,{"text":"Save"},null)"#));
+        assert!(region_script(&by_text).contains(r#"d.region(null,null,{"text":"Save"},null,false)"#));
         let rect = Target { rect: Some(super::super::Rect { x: 1.0, y: 2.0, width: 30.0, height: 40.0 }), ..Target::default() };
-        assert!(region_script(&rect).contains(r#"null,null,null,{"x":1,"y":2,"width":30,"height":40})"#));
+        assert!(region_script(&rect).contains(r#"null,null,null,{"x":1,"y":2,"width":30,"height":40},false)"#));
+        // The owner's own pick: drawn where it is, the page not moved.
+        let kept = Target { keep_scroll: true, ..by_selector("#card") };
+        assert!(region_script(&kept).contains(r##"d.region(null,"#card",null,null,true)"##));
     }
 
     fn said(value: Value) -> String {
@@ -1565,6 +1606,20 @@ mod tests {
         let (shot, _) = cropped_on_mac(low, 1);
         assert_eq!(shot.note.as_deref(), Some(CUT_OFF));
         assert_eq!((shot.width, shot.height), (216, 58), "only what is inside the viewport");
+    }
+
+    /// FAILS if a second pick's picture takes the name of the first before it is sent,
+    /// or the names are not bounded.
+    #[test]
+    fn each_pick_picture_has_a_name_of_its_own_among_a_few() {
+        let names: Vec<String> = (0..PICK_SLOTS).map(pick_file_name).collect();
+        let mut unique = names.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(unique.len(), PICK_SLOTS as usize);
+        assert_eq!(pick_file_name(PICK_SLOTS), names[0], "the oldest is the first to be reused");
+        assert!(names.iter().all(|name| name.starts_with("pick-") && name.ends_with(".png") && !name.contains('/')));
+        assert_ne!(pick_file_name(0), file_name("current", Capture::Part(&Target::default())));
     }
 
     #[test]

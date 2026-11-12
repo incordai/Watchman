@@ -21,6 +21,7 @@ type Design = {
     selector: string | null,
     by: { text?: string; role?: string; name?: string } | null,
     rect: { x: number; y: number; width: number; height: number } | null,
+    keep?: boolean,
   ): string;
   consoleLog(): string;
   changes(): string;
@@ -161,6 +162,18 @@ describe("the region of a picture of one element", () => {
     expect(got.view).toEqual({ x: 40, y: 300, width: 200, height: 120 });
     expect(got.page).toEqual({ x: 40, y: 400, width: 200, height: 120 });
     expect(got.viewport).toEqual({ width: 390, height: 844 });
+  });
+
+  it("scrolls the element into view, unless the owner's page must stay where it is", () => {
+    const { doc, design } = page('<div id="card">Card</div>');
+    let scrolls = 0;
+    (doc.getElementById("card") as unknown as { scrollIntoView: () => void }).scrollIntoView = () => {
+      scrolls += 1;
+    };
+    design.region(null, "#card", null, null);
+    expect(scrolls).toBe(1);
+    design.region(null, "#card", null, null, true);
+    expect(scrolls).toBe(1);
   });
 
   it("says when nothing is there, and lists candidates for an ambiguous text", () => {

@@ -387,7 +387,9 @@
   // picture of just that part: in the page's own coordinates (what a DevTools
   // clip takes) and in the viewport's (what a crop of the viewport picture
   // takes), with the sizes both are cut to.
-  function regionOf(ref, selector, by, rect) {
+  // `keep`: leave the page where it is (the picture of what the owner just picked,
+  // which is under their pointer, must not scroll their page).
+  function regionOf(ref, selector, by, rect, keep) {
     var view;
     if (rect && typeof rect === "object") {
       var x = Number(rect.x);
@@ -395,13 +397,15 @@
       var w = Number(rect.width);
       var h = Number(rect.height);
       if (![x, y, w, h].every(isFiniteNumber) || w <= 0 || h <= 0) return { error: "That rectangle has no size." };
-      window.scrollTo({ left: Math.max(0, x - 16), top: Math.max(0, y - 16), behavior: "instant" });
+      if (!keep) window.scrollTo({ left: Math.max(0, x - 16), top: Math.max(0, y - 16), behavior: "instant" });
       view = { x: x - window.scrollX, y: y - window.scrollY, width: w, height: h };
     } else {
       var found = locate(ref, selector, by);
       if (!found.el) return found;
       if (!found.el.isConnected) return { error: "No such element; read the page again." };
-      if (found.el.scrollIntoView) found.el.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+      if (!keep && found.el.scrollIntoView) {
+        found.el.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+      }
       var r = found.el.getBoundingClientRect();
       view = { x: r.left, y: r.top, width: r.width, height: r.height };
     }
@@ -685,8 +689,8 @@
       },
       // Where a picture of one element (or a rectangle of the page) is cut, once
       // it is scrolled into view (snapshot.rs `Region`).
-      region: function (ref, selector, by, rect) {
-        return stringify(regionOf(ref, selector, by, rect));
+      region: function (ref, selector, by, rect, keep) {
+        return stringify(regionOf(ref, selector, by, rect, keep === true));
       },
       // Console errors and warnings since this document loaded.
       consoleLog: function () {

@@ -5,23 +5,54 @@ export type AddToChatMode = "quote" | "plain";
 export type AddToChatRequest = {
   text: string;
   mode: AddToChatMode;
+  /** Files to attach to the message beside the text (a picked element's picture). */
+  imagePaths?: string[];
 };
 
 export type QuoteRequest = {
   id: number;
   text: string;
   mode?: AddToChatMode;
+  imagePaths?: string[];
 };
 
-export function requestAddToChat(text: string, mode: AddToChatMode = "quote") {
+export function requestAddToChat(
+  text: string,
+  mode: AddToChatMode = "quote",
+  imagePaths: readonly string[] = [],
+) {
   if (typeof window === "undefined") return;
   const value = text.replace(/\r\n?/g, "\n").trim();
   if (!value) return;
   window.dispatchEvent(
     new CustomEvent<AddToChatRequest>(ADD_TO_CHAT_EVENT, {
-      detail: { text: value, mode },
+      detail: { text: value, mode, ...(imagePaths.length ? { imagePaths: [...imagePaths] } : {}) },
     }),
   );
+}
+
+/**
+ * The files to attach for a request the composer is taking now: its own, once.
+ * A request already consumed (the composer re-runs its effect when its inputs
+ * change) attaches nothing again.
+ */
+export function imagePathsToAttach(
+  consumedId: number | null,
+  request: QuoteRequest | undefined,
+): string[] {
+  if (!request || request.id === consumedId) return [];
+  return [...new Set((request.imagePaths ?? []).filter((path) => path.trim()))];
+}
+
+/**
+ * The text a request seeds a new session with when no open chat takes it: the
+ * pick's picture cannot be attached to a session that does not exist yet, so its
+ * path is named for the agent to open.
+ */
+export function textWithImagePaths(text: string, imagePaths: readonly string[] | undefined): string {
+  const paths = (imagePaths ?? []).filter((path) => path.trim());
+  if (paths.length === 0) return text;
+  return `${text}\n\nPicture of it, to open: ${paths.join(", ")}`;
 }
 
 /** Initial composer text for an add-to-chat request that opens a new session. */

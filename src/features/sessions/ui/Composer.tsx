@@ -146,7 +146,7 @@ import { ModelControlPills, ModelPicker } from "./ModelPicker";
 import { QuestionForm } from "./QuestionForm";
 import { SkillPicker } from "../../skills/ui/SkillPicker";
 import { pathKey, projectKey } from "../../../shared/lib/paths";
-import { consumeQuoteRequest, type QuoteRequest } from "../model/quoteDraft";
+import { consumeQuoteRequest, imagePathsToAttach, type QuoteRequest } from "../model/quoteDraft";
 import { useTabGroupLogos } from "../../projects/hooks/useTabGroupLogos";
 import { useProjectBranchesState } from "../../source-control/hooks/useProjectBranches";
 import {
@@ -1129,12 +1129,15 @@ export function Composer({
     const el = ref.current;
     if (!el || !quoteRequest) return;
 
+    // A pick's picture goes in beside its text, once (the owner, 2026-11-12).
+    const images = imagePathsToAttach(consumedQuoteId.current, quoteRequest);
     const result = consumeQuoteRequest(
       el.value,
       consumedQuoteId.current,
       quoteRequest,
     );
     consumedQuoteId.current = result.consumedId;
+    if (images.length > 0) void attachmentsFromPaths(images).then(addAttachments);
     if (result.changed) {
       el.value = result.draft;
       resizeComposer(el);
@@ -1148,7 +1151,7 @@ export function Composer({
       el.focus();
     }
     onQuoteRequestConsumed?.(quoteRequest.id);
-  }, [onQuoteRequestConsumed, quoteRequest, syncHasValue]);
+  }, [addAttachments, onQuoteRequestConsumed, quoteRequest, syncHasValue]);
 
   // `/btw ` opens the side conversation as soon as it is typed, carrying any
   // text after it over as the unsent side question.

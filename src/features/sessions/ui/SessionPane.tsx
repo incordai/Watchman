@@ -451,9 +451,9 @@ export const SessionPane = memo(function SessionPane({
     return () => cancelAnimationFrame(frame);
   }, [visible, navigatorReady, jumpRequest, navigateBlock, session.id]);
   const addSelectionToChat = useCallback(
-    (text: string, mode?: QuoteRequest["mode"]) => {
+    (text: string, mode?: QuoteRequest["mode"], imagePaths?: string[]) => {
       quoteRequestId.current += 1;
-      setQuoteRequest({ id: quoteRequestId.current, text, mode });
+      setQuoteRequest({ id: quoteRequestId.current, text, mode, imagePaths });
     },
     [],
   );
@@ -497,7 +497,7 @@ export const SessionPane = memo(function SessionPane({
     const onAdd = (event: Event) => {
       const detail = (event as CustomEvent<AddToChatRequest>).detail;
       if (!detail?.text) return;
-      addSelectionToChat(detail.text, detail.mode);
+      addSelectionToChat(detail.text, detail.mode, detail.imagePaths);
     };
     window.addEventListener(ADD_TO_CHAT_EVENT, onAdd);
     return () => window.removeEventListener(ADD_TO_CHAT_EVENT, onAdd);
