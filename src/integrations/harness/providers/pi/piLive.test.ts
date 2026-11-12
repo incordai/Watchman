@@ -118,6 +118,8 @@ describe("Pi live session", () => {
     expect(mocks.request).toHaveBeenCalledWith(
       { type: "compact" },
       30 * 60_000,
+      // Watchman's own command, marked for the session event log.
+      [{ origin: "automated:compaction" }],
     );
     expect(events).toContainEqual({
       type: "context",

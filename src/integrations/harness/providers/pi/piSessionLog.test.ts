@@ -84,7 +84,9 @@ describe.each(flavors)("$id in a chat", (flavor) => {
     const turn = flavor.send(input);
     void turn.catch(() => undefined);
     await vi.waitFor(() => expect(written().some((w) => w.command.type === "prompt")).toBe(true));
-    return turn;
+    // Wrapped: an async function that returned the turn's own promise would wait for the turn to
+    // end, which needs a line the test has not yet sent.
+    return { turn };
   }
 
   /**

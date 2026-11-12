@@ -455,6 +455,8 @@ describe("OMP command lifecycle over the real RPC multiplexer", () => {
       "/repo",
       undefined,
       "omp",
+      // The chat's stream goes to the session event log under the agent's own name.
+      { eventLog: { agent: "omp" } },
     );
   });
 
