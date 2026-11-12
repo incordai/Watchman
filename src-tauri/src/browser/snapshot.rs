@@ -1577,7 +1577,11 @@ mod tests {
             state.density = density;
         }
         let target = by_selector("#card");
-        let saved = folder("cropped");
+        // A folder of its own for every call: the tests that use this run side by side, and one
+        // clearing a shared folder while another saves into it lost that picture.
+        static CALL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let call = CALL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let saved = folder(&format!("cropped-{call}"));
         let find = || Some(page.clone());
         let request = Request { views: &[], full: false, target: Some(&target), moment: Moment::Now, deadline: soon(Duration::from_secs(5)) };
         let shots = snapshot_tab_as_shown(&TabTurns::new(), "tab", find, || Some(DeviceView::Desktop), &saved, request).unwrap();
