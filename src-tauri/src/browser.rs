@@ -104,6 +104,9 @@ macro_rules! hardened {
 // Their commands are registered by path in `lib.rs` (`browser::tabs::…`):
 // a re-export would leave tauri's generated command items behind.
 pub mod agent;
+pub mod auto;
+pub mod look;
+pub mod page_tools;
 pub mod snapshot;
 pub mod tabs;
 mod turns;
@@ -373,6 +376,14 @@ fn ensure_poller(app: AppHandle) {
                     deliver(&handle, &page, json);
                 }
             });
+            if tabs::is_tab_label(&label) {
+                let page = label.clone();
+                let _ = webview.eval_with_callback(CHANGES_SCRIPT, move |json| {
+                    if let Ok(stamp) = serde_json::from_str::<String>(&json) {
+                        tabs::note_changes(&page, &stamp);
+                    }
+                });
+            }
             let handle = app.clone();
             let _ = webview.eval_with_callback(PICKER_SCRIPT, move |json| {
                 note_picker(&handle, &label, &json);
@@ -390,6 +401,11 @@ pub struct PickerState {
     pub picking: bool,
 }
 
+/// Asks the page how many times it has changed after going quiet (`design.js`
+/// `changes`): a hot update moves it with no load, which the automatic snapshot
+/// after an agent's UI edit counts as the page having changed.
+const CHANGES_SCRIPT: &str =
+    "(function(){try{var d=window.__watchmanDesign;return d&&d.changes?d.changes():null}catch(e){return null}})()";
 /// Asks the page for its picker's state; always a string or null, as TAKE_SCRIPT.
 const PICKER_SCRIPT: &str =
     "(function(){try{var d=window.__watchmanDesign;return d&&d.picker?d.picker():null}catch(e){return null}})()";
