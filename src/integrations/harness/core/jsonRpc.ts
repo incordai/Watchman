@@ -1,4 +1,5 @@
 import { writeChild } from "./child";
+import type { PromptPart } from "./types";
 
 type Pending = {
   resolve: (value: unknown) => void;
@@ -89,10 +90,16 @@ export class JsonRpcClient {
     return this.closed;
   }
 
+  /**
+   * `origin` says who wrote each part of a prompt this request carries (`PromptPart`), or who
+   * decided an answer, for the session event log (`src-tauri/src/session_events.rs`); the agent
+   * never sees it. A write sent without it is logged as Watchman's own (a prompt as automated).
+   */
   async request<T>(
     method: string,
     params?: unknown,
     timeoutMs = 0,
+    origin?: PromptPart[],
   ): Promise<T> {
     if (this.closed) throw new Error("Harness process is not running");
     const id = this.nextId++;
@@ -124,12 +131,15 @@ export class JsonRpcClient {
     // unhandled rejection. The promise returned to the caller still settles.
     response.catch(() => undefined);
     try {
-      await this.send({
-        ...(this.includeJsonrpc ? { jsonrpc: "2.0" } : {}),
-        id,
-        method,
-        ...(params !== undefined ? { params } : {}),
-      });
+      await this.send(
+        {
+          ...(this.includeJsonrpc ? { jsonrpc: "2.0" } : {}),
+          id,
+          method,
+          ...(params !== undefined ? { params } : {}),
+        },
+        origin,
+      );
     } catch (error) {
       const pending = this.pending.get(key);
       if (pending) {
@@ -142,21 +152,35 @@ export class JsonRpcClient {
     return response;
   }
 
-  async notify(method: string, params?: unknown): Promise<void> {
+  async notify(
+    method: string,
+    params?: unknown,
+    origin?: PromptPart[],
+  ): Promise<void> {
     if (this.closed) return;
-    await this.send({
-      ...(this.includeJsonrpc ? { jsonrpc: "2.0" } : {}),
-      method,
-      ...(params !== undefined ? { params } : {}),
-    });
+    await this.send(
+      {
+        ...(this.includeJsonrpc ? { jsonrpc: "2.0" } : {}),
+        method,
+        ...(params !== undefined ? { params } : {}),
+      },
+      origin,
+    );
   }
 
-  async respond(id: JsonRpcId, result: unknown): Promise<void> {
-    await this.send({
-      ...(this.includeJsonrpc ? { jsonrpc: "2.0" } : {}),
-      id,
-      result,
-    });
+  async respond(
+    id: JsonRpcId,
+    result: unknown,
+    origin?: PromptPart[],
+  ): Promise<void> {
+    await this.send(
+      {
+        ...(this.includeJsonrpc ? { jsonrpc: "2.0" } : {}),
+        id,
+        result,
+      },
+      origin,
+    );
   }
 
   async respondError(
@@ -170,7 +194,7 @@ export class JsonRpcClient {
     });
   }
 
-  private async send(payload: object): Promise<void> {
+  private async send(payload: object, origin?: PromptPart[]): Promise<void> {
     // Bound the write: a child that stops draining stdin must not let a
     // blocked harness_write outlive the request's own deadline (or wedge a
     // cancellation waiting on the session/cancel notify).
@@ -178,7 +202,9 @@ export class JsonRpcClient {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       await Promise.race([
-        writeChild(this.sessionId, line),
+        origin
+          ? writeChild(this.sessionId, line, origin)
+          : writeChild(this.sessionId, line),
         new Promise<never>((_, reject) => {
           timer = setTimeout(
             () => reject(new Error("harness write timed out")),

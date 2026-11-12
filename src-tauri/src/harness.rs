@@ -973,6 +973,17 @@ pub fn harness_kill_all(host: State<'_, HarnessHost>) -> Result<(), String> {
     Ok(())
 }
 
+/// Marks a request of a chat's OpenCode server for the session event log (`session_events.rs`):
+/// the Watchman session it is for and, for a prompt, who wrote each part of it. Without it the
+/// request is not logged (a model list, a read).
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HttpLog {
+    pub session_id: String,
+    #[serde(default)]
+    pub origin: Option<Vec<crate::session_events::PromptPart>>,
+}
+
 #[tauri::command]
 pub async fn harness_http(
     url: String,
@@ -980,7 +991,16 @@ pub async fn harness_http(
     headers: Option<HashMap<String, String>>,
     body: Option<String>,
     timeout_ms: Option<u64>,
+    log: Option<HttpLog>,
 ) -> Result<HarnessHttpResponse, String> {
+    // What Watchman asks a logged agent is recorded before it is sent, in the order it
+    // happened, as `harness_write` does; the line holds the method, path and body, never a
+    // header (`session_events_opencode.rs` `http_line`).
+    if let Some(log) = log {
+        assert_loopback(&url)?;
+        let line = crate::session_events_opencode::http_line(&method, &url, body.as_deref());
+        crate::session_events::record_sent(&log.session_id, &line, log.origin);
+    }
     tauri::async_runtime::spawn_blocking(move || {
         assert_loopback(&url)?;
         let timeout = Duration::from_millis(timeout_ms.unwrap_or(30_000).max(1));
@@ -1015,6 +1035,7 @@ pub fn harness_sse_open(
     session_id: String,
     url: String,
     headers: Option<HashMap<String, String>>,
+    event_log: Option<crate::session_events::EventLogRequest>,
 ) -> Result<(), String> {
     assert_loopback(&url)?;
     host.stop_sse(&session_id);
@@ -1025,6 +1046,12 @@ pub fn harness_sse_open(
             stop: Arc::clone(&stop),
         }),
     );
+
+    // A chat's OpenCode events are logged in full as they are read here, and not in the window,
+    // so the record does not depend on the window being open (`session_events_opencode.rs`).
+    let logged = event_log
+        .as_ref()
+        .and_then(|request| crate::session_events::register(&session_id, request));
 
     thread::spawn(move || {
         let agent = ureq::AgentBuilder::new()
@@ -1041,21 +1068,25 @@ pub fn harness_sse_open(
         let result = request.call();
         if stop.load(Ordering::SeqCst) {
             emit_sse_end(&app, &session_id, None);
-            return;
+        } else {
+            match result {
+                Ok(response) => {
+                    let reader = BufReader::new(response.into_reader());
+                    read_sse(reader, &app, &session_id, &stop, logged.is_some());
+                    emit_sse_end(&app, &session_id, None);
+                }
+                Err(error) => {
+                    emit_sse_end(
+                        &app,
+                        &session_id,
+                        Some(format!("OpenCode event stream failed: {error}")),
+                    );
+                }
+            }
         }
-        match result {
-            Ok(response) => {
-                let reader = BufReader::new(response.into_reader());
-                read_sse(reader, &app, &session_id, &stop);
-                emit_sse_end(&app, &session_id, None);
-            }
-            Err(error) => {
-                emit_sse_end(
-                    &app,
-                    &session_id,
-                    Some(format!("OpenCode event stream failed: {error}")),
-                );
-            }
+        // The stream has ended: what has gathered is written before this thread does.
+        if let Some(token) = logged {
+            crate::session_events::finish(&session_id, token);
         }
     });
 
@@ -1076,7 +1107,13 @@ fn read_http_response(response: ureq::Response) -> Result<HarnessHttpResponse, S
     Ok(HarnessHttpResponse { status, body })
 }
 
-fn read_sse<R: BufRead>(reader: R, app: &AppHandle, session_id: &str, stop: &AtomicBool) {
+fn read_sse<R: BufRead>(
+    reader: R,
+    app: &AppHandle,
+    session_id: &str,
+    stop: &AtomicBool,
+    logged: bool,
+) {
     let mut data = String::new();
     for line in reader.lines() {
         if stop.load(Ordering::SeqCst) {
@@ -1091,6 +1128,9 @@ fn read_sse<R: BufRead>(reader: R, app: &AppHandle, session_id: &str, stop: &Ato
                 continue;
             }
             let payload = std::mem::take(&mut data);
+            if logged {
+                crate::session_events::record_line(session_id, &payload);
+            }
             let _ = app.emit(
                 SSE_EVENT,
                 HarnessSse {

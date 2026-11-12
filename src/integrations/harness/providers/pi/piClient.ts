@@ -1,4 +1,5 @@
 import { writeChild } from "../../core/child";
+import type { PromptPart } from "../../core/types";
 import { parseJsonLine, parseRpcResponse, stringField } from "./piProtocol";
 
 type Pending = {
@@ -41,9 +42,15 @@ export class PiRpc {
     this.onFrame(rec);
   }
 
+  /**
+   * `origin` says who wrote each part of a prompt this command carries, for the session event
+   * log (`src-tauri/src/session_events.rs`); the agent never sees it. A command sent without it
+   * is logged as Watchman's own (a prompt as automated).
+   */
   async request(
     command: Record<string, unknown>,
     timeoutMs = 15_000,
+    origin?: PromptPart[],
   ): Promise<Record<string, unknown>> {
     if (this.closed) throw new Error(`${this.label} process is not running`);
     const id = stringField(command, "id") ?? `mc_${this.nextId++}`;
@@ -66,7 +73,12 @@ export class PiRpc {
         },
       });
     });
-    void writeChild(this.sessionId, JSON.stringify(payload)).catch((error) => {
+    const line = JSON.stringify(payload);
+    void (
+      origin
+        ? writeChild(this.sessionId, line, origin)
+        : writeChild(this.sessionId, line)
+    ).catch((error) => {
       const message =
         error instanceof Error ? error : new Error(String(error));
       const request = this.pending.get(id);

@@ -267,6 +267,14 @@ async function ensureLive(input: SendTurnInput): Promise<Live> {
     input.cwd,
     undefined,
     "fx",
+    // The chat's whole stream goes to the session event log where the desktop reads it
+    // (`session_events.rs`); the session id is known now only when this one is resumed.
+    {
+      eventLog: {
+        agent: "fx",
+        ...(canLoad && resume ? { providerSessionId: resume.acpSessionId } : {}),
+      },
+    },
   );
 
   try {
@@ -454,6 +462,8 @@ async function prompt(live: Live, input: SendTurnInput): Promise<void> {
         prompt: blocks,
       },
       PROMPT_TIMEOUT_MS,
+      // Who wrote the prompt goes to the session event log with the write.
+      input.promptParts,
     );
     if (live.cancelled) return;
     live.onEvent({ type: "message.completed" });

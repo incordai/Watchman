@@ -4,6 +4,7 @@ import {
   type JsonRpcId,
   type JsonRpcMessage,
 } from "./jsonRpc";
+import type { PromptPart } from "./types";
 
 export type { JsonRpcMessage };
 
@@ -60,16 +61,25 @@ export class AcpClient {
     this.rpc.rejectPending(error);
   }
 
-  request<T>(method: string, params?: unknown, timeoutMs = 0): Promise<T> {
-    return this.rpc.request<T>(method, params, timeoutMs);
+  /**
+   * `origin` says who wrote each part of a prompt, or who decided an answer, for the session
+   * event log (`JsonRpcClient.request`); left out, the write is logged as Watchman's own.
+   */
+  request<T>(
+    method: string,
+    params?: unknown,
+    timeoutMs = 0,
+    origin?: PromptPart[],
+  ): Promise<T> {
+    return this.rpc.request<T>(method, params, timeoutMs, origin);
   }
 
-  notify(method: string, params?: unknown): Promise<void> {
-    return this.rpc.notify(method, params);
+  notify(method: string, params?: unknown, origin?: PromptPart[]): Promise<void> {
+    return this.rpc.notify(method, params, origin);
   }
 
-  respond(id: number, result: unknown): Promise<void> {
-    return this.rpc.respond(id as JsonRpcId, result);
+  respond(id: number, result: unknown, origin?: PromptPart[]): Promise<void> {
+    return this.rpc.respond(id as JsonRpcId, result, origin);
   }
 
   respondError(

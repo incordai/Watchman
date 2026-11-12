@@ -30,10 +30,13 @@ import {
   permissionRequestFromAcp,
   pickAutoOption,
 } from "../grok/grokProtocol";
+import { noteDecidedBy, takeDecidedBy } from "../../core/decidedBy";
 import type {
+  ApprovalDecider,
   ApprovalDecision,
   HarnessEvent,
   HarnessSessionInput,
+  PromptPart,
   SendTurnInput,
   SteerTurnInput,
 } from "../../core/types";
@@ -126,6 +129,8 @@ export async function steerHermesTurn(input: SteerTurnInput): Promise<void> {
     "session/prompt",
     { sessionId: live.acpSessionId, prompt: blocks },
     CONTROL_TIMEOUT_MS,
+    // Who wrote the words goes to the session event log with the write (`session_events.rs`).
+    input.promptParts,
   );
 }
 
@@ -133,8 +138,13 @@ export function respondHermesApproval(
   sessionId: string,
   requestId: number,
   decision: ApprovalDecision,
+  decidedBy?: ApprovalDecider,
 ): void {
-  liveByThread.get(sessionId)?.approvals.get(requestId)?.(decision);
+  const live = liveByThread.get(sessionId);
+  const resolve = live?.approvals.get(requestId);
+  if (!live || !resolve) return;
+  noteDecidedBy(live, requestId, decidedBy);
+  resolve(decision);
 }
 
 export async function cancelHermesTurn(sessionId: string): Promise<void> {
@@ -262,6 +272,14 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
     input.cwd,
     undefined,
     "hermes",
+    // The chat's whole stream goes to the session event log where the desktop reads it
+    // (`session_events.rs`); the session id is known now only when this one is resumed.
+    {
+      eventLog: {
+        agent: "hermes",
+        ...(canLoad && resume ? { providerSessionId: resume.acpSessionId } : {}),
+      },
+    },
   );
 
   try {
@@ -406,11 +424,15 @@ async function prompt(live: Live, input: SendTurnInput): Promise<void> {
   try {
     let blocks = hermesPromptBlocks(input.text, input.attachments);
     if (blocks.length === 0) return;
+    // Who wrote each prompt goes to the session event log with the write: the owner's turn is
+    // marked by its sender, and the handoff below is Watchman's own text (`session_events.rs`).
+    let parts = input.promptParts;
     for (;;) {
       await live.acp.request(
         "session/prompt",
         { sessionId: live.acpSessionId, prompt: blocks },
         PROMPT_TIMEOUT_MS,
+        parts,
       );
       if (live.cancelled) return;
       // Close this assistant bubble without ending Watchman's busy turn. A
@@ -422,6 +444,7 @@ async function prompt(live: Live, input: SendTurnInput): Promise<void> {
       if (live.cancelled || finished.length === 0) return;
       settleBackgroundRows(live, finished);
       blocks = hermesPromptBlocks(await backgroundHandoff(finished));
+      parts = [{ origin: "automated:background_handoff" }];
     }
   } catch (error) {
     if (live.cancelled) return;
@@ -635,6 +658,8 @@ async function handlePermission(
     live,
     id,
     permissionOptionId(decision, request.optionIds),
+    // Who gave the answer goes to the session event log with it.
+    takeDecidedBy(live, id),
   );
 }
 
@@ -642,10 +667,15 @@ async function respondPermission(
   live: Live,
   id: number,
   optionId: string,
+  origin?: PromptPart[],
 ): Promise<void> {
-  await live.acp.respond(id, {
-    outcome: { outcome: "selected", optionId },
-  });
+  await live.acp.respond(
+    id,
+    {
+      outcome: { outcome: "selected", optionId },
+    },
+    origin,
+  );
 }
 
 function resolveApprovals(live: Live): void {

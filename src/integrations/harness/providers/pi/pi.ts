@@ -12,6 +12,7 @@ import {
 } from "./piFamily";
 import { PI_FLAVOR } from "./piFlavor";
 import type {
+  ApprovalDecider,
   ApprovalDecision,
   CompactContextInput,
   RewindLastTurnInput,
@@ -47,8 +48,9 @@ export function respondPiApproval(
   sessionId: string,
   requestId: number,
   decision: ApprovalDecision,
+  decidedBy?: ApprovalDecider,
 ): void {
-  respondApproval(PI_FLAVOR, sessionId, requestId, decision);
+  respondApproval(PI_FLAVOR, sessionId, requestId, decision, decidedBy);
 }
 
 export function cancelPiTurn(sessionId: string): Promise<void> {

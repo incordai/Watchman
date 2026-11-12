@@ -27,10 +27,13 @@ import {
   readIncodeConfigOptions,
   type IncodeConfigOption,
 } from "./incodeProtocol";
+import { noteDecidedBy, takeDecidedBy } from "../../core/decidedBy";
 import type {
+  ApprovalDecider,
   ApprovalDecision,
   HarnessEvent,
   HarnessSessionInput,
+  PromptPart,
   SendTurnInput,
   SteerTurnInput,
 } from "../../core/types";
@@ -121,8 +124,13 @@ export function respondIncodeApproval(
   sessionId: string,
   requestId: number,
   decision: ApprovalDecision,
+  decidedBy?: ApprovalDecider,
 ): void {
-  liveByThread.get(sessionId)?.approvals.get(requestId)?.(decision);
+  const live = liveByThread.get(sessionId);
+  const resolve = live?.approvals.get(requestId);
+  if (!live || !resolve) return;
+  noteDecidedBy(live, requestId, decidedBy);
+  resolve(decision);
 }
 
 export async function cancelIncodeTurn(sessionId: string): Promise<void> {
@@ -255,6 +263,14 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
     input.cwd,
     undefined,
     "incode",
+    // The chat's whole stream goes to the session event log where the desktop reads it
+    // (`session_events.rs`); the session id is known now only when this one is resumed.
+    {
+      eventLog: {
+        agent: "incode",
+        ...(canLoad && resume ? { providerSessionId: resume.acpSessionId } : {}),
+      },
+    },
   );
 
   try {
@@ -391,6 +407,8 @@ async function prompt(live: Live, input: SendTurnInput): Promise<void> {
       "session/prompt",
       { sessionId: live.acpSessionId, prompt: blocks },
       PROMPT_TIMEOUT_MS,
+      // Who wrote the prompt goes to the session event log with the write.
+      input.promptParts,
     );
     const stopReason = asRecord(result)?.stopReason;
     if (live.cancelled || stopReason === "cancelled") return;
@@ -503,6 +521,8 @@ async function handlePermission(
     live,
     id,
     permissionOptionId(decision, request.optionIds),
+    // Who gave the answer goes to the session event log with it.
+    takeDecidedBy(live, id),
   );
 }
 
@@ -510,10 +530,15 @@ async function respondPermission(
   live: Live,
   id: number,
   optionId: string,
+  origin?: PromptPart[],
 ): Promise<void> {
-  await live.acp.respond(id, {
-    outcome: { outcome: "selected", optionId },
-  });
+  await live.acp.respond(
+    id,
+    {
+      outcome: { outcome: "selected", optionId },
+    },
+    origin,
+  );
 }
 
 function resolveApprovals(live: Live): void {

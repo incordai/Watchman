@@ -23,7 +23,9 @@ import {
   kindFromCursorToolName,
 } from "./cursorSubagents";
 import { stopCursorTitleGeneration } from "./cursorTitle";
+import { noteDecidedBy, takeDecidedBy } from "../../core/decidedBy";
 import type {
+  ApprovalDecider,
   ApprovalDecision,
   HarnessEvent,
   SendTurnInput,
@@ -154,10 +156,11 @@ export async function steerCursorTurn(input: SteerTurnInput): Promise<void> {
     sessionId: live.acpSessionId,
     prompt: blocks,
   };
+  // Who wrote the words goes to the session event log with the write (`session_events.rs`).
   try {
-    await live.acp.notify("session/steer", params);
+    await live.acp.notify("session/steer", params, input.promptParts);
   } catch {
-    await live.acp.notify("_session/steer", params);
+    await live.acp.notify("_session/steer", params, input.promptParts);
   }
 }
 
@@ -165,16 +168,26 @@ export function respondCursorApproval(
   sessionId: string,
   requestId: number,
   decision: ApprovalDecision,
+  decidedBy?: ApprovalDecider,
 ) {
-  liveByThread.get(sessionId)?.approvals.get(requestId)?.(decision);
+  const live = liveByThread.get(sessionId);
+  const resolve = live?.approvals.get(requestId);
+  if (!live || !resolve) return;
+  noteDecidedBy(live, requestId, decidedBy);
+  resolve(decision);
 }
 
 export function respondCursorQuestion(
   sessionId: string,
   requestId: number,
   reply: UserQuestionReply,
+  decidedBy?: ApprovalDecider,
 ) {
-  liveByThread.get(sessionId)?.questions.get(requestId)?.(reply);
+  const live = liveByThread.get(sessionId);
+  const resolve = live?.questions.get(requestId);
+  if (!live || !resolve) return;
+  noteDecidedBy(live, requestId, decidedBy);
+  resolve(reply);
 }
 
 /** Abort the in-flight prompt without tearing down the ACP session. */
@@ -314,6 +327,14 @@ async function ensureLive(input: SendTurnInput): Promise<Live> {
     input.cwd,
     undefined,
     "cursor",
+    // The chat's whole stream goes to the session event log where the desktop reads it
+    // (`session_events.rs`); the session id is known now only when this one is resumed.
+    {
+      eventLog: {
+        agent: "cursor",
+        ...(canLoad && resume ? { providerSessionId: resume.acpSessionId } : {}),
+      },
+    },
   );
 
   try {
@@ -463,10 +484,16 @@ async function prompt(live: Live, input: SendTurnInput): Promise<void> {
     live.backgroundAgentTools.clear();
     live.taskListTools.clear();
     live.promptActive = true;
-    await live.acp.request("session/prompt", {
-      sessionId: live.acpSessionId,
-      prompt: blocks,
-    });
+    // Who wrote the prompt goes to the session event log with the write (`session_events.rs`).
+    await live.acp.request(
+      "session/prompt",
+      {
+        sessionId: live.acpSessionId,
+        prompt: blocks,
+      },
+      0,
+      input.promptParts,
+    );
     live.promptActive = false;
     if (live.cancelled) {
       live.backgroundAgentTools.clear();
@@ -650,7 +677,11 @@ async function handleAskQuestion(live: Live, id: number, params: unknown) {
   });
 
   await live.acp
-    .respond(id, cursorAskQuestionResponse(reply, questions))
+    .respond(
+      id,
+      cursorAskQuestionResponse(reply, questions),
+      takeDecidedBy(live, id),
+    )
     .catch(() => undefined);
 }
 
@@ -787,13 +818,18 @@ async function handlePermission(live: Live, id: number, params: unknown) {
         ])
       : pickOption(optionIds, ["reject-once", "reject_once", "reject-always"]);
 
-  await live.acp.respond(id, {
-    outcome: {
-      outcome: "selected",
-      optionId:
-        optionId ?? (decision === "allow" ? "allow-once" : "reject-once"),
+  await live.acp.respond(
+    id,
+    {
+      outcome: {
+        outcome: "selected",
+        optionId:
+          optionId ?? (decision === "allow" ? "allow-once" : "reject-once"),
+      },
     },
-  });
+    // Who gave the answer goes to the session event log with it (`session_events.rs`).
+    takeDecidedBy(live, id),
+  );
 }
 
 function handleSessionUpdate(live: Live, params: unknown) {

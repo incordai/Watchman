@@ -12,6 +12,7 @@ import {
 } from "../pi/piFamily";
 import { OMP_FLAVOR } from "../pi/piFlavor";
 import type {
+  ApprovalDecider,
   ApprovalDecision,
   CompactContextInput,
   RewindLastTurnInput,
@@ -48,8 +49,9 @@ export function respondOmpApproval(
   sessionId: string,
   requestId: number,
   decision: ApprovalDecision,
+  decidedBy?: ApprovalDecider,
 ): void {
-  respondApproval(OMP_FLAVOR, sessionId, requestId, decision);
+  respondApproval(OMP_FLAVOR, sessionId, requestId, decision, decidedBy);
 }
 
 export function cancelOmpTurn(sessionId: string): Promise<void> {

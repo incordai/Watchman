@@ -224,9 +224,13 @@ export const ROUTES: Record<string, Route> = {
   harness_free_port: { method: "agents.freePort", params: () => ({}) },
   harness_http: {
     method: "agents.http",
-    params: pick("url", "method", "headers", "body", "timeoutMs"),
+    // `log` marks a chat's request for the session event log (`session_events.rs`).
+    params: pick("url", "method", "headers", "body", "timeoutMs", "log"),
   },
-  harness_sse_open: { method: "agents.sseOpen", params: pick("sessionId", "url", "headers") },
+  harness_sse_open: {
+    method: "agents.sseOpen",
+    params: pick("sessionId", "url", "headers", "eventLog"),
+  },
   harness_sse_close: { method: "agents.sseClose", params: pick("sessionId") },
   // The phone's Chat runs its agents where the window's does: a folder of
   // its own on the desktop, never a project (`chat_workspace.rs`).
