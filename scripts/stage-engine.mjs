@@ -114,7 +114,7 @@ if (prebuilt) {
   const source = named ? resolve(named) : isAbsolute(build.source) ? build.source : resolve(root, build.source)
   if (!existsSync(join(source, 'Cargo.toml'))) {
     throw new Error(
-      `no engine source at ${source}. Set ${build.source_env} to the incord-memory-service folder, ` +
+      `no engine source at ${source}. Set ${build.source_env} to the Inmem repository (the engine, incord-memory-service), ` +
         `or ${build.prebuilt_env} to a built engine.`,
     )
   }

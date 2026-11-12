@@ -12,6 +12,7 @@
 - A clean reinstall on Windows and the Mac with no hand steps, which is what counts as done.
 
 ## next
+- The voice agent's three modes, switched by voice ("work mode", "chat mode", "teach me") and shown on screen (the owner, 2026-11-12). Work mode, the default: words go to the coding agent. Chat mode, built: words go to the `/btw` side thread on the agent's cheapest model at low effort, for talk that is not coding. Education mode, to build: a small fast model explains each step the agent finished in plain words, spoken and written, answers the owner's questions about it, and saves each explanation against the code symbol it is about, so the next explanation of that symbol starts from it.
 - Full access rule: the guard in every mode for every agent, the proxy in every mode at the set level, and at level 5 for a run in full access.
 - Docs and beliefs in their own store: each section embedded, an update with its time replacing the old one, ranked below other answers, with a call of its own. The agent reads the same belief as the proxy.
 - Tell the owner plainly when a provider blocks a conversation, and offer to continue in a new one. A late approval must not read as the owner's words.

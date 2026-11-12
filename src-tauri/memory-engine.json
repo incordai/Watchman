@@ -340,7 +340,7 @@
     "linux_restart_secs": 3
   },
   "build": {
-    "source": "../Chat/incord-memory-service",
+    "source": "../Inmem",
     "source_env": "INCORD_ENGINE_SRC",
     "prebuilt_env": "INCORD_ENGINE_BIN",
     "force_env": "FORCE_ENGINE_BUILD",
