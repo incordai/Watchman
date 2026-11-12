@@ -3,7 +3,9 @@ import {
   harnessHttp,
   openHarnessSse,
   watchSse,
+  type SpawnEventLog,
 } from "../../core/child";
+import type { PromptPart } from "../../core/types";
 import {
   asRecord,
   normalizeOpenCodeV2Event,
@@ -47,6 +49,9 @@ export type OpenCodeMessage = {
   parts?: unknown[];
 };
 
+/** What `harnessHttp` takes to log a request (`core/child.ts`). */
+type HttpLog = { sessionId: string; origin?: PromptPart[] };
+
 export class OpenCodeClient {
   private readonly permissionSessions = new Map<string, string>();
   private readonly configuredModels = new Map<string, string>();
@@ -63,12 +68,27 @@ export class OpenCodeClient {
     }
   >();
 
+  /**
+   * The Watchman session whose chat this client serves, set for a chat's client (`opencode.ts`
+   * ensureLive) and left unset for a helper (a title, a text reply), which is not logged. The
+   * requests that carry a prompt or an answer go to the session event log under it
+   * (`src-tauri/src/session_events.rs`): the desktop records the method, path and body of
+   * each, in `harness_http`, where they are sent.
+   */
+  logSessionId?: string;
+
   constructor(
     readonly baseUrl: string,
     readonly directory: string,
     readonly generation: OpenCodeApiGeneration = "v1",
     readonly serverPassword?: string,
   ) {}
+
+  private logOf(origin?: PromptPart[]): HttpLog | undefined {
+    return this.logSessionId
+      ? { sessionId: this.logSessionId, ...(origin ? { origin } : {}) }
+      : undefined;
+  }
 
   async getSession(sessionID: string): Promise<OpenCodeSession> {
     return normalizeSession(
@@ -176,12 +196,16 @@ export class OpenCodeClient {
   }
 
   async abortSession(sessionID: string): Promise<void> {
+    const log = this.logOf();
     await this.request<unknown>(
       "POST",
       this.path(
         `/session/${enc(sessionID)}/${this.generation === "v2" ? "interrupt" : "abort"}`,
       ),
-      this.generation === "v2" ? { query: { resume: "false" } } : { body: {} },
+      {
+        ...(this.generation === "v2" ? { query: { resume: "false" } } : { body: {} }),
+        ...(log ? { log } : {}),
+      },
     ).catch(() => undefined);
   }
 
@@ -219,13 +243,15 @@ export class OpenCodeClient {
   async summarizeSession(
     sessionID: string,
     model: { providerID: string; modelID: string },
+    origin?: PromptPart[],
   ): Promise<string | undefined> {
+    const log = this.logOf(origin);
     if (this.generation === "v2") {
       await this.setModel(sessionID, model);
       const admitted = await this.request<unknown>(
         "POST",
         this.path(`/session/${enc(sessionID)}/compact`),
-        { body: { delivery: "queue" } },
+        { body: { delivery: "queue" }, ...(log ? { log } : {}) },
       );
       return stringField(asRecord(admitted), "id");
     }
@@ -235,6 +261,7 @@ export class OpenCodeClient {
       {
         body: model,
         timeoutMs: 30 * 60_000,
+        ...(log ? { log } : {}),
       },
     );
     return undefined;
@@ -248,13 +275,19 @@ export class OpenCodeClient {
     variant?: string;
     parts: OpenCodePromptPart[];
     delivery?: "queue" | "steer";
+    /** Who wrote each part of the text, for the session event log (`PromptPart`). */
+    origin?: PromptPart[];
   }): Promise<string | undefined> {
+    const log = this.logOf(input.origin);
     if (this.generation === "v2") {
       await this.configureTurn(input);
       const admitted = await this.request<unknown>(
         "POST",
         this.path(`/session/${enc(input.sessionID)}/prompt`),
-        { body: v2PromptBody(input.parts, input.delivery ?? "queue") },
+        {
+          body: v2PromptBody(input.parts, input.delivery ?? "queue"),
+          ...(log ? { log } : {}),
+        },
       );
       return stringField(asRecord(admitted), "id");
     }
@@ -268,6 +301,7 @@ export class OpenCodeClient {
           ...(input.variant ? { variant: input.variant } : {}),
           parts: input.parts,
         },
+        ...(log ? { log } : {}),
       },
     );
     return undefined;
@@ -307,10 +341,13 @@ export class OpenCodeClient {
     });
   }
 
+  /** `origin` says who decided, for the session event log (`PromptPart`). */
   async replyPermission(
     requestID: string,
     reply: "once" | "always" | "reject",
+    origin?: PromptPart[],
   ): Promise<void> {
+    const log = this.logOf(origin);
     if (this.generation === "v2") {
       const sessionID = this.permissionSessions.get(requestID);
       if (!sessionID) {
@@ -323,17 +360,24 @@ export class OpenCodeClient {
         this.path(
           `/session/${enc(sessionID)}/permission/${enc(requestID)}/reply`,
         ),
-        { body: { decision: reply } },
+        { body: { decision: reply }, ...(log ? { log } : {}) },
       );
       this.permissionSessions.delete(requestID);
       return;
     }
     await this.request<unknown>("POST", `/permission/${enc(requestID)}/reply`, {
       body: { reply },
+      ...(log ? { log } : {}),
     });
   }
 
-  async replyQuestion(requestID: string, answers: string[][]): Promise<void> {
+  /** `origin` says who decided, for the session event log (`PromptPart`). */
+  async replyQuestion(
+    requestID: string,
+    answers: string[][],
+    origin?: PromptPart[],
+  ): Promise<void> {
+    const log = this.logOf(origin);
     if (this.generation === "v2") {
       const form = this.forms.get(requestID);
       if (!form) throw new Error(`OpenCode form ${requestID} is not pending`);
@@ -366,36 +410,50 @@ export class OpenCodeClient {
         this.path(
           `/session/${enc(form.sessionID)}/form/${enc(requestID)}/reply`,
         ),
-        { body: { answer } },
+        { body: { answer }, ...(log ? { log } : {}) },
       );
       this.forms.delete(requestID);
       return;
     }
     await this.request<unknown>("POST", `/question/${enc(requestID)}/reply`, {
       body: { answers },
+      ...(log ? { log } : {}),
     });
   }
 
-  async rejectQuestion(requestID: string): Promise<void> {
+  /** `origin` says who decided, for the session event log (`PromptPart`). */
+  async rejectQuestion(
+    requestID: string,
+    origin?: PromptPart[],
+  ): Promise<void> {
+    const log = this.logOf(origin);
     if (this.generation === "v2") {
       const form = this.forms.get(requestID);
       if (!form) throw new Error(`OpenCode form ${requestID} is not pending`);
       await this.request<unknown>(
         "DELETE",
         this.path(`/session/${enc(form.sessionID)}/form/${enc(requestID)}`),
+        log ? { log } : undefined,
       );
       this.forms.delete(requestID);
       return;
     }
     await this.request<unknown>("POST", `/question/${enc(requestID)}/reject`, {
       body: {},
+      ...(log ? { log } : {}),
     });
   }
 
+  /**
+   * `eventLog` asks the desktop to log what the stream says in this chat, where it reads it
+   * (`harness.rs` harness_sse_open): the stream serves every session on the server, so it
+   * names this chat's own OpenCode session, and only its events and its sub-agents' are kept.
+   */
   async subscribeEvents(
     sessionId: string,
     onEvent: (event: Record<string, unknown>) => void,
     onEnd?: (error?: string) => void,
+    eventLog?: SpawnEventLog,
   ): Promise<void> {
     const url = this.url(this.path("/event"));
     const translator =
@@ -416,7 +474,12 @@ export class OpenCodeClient {
       },
       onEnd,
     );
-    await openHarnessSse(sessionId, url, this.headers());
+    // A call without the log leaves the open's arguments as they were.
+    if (eventLog) {
+      await openHarnessSse(sessionId, url, this.headers(), eventLog);
+    } else {
+      await openHarnessSse(sessionId, url, this.headers());
+    }
   }
 
   async closeEvents(sessionId: string): Promise<void> {
@@ -617,6 +680,8 @@ export class OpenCodeClient {
       body?: unknown;
       query?: Record<string, string>;
       timeoutMs?: number;
+      /** Marks the request for the session event log (`harnessHttp` in `core/child.ts`). */
+      log?: HttpLog;
     },
   ): Promise<T> {
     const url = this.url(path, opts?.query);
@@ -627,6 +692,7 @@ export class OpenCodeClient {
       headers: this.headers(hasBody),
       body: hasBody ? JSON.stringify(opts?.body ?? {}) : undefined,
       timeoutMs: opts?.timeoutMs,
+      ...(opts?.log ? { log: opts.log } : {}),
     });
     if (response.status === 204 || response.body.trim() === "") {
       if (response.status >= 400) {

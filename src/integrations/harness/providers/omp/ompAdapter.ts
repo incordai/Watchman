@@ -24,8 +24,8 @@ export const ompAdapter: HarnessAdapter = {
   id: "omp",
   live: true,
   commands: ompCommandProvider,
-  respondQuestion: (sessionId, requestId, reply) =>
-    respondQuestion(OMP_FLAVOR, sessionId, requestId, reply),
+  respondQuestion: (sessionId, requestId, reply, decidedBy) =>
+    respondQuestion(OMP_FLAVOR, sessionId, requestId, reply, decidedBy),
   sendTurn: sendOmpTurn,
   compactContext: compactOmpContext,
   rewindLastTurn: rewindOmpLastTurn,

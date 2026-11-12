@@ -30,9 +30,20 @@
 //! `keep_alive` lines. The complete `assistant` message that follows carries all of that text
 //! and the whole tool input, and the agent's own transcript does not keep them either.
 //!
-//! OTHER AGENTS plug in by adding an arm to `classify` and `supports`: Codex (JSON-RPC
-//! notifications) and the ACP agents (Antigravity, Cursor) already pass through the same
-//! stdout thread. Each needs a classifier that turns one of its lines into an `EventDraft`.
+//! EVERY OTHER AGENT (the owner, 2026-11-12: every harness Watchman runs in a chat) is logged the
+//! same way, each by its own classifier, and each file says exactly what it stores of the
+//! agent's streamed text: Codex `session_events_codex.rs`; the ACP agents (Cursor, Grok, Hermes,
+//! Incode, Fx, Antigravity's server) `session_events_acp.rs`; Antigravity's CLI
+//! `session_events_agy.rs`; OpenCode `session_events_opencode.rs`; Pi and Omp
+//! `session_events_pi.rs`; the helpers they share `session_events_common.rs`. An agent with none
+//! is kept line by line as `other`. Where an agent streams text in pieces and no finished
+//! message exists, or one that can be cut off, the pieces are rows of the `*_delta` kinds with
+//! the same `message_id` as the finished row when there is one: a reader takes the finished
+//! row, or else the deltas of that id in `seq` order.
+//!
+//! Not every agent's output passes through `harness.rs`'s stdout thread: OpenCode's arrives as
+//! a server-sent event stream and its requests go over HTTP, and `harness.rs` logs both where
+//! it reads and sends them (`harness_sse_open`, `harness_http`), in Rust.
 //!
 //! `captured_seq` (per Watchman session and agent session) is the engine's acknowledgement of
 //! how far it has taken the log, written by the sender (`session_capture.rs`), which also
@@ -49,6 +60,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::{AppHandle, Manager, State};
 
+use crate::session_events_common::LineState;
 use crate::session_store::{now_millis, validate_id, SessionStore};
 
 /// How long lines gather before they are written together. The log is written as the lines
@@ -90,6 +102,15 @@ pub(crate) mod kind {
     pub const REASONING: &str = "reasoning";
     pub const TOOL_CALL: &str = "tool_call";
     pub const TOOL_RESULT: &str = "tool_result";
+    /// A piece of an agent's reply, as it streamed. The finished reply, when the agent sends
+    /// one, is an `assistant_text` row with the same `message_id`; a reader takes that and
+    /// leaves the pieces, or, with no finished row, joins the pieces in `seq` order.
+    pub const ASSISTANT_DELTA: &str = "assistant_text_delta";
+    /// A piece of an agent's reasoning, as it streamed; read as `ASSISTANT_DELTA` is.
+    pub const REASONING_DELTA: &str = "reasoning_delta";
+    /// A piece of a tool's output, as it streamed; the finished result, when sent, is a
+    /// `tool_result` row with the same `tool_use_id`.
+    pub const TOOL_RESULT_DELTA: &str = "tool_result_delta";
     pub const USAGE: &str = "usage";
     pub const SUBAGENT: &str = "subagent";
     pub const COMPACTION: &str = "compaction";
@@ -149,6 +170,12 @@ pub(crate) struct EventDraft {
     /// Who wrote a prompt Watchman sent: `owner`, or `automated:<reason>`. None on a line that is
     /// not a prompt.
     pub origin: Option<String>,
+    /// The plain text of the event where it has one, for a reader that does not know the agent's
+    /// protocol: a prompt's text, a reply's or a delta's text, a tool call as its name and an
+    /// input summary, a tool result's text. Set by the agent's classifier (`event_text` in each
+    /// of them); None for a row with no text of its own. `payload` is unchanged and is the
+    /// record; this is only the reading of it.
+    pub text: Option<String>,
     pub payload: String,
 }
 
@@ -167,6 +194,7 @@ impl EventDraft {
             model: None,
             usage: Usage::default(),
             origin: None,
+            text: None,
             payload: payload.to_string(),
         }
     }
@@ -240,6 +268,8 @@ pub struct StoredEvent {
     pub cache_creation_tokens: Option<i64>,
     /// Who wrote a prompt Watchman sent: `owner`, or `automated:<reason>`.
     pub origin: Option<String>,
+    /// The plain text of the event, where it has one (`EventDraft::text`).
+    pub text: Option<String>,
     /// The line as the agent wrote it.
     pub payload: String,
 }
@@ -286,6 +316,7 @@ pub(crate) fn ensure_tables(conn: &Connection) -> rusqlite::Result<()> {
            cache_read_tokens INTEGER,
            cache_creation_tokens INTEGER,
            origin TEXT,
+           text TEXT,
            payload TEXT NOT NULL
          );
          CREATE UNIQUE INDEX IF NOT EXISTS session_events_seq_idx
@@ -303,6 +334,16 @@ pub(crate) fn ensure_tables(conn: &Connection) -> rusqlite::Result<()> {
            PRIMARY KEY (session_id, provider_session_id)
          );",
     )?;
+    // The `text` column was added after the table was first made: a table made before it gets it
+    // here, empty for the rows it already holds (their payload still has everything).
+    let has_text: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM pragma_table_info('session_events') WHERE name = 'text'",
+        [],
+        |row| row.get(0),
+    )?;
+    if has_text == 0 {
+        conn.execute("ALTER TABLE session_events ADD COLUMN text TEXT", [])?;
+    }
     // What the sender keeps beside the log (`session_capture.rs`).
     crate::session_capture::ensure_tables(conn)
 }
@@ -322,8 +363,8 @@ pub(crate) fn append(conn: &Connection, events: &[NewEvent]) -> rusqlite::Result
             "INSERT OR IGNORE INTO session_events (
                session_id, seq, agent, provider_session_id, event_uid, message_id, kind,
                direction, at_ms, at_source, parent_tool_use_id, tool_use_id, model,
-               input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, origin, payload
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
+               input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, origin, text, payload
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
         )?;
         for event in events {
             let seq = match next.get(event.session_id.as_str()) {
@@ -354,6 +395,7 @@ pub(crate) fn append(conn: &Connection, events: &[NewEvent]) -> rusqlite::Result
                 draft.usage.cache_read,
                 draft.usage.cache_creation,
                 draft.origin,
+                draft.text,
                 draft.payload,
             ])?;
             // A skipped event leaves its number for the next one, so a session's seqs have no gaps.
@@ -377,7 +419,7 @@ pub(crate) fn read_after(
     let mut statement = conn.prepare(
         "SELECT seq, agent, provider_session_id, event_uid, message_id, kind, direction, at_ms,
                 at_source, parent_tool_use_id, tool_use_id, model, input_tokens, output_tokens,
-                cache_read_tokens, cache_creation_tokens, origin, payload
+                cache_read_tokens, cache_creation_tokens, origin, payload, text
          FROM session_events WHERE session_id = ?1 AND seq > ?2 ORDER BY seq LIMIT ?3",
     )?;
     let mut rows = statement.query(params![session_id, after_seq, limit + 1])?;
@@ -404,6 +446,7 @@ pub(crate) fn read_after(
             cache_creation_tokens: row.get(15)?,
             origin: row.get(16)?,
             payload: row.get(17)?,
+            text: row.get(18)?,
         };
         let full = events.len() as i64 >= limit
             || (!events.is_empty() && bytes + event.payload.len() > PAGE_MAX_BYTES);
@@ -471,25 +514,48 @@ pub(crate) fn captured_marks(conn: &Connection, session_id: &str) -> rusqlite::R
     Ok(marks)
 }
 
-/// Agents whose lines this log can classify. A request for any other is not logged rather than
-/// stored unclassified.
+/// Agents this log can keep: any agent with a plain name. Those with a classifier of their own
+/// are named in `classify`; one without is kept whole, line by line, as `other`, since losing
+/// what a newly added agent says is worse than storing it unclassified.
 pub(crate) fn supports(agent: &str) -> bool {
-    agent == "claude"
+    !agent.is_empty()
+        && agent.len() <= 40
+        && agent.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+}
+
+/// Agents whose logged chats are sent to the memory engine (`session_capture.rs`), which can read
+/// only their lines so far. The others are logged all the same and their rows stay, unsent and
+/// undeleted, until the engine reads them and they are added here. Keep it the same as
+/// `FULL_LOG_AGENTS` in `src/features/sessions/model/fullLog.ts`, which keeps the old saver off
+/// for exactly these.
+const SENT_TO_MEMORY: [&str; 1] = ["claude"];
+
+pub(crate) fn sent_to_memory(agent: &str) -> bool {
+    SENT_TO_MEMORY.contains(&agent)
 }
 
 /// The events of one line: none for a line not logged, several for a prompt Watchman put
 /// together from parts of different origins. `marks` says who wrote a prompt Watchman sent
-/// and is empty for what the agent wrote.
+/// and is empty for what the agent wrote. `state` is what the agent's classifier has learned
+/// from the lines before this one.
 fn classify(
     agent: &str,
     direction: Direction,
     raw: &str,
     received_ms: i64,
     marks: &[PromptPart],
+    state: &mut LineState,
 ) -> Vec<EventDraft> {
     match agent {
         "claude" => crate::session_events_claude::classify(direction, raw, received_ms, marks),
-        _ => Vec::new(),
+        "codex" => crate::session_events_codex::classify(direction, raw, received_ms, marks, state),
+        "cursor" | "grok" | "hermes" | "incode" | "fx" => {
+            crate::session_events_acp::classify(direction, raw, received_ms, marks, state)
+        }
+        "antigravity" => crate::session_events_agy::classify(direction, raw, received_ms, marks, state),
+        "opencode" => crate::session_events_opencode::classify(direction, raw, received_ms, marks, state),
+        "pi" | "omp" => crate::session_events_pi::classify(direction, raw, received_ms, marks, state),
+        _ => crate::session_events_common::classify_other(direction, raw, received_ms, marks),
     }
 }
 
@@ -503,6 +569,11 @@ pub struct EventLogRequest {
     /// mints or resumes). Lines that carry one replace it.
     #[serde(default)]
     pub provider_session_id: Option<String>,
+    /// The Watchman session the events belong to, when the id the agent is started or opened
+    /// under is not it: Antigravity's processes are started under a generation key
+    /// (`<session>#<n>`) so that a replaced process never feeds its successor.
+    #[serde(default)]
+    pub session_id: Option<String>,
 }
 
 /// What the writer thread is told, in the order it happened.
@@ -512,6 +583,12 @@ enum Msg {
         token: u64,
         agent: String,
         provider_session_id: Option<String>,
+    },
+    /// The events of the run registered under `session_id` belong to another Watchman session
+    /// (`EventLogRequest::session_id`).
+    LogAs {
+        session_id: String,
+        log_session_id: String,
     },
     Line {
         session_id: String,
@@ -533,6 +610,10 @@ struct Source {
     token: u64,
     agent: String,
     provider_session_id: Option<String>,
+    /// The Watchman session its events are stored under, when that is not the id it runs under.
+    log_session_id: Option<String>,
+    /// What the agent's classifier has learned from the lines so far.
+    state: LineState,
 }
 
 /// The writer's state: what each running agent is, and the events waiting for the database.
@@ -566,8 +647,18 @@ impl Writer {
                         token,
                         agent,
                         provider_session_id,
+                        log_session_id: None,
+                        state: LineState::default(),
                     },
                 );
+            }
+            Msg::LogAs {
+                session_id,
+                log_session_id,
+            } => {
+                if let Some(source) = self.sources.get_mut(&session_id) {
+                    source.log_session_id = Some(log_session_id);
+                }
             }
             Msg::Line {
                 session_id,
@@ -579,7 +670,10 @@ impl Writer {
                 let Some(source) = self.sources.get_mut(&session_id) else {
                     return;
                 };
-                for mut draft in classify(&source.agent, direction, &raw, at_ms, &marks) {
+                source.state.session = source.provider_session_id.clone();
+                let drafts = classify(&source.agent, direction, &raw, at_ms, &marks, &mut source.state);
+                let stored_under = source.log_session_id.clone().unwrap_or_else(|| session_id.clone());
+                for mut draft in drafts {
                     // An agent session id the line names is the one from here on; a line that
                     // names none (what Watchman sent, a line without one) belongs to the last.
                     match draft.provider_session_id.clone() {
@@ -587,7 +681,7 @@ impl Writer {
                         None => draft.provider_session_id = source.provider_session_id.clone(),
                     }
                     self.pending.push(NewEvent {
-                        session_id: session_id.clone(),
+                        session_id: stored_under.clone(),
                         agent: source.agent.clone(),
                         draft,
                     });
@@ -729,7 +823,12 @@ fn write_pending(app: &AppHandle, writer: &mut Writer) {
 /// not a Watchman session's, or the log is not running. Called by `harness.rs` `harness_spawn`.
 pub(crate) fn register(session_id: &str, request: &EventLogRequest) -> Option<u64> {
     let log = LOG.get()?;
-    if !supports(&request.agent) || validate_id(session_id, "session").is_err() {
+    let log_session = request
+        .session_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty() && *id != session_id);
+    if !supports(&request.agent) || validate_id(log_session.unwrap_or(session_id), "session").is_err() {
         return None;
     }
     let token = {
@@ -747,11 +846,18 @@ pub(crate) fn register(session_id: &str, request: &EventLogRequest) -> Option<u6
             .clone()
             .filter(|id| !id.trim().is_empty()),
     });
+    if let Some(log_session) = log_session {
+        log.send(Msg::LogAs {
+            session_id: session_id.to_string(),
+            log_session_id: log_session.to_string(),
+        });
+    }
     Some(token)
 }
 
 /// A line the agent wrote. Called by the stdout thread in `harness.rs` for a session
-/// `register` accepted.
+/// `register` accepted, and by the reader of OpenCode's event stream (`harness_sse_open`), whose
+/// events are the agent's lines.
 pub(crate) fn record_line(session_id: &str, raw: &str) {
     send_line(session_id, Direction::In, raw, Vec::new());
 }
@@ -886,3 +992,7 @@ pub fn session_events_captured_set(
 #[cfg(test)]
 #[path = "session_events_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "session_events_agents_tests.rs"]
+mod agents_tests;

@@ -289,6 +289,11 @@ export type SpawnEventLog = {
   agent: string;
   /** The agent's own session id at the start, when known; lines that carry one replace it. */
   providerSessionId?: string;
+  /**
+   * The Watchman session the events belong to, when the id the child is started under is not it
+   * (Antigravity starts a process under `<session>#<n>` so a replaced one never feeds the next).
+   */
+  sessionId?: string;
 };
 
 export async function spawnChild(
@@ -502,17 +507,33 @@ export function harnessHttp(input: {
   headers?: Record<string, string>;
   body?: string;
   timeoutMs?: number;
+  /**
+   * Marks a chat's request for the session event log (`src-tauri/src/session_events.rs`): the
+   * Watchman session it is for and, for a prompt, who wrote each part of it. The desktop
+   * records the method, path and body, never a header. A request without it is not logged.
+   */
+  log?: { sessionId: string; origin?: PromptPart[] };
 }): Promise<{ status: number; body: string }> {
   return invoke("harness_http", input);
 }
 
+/**
+ * Opens OpenCode's event stream. `eventLog` asks the desktop to log what the stream says in a
+ * chat, where it reads it, whatever this window does with the events.
+ */
 export function openHarnessSse(
   sessionId: string,
   url: string,
   headers?: Record<string, string>,
+  eventLog?: SpawnEventLog,
 ): Promise<void> {
   ownedSse.add(sessionId);
-  return invoke("harness_sse_open", { sessionId, url, headers });
+  return invoke("harness_sse_open", {
+    sessionId,
+    url,
+    headers,
+    ...(eventLog ? { eventLog } : {}),
+  });
 }
 
 export function closeHarnessSse(sessionId: string): Promise<void> {

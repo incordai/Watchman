@@ -58,7 +58,9 @@ import {
   type PiExtensionUiRequest,
   type PiTurnUsage,
 } from "./piProtocol";
+import { noteDecidedBy, takeDecidedBy } from "../../core/decidedBy";
 import type {
+  ApprovalDecider,
   ApprovalDecision,
   CompactContextInput,
   HarnessEvent,
@@ -271,6 +273,8 @@ export async function compactContext(
       const response = await live.rpc.request(
         { type: "compact" },
         COMPACT_TIMEOUT_MS,
+        // Watchman's own command, not the owner's words (`session_events.rs`).
+        [{ origin: "automated:compaction" }],
       );
       const data = asRecord(response.data);
       const used = data?.estimatedTokensAfter;
@@ -337,7 +341,8 @@ export async function steerTurn(
     attachments: input.attachments,
   });
   if (!command.message && !Array.isArray(command.images)) return;
-  await live.rpc.request(command);
+  // Who wrote the words goes to the session event log with the write (`session_events.rs`).
+  await live.rpc.request(command, undefined, input.promptParts);
 }
 
 export function respondApproval(
@@ -345,10 +350,12 @@ export function respondApproval(
   sessionId: string,
   requestId: number,
   decision: ApprovalDecision,
+  decidedBy?: ApprovalDecider,
 ): void {
   const live = stateFor(flavor).liveByThread.get(sessionId);
   const pending = live?.approvals.get(requestId);
-  if (!pending) return;
+  if (!live || !pending) return;
+  noteDecidedBy(live, requestId, decidedBy);
   pending.resolve(decision);
 }
 
@@ -357,11 +364,13 @@ export function respondQuestion(
   sessionId: string,
   requestId: number,
   reply: UserQuestionReply,
+  decidedBy?: ApprovalDecider,
 ): void {
-  stateFor(flavor)
-    .liveByThread.get(sessionId)
-    ?.questions.get(requestId)
-    ?.resolve(reply);
+  const live = stateFor(flavor).liveByThread.get(sessionId);
+  const pending = live?.questions.get(requestId);
+  if (!live || !pending) return;
+  noteDecidedBy(live, requestId, decidedBy);
+  pending.resolve(reply);
 }
 
 export async function cancelTurn(
@@ -569,6 +578,15 @@ async function startLive(
     input.cwd,
     undefined,
     flavor.id,
+    // The chat's whole stream goes to the session event log where the desktop reads it
+    // (`session_events.rs`), under the agent's own name (pi or omp); its session id is known now
+    // only when this one is resumed and is learned from the get_state answer otherwise.
+    {
+      eventLog: {
+        agent: flavor.id,
+        ...(resume ? { providerSessionId: resume } : {}),
+      },
+    },
   );
 
   liveByThread.set(input.sessionId, live);
@@ -631,6 +649,9 @@ async function runTurn(
           id: promptId,
         },
         flavor.id === "omp" ? COMPACT_TIMEOUT_MS : 15_000,
+        // Who wrote the prompt goes to the session event log with the write
+        // (`session_events.rs`).
+        input.promptParts,
       ),
       turnPromise.then(() => null),
     ]);
@@ -1107,6 +1128,8 @@ async function handleExtensionUi(
         id: request.id,
         ...(value === undefined ? { cancelled: true } : { value }),
       }),
+      // Who gave the answer goes to the session event log with it (`session_events.rs`).
+      takeDecidedBy(live, uiId),
     ).catch(() => undefined);
     return;
   }
@@ -1126,6 +1149,7 @@ async function handleExtensionUi(
   await writeChild(
     sessionId,
     JSON.stringify(extensionUiResponse(request, decision)),
+    takeDecidedBy(live, uiId),
   ).catch(() => undefined);
 }
 

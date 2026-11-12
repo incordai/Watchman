@@ -7,7 +7,7 @@ import {
   writeChild,
 } from "../../core/child";
 import type { CompactContextInput, HarnessEvent, SendTurnInput } from "../../core/types";
-import { antigravitySpawnTail } from "./antigravity";
+import { antigravitySpawnOptions } from "./antigravity";
 import {
   AgyCliTranslator,
   agyCliArgs,
@@ -82,7 +82,15 @@ const AGY_COMPACT = "/compact";
  * Called by `antigravityAdapter.ts` `compactContext` for a CLI-backed session.
  */
 export async function compactAgyCliContext(input: CompactContextInput): Promise<void> {
-  await runAgyCliLine({ ...input, text: AGY_COMPACT }, AGY_COMPACT);
+  await runAgyCliLine(
+    {
+      ...input,
+      text: AGY_COMPACT,
+      // Watchman's own command, not the owner's words (`session_events.rs`).
+      promptParts: [{ origin: "automated:compaction" }],
+    },
+    AGY_COMPACT,
+  );
   input.onEvent({ type: "context", compacted: true });
 }
 
@@ -111,7 +119,8 @@ async function runAgyCliLine(input: SendTurnInput, text: string): Promise<void> 
   const timer = setTimeout(() => turn.settle({ kind: "timeout" }), TURN_TIMEOUT_MS);
   try {
     try {
-      await writeChild(live.childKey, agyUserLine(text));
+      // Who wrote the text goes to the session event log with the write; agy does not echo it.
+      await writeChild(live.childKey, agyUserLine(text), input.promptParts);
     } catch (error) {
       turn.settle({ kind: "aborted" });
       if (cancelled() || live.closed) return;
@@ -248,7 +257,17 @@ async function startLive(
   liveByThread.set(input.sessionId, live);
   try {
     // Settings › Providers › Subagents: off rides on the process (`subagentPrefs.ts`).
-    await spawnChild(live.childKey, path, agyCliArgs(config, resumedFrom), input.cwd, undefined, "agy", ...antigravitySpawnTail());
+    // The chat's whole stream goes to the session event log where the desktop reads it, under
+    // the Watchman session and not this generation's key (`session_events.rs`).
+    await spawnChild(
+      live.childKey,
+      path,
+      agyCliArgs(config, resumedFrom),
+      input.cwd,
+      undefined,
+      "agy",
+      antigravitySpawnOptions(input.sessionId, resumedFrom),
+    );
   } catch (error) {
     const retiredByUser = live.closed || cancelled();
     await retire(live);

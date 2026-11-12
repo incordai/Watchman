@@ -687,3 +687,105 @@ fn sending_can_be_switched_off() {
     run_pass(&store, &engine.engine(), &mut state, None, &|_| false);
     assert_eq!(engine.posts().len(), 1);
 }
+
+// ---------------------------------------------------------------- which agents are sent
+
+fn add_agent_events(store: &SessionStore, session: &str, agent: &str, provider: &str, count: usize) {
+    let conn = store.lock_conn().unwrap();
+    let events: Vec<NewEvent> = (0..count)
+        .map(|_| {
+            let mut one = event(session, Some(provider), 10);
+            one.agent = agent.to_string();
+            one
+        })
+        .collect();
+    append(&conn, &events).unwrap();
+}
+
+fn codex_is_ready(agent: &str) -> bool {
+    agent == "claude" || agent == "codex"
+}
+
+/// The engine reads only some agents' lines. A Codex chat stays in the log: nothing is sent, so
+/// the engine does not claim its provider session, and the clean-up pass deletes nothing, while a
+/// Claude chat goes out and is deleted as before; a chat that used both sends the Claude part and
+/// keeps everything while the Codex part is unsent.
+/// FAILS if a Codex row is posted, or deleted, or a Claude row is not.
+#[test]
+fn only_agents_in_the_sent_set_are_sent_and_deleted() {
+    let store = store();
+    add_session(&store, "codex-chat", 0);
+    add_agent_events(&store, "codex-chat", "codex", "thr_1", 3);
+    add_session(&store, "claude-chat", 0);
+    add_agent_events(&store, "claude-chat", "claude", "c1", 2);
+    add_session(&store, "both", 0);
+    add_agent_events(&store, "both", "claude", "c2", 2);
+    add_agent_events(&store, "both", "codex", "thr_2", 2);
+    let engine = TestEngine::start(Sim::new());
+    let mut pusher = pusher();
+
+    for id in ["codex-chat", "claude-chat", "both"] {
+        assert_eq!(pusher.push_session(&store, &engine.engine(), id, false), Outcome::Done);
+    }
+    let providers: Vec<String> = engine
+        .posts()
+        .iter()
+        .map(|post| post["provider_session_id"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(providers, vec!["c1".to_string(), "c2".to_string()], "no Codex session is sent");
+    assert!(marks(&store, "codex-chat").is_empty());
+
+    let late = 10 * DAY;
+    let delete = |id: &str| delete_when_captured(&store, &engine.engine(), id, false, 7 * DAY, late).unwrap();
+    assert_eq!(delete("codex-chat"), None, "nothing is sent, so nothing is deleted");
+    assert_eq!(delete("both"), None, "an unsent part keeps the whole chat's rows");
+    assert_eq!(count(&store, "session_events", "codex-chat"), 3);
+    assert_eq!(count(&store, "session_events", "both"), 4);
+    assert_eq!(delete("claude-chat"), Some(2));
+    assert_eq!(count(&store, "session_events", "claude-chat"), 0);
+}
+
+/// Adding an agent to the set sends the rows it already logged, from the first.
+/// FAILS if the rows of a newly added agent are not sent.
+#[test]
+fn adding_an_agent_to_the_set_sends_its_rows() {
+    let store = store();
+    add_session(&store, "codex-chat", 0);
+    add_agent_events(&store, "codex-chat", "codex", "thr_1", 3);
+    let engine = TestEngine::start(Sim::new());
+
+    assert_eq!(pusher().push_session(&store, &engine.engine(), "codex-chat", false), Outcome::Done);
+    assert_eq!(engine.posts().len(), 0);
+
+    let mut widened = pusher().with_ready(codex_is_ready);
+    assert_eq!(widened.push_session(&store, &engine.engine(), "codex-chat", false), Outcome::Done);
+    let posts = engine.posts();
+    assert_eq!(posts.len(), 1);
+    assert_eq!(posts[0]["agent"], json!("codex"));
+    assert_eq!(wire_seqs(&posts[0]), vec![1, 2, 3]);
+}
+
+/// Each event on the wire carries `text` (the plain text of the row, or null) beside the payload,
+/// which is exactly the stored line.
+/// FAILS if `text` is missing, null where the row has text, or the payload changes.
+#[test]
+fn each_event_carries_its_text_beside_the_unchanged_payload() {
+    let store = store();
+    add_session(&store, "s1", 0);
+    {
+        let conn = store.lock_conn().unwrap();
+        let mut with_text = event("s1", Some("p1"), 10);
+        with_text.draft.text = Some("the reply".to_string());
+        let without = event("s1", Some("p1"), 10);
+        let payloads = (with_text.draft.payload.clone(), without.draft.payload.clone());
+        append(&conn, &[with_text, without]).unwrap();
+        drop(conn);
+        let engine = TestEngine::start(Sim::new());
+        assert_eq!(pusher().push_session(&store, &engine.engine(), "s1", true), Outcome::Done);
+        let events = engine.posts()[0]["events"].as_array().unwrap().clone();
+        assert_eq!(events[0]["text"], json!("the reply"));
+        assert_eq!(events[1]["text"], Value::Null);
+        assert_eq!(events[0]["payload"], json!(payloads.0));
+        assert_eq!(events[1]["payload"], json!(payloads.1));
+    }
+}

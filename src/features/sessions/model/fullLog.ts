@@ -5,9 +5,10 @@
  * the chat from there, never from the agent's transcript file, so Watchman does not also post the
  * chat's text (`sessionSaver.ts`).
  *
- * Keep this list the same as `supports` in `session_events.rs`: an agent added there is added
- * here, and only then does the old saving stop for it. An agent not listed is still saved by
- * `sessionSaver.ts`.
+ * Keep this list the same as `SENT_TO_MEMORY` (`sent_to_memory`) in `session_events.rs`, which
+ * is the set of agents the desktop sends to the memory engine: both change together, and only
+ * then does the old saving stop for an agent. Every agent is LOGGED (`supports`), but one not
+ * listed is not sent from the log, so it is still saved by `sessionSaver.ts`.
  */
 export const FULL_LOG_AGENTS: ReadonlySet<string> = new Set(["claude"]);
 

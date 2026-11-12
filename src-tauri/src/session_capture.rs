@@ -464,7 +464,7 @@ fn read_batch(
 ) -> rusqlite::Result<Option<Batch>> {
     let mut statement = conn.prepare(
         "SELECT at_ms, kind, origin, direction, event_uid, message_id, tool_use_id,
-                parent_tool_use_id, model, payload
+                parent_tool_use_id, model, payload, text
          FROM session_events WHERE session_id = ?1 AND seq = ?2",
     )?;
     let mut batch = Batch {
@@ -485,6 +485,9 @@ fn read_batch(
                 let parent_tool_use_id: Option<String> = row.get(7)?;
                 let model: Option<String> = row.get(8)?;
                 let payload: String = row.get(9)?;
+                // The plain text of the event for an engine that does not read the agent's
+                // protocol; null where the row has none. `payload` stays the record.
+                let text: Option<String> = row.get(10)?;
                 // The contract's payload is a string: the line exactly as received or sent,
                 // never parsed and written out again.
                 Ok(json!({
@@ -498,6 +501,7 @@ fn read_batch(
                     "tool_use_id": tool_use_id,
                     "parent_tool_use_id": parent_tool_use_id,
                     "model": model,
+                    "text": text,
                     "payload": payload,
                 }))
             })
@@ -582,6 +586,9 @@ pub(crate) struct Pusher {
     /// Provider sessions the engine was last sent an end for.
     finals: HashSet<(String, String)>,
     conflict_wait: Duration,
+    /// Which agents' provider sessions are sent at all (`session_events::sent_to_memory`). The
+    /// others stay in the log, untouched, until they are added to that set.
+    ready: fn(&str) -> bool,
 }
 
 impl Pusher {
@@ -593,7 +600,15 @@ impl Pusher {
         Self {
             finals: HashSet::new(),
             conflict_wait,
+            ready: crate::session_events::sent_to_memory,
         }
+    }
+
+    /// A sender with its own set of agents that are sent, for a test.
+    #[cfg(test)]
+    pub(crate) fn with_ready(mut self, ready: fn(&str) -> bool) -> Self {
+        self.ready = ready;
+        self
     }
 
     /// Sends what the engine has not accepted of a chat's log, one provider session after the
@@ -620,6 +635,11 @@ impl Pusher {
             }
         };
         for provider in &plan.providers {
+            // The engine reads only some agents' lines so far; sending another's would make it
+            // claim the provider session and extract nothing. Its rows wait in the log.
+            if !(self.ready)(&provider.agent) {
+                continue;
+            }
             let ended = !live || plan.current.as_deref() != Some(provider.provider.as_str());
             match self.push_provider(store, engine, session_id, &cwd, provider, ended) {
                 Outcome::Done => {}
@@ -779,7 +799,11 @@ pub(crate) fn delete_when_captured(
     };
     let everything_sent = !plan.providers.is_empty()
         && plan.held == 0
-        && plan.providers.iter().all(|provider| provider.sent == provider.seqs.len());
+        // A provider session that is not sent (its agent is not in `sent_to_memory`) is not
+        // captured, so the rows of the chat are not deleted while it has one.
+        && plan.providers.iter().all(|provider| {
+            crate::session_events::sent_to_memory(&provider.agent) && provider.sent == provider.seqs.len()
+        });
     if !everything_sent {
         return Ok(None);
     }

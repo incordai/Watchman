@@ -29,7 +29,9 @@ import {
   planFromExitPlan,
   sessionIdFromResult,
 } from "./grokProtocol";
+import { noteDecidedBy, takeDecidedBy } from "../../core/decidedBy";
 import type {
+  ApprovalDecider,
   ApprovalDecision,
   CompactContextInput,
   HarnessEvent,
@@ -137,6 +139,8 @@ export async function compactGrokContext(
           "_x.ai/compact_conversation",
           { sessionId: live.acpSessionId },
           PROMPT_TIMEOUT_MS,
+          // Watchman's own command, not the owner's words (`session_events.rs`).
+          [{ origin: "automated:compaction" }],
         );
         // The summary's own usage_update, if Grok sends one, describes the
         // summarization call. Nothing reports the rebuilt level until the next
@@ -159,16 +163,26 @@ export function respondGrokApproval(
   sessionId: string,
   requestId: number,
   decision: ApprovalDecision,
+  decidedBy?: ApprovalDecider,
 ) {
-  liveByThread.get(sessionId)?.approvals.get(requestId)?.(decision);
+  const live = liveByThread.get(sessionId);
+  const resolve = live?.approvals.get(requestId);
+  if (!live || !resolve) return;
+  noteDecidedBy(live, requestId, decidedBy);
+  resolve(decision);
 }
 
 export function respondGrokQuestion(
   sessionId: string,
   requestId: number,
   reply: UserQuestionReply,
+  decidedBy?: ApprovalDecider,
 ) {
-  liveByThread.get(sessionId)?.questions.get(requestId)?.(reply);
+  const live = liveByThread.get(sessionId);
+  const resolve = live?.questions.get(requestId);
+  if (!live || !resolve) return;
+  noteDecidedBy(live, requestId, decidedBy);
+  resolve(reply);
 }
 
 export async function cancelGrokTurn(sessionId: string): Promise<void> {
@@ -305,6 +319,14 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
     input.cwd,
     undefined,
     "grok",
+    // The chat's whole stream goes to the session event log where the desktop reads it
+    // (`session_events.rs`); the session id is known now only when this one is resumed.
+    {
+      eventLog: {
+        agent: "grok",
+        ...(canLoad && resume ? { providerSessionId: resume.acpSessionId } : {}),
+      },
+    },
   );
 
   try {
@@ -474,6 +496,8 @@ async function prompt(live: Live, input: SendTurnInput): Promise<void> {
         prompt: blocks,
       },
       PROMPT_TIMEOUT_MS,
+      // Who wrote the prompt goes to the session event log with the write.
+      input.promptParts,
     );
     if (live.cancelled) return;
     live.onEvent({ type: "message.completed" });
@@ -613,12 +637,17 @@ async function handlePermission(live: Live, id: number, params: unknown) {
   live.approvals.delete(id);
   live.onEvent({ type: "approval.resolved", requestId: id, decision });
 
-  await live.acp.respond(id, {
-    outcome: {
-      outcome: "selected",
-      optionId: permissionOptionId(decision, request.optionIds),
+  await live.acp.respond(
+    id,
+    {
+      outcome: {
+        outcome: "selected",
+        optionId: permissionOptionId(decision, request.optionIds),
+      },
     },
-  });
+    // Who gave the answer goes to the session event log with it.
+    takeDecidedBy(live, id),
+  );
 }
 
 async function handleAskQuestion(live: Live, id: number, params: unknown) {
@@ -641,6 +670,6 @@ async function handleAskQuestion(live: Live, id: number, params: unknown) {
   });
 
   await live.acp
-    .respond(id, askQuestionResponse(reply, questions))
+    .respond(id, askQuestionResponse(reply, questions), takeDecidedBy(live, id))
     .catch(() => undefined);
 }

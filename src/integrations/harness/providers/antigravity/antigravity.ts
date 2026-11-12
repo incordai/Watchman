@@ -11,6 +11,29 @@ import { agySpawnOptions, loadSubagentPref } from "../../../../features/provider
 export function antigravitySpawnTail(): [] | [{ subagentsOff: true }] {
   return agySpawnOptions(loadSubagentPref("antigravity"));
 }
+
+/**
+ * The options a chat's agy process is started with: the subagent switch above, and the request
+ * to log everything the process says and is told in the session event log
+ * (`src-tauri/src/session_events.rs`). The process runs under a generation key, so the log is
+ * told which Watchman session it belongs to. `providerSessionId` is the conversation or ACP
+ * session this process resumes, when there is one; the rest is learned from its lines. Used by
+ * [`startLive`] and `antigravityCli.ts`; a helper spawn (a text reply, a catalog probe) does
+ * not use it and is not logged.
+ */
+export function antigravitySpawnOptions(
+  sessionId: string,
+  providerSessionId?: string,
+) {
+  return {
+    ...(antigravitySpawnTail().length > 0 ? { subagentsOff: true as const } : {}),
+    eventLog: {
+      agent: "antigravity",
+      sessionId,
+      ...(providerSessionId ? { providerSessionId } : {}),
+    },
+  };
+}
 import { AcpSubagents } from "../../core/acpSubagents";
 import type { RuntimeMode } from "../../../../features/sessions/model/session";
 import { AcpClient, type AcpHandlers } from "../../core/acp";
@@ -36,7 +59,9 @@ import {
   sessionIdFromResult,
   type SessionConfigOption,
 } from "./antigravityProtocol";
+import { noteDecidedBy, takeDecidedBy } from "../../core/decidedBy";
 import type {
+  ApprovalDecider,
   ApprovalDecision,
   HarnessEvent,
   SendTurnInput,
@@ -224,8 +249,13 @@ export function respondAntigravityApproval(
   sessionId: string,
   requestId: number,
   decision: ApprovalDecision,
+  decidedBy?: ApprovalDecider,
 ) {
-  liveByThread.get(sessionId)?.approvals.get(requestId)?.(decision);
+  const live = liveByThread.get(sessionId);
+  const resolve = live?.approvals.get(requestId);
+  if (!live || !resolve) return;
+  noteDecidedBy(live, requestId, decidedBy);
+  resolve(decision);
 }
 
 export async function cancelAntigravityTurn(sessionId: string): Promise<void> {
@@ -481,7 +511,10 @@ async function startLive(input: SendTurnInput, life: number): Promise<Live> {
       antigravitySpawnCwd(path, input.cwd),
       undefined,
       "antigravity",
-      ...antigravitySpawnTail(),
+      antigravitySpawnOptions(
+        input.sessionId,
+        canLoad && resume ? resume.acpSessionId : undefined,
+      ),
     );
     if (retired()) throw new Error("Antigravity session stopped during startup");
     try {
@@ -711,6 +744,8 @@ async function prompt(live: Live, input: SendTurnInput): Promise<void> {
         prompt: blocks,
       },
       PROMPT_TIMEOUT_MS,
+      // Who wrote the prompt goes to the session event log with the write.
+      input.promptParts,
     );
     const stopReason = asRecord(result)?.stopReason;
     if (live.cancelled || stopReason === "cancelled") return;
@@ -840,9 +875,14 @@ async function handlePermission(live: Live, id: number, params: unknown) {
       );
     }
   }
-  await live.acp.respond(id, {
-    outcome: optionId
-      ? { outcome: "selected", optionId }
-      : { outcome: "cancelled" },
-  });
+  await live.acp.respond(
+    id,
+    {
+      outcome: optionId
+        ? { outcome: "selected", optionId }
+        : { outcome: "cancelled" },
+    },
+    // Who gave the answer goes to the session event log with it.
+    takeDecidedBy(live, id),
+  );
 }

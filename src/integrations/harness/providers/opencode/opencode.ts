@@ -57,11 +57,14 @@ import {
   extractSkillName,
 } from "../../core/preview";
 import { streamTextDelta } from "../../core/streamText";
+import { noteDecidedBy, takeDecidedBy } from "../../core/decidedBy";
 import type {
+  ApprovalDecider,
   ApprovalDecision,
   CompactContextInput,
   HarnessEvent,
   HarnessSessionInput,
+  PromptPart,
   RewindLastTurnInput,
   RewindLastTurnResult,
   SendTurnInput,
@@ -74,6 +77,9 @@ import {
   type UserQuestion,
   type UserQuestionReply,
 } from "../../../../features/sessions/model/userQuestion";
+
+/** Watchman's own command, not the owner's words (`session_events.rs`). */
+const COMPACTION_ORIGIN: PromptPart[] = [{ origin: "automated:compaction" }];
 
 type PendingApproval = {
   id: string;
@@ -290,6 +296,7 @@ export async function steerOpenCodeTurn(input: SteerTurnInput): Promise<void> {
     variant: input.modelSettings?.variant,
     parts,
     delivery: "steer",
+    origin: input.promptParts,
   });
 }
 
@@ -297,10 +304,12 @@ export function respondOpenCodeApproval(
   sessionId: string,
   requestId: number,
   decision: ApprovalDecision,
+  decidedBy?: ApprovalDecider,
 ): void {
   const live = liveByThread.get(sessionId);
   const pending = live?.approvals.get(requestId);
-  if (!pending) return;
+  if (!live || !pending) return;
+  noteDecidedBy(live, requestId, decidedBy);
   pending.resolve(decision);
 }
 
@@ -308,10 +317,12 @@ export function respondOpenCodeQuestion(
   sessionId: string,
   requestId: number,
   reply: UserQuestionReply,
+  decidedBy?: ApprovalDecider,
 ): void {
   const live = liveByThread.get(sessionId);
   const pending = live?.questions.get(requestId);
-  if (!pending) return;
+  if (!live || !pending) return;
+  noteDecidedBy(live, requestId, decidedBy);
   pending.resolve(reply);
 }
 
@@ -484,6 +495,8 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
       generation,
       service?.password,
     );
+    // The requests that carry a prompt or an answer are logged under this chat's session.
+    client.logSessionId = input.sessionId;
     const openCodeSession = await resolveSession(client, {
       resume: canResume ? resume : undefined,
       runtimeMode: input.runtimeMode,
@@ -532,6 +545,10 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
       cwd: input.cwd,
     });
 
+    const eventLog = {
+      agent: "opencode",
+      providerSessionId: openCodeSession.id,
+    };
     await client.subscribeEvents(
       input.sessionId,
       (event) => {
@@ -576,6 +593,10 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
             }
           });
       },
+      // OpenCode's output is this event stream, not a child's stdout: the desktop logs it where
+      // it reads it (`harness.rs` harness_sse_open, `session_events.rs`), keeping this chat's
+      // OpenCode session and its sub-agents' and dropping what the server says of others.
+      eventLog,
     );
 
     live.onEvent({
@@ -661,6 +682,8 @@ async function runTurn(live: Live, input: SendTurnInput): Promise<void> {
       agent: openCodeAgentForTurn(input),
       variant: input.modelSettings?.variant,
       parts,
+      // Who wrote the prompt goes to the session event log with the request.
+      origin: input.promptParts,
     });
     input.onAccepted?.();
     if (v2) {
@@ -690,7 +713,7 @@ async function runCompaction(
     // Unlike prompt_async, summarize responds only after the compaction pass.
     // Keep this outside the normal turn latch: its eventual session.status=idle
     // must not become a pending completion for the next user turn.
-    await live.client.summarizeSession(live.openCodeSessionId, model);
+    await live.client.summarizeSession(live.openCodeSessionId, model, COMPACTION_ORIGIN);
   } else {
     await runV2Compaction(live, model);
   }
@@ -725,6 +748,7 @@ async function runV2Compaction(
     const inboxID = await live.client.summarizeSession(
       live.openCodeSessionId,
       model,
+      COMPACTION_ORIGIN,
     );
     admitAwaitedInbox(live, inboxID);
     await finished;
@@ -1403,7 +1427,12 @@ async function waitApproval(
   });
   live.approvals.delete(uiId);
   live.onEvent({ type: "approval.resolved", requestId: uiId, decision });
-  await live.client.replyPermission(id, toOpenCodePermissionReply(decision));
+  // Who gave the answer goes to the session event log with it (`session_events.rs`).
+  await live.client.replyPermission(
+    id,
+    toOpenCodePermissionReply(decision),
+    takeDecidedBy(live, uiId),
+  );
 }
 
 async function waitQuestion(
@@ -1423,13 +1452,13 @@ async function waitQuestion(
   });
   showNextQuestion(live);
   if (reply.kind !== "answered") {
-    await live.client.rejectQuestion(id);
+    await live.client.rejectQuestion(id, takeDecidedBy(live, uiId));
     return;
   }
   const answers = questions.map((question) =>
     selectedAnswerLabels(question, reply),
   );
-  await live.client.replyQuestion(id, answers);
+  await live.client.replyQuestion(id, answers, takeDecidedBy(live, uiId));
 }
 
 function showNextQuestion(live: Live): void {

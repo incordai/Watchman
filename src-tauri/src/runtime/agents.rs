@@ -343,6 +343,9 @@ struct Http {
     body: Option<String>,
     #[serde(default)]
     timeout_ms: Option<u64>,
+    /// Marks the request for the session event log, as the window's `harness_http` takes it.
+    #[serde(default)]
+    log: Option<harness::HttpLog>,
 }
 
 fn agents_http(host: &dyn Host, params: Http) -> Result<harness::HarnessHttpResponse, RpcError> {
@@ -353,6 +356,7 @@ fn agents_http(host: &dyn Host, params: Http) -> Result<harness::HarnessHttpResp
         params.headers,
         params.body,
         params.timeout_ms,
+        params.log,
     ))
     .map_err(failed)
 }
@@ -364,6 +368,9 @@ struct SseOpen {
     url: String,
     #[serde(default)]
     headers: Option<HashMap<String, String>>,
+    /// Logs what the stream says in this chat, as the window's `harness_sse_open` takes it.
+    #[serde(default)]
+    event_log: Option<crate::session_events::EventLogRequest>,
 }
 
 /// The stream is followed under the server's own session, whatever the
@@ -383,6 +390,7 @@ fn agents_sse_open(host: &dyn Host, params: SseOpen) -> Result<(), RpcError> {
         params.session_id,
         params.url,
         params.headers,
+        params.event_log,
     )
     .map_err(failed)
 }

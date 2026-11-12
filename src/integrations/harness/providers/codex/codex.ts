@@ -36,7 +36,9 @@ import { deleteGeneratedImages, saveGeneratedImage } from "../../../../platform/
 import { codexQuestions, codexQuestionResponse } from "./codexQuestions";
 import { codexMcpConfirmation } from "./codexElicitation";
 import { snapshotRemainder } from "../../core/streamText";
+import { noteDecidedBy, takeDecidedBy } from "../../core/decidedBy";
 import type {
+  ApprovalDecider,
   ApprovalDecision,
   CompactContextInput,
   HarnessEvent,
@@ -274,7 +276,7 @@ export async function steerCodexTurn(input: SteerTurnInput): Promise<void> {
     return;
   }
 
-  await live.rpc.request("turn/steer", params);
+  await live.rpc.request("turn/steer", params, 0, input.promptParts);
   live.onEvent({ type: "turn.started", providerTurnId: turnId });
 }
 
@@ -282,10 +284,12 @@ export function respondCodexApproval(
   sessionId: string,
   requestId: number,
   decision: ApprovalDecision,
+  decidedBy?: ApprovalDecider,
 ): void {
   const live = liveByThread.get(sessionId);
   const pending = live?.approvals.get(requestId);
-  if (!pending) return;
+  if (!live || !pending) return;
+  noteDecidedBy(live, requestId, decidedBy);
   pending.resolve(decision);
 }
 
@@ -293,8 +297,13 @@ export function respondCodexQuestion(
   sessionId: string,
   requestId: number,
   reply: UserQuestionReply,
+  decidedBy?: ApprovalDecider,
 ): void {
-  liveByThread.get(sessionId)?.questions.get(requestId)?.resolve(reply);
+  const live = liveByThread.get(sessionId);
+  const pending = live?.questions.get(requestId);
+  if (!live || !pending) return;
+  noteDecidedBy(live, requestId, decidedBy);
+  pending.resolve(reply);
 }
 
 export function keepCodexQuestionOpen(
@@ -533,6 +542,15 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
       id: input.providerAccountId ?? "default",
     },
     "codex",
+    // The chat's whole stream goes to the session event log where the desktop reads it
+    // (`session_events.rs`). The thread id is learned from the answer to thread/start or
+    // thread/resume, so only a resumed thread is named now.
+    {
+      eventLog: {
+        agent: "codex",
+        ...(canResume && resume ? { providerSessionId: resume.threadId } : {}),
+      },
+    },
   );
 
   try {
@@ -685,9 +703,13 @@ async function runTurn(live: Live, input: SendTurnInput): Promise<void> {
   settlePendingTurn(live);
 
   try {
+    // Who wrote the prompt goes to the session event log with the write
+    // (`session_events.rs`); Codex does not echo it as a prompt.
     const response = await live.rpc.request<{ turn?: { id?: string } }>(
       "turn/start",
       params,
+      0,
+      input.promptParts,
     );
     input.onAccepted?.();
     const turnId = response.turn?.id ?? live.activeTurnId;
@@ -724,9 +746,15 @@ async function runCompaction(live: Live): Promise<void> {
   settlePendingTurn(live);
 
   try {
-    await live.rpc.request("thread/compact/start", {
-      threadId: live.threadId,
-    });
+    await live.rpc.request(
+      "thread/compact/start",
+      {
+        threadId: live.threadId,
+      },
+      0,
+      // Watchman's own command, not the owner's words (`session_events.rs`).
+      [{ origin: "automated:compaction" }],
+    );
     // Marked here, once the compaction is confirmed under way but before the
     // turn is awaited: the reading we hold describes the thread as it was
     // before the summary, and a token-usage update that arrives during the turn
@@ -1221,7 +1249,11 @@ async function handleServerRequest(
     });
     showNextQuestion(live);
     if (reply !== "cancelled")
-      await live.rpc.respond(id, codexQuestionResponse(questions, reply));
+      await live.rpc.respond(
+        id,
+        codexQuestionResponse(questions, reply),
+        takeDecidedBy(live, uiId),
+      );
     return;
   }
 
@@ -1260,11 +1292,15 @@ async function handleServerRequest(
     const decision = await pending;
     live.onEvent({ type: "approval.resolved", requestId: uiId, decision });
     if (decision !== "cancelled")
-      await live.rpc.respond(id, {
-        action: decision === "allow" ? "accept" : "decline",
-        content: decision === "allow" ? confirmation.content : null,
-        _meta: null,
-      });
+      await live.rpc.respond(
+        id,
+        {
+          action: decision === "allow" ? "accept" : "decline",
+          content: decision === "allow" ? confirmation.content : null,
+          _meta: null,
+        },
+        takeDecidedBy(live, uiId),
+      );
     return;
   }
 
@@ -1323,12 +1359,16 @@ async function handleServerRequest(
       if (decision === "cancelled") return;
       if (decision === "allow") {
         const rec = asRecord(params);
-        await live.rpc.respond(id, {
-          scope: "turn",
-          permissions: rec?.permissions ?? {},
-        });
+        await live.rpc.respond(
+          id,
+          {
+            scope: "turn",
+            permissions: rec?.permissions ?? {},
+          },
+          takeDecidedBy(live, uiId),
+        );
       } else {
-        await live.rpc.respond(id, { permissions: {} });
+        await live.rpc.respond(id, { permissions: {} }, takeDecidedBy(live, uiId));
       }
       return;
     }
@@ -1358,9 +1398,14 @@ async function handleServerRequest(
     decision,
   });
   if (decision === "cancelled") return;
-  await live.rpc.respond(id, {
-    decision: toCodexApprovalDecision(decision, mapped.kind),
-  });
+  // Who gave the answer goes to the session event log with it (`session_events.rs`).
+  await live.rpc.respond(
+    id,
+    {
+      decision: toCodexApprovalDecision(decision, mapped.kind),
+    },
+    takeDecidedBy(live, uiId),
+  );
 }
 
 function waitApproval(
