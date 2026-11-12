@@ -86,6 +86,11 @@ import {
   withSessionMemory,
 } from "../../features/sessions/model/sessionMemory";
 import { beginRun, closeRun } from "../../features/sessions/model/sessionRunLog";
+import {
+  BROWSER_SNAPSHOT_ORIGIN,
+  runAutoSnapshot,
+  takeBrowserNote,
+} from "../../features/browser/model/autoSnapshot";
 import { shouldGenerateSessionTitle } from "../../features/sessions/model/sessionTitle";
 import { resolveLinkedWorkItem } from "../../features/sessions/model/sessionWorkItem";
 import { dequeueQueuedMessage, queuedMessageForSubmit } from "../../features/sessions/model/messageQueue";
@@ -1484,6 +1489,22 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
               toolsPrimed.current.mark(sessionId, current.harness);
             }
           }
+          // What Watchman saw in the owner's dev server after the agent's last UI change
+          // (browser/model/autoSnapshot.ts): paths, never pictures, for the same turns the
+          // tools are told about; any other turn leaves it for the next one.
+          if (
+            !rawCommand &&
+            !proposalDraft &&
+            !current.inboxAsk &&
+            !current.orchestrationLeadId &&
+            !orchestrator.run(sessionId)
+          ) {
+            const browserNote = takeBrowserNote(sessionId);
+            if (browserNote) {
+              tails.push({ start: sendText.length, origin: BROWSER_SNAPSHOT_ORIGIN });
+              sendText += `\n\n${browserNote}`;
+            }
+          }
           if (operatorCommand.matched) {
             const cli = `${shellPath(await invoke<string>("app_cli_path"))} app`;
             tails.push({ start: sendText.length, origin: "automated:watchman_instructions" });
@@ -1661,6 +1682,10 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
               );
             // The one record of a run, for every agent (sessionRunLog.ts): shadow until compared.
             if (finished) void closeRun(finished);
+            // An agent that changed the UI is handed a snapshot of the dev server on its
+            // next turn; never for an orchestration worker or lead (autoSnapshot.ts).
+            if (finished && buildSucceeded && !providerFailureSeen)
+              void runAutoSnapshot(finished, !!finished.orchestrationLeadId || !!orchestrator.run(sessionId));
             // The conversation on screen speaks, and voice mode's own session
             // wherever the owner is (readAloud.ts `speaksSessionReply`): any
             // other background session talking over it would be noise.

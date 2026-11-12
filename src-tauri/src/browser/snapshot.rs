@@ -27,7 +27,12 @@
 //!     this has been checked to do;
 //!   * the picture is the web view's own pixels, so a Retina screen gives twice
 //!     the width and height of `Emulation`'s one-to-one picture, and a tab
-//!     hidden behind another draws nothing ([`NO_ANSWER`]).
+//!     hidden behind another draws nothing ([`NO_ANSWER`]);
+//!   * a picture of one element or region has no DevTools clip to ask for: the
+//!     page scrolls it into view, the viewport is drawn, and the part is cut out
+//!     of that picture in Rust ([`crop_png`], by the Retina ratio of the picture
+//!     to the viewport). So on macOS only the part on screen can be drawn, and
+//!     the answer's `note` says when some of it was not.
 //! Linux (WebKitGTK `get_snapshot`) has no code yet: the call says so plainly
 //! and the agent still has `browser.read`.
 //!
@@ -44,6 +49,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager, Webview};
 
+use super::agent::Target;
 use super::tabs::{self, DeviceView};
 use super::turns::TabTurns;
 
@@ -90,7 +96,14 @@ const NO_ANSWER: &str = "The page did not draw in time; it may be hidden behind 
 const BUSY: &str = "Another picture of this page is still being taken; try again shortly.";
 const NOT_OPENED: &str = "The new page did not open in time.";
 const NOT_ON_THIS_SYSTEM: &str =
-    "Pictures of a page aren't available on this system yet; use browser.read for its text and controls.";
+    "Pictures of a page aren't available on Linux; use browser.read for its text and controls.";
+/// What a picture of one element or region says when its box is not on the page.
+const OFF_SCREEN: &str = "That element or region has no part inside the page to draw.";
+const NO_PICTURE: &str = "The page gave no picture.";
+/// Space kept around an element or region in its picture, in CSS px.
+const REGION_MARGIN: f64 = 8.0;
+/// The biggest element or region picture: browsers can't draw a bigger one.
+const MAX_PART: (f64, f64) = (4000.0, MAX_FULL_HEIGHT);
 const CACHE_FOLDER: &str = "browser-snapshots";
 /// What macOS says to a whole-page picture ([`snapshot_tab_as_shown`]).
 #[cfg(any(target_os = "macos", test))]
@@ -129,10 +142,14 @@ impl Moment {
 #[serde(rename_all = "camelCase")]
 pub struct Shot {
     /// "phone", "ipad", "ipad-landscape", "desktop", or "current": as it is on screen.
-    view: String,
-    path: String,
-    width: u32,
-    height: u32,
+    pub view: String,
+    pub path: String,
+    pub width: u32,
+    pub height: u32,
+    /// What to know about the picture when it is not simply what was asked for:
+    /// part of the element was off screen, or too big to draw whole.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 /// The view's name, as its file and in the answer.
@@ -169,6 +186,148 @@ pub fn capture_params(content: Option<(f64, f64)>) -> Value {
             "clip": { "x": 0, "y": 0, "width": width, "height": height.min(MAX_FULL_HEIGHT), "scale": 1 },
         }),
     }
+}
+
+/// A box in CSS px.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+pub struct Clip {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// Where an element (or a rectangle) is once the page has scrolled it into view
+/// (`design.js` `region`): in the page's own coordinates, which a DevTools clip
+/// takes, and in the viewport's, which a crop of the viewport's picture takes.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Region {
+    pub page: Clip,
+    pub view: Clip,
+    pub viewport: super::Size,
+    pub document: super::Size,
+}
+
+/// `clip` with `margin` around it, kept inside `bounds` (width, height; a bound
+/// of nothing is no bound) and no bigger than [`MAX_PART`]. `None` when no
+/// part of it is left to draw, or a number is not a number: the page chose these.
+pub fn padded(clip: Clip, margin: f64, bounds: (f64, f64)) -> Option<Clip> {
+    let values = [clip.x, clip.y, clip.width, clip.height, margin, bounds.0, bounds.1];
+    if values.iter().any(|value| !value.is_finite()) || clip.width <= 0.0 || clip.height <= 0.0 {
+        return None;
+    }
+    let right = if bounds.0 > 0.0 { bounds.0 } else { f64::MAX };
+    let bottom = if bounds.1 > 0.0 { bounds.1 } else { f64::MAX };
+    let left = (clip.x - margin).max(0.0);
+    let top = (clip.y - margin).max(0.0);
+    let width = (clip.x + clip.width + margin).min(right) - left;
+    let height = (clip.y + clip.height + margin).min(bottom) - top;
+    (width >= 1.0 && height >= 1.0).then(|| Clip {
+        x: left,
+        y: top,
+        width: width.min(MAX_PART.0),
+        height: height.min(MAX_PART.1),
+    })
+}
+
+/// Whether `clip` lies inside `bounds` (a half pixel of rounding allowed).
+fn within(clip: Clip, bounds: (f64, f64)) -> bool {
+    clip.x >= -0.5 && clip.y >= -0.5 && clip.x + clip.width <= bounds.0 + 0.5 && clip.y + clip.height <= bounds.1 + 0.5
+}
+
+/// `Page.captureScreenshot`'s parameters for just `clip`, in the page's own
+/// coordinates (beyond the viewport, so an element need not be on screen).
+pub fn capture_clip_params(clip: Clip) -> Value {
+    json!({
+        "format": "png",
+        "captureBeyondViewport": true,
+        "clip": { "x": clip.x, "y": clip.y, "width": clip.width, "height": clip.height, "scale": 1 },
+    })
+}
+
+/// The script asking the page where `target` is (`design.js` `region`).
+pub fn region_script(target: &Target) -> String {
+    // Numbers `Target::check` has already found finite, written in a fixed order.
+    let rect = target.rect.as_ref().map_or("null".to_string(), |rect| {
+        format!(r#"{{"x":{},"y":{},"width":{},"height":{}}}"#, rect.x, rect.y, rect.width, rect.height)
+    });
+    format!(
+        "(function(){{try{{var d=window.__watchmanDesign;return d?d.region({},{rect},{}):null}}catch(e){{return null}}}})()",
+        target.locator_arguments(),
+        target.keep_scroll
+    )
+}
+
+/// What `design.js` `region` said, from `Runtime.evaluate`'s answer: the region,
+/// or why there is none, in words (the candidates, when several elements fit).
+pub fn read_region(answer: &str) -> Result<Region, String> {
+    let answer: Value = serde_json::from_str(answer).map_err(|_| NO_PICTURE.to_string())?;
+    let said = answer
+        .pointer("/result/value")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "The page did not say where that is; it may still be loading.".to_string())?;
+    let said: Value = serde_json::from_str(said).map_err(|_| NO_PICTURE.to_string())?;
+    if let Some(found) = said.get("ambiguous") {
+        let found = super::agent::read_ambiguity(found).ok_or_else(|| NO_PICTURE.to_string())?;
+        return Err(super::agent::ambiguous_error(&found));
+    }
+    if let Some(error) = said.get("error").and_then(Value::as_str) {
+        return Err(error.chars().take(200).collect());
+    }
+    serde_json::from_value(said).map_err(|_| NO_PICTURE.to_string())
+}
+
+/// `bytes`, a PNG, cut to `clip` in its own pixels. Colour and depth stay what
+/// they were (8 bits a channel; 16 are narrowed), the picture the web view gave
+/// is not resampled. Used where there is no DevTools clip (macOS).
+pub fn crop_png(bytes: &[u8], left: u32, top: u32, width: u32, height: u32) -> Result<Vec<u8>, String> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = decoder.read_info().map_err(|error| error.to_string())?;
+    let size = reader.output_buffer_size().ok_or_else(|| NO_PICTURE.to_string())?;
+    let mut pixels = vec![0u8; size];
+    let frame = reader.next_frame(&mut pixels).map_err(|error| error.to_string())?;
+    let (full_width, full_height) = (frame.width, frame.height);
+    let right = left.checked_add(width).filter(|right| *right <= full_width);
+    let bottom = top.checked_add(height).filter(|bottom| *bottom <= full_height);
+    let (Some(right), Some(bottom)) = (right, bottom) else {
+        return Err("The part to cut is outside the picture.".to_string());
+    };
+    if width == 0 || height == 0 {
+        return Err("The part to cut has no size.".to_string());
+    }
+    let channels = frame.color_type.samples();
+    let row = full_width as usize * channels;
+    let mut cut = Vec::with_capacity(width as usize * height as usize * channels);
+    for y in top..bottom {
+        let start = y as usize * row + left as usize * channels;
+        cut.extend_from_slice(&pixels[start..start + (right - left) as usize * channels]);
+    }
+    let mut out = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut out, width, height);
+        encoder.set_color(frame.color_type);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().map_err(|error| error.to_string())?;
+        writer.write_image_data(&cut).map_err(|error| error.to_string())?;
+    }
+    Ok(out)
+}
+
+/// The pixels (left, top, width, height) of `clip` (CSS px in the viewport) in a
+/// viewport picture `picture` px across and down of a viewport `viewport_width`
+/// CSS px across: a Retina screen draws twice as many pixels as there are CSS px.
+fn pixels_of(clip: Clip, picture: (u32, u32), viewport_width: f64) -> Option<(u32, u32, u32, u32)> {
+    if viewport_width <= 0.0 || !viewport_width.is_finite() {
+        return None;
+    }
+    let scale = f64::from(picture.0) / viewport_width;
+    let edge = |value: f64| (value * scale).round().max(0.0) as u32;
+    let (left, top) = (edge(clip.x).min(picture.0), edge(clip.y).min(picture.1));
+    let right = edge(clip.x + clip.width).min(picture.0);
+    let bottom = edge(clip.y + clip.height).min(picture.1);
+    let (width, height) = (right.checked_sub(left)?, bottom.checked_sub(top)?);
+    (width > 0 && height > 0).then_some((left, top, width, height))
 }
 
 /// The page's whole size, from `Page.getLayoutMetrics`.
@@ -293,6 +452,12 @@ trait Page {
     fn command(&self, method: &'static str, params: &Value, wait: Duration) -> Result<String, String>;
     /// Whether it is on a web page, not its blank start page.
     fn on_web_page(&self) -> bool;
+    /// Whether a picture of one part is a crop of the viewport's picture: macOS's
+    /// web view has no DevTools clip, so there the part is cut out of the picture
+    /// of what is on screen (`crop_png`). Elsewhere the page draws only the clip.
+    fn crops_viewport(&self) -> bool {
+        cfg!(target_os = "macos")
+    }
 }
 
 impl Page for Webview {
@@ -417,18 +582,81 @@ fn wait_until_loaded(page: &impl Page, deadline: Instant) -> Result<(), String> 
     }
 }
 
+/// What a picture is of.
+#[derive(Clone, Copy)]
+enum Capture<'a> {
+    /// What the viewport shows.
+    Viewport,
+    /// All of the page.
+    Whole,
+    /// One element, or a rectangle of the page.
+    Part(&'a Target),
+}
+
+/// What a request asks a picture of: the part named, else the whole page when
+/// `full`, else what is on screen.
+fn capture_of(full: bool, target: Option<&Target>) -> Capture<'_> {
+    match (target, full) {
+        (Some(target), _) => Capture::Part(target),
+        (None, true) => Capture::Whole,
+        (None, false) => Capture::Viewport,
+    }
+}
+
+/// The file a picture of `what` in `view` is saved as: a part beside, not over,
+/// the page's own picture, so each file still matches its name.
+fn file_name(view: &str, what: Capture<'_>) -> String {
+    match what {
+        Capture::Part(_) => format!("{view}-part.png"),
+        Capture::Viewport | Capture::Whole => format!("{view}.png"),
+    }
+}
+
+const CUT_OFF: &str = "Part of that is outside the screen, so the picture shows only the part inside it; scroll or ask in a bigger view for the rest.";
+const TOO_BIG: &str = "That is bigger than a picture can be, so the picture is cut where a picture ends.";
+
+/// One element or region, drawn: with a DevTools clip, or (no clip on macOS) cut
+/// out of the picture of the viewport. Scrolling it into view comes first
+/// (`design.js` `region`), whichever way it is drawn. With a note when it could
+/// not be drawn whole.
+fn draw_part(page: &impl Page, target: &Target, deadline: Instant) -> Result<(Vec<u8>, Option<String>), String> {
+    let question = json!({ "expression": region_script(target), "returnByValue": true });
+    let region = read_region(&ask(page, "Runtime.evaluate", &question, deadline)?)?;
+    if page.crops_viewport() {
+        let viewport = (region.viewport.width, region.viewport.height);
+        let clip = padded(region.view, REGION_MARGIN, viewport).ok_or(OFF_SCREEN)?;
+        let answer = ask(page, "Page.captureScreenshot", &capture_params(None), deadline)?;
+        let picture = picture_of(&answer).ok_or(NO_PICTURE)?;
+        let size = png_size(&picture).ok_or(NO_PICTURE)?;
+        let (left, top, width, height) = pixels_of(clip, size, region.viewport.width).ok_or(OFF_SCREEN)?;
+        let note = (!within(region.view, viewport)).then(|| CUT_OFF.to_string());
+        return Ok((crop_png(&picture, left, top, width, height)?, note));
+    }
+    let document = (region.document.width, region.document.height);
+    let clip = padded(region.page, REGION_MARGIN, document).ok_or(OFF_SCREEN)?;
+    let answer = ask(page, "Page.captureScreenshot", &capture_clip_params(clip), deadline)?;
+    let picture = picture_of(&answer).ok_or(NO_PICTURE)?;
+    let note = (region.page.width > MAX_PART.0 || region.page.height > MAX_PART.1).then(|| TOO_BIG.to_string());
+    Ok((picture, note))
+}
+
 /// Takes one picture of the page as it is laid out now and writes it to `path`.
-fn draw(page: &impl Page, full: bool, path: PathBuf, view: &str, deadline: Instant) -> Result<Shot, String> {
-    let content = if full {
-        content_size(&ask(page, "Page.getLayoutMetrics", &json!({}), deadline)?)
-    } else {
-        None
+fn draw(page: &impl Page, what: Capture<'_>, path: PathBuf, view: &str, deadline: Instant) -> Result<Shot, String> {
+    let (bytes, note) = match what {
+        Capture::Part(target) => draw_part(page, target, deadline)?,
+        Capture::Whole => {
+            let content = content_size(&ask(page, "Page.getLayoutMetrics", &json!({}), deadline)?);
+            let answer = ask(page, "Page.captureScreenshot", &capture_params(content), deadline)?;
+            (picture_of(&answer).ok_or(NO_PICTURE)?, None)
+        }
+        Capture::Viewport => {
+            let answer = ask(page, "Page.captureScreenshot", &capture_params(None), deadline)?;
+            (picture_of(&answer).ok_or(NO_PICTURE)?, None)
+        }
     };
-    let answer = ask(page, "Page.captureScreenshot", &capture_params(content), deadline)?;
-    let bytes = picture_of(&answer).ok_or("The page gave no picture.")?;
-    let (width, height) = png_size(&bytes).ok_or("The page gave no picture.")?;
+    let (width, height) = png_size(&bytes).ok_or(NO_PICTURE)?;
     std::fs::write(&path, &bytes).map_err(|error| format!("Could not save the picture: {error}"))?;
-    Ok(Shot { view: view.to_string(), path: path.to_string_lossy().into_owned(), width, height })
+    Ok(Shot { view: view.to_string(), path: path.to_string_lossy().into_owned(), width, height, note })
 }
 
 /// The agent a picture in `view` is drawn with: always one, so a desktop picture
@@ -440,19 +668,19 @@ pub fn capture_agent(view: DeviceView) -> &'static str {
 
 /// Lays the page out as `view` and draws it.
 #[cfg(any(not(target_os = "macos"), test))]
-fn lay_out_and_draw(page: &impl Page, view: DeviceView, full: bool, path: PathBuf, deadline: Instant) -> Result<Shot, String> {
+fn lay_out_and_draw(page: &impl Page, view: DeviceView, what: Capture<'_>, path: PathBuf, deadline: Instant) -> Result<Shot, String> {
     ask(page, "Emulation.setDeviceMetricsOverride", &metrics_for(view), deadline)?;
     ask(page, "Emulation.setUserAgentOverride", &json!({ "userAgent": capture_agent(view) }), deadline)?;
     std::thread::sleep(SETTLE);
-    draw(page, full, path, view_name(view), deadline)
+    draw(page, what, path, view_name(view), deadline)
 }
 
 /// Lays the page out as `view`, draws it, and always puts the page back: also
 /// after a command that timed out, since a busy page can still apply it later,
 /// and commands reach it in order. An empty agent drops the override.
 #[cfg(any(not(target_os = "macos"), test))]
-fn draw_as(page: &impl Page, view: DeviceView, full: bool, path: PathBuf, deadline: Instant) -> Result<Shot, String> {
-    let shot = lay_out_and_draw(page, view, full, path, deadline);
+fn draw_as(page: &impl Page, view: DeviceView, what: Capture<'_>, path: PathBuf, deadline: Instant) -> Result<Shot, String> {
+    let shot = lay_out_and_draw(page, view, what, path, deadline);
     let _ = page.command("Emulation.setUserAgentOverride", &json!({ "userAgent": "" }), RESTORE_ANSWER);
     let _ = page.command("Emulation.clearDeviceMetricsOverride", &json!({}), RESTORE_ANSWER);
     shot
@@ -462,6 +690,8 @@ fn draw_as(page: &impl Page, view: DeviceView, full: bool, path: PathBuf, deadli
 struct Request<'a> {
     views: &'a [DeviceView],
     full: bool,
+    /// One element or region instead of the page.
+    target: Option<&'a Target>,
     moment: Moment,
     deadline: Instant,
 }
@@ -476,7 +706,7 @@ fn snapshot_tab<P: Page>(
     folder: &Path,
     request: Request<'_>,
 ) -> Result<Vec<Shot>, String> {
-    let Request { views, full, moment, deadline } = request;
+    let Request { views, full, target, moment, deadline } = request;
     if moment == Moment::Opened {
         wait_until_opened(&find, deadline)?;
     }
@@ -488,12 +718,13 @@ fn snapshot_tab<P: Page>(
     }
     wait_until_loaded(&page, deadline)?;
     std::fs::create_dir_all(folder).map_err(|error| format!("Could not save the picture: {error}"))?;
+    let what = capture_of(full, target);
     if views.is_empty() {
-        return Ok(vec![draw(&page, full, folder.join("current.png"), "current", deadline)?]);
+        return Ok(vec![draw(&page, what, folder.join(file_name("current", what)), "current", deadline)?]);
     }
     views
         .iter()
-        .map(|view| draw_as(&page, *view, full, folder.join(format!("{}.png", view_name(*view))), deadline))
+        .map(|view| draw_as(&page, *view, what, folder.join(file_name(view_name(*view), what)), deadline))
         .collect()
 }
 
@@ -511,7 +742,7 @@ fn snapshot_tab_as_shown<P: Page>(
     folder: &Path,
     request: Request<'_>,
 ) -> Result<Vec<Shot>, String> {
-    let Request { views, full, moment, deadline } = request;
+    let Request { views, full, target, moment, deadline } = request;
     if moment == Moment::Opened {
         wait_until_opened(&find, deadline)?;
     }
@@ -524,10 +755,9 @@ fn snapshot_tab_as_shown<P: Page>(
     }
     wait_until_loaded(&page, deadline)?;
     std::fs::create_dir_all(folder).map_err(|error| format!("Could not save the picture: {error}"))?;
-    match drawn.first() {
-        None => Ok(vec![draw(&page, false, folder.join("current.png"), "current", deadline)?]),
-        Some(view) => Ok(vec![draw(&page, false, folder.join(format!("{}.png", view_name(*view))), view_name(*view), deadline)?]),
-    }
+    let what = capture_of(false, target);
+    let view = drawn.first().map_or("current", |view| view_name(*view));
+    Ok(vec![draw(&page, what, folder.join(file_name(view, what)), view, deadline)?])
 }
 
 /// This tab's folder of pictures.
@@ -539,14 +769,33 @@ fn folder_of(app: &AppHandle, id: &str) -> Result<PathBuf, String> {
     Ok(cache.join(CACHE_FOLDER).join(id))
 }
 
+/// What a call to [`take`] asks for besides the views: the moment, and one
+/// element or region instead of the whole page.
+pub(crate) struct Ask<'a> {
+    pub full: bool,
+    pub target: Option<&'a Target>,
+    pub moment: Moment,
+    /// When the call's time is up: `moment.budget()` from now for a picture of
+    /// its own, or what a bigger call (`look.rs`) has left of its own.
+    pub deadline: Instant,
+}
+
 /// Takes tab `id`'s pictures of `views`, or of the page as it is on screen with none.
-fn take(app: &AppHandle, id: &str, views: &[DeviceView], full: bool, moment: Moment) -> Result<Vec<Shot>, String> {
+pub(crate) fn take(app: &AppHandle, id: &str, views: &[DeviceView], want: Ask<'_>) -> Result<Vec<Shot>, String> {
+    let Ask { full, target, moment, deadline } = want;
     if !cfg!(any(windows, target_os = "macos")) {
         return Err(NOT_ON_THIS_SYSTEM.to_string());
     }
-    let deadline = Instant::now() + moment.budget();
+    if full && target.is_some() {
+        return Err("A picture of one element or region can't also be the whole page; leave out full.".to_string());
+    }
+    // A page that is still opening is waited for below; any other tab that has no
+    // page is named, with the ones there are, not guessed at.
+    if moment != Moment::Opened && tabs::page(app, id).is_none() {
+        return Err(tabs::missing_tab(id));
+    }
     let folder = folder_of(app, id)?;
-    let request = Request { views, full, moment, deadline };
+    let request = Request { views, full, target, moment, deadline };
     #[cfg(target_os = "macos")]
     let shots = snapshot_tab_as_shown(tabs::turns(), id, || tabs::page(app, id), || tabs::shown_view(id), &folder, request);
     #[cfg(not(target_os = "macos"))]
@@ -556,6 +805,43 @@ fn take(app: &AppHandle, id: &str, views: &[DeviceView], full: bool, moment: Mom
         forget(app, id);
     }
     shots
+}
+
+/// How long the picture that goes with the owner's pick may take: the page is
+/// on screen, since they just clicked in it.
+const PICK_BUDGET: Duration = Duration::from_secs(8);
+/// How many of the owner's pick pictures are kept, each under its own name: one
+/// not yet sent must not be drawn over by the next pick.
+const PICK_SLOTS: u32 = 6;
+static PICKS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// The file name of the `count`th pick's picture.
+fn pick_file_name(count: u32) -> String {
+    format!("pick-{}.png", count % PICK_SLOTS)
+}
+
+/// A picture of just the element the owner picked in tab `id`, for the chat that
+/// gets the pick: drawn where the page is (it is not scrolled), in the view the
+/// tab is in, saved apart from the agent's own pictures. `None` when it could not
+/// be drawn (Linux, a page that would not answer, an element that has since gone):
+/// the pick still goes to the chat as text, as before.
+pub(crate) fn pick_picture(app: &AppHandle, id: &str, selector: &str) -> Option<String> {
+    if selector.trim().is_empty() {
+        return None;
+    }
+    let target = Target { selector: Some(selector.to_string()), keep_scroll: true, ..Target::default() };
+    let want = Ask { full: false, target: Some(&target), moment: Moment::Now, deadline: Instant::now() + PICK_BUDGET };
+    let shot = match take(app, id, &[], want) {
+        Ok(shots) => shots.into_iter().next()?,
+        Err(why) => {
+            crate::app_log::line("browser.pick_picture_failed", &why);
+            return None;
+        }
+    };
+    let count = PICKS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let kept = Path::new(&shot.path).with_file_name(pick_file_name(count));
+    std::fs::copy(&shot.path, &kept).ok()?;
+    Some(kept.to_string_lossy().into_owned())
 }
 
 /// Removes a closed tab's pictures. Called by `tabs::browser_tab_close`.
@@ -576,11 +862,18 @@ pub async fn browser_agent_snapshot(
     views: Vec<DeviceView>,
     full: bool,
     moment: Option<Moment>,
+    target: Option<Target>,
 ) -> Result<Vec<Shot>, String> {
     let moment = moment.unwrap_or_default();
-    tauri::async_runtime::spawn_blocking(move || take(&app, &id, &views, full, moment))
-        .await
-        .map_err(|error| error.to_string())?
+    if let Some(target) = &target {
+        target.check(true)?;
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let want = Ask { full, target: target.as_ref(), moment, deadline: Instant::now() + moment.budget() };
+        take(&app, &id, &views, want)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[cfg(test)]
@@ -657,6 +950,14 @@ mod tests {
         hangs: bool,
         /// `on_web_page` says no this many times first.
         blank_for: usize,
+        /// What `design.js` `region` answers, as its JSON; `None`: the page does not say.
+        region: Option<String>,
+        /// A picture of a part is cut from the viewport's (macOS), not clipped by the page.
+        crops: bool,
+        /// How many pixels the viewport's picture has for each CSS px (a Retina screen).
+        density: u32,
+        /// The `clip` of each `Page.captureScreenshot` that had one.
+        clips: Vec<Value>,
     }
 
     impl Page for FakePage {
@@ -689,8 +990,22 @@ mod tests {
                     let (width, height) = state.size.unwrap_or((800, 600));
                     let line = format!("drawn on {} as {}", state.document, state.agent);
                     state.log.push(line);
-                    let data = base64::engine::general_purpose::STANDARD.encode(png(width, height));
+                    if let Some(clip) = params.get("clip").filter(|_| params["captureBeyondViewport"] == true) {
+                        let side = |name: &str| clip[name].as_f64().unwrap() as u32;
+                        state.clips.push(clip.clone());
+                        let data = base64::engine::general_purpose::STANDARD.encode(png(side("width"), side("height")));
+                        return Ok(json!({ "data": data }).to_string());
+                    }
+                    let density = state.density.max(1);
+                    let bytes = if state.crops { real_png(width * density, height * density) } else { png(width, height) };
+                    let data = base64::engine::general_purpose::STANDARD.encode(bytes);
                     Ok(json!({ "data": data }).to_string())
+                }
+                "Runtime.evaluate" if params["expression"].as_str().is_some_and(|text| text.contains("d.region(")) => {
+                    match state.region.clone() {
+                        Some(said) => Ok(json!({ "result": { "type": "string", "value": said } }).to_string()),
+                        None => Ok(json!({ "result": {} }).to_string()),
+                    }
                 }
                 "Runtime.evaluate" if params["expression"] == STAMP_QUESTION => {
                     let stamp = if state.stamps.len() > 1 {
@@ -723,6 +1038,27 @@ mod tests {
             }
             true
         }
+
+        fn crops_viewport(&self) -> bool {
+            self.0.lock().unwrap().crops
+        }
+    }
+
+    /// A real, decodable `width` by `height` picture: each pixel's red is its column
+    /// and its green its row (mod 256), so a crop can be told by what it holds.
+    fn real_png(width: u32, height: u32) -> Vec<u8> {
+        let mut pixels = Vec::new();
+        for y in 0..height {
+            for x in 0..width {
+                pixels.extend_from_slice(&[(x % 256) as u8, (y % 256) as u8, 0, 255]);
+            }
+        }
+        let mut out = Vec::new();
+        let mut encoder = png::Encoder::new(&mut out, width, height);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.write_header().unwrap().write_image_data(&pixels).unwrap();
+        out
     }
 
     /// A folder of its own for one test's pictures.
@@ -737,7 +1073,7 @@ mod tests {
     }
 
     fn request(views: &[DeviceView], moment: Moment, wait: Duration) -> Request<'_> {
-        Request { views, full: false, moment, deadline: soon(wait) }
+        Request { views, full: false, target: None, moment, deadline: soon(wait) }
     }
 
     /// Finding 3: parallel snapshots of one tab. Fails without the tab's turn:
@@ -979,7 +1315,7 @@ mod tests {
     fn drawn_as_shown(test: &str, page: &FakePage, shown: DeviceView, views: &[DeviceView], full: bool) -> Result<Vec<Shot>, String> {
         let saved = folder(test);
         let find = || Some(page.clone());
-        let request = Request { views, full, moment: Moment::Now, deadline: soon(Duration::from_secs(5)) };
+        let request = Request { views, full, target: None, moment: Moment::Now, deadline: soon(Duration::from_secs(5)) };
         let shots = snapshot_tab_as_shown(&TabTurns::new(), "tab", find, || Some(shown), &saved, request);
         let _ = std::fs::remove_dir_all(saved);
         shots
@@ -1030,7 +1366,7 @@ mod tests {
     fn a_tab_with_no_page_or_view_gives_no_picture() {
         let saved = folder("nopage");
         let none = || None::<FakePage>;
-        let request = Request { views: &[], full: false, moment: Moment::Now, deadline: soon(Duration::from_secs(1)) };
+        let request = Request { views: &[], full: false, target: None, moment: Moment::Now, deadline: soon(Duration::from_secs(1)) };
         let shots = snapshot_tab_as_shown(&TabTurns::new(), "tab", none, || Some(DeviceView::Desktop), &saved, request);
         assert_eq!(shots.err().as_deref(), Some(NO_PAGE));
     }
@@ -1051,5 +1387,248 @@ mod tests {
         let bytes = png(390, 844);
         assert_eq!(picture_of(&screenshot_answer(&bytes)), Some(bytes));
         assert!(picture_of(&screenshot_answer(b"<html>")).is_none());
+    }
+
+    // One element or region.
+
+    fn clip(x: f64, y: f64, width: f64, height: f64) -> Clip {
+        Clip { x, y, width, height }
+    }
+
+    /// FAILS if the margin is not added, the box leaves the page, or a box with
+    /// nothing inside the page (or a made-up number) is drawn.
+    #[test]
+    fn the_clip_is_the_box_and_a_margin_kept_inside_the_page() {
+        assert_eq!(padded(clip(100.0, 200.0, 50.0, 30.0), 8.0, (1000.0, 3000.0)), Some(clip(92.0, 192.0, 66.0, 46.0)));
+        // At the page's edge the margin stops there.
+        assert_eq!(padded(clip(2.0, 3.0, 50.0, 30.0), 8.0, (1000.0, 3000.0)), Some(clip(0.0, 0.0, 60.0, 41.0)));
+        assert_eq!(padded(clip(990.0, 0.0, 50.0, 30.0), 8.0, (1000.0, 3000.0)), Some(clip(982.0, 0.0, 18.0, 38.0)));
+        // A page that did not say how big it is bounds nothing.
+        assert_eq!(padded(clip(10.0, 10.0, 20.0, 20.0), 0.0, (0.0, 0.0)), Some(clip(10.0, 10.0, 20.0, 20.0)));
+        for nothing in [
+            clip(2000.0, 0.0, 50.0, 30.0),
+            clip(0.0, 5000.0, 50.0, 30.0),
+            clip(10.0, 10.0, 0.0, 30.0),
+            clip(10.0, 10.0, 50.0, -1.0),
+            clip(f64::NAN, 0.0, 50.0, 30.0),
+            clip(0.0, 0.0, f64::INFINITY, 30.0),
+        ] {
+            assert_eq!(padded(nothing, 8.0, (1000.0, 3000.0)), None, "{nothing:?}");
+        }
+        let huge = padded(clip(0.0, 0.0, 9000.0, 40_000.0), 0.0, (9000.0, 40_000.0)).unwrap();
+        assert_eq!((huge.width, huge.height), (MAX_PART.0, MAX_PART.1));
+        assert_eq!(capture_clip_params(clip(1.0, 2.0, 3.0, 4.0))["clip"]["height"], 4.0);
+        assert_eq!(capture_clip_params(clip(1.0, 2.0, 3.0, 4.0))["captureBeyondViewport"], true);
+    }
+
+    fn by_selector(selector: &str) -> Target {
+        Target { selector: Some(selector.to_string()), ..Target::default() }
+    }
+
+    #[test]
+    fn the_page_is_asked_where_the_target_is_with_its_values_as_literals() {
+        let script = region_script(&by_selector("#a\"),alert(1),(\""));
+        assert!(script.contains(r##"d.region(null,"#a\"),alert(1),(\"",null,null,false)"##), "{script}");
+        let by_text = Target { text: Some("Save".into()), ..Target::default() };
+        assert!(region_script(&by_text).contains(r#"d.region(null,null,{"text":"Save"},null,false)"#));
+        let rect = Target { rect: Some(super::super::Rect { x: 1.0, y: 2.0, width: 30.0, height: 40.0 }), ..Target::default() };
+        assert!(region_script(&rect).contains(r#"null,null,null,{"x":1,"y":2,"width":30,"height":40},false)"#));
+        // The owner's own pick: drawn where it is, the page not moved.
+        let kept = Target { keep_scroll: true, ..by_selector("#card") };
+        assert!(region_script(&kept).contains(r##"d.region(null,"#card",null,null,true)"##));
+    }
+
+    fn said(value: Value) -> String {
+        json!({ "result": { "type": "string", "value": value.to_string() } }).to_string()
+    }
+
+    #[test]
+    fn a_region_is_read_or_its_absence_said_in_words() {
+        let region = json!({
+            "view": { "x": 40, "y": 300, "width": 200, "height": 120 },
+            "page": { "x": 40, "y": 400, "width": 200, "height": 120 },
+            "viewport": { "width": 390, "height": 844 },
+            "document": { "width": 390, "height": 2000 },
+        });
+        let got = read_region(&said(region)).unwrap();
+        assert_eq!(got.page, clip(40.0, 400.0, 200.0, 120.0));
+        assert_eq!(got.viewport.width, 390.0);
+        assert!(read_region(&said(json!({ "error": "No such element; nothing matches that selector." }))).unwrap_err().contains("No such element"));
+        let several = json!({ "ambiguous": { "count": 2, "candidates": [
+            { "ref": 4, "tag": "button", "text": "Delete", "rect": { "x": 1, "y": 2, "width": 3, "height": 4 } },
+            { "ref": 5, "tag": "button", "text": "Delete", "rect": { "x": 1, "y": 9, "width": 3, "height": 4 } },
+        ] } });
+        let refused = read_region(&said(several)).unwrap_err();
+        assert!(refused.starts_with("ambiguous:") && refused.contains("\"ref\":5"), "{refused}");
+        assert!(read_region("{}").is_err());
+        assert!(read_region(&said(json!({ "view": 1 }))).is_err());
+    }
+
+    /// FAILS if a crop takes the wrong pixels (rows, columns) or changes the colours.
+    #[test]
+    fn a_crop_keeps_exactly_the_pixels_asked_for() {
+        let cropped = crop_png(&real_png(8, 6), 2, 1, 3, 2).unwrap();
+        let mut reader = png::Decoder::new(std::io::Cursor::new(&cropped)).read_info().unwrap();
+        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+        let frame = reader.next_frame(&mut pixels).unwrap();
+        assert_eq!((frame.width, frame.height), (3, 2));
+        assert_eq!(&pixels[0..4], &[2, 1, 0, 255]);
+        assert_eq!(&pixels[8..12], &[4, 1, 0, 255]);
+        assert_eq!(&pixels[12..16], &[2, 2, 0, 255]);
+        assert!(crop_png(&real_png(8, 6), 6, 1, 3, 2).is_err(), "past the right edge");
+        assert!(crop_png(&real_png(8, 6), 0, 5, 1, 2).is_err(), "past the bottom");
+        assert!(crop_png(&real_png(8, 6), 0, 0, 0, 2).is_err());
+        assert!(crop_png(b"not a picture", 0, 0, 1, 1).is_err());
+    }
+
+    /// FAILS if a Retina picture is cut as if it were one pixel per CSS px.
+    #[test]
+    fn a_crop_is_scaled_to_the_density_of_the_picture() {
+        let part = clip(10.0, 20.0, 30.0, 40.0);
+        assert_eq!(pixels_of(part, (390, 844), 390.0), Some((10, 20, 30, 40)));
+        assert_eq!(pixels_of(part, (780, 1688), 390.0), Some((20, 40, 60, 80)));
+        // Cut at the picture's end, never past it.
+        assert_eq!(pixels_of(clip(380.0, 830.0, 30.0, 40.0), (390, 844), 390.0), Some((380, 830, 10, 14)));
+        assert_eq!(pixels_of(clip(500.0, 0.0, 10.0, 10.0), (390, 844), 390.0), None);
+        assert_eq!(pixels_of(part, (390, 844), 0.0), None);
+    }
+
+    fn part_region(view: Clip, page: Clip) -> String {
+        json!({
+            "view": { "x": view.x, "y": view.y, "width": view.width, "height": view.height },
+            "page": { "x": page.x, "y": page.y, "width": page.width, "height": page.height },
+            "viewport": { "width": 800, "height": 600 },
+            "document": { "width": 800, "height": 2000 },
+        })
+        .to_string()
+    }
+
+    /// Windows: the page draws just the clip, in its own coordinates, in each view.
+    #[test]
+    fn a_picture_of_one_element_is_a_clip_of_the_page_in_each_view() {
+        let page = FakePage::default();
+        page.0.lock().unwrap().region = Some(part_region(clip(40.0, 300.0, 200.0, 120.0), clip(40.0, 400.0, 200.0, 120.0)));
+        let target = by_selector("#card");
+        let saved = folder("part");
+        let find = || Some(page.clone());
+        let request = Request {
+            views: &[DeviceView::Phone, DeviceView::Desktop],
+            full: false,
+            target: Some(&target),
+            moment: Moment::Now,
+            deadline: soon(Duration::from_secs(10)),
+        };
+        let shots = snapshot_tab(&TabTurns::new(), "tab", find, &saved, request).unwrap();
+        assert_eq!(shots.iter().map(|shot| shot.view.as_str()).collect::<Vec<_>>(), ["phone", "desktop"]);
+        for shot in &shots {
+            assert!(shot.path.ends_with(&format!("{}-part.png", shot.view)), "{}", shot.path);
+            assert_eq!((shot.width, shot.height), (216, 136), "40 and 200 plus a margin each side");
+            assert_eq!(shot.note, None);
+        }
+        let state = page.0.lock().unwrap();
+        assert_eq!(state.clips.len(), 2);
+        assert_eq!((state.clips[0]["x"].as_f64(), state.clips[0]["y"].as_f64()), (Some(32.0), Some(392.0)));
+        assert_eq!((state.size, state.agent.as_str()), (None, ""), "the page is put back");
+        drop(state);
+        let _ = std::fs::remove_dir_all(saved);
+    }
+
+    /// FAILS if the page's whole picture is written over by a picture of a part.
+    #[test]
+    fn a_part_is_saved_beside_the_pages_own_picture() {
+        assert_eq!(file_name("phone", Capture::Viewport), "phone.png");
+        assert_eq!(file_name("phone", Capture::Whole), "phone.png");
+        assert_eq!(file_name("current", Capture::Part(&Target::default())), "current-part.png");
+        assert!(matches!(capture_of(true, None), Capture::Whole));
+        assert!(matches!(capture_of(false, None), Capture::Viewport));
+        let target = by_selector("a");
+        assert!(matches!(capture_of(true, Some(&target)), Capture::Part(_)));
+    }
+
+    /// FAILS if an ambiguous or missing element is drawn anyway, or still waits
+    /// for a picture of nothing.
+    #[test]
+    fn an_element_that_cannot_be_told_is_answered_not_drawn() {
+        let several = json!({ "ambiguous": { "count": 2, "candidates": [
+            { "ref": 1, "tag": "b", "text": "Same", "rect": { "x": 0, "y": 0, "width": 5, "height": 5 } },
+            { "ref": 2, "tag": "i", "text": "Same", "rect": { "x": 0, "y": 9, "width": 5, "height": 5 } },
+        ] } });
+        let missing = json!({ "error": "No such element; nothing matches that selector." });
+        for (answer, expected) in [(several, "ambiguous:"), (missing, "No such element")] {
+            let page = FakePage::default();
+            page.0.lock().unwrap().region = Some(answer.to_string());
+            let target = by_selector("#x");
+            let saved = folder("unclear");
+            let find = || Some(page.clone());
+            let request = Request { views: &[], full: false, target: Some(&target), moment: Moment::Now, deadline: soon(Duration::from_secs(5)) };
+            let error = snapshot_tab(&TabTurns::new(), "tab", find, &saved, request).unwrap_err();
+            assert!(error.starts_with(expected), "{error}");
+            assert!(!page.0.lock().unwrap().log.contains(&"Page.captureScreenshot".to_string()));
+            let _ = std::fs::remove_dir_all(saved);
+        }
+    }
+
+    fn cropped_on_mac(region: String, density: u32) -> (Shot, FakePage) {
+        let page = FakePage::default();
+        {
+            let mut state = page.0.lock().unwrap();
+            state.region = Some(region);
+            state.crops = true;
+            state.density = density;
+        }
+        let target = by_selector("#card");
+        // A folder of its own for every call: the tests that use this run side by side, and one
+        // clearing a shared folder while another saves into it lost that picture.
+        static CALL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let call = CALL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let saved = folder(&format!("cropped-{call}"));
+        let find = || Some(page.clone());
+        let request = Request { views: &[], full: false, target: Some(&target), moment: Moment::Now, deadline: soon(Duration::from_secs(5)) };
+        let shots = snapshot_tab_as_shown(&TabTurns::new(), "tab", find, || Some(DeviceView::Desktop), &saved, request).unwrap();
+        let shot = shots.into_iter().next().unwrap();
+        let _ = std::fs::remove_dir_all(saved);
+        (shot, page)
+    }
+
+    /// macOS: the viewport is drawn, then cut to the box in its own pixels.
+    #[test]
+    fn on_macos_the_part_is_cut_from_the_viewport_picture_at_its_density() {
+        let on_screen = part_region(clip(40.0, 300.0, 200.0, 120.0), clip(40.0, 300.0, 200.0, 120.0));
+        let (shot, page) = cropped_on_mac(on_screen.clone(), 1);
+        assert_eq!((shot.width, shot.height, shot.view.as_str()), (216, 136, "current"));
+        assert_eq!(shot.note, None);
+        let log = page.0.lock().unwrap().log.clone();
+        assert!(!log.iter().any(|line| line.starts_with("Emulation.")), "{log:?}");
+        let (retina, _) = cropped_on_mac(on_screen, 2);
+        assert_eq!((retina.width, retina.height), (432, 272));
+    }
+
+    /// FAILS if a part that runs off the screen is cut silently: the note says so.
+    #[test]
+    fn on_macos_a_part_off_the_screen_says_so() {
+        let low = part_region(clip(40.0, 550.0, 200.0, 120.0), clip(40.0, 550.0, 200.0, 120.0));
+        let (shot, _) = cropped_on_mac(low, 1);
+        assert_eq!(shot.note.as_deref(), Some(CUT_OFF));
+        assert_eq!((shot.width, shot.height), (216, 58), "only what is inside the viewport");
+    }
+
+    /// FAILS if a second pick's picture takes the name of the first before it is sent,
+    /// or the names are not bounded.
+    #[test]
+    fn each_pick_picture_has_a_name_of_its_own_among_a_few() {
+        let names: Vec<String> = (0..PICK_SLOTS).map(pick_file_name).collect();
+        let mut unique = names.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(unique.len(), PICK_SLOTS as usize);
+        assert_eq!(pick_file_name(PICK_SLOTS), names[0], "the oldest is the first to be reused");
+        assert!(names.iter().all(|name| name.starts_with("pick-") && name.ends_with(".png") && !name.contains('/')));
+        assert_ne!(pick_file_name(0), file_name("current", Capture::Part(&Target::default())));
+    }
+
+    #[test]
+    fn what_cannot_be_asked_of_a_page_is_refused_before_it_is() {
+        assert!(NOT_ON_THIS_SYSTEM.contains("Linux"));
+        assert!(Target::default().check(true).is_err());
     }
 }
