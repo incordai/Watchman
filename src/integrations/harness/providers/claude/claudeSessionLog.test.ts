@@ -104,7 +104,9 @@ async function startTurn(
     });
   }
   await waitFor(() => users().length > before, `the prompt of "${text}"`);
-  return turn;
+  // Wrapped: an async function that returned the turn's own promise would wait for the turn
+  // to end, which needs the result this test has not yet sent.
+  return { turn };
 }
 
 beforeEach(() => {
@@ -124,7 +126,7 @@ afterEach(async () => {
 describe("a chat's agent is logged", () => {
   it("asks the desktop to log the stream under the id the agent was started with", async () => {
     const events: HarnessEvent[] = [];
-    const turn = await startTurn(events, "list the files");
+    const { turn } = await startTurn(events, "list the files");
     emit({ type: "result", subtype: "success" });
     await turn;
 
@@ -150,13 +152,13 @@ describe("who wrote the prompt is sent with it", () => {
       { origin: "owner", text: "fix the build" },
     ];
     const marked: HarnessEvent[] = [];
-    const turn1 = await startTurn(marked, "<incord_memory>x</incord_memory>\n\nfix the build", parts);
+    const { turn: turn1 } = await startTurn(marked,"<incord_memory>x</incord_memory>\n\nfix the build", parts);
     expect(origins[userIndex()]).toEqual(parts);
     emit({ type: "result", subtype: "success" });
     await turn1;
 
     const unmarked: HarnessEvent[] = [];
-    const turn2 = await startTurn(unmarked, "go on");
+    const { turn: turn2 } = await startTurn(unmarked, "go on");
     const second = sent.map((line, index) => ({ line, index })).filter(({ line }) => (JSON.parse(line) as { type?: string }).type === "user")[1];
     expect(origins[second.index]).toBeUndefined();
     emit({ type: "result", subtype: "success" });
@@ -181,7 +183,7 @@ describe("who decided an approval or a question is sent with the answer", () => 
    */
   it.each([["owner"], ["proxy"]] as const)("marks a permission answer given by the %s", async (who) => {
     const events: HarnessEvent[] = [];
-    const turn = await startTurn(events, "run the tests");
+    const { turn } = await startTurn(events, "run the tests");
     emit({
       type: "control_request",
       request_id: `perm_${who}`,
@@ -200,7 +202,7 @@ describe("who decided an approval or a question is sent with the answer", () => 
 
   it("leaves a permission answer nobody named unmarked", async () => {
     const events: HarnessEvent[] = [];
-    const turn = await startTurn(events, "run the tests");
+    const { turn } = await startTurn(events, "run the tests");
     emit({
       type: "control_request",
       request_id: "perm_none",
@@ -219,7 +221,7 @@ describe("who decided an approval or a question is sent with the answer", () => 
 
   it.each([["owner"], ["proxy"]] as const)("marks the option chosen by the %s", async (who) => {
     const events: HarnessEvent[] = [];
-    const turn = await startTurn(events, "pick one");
+    const { turn } = await startTurn(events, "pick one");
     emit({
       type: "control_request",
       request_id: `ask_${who}`,
@@ -257,7 +259,7 @@ describe("calls made by a subagent after the turn that started it", () => {
    */
   it("still reach their Agent row", async () => {
     const first: HarnessEvent[] = [];
-    const turn1 = await startTurn(first, "explore in the background");
+    const { turn: turn1 } = await startTurn(first,"explore in the background");
     emit({
       type: "assistant",
       message: {
@@ -284,7 +286,7 @@ describe("calls made by a subagent after the turn that started it", () => {
     await turn1;
 
     const second: HarnessEvent[] = [];
-    const turn2 = await startTurn(second, "and now?");
+    const { turn: turn2 } = await startTurn(second,"and now?");
     emit({
       type: "assistant",
       parent_tool_use_id: "toolu_agent",

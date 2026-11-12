@@ -315,7 +315,7 @@ pub(crate) fn append(conn: &Connection, events: &[NewEvent]) -> rusqlite::Result
     let mut next: HashMap<&str, i64> = HashMap::new();
     let mut inserted = 0;
     {
-        let mut insert = tx.prepare_cached(
+        let mut insert = tx.prepare(
             "INSERT OR IGNORE INTO session_events (
                session_id, seq, agent, provider_session_id, event_uid, message_id, kind,
                direction, at_ms, at_source, parent_tool_use_id, tool_use_id, model,
@@ -371,7 +371,7 @@ pub(crate) fn read_after(
     limit: i64,
 ) -> rusqlite::Result<EventPage> {
     let limit = limit.clamp(1, PAGE_MAX_EVENTS);
-    let mut statement = conn.prepare_cached(
+    let mut statement = conn.prepare(
         "SELECT seq, agent, provider_session_id, event_uid, message_id, kind, direction, at_ms,
                 at_source, parent_tool_use_id, tool_use_id, model, input_tokens, output_tokens,
                 cache_read_tokens, cache_creation_tokens, origin, payload
@@ -449,7 +449,7 @@ pub(crate) fn set_captured_seq(
 }
 
 pub(crate) fn captured_marks(conn: &Connection, session_id: &str) -> rusqlite::Result<Vec<CaptureMark>> {
-    let mut statement = conn.prepare_cached(
+    let mut statement = conn.prepare(
         "SELECT provider_session_id, captured_seq, updated_at
          FROM session_event_capture WHERE session_id = ?1 ORDER BY provider_session_id",
     )?;

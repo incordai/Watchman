@@ -505,6 +505,7 @@ describe("Composer question focus", () => {
     expect(send.disabled).toBe(false);
     await act(async () => send.click());
     expect(onSubmit).toHaveBeenCalledWith("Continue this feature", [], {
+      origin: "owner",
       intent: "default",
     });
   });
@@ -563,6 +564,7 @@ describe("Composer question focus", () => {
         .click(),
     );
     expect(onSubmit).toHaveBeenCalledWith("/operator list my notes", [], {
+      origin: "owner",
       intent: "default",
     });
   });
@@ -610,6 +612,7 @@ describe("Composer question focus", () => {
         .click(),
     );
     expect(onSubmit).toHaveBeenLastCalledWith("sketch the refactor", [], {
+      origin: "owner",
       intent: "plan",
     });
   });
@@ -658,6 +661,7 @@ describe("Composer question focus", () => {
         .click(),
     );
     expect(onSubmit).toHaveBeenLastCalledWith("sketch the refactor", [], {
+      origin: "owner",
       intent: "plan",
     });
   });
@@ -705,6 +709,7 @@ describe("Composer question focus", () => {
     )!;
     await act(async () => send.click());
     expect(onSubmit).toHaveBeenLastCalledWith("ship the release", [], {
+      origin: "owner",
       intent: "orchestrate",
     });
 
@@ -714,6 +719,7 @@ describe("Composer question focus", () => {
     });
     await act(async () => send.click());
     expect(onSubmit).toHaveBeenLastCalledWith("fix the build", [], {
+      origin: "owner",
       intent: "orchestrate",
     });
   });
@@ -772,6 +778,7 @@ describe("Composer question focus", () => {
     )!;
     await act(async () => send.click());
     expect(onSubmit).toHaveBeenLastCalledWith("/operator List my notes", [], {
+      origin: "owner",
       intent: "default",
     });
     expect(textarea.value).toBe("List my notes");
@@ -786,6 +793,7 @@ describe("Composer question focus", () => {
     });
     expect(onSubmit).toHaveBeenCalledTimes(2);
     expect(onSubmit).toHaveBeenLastCalledWith("/operator List my notes", [], {
+      origin: "owner",
       intent: "default",
     });
     expect(textarea.value).toBe("");
@@ -842,6 +850,7 @@ describe("Composer question focus", () => {
     );
 
     expect(onSubmit).toHaveBeenCalledWith("Ship the empty-state fix", [], {
+      origin: "owner",
       intent: "default",
     });
     expect(onDraftChange).toHaveBeenCalledWith("");
@@ -989,7 +998,7 @@ describe("Composer question focus", () => {
     );
 
     expect(onSubmit).toHaveBeenCalledTimes(2);
-    expect(onSubmit.mock.calls[1][2]).toEqual({ intent: "default" });
+    expect(onSubmit.mock.calls[1][2]).toEqual({ origin: "owner", intent: "default" });
   });
 
   it("preserves attachment ownership when a resend is restored", async () => {
