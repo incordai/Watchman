@@ -30,7 +30,8 @@ use serde_json::Value;
 
 use crate::session_events::{kind, Direction, EventDraft, PromptPart};
 use crate::session_events_common::{
-    field, parse, received, sent_draft, sent_prompts, text, time_ms, usage_of, LineState,
+    field, fill_text, gather_text, parse, received, sent_draft, sent_prompts, some_text, text, time_ms,
+    tool_summary, usage_of, LineState,
 };
 
 pub(crate) fn classify(
@@ -80,7 +81,30 @@ fn classify_received(rec: &Value, raw: &str, received_ms: i64, state: &LineState
         _ => received(kind::OTHER, raw, received_ms, at),
     };
     draft.provider_session_id = conversation_id(rec);
+    draft.text = event_text(rec, draft.kind);
     Some(draft)
+}
+
+/// The plain text of a line: a fragment of the reply, a tool call as its name and input, a
+/// tool's output or error, the turn's whole reply (or its error).
+fn event_text(rec: &Value, row_kind: &str) -> Option<String> {
+    let step = field(rec, "step_update");
+    let info = field(step, "tool_info");
+    let result = field(rec, "result");
+    match row_kind {
+        kind::ASSISTANT_DELTA => some_text(text(step, "text_delta")),
+        kind::TOOL_CALL => {
+            let name = text(info, "name").or_else(|| text(step, "tool_name")).unwrap_or("tool");
+            Some(tool_summary(name, field(info, "parameters")))
+        }
+        kind::TOOL_RESULT => some_text(text(info, "output")).or_else(|| match field(info, "error") {
+            Value::String(message) => some_text(Some(message.as_str())),
+            other => some_text(text(other, "message")),
+        }),
+        kind::USAGE => some_text(text(result, "response")),
+        kind::ERROR => some_text(text(result, "error")),
+        _ => None,
+    }
 }
 
 fn step_update(rec: &Value, raw: &str, received_ms: i64, at: Option<i64>, state: &LineState) -> EventDraft {
@@ -144,7 +168,9 @@ fn result(rec: &Value, raw: &str, received_ms: i64, at: Option<i64>, state: &Lin
 fn classify_sent(rec: &Value, raw: &str, received_ms: i64, marks: &[PromptPart], state: &mut LineState) -> Vec<EventDraft> {
     if text(rec, "event") == Some("user") {
         state.turn += 1;
-        return sent_prompts(raw, received_ms, marks);
+        let mut drafts = sent_prompts(raw, received_ms, marks);
+        fill_text(&mut drafts, field(rec, "message").get("content").and_then(gather_text));
+        return drafts;
     }
     vec![sent_draft(kind::SYSTEM, raw, received_ms, marks)]
 }

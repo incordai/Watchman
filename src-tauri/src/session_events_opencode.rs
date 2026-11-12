@@ -44,8 +44,8 @@ use serde_json::{json, Value};
 
 use crate::session_events::{kind, Direction, EventDraft, PromptPart, Usage};
 use crate::session_events_common::{
-    field, first_number, other_line, parse, received, sent_draft, sent_prompts, stamp_ms, text, time_ms,
-    LineState,
+    field, fill_text, first_number, gather_text, other_line, parse, received, sent_draft, sent_prompts,
+    some_text, stamp_ms, text, time_ms, tool_summary, LineState,
 };
 
 /// The line `harness_http` records for a request: the method, the path without its query (which
@@ -274,7 +274,42 @@ fn classify_received(raw: &str, received_ms: i64, state: &mut LineState) -> Opti
     draft.model = model;
     draft.event_uid = text(&rec, "id").filter(|id| id.len() >= 12).map(str::to_string);
     draft.parent_tool_use_id = session.filter(|session| state.children.contains(session.as_str()));
+    draft.text = event_text(event_type, props, row_kind);
     Some(draft)
+}
+
+/// The plain text of an event: a delta's text, a finished part's text, a tool call as its name and
+/// input, a tool's output or error, an error's message. A message's echo of the owner's prompt
+/// (`replay`) has none: the prompt was logged when it was sent.
+fn event_text(event_type: &str, props: &Value, row_kind: &str) -> Option<String> {
+    let part = field(props, "part");
+    let state = field(part, "state");
+    match row_kind {
+        kind::ASSISTANT_DELTA | kind::REASONING_DELTA => some_text(text(props, "delta")),
+        kind::ASSISTANT_TEXT | kind::REASONING => some_text(text(part, "text")).or_else(|| some_text(text(props, "text"))),
+        kind::TOOL_CALL if event_type == "message.part.updated" => {
+            Some(tool_summary(text(part, "tool").unwrap_or("tool"), field(state, "input")))
+        }
+        kind::TOOL_CALL => Some(tool_summary(text(props, "name").unwrap_or("tool"), field(props, "input"))),
+        kind::TOOL_RESULT if event_type == "message.part.updated" => {
+            some_text(text(state, "output")).or_else(|| error_message(field(state, "error")))
+        }
+        kind::TOOL_RESULT => gather_text(field(props, "content")).or_else(|| error_message(field(props, "error"))),
+        kind::ERROR => error_message(field(props, "error"))
+            .or_else(|| error_message(field(field(props, "info"), "error"))),
+        _ => None,
+    }
+}
+
+/// The message of an error as OpenCode writes it: a string, or an object with the message in it
+/// or in its `data`.
+fn error_message(error: &Value) -> Option<String> {
+    match error {
+        Value::String(message) => some_text(Some(message.as_str())),
+        Value::Object(_) => some_text(text(error, "message"))
+            .or_else(|| some_text(text(field(error, "data"), "message"))),
+        _ => None,
+    }
 }
 
 /// What Watchman asked the server (the line `http_line` made): a prompt, a steer or a compaction
@@ -295,7 +330,14 @@ fn classify_sent(raw: &str, received_ms: i64, marks: &[PromptPart]) -> Vec<Event
             || ends("/summarize")
             || ends("/compact"));
     if prompt {
-        return sent_prompts(raw, received_ms, marks);
+        let body = field(request, "body");
+        let said = ["parts", "prompt", "content", "input"]
+            .iter()
+            .find_map(|key| body.get(key).and_then(gather_text))
+            .or_else(|| gather_text(body));
+        let mut drafts = sent_prompts(raw, received_ms, marks);
+        fill_text(&mut drafts, said);
+        return drafts;
     }
     let row_kind = if ends("/abort") || ends("/interrupt") { kind::INTERRUPT } else { kind::SYSTEM };
     vec![sent_draft(row_kind, raw, received_ms, marks)]

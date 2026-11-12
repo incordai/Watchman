@@ -31,7 +31,8 @@ use serde_json::Value;
 
 use crate::session_events::{kind, Direction, EventDraft, PromptPart, Usage};
 use crate::session_events_common::{
-    field, first_number, other_line, parse, received, sent_draft, sent_prompts, text, time_ms, LineState,
+    field, fill_text, first_number, gather_text, join_text, other_line, parse, received, sent_draft, sent_prompts,
+    some_text, text, time_ms, tool_summary, LineState,
 };
 
 pub(crate) fn classify(
@@ -140,7 +141,40 @@ fn classify_received(raw: &str, received_ms: i64) -> Option<EventDraft> {
         | "advisor_yielded" => {}
         _ => draft.kind = kind::OTHER,
     }
+    draft.text = event_text(line_type, &rec, message, draft.kind);
     Some(draft)
+}
+
+/// The plain text of a line: what a finished assistant message said (its text, or its thinking
+/// when that is all it holds, with its tool calls as name and input), a tool's result, an error's
+/// message.
+fn event_text(line_type: &str, rec: &Value, message: &Value, row_kind: &str) -> Option<String> {
+    match row_kind {
+        kind::ASSISTANT_TEXT | kind::REASONING | kind::TOOL_CALL if line_type == "message_end" => {
+            let mut parts: Vec<String> = Vec::new();
+            let blocks = message.get("content").and_then(Value::as_array).map_or(&[][..], |blocks| blocks.as_slice());
+            for block in blocks {
+                match text(block, "type").unwrap_or("") {
+                    "text" if row_kind != kind::REASONING => parts.extend(some_text(text(block, "text"))),
+                    "thinking" if row_kind == kind::REASONING => parts.extend(some_text(text(block, "thinking"))),
+                    "toolCall" if row_kind == kind::TOOL_CALL => parts.push(tool_summary(
+                        text(block, "name").unwrap_or("tool"),
+                        match block.get("arguments") {
+                            Some(arguments) => arguments,
+                            None => field(block, "args"),
+                        },
+                    )),
+                    _ => {}
+                }
+            }
+            join_text(parts)
+        }
+        kind::TOOL_RESULT => gather_text(field(field(rec, "result"), "content")),
+        kind::ERROR => some_text(text(message, "errorMessage"))
+            .or_else(|| some_text(text(rec, "errorMessage")))
+            .or_else(|| some_text(text(rec, "error"))),
+        _ => None,
+    }
 }
 
 /// What Watchman wrote to Pi: a prompt, a steer or a compaction it asked for, an abort, an
@@ -151,9 +185,12 @@ fn classify_sent(raw: &str, received_ms: i64, marks: &[PromptPart]) -> Vec<Event
         return Vec::new();
     };
     match text(&rec, "type") {
-        Some("prompt") | Some("steer") | Some("follow_up") | Some("compact") => {
-            sent_prompts(raw, received_ms, marks)
+        Some("prompt") | Some("steer") | Some("follow_up") => {
+            let mut drafts = sent_prompts(raw, received_ms, marks);
+            fill_text(&mut drafts, some_text(text(&rec, "message")));
+            drafts
         }
+        Some("compact") => sent_prompts(raw, received_ms, marks),
         Some("abort") => vec![sent_draft(kind::INTERRUPT, raw, received_ms, marks)],
         _ => vec![sent_draft(kind::SYSTEM, raw, received_ms, marks)],
     }

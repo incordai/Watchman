@@ -205,4 +205,39 @@ fn an_agent_without_a_classifier_is_kept_whole() {
     );
     assert_eq!(events[0].payload, "{\"anything\":1}");
     assert!(events.iter().all(|e| e.agent == "a_future_agent"));
+    assert_eq!(events[1].text.as_deref(), Some("{\"text\":\"hi\"}"), "without a classifier the text is the line");
+}
+
+/// A log table made before the `text` column gets it, keeping its rows; a new one has it; the text
+/// is stored and read back beside the unchanged payload.
+/// FAILS if the migration drops the rows or leaves the column out, or the text is not stored.
+#[test]
+fn the_text_column_is_added_to_an_old_table_and_stored() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(
+        "CREATE TABLE session_events (
+           session_id TEXT NOT NULL, seq INTEGER NOT NULL, agent TEXT NOT NULL,
+           provider_session_id TEXT NOT NULL DEFAULT '', event_uid TEXT, message_id TEXT,
+           kind TEXT NOT NULL, direction TEXT NOT NULL, at_ms INTEGER NOT NULL, at_source TEXT NOT NULL,
+           parent_tool_use_id TEXT, tool_use_id TEXT, model TEXT, input_tokens INTEGER,
+           output_tokens INTEGER, cache_read_tokens INTEGER, cache_creation_tokens INTEGER,
+           origin TEXT, payload TEXT NOT NULL);
+         INSERT INTO session_events (session_id, seq, agent, kind, direction, at_ms, at_source, payload)
+           VALUES ('s', 1, 'claude', 'assistant_text', 'in', 1, 'received', '{}');",
+    )
+    .unwrap();
+    ensure_tables(&conn).unwrap();
+    ensure_tables(&conn).unwrap();
+
+    let mut draft = EventDraft::new(kind::ASSISTANT_TEXT, Direction::In, 2, "{\"raw\":1}");
+    draft.text = Some("hello".to_string());
+    append(
+        &conn,
+        &[NewEvent { session_id: "s".to_string(), agent: "codex".to_string(), draft }],
+    )
+    .unwrap();
+    let events = rows(&conn, "s");
+    assert_eq!(events.len(), 2);
+    assert_eq!((events[0].text.clone(), events[0].payload.as_str()), (None, "{}"));
+    assert_eq!((events[1].text.as_deref(), events[1].payload.as_str()), (Some("hello"), "{\"raw\":1}"));
 }

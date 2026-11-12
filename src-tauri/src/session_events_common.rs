@@ -162,7 +162,9 @@ pub(crate) fn other_line(raw: &str, received_ms: i64) -> Option<EventDraft> {
     if raw.trim().is_empty() {
         return None;
     }
-    Some(EventDraft::new(kind::OTHER, Direction::In, received_ms, raw))
+    let mut draft = EventDraft::new(kind::OTHER, Direction::In, received_ms, raw);
+    draft.text = Some(raw.trim().to_string());
+    Some(draft)
 }
 
 /// Token numbers under the names the agents use, as the agent reported them. The columns are
@@ -247,6 +249,7 @@ pub(crate) fn sent_prompts(raw: &str, received_ms: i64, marks: &[PromptPart]) ->
                     let payload = serde_json::json!({ "text": part_text }).to_string();
                     let mut draft = EventDraft::new(prompt_kind(&origin), Direction::Out, received_ms, &payload);
                     draft.origin = Some(origin);
+                    draft.text = Some(part_text.to_string());
                     Some(draft)
                 })
                 .collect();
@@ -259,6 +262,76 @@ pub(crate) fn sent_prompts(raw: &str, received_ms: i64, marks: &[PromptPart]) ->
     }
 }
 
+/// The longest a tool call's summary is (name and input). The summary is a reading for a reader
+/// that does not know the agent; the whole input is in the payload.
+const MAX_SUMMARY: usize = 4_000;
+
+/// The plain text in a piece of a line: a string; the `text` of an object, else what is in its
+/// `content`; the pieces of an array one to a line. None when there is none.
+pub(crate) fn gather_text(value: &Value) -> Option<String> {
+    let found = match value {
+        Value::String(text) => text.clone(),
+        Value::Array(items) => items.iter().filter_map(gather_text).collect::<Vec<_>>().join("\n"),
+        Value::Object(map) => match map.get("text") {
+            Some(Value::String(text)) => text.clone(),
+            _ => map.get("content").and_then(gather_text).unwrap_or_default(),
+        },
+        _ => String::new(),
+    };
+    if found.is_empty() {
+        None
+    } else {
+        Some(found)
+    }
+}
+
+/// A non-empty string as the text of an event.
+pub(crate) fn some_text(text: Option<&str>) -> Option<String> {
+    text.filter(|text| !text.is_empty()).map(str::to_string)
+}
+
+/// A tool call as its name and what it was given: `name {"command":"ls"}`, cut at `MAX_SUMMARY`.
+pub(crate) fn tool_summary(name: &str, input: &Value) -> String {
+    let given = match input {
+        Value::Null => String::new(),
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
+    };
+    let mut summary = if given.is_empty() { name.to_string() } else { format!("{name} {given}") };
+    if summary.len() > MAX_SUMMARY {
+        let mut end = MAX_SUMMARY;
+        while !summary.is_char_boundary(end) {
+            end -= 1;
+        }
+        summary.truncate(end);
+    }
+    summary
+}
+
+/// Several pieces of text as one, one to a line; None when there are none.
+pub(crate) fn join_text(parts: Vec<String>) -> Option<String> {
+    let parts: Vec<String> = parts.into_iter().filter(|part| !part.is_empty()).collect();
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join("\n"))
+    }
+}
+
+/// Gives the events of a prompt the text of the line they were made from, where they have none of
+/// their own (a prompt split by origin keeps each part's own text).
+pub(crate) fn fill_text(drafts: &mut [EventDraft], text: Option<String>) {
+    for draft in drafts {
+        if draft.text.is_none() {
+            draft.text = text.clone();
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "session_events_text_tests.rs"]
+mod tests;
+
 /// An agent this log has no classifier for: every line it wrote is kept as `other`, and what
 /// Watchman sent is a prompt (by its marks) when the write carried marks and `other` when it did
 /// not, since without a classifier there is no telling a prompt from a request.
@@ -269,12 +342,19 @@ pub(crate) fn classify_other(
     marks: &[PromptPart],
 ) -> Vec<EventDraft> {
     match direction {
-        Direction::Out if !marks.is_empty() => sent_prompts(raw, received_ms, marks),
+        Direction::Out if !marks.is_empty() => {
+            // Without a classifier the text of a prompt is the line itself.
+            let mut drafts = sent_prompts(raw, received_ms, marks);
+            fill_text(&mut drafts, some_text(Some(raw.trim())));
+            drafts
+        }
         Direction::Out => {
             if raw.trim().is_empty() {
                 Vec::new()
             } else {
-                vec![EventDraft::new(kind::OTHER, Direction::Out, received_ms, raw)]
+                let mut draft = EventDraft::new(kind::OTHER, Direction::Out, received_ms, raw);
+                draft.text = some_text(Some(raw.trim()));
+                vec![draft]
             }
         }
         _ => other_line(raw, received_ms).into_iter().collect(),

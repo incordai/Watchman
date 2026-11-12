@@ -7,7 +7,7 @@
 use serde_json::Value;
 
 use crate::session_events::{clean_origin, kind, Direction, EventDraft, PromptPart, Usage};
-use crate::session_events_common::sent_prompts;
+use crate::session_events_common::{field, fill_text, gather_text, join_text, sent_prompts, some_text, tool_summary};
 
 /// The kind and the columns of one line, or None for a line that is not logged: `keep_alive`,
 /// which says nothing, and `stream_event`, the token-by-token partial messages whose text and
@@ -139,7 +139,33 @@ fn classify_received(raw: &str, received_ms: i64) -> Option<EventDraft> {
         "result" => draft.usage = usage_of(rec.get("usage")),
         _ => {}
     }
+    // What was said again on resume is not new text.
+    if draft.kind != kind::REPLAY {
+        draft.text = event_text(line_type, &rec);
+    }
     Some(draft)
+}
+
+/// The plain text of a line: a reply's text and thinking, a tool call as its name and input, a
+/// tool result's text, the summary of a compaction, the closing line's answer.
+fn event_text(line_type: &str, rec: &Value) -> Option<String> {
+    match line_type {
+        "assistant" => {
+            let mut parts: Vec<String> = Vec::new();
+            for block in content(rec) {
+                let block_type = text(block, "type").unwrap_or("");
+                if TOOL_USE_BLOCKS.contains(&block_type) {
+                    parts.push(tool_summary(text(block, "name").unwrap_or("tool"), field(block, "input")));
+                } else if let Some(said) = text(block, "text").or_else(|| text(block, "thinking")) {
+                    parts.push(said.to_string());
+                }
+            }
+            join_text(parts)
+        }
+        "user" => rec.get("message").and_then(|message| message.get("content")).and_then(gather_text),
+        "result" => some_text(text(rec, "result")),
+        _ => None,
+    }
 }
 
 /// What a line is, and the tool call it is about when it names one.
@@ -235,7 +261,10 @@ fn classify_sent(raw: &str, received_ms: i64, marks: &[PromptPart]) -> Vec<Event
     let parent = text(&rec, "parent_tool_use_id").map(str::to_string);
     let provider = provider_session_id(&rec);
     let drafts = if text(&rec, "type") == Some("user") {
-        sent_prompts(raw, received_ms, marks)
+        let mut drafts = sent_prompts(raw, received_ms, marks);
+        let said = rec.get("message").and_then(|message| message.get("content")).and_then(gather_text);
+        fill_text(&mut drafts, said);
+        drafts
     } else {
         vec![classify_sent_request(&rec, raw, received_ms, marks)]
     };

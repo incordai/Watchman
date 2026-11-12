@@ -170,6 +170,12 @@ pub(crate) struct EventDraft {
     /// Who wrote a prompt Watchman sent: `owner`, or `automated:<reason>`. None on a line that is
     /// not a prompt.
     pub origin: Option<String>,
+    /// The plain text of the event where it has one, for a reader that does not know the agent's
+    /// protocol: a prompt's text, a reply's or a delta's text, a tool call as its name and an
+    /// input summary, a tool result's text. Set by the agent's classifier (`event_text` in each
+    /// of them); None for a row with no text of its own. `payload` is unchanged and is the
+    /// record; this is only the reading of it.
+    pub text: Option<String>,
     pub payload: String,
 }
 
@@ -188,6 +194,7 @@ impl EventDraft {
             model: None,
             usage: Usage::default(),
             origin: None,
+            text: None,
             payload: payload.to_string(),
         }
     }
@@ -261,6 +268,8 @@ pub struct StoredEvent {
     pub cache_creation_tokens: Option<i64>,
     /// Who wrote a prompt Watchman sent: `owner`, or `automated:<reason>`.
     pub origin: Option<String>,
+    /// The plain text of the event, where it has one (`EventDraft::text`).
+    pub text: Option<String>,
     /// The line as the agent wrote it.
     pub payload: String,
 }
@@ -307,6 +316,7 @@ pub(crate) fn ensure_tables(conn: &Connection) -> rusqlite::Result<()> {
            cache_read_tokens INTEGER,
            cache_creation_tokens INTEGER,
            origin TEXT,
+           text TEXT,
            payload TEXT NOT NULL
          );
          CREATE UNIQUE INDEX IF NOT EXISTS session_events_seq_idx
@@ -324,6 +334,16 @@ pub(crate) fn ensure_tables(conn: &Connection) -> rusqlite::Result<()> {
            PRIMARY KEY (session_id, provider_session_id)
          );",
     )?;
+    // The `text` column was added after the table was first made: a table made before it gets it
+    // here, empty for the rows it already holds (their payload still has everything).
+    let has_text: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM pragma_table_info('session_events') WHERE name = 'text'",
+        [],
+        |row| row.get(0),
+    )?;
+    if has_text == 0 {
+        conn.execute("ALTER TABLE session_events ADD COLUMN text TEXT", [])?;
+    }
     // What the sender keeps beside the log (`session_capture.rs`).
     crate::session_capture::ensure_tables(conn)
 }
@@ -343,8 +363,8 @@ pub(crate) fn append(conn: &Connection, events: &[NewEvent]) -> rusqlite::Result
             "INSERT OR IGNORE INTO session_events (
                session_id, seq, agent, provider_session_id, event_uid, message_id, kind,
                direction, at_ms, at_source, parent_tool_use_id, tool_use_id, model,
-               input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, origin, payload
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
+               input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, origin, text, payload
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
         )?;
         for event in events {
             let seq = match next.get(event.session_id.as_str()) {
@@ -375,6 +395,7 @@ pub(crate) fn append(conn: &Connection, events: &[NewEvent]) -> rusqlite::Result
                 draft.usage.cache_read,
                 draft.usage.cache_creation,
                 draft.origin,
+                draft.text,
                 draft.payload,
             ])?;
             // A skipped event leaves its number for the next one, so a session's seqs have no gaps.
@@ -398,7 +419,7 @@ pub(crate) fn read_after(
     let mut statement = conn.prepare(
         "SELECT seq, agent, provider_session_id, event_uid, message_id, kind, direction, at_ms,
                 at_source, parent_tool_use_id, tool_use_id, model, input_tokens, output_tokens,
-                cache_read_tokens, cache_creation_tokens, origin, payload
+                cache_read_tokens, cache_creation_tokens, origin, payload, text
          FROM session_events WHERE session_id = ?1 AND seq > ?2 ORDER BY seq LIMIT ?3",
     )?;
     let mut rows = statement.query(params![session_id, after_seq, limit + 1])?;
@@ -425,6 +446,7 @@ pub(crate) fn read_after(
             cache_creation_tokens: row.get(15)?,
             origin: row.get(16)?,
             payload: row.get(17)?,
+            text: row.get(18)?,
         };
         let full = events.len() as i64 >= limit
             || (!events.is_empty() && bytes + event.payload.len() > PAGE_MAX_BYTES);

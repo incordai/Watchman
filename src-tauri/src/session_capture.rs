@@ -464,7 +464,7 @@ fn read_batch(
 ) -> rusqlite::Result<Option<Batch>> {
     let mut statement = conn.prepare(
         "SELECT at_ms, kind, origin, direction, event_uid, message_id, tool_use_id,
-                parent_tool_use_id, model, payload
+                parent_tool_use_id, model, payload, text
          FROM session_events WHERE session_id = ?1 AND seq = ?2",
     )?;
     let mut batch = Batch {
@@ -485,6 +485,9 @@ fn read_batch(
                 let parent_tool_use_id: Option<String> = row.get(7)?;
                 let model: Option<String> = row.get(8)?;
                 let payload: String = row.get(9)?;
+                // The plain text of the event for an engine that does not read the agent's
+                // protocol; null where the row has none. `payload` stays the record.
+                let text: Option<String> = row.get(10)?;
                 // The contract's payload is a string: the line exactly as received or sent,
                 // never parsed and written out again.
                 Ok(json!({
@@ -498,6 +501,7 @@ fn read_batch(
                     "tool_use_id": tool_use_id,
                     "parent_tool_use_id": parent_tool_use_id,
                     "model": model,
+                    "text": text,
                     "payload": payload,
                 }))
             })

@@ -39,8 +39,8 @@ use serde_json::Value;
 
 use crate::session_events::{kind, Direction, EventDraft, PromptPart};
 use crate::session_events_common::{
-    field, id_key, other_line, other_session, parse, received, sent_draft, sent_prompts, text, time_ms,
-    usage_of, LineState,
+    field, fill_text, gather_text, id_key, other_line, other_session, parse, received, sent_draft, sent_prompts,
+    some_text, text, time_ms, tool_summary, usage_of, LineState,
 };
 
 pub(crate) fn classify(
@@ -94,7 +94,9 @@ fn response(rec: &Value, raw: &str, received_ms: i64, state: &mut LineState) -> 
         state.replay_request = None;
     }
     if rec.get("error").is_some_and(|error| !error.is_null()) {
-        return received(kind::ERROR, raw, received_ms, None);
+        let mut draft = received(kind::ERROR, raw, received_ms, None);
+        draft.text = some_text(text(field(rec, "error"), "message"));
+        return draft;
     }
     let result = field(rec, "result");
     let meta = field(result, "_meta");
@@ -169,6 +171,24 @@ fn session_update(rec: &Value, raw: &str, received_ms: i64, state: &LineState) -
         draft.usage = usage_of(update.get("usage").or(Some(update)));
     }
     draft.parent_tool_use_id = other_session(state, text(params, "sessionId"));
+    draft.text = match row_kind {
+        kind::ASSISTANT_DELTA | kind::ASSISTANT_TEXT | kind::REASONING_DELTA | kind::REASONING => {
+            gather_text(field(update, "content")).or_else(|| some_text(text(update, "text")))
+        }
+        kind::TOOL_CALL => {
+            let name = text(update, "title").or_else(|| text(update, "kind")).unwrap_or("tool");
+            let given = [field(update, "rawInput"), field(update, "raw_input"), field(update, "input")]
+                .into_iter()
+                .find(|value| !value.is_null())
+                .unwrap_or(&Value::Null)
+                .clone();
+            Some(tool_summary(name, &given))
+        }
+        kind::TOOL_RESULT | kind::TOOL_RESULT_DELTA => {
+            gather_text(field(update, "content")).or_else(|| gather_text(field(update, "rawOutput")))
+        }
+        _ => None,
+    };
     draft
 }
 
@@ -186,7 +206,9 @@ fn classify_sent(raw: &str, received_ms: i64, marks: &[PromptPart], state: &mut 
         Some("session/prompt") | Some("session/steer") => {
             // A new turn: whatever replay was open has ended.
             state.replay_request = None;
-            sent_prompts(raw, received_ms, marks)
+            let mut drafts = sent_prompts(raw, received_ms, marks);
+            fill_text(&mut drafts, params.get("prompt").and_then(gather_text));
+            drafts
         }
         Some("session/cancel") => vec![sent_draft(kind::INTERRUPT, raw, received_ms, marks)],
         // A compaction Watchman asked for (`_x.ai/compact_conversation`): Watchman's own words.

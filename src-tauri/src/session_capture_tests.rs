@@ -764,3 +764,28 @@ fn adding_an_agent_to_the_set_sends_its_rows() {
     assert_eq!(posts[0]["agent"], json!("codex"));
     assert_eq!(wire_seqs(&posts[0]), vec![1, 2, 3]);
 }
+
+/// Each event on the wire carries `text` (the plain text of the row, or null) beside the payload,
+/// which is exactly the stored line.
+/// FAILS if `text` is missing, null where the row has text, or the payload changes.
+#[test]
+fn each_event_carries_its_text_beside_the_unchanged_payload() {
+    let store = store();
+    add_session(&store, "s1", 0);
+    {
+        let conn = store.lock_conn().unwrap();
+        let mut with_text = event("s1", Some("p1"), 10);
+        with_text.draft.text = Some("the reply".to_string());
+        let without = event("s1", Some("p1"), 10);
+        let payloads = (with_text.draft.payload.clone(), without.draft.payload.clone());
+        append(&conn, &[with_text, without]).unwrap();
+        drop(conn);
+        let engine = TestEngine::start(Sim::new());
+        assert_eq!(pusher().push_session(&store, &engine.engine(), "s1", true), Outcome::Done);
+        let events = engine.posts()[0]["events"].as_array().unwrap().clone();
+        assert_eq!(events[0]["text"], json!("the reply"));
+        assert_eq!(events[1]["text"], Value::Null);
+        assert_eq!(events[0]["payload"], json!(payloads.0));
+        assert_eq!(events[1]["payload"], json!(payloads.1));
+    }
+}

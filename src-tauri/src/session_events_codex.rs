@@ -32,8 +32,8 @@ use serde_json::Value;
 
 use crate::session_events::{kind, Direction, EventDraft, PromptPart, Usage};
 use crate::session_events_common::{
-    field, number, other_line, other_session, parse, received, sent_draft, sent_prompts, text, time_ms,
-    usage_of, LineState,
+    field, fill_text, gather_text, join_text, number, other_line, other_session, parse, received, sent_draft,
+    sent_prompts, some_text, text, time_ms, tool_summary, usage_of, LineState,
 };
 
 pub(crate) fn classify(
@@ -68,7 +68,9 @@ fn classify_received(raw: &str, received_ms: i64, state: &mut LineState) -> Opti
 /// result.
 fn response(rec: &Value, raw: &str, received_ms: i64) -> EventDraft {
     if rec.get("error").is_some_and(|error| !error.is_null()) {
-        return received(kind::ERROR, raw, received_ms, None);
+        let mut draft = received(kind::ERROR, raw, received_ms, None);
+        draft.text = some_text(text(field(rec, "error"), "message"));
+        return draft;
     }
     let thread = field(field(rec, "result"), "thread");
     let resent = thread
@@ -173,7 +175,45 @@ fn notification(method: &str, rec: &Value, raw: &str, received_ms: i64, state: &
     draft.tool_use_id = tool_use_id;
     draft.usage = usage;
     draft.parent_tool_use_id = other_session(state, text(params, "threadId"));
+    draft.text = event_text(method, params, item, turn, row_kind);
     draft
+}
+
+/// The plain text of a notification: a delta's text, a finished reply, reasoning or tool output,
+/// a tool call as its name and input, an error's message.
+fn event_text(method: &str, params: &Value, item: &Value, turn: &Value, row_kind: &str) -> Option<String> {
+    match row_kind {
+        kind::ASSISTANT_DELTA | kind::REASONING_DELTA | kind::TOOL_RESULT_DELTA => {
+            params.get("delta").and_then(gather_text)
+        }
+        kind::ASSISTANT_TEXT => some_text(text(item, "text")).or_else(|| some_text(text(item, "review"))),
+        kind::REASONING => join_text(
+            [field(item, "summary"), field(item, "content")]
+                .into_iter()
+                .filter_map(gather_text)
+                .collect(),
+        ),
+        kind::TOOL_CALL if method == "item/started" => {
+            Some(match text(item, "type").unwrap_or("") {
+                "commandExecution" => tool_summary("shell", field(item, "command")),
+                "mcpToolCall" => tool_summary(
+                    &format!("{}:{}", text(item, "server").unwrap_or(""), text(item, "tool").unwrap_or("")),
+                    field(item, "arguments"),
+                ),
+                "webSearch" => tool_summary("web_search", field(item, "query")),
+                "fileChange" => tool_summary("file_change", field(item, "changes")),
+                other => tool_summary(other, &Value::Null),
+            })
+        }
+        kind::TOOL_RESULT => some_text(text(item, "aggregatedOutput"))
+            .or_else(|| some_text(text(item, "output")))
+            .or_else(|| gather_text(field(item, "result")))
+            .or_else(|| gather_text(field(item, "error"))),
+        kind::ERROR => some_text(text(field(params, "error"), "message"))
+            .or_else(|| some_text(text(field(turn, "error"), "message")))
+            .or_else(|| some_text(text(params, "message"))),
+        _ => None,
+    }
 }
 
 /// The kind of a thread item and the tool call it is, when it is one.
@@ -216,9 +256,12 @@ fn classify_sent(raw: &str, received_ms: i64, marks: &[PromptPart]) -> Vec<Event
     let params = field(&rec, "params");
     let provider = text(params, "threadId").map(str::to_string);
     let drafts = match text(&rec, "method") {
-        Some("turn/start") | Some("turn/steer") | Some("thread/compact/start") => {
-            sent_prompts(raw, received_ms, marks)
+        Some("turn/start") | Some("turn/steer") => {
+            let mut drafts = sent_prompts(raw, received_ms, marks);
+            fill_text(&mut drafts, params.get("input").and_then(gather_text));
+            drafts
         }
+        Some("thread/compact/start") => sent_prompts(raw, received_ms, marks),
         Some("turn/interrupt") => vec![sent_draft(kind::INTERRUPT, raw, received_ms, marks)],
         _ => vec![sent_draft(kind::SYSTEM, raw, received_ms, marks)],
     };
