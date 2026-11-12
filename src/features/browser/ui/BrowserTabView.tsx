@@ -15,6 +15,7 @@ import { appLog } from "../../../shared/appLog";
 import { usePageRoom } from "../../../shared/lib/nativeOverlay";
 import type { TerminalMetaPatch } from "../../terminal/model/terminalTab";
 import {
+  AGENT_BROWSER_VIEW_EVENT,
   BROWSER_PICKER_EVENT,
   BROWSER_TAB_EVENT,
   FOCUS_BROWSER_ADDRESS_EVENT,
@@ -29,6 +30,7 @@ import {
   rememberDeviceView,
   toLogical,
   turned,
+  type AgentBrowserView,
   type BrowserAction,
   type BrowserCapability,
   type DeviceView,
@@ -211,18 +213,34 @@ export function BrowserTabView({
 
   const act = (action: BrowserAction) => void browserTab.go(id, action).catch((reason) => setError(String(reason)));
 
-  const choose = (next: DeviceView) => {
+  const chooseView = (next: DeviceView): Promise<void> => {
     const before = view;
     setView(next);
     rememberDeviceView(next);
     setError(null);
-    if (!opened) return;
+    if (!opened) return Promise.resolve();
     // The page stayed as it was (`tabs.rs` replace_page), and the bar says so.
-    void browserTab.view(id, next).catch((reason) => {
+    return browserTab.view(id, next).catch((reason) => {
       setView(before);
       setError(String(reason));
+      throw reason;
     });
   };
+  const choose = (next: DeviceView) => void chooseView(next).catch(() => undefined);
+
+  // An agent's browser.view changes the view through the bar's own state, so the bar
+  // shows it and the next tab starts there (`useOrchestrationHost.ts`, `browserTabs.ts`
+  // setBrowserTabView); the agent hears whether the page reopened.
+  const chooseRef = useRef(chooseView);
+  chooseRef.current = chooseView;
+  useEffect(() => {
+    const onAgentView = (event: Event) => {
+      const request = (event as CustomEvent<AgentBrowserView>).detail;
+      if (request?.id === id) request.done = chooseRef.current(request.view);
+    };
+    window.addEventListener(AGENT_BROWSER_VIEW_EVENT, onAgentView);
+    return () => window.removeEventListener(AGENT_BROWSER_VIEW_EVENT, onAgentView);
+  }, [id]);
 
   const ipad = view === "ipad" || view === "ipad-landscape";
   const pickerButton = pickerAction(picker);

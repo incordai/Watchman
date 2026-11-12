@@ -18,6 +18,7 @@ function fixture(snapshot: AgentToolsHost["browser"]["snapshot"]) {
       read: vi.fn(async () => ({ url: "http://localhost:3000/", title: "App", text: "", elements: [] })),
       act: vi.fn(async () => "ok"),
       snapshot: vi.fn(snapshot),
+      tabOf: vi.fn((tab: string | undefined) => tab ?? "shown-tab"),
     },
   } as unknown as AgentToolsHost;
   return { source, host, taken: host.browser.snapshot as ReturnType<typeof vi.fn> };
@@ -32,7 +33,7 @@ describe("browser.snapshot", () => {
     const { source, host, taken } = fixture(async (_tab, views) => views.map(shot));
     const answer = await handleAgentTool(source, "browser.snapshot", { views: "all" }, host);
     expect(taken).toHaveBeenCalledWith(undefined, ["phone", "ipad", "desktop"], false);
-    expect(answer).toEqual({ pictures: [shot("phone"), shot("ipad"), shot("desktop")] });
+    expect(answer).toEqual({ tab: "shown-tab", pictures: [shot("phone"), shot("ipad"), shot("desktop")] });
   });
 
   it("takes the views named, and the whole page when asked", async () => {
