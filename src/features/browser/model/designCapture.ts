@@ -5,6 +5,12 @@ export type NameValue = { name: string; value: string };
 
 /** An element picked in Watchman Browser, bounded by the backend (browser.rs). */
 export type DesignCapture = {
+  /**
+   * The path of a picture of just the picked element, when the backend could take one
+   * (`browser.rs` PickEvent): the chat attaches it beside the text, so the agent sees
+   * the component and not only its HTML. Null or absent: the pick is text alone.
+   */
+  image?: string | null;
   url: string;
   title: string;
   viewport: { width: number; height: number };
@@ -55,6 +61,7 @@ export function formatDesignCapture(capture: DesignCapture): string {
   );
   lines.push("");
   lines.push(`- Element: ${code(`<${el.tag}>`)}${el.selector ? ` · selector ${code(el.selector)}` : ""}`);
+  if (capture.image) lines.push("- Picture: a picture of this element is attached.");
   const components = el.react?.components ?? [];
   if (components.length > 0 || el.react?.source) {
     const chain = components.length > 0 ? components.map(oneLine).join(" ← ") : "unknown";
@@ -78,4 +85,14 @@ export function formatDesignCapture(capture: DesignCapture): string {
     lines.push("", `${marks}html`, el.html, marks);
   }
   return lines.join("\n");
+}
+
+/**
+ * What goes to the chat for a pick: the text, and the picture of the element to
+ * attach beside it (the owner, 2026-11-12: the agent should see the component, not
+ * only its HTML). The picture is a file the backend saved (`snapshot.rs`
+ * pick_picture); with none, the pick is text alone as before.
+ */
+export function designCaptureForChat(capture: DesignCapture): { text: string; imagePaths: string[] } {
+  return { text: formatDesignCapture(capture), imagePaths: capture.image ? [capture.image] : [] };
 }

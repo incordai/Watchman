@@ -232,12 +232,13 @@ import { applyAddToChatRequest } from "../features/sessions/model/addChatToWorks
 import {
   ADD_TO_CHAT_EVENT,
   requestAddToChat,
+  textWithImagePaths,
   type AddToChatRequest,
 } from "../features/sessions/model/quoteDraft";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import {
   DESIGN_CAPTURE_EVENT,
-  formatDesignCapture,
+  designCaptureForChat,
   type DesignCapture,
 } from "../features/browser/model/designCapture";
 import {
@@ -1102,7 +1103,9 @@ function Workspace({
       });
     keep(
       webview.listen<DesignCapture>(DESIGN_CAPTURE_EVENT, (event) => {
-        requestAddToChat(formatDesignCapture(event.payload), "plain");
+        // The pick's text, and a picture of the element beside it when one was taken.
+        const { text, imagePaths } = designCaptureForChat(event.payload);
+        requestAddToChat(text, "plain", imagePaths);
       }),
     );
     keep(webview.listen("new_agent_terminal", () => setTerminalAgentDialogOpen(true)));
@@ -1124,7 +1127,9 @@ function Workspace({
         projectCwd: projectCwdRef.current,
         fallbackCwd: sessionDefaults?.cwd,
         defaultRuntimeMode: sessionDefaults?.runtimeMode,
-        text: detail.text,
+        // A chat that is open takes the picture as an attachment; this seeds a new
+        // one, which cannot have an attachment yet, so the picture's path goes in its text.
+        text: textWithImagePaths(detail.text, detail.imagePaths),
         mode: detail.mode,
       });
       if (!result) return;

@@ -111,18 +111,315 @@
     };
   }
 
-  // The element a browser.click or browser.type means: a number from the last
-  // read, or a CSS selector.
-  function findTarget(ref, selector) {
-    if (typeof ref === "number") return refs[ref - 1] || null;
+  var MAX_SCAN = 4000;
+  var MAX_CANDIDATES = 8;
+  var MAX_REFS = 2000;
+  var SKIPPED = /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|HEAD|META|LINK|TITLE)$/;
+  var IMPLICIT_ROLES = {
+    BUTTON: "button", SELECT: "combobox", TEXTAREA: "textbox", IMG: "img", NAV: "navigation",
+    MAIN: "main", HEADER: "banner", FOOTER: "contentinfo", FORM: "form", UL: "list", OL: "list",
+    LI: "listitem", TABLE: "table", H1: "heading", H2: "heading", H3: "heading", H4: "heading",
+    H5: "heading", H6: "heading", DIALOG: "dialog", SUMMARY: "button", ASIDE: "complementary",
+  };
+  var INPUT_ROLES = {
+    button: "button", submit: "button", reset: "button", image: "button", checkbox: "checkbox",
+    radio: "radio", range: "slider", search: "searchbox", number: "spinbutton",
+  };
+
+  function squash(text) {
+    return String(text == null ? "" : text).replace(/\s+/g, " ").trim();
+  }
+
+  function box(el) {
+    var r = el.getBoundingClientRect();
+    return { x: whole(r.left), y: whole(r.top), width: whole(r.width), height: whole(r.height) };
+  }
+
+  // Drawn and not hidden: what a person could point at.
+  function isShown(el) {
+    var r = el.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return false;
+    var style = computed(el);
+    return style.visibility !== "hidden" && style.display !== "none";
+  }
+
+  function roleOf(el) {
+    var explicit = el.getAttribute("role");
+    if (explicit) return explicit.trim().split(/\s+/)[0].toLowerCase();
+    var tag = el.tagName;
+    if (tag === "INPUT") {
+      var type = (el.getAttribute("type") || "text").toLowerCase();
+      return type === "hidden" ? null : INPUT_ROLES[type] || "textbox";
+    }
+    if (tag === "A") return el.hasAttribute("href") ? "link" : null;
+    return IMPLICIT_ROLES[tag] || null;
+  }
+
+  // The name a screen reader would give: the label attributes first, then an
+  // input's own label or placeholder, then what the element shows.
+  function accessibleName(el) {
+    var label = el.getAttribute("aria-label");
+    if (label) return squash(label);
+    var by = el.getAttribute("aria-labelledby");
+    if (by) {
+      var parts = [];
+      var ids = by.split(/\s+/);
+      for (var i = 0; i < ids.length; i++) {
+        var named = ids[i] ? doc.getElementById(ids[i]) : null;
+        if (named) parts.push(squash(named.textContent));
+      }
+      if (parts.length) return parts.join(" ");
+    }
+    if (el.labels && el.labels.length) return squash(el.labels[0].textContent);
+    if (el.tagName === "INPUT" || el.tagName === "TEXTAREA") {
+      var own = el.getAttribute("placeholder") || el.getAttribute("name") || el.getAttribute("title");
+      if (own) return squash(own);
+    }
+    if (el.tagName === "IMG") return squash(el.getAttribute("alt") || el.getAttribute("title"));
+    return squash(el.innerText || el.textContent || el.getAttribute("title"));
+  }
+
+  // The innermost shown elements whose text is `wanted` exactly, else the
+  // ones whose text contains it (any case); a match inside a control is the
+  // control. The cheap length bound keeps a big page from costing seconds.
+  function byText(wanted) {
+    var want = squash(wanted);
+    var lower = want.toLowerCase();
+    var all = queryAll("body *");
+    var exact = [];
+    var partial = [];
+    for (var i = 0; i < all.length && i < MAX_SCAN; i++) {
+      var el = all[i];
+      if (SKIPPED.test(el.tagName)) continue;
+      var raw = el.textContent || "";
+      if (raw.length > want.length + 1000) continue;
+      var text = squash(raw);
+      if (text === want) exact.push(el);
+      else if (text.toLowerCase().indexOf(lower) !== -1) partial.push(el);
+    }
+    var found = innermostShown(exact);
+    return found.length ? found : innermostShown(partial);
+  }
+
+  function innermostShown(list) {
+    var kept = [];
+    var capped = list.slice(0, 200);
+    for (var i = 0; i < capped.length; i++) {
+      var el = capped[i];
+      var hasInner = false;
+      for (var j = 0; j < capped.length && !hasInner; j++) {
+        hasInner = capped[j] !== el && el.contains(capped[j]);
+      }
+      if (hasInner || !isShown(el)) continue;
+      var control = el.closest ? el.closest(INTERACTIVE) : null;
+      var chosen = control && isShown(control) ? control : el;
+      if (kept.indexOf(chosen) === -1) kept.push(chosen);
+    }
+    return kept;
+  }
+
+  function byRole(role, name) {
+    var wantRole = String(role).trim().toLowerCase();
+    var want = squash(name).toLowerCase();
+    var all = queryAll("body *");
+    var exact = [];
+    var partial = [];
+    for (var i = 0; i < all.length && i < MAX_SCAN; i++) {
+      var el = all[i];
+      if (SKIPPED.test(el.tagName) || roleOf(el) !== wantRole || !isShown(el)) continue;
+      var got = accessibleName(el).toLowerCase();
+      if (got === want) exact.push(el);
+      else if (got.indexOf(want) !== -1) partial.push(el);
+    }
+    return exact.length ? exact : partial;
+  }
+
+  // Several elements fit: they get numbers (as a read does), so the next call
+  // can name one of them, and are listed instead of one being guessed.
+  function candidates(list) {
+    if (refs.length > MAX_REFS) refs = [];
+    var out = [];
+    for (var i = 0; i < list.length && i < MAX_CANDIDATES; i++) {
+      refs.push(list[i]);
+      out.push({
+        ref: refs.length,
+        tag: list[i].tagName.toLowerCase(),
+        text: clamp(squash(list[i].innerText || list[i].textContent), 80),
+        rect: box(list[i]),
+      });
+    }
+    return { count: list.length, candidates: out };
+  }
+
+  // The element a browser command means: a number from the last read or the
+  // candidates of an earlier call, a CSS selector, its visible text, or its
+  // role and name. One of `el`, `error` or `ambiguous` comes back.
+  function locate(ref, selector, by) {
+    if (typeof ref === "number") {
+      var held = refs[ref - 1];
+      return held && held.isConnected ? { el: held } : { error: "No such element; read the page again." };
+    }
     if (typeof selector === "string" && selector) {
       try {
-        return query(selector);
+        var hit = query(selector);
+        return hit ? { el: hit } : { error: "No such element; nothing matches that selector." };
       } catch (e) {
-        return null;
+        return { error: "No such element; that is not a valid selector." };
       }
     }
-    return null;
+    var text = by && typeof by.text === "string" ? by.text : "";
+    var role = by && typeof by.role === "string" ? by.role : "";
+    var name = by && typeof by.name === "string" ? by.name : "";
+    if (squash(text) || (role && squash(name))) {
+      var found = squash(text) ? byText(text) : byRole(role, name);
+      if (found.length === 0) return { error: "No such element; nothing visible has that text, or that role and name." };
+      return found.length === 1 ? { el: found[0] } : { ambiguous: candidates(found) };
+    }
+    return { error: "No such element; give a ref, a selector, its text, or a role and name." };
+  }
+
+  // Console messages and errors since this document loaded, for browser.look and
+  // browser.console. Kept here (the script runs before the page's own), bounded,
+  // and handed over as one string. Page code could print anything, so it is
+  // data to read, and anything that looks like a credential's value is hidden.
+  var MAX_LOG = 50;
+  var logged = [];
+  var dropped = 0;
+  var LOG_SECRET = /((?:token|secret|passw\w*|api[-_]?key|authorization|bearer|credential)\w*["']?\s*[:=]\s*["']?)[^\s"',;]+/gi;
+
+  function record(level, text) {
+    var line = clamp(String(text).replace(LOG_SECRET, "$1[hidden]"), 300);
+    if (logged.length >= MAX_LOG) {
+      logged.shift();
+      dropped++;
+    }
+    logged.push({ level: level, text: line });
+  }
+
+  function formatArg(arg) {
+    try {
+      if (typeof arg === "string") return arg;
+      if (arg instanceof Error) return arg.name + ": " + arg.message;
+      var json = stringify(arg);
+      return typeof json === "string" ? json : String(arg);
+    } catch (e) {
+      return "[unprintable]";
+    }
+  }
+
+  function watchConsole() {
+    var levels = ["error", "warn"];
+    for (var i = 0; i < levels.length; i++) {
+      (function (level) {
+        var original = window.console && window.console[level];
+        if (typeof original !== "function") return;
+        window.console[level] = function () {
+          try {
+            record(level, Array.prototype.map.call(arguments, formatArg).join(" "));
+          } catch (e) {
+            // A message that cannot be read is dropped; the page's own call goes on.
+          }
+          return original.apply(this, arguments);
+        };
+      })(levels[i]);
+    }
+    window.addEventListener("error", function (event) {
+      var target = event.target;
+      if (target && target !== window && target.tagName) {
+        var source = target.currentSrc || target.src || target.href || "";
+        record("error", "Failed to load <" + target.tagName.toLowerCase() + "> " + withoutQuery(source));
+      } else {
+        var place = event.filename ? " (" + withoutQuery(event.filename) + ":" + (event.lineno || 0) + ")" : "";
+        record("exception", String(event.message || "Script error") + place);
+      }
+    }, true);
+    window.addEventListener("unhandledrejection", function (event) {
+      var reason = event.reason;
+      record("exception", "Unhandled promise rejection: " + formatArg(reason && reason.message ? reason.message : reason));
+    });
+  }
+
+  // When the page last changed after its load: a counter that moves once the
+  // page's DOM has been quiet for a moment. A dev server's hot update swaps
+  // code in place without a reload, so the poller (browser.rs `ensure_poller`)
+  // reads this to know the page changed after an agent's edit. One observer,
+  // one timer, no work per mutation beyond setting a flag.
+  var changes = 0;
+  var changeTimer = 0;
+  function watchChanges() {
+    if (typeof window.MutationObserver !== "function") return;
+    var settle = function () {
+      changeTimer = 0;
+      changes++;
+    };
+    // The document itself, which exists from the first line of the page, before
+    // its root element does.
+    new window.MutationObserver(function () {
+      if (changeTimer) clearTimeout(changeTimer);
+      changeTimer = setTimeout(settle, 300);
+    }).observe(doc, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ["href", "src", "class", "style"],
+    });
+  }
+
+  // Whether what a browser.wait or browser.look waits for is there: a shown
+  // element for a selector, or the text anywhere in the page's visible text.
+  function present(selector, text) {
+    if (typeof selector === "string" && selector) {
+      try {
+        var el = query(selector);
+        return !!el && isShown(el);
+      } catch (e) {
+        return false;
+      }
+    }
+    if (typeof text === "string" && text && doc.body) {
+      return squash(doc.body.innerText || doc.body.textContent).toLowerCase().indexOf(squash(text).toLowerCase()) !== -1;
+    }
+    return false;
+  }
+
+  // Where the element or the rectangle is, once scrolled into view, for a
+  // picture of just that part: in the page's own coordinates (what a DevTools
+  // clip takes) and in the viewport's (what a crop of the viewport picture
+  // takes), with the sizes both are cut to.
+  // `keep`: leave the page where it is (the picture of what the owner just picked,
+  // which is under their pointer, must not scroll their page).
+  function regionOf(ref, selector, by, rect, keep) {
+    var view;
+    if (rect && typeof rect === "object") {
+      var x = Number(rect.x);
+      var y = Number(rect.y);
+      var w = Number(rect.width);
+      var h = Number(rect.height);
+      if (![x, y, w, h].every(isFiniteNumber) || w <= 0 || h <= 0) return { error: "That rectangle has no size." };
+      if (!keep) window.scrollTo({ left: Math.max(0, x - 16), top: Math.max(0, y - 16), behavior: "instant" });
+      view = { x: x - window.scrollX, y: y - window.scrollY, width: w, height: h };
+    } else {
+      var found = locate(ref, selector, by);
+      if (!found.el) return found;
+      if (!found.el.isConnected) return { error: "No such element; read the page again." };
+      if (!keep && found.el.scrollIntoView) {
+        found.el.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+      }
+      var r = found.el.getBoundingClientRect();
+      view = { x: r.left, y: r.top, width: r.width, height: r.height };
+    }
+    var root = doc.documentElement;
+    var body = doc.body;
+    return {
+      view: view,
+      page: { x: view.x + window.scrollX, y: view.y + window.scrollY, width: view.width, height: view.height },
+      viewport: { width: whole(window.innerWidth), height: whole(window.innerHeight) },
+      document: {
+        width: whole(Math.max(root.scrollWidth, body ? body.scrollWidth : 0)),
+        height: whole(Math.max(root.scrollHeight, body ? body.scrollHeight : 0)),
+      },
+    };
   }
 
   // Whether the last browser.click started leaving this document. It keeps
@@ -135,9 +432,15 @@
     leaving = true;
   }
 
-  function act(ref, selector, text) {
-    var el = findTarget(ref, selector);
-    if (!el || !el.isConnected) return "No such element; read the page again.";
+  // The answer of a command that could not tell which element was meant: the
+  // candidates, for the agent to choose from, never a guess.
+  var AMBIGUOUS = "ambiguous:";
+
+  function act(ref, selector, text, by) {
+    var found = locate(ref, selector, by);
+    if (found.ambiguous) return AMBIGUOUS + stringify(found.ambiguous);
+    var el = found.el;
+    if (!el || !el.isConnected) return found.error || "No such element; read the page again.";
     if (el.scrollIntoView) el.scrollIntoView({ block: "center" });
     if (el.focus) el.focus();
     if (text == null) {
@@ -372,21 +675,51 @@
       },
       // browser.pick: what the element picker gives for a pick, for an element
       // the agent names. Nothing is sent or highlighted; the owner's pick stays.
-      inspect: function (ref, selector) {
-        var el = findTarget(ref, selector);
-        return el && el.isConnected ? stringify(capture(el)) : null;
+      // `by` is {text} or {role, name}; several matches answer {ambiguous}.
+      inspect: function (ref, selector, by) {
+        var found = locate(ref, selector, by);
+        if (found.ambiguous) return stringify({ ambiguous: found.ambiguous });
+        return found.el && found.el.isConnected ? stringify(capture(found.el)) : null;
       },
-      click: function (ref, selector) {
-        return act(ref, selector, null);
+      click: function (ref, selector, by) {
+        return act(ref, selector, null, by);
       },
-      type: function (ref, selector, text) {
-        return act(ref, selector, text);
+      type: function (ref, selector, text, by) {
+        return act(ref, selector, text, by);
+      },
+      // Where a picture of one element (or a rectangle of the page) is cut, once
+      // it is scrolled into view (snapshot.rs `Region`).
+      region: function (ref, selector, by, rect, keep) {
+        return stringify(regionOf(ref, selector, by, rect, keep === true));
+      },
+      // Console errors and warnings since this document loaded.
+      consoleLog: function () {
+        return stringify({ entries: logged.slice(), dropped: dropped });
+      },
+      // How many times the page has changed after it went quiet (a hot update,
+      // a reload resets it): a string, as take() returns.
+      changes: function () {
+        return String(changes);
+      },
+      // "yes" once the selector's element is shown or the text is on the page.
+      present: function (selector, text) {
+        return present(selector, text) ? "yes" : "no";
+      },
+      // A reload that the picture after it waits for, as a click's navigation is.
+      reload: function () {
+        leaving = false;
+        listen("beforeunload", markLeaving, { capture: true, once: true });
+        window.location.reload();
+        return "ok";
       },
     }),
     writable: false,
     configurable: false,
     enumerable: false,
   });
+
+  watchConsole();
+  watchChanges();
 
   function mount() {
     if (!doc.documentElement) return;

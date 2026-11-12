@@ -37,6 +37,11 @@ pub(crate) fn reply_timeout(namespace: &str, action: &str) -> Duration {
         }
         "terminal.open" => GUARD_TIMEOUT + TERMINAL_START_WAIT + TOOL_STEP_MARGIN,
         "terminal.send" => GUARD_TIMEOUT + TOOL_STEP_MARGIN,
+        // A look is a wait and up to four pictures (`browser/look.rs`), after the
+        // tab it opens is known (`OPEN_TAB_KNOWN_MS`, 3 s): more than a plain reply.
+        "browser.look" => crate::browser::look::LOOK_WORST + Duration::from_secs(5) + TOOL_STEP_MARGIN,
+        // A view change waits for the tab's turn, then reopens the page.
+        "browser.view" => crate::browser::tabs::TURN_WAIT + TOOL_STEP_MARGIN,
         _ => plain,
     }
 }

@@ -35,7 +35,7 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tauri::{
@@ -174,6 +174,14 @@ struct TabPage {
     /// page until it has loaded, so changing the view twice quickly failed with
     /// "no address to reopen" when asked of the webview alone (`browser_tab_view`).
     address: Url,
+    /// The page's title as it last said it, for `browser.tabs`.
+    title: String,
+    /// When the page last changed: loaded, or (`design.js` `changes`) changed in
+    /// place by a hot update. An agent's automatic snapshot asks whether the page
+    /// changed since its turn began (`super::auto`).
+    changed: Instant,
+    /// What `design.js` `changes` last said, to tell a change from no change.
+    change_stamp: String,
 }
 
 /// Sent to the tab's window when its picker is minimised, shown or picking
@@ -222,7 +230,7 @@ static TABS: Mutex<BTreeMap<String, TabPage>> = Mutex::new(BTreeMap::new());
 static NEXT: AtomicU64 = AtomicU64::new(0);
 static TURNS: TabTurns = TabTurns::new();
 /// How long making or replacing a page waits for a picture of the tab to finish.
-const TURN_WAIT: Duration = Duration::from_secs(super::snapshot::SNAPSHOT_WORST.as_secs() + 5);
+pub(crate) const TURN_WAIT: Duration = Duration::from_secs(super::snapshot::SNAPSHOT_WORST.as_secs() + 5);
 const TAB_BUSY: &str = "This page is busy; try again shortly.";
 
 /// Whose turn each tab's page is (`snapshot.rs`, `agent.rs`, and here).
@@ -285,6 +293,92 @@ pub(crate) fn shown_view(id: &str) -> Option<DeviceView> {
     TABS.lock().unwrap_or_else(|e| e.into_inner()).get(id).map(|tab| tab.view)
 }
 
+/// One open tab, as `browser.tabs` lists it.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TabInfo {
+    pub id: String,
+    /// Where it is, without its query (which can carry a token).
+    pub url: String,
+    pub title: String,
+    pub view: DeviceView,
+    /// The tab is the one on screen, not hidden behind another.
+    pub shown: bool,
+}
+
+/// An address without its query or fragment, for what an agent is told.
+pub(crate) fn plain_address(url: &Url) -> String {
+    let mut plain = url.clone();
+    plain.set_query(None);
+    plain.set_fragment(None);
+    let _ = plain.set_username("");
+    let _ = plain.set_password(None);
+    clipped(plain.as_str(), 2048)
+}
+
+fn infos(tabs: &BTreeMap<String, TabPage>) -> Vec<TabInfo> {
+    tabs.iter()
+        .map(|(id, tab)| TabInfo {
+            id: id.clone(),
+            url: plain_address(&tab.address),
+            title: clipped(&tab.title, 200),
+            view: tab.view,
+            shown: tab.visible,
+        })
+        .collect()
+}
+
+/// Every open tab (none on Linux, where the one browser window has no tabs).
+pub(crate) fn list() -> Vec<TabInfo> {
+    infos(&TABS.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// What an agent that named tab `id` is told when there is none: which tabs
+/// there are, so it never ends up driving a different one.
+pub(crate) fn missing_tab(id: &str) -> String {
+    missing_tab_message(id, &list())
+}
+
+fn missing_tab_message(id: &str, open: &[TabInfo]) -> String {
+    if open.is_empty() {
+        return "No Watchman Browser page is open. Open one with browser.open or browser.look first.".to_string();
+    }
+    let known = open.iter().map(|tab| format!("{} ({})", tab.id, tab.url)).collect::<Vec<_>>().join(", ");
+    let id = clipped(id, 64);
+    if id.is_empty() {
+        format!("No browser tab is chosen. Name one as \"tab\": {known}.")
+    } else {
+        format!("No browser tab has the id {id}. Open tabs: {known}.")
+    }
+}
+
+/// Tab page `label` said its change count is `stamp` (`design.js` `changes`):
+/// a different one from the last is the page changing in place. Called by the
+/// poller (`super::ensure_poller`).
+pub(super) fn note_changes(label: &str, stamp: &str) {
+    let mut tabs = TABS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(tab) = tabs.values_mut().find(|tab| tab.label == label) {
+        if tab.change_stamp != stamp {
+            tab.change_stamp = stamp.to_string();
+            tab.changed = Instant::now();
+        }
+    }
+}
+
+/// When tab `id`'s page last changed, by a load or an update in place.
+pub(crate) fn last_change(id: &str) -> Option<Instant> {
+    TABS.lock().unwrap_or_else(|e| e.into_inner()).get(id).map(|tab| tab.changed)
+}
+
+/// The tab whose page is `label`.
+pub(super) fn id_of_label(label: &str) -> Option<String> {
+    TABS.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .find(|(_, tab)| tab.label == label)
+        .map(|(id, _)| id.clone())
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct TabState {
@@ -323,6 +417,9 @@ fn build(app: &AppHandle, owner: &tauri::Window, new: NewPage<'_>) -> Result<(),
         .initialization_script(super::design_script(false));
     let mut builder = hardened!(builder, dir, app, label)
         .on_document_title_changed(move |_, title| {
+            if let Some(tab) = TABS.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&title_id) {
+                tab.title = clipped(&title, 300);
+            }
             let state = TabState {
                 id: title_id.clone(),
                 url: None,
@@ -340,6 +437,9 @@ fn build(app: &AppHandle, owner: &tauri::Window, new: NewPage<'_>) -> Result<(),
                     .get_mut(&load_id)
                 {
                     tab.address = payload.url().clone();
+                    if !started {
+                        tab.changed = Instant::now();
+                    }
                 }
                 let url = Some(clipped(payload.url().as_str(), 2048));
                 tell(
@@ -416,6 +516,9 @@ pub async fn browser_tab_open(
             visible,
             picker: super::PickerState::default(),
             address: url.clone(),
+            title: String::new(),
+            changed: Instant::now(),
+            change_stamp: String::new(),
         };
         let kept = make_first_page(&id, tab, || {
             let new = NewPage { label: &label, id: &id, view, area, visible, url };
@@ -666,6 +769,9 @@ mod tests {
             visible: true,
             picker: super::super::PickerState::default(),
             address: Url::parse("https://example.com/").unwrap(),
+            title: String::new(),
+            changed: Instant::now(),
+            change_stamp: String::new(),
         }
     }
 
@@ -831,5 +937,61 @@ mod tests {
     fn linux_is_the_one_os_without_tabs() {
         assert_eq!(TABS_SUPPORTED, !cfg!(target_os = "linux"));
         assert_eq!(browser_capability().note.is_some(), !TABS_SUPPORTED);
+    }
+
+    fn two_tabs() -> BTreeMap<String, TabPage> {
+        let mut first = tab("browser-tab-a-0", DeviceView::Phone);
+        first.address = Url::parse("http://localhost:5173/app?token=abc#frag").unwrap();
+        first.title = "Home".to_string();
+        let mut second = tab("browser-tab-b-0", DeviceView::Desktop);
+        second.visible = false;
+        BTreeMap::from([("a".to_string(), first), ("b".to_string(), second)])
+    }
+
+    /// FAILS if the list leaves out a tab, its view or whether it is shown, or
+    /// tells the agent an address's query or fragment (a token, say).
+    #[test]
+    fn the_tabs_are_listed_with_id_address_title_view_and_whether_shown() {
+        let listed = infos(&two_tabs());
+        assert_eq!(
+            listed,
+            vec![
+                TabInfo { id: "a".into(), url: "http://localhost:5173/app".into(), title: "Home".into(), view: DeviceView::Phone, shown: true },
+                TabInfo { id: "b".into(), url: "https://example.com/".into(), title: String::new(), view: DeviceView::Desktop, shown: false },
+            ]
+        );
+        let json = serde_json::to_string(&listed[0]).unwrap();
+        assert!(json.contains("\"view\":\"phone\"") && json.contains("\"shown\":true"), "{json}");
+        assert!(!json.contains("token"));
+        assert!(infos(&BTreeMap::new()).is_empty());
+    }
+
+    /// FAILS if an agent that names a tab that is not there is told nothing of the
+    /// ones that are, or is quietly given another.
+    #[test]
+    fn a_tab_that_is_not_there_is_named_with_the_ones_that_are() {
+        let open = infos(&two_tabs());
+        let said = missing_tab_message("zzz", &open);
+        assert!(said.contains("zzz") && said.contains("a (http://localhost:5173/app)") && said.contains("b (https://example.com/)"), "{said}");
+        assert!(missing_tab_message("", &open).contains("Name one as \"tab\""));
+        assert!(missing_tab_message("zzz", &[]).contains("browser.look"));
+    }
+
+    /// FAILS if a hot update (a change count that moves with no load) is not
+    /// noticed, or an unmoved count counts as a change.
+    #[test]
+    fn a_page_that_changes_in_place_is_noticed_by_its_change_count() {
+        let id = "changes-a";
+        let mut page = tab("browser-tab-changes-a-0", DeviceView::Desktop);
+        let first = Instant::now() - Duration::from_secs(60);
+        page.changed = first;
+        TABS.lock().unwrap().insert(id.into(), page);
+        note_changes("browser-tab-changes-a-0", "");
+        assert_eq!(last_change(id), Some(first), "the same count is no change");
+        note_changes("browser-tab-changes-a-0", "1");
+        assert!(last_change(id).is_some_and(|at| at > first), "a new count is a change");
+        assert_eq!(id_of_label("browser-tab-changes-a-0").as_deref(), Some(id));
+        assert_eq!(id_of_label("browser-tab-nobody-0"), None);
+        TABS.lock().unwrap().remove(id);
     }
 }

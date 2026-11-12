@@ -61,8 +61,13 @@ import {
   type AgentTerminal,
   type ShellState,
 } from "../../features/agent-app/model/agentTools";
-import type { BrowserRead, BrowserShot } from "../../features/agent-app/model/agentTools";
-import { openInBrowserTab, shownBrowserTab } from "../../features/browser/model/browserTabs";
+import type { BrowserRead, BrowserShot, BrowserTab } from "../../features/agent-app/model/agentTools";
+import {
+  chosenBrowserTab,
+  openInBrowserTab,
+  rustTarget,
+  setBrowserTabView,
+} from "../../features/browser/model/browserTabs";
 import {
   orchestrationCheckoutCwd,
   orchestrationProjectCwd,
@@ -746,29 +751,60 @@ export function useOrchestrationHost(input: OrchestrationHostInput) {
                 invoke<string>("agent_resolve_cwd", { cwd, roots }),
               openBrowser: openInBrowserTab,
               browser: {
-                read: (tab) =>
-                  invoke<BrowserRead>("browser_agent_read", { id: tab ?? shownBrowserTab() ?? "" }),
+                read: (tab) => invoke<BrowserRead>("browser_agent_read", { id: chosenBrowserTab(tab) }),
                 act: (tab, action, target) =>
                   invoke<string>("browser_agent_act", {
-                    id: tab ?? shownBrowserTab() ?? "",
+                    id: chosenBrowserTab(tab),
                     action,
-                    number: target.ref ?? null,
-                    selector: target.selector ?? null,
-                    text: target.text ?? null,
+                    // For a type `text` is what is typed, and the field's own visible text is `find`.
+                    target: rustTarget(target, action === "type" ? target.find : target.text),
+                    text: action === "type" ? (target.text ?? null) : null,
                   }),
-                snapshot: (tab, views, full, moment) =>
+                snapshot: (tab, views, full, moment, target) =>
                   invoke<BrowserShot[]>("browser_agent_snapshot", {
-                    id: tab ?? shownBrowserTab() ?? "",
+                    id: chosenBrowserTab(tab),
                     views,
                     full,
                     moment: moment ?? null,
+                    target: target ? { ...rustTarget(target, target.text), rect: target.rect ?? null } : null,
                   }),
                 pick: (tab, target) =>
                   invoke<unknown>("browser_agent_pick", {
-                    id: tab ?? shownBrowserTab() ?? "",
-                    number: target.ref ?? null,
-                    selector: target.selector ?? null,
+                    id: chosenBrowserTab(tab),
+                    target: rustTarget(target, target.text),
                   }),
+                tabOf: chosenBrowserTab,
+                tabs: () => invoke<BrowserTab[]>("browser_agent_tabs"),
+                look: (tab, request) =>
+                  invoke<unknown>("browser_agent_look", {
+                    id: tab,
+                    request: {
+                      views: request.views,
+                      select: request.select ? rustTarget(request.select, request.select.text) : null,
+                      full: request.full,
+                      waitFor: request.waitFor ?? null,
+                      waitMs: request.waitMs ?? null,
+                      read: request.read,
+                      opened: request.opened,
+                    },
+                  }),
+                wait: (tab, what, timeoutMs) =>
+                  invoke<{ satisfied: boolean; waitedMs: number }>("browser_agent_wait", {
+                    id: chosenBrowserTab(tab),
+                    selector: what.selector ?? null,
+                    text: what.text ?? null,
+                    timeoutMs: timeoutMs ?? null,
+                  }),
+                console: (tab) => invoke<unknown>("browser_agent_console", { id: chosenBrowserTab(tab) }),
+                // Only a local page runs a script (`page_tools.rs` local_page); the project's
+                // own dev server counts as local too.
+                eval: (tab, script, devUrl) =>
+                  invoke<{ value: string }>("browser_agent_eval", {
+                    id: chosenBrowserTab(tab),
+                    script,
+                    devUrl: devUrl ?? null,
+                  }),
+                view: (tab, view) => setBrowserTabView(chosenBrowserTab(tab), view),
               },
               digest: (command) =>
                 invoke<string>("agent_command_digest", { command }),

@@ -104,6 +104,9 @@ macro_rules! hardened {
 // Their commands are registered by path in `lib.rs` (`browser::tabs::…`):
 // a re-export would leave tauri's generated command items behind.
 pub mod agent;
+pub mod auto;
+pub mod look;
+pub mod page_tools;
 pub mod snapshot;
 pub mod tabs;
 mod turns;
@@ -339,6 +342,17 @@ pub fn sanitize_capture(json: &str) -> Option<DesignCapture> {
     Some(capture)
 }
 
+/// What the chat is sent when the owner picks an element: the pick, and the path
+/// of a picture of just that element when one could be taken, which the chat
+/// attaches beside the text (`App.tsx`, `designCapture.ts`), so the agent sees the
+/// component and not only its HTML.
+#[derive(Debug, Clone, Serialize)]
+pub struct PickEvent {
+    #[serde(flatten)]
+    pub capture: DesignCapture,
+    pub image: Option<String>,
+}
+
 fn deliver(app: &AppHandle, page: &str, eval_result: String) {
     let Some(capture) = read_pick(&eval_result) else {
         return;
@@ -351,7 +365,15 @@ fn deliver(app: &AppHandle, page: &str, eval_result: String) {
     let target = owner
         .filter(|label| app.get_webview_window(label).is_some())
         .unwrap_or_else(|| "main".to_string());
-    let _ = app.emit_to(target.as_str(), CAPTURE_EVENT, capture);
+    // The picture waits for the tab's turn and the page's answer, which the poller
+    // must not: taken on a thread of its own, and sent with the pick, or without it
+    // if it could not be had.
+    let (app, page) = (app.clone(), page.to_string());
+    std::thread::spawn(move || {
+        let image = tabs::id_of_label(&page)
+            .and_then(|id| snapshot::pick_picture(&app, &id, &capture.element.selector));
+        let _ = app.emit_to(target.as_str(), CAPTURE_EVENT, PickEvent { capture, image });
+    });
 }
 
 /// Asks every open browser page (the window and each tab) for a pick, every
@@ -373,6 +395,14 @@ fn ensure_poller(app: AppHandle) {
                     deliver(&handle, &page, json);
                 }
             });
+            if tabs::is_tab_label(&label) {
+                let page = label.clone();
+                let _ = webview.eval_with_callback(CHANGES_SCRIPT, move |json| {
+                    if let Ok(stamp) = serde_json::from_str::<String>(&json) {
+                        tabs::note_changes(&page, &stamp);
+                    }
+                });
+            }
             let handle = app.clone();
             let _ = webview.eval_with_callback(PICKER_SCRIPT, move |json| {
                 note_picker(&handle, &label, &json);
@@ -390,6 +420,11 @@ pub struct PickerState {
     pub picking: bool,
 }
 
+/// Asks the page how many times it has changed after going quiet (`design.js`
+/// `changes`): a hot update moves it with no load, which the automatic snapshot
+/// after an agent's UI edit counts as the page having changed.
+const CHANGES_SCRIPT: &str =
+    "(function(){try{var d=window.__watchmanDesign;return d&&d.changes?d.changes():null}catch(e){return null}})()";
 /// Asks the page for its picker's state; always a string or null, as TAKE_SCRIPT.
 const PICKER_SCRIPT: &str =
     "(function(){try{var d=window.__watchmanDesign;return d&&d.picker?d.picker():null}catch(e){return null}})()";
@@ -907,5 +942,29 @@ mod tests {
         let mut forged: serde_json::Value = serde_json::from_str(&pick("<b>")).unwrap();
         forged["url"] = "file:///C:/secrets.txt".into();
         assert!(sanitize_capture(&forged.to_string()).is_none());
+    }
+
+    /// FAILS if the chat's event loses the pick's own fields to the picture, or says
+    /// nothing of the picture when there is none: the window reads `image` as a path
+    /// to attach, or null for text alone.
+    #[test]
+    fn a_pick_goes_to_the_chat_with_the_path_of_its_picture_or_none() {
+        let capture = sanitize_capture(&pick("<b>")).unwrap();
+        let with = serde_json::to_value(PickEvent { capture: capture.clone(), image: Some("/cache/pick-0.png".into()) }).unwrap();
+        assert_eq!(with["image"], "/cache/pick-0.png");
+        assert_eq!(with["url"], "http://localhost:5173/settings");
+        assert_eq!(with["element"]["selector"], "#save");
+        assert_eq!(with["viewport"]["width"], 1200.0);
+        let without = serde_json::to_value(PickEvent { capture, image: None }).unwrap();
+        assert!(without["image"].is_null());
+        assert_eq!(without["element"]["tag"], "button");
+    }
+
+    /// FAILS if the poller's change count is not asked as a fixed call, the way a
+    /// pick and the picker's state are.
+    #[test]
+    fn the_change_count_is_asked_with_a_fixed_script() {
+        assert!(CHANGES_SCRIPT.contains("d.changes()"));
+        assert!(!CHANGES_SCRIPT.contains('$') && CHANGES_SCRIPT.starts_with("(function(){try{"));
     }
 }

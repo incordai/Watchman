@@ -152,6 +152,71 @@ export function shownBrowserTab(): string | null {
   return shown;
 }
 
+/**
+ * The tab an agent's command drives: the one it names, always, or else the one the
+ * owner showed last. A tab it names is never swapped for another, and with neither
+ * it is told so, rather than driving nothing. (`src-tauri/src/browser/tabs.rs`
+ * missing_tab names the open tabs when the one named is gone.)
+ */
+export function chosenBrowserTab(tab: string | undefined): string {
+  if (tab) return tab;
+  const showing = shownBrowserTab();
+  if (showing) return showing;
+  throw new Error(
+    'No browser tab is shown. Open one with browser.look {"url":"..."} or browser.open, or name a tab as "tab" (browser.tabs lists them).',
+  );
+}
+
+/** What an element is, as the backend takes it (`browser/agent.rs` Target). */
+export type BackendTarget = {
+  ref: number | null;
+  selector: string | null;
+  text: string | null;
+  role: string | null;
+  name: string | null;
+  rect: null;
+};
+
+/**
+ * An agent's element as the backend takes it. `visibleText` is the element's own
+ * visible text: for a click, pick or picture it is `text`; for a type it is `find`,
+ * since `text` is what is typed.
+ */
+export function rustTarget(
+  target: { ref?: number; selector?: string; role?: string; name?: string },
+  visibleText: string | undefined,
+): BackendTarget {
+  return {
+    ref: target.ref ?? null,
+    selector: target.selector ?? null,
+    text: visibleText ?? null,
+    role: target.role ?? null,
+    name: target.name ?? null,
+    rect: null,
+  };
+}
+
+/** Sent on `window` by an agent's browser.view; the tab's bar changes its view and says whether it worked. */
+export const AGENT_BROWSER_VIEW_EVENT = "watchman:browser-agent-view";
+/** What that event carries: the bar of tab `id` sets `done` to the change, when it has one. */
+export type AgentBrowserView = { id: string; view: DeviceView; done?: Promise<void> };
+
+/**
+ * Shows tab `id` as `view` for an agent: through the tab's own bar when it is mounted,
+ * so its buttons follow and the next tab starts in this view; else the page alone.
+ * Resolves once the page has reopened (a phone or iPad is another user agent), or
+ * rejects with why not.
+ */
+export function setBrowserTabView(id: string, view: DeviceView): Promise<void> {
+  const request: AgentBrowserView = { id, view };
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent<AgentBrowserView>(AGENT_BROWSER_VIEW_EVENT, { detail: request }));
+  }
+  if (request.done) return request.done;
+  rememberDeviceView(view);
+  return browserTab.view(id, view);
+}
+
 const openings = new Map<string, (id: string | null) => void>();
 
 /** Called by `App.tsx` openBrowserTab: the opening `request` went to tab `id`. */
