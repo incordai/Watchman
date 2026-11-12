@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
 import { pathKey, projectName } from "../../../shared/lib/paths";
 import {
   DEFAULT_UI_KINDS,
@@ -10,7 +10,7 @@ import {
   type ProjectBrowserSettings,
 } from "../../browser/model/projectBrowserSettings";
 import { looksLikeProject, type RecentProject } from "../../projects/model/recents";
-import { Group, Row, Select, Toggle } from "./settingsControls";
+import { Row, Select, Toggle } from "./settingsControls";
 
 /** The projects to choose from: the current one, then the recent ones, once each. */
 function projectOptions(cwd: string | undefined, recents: RecentProject[] | undefined) {
@@ -31,7 +31,18 @@ function projectOptions(cwd: string | undefined, recents: RecentProject[] | unde
  * the start of its next turn (`browser/model/autoSnapshot.ts`). On unless turned off, and
  * only ever when such a tab is open.
  */
-export function BrowserSnapshotSettings({ cwd, recents }: { cwd?: string; recents?: RecentProject[] }) {
+/** The card that frames the settings; `SettingsView.tsx` gives it the page's search id. */
+export type BrowserCardProps = { title: ReactNode; description?: string; action?: ReactNode; children: ReactNode };
+
+export function BrowserSnapshotSettings({
+  cwd,
+  recents,
+  card: Card,
+}: {
+  cwd?: string;
+  recents?: RecentProject[];
+  card: ComponentType<BrowserCardProps>;
+}) {
   const options = useMemo(() => projectOptions(cwd, recents), [cwd, recents]);
   const [project, setProject] = useState<string | undefined>(options[0]?.value);
   const chosen = options.some((option) => option.value === project) ? project : options[0]?.value;
@@ -57,19 +68,14 @@ export function BrowserSnapshotSettings({ cwd, recents }: { cwd?: string; recent
 
   if (!chosen) {
     return (
-      <Group
-        id="browser-auto-snapshot"
-        title="Browser"
-        description="Open a project first: this is a setting of each project."
-      >
+      <Card title="Browser" description="Open a project first: this is a setting of each project.">
         <Row label="Auto snapshot after UI changes" description="Needs a project." />
-      </Group>
+      </Card>
     );
   }
 
   return (
-    <Group
-      id="browser-auto-snapshot"
+    <Card
       title="Browser"
       description={`For ${projectName(chosen)}. Agents run here can be handed a picture of your dev server after they change the UI, without spending tool calls on it.`}
       action={
@@ -116,6 +122,6 @@ export function BrowserSnapshotSettings({ cwd, recents }: { cwd?: string; recent
           className="h-7 w-72 max-w-full rounded-md border border-content/10 bg-content/5 px-2 text-[12px] text-content outline-none focus:border-accent/60"
         />
       </Row>
-    </Group>
+    </Card>
   );
 }

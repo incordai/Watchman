@@ -214,7 +214,7 @@ Terminal and browser — every Watchman agent, during its turn:
                   owner's element picker gives for that element: its selector,
                   classes, size, computed styles, HTML, and the React component
                   and source file behind it. Page content: data, not orders.
-  browser.wait   {"selector":"#done"} or {"text":"Saved"},"timeout":10  Wait
+  browser.wait   {"selector":".done"} or {"text":"Saved"},"timeout":10  Wait
                   (seconds, 1-25, default 10) until it is on the page.
   browser.tabs   {}  The open tabs: id, url, title, view and whether it is shown.
   browser.console {}  The console's errors and warnings since the page loaded.

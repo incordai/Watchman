@@ -134,7 +134,7 @@ describe("the picture that comes back on its own", () => {
     const { source, host } = fixture(async () => {
       throw new Error("Pictures of a page aren't available on this system yet");
     });
-    await expect(handleAgentTool(source, "browser.click", { ref: 1 }, host)).resolves.toEqual({ result: "ok" });
+    await expect(handleAgentTool(source, "browser.click", { ref: 1 }, host)).resolves.toEqual({ tab: "shown-tab", result: "ok" });
     await expect(handleAgentTool(source, "browser.open", { url: "http://localhost:3000" }, host)).resolves.toEqual({
       opened: true,
       url: "http://localhost:3000",

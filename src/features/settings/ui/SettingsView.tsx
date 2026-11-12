@@ -36,7 +36,7 @@ import { SecondaryButton } from "../../../shared/ui/SecondaryButton";
 import { SocialLinks } from "../../../shared/ui/SocialLinks";
 import { InboxPage } from "./InboxSettings";
 import { ProvidersPage } from "./ProvidersPage";
-import { BrowserSnapshotSettings } from "./BrowserSnapshotSettings";
+import { BrowserSnapshotSettings, type BrowserCardProps } from "./BrowserSnapshotSettings";
 import {
   AccentColorPicker,
   AutosaveToggle,
@@ -508,7 +508,7 @@ export function SettingsView({
               {section === "chat" ? <ChatPage /> : null}
               {section === "chat" ? <OrchestratorSetting /> : null}
               {section === "chat" ? (
-                <BrowserSnapshotSettings cwd={cwd} recents={recents} />
+                <BrowserSnapshotSettings cwd={cwd} recents={recents} card={BrowserSnapshotCard} />
               ) : null}
               {section === "chat" ? <SessionCaptureSetting /> : null}
               {section === "research" ? <ResearchSettingsPage /> : null}
@@ -2564,6 +2564,11 @@ function formatDate(value: number): string {
  * `features/orchestration/engine`). Read when a plan starts, so a run keeps
  * the choice it began with.
  */
+/** The Browser card's frame, named by its `SETTINGS_INDEX` id here, where the settings page keeps its ids. */
+function BrowserSnapshotCard(props: BrowserCardProps) {
+  return <Group id="browser-auto-snapshot" {...props} />;
+}
+
 function OrchestratorSetting() {
   const [byEngine, setByEngine] = useState(orchestrationByEngine);
   return (
