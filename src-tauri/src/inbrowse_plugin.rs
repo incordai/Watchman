@@ -18,19 +18,25 @@
 //!   Code fetches the new plugin itself, unless the new plugin needs a newer
 //!   Inbrowse than is in use (the engine updates the program on its own
 //!   schedule; the plugin waits for it, [`waits_for_the_program`]);
-//! - installed from the bundled copy: moved to GitHub when it can be reached
-//!   ([`switch_to_github`]); otherwise left as it is.
+//! - installed from the bundled copy: moved to GitHub, once, when it can be
+//!   reached ([`switch_to_github`]); otherwise left as it is.
 //! GitHub being slow or down never takes the plugin away: every GitHub step has
-//! a time limit, and what is installed stays installed.
+//! a time limit, and what is installed stays installed. A plugin installed from
+//! GitHub is never moved back to the bundled copy; the bundled copy is only for a
+//! machine where the plugin is not installed at all and GitHub cannot be reached.
 //!
-//! THE SWITCH NEVER LEAVES THE PLUGIN UNINSTALLED. Re-adding the name from
-//! another source is tried first, with nothing removed. If Claude Code refuses
-//! it, the marketplace is removed and added from GitHub, and whatever that does
-//! to the install (removing a marketplace can uninstall its plugins) is
-//! repaired in the same run: if GitHub then fails the bundled copy is added
-//! back, and in every case the plugin is installed again and turned off again
-//! when the owner had it off ([`restore`]). A failed run is tried again at the
-//! next launch and six hours on, and a plugin that is missing is installed then.
+//! THE SWITCH NEVER LEAVES THE PLUGIN UNINSTALLED. Claude Code refuses to add the
+//! name from another source while it holds one (tried on the Mac, 2026-11-12), so
+//! the marketplace is removed and added from GitHub. Removing it uninstalls the
+//! plugin and deletes its saved options and secrets, so before that the owner's
+//! non-secret options are read from Claude Code's `settings.json`
+//! (`pluginConfigs`, [`carried_options`]) and passed back on the reinstall with
+//! `--config`; a secret (the engine's key) cannot be carried and is set again by
+//! Watchman from the engine, when the engine wants one. The install is repaired in
+//! the same run: if GitHub then fails the bundled copy is added back, and in every
+//! case the plugin is installed again and turned off again when the owner had it
+//! off ([`restore`]). A failed run is tried again at the next launch and six hours
+//! on, and a plugin that is missing is installed then.
 //!
 //! The plugin's two options are set every run: `inbrowse_path` is the Inbrowse
 //! the engine uses (its updated download when it has one, else the bundled
@@ -144,11 +150,56 @@ pub(crate) fn install_args(source: &Source, reader: &Path, engine_origin: &str) 
     args
 }
 
-/// `claude plugin install` of the plugin from the marketplace Claude Code already holds.
-pub(crate) fn install_registered_args(reader: &Path, engine_origin: &str) -> Vec<String> {
+/// `claude plugin install` of the plugin from the marketplace Claude Code already holds,
+/// with the options the owner had set (`carried`, [`carried_options`]) passed back
+/// before the two Watchman sets, which win.
+pub(crate) fn install_registered_args(reader: &Path, engine_origin: &str, carried: &[(String, String)]) -> Vec<String> {
     let mut args: Vec<String> = vec!["plugin".into(), "install".into(), id()];
     args.extend(install_options(reader, engine_origin));
+    for (key, value) in carried {
+        args.push("--config".into());
+        args.push(format!("{key}={value}"));
+    }
     args
+}
+
+/// The options Watchman itself sets at every run; the owner's value for either is not carried.
+const WATCHMAN_OPTIONS: [&str; 2] = ["inbrowse_path", "ocr_url"];
+
+/// The plugin's saved options in the text of Claude Code's `settings.json`
+/// (`pluginConfigs.<plugin id>.options`), as `KEY=VALUE` pairs in key order, apart
+/// from the two Watchman sets. Claude Code keeps a plugin's secret options in the
+/// system's credential store, never in this file, and this reads nothing else: a
+/// secret cannot be carried. Text, true/false and numbers are carried; anything else
+/// is left.
+pub(crate) fn carried_options(settings_json: &str, plugin_id: &str) -> Vec<(String, String)> {
+    let Ok(settings) = serde_json::from_str::<Value>(settings_json) else {
+        return Vec::new();
+    };
+    let Some(options) = settings["pluginConfigs"][plugin_id]["options"].as_object() else {
+        return Vec::new();
+    };
+    let mut carried: Vec<(String, String)> = options
+        .iter()
+        .filter(|(key, _)| !WATCHMAN_OPTIONS.contains(&key.as_str()) && !key.is_empty() && !key.contains('='))
+        .filter_map(|(key, value)| match value {
+            Value::String(text) => Some((key.clone(), text.clone())),
+            Value::Bool(flag) => Some((key.clone(), flag.to_string())),
+            Value::Number(number) => Some((key.clone(), number.to_string())),
+            _ => None,
+        })
+        .collect();
+    carried.sort();
+    carried
+}
+
+/// The owner's saved non-secret options, read from Claude Code's `settings.json`
+/// (in `CLAUDE_CONFIG_DIR`, else `~/.claude`).
+fn saved_options() -> Vec<(String, String)> {
+    crate::agents_live::claude_config_dir()
+        .and_then(|dir| std::fs::read_to_string(dir.join("settings.json")).ok())
+        .map(|text| carried_options(&text, &id()))
+        .unwrap_or_default()
 }
 
 fn install_options(reader: &Path, engine_origin: &str) -> Vec<String> {
@@ -258,8 +309,15 @@ pub(crate) fn registered(list: &Value, name: &str, repo: &str) -> Registered {
     match marketplace_entry(list, name) {
         None => Registered::Missing,
         Some(entry) => {
-            let said = entry.to_string().to_ascii_lowercase();
-            if !repo.is_empty() && said.contains(&repo.to_ascii_lowercase()) {
+            let same = |a: &str| !repo.is_empty() && a.eq_ignore_ascii_case(repo);
+            // Claude Code's own words: `"source": "github", "repo": "owner/repo"` for a repository,
+            // `"source": "directory", "path": ...` for a folder.
+            let from_github = match entry.get("source") {
+                Some(Value::String(kind)) => kind == "github" && entry.get("repo").and_then(Value::as_str).is_some_and(same),
+                // Another shape (an object source): the repository's name anywhere in the entry.
+                _ => !repo.is_empty() && entry.to_string().to_ascii_lowercase().contains(&repo.to_ascii_lowercase()),
+            };
+            if from_github {
                 Registered::Github
             } else {
                 Registered::Local
@@ -409,6 +467,9 @@ pub(crate) struct Ctx {
     pub bundled: Option<PathBuf>,
     pub github_limit: Duration,
     pub program: Option<Version>,
+    /// The owner's saved non-secret options, read before the source is changed, because
+    /// removing the marketplace deletes them ([`carried_options`]).
+    pub carried: Vec<(String, String)>,
 }
 
 fn plugin_state(cli: &mut dyn Cli) -> Result<Installed, String> {
@@ -448,11 +509,17 @@ fn install_from(cli: &mut dyn Cli, ctx: &Ctx, source: &Source, limit: Duration) 
 
 /// Install from the marketplace Claude Code already holds.
 fn install_registered(cli: &mut dyn Cli, ctx: &Ctx, limit: Duration) -> Result<(), String> {
-    match cli.run(&install_registered_args(&ctx.reader, &ctx.origin), None, limit) {
+    match cli.run(&install_registered_args(&ctx.reader, &ctx.origin, &ctx.carried), None, limit) {
         Ok(_) => Ok(()),
         Err(failure) if too_old(&failure) => cli
             .run(&strings(&["plugin", "install", &id(), "--scope", "user"]), None, limit)
             .map(|_| ()),
+        // An option Claude Code does not accept (the plugin's options changed) must not stop
+        // the install: it goes without the carried ones and says so.
+        Err(failure) if !ctx.carried.is_empty() => {
+            crate::app_log::line("plugins.inbrowse", &format!("the saved options were not accepted ({failure}); installing without them"));
+            cli.run(&install_registered_args(&ctx.reader, &ctx.origin, &[]), None, limit).map(|_| ())
+        }
         Err(failure) => Err(failure),
     }
 }
@@ -509,29 +576,33 @@ fn restore(cli: &mut dyn Cli, ctx: &Ctx, was_off: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// Move an installed plugin from the bundled copy to GitHub without leaving it
-/// uninstalled. First the name is added from GitHub with nothing removed (Claude
-/// Code may take the new source for a name it holds). If it refuses, the old
-/// marketplace is removed and GitHub added; if that fails the bundled copy is
-/// added back. In every case [`restore`] then makes sure the plugin is installed
-/// and still off if it was.
+/// Move an installed plugin from the bundled copy to GitHub, once, without leaving
+/// it uninstalled. Claude Code will not add the name from another source while it
+/// holds one, so the marketplace is removed, which uninstalls the plugin and deletes
+/// its saved options; GitHub is added; and [`restore`] installs the plugin again with
+/// the options carried in `ctx` and turns it off again if it was off. If GitHub
+/// cannot be fetched after the removal the bundled copy is added back and installed
+/// instead, and the next upkeep tries again.
 fn switch_to_github(cli: &mut dyn Cli, ctx: &Ctx, state: Installed) -> Result<String, String> {
     let was_off = state == Installed::Off;
-    let github = Source::Github(github());
-    let added = cli.run(&marketplace_add_args(&github), None, ctx.github_limit);
-    let mut how = "moved to GitHub; the plugin stayed installed";
-    if added.is_err() || registered_now(cli) != Registered::Github {
-        if let Err(why) = cli.run(&marketplace_remove_args(), None, TIMEOUT) {
-            // Nothing was changed: the bundled copy stays.
-            return Ok(format!("kept on the bundled copy: Claude Code would not take the marketplace out ({why})"));
-        }
-        how = "moved to GitHub; the plugin was installed again";
-        if let Err(why) = cli.run(&marketplace_add_args(&github), None, ctx.github_limit) {
-            how = "kept on the bundled copy: GitHub could not be fetched";
-            crate::app_log::line("plugins.inbrowse", &format!("GitHub did not answer after the marketplace was removed ({why}); the bundled copy is put back"));
-            // A failure here is not final: `restore` below tries the bundled copy again and reports.
-            let _ = register_bundled(cli, ctx);
-        }
+    if let Err(why) = cli.run(&marketplace_remove_args(), None, TIMEOUT) {
+        // Nothing was changed: the bundled copy stays.
+        return Ok(format!("kept on the bundled copy: Claude Code would not take the marketplace out ({why})"));
+    }
+    let kept: Vec<&str> = ctx.carried.iter().map(|(key, _)| key.as_str()).collect();
+    crate::app_log::line(
+        "plugins.inbrowse",
+        &format!(
+            "changing the plugin's source to GitHub: options carried over: [{}]; any secret option (the engine's key) was cleared by Claude Code and is set again from the engine when it wants one",
+            kept.join(", ")
+        ),
+    );
+    let mut how = "moved to GitHub; the plugin was installed again";
+    if let Err(why) = cli.run(&marketplace_add_args(&Source::Github(github())), None, ctx.github_limit) {
+        how = "kept on the bundled copy: GitHub could not be fetched";
+        crate::app_log::line("plugins.inbrowse", &format!("GitHub did not answer after the marketplace was removed ({why}); the bundled copy is put back"));
+        // A failure here is not final: `restore` below tries the bundled copy again and reports.
+        let _ = register_bundled(cli, ctx);
     }
     restore(cli, ctx, was_off).map_err(|why| format!("the plugin could not be put back after changing its source: {why}"))?;
     Ok(how.to_string())
@@ -619,6 +690,7 @@ pub(crate) fn ensure(app: &AppHandle, list: &Value) -> Result<String, String> {
         bundled: marketplace_dir(app),
         github_limit: seconds("github_secs", 90),
         program: program_version(used.as_ref()),
+        carried: saved_options(),
     };
     let mut cli = Claude;
     let did = converge(&mut cli, &ctx, state, github_reachable())?;

@@ -126,12 +126,15 @@ fn inbrowse_is_switched_on_once_and_the_owners_off_is_kept_after() {
 #[test]
 fn the_registered_marketplace_is_told_by_its_source() {
     let repo = "incordai/Inbrowse";
-    let from_github = json!([{ "name": "inbrowse", "source": { "source": "github", "repo": "incordai/Inbrowse" } }]);
-    let from_folder = json!([{ "name": "inbrowse", "source": { "source": "directory", "path": "C:/W/inbrowse-marketplace" } }]);
+    // As Claude Code 2.1.318 prints them.
+    let from_github = json!([{ "name": "inbrowse", "source": "github", "repo": "incordai/Inbrowse", "installLocation": "/c/plugins/marketplaces/inbrowse" }]);
+    let from_folder = json!([{ "name": "inbrowse", "source": "directory", "path": "C:/W/inbrowse-marketplace", "installLocation": "C:/W/inbrowse-marketplace" }]);
+    let other_repo = json!([{ "name": "inbrowse", "source": "github", "repo": "someone/else" }]);
     let keyed = json!({ "inbrowse": { "source": { "source": "github", "repo": "IncordAI/inbrowse" } } });
     let other = json!([{ "name": "claude-plugins-official", "source": { "repo": "incordai/Inbrowse" } }]);
     assert_eq!(registered(&from_github, "inbrowse", repo), Registered::Github);
     assert_eq!(registered(&from_folder, "inbrowse", repo), Registered::Local);
+    assert_eq!(registered(&other_repo, "inbrowse", repo), Registered::Local, "another repository is not ours");
     assert_eq!(registered(&keyed, "inbrowse", repo), Registered::Github, "any case, any shape");
     assert_eq!(registered(&other, "inbrowse", repo), Registered::Missing, "another marketplace's entry is not ours");
     assert_eq!(registered(&Value::Null, "inbrowse", repo), Registered::Missing, "a Claude Code that cannot list");
@@ -176,10 +179,11 @@ struct Fake {
     enabled: bool,
     /// Whether the GitHub repository can be fetched.
     github_works: bool,
-    /// `marketplace add` of another source under a held name says "already exists".
-    refuses_other_source: bool,
-    /// Removing a marketplace uninstalls its plugin.
+    /// Removing a marketplace uninstalls its plugin and deletes its saved options (as the real
+    /// one does, tried on the Mac, 2026-11-12).
     remove_uninstalls: bool,
+    /// The plugin's saved options, `--config` values given at install.
+    options: std::collections::BTreeMap<String, String>,
     /// Claude Code will not remove the marketplace.
     remove_fails: bool,
     /// An older Claude Code: no `--marketplace`, `--config`, `--json` on install.
@@ -198,8 +202,9 @@ impl Fake {
         let held = self.market.clone();
         match held.as_deref() {
             Some(held) if held == source => Err("claude marketplace failed: Marketplace 'inbrowse' already exists".into()),
-            Some(_) if self.refuses_other_source => Err("claude marketplace failed: Marketplace 'inbrowse' already exists".into()),
-            _ => {
+            // As the real one: a held name is not added from another source.
+            Some(_) => Err("claude marketplace failed: Cannot add marketplace \"inbrowse\": its source doesn't match its extraKnownMarketplaces entry in user or managed settings".into()),
+            None => {
                 self.market = Some(source.to_string());
                 Ok(String::new())
             }
@@ -225,6 +230,11 @@ impl Fake {
         }
         self.installed = true;
         self.enabled = true;
+        for pair in args.windows(2).filter(|pair| pair[0] == "--config") {
+            if let Some((key, value)) = pair[1].split_once('=') {
+                self.options.insert(key.to_string(), value.to_string());
+            }
+        }
         Ok(String::new())
     }
 
@@ -244,14 +254,23 @@ impl Cli for Fake {
         let a: Vec<&str> = args.iter().map(String::as_str).collect();
         match a.as_slice() {
             ["plugin", "list", "--json"] => Ok(if self.installed {
-                json!([{ "id": "inbrowse@inbrowse", "enabled": self.enabled }]).to_string()
+                json!([{ "id": "inbrowse@inbrowse", "version": "0.4.0", "scope": "user", "enabled": self.enabled }]).to_string()
             } else {
                 "[]".to_string()
             }),
+            // Claude Code's own shapes: a repository, or a folder.
             ["plugin", "marketplace", "list", "--json"] => Ok(match &self.market {
+                Some(source) if *source == github() => json!([{
+                    "name": "inbrowse",
+                    "source": "github",
+                    "repo": source,
+                    "installLocation": self.location.as_ref().map(|p| p.to_string_lossy().into_owned()),
+                }])
+                .to_string(),
                 Some(source) => json!([{
                     "name": "inbrowse",
-                    "source": source,
+                    "source": "directory",
+                    "path": source,
                     "installLocation": self.location.as_ref().map(|p| p.to_string_lossy().into_owned()),
                 }])
                 .to_string(),
@@ -265,6 +284,7 @@ impl Cli for Fake {
                 self.market = None;
                 if self.remove_uninstalls {
                     self.installed = false;
+                    self.options.clear();
                 }
                 Ok(String::new())
             }
@@ -298,6 +318,7 @@ fn ctx() -> Ctx {
         bundled: Some(PathBuf::from("BUNDLED")),
         github_limit: Duration::from_secs(1),
         program: Some((0, 4, 0)),
+        carried: Vec::new(),
     }
 }
 
@@ -332,13 +353,13 @@ fn a_fresh_install_is_from_github_when_reachable_else_from_the_bundled_copy() {
 /// A stale registration of the bundled copy, with nothing installed from it, is replaced by GitHub's.
 #[test]
 fn a_stale_bundled_registration_with_no_install_gives_way_to_github() {
-    let mut claude = Fake { market: Some(BUNDLED.into()), refuses_other_source: true, github_works: true, ..Fake::default() };
+    let mut claude = Fake { market: Some(BUNDLED.into()), github_works: true, ..Fake::default() };
     converge(&mut claude, &ctx(), Installed::No, true).unwrap();
     assert_eq!(claude.market.as_deref(), Some("incordai/Inbrowse"));
     assert!(claude.installed);
 
     // GitHub then fails: the bundled copy is back and installed.
-    let mut claude = Fake { market: Some(BUNDLED.into()), refuses_other_source: true, github_works: false, ..Fake::default() };
+    let mut claude = Fake { market: Some(BUNDLED.into()), github_works: false, ..Fake::default() };
     converge(&mut claude, &ctx(), Installed::No, true).unwrap();
     assert_eq!(claude.market.as_deref(), Some(BUNDLED));
     assert!(claude.installed);
@@ -354,55 +375,88 @@ fn an_older_claude_code_installs_from_github_in_two_steps() {
     assert!(claude.log.iter().any(|c| c == "plugin marketplace add incordai/Inbrowse"), "{:?}", claude.log);
 }
 
-/// WHEN GITHUB CAN BE REACHED AGAIN an install of the bundled copy moves back to GitHub, and
-/// the plugin is installed at the end however Claude Code treats the swap.
+/// WHEN GITHUB CAN BE REACHED an install of the bundled copy moves to GitHub, once. Claude
+/// Code refuses the name from another source and removing the marketplace uninstalls the
+/// plugin, so: removed, added from GitHub, installed again, never left uninstalled.
 #[test]
-fn an_install_of_the_bundled_copy_moves_back_to_github_and_is_never_left_uninstalled() {
-    // Claude Code takes the new source for the name: nothing is removed.
-    let mut takes = Fake { market: Some(BUNDLED.into()), installed: true, enabled: true, github_works: true, ..Fake::default() };
-    let did = converge(&mut takes, &ctx(), Installed::On, true).unwrap();
+fn an_install_of_the_bundled_copy_moves_to_github_and_is_never_left_uninstalled() {
+    let mut claude = Fake { market: Some(BUNDLED.into()), installed: true, enabled: true, github_works: true, remove_uninstalls: true, ..Fake::default() };
+    let did = converge(&mut claude, &ctx(), Installed::On, true).unwrap();
     assert!(did.starts_with("moved to GitHub"), "{did}");
-    assert_eq!(takes.market.as_deref(), Some("incordai/Inbrowse"));
-    assert!(takes.installed && takes.enabled);
-    assert!(takes.log.iter().all(|c| !c.contains("remove")), "nothing is removed when the plain add works: {:?}", takes.log);
-
-    // Claude Code refuses the name from another source, and removing the marketplace
-    // uninstalls the plugin: removed, added from GitHub, installed again.
-    let mut refuses = Fake {
-        market: Some(BUNDLED.into()),
-        installed: true,
-        enabled: true,
-        github_works: true,
-        refuses_other_source: true,
-        remove_uninstalls: true,
-        ..Fake::default()
-    };
-    let did = converge(&mut refuses, &ctx(), Installed::On, true).unwrap();
-    assert!(did.starts_with("moved to GitHub"), "{did}");
-    assert_eq!(refuses.market.as_deref(), Some("incordai/Inbrowse"));
-    assert!(refuses.installed && refuses.enabled, "installed again at the end: {:?}", refuses.log);
-    let order: Vec<&str> = refuses.changes();
+    assert_eq!(claude.market.as_deref(), Some("incordai/Inbrowse"));
+    assert!(claude.installed && claude.enabled, "installed again at the end: {:?}", claude.log);
+    let order: Vec<&str> = claude.changes();
     let at = |prefix: &str| order.iter().position(|c| c.starts_with(prefix)).unwrap_or_else(|| panic!("{prefix} was not run: {order:?}"));
-    assert!(at("plugin marketplace remove") < at("plugin install"), "{order:?}");
+    assert!(at("plugin marketplace remove") < at("plugin marketplace add"), "{order:?}");
+    assert!(at("plugin marketplace add") < at("plugin install"), "{order:?}");
+
+    // Once: from GitHub it is only updated, and with GitHub down nothing changes, so it never goes back.
+    let again = converge(&mut claude, &ctx(), Installed::On, true).unwrap();
+    assert_eq!(again, "updated from GitHub");
+    claude.log.clear();
+    claude.github_works = false;
+    converge(&mut claude, &ctx(), Installed::On, false).unwrap();
+    converge(&mut claude, &ctx(), Installed::On, true).unwrap();
+    assert_eq!(claude.market.as_deref(), Some("incordai/Inbrowse"), "still GitHub's");
+    assert!(claude.changes().iter().all(|c| !c.contains("remove") && !c.contains(BUNDLED)), "{:?}", claude.changes());
 }
 
-/// A PLUGIN THE OWNER TURNED OFF STAYS OFF through the switch, whichever way Claude Code does it.
+/// THE OWNER'S SAVED OPTIONS SURVIVE THE SWITCH: removing the marketplace deletes them, so they are
+/// passed back on the reinstall with `--config`, beside the two Watchman sets.
+#[test]
+fn the_owners_saved_options_survive_the_switch() {
+    let mut claude = Fake { market: Some(BUNDLED.into()), installed: true, enabled: true, github_works: true, remove_uninstalls: true, ..Fake::default() };
+    claude.options.insert("route_webfetch".into(), "false".into());
+    claude.options.insert("inbrowse_path".into(), "old-reader".into());
+    let with_options = Ctx { carried: vec![("prefer_inbrowse".into(), "false".into()), ("route_webfetch".into(), "false".into())], ..ctx() };
+    converge(&mut claude, &with_options, Installed::On, true).unwrap();
+    assert_eq!(claude.options.get("route_webfetch").map(String::as_str), Some("false"));
+    assert_eq!(claude.options.get("prefer_inbrowse").map(String::as_str), Some("false"));
+    assert_eq!(claude.options.get("inbrowse_path").map(String::as_str), Some("web-reader"), "Watchman's own two are set to this Watchman's");
+    assert_eq!(claude.options.get("ocr_url").map(String::as_str), Some("http://127.0.0.1:9180"));
+    assert!(!claude.options.contains_key("ocr_key"), "a secret is never on a command line");
+    assert!(claude.log.iter().all(|c| !c.contains("ocr_key")));
+}
+
+/// What is carried is read from Claude Code's `settings.json`: the plugin's non-secret options only.
+#[test]
+fn the_carried_options_are_read_from_the_settings_file() {
+    let text = r#"{
+        "theme": "dark",
+        "pluginConfigs": {
+            "inbrowse@inbrowse": { "options": {
+                "inbrowse_path": "C:/old/reader.exe", "ocr_url": "http://x", "route_webfetch": false,
+                "prefer_inbrowse": true, "note": "a b", "limit": 3, "nested": { "a": 1 }, "empty": null
+            } },
+            "other@market": { "options": { "route_webfetch": true } }
+        }
+    }"#;
+    assert_eq!(
+        carried_options(text, "inbrowse@inbrowse"),
+        [
+            ("limit".to_string(), "3".to_string()),
+            ("note".to_string(), "a b".to_string()),
+            ("prefer_inbrowse".to_string(), "true".to_string()),
+            ("route_webfetch".to_string(), "false".to_string()),
+        ],
+        "Watchman's two are left, objects and nulls are not carried"
+    );
+    assert!(carried_options(text, "absent@market").is_empty());
+    assert!(carried_options("not json", "inbrowse@inbrowse").is_empty());
+    assert!(carried_options("{}", "inbrowse@inbrowse").is_empty());
+    let args = install_registered_args(Path::new("r.exe"), "http://e", &[("route_webfetch".into(), "false".into())]);
+    assert!(args.windows(2).any(|w| w[0] == "--config" && w[1] == "route_webfetch=false"), "{args:?}");
+}
+
+/// A PLUGIN THE OWNER TURNED OFF STAYS OFF through the switch.
 #[test]
 fn a_turned_off_plugin_stays_off_through_the_switch() {
-    for refuses in [false, true] {
-        let mut claude = Fake {
-            market: Some(BUNDLED.into()),
-            installed: true,
-            enabled: false,
-            github_works: true,
-            refuses_other_source: refuses,
-            remove_uninstalls: true,
-            ..Fake::default()
-        };
+    {
+        let mut claude = Fake { market: Some(BUNDLED.into()), installed: true, enabled: false, github_works: true, remove_uninstalls: true, ..Fake::default() };
         converge(&mut claude, &ctx(), Installed::Off, true).unwrap();
-        assert_eq!(claude.market.as_deref(), Some("incordai/Inbrowse"), "refuses={refuses}");
-        assert!(claude.installed, "refuses={refuses}");
-        assert!(!claude.enabled, "turned off again, refuses={refuses}: {:?}", claude.log);
+        assert_eq!(claude.market.as_deref(), Some("incordai/Inbrowse"));
+        assert!(claude.installed);
+        assert!(!claude.enabled, "turned off again: {:?}", claude.log);
     }
     // Nothing in converge turns a plugin on.
     let mut claude = Fake { market: Some("incordai/Inbrowse".into()), installed: true, enabled: false, github_works: true, ..Fake::default() };
@@ -421,7 +475,6 @@ fn a_switch_that_fails_puts_the_bundled_copy_back() {
             installed: true,
             enabled,
             github_works: false,
-            refuses_other_source: true,
             remove_uninstalls: true,
             ..Fake::default()
         };
@@ -432,7 +485,7 @@ fn a_switch_that_fails_puts_the_bundled_copy_back() {
         assert!(claude.installed, "never left uninstalled: {:?}", claude.log);
         assert_eq!(claude.enabled, enabled, "as the owner had it");
     }
-    let mut stuck = Fake { market: Some(BUNDLED.into()), installed: true, enabled: true, github_works: true, refuses_other_source: true, remove_fails: true, ..Fake::default() };
+    let mut stuck = Fake { market: Some(BUNDLED.into()), installed: true, enabled: true, github_works: true, remove_fails: true, ..Fake::default() };
     let did = converge(&mut stuck, &ctx(), Installed::On, true).unwrap();
     assert!(did.starts_with("kept on the bundled copy"), "{did}");
     assert!(stuck.installed && stuck.enabled && stuck.market.as_deref() == Some(BUNDLED));
