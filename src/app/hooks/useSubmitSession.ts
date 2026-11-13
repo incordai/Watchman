@@ -105,7 +105,6 @@ import { composeNoteMessage } from "../../features/notes";
 import { inboxAskPrompt } from "../../features/inbox/model/inboxAsk";
 import { canResearch, researchForTurn } from "../../features/chat/model/research";
 import { watchmanToolsInstructions } from "../../features/agent-app/model/agentTools";
-import { newProjectInstructions } from "../../features/projects/model/newProject";
 import { shellPath, type ControlOutcome } from "../../features/orchestration/model/orchestration";
 import { orchestrator } from "../../features/orchestration/model/orchestrator";
 import {
@@ -136,7 +135,7 @@ import {
 } from "../../features/source-control/model/worktrees";
 import { synchronizeProjectLocation } from "../../features/projects/model/projectLocation";
 import { looksLikeProject } from "../../features/projects/model/recents";
-import { chatStartLine, folderKind, startLineDue } from "../../features/projects/model/startNotice";
+import { announceStart, folderKind } from "../../features/projects/model/startNotice";
 import {
   providerAccountExists,
   selectedProviderAccountId,
@@ -1276,26 +1275,21 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
           // that memory; a native command, an Inbox question, an /operator
           // turn and an orchestration's lead get none; an orchestration's
           // worker gets the topics its lead's session is linked to.
-          // ONE SHORT LINE at the top of a chat when its session starts (the
-          // owner, 2026-11-12): whether this is a new project, an existing one,
-          // or a start in a place the agent will confirm the work folder from
-          // (`startNotice.ts`). Once, before the agent has answered.
-          if (
-            !rawCommand &&
-            !current.inboxAsk &&
-            !current.orchestrationLeadId &&
-            !orchestrator.run(sessionId) &&
-            startLineDue(
+          // ONE NOTICE when a session starts, in the bottom-right notice stack
+          // and never in the chat (the owner, 2026-11-12): whether this is a
+          // new project, an existing one, or a start in a place the agent will
+          // confirm the work folder from (`startNotice.ts`). Once, before the
+          // agent has answered. The agent is told nothing here: the engine's
+          // guard tells it.
+          if (!rawCommand && !current.inboxAsk && !current.orchestrationLeadId && !orchestrator.run(sessionId)) {
+            await announceStart(
               sessionId,
+              current.cwd,
               current.blocks.some((block) => block.role === "assistant"),
-            )
-          ) {
-            const kind = await folderKind(current.cwd);
+              folderKind,
+              () => turnGen.current.get(sessionId) === gen,
+            );
             if (turnGen.current.get(sessionId) !== gen) return;
-            if (kind) {
-              enqueueHarnessEvent(sessionId, { type: "status", text: chatStartLine(kind, current.cwd) });
-              flushHarnessEvents();
-            }
           }
           let agentMemory = "";
           if (proposalDraft || planTurn) {
@@ -1510,9 +1504,6 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
               tails.push({ start: sendText.length, origin: "automated:watchman_instructions" });
               const cli = `${shellPath(exe)} app`;
               sendText += `\n\n${watchmanToolsInstructions(cli)}`;
-              // A session with no project folder is where a new project starts
-              // (`newProject.ts`): its agent is told how, with the tools.
-              if (!looksLikeProject(current.cwd)) sendText += `\n\n${newProjectInstructions(cli)}`;
               toolsPrimed.current.mark(sessionId, current.harness);
             }
           }

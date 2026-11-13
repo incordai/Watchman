@@ -1,11 +1,14 @@
 import { projectFolderKind, type FolderKind } from "../../../platform/tauri/fs";
 import { projectName } from "../../../shared/lib/paths";
+import { reportInfo } from "../../notifications/model/errorNotices";
 import { refusedPlace } from "./projectPlaces";
 
 /*
  * TELLING THE OWNER WHAT IS HAPPENING (the owner, 2026-11-12), so they know
  * whether what they are doing is right: when they add a folder as a project, and
- * at the top of a chat when a session starts. Plain words, never a blocking
+ * in the notice stack (bottom right, never in the chat) when a session starts.
+ * Watchman tells the agent nothing about it: the engine's guard does. Plain
+ * words, never a blocking
  * dialog (a refused folder is the one place a choice is needed:
  * `NewProjectDialog.tsx`).
  *
@@ -36,8 +39,8 @@ export async function folderKind(folder: string): Promise<FolderKind | null> {
 const NEW_PROJECT_STEPS =
   "the agent will ask you about it, write the docs and propose a folder layout before any code";
 
-/** The one short line at the top of a chat when its session starts in `folder`. */
-export function chatStartLine(kind: FolderKind, folder: string): string {
+/** The one short notice when a session starts in `folder`. */
+export function startNoticeText(kind: FolderKind, folder: string): string {
   switch (kind.kind) {
     case "new":
       return `Starting a new project here: ${NEW_PROJECT_STEPS}.`;
@@ -100,6 +103,26 @@ const shown = new Set<string>();
 export function startLineDue(sessionId: string, hasAgentAnswered: boolean): boolean {
   if (hasAgentAnswered || shown.has(sessionId)) return false;
   shown.add(sessionId);
+  return true;
+}
+
+/**
+ * Says what the session's start is, once, as a card in the notice stack at the
+ * bottom right (`reportInfo`, like every other notice), never as a line in the
+ * chat (the owner, 2026-11-12). True when the card was raised. `current` is
+ * asked after the folder is read, so a turn replaced meanwhile raises none.
+ */
+export async function announceStart(
+  sessionId: string,
+  folder: string,
+  hasAgentAnswered: boolean,
+  kindOf: (folder: string) => Promise<FolderKind | null> = folderKind,
+  current: () => boolean = () => true,
+): Promise<boolean> {
+  if (!startLineDue(sessionId, hasAgentAnswered)) return false;
+  const kind = await kindOf(folder);
+  if (!kind || !current()) return false;
+  reportInfo(`session-start:${sessionId}`, startNoticeText(kind, folder));
   return true;
 }
 

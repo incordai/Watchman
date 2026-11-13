@@ -1,20 +1,23 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { loadErrorNotices, resetErrorNoticesForTests } from "../../notifications/model/errorNotices";
 import {
   addNotice,
-  chatStartLine,
+  announceStart,
   folderKind,
   refusedText,
   resetStartLinesForTests,
   sortPicked,
   startLineDue,
+  startNoticeText,
   type FolderKind,
 } from "./startNotice";
 
 /*
  * Telling the owner what is happening (the owner, 2026-11-12): when a folder is
- * added as a project, and in one line at the top of a chat when a session
- * starts. Each case has its own words; none of them is a dialog.
+ * added as a project, and when a session starts, as a card in the bottom-right
+ * notice stack and never a line in the chat. Each case has its own words; none
+ * of them is a dialog.
  */
 
 const mocks = vi.hoisted(() => ({ invoke: vi.fn() }));
@@ -23,46 +26,76 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
 beforeEach(() => {
   mocks.invoke.mockReset();
   resetStartLinesForTests();
+  resetErrorNoticesForTests();
 });
 
 const NEW: FolderKind = { kind: "new" };
 const EXISTING: FolderKind = { kind: "existing" };
 const DESKTOP: FolderKind = { kind: "refused", why: "your Desktop folder" };
 
-describe("the line at the top of a chat", () => {
+describe("the notice when a session starts", () => {
   // Fails if a new project's start does not say the agent asks first, writes the docs and proposes a layout before code.
   it("says a new project starts here", () => {
-    expect(chatStartLine(NEW, "/Users/me/Projects/shop")).toBe(
+    expect(startNoticeText(NEW, "/Users/me/Projects/shop")).toBe(
       "Starting a new project here: the agent will ask you about it, write the docs and propose a folder layout before any code.",
     );
   });
 
   it("names the existing project", () => {
-    expect(chatStartLine(EXISTING, "/Users/me/Projects/shop")).toBe("Working in the existing project shop.");
-    expect(chatStartLine(EXISTING, "C:\\Users\\me\\code\\Billing App")).toBe(
+    expect(startNoticeText(EXISTING, "/Users/me/Projects/shop")).toBe("Working in the existing project shop.");
+    expect(startNoticeText(EXISTING, "C:\\Users\\me\\code\\Billing App")).toBe(
       "Working in the existing project Billing App.",
     );
   });
 
   // Fails if a start in the Desktop, a drive or home does not say the agent confirms where to work first.
   it("says a start in a refused place confirms where to work first", () => {
-    expect(chatStartLine(DESKTOP, "/Users/me/Desktop")).toBe(
+    expect(startNoticeText(DESKTOP, "/Users/me/Desktop")).toBe(
       "Starting in your Desktop folder: the agent will confirm where to work first.",
     );
-    expect(chatStartLine({ kind: "refused", why: "the top of a drive" }, "C:\\")).toBe(
+    expect(startNoticeText({ kind: "refused", why: "the top of a drive" }, "C:\\")).toBe(
       "Starting in the top of a drive: the agent will confirm where to work first.",
     );
-    expect(chatStartLine({ kind: "refused", why: "your home folder" }, "~")).toBe(
+    expect(startNoticeText({ kind: "refused", why: "your home folder" }, "~")).toBe(
       "Starting in your home folder: the agent will confirm where to work first.",
     );
   });
 
-  // Fails if the line comes more than once for a session, or into a chat the agent already answered.
+  // Fails if the notice comes more than once for a session, or for a chat the agent already answered.
   it("comes once, before the agent has answered", () => {
     expect(startLineDue("s1", false)).toBe(true);
     expect(startLineDue("s1", false)).toBe(false);
     expect(startLineDue("s2", true)).toBe(false);
     expect(startLineDue("s2", false)).toBe(true);
+  });
+
+  // Fails if the start goes anywhere but the notice stack's cards (the chat is not reachable from here), or loses its text.
+  it("is one info card in the notice stack, with the same plain text", async () => {
+    const shown = await announceStart("s1", "/Users/me/Projects/shop", false, async () => NEW);
+    expect(shown).toBe(true);
+    const cards = loadErrorNotices();
+    expect(cards).toHaveLength(1);
+    expect(cards[0]).toMatchObject({
+      key: "session-start:s1",
+      tone: "info",
+      title: startNoticeText(NEW, "/Users/me/Projects/shop"),
+    });
+  });
+
+  // Fails if a second turn, an answered chat or a session the owner moved on from still raises a card.
+  it("is raised once per session, at the start only, and not for a stale turn", async () => {
+    const kindOf = vi.fn(async () => EXISTING);
+    expect(await announceStart("s1", "/p/shop", false, kindOf)).toBe(true);
+    expect(await announceStart("s1", "/p/shop", false, kindOf)).toBe(false);
+    expect(await announceStart("s2", "/p/shop", true, kindOf)).toBe(false);
+    expect(await announceStart("s3", "/p/shop", false, kindOf, () => false)).toBe(false);
+    expect(loadErrorNotices().map((card) => card.key)).toEqual(["session-start:s1"]);
+  });
+
+  // Fails if an unknown kind (the disk side cannot be asked) still raises a card.
+  it("says nothing where the kind is unknown", async () => {
+    expect(await announceStart("s1", "/p/shop", false, async () => null)).toBe(false);
+    expect(loadErrorNotices()).toHaveLength(0);
   });
 });
 

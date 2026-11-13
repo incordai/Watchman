@@ -1,10 +1,12 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from "vitest";
 import { newSession } from "../../sessions/model/session";
-import { newProjectInstructions, projectNameProblem } from "../../projects/model/newProject";
+import * as newProjectModule from "../../projects/model/newProject";
+import { projectNameProblem } from "../../projects/model/newProject";
 import {
   NEW_PROJECT_ASK_MS,
   handleAgentTool,
+  watchmanToolsInstructions,
   type AgentToolsHost,
   type NewProjectChoice,
   type NewProjectRequest,
@@ -200,16 +202,9 @@ describe("project.open", () => {
       handleAgentTool(start.source, "project.open", { folder: "x", name: "y" }, start.typed),
     ).rejects.toThrow(/Unknown project.open fields/);
   });
-
-  it("starts a session in the Desktop, a drive or Downloads as a project-less start, with the instructions", () => {
-    const text = newProjectInstructions("watchman app");
-    expect(text).toContain("watchman app project.open");
-    expect(text).toMatch(/Desktop or Downloads/);
-    expect(text).toMatch(/Write no code or files in this folder/);
-  });
 });
 
-describe("a new project's name and the agent's instructions", () => {
+describe("a new project's name", () => {
   it("accepts plain names and refuses the rest, as the disk side does", () => {
     for (const name of ["recipe-box", "My shop 2", "v1.0", "app_2", "Café"]) expect(projectNameProblem(name), name).toBeNull();
     // A space around the name is trimmed, as the disk side does (`valid_project_name`).
@@ -218,12 +213,16 @@ describe("a new project's name and the agent's instructions", () => {
       expect(projectNameProblem(name), name).not.toBeNull();
   });
 
-  it("tells a session with no project to ask first and write nothing until the folder exists", () => {
-    const text = newProjectInstructions("watchman app");
-    expect(text).toContain("project.create");
+  // Fails if Watchman's tool list stops naming the two project tools (the engine's guard tells the agent when to use them).
+  it("lists project.create and project.open in the tool list, in short lines", () => {
+    const text = watchmanToolsInstructions("watchman app");
     expect(text).toContain("watchman app project.create");
-    expect(text).toMatch(/product questions/);
-    expect(text).toMatch(/Do not write code/);
-    expect(text).toMatch(/Nothing is made unless the owner says yes/);
+    expect(text).toContain("watchman app project.open");
+  });
+
+  // Fails if Watchman sends the agent its own instructions about a new, old or docs-less project again.
+  it("sends nothing about the project: no new-project instruction block is left", () => {
+    expect(newProjectModule).not.toHaveProperty("newProjectInstructions");
+    expect(watchmanToolsInstructions("watchman app")).not.toContain("<new_project>");
   });
 });
