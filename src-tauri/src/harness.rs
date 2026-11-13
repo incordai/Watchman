@@ -595,6 +595,16 @@ pub fn harness_spawn(
     if !is_resolved_harness_binary(&command, binary_provider.as_deref(), binary_path.as_deref()) {
         return Err("harness_spawn: not a resolved harness CLI".to_string());
     }
+    // The last stop of the owner's rule that no session starts in the Desktop,
+    // Downloads, a drive's top and the like (`project_places.rs`); the window
+    // keeps such a session at home before it gets here. The home folder is
+    // the folder of a session with no project, which starts a new one.
+    if let Some(place) = crate::project_places::refused_session_folder(&workdir) {
+        return Err(format!(
+            "A session can't start in {}. Start a new project, or open a project folder.",
+            place.describe()
+        ));
+    }
 
     // FIRST, have the engine wire any agent installed since its last pass, and this
     // one even if it has never run (it is named), so its first session already has

@@ -313,6 +313,7 @@ function ProjectPickerSlot({ p, onSelectProject }: { p: Props; onSelectProject: 
       busy={projectPathBusy(p.busyProjectPaths, p.cwd)}
       onSelectProject={onSelectProject}
       onOpenProject={p.onOpenProject}
+      onNewProject={p.onNewProject}
       onRemoveProject={p.onRemoveProject}
       onNew={p.onNew}
       onSearch={p.onSearch}
@@ -614,6 +615,7 @@ function ProjectRailSlot({
       onTogglePanel={p.onToggleProjectRail}
       onSelectProject={onSelectProject}
       onOpenProject={onOpenProject}
+      onNewProject={p.onNewProject}
       onRemoveProject={p.onRemoveProject}
       settingsOpen={p.settingsOpen ?? false}
       settingsSection={p.settingsSection ?? "general"}

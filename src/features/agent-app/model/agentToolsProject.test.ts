@@ -1,0 +1,157 @@
+// @vitest-environment happy-dom
+import { describe, expect, it, vi } from "vitest";
+import { newSession } from "../../sessions/model/session";
+import { newProjectInstructions, projectNameProblem } from "../../projects/model/newProject";
+import {
+  NEW_PROJECT_ASK_MS,
+  handleAgentTool,
+  type AgentToolsHost,
+  type NewProjectChoice,
+  type NewProjectRequest,
+} from "./agentTools";
+
+/*
+ * project.create (the owner, 2026-11-12): a session with no project asks the
+ * owner to start one; the folder, `git init`, the project and the move of the
+ * chat into it all wait for the owner's yes. Each test names what fails it.
+ */
+
+function fixture(cwd = "~", answer: (request: NewProjectRequest) => NewProjectChoice | null = (r) => r) {
+  const source = newSession("codex", cwd, "codex:test");
+  source.id = "s1";
+  source.title = "A new idea";
+  const calls: string[] = [];
+  const host = {
+    projectsPlace: vi.fn(async () => "/home/me/Projects"),
+    askNewProject: vi.fn(async (request: NewProjectRequest) => {
+      calls.push("ask");
+      return answer(request);
+    }),
+    createProject: vi.fn(async (place: string, name: string) => {
+      calls.push("create");
+      return `${place}/${name}`;
+    }),
+    joinProject: vi.fn(async () => {
+      calls.push("join");
+      return { memory: "Added to memory as a new project." };
+    }),
+    wait: vi.fn(
+      (ms: number) => (ms >= NEW_PROJECT_ASK_MS ? new Promise<void>(() => {}) : Promise.resolve()),
+    ),
+  };
+  return { source, host, calls, typed: host as unknown as AgentToolsHost };
+}
+
+describe("project.create", () => {
+  // Fails if the folder, git or the project are made before the owner answers, or the order changes.
+  it("makes the folder, then adds the project, only after the owner said yes", async () => {
+    const { source, host, calls, typed } = fixture();
+    const result = (await handleAgentTool(source, "project.create", { name: "recipe-box", summary: "Recipes" }, typed)) as {
+      created: boolean;
+      path: string;
+    };
+    expect(calls).toEqual(["ask", "create", "join"]);
+    expect(host.askNewProject).toHaveBeenCalledWith(
+      { sessionId: "s1", sessionTitle: "A new idea", name: "recipe-box", summary: "Recipes", place: "/home/me/Projects" },
+      expect.any(AbortSignal),
+    );
+    expect(host.createProject).toHaveBeenCalledWith("/home/me/Projects", "recipe-box");
+    expect(host.joinProject).toHaveBeenCalledWith("s1", "/home/me/Projects/recipe-box");
+    expect(result.created).toBe(true);
+    expect(result.path).toBe("/home/me/Projects/recipe-box");
+  });
+
+  // Fails if a no, a closed dialog, or the owner's silence still makes a folder.
+  it("makes nothing when the owner says no", async () => {
+    const { source, host, typed } = fixture("~", () => null);
+    await expect(handleAgentTool(source, "project.create", { name: "recipe-box" }, typed)).rejects.toThrow(
+      /did not agree/,
+    );
+    expect(host.createProject).not.toHaveBeenCalled();
+    expect(host.joinProject).not.toHaveBeenCalled();
+  });
+
+  it("makes nothing when the owner does not answer in time", async () => {
+    const { source, host, typed } = fixture();
+    host.askNewProject.mockImplementation(() => new Promise<NewProjectChoice | null>(() => {}));
+    host.wait.mockImplementation(() => Promise.resolve());
+    await expect(handleAgentTool(source, "project.create", { name: "recipe-box" }, typed)).rejects.toThrow(
+      /did not agree/,
+    );
+    expect(host.createProject).not.toHaveBeenCalled();
+    expect(host.joinProject).not.toHaveBeenCalled();
+  });
+
+  // Fails if the name or place the owner changed in the dialog is not what is made.
+  it("makes what the owner chose, not what the agent proposed", async () => {
+    const { source, host, typed } = fixture("~", () => ({ name: "Recipe Box", place: "/data/code" }));
+    const result = (await handleAgentTool(source, "project.create", { name: "recipe-box" }, typed)) as { path: string };
+    expect(host.createProject).toHaveBeenCalledWith("/data/code", "Recipe Box");
+    expect(host.joinProject).toHaveBeenCalledWith("s1", "/data/code/Recipe Box");
+    expect(result.path).toBe("/data/code/Recipe Box");
+  });
+
+  // Fails if a name that could leave the projects place reaches the owner or the disk.
+  it("refuses a name that is not one plain folder name, before asking", async () => {
+    for (const name of ["../x", "a/b", "a\\b", "", "   ", ".git", "con", "x".repeat(61), "a:b"]) {
+      const { source, host, typed } = fixture();
+      await expect(handleAgentTool(source, "project.create", { name }, typed), name).rejects.toThrow();
+      expect(host.askNewProject).not.toHaveBeenCalled();
+      expect(host.createProject).not.toHaveBeenCalled();
+    }
+  });
+
+  it("refuses a changed name that is not a plain folder name", async () => {
+    const { source, host, typed } = fixture("~", () => ({ name: "../elsewhere", place: "/home/me/Projects" }));
+    await expect(handleAgentTool(source, "project.create", { name: "ok" }, typed)).rejects.toThrow();
+    expect(host.createProject).not.toHaveBeenCalled();
+  });
+
+  // Fails if a session already in a project can start another by the tool.
+  it("starts a project only from a session with none", async () => {
+    const { source, host, typed } = fixture("/home/me/Projects/shop");
+    await expect(handleAgentTool(source, "project.create", { name: "other" }, typed)).rejects.toThrow(
+      /already in a project/,
+    );
+    expect(host.askNewProject).not.toHaveBeenCalled();
+    // The home folder, the Desktop and a drive's top are no project.
+    for (const cwd of ["~", "/Users/ravikash", "/Users/ravikash/Desktop", "C:\\Users\\ravik\\Downloads", "/"]) {
+      const start = fixture(cwd);
+      await handleAgentTool(start.source, "project.create", { name: "game" }, start.typed);
+      expect(start.host.createProject, cwd).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  // Fails if a made folder that cannot be created still moves the chat or adds the project.
+  it("adds no project when the folder could not be made", async () => {
+    const { source, host, typed } = fixture();
+    host.createProject.mockRejectedValue(new Error("A folder named x already holds files"));
+    await expect(handleAgentTool(source, "project.create", { name: "x" }, typed)).rejects.toThrow(/already holds files/);
+    expect(host.joinProject).not.toHaveBeenCalled();
+  });
+
+  it("takes only a name and a summary", async () => {
+    const { source, typed } = fixture();
+    await expect(handleAgentTool(source, "project.create", { name: "x", place: "/tmp" }, typed)).rejects.toThrow(
+      /Unknown project.create fields/,
+    );
+    await expect(handleAgentTool(source, "project.create", {}, typed)).rejects.toThrow(/name/);
+  });
+});
+
+describe("a new project's name and the agent's instructions", () => {
+  it("accepts plain names and refuses the rest, as the disk side does", () => {
+    for (const name of ["recipe-box", "My shop 2", "v1.0", "app_2", "Café"]) expect(projectNameProblem(name), name).toBeNull();
+    for (const name of ["", " ", ".x", "-x", "x.", "x ", "a/b", "a\\b", "a:b", "CON", "con.txt", "lpt9", "x".repeat(61)])
+      expect(projectNameProblem(name), name).not.toBeNull();
+  });
+
+  it("tells a session with no project to ask first and write nothing until the folder exists", () => {
+    const text = newProjectInstructions("watchman app");
+    expect(text).toContain("project.create");
+    expect(text).toContain("watchman app project.create");
+    expect(text).toMatch(/product questions/);
+    expect(text).toMatch(/Do not write code/);
+    expect(text).toMatch(/Nothing is made unless the owner says yes/);
+  });
+});

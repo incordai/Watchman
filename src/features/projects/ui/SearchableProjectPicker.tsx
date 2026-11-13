@@ -24,7 +24,7 @@ import {
   resolveTabGroupLogo,
   resolveTabGroupMascot,
 } from "../../workspace/model/tabGroups";
-import { Check, ChevronDown, Plus, Search } from "../../../shared/ui/icons";
+import { Check, ChevronDown, Plus, Search, Sparkles } from "../../../shared/ui/icons";
 import { Popover } from "../../../shared/ui/Popover";
 import { ProjectLogoIcon } from "./ProjectLogoIcon";
 import { ProjectMascot } from "./ProjectMascot";
@@ -51,6 +51,11 @@ type Props = {
   compact?: boolean;
   onSelectProject: (path: string) => void;
   onOpenProject?: () => void;
+  /**
+   * Starts a new project (`App.tsx` onNewProject). With it, the folder
+   * button is "Open project"; without it, it keeps its old "New project" label.
+   */
+  onNewProject?: () => void;
   /** Opens the project's context menu; the search input receives focus back. */
   onProjectContextMenu?: (
     path: string,
@@ -74,6 +79,7 @@ export function SearchableProjectPicker({
   compact = false,
   onSelectProject,
   onOpenProject,
+  onNewProject,
   onProjectContextMenu,
   projectMenuActive = false,
 }: Props) {
@@ -367,19 +373,34 @@ export function SearchableProjectPicker({
               </p>
             )}
           </div>
-          {onOpenProject ? (
+          {onOpenProject || onNewProject ? (
             <div className="shrink-0 border-t border-stroke p-1.5">
-              <button
-                type="button"
-                onClick={() => {
-                  closePicker();
-                  onOpenProject();
-                }}
-                className="flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] text-content/75 hover:bg-content/8 hover:text-content"
-              >
-                <Plus className="size-4 shrink-0" strokeWidth={1.75} />
-                <span>New project</span>
-              </button>
+              {onNewProject ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    closePicker();
+                    onNewProject();
+                  }}
+                  className="flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] text-content/75 hover:bg-content/8 hover:text-content"
+                >
+                  <Sparkles className="size-4 shrink-0" strokeWidth={1.75} />
+                  <span>New project</span>
+                </button>
+              ) : null}
+              {onOpenProject ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    closePicker();
+                    onOpenProject();
+                  }}
+                  className="flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] text-content/75 hover:bg-content/8 hover:text-content"
+                >
+                  <Plus className="size-4 shrink-0" strokeWidth={1.75} />
+                  <span>{onNewProject ? "Open project" : "New project"}</span>
+                </button>
+              ) : null}
             </div>
           ) : null}
         </Popover>

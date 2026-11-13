@@ -32,6 +32,7 @@ import {
   sameProjectPath,
 } from "../../features/projects/model/recents";
 import { isBlankSession } from "../../features/projects/model/projectReturn";
+import { refusedSessionPlace } from "../../features/projects/model/projectPlaces";
 import { leafIds, newTab, type WorkspaceTab } from "../../features/workspace/model/layout";
 import {
   removeTabFromGroup,
@@ -98,6 +99,9 @@ export function useSessionWorkingCopy(input: SessionWorkingCopyInput) {
   const onCwdChange = useCallback(
     (sessionId: string, cwd: string) => {
       const normalized = normalizeProjectPath(cwd);
+      // No session starts in the Desktop, Downloads, a drive's top and the
+      // like (`projectPlaces.ts`): the session stays where it is.
+      if (normalized !== "~" && refusedSessionPlace(normalized)) return;
       const current = sessionsRef.current.find((s) => s.id === sessionId);
       const previous = current?.cwd;
       // Threads stay bound to their project. Switching from the composer opens a

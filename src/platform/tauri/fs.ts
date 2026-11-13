@@ -453,6 +453,29 @@ export function homeDir(): Promise<string> {
 }
 
 /**
+ * Why `path` can never be a project or a session's start folder ("your Desktop
+ * folder"), or null: the rule of `projectPlaces.ts` with symlinks followed, so
+ * a link to the Desktop is the Desktop (`project_places.rs`). Asked for a
+ * folder just picked, before it is added.
+ */
+export function refusedProjectPlace(path: string): Promise<string | null> {
+  return invoke<string | null>("refused_project_place", { path });
+}
+
+/** Where new projects go until the owner picks another place: `Projects` in the home folder (`project_places.rs`). */
+export function defaultProjectsPlace(): Promise<string> {
+  return invoke<string>("default_projects_place");
+}
+
+/**
+ * A new project's folder in `place`, made with `git init`; its path
+ * (`project_places.rs`). Called only after the owner said yes.
+ */
+export function createProjectFolder(place: string, name: string): Promise<string> {
+  return invoke<string>("create_project_folder", { place, name });
+}
+
+/**
  * Folders chosen from the system picker. Multi-select is on, so several
  * projects can be opened in one pass; the dialog still returns a bare string
  * when only one was taken.

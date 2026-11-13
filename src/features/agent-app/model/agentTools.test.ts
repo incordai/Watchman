@@ -16,6 +16,8 @@ import {
   type AdminRequest,
   type AgentTerminal,
   type AgentToolsHost,
+  type NewProjectChoice,
+  type NewProjectRequest,
 } from "./agentTools";
 
 /*
@@ -67,6 +69,13 @@ function fixture(terminals: AgentTerminal[] = []) {
     digest: vi.fn(async () => "d".repeat(64)),
     askOwner: vi.fn(async () => true),
     runAdmin: vi.fn(async () => ({ exitCode: 0, output: "ok", truncated: false })),
+    projectsPlace: vi.fn(async () => "/home/me/Projects"),
+    askNewProject: vi.fn(async (request: NewProjectRequest): Promise<NewProjectChoice | null> => ({
+      name: request.name,
+      place: request.place,
+    })),
+    createProject: vi.fn(async (place: string, name: string) => `${place}/${name}`),
+    joinProject: vi.fn(async () => ({ memory: "Added to memory as a new project." })),
     // Typing pauses pass at once; the owner's 2-minute timeout never fires
     // unless a test says so.
     wait: vi.fn((ms: number) =>
@@ -90,9 +99,10 @@ const POSIX_PREFIX = "\x03";
 const POSIX_LINE = (line: string) => `\x05\x15${line}\r`;
 
 describe("agent tools", () => {
-  it("names the same eighteen actions as the CLI", () => {
+  it("names the same nineteen actions as the CLI", () => {
     expect([...AGENT_TOOL_ACTIONS].sort()).toEqual(
       [
+        "project.create",
         "browser.snapshot",
         "browser.pick",
         "browser.open",

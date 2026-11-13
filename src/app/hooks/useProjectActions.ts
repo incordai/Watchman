@@ -26,6 +26,7 @@ import {
   type ProjectOpenStep,
 } from "../../features/projects/model/projectOpenRun";
 import type { ProjectReturnMemory } from "../../features/projects/model/projectReturn";
+import { refusedFolder } from "../../features/projects/model/refusedFolder";
 import {
   archiveProject,
   forgetProject,
@@ -111,6 +112,8 @@ export type ProjectActionsInput = {
   desktopFolders: string[];
   workspaceNavigation: ReturnType<typeof useWorkspaceNavigation>;
   onCwdChange: (sessionId: string, cwd: string) => void;
+  /** A folder the owner picked that can never be a project, and why (`NewProjectDialog.tsx`). */
+  onRefusedFolder: (folder: string, place: string) => void;
   views: {
     setSearchViewOpen: SetFlag;
     setInboxViewOpen: SetFlag;
@@ -158,6 +161,7 @@ export function useProjectActions(input: ProjectActionsInput) {
     desktopFolders,
     workspaceNavigation,
     onCwdChange,
+    onRefusedFolder,
     views: {
       setSearchViewOpen,
       setInboxViewOpen,
@@ -277,9 +281,19 @@ export function useProjectActions(input: ProjectActionsInput) {
 
   const pickProject = useCallback(async () => {
     // Several folders can be taken at once; each opens as its own project, and
-    // the last one selected ends up focused.
-    openProjects(await pickFolders());
-  }, [openProjects]);
+    // the last one selected ends up focused. A folder that can never be a
+    // project (the Desktop, the home folder, a drive's top: `projectPlaces.ts`)
+    // is not opened; the owner is told why, and offered a new project instead.
+    const accepted: string[] = [];
+    let refused: { folder: string; place: string } | undefined;
+    for (const folder of await pickFolders()) {
+      const place = await refusedFolder(folder);
+      if (place) refused ??= { folder, place };
+      else accepted.push(folder);
+    }
+    if (accepted.length > 0) openProjects(accepted);
+    if (refused) onRefusedFolder(refused.folder, refused.place);
+  }, [openProjects, onRefusedFolder]);
 
   const onPlaceSessionInFolder = useCallback(
     (sessionId: string, target: SessionFolderTarget) => {

@@ -105,6 +105,7 @@ import { composeNoteMessage } from "../../features/notes";
 import { inboxAskPrompt } from "../../features/inbox/model/inboxAsk";
 import { canResearch, researchForTurn } from "../../features/chat/model/research";
 import { watchmanToolsInstructions } from "../../features/agent-app/model/agentTools";
+import { newProjectInstructions } from "../../features/projects/model/newProject";
 import { shellPath, type ControlOutcome } from "../../features/orchestration/model/orchestration";
 import { orchestrator } from "../../features/orchestration/model/orchestrator";
 import {
@@ -1485,7 +1486,11 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
             if (turnGen.current.get(sessionId) !== gen) return;
             if (exe) {
               tails.push({ start: sendText.length, origin: "automated:watchman_instructions" });
-              sendText += `\n\n${watchmanToolsInstructions(`${shellPath(exe)} app`)}`;
+              const cli = `${shellPath(exe)} app`;
+              sendText += `\n\n${watchmanToolsInstructions(cli)}`;
+              // A session with no project folder is where a new project starts
+              // (`newProject.ts`): its agent is told how, with the tools.
+              if (!looksLikeProject(current.cwd)) sendText += `\n\n${newProjectInstructions(cli)}`;
               toolsPrimed.current.mark(sessionId, current.harness);
             }
           }

@@ -57,6 +57,7 @@ mod orch_runs;
 mod pasteboard;
 mod pi_usage;
 mod project_logo;
+mod project_places;
 mod provider_keys;
 mod provider_session_transfer;
 mod pty;
@@ -114,10 +115,15 @@ fn default_cwd() -> String {
 /// working folder, unless that is its own install folder, as it is when
 /// started from the Start menu or a shortcut. That folder is no project, and a
 /// new session there (the window's, or a phone's) would run its agent among
-/// Watchman's own files; home is used instead.
+/// Watchman's own files; home is used instead. So is a folder that is never a
+/// session's (`project_places.rs`: the Desktop, Downloads, a drive's top): a
+/// shortcut that starts Watchman in the Desktop would make it the project.
 pub(crate) fn default_cwd_path() -> String {
     if let Ok(cwd) = std::env::current_dir() {
-        if !in_watchman_install_dir(&cwd) && !is_filesystem_root(&cwd) {
+        if !in_watchman_install_dir(&cwd)
+            && !is_filesystem_root(&cwd)
+            && project_places::refused_place(&cwd).is_none()
+        {
             return fs::path_to_js(&cwd);
         }
     }
@@ -501,6 +507,9 @@ pub fn run() {
             agent_tools::agent_command_digest,
             agent_tools::agent_resolve_cwd,
             default_cwd,
+            project_places::refused_project_place,
+            project_places::default_projects_place,
+            project_places::create_project_folder,
             home_dir,
             notifications::notification_permission,
             notifications::request_notification_permission,

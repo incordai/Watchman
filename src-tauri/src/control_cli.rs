@@ -104,13 +104,16 @@ const APP_ACTIONS: [&str; 13] = [
 /// terminal or run as administrator first passes the memory engine's guard
 /// (`agent_tools.rs`). Every agent is told about them by that file's
 /// `watchmanToolsInstructions`, sent from `src/app/App.tsx` submitSession.
-pub const TOOL_ACTIONS: [&str; 18] = [
+pub const TOOL_ACTIONS: [&str; 19] = [
     "terminal.open",
     "terminal.send",
     "terminal.key",
     "terminal.read",
     "terminal.list",
     "terminal.run_admin",
+    // A session with no project makes its project's folder, once the owner says yes
+    // (`project_places.rs`, `agentTools.ts`).
+    "project.create",
     "browser.open",
     // Drive the Watchman Browser tab the owner sees (`browser/agent.rs`).
     "browser.read",
@@ -175,6 +178,14 @@ Terminal and browser — every Watchman agent, during its turn:
                   admin prompt. Not interactive: it runs to the end (2
                   minutes at most) and returns exitCode and output. A refusal
                   at any step runs nothing.
+  project.create {"name":"recipe-box","summary":"one line on what it is"}
+                  Only in a session with no project folder (a new project's
+                  start). The owner is asked in Watchman (2 minutes) to make
+                  the project: the folder (they may change the name and the
+                  place) is made, git is started in it, it is added as a
+                  project and this chat continues in it from its next turn.
+                  name is one plain folder name: letters, numbers, spaces, - _
+                  and . (at most 60). Nothing is made without the owner's yes.
   browser.look   {"url":"http://localhost:5173","views":"all","select":{"text":"Save"},
                   "wait_for":{"text":"Loaded"},"read":true}
                   USE THIS (one call) rather than opening, waiting and
@@ -590,6 +601,7 @@ fn validate_tool(action: &str, input: &Value) -> Result<(), String> {
         "terminal.read" => (&["id"], &["lines"]),
         "terminal.list" => (&[], &[]),
         "terminal.run_admin" => (&["command", "reason"], &["cwd", "folder"]),
+        "project.create" => (&["name"], &["summary"]),
         "browser.open" => (&["url"], &[]),
         "browser.read" => (&[], &["tab"]),
         "browser.click" => (&[], &["tab", "ref", "selector", "text", "role", "name"]),
@@ -1054,6 +1066,22 @@ mod tests {
         assert!(tool("terminal.run_admin", r#"{"command":"whoami","reason":"  "}"#).is_err());
         let huge = json!({"command": "x".repeat(4001), "reason": "r"}).to_string();
         assert!(tool("terminal.run_admin", &huge).is_err());
+    }
+
+    /// The new project's start (the owner, 2026-11-12). Fails if project.create
+    /// needs anything but a name, takes a field it doesn't know, is left out of
+    /// the help, or the CLI gives up before the owner's 2 minutes are over.
+    #[test]
+    fn project_create_takes_a_name_and_waits_for_the_owner() {
+        let call = |input: Value| tool("project.create", &input.to_string());
+        assert!(call(json!({"name": "recipe-box"})).is_ok());
+        assert!(call(json!({"name": "recipe-box", "summary": "a recipe app"})).is_ok());
+        assert!(call(json!({})).is_err());
+        assert!(call(json!({"name": "  "})).is_err());
+        assert!(call(json!({"name": "x", "folder": "/tmp"})).is_err());
+        assert!(app_help().contains("project.create"));
+        assert!(app_help().contains("owner's yes"));
+        assert!(read_timeout(true, "project.create") > crate::agent_tools::OWNER_ASK_WAIT);
     }
 
     /// Finding 5, 2026-10-24. Fails if a cwd alone moves an admin run into
