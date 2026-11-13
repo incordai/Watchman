@@ -1,5 +1,6 @@
 import { ENGINE_API } from "../../../config/engineApi";
 import { engineJson, fetchEngine, list, record } from "../../memory/model/memoryEngine";
+import { refusedFolder } from "./refusedFolder";
 import { looksLikeProject, normalizeProjectPath, sameProjectPath, type RecentProject } from "./recents";
 
 /*
@@ -137,6 +138,10 @@ export type EngineRegistration =
  * folder so a second checkout of it joins the same project.
  */
 export async function registerEngineProject(folder: string): Promise<EngineRegistration> {
+  // Never a project (the owner, 2026-11-12): a drive's top, the home folder,
+  // the Desktop, Downloads, Documents and the like (`refusedFolder.ts`).
+  const place = await refusedFolder(folder);
+  if (place) throw new Error(`${folder} is ${place}, which can't be a project folder`);
   const body = record(await engineJson(ENGINE_API.registry.projects, { json: { folder } }));
   switch (body.outcome) {
     case "created": {

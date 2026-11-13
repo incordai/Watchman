@@ -135,6 +135,7 @@ import {
 } from "../../features/source-control/model/worktrees";
 import { synchronizeProjectLocation } from "../../features/projects/model/projectLocation";
 import { looksLikeProject } from "../../features/projects/model/recents";
+import { announceStart, folderKind } from "../../features/projects/model/startNotice";
 import {
   providerAccountExists,
   selectedProviderAccountId,
@@ -1274,6 +1275,22 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
           // that memory; a native command, an Inbox question, an /operator
           // turn and an orchestration's lead get none; an orchestration's
           // worker gets the topics its lead's session is linked to.
+          // ONE NOTICE when a session starts, in the bottom-right notice stack
+          // and never in the chat (the owner, 2026-11-12): whether this is a
+          // new project, an existing one, or a start in a place the agent will
+          // confirm the work folder from (`startNotice.ts`). Once, before the
+          // agent has answered. The agent is told nothing here: the engine's
+          // guard tells it.
+          if (!rawCommand && !current.inboxAsk && !current.orchestrationLeadId && !orchestrator.run(sessionId)) {
+            await announceStart(
+              sessionId,
+              current.cwd,
+              current.blocks.some((block) => block.role === "assistant"),
+              folderKind,
+              () => turnGen.current.get(sessionId) === gen,
+            );
+            if (turnGen.current.get(sessionId) !== gen) return;
+          }
           let agentMemory = "";
           if (proposalDraft || planTurn) {
             memoryPrimed.current.mark(sessionId, current.harness);
@@ -1485,7 +1502,8 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
             if (turnGen.current.get(sessionId) !== gen) return;
             if (exe) {
               tails.push({ start: sendText.length, origin: "automated:watchman_instructions" });
-              sendText += `\n\n${watchmanToolsInstructions(`${shellPath(exe)} app`)}`;
+              const cli = `${shellPath(exe)} app`;
+              sendText += `\n\n${watchmanToolsInstructions(cli)}`;
               toolsPrimed.current.mark(sessionId, current.harness);
             }
           }

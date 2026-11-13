@@ -57,6 +57,7 @@ mod orch_runs;
 mod pasteboard;
 mod pi_usage;
 mod project_logo;
+mod project_places;
 mod provider_keys;
 mod provider_session_transfer;
 mod pty;
@@ -501,6 +502,11 @@ pub fn run() {
             agent_tools::agent_command_digest,
             agent_tools::agent_resolve_cwd,
             default_cwd,
+            project_places::refused_project_place,
+            project_places::project_folder_kind,
+            project_places::resolve_project_subfolder,
+            project_places::default_projects_place,
+            project_places::create_project_folder,
             home_dir,
             notifications::notification_permission,
             notifications::request_notification_permission,
