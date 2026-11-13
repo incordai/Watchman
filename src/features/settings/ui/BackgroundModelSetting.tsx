@@ -1,5 +1,7 @@
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { HarnessIcon } from "../../sessions/ui/HarnessIcon";
+import { fetchJobs, type JobsRunsOn } from "../../memory/model/backgroundAgents";
+import { titlesRunOn } from "../../automations/model/builtinSetups";
 import {
   getHarnessAvailabilitySnapshot,
   isHarnessAvailable,
@@ -26,6 +28,26 @@ import {
 import { Group, Row, Select } from "./settingsControls";
 
 const AUTOMATIC = "automatic";
+
+/**
+ * What the screen says titles are written on. What the ENGINE says it runs (`runsOn`, `title_job.rs`
+ * runs_on) when it has answered: the agents it uses on the models its live list names, or its own local
+ * model only where it says it runs it. Before it has answered, or when it says nothing, the settings
+ * file's default is named only where the engine can run it now (`defaultReady`); else no model is named
+ * (the owner's 8 GB Mac, 2026-11-12: "Titles: Incord Mini" where the engine said it had no local model).
+ */
+export function titlesSentence(runsOn: JobsRunsOn | null, defaultLabel: string | null, defaultReady: boolean): string {
+  const known = titlesRunOn(runsOn);
+  const tail = "The other jobs: Automatic, each on its agent's own quick model.";
+  if (known !== null) {
+    const localFirst = runsOn?.kind === "engine" || runsOn?.kind === "engine_then_agents";
+    return `Titles: ${known}${localFirst ? ", and a title it cannot write is written by the session's agent on its cheapest model" : ""}. ${tail}`;
+  }
+  if (defaultLabel && defaultReady) {
+    return `Titles: ${defaultLabel}, and a title it cannot write is written by the session's agent on its cheapest model. ${tail}`;
+  }
+  return `Titles: written on the model the engine picks for this machine, which this screen has not been told yet. ${tail}`;
+}
 
 /** Words that mark a provider's small, fast model: the natural pick for background jobs (`watchman.background_quick_model_words` in memory-engine.json). */
 const QUICK_MODEL = settingsModelPattern("background_quick_model_words");
@@ -73,6 +95,20 @@ export function BackgroundModelSetting() {
   // What titles run on when none is chosen (memory-engine.json), and whether it can run now.
   const titles = titleModelDefault();
   const defaultReady = titles !== null && isHarnessAvailable(titles.harness);
+  // What the engine itself says titles run on, asked once; null until it answers, or when it says nothing.
+  const [runsOn, setRunsOn] = useState<JobsRunsOn | null>(null);
+  useEffect(() => {
+    let alive = true;
+    fetchJobs().then(
+      (state) => {
+        if (alive) setRunsOn(state.runsOn);
+      },
+      () => undefined,
+    );
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!harness || !isHarnessAvailable(harness) || hasLiveCatalog(harness))
@@ -108,11 +144,7 @@ export function BackgroundModelSetting() {
                 defaultReady && titles ? `, and titles on ${titles.label},` : ""
               } until it is.`
             : titles
-              ? `Writes session titles, worktree branch names, commit messages and pull request text. Titles: ${titles.label}${
-                  defaultReady
-                    ? ", and a title it cannot write is written by the session's agent on its cheapest model"
-                    : " (not ready yet, so titles use their agent's cheapest model until it is)"
-                }. The other jobs: Automatic, each on its agent's own quick model.`
+              ? `Writes session titles, worktree branch names, commit messages and pull request text. ${titlesSentence(runsOn, titles.label, defaultReady)}`
               : "Writes session titles, worktree branch names, commit messages and pull request text. Automatic uses each session's agent on its own quick model."
         }
       >

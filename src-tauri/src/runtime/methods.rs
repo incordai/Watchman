@@ -70,7 +70,7 @@ pub fn all() -> Vec<Method> {
         ),
         write_method(
             "automations.runNow",
-            "Record a manual run of automation {automationId} for the caller to launch. Answers the pending run.",
+            "Record a manual run of automation {automationId}; the desktop window launches it within seconds. Answers the pending run.",
             automations_run_now,
         ),
         write_method(
@@ -357,7 +357,7 @@ fn automations_run_now(
 ) -> Result<crate::automations::AutomationRun, RpcError> {
     validate_id(&params.automation_id, "automation").map_err(invalid)?;
     let now = session_store::now_millis();
-    let run = crate::automations::run_now(host.session_store()?, &params.automation_id, now)
+    let run = crate::automations::run_now_for_device(host.session_store()?, &params.automation_id, now)
         .map_err(store_error)?;
     automations_changed(host);
     Ok(run)

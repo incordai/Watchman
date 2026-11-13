@@ -4,6 +4,7 @@ import { sameProject } from "../../memory/model/proxy";
 import { titleModelDefault } from "../../settings/model/backgroundModel";
 import { resolveSpecModel } from "../../../integrations/harness/core/modelNewest";
 import type { JobsRunsOn } from "../../memory/model/backgroundAgents";
+import { isHarnessAvailable } from "../../../integrations/harness/core/availabilityState";
 
 /*
  * The Incord built-ins (proxy, auditor, background jobs) the user has CREATED
@@ -139,7 +140,44 @@ export const jobsChoice = (agent: string, model: string) => engineChoice(agent, 
  */
 export function jobsDefaultChoice(): { harness: HarnessId; model: string; label: string } | null {
   const model = titleModelDefault();
-  return model && JOBS_HARNESSES.includes(model.harness) ? model : null;
+  // Only where the engine can run it now: on a machine without the local model (the owner's 8 GB
+  // Mac, 2026-11-12) the default is never named, before the engine has answered or when it says nothing.
+  return model && JOBS_HARNESSES.includes(model.harness) && isHarnessAvailable(model.harness) ? model : null;
+}
+
+/** The agents the engine writes titles on, as the screens name them: each on its model from the live list. */
+function agentsOf(runsOn: JobsRunsOn) {
+  return runsOn.agents.map(({ agent, model, effort }) => {
+    const harness = harnessForAgent(agent, JOBS_HARNESSES);
+    const found = model ? resolveSpecModel(harness, model, modelsFor(harness)) : null;
+    const name = found?.name ?? `${agent} on ${model || "its own model"}`;
+    return { harness, id: found?.id ?? settingsDefaultModelId(harness), text: `${name}${effort ? ` at ${effort} effort` : ""}` };
+  });
+}
+
+/**
+ * What the engine says titles are written on (`runsOn`, `title_job.rs` runs_on), in words for a
+ * screen: the agents it uses, each on the model its live list names, or its own local model by the
+ * name the settings file gives it, only where the engine says it runs it. Null when the engine
+ * said nothing or said it is the owner's saved choice: the screen then claims no model. Called by
+ * `settings/ui/BackgroundModelSetting.tsx`.
+ */
+export function titlesRunOn(runsOn: JobsRunsOn | null): string | null {
+  if (!runsOn) return null;
+  const agents = runsOn.agents.length > 0 ? `your agents, each on its cheapest model: ${agentsOf(runsOn).map((a) => a.text).join(", then ")}` : null;
+  const local = titleModelDefault()?.label ?? "the engine's own model";
+  switch (runsOn.kind) {
+    case "agents":
+      return agents;
+    case "engine":
+      return local;
+    case "engine_then_agents":
+      return agents ? `${local}, then ${agents}` : local;
+    case "skip":
+      return "no model: the title job is off";
+    default:
+      return null;
+  }
 }
 
 /**
@@ -155,20 +193,18 @@ export function jobsAutomaticChoice(
   runsOn: JobsRunsOn | null,
 ): { harness: HarnessId; model: string; label: string; automatic: boolean } | null {
   if (runsOn?.kind !== "agents" || runsOn.agents.length === 0) {
-    const fallback = jobsDefaultChoice();
+    // The engine says it runs its own model: that is named without asking the CLI probe again.
+    const engineRuns = runsOn?.kind === "engine" || runsOn?.kind === "engine_then_agents";
+    const model = titleModelDefault();
+    const fallback = engineRuns && model && JOBS_HARNESSES.includes(model.harness) ? model : jobsDefaultChoice();
     return fallback ? { ...fallback, automatic: false } : null;
   }
-  const named = runsOn.agents.map(({ agent, model, effort }) => {
-    const harness = harnessForAgent(agent, JOBS_HARNESSES);
-    const found = model ? resolveSpecModel(harness, model, modelsFor(harness)) : null;
-    const name = found?.name ?? `${agent} on ${model || "its own model"}`;
-    return { harness, id: found?.id ?? settingsDefaultModelId(harness), text: `${name}${effort ? ` at ${effort} effort` : ""}` };
-  });
+  const named = agentsOf(runsOn);
   const first = named[0]!;
   return {
     harness: first.harness,
     model: first.id,
-    label: `your agents, each on its cheapest model: ${named.map((n) => n.text).join(", then ")} (Incord Mini is not on this machine)`,
+    label: `your agents, each on its cheapest model: ${named.map((n) => n.text).join(", then ")} (the engine has no local model on this machine)`,
     automatic: true,
   };
 }
@@ -199,7 +235,8 @@ export interface EngineBuiltins {
     /** Folders whose auditor is switched off while `on` stays on for the rest. */
     off: readonly string[];
   } | null;
-  jobs: { on: boolean; trigger: string; agent: string; model: string } | null;
+  /** `runsOn`: what the engine says titles are written on; the row names that, not a model it cannot run. */
+  jobs: { on: boolean; trigger: string; agent: string; model: string; runsOn?: JobsRunsOn | null } | null;
 }
 
 /**
@@ -237,8 +274,16 @@ export function mergeEngineSetups(local: readonly BuiltinSetup[], engine: Engine
     ...(engine.auditor
       ? fromEngine("auditor", engine.auditor, engine.auditor.folders)
       : local.filter((s) => s.kind === "auditor")),
-    // Install-wide: one row, for every project.
-    ...(engine.jobs ? fromEngine("jobs", engine.jobs, [""]) : local.filter((s) => s.kind === "jobs")),
+    // Install-wide: one row, for every project. Where the engine writes titles on the agent CLIs
+    // (its own choice, `engine` as the agent) the row shows the first of them, never the local
+    // model this machine does not have, whatever an earlier save recorded here (the owner's Mac, 2026-11-12).
+    ...(engine.jobs
+      ? fromEngine("jobs", engine.jobs, [""]).map((row) => {
+          const onAgents = engine.jobs?.agent === engineAgent("local") && engine.jobs.runsOn?.kind === "agents";
+          const automatic = onAgents ? jobsAutomaticChoice(engine.jobs?.runsOn ?? null) : null;
+          return automatic ? { ...row, harness: automatic.harness, model: automatic.model, modelSettings: {} } : row;
+        })
+      : local.filter((s) => s.kind === "jobs")),
   ];
 }
 

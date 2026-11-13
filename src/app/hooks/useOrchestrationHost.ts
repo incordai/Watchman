@@ -61,11 +61,12 @@ import {
   type AgentTerminal,
   type ShellState,
 } from "../../features/agent-app/model/agentTools";
-import type { BrowserRead, BrowserShot, BrowserTab } from "../../features/agent-app/model/agentTools";
+import type { BrowserRead, BrowserShot, BrowserTab, PointerAnswer, Watched } from "../../features/agent-app/model/agentTools";
 import { newProjectHost, type NewProjectAsk } from "../model/newProjectHost";
 import {
   chosenBrowserTab,
   openInBrowserTab,
+  rustSpot,
   rustTarget,
   setBrowserTabView,
 } from "../../features/browser/model/browserTabs";
@@ -768,6 +769,27 @@ export function useOrchestrationHost(input: OrchestrationHostInput) {
                     // For a type `text` is what is typed, and the field's own visible text is `find`.
                     target: rustTarget(target, action === "type" ? target.find : target.text),
                     text: action === "type" ? (target.text ?? null) : null,
+                  }),
+                reload: (tab) => invoke<string>("browser_agent_reload", { id: chosenBrowserTab(tab) }),
+                navigate: (tab, url) => invoke<void>("browser_agent_navigate", { id: tab, url }),
+                pointer: (tab, request) =>
+                  invoke<PointerAnswer>("browser_agent_pointer", {
+                    id: chosenBrowserTab(tab),
+                    request: {
+                      action: request.action,
+                      at: request.at ? rustSpot(request.at) : null,
+                      from: request.from ? rustSpot(request.from) : null,
+                      to: request.to ? rustSpot(request.to) : null,
+                      shape: request.shape ?? {},
+                      watch: request.watch ?? null,
+                      devUrl: request.devUrl ?? null,
+                    },
+                  }),
+                watch: (tab, request, devUrl) =>
+                  invoke<Watched>("browser_agent_watch", {
+                    id: chosenBrowserTab(tab),
+                    spec: request,
+                    devUrl: devUrl ?? null,
                   }),
                 snapshot: (tab, views, full, moment, target) =>
                   invoke<BrowserShot[]>("browser_agent_snapshot", {
