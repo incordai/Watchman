@@ -702,29 +702,29 @@ fn add_agent_events(store: &SessionStore, session: &str, agent: &str, provider: 
     append(&conn, &events).unwrap();
 }
 
-fn codex_is_ready(agent: &str) -> bool {
-    agent == "claude" || agent == "codex"
+fn unlisted_is_ready(agent: &str) -> bool {
+    agent == "claude" || agent == "unlisted-agent"
 }
 
-/// The engine reads only some agents' lines. A Codex chat stays in the log: nothing is sent, so
-/// the engine does not claim its provider session, and the clean-up pass deletes nothing, while a
-/// Claude chat goes out and is deleted as before; a chat that used both sends the Claude part and
-/// keeps everything while the Codex part is unsent.
-/// FAILS if a Codex row is posted, or deleted, or a Claude row is not.
+/// The engine reads only the agents in the sent set. A chat of an agent outside it stays in the
+/// log: nothing is sent, so the engine does not claim its provider session, and the clean-up pass
+/// deletes nothing, while a Claude chat goes out and is deleted as before; a chat that used both
+/// sends the Claude part and keeps everything while the unlisted part is unsent.
+/// FAILS if a row of an unlisted agent is posted, or deleted, or a Claude row is not.
 #[test]
 fn only_agents_in_the_sent_set_are_sent_and_deleted() {
     let store = store();
-    add_session(&store, "codex-chat", 0);
-    add_agent_events(&store, "codex-chat", "codex", "thr_1", 3);
+    add_session(&store, "unlisted-chat", 0);
+    add_agent_events(&store, "unlisted-chat", "unlisted-agent", "thr_1", 3);
     add_session(&store, "claude-chat", 0);
     add_agent_events(&store, "claude-chat", "claude", "c1", 2);
     add_session(&store, "both", 0);
     add_agent_events(&store, "both", "claude", "c2", 2);
-    add_agent_events(&store, "both", "codex", "thr_2", 2);
+    add_agent_events(&store, "both", "unlisted-agent", "thr_2", 2);
     let engine = TestEngine::start(Sim::new());
     let mut pusher = pusher();
 
-    for id in ["codex-chat", "claude-chat", "both"] {
+    for id in ["unlisted-chat", "claude-chat", "both"] {
         assert_eq!(pusher.push_session(&store, &engine.engine(), id, false), Outcome::Done);
     }
     let providers: Vec<String> = engine
@@ -732,14 +732,14 @@ fn only_agents_in_the_sent_set_are_sent_and_deleted() {
         .iter()
         .map(|post| post["provider_session_id"].as_str().unwrap().to_string())
         .collect();
-    assert_eq!(providers, vec!["c1".to_string(), "c2".to_string()], "no Codex session is sent");
-    assert!(marks(&store, "codex-chat").is_empty());
+    assert_eq!(providers, vec!["c1".to_string(), "c2".to_string()], "no unlisted session is sent");
+    assert!(marks(&store, "unlisted-chat").is_empty());
 
     let late = 10 * DAY;
     let delete = |id: &str| delete_when_captured(&store, &engine.engine(), id, false, 7 * DAY, late).unwrap();
-    assert_eq!(delete("codex-chat"), None, "nothing is sent, so nothing is deleted");
+    assert_eq!(delete("unlisted-chat"), None, "nothing is sent, so nothing is deleted");
     assert_eq!(delete("both"), None, "an unsent part keeps the whole chat's rows");
-    assert_eq!(count(&store, "session_events", "codex-chat"), 3);
+    assert_eq!(count(&store, "session_events", "unlisted-chat"), 3);
     assert_eq!(count(&store, "session_events", "both"), 4);
     assert_eq!(delete("claude-chat"), Some(2));
     assert_eq!(count(&store, "session_events", "claude-chat"), 0);
@@ -750,19 +750,50 @@ fn only_agents_in_the_sent_set_are_sent_and_deleted() {
 #[test]
 fn adding_an_agent_to_the_set_sends_its_rows() {
     let store = store();
+    add_session(&store, "unlisted-chat", 0);
+    add_agent_events(&store, "unlisted-chat", "unlisted-agent", "thr_1", 3);
+    let engine = TestEngine::start(Sim::new());
+
+    assert_eq!(pusher().push_session(&store, &engine.engine(), "unlisted-chat", false), Outcome::Done);
+    assert_eq!(engine.posts().len(), 0);
+
+    let mut widened = pusher().with_ready(unlisted_is_ready);
+    assert_eq!(widened.push_session(&store, &engine.engine(), "unlisted-chat", false), Outcome::Done);
+    let posts = engine.posts();
+    assert_eq!(posts.len(), 1);
+    assert_eq!(posts[0]["agent"], json!("unlisted-agent"));
+    assert_eq!(wire_seqs(&posts[0]), vec![1, 2, 3]);
+}
+
+/// Every agent the window logs a chat for is sent to the engine, Codex among them, and an agent
+/// that is not listed (or `agy`, a name Watchman never logs under) is not.
+/// FAILS if a listed agent is not sent, an unlisted one is, or a Codex chat is not posted and
+/// deleted like a Claude one.
+#[test]
+fn every_logged_agent_is_sent_and_a_codex_chat_is_posted_and_deleted() {
+    for agent in [
+        "claude", "codex", "cursor", "grok", "opencode", "pi", "omp", "fx", "hermes", "incode", "antigravity",
+    ] {
+        assert!(crate::session_events::sent_to_memory(agent), "{agent} is sent");
+    }
+    for agent in ["unlisted-agent", "agy", "local", ""] {
+        assert!(!crate::session_events::sent_to_memory(agent), "{agent:?} is not sent");
+    }
+
+    let store = store();
     add_session(&store, "codex-chat", 0);
     add_agent_events(&store, "codex-chat", "codex", "thr_1", 3);
     let engine = TestEngine::start(Sim::new());
-
     assert_eq!(pusher().push_session(&store, &engine.engine(), "codex-chat", false), Outcome::Done);
-    assert_eq!(engine.posts().len(), 0);
-
-    let mut widened = pusher().with_ready(codex_is_ready);
-    assert_eq!(widened.push_session(&store, &engine.engine(), "codex-chat", false), Outcome::Done);
     let posts = engine.posts();
     assert_eq!(posts.len(), 1);
     assert_eq!(posts[0]["agent"], json!("codex"));
     assert_eq!(wire_seqs(&posts[0]), vec![1, 2, 3]);
+
+    let late = 10 * DAY;
+    let deleted = delete_when_captured(&store, &engine.engine(), "codex-chat", false, 7 * DAY, late).unwrap();
+    assert_eq!(deleted, Some(3));
+    assert_eq!(count(&store, "session_events", "codex-chat"), 0);
 }
 
 /// Each event on the wire carries `text` (the plain text of the row, or null) beside the payload,

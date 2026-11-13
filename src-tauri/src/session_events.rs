@@ -523,12 +523,25 @@ pub(crate) fn supports(agent: &str) -> bool {
         && agent.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
 }
 
-/// Agents whose logged chats are sent to the memory engine (`session_capture.rs`), which can read
-/// only their lines so far. The others are logged all the same and their rows stay, unsent and
-/// undeleted, until the engine reads them and they are added here. Keep it the same as
-/// `FULL_LOG_AGENTS` in `src/features/sessions/model/fullLog.ts`, which keeps the old saver off
-/// for exactly these.
-const SENT_TO_MEMORY: [&str; 1] = ["claude"];
+/// Agents whose logged chats are sent to the memory engine (`session_capture.rs`), which reads
+/// the lines of each of them. These are the names the window logs under (`eventLog.agent` in
+/// `src/integrations/harness/providers/*`; Antigravity logs as `antigravity`, never `agy`). An
+/// agent not listed is logged all the same, but its rows stay, unsent and undeleted, until the
+/// engine reads it and it is added here. Keep it the same as `FULL_LOG_AGENTS` in
+/// `src/features/sessions/model/fullLog.ts`, which keeps the old saver off for exactly these.
+const SENT_TO_MEMORY: [&str; 11] = [
+    "claude",
+    "codex",
+    "cursor",
+    "grok",
+    "opencode",
+    "pi",
+    "omp",
+    "fx",
+    "hermes",
+    "incode",
+    "antigravity",
+];
 
 pub(crate) fn sent_to_memory(agent: &str) -> bool {
     SENT_TO_MEMORY.contains(&agent)

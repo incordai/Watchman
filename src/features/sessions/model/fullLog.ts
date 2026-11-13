@@ -8,9 +8,23 @@
  * Keep this list the same as `SENT_TO_MEMORY` (`sent_to_memory`) in `session_events.rs`, which
  * is the set of agents the desktop sends to the memory engine: both change together, and only
  * then does the old saving stop for an agent. Every agent is LOGGED (`supports`), but one not
- * listed is not sent from the log, so it is still saved by `sessionSaver.ts`.
+ * listed is not sent from the log, so it is still saved by `sessionSaver.ts`. The entries are
+ * harness ids (`HarnessId` in `session.ts`), which are also the names each provider logs under
+ * (`eventLog.agent`); the Local LLM chat provider is not a coding session and is not logged.
  */
-export const FULL_LOG_AGENTS: ReadonlySet<string> = new Set(["claude"]);
+export const FULL_LOG_AGENTS: ReadonlySet<string> = new Set([
+  "claude",
+  "codex",
+  "cursor",
+  "grok",
+  "opencode",
+  "pi",
+  "omp",
+  "fx",
+  "hermes",
+  "incode",
+  "antigravity",
+]);
 
 /** Whether this agent's chats are kept in the full log (and so reach memory from it). */
 export function isInFullLog(harness: string): boolean {

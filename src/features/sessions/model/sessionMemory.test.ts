@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const fetchMock = vi.fn();
 vi.stubGlobal("fetch", fetchMock);
 
-import { newSession, type Session } from "./session";
+import { newSession, type HarnessId, type Session } from "./session";
 import { MEMORY_LINK_TOPICS } from "../data/sessionStore";
 import {
   engineHooksReach,
@@ -78,9 +78,12 @@ function engine(
 
 beforeEach(() => engine());
 
-/** The session memory is read for: a Codex session in /repo, linked as `link` says. */
+/** A made-up agent that is not in the full log, so Watchman's own saving and linking apply to it. */
+const UNLISTED = "unlisted-agent" as string as HarnessId;
+
+/** The session memory is read for: a session of an agent outside the full log in /repo, linked as `link` says. */
 function reading(link?: Session["memoryLink"], over: Partial<Session> = {}): Session {
-  return { ...newSession("codex", "/repo"), id: "s1", ...(link ? { memoryLink: link } : {}), ...over };
+  return { ...newSession("codex", "/repo"), harness: UNLISTED, id: "s1", ...(link ? { memoryLink: link } : {}), ...over };
 }
 
 const notInProject = () => json({ error: "not_in_project: /repo — register it" }, 404);
@@ -444,6 +447,7 @@ describe("withSessionMemory", () => {
 function session(over: Partial<Session> = {}): Session {
   return {
     ...newSession("codex", "/repo"),
+    harness: UNLISTED,
     id: "s1",
     memoryLink: { project: "proj-w", topics: ["t-search"], sessions: [], at: 1 },
     blocks: [
@@ -500,7 +504,14 @@ describe("saving a finished turn", () => {
     expect(engineHooksReach({ harness: "claude", providerAccountId: undefined })).toBe(true);
     // An agent that is not in the full log is still saved by Watchman.
     fetchMock.mockResolvedValue(new Response(JSON.stringify({ ingested: 5 })));
-    expect(await saveSessionTurn(session({ id: "s-codex", harness: "codex" }))).toBe(true);
+    expect(await saveSessionTurn(session({ id: "s-unlisted", harness: UNLISTED }))).toBe(true);
+  });
+
+  it("saves nothing for a Codex session any more: it is in the full log, so the desktop's log carries it", async () => {
+    fetchMock.mockClear();
+    expect(await saveSessionTurn(session({ id: "s-codex", harness: "codex" }))).toBe(false);
+    expect(await saveSessionTurn(session({ id: "s-codex-named", harness: "codex", providerAccountId: "work" }))).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("saves a session with no project link too, placed by its folder", async () => {
