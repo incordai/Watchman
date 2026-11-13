@@ -30,7 +30,7 @@ const PERSONAL: ReadonlyMap<string, string> = new Map(
     "Library",
     "Applications",
     "AppData",
-  ].map((name) => [name.toLowerCase(), name]),
+  ].map((name): [string, string] => [name.toLowerCase(), name]),
 );
 
 /** The folders that hold home folders: `/Users`, `/home`, `C:\Users`. */
