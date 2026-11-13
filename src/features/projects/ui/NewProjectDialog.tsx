@@ -115,8 +115,9 @@ export function NewProjectDialog({
 /**
  * A picked folder that can never be added as a project (the Desktop, the home
  * folder, a drive's top): why, and the two ways on (the owner, 2026-11-12):
- * start a session there, which starts as a new project and confirms where to
- * work first, or pick a folder inside it.
+ * start a new project (a session there, which asks about it and confirms
+ * where to work first), or open a project in a folder inside it (the picker
+ * opens inside the folder; what is picked becomes the project).
  */
 export function RefusedFolderDialog({
   folder,
@@ -140,10 +141,10 @@ export function RefusedFolderDialog({
             Close
           </button>
           <button type="button" className={SECONDARY_BUTTON} onClick={onPickSubfolder}>
-            Pick a folder inside
+            Open a project inside it
           </button>
           <button type="button" className={PRIMARY_BUTTON} onClick={onStartHere}>
-            Start a session here
+            Start a new project
           </button>
         </div>
       </div>

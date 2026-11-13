@@ -85,8 +85,8 @@ describe("the card when a folder is added", () => {
     const text = refusedText("~/Desktop", "your Desktop folder");
     expect(text).toContain("~/Desktop is your Desktop folder");
     expect(text).toContain("won't be added as a project");
-    expect(text).toContain("start a session here");
-    expect(text).toContain("pick a folder inside it");
+    expect(text).toContain("start a new project here");
+    expect(text).toContain("open a project that is in a folder inside it");
   });
 });
 

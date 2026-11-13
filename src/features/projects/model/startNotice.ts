@@ -69,7 +69,7 @@ export function addNotice(kind: FolderKind, folder: string): { title: string; de
 
 /** Why a refused folder won't be added, and the way on. */
 export function refusedText(folder: string, why: string): string {
-  return `${folder} is ${why}, so it won't be added as a project: everything in it would become one. A project needs a folder of its own. You can start a session here (the agent confirms where to work first), or pick a folder inside it.`;
+  return `${folder} is ${why}, so it won't be added as a project: everything in it would become one. A project needs a folder of its own. You can start a new project here (the agent asks about it and confirms where to work first), or open a project that is in a folder inside it.`;
 }
 
 export type PickedFolders = {
