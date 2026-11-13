@@ -116,7 +116,7 @@ export function BrowserSnapshotSettings({
           value={devUrl}
           spellCheck={false}
           aria-label="Dev server address"
-          placeholder="http://192.168.1.5:5173"
+          placeholder="http://dev-box.example:5173"
           onChange={(event) => setDevUrl(event.target.value)}
           onBlur={() => change((current) => ({ ...current, devUrl: devUrl.trim() }))}
           className="h-7 w-72 max-w-full rounded-md border border-content/10 bg-content/5 px-2 text-[12px] text-content outline-none focus:border-accent/60"

@@ -110,15 +110,21 @@ describe("the short-text tier", () => {
     list("codex", "gpt-6-luna", "gpt-6.1-luna");
     expect(textDefault("codex")).toEqual({ model: "gpt-6.1-luna", effort: "low" });
     expect(readOnlyDefault("codex").effort).toBe("high");
-    expect(textDefault("claude")).toEqual({ model: "", effort: "" });
+    // SPEC CHANGED 2026-11-13: Claude's short-text tier is Haiku at low effort, named in
+    // subagent_defaults.text.claude (the owner, 2026-11-11: titles never at medium or high) and read by
+    // claudeText.ts pickTextModel and textRunSettings; the test still expected "" (the CLI's own default).
+    expect(textDefault("claude")).toEqual({ model: "haiku", effort: "low" });
   });
 });
 
 describe("a side question's default", () => {
   it("is the newest Luna for Codex and the Haiku alias for Claude, following the list", () => {
     list("codex", "gpt-6-luna");
-    expect(defaultBtwChoice("claude")).toEqual({ model: "haiku", effort: "high" });
-    expect(defaultBtwChoice("codex")).toEqual({ model: "gpt-6-luna", effort: "high" });
+    // SPEC CHANGED 2026-11-13: a side question runs at LOW effort (btw_defaults, the owner, 2026-11-11:
+    // "/btw is only normal chat, not coding"; it was high). The first test in this file already
+    // expects low for both agents.
+    expect(defaultBtwChoice("claude")).toEqual({ model: "haiku", effort: "low" });
+    expect(defaultBtwChoice("codex")).toEqual({ model: "gpt-6-luna", effort: "low" });
     expect(loadBtwPref("codex").model).toBe("gpt-6-luna");
     list("codex", "gpt-6-luna", "gpt-6.1-luna");
     expect(loadBtwPref("codex").model).toBe("gpt-6.1-luna");
