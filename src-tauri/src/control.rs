@@ -42,6 +42,14 @@ pub(crate) fn reply_timeout(namespace: &str, action: &str) -> Duration {
         "browser.look" => crate::browser::look::LOOK_WORST + Duration::from_secs(5) + TOOL_STEP_MARGIN,
         // A view change waits for the tab's turn, then reopens the page.
         "browser.view" => crate::browser::tabs::TURN_WAIT + TOOL_STEP_MARGIN,
+        // Pictures over time: the tab's turn, a drag with its hold (at most 5 s + 5 s), then the
+        // watch (`browser/snapshot.rs` WATCH_WORST).
+        "browser.watch" | "browser.pointer" => {
+            crate::browser::agent::ACT_TURN_WAIT
+                + Duration::from_secs(10)
+                + crate::browser::snapshot::WATCH_WORST
+                + TOOL_STEP_MARGIN
+        }
         _ => plain,
     }
 }

@@ -196,7 +196,18 @@ it("shows the agent CLIs the engine writes titles on, never Incord Mini, on a ma
   expect(trigger.textContent).toContain("Haiku 5.5");
   expect(trigger.textContent).not.toContain("Haiku 4.5");
   expect(container.textContent).toContain("This is the default: your agents, each on its cheapest model: Claude Haiku 5.5 at low effort, then");
-  expect(container.textContent).toContain("(Incord Mini is not on this machine)");
+  // SPEC CHANGED 2026-11-12 (the owner's Mac): where the engine says it has no local model, no screen names
+  // Mini at all, not even to say it is missing.
+  expect(container.textContent).toContain("(the engine has no local model on this machine)");
+  expect(container.textContent).not.toContain("Incord Mini");
+});
+
+it("names no Mini before the engine has answered, or when it says nothing, on a machine without it", async () => {
+  engine.local = false;
+  await probeHarnessAvailability({ force: true });
+  await openNew();
+  expect(container.textContent).not.toContain("Incord Mini");
+  expect(container.textContent).not.toContain("This is the default");
 });
 
 it("starts a new setup on the agent CLIs there, and creates it as the engine's own choice", async () => {

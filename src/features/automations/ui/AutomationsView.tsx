@@ -349,11 +349,11 @@ function AutomationsContent({
       (reason: unknown) => fail("automations:auditor-list", "Couldn't read the auditor's projects", reason),
     );
     fetchJobs().then(
-      ({ settings }) => {
+      ({ settings, runsOn }) => {
         clearError("automations:jobs-list");
         setEngineBuiltins((e) => ({
           ...e,
-          jobs: { on: jobsOn(settings), trigger: JOBS_TRIGGER, agent: settings.agent, model: jobsModel(settings) },
+          jobs: { on: jobsOn(settings), trigger: JOBS_TRIGGER, agent: settings.agent, model: jobsModel(settings), runsOn },
         }));
       },
       (reason: unknown) => fail("automations:jobs-list", "Couldn't read the background title job", reason),

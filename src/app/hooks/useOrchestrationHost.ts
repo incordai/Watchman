@@ -61,7 +61,7 @@ import {
   type AgentTerminal,
   type ShellState,
 } from "../../features/agent-app/model/agentTools";
-import type { BrowserRead, BrowserShot, BrowserTab } from "../../features/agent-app/model/agentTools";
+import type { BrowserRead, BrowserShot, BrowserTab, PointerAnswer, Watched } from "../../features/agent-app/model/agentTools";
 import {
   chosenBrowserTab,
   openInBrowserTab,
@@ -764,13 +764,23 @@ export function useOrchestrationHost(input: OrchestrationHostInput) {
                 reload: (tab) => invoke<string>("browser_agent_reload", { id: chosenBrowserTab(tab) }),
                 navigate: (tab, url) => invoke<void>("browser_agent_navigate", { id: tab, url }),
                 pointer: (tab, request) =>
-                  invoke<string>("browser_agent_pointer", {
+                  invoke<PointerAnswer>("browser_agent_pointer", {
                     id: chosenBrowserTab(tab),
-                    action: request.action,
-                    at: request.at ? rustSpot(request.at) : null,
-                    from: request.from ? rustSpot(request.from) : null,
-                    to: request.to ? rustSpot(request.to) : null,
-                    steps: request.steps ?? null,
+                    request: {
+                      action: request.action,
+                      at: request.at ? rustSpot(request.at) : null,
+                      from: request.from ? rustSpot(request.from) : null,
+                      to: request.to ? rustSpot(request.to) : null,
+                      shape: request.shape ?? {},
+                      watch: request.watch ?? null,
+                      devUrl: request.devUrl ?? null,
+                    },
+                  }),
+                watch: (tab, request, devUrl) =>
+                  invoke<Watched>("browser_agent_watch", {
+                    id: chosenBrowserTab(tab),
+                    spec: request,
+                    devUrl: devUrl ?? null,
                   }),
                 snapshot: (tab, views, full, moment, target) =>
                   invoke<BrowserShot[]>("browser_agent_snapshot", {

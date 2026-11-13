@@ -107,6 +107,7 @@ pub mod agent;
 pub mod auto;
 pub mod look;
 pub mod page_tools;
+mod sheet;
 pub mod snapshot;
 pub mod tabs;
 mod turns;

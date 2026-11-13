@@ -629,6 +629,7 @@ pub fn run() {
             browser::agent::browser_agent_navigate,
             browser::agent::browser_agent_pick,
             browser::snapshot::browser_agent_snapshot,
+            browser::snapshot::browser_agent_watch,
             browser::look::browser_agent_look,
             browser::page_tools::browser_agent_wait,
             browser::page_tools::browser_agent_console,

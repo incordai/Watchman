@@ -500,6 +500,72 @@ const DRAG_STEPS: u32 = 12;
 const MAX_DRAG_STEPS: u32 = 60;
 /// A frame between two moves, so a page that samples the pointer once a frame sees each.
 const STEP_PAUSE: Duration = Duration::from_millis(16);
+/// The longest a drag's moves may take, and the longest the pointer may be held down at the end.
+const MAX_PAUSE_MS: u64 = 5_000;
+/// The most points a drag's path may name.
+const MAX_PATH: usize = 50;
+
+/// A point of a page's view, in CSS px.
+#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq)]
+pub struct Point {
+    pub x: f64,
+    pub y: f64,
+}
+
+/// How a drag goes, besides where it starts and ends: `steps` moves (a frame apart, or spread over
+/// `duration` ms), through the points of `path` between `from` and `to` (`to` may be left out when a
+/// path ends it), and `hold` ms with the pointer still pressed at the end before it is released (a
+/// click's `hold` is how long it presses): a shot is dragged back from the ball, held, and let go.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DragShape {
+    #[serde(default)]
+    pub steps: Option<u32>,
+    #[serde(default)]
+    pub path: Vec<Point>,
+    #[serde(default)]
+    pub hold: Option<u64>,
+    #[serde(default)]
+    pub duration: Option<u64>,
+}
+
+impl DragShape {
+    fn check(&self) -> Result<(), String> {
+        if self.steps.is_some_and(|steps| !(1..=MAX_DRAG_STEPS).contains(&steps)) {
+            return Err(format!("steps must be a whole number from 1 to {MAX_DRAG_STEPS}"));
+        }
+        if self.hold.is_some_and(|hold| hold > MAX_PAUSE_MS) {
+            return Err(format!("hold must be at most {MAX_PAUSE_MS} ms"));
+        }
+        if self.duration.is_some_and(|duration| duration == 0 || duration > MAX_PAUSE_MS) {
+            return Err(format!("duration must be from 1 to {MAX_PAUSE_MS} ms"));
+        }
+        let sound = |point: &Point| point.x.is_finite() && point.y.is_finite() && (0.0..=MAX_POINT).contains(&point.x) && (0.0..=MAX_POINT).contains(&point.y);
+        if self.path.len() > MAX_PATH || !self.path.iter().all(sound) {
+            return Err(format!("path is at most {MAX_PATH} points, each x and y of zero or more"));
+        }
+        Ok(())
+    }
+}
+
+/// Where `fraction` (0 to 1) of the way along `route` is, by its length: a drag's moves are spread evenly along it.
+fn along(route: &[(f64, f64)], fraction: f64) -> (f64, f64) {
+    let lengths: Vec<f64> = route.windows(2).map(|pair| (pair[1].0 - pair[0].0).hypot(pair[1].1 - pair[0].1)).collect();
+    let total: f64 = lengths.iter().sum();
+    if total <= 0.0 {
+        return route[0];
+    }
+    let mut left = fraction.clamp(0.0, 1.0) * total;
+    for (index, length) in lengths.iter().enumerate() {
+        if left <= *length || index == lengths.len() - 1 {
+            let t = if *length > 0.0 { (left / length).min(1.0) } else { 1.0 };
+            let (a, b) = (route[index], route[index + 1]);
+            return (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+        }
+        left -= length;
+    }
+    route[route.len() - 1]
+}
 
 /// The text a pointer step that did not land gives back: the candidates, or the reason.
 fn not_done(said: PointerSaid) -> String {
@@ -510,56 +576,74 @@ fn not_done(said: PointerSaid) -> String {
     }
 }
 
-/// One pointer action: `down`, `move` or `up` at `at`, or a `drag` from `from` to `to` (down, `steps`
-/// moves in between, up; the button is released even when a move failed). `send` runs one step in
-/// the page and gives its raw answer; `pause` waits a frame. The answer is "ok..." or the reason
-/// it was not done, or the candidates when several elements fit, as a click's is.
+/// One pointer action: `down`, `move` or `up` at `at`; a `click` at `at` (down, `shape.hold` ms,
+/// up); or a `drag` from `from`, through `shape.path`, to `to` (down, `steps` moves along it, a hold
+/// at the end, up; the button is released even when a move failed). `send` runs one step in the
+/// page and gives its raw answer; `pause` waits. The answer is "ok..." or the reason it was not
+/// done, or the candidates when several elements fit, as a click's is.
 pub fn run_pointer(
     action: &str,
     at: Option<&Spot>,
     from: Option<&Spot>,
     to: Option<&Spot>,
-    steps: Option<u32>,
+    shape: &DragShape,
     send: &mut dyn FnMut(&Value) -> Result<String, String>,
-    pause: &mut dyn FnMut(),
+    pause: &mut dyn FnMut(Duration),
 ) -> Result<String, String> {
+    shape.check()?;
     let mut step = |value: Value| -> Result<PointerSaid, String> { Ok(read_pointer(&send(&value)?)) };
     let round = |value: f64| value.round() as i64;
+    let at_point = |kind: &str, x: f64, y: f64| serde_json::json!({ "type": kind, "x": x, "y": y });
+    let hold = Duration::from_millis(shape.hold.unwrap_or(0));
     match action {
-        "down" | "move" | "up" => {
+        "down" | "move" | "up" | "click" => {
             let spot = at.ok_or("Give where: an element or x and y.")?;
             spot.check()?;
-            match step(spot.step(action))? {
-                PointerSaid::At { x, y } => Ok(format!("ok: pointer {action} at {},{}", round(x), round(y))),
-                other => Ok(not_done(other)),
+            if action != "click" && shape.hold.is_some() {
+                return Err("hold is for a click or a drag".into());
             }
+            let (x, y) = match step(spot.step(if action == "click" { "down" } else { action }))? {
+                PointerSaid::At { x, y } => (x, y),
+                other => return Ok(not_done(other)),
+            };
+            if action == "click" {
+                pause(hold);
+                step(at_point("up", x, y))?;
+                return Ok(format!("ok: clicked at {},{} held {} ms", round(x), round(y), hold.as_millis()));
+            }
+            Ok(format!("ok: pointer {action} at {},{}", round(x), round(y)))
         }
         "drag" => {
-            let (from, to) = from.zip(to).ok_or("A drag needs from and to: each an element or x and y.")?;
+            let from = from.ok_or("A drag needs from: an element or x and y.")?;
             from.check()?;
-            to.check()?;
-            let count = steps.unwrap_or(DRAG_STEPS);
-            if !(1..=MAX_DRAG_STEPS).contains(&count) {
-                return Err(format!("steps must be a whole number from 1 to {MAX_DRAG_STEPS}"));
+            if let Some(to) = to {
+                to.check()?;
+            } else if shape.path.is_empty() {
+                return Err("A drag needs to, or a path to follow.".into());
             }
-            let (x0, y0) = match step(from.step("where"))? {
+            let count = shape.steps.unwrap_or_else(|| shape.duration.map_or(DRAG_STEPS, |ms| ((ms / 16) as u32).clamp(1, MAX_DRAG_STEPS)));
+            let gap = shape.duration.map_or(STEP_PAUSE, |ms| Duration::from_millis(ms / u64::from(count)));
+            let mut route = vec![match step(from.step("where"))? {
                 PointerSaid::At { x, y } => (x, y),
                 other => return Ok(not_done(other)),
-            };
-            let (x1, y1) = match step(to.step("where"))? {
-                PointerSaid::At { x, y } => (x, y),
-                other => return Ok(not_done(other)),
-            };
-            let at_point = |kind: &str, x: f64, y: f64| serde_json::json!({ "type": kind, "x": x, "y": y });
+            }];
+            route.extend(shape.path.iter().map(|point| (point.x, point.y)));
+            if let Some(to) = to {
+                match step(to.step("where"))? {
+                    PointerSaid::At { x, y } => route.push((x, y)),
+                    other => return Ok(not_done(other)),
+                }
+            }
+            let ((x0, y0), (x1, y1)) = (route[0], route[route.len() - 1]);
             match step(at_point("down", x0, y0))? {
                 PointerSaid::At { .. } => {}
                 other => return Ok(not_done(other)),
             }
             let mut failed = None;
             for index in 1..=count {
-                let t = f64::from(index) / f64::from(count);
-                pause();
-                match step(at_point("move", x0 + (x1 - x0) * t, y0 + (y1 - y0) * t)) {
+                let (x, y) = along(&route, f64::from(index) / f64::from(count));
+                pause(gap);
+                match step(at_point("move", x, y)) {
                     Ok(PointerSaid::At { .. }) => {}
                     Ok(other) => {
                         failed = Some(not_done(other));
@@ -571,15 +655,26 @@ pub fn run_pointer(
                     }
                 }
             }
+            if failed.is_none() {
+                // Still pressed where it ended: the power of a shot builds while it is held.
+                pause(hold);
+            }
             // Released wherever it got to: a button left down would hold the page's drag open.
             let released = step(at_point("up", x1, y1));
             if let Some(reason) = failed {
                 return Ok(reason);
             }
             released?;
-            Ok(format!("ok: dragged from {},{} to {},{} in {count} moves", round(x0), round(y0), round(x1), round(y1)))
+            Ok(format!(
+                "ok: dragged from {},{} to {},{} in {count} moves, held {} ms",
+                round(x0),
+                round(y0),
+                round(x1),
+                round(y1),
+                hold.as_millis()
+            ))
         }
-        _ => Err("action must be one of: down, move, up, drag".into()),
+        _ => Err("action must be one of: down, move, up, click, drag".into()),
     }
 }
 
@@ -587,30 +682,71 @@ pub fn run_pointer(
 /// between two, for a page that is played with the pointer (a canvas, a slider, a board) and
 /// answers neither `browser.click` nor `browser.type`. The events are the page's own kind
 /// (pointer and mouse), sent to what is under the pointer.
+///
+/// With `watch`, the pictures over time start the moment the action ends, in the same turn, so a
+/// shot's motion is seen from its first frame (`snapshot::watch_in_turn`).
 #[tauri::command]
-pub async fn browser_agent_pointer(
-    app: AppHandle,
-    id: String,
-    action: String,
-    at: Option<Spot>,
-    from: Option<Spot>,
-    to: Option<Spot>,
-    steps: Option<u32>,
-) -> Result<String, String> {
+pub async fn browser_agent_pointer(app: AppHandle, id: String, request: PointerRequest) -> Result<PointerAnswer, String> {
+    let PointerRequest { action, at, from, to, shape, watch, dev_url } = request;
+    if let Some(watch) = &watch {
+        watch.plan()?;
+    }
+    let dev = dev_url.as_deref().and_then(|url| super::normalize_url(url).ok());
     tauri::async_runtime::spawn_blocking(move || {
         let _turn = tabs::turns().enter(&id, ACT_TURN_WAIT).ok_or(BUSY)?;
-        run_pointer(
+        let result = run_pointer(
             &action,
             at.as_ref(),
             from.as_ref(),
             to.as_ref(),
-            steps,
+            &shape,
             &mut |step| ask(&app, &id, &pointer_script(step)),
-            &mut || std::thread::sleep(STEP_PAUSE),
-        )
+            &mut std::thread::sleep,
+        )?;
+        let mut answer = PointerAnswer { result, watched: None, watch_error: None };
+        // Only after an action that was done: a refused one has nothing to watch.
+        if let (Some(watch), true) = (watch, answer.result.starts_with("ok")) {
+            match super::snapshot::watch_in_turn(&app, &id, &watch, dev.as_ref()) {
+                Ok(watched) => answer.watched = Some(watched),
+                Err(why) => answer.watch_error = Some(why),
+            }
+        }
+        Ok(answer)
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// What `browser.pointer` is asked (`agentTools.ts` PointerRequest).
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PointerRequest {
+    pub action: String,
+    #[serde(default)]
+    pub at: Option<Spot>,
+    #[serde(default)]
+    pub from: Option<Spot>,
+    #[serde(default)]
+    pub to: Option<Spot>,
+    #[serde(default)]
+    pub shape: DragShape,
+    #[serde(default)]
+    pub watch: Option<super::snapshot::WatchSpec>,
+    /// The project's own dev server, which counts as a local page for a watch's `sample`.
+    #[serde(default)]
+    pub dev_url: Option<String>,
+}
+
+/// What `browser.pointer` answers: what was done, and the watch asked after it.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PointerAnswer {
+    pub result: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub watched: Option<super::snapshot::Watched>,
+    /// Why there are no pictures, when a watch was asked and could not be taken.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub watch_error: Option<String>,
 }
 
 #[cfg(test)]
@@ -692,30 +828,82 @@ mod tests {
     #[test]
     fn a_drag_is_a_press_the_moves_between_and_a_release() {
         let mut sent = Vec::new();
-        let mut pauses = 0;
+        let mut pauses = Vec::new();
         let said = run_pointer(
             "drag",
             None,
             Some(&at(100.0, 200.0)),
             Some(&at(300.0, 200.0)),
-            Some(4),
+            &DragShape { steps: Some(4), ..DragShape::default() },
             &mut |step| page_says(&mut sent, step),
-            &mut || pauses += 1,
+            &mut |wait| pauses.push(wait),
         )
         .unwrap();
-        assert_eq!(said, "ok: dragged from 100,200 to 300,200 in 4 moves");
+        assert_eq!(said, "ok: dragged from 100,200 to 300,200 in 4 moves, held 0 ms");
         let kinds: Vec<&str> = sent.iter().map(|step| step["type"].as_str().unwrap()).collect();
         assert_eq!(kinds, ["where", "where", "down", "move", "move", "move", "move", "up"]);
         let xs: Vec<f64> = sent.iter().skip(3).map(|step| step["x"].as_f64().unwrap()).collect();
         assert_eq!(xs, [150.0, 200.0, 250.0, 300.0, 300.0]);
-        assert_eq!(pauses, 4, "a frame between moves");
+        assert_eq!(pauses, [STEP_PAUSE, STEP_PAUSE, STEP_PAUSE, STEP_PAUSE, Duration::ZERO], "a frame between moves, no hold");
+    }
+
+    /// A shot is made like a user: pressed on the ball, dragged back along a path, held while the power
+    /// builds, and let go. FAILS if the path, the hold or the time the moves take is not what was asked.
+    #[test]
+    fn a_drag_follows_its_path_holds_at_the_end_and_spreads_its_moves_over_the_time_asked() {
+        let mut sent = Vec::new();
+        let mut pauses = Vec::new();
+        let shape = DragShape {
+            steps: Some(4),
+            path: vec![Point { x: 100.0, y: 300.0 }],
+            hold: Some(1500),
+            duration: Some(400),
+        };
+        let said = run_pointer("drag", None, Some(&at(100.0, 100.0)), None, &shape, &mut |step| page_says(&mut sent, step), &mut |wait| pauses.push(wait))
+            .unwrap();
+        assert_eq!(said, "ok: dragged from 100,100 to 100,300 in 4 moves, held 1500 ms");
+        let ys: Vec<f64> = sent.iter().skip(1).map(|step| step["y"].as_f64().unwrap()).collect();
+        // The press, four moves along the path, and the release where it ended.
+        assert_eq!(ys, [100.0, 150.0, 200.0, 250.0, 300.0, 300.0]);
+        assert_eq!(sent.last().unwrap()["type"], "up");
+        let gap = Duration::from_millis(100);
+        assert_eq!(pauses, [gap, gap, gap, gap, Duration::from_millis(1500)], "the moves over the 400 ms, then the hold");
+
+        // A path through a corner is followed by its length, ending at `to`.
+        let mut corner = Vec::new();
+        let shape = DragShape { steps: Some(2), path: vec![Point { x: 100.0, y: 0.0 }], ..DragShape::default() };
+        run_pointer("drag", None, Some(&at(0.0, 0.0)), Some(&at(100.0, 100.0)), &shape, &mut |step| page_says(&mut corner, step), &mut |_| {}).unwrap();
+        let moves: Vec<(f64, f64)> = corner.iter().filter(|s| s["type"] == "move").map(|s| (s["x"].as_f64().unwrap(), s["y"].as_f64().unwrap())).collect();
+        assert_eq!(moves, [(100.0, 0.0), (100.0, 100.0)]);
+    }
+
+    /// FAILS if a click cannot be held (a long press) or does not press and release at the same place.
+    #[test]
+    fn a_click_presses_holds_and_releases_in_one_place() {
+        let mut sent = Vec::new();
+        let mut pauses = Vec::new();
+        let said = run_pointer(
+            "click",
+            Some(&at(40.0, 50.0)),
+            None,
+            None,
+            &DragShape { hold: Some(800), ..DragShape::default() },
+            &mut |step| page_says(&mut sent, step),
+            &mut |wait| pauses.push(wait),
+        )
+        .unwrap();
+        assert_eq!(said, "ok: clicked at 40,50 held 800 ms");
+        let kinds: Vec<&str> = sent.iter().map(|step| step["type"].as_str().unwrap()).collect();
+        assert_eq!(kinds, ["down", "up"]);
+        assert_eq!(sent[1], json!({ "type": "up", "x": 40.0, "y": 50.0 }));
+        assert_eq!(pauses, [Duration::from_millis(800)]);
     }
 
     #[test]
     fn a_drag_between_elements_asks_where_each_is_and_names_it_as_a_literal() {
         let mut sent = Vec::new();
-        run_pointer("drag", None, Some(&on("#ball")), Some(&on("#pocket")), Some(1), &mut |step| page_says(&mut sent, step), &mut || {})
-            .unwrap();
+        let one = DragShape { steps: Some(1), ..DragShape::default() };
+        run_pointer("drag", None, Some(&on("#ball")), Some(&on("#pocket")), &one, &mut |step| page_says(&mut sent, step), &mut |_| {}).unwrap();
         assert_eq!(sent[0], json!({ "type": "where", "selector": "#ball" }));
         assert_eq!(sent[1], json!({ "type": "where", "selector": "#pocket" }));
         let named = Spot { target: Target { role: Some("button".into()), name: Some("Go".into()), ..Target::default() }, ..Spot::default() };
@@ -730,7 +918,7 @@ mod tests {
     fn a_single_step_is_one_call_and_says_where_it_was() {
         let mut sent = Vec::new();
         for action in ["down", "move", "up"] {
-            let said = run_pointer(action, Some(&at(12.4, 30.6)), None, None, None, &mut |step| page_says(&mut sent, step), &mut || {}).unwrap();
+            let said = run_pointer(action, Some(&at(12.4, 30.6)), None, None, &DragShape::default(), &mut |step| page_says(&mut sent, step), &mut |_| {}).unwrap();
             assert_eq!(said, format!("ok: pointer {action} at 12,31"));
         }
         assert_eq!(sent.len(), 3);
@@ -746,7 +934,7 @@ mod tests {
             None,
             Some(&at(1.0, 1.0)),
             Some(&at(9.0, 9.0)),
-            Some(5),
+            &DragShape { steps: Some(5), ..DragShape::default() },
             &mut |step| {
                 sent.push(step["type"].as_str().unwrap().to_string());
                 let moves = sent.iter().filter(|kind| *kind == "move").count();
@@ -755,7 +943,7 @@ mod tests {
                 }
                 Ok(serde_json::to_string(&json!({ "x": 1.0, "y": 1.0 }).to_string()).unwrap())
             },
-            &mut || {},
+            &mut |_| {},
         )
         .unwrap();
         assert_eq!(said, "That point is outside the page's view.");
@@ -774,12 +962,12 @@ mod tests {
             Some(&by_text_spot("Same")),
             None,
             None,
-            None,
+            &DragShape::default(),
             &mut |_| {
                 sent += 1;
                 Ok(serde_json::to_string(&found.to_string()).unwrap())
             },
-            &mut || {},
+            &mut |_| {},
         )
         .unwrap();
         assert!(said.starts_with(AMBIGUOUS), "{said}");
@@ -792,20 +980,31 @@ mod tests {
 
     #[test]
     fn a_pointer_action_is_checked_before_it_is_sent() {
-        fn run(action: &str, at: Option<&Spot>, from: Option<&Spot>, to: Option<&Spot>, steps: Option<u32>) -> Result<String, String> {
-            run_pointer(action, at, from, to, steps, &mut |_| panic!("nothing should be sent"), &mut || {})
+        fn run(action: &str, at: Option<&Spot>, from: Option<&Spot>, to: Option<&Spot>, shape: DragShape) -> Result<String, String> {
+            run_pointer(action, at, from, to, &shape, &mut |_| panic!("nothing should be sent"), &mut |_| {})
         }
-        assert!(run("down", None, None, None, None).is_err(), "where is needed");
-        assert!(run("down", Some(&Spot::default()), None, None, None).is_err(), "an element or a point");
-        assert!(run("down", Some(&Spot { x: Some(5.0), ..Spot::default() }), None, None, None).is_err(), "x without y");
-        assert!(run("down", Some(&at(f64::NAN, 1.0)), None, None, None).is_err());
-        assert!(run("down", Some(&at(-1.0, 1.0)), None, None, None).is_err());
+        let none = DragShape::default;
+        assert!(run("down", None, None, None, none()).is_err(), "where is needed");
+        assert!(run("down", Some(&Spot::default()), None, None, none()).is_err(), "an element or a point");
+        assert!(run("down", Some(&Spot { x: Some(5.0), ..Spot::default() }), None, None, none()).is_err(), "x without y");
+        assert!(run("down", Some(&at(f64::NAN, 1.0)), None, None, none()).is_err());
+        assert!(run("down", Some(&at(-1.0, 1.0)), None, None, none()).is_err());
         let both = Spot { x: Some(1.0), y: Some(1.0), ..on("#a") };
-        assert!(run("down", Some(&both), None, None, None).is_err(), "both an element and a point");
-        assert!(run("drag", None, Some(&at(1.0, 1.0)), None, None).is_err(), "a drag needs both ends");
-        assert!(run("drag", None, Some(&at(1.0, 1.0)), Some(&at(2.0, 2.0)), Some(0)).is_err());
-        assert!(run("drag", None, Some(&at(1.0, 1.0)), Some(&at(2.0, 2.0)), Some(61)).is_err());
-        assert!(run("fling", Some(&at(1.0, 1.0)), None, None, None).is_err());
+        assert!(run("down", Some(&both), None, None, none()).is_err(), "both an element and a point");
+        assert!(run("drag", None, Some(&at(1.0, 1.0)), None, none()).is_err(), "a drag needs an end or a path");
+        let steps = |steps| DragShape { steps: Some(steps), ..none() };
+        assert!(run("drag", None, Some(&at(1.0, 1.0)), Some(&at(2.0, 2.0)), steps(0)).is_err());
+        assert!(run("drag", None, Some(&at(1.0, 1.0)), Some(&at(2.0, 2.0)), steps(61)).is_err());
+        let to = Some(&at(2.0, 2.0));
+        assert!(run("drag", None, Some(&at(1.0, 1.0)), to, DragShape { hold: Some(5001), ..none() }).is_err());
+        assert!(run("drag", None, Some(&at(1.0, 1.0)), to, DragShape { duration: Some(0), ..none() }).is_err());
+        assert!(run("drag", None, Some(&at(1.0, 1.0)), to, DragShape { duration: Some(5001), ..none() }).is_err());
+        let far = vec![Point { x: -1.0, y: 0.0 }];
+        assert!(run("drag", None, Some(&at(1.0, 1.0)), to, DragShape { path: far, ..none() }).is_err());
+        let long = vec![Point { x: 1.0, y: 1.0 }; MAX_PATH + 1];
+        assert!(run("drag", None, Some(&at(1.0, 1.0)), to, DragShape { path: long, ..none() }).is_err());
+        assert!(run("down", Some(&at(1.0, 1.0)), None, None, DragShape { hold: Some(10), ..none() }).is_err(), "hold is for a click or a drag");
+        assert!(run("fling", Some(&at(1.0, 1.0)), None, None, none()).is_err());
     }
 
     #[test]
