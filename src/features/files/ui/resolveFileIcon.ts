@@ -48,6 +48,15 @@ export const OTHER_FILE_ICONS: Readonly<Record<string, string>> = {
   // The settings files: the same glyph the pack gives .env.example.
   ".env": "tune",
   ".dockerignore": "docker",
+  // What the engine writes into a project: the checks' configs it generates from the approved
+  // layout (`.incord/generated/`, the engine's `layout_tools.rs`), which the pack shows as plain
+  // yaml, json, script or blank files.
+  ".ls-lint.yml": "settings",
+  ".dependency-cruiser.json": "settings",
+  "eslint.boundaries.mjs": "settings",
+  ".importlinter": "settings",
+  // The list of files a new worktree copies in (`worktree_include.rs`).
+  ".worktreeinclude": "git",
   // Rust's own settings files.
   "rust-toolchain.toml": "rust",
   "rustfmt.toml": "rust",
@@ -62,6 +71,28 @@ function ownIcon(key: string): string | null {
   // A handoff note: HANDOFF.md, handoff-<topic>.md.
   if (/^handoff([-_.].*)?\.md$/.test(key)) return "email";
   return null;
+}
+
+/**
+ * The folders Watchman or the engine make in a project that the pack shows as
+ * a plain folder: `.incord`, where the project's layout, watch list and
+ * setup live. The pack already has its own for docs, generated, temp, .git and
+ * .claude, which are left to it.
+ */
+export const OTHER_FOLDER_ICONS: Readonly<Record<string, string>> = {
+  ".incord": "folder-config",
+};
+
+/** The folder icon for `name`: Watchman's for the folders above, else the pack's own. */
+export function resolveFolderIcon(
+  icons: IconPack,
+  name: string,
+  isOpen: boolean,
+  isRoot: boolean,
+): string {
+  const own = OTHER_FOLDER_ICONS[baseName(name).toLowerCase()];
+  if (own && !isRoot) return isOpen ? `${own}-open` : own;
+  return icons.getFolderIcon({ folderName: name, isOpen, isRoot });
 }
 
 /** The last part of a path, whichever way its separators lean. */

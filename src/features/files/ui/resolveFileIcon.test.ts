@@ -1,6 +1,6 @@
 import * as pack from "react-material-icon-theme";
 import { describe, expect, it } from "vitest";
-import { PROJECT_DOC_ICONS, resolveFileIcon } from "./resolveFileIcon";
+import { PROJECT_DOC_ICONS, resolveFileIcon, resolveFolderIcon } from "./resolveFileIcon";
 
 /*
  * Every project doc a new project writes has its own icon (the owner,
@@ -64,8 +64,15 @@ describe("a project doc's icon", () => {
     ["rustfmt.toml", "rust"],
     [".rustfmt.toml", "rust"],
     ["clippy.toml", "rust"],
+    // What the engine generates under .incord/generated, and the worktree include list.
+    [".ls-lint.yml", "settings"],
+    [".dependency-cruiser.json", "settings"],
+    ["eslint.boundaries.mjs", "settings"],
+    [".importlinter", "settings"],
+    [".worktreeinclude", "git"],
   ];
-  const PLAIN = new Set(["markdown", "toml", "file", ""]);
+  // Plain: the pack's language-level icon or none, not a dedicated one for the file.
+  const PLAIN = new Set(["markdown", "toml", "yaml", "json", "javascript", "file", ""]);
   const packAlone = (name: string): string =>
     pack.getFileIcon({ fileName: name.toLowerCase(), fallback: "", iconPack: "" }) ||
     pack.getFileIcon({ fileExtension: name.toLowerCase().split(".").pop() ?? "", fallback: "", iconPack: "" }) ||
@@ -87,8 +94,32 @@ describe("a project doc's icon", () => {
       ".env.example", ".env.local", "Dockerfile", "Makefile", "tauri.conf.json", "x.sh", "notes.txt",
     ])
       expect(resolveFileIcon(pack, name), name).toBe(packAlone(name) || "file");
+    // The files the engine writes that the pack already shows with their own icon.
+    expect(resolveFileIcon(pack, ".incord/temp/.gitignore")).toBe("git");
+    expect(resolveFileIcon(pack, ".gitkeep")).toBe("git");
+    expect(resolveFileIcon(pack, "app.js")).toBe("javascript");
+    expect(resolveFileIcon(pack, "package.json")).not.toBe("settings");
     expect(resolveFileIcon(pack, "handoffs.md")).toBe("markdown");
     expect(resolveFileIcon(pack, "agents.txt")).not.toBe("robot");
+  });
+
+  // Fails if .incord shows as a plain folder, loses its open state, or the pack's own folder icons change.
+  it("gives .incord a folder icon of its own and leaves the rest to the pack", () => {
+    expect(pack.getFolderIcon({ folderName: ".incord", isOpen: false, isRoot: false })).toBe("folder");
+    expect(resolveFolderIcon(pack, ".incord", false, false)).toBe("folder-config");
+    expect(resolveFolderIcon(pack, ".incord", true, false)).toBe("folder-config-open");
+    expect(resolveFolderIcon(pack, "/p/shop/.INCORD", false, false)).toBe("folder-config");
+    expect(pack.getIconSvg("folder-config")).toContain("<svg");
+    expect(pack.getIconSvg("folder-config-open")).toContain("<svg");
+    for (const name of ["docs", "generated", "temp", ".git", ".claude", "src", "shop"])
+      for (const open of [false, true])
+        expect(resolveFolderIcon(pack, name, open, false), `${name} ${open}`).toBe(
+          pack.getFolderIcon({ folderName: name, isOpen: open, isRoot: false }),
+        );
+    expect(resolveFolderIcon(pack, "docs", false, false)).toBe("folder-docs");
+    expect(resolveFolderIcon(pack, ".incord", false, true)).toBe(
+      pack.getFolderIcon({ folderName: ".incord", isOpen: false, isRoot: true }),
+    );
   });
 
   // Fails if the project docs' names swallow ordinary files: they keep their own icons.

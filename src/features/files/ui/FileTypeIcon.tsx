@@ -1,5 +1,5 @@
 import { memo, useMemo, useSyncExternalStore } from "react";
-import { resolveFileIcon, type IconPack } from "./resolveFileIcon";
+import { resolveFileIcon, resolveFolderIcon, type IconPack } from "./resolveFileIcon";
 
 type Props = {
   name: string;
@@ -51,7 +51,7 @@ export const FileTypeIcon = memo(function FileTypeIcon({
 
   const iconName = icons
     ? isDir
-      ? icons.getFolderIcon({ folderName: name, isOpen, isRoot })
+      ? resolveFolderIcon(icons, name, isOpen, isRoot)
       : resolveFileIcon(icons, name)
     : "";
   const svg = icons?.getIconSvg(iconName) ?? "";
