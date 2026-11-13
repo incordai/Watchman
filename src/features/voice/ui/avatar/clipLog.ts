@@ -44,6 +44,24 @@ export function logClipStart(input: Parameters<typeof clipStartLine>[0]) {
   appLog("voice.clip", clipStartLine(input));
 }
 
+/**
+ * The line for the props sized to the character (vrmProps.ts `propScale`): her hips and body
+ * width, and the scale given the props, so a prop out of size can be read off the log.
+ */
+export function propsFittedLine(
+  size: { hips: number; width: number },
+  scale: { size: number; desk: number },
+  deskWidth: number,
+): string {
+  const m = (n: number) => n.toFixed(3);
+  return `hips=${m(size.hips)} width=${m(size.width)} scale=${m(scale.size)} deskScale=${m(scale.desk)} deskWidth=${m(deskWidth)}`;
+}
+
+/** The props were sized to the character: one line in the log. */
+export function logPropsFitted(...input: Parameters<typeof propsFittedLine>) {
+  appLog("voice.props_fitted", propsFittedLine(...input));
+}
+
 /** The words of an error, for one log line. */
 export function whyFailed(error: unknown): string {
   return error instanceof Error ? error.message : String(error);

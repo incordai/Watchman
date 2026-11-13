@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const appLog = vi.hoisted(() => vi.fn());
 vi.mock("../../../../shared/appLog", () => ({ appLog }));
 
-import { clipStartLine, logClipStart, logLoadFailed } from "./clipLog";
+import { clipStartLine, logClipStart, logLoadFailed, logPropsFitted } from "./clipLog";
 
 /*
  * The character's clips and props are in watchman.log (the owner watched it never sit while an
@@ -51,6 +51,16 @@ describe("what would not load, in watchman.log", () => {
       ["voice.clip_failed", "/r/a.vrma bad header"],
       ["voice.prop_failed", "/r/desk_chair_laptop.glb no such file"],
       ["voice.props_failed", "no voice pack"],
+    ]);
+  });
+});
+
+describe("the props' size, in watchman.log", () => {
+  it("says what the character measures and the scale the props were given", () => {
+    appLog.mockClear();
+    logPropsFitted({ hips: 0.823, width: 0.5 }, { size: 0.865, desk: 0.59 }, 0.649);
+    expect(appLog.mock.calls).toEqual([
+      ["voice.props_fitted", "hips=0.823 width=0.500 scale=0.865 deskScale=0.590 deskWidth=0.649"],
     ]);
   });
 });
