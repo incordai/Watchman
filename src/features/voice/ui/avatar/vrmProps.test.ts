@@ -109,7 +109,8 @@ describe("the props are sized to the character", () => {
     for (const size of [reference, tall, short, { hips: 0.9, width: 0.3 }, { hips: 1.4, width: 0.5 }, { hips: 0.4, width: 0.9 }]) {
       const { top, scale } = fitted(size);
       const across = width(top);
-      expect(across, JSON.stringify(size)).toBeLessThanOrEqual(size.width * (1 + DESK_WIDTH_MARGIN) + 1e-9);
+      // 1e-6: a mesh's vertices are 32-bit floats, so a width at the cap itself reads a hair over.
+      expect(across, JSON.stringify(size)).toBeLessThanOrEqual(size.width * (1 + DESK_WIDTH_MARGIN) + 1e-6);
       expect(across).toBeCloseTo(deskWidthFor(scale), 6);
     }
     // The pack's own 1.1 m desk was wider than that body.
