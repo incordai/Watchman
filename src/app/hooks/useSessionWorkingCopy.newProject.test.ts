@@ -110,23 +110,33 @@ describe("the chat moves into the new project's folder", () => {
     expect(seen.projectCwd).toBe("C:/Users/ravik/Projects/recipe-box");
   });
 
-  // Fails if a session can be moved into a place that is never a project or a session's folder.
-  it("never moves a session into the Desktop, Downloads or a drive's top", () => {
+  // The owner, 2026-11-12: a session may start in the Desktop, Downloads or a drive's top
+  // (it is a new project's start there), but those are never ADDED as a project.
+  // Fails if a session is refused there, or if such a place reaches the rail.
+  it("lets a session start in the Desktop, Downloads or a drive's top, and never puts them on the rail", () => {
     const places = [
       "/Users/ravikash/Desktop",
       "/Users/ravikash/Downloads",
       "C:\\Users\\ravik\\Documents",
       "C:\\",
-      "/",
       "/home/ravi/Desktop",
     ];
     for (const place of places) {
       const seen = mount(startedAtHome());
       act(() => seen.move?.("idea", place));
-      expect(seen.sessions[0].cwd, place).toBe("~");
-      expect(seen.projectCwd, place).toBe("~");
+      expect(seen.sessions[0].cwd, place).not.toBe("~");
       expect(seen.recents, place).toEqual([]);
     }
     expect(loadRecents()).toEqual([]);
+  });
+
+  // Fails if a session that started in the Desktop cannot move into the project the agent
+  // confirmed in a subfolder, or that subfolder does not reach the rail.
+  it("moves a session started in the Desktop into the project in its subfolder", () => {
+    const seen = mount({ ...startedAtHome(), cwd: "/Users/ravikash/Desktop" });
+    act(() => seen.move?.("idea", "/Users/ravikash/Desktop/shop"));
+    expect(seen.sessions[0].cwd).toBe("/Users/ravikash/Desktop/shop");
+    expect(seen.projectCwd).toBe("/Users/ravikash/Desktop/shop");
+    expect(seen.recents.map((item) => item.path)).toEqual(["/Users/ravikash/Desktop/shop"]);
   });
 });

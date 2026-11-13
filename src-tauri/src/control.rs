@@ -36,7 +36,7 @@ pub(crate) fn reply_timeout(namespace: &str, action: &str) -> Duration {
             GUARD_TIMEOUT + OWNER_ASK_WAIT + ADMIN_RUN_TIMEOUT + TOOL_STEP_MARGIN * 2
         }
         // The owner's yes, then the folder and `git init`.
-        "project.create" => OWNER_ASK_WAIT + TOOL_STEP_MARGIN * 2,
+        "project.create" | "project.open" => OWNER_ASK_WAIT + TOOL_STEP_MARGIN * 2,
         "terminal.open" => GUARD_TIMEOUT + TERMINAL_START_WAIT + TOOL_STEP_MARGIN,
         "terminal.send" => GUARD_TIMEOUT + TOOL_STEP_MARGIN,
         // A look is a wait and up to four pictures (`browser/look.rs`), after the

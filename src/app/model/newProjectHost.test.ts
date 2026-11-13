@@ -92,12 +92,42 @@ describe("newProjectHost", () => {
     const controller = new AbortController();
     const request = { sessionId: "s1", sessionTitle: "t", name: "shop", place: "/p" };
     const first = parts.askNewProject(request, controller.signal);
-    expect(ask()?.request.name).toBe("shop");
+    const card = ask();
+    if (card?.kind !== "new") throw new Error("the new project's card is not up");
+    expect(card.request.name).toBe("shop");
     await expect(parts.askNewProject(request, new AbortController().signal)).rejects.toThrow(/already being asked/);
-    ask()?.answer({ name: "shop2", place: "/q" });
-    ask()?.answer(null);
+    card.answer({ name: "shop2", place: "/q" });
+    card.answer(null);
     expect(await first).toEqual({ name: "shop2", place: "/q" });
     expect(ask()).toBeNull();
+  });
+
+  // The owner's question for a project that already exists in a subfolder (project.open).
+  it("asks about an existing subfolder with its own card, and a second card waits for the first", async () => {
+    const { parts, ask } = host();
+    const controller = new AbortController();
+    const open = parts.askOpenProject({ sessionId: "s1", sessionTitle: "t", folder: "/Users/me/Desktop/shop" }, controller.signal);
+    const card = ask();
+    if (card?.kind !== "open") throw new Error("the open card is not up");
+    expect(card.request.folder).toBe("/Users/me/Desktop/shop");
+    await expect(
+      parts.askNewProject({ sessionId: "s1", sessionTitle: "t", name: "x", place: "/p" }, new AbortController().signal),
+    ).rejects.toThrow(/already being asked/);
+    card.answer(true);
+    expect(await open).toBe(true);
+    const dismissed = parts.askOpenProject({ sessionId: "s1", sessionTitle: "t", folder: "/x/y" }, controller.signal);
+    controller.abort();
+    expect(await dismissed).toBe(false);
+  });
+
+  it("checks a subfolder through the app's side", async () => {
+    mocks.invoke.mockResolvedValue("/Users/me/Desktop/shop");
+    const { parts } = host();
+    expect(await parts.resolveSubfolder("/Users/me/Desktop", "shop")).toBe("/Users/me/Desktop/shop");
+    expect(mocks.invoke).toHaveBeenCalledWith("resolve_project_subfolder", {
+      start: "/Users/me/Desktop",
+      folder: "shop",
+    });
   });
 
   it("answers no when the card is dismissed", async () => {

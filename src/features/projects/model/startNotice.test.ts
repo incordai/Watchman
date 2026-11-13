@@ -1,0 +1,141 @@
+// @vitest-environment happy-dom
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  addNotice,
+  chatStartLine,
+  folderKind,
+  refusedText,
+  resetStartLinesForTests,
+  sortPicked,
+  startLineDue,
+  type FolderKind,
+} from "./startNotice";
+
+/*
+ * Telling the owner what is happening (the owner, 2026-11-12): when a folder is
+ * added as a project, and in one line at the top of a chat when a session
+ * starts. Each case has its own words; none of them is a dialog.
+ */
+
+const mocks = vi.hoisted(() => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
+
+beforeEach(() => {
+  mocks.invoke.mockReset();
+  resetStartLinesForTests();
+});
+
+const NEW: FolderKind = { kind: "new" };
+const EXISTING: FolderKind = { kind: "existing" };
+const DESKTOP: FolderKind = { kind: "refused", why: "your Desktop folder" };
+
+describe("the line at the top of a chat", () => {
+  // Fails if a new project's start does not say the agent asks first, writes the docs and proposes a layout before code.
+  it("says a new project starts here", () => {
+    expect(chatStartLine(NEW, "/Users/me/Projects/shop")).toBe(
+      "Starting a new project here: the agent will ask you about it, write the docs and propose a folder layout before any code.",
+    );
+  });
+
+  it("names the existing project", () => {
+    expect(chatStartLine(EXISTING, "/Users/me/Projects/shop")).toBe("Working in the existing project shop.");
+    expect(chatStartLine(EXISTING, "C:\\Users\\me\\code\\Billing App")).toBe(
+      "Working in the existing project Billing App.",
+    );
+  });
+
+  // Fails if a start in the Desktop, a drive or home does not say the agent confirms where to work first.
+  it("says a start in a refused place confirms where to work first", () => {
+    expect(chatStartLine(DESKTOP, "/Users/me/Desktop")).toBe(
+      "Starting in your Desktop folder: the agent will confirm where to work first.",
+    );
+    expect(chatStartLine({ kind: "refused", why: "the top of a drive" }, "C:\\")).toBe(
+      "Starting in the top of a drive: the agent will confirm where to work first.",
+    );
+    expect(chatStartLine({ kind: "refused", why: "your home folder" }, "~")).toBe(
+      "Starting in your home folder: the agent will confirm where to work first.",
+    );
+  });
+
+  // Fails if the line comes more than once for a session, or into a chat the agent already answered.
+  it("comes once, before the agent has answered", () => {
+    expect(startLineDue("s1", false)).toBe(true);
+    expect(startLineDue("s1", false)).toBe(false);
+    expect(startLineDue("s2", true)).toBe(false);
+    expect(startLineDue("s2", false)).toBe(true);
+  });
+});
+
+describe("the card when a folder is added", () => {
+  it("says a folder with no code starts as a new project", () => {
+    const notice = addNotice(NEW, "/Users/me/Projects/shop");
+    expect(notice?.title).toBe("shop starts as a new project");
+    expect(notice?.detail).toContain("write the docs and propose a folder layout before any code");
+  });
+
+  it("says a folder with code is added as an existing project", () => {
+    const notice = addNotice(EXISTING, "/Users/me/Projects/shop");
+    expect(notice?.title).toBe("shop added");
+    expect(notice?.detail).toBe("It already has code, so it is added as an existing project.");
+  });
+
+  // A refused folder is added by nothing, so it has no card: it has the dialog.
+  it("has no card for a folder that is not added; the dialog says why and offers the way on", () => {
+    expect(addNotice(DESKTOP, "/Users/me/Desktop")).toBeNull();
+    const text = refusedText("~/Desktop", "your Desktop folder");
+    expect(text).toContain("~/Desktop is your Desktop folder");
+    expect(text).toContain("won't be added as a project");
+    expect(text).toContain("start a session here");
+    expect(text).toContain("pick a folder inside it");
+  });
+});
+
+describe("what a folder is", () => {
+  // Fails if a Desktop, drive or home path is sent to the disk side instead of being refused at once.
+  it("refuses a place by its path without asking the disk", async () => {
+    for (const path of ["/Users/me/Desktop", "C:\\", "C:\\Users\\me\\Downloads", "~", "/home/me"]) {
+      const kind = await folderKind(path);
+      expect(kind?.kind, path).toBe("refused");
+    }
+    expect(mocks.invoke).not.toHaveBeenCalled();
+  });
+
+  it("asks the disk side about any other folder, which says new, existing or a link to a refused place", async () => {
+    mocks.invoke.mockResolvedValueOnce(NEW).mockResolvedValueOnce(EXISTING).mockResolvedValueOnce(DESKTOP);
+    expect(await folderKind("/Users/me/Projects/a")).toEqual(NEW);
+    expect(await folderKind("/Users/me/Projects/b")).toEqual(EXISTING);
+    expect(await folderKind("/Users/me/Projects/link-to-desktop")).toEqual(DESKTOP);
+    expect(mocks.invoke).toHaveBeenCalledWith("project_folder_kind", { path: "/Users/me/Projects/a" });
+  });
+
+  it("says nothing where the disk side can't be asked", async () => {
+    mocks.invoke.mockRejectedValue(new Error("not in the app"));
+    expect(await folderKind("/Users/me/Projects/a")).toBeNull();
+  });
+});
+
+describe("the folders the owner picked", () => {
+  // Fails if a refused folder is added, or an addable one is held back or lost with its kind.
+  it("sorts them into added, with what each is, and refused, with why", async () => {
+    const kinds: Record<string, FolderKind | null> = {
+      "/Users/me/Desktop": DESKTOP,
+      "/Users/me/Projects/new-one": NEW,
+      "/Users/me/Projects/old-one": EXISTING,
+      "/Users/me/Projects/unknown": null,
+    };
+    const sorted = await sortPicked(Object.keys(kinds), async (folder) => kinds[folder]);
+    expect(sorted.refused).toEqual([{ folder: "/Users/me/Desktop", why: "your Desktop folder" }]);
+    expect(sorted.accepted).toEqual([
+      { folder: "/Users/me/Projects/new-one", kind: NEW },
+      { folder: "/Users/me/Projects/old-one", kind: EXISTING },
+      { folder: "/Users/me/Projects/unknown", kind: null },
+    ]);
+  });
+
+  it("adds nothing when only refused places were picked", async () => {
+    mocks.invoke.mockResolvedValue(null);
+    const sorted = await sortPicked(["C:\\", "/Users/me/Documents"]);
+    expect(sorted.accepted).toEqual([]);
+    expect(sorted.refused.map((item) => item.folder)).toEqual(["C:\\", "/Users/me/Documents"]);
+  });
+});

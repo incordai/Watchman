@@ -453,13 +453,30 @@ export function homeDir(): Promise<string> {
 }
 
 /**
- * Why `path` can never be a project or a session's start folder ("your Desktop
- * folder"), or null: the rule of `projectPlaces.ts` with symlinks followed, so
- * a link to the Desktop is the Desktop (`project_places.rs`). Asked for a
- * folder just picked, before it is added.
+ * Why `path` can never be ADDED as a project ("your Desktop folder"), or
+ * null: the rule of `projectPlaces.ts` with symlinks followed, so a link to
+ * the Desktop is the Desktop (`project_places.rs`). A session may still start
+ * there.
  */
 export function refusedProjectPlace(path: string): Promise<string | null> {
   return invoke<string | null>("refused_project_place", { path });
+}
+
+/** What a folder is for the owner who adds it or starts in it (`project_places.rs` FolderKind). */
+export type FolderKind = { kind: "refused"; why: string } | { kind: "new" } | { kind: "existing" };
+
+/** `project_places.rs` project_folder_kind: refused, a new project's start (no code of its own), or existing. */
+export function projectFolderKind(path: string): Promise<FolderKind> {
+  return invoke<FolderKind>("project_folder_kind", { path });
+}
+
+/**
+ * `folder` (a path, or relative to `start`) as the disk has it, if it is a
+ * folder inside `start`, where a session started, that can be a project; rejects
+ * saying why otherwise (`project_places.rs` resolve_project_subfolder).
+ */
+export function resolveProjectSubfolder(start: string, folder: string): Promise<string> {
+  return invoke<string>("resolve_project_subfolder", { start, folder });
 }
 
 /** Where new projects go until the owner picks another place: `Projects` in the home folder (`project_places.rs`). */
@@ -480,11 +497,12 @@ export function createProjectFolder(place: string, name: string): Promise<string
  * projects can be opened in one pass; the dialog still returns a bare string
  * when only one was taken.
  */
-export async function pickFolders(title = "Open projects"): Promise<string[]> {
+export async function pickFolders(title = "Open projects", defaultPath?: string): Promise<string[]> {
   const selected = await open({
     directory: true,
     multiple: true,
     title,
+    ...(defaultPath ? { defaultPath } : {}),
   });
   if (Array.isArray(selected)) {
     return selected.filter((path) => !!path).map(slash);

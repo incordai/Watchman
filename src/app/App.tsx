@@ -7,7 +7,7 @@ import {
 } from "./model/sessionState";
 import { adminCard, type AdminRequest } from "../features/agent-app/model/agentTools";
 import { ConfirmDialog } from "../features/team/ui/parts";
-import { NewProjectDialog, RefusedFolderDialog } from "../features/projects/ui/NewProjectDialog";
+import { NewProjectDialog, OpenProjectDialog, RefusedFolderDialog } from "../features/projects/ui/NewProjectDialog";
 import type { NewProjectAsk } from "./model/newProjectHost";
 import { isBlankSession } from "../features/projects/model/projectReturn";
 import { ciRepairSessions } from "../features/inbox/model/ciRepairSessions";
@@ -2058,31 +2058,38 @@ function Workspace({
    * owner's yes Watchman makes the folder and the chat carries on in it
    * (`newProject.ts`). A blank one that is already open is shown, not a second.
    */
-  const onNewProject = useCallback(() => {
-    setSearchViewOpen(false);
-    setInboxViewOpen(false);
-    setNotesViewOpen(false);
-    setAutomationsViewOpen(false);
-    setMemoryViewOpen(false);
-    setNetworkViewOpen(false);
-    setChatViewOpen(false);
-    setSpaceSelection(null);
-    const blank = sessionsRef.current.find((session) => session.cwd === "~" && isBlankSession(session));
-    const open = blank
-      ? tabsRef.current.find((tab) => leafIds(tab.layout).includes(blank.id))
-      : undefined;
-    if (blank && open) {
-      activateTab(open.id, blank.id);
+  const startSessionIn = useCallback(
+    (cwd: string) => {
+      setSearchViewOpen(false);
+      setInboxViewOpen(false);
+      setNotesViewOpen(false);
+      setAutomationsViewOpen(false);
+      setMemoryViewOpen(false);
+      setNetworkViewOpen(false);
+      setChatViewOpen(false);
+      setSpaceSelection(null);
+      const blank = sessionsRef.current.find(
+        (session) => sameProjectPath(session.cwd, cwd) && isBlankSession(session),
+      );
+      const open = blank
+        ? tabsRef.current.find((tab) => leafIds(tab.layout).includes(blank.id))
+        : undefined;
+      if (blank && open) {
+        activateTab(open.id, blank.id);
+        setComposerFocused(true);
+        return;
+      }
+      const session = newDefaultSession(cwd, sessionDefaults?.runtimeMode);
+      const tab = newTab(session.id);
+      setSessions((prev) => [...prev, session]);
+      appendTab(tab);
+      setActiveTabId(tab.id);
       setComposerFocused(true);
-      return;
-    }
-    const session = newDefaultSession("~", sessionDefaults?.runtimeMode);
-    const tab = newTab(session.id);
-    setSessions((prev) => [...prev, session]);
-    appendTab(tab);
-    setActiveTabId(tab.id);
-    setComposerFocused(true);
-  }, [activateTab, appendTab, sessionDefaults?.runtimeMode]);
+    },
+    [activateTab, appendTab, sessionDefaults?.runtimeMode],
+  );
+  /** A session with no project folder. */
+  const onNewProject = useCallback(() => startSessionIn("~"), [startSessionIn]);
 
   // WORK BROUGHT INTO A CHAT (`hooks/useInboxCards.ts`): sessions started from
   // an inbox item or a note, and dismissing the cards over the composer.
@@ -2561,6 +2568,7 @@ function Workspace({
   const {
     onSelectProject,
     pickProject,
+    pickSubfolder,
     onPlaceSessionInFolder,
     onRemoveProject,
     onRestoreProject,
@@ -4109,17 +4117,26 @@ function Workspace({
               zero-width or control characters. */}
           {/* An agent's project.create (`agentTools.ts`): the owner's yes to a
               new project, with its name and place to change. Closing is a No. */}
-          {newProjectAsk ? (
+          {newProjectAsk?.kind === "new" ? (
             <NewProjectDialog request={newProjectAsk.request} onAnswer={newProjectAsk.answer} />
           ) : null}
-          {/* A folder picked as a project that never can be one (the Desktop...). */}
+          {/* An agent's project.open: the owner's yes to a project that exists in a subfolder. */}
+          {newProjectAsk?.kind === "open" ? (
+            <OpenProjectDialog request={newProjectAsk.request} onAnswer={newProjectAsk.answer} />
+          ) : null}
+          {/* A folder picked as a project that never can be one (the Desktop...):
+              start a session there, or pick a folder inside it. */}
           {refusedFolder ? (
             <RefusedFolderDialog
               folder={refusedFolder.folder}
               place={refusedFolder.place}
-              onNewProject={() => {
+              onStartHere={() => {
                 setRefusedFolder(null);
-                onNewProject();
+                startSessionIn(refusedFolder.folder);
+              }}
+              onPickSubfolder={() => {
+                setRefusedFolder(null);
+                void pickSubfolder(refusedFolder.folder);
               }}
               onClose={() => setRefusedFolder(null)}
             />

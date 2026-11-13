@@ -1,18 +1,19 @@
 import { knownHomeDir, slash } from "../../../shared/lib/paths";
 
 /*
- * Places that are never a project folder and never a session's start folder
- * (the owner, 2026-11-12): the top of a drive (`C:\`, `D:\`, `/`), the home
- * folder, and the folders in it that hold the owner's own files (Desktop,
- * Downloads, Documents and the like). A project there made the memory engine
- * register the whole Desktop as one project, and an agent started there built
- * a game into it.
+ * Places that are never ADDED as a project (the owner, 2026-11-12): the top
+ * of a drive (`C:\`, `D:\`, `/`), the home folder, and the folders in it that
+ * hold the owner's own files (Desktop, Downloads, Documents and the like). A
+ * project there made the memory engine register the whole Desktop as one
+ * project, and an agent started there built a game into it. A SESSION may
+ * start in them: it starts as a new project's start, and the agent confirms
+ * where it will work (`agentTools.ts` project.open / project.create).
  *
  * This reads the text of a path, so it can answer at once wherever the window
  * decides (`recents.ts` looksLikeProject, which almost every project gate
  * goes through). The same rule, with symlinks followed, is `src-tauri/src/
  * project_places.rs`, asked for a folder just picked (`fs.ts`
- * refusedProjectPlace) and in front of every agent's start (`harness.rs`).
+ * refusedProjectPlace, `startNotice.ts` folderKind).
  * Compared without regard to case on every system.
  */
 
@@ -42,16 +43,6 @@ const MOUNTS = ["volumes", "mnt"];
 const DRIVE_TOP = "the top of a drive";
 const HOMES_FOLDER = "the folder that holds the home folders";
 const HOME = "your home folder";
-
-/**
- * Why a session may not start in `path`, or null: `refusedPlace` except for
- * the home folder, which is where a session with no project runs and where a
- * new project starts (`project_places.rs` refused_session_folder).
- */
-export function refusedSessionPlace(path: string): string | null {
-  const place = refusedPlace(path);
-  return place === HOME ? null : place;
-}
 
 /** A path split into its root (`c:`, `/`, `//server/share`) and its folders, `.` and `..` taken out. */
 function split(path: string): { root: string; names: string[] } | null {

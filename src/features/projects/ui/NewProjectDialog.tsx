@@ -3,9 +3,10 @@ import { Modal } from "../../../shared/ui/Modal";
 import { pickFolders } from "../../../platform/tauri/fs";
 import { joinPath, prettyCwd } from "../../../shared/lib/paths";
 import { INPUT, PRIMARY_BUTTON, SECONDARY_BUTTON, ConfirmDialog } from "../../team/ui/parts";
-import type { NewProjectChoice, NewProjectRequest } from "../../agent-app/model/agentTools";
+import type { NewProjectChoice, NewProjectRequest, OpenProjectRequest } from "../../agent-app/model/agentTools";
 import { projectNameProblem } from "../model/newProject";
 import { refusedFolder } from "../model/refusedFolder";
+import { refusedText } from "../model/startNotice";
 
 /*
  * The owner's yes to a new project (`agentTools.ts` project.create). The agent
@@ -112,28 +113,60 @@ export function NewProjectDialog({
 }
 
 /**
- * A picked folder that can never be a project (the Desktop, the home folder, a
- * drive's top): why, and the way on, which is a new project of its own.
+ * A picked folder that can never be added as a project (the Desktop, the home
+ * folder, a drive's top): why, and the two ways on (the owner, 2026-11-12):
+ * start a session there, which starts as a new project and confirms where to
+ * work first, or pick a folder inside it.
  */
 export function RefusedFolderDialog({
   folder,
   place,
-  onNewProject,
+  onStartHere,
+  onPickSubfolder,
   onClose,
 }: {
   folder: string;
   place: string;
-  onNewProject: () => void;
+  onStartHere: () => void;
+  onPickSubfolder: () => void;
   onClose: () => void;
 }) {
   return (
+    <Modal title="That won't be a project" size="sm" onClose={onClose}>
+      <div className="space-y-3 px-5 pb-5">
+        <p className="text-[12.5px] leading-relaxed text-content/65">{refusedText(prettyCwd(folder), place)}</p>
+        <div className="flex flex-wrap justify-end gap-2 pt-1">
+          <button type="button" className={SECONDARY_BUTTON} onClick={onClose}>
+            Close
+          </button>
+          <button type="button" className={SECONDARY_BUTTON} onClick={onPickSubfolder}>
+            Pick a folder inside
+          </button>
+          <button type="button" className={PRIMARY_BUTTON} onClick={onStartHere}>
+            Start a session here
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+/** An agent says the project already exists in a folder inside where its session started. */
+export function OpenProjectDialog({
+  request,
+  onAnswer,
+}: {
+  request: OpenProjectRequest;
+  onAnswer: (yes: boolean) => void;
+}) {
+  return (
     <ConfirmDialog
-      title="That can't be a project"
-      body={`${prettyCwd(folder)} is ${place}, so it can't hold a project: everything in it would become one. A project needs a folder of its own. You can start a new project, or open a folder made for one.`}
-      confirmLabel="Start a new project"
-      cancelLabel="Close"
-      onConfirm={onNewProject}
-      onCancel={onClose}
+      title="Use this folder as the project?"
+      body={`The agent in "${request.sessionTitle}" says the project is already in ${prettyCwd(request.folder)}. If you agree, it is added as a project and this chat carries on there.`}
+      confirmLabel="Use it"
+      cancelLabel="Not now"
+      onConfirm={() => onAnswer(true)}
+      onCancel={() => onAnswer(false)}
     />
   );
 }

@@ -1,9 +1,15 @@
-//! Places that are never a project folder and never a session's start folder
-//! (the owner, 2026-11-12): the top of a drive (`C:\`, `D:\`, `/`), the home
-//! folder, and the folders in it that hold the owner's own files (Desktop,
-//! Downloads, Documents and the like). A project there would make the memory
-//! engine register the whole Desktop as one project, and an agent started
-//! there builds into it (live, 2026-11-12: a game in the Desktop).
+//! Places that are never ADDED as a project (the owner, 2026-11-12): the top
+//! of a drive (`C:\`, `D:\`, `/`), the home folder, and the folders in it that
+//! hold the owner's own files (Desktop, Downloads, Documents and the like). A
+//! project there made the memory engine register the whole Desktop as one
+//! project (live, 2026-11-12: a game built in the Desktop). A session MAY start
+//! in them: it starts as a new project's start, and the agent confirms where
+//! it will work (`project_inside`: an existing project in a subfolder, or a
+//! new folder made for the work) before that folder is added.
+//!
+//! What a folder is for the owner who adds it or starts in it (`FolderKind`):
+//! refused, a new project (no code of its own, as the engine judges it), or an
+//! existing one.
 //!
 //! Also the start of a new project (`create_project_folder`): a folder in the
 //! owner's projects place, with `git init`, made only after the owner said
@@ -262,17 +268,156 @@ pub(crate) fn refused_place(path: &Path) -> Option<Place> {
     refused_in(path, system_home().as_deref())
 }
 
-/// The place a session may not start in: `refused_place`, except the home
-/// folder itself, which is where a session with no project runs.
-pub(crate) fn refused_session_folder(path: &Path) -> Option<Place> {
-    refused_place(path).filter(|place| *place != Place::Home)
-}
-
 /// Whether `path` is no project folder: the words for the owner, or none. Asked
 /// by the window for a folder the owner picked, before it is added.
 #[tauri::command]
 pub fn refused_project_place(path: String) -> Option<String> {
     refused_place(Path::new(&path)).map(|place| place.describe())
+}
+
+/// Folder names that are a code structure: a folder holding one is a project with
+/// code in it, whatever its own files are. The same list as the memory engine's
+/// (`new_project.rs` CODE_FOLDERS), so the window and the engine call a folder new
+/// or existing alike.
+const CODE_FOLDERS: &[&str] = &[
+    "src",
+    "app",
+    "apps",
+    "lib",
+    "libs",
+    "crates",
+    "packages",
+    "cmd",
+    "internal",
+    "pkg",
+    "backend",
+    "frontend",
+    "server",
+    "client",
+    "api",
+    "web",
+    "services",
+    "tests",
+    "components",
+    "pages",
+];
+
+/// The kinds of file that are code or a screen, as the engine counts them
+/// (`PROGRAM_KINDS` and `UI_KINDS` there).
+const CODE_KINDS: &[&str] = &[
+    "rs", "ts", "tsx", "js", "jsx", "mjs", "cjs", "go", "java", "c", "h", "cpp", "hpp", "cc",
+    "cxx", "hh", "swift", "kt", "kts", "cs", "dart", "php", "phtml", "scala", "sc", "groovy",
+    "gradle", "m", "mm", "zig", "sol", "fs", "fsx", "py", "pyi", "sh", "bash", "zsh", "fish",
+    "ps1", "psm1", "rb", "rake", "pl", "pm", "lua", "hs", "elm", "ex", "exs", "r", "jl", "nim",
+    "cr", "erl", "clj", "cljs", "vb", "ml", "vue", "svelte", "astro", "html", "css", "scss",
+    "less", "xaml", "qml",
+];
+
+/// Whether the folder holds no code of its own, as the engine judges it: no
+/// source or screen file, no code folder (`src`, `crates`...), no git history.
+/// Folders inside that hold nothing of that kind, even many of them, do not
+/// make it old, so a folder of other folders is a new project's start. A folder
+/// that can't be read counts as blank, as there.
+fn is_blank(root: &Path) -> bool {
+    let Ok(list) = std::fs::read_dir(root) else {
+        return true;
+    };
+    for entry in list.flatten() {
+        let name = entry.file_name().to_string_lossy().to_lowercase();
+        if entry.path().is_dir() {
+            if CODE_FOLDERS.contains(&name.as_str()) {
+                return false;
+            }
+        } else if name
+            .rsplit_once('.')
+            .is_some_and(|(_, kind)| CODE_KINDS.contains(&kind))
+        {
+            return false;
+        }
+    }
+    let mut git = Command::new("git");
+    crate::hide_window_console(&mut git);
+    let history = git
+        .arg("-C")
+        .arg(root)
+        .args(["rev-parse", "--verify", "-q", "HEAD"])
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .output()
+        .map(|out| out.status.success())
+        .unwrap_or(false);
+    !history
+}
+
+/// What a folder is for the owner who adds it or starts a session in it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub(crate) enum FolderKind {
+    /// Never a project (a drive's top, home, Desktop...): `why` in words.
+    Refused { why: String },
+    /// A folder with no code of its own: a new project's start.
+    New,
+    /// A folder that already holds code.
+    Existing,
+}
+
+pub(crate) fn folder_kind_in(path: &Path, home: Option<&Path>) -> FolderKind {
+    if let Some(place) = refused_in(path, home) {
+        return FolderKind::Refused {
+            why: place.describe(),
+        };
+    }
+    if is_blank(&resolve(path)) {
+        FolderKind::New
+    } else {
+        FolderKind::Existing
+    }
+}
+
+/// Refused, new or existing, for a folder the owner picks or starts in
+/// (`startNotice.ts`): the window tells them which, in plain words.
+#[tauri::command]
+pub fn project_folder_kind(path: String) -> FolderKind {
+    folder_kind_in(Path::new(&path), system_home().as_deref())
+}
+
+/// The folder an agent named inside the folder its session started in, as the
+/// disk has it, if it can be the project: a folder (not the start folder
+/// itself, not one outside it, links followed) that is no refused place.
+pub(crate) fn project_inside(start: &Path, folder: &Path) -> Result<PathBuf, String> {
+    let start = resolve(start);
+    let target = if folder.is_absolute() {
+        resolve(folder)
+    } else {
+        resolve(&start.join(folder))
+    };
+    if !target.is_dir() {
+        return Err(format!("{} is not a folder", target.display()));
+    }
+    if target == start || !target.starts_with(&start) {
+        return Err(format!(
+            "{} is not a folder inside {}, where this session started",
+            target.display(),
+            start.display()
+        ));
+    }
+    if let Some(place) = refused_place(&target) {
+        return Err(format!(
+            "{} is {}, never a project",
+            target.display(),
+            place.describe()
+        ));
+    }
+    if crate::in_watchman_install_dir(&target) {
+        return Err("Watchman's own install folder can't be a project.".into());
+    }
+    Ok(target)
+}
+
+/// `folder` as the project an agent says it works in, checked against the folder
+/// its session started in (`agentTools.ts` project.open).
+#[tauri::command]
+pub fn resolve_project_subfolder(start: String, folder: String) -> Result<String, String> {
+    project_inside(Path::new(&start), Path::new(&folder)).map(|path| crate::fs::path_to_js(&path))
 }
 
 /// The folder new projects go in until the owner picks another: `Projects`
@@ -569,18 +714,159 @@ mod tests {
         assert_eq!(refused(&shortcut, &home), None);
     }
 
-    /// FAILS if a session could start in the Desktop or a drive's top, or if
-    /// the home folder, where a session with no project runs, were refused.
+    fn folder_in(dir: &TestDir, name: &str, files: &[&str], folders: &[&str]) -> PathBuf {
+        let root = dir.path().join(name);
+        std::fs::create_dir_all(&root).unwrap();
+        for folder in folders {
+            std::fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        for file in files {
+            std::fs::write(root.join(file), "x").unwrap();
+        }
+        root
+    }
+
+    fn git(root: &Path, args: &[&str]) {
+        let status = Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .output()
+            .unwrap()
+            .status;
+        assert!(status.success(), "git {args:?}");
+    }
+
+    /// The owner, 2026-11-12: a folder with no code files and no code structure
+    /// is a new project's start, even if it holds subfolders. FAILS if an empty
+    /// folder, a folder of other folders, one with only documents or a fresh
+    /// `git init`, is called existing.
     #[test]
-    fn a_session_may_run_in_home_but_not_in_its_folders() {
-        let dir = TestDir::new("places-session");
+    fn a_folder_with_no_code_is_a_new_projects_start() {
+        let dir = TestDir::new("places-new");
         let home = home_in(&dir);
-        let session =
-            |path: &Path| refused_in(path, Some(&home)).filter(|place| *place != Place::Home);
-        assert_eq!(session(&home), None);
-        assert!(session(&home.join("Desktop")).is_some());
-        assert!(session(Path::new("/")).is_some());
-        assert_eq!(session(&home.join("Projects").join("shop")), None);
+        let kind = |root: &Path| folder_kind_in(root, Some(&home));
+        assert_eq!(kind(&folder_in(&dir, "empty", &[], &[])), FolderKind::New);
+        assert_eq!(
+            kind(&folder_in(
+                &dir,
+                "folders",
+                &[],
+                &["notes", "a/b/c", "docs", "design"]
+            )),
+            FolderKind::New
+        );
+        assert_eq!(
+            kind(&folder_in(
+                &dir,
+                "docs",
+                &["README.md", "idea.txt", "package.json"],
+                &["docs"]
+            )),
+            FolderKind::New
+        );
+        let fresh = folder_in(&dir, "fresh", &[], &[]);
+        git(&fresh, &["init"]);
+        assert_eq!(kind(&fresh), FolderKind::New);
+        // Code deeper down is another folder's business: the folder holds none of its own.
+        assert_eq!(
+            kind(&folder_in(&dir, "holder", &[], &["shop"])),
+            FolderKind::New
+        );
+        std::fs::write(dir.path().join("holder").join("shop").join("main.py"), "x").unwrap();
+        assert_eq!(kind(&dir.path().join("holder")), FolderKind::New);
+        // One that can't be read is new, as for the engine.
+        assert_eq!(kind(&dir.path().join("not-there")), FolderKind::New);
+    }
+
+    /// FAILS if a folder with a source file, a screen file, a code folder or git
+    /// history is called new.
+    #[test]
+    fn a_folder_with_code_is_an_existing_project() {
+        let dir = TestDir::new("places-existing");
+        let home = home_in(&dir);
+        let kind = |root: &Path| folder_kind_in(root, Some(&home));
+        for (name, files, folders) in [
+            ("py", vec!["main.py"], vec![]),
+            ("rust", vec!["lib.rs"], vec![]),
+            ("web", vec!["index.html"], vec![]),
+            ("loud", vec!["APP.TSX"], vec![]),
+            ("src", vec![], vec!["src"]),
+            ("crates", vec![], vec!["Crates"]),
+            ("mixed", vec!["README.md"], vec!["docs", "components"]),
+        ] {
+            assert_eq!(
+                kind(&folder_in(&dir, name, &files, &folders)),
+                FolderKind::Existing,
+                "{name}"
+            );
+        }
+        let history = folder_in(&dir, "history", &["notes.md"], &[]);
+        git(&history, &["init"]);
+        git(&history, &["commit", "--allow-empty", "-m", "first"]);
+        assert_eq!(kind(&history), FolderKind::Existing);
+    }
+
+    /// FAILS if Desktop, home or a drive's top is called new or existing, or
+    /// the words for the owner are lost.
+    #[test]
+    fn a_refused_place_is_said_to_be_refused() {
+        let dir = TestDir::new("places-kind");
+        let home = home_in(&dir);
+        for place in [home.clone(), home.join("Desktop"), home.join("Downloads")] {
+            assert!(
+                matches!(
+                    folder_kind_in(&place, Some(&home)),
+                    FolderKind::Refused { .. }
+                ),
+                "{place:?}"
+            );
+        }
+        let FolderKind::Refused { why } = folder_kind_in(&home.join("Desktop"), Some(&home)) else {
+            panic!("the Desktop is refused");
+        };
+        assert_eq!(why, "your Desktop folder");
+        let json = serde_json::to_string(&FolderKind::New).unwrap();
+        assert_eq!(json, r#"{"kind":"new"}"#);
+        let json = serde_json::to_string(&FolderKind::Refused { why: "x".into() }).unwrap();
+        assert_eq!(json, r#"{"kind":"refused","why":"x"}"#);
+    }
+
+    /// FAILS if an agent can name a folder outside where its session started, the
+    /// start folder itself, a file, or a refused place, as its project.
+    #[test]
+    fn a_subfolder_is_a_project_only_inside_the_start_folder() {
+        let dir = TestDir::new("places-inside");
+        let start = folder_in(&dir, "start", &["a.txt"], &["shop", "shop/sub", "docs"]);
+        let outside = folder_in(&dir, "outside", &[], &[]);
+        let inside = project_inside(&start, Path::new("shop")).unwrap();
+        assert!(inside.ends_with("shop"));
+        assert!(project_inside(&start, &start.join("shop").join("sub")).is_ok());
+        assert!(project_inside(&start, &start).is_err());
+        assert!(project_inside(&start, &outside).is_err());
+        assert!(project_inside(&start, Path::new("../outside")).is_err());
+        assert!(project_inside(&start, Path::new("shop/../../outside")).is_err());
+        assert!(project_inside(&start, Path::new("a.txt")).is_err());
+        assert!(project_inside(&start, Path::new("missing")).is_err());
+    }
+
+    /// FAILS if a link out of the start folder stands in for a folder inside it.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_out_of_the_start_folder_is_not_inside_it() {
+        let dir = TestDir::new("places-inside-link");
+        let start = folder_in(&dir, "start", &[], &[]);
+        let outside = folder_in(&dir, "outside", &[], &[]);
+        std::os::unix::fs::symlink(&outside, start.join("door")).unwrap();
+        assert!(project_inside(&start, Path::new("door")).is_err());
     }
 
     /// FAILS if a name could leave the projects place, or is a name a system refuses.

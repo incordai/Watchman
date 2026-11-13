@@ -75,6 +75,8 @@ function fixture(terminals: AgentTerminal[] = []) {
       place: request.place,
     })),
     createProject: vi.fn(async (place: string, name: string) => `${place}/${name}`),
+    resolveSubfolder: vi.fn(async (start: string, folder: string) => `${start}/${folder}`),
+    askOpenProject: vi.fn(async () => true),
     joinProject: vi.fn(async () => ({ memory: "Added to memory as a new project." })),
     // Typing pauses pass at once; the owner's 2-minute timeout never fires
     // unless a test says so.
@@ -99,10 +101,11 @@ const POSIX_PREFIX = "\x03";
 const POSIX_LINE = (line: string) => `\x05\x15${line}\r`;
 
 describe("agent tools", () => {
-  it("names the same nineteen actions as the CLI", () => {
+  it("names the same twenty actions as the CLI", () => {
     expect([...AGENT_TOOL_ACTIONS].sort()).toEqual(
       [
         "project.create",
+        "project.open",
         "browser.snapshot",
         "browser.pick",
         "browser.open",

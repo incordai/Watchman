@@ -136,6 +136,7 @@ import {
 } from "../../features/source-control/model/worktrees";
 import { synchronizeProjectLocation } from "../../features/projects/model/projectLocation";
 import { looksLikeProject } from "../../features/projects/model/recents";
+import { chatStartLine, folderKind, startLineDue } from "../../features/projects/model/startNotice";
 import {
   providerAccountExists,
   selectedProviderAccountId,
@@ -1275,6 +1276,27 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
           // that memory; a native command, an Inbox question, an /operator
           // turn and an orchestration's lead get none; an orchestration's
           // worker gets the topics its lead's session is linked to.
+          // ONE SHORT LINE at the top of a chat when its session starts (the
+          // owner, 2026-11-12): whether this is a new project, an existing one,
+          // or a start in a place the agent will confirm the work folder from
+          // (`startNotice.ts`). Once, before the agent has answered.
+          if (
+            !rawCommand &&
+            !current.inboxAsk &&
+            !current.orchestrationLeadId &&
+            !orchestrator.run(sessionId) &&
+            startLineDue(
+              sessionId,
+              current.blocks.some((block) => block.role === "assistant"),
+            )
+          ) {
+            const kind = await folderKind(current.cwd);
+            if (turnGen.current.get(sessionId) !== gen) return;
+            if (kind) {
+              enqueueHarnessEvent(sessionId, { type: "status", text: chatStartLine(kind, current.cwd) });
+              flushHarnessEvents();
+            }
+          }
           let agentMemory = "";
           if (proposalDraft || planTurn) {
             memoryPrimed.current.mark(sessionId, current.harness);

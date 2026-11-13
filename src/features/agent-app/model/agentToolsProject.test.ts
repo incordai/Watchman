@@ -8,6 +8,7 @@ import {
   type AgentToolsHost,
   type NewProjectChoice,
   type NewProjectRequest,
+  type OpenProjectRequest,
 } from "./agentTools";
 
 /*
@@ -16,12 +17,25 @@ import {
  * chat into it all wait for the owner's yes. Each test names what fails it.
  */
 
-function fixture(cwd = "~", answer: (request: NewProjectRequest) => NewProjectChoice | null = (r) => r) {
+function fixture(
+  cwd = "~",
+  answer: (request: NewProjectRequest) => NewProjectChoice | null = (r) => r,
+  allowOpen = true,
+) {
   const source = newSession("codex", cwd, "codex:test");
   source.id = "s1";
   source.title = "A new idea";
   const calls: string[] = [];
   const host = {
+    resolveSubfolder: vi.fn(async (start: string, folder: string) => {
+      calls.push("resolve");
+      if (folder.includes("..")) throw new Error(`${folder} is not a folder inside ${start}`);
+      return `${start}/${folder}`;
+    }),
+    askOpenProject: vi.fn(async (_request: OpenProjectRequest) => {
+      calls.push("ask-open");
+      return allowOpen;
+    }),
     projectsPlace: vi.fn(async () => "/home/me/Projects"),
     askNewProject: vi.fn(async (request: NewProjectRequest) => {
       calls.push("ask");
@@ -136,6 +150,62 @@ describe("project.create", () => {
       /Unknown project.create fields/,
     );
     await expect(handleAgentTool(source, "project.create", {}, typed)).rejects.toThrow(/name/);
+  });
+});
+
+describe("project.open", () => {
+  // The owner, 2026-11-12: from a start folder (the Desktop...), an agent that finds the
+  // project already in a subfolder confirms it, and that subfolder becomes the project.
+  // Fails if the folder is added before the owner agrees, or not as the disk resolved it.
+  it("adds the existing subfolder as the project, after the folder is checked and the owner agreed", async () => {
+    const { source, host, calls, typed } = fixture("/Users/ravikash/Desktop");
+    const result = (await handleAgentTool(source, "project.open", { folder: "shop" }, typed)) as {
+      opened: boolean;
+      path: string;
+    };
+    expect(calls).toEqual(["resolve", "ask-open", "join"]);
+    expect(host.resolveSubfolder).toHaveBeenCalledWith("/Users/ravikash/Desktop", "shop");
+    expect(host.askOpenProject).toHaveBeenCalledWith(
+      { sessionId: "s1", sessionTitle: "A new idea", folder: "/Users/ravikash/Desktop/shop" },
+      expect.any(AbortSignal),
+    );
+    expect(host.joinProject).toHaveBeenCalledWith("s1", "/Users/ravikash/Desktop/shop");
+    expect(result).toMatchObject({ opened: true, path: "/Users/ravikash/Desktop/shop" });
+    expect(host.createProject).not.toHaveBeenCalled();
+  });
+
+  it("adds nothing when the owner says no", async () => {
+    const { source, host, typed } = fixture("~", undefined, false);
+    await expect(handleAgentTool(source, "project.open", { folder: "shop" }, typed)).rejects.toThrow(/did not agree/);
+    expect(host.joinProject).not.toHaveBeenCalled();
+  });
+
+  // Fails if a folder outside the start folder reaches the owner or becomes a project.
+  it("asks nothing when the folder is not inside where the session started", async () => {
+    const { source, host, typed } = fixture("C:\\");
+    await expect(handleAgentTool(source, "project.open", { folder: "../elsewhere" }, typed)).rejects.toThrow(
+      /not a folder inside/,
+    );
+    expect(host.askOpenProject).not.toHaveBeenCalled();
+    expect(host.joinProject).not.toHaveBeenCalled();
+  });
+
+  it("is for a session with no project, and takes only a folder", async () => {
+    const { source, host, typed } = fixture("/home/me/Projects/shop");
+    await expect(handleAgentTool(source, "project.open", { folder: "x" }, typed)).rejects.toThrow(/already in a project/);
+    expect(host.resolveSubfolder).not.toHaveBeenCalled();
+    const start = fixture();
+    await expect(handleAgentTool(start.source, "project.open", {}, start.typed)).rejects.toThrow(/folder/);
+    await expect(
+      handleAgentTool(start.source, "project.open", { folder: "x", name: "y" }, start.typed),
+    ).rejects.toThrow(/Unknown project.open fields/);
+  });
+
+  it("starts a session in the Desktop, a drive or Downloads as a project-less start, with the instructions", () => {
+    const text = newProjectInstructions("watchman app");
+    expect(text).toContain("watchman app project.open");
+    expect(text).toMatch(/Desktop or Downloads/);
+    expect(text).toMatch(/Write no code or files in this folder/);
   });
 });
 

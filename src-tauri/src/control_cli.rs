@@ -104,7 +104,7 @@ const APP_ACTIONS: [&str; 13] = [
 /// terminal or run as administrator first passes the memory engine's guard
 /// (`agent_tools.rs`). Every agent is told about them by that file's
 /// `watchmanToolsInstructions`, sent from `src/app/App.tsx` submitSession.
-pub const TOOL_ACTIONS: [&str; 19] = [
+pub const TOOL_ACTIONS: [&str; 20] = [
     "terminal.open",
     "terminal.send",
     "terminal.key",
@@ -114,6 +114,8 @@ pub const TOOL_ACTIONS: [&str; 19] = [
     // A session with no project makes its project's folder, once the owner says yes
     // (`project_places.rs`, `agentTools.ts`).
     "project.create",
+    // The same, for a project that already exists in a folder inside where the session started.
+    "project.open",
     "browser.open",
     // Drive the Watchman Browser tab the owner sees (`browser/agent.rs`).
     "browser.read",
@@ -186,6 +188,12 @@ Terminal and browser — every Watchman agent, during its turn:
                   project and this chat continues in it from its next turn.
                   name is one plain folder name: letters, numbers, spaces, - _
                   and . (at most 60). Nothing is made without the owner's yes.
+  project.open   {"folder":"shop"}
+                  Only in a session with no project folder: the project that
+                  already exists in a folder inside where this session started
+                  (a path, or relative to it). The owner is asked in Watchman
+                  (2 minutes); on yes it is added as a project and this chat
+                  continues in it from its next turn.
   browser.look   {"url":"http://localhost:5173","views":"all","select":{"text":"Save"},
                   "wait_for":{"text":"Loaded"},"read":true}
                   USE THIS (one call) rather than opening, waiting and
@@ -602,6 +610,7 @@ fn validate_tool(action: &str, input: &Value) -> Result<(), String> {
         "terminal.list" => (&[], &[]),
         "terminal.run_admin" => (&["command", "reason"], &["cwd", "folder"]),
         "project.create" => (&["name"], &["summary"]),
+        "project.open" => (&["folder"], &[]),
         "browser.open" => (&["url"], &[]),
         "browser.read" => (&[], &["tab"]),
         "browser.click" => (&[], &["tab", "ref", "selector", "text", "role", "name"]),
@@ -1082,6 +1091,14 @@ mod tests {
         assert!(app_help().contains("project.create"));
         assert!(app_help().contains("owner's yes"));
         assert!(read_timeout(true, "project.create") > crate::agent_tools::OWNER_ASK_WAIT);
+        // The project that already exists in a folder inside the start folder.
+        let open = |input: Value| tool("project.open", &input.to_string());
+        assert!(open(json!({"folder": "shop"})).is_ok());
+        assert!(open(json!({})).is_err());
+        assert!(open(json!({"folder": " "})).is_err());
+        assert!(open(json!({"folder": "shop", "name": "x"})).is_err());
+        assert!(app_help().contains("project.open"));
+        assert!(read_timeout(true, "project.open") > crate::agent_tools::OWNER_ASK_WAIT);
     }
 
     /// Finding 5, 2026-10-24. Fails if a cwd alone moves an admin run into

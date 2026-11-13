@@ -2,12 +2,13 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { setHomeDir } from "../../../shared/lib/paths";
 import { looksLikeProject, rememberProject } from "./recents";
-import { refusedPlace, refusedSessionPlace } from "./projectPlaces";
+import { refusedPlace } from "./projectPlaces";
 
 /*
- * The owner's rule (2026-11-12): never a project folder, never a session start
- * folder: a drive's top, the home folder, Desktop, Downloads, Documents and the
- * like, on Windows, macOS and Linux paths, in any case, however written.
+ * The owner's rule (2026-11-12): never ADDED as a project: a drive's top, the
+ * home folder, Desktop, Downloads, Documents and the like, on Windows, macOS
+ * and Linux paths, in any case, however written. (A session may still start in
+ * them: `startNotice.test.ts`.)
  * `src-tauri/src/project_places.rs` holds the same rule with symlinks followed.
  */
 
@@ -159,18 +160,6 @@ describe("the places that are never a project", () => {
       "/Users/ravikash/Projects/shop",
     ]);
     localStorage.clear();
-  });
-});
-
-describe("where a session may start", () => {
-  // Fails if a session could start in the Desktop or a drive's top, or if the
-  // home folder, where a session with no project runs, were refused too.
-  it("allows the home folder and nothing else that is refused", () => {
-    for (const home of ["~", "/Users/ravikash", "C:\\Users\\ravik", "/home/ravi"])
-      expect(refusedSessionPlace(home), home).toBeNull();
-    for (const place of ["/Users/ravikash/Desktop", "C:\\Users\\ravik\\Downloads", "/", "C:\\", "/Users", "~/Documents"])
-      expect(refusedSessionPlace(place), place).not.toBeNull();
-    expect(refusedSessionPlace("/Users/ravikash/Projects/shop")).toBeNull();
   });
 });
 
