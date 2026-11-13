@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { newSession, type Block, type Session } from "./session";
+import { newSession, type Block, type HarnessId, type Session } from "./session";
 import { isFiller, isMeta, SAVE_CHUNK, SAVE_CHUNK_CHARS, saveSessionToMemory, unsentBlocks, worthSaving } from "./sessionSaver";
 
 afterEach(() => {
@@ -8,10 +8,13 @@ afterEach(() => {
 });
 
 let counter = 0;
-/** A codex chat (no hook captures it) with a fresh id, so what was sent never carries between tests. */
+/** A made-up agent that is not in the full log, so Watchman's own saving is what these tests exercise. */
+const UNLISTED = "unlisted-agent" as string as HarnessId;
+
+/** A chat of an agent outside the full log with a fresh id, so what was sent never carries between tests. */
 function chat(blocks: Block[], over: Partial<Session> = {}): Session {
   counter += 1;
-  return { ...newSession("codex", "/work/app"), id: `chat-${counter}`, blocks, ...over };
+  return { ...newSession("codex", "/work/app"), harness: UNLISTED, id: `chat-${counter}`, blocks, ...over };
 }
 
 const user = (id: string, text: string, over: Partial<Block> = {}): Block => ({ id, role: "user", text, ...over });
@@ -219,11 +222,20 @@ describe("saveSessionToMemory: the gate's answer", () => {
 
   it("still posts the chat of an agent that is not in the full log", async () => {
     const asked = engine();
-    const answer = await saveSessionToMemory(chat([user("u1", "Fix it")], { harness: "codex" }));
+    const answer = await saveSessionToMemory(chat([user("u1", "Fix it")], { harness: UNLISTED }));
     expect(answer).toEqual({ saved: true, sent: 1 });
     expect(asked).toHaveLength(1);
     expect(asked[0].url).toContain("/v1/memory/messages/batch");
     expect(String(asked[0].body.conv_id)).toMatch(/^wsession-/);
+  });
+
+  it("posts no wsession- messages for a Codex chat any more: it is in the full log, saved with no engine call", async () => {
+    const asked = engine(() => new Response("{}", { status: 500 }));
+    for (const providerAccountId of [undefined, "work"]) {
+      const answer = await saveSessionToMemory(chat([user("u1", "Fix it")], { harness: "codex", providerAccountId }));
+      expect(answer).toEqual({ saved: true, sent: 0 });
+    }
+    expect(asked).toHaveLength(0);
   });
 
   it("is not saved when only part of the chat is loaded", async () => {

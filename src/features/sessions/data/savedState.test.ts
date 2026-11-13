@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { MEMORY_LINK_SESSIONS, newSession, type Session } from "../model/session";
+import { MEMORY_LINK_SESSIONS, newSession, type HarnessId, type Session } from "../model/session";
 import { parseSavedState, savedStateRequest, sessionSavedState } from "./savedState";
 
 afterEach(() => {
@@ -7,11 +7,15 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+/** A made-up agent that is not in the full log, so the old saving is what the default chat exercises. */
+const UNLISTED = "unlisted-agent" as string as HarnessId;
+
 let counter = 0;
 function chat(over: Partial<Session> = {}): Session {
   counter += 1;
   return {
     ...newSession("codex", "/work/app"),
+    harness: UNLISTED,
     id: `saved-${counter}`,
     providerSessionId: "agent-9",
     memoryLink: { project: "proj", topics: [], sessions: ["other-chat-1", "agent-9"], at: 1 },
@@ -172,10 +176,17 @@ describe("sessionSavedState", () => {
   });
 
   it("sends a chat memory cannot read from a file first, then asks the route", async () => {
-    const codex = chat();
+    const unlisted = chat();
+    const asked = engine(() => saved(unlisted.id));
+    expect((await sessionSavedState(unlisted)).saved).toBe(true);
+    expect(asked.map((request) => request.path)).toEqual(["/v1/memory/messages/batch", "/v1/memory/session/saved-state"]);
+  });
+
+  it("sends no wsession- messages for a Codex chat any more: it is in the full log, so only the route is asked", async () => {
+    const codex = chat({ harness: "codex", providerAccountId: undefined });
     const asked = engine(() => saved(codex.id));
     expect((await sessionSavedState(codex)).saved).toBe(true);
-    expect(asked.map((request) => request.path)).toEqual(["/v1/memory/messages/batch", "/v1/memory/session/saved-state"]);
+    expect(asked.map((request) => request.path)).toEqual(["/v1/memory/session/saved-state"]);
   });
 
   it("sends no wsession- messages for a Claude chat on any account: the desktop's log reaches memory, so only the route is asked", async () => {
@@ -188,7 +199,7 @@ describe("sessionSavedState", () => {
   });
 
   it("does not ask the route when the save itself failed", async () => {
-    const codex = chat();
+    const unlisted = chat();
     const asked: string[] = [];
     vi.stubGlobal(
       "fetch",
@@ -197,7 +208,7 @@ describe("sessionSavedState", () => {
         return new Response("{}", { status: 500 });
       }),
     );
-    expect((await sessionSavedState(codex)).saved).toBe(false);
+    expect((await sessionSavedState(unlisted)).saved).toBe(false);
     expect(asked).toEqual(["/v1/memory/messages/batch"]);
   });
 
