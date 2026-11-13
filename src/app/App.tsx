@@ -3593,7 +3593,7 @@ function Workspace({
               onSelectAgent={onSelectLiveAgent}
               onSelectProject={onSelectProject}
               onOpenProject={pickProject}
-              onNewProject={onNewProject}
+              onNewProject={isWebClient() ? undefined : onNewProject}
               onRemoveProject={onRemoveProject}
               onNew={onNew}
               openSessions={openProjectSessions}
