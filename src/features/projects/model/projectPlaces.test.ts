@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { setHomeDir } from "../../../shared/lib/paths";
 import { looksLikeProject, rememberProject } from "./recents";

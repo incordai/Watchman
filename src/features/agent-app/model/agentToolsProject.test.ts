@@ -142,7 +142,9 @@ describe("project.create", () => {
 describe("a new project's name and the agent's instructions", () => {
   it("accepts plain names and refuses the rest, as the disk side does", () => {
     for (const name of ["recipe-box", "My shop 2", "v1.0", "app_2", "Café"]) expect(projectNameProblem(name), name).toBeNull();
-    for (const name of ["", " ", ".x", "-x", "x.", "x ", "a/b", "a\\b", "a:b", "CON", "con.txt", "lpt9", "x".repeat(61)])
+    // A space around the name is trimmed, as the disk side does (`valid_project_name`).
+    expect(projectNameProblem("  x  ")).toBeNull();
+    for (const name of ["", " ", ".x", "-x", "x.", "x .", "a/b", "a\\b", "a:b", "CON", "con.txt", "lpt9", "x".repeat(61)])
       expect(projectNameProblem(name), name).not.toBeNull();
   });
 

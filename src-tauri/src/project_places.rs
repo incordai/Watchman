@@ -92,14 +92,19 @@ fn clean(path: &Path) -> PathBuf {
     out
 }
 
-/// `path` as the disk has it: `~` expanded, symlinks followed in the part that
-/// exists, the rest taken as written.
-fn resolve(path: &Path) -> PathBuf {
+/// `path` as written: `~` expanded, `.` and `..` taken out, no disk asked.
+fn written(path: &Path) -> PathBuf {
     let expanded = match path.to_str() {
         Some(text) => crate::fs::expand_home(text),
         None => path.to_path_buf(),
     };
-    let cleaned = clean(&strip_verbatim(expanded));
+    clean(&strip_verbatim(expanded))
+}
+
+/// `path` as the disk has it: `~` expanded, symlinks followed in the part that
+/// exists, the rest taken as written.
+fn resolve(path: &Path) -> PathBuf {
+    let cleaned = written(path);
     let mut tail: Vec<std::ffi::OsString> = Vec::new();
     let mut head = cleaned.as_path();
     loop {
@@ -169,12 +174,24 @@ fn within_home(rest: &[String], original: &[String]) -> Option<Place> {
     }
 }
 
-/// The refused place `path` is, or none. `home` is the home folder as the
-/// system has it; a home folder by its shape (`/Users/x`, `/home/x`,
-/// `C:\Users\x`) counts as well, whoever's it is.
+/// The refused place `path` is, or none, read as written and read as the disk
+/// has it: a link to the Desktop is the Desktop, and `/Users/x/Desktop` is the
+/// Desktop even where the system keeps `/Users` behind a link. `home` is the
+/// home folder as the system has it; a home folder by its shape (`/Users/x`,
+/// `/home/x`, `C:\Users\x`) counts as well, whoever's it is.
 fn refused_in(path: &Path, home: Option<&Path>) -> Option<Place> {
-    let resolved = resolve(path);
-    let key = parts(&resolved);
+    let as_written = written(path);
+    classify(&as_written, home).or_else(|| {
+        let real = resolve(path);
+        (real != as_written)
+            .then(|| classify(&real, home))
+            .flatten()
+    })
+}
+
+/// `refused_in` for one spelling of the path.
+fn classify(resolved: &Path, home: Option<&Path>) -> Option<Place> {
+    let key = parts(resolved);
     let original: Vec<String> = resolved
         .components()
         .map(|c| c.as_os_str().to_string_lossy().into_owned())
@@ -214,19 +231,21 @@ fn refused_in(path: &Path, home: Option<&Path>) -> Option<Place> {
     // The home folder the system names, wherever it is, and its folders as the
     // disk resolves them (a Desktop that is a link to another disk is still the Desktop).
     if let Some(home) = home {
-        let home = resolve(home);
-        let home_key = parts(&home);
-        if key.len() >= home_key.len() && key[..home_key.len()] == home_key[..] {
-            let at = home_key.len();
-            if let Some(place) = within_home(&key[at..], &original[at..]) {
-                return Some(place);
+        // The home as written and as the disk has it: the path may be spelled either way.
+        for home in [written(home), resolve(home)] {
+            let home_key = parts(&home);
+            if key.len() >= home_key.len() && key[..home_key.len()] == home_key[..] {
+                let at = home_key.len();
+                if let Some(place) = within_home(&key[at..], &original[at..]) {
+                    return Some(place);
+                }
             }
-        }
-        for name in PERSONAL {
-            let folder = home.join(name);
-            if let Ok(real) = std::fs::canonicalize(&folder) {
-                if parts(&strip_verbatim(real)) == key {
-                    return Some(Place::Personal(name));
+            for name in PERSONAL {
+                let folder = home.join(name);
+                if let Ok(real) = std::fs::canonicalize(&folder) {
+                    if parts(&strip_verbatim(real)) == key {
+                        return Some(Place::Personal(name));
+                    }
                 }
             }
         }
