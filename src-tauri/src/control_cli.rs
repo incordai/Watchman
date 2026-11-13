@@ -195,13 +195,13 @@ Terminal and browser — every Watchman agent, during its turn:
                   Open an http or https address in a Watchman Browser tab; with
                   "tab" the address opens in that tab, not a new one.
   browser.reload {} or {"tab":"<id>"}  Reload the tab's page, in the same tab.
-  browser.pointer {"type":"down"|"move"|"up", "selector":"#board"} or {"type":"move","x":120,"y":300}
+  browser.pointer {"type":"down"|"move"|"up", "selector":"canvas"} or {"type":"move","x":120,"y":300}
                   Press, move or release the pointer at an element (its
                   middle) or a point (x, y in CSS px of the page's view, as the
                   rect of browser.read), for a canvas, slider or board.
                   {"type":"click",...,"hold":800} presses, holds 800 ms (0-5000),
                   releases. {"type":"drag","from":{"x":100,"y":200},
-                  "to":{"selector":"#pocket"},"steps":12} presses, makes steps
+                  "to":{"selector":".pocket"},"steps":12} presses, makes steps
                   moves (1-60, default 12), releases. A drag may go through
                   "path":[{"x":100,"y":300}] (then "to" is optional: a shot is
                   dragged back from the ball along it), take "duration" ms for
