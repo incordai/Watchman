@@ -108,13 +108,33 @@ describe("the props are sized to the character", () => {
   it("never makes the desk wider than the body by more than the margin", () => {
     for (const size of [reference, tall, short, { hips: 0.9, width: 0.3 }, { hips: 1.4, width: 0.5 }, { hips: 0.4, width: 0.9 }]) {
       const { top, scale } = fitted(size);
+      const cap = size.width * (1 + DESK_WIDTH_MARGIN);
+      // The width the code sets is checked in full double precision: it is never over the cap.
+      expect(deskWidthFor(scale), JSON.stringify(size)).toBeLessThanOrEqual(cap + 1e-12);
+      // The drawn box is measured from mesh vertices, which are 32-bit floats. Where the cap binds the
+      // desk is clamped to exactly the cap (propScale: desk = width * (1 + margin) / DESK_WIDTH, times
+      // DESK_WIDTH), so the box can read over it by float32 rounding only: 1e-6 allows that (it read
+      // 1.4e-8 over at 0.65 m) and nothing like a desk that is really too wide.
       const across = width(top);
-      // 1e-6: a mesh's vertices are 32-bit floats, so a width at the cap itself reads a hair over.
-      expect(across, JSON.stringify(size)).toBeLessThanOrEqual(size.width * (1 + DESK_WIDTH_MARGIN) + 1e-6);
+      expect(across, JSON.stringify(size)).toBeLessThanOrEqual(cap + 1e-6);
       expect(across).toBeCloseTo(deskWidthFor(scale), 6);
     }
     // The pack's own 1.1 m desk was wider than that body.
     expect(DESK_WIDTH).toBeGreaterThan(reference.width * (1 + DESK_WIDTH_MARGIN));
+  });
+
+  it("clamps the desk to exactly the cap where the body is narrow, and leaves it at the character's scale where the cap does not bind", () => {
+    // Narrow body: the cap binds, and the desk is the cap itself, not a little under or over it.
+    const narrow = { hips: REF_HIPS_HEIGHT, width: 0.4 };
+    expect(deskWidthFor(propScale(narrow))).toBeCloseTo(narrow.width * (1 + DESK_WIDTH_MARGIN), 12);
+    expect(propScale(narrow).desk).toBeLessThan(propScale(narrow).size);
+    // Wide body: the cap is far off, so the desk is only scaled by her size, and well under the cap.
+    const wide = { hips: 0.6, width: 1.5 };
+    const scale = propScale(wide);
+    expect(scale.desk).toBe(scale.size);
+    expect(deskWidthFor(scale)).toBeCloseTo(DESK_WIDTH * (0.6 / REF_HIPS_HEIGHT), 12);
+    expect(deskWidthFor(scale)).toBeLessThan(wide.width * (1 + DESK_WIDTH_MARGIN) - 1);
+    expect(width(fitted(wide).top)).toBeCloseTo(deskWidthFor(scale), 6);
   });
 
   it("keeps the desk's laptop at the character's own scale, whatever the desk's width", () => {
