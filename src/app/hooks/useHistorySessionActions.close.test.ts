@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionSummary } from "../../features/sessions/data/sessionStore";
 import { COLD_SESSION_MS, type CloseConfirmation } from "../../features/sessions/model/closeSession";
-import { newSession, type Block, type Session } from "../../features/sessions/model/session";
+import { newSession, type Block, type HarnessId, type Session } from "../../features/sessions/model/session";
 import type { MergeReview, Worktree } from "../../features/source-control/model/worktrees";
 import { useHistorySessionActions, type HistorySessionActionsInput } from "./useHistorySessionActions";
 
@@ -268,7 +268,9 @@ describe("when the X may show (canCloseHistorySession)", () => {
       ],
       olderBlocks: 0,
     });
-    const session = chat({ blocks: [{ id: "u9", role: "user", text: "newest" }], olderBlocks: 2 });
+    // An agent not in the full log: its chat is still saved by the old route, which this checks.
+    const unlisted = "unlisted-agent" as string as HarnessId;
+    const session = chat({ harness: unlisted, blocks: [{ id: "u9", role: "user", text: "newest" }], olderBlocks: 2 });
     const input = mount(session);
     const press = await pressX(input, session.id);
     expect(press.popup?.close?.removal.messages).toBe(3);
