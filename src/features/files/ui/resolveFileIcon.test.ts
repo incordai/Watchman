@@ -49,10 +49,52 @@ describe("a project doc's icon", () => {
     for (const glyph of Object.values(PROJECT_DOC_ICONS)) expect(pack.getIconSvg(glyph)).toContain("<svg");
   });
 
+  // Other files a project carries: each is plain (markdown, toml or blank) in the pack alone, and gets its glyph here.
+  const OTHERS: readonly (readonly [string, string])[] = [
+    ["AGENTS.md", "robot"],
+    ["MEMORY.md", "database"],
+    ["PLAN.md", "roadmap"],
+    ["DESIGN.md", "palette"],
+    ["GLOSSARY.md", "bibliography"],
+    ["HANDOFF.md", "email"],
+    ["handoff-new-project-ui.md", "email"],
+    [".env", "tune"],
+    [".dockerignore", "docker"],
+    ["rust-toolchain.toml", "rust"],
+    ["rustfmt.toml", "rust"],
+    [".rustfmt.toml", "rust"],
+    ["clippy.toml", "rust"],
+  ];
+  const PLAIN = new Set(["markdown", "toml", "file", ""]);
+  const packAlone = (name: string): string =>
+    pack.getFileIcon({ fileName: name.toLowerCase(), fallback: "", iconPack: "" }) ||
+    pack.getFileIcon({ fileExtension: name.toLowerCase().split(".").pop() ?? "", fallback: "", iconPack: "" }) ||
+    "";
+
+  // Fails if one of them already had an icon of its own in the pack (it must stay), or lost its new glyph.
+  it.each(OTHERS)("%s, plain in the pack, gets %s", (name, glyph) => {
+    expect(PLAIN.has(packAlone(name)), `${name} is ${packAlone(name)} in the pack`).toBe(true);
+    expect(resolveFileIcon(pack, name)).toBe(glyph);
+    expect(resolveFileIcon(pack, `docs/${name.toUpperCase()}`)).toBe(glyph);
+    expect(pack.getIconSvg(glyph)).toContain("<svg");
+  });
+
+  // Fails if a file the pack already gives its own icon is changed, or a lookalike name is caught.
+  it("keeps every icon the pack already gives", () => {
+    for (const name of [
+      "README.md", "TODO.md", "CHANGELOG.md", "CONTRIBUTING.md", "CODE_OF_CONDUCT.md", "LICENSE",
+      "Cargo.lock", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "debug.log", ".gitignore",
+      ".env.example", ".env.local", "Dockerfile", "Makefile", "tauri.conf.json", "x.sh", "notes.txt",
+    ])
+      expect(resolveFileIcon(pack, name), name).toBe(packAlone(name) || "file");
+    expect(resolveFileIcon(pack, "handoffs.md")).toBe("markdown");
+    expect(resolveFileIcon(pack, "agents.txt")).not.toBe("robot");
+  });
+
   // Fails if the project docs' names swallow ordinary files: they keep their own icons.
   it("leaves an ordinary .md and other toml files as they were", () => {
     expect(resolveFileIcon(pack, "notes.md")).toBe("markdown");
-    expect(resolveFileIcon(pack, "docs/design.md")).toBe("markdown");
+    expect(resolveFileIcon(pack, "docs/overview.md")).toBe("markdown");
     expect(resolveFileIcon(pack, "CHANGELOG.md")).toBe("changelog");
     expect(resolveFileIcon(pack, "Cargo.toml")).not.toBe("tree");
     expect(resolveFileIcon(pack, "settings.toml")).toBe("toml");

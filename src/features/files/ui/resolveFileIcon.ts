@@ -32,6 +32,38 @@ export const PROJECT_DOC_ICONS: Readonly<Record<string, string>> = {
   "watch.toml": "search",
 };
 
+/**
+ * Other files a Watchman project carries that the pack shows as a plain
+ * markdown, toml or blank file (checked against the pack, 2026-11-13). Files
+ * the pack already gives an icon (README, TODO, CHANGELOG, CONTRIBUTING, the
+ * lock files, logs, .gitignore and the rest) are not listed here and keep it.
+ */
+export const OTHER_FILE_ICONS: Readonly<Record<string, string>> = {
+  // Notes for the agents, the memory file, plans, designs and word lists.
+  "agents.md": "robot",
+  "memory.md": "database",
+  "plan.md": "roadmap",
+  "design.md": "palette",
+  "glossary.md": "bibliography",
+  // The settings files: the same glyph the pack gives .env.example.
+  ".env": "tune",
+  ".dockerignore": "docker",
+  // Rust's own settings files.
+  "rust-toolchain.toml": "rust",
+  "rustfmt.toml": "rust",
+  ".rustfmt.toml": "rust",
+  "clippy.toml": "rust",
+};
+
+/** The glyph Watchman picks for `key` (a lower-case file name), or null to leave it to the pack. */
+function ownIcon(key: string): string | null {
+  const named = PROJECT_DOC_ICONS[key] ?? OTHER_FILE_ICONS[key];
+  if (named) return named;
+  // A handoff note: HANDOFF.md, handoff-<topic>.md.
+  if (/^handoff([-_.].*)?\.md$/.test(key)) return "email";
+  return null;
+}
+
 /** The last part of a path, whichever way its separators lean. */
 function baseName(name: string): string {
   const parts = name.split(/[\\/]/);
@@ -46,8 +78,8 @@ function baseName(name: string): string {
  */
 export function resolveFileIcon(icons: IconPack, fileName: string): string {
   const key = baseName(fileName).toLowerCase();
-  const projectDoc = PROJECT_DOC_ICONS[key];
-  if (projectDoc) return projectDoc;
+  const own = ownIcon(key);
+  if (own) return own;
 
   const fromName = icons.getFileIcon({
     fileName: key,
