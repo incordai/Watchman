@@ -60,17 +60,43 @@ const tools = new Map<string, WorkPhase | null>();
 let waitingOnOwner = false;
 /** What the agent waits on, when it waits (`queued`, `background`, `compacting`), else null. */
 let waitingOn: WorkPhase | null = null;
+/**
+ * The last work phase a tool showed, kept past the tool's end until another tool shows its own or
+ * the turn ends (`agentPhaseHeld`). Claude's tools last a second or two, so with none out the
+ * character (the owner watched it, 2026-11-12) always played its standing clips while the agent
+ * worked.
+ */
+let heldPhase: WorkPhase | null = null;
+const phaseListeners = new Set<() => void>();
+
+/** Told when `agentPhaseHeld` changes (the character's rotation, ui/avatar/VrmAvatar.tsx). */
+export function subscribeAgentPhase(listener: () => void) {
+  phaseListeners.add(listener);
+  return () => {
+    phaseListeners.delete(listener);
+  };
+}
+
+/** Runs `change` and tells the listeners when it moved `agentPhaseHeld`. */
+function noticingPhase(change: () => void) {
+  const before = agentPhaseHeld();
+  change();
+  if (agentPhaseHeld() !== before) for (const listener of phaseListeners) listener();
+}
 
 /** Voice mode's session started or ended a turn (VoiceMode.tsx, from its `busy`). */
 export function setAgentBusy(next: boolean, now = Date.now()) {
   if (next === busy) return;
-  busy = next;
-  if (next) busySince = now;
-  else {
-    tools.clear();
-    waitingOnOwner = false;
-    lastWorkAt = -Infinity;
-  }
+  noticingPhase(() => {
+    busy = next;
+    if (next) busySince = now;
+    else {
+      tools.clear();
+      waitingOnOwner = false;
+      lastWorkAt = -Infinity;
+      heldPhase = null;
+    }
+  });
 }
 
 /**
@@ -117,11 +143,17 @@ export function momentOfFinishedTool(phase: WorkPhase | null, status: string): W
 
 /** An event of voice mode's session. */
 export function noteAgentEvent(event: HarnessEvent, now = Date.now()) {
+  noticingPhase(() => applyAgentEvent(event, now));
+}
+
+function applyAgentEvent(event: HarnessEvent, now: number) {
   switch (event.type) {
     case "tool.started": {
       lastWorkAt = now;
       const phase = phaseOfTool(event);
       tools.set(event.callId, phase);
+      // A tool whose kind can't be told leaves the phase before it standing.
+      if (phase) heldPhase = phase;
       // A job left running in the background is a wait; any other tool is work again.
       waitingOn = event.background ? "background" : null;
       if (phase === "helper") announceWorkMoment("helper_started");
@@ -139,7 +171,11 @@ export function noteAgentEvent(event: HarnessEvent, now = Date.now()) {
         const moment = momentOfFinishedTool(tools.get(event.callId) ?? null, event.status);
         tools.delete(event.callId);
         if (moment) announceWorkMoment(moment);
-      } else if (event.title || event.kind) tools.set(event.callId, phaseOfTool(event));
+      } else if (event.title || event.kind) {
+        const phase = phaseOfTool(event);
+        tools.set(event.callId, phase);
+        if (phase) heldPhase = phase;
+      }
       break;
     case "agent.step":
     case "reasoning.delta":
@@ -191,7 +227,20 @@ export function agentPhase(): WorkPhase | null {
   return waitingOn ?? [...tools.values()].pop() ?? null;
 }
 
+/**
+ * What the character plays its work by: what the agent waits on, else the newest tool's phase, else
+ * the last phase a tool showed this turn (`heldPhase`). Null before any tool, after the turn, and
+ * while the agent waits for the owner. Speech and sounds go by `agentPhase`, which claims no more
+ * than a tool in flight shows.
+ */
+export function agentPhaseHeld(): WorkPhase | null {
+  if (waitingOnOwner) return null;
+  return agentPhase() ?? (busy ? heldPhase : null);
+}
+
 export function resetAgentActivityForTests() {
+  heldPhase = null;
+  phaseListeners.clear();
   busy = false;
   busySince = 0;
   lastWorkAt = -Infinity;

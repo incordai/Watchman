@@ -226,6 +226,69 @@ export function allDone(state: EngineReady, models: EngineModel[] | null): boole
   return (state.ready || state.total <= 0) && !modelsWaiting(models);
 }
 
+/**
+ * The search model's download during the first install, read from `install`'s own lines
+ * (engine `cli/install.rs`: "downloading the search model (0.7 GB) from ...", then every
+ * half second a change of "The search model is downloading (37%); it works when that
+ * finishes.", then "... has downloaded and is being set up." and "model installed to ...").
+ * The engine serves nothing while this runs, so these lines are the only progress there is.
+ * `receivedBytes` is the share of the archive's size (memory-engine.json `model_packs`) that
+ * the engine's whole percent says; the result is null when no download is running (none
+ * begun, or finished).
+ */
+export interface InstallDownload {
+  percent: number;
+  receivedBytes: number;
+  totalBytes: number;
+  /** The archive is whole and is being unpacked and checked. */
+  settingUp: boolean;
+}
+
+const SEARCH_PACK = model_packs.find((pack) => pack.id === "search");
+const DOWNLOAD_PERCENT = /is downloading \((\d{1,3})%\)/;
+const DOWNLOAD_BEGUN = /^downloading the search model/i;
+const DOWNLOAD_SETTING_UP = /has downloaded and is being set up/i;
+const DOWNLOAD_ENDED = /^(model installed to|search model already present|search model not installed)/i;
+
+/** The install's download as its newest lines say it stands, or null when none is running. */
+export function installDownload(engine: EngineProgress | null): InstallDownload | null {
+  if (!engine || engine.stage !== "preparing") return null;
+  const total = SEARCH_PACK?.archive_bytes ?? 0;
+  for (let i = engine.output.length - 1; i >= 0; i--) {
+    const line = engine.output[i].trim();
+    if (DOWNLOAD_ENDED.test(line)) return null;
+    if (DOWNLOAD_SETTING_UP.test(line)) return { percent: 100, receivedBytes: total, totalBytes: total, settingUp: true };
+    const percent = DOWNLOAD_PERCENT.exec(line);
+    if (percent) {
+      const whole = Math.min(100, Number(percent[1]));
+      return { percent: whole, receivedBytes: Math.round((total * whole) / 100), totalBytes: total, settingUp: false };
+    }
+    if (DOWNLOAD_BEGUN.test(line)) return { percent: 0, receivedBytes: 0, totalBytes: total, settingUp: false };
+  }
+  return null;
+}
+
+/** How much of the download is done, 0 to 1, never whole before the engine has it all. */
+function downloadShare(download: InstallDownload | null): number {
+  if (!download) return 0;
+  if (download.settingUp) return NEARLY_WHOLE;
+  return Math.min(NEARLY_WHOLE, download.percent / 100);
+}
+
+/**
+ * The install's download is worth the `prepare` step AND the search model's own share: the
+ * engine is down while it runs, so its model list cannot count that model yet, and it is the
+ * one thing that takes long. (The ring only goes forward, `best` in `whenMemoryReady`.)
+ */
+const DOWNLOAD_SHARES = SEARCH_PACK && LISTED_MODELS.has(SEARCH_PACK.id) ? 2 : 1;
+
+/** What the screen says of the download: "Downloading the search model, 256 MB of 692 MB (37%)". */
+export function downloadText(download: InstallDownload): string {
+  if (download.settingUp) return "Setting up the search model";
+  const sizes = download.totalBytes > 0 ? `, ${formatBytes(download.receivedBytes)} of ${formatBytes(download.totalBytes)}` : "";
+  return `Downloading the search model${sizes} (${download.percent}%)`;
+}
+
 /** The steps: how many there are, and how much of them is done (a step in progress counts the part of it that is). */
 export function bootSteps(
   state: EngineReady,
@@ -241,9 +304,11 @@ export function bootSteps(
   const before = BOOT_STAGES.filter((id) => id !== "start");
   const stagesCount = before.filter((id) => stages[id]).length;
   const modelsDone = list ? list.reduce((sum, model) => sum + modelShare(model), 0) : 0;
+  // While `install` downloads, the engine is down: the bytes received so far are the progress.
+  const downloading = stages.prepare || list ? 0 : downloadShare(installDownload(engine)) * DOWNLOAD_SHARES;
   return {
     steps: before.length + start.steps + state.total + modelCount,
-    done: stagesCount + start.done + apisDone + modelsDone,
+    done: stagesCount + start.done + apisDone + modelsDone + downloading,
   };
 }
 
@@ -355,7 +420,8 @@ export function loadingText(
         ? "Another memory engine is running. Asking it to stop so Watchman's can run"
         : "Checking the memory engine";
     case "prepare": {
-      const latest = lastOutput(engine);
+      const download = installDownload(engine);
+      const latest = download ? downloadText(download) : lastOutput(engine);
       return `Setting up the memory engine on this computer. The first start also downloads its search model, so it takes longer${spent}${latest ? `: ${latest}` : ""}`;
     }
     case "start":
@@ -444,7 +510,15 @@ export function terminalLines(
   if (serving) lines.push({ mark: "ok", name: "memory engine", detail: "running" });
   else if (boot && boot.stage === "opening")
     lines.push({ mark: "run", name: "memory engine", detail: `opening ${boot.step}/${boot.of}${boot.label ? ` · ${boot.label.toLowerCase()}` : ""}` });
-  else if (done.engine) lines.push({ mark: "run", name: "memory engine", detail: "preparing" });
+  else if (done.engine) {
+    const download = installDownload(engine);
+    const detail = download
+      ? download.settingUp
+        ? "setting up the search model"
+        : `downloading ${formatBytes(download.receivedBytes)} / ${formatBytes(download.totalBytes)} · ${download.percent}%`
+      : "preparing";
+    lines.push({ mark: "run", name: "memory engine", detail });
+  }
   else lines.push({ mark: "run", name: "memory engine", detail: engine?.stage === "replacing" ? "stopping another engine" : "checking" });
 
   const list = counted(models);

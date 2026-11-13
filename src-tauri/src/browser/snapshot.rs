@@ -612,7 +612,20 @@ fn file_name(view: &str, what: Capture<'_>) -> String {
     }
 }
 
-const CUT_OFF: &str = "Part of that is outside the screen, so the picture shows only the part inside it; scroll or ask in a bigger view for the rest.";
+/// The least a page is on screen, in px, for a picture of it to be worth keeping.
+const MIN_PICTURE_SIDE: f64 = 16.0;
+
+/// What a picture of a page with no room on screen says instead of being a speck: the tab's box
+/// had no size (its tab was not shown, or something the app draws covered it).
+fn no_room(width: f64, height: f64) -> String {
+    format!(
+        "No picture was kept: the page is only {}x{} px on screen, because its tab is not shown or something the app draws covers it. Show the tab in Watchman, with no dialog or panel over it, and ask again.",
+        width.round(),
+        height.round()
+    )
+}
+
+const CUT_OFF: &str ="Part of that is outside the screen, so the picture shows only the part inside it; scroll or ask in a bigger view for the rest.";
 const TOO_BIG: &str = "That is bigger than a picture can be, so the picture is cut where a picture ends.";
 
 /// One element or region, drawn: with a DevTools clip, or (no clip on macOS) cut
@@ -622,6 +635,10 @@ const TOO_BIG: &str = "That is bigger than a picture can be, so the picture is c
 fn draw_part(page: &impl Page, target: &Target, deadline: Instant) -> Result<(Vec<u8>, Option<String>), String> {
     let question = json!({ "expression": region_script(target), "returnByValue": true });
     let region = read_region(&ask(page, "Runtime.evaluate", &question, deadline)?)?;
+    // A page with no room on screen is 1x1 CSS px, and anything cut from it a speck.
+    if region.viewport.width < MIN_PICTURE_SIDE || region.viewport.height < MIN_PICTURE_SIDE {
+        return Err(no_room(region.viewport.width, region.viewport.height));
+    }
     if page.crops_viewport() {
         let viewport = (region.viewport.width, region.viewport.height);
         let clip = padded(region.view, REGION_MARGIN, viewport).ok_or(OFF_SCREEN)?;
@@ -640,8 +657,31 @@ fn draw_part(page: &impl Page, target: &Target, deadline: Instant) -> Result<(Ve
     Ok((picture, note))
 }
 
-/// Takes one picture of the page as it is laid out now and writes it to `path`.
+/// The script that hides Watchman's own bar and picker pill in the page (`design.js` `chrome`), or
+/// shows them again: they sit in the corner of the page and would be in an agent's picture.
+fn chrome_script(shown: bool) -> String {
+    format!("(function(){{var d=window.__watchmanDesign;return d&&d.chrome?d.chrome({shown}):null}})()")
+}
+
+/// How long the page is given to repaint without its bar before the picture is taken.
+const CHROME_SETTLE: Duration = Duration::from_millis(60);
+
+/// Takes one picture of the page as it is laid out now, without Watchman's own bar, and writes it
+/// to `path`. The bar is shown again whatever happened.
 fn draw(page: &impl Page, what: Capture<'_>, path: PathBuf, view: &str, deadline: Instant) -> Result<Shot, String> {
+    let hidden = ask(page, "Runtime.evaluate", &json!({ "expression": chrome_script(false), "returnByValue": true }), deadline).is_ok();
+    if hidden {
+        std::thread::sleep(CHROME_SETTLE);
+    }
+    let shot = draw_page(page, what, path, view, deadline);
+    if hidden {
+        let _ = page.command("Runtime.evaluate", &json!({ "expression": chrome_script(true), "returnByValue": true }), RESTORE_ANSWER);
+    }
+    shot
+}
+
+/// [`draw`] without the bar's hiding.
+fn draw_page(page: &impl Page, what: Capture<'_>, path: PathBuf, view: &str, deadline: Instant) -> Result<Shot, String> {
     let (bytes, note) = match what {
         Capture::Part(target) => draw_part(page, target, deadline)?,
         Capture::Whole => {
@@ -655,6 +695,10 @@ fn draw(page: &impl Page, what: Capture<'_>, path: PathBuf, view: &str, deadline
         }
     };
     let (width, height) = png_size(&bytes).ok_or(NO_PICTURE)?;
+    // Never a speck handed back as a picture: 1x1 and 2x2 came back with no word of why (2026-11-12).
+    if !matches!(what, Capture::Part(_)) && (f64::from(width) < MIN_PICTURE_SIDE || f64::from(height) < MIN_PICTURE_SIDE) {
+        return Err(no_room(f64::from(width), f64::from(height)));
+    }
     std::fs::write(&path, &bytes).map_err(|error| format!("Could not save the picture: {error}"))?;
     Ok(Shot { view: view.to_string(), path: path.to_string_lossy().into_owned(), width, height, note })
 }
@@ -958,6 +1002,10 @@ mod tests {
         density: u32,
         /// The `clip` of each `Page.captureScreenshot` that had one.
         clips: Vec<Value>,
+        /// Watchman's own bar is hidden in the page now (`design.js` `chrome`).
+        bar_hidden: bool,
+        /// Whether the bar was hidden at each picture taken.
+        bar_hidden_at_pictures: Vec<bool>,
     }
 
     impl Page for FakePage {
@@ -990,6 +1038,8 @@ mod tests {
                     let (width, height) = state.size.unwrap_or((800, 600));
                     let line = format!("drawn on {} as {}", state.document, state.agent);
                     state.log.push(line);
+                    let hidden = state.bar_hidden;
+                    state.bar_hidden_at_pictures.push(hidden);
                     if let Some(clip) = params.get("clip").filter(|_| params["captureBeyondViewport"] == true) {
                         let side = |name: &str| clip[name].as_f64().unwrap() as u32;
                         state.clips.push(clip.clone());
@@ -1000,6 +1050,10 @@ mod tests {
                     let bytes = if state.crops { real_png(width * density, height * density) } else { png(width, height) };
                     let data = base64::engine::general_purpose::STANDARD.encode(bytes);
                     Ok(json!({ "data": data }).to_string())
+                }
+                "Runtime.evaluate" if params["expression"].as_str().is_some_and(|text| text.contains("d.chrome(")) => {
+                    state.bar_hidden = params["expression"].as_str().is_some_and(|text| text.contains("d.chrome(false)"));
+                    Ok(json!({ "result": { "value": "ok" } }).to_string())
                 }
                 "Runtime.evaluate" if params["expression"].as_str().is_some_and(|text| text.contains("d.region(")) => {
                     match state.region.clone() {
@@ -1566,6 +1620,75 @@ mod tests {
             assert!(!page.0.lock().unwrap().log.contains(&"Page.captureScreenshot".to_string()));
             let _ = std::fs::remove_dir_all(saved);
         }
+    }
+
+    /// Watchman's own bar and picker pill sat in the corner of every picture an agent asked for.
+    /// FAILS if the bar is in the picture, or is left hidden afterwards, on a good or a failed draw.
+    #[test]
+    fn watchmans_own_bar_is_left_out_of_a_picture_and_put_back() {
+        let page = FakePage::default();
+        let saved = folder("bar");
+        let find = || Some(page.clone());
+        snapshot_tab(&TabTurns::new(), "tab", find, &saved, request(&[], Moment::Now, Duration::from_secs(5))).unwrap();
+        {
+            let state = page.0.lock().unwrap();
+            assert_eq!(state.bar_hidden_at_pictures, [true], "the bar was in the picture");
+            assert!(!state.bar_hidden, "the bar was left hidden");
+        }
+        let _ = std::fs::remove_dir_all(&saved);
+
+        let failing = FakePage::default();
+        failing.0.lock().unwrap().fails.push("Page.captureScreenshot");
+        let find = || Some(failing.clone());
+        assert!(snapshot_tab(&TabTurns::new(), "tab", find, &saved, request(&[], Moment::Now, Duration::from_secs(5))).is_err());
+        assert!(!failing.0.lock().unwrap().bar_hidden, "the bar was left hidden after a failed picture");
+        let _ = std::fs::remove_dir_all(saved);
+    }
+
+    #[test]
+    fn the_scripts_hide_and_show_the_bar_through_the_design_script() {
+        assert!(chrome_script(false).contains("d.chrome(false)"));
+        assert!(chrome_script(true).contains("d.chrome(true)"));
+    }
+
+    /// A hidden tab's page was 1x1 or 2x2 px and the pictures came back that size with no word
+    /// of why (2026-11-12). FAILS if a speck is saved and handed back as a picture.
+    #[test]
+    fn a_picture_with_no_room_is_refused_in_words_not_handed_back_as_a_speck() {
+        for (width, height) in [(1, 1), (2, 2), (800, 8)] {
+            let page = FakePage::default();
+            page.0.lock().unwrap().size = Some((width, height));
+            let saved = folder("speck");
+            let find = || Some(page.clone());
+            let error = snapshot_tab(&TabTurns::new(), "tab", find, &saved, request(&[], Moment::Now, Duration::from_secs(5))).unwrap_err();
+            assert!(error.contains(&format!("only {width}x{height} px")), "{error}");
+            assert!(error.contains("tab is not shown"), "{error}");
+            assert!(!saved.join("current.png").exists(), "a speck was saved");
+            let _ = std::fs::remove_dir_all(saved);
+        }
+    }
+
+    /// FAILS if a picture of an element is cut from a page that has no room, or its refusal says nothing.
+    #[test]
+    fn an_element_in_a_page_with_no_room_is_refused_in_words() {
+        let page = FakePage::default();
+        page.0.lock().unwrap().region = Some(
+            json!({
+                "view": { "x": 0, "y": 0, "width": 1, "height": 1 },
+                "page": { "x": 0, "y": 0, "width": 1, "height": 1 },
+                "viewport": { "width": 1, "height": 1 },
+                "document": { "width": 1, "height": 1 },
+            })
+            .to_string(),
+        );
+        let target = by_selector("#card");
+        let saved = folder("no-room-part");
+        let find = || Some(page.clone());
+        let request = Request { views: &[], full: false, target: Some(&target), moment: Moment::Now, deadline: soon(Duration::from_secs(5)) };
+        let error = snapshot_tab(&TabTurns::new(), "tab", find, &saved, request).unwrap_err();
+        assert!(error.contains("only 1x1 px"), "{error}");
+        assert!(!page.0.lock().unwrap().log.contains(&"Page.captureScreenshot".to_string()));
+        let _ = std::fs::remove_dir_all(saved);
     }
 
     fn cropped_on_mac(region: String, density: u32) -> (Shot, FakePage) {

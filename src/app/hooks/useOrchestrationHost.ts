@@ -65,6 +65,7 @@ import type { BrowserRead, BrowserShot, BrowserTab } from "../../features/agent-
 import {
   chosenBrowserTab,
   openInBrowserTab,
+  rustSpot,
   rustTarget,
   setBrowserTabView,
 } from "../../features/browser/model/browserTabs";
@@ -759,6 +760,17 @@ export function useOrchestrationHost(input: OrchestrationHostInput) {
                     // For a type `text` is what is typed, and the field's own visible text is `find`.
                     target: rustTarget(target, action === "type" ? target.find : target.text),
                     text: action === "type" ? (target.text ?? null) : null,
+                  }),
+                reload: (tab) => invoke<string>("browser_agent_reload", { id: chosenBrowserTab(tab) }),
+                navigate: (tab, url) => invoke<void>("browser_agent_navigate", { id: tab, url }),
+                pointer: (tab, request) =>
+                  invoke<string>("browser_agent_pointer", {
+                    id: chosenBrowserTab(tab),
+                    action: request.action,
+                    at: request.at ? rustSpot(request.at) : null,
+                    from: request.from ? rustSpot(request.from) : null,
+                    to: request.to ? rustSpot(request.to) : null,
+                    steps: request.steps ?? null,
                   }),
                 snapshot: (tab, views, full, moment, target) =>
                   invoke<BrowserShot[]>("browser_agent_snapshot", {

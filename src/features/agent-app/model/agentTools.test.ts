@@ -90,7 +90,9 @@ const POSIX_PREFIX = "\x03";
 const POSIX_LINE = (line: string) => `\x05\x15${line}\r`;
 
 describe("agent tools", () => {
-  it("names the same eighteen actions as the CLI", () => {
+  // SPEC CHANGED 2026-11-12 (the owner's agent run on the Mac): browser.reload and browser.pointer
+  // are new, so twenty actions, not eighteen.
+  it("names the same twenty actions as the CLI", () => {
     expect([...AGENT_TOOL_ACTIONS].sort()).toEqual(
       [
         "browser.snapshot",
@@ -99,6 +101,8 @@ describe("agent tools", () => {
         "browser.read",
         "browser.click",
         "browser.type",
+        "browser.reload",
+        "browser.pointer",
         "browser.look",
         "browser.wait",
         "browser.tabs",

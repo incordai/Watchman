@@ -3,6 +3,7 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type { VRM } from "@pixiv/three-vrm";
 import { readBinaryFile } from "../../../../platform/tauri/fs";
 import { clipsByName } from "../../model/gestures";
+import { logLoadFailed } from "./clipLog";
 
 /*
  * The props the owner's pack clips sit at or hold (the owner, 2026-11-11: "most of them have a
@@ -92,6 +93,8 @@ function makePhone(): THREE.Object3D {
 }
 
 export type PropStage = {
+  /** The props that loaded and can be shown (a file that would not load, or no hand for the phone, leaves one out). */
+  available: readonly PropUse["prop"][];
   /** Shows the props clip `path` uses and hides the rest; null stands with none. */
   show: (path: string | null) => void;
   /** Frees everything it made. */
@@ -116,6 +119,7 @@ export async function createPropStage(scene: THREE.Scene, vrm: VRM, paths: reado
         loaded[kind] = await loadGlb(path);
       } catch (error) {
         console.warn("[voice] a prop did not load", path, error);
+        logLoadFailed("prop", path, error);
       }
     }),
   );
@@ -136,7 +140,14 @@ export async function createPropStage(scene: THREE.Scene, vrm: VRM, paths: reado
   const hand = vrm.humanoid.getRawBoneNode("rightHand");
   hand?.add(phone);
 
+  const available: PropUse["prop"][] = [];
+  if (desk) available.push("desk");
+  if (cushion) available.push("cushion");
+  if (lapLaptop) available.push("lapLaptop");
+  if (hand) available.push("phone");
+
   return {
+    available,
     show: (path) => {
       const uses = propsForClip(path);
       const use = (prop: PropUse["prop"]) => uses.find((u) => u.prop === prop);

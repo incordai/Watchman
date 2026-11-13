@@ -9,6 +9,7 @@ import {
 } from "@pixiv/three-vrm-animation";
 import { listDir, readBinaryFile } from "../../../../platform/tauri/fs";
 import { armMotion, scanAvatarFolder, withBundledClips } from "../../model/avatar";
+import { logLoadFailed } from "./clipLog";
 
 /** A file's bytes as one whole ArrayBuffer, copied only when the read gave a view into a larger one. */
 async function bytesOf(path: string): Promise<ArrayBuffer> {
@@ -83,7 +84,21 @@ export function createClipCache() {
   const loaded = new Map<string, Promise<LoadedClip | null>>();
   return {
     at(path: string, model: VRM): Promise<LoadedClip | null> {
-      if (!loaded.has(path)) loaded.set(path, loadClip(path, model).catch(() => null));
+      if (!loaded.has(path)) {
+        loaded.set(
+          path,
+          loadClip(path, model)
+            .then((clip) => {
+              if (!clip) logLoadFailed("clip", path, "it holds no animation");
+              return clip;
+            })
+            .catch((error: unknown) => {
+              // The character plays the clips that did load; the log says which one did not and why.
+              logLoadFailed("clip", path, error);
+              return null;
+            }),
+        );
+      }
       return loaded.get(path)!;
     },
     clear() {
