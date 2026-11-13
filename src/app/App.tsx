@@ -2865,6 +2865,11 @@ function Workspace({
   onCwdChangeRef.current = onCwdChange;
   const onProjectCreated = useCallback((sessionId: string, path: string) => {
     onCwdChangeRef.current(sessionId, path);
+    // The agent's next turn is a fresh thread in the new folder (a thread is
+    // tied to its folder: `claude.ts` startLive), so it is given the new
+    // project's memory and Watchman's tools again, as any fresh thread is.
+    memoryPrimed.current.forget(sessionId);
+    toolsPrimed.current.forget(sessionId);
   }, []);
 
   // THE ORCHESTRATION HOST (`hooks/useOrchestrationHost.ts`): the host the

@@ -74,7 +74,8 @@ export function newProjectInstructions(cli: string): string {
     "This session has no project folder, so it is where a new project starts. If the owner wants to build something new:",
     "1. Ask your product questions first, a few at a time: what it is for, who uses it, what it must do first, anything it must not do. Do not write code, files or run a build yet; there is no project folder to put them in.",
     "2. Propose a short project name (letters, numbers, - and _) and say what the project is in one line.",
-    `3. When the owner agrees to the name, run \`${cli} project.create {"name":"<name>","summary":"<one line>"}\`. Watchman then asks the owner to confirm (they can change the name and where projects are kept), makes the folder, starts git in it and adds it as a project. This chat continues in that folder from your next turn; the answer gives its path. Nothing is made unless the owner says yes, and a refusal means ask what they want changed.`,
+    "3. When the owner agrees to the name, first save what they told you (what it is for, who uses it, the first features, what it must not do, the name) to your Incord memory session record as decisions: the next turn is a fresh conversation in the new folder and reads memory, not this thread.",
+    `4. Then run \`${cli} project.create {"name":"<name>","summary":"<one line>"}\`. Watchman asks the owner to confirm (they can change the name and where projects are kept), makes the folder, starts git in it and adds it as a project. This chat continues in that folder from your next turn; the answer gives its path. Nothing is made unless the owner says yes, and a refusal means ask what they want changed.`,
     "If the owner is not starting a new project, help as usual, and write no files in the home folder.",
     "</new_project>",
   ].join("\n");
