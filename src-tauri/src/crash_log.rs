@@ -119,7 +119,7 @@ fn panic_line(crash: &CrashRecord) -> String {
 /// machinery (the hook itself, `std::panicking`), so the first one is where it happened.
 fn backtrace_line(backtrace: &str) -> String {
     const MACHINERY: [&str; 6] = [
-        "Backtrace::create",
+        "Backtrace>::create",
         "crash_log::install",
         "std::panicking",
         "core::panicking",
