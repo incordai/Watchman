@@ -208,6 +208,36 @@
     }
   },
   "watchman": {
+    "default_plugins": {
+      "$comment": "The plugins installed and ON in every Claude profile of every machine, at every engine setup and fresh install (the owner, 2026-11-13: the important plugins on by default on every machine; the index and the loadout keep the per-task cost low; plugins that need an outside account stay off the list). `marketplaces` says where each marketplace comes from, for `claude plugin marketplace add`, so a machine that has never seen it can fetch it; `plugins` are `name@marketplace`. A plugin the owner removes stays removed, and one that fails to install is reported once and never stops the rest. The engine reads this as `providers::setup_sources::DefaultPlugins` and names no plugin of its own.",
+      "marketplaces": { "claude-plugins-official": "anthropics/claude-plugins-official" },
+      "plugins": [
+        "frontend-design@claude-plugins-official",
+        "ui-theme-designer@claude-plugins-official",
+        "theme-examples@claude-plugins-official",
+        "modern-web-guidance@claude-plugins-official",
+        "superdesign@claude-plugins-official",
+        "hyperframes@claude-plugins-official",
+        "feature-dev@claude-plugins-official",
+        "code-review@claude-plugins-official",
+        "pr-review-toolkit@claude-plugins-official",
+        "code-simplifier@claude-plugins-official",
+        "commit-commands@claude-plugins-official",
+        "security-guidance@claude-plugins-official",
+        "claude-security@claude-plugins-official",
+        "semgrep@claude-plugins-official",
+        "context7@claude-plugins-official",
+        "rust-analyzer-lsp@claude-plugins-official",
+        "pyright-lsp@claude-plugins-official",
+        "gopls-lsp@claude-plugins-official",
+        "clangd-lsp@claude-plugins-official",
+        "jdtls-lsp@claude-plugins-official",
+        "claude-md-management@claude-plugins-official",
+        "claude-code-setup@claude-plugins-official",
+        "plugin-dev@claude-plugins-official",
+        "mcp-server-dev@claude-plugins-official"
+      ]
+    },
     "subagent_defaults": {
       "$comment": "What a provider's sub-agents run on when the owner has chosen nothing in Settings > Providers > Subagents (src/features/providers/model/subagentPrefs.ts). The owner's choice always wins. Chosen 2026-11-07 from each CLI's own model list: the newest strong model at high effort. agy has no entry: its sub-agents and search agents always run on the session's own model and mode (the owner, 2026-11-07: the same mode for all of them, no separate setting). NEWEST OF A FAMILY, NEVER AN OLD ONE (the owner, standing rule, 2026-11-10), as a plain string, since the engine reads `{ model: String, effort: String }` and refuses the whole settings file for an object: Claude's own family alias (`sonnet`, `haiku`, `opus`), which the Claude CLI resolves to its newest; `newest:<family>` (Codex `newest:sol`), resolved against that agent's live model list by the engine and by Watchman (src/integrations/harness/core/modelNewest.ts); any other string is a model pinned by the owner.",
       "claude": { "model": "sonnet", "effort": "high" },
