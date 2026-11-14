@@ -23,6 +23,7 @@ import {
   type HarnessAdapter,
 } from "./registry";
 import type { SendTurnInput, SteerTurnInput } from "./types";
+import { claudeAdapter } from "../providers/claude/claudeAdapter";
 import { registerBuiltinHarnesses } from "./register";
 
 function stub(
@@ -421,6 +422,9 @@ describe("harness registry", () => {
   // task is offered a single stop, Claude loses its own, or a stop reaches the wrong session or call.
   it("offers a single-subagent stop only to a CLI whose protocol has one", async () => {
     registerBuiltinHarnesses();
+    // Earlier tests in this file swap in stubs, and the built-in registration runs once: register the real one.
+    registerHarness(claudeAdapter);
+    expect(typeof claudeAdapter.stopTask).toBe("function");
     expect(harnessCanStopTask("claude")).toBe(true);
     for (const adapter of listHarnesses()) {
       if (adapter.id !== "claude") expect(harnessCanStopTask(adapter.id), adapter.id).toBe(false);
@@ -434,6 +438,5 @@ describe("harness registry", () => {
     expect(stopTask).toHaveBeenCalledWith("s1", "c1");
     registerHarness(stub("pi"));
     expect(harnessCanStopTask("pi")).toBe(false);
-    registerBuiltinHarnesses();
   });
 });

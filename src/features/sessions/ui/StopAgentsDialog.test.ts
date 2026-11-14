@@ -180,7 +180,8 @@ describe("the chooser's list", () => {
     expect(rows[1].textContent).toContain("Parser worker");
     expect(rows[1].textContent).toContain("Codex");
     expect(rows[1].textContent).toContain("Write the parser");
-    expect(rows[1].textContent).toMatch(/\b3\ds\b/);
+    // The row's text has no spaces between its lines, so the run time is read right after the CLI.
+    expect(rows[1].textContent).toMatch(/Codex · 3\ds/);
   });
 
   // Fails if an agent with no stop of its own gets a box, or is not told why.
