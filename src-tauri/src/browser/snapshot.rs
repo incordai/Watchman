@@ -509,7 +509,7 @@ impl Page for Webview {
     }
 
     fn on_web_page(&self) -> bool {
-        self.url().is_ok_and(|url| super::web_page(&url))
+        super::address::address_of(self).is_ok_and(|url| super::web_page(&url))
     }
 }
 
@@ -1057,7 +1057,7 @@ pub(crate) fn watch_in_turn(app: &AppHandle, id: &str, spec: &WatchSpec, dev: Op
     let script = match spec.sample.as_deref() {
         None => None,
         Some(sample) => {
-            let url = page.url().map_err(|error| error.to_string())?;
+            let url = super::address::address_of(&page)?;
             if !super::page_tools::local_page(&url, dev) {
                 return Err(super::page_tools::NEEDS_APPROVAL.to_string());
             }

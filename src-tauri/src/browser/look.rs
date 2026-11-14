@@ -135,7 +135,7 @@ pub fn drawable(asked: &[DeviceView], shown: DeviceView, can_lay_out: bool) -> (
 /// The page finished loading, or `until` came first.
 pub(crate) fn wait_loaded(app: &AppHandle, id: &str, until: Instant) -> bool {
     poll(until, LOAD_POLL, || {
-        let on_web_page = tabs::page(app, id).is_some_and(|page| page.url().is_ok_and(|url| super::web_page(&url)));
+        let on_web_page = tabs::page(app, id).is_some_and(|page| super::address::address_of(&page).is_ok_and(|url| super::web_page(&url)));
         on_web_page
             && ask(app, id, READY_SCRIPT).is_ok_and(|answer| serde_json::from_str::<String>(&answer).is_ok_and(|state| state == "complete"))
     })

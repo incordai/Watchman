@@ -675,7 +675,7 @@ fn view_in_turn(app: &AppHandle, id: &str, view: DeviceView) -> Result<(), Strin
         return Ok(());
     }
     // Where the page is now, or while it is still loading, where it was going.
-    let url = reopen_address(webview.and_then(|webview| webview.url().ok()), address);
+    let url = reopen_address(webview.and_then(|webview| super::address::address_of(&webview).ok()), address);
     let reopened = match app.get_window(&owner) {
         Some(window) => replace_page(id, before, |label| {
             build(app, &window, NewPage { label, id, view, area, visible, url })
