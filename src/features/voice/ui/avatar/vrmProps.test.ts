@@ -4,16 +4,21 @@ import { SCENE_CLIPS } from "../../model/gestures";
 import { WORK_LOOPS } from "../../model/workGestures";
 import * as THREE from "three";
 import { fullBodyView } from "../../model/avatar";
-import { FOV } from "./vrmView";
+import { FOV, frame } from "./vrmView";
 import {
   DESK_LAPTOP_Z,
   DESK_WIDTH,
   DESK_WIDTH_MARGIN,
+  LID_OPEN_BACK,
+  LID_SHUT,
   PROPS_FOR,
   REF_HIPS_HEIGHT,
+  SEATED_UPPER_CHEST,
   deskWidthFor,
   fitProps,
+  lidBackAt,
   measureCharacter,
+  placeDeskLaptop,
   propScale,
   propsForClip,
 } from "./vrmProps";
@@ -69,12 +74,25 @@ describe("the props are sized to the character", () => {
     const top = box(1.1, 0.03, 0.6, 0, 0.735, 0.55);
     set.add(top);
     set.add(box(0.46, 0.05, 0.44, 0, 0.445, -0.06));
+    // As desk_chair_laptop.glb has it: turned about y to face her, a base, and a hinged lid at the
+    // base's back edge (an unnamed node) carrying the logo, leaning 16° back.
     const laptop = new THREE.Group();
     laptop.name = "Laptop";
     laptop.position.set(0, 0.75, 0.43);
-    laptop.add(box(0.34, 0.02, 0.24, 0, 0, 0));
+    laptop.rotation.y = Math.PI;
+    const base = box(0.34, 0.018, 0.24, 0, 0.009, 0);
+    laptop.add(base);
+    const lid = new THREE.Group();
+    lid.position.set(0, 0.018, -0.12);
+    lid.rotation.x = -16 * (Math.PI / 180);
+    const lidPanel = box(0.34, 0.23, 0.01, 0, 0.115, 0);
+    lid.add(lidPanel);
+    const logo = box(0.12, 0.12, 0.001, 0, 0.115, -0.011);
+    logo.name = "LaptopLogo";
+    lid.add(logo);
+    laptop.add(lid);
     set.add(laptop);
-    return { desk, top, laptop };
+    return { desk, top, laptop, base, lidPanel };
   }
 
   function fitted(size: { hips: number; width: number }) {
@@ -182,12 +200,82 @@ describe("the props are sized to the character", () => {
       // The head top and the shoulders (about 0.77 of her height) are inside what the camera shows.
       const shoulders = height * 0.77;
       expect(view.top).toBeGreaterThan(shoulders);
-      // The desk top sits below them, and the laptop's lid (0.99 m up as drawn) reaches no higher than
-      // her standing shoulders, so neither can reach her face.
+      // The desk top sits below them (the lid is checked against her chest below).
       const scale = propScale(size);
       expect(0.75 * scale.size).toBeLessThan(shoulders);
-      expect(0.99 * scale.size).toBeLessThanOrEqual(shoulders + 0.05);
       expect(deskWidthFor(scale)).toBeLessThanOrEqual(view.top - view.bottom);
     }
+  });
+
+  // The desk laptop's lid, seen from the default camera (owner, 2026-11-13: she is never hidden). The
+  // camera is the stage's own (vrmView.ts `frame`, on the standing body's bounds); the chest is the
+  // upper chest bone of the desk_typing clip, scaled by the character's size. A bone at the desk top
+  // itself (the chest bone, 0.75 m) cannot be cleared by any laptop standing on that desk.
+  describe("the laptop lid against her chest", () => {
+    /** The lid's highest vertex and her seated upper chest, in the picture's height (-1 bottom, 1 top). */
+    function lidAndChest(size: { hips: number; width: number }, lidBack: number | null, z = DESK_LAPTOP_Z) {
+      const { desk, laptop, lidPanel, scale } = fitted(size);
+      placeDeskLaptop(laptop, z);
+      if (lidBack !== null) laptop.getObjectByName("LaptopLogo")!.parent!.rotation.x = -lidBack * (Math.PI / 180);
+      desk.updateMatrixWorld(true);
+      const height = size.hips / 0.557;
+      const camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 20);
+      frame(camera, { min: { x: -size.width / 2, y: 0, z: -0.2 }, max: { x: size.width / 2, y: height, z: 0.2 } });
+      camera.updateMatrixWorld(true);
+      const positions = lidPanel.geometry.getAttribute("position");
+      let top = new THREE.Vector3(0, -Infinity, 0);
+      for (let i = 0; i < positions.count; i++) {
+        const vertex = new THREE.Vector3().fromBufferAttribute(positions, i).applyMatrix4(lidPanel.matrixWorld);
+        if (vertex.y > top.y) top = vertex;
+      }
+      const chest = new THREE.Vector3(0, SEATED_UPPER_CHEST.y * scale.size, SEATED_UPPER_CHEST.z * scale.size);
+      return { lid: top.clone().project(camera).y, chest: chest.project(camera).y, top };
+    }
+
+    it("puts the lid's top edge under her upper chest as the default camera sees it, for the reference body, a tall one and a short one", () => {
+      for (const size of [reference, tall, short]) {
+        const { lid, chest } = lidAndChest(size, null);
+        expect(lid, JSON.stringify(size)).toBeLessThan(chest - 0.03);
+      }
+    });
+
+    it("would have covered her with the pack's own 16° lid (the check can fail)", () => {
+      for (const size of [reference, tall, short]) {
+        const { lid, chest } = lidAndChest(size, 16);
+        expect(lid, JSON.stringify(size)).toBeGreaterThan(chest);
+      }
+    });
+
+    it("leans the lid back by LID_OPEN_BACK while she types, and lays it shut once the laptop is pushed back while she dozes", () => {
+      expect(lidBackAt(DESK_LAPTOP_Z)).toBe(LID_OPEN_BACK);
+      expect(lidBackAt(0.68)).toBe(LID_SHUT);
+      const { laptop } = fitted(reference);
+      placeDeskLaptop(laptop, 0.68);
+      expect(laptop.position.z).toBe(0.68);
+      expect(laptop.getObjectByName("LaptopLogo")!.parent!.rotation.x).toBeCloseTo((90 * Math.PI) / 180, 9);
+      placeDeskLaptop(laptop, DESK_LAPTOP_Z);
+      expect(laptop.getObjectByName("LaptopLogo")!.parent!.rotation.x).toBeCloseTo((-LID_OPEN_BACK * Math.PI) / 180, 9);
+    });
+
+    it("keeps the lid on the desk, and her hands on the keys' front edge where they were", () => {
+      for (const size of [reference, tall, short]) {
+        for (const z of [DESK_LAPTOP_Z, 0.68]) {
+          const { desk, laptop, top, lidPanel, scale } = fitted(size);
+          placeDeskLaptop(laptop, z);
+          desk.updateMatrixWorld(true);
+          const deskBox = new THREE.Box3().setFromObject(top);
+          const lidBox = new THREE.Box3().setFromObject(lidPanel);
+          expect(lidBox.max.z, `${JSON.stringify(size)} at ${z}`).toBeLessThanOrEqual(deskBox.max.z + 1e-6);
+          expect(lidBox.min.y).toBeGreaterThanOrEqual(0.75 * scale.size - 1e-6);
+        }
+        // The desk_typing hands are at z 0.32, y 0.80 (scaled): over the base's front part, as before.
+        const { desk, laptop, base, scale } = fitted(size);
+        placeDeskLaptop(laptop, DESK_LAPTOP_Z);
+        desk.updateMatrixWorld(true);
+        const baseBox = new THREE.Box3().setFromObject(base);
+        expect(baseBox.min.z).toBeLessThanOrEqual(0.32 * scale.size + 1e-6);
+        expect(baseBox.max.z).toBeGreaterThan(0.32 * scale.size);
+      }
+    });
   });
 });
