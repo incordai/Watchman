@@ -83,7 +83,7 @@ describe("Codex requests reach the chat and notifications", () => {
         // The card in the app's one notice stack, as App.tsx mounts it.
         createElement(NoticeStack),
         createElement(ApprovalToasts, {
-          notices: approvalNotices([session], "other", [], false),
+          notices: approvalNotices([session]),
           onFocusSession: () => undefined,
           onApproval: (sessionId, id, decision) =>
             codexAdapter.respondApproval(sessionId, id, decision),

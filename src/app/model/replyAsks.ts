@@ -39,7 +39,15 @@ export function replyAskCard(session: Session, ask: ReplyQuestion, blockId: stri
     cwd: session.cwd,
     session_id: session.providerSessionId ?? "",
     dedup_key: `reply-ask:${session.id}:${blockId}`,
-    questions: [{ question: ask.question, options: ask.choices.map((label) => ({ label, description: "" })) }],
+    questions: [
+      {
+        question: ask.question,
+        options: ask.choices.map((label) => ({
+          label,
+          description: label === ask.suggested ? "What the agent said it would do with no answer" : "",
+        })),
+      },
+    ],
   };
 }
 
@@ -72,6 +80,8 @@ export interface ReplyAskDeps {
   sessions: () => readonly Session[];
   /** `mark` says who gave the answer, for the session event log. */
   submit: (id: string, prompt: string, requestId: string, mark: PromptMark) => boolean | Promise<boolean>;
+  /** One line in watchman.log per card raised or declined. */
+  log?: (event: string, detail: string) => void;
 }
 
 /**
@@ -95,13 +105,17 @@ export function createReplyAsks(deps: ReplyAskDeps) {
       for (const session of deps.sessions()) {
         const ask = pendingReplyQuestion(session);
         const last = session.blocks[session.blocks.length - 1];
-        if (!ask || !last || session.inboxAsk) continue;
+        // An orchestrated worker answers to its lead, not to the owner; a question asked with the
+        // tool already has its card (`ApprovalToasts.tsx`).
+        if (!ask || !last || session.inboxAsk || session.orchestrationLeadId || session.pendingQuestion) continue;
         const key = `${session.id}:${last.id}`;
         if (raised.has(key)) continue;
         raised.add(key);
         if (!seeded) continue;
         const token = await deps.raise(replyAskCard(session, ask, last.id)).catch(() => null);
         if (token) cards.set(token, { sessionId: session.id, blockId: last.id });
+        // So a question that raised no card can be told from one that was never found.
+        deps.log?.("reply_ask.raised", `session=${session.id} choices=${ask.choices.length} card=${token ? "yes" : "declined"}`);
       }
       seeded = true;
       if (!cards.size) return;

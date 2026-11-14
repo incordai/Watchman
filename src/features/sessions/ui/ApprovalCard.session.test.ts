@@ -39,7 +39,6 @@ vi.mock("./SessionReview", () => ({ SessionReview: () => null }));
 import { applyHarnessEvent } from "../../../integrations/harness/core/apply";
 import type { ApprovalDecision } from "../../../integrations/harness";
 import { approvalNotices } from "../../notifications/model/approvalToast";
-import { newTab } from "../../workspace/model/layout";
 import { newSession, type Session } from "../model/session";
 import { ApprovalToasts } from "./ApprovalToasts";
 import { SessionPane } from "./SessionPane";
@@ -107,8 +106,7 @@ function App() {
       }),
     );
   resolveElsewhere = (decision) => resolve(REQUEST, decision);
-  // The session is on the active tab, focused, with its composer focused.
-  const tab = newTab(session.id);
+  // The session is focused, with its composer focused.
   const noop = () => {};
   return createElement(
     "div",
@@ -145,7 +143,7 @@ function App() {
       onNewTerminal: noop,
     }),
     createElement(ApprovalToasts, {
-      notices: approvalNotices([session], tab.id, [tab], true),
+      notices: approvalNotices([session]),
       onFocusSession: noop,
       onApproval: (
         sessionId: string,

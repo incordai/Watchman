@@ -13,7 +13,9 @@ import {
   sessionDisplayTitle,
   type Session,
 } from "../model/session";
+import type { UserQuestionReply } from "../model/userQuestion";
 import { HarnessIcon } from "./HarnessIcon";
+import { QuestionForm } from "./QuestionForm";
 import { useInterruptConfirm } from "./useInterruptConfirm";
 
 type Notice = PendingApprovalNotice & { session: Session };
@@ -26,6 +28,16 @@ type Props = {
     requestId: number,
     decision: ApprovalDecision,
   ) => void;
+  /**
+   * Answers a question card as the transcript's own form does (`App.tsx`'s
+   * `onQuestionReply`); without it a question card is only a pointer.
+   */
+  onQuestionReply?: (
+    sessionId: string,
+    requestId: number,
+    reply: UserQuestionReply,
+  ) => void;
+  onQuestionInteraction?: (sessionId: string, requestId: number) => void;
 };
 
 /**
@@ -42,6 +54,8 @@ export function ApprovalToasts({
   notices,
   onFocusSession,
   onApproval,
+  onQuestionReply,
+  onQuestionInteraction,
 }: Props) {
   useProjectNotificationPreferences();
   const layer = useNoticeLayer();
@@ -53,7 +67,7 @@ export function ApprovalToasts({
         const key = `${notice.sessionId}:${notice.kind}:${notice.requestId}`;
         // A permission request is answered only here, so the owner's
         // notification switches never hide it; they still quiet a question,
-        // whose form stays in the transcript.
+        // whose form is also in the transcript.
         return notice.kind === "approval" ? (
           <ApprovalToastCard
             key={key}
@@ -67,6 +81,8 @@ export function ApprovalToasts({
             notice={notice}
             onFocusSession={onFocusSession}
             onApproval={onApproval}
+            onQuestionReply={onQuestionReply}
+            onQuestionInteraction={onQuestionInteraction}
           />
         );
       })}
@@ -79,6 +95,8 @@ function ProjectQuestionToast(props: {
   notice: Notice;
   onFocusSession: Props["onFocusSession"];
   onApproval: Props["onApproval"];
+  onQuestionReply: Props["onQuestionReply"];
+  onQuestionInteraction: Props["onQuestionInteraction"];
 }) {
   const path = props.notice.session.cwd;
   // The keyed gate stays mounted even while hidden. Resuming notifications
@@ -102,10 +120,14 @@ function ApprovalToastCard({
   notice,
   onFocusSession,
   onApproval,
+  onQuestionReply,
+  onQuestionInteraction,
 }: {
   notice: Notice;
   onFocusSession: (sessionId: string) => void;
   onApproval: Props["onApproval"];
+  onQuestionReply?: Props["onQuestionReply"];
+  onQuestionInteraction?: Props["onQuestionInteraction"];
 }) {
   const { session, label, requestId } = notice;
   const title = sessionDisplayTitle(session.title, session.harness);
@@ -151,7 +173,19 @@ function ApprovalToastCard({
           </span>
         ) : null}
       </button>
-      {notice.kind === "question" ? null : (
+      {notice.kind === "question" ? (
+        // The question's own form, answered here as in the transcript: both read the session's
+        // one parked question, so an answer from either closes the other.
+        session.pendingQuestion && onQuestionReply ? (
+          <div className="border-t border-stroke pt-1.5" data-question-card>
+            <QuestionForm
+              prompt={session.pendingQuestion}
+              onReply={(id, reply) => onQuestionReply(session.id, id, reply)}
+              onInteraction={(id) => onQuestionInteraction?.(session.id, id)}
+            />
+          </div>
+        ) : null
+      ) : (
         <div className="flex flex-wrap gap-1.5 border-t border-stroke px-3.5 py-2.5">
           <button
             type="button"

@@ -1368,11 +1368,9 @@ function Workspace({
   );
 
   // Every session's permission request is answered on its card, never in the
-  // transcript (`SessionPane.tsx` passes the transcript no approval handler).
-  const approvalToasts = useMemo(
-    () => approvalNotices(sessions, activeTabId, tabs, composerFocused),
-    [sessions, activeTabId, tabs, composerFocused],
-  );
+  // transcript (`SessionPane.tsx` passes the transcript no approval handler),
+  // and every question an agent asks with its tool has a card with its options.
+  const approvalToasts = useMemo(() => approvalNotices(sessions), [sessions]);
 
   useEffect(() => {
     syncDockBadge(sessions);
@@ -4209,8 +4207,10 @@ function Workspace({
             notices={approvalToasts}
             onFocusSession={onOpenApprovalSession}
             onApproval={onApproval}
+            onQuestionReply={onQuestionReply}
+            onQuestionInteraction={onQuestionInteraction}
           />
-          <IncordCardToasts />
+          <IncordCardToasts sessions={sessions} onOpenSession={onOpenApprovalSession} />
           <ErrorToasts />
           <GlobalTooltip />
           <WebUnsupportedNotice />
