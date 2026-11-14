@@ -425,12 +425,12 @@ describe("harness registry", () => {
     for (const adapter of listHarnesses()) {
       if (adapter.id !== "claude") expect(harnessCanStopTask(adapter.id), adapter.id).toBe(false);
     }
-    expect(await stopHarnessTask("codex", "s1", "c1")).toBe(false);
+    expect(await stopHarnessTask("codex", "s1", "c1")).toMatchObject({ stopped: false });
 
-    const stopTask = vi.fn(async () => true);
+    const stopTask = vi.fn(async () => ({ stopped: true as const }));
     registerHarness(stub("pi", { stopTask }));
     expect(harnessCanStopTask("pi")).toBe(true);
-    expect(await stopHarnessTask("pi", "s1", "c1")).toBe(true);
+    expect(await stopHarnessTask("pi", "s1", "c1")).toEqual({ stopped: true });
     expect(stopTask).toHaveBeenCalledWith("s1", "c1");
     registerHarness(stub("pi"));
     expect(harnessCanStopTask("pi")).toBe(false);

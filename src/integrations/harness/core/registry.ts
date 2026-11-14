@@ -21,6 +21,7 @@ import type {
   RewindLastTurnResult,
   SendTurnInput,
   SteerTurnInput,
+  StopTaskResult,
 } from "./types";
 
 export type TitleInput = {
@@ -91,10 +92,10 @@ export type HarnessAdapter = {
    * Stop ONE subagent (the Agent tool call `callId`), leaving the lead and the
    * other subagents running. Only an agent CLI whose protocol has a stop for a
    * single task has it (Claude Code's `stop_task`); the others run a subagent
-   * inside the lead's one process and can only stop it with the lead.
-   * True when the stop was sent.
+   * inside the lead's one process and can only stop it with the lead. Says
+   * whether the CLI accepted the stop, or why not (never "stopped" on a guess).
    */
-  stopTask?(sessionId: string, callId: string): Promise<boolean>;
+  stopTask?(sessionId: string, callId: string): Promise<StopTaskResult>;
   respondApproval(
     sessionId: string,
     requestId: number,
@@ -386,14 +387,15 @@ export function harnessCanStopTask(harness: HarnessId): boolean {
   return !!adapter?.live && typeof adapter.stopTask === "function";
 }
 
-/** Stops one subagent of `sessionId`'s turn; false when it cannot (not running, or this harness has no way). */
+/** Stops one subagent of `sessionId`'s turn, saying plainly when it could not (no way in this harness, not running, refused). */
 export async function stopHarnessTask(
   harness: HarnessId,
   sessionId: string,
   callId: string,
-): Promise<boolean> {
+): Promise<StopTaskResult> {
   const adapter = getHarness(harness);
-  if (!adapter?.live || !adapter.stopTask) return false;
+  if (!adapter?.live || !adapter.stopTask)
+    return { stopped: false, reason: "This agent cannot be stopped without its lead." };
   return adapter.stopTask(sessionId, callId);
 }
 

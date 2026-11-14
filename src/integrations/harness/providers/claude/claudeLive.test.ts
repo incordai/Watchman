@@ -2509,16 +2509,46 @@ describe("claude background tasks", () => {
         return request ? [request] : [];
       });
 
-    expect(await stopClaudeTask("s1", "call-2")).toBe(true);
+    // The CLI answers the control request with the id we sent.
+    const answer = (subtype: "success" | "error", extra: Record<string, unknown> = {}) => {
+      const request = parse().filter((m) => m.type === "control_request").at(-1)!;
+      emit({
+        type: "control_response",
+        response: { subtype, request_id: request.request_id, ...extra },
+      });
+    };
+    const stopsSent = () => requests().filter((request) => request.subtype === "stop_task").length;
+
+    // Stopped only once the CLI says success.
+    const accepted = stopClaudeTask("s1", "call-2");
+    await waitFor(() => stopsSent() === 1, "the stop request");
+    answer("success", { response: {} });
+    expect(await accepted).toEqual({ stopped: true });
     expect(requests()).toContainEqual({ subtype: "stop_task", task_id: "t2" });
     expect(requests().some((request) => request.task_id === "t1")).toBe(false);
     expect(requests().some((request) => request.subtype === "interrupt")).toBe(false);
 
+    // The CLI refusing it is said plainly, with its own words, and is not "stopped".
+    const refused = stopClaudeTask("s1", "call-1");
+    await waitFor(() => stopsSent() === 2, "the second stop request");
+    answer("error", { error: "task is not stoppable" });
+    expect(await refused).toEqual({
+      stopped: false,
+      reason: "Claude Code refused to stop it: task is not stoppable",
+    });
+
+    // No answer at all is not "stopped" either.
+    const silent = await stopClaudeTask("s1", "call-1", 30);
+    expect(silent).toEqual({ stopped: false, reason: "Claude Code did not answer the request to stop it." });
+
     // A call with no running subagent sends nothing and says so.
-    const sent = requests().length;
-    expect(await stopClaudeTask("s1", "call-unknown")).toBe(false);
-    expect(await stopClaudeTask("no-such-chat", "call-1")).toBe(false);
-    expect(requests().length).toBe(sent);
+    const before = requests().length;
+    expect(await stopClaudeTask("s1", "call-unknown")).toEqual({
+      stopped: false,
+      reason: "That agent is not running any more.",
+    });
+    expect(await stopClaudeTask("no-such-chat", "call-1")).toMatchObject({ stopped: false });
+    expect(requests().length).toBe(before);
 
     for (const taskId of ["t1", "t2"]) {
       emit({ type: "system", subtype: "task_notification", task_id: taskId, status: "completed", summary: "done" });

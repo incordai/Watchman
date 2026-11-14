@@ -246,3 +246,9 @@ export type RewindLastTurnResult = {
   /** True when the harness already ran the replacement turn. */
   submitted: boolean;
 };
+
+/**
+ * What stopping ONE subagent came to (`HarnessAdapter.stopTask`): the agent CLI
+ * accepted the stop, or why it did not, in words the owner is shown as they are.
+ */
+export type StopTaskResult = { stopped: true } | { stopped: false; reason: string };

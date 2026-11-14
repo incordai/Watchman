@@ -88,7 +88,7 @@ function deps(): StopDeps & {
 } {
   return {
     stopWorker: vi.fn(async () => undefined),
-    stopSubagent: vi.fn(async () => true),
+    stopSubagent: vi.fn(async () => ({ stopped: true as const })),
   };
 }
 
@@ -206,12 +206,21 @@ describe("stopping some of them", () => {
     expect(outcome.failed[0].reason).toMatch(/stops with its lead/);
   });
 
-  // Fails if a stop the CLI could not send is reported as done.
-  it("reports a subagent whose stop could not be sent, and keeps going with the others", async () => {
+  // Fails if a stop the CLI refused is reported as done, loses the CLI's own words, or stops the others being tried.
+  it("reports a subagent whose stop the CLI refused, in its words, and keeps going with the others", async () => {
     const calls = deps();
-    calls.stopSubagent.mockResolvedValueOnce(false);
+    calls.stopSubagent.mockResolvedValueOnce({
+      stopped: false,
+      reason: "Claude Code refused to stop it: task is not stoppable",
+    });
     const outcome = await stopPicked(withWorkers(), ["subagent:c1", "worker:w1"], calls);
-    expect(outcome.failed.map((entry) => entry.id)).toEqual(["subagent:c1"]);
+    expect(outcome.failed).toEqual([
+      {
+        id: "subagent:c1",
+        name: "Review",
+        reason: "Claude Code refused to stop it: task is not stoppable",
+      },
+    ]);
     expect(outcome.stopped).toEqual(["worker:w1"]);
   });
 

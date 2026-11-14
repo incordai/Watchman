@@ -1,4 +1,5 @@
 import type { OrchestrationRun } from "../../orchestration/model/orchestrationState";
+import type { StopTaskResult } from "../../../integrations/harness/core/types";
 import { liveAgentFromSession } from "./liveAgents";
 import type { HarnessId, Session } from "./session";
 import { isSubagentBlock, subagentName, toolCallState } from "./transcriptActivity";
@@ -131,7 +132,7 @@ export type StopDeps = {
   /** A worker's session: `orchestrator.stopForSession`, null when its run is not running any more. */
   stopWorker(sessionId: string): Promise<void> | null;
   /** One subagent of the chat's turn: `stopHarnessTask`. */
-  stopSubagent(harness: HarnessId, sessionId: string, callId: string): Promise<boolean>;
+  stopSubagent(harness: HarnessId, sessionId: string, callId: string): Promise<StopTaskResult>;
 };
 
 export type StopOutcome = {
@@ -176,11 +177,12 @@ export async function stopPicked(
             outcome.stopped.push(id);
             return;
           }
-          const sent = agent.callId
+          const result: StopTaskResult = agent.callId
             ? await deps.stopSubagent(agent.harness, agent.sessionId, agent.callId)
-            : false;
-          if (sent) outcome.stopped.push(id);
-          else fail("It is no longer running, or this agent could not be told to stop.");
+            : { stopped: false, reason: "It has no call to stop." };
+          // Stopped only when the CLI said so; otherwise its own words, never a guess.
+          if (result.stopped) outcome.stopped.push(id);
+          else fail(result.reason);
         } catch (error) {
           fail(error instanceof Error ? error.message : String(error));
         }
