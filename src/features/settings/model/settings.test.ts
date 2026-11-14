@@ -675,6 +675,7 @@ describe("settings navigation", () => {
       "appearance",
       "keybindings",
       "phones",
+      "permissions",
       "chat",
       "research",
       "voice",

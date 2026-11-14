@@ -24,6 +24,7 @@ import {
 const DESKTOP_ONLY_SECTIONS = [
   "keybindings",
   "phones",
+  "permissions",
   "providers",
   "plugins",
   "account",

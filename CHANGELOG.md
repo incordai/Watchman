@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Permissions: a skippable first-run sheet and Settings › Permissions list what the system makes you allow, each with its state and an Allow button, plus Enable all. On a Mac that is the microphone, Accessibility, Screen Recording and Automation (System Events); the first press shows the system's own prompt and later presses open the exact Settings page, the list refreshes about once a second, and Watchman offers a relaunch after Screen Recording is turned on. On Windows it shows the microphone's privacy switch.
+- A Mac dev build is signed with a local identity when one exists (`scripts/dev-signing-identity.sh` makes it), so permission grants survive rebuilds.
+
+### Changed
+
+- The microphone prompt on a Mac no longer appears unannounced at the first launch; the setup sheet asks for it with its own button.
+
 ## [1.0.5] - 2026-10-15
 
 ### Fixed

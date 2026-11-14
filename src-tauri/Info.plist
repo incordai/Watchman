@@ -4,6 +4,8 @@
 <dict>
 	<key>CFBundleIconName</key>
 	<string>AppIcon</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Watchman asks System Events to control other apps only when you ask an agent to do something on your Mac.</string>
 	<key>NSDesktopFolderUsageDescription</key>
 	<string>Watchman opens project folders you choose, including Desktop.</string>
 	<key>NSDocumentsFolderUsageDescription</key>

@@ -55,6 +55,7 @@ mod voice_characters;
 mod open_files;
 mod orch_runs;
 mod pasteboard;
+mod permissions;
 mod pi_usage;
 mod project_logo;
 mod provider_keys;
@@ -506,6 +507,9 @@ pub fn run() {
             notifications::request_notification_permission,
             notifications::show_notification,
             notifications::open_notification_settings,
+            permissions::permissions_status,
+            permissions::permission_request,
+            permissions::permission_open_settings,
             claude_plugins::claude_plugins_list,
             claude_plugins::claude_plugin_action,
             claude_plugins::claude_plugins_update,
