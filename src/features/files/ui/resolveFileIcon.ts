@@ -102,16 +102,24 @@ function baseName(name: string): string {
 }
 
 /**
- * The package only checks `fileExtension` when that prop is set — it does not
- * peel an extension off `fileName`. Try the project docs, then the full name,
- * then compound suffixes (`d.ts`, then `ts`) so `.rs` / `.toml` / `.json`
- * resolve by compound suffix.
+ * The icon for a file: Watchman's own glyph for the names above, else what the
+ * pack gives it (`packIcon`).
  */
 export function resolveFileIcon(icons: IconPack, fileName: string): string {
-  const key = baseName(fileName).toLowerCase();
-  const own = ownIcon(key);
-  if (own) return own;
+  return ownIcon(baseName(fileName).toLowerCase()) ?? packIcon(icons, fileName);
+}
 
+/**
+ * What the pack alone gives `fileName`, or "file". The package only checks
+ * `fileExtension` when that prop is set — it does not peel an extension off
+ * `fileName`. Try the full name, then compound suffixes (`d.ts`, then `ts`) so
+ * `.rs` / `.toml` / `.json` resolve by compound suffix; a leading dot is part
+ * of a dotfile's name, not an extension (`.env` has none), so the pack's `env`
+ * extension rule does not apply to it. Also the test's way to know a name was
+ * plain in the pack before Watchman gave it a glyph.
+ */
+export function packIcon(icons: IconPack, fileName: string): string {
+  const key = baseName(fileName).toLowerCase();
   const fromName = icons.getFileIcon({
     fileName: key,
     fallback: "",

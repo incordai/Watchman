@@ -1,6 +1,6 @@
 import * as pack from "react-material-icon-theme";
 import { describe, expect, it } from "vitest";
-import { PROJECT_DOC_ICONS, resolveFileIcon, resolveFolderIcon } from "./resolveFileIcon";
+import { PROJECT_DOC_ICONS, packIcon, resolveFileIcon, resolveFolderIcon } from "./resolveFileIcon";
 
 /*
  * Every project doc a new project writes has its own icon (the owner,
@@ -73,10 +73,8 @@ describe("a project doc's icon", () => {
   ];
   // Plain: the pack's language-level icon or none, not a dedicated one for the file.
   const PLAIN = new Set(["markdown", "toml", "yaml", "json", "javascript", "file", ""]);
-  const packAlone = (name: string): string =>
-    pack.getFileIcon({ fileName: name.toLowerCase(), fallback: "", iconPack: "" }) ||
-    pack.getFileIcon({ fileExtension: name.toLowerCase().split(".").pop() ?? "", fallback: "", iconPack: "" }) ||
-    "";
+  // What the pack alone gives a name, by the same rule the app uses (a dotfile's leading dot is not an extension).
+  const packAlone = (name: string): string => packIcon(pack, name);
 
   // Fails if one of them already had an icon of its own in the pack (it must stay), or lost its new glyph.
   it.each(OTHERS)("%s, plain in the pack, gets %s", (name, glyph) => {
@@ -93,7 +91,10 @@ describe("a project doc's icon", () => {
       "Cargo.lock", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "debug.log", ".gitignore",
       ".env.example", ".env.local", "Dockerfile", "Makefile", "tauri.conf.json", "x.sh", "notes.txt",
     ])
-      expect(resolveFileIcon(pack, name), name).toBe(packAlone(name) || "file");
+      expect(resolveFileIcon(pack, name), name).toBe(packAlone(name));
+    // And the dotfiles' own names reach the pack as names, not as extensions.
+    expect(packAlone(".env")).toBe("file");
+    expect(packAlone(".env.example")).toBe("tune");
     // The files the engine writes that the pack already shows with their own icon.
     expect(resolveFileIcon(pack, ".incord/temp/.gitignore")).toBe("git");
     expect(resolveFileIcon(pack, ".gitkeep")).toBe("git");
