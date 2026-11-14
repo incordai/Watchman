@@ -466,6 +466,35 @@ export async function cancelClaudeTurn(sessionId: string): Promise<void> {
   ]);
 }
 
+/**
+ * Stops ONE subagent (the Agent tool call `callId`) and leaves the lead and its
+ * other subagents running: the CLI's own `stop_task` control request, the same
+ * one a Stop sends for each background task, but for the task that call
+ * started. False when there is no such running task (it ended, or is not one
+ * this session knows) or the request could not be written; the caller says so.
+ * The row settles from the CLI's task update, as it does for any task that
+ * ends (`handleAgentLifecycle`). Called by `registry.ts` stopHarnessTask, from
+ * the composer's "which agents to stop" choice (`sessions/ui/StopAgentsDialog.tsx`).
+ */
+export async function stopClaudeTask(sessionId: string, callId: string): Promise<boolean> {
+  const live = liveByThread.get(sessionId);
+  if (!live) return false;
+  const task = [...live.agentTasks.values()].find((entry) => entry.toolUseId === callId);
+  if (!task) return false;
+  try {
+    await writeJson(
+      sessionId,
+      buildControlRequest(nextControlId(live), {
+        subtype: "stop_task",
+        task_id: task.taskId,
+      }),
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function stopClaudeSession(sessionId: string): Promise<void> {
   // An explicit stop supersedes any startup still in flight for this thread,
   // including one that has not spawned its child yet and so has nothing here

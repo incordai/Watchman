@@ -17,6 +17,7 @@ import {
 import { displayPath } from "../../../shared/lib/paths";
 import {
   composeToolTitle,
+  isAgentTool,
   isFileTool,
   isWeakToolTitle,
   mergeToolPreview,
@@ -1017,6 +1018,8 @@ function upsertTool(
         ...(detail ? { detail } : {}),
         ...(preview ? { preview } : {}),
         ...(patch.background ? { background: true } : {}),
+        // When a subagent started, so the Stop choice can say how long it has run.
+        ...(isAgentTool(patch.kind, patch.title || label) ? { startedAt: Date.now() } : {}),
       },
     });
   }

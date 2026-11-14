@@ -73,6 +73,7 @@ const {
   sendClaudeTurn,
   setClaudeBinaryResolver,
   stopClaudeSession,
+  stopClaudeTask,
   __claudeTestReset,
 } = await import("./claude");
 import type { HarnessEvent } from "../../core/types";
@@ -2483,6 +2484,47 @@ describe("claude background tasks", () => {
     expect(events.some((event) => event.type === "message.completed")).toBe(
       true,
     );
+  });
+
+  // The Stop choice (`workingAgents.ts`): one subagent stopped alone. Fails if the
+  // stop names the wrong task, also stops the sibling, or interrupts the lead's turn.
+  it("stops one subagent by its own call and leaves its sibling and the turn running", async () => {
+    const { turn } = await startTurn("s1");
+    for (const [taskId, callId] of [
+      ["t1", "call-1"],
+      ["t2", "call-2"],
+    ]) {
+      emit({
+        type: "system",
+        subtype: "task_started",
+        task_id: taskId,
+        tool_use_id: callId,
+        description: `Review ${taskId}`,
+        task_type: "local_agent",
+      });
+    }
+    const requests = () =>
+      parse().flatMap((m) => {
+        const request = m.request as Record<string, unknown> | undefined;
+        return request ? [request] : [];
+      });
+
+    expect(await stopClaudeTask("s1", "call-2")).toBe(true);
+    expect(requests()).toContainEqual({ subtype: "stop_task", task_id: "t2" });
+    expect(requests().some((request) => request.task_id === "t1")).toBe(false);
+    expect(requests().some((request) => request.subtype === "interrupt")).toBe(false);
+
+    // A call with no running subagent sends nothing and says so.
+    const sent = requests().length;
+    expect(await stopClaudeTask("s1", "call-unknown")).toBe(false);
+    expect(await stopClaudeTask("no-such-chat", "call-1")).toBe(false);
+    expect(requests().length).toBe(sent);
+
+    for (const taskId of ["t1", "t2"]) {
+      emit({ type: "system", subtype: "task_notification", task_id: taskId, status: "completed", summary: "done" });
+    }
+    emit({ type: "result", subtype: "success", session_id: "sess_1" });
+    await turn;
   });
 });
 
