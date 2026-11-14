@@ -29,6 +29,7 @@ import {
   type UserQuestionReply,
 } from "../../../integrations/harness";
 import { reportError } from "../../notifications/model/errorNotices";
+import { RoadmapProgress } from "../../projects/ui/RoadmapProgress";
 import { stopPicked, workingAgents } from "../model/workingAgents";
 import {
   looksLikeProject,
@@ -541,6 +542,7 @@ export const SessionPane = memo(function SessionPane({
       }
     />
     <CacheNotice session={session} onCompact={() => onCompactContext(session.id)} />
+    {!session.inboxAsk && !session.orchestrationLeadId ? <RoadmapProgress cwd={workCwd} busy={session.busy} /> : null}
     <Composer
       key={session.id}
       disabled={workspaceSwitchingSessionId === session.id}

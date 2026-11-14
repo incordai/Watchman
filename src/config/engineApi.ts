@@ -87,6 +87,13 @@ export const ENGINE_API = {
     /** → { project, facts: [{ kind, line, … }] } — how to build, run, test and deploy the project. */
     projectFacts: (cwd: string) => `/v1/memory/project/facts?cwd=${enc(cwd)}`,
     /**
+     * POST { cwd, ask: "turn_end" | "status" | "stop" | "resume", session?, last_words? } → for turn_end
+     * { action: "continue" | "allow" | "ask", reason, milestone }; for the others the roadmap's view
+     * { registered, setup_done, milestones: [{ id, title, status, body }], next, finished, stopped }
+     * (engine `roadmap-flow`; Watchman's side: `features/projects/model/roadmapFlow.ts`).
+     */
+    projectRoadmap: "/v1/memory/project/roadmap",
+    /**
      * → { session: { agent_session, project, title, entries: [{ category, line, … }] } | null }:
      * one agent session's record (engine `api/session_api.rs` get_session), by
      * the agent's own session id. Categories: Pending, State, Decision,
