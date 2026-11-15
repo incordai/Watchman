@@ -37,6 +37,7 @@ import { suppressTextSelection } from "../../shared/lib/drag";
 import type { SessionListDropTarget } from "../../features/sessions/model/sessionFolders";
 import type { SessionSummary } from "../../features/sessions/data/sessionStore";
 import { HarnessIcon } from "../../features/sessions/ui/HarnessIcon";
+import { AgentMemoryFigure } from "../../features/sessions/ui/AgentMemoryFigure";
 import { TerminalSpinner } from "../../features/sessions/ui/TerminalSpinner";
 import { LAYER } from "../../shared/lib/layers";
 import { Popover } from "../../shared/ui/Popover";
@@ -485,6 +486,7 @@ function CardFooter({ props, title }: { props: SessionCardProps; title: string }
       ) : (
         <span className="min-w-0 flex-1" />
       )}
+      <AgentMemoryFigure sessionId={session.id} />
       <span className="relative flex shrink-0 items-center gap-px">
         {onArchive ? (
           <button

@@ -93,6 +93,7 @@ mod test_dir;
 mod tray;
 mod web_reader;
 mod web_search_api;
+mod agent_memory;
 mod research_api;
 mod social_calls;
 mod window;
@@ -663,6 +664,7 @@ pub fn run() {
             attachment_read::attachment_read,
             web_search_api::web_search_api,
             research_api::research_api_get,
+            agent_memory::agent_memory,
             connectors::connectors_list,
             connectors::connector_create,
             connectors::connector_remove,

@@ -443,6 +443,18 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     keywords: "heartbeat interval minutes nudge idle continue background job monitor test ci stuck blocked card",
   },
   {
+    id: "agent-memory",
+    section: "agents",
+    label: "Agents running now",
+    keywords: "memory ram usage process tree mb gb agent helpers tool servers",
+  },
+  {
+    id: "machine-memory",
+    section: "agents",
+    label: "This machine's free memory",
+    keywords: "memory ram free available swap computer",
+  },
+  {
     id: "subagent-limit",
     section: "agents",
     label: "Sub-agents at once",
@@ -749,7 +761,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   },
   {
     id: "cache-expiry",
-    section: "general",
+    section: "agents",
     label: "Before the cache expires",
     keywords: "cache prompt cache expire cold warm handoff clear compact auto 55 minutes cost",
   },

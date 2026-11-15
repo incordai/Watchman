@@ -13,9 +13,13 @@ import { sessionPacketSection } from "./sessionPacket";
  *    so before the message goes, and offers to compact first
  *    (`ui/CacheNotice.tsx` in `SessionPane.tsx`);
  *  - an idle session's cache about to expire, once per idle spell, gets the
- *    owner's setting (`expiryAction`, run by `App.tsx`): its handoff saved to
- *    memory and its context cleared (`memoryHandoff.ts`), or a compaction, so
- *    the next message starts small.
+ *    owner's setting (`expiryAction`, run by `App.tsx`, set in Settings ›
+ *    Agents): its handoff saved to memory and its context cleared
+ *    (`memoryHandoff.ts`), or a compaction, so the next message starts small;
+ *  - a session idle longer than the lifetime its cache really has
+ *    (`cacheLifetime`: the provider's report, else its documented default) is
+ *    told so above the composer, once per idle gap, whatever its size
+ *    (`coldNotice`, the owner, 2026-11-15): a notice, never a block.
  *
  * Not here yet: keeping a cache warm with pings, which needs its own window.
  */
@@ -42,6 +46,84 @@ export type CacheState = {
  * every agent (the owner, 2026-10-24: "fix it for all agents, not only Claude").
  */
 export const CACHE_TTL_MS = 60 * 60_000;
+
+/**
+ * THE LIFETIME A SESSION'S CACHE REALLY HAS (the owner, 2026-11-15), which the cache's circle counts
+ * down and the cold notice (`coldNotice`) is said by:
+ *  1. what the provider reported for the last turn that wrote a cache (Claude says so in its usage:
+ *     `claudeProtocol.ts` cacheTtlFromUsage, kept on the turn as `cacheTtlMs`);
+ *  2. where that cannot be known (no other agent reports one, and a turn served wholly from cache
+ *     says nothing), the provider's documented default, `DOCUMENTED_CACHE_TTL`;
+ *  3. for a provider that documents none, the guard's own hour, `CACHE_TTL_MS`.
+ * The hand-off, the compaction ahead of expiry and the fresh-session restart keep `CACHE_TTL_MS`,
+ * cache-tax's hour for every agent (the owner, 2026-10-24): this only tells the owner the truth.
+ */
+export type CacheLifetime = { ms: number; from: "reported" | "documented" | "guard" };
+
+/**
+ * Each provider's documented prompt-cache lifetime, used only when the session does not report one.
+ * Absent: the provider documents none (Gemini's implicit caching, behind agy, states no lifetime;
+ * Cursor, OpenCode, Grok and the rest say nothing a session could rely on).
+ */
+export const DOCUMENTED_CACHE_TTL: Partial<Record<Session["harness"], number>> = {
+  // Anthropic, prompt caching (docs.claude.com/en/docs/build-with-claude/prompt-caching): the cache
+  // lives 5 minutes by default, refreshed each time it is read; a 1-hour cache is opt-in, and Claude
+  // Code reports which it wrote, so this is only for a turn that reported none.
+  claude: 5 * 60_000,
+  // OpenAI, prompt caching (platform.openai.com/docs/guides/prompt-caching): cached prefixes
+  // generally stay active for 5 to 10 minutes of inactivity; 5 is the part that can be counted on.
+  codex: 5 * 60_000,
+};
+
+export function cacheLifetime(session: Pick<Session, "blocks"> & { harness?: Session["harness"] }): CacheLifetime {
+  for (let i = session.blocks.length - 1; i >= 0; i -= 1) {
+    const block = session.blocks[i]!;
+    const ttl = block.role === "user" ? block.turnMetrics?.cacheTtlMs : undefined;
+    if (ttl != null && ttl > 0) return { ms: ttl, from: "reported" };
+  }
+  const documented = session.harness ? DOCUMENTED_CACHE_TTL[session.harness] : undefined;
+  return documented ? { ms: documented, from: "documented" } : { ms: CACHE_TTL_MS, from: "guard" };
+}
+
+/** The cache-cold notice for one idle gap (`coldNotice`): how long idle, the lifetime, and where it came from. */
+export type ColdNotice = { gap: string; idleMinutes: number; lifetimeMinutes: number; from: CacheLifetime["from"] };
+
+/**
+ * The notice to show above the composer before the next message (`ui/CacheNotice.tsx`): the
+ * session has been idle longer than its cache really lives (`cacheLifetime`), so the next message
+ * re-reads the whole conversation, slower and at full price. A notice, never a block: nothing
+ * waits on it. Once per idle gap: the gap is the last request's time, and a gap in `dismissed` is
+ * not said again. Null while a turn runs or a compaction is on, before any request, after a clear or
+ * compaction (`cacheTimes`), and while the guard's own warning applies (`coldSend`, which also offers
+ * to compact and restarts fresh).
+ */
+export function coldNotice(session: Session, now: number, dismissed: ReadonlySet<string> = new Set()): ColdNotice | null {
+  if (session.busy || session.compacting) return null;
+  const times = cacheTimes(session);
+  if (!times) return null;
+  const lifetime = cacheLifetime(session);
+  if (now < times.lastUsedAt + lifetime.ms || coldSend(session, now)) return null;
+  const gap = `${session.id}:${times.lastUsedAt}`;
+  if (dismissed.has(gap)) return null;
+  return {
+    gap,
+    idleMinutes: Math.floor((now - times.lastUsedAt) / 60_000),
+    lifetimeMinutes: Math.round(lifetime.ms / 60_000),
+    from: lifetime.from,
+  };
+}
+
+/** The notice in words, saying how sure the lifetime is. */
+export function coldNoticeText(notice: ColdNotice): string {
+  const idle = notice.idleMinutes >= 120 ? `${Math.floor(notice.idleMinutes / 60)} hours` : `${notice.idleMinutes} minutes`;
+  const cache =
+    notice.from === "reported"
+      ? `this session's ${notice.lifetimeMinutes}-minute prompt cache`
+      : notice.from === "documented"
+        ? `the ${notice.lifetimeMinutes}-minute prompt cache this provider documents`
+        : `the ${notice.lifetimeMinutes}-minute prompt cache Watchman assumes (this provider does not say how long its cache lives, so an hour is assumed)`;
+  return `Idle ${idle}, longer than ${cache}, so the cache has gone cold: your next message re-reads the whole conversation, which is slower and costs more.`;
+}
 
 /**
  * When the cache was last renewed, as cache-tax keeps `lastRequestAt`: stamped
@@ -93,7 +175,8 @@ export function cacheState(session: Session, now: number): CacheState | null {
 export function cacheLabel(session: Session, now: number): string | null {
   const times = cacheTimes(session);
   if (!times) return null;
-  const expiresAt = times.lastUsedAt + times.ttlMs;
+  // The lifetime the session really has, not the guard's hour (`cacheLifetime`).
+  const expiresAt = times.lastUsedAt + cacheLifetime(session).ms;
   if (now >= expiresAt) return "Cache cold";
   const minutes = Math.max(1, Math.ceil((expiresAt - now) / 60_000));
   return `Cache warm · ${minutes} min left`;
@@ -192,7 +275,7 @@ export function expiryPlan(
 ): string | null {
   const times = cacheTimes(session);
   if (!times || now >= times.lastUsedAt + times.ttlMs) return null;
-  if (setting === "off") return "Auto-clear is off (Settings → General)";
+  if (setting === "off") return "Auto-clear is off (Settings → Agents)";
   if (session.busy) return "Each request renews it while the agent works";
   if ((session.context?.used ?? 0) < LARGE_CONTEXT_TOKENS) {
     return `Left as is: under ${Math.round(LARGE_CONTEXT_TOKENS / 1000)}k tokens of context`;

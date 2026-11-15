@@ -3,7 +3,11 @@ import type { Session } from "./session";
 import {
   cacheDot,
   cacheLabel,
+  cacheLifetime,
+  coldNotice,
+  coldNoticeText,
   coldSend,
+  DOCUMENTED_CACHE_TTL,
   compactDue,
   COMPACT_BEFORE_MS,
   expiryAction,
@@ -253,7 +257,8 @@ describe("the minute timer clears an idle session once, and never one that keeps
     expect(expiryPlan(idleAt({ context: { used: 1000 } } as Partial<Session>), 120 * MIN, "handoff", true, clock)).toBe(
       "Left as is: under 50k tokens of context",
     );
-    expect(expiryPlan(idleAt(), 120 * MIN, "off", true, clock)).toBe("Auto-clear is off (Settings → General)");
+    // SPEC CHANGED 2026-11-15 (the owner's cache-cold task): the setting moved to Settings › Agents.
+    expect(expiryPlan(idleAt(), 120 * MIN, "off", true, clock)).toBe("Auto-clear is off (Settings → Agents)");
     expect(expiryPlan(idleAt(), 200 * MIN, "handoff", true, clock)).toBeNull();
     expect(cacheDot(idleAt(), 120 * MIN, "Opus", { setting: "handoff", live: true })?.plan).toMatch(/^Hands off and clears at .+ if still idle$/);
   });
@@ -270,6 +275,91 @@ describe("coming back to an expired cache", () => {
   it("is said for every agent's cold cache, and never while it works", () => {
     expect(coldSend(session(undefined, 180_000), 10 * HOUR)).toEqual({ idleMinutes: 599, tokens: 180_000 });
     expect(coldSend(session(HOUR, 180_000, { busy: true }), 10 * HOUR)).toBeNull();
+  });
+});
+
+/*
+ * THE CACHE-COLD NOTICE (the owner, 2026-11-15): a session idle longer than the lifetime its cache
+ * really has is told so before the next message goes, once per idle gap, as a notice and never a
+ * block. The lifetime is what the provider reported, else its documented default, else the guard's hour.
+ */
+describe("the lifetime a session's cache really has", () => {
+  const FIVE = 5 * 60_000;
+  const turns = (ttls: (number | undefined)[], extra: Partial<Session> = {}) =>
+    ({
+      id: "s",
+      busy: false,
+      context: { used: 1000 },
+      blocks: ttls.map((ttl, i) => ({
+        id: `u${i}`,
+        role: "user",
+        text: "go",
+        startedAt: i * 1000,
+        durationMs: 500,
+        ...(ttl ? { turnMetrics: { cacheTtlMs: ttl } } : {}),
+      })),
+      ...extra,
+    }) as unknown as Session;
+
+  // Fails if the provider's own report is not the first source, or an older report beats a newer one.
+  it("is what the provider last reported, then its documented default, then the guard's hour", () => {
+    expect(cacheLifetime(turns([HOUR, FIVE, undefined], { harness: "claude" }))).toEqual({ ms: FIVE, from: "reported" });
+    expect(cacheLifetime(turns([FIVE, HOUR], { harness: "codex" }))).toEqual({ ms: HOUR, from: "reported" });
+    expect(cacheLifetime(turns([undefined], { harness: "claude" }))).toEqual({ ms: DOCUMENTED_CACHE_TTL.claude, from: "documented" });
+    expect(cacheLifetime(turns([undefined], { harness: "codex" }))).toEqual({ ms: DOCUMENTED_CACHE_TTL.codex, from: "documented" });
+    expect(cacheLifetime(turns([undefined], { harness: "grok" }))).toEqual({ ms: HOUR, from: "guard" });
+    expect(cacheLifetime(turns([undefined]))).toEqual({ ms: HOUR, from: "guard" });
+    expect(DOCUMENTED_CACHE_TTL.claude).toBe(FIVE);
+    expect(DOCUMENTED_CACHE_TTL.codex).toBe(FIVE);
+  });
+
+  // Fails if the circle says warm past the lifetime the session really has.
+  it("is what the cache's circle counts down", () => {
+    const codex = session(undefined, 10_000, { harness: "codex" } as Partial<Session>);
+    expect(cacheLabel(codex, 1000 + 2 * 60_000)).toBe("Cache warm · 3 min left");
+    expect(cacheLabel(codex, 1000 + FIVE)).toBe("Cache cold");
+    // The hand-off and compaction keep the guard's hour (cache-tax): nothing is cleared at five minutes.
+    expect(expiryAction(session(undefined, 180_000, { harness: "codex" } as Partial<Session>), 1000 + FIVE + 60_000, new Set(), "handoff")).toBeNull();
+  });
+});
+
+describe("the cache-cold notice", () => {
+  const FIVE = 5 * 60_000;
+  const reported5 = (used: number, extra: Partial<Session> = {}) => session(FIVE, used, { harness: "claude", ...extra } as Partial<Session>);
+
+  it("is said once the session has been idle longer than its cache lives, on any context", () => {
+    expect(coldNotice(reported5(10_000), 1000 + FIVE - 1)).toBeNull();
+    expect(coldNotice(reported5(10_000), 1000 + FIVE + 60_000)).toEqual({ gap: "s:1000", idleMinutes: 6, lifetimeMinutes: 5, from: "reported" });
+    // A large context past five minutes: this notice, until the guard's own warning (with its restart) takes over at the hour.
+    expect(coldNotice(reported5(180_000), 1000 + 30 * 60_000)).toMatchObject({ idleMinutes: 30 });
+    expect(coldSend(reported5(180_000), 2 * HOUR)).not.toBeNull();
+    expect(coldNotice(reported5(180_000), 2 * HOUR)).toBeNull();
+  });
+
+  // Fails if the notice blocks or repeats: it is null while a turn runs, before any request, and for a gap already dismissed.
+  it("is once per idle gap and never while the agent works", () => {
+    const now = 1000 + HOUR / 2;
+    expect(coldNotice(reported5(10_000, { busy: true }), now)).toBeNull();
+    expect(coldNotice(reported5(10_000, { compacting: true } as Partial<Session>), now)).toBeNull();
+    expect(coldNotice(reported5(10_000, { blocks: [] } as Partial<Session>), now)).toBeNull();
+    expect(coldNotice(reported5(10_000), now, new Set(["s:1000"]))).toBeNull();
+    // The next idle gap starts at the next request, and is said again.
+    expect(coldNotice(reported5(10_000, { cacheUsedAt: 2 * HOUR }), 2 * HOUR + 10 * 60_000, new Set(["s:1000"]))).toMatchObject({
+      gap: `s:${2 * HOUR}`,
+    });
+  });
+
+  it("says why, and how sure it is of the lifetime", () => {
+    const reported = coldNoticeText({ gap: "g", idleMinutes: 12, lifetimeMinutes: 5, from: "reported" });
+    expect(reported).toBe(
+      "Idle 12 minutes, longer than this session's 5-minute prompt cache, so the cache has gone cold: your next message re-reads the whole conversation, which is slower and costs more.",
+    );
+    expect(coldNoticeText({ gap: "g", idleMinutes: 130, lifetimeMinutes: 5, from: "documented" })).toMatch(
+      /^Idle 2 hours, longer than the 5-minute prompt cache this provider documents,/,
+    );
+    expect(coldNoticeText({ gap: "g", idleMinutes: 61, lifetimeMinutes: 60, from: "guard" })).toMatch(
+      /this provider does not say how long its cache lives, so an hour is assumed/,
+    );
   });
 });
 

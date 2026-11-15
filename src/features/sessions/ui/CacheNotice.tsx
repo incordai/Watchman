@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Session } from "../model/session";
-import { coldSend } from "../model/cacheGuard";
+import { coldNotice, coldNoticeText, coldSend } from "../model/cacheGuard";
 
 /*
  * Said above the composer before a message goes to a session whose cache has
@@ -21,11 +21,47 @@ export function useMinuteClock(): number {
   return now;
 }
 
+/**
+ * The idle gaps whose cache-cold notice the owner closed, for this app's run: each is said once
+ * (`cacheGuard.ts` coldNotice), however often the pane is drawn or reopened.
+ */
+const closedGaps = new Set<string>();
+
+/**
+ * The cache-cold notice (`cacheGuard.ts` coldNotice, the owner, 2026-11-15): idle longer than the
+ * cache lives, so the next message re-reads the whole conversation. A notice: the message still goes.
+ */
+function ColdNoticeBar({ session, now }: { session: Session; now: number }) {
+  const [, redraw] = useState(0);
+  const notice = coldNotice(session, now, closedGaps);
+  if (!notice) return null;
+  return (
+    <div
+      role="status"
+      data-cache-cold-notice={notice.gap}
+      className="mb-2 flex items-start gap-2 rounded-lg border border-sky-500/40 bg-sky-500/10 px-3 py-2 text-sm"
+    >
+      <span className="min-w-0 flex-1 text-foreground">{coldNoticeText(notice)}</span>
+      <button
+        type="button"
+        aria-label="Close the cache notice"
+        className="rounded-md px-2 text-content/60 hover:bg-muted hover:text-content"
+        onClick={() => {
+          closedGaps.add(notice.gap);
+          redraw((n) => n + 1);
+        }}
+      >
+        ×
+      </button>
+    </div>
+  );
+}
+
 /** The warm or cold state itself is the composer's circle (`cacheGuard.ts` cacheDot); this is only the warning. */
 export function CacheNotice({ session, onCompact }: { session: Session; onCompact: () => void }) {
   const now = useMinuteClock();
   const cold = coldSend(session, now);
-  if (!cold) return null;
+  if (!cold) return <ColdNoticeBar session={session} now={now} />;
   const hours = cold.idleMinutes >= 120 ? `${Math.floor(cold.idleMinutes / 60)} hours` : `${cold.idleMinutes} minutes`;
   return (
     <div

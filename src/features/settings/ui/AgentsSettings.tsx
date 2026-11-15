@@ -14,14 +14,29 @@ import {
   saveRoadmapContinuation,
   subscribeAgentSettings,
 } from "../model/agentSettings";
-import { loadAutoWorktree, saveAutoWorktree, subscribeAutoWorktree } from "../model/settings";
+import {
+  ALL_AGENTS,
+  formatMemory,
+  memoryAdvice,
+  memoryTotals,
+  useAgentMemory,
+  useAgentMemoryWatch,
+} from "../../sessions/model/agentMemory";
+import {
+  loadAutoWorktree,
+  loadCacheExpiryAction,
+  saveAutoWorktree,
+  saveCacheExpiryAction,
+  subscribeAutoWorktree,
+  type CacheExpiryAction,
+} from "../model/settings";
 import {
   fetchSubagentLimit,
   saveSubagentLimit,
   SUBAGENT_LIMIT_WHY,
   type SubagentLimit,
 } from "../model/subagentLimit";
-import { Group, Row, Select, Toggle } from "./settingsControls";
+import { Group, Row, Segmented, Select, Toggle } from "./settingsControls";
 
 /*
  * SETTINGS › AGENTS (the owner, 2026-11-15): every agent-related setting on one page, each with its one
@@ -32,10 +47,14 @@ import { Group, Row, Select, Toggle } from "./settingsControls";
  */
 
 export function AgentsPage() {
+  // Every running agent's memory, every few seconds while this page is open (`agentMemory.ts`).
+  useAgentMemoryWatch("settings-agents", ALL_AGENTS);
   return (
     <>
       <HeartbeatSetting />
+      <AgentMemorySetting />
       <SubagentLimitSetting />
+      <CacheSetting />
       <AgentFlowSettings />
       <OrchestratorSetting />
       <NewAgentSetting />
@@ -69,9 +88,43 @@ function HeartbeatSetting() {
   );
 }
 
+/**
+ * What the agents running in this window use now, and what the machine has free (the owner,
+ * 2026-11-15: RAM is the real limit on an 8 GB Mac). Read only while this page is open.
+ */
+function AgentMemorySetting() {
+  const reading = useAgentMemory();
+  const { total, agents } = memoryTotals(reading);
+  const free =
+    reading?.freeBytes != null
+      ? `${formatMemory(reading.freeBytes)}${reading.totalBytes ? ` of ${formatMemory(reading.totalBytes)}` : ""}`
+      : reading
+        ? "it could not be read on this machine"
+        : "reading…";
+  const machine = `What it can give a new agent without slowing down: ${free}.`;
+  return (
+    <Group
+      title="Memory"
+      description="What the agents running in this window use, read every few seconds while this page is open: each agent with its helpers and tool servers."
+    >
+      <Row
+        id="agent-memory"
+        label="Agents running now"
+        description={
+          agents
+            ? `${agents} ${agents === 1 ? "agent uses" : "agents use"} ${formatMemory(total)} in all. Each session in the list shows its own while it is on screen.`
+            : "No agent is running in this window."
+        }
+      />
+      <Row id="machine-memory" label="This machine's free memory" description={machine} />
+    </Group>
+  );
+}
+
 type LimitState = { kind: "loading" } | { kind: "ready"; limit: SubagentLimit } | { kind: "failed"; why: string };
 
 function SubagentLimitSetting() {
+  const reading = useAgentMemory();
   const [state, setState] = useState<LimitState>({ kind: "loading" });
   useEffect(() => {
     let current = true;
@@ -102,7 +155,14 @@ function SubagentLimitSetting() {
       : [];
   return (
     <Group title="Sub-agents" description="How many helpers one agent may run at the same time.">
-      <Row id="subagent-limit" label="Sub-agents at once" description={`${SUBAGENT_LIMIT_WHY} The engine refuses the next one past this limit.`}>
+      <Row
+        id="subagent-limit"
+        label="Sub-agents at once"
+        description={`${SUBAGENT_LIMIT_WHY} The engine refuses the next one past this limit. ${memoryAdvice(
+          reading,
+          state.kind === "ready" ? state.limit : undefined,
+        )}`}
+      >
         {state.kind === "ready" ? (
           <Select
             label="Sub-agents at once"
@@ -116,6 +176,41 @@ function SubagentLimitSetting() {
         ) : (
           <span className="text-[12px] text-content/45">{state.kind === "loading" ? "Reading…" : state.why}</span>
         )}
+      </Row>
+    </Group>
+  );
+}
+
+/**
+ * The cache guard's setting (`sessions/model/cacheGuard.ts` expiryAction, moved here from General
+ * with the guard's cold notice, 2026-11-15): what happens to an idle session just before its prompt
+ * cache runs out.
+ */
+function CacheSetting() {
+  const [action, setAction] = useState<CacheExpiryAction>(loadCacheExpiryAction);
+  return (
+    <Group
+      title="Prompt cache"
+      description="An agent's provider keeps its conversation cached for a while after each message; a session idle past that sends all of it again, slower and at full price, and says so above the composer before you send."
+    >
+      <Row
+        id="cache-expiry"
+        label="Before the cache expires"
+        description="5 minutes before an idle agent session's prompt cache runs out: save a handoff to memory and clear the context, so your next message starts fresh from it; or compact the context; or do nothing."
+      >
+        <Segmented
+          label="Before the cache expires"
+          value={action}
+          options={[
+            { value: "handoff", label: "Handoff + clear" },
+            { value: "compact", label: "Compact" },
+            { value: "off", label: "Off" },
+          ]}
+          onChange={(next) => {
+            saveCacheExpiryAction(next);
+            setAction(next);
+          }}
+        />
       </Row>
     </Group>
   );
