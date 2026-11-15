@@ -161,6 +161,14 @@ describe("localModelRows", () => {
     expect(row(rows, "speech").choice?.options.map((o) => o.value)).toEqual(["fast", "small", "both"]);
   });
 
+  // The owner, 2026-11-15. Fails if the speech choice does not say that the project's own words help
+  // only the Small model, or another row says it.
+  it("says beside the speech choice that the project's words help only Small", () => {
+    const rows = rowsFor([full("search"), full("speech"), full("voice")]);
+    expect(row(rows, "speech").note).toContain("help only the Small model");
+    expect(row(rows, "voice").note).toBeNull();
+  });
+
   it("shows every state on its own row", () => {
     const rows = rowsFor([
       full("search", { download: download("downloading", { received_bytes: 50, total_bytes: 100 }) }),
