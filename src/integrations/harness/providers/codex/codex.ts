@@ -35,6 +35,7 @@ import { JsonRpcClient, type JsonRpcId } from "../../core/jsonRpc";
 import { deleteGeneratedImages, saveGeneratedImage } from "../../../../platform/tauri/fs";
 import { codexQuestions, codexQuestionResponse } from "./codexQuestions";
 import { codexMcpConfirmation } from "./codexElicitation";
+import { backgroundCommandRows, noteCommandItem, type OpenCommands } from "./codexBackgroundJobs";
 import { snapshotRemainder } from "../../core/streamText";
 import { noteDecidedBy, takeDecidedBy } from "../../core/decidedBy";
 import type {
@@ -106,6 +107,8 @@ type Live = {
   pendingSubagent: Map<string, Array<{ method: string; params: unknown }>>;
   /** Agent rows still running, by call id, with the name to settle them under. */
   openAgentRows: Map<string, string>;
+  /** Commands still running with a process of their own: background jobs once the turn ends (`codexBackgroundJobs.ts`). */
+  openCommands: OpenCommands;
   /** Latest rate-limit windows by limit id, merged from sparse updates. */
   rateLimits: Map<string, Record<string, unknown>>;
   /** The active turn failed on a spent usage limit. */
@@ -645,6 +648,7 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
        subagentThreads: new Map(),
       pendingSubagent: new Map(),
       openAgentRows: new Map(),
+      openCommands: new Map(),
       rateLimits: new Map(),
       usageLimited: false,
       turnUsage: { turn: {} },
@@ -819,6 +823,8 @@ function handleNotification(
   // first row to name a child thread owns it; a later item for the same thread
   // would otherwise stand up a second agent that never does anything.
   const duplicate = bindSubagentThreads(live, method, rec);
+  // A command still running with its own process, for the heartbeat once the turn ends.
+  noteCommandItem(live.openCommands, method, params, mapped.events);
   const snapshot = method === "item/completed";
   const itemId = snapshot
     ? stringField(asRecord(rec?.item), "id")
@@ -892,6 +898,8 @@ function handleNotification(
         });
       }
       live.usageLimited = false;
+      // What the agent left running is a background job now: its later completion settles it.
+      for (const row of backgroundCommandRows(live.openCommands)) live.onEvent(row);
       finishActiveTurn(live);
     }
   };

@@ -14,6 +14,7 @@ import {
   saveRoadmapContinuation,
   subscribeAgentSettings,
 } from "../model/agentSettings";
+import { backgroundJobCoverage } from "../../sessions/model/heartbeat";
 import { loadAutoWorktree, saveAutoWorktree, subscribeAutoWorktree } from "../model/settings";
 import {
   fetchSubagentLimit,
@@ -56,7 +57,7 @@ function HeartbeatSetting() {
       <Row
         id="agent-heartbeat"
         label="Heartbeat"
-        description="This often, an idle agent with a finished background job, an open roadmap or a card you just answered is told, once, exactly what to continue; one that has not moved over two checks raises a card saying what blocks it."
+        description={`This often, an idle agent with a finished background job, an open roadmap or a card you just answered is told, once, exactly what to continue; one that has not moved over two checks raises a card saying what blocks it. ${backgroundJobCoverage()}`}
       >
         <Select
           label="Heartbeat"
