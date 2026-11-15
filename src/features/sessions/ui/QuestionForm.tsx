@@ -19,6 +19,7 @@ import {
   type UserQuestionReply,
 } from "../model/userQuestion";
 import { hasVisual, safeBackground } from "../model/questionVisuals";
+import { usePaletteSwatches } from "./usePaletteSwatches";
 import { usePreviewUrl } from "./usePreviewUrl";
 
 /** An option's button props, with the mark of the option the keys move to. */
@@ -373,6 +374,10 @@ function OptionCard({
 }) {
   const src = usePreviewUrl(option.preview);
   const background = safeBackground(option.css);
+  // A palette option shows the engine's set: the colours DESIGN.md will hold (`designPalette.ts`).
+  const fromEngine = usePaletteSwatches(option.palette);
+  const swatches = fromEngine?.swatches ?? option.swatches;
+  const darkSwatches = fromEngine?.darkSwatches ?? option.darkSwatches;
   return (
     <div className="relative">
       <button
@@ -387,9 +392,9 @@ function OptionCard({
             <span className="block size-full" style={{ background }} data-option-css />
           ) : src ? (
             <img src={src} alt="" className="size-full object-cover" />
-          ) : option.swatches?.length || option.darkSwatches?.length ? (
+          ) : swatches?.length || darkSwatches?.length ? (
             <span className="flex size-full flex-col" data-option-swatches>
-              {[option.swatches, option.darkSwatches].map((row, index) =>
+              {[swatches, darkSwatches].map((row, index) =>
                 row?.length ? (
                   <span key={index} className="flex flex-1" title={index === 0 ? "Light" : "Dark"}>
                     {row.map((colour, chip) => (

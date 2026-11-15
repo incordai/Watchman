@@ -7,6 +7,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../../../platform/tauri/fs", () => ({
   readBinaryFile: vi.fn(async () => new Uint8Array([137, 80, 78, 71])),
 }));
+// A palette option's set comes from the memory engine (`designPalette.ts`).
+const engine = vi.hoisted(() => ({
+  fetch: vi.fn<(seed: string) => Promise<{ swatches: string[]; darkSwatches: string[] } | null>>(async () => null),
+}));
+vi.mock("../model/designPalette", () => ({ fetchPaletteSwatches: engine.fetch }));
 
 import { QuestionForm } from "./QuestionForm";
 import type {
@@ -263,6 +268,18 @@ describe("options drawn as cards", () => {
     expect(cards[0]!.getAttribute("aria-pressed")).toBe("false");
     press("Send");
     expect(onReply).toHaveBeenCalledWith(6, { kind: "answered", answers: { palette: ["p2"] } });
+  });
+
+  // The owner, 2026-11-15: the swatches the owner sees are the colours DESIGN.md will hold. Fails if a
+  // palette option does not show the engine's set for its seed.
+  it("shows the engine's set for a palette option, light over dark", async () => {
+    engine.fetch.mockResolvedValue({ swatches: ["#fafbff", "#2563eb", "#0d9488"], darkSwatches: ["#0a0f1a", "#93c5fd"] });
+    renderAsk(ask(9, [q("palette", [{ id: "calm", label: "Calm", palette: "calm" }, palette(2)])]));
+    await act(async () => undefined);
+    expect(engine.fetch).toHaveBeenCalledWith("calm");
+    const rows = container.querySelectorAll<HTMLButtonElement>("[data-option-card]")[0]!.querySelectorAll("[data-option-swatches] > span");
+    expect([...rows[0]!.children].map((chip) => chip.getAttribute("title"))).toEqual(["#fafbff", "#2563eb", "#0d9488"]);
+    expect([...rows[1]!.children].map((chip) => chip.getAttribute("title"))).toEqual(["#0a0f1a", "#93c5fd"]);
   });
 
   it("draws a CSS background as the card's picture, and never an unsafe one", () => {
