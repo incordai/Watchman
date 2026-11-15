@@ -21,6 +21,9 @@ import {
 import { hasVisual, safeBackground } from "../model/questionVisuals";
 import { usePreviewUrl } from "./usePreviewUrl";
 
+/** An option's button props, with the mark of the option the keys move to. */
+type OptionButtonProps = ComponentProps<"button"> & { "data-highlighted"?: "true" };
+
 type Props = {
   prompt: UserQuestionPrompt;
   onReply: (requestId: number, reply: UserQuestionReply) => void;
@@ -222,7 +225,7 @@ function QuestionFields({
   const drawn = options.filter(hasVisual);
 
   /** The props every option's button carries, drawn or named. */
-  const buttonProps = (option: UserQuestionOption, optionIndex: number): ComponentProps<"button"> => ({
+  const buttonProps = (option: UserQuestionOption, optionIndex: number): OptionButtonProps => ({
     ref: (button: HTMLButtonElement | null) => {
       optionButtons.current[optionIndex] = button;
     },
@@ -365,7 +368,7 @@ function OptionCard({
   option: UserQuestionOption;
   active: boolean;
   multiSelect: boolean;
-  buttonProps: ComponentProps<"button">;
+  buttonProps: OptionButtonProps;
   onEnlarge: (src: string) => void;
 }) {
   const src = usePreviewUrl(option.preview);
