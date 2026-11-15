@@ -63,7 +63,9 @@ pub(crate) fn decide(dev: bool, running: &Path, installed: Option<&Path>) -> Sta
 
 /// Whether macOS runs this copy from App Translocation's random place.
 fn is_translocated(running: &Path) -> bool {
-    running.components().any(|part| part.as_os_str() == "AppTranslocation")
+    running
+        .components()
+        .any(|part| part.as_os_str() == "AppTranslocation")
 }
 
 /// A debug build is a dev build; so is a launch with `WATCHMAN_DEV` set to anything but `0`.
@@ -84,8 +86,10 @@ pub(crate) fn bundle_of(exe: &Path) -> Option<PathBuf> {
     let contents = macos.parent()?;
     let app = contents.parent()?;
     let named = |path: &Path, name: &str| path.file_name().is_some_and(|n| n == name);
-    (named(macos, "MacOS") && named(contents, "Contents") && app.extension().is_some_and(|e| e == "app"))
-        .then(|| app.to_path_buf())
+    (named(macos, "MacOS")
+        && named(contents, "Contents")
+        && app.extension().is_some_and(|e| e == "app"))
+    .then(|| app.to_path_buf())
 }
 
 /// Where this copy is, as the installed app's place is spelt: its bundle if it
@@ -161,17 +165,26 @@ pub fn hand_off_if_copy() {
     let Ok(exe) = std::env::current_exe() else {
         return;
     };
-    let dev = is_dev(cfg!(debug_assertions), std::env::var(DEV_ENV).ok().as_deref());
+    let dev = is_dev(
+        cfg!(debug_assertions),
+        std::env::var(DEV_ENV).ok().as_deref(),
+    );
     let installed = first_present(&installed_candidates());
     let start = decide(dev, &app_location(&exe), installed.as_deref());
     if let Start::HandOff { installed } = &start {
         let args: Vec<OsString> = std::env::args_os().skip(1).collect();
         match open_installed(installed, &args) {
             Ok(()) => {
-                eprintln!("watchman: the installed app is {}; opened it, this copy quits", installed.display());
+                eprintln!(
+                    "watchman: the installed app is {}; opened it, this copy quits",
+                    installed.display()
+                );
                 std::process::exit(0);
             }
-            Err(e) => eprintln!("watchman: could not open the installed app at {}: {e}; this copy runs", installed.display()),
+            Err(e) => eprintln!(
+                "watchman: could not open the installed app at {}: {e}; this copy runs",
+                installed.display()
+            ),
         }
     }
     let _ = START.set(start);
@@ -198,9 +211,15 @@ pub(crate) fn clean_up_registrations() {
         }
         Start::HandOff { installed } => crate::app_log::line(
             "single_app.copy",
-            &format!("could not hand off to {}; this copy runs", installed.display()),
+            &format!(
+                "could not hand off to {}; this copy runs",
+                installed.display()
+            ),
         ),
-        Start::Stay => crate::app_log::line("single_app.stay", "a dev build or no installed app: registrations untouched"),
+        Start::Stay => crate::app_log::line(
+            "single_app.stay",
+            "a dev build or no installed app: registrations untouched",
+        ),
     }
 }
 
@@ -231,7 +250,11 @@ pub(crate) struct Cleanup {
 #[cfg(any(target_os = "macos", test))]
 impl Cleanup {
     fn describe(&self) -> String {
-        let removed: Vec<String> = self.unregistered.iter().map(|path| path.display().to_string()).collect();
+        let removed: Vec<String> = self
+            .unregistered
+            .iter()
+            .map(|path| path.display().to_string())
+            .collect();
         format!(
             "kept={} unregistered=[{}] failed=[{}] gc={}",
             self.kept,
@@ -249,7 +272,10 @@ impl Cleanup {
 /// Takes every registration of the app's id but the installed app's out of
 /// `registry`, then collects garbage once if there was any other.
 #[cfg(any(target_os = "macos", test))]
-pub(crate) fn clean_registrations(registry: &impl Registry, installed: &Path) -> Result<Cleanup, String> {
+pub(crate) fn clean_registrations(
+    registry: &impl Registry,
+    installed: &Path,
+) -> Result<Cleanup, String> {
     let mut cleanup = Cleanup::default();
     for app in registry.registered(BUNDLE_ID)? {
         if same_place(&app, installed) {
@@ -291,9 +317,17 @@ pub(crate) fn registrations_in_dump(dump: &str, bundle_id: &str) -> Vec<PathBuf>
 
 /// Adds a record's app to `found` when it is an app of `bundle_id` not already there.
 #[cfg(any(target_os = "macos", test))]
-fn keep_record(found: &mut Vec<PathBuf>, path: Option<&str>, identifier: Option<&str>, bundle_id: &str) {
+fn keep_record(
+    found: &mut Vec<PathBuf>,
+    path: Option<&str>,
+    identifier: Option<&str>,
+    bundle_id: &str,
+) {
     if let (Some(app), Some(id)) = (path, identifier) {
-        if id == bundle_id && app.ends_with(".app") && !found.iter().any(|known| known == Path::new(app)) {
+        if id == bundle_id
+            && app.ends_with(".app")
+            && !found.iter().any(|known| known == Path::new(app))
+        {
             found.push(PathBuf::from(app));
         }
     }
@@ -340,7 +374,10 @@ fn lsregister(args: &[&std::ffi::OsStr]) -> Result<Vec<u8>, String> {
 impl Registry for LaunchServices {
     fn registered(&self, bundle_id: &str) -> Result<Vec<PathBuf>, String> {
         let dump = lsregister(&["-dump".as_ref()])?;
-        Ok(registrations_in_dump(&String::from_utf8_lossy(&dump), bundle_id))
+        Ok(registrations_in_dump(
+            &String::from_utf8_lossy(&dump),
+            bundle_id,
+        ))
     }
 
     fn unregister(&self, app: &Path) -> Result<(), String> {
@@ -364,7 +401,10 @@ mod tests {
         let installed = dir.join("Watchman.app");
         std::fs::create_dir_all(&installed).unwrap();
         assert_eq!(decide(true, &installed, Some(&installed)), Start::Stay);
-        assert_eq!(decide(true, &dir.join("build/Watchman.app"), Some(&installed)), Start::Stay);
+        assert_eq!(
+            decide(true, &dir.join("build/Watchman.app"), Some(&installed)),
+            Start::Stay
+        );
     }
 
     #[test]
@@ -374,16 +414,34 @@ mod tests {
         let build = dir.join("target/release/bundle/macos/Watchman.app");
         std::fs::create_dir_all(&installed).unwrap();
         std::fs::create_dir_all(&build).unwrap();
-        assert_eq!(decide(false, &installed, Some(&installed)), Start::Clean { installed: installed.clone() });
+        assert_eq!(
+            decide(false, &installed, Some(&installed)),
+            Start::Clean {
+                installed: installed.clone()
+            }
+        );
         // The same place spelt another way is still the installed app.
         let spelt = dir.join("Applications/../Applications/Watchman.app");
-        assert_eq!(decide(false, &spelt, Some(&installed)), Start::Clean { installed: installed.clone() });
-        assert_eq!(decide(false, &build, Some(&installed)), Start::HandOff { installed: installed.clone() });
+        assert_eq!(
+            decide(false, &spelt, Some(&installed)),
+            Start::Clean {
+                installed: installed.clone()
+            }
+        );
+        assert_eq!(
+            decide(false, &build, Some(&installed)),
+            Start::HandOff {
+                installed: installed.clone()
+            }
+        );
     }
 
     #[test]
     fn with_no_installed_app_a_copy_runs_as_it_is() {
-        assert_eq!(decide(false, Path::new("/tmp/build/Watchman.app"), None), Start::Stay);
+        assert_eq!(
+            decide(false, Path::new("/tmp/build/Watchman.app"), None),
+            Start::Stay
+        );
     }
 
     #[test]
@@ -391,7 +449,8 @@ mod tests {
         let dir = TestDir::new("single-app-translocated");
         let installed = dir.join("Watchman.app");
         std::fs::create_dir_all(&installed).unwrap();
-        let translocated = Path::new("/private/var/folders/x/T/AppTranslocation/1234-ABCD/d/Watchman.app");
+        let translocated =
+            Path::new("/private/var/folders/x/T/AppTranslocation/1234-ABCD/d/Watchman.app");
         assert_eq!(decide(false, translocated, Some(&installed)), Start::Stay);
     }
 
@@ -408,13 +467,21 @@ mod tests {
     #[test]
     fn finds_the_bundle_an_executable_runs_from() {
         assert_eq!(
-            bundle_of(Path::new("/Applications/Watchman.app/Contents/MacOS/watchman")),
+            bundle_of(Path::new(
+                "/Applications/Watchman.app/Contents/MacOS/watchman"
+            )),
             Some(PathBuf::from("/Applications/Watchman.app"))
         );
         assert_eq!(bundle_of(Path::new("/usr/bin/watchman")), None);
         assert_eq!(bundle_of(Path::new("/x/target/release/watchman")), None);
-        assert_eq!(bundle_of(Path::new("/x/Watchman/Contents/MacOS/watchman")), None);
-        assert_eq!(app_location(Path::new("/usr/bin/watchman")), PathBuf::from("/usr/bin/watchman"));
+        assert_eq!(
+            bundle_of(Path::new("/x/Watchman/Contents/MacOS/watchman")),
+            None
+        );
+        assert_eq!(
+            app_location(Path::new("/usr/bin/watchman")),
+            PathBuf::from("/usr/bin/watchman")
+        );
     }
 
     #[test]
@@ -423,7 +490,10 @@ mod tests {
         let user = dir.join("home/Applications/Watchman.app");
         std::fs::create_dir_all(&user).unwrap();
         let system = dir.join("Applications/Watchman.app");
-        assert_eq!(first_present(&[system.clone(), user.clone()]), Some(user.clone()));
+        assert_eq!(
+            first_present(&[system.clone(), user.clone()]),
+            Some(user.clone())
+        );
         std::fs::create_dir_all(&system).unwrap();
         assert_eq!(first_present(&[system.clone(), user]), Some(system));
         assert_eq!(first_present(&[dir.join("nowhere.app")]), None);
@@ -472,7 +542,10 @@ identifier:                 ai.incord.watchman (0x8e78)
                 PathBuf::from("/Volumes/Watchman/Watchman.app"),
             ]
         );
-        assert_eq!(registrations_in_dump(DUMP, "com.apple.Safari"), vec![PathBuf::from("/Applications/Safari.app")]);
+        assert_eq!(
+            registrations_in_dump(DUMP, "com.apple.Safari"),
+            vec![PathBuf::from("/Applications/Safari.app")]
+        );
         assert!(registrations_in_dump("", BUNDLE_ID).is_empty());
     }
 
@@ -502,7 +575,9 @@ identifier:                 ai.incord.watchman (0x8e78)
             self.apps.clone()
         }
         fn unregister(&self, app: &Path) -> Result<(), String> {
-            self.calls.borrow_mut().push(format!("-u {}", app.display()));
+            self.calls
+                .borrow_mut()
+                .push(format!("-u {}", app.display()));
             if self.refuse.as_deref() == Some(app) {
                 Err("refused".into())
             } else {
@@ -517,14 +592,30 @@ identifier:                 ai.incord.watchman (0x8e78)
 
     #[test]
     fn takes_out_every_other_registration_and_collects_garbage_once() {
-        let registry = FakeRegistry::with(&["/Applications/Watchman.app", "/b/Watchman.app", "/gone/Watchman.app"]);
-        let cleanup = clean_registrations(&registry, Path::new("/Applications/Watchman.app")).unwrap();
+        let registry = FakeRegistry::with(&[
+            "/Applications/Watchman.app",
+            "/b/Watchman.app",
+            "/gone/Watchman.app",
+        ]);
+        let cleanup =
+            clean_registrations(&registry, Path::new("/Applications/Watchman.app")).unwrap();
         assert_eq!(cleanup.kept, 1);
-        assert_eq!(cleanup.unregistered, vec![PathBuf::from("/b/Watchman.app"), PathBuf::from("/gone/Watchman.app")]);
+        assert_eq!(
+            cleanup.unregistered,
+            vec![
+                PathBuf::from("/b/Watchman.app"),
+                PathBuf::from("/gone/Watchman.app")
+            ]
+        );
         assert_eq!(cleanup.collected, Some(Ok(())));
         assert_eq!(
             registry.calls(),
-            vec!["dump ai.incord.watchman", "-u /b/Watchman.app", "-u /gone/Watchman.app", "-gc"]
+            vec![
+                "dump ai.incord.watchman",
+                "-u /b/Watchman.app",
+                "-u /gone/Watchman.app",
+                "-gc"
+            ]
         );
         assert!(cleanup.describe().contains("gc=done"));
     }
@@ -532,8 +623,15 @@ identifier:                 ai.incord.watchman (0x8e78)
     #[test]
     fn leaves_the_list_alone_when_only_the_installed_app_is_in_it() {
         let registry = FakeRegistry::with(&["/Applications/Watchman.app"]);
-        let cleanup = clean_registrations(&registry, Path::new("/Applications/Watchman.app")).unwrap();
-        assert_eq!(cleanup, Cleanup { kept: 1, ..Cleanup::default() });
+        let cleanup =
+            clean_registrations(&registry, Path::new("/Applications/Watchman.app")).unwrap();
+        assert_eq!(
+            cleanup,
+            Cleanup {
+                kept: 1,
+                ..Cleanup::default()
+            }
+        );
         assert_eq!(registry.calls(), vec!["dump ai.incord.watchman"]);
         assert!(cleanup.describe().contains("gc=not needed"));
     }
@@ -542,7 +640,8 @@ identifier:                 ai.incord.watchman (0x8e78)
     fn goes_on_past_a_registration_it_cannot_take_out_and_reports_it() {
         let mut registry = FakeRegistry::with(&["/a/Watchman.app", "/b/Watchman.app"]);
         registry.refuse = Some(PathBuf::from("/a/Watchman.app"));
-        let cleanup = clean_registrations(&registry, Path::new("/Applications/Watchman.app")).unwrap();
+        let cleanup =
+            clean_registrations(&registry, Path::new("/Applications/Watchman.app")).unwrap();
         assert_eq!(cleanup.unregistered, vec![PathBuf::from("/b/Watchman.app")]);
         assert_eq!(cleanup.failed, vec!["/a/Watchman.app: refused".to_string()]);
         assert_eq!(registry.calls().last().map(String::as_str), Some("-gc"));
@@ -555,7 +654,10 @@ identifier:                 ai.incord.watchman (0x8e78)
             refuse: None,
             calls: RefCell::new(Vec::new()),
         };
-        assert_eq!(clean_registrations(&registry, Path::new("/Applications/Watchman.app")), Err("no lsregister".into()));
+        assert_eq!(
+            clean_registrations(&registry, Path::new("/Applications/Watchman.app")),
+            Err("no lsregister".into())
+        );
         assert_eq!(registry.calls(), vec!["dump ai.incord.watchman"]);
     }
 }
