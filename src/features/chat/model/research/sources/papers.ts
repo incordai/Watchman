@@ -100,15 +100,21 @@ export function openAlexUrl(query: string, limit: number): string {
   return `https://api.openalex.org/works?${params}`;
 }
 
-/** The first `words` words of an abstract OpenAlex keeps as word → positions. */
+/**
+ * The first `words` words of an abstract OpenAlex keeps as word → positions,
+ * up to the first position no word holds: past a gap the words would not read
+ * as a sentence.
+ */
 export function invertedAbstract(index: unknown, words = 60): string {
-  const placed: string[] = [];
+  const placed = new Map<number, string>();
   for (const [word, positions] of Object.entries(obj(index))) {
     for (const at of arr(positions)) {
-      if (typeof at === "number" && Number.isInteger(at) && at >= 0 && at < words) placed[at] = word;
+      if (typeof at === "number" && Number.isInteger(at) && at >= 0 && at < words) placed.set(at, word);
     }
   }
-  return placed.filter(Boolean).join(" ");
+  const text: string[] = [];
+  for (let at = 0; placed.has(at); at++) text.push(placed.get(at)!);
+  return text.join(" ");
 }
 
 export function parseOpenAlex(json: unknown, limit: number): ResearchRow[] {

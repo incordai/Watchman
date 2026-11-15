@@ -166,6 +166,8 @@ describe("OpenAlex", () => {
 
   it("puts the abstract back together from its word positions", () => {
     expect(invertedAbstract({ world: [1], hello: [0, 2], far: [99] })).toBe("hello world hello");
+    // A gap ends it: the words after one would not follow on.
+    expect(invertedAbstract({ one: [0], two: [1], four: [3] })).toBe("one two");
     expect(invertedAbstract(null)).toBe("");
   });
 

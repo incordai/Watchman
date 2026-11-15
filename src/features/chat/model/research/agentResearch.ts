@@ -102,7 +102,8 @@ export function researchRequest(input: Record<string, unknown>): ResearchRequest
   if (!query || query.length > RESEARCH_QUERY_MAX || CONTROL.test(query)) {
     throw new Error(`query must be one line of 1 to ${RESEARCH_QUERY_MAX} characters`);
   }
-  const limit = input.limit ?? RESEARCH_LIMIT_DEFAULT;
+  // Absent is the default; anything else given, null too, must be a limit (as check_research says).
+  const limit = input.limit === undefined ? RESEARCH_LIMIT_DEFAULT : input.limit;
   if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > RESEARCH_LIMIT_MAX) {
     throw new Error(`limit must be a whole number from 1 to ${RESEARCH_LIMIT_MAX}`);
   }
