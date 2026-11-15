@@ -48,6 +48,9 @@ pub(crate) enum Start {
 pub(crate) fn decide(dev: bool, running: &Path, installed: Option<&Path>) -> Start {
     match installed {
         _ if dev => Start::Stay,
+        // macOS runs a quarantined app from a random read-only place: there it
+        // cannot tell which copy it is, and handing off could open itself again.
+        _ if is_translocated(running) => Start::Stay,
         None => Start::Stay,
         Some(installed) if same_place(running, installed) => Start::Clean {
             installed: installed.to_path_buf(),
@@ -56,6 +59,11 @@ pub(crate) fn decide(dev: bool, running: &Path, installed: Option<&Path>) -> Sta
             installed: installed.to_path_buf(),
         },
     }
+}
+
+/// Whether macOS runs this copy from App Translocation's random place.
+fn is_translocated(running: &Path) -> bool {
+    running.components().any(|part| part.as_os_str() == "AppTranslocation")
 }
 
 /// A debug build is a dev build; so is a launch with `WATCHMAN_DEV` set to anything but `0`.
@@ -376,6 +384,15 @@ mod tests {
     #[test]
     fn with_no_installed_app_a_copy_runs_as_it_is() {
         assert_eq!(decide(false, Path::new("/tmp/build/Watchman.app"), None), Start::Stay);
+    }
+
+    #[test]
+    fn a_translocated_copy_never_hands_off_so_it_cannot_open_itself_again() {
+        let dir = TestDir::new("single-app-translocated");
+        let installed = dir.join("Watchman.app");
+        std::fs::create_dir_all(&installed).unwrap();
+        let translocated = Path::new("/private/var/folders/x/T/AppTranslocation/1234-ABCD/d/Watchman.app");
+        assert_eq!(decide(false, translocated, Some(&installed)), Start::Stay);
     }
 
     #[test]
