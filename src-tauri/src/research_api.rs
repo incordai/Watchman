@@ -173,7 +173,10 @@ pub(crate) fn checked_url(api: Api, raw: &str) -> Result<Url, String> {
     if !fits {
         return Err(refused());
     }
-    if url.query_pairs().any(|(name, _)| name.eq_ignore_ascii_case("api_key")) {
+    if url
+        .query_pairs()
+        .any(|(name, _)| name.eq_ignore_ascii_case("api_key"))
+    {
         return Err("A key is added from Settings › Research, never sent from the window.".into());
     }
     Ok(url)
@@ -242,7 +245,11 @@ fn send(api: Api, request: Request, keyed: bool) -> Result<String, String> {
         Ok(response) => response,
         Err(ureq::Error::Status(status, _)) => return Err(status_notice(api, status, keyed)),
         Err(ureq::Error::Transport(transport)) => {
-            return Err(format!("Couldn't reach {} ({}).", api.name(), transport.kind()))
+            return Err(format!(
+                "Couldn't reach {} ({}).",
+                api.name(),
+                transport.kind()
+            ))
         }
     };
     let mut bytes = Vec::new();
@@ -267,7 +274,11 @@ pub(crate) fn github_sign_in<'a>(
 }
 
 /// The secret `api` is asked with now, if it has one saved.
-fn secret_for(app: &AppHandle, api: Api, connector_id: Option<&str>) -> Result<Option<String>, String> {
+fn secret_for(
+    app: &AppHandle,
+    api: Api,
+    connector_id: Option<&str>,
+) -> Result<Option<String>, String> {
     match api {
         Api::GithubRepos => {
             let connectors = crate::connectors::all(app)?;
@@ -350,7 +361,10 @@ mod tests {
         for api in ALL {
             assert!(checked_url(api, sample(api)).is_ok(), "{api:?}");
             for other in ALL.into_iter().filter(|other| *other != api) {
-                assert!(checked_url(api, sample(other)).is_err(), "{api:?} took {other:?}'s address");
+                assert!(
+                    checked_url(api, sample(other)).is_err(),
+                    "{api:?} took {other:?}'s address"
+                );
             }
         }
         for raw in [
@@ -366,8 +380,16 @@ mod tests {
         ] {
             assert!(checked_url(Api::GithubRepos, raw).is_err(), "{raw}");
         }
-        assert!(checked_url(Api::OpenAlex, "https://api.openalex.org/works?search=x&api_key=planted").is_err());
-        assert!(checked_url(Api::OpenAlex, "https://api.openalex.org/works?search=x&API_KEY=planted").is_err());
+        assert!(checked_url(
+            Api::OpenAlex,
+            "https://api.openalex.org/works?search=x&api_key=planted"
+        )
+        .is_err());
+        assert!(checked_url(
+            Api::OpenAlex,
+            "https://api.openalex.org/works?search=x&API_KEY=planted"
+        )
+        .is_err());
         for raw in [
             "https://pypi.org/pypi/requests/json",
             "https://pypi.org/pypi/python-dateutil/json",
@@ -398,22 +420,62 @@ mod tests {
                 continue;
             }
             let request = request.unwrap();
-            assert!(header(&request, "User-Agent").is_some_and(|ua| ua.starts_with("Watchman/")), "{api:?}");
-            assert!(header(&request, "Authorization").is_none() && header(&request, "x-api-key").is_none(), "{api:?}");
+            assert!(
+                header(&request, "User-Agent").is_some_and(|ua| ua.starts_with("Watchman/")),
+                "{api:?}"
+            );
+            assert!(
+                header(&request, "Authorization").is_none()
+                    && header(&request, "x-api-key").is_none(),
+                "{api:?}"
+            );
             assert!(!request.url.as_str().contains("api_key"), "{api:?}");
         }
-        let github = build(Api::GithubRepos, checked_url(Api::GithubRepos, sample(Api::GithubRepos)).unwrap(), Some(KEY)).unwrap();
-        assert_eq!(header(&github, "Authorization"), Some(format!("Bearer {KEY}").as_str()));
-        assert_eq!(header(&github, "Accept"), Some("application/vnd.github+json"));
+        let github = build(
+            Api::GithubRepos,
+            checked_url(Api::GithubRepos, sample(Api::GithubRepos)).unwrap(),
+            Some(KEY),
+        )
+        .unwrap();
+        assert_eq!(
+            header(&github, "Authorization"),
+            Some(format!("Bearer {KEY}").as_str())
+        );
+        assert_eq!(
+            header(&github, "Accept"),
+            Some("application/vnd.github+json")
+        );
         assert!(!github.url.as_str().contains(KEY));
-        let scholar = build(Api::SemanticScholar, checked_url(Api::SemanticScholar, sample(Api::SemanticScholar)).unwrap(), Some(KEY)).unwrap();
+        let scholar = build(
+            Api::SemanticScholar,
+            checked_url(Api::SemanticScholar, sample(Api::SemanticScholar)).unwrap(),
+            Some(KEY),
+        )
+        .unwrap();
         assert_eq!(header(&scholar, "x-api-key"), Some(KEY));
         assert!(!scholar.url.as_str().contains(KEY));
-        let openalex = build(Api::OpenAlex, checked_url(Api::OpenAlex, sample(Api::OpenAlex)).unwrap(), Some(KEY)).unwrap();
-        assert_eq!(openalex.url.query_pairs().find(|(n, _)| n == "api_key").map(|(_, v)| v.into_owned()), Some(KEY.to_string()));
+        let openalex = build(
+            Api::OpenAlex,
+            checked_url(Api::OpenAlex, sample(Api::OpenAlex)).unwrap(),
+            Some(KEY),
+        )
+        .unwrap();
+        assert_eq!(
+            openalex
+                .url
+                .query_pairs()
+                .find(|(n, _)| n == "api_key")
+                .map(|(_, v)| v.into_owned()),
+            Some(KEY.to_string())
+        );
         assert!(header(&openalex, "Authorization").is_none());
         // The sources with no key ignore one handed in by mistake.
-        let crates = build(Api::Crates, checked_url(Api::Crates, sample(Api::Crates)).unwrap(), Some(KEY)).unwrap();
+        let crates = build(
+            Api::Crates,
+            checked_url(Api::Crates, sample(Api::Crates)).unwrap(),
+            Some(KEY),
+        )
+        .unwrap();
         assert!(!format!("{crates:?}").contains(KEY));
     }
 
@@ -457,10 +519,22 @@ mod tests {
             record("g1", "github", "token"),
             record("g2", "github", "token"),
         ];
-        assert_eq!(github_sign_in(&list, Some("g2")).map(|c| c.id.as_str()), Some("g2"));
-        assert_eq!(github_sign_in(&list, None).map(|c| c.id.as_str()), Some("g1"));
-        assert_eq!(github_sign_in(&list, Some("gone")).map(|c| c.id.as_str()), Some("g1"));
-        assert_eq!(github_sign_in(&list, Some("r1")).map(|c| c.id.as_str()), Some("g1"));
+        assert_eq!(
+            github_sign_in(&list, Some("g2")).map(|c| c.id.as_str()),
+            Some("g2")
+        );
+        assert_eq!(
+            github_sign_in(&list, None).map(|c| c.id.as_str()),
+            Some("g1")
+        );
+        assert_eq!(
+            github_sign_in(&list, Some("gone")).map(|c| c.id.as_str()),
+            Some("g1")
+        );
+        assert_eq!(
+            github_sign_in(&list, Some("r1")).map(|c| c.id.as_str()),
+            Some("g1")
+        );
         assert!(github_sign_in(&list[..1], None).is_none());
     }
 
@@ -469,7 +543,10 @@ mod tests {
     fn the_two_keys_are_stored_under_research_names() {
         assert_eq!(Api::SemanticScholar.store_id(), "research-semantic-scholar");
         assert_eq!(Api::OpenAlex.store_id(), "research-openalex");
-        let keyed: Vec<Api> = ALL.into_iter().filter(|api| api.key_name().is_some()).collect();
+        let keyed: Vec<Api> = ALL
+            .into_iter()
+            .filter(|api| api.key_name().is_some())
+            .collect();
         assert_eq!(keyed, [Api::SemanticScholar, Api::OpenAlex]);
     }
 }
