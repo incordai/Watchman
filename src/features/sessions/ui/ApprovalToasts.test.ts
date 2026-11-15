@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, createElement, Fragment, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NoticeStack } from "../../../app/shell/NoticeStack";
 import { updateNotificationPreferences } from "../../notifications/model/notificationPreferences";
 import { ApprovalToasts } from "./ApprovalToasts";
