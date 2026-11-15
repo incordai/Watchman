@@ -34,7 +34,8 @@ jobs:
 
       - run: npm ci
       - run: npm test
-      - run: npx tsc --noEmit
+      # Through scripts/no-compile-cache.mjs: tsc would leave Node's compile cache in the temp folder.
+      - run: npm run typecheck
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo check
