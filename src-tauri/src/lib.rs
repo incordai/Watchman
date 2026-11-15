@@ -82,6 +82,7 @@ mod session_files;
 mod session_store;
 mod sessions_live;
 mod shutdown_guard;
+pub mod single_app;
 mod chats_live;
 mod social_login;
 mod terminal_agents;
@@ -395,6 +396,9 @@ pub fn run() {
                 "app.start",
                 &format!("version={} os={}", app.package_info().version, std::env::consts::OS),
             );
+            // Only one Watchman per machine: the installed app takes the other
+            // copies out of the OS's list of apps (a copy already handed off, main.rs).
+            single_app::clean_up_registrations();
             // A second Watchman on the same app data would share its database
             // and its runtime.json; a server refuses before touching either.
             if runtime::serve::options().is_some() {

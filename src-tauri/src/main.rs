@@ -26,6 +26,11 @@ fn main() {
             }
         }
     }
+    // Only one Watchman per machine: a copy that is not the installed app opens
+    // the installed one and quits (single_app.rs). A server is not the app.
+    if watchman_lib::runtime::serve::options().is_none() {
+        watchman_lib::single_app::hand_off_if_copy();
+    }
     #[cfg(all(debug_assertions, target_os = "macos"))]
     watchman_lib::ensure_macos_dev_bundle();
     watchman_lib::run()
