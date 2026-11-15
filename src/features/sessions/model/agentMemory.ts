@@ -20,6 +20,15 @@ import { useEffect, useSyncExternalStore } from "react";
  * (`memoryAdvice`). It only advises: the limit is the owner's to change.
  */
 
+/**
+ * What the reading does not count, named rather than left out (the owner, 2026-11-15: every item works
+ * for every agent, and what cannot is said). Every provider's chat agent is a child `harness.rs` starts
+ * for its session (`HarnessHost::running_pids`), so all are counted, OpenCode 1 with its per-session
+ * server, except these two (`opencodeService.ts`; `terminal_agents.rs`).
+ */
+export const MEMORY_NOT_COUNTED =
+  "OpenCode 2 runs every session on one background service shared by all of them, not a child of the session, so its memory is not counted per session (OpenCode 1 runs a server per session and is counted). An agent run in a terminal tab belongs to the terminal, not to a session, and is not counted.";
+
 /** How often the memory is read while someone looks. */
 export const SAMPLE_MS = 5_000;
 /** A watcher asking for every running agent (Settings › Agents). */

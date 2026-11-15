@@ -255,7 +255,7 @@ type Props = {
   plusChip?: ReactNode;
   context?: ContextUsage;
   /** The prompt cache, as a circle beside the context meter: red warm, blue cold (`cacheGuard.ts` cacheDot, `CacheMeter.tsx`). */
-  cache?: { warm: boolean; label: string; detail: string; plan?: string } | null;
+  cache?: { warm: boolean; label: string; detail: string; plan?: string; lifetime?: string } | null;
   compactSupported?: boolean;
   /** The agent takes a message mid-turn (`canSteerHarness`), so voice sent while it works goes into the turn, not to `/btw`. */
   steerable?: boolean;

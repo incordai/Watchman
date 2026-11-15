@@ -82,6 +82,9 @@ describe("the Agents page", () => {
         "question-popups",
         "orchestration-engine",
         "auto-worktree",
+        "coverage-tools",
+        "coverage-memory",
+        "coverage-cache",
       ]),
     );
     for (const id of ids) {
@@ -115,6 +118,18 @@ describe("the Agents page", () => {
     expect(row("agent-memory").textContent).toContain("2 agents use 900 MB in all");
     expect(row("machine-memory").textContent).toContain("2.0 GB of 8.0 GB");
     expect(row("subagent-limit").textContent).toContain("Each agent uses about 450 MB here; with 2.0 GB free, 2 at a time are safe.");
+  });
+
+  // The owner, 2026-11-15: every item works for every agent, and a provider that cannot be covered is
+  // named. Fails if a gap is not said or a provider is left out of the cache list.
+  it("names every provider a feature does not cover", () => {
+    expect(row("coverage-tools").textContent).toContain("OpenCode 2");
+    expect(row("coverage-memory").textContent).toContain("OpenCode 2");
+    expect(row("coverage-memory").textContent).toContain("terminal tab");
+    const cache = row("coverage-cache").textContent ?? "";
+    expect(cache).toContain("Claude Code: it reports the cache's lifetime each turn");
+    expect(cache).toContain("Codex: 5 minutes, as its provider documents");
+    for (const name of ["Cursor", "OpenCode", "Antigravity", "Grok Build", "Pi", "Hermes Agent"]) expect(cache, name).toContain(name);
   });
 
   // Fails if the cache guard's setting is not on this page, or a pick is not kept.

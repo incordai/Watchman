@@ -1,4 +1,4 @@
-import type { Session } from "./session";
+import { HARNESS_TITLE, HARNESSES, type Session } from "./session";
 import { sessionPacketSection } from "./sessionPacket";
 
 /*
@@ -62,7 +62,10 @@ export const CACHE_TTL_MS = 60 * 60_000;
  *     `claudeProtocol.ts` cacheTtlFromUsage, kept on the turn as `cacheTtlMs`);
  *  2. where that cannot be known (no other agent reports one, and a turn served wholly from cache
  *     says nothing), the provider's documented default, `DOCUMENTED_CACHE_TTL`;
- *  3. for a provider that documents none, the guard's own hour, `CACHE_TTL_MS`.
+ *  3. for a provider that documents none, the guard's own hour, `CACHE_TTL_MS`, which is NOT that
+ *     provider's lifetime: such a session gets no cold notice, its circle says the lifetime is not
+ *     known for it, and Settings › Agents lists it as not covered (`cacheLifetimeCoverage`; the
+ *     owner, 2026-11-15: every item works for every agent, and what cannot is named, never assumed).
  * The hand-off, the compaction ahead of expiry and the fresh-session restart keep `CACHE_TTL_MS`,
  * cache-tax's hour for every agent (the owner, 2026-10-24): this only tells the owner the truth.
  */
@@ -93,8 +96,25 @@ export function cacheLifetime(session: Pick<Session, "blocks"> & { harness?: Ses
   return documented ? { ms: documented, from: "documented" } : { ms: CACHE_TTL_MS, from: "guard" };
 }
 
+/** The providers that report the lifetime of the cache each turn wrote (`claudeProtocol.ts` cacheTtlFromUsage). */
+const REPORTS_CACHE_TTL: ReadonlySet<Session["harness"]> = new Set(["claude"]);
+
+/** Every provider and where its cache's lifetime comes from, for Settings › Agents. */
+export function cacheLifetimeCoverage(): { harness: Session["harness"]; name: string; says: string }[] {
+  return HARNESSES.map((harness) => {
+    const documented = DOCUMENTED_CACHE_TTL[harness];
+    const minutes = documented ? Math.round(documented / 60_000) : 0;
+    const says = REPORTS_CACHE_TTL.has(harness)
+      ? `it reports the cache's lifetime each turn (${minutes} minutes when it does not, as its provider documents)`
+      : documented
+        ? `${minutes} minutes, as its provider documents`
+        : "not known: no cold notice, and the cache circle says so";
+    return { harness, name: HARNESS_TITLE[harness], says };
+  });
+}
+
 /** The cache-cold notice for one idle gap (`coldNotice`): how long idle, the lifetime, and where it came from. */
-export type ColdNotice = { gap: string; idleMinutes: number; lifetimeMinutes: number; from: CacheLifetime["from"] };
+export type ColdNotice = { gap: string; idleMinutes: number; lifetimeMinutes: number; from: "reported" | "documented" };
 
 /**
  * The notice to show above the composer before the next message (`ui/CacheNotice.tsx`): the
@@ -110,6 +130,8 @@ export function coldNotice(session: Session, now: number, dismissed: ReadonlySet
   const times = cacheTimes(session);
   if (!times) return null;
   const lifetime = cacheLifetime(session);
+  // A lifetime the provider neither reports nor documents is not known: nothing is said on a guess.
+  if (lifetime.from === "guard") return null;
   if (now < times.lastUsedAt + lifetime.ms || coldSend(session, now)) return null;
   const gap = `${session.id}:${times.lastUsedAt}`;
   if (dismissed.has(gap)) return null;
@@ -121,15 +143,13 @@ export function coldNotice(session: Session, now: number, dismissed: ReadonlySet
   };
 }
 
-/** The notice in words, saying how sure the lifetime is. */
+/** The notice in words, saying where the lifetime comes from. */
 export function coldNoticeText(notice: ColdNotice): string {
   const idle = notice.idleMinutes >= 120 ? `${Math.floor(notice.idleMinutes / 60)} hours` : `${notice.idleMinutes} minutes`;
   const cache =
     notice.from === "reported"
       ? `this session's ${notice.lifetimeMinutes}-minute prompt cache`
-      : notice.from === "documented"
-        ? `the ${notice.lifetimeMinutes}-minute prompt cache this provider documents`
-        : `the ${notice.lifetimeMinutes}-minute prompt cache Watchman assumes (this provider does not say how long its cache lives, so an hour is assumed)`;
+      : `the ${notice.lifetimeMinutes}-minute prompt cache this provider documents`;
   return `Idle ${idle}, longer than ${cache}, so the cache has gone cold: your next message re-reads the whole conversation, which is slower and costs more.`;
 }
 
@@ -203,18 +223,21 @@ export function cacheDot(
   model?: string,
   /** The owner's setting and whether the agent can hand off, for the popup's third line (`expiryPlan`). */
   expiry?: { setting: "handoff" | "compact" | "off"; live: boolean },
-): { warm: boolean; label: string; detail: string; plan?: string } | null {
+): { warm: boolean; label: string; detail: string; plan?: string; lifetime?: string } | null {
   const times = cacheTimes(session);
   const label = cacheLabel(session, now);
   if (!times || !label) return null;
   const ago = Math.floor(Math.max(0, now - times.lastUsedAt) / 60_000);
   const last = ago < 1 ? "last request just now" : `last request ${ago} min ago`;
   const plan = expiry ? expiryPlan(session, now, expiry.setting, expiry.live) : null;
+  // A provider whose lifetime is not known is said to be so: the countdown is the guard's hour, not its own.
+  const unknown = session.harness && cacheLifetime(session).from === "guard";
   return {
     warm: label.startsWith("Cache warm"),
     label,
     detail: [model?.trim(), last].filter(Boolean).join(" · "),
     ...(plan ? { plan } : {}),
+    ...(unknown ? { lifetime: `Cache lifetime not known for ${HARNESS_TITLE[session.harness]}: the guard counts an hour` } : {}),
   };
 }
 

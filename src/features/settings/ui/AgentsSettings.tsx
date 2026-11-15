@@ -17,6 +17,7 @@ import {
 import {
   ALL_AGENTS,
   formatMemory,
+  MEMORY_NOT_COUNTED,
   memoryAdvice,
   memoryTotals,
   useAgentMemory,
@@ -37,6 +38,8 @@ import {
   type SubagentLimit,
 } from "../model/subagentLimit";
 import { Group, Row, Segmented, Select, Toggle } from "./settingsControls";
+import { TOOLS_NOT_REACHED } from "../../agent-app/model/agentTools";
+import { cacheLifetimeCoverage } from "../../sessions/model/cacheGuard";
 
 /*
  * SETTINGS › AGENTS (the owner, 2026-11-15): every agent-related setting on one page, each with its one
@@ -58,7 +61,29 @@ export function AgentsPage() {
       <AgentFlowSettings />
       <OrchestratorSetting />
       <NewAgentSetting />
+      <EveryAgentCoverage />
     </>
+  );
+}
+
+/**
+ * EVERY AGENT, OR SAID WHERE NOT (the owner, 2026-11-15: everything built works for every agent
+ * Watchman runs, and a provider that cannot be covered is named here, never silently left out).
+ */
+function EveryAgentCoverage() {
+  const lifetimes = cacheLifetimeCoverage();
+  const known = lifetimes.filter((entry) => !entry.says.startsWith("not known")).map((entry) => `${entry.name}: ${entry.says}`);
+  const unknown = lifetimes.filter((entry) => entry.says.startsWith("not known")).map((entry) => entry.name);
+  return (
+    <Group title="Every agent" description="What each of these works with, and where a provider is not covered.">
+      <Row id="coverage-tools" label="Watchman's terminal, browser and research" description={`Every provider's sessions are told of them and can call them. ${TOOLS_NOT_REACHED}`} />
+      <Row id="coverage-memory" label="Memory per agent" description={`Counted for every provider's sessions. ${MEMORY_NOT_COUNTED}`} />
+      <Row
+        id="coverage-cache"
+        label="Cache lifetime"
+        description={`${known.join("; ")}. Not known for ${unknown.join(", ")}: their sessions get no cold notice, and the cache circle says the lifetime is not known.`}
+      />
+    </Group>
   );
 }
 

@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { Session } from "./session";
+import { HARNESSES } from "./session";
 import {
   cacheDot,
   cacheLabel,
   cacheLifetime,
+  cacheLifetimeCoverage,
   coldNotice,
   coldNoticeText,
   coldSend,
@@ -357,9 +359,29 @@ describe("the cache-cold notice", () => {
     expect(coldNoticeText({ gap: "g", idleMinutes: 130, lifetimeMinutes: 5, from: "documented" })).toMatch(
       /^Idle 2 hours, longer than the 5-minute prompt cache this provider documents,/,
     );
-    expect(coldNoticeText({ gap: "g", idleMinutes: 61, lifetimeMinutes: 60, from: "guard" })).toMatch(
-      /this provider does not say how long its cache lives, so an hour is assumed/,
-    );
+  });
+
+  // SPEC CHANGED 2026-11-15 (the owner's rule: every item works for every agent, and a provider that
+  // cannot be covered is named, never assumed): a provider that neither reports nor documents its
+  // cache's lifetime gets no notice; it was told of an assumed hour. Its circle names what is unknown,
+  // and Settings › Agents lists every provider's source.
+  it("is not said for a provider whose cache lifetime is not known, which the circle names", () => {
+    for (const harness of ["grok", "cursor", "opencode", "antigravity", "pi", "hermes"] as const) {
+      const unknown = session(undefined, 10_000, { harness } as Partial<Session>);
+      expect(coldNotice(unknown, 10 * HOUR), harness).toBeNull();
+      expect(cacheDot(unknown, 1000, "Model")?.lifetime, harness).toMatch(/^Cache lifetime not known for /);
+    }
+    expect(cacheDot(session(undefined, 10_000, { harness: "codex" } as Partial<Session>), 1000)?.lifetime).toBeUndefined();
+    expect(cacheDot(session(HOUR, 10_000, { harness: "grok" } as Partial<Session>), 1000)?.lifetime).toBeUndefined();
+  });
+
+  it("lists every provider with where its cache lifetime comes from", () => {
+    const listed = cacheLifetimeCoverage();
+    expect(listed.map((entry) => entry.harness).sort()).toEqual([...HARNESSES].sort());
+    const said = (harness: string) => listed.find((entry) => entry.harness === harness)!.says;
+    expect(said("claude")).toMatch(/reports .* each turn/);
+    expect(said("codex")).toMatch(/5 minutes, as its provider documents/);
+    expect(said("grok")).toMatch(/not known: no cold notice/);
   });
 });
 

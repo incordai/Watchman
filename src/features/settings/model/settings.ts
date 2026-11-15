@@ -766,6 +766,24 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     keywords: "cache prompt cache expire cold warm handoff clear compact auto 55 minutes cost",
   },
   {
+    id: "coverage-tools",
+    section: "agents",
+    label: "Watchman's terminal, browser and research",
+    keywords: "every agent provider covered codex antigravity cursor opencode tools app cli",
+  },
+  {
+    id: "coverage-memory",
+    section: "agents",
+    label: "Memory per agent",
+    keywords: "every agent provider covered ram counted opencode terminal",
+  },
+  {
+    id: "coverage-cache",
+    section: "agents",
+    label: "Cache lifetime",
+    keywords: "every agent provider covered prompt cache lifetime documented reported unknown",
+  },
+  {
     id: "model-controls",
     section: "chat",
     label: "Model controls",
