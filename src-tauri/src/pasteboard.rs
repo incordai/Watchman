@@ -427,9 +427,20 @@ mod tests {
     use objc2_app_kit::{NSPasteboard, NSPasteboardTypeFileURL, NSPasteboardTypeString};
     use objc2_foundation::NSString;
     use std::path::Path;
+    use std::sync::{Mutex, MutexGuard};
+
+    /// The app reads and writes pasteboards on its main thread only; the test
+    /// harness ran these three on threads of their own at once, and in the full
+    /// suite one read file URLs onto a pasteboard it had only put text on (never
+    /// when they ran alone). They take the pasteboards one at a time.
+    fn one_at_a_time() -> MutexGuard<'static, ()> {
+        static LOCK: Mutex<()> = Mutex::new(());
+        LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
 
     #[test]
     fn reads_file_urls_from_a_private_pasteboard() {
+        let _one = one_at_a_time();
         let pb = NSPasteboard::pasteboardWithUniqueName();
         pb.clearContents();
         let ok = pb.setString_forType(
@@ -445,6 +456,7 @@ mod tests {
 
     #[test]
     fn ignores_pasteboards_without_file_urls() {
+        let _one = one_at_a_time();
         let pb = NSPasteboard::pasteboardWithUniqueName();
         pb.clearContents();
         pb.setString_forType(&NSString::from_str("hello"), unsafe {
@@ -455,6 +467,7 @@ mod tests {
 
     #[test]
     fn writes_original_file_url_to_a_private_pasteboard() {
+        let _one = one_at_a_time();
         let pb = NSPasteboard::pasteboardWithUniqueName();
         write_file_to(&pb, Path::new("/tmp/original image.png")).unwrap();
         assert_eq!(
