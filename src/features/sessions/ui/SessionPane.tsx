@@ -542,7 +542,7 @@ export const SessionPane = memo(function SessionPane({
       }
     />
     <CacheNotice session={session} onCompact={() => onCompactContext(session.id)} />
-    {!session.inboxAsk && !session.orchestrationLeadId ? <RoadmapProgress cwd={workCwd} busy={session.busy} /> : null}
+    {!session.inboxAsk && !session.orchestrationLeadId ? <RoadmapProgress cwd={workCwd} busy={session.busy === true} /> : null}
     <Composer
       key={session.id}
       disabled={workspaceSwitchingSessionId === session.id}
