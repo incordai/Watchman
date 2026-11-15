@@ -2,7 +2,7 @@ import { useContext, useEffect, useState, useSyncExternalStore } from "react";
 import { findModel } from "../../sessions/model/models";
 import { orchestrator } from "../model/orchestrator";
 import {
-  orchestrationTaskLabel,
+  laneLabel,
   type OrchestrationSummary,
 } from "../model/orchestrationSummary";
 import { HARNESS_TITLE } from "../../sessions/model/session";
@@ -111,7 +111,9 @@ export function OrchestrationSidebarAgents({
           const live = run?.tasks.find(
             (entry) => entry.sessionId === task.sessionId,
           );
-          const label = orchestrationTaskLabel(task, summary);
+          // The to-do's live lane (`workerLanes.ts`): its state, and below the title its last step.
+          const label = laneLabel(task, summary);
+          const step = summary.live ? task.lane?.lastStep : undefined;
           const working =
             summary.live && task.status === "running" && !task.needsInput;
           // A saved provider model may not be in this window's catalog yet.
@@ -153,8 +155,18 @@ export function OrchestrationSidebarAgents({
                     </>
                   )}
                 </span>
-                <span className="min-w-0 flex-1 truncate text-[12px] leading-snug text-content/80">
-                  {task.title}
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[12px] leading-snug text-content/80">
+                    {task.title}
+                  </span>
+                  {step ? (
+                    <span
+                      data-worker-step={task.sessionId}
+                      className="block truncate text-[10px] leading-snug text-content/45"
+                    >
+                      {step}
+                    </span>
+                  ) : null}
                 </span>
                 <span
                   className={`flex shrink-0 items-center gap-1 text-[11px] ${

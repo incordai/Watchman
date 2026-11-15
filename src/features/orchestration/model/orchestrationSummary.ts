@@ -1,7 +1,12 @@
 import type { OrchestrationRun, TaskStatus } from "./orchestration";
 import { sessionNeedsInput, type HarnessId, type Session } from "../../sessions/model/session";
+import { LANE_LABEL, laneOf, type Lane } from "./workerLanes";
 
-/** Small history projection; never includes prompts, results or credentials. */
+/**
+ * Small history projection; never includes prompts, results or credentials. A live run's tasks carry
+ * their lane (`workerLanes.ts`): its state and the worker's last step, a tool call's title on one line
+ * with any token-like string hidden.
+ */
 export type OrchestrationSummary = {
   status: OrchestrationRun["status"];
   live?: boolean;
@@ -12,6 +17,7 @@ export type OrchestrationSummary = {
     model: string;
     status: TaskStatus;
     needsInput?: boolean;
+    lane?: Lane;
   }[];
 };
 
@@ -23,16 +29,30 @@ export function summarizeOrchestration(
   return {
     status: run.status,
     live: true,
-    tasks: run.tasks.map(({ sessionId, title, harness, model, status }) => ({
-      sessionId,
-      title,
-      harness,
-      model,
-      status,
-      needsInput:
-        !!byId.get(sessionId) && sessionNeedsInput(byId.get(sessionId)!),
-    })),
+    tasks: run.tasks.map(({ sessionId, title, harness, model, status }) => {
+      const worker = byId.get(sessionId);
+      const needsInput = !!worker && sessionNeedsInput(worker);
+      return {
+        sessionId,
+        title,
+        harness,
+        model,
+        status,
+        needsInput,
+        lane: laneOf({ status, needsInput }, worker),
+      };
+    }),
   };
+}
+
+/**
+ * A lane's word in a live run: "Waiting on a test" where the worker runs one, else the task's own
+ * label (`orchestrationTaskLabel`), which already says why a stuck one is stuck. A saved run keeps
+ * its saved labels.
+ */
+export function laneLabel(task: OrchestrationSummary["tasks"][number], summary: OrchestrationSummary): string {
+  if (summary.live && !task.needsInput && task.lane?.state === "testing") return LANE_LABEL.testing;
+  return orchestrationTaskLabel(task, summary);
 }
 
 export function orchestrationTaskLabel(
