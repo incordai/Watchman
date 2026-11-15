@@ -23,6 +23,10 @@ const TOOL_TURN_INACTIVE: &str = "Watchman's terminal and browser work only duri
 /// own steps: terminal.open the guard and the shell's start, terminal.send
 /// the guard and the typing pauses, run_admin the guard, the owner's 2
 /// minutes and the 2-minute run. `control_cli.rs` read_timeout waits longer still.
+/// The longest a `research` call takes in the window: `agentResearch.ts`
+/// RESEARCH_TIMEOUT_MS (a wait for the source's turn and its requests).
+pub(crate) const RESEARCH_WORST: Duration = Duration::from_secs(40);
+
 pub(crate) fn reply_timeout(namespace: &str, action: &str) -> Duration {
     use crate::agent_tools::{
         ADMIN_RUN_TIMEOUT, GUARD_TIMEOUT, OWNER_ASK_WAIT, TERMINAL_START_WAIT, TOOL_STEP_MARGIN,
@@ -44,6 +48,9 @@ pub(crate) fn reply_timeout(namespace: &str, action: &str) -> Duration {
         "browser.look" => crate::browser::look::LOOK_WORST + Duration::from_secs(5) + TOOL_STEP_MARGIN,
         // A view change waits for the tab's turn, then reopens the page.
         "browser.view" => crate::browser::tabs::TURN_WAIT + TOOL_STEP_MARGIN,
+        // A research call waits its source's turn, then reads (`agentResearch.ts`
+        // RESEARCH_TIMEOUT_MS bounds both).
+        "research" => RESEARCH_WORST + TOOL_STEP_MARGIN,
         // Pictures over time: the tab's turn, a drag with its hold (at most 5 s + 5 s), then the
         // watch (`browser/snapshot.rs` WATCH_WORST).
         "browser.watch" | "browser.pointer" => {

@@ -155,6 +155,14 @@ pub(crate) fn find(app: &AppHandle, id: &str) -> Result<Record, String> {
         .ok_or_else(|| "That connector no longer exists.".to_string())
 }
 
+/// Every connector's record, for Rust code that picks one to sign in with
+/// (`research_api.rs` github_sign_in). Records hold no secret.
+pub(crate) fn all(app: &AppHandle) -> Result<Vec<Record>, String> {
+    let path = store_path(app)?;
+    let _guard = FILE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    Ok(read_store(&path)?.connectors)
+}
+
 fn clean_id(id: &str) -> Result<&str, String> {
     let ok = !id.is_empty()
         && id.len() <= 64

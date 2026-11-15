@@ -1,14 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import type { ResearchSettings } from "../../chat/model/research/researchSettings";
 import { PROVIDER_LIMITS, usageOf, usedInPeriod } from "../../chat/model/research/webLimits";
-import {
-  removeWebProviderKey,
-  saveWebProviderKey,
-  WEB_PROVIDER_IDS,
-  WEB_PROVIDERS,
-  webProviderKeysStatus,
-  type WebProviderId,
-} from "../../chat/model/research/webProviders";
+import { removeKey, saveKey, savedKeysStatus, type KeyField } from "../../chat/model/research/savedKeys";
+import { WEB_PROVIDER_IDS, WEB_PROVIDERS, webProviderStore } from "../../chat/model/research/webProviders";
 import { clearError, reasonText, reportError } from "../../notifications/model/errorNotices";
 import { INPUT, PRIMARY_BUTTON, SECONDARY_BUTTON, DANGER_BUTTON } from "../../team/ui/parts";
 import { Group, Row, Select, Toggle } from "./settingsControls";
@@ -38,20 +32,24 @@ export function webWindowNote(settings: ResearchSettings): string | null {
   return null;
 }
 
-function KeyRows({ provider }: { provider: WebProviderId }) {
+/**
+ * The saved-key rows of one service: `store` is the `provider_keys.rs` provider
+ * its values are kept under, `name` the service as the owner knows it. Also
+ * rendered by ResearchKeys.tsx for the research sources' keys.
+ */
+export function KeyRows({ store, name, fields }: { store: string; name: string; fields: readonly KeyField[] }) {
   const [status, setStatus] = useState<{ name: string; set: boolean }[] | null>(null);
   const [editing, setEditing] = useState<{ name: string; value: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const fields = WEB_PROVIDERS[provider].fields;
 
   const load = useCallback(async () => {
     try {
-      setStatus(await webProviderKeysStatus(provider));
+      setStatus(await savedKeysStatus(store));
       clearError(ERROR_KEY);
     } catch (reason) {
-      reportError(ERROR_KEY, `Couldn't read ${WEB_PROVIDERS[provider].name}'s saved key`, reasonText(reason));
+      reportError(ERROR_KEY, `Couldn't read ${name}'s saved key`, reasonText(reason));
     }
-  }, [provider]);
+  }, [store, name]);
 
   useEffect(() => {
     setEditing(null);
@@ -62,22 +60,22 @@ function KeyRows({ provider }: { provider: WebProviderId }) {
     if (!editing?.value.trim()) return;
     setBusy(true);
     try {
-      await saveWebProviderKey(provider, editing.name, editing.value);
+      await saveKey(store, editing.name, editing.value);
       setEditing(null);
       await load();
     } catch (reason) {
-      reportError(ERROR_KEY, `Couldn't save ${WEB_PROVIDERS[provider].name}'s key`, reasonText(reason));
+      reportError(ERROR_KEY, `Couldn't save ${name}'s key`, reasonText(reason));
     } finally {
       setBusy(false);
     }
   };
 
-  const remove = async (name: string) => {
+  const remove = async (field: string) => {
     try {
-      await removeWebProviderKey(provider, name);
+      await removeKey(store, field);
       await load();
     } catch (reason) {
-      reportError(ERROR_KEY, `Couldn't remove ${WEB_PROVIDERS[provider].name}'s key`, reasonText(reason));
+      reportError(ERROR_KEY, `Couldn't remove ${name}'s key`, reasonText(reason));
     }
   };
 
@@ -105,7 +103,7 @@ function KeyRows({ provider }: { provider: WebProviderId }) {
                   type="password"
                   autoComplete="off"
                   spellCheck={false}
-                  aria-label={`${WEB_PROVIDERS[provider].name} ${field.label}`}
+                  aria-label={`${name} ${field.label}`}
                   value={editing.value}
                   onChange={(event) => setEditing({ ...editing, value: event.target.value })}
                   onKeyDown={(event) => {
@@ -173,7 +171,7 @@ export function ResearchWebSearch({
       </Row>
       {provider && choice !== "builtin" ? (
         <>
-          <KeyRows provider={choice} />
+          <KeyRows store={webProviderStore(choice)} name={provider.name} fields={provider.fields} />
           {limits ? (
             <Row
               label="Allow paid use beyond the free quota"

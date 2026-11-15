@@ -63,6 +63,7 @@ import {
 } from "../../features/agent-app/model/agentTools";
 import type { BrowserRead, BrowserShot, BrowserTab, PointerAnswer, Watched } from "../../features/agent-app/model/agentTools";
 import { newProjectHost, type NewProjectAsk } from "../model/newProjectHost";
+import { defaultResearchDeps, runResearch } from "../../features/chat/model/research/agentResearch";
 import {
   chosenBrowserTab,
   openInBrowserTab,
@@ -869,6 +870,8 @@ export function useOrchestrationHost(input: OrchestrationHostInput) {
                 setAsk: setNewProjectAsk,
                 onProjectCreated,
               }),
+              // This machine's reader and the settings as they are now; keys stay in Rust.
+              research: async (request) => runResearch(request, await defaultResearchDeps()),
               wait: (ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
             })
           : handleAgentApp(

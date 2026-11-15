@@ -134,6 +134,27 @@ const THIRD_PARTY: Group[] = [
     ],
   },
   {
+    why: "the public research APIs coding agents read through `watchman app research` (research_api.rs makes each request), the pages their rows link to, and where their free keys are made",
+    files: [
+      "src/features/chat/model/research/sources/repos.ts",
+      "src/features/chat/model/research/sources/papers.ts",
+      "src/features/chat/model/research/sources/packages.ts",
+      "src/features/chat/model/research/savedKeys.ts",
+    ],
+    hosts: [
+      "huggingface.co",
+      "api.semanticscholar.org",
+      "www.semanticscholar.org",
+      "api.openalex.org",
+      "openalex.org",
+      "export.arxiv.org",
+      "crates.io",
+      "registry.npmjs.org",
+      "www.npmjs.com",
+      "pypi.org",
+    ],
+  },
+  {
     why: "a sample link in the chat prompt's instructions, showing the model how to write a link; the app never opens it",
     files: ["src/features/chat/model/chatPrompt.ts"],
     hosts: ["www.imdb.com"],

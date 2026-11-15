@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <id>http://arxiv.org/api/x8Y</id>
+  <title>arXiv Query: search_query=&amp;id_list=&amp;start=0&amp;max_results=-1</title>
+  <entry>
+    <id>http://arxiv.org/api/errors#max_results_must_be_non-negative</id>
+    <title>Error</title>
+    <summary>max_results must be non-negative</summary>
+    <link href="http://arxiv.org/api/errors#max_results_must_be_non-negative" rel="alternate" type="text/html"/>
+  </entry>
+</feed>

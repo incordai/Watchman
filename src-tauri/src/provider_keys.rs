@@ -108,6 +108,16 @@ fn key_names(provider: &str) -> Result<Vec<String>, String> {
             }
             names
         }
+        // The research APIs a coding agent reads (`research_api.rs`): read
+        // there for the request only, like the web search keys.
+        other if other.starts_with("research-") => {
+            let name = other
+                .strip_prefix("research-")
+                .and_then(|id| crate::research_api::Api::parse(id).ok())
+                .and_then(crate::research_api::Api::key_name)
+                .ok_or_else(|| format!("{other} does not take API keys here."))?;
+            vec![name.to_string()]
+        }
         other => return Err(format!("{other} does not take API keys here.")),
     };
     Ok(names)
@@ -362,6 +372,18 @@ mod tests {
         );
         assert!(key_names("search-nope").is_err());
         assert!(allowed("search-brave", "XAI_API_KEY").is_err());
+    }
+
+    /// Fails if the research keys Settings › Research saves (`research_api.rs`)
+    /// stop being storable, or a source with no key, or another name, can be.
+    #[test]
+    fn research_sources_keep_their_two_keys_here() {
+        assert_eq!(key_names("research-semantic-scholar").unwrap(), ["SEMANTIC_SCHOLAR_API_KEY"]);
+        assert_eq!(key_names("research-openalex").unwrap(), ["OPENALEX_API_KEY"]);
+        for keyless in ["research-arxiv", "research-npm", "research-github-repos", "research-nope"] {
+            assert!(key_names(keyless).is_err(), "{keyless}");
+        }
+        assert!(allowed("research-openalex", "SEMANTIC_SCHOLAR_API_KEY").is_err());
     }
 
     /// Against the real OS store: save, hand to a child, read back, remove.
