@@ -6,6 +6,14 @@ import { sessionPacketSection } from "./sessionPacket";
  * last request, as cache-tax counts it (the owner, 2026-10-24: "fix it for all
  * agents, not only Claude"), whatever lifetime the agent reports.
  *
+ * TWO CLOCKS, ON PURPOSE (the lead, 2026-11-15, keeping the owner's rule of
+ * 2026-10-24): what the guard DOES — the hand-off and clear, the compaction
+ * ahead of expiry and the fresh-session restart — stays on that fixed hour, so
+ * no session is cleared or restarted after five idle minutes. What it SAYS —
+ * the cache's circle (`cacheLabel`, `cacheDot`) and the cold notice
+ * (`coldNotice`) — uses the lifetime the session really has (`cacheLifetime`),
+ * so the owner is told the truth about the cache.
+ *
  * A provider's prompt cache lives a fixed time after the last request that
  * used it. A session left idle past that sends its whole context again at full
  * price with the next message. So:
