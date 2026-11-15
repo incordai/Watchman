@@ -458,7 +458,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     id: "question-popups",
     section: "agents",
     label: "Agent questions as popup cards",
-    keywords: "question ask popup card notification multiple choice options",
+    keywords: "question ask popup card multiple choice options answer",
   },
   {
     id: "orchestration-engine",
