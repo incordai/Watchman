@@ -43,12 +43,13 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
-    fn file(name: &str, text: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("watchman-boot-status-{}-{name}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join(BOOT_FILE);
+    /// The boot file holding `text`, in a folder of its own that is removed when the returned
+    /// `TestDir` is dropped (the owner's rule: a test run leaves nothing in the temp folder).
+    fn file(name: &str, text: &str) -> (crate::test_dir::TestDir, std::path::PathBuf) {
+        let dir = crate::test_dir::TestDir::new(&format!("boot-status-{name}"));
+        let path = dir.path().join(BOOT_FILE);
         std::fs::write(&path, text).unwrap();
-        path
+        (dir, path)
     }
 
     fn at(ms: u64) -> SystemTime {
@@ -57,7 +58,7 @@ mod tests {
 
     #[test]
     fn a_recent_step_is_read_as_the_engine_wrote_it() {
-        let path = file("recent", r#"{"stage":"opening","step":3,"of":7,"label":"Loading the search model","at_ms":1000000}"#);
+        let (_dir, path) = file("recent", r#"{"stage":"opening","step":3,"of":7,"label":"Loading the search model","at_ms":1000000}"#);
         let value = read_boot(&path, at(1_005_000)).expect("a recent step");
         assert_eq!(value["step"], 3);
         assert_eq!(value["of"], 7);
@@ -66,7 +67,7 @@ mod tests {
 
     #[test]
     fn a_step_from_a_start_long_ago_says_nothing_about_this_one() {
-        let path = file("stale", r#"{"stage":"opening","step":3,"of":7,"at_ms":1000000}"#);
+        let (_dir, path) = file("stale", r#"{"stage":"opening","step":3,"of":7,"at_ms":1000000}"#);
         assert!(read_boot(&path, at(1_000_000 + FRESH_SECS * 1000 + 1)).is_none());
         assert!(read_boot(&path, at(1_000_000 + FRESH_SECS * 1000)).is_some());
     }
@@ -75,7 +76,9 @@ mod tests {
     fn no_file_and_a_damaged_file_say_nothing() {
         let missing = std::env::temp_dir().join("watchman-boot-status-none").join(BOOT_FILE);
         assert!(read_boot(&missing, at(1)).is_none());
-        assert!(read_boot(&file("broken", "{not json"), at(1)).is_none());
-        assert!(read_boot(&file("no-time", r#"{"stage":"opening","step":1,"of":7}"#), at(1)).is_none());
+        let (_broken, broken) = file("broken", "{not json");
+        assert!(read_boot(&broken, at(1)).is_none());
+        let (_no_time, no_time) = file("no-time", r#"{"stage":"opening","step":1,"of":7}"#);
+        assert!(read_boot(&no_time, at(1)).is_none());
     }
 }

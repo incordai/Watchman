@@ -421,10 +421,14 @@ pub(crate) mod tests {
         /// The engine key the test's engine expects; `None` sends none.
         pub engine_key: Option<String>,
         pub link_devices: Option<std::sync::Arc<super::super::link_devices::LinkDeviceStore>>,
+        /// This host's own temp folder, removed when the host is dropped: whatever a test makes in
+        /// the data folder goes with it (the owner's rule: a test run leaves nothing in the temp folder).
+        _scratch: crate::test_dir::TestDir,
     }
 
     impl TestHost {
         pub(crate) fn new() -> Self {
+            let scratch = crate::test_dir::TestDir::new("test-host");
             Self {
                 info: RuntimeInfo {
                     runtime_id: "rt-test".into(),
@@ -434,14 +438,15 @@ pub(crate) mod tests {
                 },
                 store: Some(SessionStore::open_in_memory().unwrap()),
                 devices: std::sync::Arc::new(DeviceStore::in_memory()),
-                // A folder no test creates; one that launches a runtime sets
-                // the folder it launches it in.
-                data_dir: std::env::temp_dir().join("watchman-test-host-data"),
+                // Not made until a test makes it, inside this host's own folder; one that
+                // launches a runtime sets the folder it launches it in.
+                data_dir: scratch.path().join("data"),
                 engine_origin: None,
                 engine_key: None,
                 link_devices: Some(std::sync::Arc::new(
                     super::super::link_devices::LinkDeviceStore::in_memory(),
                 )),
+                _scratch: scratch,
             }
         }
     }
