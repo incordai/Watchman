@@ -12,6 +12,17 @@ vi.mock("../model/subagentLimit", async (importOriginal) => ({
   fetchSubagentLimit: limit.fetch,
   saveSubagentLimit: limit.save,
 }));
+// SPEC CHANGED (2026-11-15, the owner: the roadmap's continuation is the engine's switch): the toggle reads
+// it from the engine and saves it there, so the page's engine calls are stood in for here.
+const continuation = vi.hoisted(() => ({
+  fetch: vi.fn(async () => true),
+  save: vi.fn(async (on: boolean) => on),
+}));
+vi.mock("../model/roadmapContinuation", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../model/roadmapContinuation")>()),
+  fetchRoadmapContinuation: continuation.fetch,
+  saveRoadmapContinuationOnEngine: continuation.save,
+}));
 
 const { AgentsPage } = await import("./AgentsSettings");
 const { loadHeartbeatMinutes, loadQuestionPopups, loadRoadmapContinuation } = await import("../model/agentSettings");
@@ -29,6 +40,8 @@ beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   limit.fetch.mockClear();
   limit.save.mockClear();
+  continuation.fetch.mockClear();
+  continuation.save.mockClear();
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -86,5 +99,19 @@ describe("the Agents page", () => {
     await act(async () => toggle("Roadmap continuation").click());
     await act(async () => toggle("Agent questions as popup cards").click());
     expect([loadRoadmapContinuation(), loadQuestionPopups()]).toEqual([false, false]);
+  });
+
+  // Fails if the roadmap's switch is not read from the engine, a change is not saved there, or a refusal
+  // leaves the page showing what the engine did not take.
+  it("reads the roadmap's switch from the engine and saves a change there", async () => {
+    expect(continuation.fetch).toHaveBeenCalledTimes(1);
+    expect(row("roadmap-continuation").textContent).toContain("The memory engine keeps this switch");
+    await act(async () => toggle("Roadmap continuation").click());
+    expect(continuation.save).toHaveBeenCalledWith(false);
+    continuation.save.mockRejectedValueOnce(new Error("the memory engine did not answer"));
+    await act(async () => toggle("Roadmap continuation").click());
+    expect(continuation.save).toHaveBeenLastCalledWith(true);
+    expect(loadRoadmapContinuation()).toBe(false);
+    expect(row("roadmap-continuation").textContent).toContain("the memory engine did not answer");
   });
 });

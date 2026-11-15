@@ -235,6 +235,12 @@ export const ENGINE_API = {
      * POST `{max_running}` → the same, 400 `{error}` outside 1 to 3.
      */
     subagents: "/v1/memory/settings/subagents",
+    /**
+     * The owner's switch for the roadmap's continuation (engine `cli/roadmap.rs` `Continuation`), on by
+     * default: GET `?cwd=` → `{on, off_projects, on_here?}`; POST `{on, cwd?}` → the same, for every
+     * project without `cwd`. While it is off the engine's end-of-turn answer is "allow".
+     */
+    roadmap: "/v1/memory/settings/roadmap",
   },
 
   /*
