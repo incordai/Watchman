@@ -195,7 +195,9 @@ describe("a question's card", () => {
     expect(visibleRequests()[0]).toContain("Which format?");
     expect(buttonNamed("Free text")).toBeTruthy();
     act(() => buttonNamed("Rate each friend")!.click());
-    act(() => buttonNamed("Continue")!.click());
+    // SPEC CHANGED (owner, 2026-11-14: every question of an ask at once, one Send for all): the
+    // form's button is Send, not the old step-by-step Continue.
+    act(() => buttonNamed("Send")!.click());
     expect(onQuestionReply).toHaveBeenCalledWith("work", 5, { kind: "answered", answers: { q1: ["rate"] } });
   });
 
@@ -226,6 +228,111 @@ describe("a question's card", () => {
     expect(card.textContent).toContain("work");
     act(() => (card.querySelector("button") as HTMLButtonElement).click());
     expect(onFocusSession).toHaveBeenCalledWith("work");
+  });
+
+  /** One ask of four questions with long texts, each with options (the question tool's batch). */
+  function batchNotice(id: string): Notice {
+    const base = questionNotice(id, 8);
+    const long = "Which of these should the poll use, and why does it matter for the friends who vote on it every single day? ".repeat(4);
+    return {
+      ...base,
+      session: {
+        ...base.session,
+        pendingQuestion: {
+          requestId: 8,
+          title: "Poll setup",
+          questions: ["audience", "format", "results", "rounds"].map((key, index) => ({
+            id: key,
+            prompt: `${long}(${index + 1})`,
+            multiSelect: false,
+            allowCustom: true,
+            options: [
+              { id: `${key}-a`, label: `${key} one`, description: long },
+              { id: `${key}-b`, label: `${key} two` },
+            ],
+          })),
+        },
+      },
+    };
+  }
+
+  it("holds all the questions of one ask together, and one Send answers them all", async () => {
+    await act(async () => render([batchNotice("work")], { onQuestionReply }));
+    expect(document.querySelectorAll("[data-question-card] fieldset")).toHaveLength(4);
+    expect(document.querySelector("[data-question-card]")!.textContent).toContain("4 questions");
+    expect(buttonNamed("Send")!.disabled).toBe(true);
+    for (const key of ["audience", "format", "results", "rounds"]) act(() => buttonNamed(`${key} two`)!.click());
+    expect(document.querySelector("[data-question-card]")!.textContent).toContain("4 of 4 answered");
+    act(() => buttonNamed("Send")!.click());
+    expect(onQuestionReply).toHaveBeenCalledOnce();
+    expect(onQuestionReply).toHaveBeenCalledWith("work", 8, {
+      kind: "answered",
+      answers: { audience: ["audience-b"], format: ["format-b"], results: ["results-b"], rounds: ["rounds-b"] },
+    });
+  });
+
+  // happy-dom has no layout, so what keeps the card inside the window is checked in its classes:
+  // the card is at most 70% of the window's height, the questions scroll between the title and Send,
+  // which sit outside the scrolling part, and the long texts are clamped.
+  it("is no taller than the window allows, with its questions scrolling between the title and Send", async () => {
+    await act(async () => render([batchNotice("work")], { onQuestionReply }));
+    const card = document.querySelector(".approval-toast")!;
+    expect(card.className).toContain("max-h-[min(70dvh,calc(100dvh-4rem))]");
+    const body = card.querySelector("[data-question-body]")!;
+    expect(body.className).toContain("overflow-y-auto");
+    expect(body.className).toContain("min-h-0");
+    expect(body.contains(buttonNamed("Send")!)).toBe(false);
+    expect(body.contains(buttonNamed("Skip")!)).toBe(false);
+    for (const prompt of body.querySelectorAll("fieldset > p:first-child")) expect(prompt.className).toContain("line-clamp-3");
+    expect(card.querySelector("[title^='Which of these']")).not.toBeNull();
+  });
+
+  /** An ask with a 12-option gallery: colour sets and a CSS pattern. */
+  function galleryNotice(id: string): Notice {
+    const base = questionNotice(id, 9);
+    const options = Array.from({ length: 12 }, (_, index) => ({
+      id: `set-${index}`,
+      label: `Palette ${index + 1}`,
+      tag: index % 2 ? "Dark" : "Light",
+      description: "A long description of this palette and where it works best.",
+      swatches: ["#0b1020", "#1d4ed8", "#93c5fd", "#f8fafc"],
+      ...(index === 3 ? { css: "radial-gradient(circle at 30% 30%, #fde68a, #f59e0b)" } : {}),
+    }));
+    return {
+      ...base,
+      session: {
+        ...base.session,
+        pendingQuestion: {
+          requestId: 9,
+          title: "Colours",
+          questions: [{ id: "palette", prompt: "Which palette?", multiSelect: false, allowCustom: true, options }],
+        },
+      },
+    };
+  }
+
+  it("opens a gallery of drawn options as a dialog of 70% of the window at most, and Later puts it away", async () => {
+    await act(async () => render([galleryNotice("work")], { onQuestionReply }));
+    const dialog = document.querySelector("[data-visual-question]")!;
+    expect(dialog).not.toBeNull();
+    expect(dialog.className).toContain("fixed inset-0");
+    expect(dialog.querySelector("article")!.className).toContain("max-h-[70dvh]");
+    expect(dialog.querySelectorAll("[data-option-card]")).toHaveLength(12);
+    expect(dialog.textContent).toContain("12 options");
+    expect(dialog.querySelectorAll("[data-option-swatches]")).toHaveLength(11);
+    expect(dialog.querySelectorAll("[data-option-css]")).toHaveLength(1);
+    expect(dialog.querySelector("[data-question-body]")!.contains(buttonNamed("Send")!)).toBe(false);
+    act(() => buttonNamed("Later")!.click());
+    expect(document.querySelector("[data-visual-question]")).toBeNull();
+  });
+
+  it("answers from a gallery card: its click selects it and Send sends it", async () => {
+    await act(async () => render([galleryNotice("work")], { onQuestionReply }));
+    const cards = document.querySelectorAll<HTMLButtonElement>("[data-option-card]");
+    act(() => cards[4]!.click());
+    expect(cards[4]!.getAttribute("aria-pressed")).toBe("true");
+    act(() => buttonNamed("Send")!.click());
+    expect(onQuestionReply).toHaveBeenCalledWith("work", 9, { kind: "answered", answers: { palette: ["set-4"] } });
   });
 
   it("without an answer handler it is only a pointer, as before", async () => {

@@ -1,12 +1,15 @@
+import { splitVisualLines, visualFromFields, type OptionVisual } from "./questionVisuals";
+
 /** Shared clarifying-question model for every harness that can ask the user. */
 
 export const CUSTOM_OPTION_ID = "__custom__";
 
+/** An option may be drawn too: swatches, a preview image, a CSS background (`questionVisuals.ts`). */
 export type UserQuestionOption = {
   id: string;
   label: string;
   description?: string;
-};
+} & OptionVisual;
 
 export type UserQuestion = {
   id: string;
@@ -182,7 +185,9 @@ function optionsFromUnknown(value: unknown): UserQuestionOption[] {
       stringField(rec, "text") ??
       stringField(rec, "id");
     if (!label) return [];
-    const description = stringField(rec, "description") ?? stringField(rec, "detail");
+    // The visual comes as the option's own fields or as lines at the end of its description.
+    const said = splitVisualLines(stringField(rec, "description") ?? stringField(rec, "detail") ?? "");
+    const description = said.description;
     return [
       {
         id: uniqueId(
@@ -194,6 +199,8 @@ function optionsFromUnknown(value: unknown): UserQuestionOption[] {
         ),
         label,
         ...(description ? { description } : {}),
+        ...said.visual,
+        ...visualFromFields(rec),
       },
     ];
   });

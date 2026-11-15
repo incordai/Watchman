@@ -13,7 +13,9 @@ import {
   sessionDisplayTitle,
   type Session,
 } from "../model/session";
-import type { UserQuestionReply } from "../model/userQuestion";
+import { hasVisual } from "../model/questionVisuals";
+import type { UserQuestionPrompt, UserQuestionReply } from "../model/userQuestion";
+import { LAYER } from "../../../shared/lib/layers";
 import { HarnessIcon } from "./HarnessIcon";
 import { QuestionForm } from "./QuestionForm";
 import { useInterruptConfirm } from "./useInterruptConfirm";
@@ -135,17 +137,34 @@ function ApprovalToastCard({
   // The file, command or search it is about (`approvalToast.ts` approvalSubject).
   const detail = approvalSubject(notice.block, session.cwd);
   const interrupt = useInterruptConfirm();
+  // A question the owner can answer here: its form, which the transcript's holds too.
+  const asked = notice.kind === "question" && onQuestionReply ? session.pendingQuestion : undefined;
+  // Options that are drawn (colours, previews) need room: a dialog, not a toast.
+  if (asked && asked.questions.some((question) => question.options.some(hasVisual))) {
+    return (
+      <VisualQuestionDialog
+        key={asked.requestId}
+        session={session}
+        prompt={asked}
+        onFocusSession={onFocusSession}
+        onQuestionReply={onQuestionReply!}
+        onQuestionInteraction={onQuestionInteraction}
+      />
+    );
+  }
 
   return (
     <article
       data-notice
-      className="approval-toast liquid-glass pointer-events-auto shrink-0 overflow-hidden rounded-2xl"
+      className={`approval-toast liquid-glass pointer-events-auto shrink-0 overflow-hidden rounded-2xl ${
+        asked ? "flex max-h-[min(70dvh,calc(100dvh-4rem))] flex-col" : ""
+      }`}
       role="status"
     >
       <button
         type="button"
         onClick={() => onFocusSession(session.id)}
-        className="flex w-full flex-col gap-2 px-3.5 py-3 text-left hover:bg-content/5"
+        className="flex w-full shrink-0 flex-col gap-2 px-3.5 py-3 text-left hover:bg-content/5"
       >
         <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[10.5px] font-semibold uppercase tracking-wide">
           <span className="text-content/55">
@@ -176,10 +195,11 @@ function ApprovalToastCard({
       {notice.kind === "question" ? (
         // The question's own form, answered here as in the transcript: both read the session's
         // one parked question, so an answer from either closes the other.
-        session.pendingQuestion && onQuestionReply ? (
-          <div className="border-t border-stroke pt-1.5" data-question-card>
+        asked && onQuestionReply ? (
+          <div className="flex min-h-0 flex-1 flex-col border-t border-stroke pt-1.5" data-question-card>
             <QuestionForm
-              prompt={session.pendingQuestion}
+              bounded
+              prompt={asked}
               onReply={(id, reply) => onQuestionReply(session.id, id, reply)}
               onInteraction={(id) => onQuestionInteraction?.(session.id, id)}
             />
@@ -205,5 +225,69 @@ function ApprovalToastCard({
       )}
       {interrupt.dialog}
     </article>
+  );
+}
+
+/**
+ * An ask whose options are drawn (`model/questionVisuals.ts`): a gallery of option cards needs more
+ * room than a toast, so it opens as a dialog over the app, never larger than the window (its
+ * questions scroll between the title and Send). "Later" puts it away; the transcript still holds
+ * the same form.
+ */
+function VisualQuestionDialog({
+  session,
+  prompt,
+  onFocusSession,
+  onQuestionReply,
+  onQuestionInteraction,
+}: {
+  session: Session;
+  prompt: UserQuestionPrompt;
+  onFocusSession: (sessionId: string) => void;
+  onQuestionReply: NonNullable<Props["onQuestionReply"]>;
+  onQuestionInteraction?: Props["onQuestionInteraction"];
+}) {
+  const [later, setLater] = useState(false);
+  if (later) return null;
+  return createPortal(
+    <div
+      data-visual-question
+      style={{ zIndex: LAYER.dialog }}
+      className="fixed inset-0 grid place-items-center bg-black/45 p-4"
+    >
+      <article
+        data-notice
+        role="dialog"
+        aria-label="Question from an agent"
+        className="liquid-glass pointer-events-auto flex max-h-[70dvh] w-[min(52rem,100%)] flex-col overflow-hidden rounded-2xl"
+      >
+        <div className="flex shrink-0 items-center gap-2 px-3.5 py-2.5">
+          <button
+            type="button"
+            title="Open the chat"
+            onClick={() => onFocusSession(session.id)}
+            className="flex min-w-0 flex-1 items-center gap-2 text-left hover:underline"
+          >
+            <HarnessIcon harness={session.harness} className="size-4 shrink-0" />
+            <span className="min-w-0 truncate text-[13px] font-semibold text-content">
+              {sessionDisplayTitle(session.title, session.harness)}
+            </span>
+            <span className="shrink-0 text-[11px] text-content/45">{projectName(session.cwd)}</span>
+          </button>
+          <button type="button" className={SECONDARY} onClick={() => setLater(true)}>
+            Later
+          </button>
+        </div>
+        <div className="flex min-h-0 flex-1 flex-col border-t border-stroke pt-1.5" data-question-card>
+          <QuestionForm
+            bounded
+            prompt={prompt}
+            onReply={(id, reply) => onQuestionReply(session.id, id, reply)}
+            onInteraction={(id) => onQuestionInteraction?.(session.id, id)}
+          />
+        </div>
+      </article>
+    </div>,
+    document.body,
   );
 }

@@ -16,7 +16,14 @@ import {
   toolCategory,
   type ActivityWorkKind,
 } from "../../sessions/model/transcriptActivity";
-import { buildQuestionReply, isOtherOption, type UserQuestionReply } from "../../sessions/model/userQuestion";
+import {
+  buildQuestionReply,
+  isCustomSelection,
+  isOtherOption,
+  type UserQuestion,
+  type UserQuestionReply,
+} from "../../sessions/model/userQuestion";
+import { hasVisual } from "../../sessions/model/questionVisuals";
 import { applyBarCardAnswer, barCards, subscribeBarCards } from "../model/barCards";
 import { useChatReplies, type ChatReply } from "./useChatReplies";
 import {
@@ -55,9 +62,10 @@ export function barAsks(sessions: readonly Session[]): BarAsk[] {
     const first = asked?.questions[0];
     const text = asked?.title?.trim() || first?.prompt.trim() || `${harness} has a question for you`;
     const prompt = first?.prompt.trim();
-    // One single-choice question is answered in one tap; anything more is answered in Watchman.
+    // One single-choice question of named options is answered in one tap; anything more (several
+    // questions, pick-any, drawn options) is the same form as the popup card, on the bar.
     const options =
-      asked?.questions.length === 1 && first && !first.multiSelect
+      asked?.questions.length === 1 && first && !first.multiSelect && !first.options.some(hasVisual)
         ? first.options.filter((option) => !isOtherOption(option))
         : [];
     return {
@@ -66,6 +74,7 @@ export function barAsks(sessions: readonly Session[]): BarAsk[] {
       text,
       ...(prompt && prompt !== text ? { detail: clip(prompt) } : {}),
       ...(options.length > 0 ? { options } : {}),
+      ...(asked && asked.questions.length > 0 ? { questions: asked.questions } : {}),
     };
   });
 }
@@ -161,6 +170,27 @@ export type BarAskHandlers = {
 };
 
 /**
+ * Whether a reply from the bar's form answers only questions of the ask, with options of their own
+ * (or a typed answer where one is allowed), one for a single-choice question.
+ */
+function replyFitsAsk(reply: UserQuestionReply, questions: readonly UserQuestion[]): boolean {
+  if (reply.kind === "skipped") return true;
+  if (reply.kind !== "answered") return false;
+  const known = new Map(questions.map((question) => [question.id, question]));
+  const fits = (id: string, picked: readonly string[]) => {
+    const question = known.get(id);
+    if (!question || (!question.multiSelect && picked.length > 1)) return false;
+    return picked.every(
+      (option) => question.options.some((candidate) => candidate.id === option) || (question.allowCustom && isCustomSelection(question, option)),
+    );
+  };
+  return (
+    Object.entries(reply.answers).every(([id, picked]) => Array.isArray(picked) && fits(id, picked)) &&
+    Object.keys(reply.custom ?? {}).every((id) => known.get(id)?.allowCustom === true)
+  );
+}
+
+/**
  * Applies one of the bar's answers if it still answers something open: the
  * approval still undecided, the question still the session's, the option one
  * of its own. A stale or forged answer does nothing and returns false.
@@ -179,6 +209,11 @@ export function applyBarAnswer(answer: MinibarAnswer, sessions: readonly Session
     return true;
   }
   const asked = session.pendingQuestion;
+  if (answer.kind === "question-reply") {
+    if (!asked || asked.requestId !== answer.requestId || !replyFitsAsk(answer.reply, asked.questions)) return false;
+    handlers.onQuestionReply(session.id, answer.requestId, answer.reply);
+    return true;
+  }
   const question = asked?.questions[0];
   if (!asked || asked.requestId !== answer.requestId || asked.questions.length !== 1 || !question) return false;
   if (question.multiSelect || !question.options.some((option) => option.id === answer.optionId)) return false;

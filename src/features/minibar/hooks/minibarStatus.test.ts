@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { newSession, type Block, type Session } from "../../sessions/model/session";
-import type { UserQuestion } from "../../sessions/model/userQuestion";
+import type { UserQuestion, UserQuestionReply } from "../../sessions/model/userQuestion";
 import { applyBarAnswer, BAR_AGENTS_MAX, barAgents, barAsks, minibarStatus } from "./useMinimizeToBar";
 
 const session = (patch: Partial<Session> = {}): Session => ({ ...newSession("claude", "/work/a"), ...patch });
@@ -90,11 +90,20 @@ describe("what pops up above the bar from the sessions", () => {
     expect(ask?.options?.map((option) => option.id)).toEqual(["main", "dev"]);
   });
 
-  it("sends a multi-choice or several-part question to Watchman instead", () => {
+  it("sends a multi-choice or several-part question's whole ask to the bar's form, not a single tap", () => {
     const multi = barAsks([session({ pendingQuestion: { requestId: 7, questions: [question({ multiSelect: true })] } })]);
     expect(multi[0]?.options).toBeUndefined();
+    expect(multi[0]?.questions).toHaveLength(1);
     const several = barAsks([session({ pendingQuestion: { requestId: 7, questions: [question(), question({ id: "q2" })] } })]);
     expect(several[0]?.options).toBeUndefined();
+    expect(several[0]?.questions?.map((q) => q.id)).toEqual(["q1", "q2"]);
+  });
+
+  it("does not make a tap of a question whose options are drawn: the form shows them", () => {
+    const drawn = question({ options: [{ id: "a", label: "Ocean", swatches: ["#0b1020", "#1d4ed8"] }, { id: "b", label: "Plain" }] });
+    const [ask] = barAsks([session({ pendingQuestion: { requestId: 7, questions: [drawn] } })]);
+    expect(ask?.options).toBeUndefined();
+    expect(ask?.questions?.[0]?.options[0]?.swatches).toEqual(["#0b1020", "#1d4ed8"]);
   });
 });
 
@@ -124,6 +133,44 @@ describe("the bar's answers, applied by the workspace", () => {
     expect(applyBarAnswer({ kind: "question", sessionId: asking.id, requestId: 7, optionId: "made-up" }, [asking], h)).toBe(false);
     expect(applyBarAnswer({ kind: "question", sessionId: asking.id, requestId: 6, optionId: "dev" }, [asking], h)).toBe(false);
     expect(h.onQuestionReply).toHaveBeenCalledTimes(1);
+  });
+
+  describe("an ask answered in the bar's form, every part at once", () => {
+    const two = [
+      question(),
+      question({ id: "q2", prompt: "Which tests?", multiSelect: true, options: [{ id: "unit", label: "unit" }, { id: "e2e", label: "e2e" }] }),
+    ];
+
+    it("hands the whole reply to the session", () => {
+      const s = session({ pendingQuestion: { requestId: 7, questions: two } });
+      const h = handlers();
+      const reply: UserQuestionReply = { kind: "answered", answers: { q1: ["main"], q2: ["unit", "e2e"] } };
+      expect(applyBarAnswer({ kind: "question-reply", sessionId: s.id, requestId: 7, reply }, [s], h)).toBe(true);
+      expect(h.onQuestionReply).toHaveBeenCalledWith(s.id, 7, reply);
+      expect(applyBarAnswer({ kind: "question-reply", sessionId: s.id, requestId: 7, reply: { kind: "skipped" } }, [s], h)).toBe(true);
+    });
+
+    it("turns down a reply for another request, an unknown question or option, two picks for a single-choice, or a typed answer where none is allowed", () => {
+      const s = session({ pendingQuestion: { requestId: 7, questions: [question({ allowCustom: false })] } });
+      const h = handlers();
+      const send = (reply: UserQuestionReply, requestId = 7) =>
+        applyBarAnswer({ kind: "question-reply", sessionId: s.id, requestId, reply }, [s], h);
+      expect(send({ kind: "answered", answers: { q1: ["main"] } }, 6)).toBe(false);
+      expect(send({ kind: "answered", answers: { nope: ["main"] } })).toBe(false);
+      expect(send({ kind: "answered", answers: { q1: ["made-up"] } })).toBe(false);
+      expect(send({ kind: "answered", answers: { q1: ["main", "dev"] } })).toBe(false);
+      expect(send({ kind: "answered", answers: { q1: ["__custom__"] }, custom: { q1: "mine" } })).toBe(false);
+      expect(h.onQuestionReply).not.toHaveBeenCalled();
+      expect(send({ kind: "answered", answers: { q1: ["dev"] } })).toBe(true);
+    });
+
+    it("accepts a typed answer where the question allows one", () => {
+      const s = session({ pendingQuestion: { requestId: 7, questions: [question()] } });
+      const h = handlers();
+      const reply: UserQuestionReply = { kind: "answered", answers: { q1: ["__custom__"] }, custom: { q1: "release/2.0" } };
+      expect(applyBarAnswer({ kind: "question-reply", sessionId: s.id, requestId: 7, reply }, [s], h)).toBe(true);
+      expect(h.onQuestionReply).toHaveBeenCalledWith(s.id, 7, reply);
+    });
   });
 });
 
