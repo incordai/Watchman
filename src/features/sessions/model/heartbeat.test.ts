@@ -225,8 +225,8 @@ describe("who the heartbeat leaves alone", () => {
     expect(await heartbeatBeat(newBeatMemory(), [idle], facts())).toHaveLength(1);
   });
 
-  // Fails if a session only read back from history, a question waiting, a queued message, an Inbox ask or a
-  // worker is nudged.
+  // Fails if a session only read back from history, a question waiting, a queued message, a worker, one with
+  // no agent conversation or one waiting out a usage limit is nudged.
   it("never nudges a session from history, one waiting on the owner, or one that answers to a lead", async () => {
     const blocks = [user(), job("j1", "completed")];
     const sessions = [
@@ -235,6 +235,8 @@ describe("who the heartbeat leaves alone", () => {
       session(blocks, { queuedMessages: [{ id: "q", text: "next" }] as Session["queuedMessages"] }),
       session(blocks, { orchestrationLeadId: "lead" }),
       session(blocks, { providerSessionId: undefined }),
+      // Left to the usage-limit resume: a send would fail again and clear the limit it waits on.
+      session(blocks, { usageLimit: { resetsAt: NOW + 3_600_000, resumeAtReset: true } }),
     ];
     expect(await heartbeatBeat(newBeatMemory(), sessions, facts())).toEqual([]);
   });

@@ -258,10 +258,14 @@ function waitsOnACommand(session: Pick<Session, "blocks">): boolean {
   return !!last?.tool && RUNNING.has((last.tool.status ?? "").toLowerCase());
 }
 
-/** An idle session that can take a prompt now. */
+/**
+ * An idle session that can take a prompt now. One whose last turn hit a usage limit is left to the
+ * usage-limit resume (`useUsageLimitResume.ts`): a send would fail again and clear its limit.
+ */
 function canTakePrompt(session: Session): boolean {
   return (
     !session.busy &&
+    !session.usageLimit &&
     !session.pendingQuestion &&
     !session.pendingSwitch &&
     !(session.queuedMessages?.length) &&
