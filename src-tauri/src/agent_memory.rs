@@ -113,7 +113,12 @@ pub(crate) fn parse_statm(text: &str, page: u64) -> Option<u64> {
 pub(crate) fn parse_meminfo(text: &str) -> Option<(u64, u64)> {
     let field = |name: &str| -> Option<u64> {
         let line = text.lines().find(|line| line.starts_with(name))?;
-        let kib: u64 = line[name.len()..].trim().trim_end_matches("kB").trim().parse().ok()?;
+        let kib: u64 = line[name.len()..]
+            .trim()
+            .trim_end_matches("kB")
+            .trim()
+            .parse()
+            .ok()?;
         Some(kib.saturating_mul(1024))
     };
     Some((field("MemTotal:")?, field("MemAvailable:")?))
@@ -132,8 +137,15 @@ pub(crate) fn parse_vm_stat(text: &str) -> Option<u64> {
         .parse()
         .ok()?;
     let pages = |name: &str| -> Option<u64> {
-        let line = text.lines().find(|line| line.trim_start().starts_with(name))?;
-        line.rsplit(':').next()?.trim().trim_end_matches('.').parse().ok()
+        let line = text
+            .lines()
+            .find(|line| line.trim_start().starts_with(name))?;
+        line.rsplit(':')
+            .next()?
+            .trim()
+            .trim_end_matches('.')
+            .parse()
+            .ok()
     };
     let free = pages("Pages free")?;
     let reclaimable: u64 = ["Pages inactive", "Pages speculative", "Pages purgeable"]
@@ -148,7 +160,9 @@ pub(crate) fn parse_vm_stat(text: &str) -> Option<u64> {
 #[cfg(target_os = "macos")]
 fn table() -> Option<Vec<Proc>> {
     let output = std::process::Command::new("ps")
-        .args(["-ax", "-o", "pid=", "-o", "ppid=", "-o", "pgid=", "-o", "rss="])
+        .args([
+            "-ax", "-o", "pid=", "-o", "ppid=", "-o", "pgid=", "-o", "rss=",
+        ])
         .env("LC_ALL", "C")
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -182,8 +196,15 @@ fn table() -> Option<Vec<Proc>> {
         let Ok(statm) = std::fs::read_to_string(format!("/proc/{pid}/statm")) else {
             continue;
         };
-        if let (Some((pid, ppid, group)), Some(rss)) = (parse_proc_stat(&stat), parse_statm(&statm, page)) {
-            table.push(Proc { pid, ppid, group, rss });
+        if let (Some((pid, ppid, group)), Some(rss)) =
+            (parse_proc_stat(&stat), parse_statm(&statm, page))
+        {
+            table.push(Proc {
+                pid,
+                ppid,
+                group,
+                rss,
+            });
         }
     }
     Some(table)
@@ -212,7 +233,11 @@ fn machine() -> (Option<u64>, Option<u64>) {
 
 #[cfg(target_os = "linux")]
 fn machine() -> (Option<u64>, Option<u64>) {
-    match std::fs::read_to_string("/proc/meminfo").ok().as_deref().and_then(parse_meminfo) {
+    match std::fs::read_to_string("/proc/meminfo")
+        .ok()
+        .as_deref()
+        .and_then(parse_meminfo)
+    {
         Some((total, available)) => (Some(total), Some(available)),
         None => (None, None),
     }
@@ -311,7 +336,11 @@ pub fn agent_memory(
     session_ids: Option<Vec<String>>,
 ) -> AgentMemory {
     let agents = chosen(host.running_pids(), session_ids.as_deref());
-    let sessions = if agents.is_empty() { Vec::new() } else { measure(&agents) };
+    let sessions = if agents.is_empty() {
+        Vec::new()
+    } else {
+        measure(&agents)
+    };
     let (total_bytes, free_bytes) = machine();
     AgentMemory {
         sessions,
@@ -351,7 +380,11 @@ mod tests {
         pids.sort_unstable();
         assert_eq!(pids, [500, 501, 502, 503, 504]);
         assert_eq!(tree_memory(500, &table), (1_275, 5));
-        assert_eq!(tree_memory(700, &table), (0, 0), "an agent no longer running");
+        assert_eq!(
+            tree_memory(700, &table),
+            (0, 0),
+            "an agent no longer running"
+        );
         assert_eq!(tree_memory(1, &table), (0, 0));
         assert_eq!(tree_memory(0, &table), (0, 0));
         // A loop in a broken table ends.
@@ -361,8 +394,17 @@ mod tests {
 
     #[test]
     fn ps_lines_are_read_in_kib() {
-        assert_eq!(parse_ps("  512   1   512  41984"), Some(proc(512, 1, 512, 41_984 * 1024)));
-        for bad in ["", "512 1 512", "512 1 512 x", "a 1 512 4", "512 1 512 4 extra"] {
+        assert_eq!(
+            parse_ps("  512   1   512  41984"),
+            Some(proc(512, 1, 512, 41_984 * 1024))
+        );
+        for bad in [
+            "",
+            "512 1 512",
+            "512 1 512 x",
+            "a 1 512 4",
+            "512 1 512 4 extra",
+        ] {
             assert_eq!(parse_ps(bad), None, "{bad:?}");
         }
     }
@@ -372,10 +414,16 @@ mod tests {
         let stat = "4242 (node (MCP) srv) S 4200 4200 4200 0 -1 4194560 1 0 0 0";
         assert_eq!(parse_proc_stat(stat), Some((4242, 4200, 4200)));
         assert_eq!(parse_proc_stat("garbage"), None);
-        assert_eq!(parse_statm("10000 2500 300 1 0 900 0", 4096), Some(2500 * 4096));
+        assert_eq!(
+            parse_statm("10000 2500 300 1 0 900 0", 4096),
+            Some(2500 * 4096)
+        );
         assert_eq!(parse_statm("10000", 4096), None);
         let meminfo = "MemTotal:        8048576 kB\nMemFree:          123456 kB\nMemAvailable:    3145728 kB\n";
-        assert_eq!(parse_meminfo(meminfo), Some((8_048_576 * 1024, 3_145_728 * 1024)));
+        assert_eq!(
+            parse_meminfo(meminfo),
+            Some((8_048_576 * 1024, 3_145_728 * 1024))
+        );
         assert_eq!(parse_meminfo("MemTotal: 1 kB\n"), None);
     }
 
@@ -390,7 +438,10 @@ Pages speculative:                         2000.\n\
 Pages throttled:                              0.\n\
 Pages wired down:                         70000.\n\
 Pages purgeable:                           1000.\n";
-        assert_eq!(parse_vm_stat(text), Some((3000 + 80000 + 2000 + 1000) * 16384));
+        assert_eq!(
+            parse_vm_stat(text),
+            Some((3000 + 80000 + 2000 + 1000) * 16384)
+        );
         assert_eq!(parse_vm_stat("Pages free: 3.\n"), None);
     }
 
@@ -398,7 +449,13 @@ Pages purgeable:                           1000.\n";
     fn only_the_running_agents_asked_for_are_measured() {
         let running = vec![("a".to_string(), 10), ("b".to_string(), 20)];
         assert_eq!(chosen(running.clone(), None), running);
-        assert_eq!(chosen(running.clone(), Some(&["b".to_string(), "gone".to_string()])), [("b".to_string(), 20)]);
+        assert_eq!(
+            chosen(
+                running.clone(),
+                Some(&["b".to_string(), "gone".to_string()])
+            ),
+            [("b".to_string(), 20)]
+        );
         assert!(chosen(running, Some(&[])).is_empty());
     }
 

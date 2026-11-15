@@ -217,7 +217,9 @@ fn open_for_kill(pid: u32) -> io::Result<(OwnedHandle, u64)> {
 
 /// The process opened to read its memory (`tree_working_set`), with its creation time.
 fn open_for_reading(pid: u32) -> io::Result<(OwnedHandle, u64)> {
-    use windows_sys::Win32::System::Threading::{PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ};
+    use windows_sys::Win32::System::Threading::{
+        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ,
+    };
     open_with(pid, PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ)
 }
 
