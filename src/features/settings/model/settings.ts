@@ -43,6 +43,7 @@ export type SettingsSectionId =
   | "appearance"
   | "keybindings"
   | "phones"
+  | "agents"
   | "chat"
   | "research"
   | "voice"
@@ -137,6 +138,19 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
       "phone mobile tablet device token pair connect remote network wifi lan access revoke browser",
     // Letting phones in is the owner's, at the computer: the bridge answers
     // every phone_access_* / phone_devices_* with "managed on the computer".
+    phone: false,
+  },
+  {
+    id: "agents",
+    group: "agents",
+    label: "Agents",
+    description:
+      "How agents work for you: the heartbeat that keeps them going, how many sub-agents may run at once, roadmap continuation, how their questions reach you, and who runs the Orchestrator.",
+    keywords:
+      "agent agents heartbeat nudge idle continue background job monitor test ci sub-agent subagent limit parallel max running roadmap milestone question popup card orchestrator worktree",
+    // The heartbeat and its switches act in the desktop window that runs the
+    // agents and are kept in its storage (`agentSettings.ts`); a phone's copy
+    // would steer nothing.
     phone: false,
   },
   {
@@ -423,8 +437,32 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     keywords: "session log capture memory delete keep days idle retention clean up chat history",
   },
   {
+    id: "agent-heartbeat",
+    section: "agents",
+    label: "Heartbeat",
+    keywords: "heartbeat interval minutes nudge idle continue background job monitor test ci stuck blocked card",
+  },
+  {
+    id: "subagent-limit",
+    section: "agents",
+    label: "Sub-agents at once",
+    keywords: "sub-agent subagent limit parallel max running workers worktree build slower",
+  },
+  {
+    id: "roadmap-continuation",
+    section: "agents",
+    label: "Roadmap continuation",
+    keywords: "roadmap milestone continue keep going automatic next",
+  },
+  {
+    id: "question-popups",
+    section: "agents",
+    label: "Agent questions as popup cards",
+    keywords: "question ask popup card notification multiple choice options",
+  },
+  {
     id: "orchestration-engine",
-    section: "chat",
+    section: "agents",
     label: "Let the memory engine run the Orchestrator",
     keywords: "orchestrator orchestration lead agents workers incord memory engine plan",
   },
@@ -436,7 +474,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   },
   {
     id: "auto-worktree",
-    section: "worktrees",
+    section: "agents",
     label: "A second agent gets its own worktree",
     keywords: "git worktree automatic isolate parallel agents same code current checkout new",
   },

@@ -7,10 +7,7 @@ import {
   saveSessionCaptureSettings,
   type SessionCaptureSettings,
 } from "../../sessions/data/sessionCaptureSettings";
-import {
-  orchestrationByEngine,
-  setOrchestrationByEngine,
-} from "../../orchestration/engine/engineProposal";
+import { AgentsPage } from "./AgentsSettings";
 import {
   ArrowDownCircle,
   ImagePlus,
@@ -203,9 +200,6 @@ import {
   loadFormatOnSave,
   loadGridArcadeEnabled,
   loadLiveAgentsEnabled,
-  loadAutoWorktree,
-  saveAutoWorktree,
-  subscribeAutoWorktree,
   loadCleanFinishedWorktrees,
   saveCleanFinishedWorktrees,
   subscribeCleanFinishedWorktrees,
@@ -505,8 +499,8 @@ export function SettingsView({
               {section === "appearance" ? (
                 <AppearancePage appearance={appearance} />
               ) : null}
+              {section === "agents" ? <AgentsPage /> : null}
               {section === "chat" ? <ChatPage /> : null}
-              {section === "chat" ? <OrchestratorSetting /> : null}
               {section === "chat" ? (
                 <BrowserSnapshotSettings cwd={cwd} recents={recents} card={BrowserSnapshotCard} />
               ) : null}
@@ -532,7 +526,7 @@ export function SettingsView({
               {section === "providers" ? (
                 <ProvidersPage cwd={cwd} recents={recents} />
               ) : null}
-              {section === "worktrees" ? <AutoWorktreeSetting /> : null}
+              {section === "worktrees" ? <FinishedWorktreesSetting /> : null}
               {section === "worktrees" ? (
                 <WorktreesPage
                   cwd={cwd}
@@ -2559,39 +2553,9 @@ function formatDate(value: number): string {
   }
 }
 
-/**
- * Who runs the Orchestrator: Watchman, or the memory engine (M7,
- * `features/orchestration/engine`). Read when a plan starts, so a run keeps
- * the choice it began with.
- */
 /** The Browser card's frame, named by its `SETTINGS_INDEX` id here, where the settings page keeps its ids. */
 function BrowserSnapshotCard(props: BrowserCardProps) {
   return <Group id="browser-auto-snapshot" {...props} />;
-}
-
-function OrchestratorSetting() {
-  const [byEngine, setByEngine] = useState(orchestrationByEngine);
-  return (
-    <Group
-      title="Orchestrator"
-      description="The lead you pick plans the work, then hands it to agents of its own."
-    >
-      <Row
-        id="orchestration-engine"
-        label="Let the memory engine run the Orchestrator"
-        description="The memory engine plans from the project's memory, schedules the agents and decides what happens next; Watchman starts the agents, runs their turns and reports back. Only for a project the engine knows; elsewhere Watchman runs it as before."
-      >
-        <Toggle
-          label="Let the memory engine run the Orchestrator"
-          on={byEngine}
-          onChange={(on) => {
-            setOrchestrationByEngine(on);
-            setByEngine(on);
-          }}
-        />
-      </Row>
-    </Group>
-  );
 }
 
 /**
@@ -2653,25 +2617,20 @@ function SessionCaptureSetting() {
   );
 }
 
-/** Whether a second agent in a Git project starts in a worktree of its own. */
-function AutoWorktreeSetting() {
-  const on = useSyncExternalStore(subscribeAutoWorktree, loadAutoWorktree);
+/**
+ * Whether an agent's worktree goes once its work is in. (Whether a second agent gets one moved to
+ * Settings › Agents, `AgentsSettings.tsx`.)
+ */
+function FinishedWorktreesSetting() {
   const clean = useSyncExternalStore(
     subscribeCleanFinishedWorktrees,
     loadCleanFinishedWorktrees,
   );
   return (
     <Group
-      title="New agents"
-      description="Several agents can work on the same code at once without touching each other's files."
+      title="Finished worktrees"
+      description="Agents' worktrees are tidied away once their work is in."
     >
-      <Row
-        id="auto-worktree"
-        label="A second agent gets its own worktree"
-        description="An agent working alone edits the project folder directly. An agent you start while another is working (or waiting on you) in the project folder gets a worktree and branch of its own, made when you send its first message. Pick Current checkout in the composer to keep it in the project folder. Automations and the Orchestrator keep their own choice."
-      >
-        <Toggle label="A second agent gets its own worktree" on={on} onChange={saveAutoWorktree} />
-      </Row>
       <Row
         id="clean-finished-worktrees"
         label="Remove finished worktrees"

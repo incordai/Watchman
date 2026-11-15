@@ -151,8 +151,10 @@ import {
   ROADMAP_CONTINUE_EVENT,
   ROADMAP_ORIGIN,
   continueRoadmap,
+  isStopMessage,
   roadmapOwnerMessage,
 } from "../../features/projects/model/roadmapFlow";
+import { noteOwnerSpoke, noteOwnerStop } from "../../features/sessions/model/heartbeat";
 import { readReplyAloud, speaksSessionReply } from "../../features/voice/model/readAloud";
 import { beginTurnSpeech, finishTurnSpeech, sayWorkDone } from "../../features/voice/model/turnSpeech";
 import { nudgeWatchedFiles } from "../../features/files/model/fileWatch";
@@ -236,10 +238,13 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
     ): SubmissionAcceptance => {
       if (editedResends.isActive(sessionId)) return false;
       // The owner's own message tells the project's roadmap to hold (a message that says stop) or to go on
-      // (`roadmapFlow.ts`); what Watchman sends on its own never does.
+      // (`roadmapFlow.ts`); what Watchman sends on its own never does. The heartbeat leaves a chat the owner
+      // told to stop alone, and looks at it again once they write anything else (`heartbeat.ts`).
       if (options?.origin === "owner") {
         const owned = sessionsRef.current.find((entry) => entry.id === sessionId);
         if (owned && !owned.inboxAsk && !owned.orchestrationLeadId) void roadmapOwnerMessage(sessionWorkCwd(owned), text);
+        if (isStopMessage(text)) noteOwnerStop(sessionId);
+        else noteOwnerSpoke(sessionId);
       }
       const controlError = orchestrator.submissionError(
         sessionId,

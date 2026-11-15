@@ -229,6 +229,12 @@ export const ENGINE_API = {
     jobsRun: "/v1/memory/settings/jobs/run",
     audit: "/v1/memory/settings/audit",
     embed: "/v1/memory/settings/embed",
+    /**
+     * How many sub-agents one task may run at once (engine `agents/subagent_limit.rs`,
+     * `subagents.max_running`): GET → `{settings: {max_running}, name, default, min, max, why}`;
+     * POST `{max_running}` → the same, 400 `{error}` outside 1 to 3.
+     */
+    subagents: "/v1/memory/settings/subagents",
   },
 
   /*

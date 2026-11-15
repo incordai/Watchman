@@ -37,6 +37,7 @@ import { isWebClient } from "../../platform/web/mode";
 import { createLateApprovalResumer } from "../model/lateApprovals";
 import { claimDelivery, fetchDecidedCards } from "../../features/memory/model/ownerConsole";
 import { createReplyAsks, raiseReplyAsk } from "../model/replyAsks";
+import { loadQuestionPopups } from "../../features/settings/model/agentSettings";
 import { appLog } from "../../shared/appLog";
 import type { SidebarTabId } from "../../features/settings/model/appearance";
 import type { SpaceSelection } from "../../features/spaces/model/spaces";
@@ -467,6 +468,7 @@ function useEngineResumes(
           ...mark,
         }),
       log: appLog,
+      popups: loadQuestionPopups,
     });
     const timer = window.setInterval(() => {
       pass().catch(() => undefined);

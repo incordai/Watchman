@@ -97,12 +97,19 @@ export function pendingApprovalForSession(
  * only while that conversation was not the one being typed in.)
  *
  * An orchestrated worker answers to its lead, never to the user directly.
+ *
+ * With `questionPopups` off (Settings › Agents, "Agent questions as popup
+ * cards") a question is answered in its transcript only; approvals stay cards.
  */
-export function approvalNotices(sessions: Session[]): Array<PendingApprovalNotice & { session: Session }> {
+export function approvalNotices(
+  sessions: Session[],
+  options: { questionPopups?: boolean } = {},
+): Array<PendingApprovalNotice & { session: Session }> {
+  const questionPopups = options.questionPopups ?? true;
   const notices: Array<PendingApprovalNotice & { session: Session }> = [];
   for (const session of sessions) {
     if (session.orchestrationLeadId) continue;
-    const question = pendingQuestionNotice(session);
+    const question = questionPopups ? pendingQuestionNotice(session) : null;
     if (question && !session.inboxAsk) notices.push({ ...question, session });
     const approval = session.worktreeRemoved
       ? null

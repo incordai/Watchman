@@ -1,5 +1,6 @@
 import { ENGINE_API } from "../../../config/engineApi";
 import { engineJson, list, record } from "../../memory/model/memoryEngine";
+import { loadRoadmapContinuation } from "../../settings/model/agentSettings";
 import type { HarnessId } from "../../sessions/model/session";
 
 /*
@@ -144,10 +145,27 @@ export async function roadmapOwnerMessage(cwd: string, words: string): Promise<v
   else await roadmapResume(cwd);
 }
 
+/** When Watchman last sent each session on through its roadmap, by session id (epoch ms). */
+const continuedAt = new Map<string, number>();
+
+/**
+ * When Watchman last sent `sessionId` a roadmap continue, or undefined. The heartbeat reads it so it never
+ * sends a second continue right behind one (`sessions/model/heartbeat.ts`).
+ */
+export function roadmapContinuedAt(sessionId: string): number | undefined {
+  return continuedAt.get(sessionId);
+}
+
+/** Notes a roadmap continue sent into `sessionId` now (also the heartbeat's own roadmap nudge). */
+export function noteRoadmapContinue(sessionId: string, now = Date.now()): void {
+  continuedAt.set(sessionId, now);
+}
+
 /**
  * A turn ended in `cwd` for an agent the engine's hook does not continue: asks the engine, and when it says
  * continue, raises the event that sends its reason into the same session as an automated prompt. Nothing is
- * sent for "allow" or "ask". Returns the answer.
+ * sent for "allow" or "ask", and nothing at all while the owner has roadmap continuation off (Settings ›
+ * Agents). Returns the answer.
  */
 export async function continueRoadmap(
   session: { id: string; harness: HarnessId },
@@ -155,9 +173,12 @@ export async function continueRoadmap(
   lastWords: string,
   raise: (sessionId: string, prompt: string) => void = raiseContinue,
 ): Promise<TurnEndAnswer | null> {
-  if (engineContinues(session.harness)) return null;
+  if (engineContinues(session.harness) || !loadRoadmapContinuation()) return null;
   const answer = await roadmapTurnEnd(cwd, session.id, lastWords);
-  if (answer.action === "continue" && answer.reason.trim()) raise(session.id, answer.reason);
+  if (answer.action === "continue" && answer.reason.trim()) {
+    noteRoadmapContinue(session.id);
+    raise(session.id, answer.reason);
+  }
   return answer;
 }
 

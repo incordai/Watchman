@@ -65,6 +65,8 @@ import {
 } from "./workspaceTabModel";
 import { useCacheGuard } from "./hooks/useCacheGuard";
 import { useIdleWatch } from "./hooks/useIdleWatch";
+import { useHeartbeat } from "./hooks/useHeartbeat";
+import { loadQuestionPopups, subscribeAgentSettings } from "../features/settings/model/agentSettings";
 import { useSessionLaunch } from "./hooks/useSessionLaunch";
 import { useSubmitSession } from "./hooks/useSubmitSession";
 import { useOrchestrationHost } from "./hooks/useOrchestrationHost";
@@ -1369,8 +1371,13 @@ function Workspace({
 
   // Every session's permission request is answered on its card, never in the
   // transcript (`SessionPane.tsx` passes the transcript no approval handler),
-  // and every question an agent asks with its tool has a card with its options.
-  const approvalToasts = useMemo(() => approvalNotices(sessions), [sessions]);
+  // and every question an agent asks with its tool has a card with its options,
+  // unless the owner turned those popups off (Settings › Agents).
+  const questionPopups = useSyncExternalStore(subscribeAgentSettings, loadQuestionPopups);
+  const approvalToasts = useMemo(
+    () => approvalNotices(sessions, { questionPopups }),
+    [sessions, questionPopups],
+  );
 
   useEffect(() => {
     syncDockBadge(sessions);
@@ -2780,6 +2787,11 @@ function Workspace({
   // THE IDLE WATCH (`hooks/useIdleWatch.ts`): a dead agent resumed a bounded
   // number of times, and a silent turn said, in projects whose brief has it on.
   useIdleWatch({ sessionsRef, deadAgentResume, agentResumes, enqueueHarnessEvent, flushHarnessEvents, onSubmit });
+
+  // THE AGENT HEARTBEAT (`hooks/useHeartbeat.ts`): every N minutes (Settings ›
+  // Agents) an idle live session with work left gets one automated nudge, and
+  // one that has not moved over two beats raises an owner card.
+  useHeartbeat({ sessionsRef, onSubmit });
 
   // USAGE LIMITS (`hooks/useUsageLimitResume.ts`): another account for a
   // usage-limited session, resuming at reset, and asking when it resets.

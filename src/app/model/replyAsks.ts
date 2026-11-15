@@ -82,6 +82,11 @@ export interface ReplyAskDeps {
   submit: (id: string, prompt: string, requestId: string, mark: PromptMark) => boolean | Promise<boolean>;
   /** One line in watchman.log per card raised or declined. */
   log?: (event: string, detail: string) => void;
+  /**
+   * Whether agent questions become popup cards (Settings › Agents); left out, they do. A question
+   * found while it is off stays in its chat and raises no card, even once it is turned back on.
+   */
+  popups?: () => boolean;
 }
 
 /**
@@ -111,7 +116,7 @@ export function createReplyAsks(deps: ReplyAskDeps) {
         const key = `${session.id}:${last.id}`;
         if (raised.has(key)) continue;
         raised.add(key);
-        if (!seeded) continue;
+        if (!seeded || deps.popups?.() === false) continue;
         const token = await deps.raise(replyAskCard(session, ask, last.id)).catch(() => null);
         if (token) cards.set(token, { sessionId: session.id, blockId: last.id });
         // So a question that raised no card can be told from one that was never found.
