@@ -201,9 +201,11 @@ describe("Codex requests reach the chat and notifications", () => {
         .find((b) => b.textContent?.trim() === "Decline")!
         .click(),
     );
+    // SPEC CHANGED (owner, 2026-11-14: every question of an ask at once, one Send for all): the
+    // form's button is Send, not the old step-by-step Continue.
     await act(async () =>
       buttons()
-        .find((b) => b.textContent?.trim() === "Continue")!
+        .find((b) => b.textContent?.trim() === "Send")!
         .click(),
     );
     expect(sent.find((m) => m.id === 91)?.result).toEqual({
@@ -354,9 +356,10 @@ describe("Codex requests reach the chat and notifications", () => {
         expect(sent.some((m) => m.id === 91)).toBe(false);
         expect(document.querySelector("[data-question-form]")).not.toBeNull();
         if (action === "click") {
+          // SPEC CHANGED (owner, 2026-11-14): one Send answers the ask, not Continue.
           await act(async () => {
             Array.from(container.querySelectorAll("button"))
-              .find((b) => b.textContent?.trim() === "Continue")!
+              .find((b) => b.textContent?.trim() === "Send")!
               .click();
           });
           expect(sent.find((m) => m.id === 91)?.result).toEqual({
