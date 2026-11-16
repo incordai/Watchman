@@ -14,6 +14,7 @@ import {
   saveRoadmapContinuation,
   subscribeAgentSettings,
 } from "../model/agentSettings";
+import { fetchRoadmapContinuation, saveRoadmapContinuationOnEngine } from "../model/roadmapContinuation";
 import { loadAutoWorktree, saveAutoWorktree, subscribeAutoWorktree } from "../model/settings";
 import {
   fetchSubagentLimit,
@@ -25,10 +26,10 @@ import { Group, Row, Select, Toggle } from "./settingsControls";
 
 /*
  * SETTINGS › AGENTS (the owner, 2026-11-15): every agent-related setting on one page, each with its one
- * line. The heartbeat, roadmap continuation and question popups are the desktop's own
- * (`model/agentSettings.ts`); the sub-agent limit is the engine's and is read from and saved to it
- * (`model/subagentLimit.ts`); the Orchestrator's runner and the new-agent worktree switch moved here
- * from Chat and Worktrees.
+ * line. The heartbeat and question popups are the desktop's own (`model/agentSettings.ts`); the sub-agent
+ * limit and the roadmap's continuation are the engine's and are read from and saved to it
+ * (`model/subagentLimit.ts`, `model/roadmapContinuation.ts`); the Orchestrator's runner and the new-agent
+ * worktree switch moved here from Chat and Worktrees.
  */
 
 export function AgentsPage() {
@@ -124,14 +125,41 @@ function SubagentLimitSetting() {
 function AgentFlowSettings() {
   const continuation = useSyncExternalStore(subscribeAgentSettings, loadRoadmapContinuation);
   const popups = useSyncExternalStore(subscribeAgentSettings, loadQuestionPopups);
+  // The engine holds the switch (`model/roadmapContinuation.ts`): read once, and each change saved there.
+  const [note, setNote] = useState<string | null>(null);
+  useEffect(() => {
+    let current = true;
+    fetchRoadmapContinuation().then(
+      () => {
+        if (current) setNote(null);
+      },
+      () => {
+        if (current) setNote("The memory engine did not answer: this is this window's last copy of the switch.");
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, []);
+  const switchContinuation = (on: boolean) => {
+    saveRoadmapContinuation(on);
+    saveRoadmapContinuationOnEngine(on).then(
+      () => setNote(null),
+      (error: unknown) => {
+        saveRoadmapContinuation(!on);
+        setNote(error instanceof Error ? error.message : "The memory engine refused the change.");
+      },
+    );
+  };
   return (
     <Group title="Roadmap and questions" description="How an agent keeps going, and how it asks you things.">
       <Row
         id="roadmap-continuation"
         label="Roadmap continuation"
-        description="An agent in a project with a roadmap is sent on to the next milestone until the roadmap is done. Turned off, Watchman sends nothing; agents whose own CLI runs the engine's stop hook are still sent on by the engine."
+        description="An agent in a project with a roadmap is sent on to the next milestone until the roadmap is done. The memory engine keeps this switch: turned off, no agent is sent on, neither by its own CLI's stop hook nor by Watchman."
       >
-        <Toggle label="Roadmap continuation" on={continuation} onChange={saveRoadmapContinuation} />
+        <Toggle label="Roadmap continuation" on={continuation} onChange={switchContinuation} />
+        {note ? <span className="text-[12px] text-content/45">{note}</span> : null}
       </Row>
       <Row
         id="question-popups"
