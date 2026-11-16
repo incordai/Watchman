@@ -467,8 +467,10 @@ mod tests {
 
     #[test]
     fn a_missing_asked_file_reads_as_nothing_asked() {
-        let dir = scratch("none").join("not-made");
+        let parent = scratch("none");
+        let dir = parent.join("not-made");
         assert!(prompted::read(&dir).is_empty());
+        std::fs::remove_dir_all(parent).unwrap();
     }
 
     #[cfg(windows)]
