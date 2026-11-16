@@ -653,7 +653,11 @@ pub fn claude_plugins_auto_update(app: AppHandle) -> Option<AutoMaintenance> {
         let mut state = hold(&STATE);
         let now = Instant::now();
         // Held back while the engine wires the agents, and not counted as started.
-        if !may_start(crate::memory_engine::pass_running(&app), state.last_started, now) {
+        if !may_start(
+            crate::memory_engine::pass_running(&app),
+            state.last_started,
+            now,
+        ) {
             return None;
         }
         state.last_started = Some(now);
@@ -878,10 +882,19 @@ mod tests {
     #[test]
     fn the_automatic_run_waits_for_the_engine_to_finish_wiring_the_agents() {
         let now = Instant::now();
-        assert!(!may_start(true, None, now), "launch, engine busy: held back");
+        assert!(
+            !may_start(true, None, now),
+            "launch, engine busy: held back"
+        );
         assert!(may_start(false, None, now), "launch, engine done: starts");
-        assert!(!may_start(true, Some(now), now + AUTO_EVERY), "due, engine busy: held back");
-        assert!(!may_start(false, Some(now), now + Duration::from_secs(60)), "not due: as before");
+        assert!(
+            !may_start(true, Some(now), now + AUTO_EVERY),
+            "due, engine busy: held back"
+        );
+        assert!(
+            !may_start(false, Some(now), now + Duration::from_secs(60)),
+            "not due: as before"
+        );
     }
 
     #[test]

@@ -178,7 +178,8 @@ fn answers_200(url: &str, timeout: Duration, key: Option<&str>) -> bool {
 /// Whether the engine's pass (install, start, wiring the agents) is running now. Watchman's
 /// automatic Claude Code plugin run waits for it (`claude_plugins::may_start`).
 pub fn pass_running(app: &tauri::AppHandle) -> bool {
-    app.try_state::<EngineHost>().is_some_and(|host| host.running.load(Ordering::SeqCst))
+    app.try_state::<EngineHost>()
+        .is_some_and(|host| host.running.load(Ordering::SeqCst))
 }
 
 /// Run one pass on its own thread, unless one is running.
