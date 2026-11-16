@@ -57,10 +57,30 @@ pub fn origin() -> String {
     settings().origin()
 }
 
-/// Writes `cfg.setup_sources` to `cfg.setup_file` whole: the engine never reads a
-/// half-written file, and an unchanged file is not touched.
+/// Watchman Whiteboard's MCP script in this install's resources, set once by [`init`]
+/// (`resources/whiteboard`, bundled by tauri.conf.json; the board itself: its UPSTREAM file).
+static WHITEBOARD_SCRIPT: OnceLock<String> = OnceLock::new();
+
+/// Where the board's MCP script sits under the resource folder.
+const WHITEBOARD_SCRIPT_IN_RESOURCES: &str = "whiteboard/skills/talk-on-board/scripts/mcp.js";
+
+/// `sources` with `whiteboard.script` set to `script` (the engine then gives every agent the board,
+/// Inmem `providers::whiteboard`), or as they are when this install ships no board. CALLED BY
+/// [`write_setup_sources`]; tests in config_tests.rs.
+pub(crate) fn with_whiteboard(sources: &serde_json::Value, script: Option<&str>) -> serde_json::Value {
+    let mut out = sources.clone();
+    if let (Some(script), Some(map)) = (script, out.as_object_mut()) {
+        map.insert("whiteboard".into(), serde_json::json!({ "script": script }));
+    }
+    out
+}
+
+/// Writes `cfg.setup_sources` (with the board's script, [`with_whiteboard`]) to
+/// `cfg.setup_file` whole: the engine never reads a half-written file, and an
+/// unchanged file is not touched.
 pub(crate) fn write_setup_sources(cfg: &EngineConfig) -> Result<(), String> {
-    let text = serde_json::to_string_pretty(&cfg.setup_sources).map_err(|e| e.to_string())?;
+    let sources = with_whiteboard(&cfg.setup_sources, WHITEBOARD_SCRIPT.get().map(String::as_str));
+    let text = serde_json::to_string_pretty(&sources).map_err(|e| e.to_string())?;
     if std::fs::read_to_string(&cfg.setup_file).is_ok_and(|now| now == text) {
         return Ok(());
     }
@@ -96,6 +116,11 @@ pub fn init(app: &tauri::AppHandle) {
         ),
     };
     let cfg = CONFIG.get_or_init(|| cfg);
+    // The board's script, when this install ships it. Tauri gives the resource folder in its long
+    // Windows form (\\?\C:\...), which another program may refuse, so it is passed on plain.
+    if let Some(script) = app.path().resource_dir().ok().map(|dir| dir.join(WHITEBOARD_SCRIPT_IN_RESOURCES)).filter(|p| p.is_file()) {
+        let _ = WHITEBOARD_SCRIPT.set(crate::agent_tools::plain_path(&script.to_string_lossy()));
+    }
     let mut status = EngineStatus::new(cfg, bundled_engine(cfg).map(|p| p.display().to_string()));
     status.problems.extend(problem);
     // Before the first pass runs any engine command, so `setup` and `serve` both
