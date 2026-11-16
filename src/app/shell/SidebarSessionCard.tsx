@@ -37,6 +37,7 @@ import { suppressTextSelection } from "../../shared/lib/drag";
 import type { SessionListDropTarget } from "../../features/sessions/model/sessionFolders";
 import type { SessionSummary } from "../../features/sessions/data/sessionStore";
 import { HarnessIcon } from "../../features/sessions/ui/HarnessIcon";
+import { ProjectIcon } from "../../features/projects/ui/ProjectIcon";
 import { AgentMemoryFigure } from "../../features/sessions/ui/AgentMemoryFigure";
 import { TerminalSpinner } from "../../features/sessions/ui/TerminalSpinner";
 import { LAYER } from "../../shared/lib/layers";
@@ -590,7 +591,12 @@ function cardPadding(compact: boolean, expanded: boolean): string {
   return compact ? "py-1.5" : "py-2";
 }
 
-/** The card's header lines: agent and model over the title, or the title alone when compact. */
+/**
+ * The card's header lines: agent and model over the title, or the title alone when compact.
+ * THE ICONS (the owner, 2026-11-15): the AI's icon only beside the AI's name, still; the
+ * project's own mascot or icon (project settings) beside the title, still, the same one the
+ * worktree tab shows; while it works, Watchman's own spinning mark (`StatusLabel`).
+ */
 function CardHeading({ props, title, draft, short }: { props: SessionCardProps; title: string; draft: boolean; short: boolean }) {
   const { session } = props;
   const marks = <CardMarks props={props} draft={draft} />;
@@ -598,7 +604,7 @@ function CardHeading({ props, title, draft, short }: { props: SessionCardProps; 
     <>
       {short ? null : (
         <span className="relative flex items-center gap-2">
-          <span className="flex min-w-0 flex-1 items-center gap-1.5">
+          <span data-ai-name className="flex min-w-0 flex-1 items-center gap-1.5">
             <HarnessIcon harness={session.harness} className="size-3.5 shrink-0" />
             <span className="min-w-0 truncate text-[11px] text-content/50">
               {resolveModel(session.harness, session.model).name}
@@ -609,6 +615,7 @@ function CardHeading({ props, title, draft, short }: { props: SessionCardProps; 
       )}
       <span className={`relative flex min-w-0 items-center gap-1.5 ${short ? "" : "mt-1"}`}>
         {session.pinned ? <Pin className="size-3 shrink-0 text-content/45" strokeWidth={1.75} /> : null}
+        <ProjectIcon projectPath={session.cwd} />
         <span className="min-w-0 flex-1 line-clamp-1 text-[13px] font-semibold leading-snug text-content">{title}</span>
         {short ? marks : null}
       </span>

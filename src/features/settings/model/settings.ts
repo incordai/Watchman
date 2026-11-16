@@ -54,6 +54,7 @@ export type SettingsSectionId =
   | "guards"
   | "rules"
   | "account"
+  | "services"
   | "connectors"
   | "companies"
   | "team"
@@ -265,6 +266,17 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     // The computer's own account and engine: signing in listens on the
     // computer's loopback (cloud_oauth_*), and linking, signing out and
     // repairing the engine are its commands, none of them carried.
+    phone: false,
+  },
+  {
+    id: "services",
+    group: "workspace",
+    label: "Services",
+    description:
+      "Every Incord service and whether Watchman is connected to it on this machine: Inmem, Incode, Inbrowse, Inagent, Insi, Inveda, Inlang and Manthan.",
+    keywords:
+      "services service incord inmem memory incode inbrowse browser inagent insi inveda inlang manthan connected connection status",
+    // The checks read this computer (its engine, its browser, its CLIs); a phone has its own.
     phone: false,
   },
   {

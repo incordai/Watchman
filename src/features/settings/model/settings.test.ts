@@ -691,6 +691,9 @@ describe("settings navigation", () => {
       "guards",
       "rules",
       "account",
+      // SPEC CHANGED, 2026-11-15 (the owner): a Services page, every Incord service linked to
+      // Watchman with only the connected ones live, listed before Connectors.
+      "services",
       "connectors",
       "companies",
       "team",
