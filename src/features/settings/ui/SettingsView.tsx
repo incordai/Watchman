@@ -253,6 +253,7 @@ import { loadMinimizeToBar, saveMinimizeToBar } from "../../minibar/model/miniba
 import { saveNotifySpeak } from "../../voice/model/voicePreferences";
 import { ProfilePage } from "../../profile/ui/ProfilePage";
 import { PhonesPage } from "../../phones/ui/PhonesPage";
+import { PermissionsPage } from "../../permissions/ui/PermissionsPage";
 import { TeamSettingsPage } from "../../team/ui/TeamSettingsPage";
 import { AccountPage } from "../../account/ui/AccountPage";
 import { CompaniesPage } from "../../spaces/ui/CompaniesPage";
@@ -509,6 +510,7 @@ export function SettingsView({
               {section === "local-models" ? <LocalModelsSettings /> : null}
               {section === "profile" ? <ProfilePage /> : null}
               {section === "phones" ? <PhonesPage /> : null}
+              {section === "permissions" ? <PermissionsPage /> : null}
               {section === "account" ? <AccountPage /> : null}
               {section === "connectors" ? <ConnectorsPage /> : null}
               {section === "companies" ? (

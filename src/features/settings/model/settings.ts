@@ -43,6 +43,7 @@ export type SettingsSectionId =
   | "appearance"
   | "keybindings"
   | "phones"
+  | "permissions"
   | "agents"
   | "chat"
   | "research"
@@ -139,6 +140,18 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
       "phone mobile tablet device token pair connect remote network wifi lan access revoke browser",
     // Letting phones in is the owner's, at the computer: the bridge answers
     // every phone_access_* / phone_devices_* with "managed on the computer".
+    phone: false,
+  },
+  {
+    id: "permissions",
+    group: "app",
+    label: "Permissions",
+    description:
+      "What this computer makes you allow before Watchman can use the microphone, work other apps, or see the screen.",
+    keywords:
+      "permission allow privacy microphone accessibility screen recording automation system events security macos windows",
+    // The computer's own system switches, read and asked for by the desktop app
+    // (`permissions_status`, not carried by the bridge).
     phone: false,
   },
   {

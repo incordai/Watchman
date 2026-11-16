@@ -3,7 +3,6 @@ import {
   requestNotificationPermission,
   saveNotificationsEnabled,
 } from "../features/notifications/model/notifications";
-import { IS_MAC } from "../platform/tauri/platform";
 
 /*
  * What an installed Watchman asks of the system, once, the first time it
@@ -12,8 +11,11 @@ import { IS_MAC } from "../platform/tauri/platform";
  *   and the phone link are there after a restart;
  * - notifications on, and the system's permission for them (macOS asks;
  *   Windows only lets the owner block them);
- * - on macOS, the microphone, so the first dictation is not stopped by the
- *   system's prompt. Windows asks a desktop app nothing for it.
+ * The microphone and the other system permissions are not asked here: the
+ * first-run sheet lists each with its own Allow button, so the system's prompt
+ * comes after a line saying what it is for
+ * (`features/permissions/ui/PermissionSetup.tsx`; macOS used to ask for the
+ * microphone from here, with no word before it).
  * Each is a default the owner changes in Settings › General; a choice already
  * made (notifications switched off before) is left as it is.
  *
@@ -70,8 +72,6 @@ export async function runSystemSetup(): Promise<void> {
     saveNotificationsEnabled(true);
     await requestNotificationPermission();
   }
-
-  if (IS_MAC) await askMicrophone();
 }
 
 const SETUP_ERROR_KEY = "engine:setup";
@@ -109,21 +109,4 @@ export async function watchEngineSetup(): Promise<void> {
     (status) => status && show(status),
     () => undefined,
   );
-}
-
-/** Asks for the microphone once, if the system has not been asked, and lets go of it at once. */
-async function askMicrophone(): Promise<void> {
-  if (!navigator.mediaDevices?.getUserMedia) return;
-  try {
-    const status = await navigator.permissions?.query({ name: "microphone" as PermissionName });
-    if (status && status.state !== "prompt") return;
-  } catch {
-    // A webview that cannot say is asked.
-  }
-  try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    stream.getTracks().forEach((track) => track.stop());
-  } catch {
-    // Refused: dictation asks again when the microphone is pressed.
-  }
 }

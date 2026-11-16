@@ -671,8 +671,25 @@ fn relaunch_from_dev_bundle() -> Result<(), String> {
     // The linker's ad-hoc signature carries a `watchman-<hash>` identifier.
     // UNUserNotificationCenter refuses authorization, without prompting,
     // unless the signing identifier matches CFBundleIdentifier.
+    // The identity is the local one when there is one (`dev_signing_identity`),
+    // so the system's permission grants (Accessibility, Screen Recording,
+    // Microphone, Automation) survive the next rebuild. Ad hoc, each rebuild
+    // is a new program to the system and every grant is asked for again.
+    let identity = dev_signing_identity();
+    if identity == "-" {
+        eprintln!(
+            "watchman: macos dev bundle: signed ad hoc, so permission grants are lost at \
+             each rebuild; run scripts/dev-signing-identity.sh once to keep them"
+        );
+    }
     let signed = Command::new("/usr/bin/codesign")
-        .args(["--force", "--sign", "-", "--identifier", DEV_BUNDLE_ID])
+        .args([
+            "--force",
+            "--sign",
+            &identity,
+            "--identifier",
+            DEV_BUNDLE_ID,
+        ])
         .arg(&app)
         .status()
         .map(|status| status.success())
@@ -685,6 +702,51 @@ fn relaunch_from_dev_bundle() -> Result<(), String> {
         .args(std::env::args_os().skip(1))
         .exec();
     Err(err.to_string())
+}
+
+/// The name of the self-made signing identity that
+/// `scripts/dev-signing-identity.sh` puts in the login keychain.
+#[cfg(debug_assertions)]
+const DEV_SIGNING_NAME: &str = "Watchman Local Signing";
+#[cfg(debug_assertions)]
+const DEV_SIGNING_ENV: &str = "WATCHMAN_DEV_SIGN_IDENTITY";
+
+/// What the dev bundle is signed with: the identity named by
+/// `WATCHMAN_DEV_SIGN_IDENTITY` if set, else the local one from the keychain,
+/// else ad hoc (`-`). A debug build only: a release is signed by the release
+/// workflow with the Developer ID, and never reaches this.
+#[cfg(debug_assertions)]
+fn dev_signing_identity() -> String {
+    if let Some(identity) = std::env::var(DEV_SIGNING_ENV)
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+    {
+        return identity;
+    }
+    std::process::Command::new("/usr/bin/security")
+        .args(["find-identity", "-p", "codesigning"])
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .and_then(|out| identity_hash(&String::from_utf8_lossy(&out.stdout), DEV_SIGNING_NAME))
+        .unwrap_or_else(|| "-".into())
+}
+
+/// The SHA-1 of the identity called `name` in `security find-identity` output,
+/// whose lines read `  1) <40 hex digits> "<name>"`. Codesign is given the
+/// hash, not the name: two identities with one name make a name ambiguous.
+#[cfg(debug_assertions)]
+fn identity_hash(listing: &str, name: &str) -> Option<String> {
+    let quoted = format!("\"{name}\"");
+    listing
+        .lines()
+        .find(|line| line.contains(&quoted))
+        .and_then(|line| {
+            line.split_whitespace()
+                .find(|word| word.len() == 40 && word.chars().all(|c| c.is_ascii_hexdigit()))
+        })
+        .map(str::to_string)
 }
 
 #[cfg(debug_assertions)]
@@ -787,8 +849,12 @@ fn dev_bundle_plist(app_name: &str) -> Vec<u8> {
 	<string>0.1.75.5</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>13.0</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Watchman asks System Events to control other apps only when you ask an agent to do something on your Mac.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Watchman listens only while you hold the microphone on, to type what you say into the chat.</string>
 </dict>
 </plist>
 "#
@@ -848,6 +914,29 @@ mod tests {
         let (root, exe) = test_bundle_exe_path(".app");
         assert_eq!(existing_bundle_root_from_exe(&exe), None);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn identity_hash_reads_the_hash_of_the_named_identity() {
+        let listing = "  1) 0123456789ABCDEF0123456789ABCDEF01234567 \"Apple Development: A (X)\"\n  \
+                       2) FEDCBA9876543210FEDCBA9876543210FEDCBA98 \"Watchman Local Signing\"\n     \
+                       2 valid identities found\n";
+        assert_eq!(
+            identity_hash(listing, "Watchman Local Signing"),
+            Some("FEDCBA9876543210FEDCBA9876543210FEDCBA98".into())
+        );
+        assert_eq!(identity_hash(listing, "Someone Else"), None);
+        assert_eq!(
+            identity_hash("     0 valid identities found\n", "Watchman Local Signing"),
+            None
+        );
+    }
+
+    #[test]
+    fn dev_bundle_plist_names_why_it_asks_for_the_microphone_and_automation() {
+        let plist = String::from_utf8(dev_bundle_plist("Watchman")).unwrap();
+        assert!(plist.contains("<key>NSMicrophoneUsageDescription</key>"));
+        assert!(plist.contains("<key>NSAppleEventsUsageDescription</key>"));
     }
 
     #[test]

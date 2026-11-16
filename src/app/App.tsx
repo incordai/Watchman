@@ -192,6 +192,7 @@ import { ErrorToasts } from "../features/notifications/ui/ErrorToasts";
 import { GlobalTooltip } from "../shared/ui/GlobalTooltip";
 import { WebUnsupportedNotice } from "./web/WebUnsupportedNotice";
 import { PhoneSetup } from "./web/PhoneSetup";
+import { PermissionSetup } from "../features/permissions/ui/PermissionSetup";
 import { isWebClient } from "../platform/web/mode";
 import { whereItWorks } from "../platform/web/surface";
 import { unlessServing } from "../platform/tauri/serving";
@@ -4230,6 +4231,7 @@ function Workspace({
           <GlobalTooltip />
           <WebUnsupportedNotice />
           <PhoneSetup />
+          <PermissionSetup />
           <ReminderNotices
             reminders={sessionReminders.due}
             error={sessionReminders.error}
