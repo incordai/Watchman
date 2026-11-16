@@ -1,0 +1,31 @@
+import { Fragment } from "react";
+import { RESEARCH_KEY_SOURCES, researchKeyStore } from "../../chat/model/research/savedKeys";
+import { Group, Row } from "./settingsControls";
+import { KeyRows } from "./ResearchWebSearch";
+
+/*
+ * Settings › Research › Research keys: the free keys of the research sources
+ * a coding agent reads through `watchman app research`
+ * (chat/model/research/agentResearch.ts). Semantic Scholar needs one;
+ * OpenAlex works without one on a small shared budget. Saved to the OS
+ * credential store through provider_keys.rs and read only by
+ * src-tauri/src/research_api.rs, which makes the request; never read back
+ * here. The GitHub sign-in for repository search is the GitHub connector
+ * under Accounts. Rendered by ResearchSettings.tsx.
+ */
+
+export function ResearchKeys() {
+  return (
+    <Group
+      title="Research keys"
+      description="Free keys for the paper sources coding agents search through Watchman. Each is kept in your system's credential store and sent only to its own service. GitHub repository search uses the GitHub connector picked under Accounts, for a higher limit."
+    >
+      {RESEARCH_KEY_SOURCES.map((source) => (
+        <Fragment key={source.id}>
+          <Row label={source.name} description={`${source.note} Get one at ${source.keysAt}`} />
+          <KeyRows store={researchKeyStore(source.id)} name={source.name} fields={source.fields} />
+        </Fragment>
+      ))}
+    </Group>
+  );
+}

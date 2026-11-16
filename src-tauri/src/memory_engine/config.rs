@@ -371,6 +371,10 @@ fn resolve(raw: Raw, machine: &Machine) -> EngineConfig {
             // writes them into each agent's own files (`providers::setup_sources::SubagentDefaults`)
             // so a terminal session runs as a Watchman one does (`subagentPrefs.ts`).
             "subagent_defaults": raw.watchman.get("subagent_defaults").cloned().unwrap_or(Value::Null),
+            // The plugins every machine gets, installed and on at each engine setup (the owner,
+            // 2026-11-13): `providers::setup_sources::DefaultPlugins`. An empty object when the file
+            // names none, which the engine reads as no default plugins.
+            "default_plugins": raw.watchman.get("default_plugins").cloned().unwrap_or_else(|| serde_json::json!({})),
             // What the session title job runs on when the owner chose nothing, and the cheapest model
             // of each agent it falls back to (the owner, 2026-11-10): the engine's own title job reads
             // the same entry as Watchman's (`title_model_default`, `src/integrations/harness/core/textHarness.ts`).

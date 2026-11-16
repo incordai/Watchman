@@ -445,6 +445,8 @@ export type Block = {
     preview?: ToolPreview;
     /** Left running by the agent when it yielded; the turn waits on it. */
     background?: boolean;
+    /** Epoch ms when a subagent's call began (Agent tool calls only), for how long it has run. */
+    startedAt?: number;
   };
   approval?: {
     requestId: number;

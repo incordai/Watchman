@@ -196,6 +196,16 @@ export function rustTarget(
   };
 }
 
+/**
+ * Where a pointer action happens, as the backend takes it (`browser/agent.rs` Spot): an element,
+ * or a point `x`, `y` of the page's view in CSS px.
+ */
+export function rustSpot(
+  spot: { ref?: number; selector?: string; text?: string; role?: string; name?: string; x?: number; y?: number },
+): BackendTarget & { x: number | null; y: number | null } {
+  return { ...rustTarget(spot, spot.text), x: spot.x ?? null, y: spot.y ?? null };
+}
+
 /** Sent on `window` by an agent's browser.view; the tab's bar changes its view and says whether it worked. */
 export const AGENT_BROWSER_VIEW_EVENT = "watchman:browser-agent-view";
 /** What that event carries: the bar of tab `id` sets `done` to the change, when it has one. */

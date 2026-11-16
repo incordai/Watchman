@@ -4,22 +4,19 @@ import {
   ChevronDown,
   ChevronRight,
   CircleAlert,
-  GitBranch,
   GitMerge,
   Trash2,
 } from "../../../shared/ui/icons";
 import { displayPath, pathKey, projectName } from "../../../shared/lib/paths";
-import { HarnessIcon } from "../../sessions/ui/HarnessIcon";
+import { ProjectIcon } from "../../projects/ui/ProjectIcon";
 import { ProjectMascot } from "../../projects/ui/ProjectMascot";
 import { formatLiveElapsed } from "../../sessions/model/liveAgents";
-import type { HarnessId } from "../../sessions/model/session";
 import { useProjectDiffStats } from "../hooks/useProjectDiffStats";
 import { useProjectWorktrees } from "../hooks/useProjectWorktrees";
 import { ConfirmDialog } from "../../team/ui/parts";
 import {
   agentMascotSeed,
   agentsByWorktree,
-  agentStateMark,
   workingAgentCount,
   worktreeAgentCount,
   type MergeProgress,
@@ -137,6 +134,7 @@ export function WorktreesSection({
               enabled={enabled}
               now={now}
               agents={byTree.get(pathKey(tree.path)) ?? []}
+              projectPath={cwd}
               activeSessionId={activeSessionId}
               onSelectAgent={onSelectAgent}
               onMerge={actions && !tree.isMain && tree.branch ? (ui) => actions.merge(cwd, tree.path, ui) : undefined}
@@ -158,6 +156,7 @@ export function WorktreeCard({
   enabled,
   now,
   agents,
+  projectPath,
   activeSessionId,
   onSelectAgent,
   onMerge,
@@ -170,6 +169,8 @@ export function WorktreeCard({
   enabled: boolean;
   now: number;
   agents: readonly WorktreeAgent[];
+  /** The project this working copy belongs to: its icon (from project settings) heads the card. */
+  projectPath: string;
   activeSessionId?: string;
   onSelectAgent?: (sessionId: string) => void;
   /** Merge its branch into the main checkout's once the proxy (or the owner) agrees, then remove it. */
@@ -225,7 +226,7 @@ export function WorktreeCard({
     );
   };
   const stats = useProjectDiffStats(path, enabled);
-  // The card's state is its most pressing agent's, shown with that agent's provider.
+  // The card's state is its most pressing agent's.
   const lead = agents.find((a) => a.state === "waiting") ?? agents.find((a) => a.state === "running");
   const state: WorktreeAgent["state"] | undefined = lead?.state;
   const count = worktreeAgentCount(agents);
@@ -236,11 +237,8 @@ export function WorktreeCard({
       title={path}
     >
       <div className="flex min-w-0 items-center gap-1.5">
-        {lead ? (
-          <AgentStateIcon state={lead.state} harness={lead.harness} />
-        ) : (
-          <GitBranch className="size-3.5 shrink-0 text-content/45" strokeWidth={1.75} />
-        )}
+        {/* The project's own icon (the owner, 2026-11-15): never an AI's or Incord's; it hops while an agent works. */}
+        <ProjectIcon projectPath={projectPath} active={state === "running"} />
         <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-content/90">
           {projectName(path)}
         </span>
@@ -334,6 +332,7 @@ export function WorktreeCard({
                 <AgentRow
                   key={agent.sessionId}
                   agent={agent}
+                  projectPath={projectPath}
                   now={now}
                   selected={agent.sessionId === activeSessionId}
                   onSelect={onSelectAgent}
@@ -432,11 +431,13 @@ const STATE_LABEL: Record<WorktreeAgent["state"], string> = {
 
 function AgentRow({
   agent,
+  projectPath,
   now,
   selected,
   onSelect,
 }: {
   agent: WorktreeAgent;
+  projectPath: string;
   now: number;
   selected: boolean;
   onSelect?: (sessionId: string) => void;
@@ -454,13 +455,10 @@ function AgentRow({
       title={[agent.title, STATE_LABEL[agent.state], agent.activity, elapsed].filter(Boolean).join("\n")}
       className={`${AGENT_ROW} pl-1 ${selected ? "bg-selection" : "hover:bg-content/8"}`}
     >
-      <AgentStateIcon state={agent.state} harness={agent.harness} />
-      {/* Its pixel mascot, hopping while it works, as the transcript draws a subagent's. */}
-      <ProjectMascot
-        project={agentMascotSeed(agent)}
-        active={agent.state === "running"}
-        className={`size-3.5 shrink-0 ${agent.state === "running" ? "text-content/70" : "text-content/45"}`}
-      />
+      {/* The project's own mascot or icon (project settings), hopping while it works. */}
+      <AgentMark state={agent.state}>
+        <ProjectIcon projectPath={projectPath} active={agent.state === "running"} />
+      </AgentMark>
       <span
         className={`min-w-0 flex-1 truncate ${agent.state === "waiting" ? "text-amber-400" : "text-content/80"}`}
       >
@@ -502,8 +500,10 @@ function AgentRow({
         title={[sub.brief, sub.model, STATE_LABEL.running, sub.activity].filter(Boolean).join("\n")}
         className={`${AGENT_ROW} pl-5 hover:bg-content/8`}
       >
-        <AgentStateIcon state="running" harness={agent.harness} />
-        <ProjectMascot project={agentMascotSeed(agent, sub)} active className="size-3.5 shrink-0 text-content/70" />
+        {/* Each subagent its own mascot, hopping: the transcript draws the same one. */}
+        <AgentMark state="running">
+          <ProjectMascot project={agentMascotSeed(agent, sub)} active className="size-3.5 shrink-0 text-content/70" />
+        </AgentMark>
         <span className="min-w-0 flex-1 truncate text-content/80">{sub.name}</span>
       </button>
     ))}
@@ -513,18 +513,26 @@ function AgentRow({
 
 const AGENT_ROW = "mt-0.5 flex h-6 w-full min-w-0 items-center gap-1.5 rounded-md pr-1 text-left text-[12px]";
 
-function AgentStateIcon({ state, harness }: { state: WorktreeAgent["state"]; harness: HarnessId }) {
-  const mark = agentStateMark(state, harness);
-  if (mark.kind === "waiting")
-    return <CircleAlert aria-label="Needs you" className="size-3.5 shrink-0 text-amber-400" strokeWidth={1.75} />;
-  if (mark.kind === "working")
+/**
+ * An agent's mark in the worktree tab (the owner, 2026-11-15): its mascot alone, hopping,
+ * while it works; with a sign beside it when it needs you or is done. Never the AI's
+ * icon and never Incord's: the session tab is where the AI's icon shows, by its name.
+ */
+function AgentMark({ state, children }: { state: WorktreeAgent["state"]; children: ReactNode }) {
+  if (state === "running")
     return (
       <span aria-label="Working" className="grid w-3.5 shrink-0 place-items-center">
-        <HarnessIcon
-          harness={mark.harness}
-          className="size-3.5 shrink-0 motion-safe:animate-[spin_1.4s_linear_infinite]"
-        />
+        {children}
       </span>
     );
-  return <Check aria-label="Done" className="size-3.5 shrink-0 text-emerald-400" strokeWidth={2.25} />;
+  return (
+    <>
+      {state === "waiting" ? (
+        <CircleAlert aria-label="Needs you" className="size-3.5 shrink-0 text-amber-400" strokeWidth={1.75} />
+      ) : (
+        <Check aria-label="Done" className="size-3.5 shrink-0 text-emerald-400" strokeWidth={2.25} />
+      )}
+      {children}
+    </>
+  );
 }

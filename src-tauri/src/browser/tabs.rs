@@ -115,13 +115,30 @@ impl Area {
             height: f(self.height),
         }
     }
+
+    /// Whether the box has room for a page: a box of no size is the tab's, not shown.
+    pub fn usable(self) -> bool {
+        self.width >= MIN_ROOM && self.height >= MIN_ROOM
+    }
 }
+
+/// The least a tab's box is, in logical px, for its page to be shown in it.
+const MIN_ROOM: f64 = 16.0;
+/// The size a page keeps while its tab's box has none (the tab is not shown): a page of 1x1 px
+/// drew pictures of 1x1 and 2x2 px for an agent (2026-11-12). It stays hidden at this size.
+const UNSHOWN_SIZE: (f64, f64) = (1280.0, 800.0);
 
 /// Where the page goes in `area` and its zoom: Desktop fills it at 1; a device
 /// is centred at its own size, scaled down (never up) to fit, with the zoom
-/// that keeps its CSS viewport at the device's size.
+/// that keeps its CSS viewport at the device's size. A box with no room (a tab
+/// that is not shown) gives a page of [`UNSHOWN_SIZE`], so what is drawn of it is a page.
 pub fn place(view: DeviceView, area: Area) -> (Area, f64) {
     let area = area.finite();
+    let area = if area.usable() {
+        area
+    } else {
+        Area { width: UNSHOWN_SIZE.0, height: UNSHOWN_SIZE.1, ..area }
+    };
     let Some((width, height)) = view.size() else {
         return (area, 1.0);
     };
@@ -465,7 +482,7 @@ fn build(app: &AppHandle, owner: &tauri::Window, new: NewPage<'_>) -> Result<(),
         )
         .map_err(|e| format!("could not open the page: {e}"))?;
     let _ = webview.set_zoom(zoom);
-    if !visible {
+    if !visible || !area.finite().usable() {
         let _ = webview.hide();
     }
     crate::app_log::line(
@@ -478,6 +495,18 @@ fn build(app: &AppHandle, owner: &tauri::Window, new: NewPage<'_>) -> Result<(),
         return Err(format!("could not open the page: {error}"));
     }
     Ok(())
+}
+
+/// Takes tab `id`, whose page is open, to `url`: an agent's `browser.open` with a `tab`, so a
+/// page is not made new in a new tab each time (the agent's reloads made a tab each).
+/// In the tab's turn, as every change of its page is.
+pub(crate) fn navigate_tab(app: &AppHandle, id: &str, url: Url) -> Result<(), String> {
+    let _turn = TURNS.enter(id, TURN_WAIT).ok_or(TAB_BUSY)?;
+    let webview = page(app, id).ok_or_else(|| missing_tab(id))?;
+    if let Some(tab) = TABS.lock().unwrap_or_else(|e| e.into_inner()).get_mut(id) {
+        tab.address = url.clone();
+    }
+    webview.navigate(url).map_err(|e| e.to_string())
 }
 
 /// Opens `url` in browser tab `id` of the calling window, building its page
@@ -570,7 +599,8 @@ fn set_bounds(webview: &Webview, view: DeviceView, area: Area, visible: bool) {
     let _ = webview.set_position(LogicalPosition::new(rect.x, rect.y));
     let _ = webview.set_size(LogicalSize::new(rect.width.max(1.0), rect.height.max(1.0)));
     let _ = webview.set_zoom(zoom);
-    let _ = if visible {
+    // A box with no room shows nothing: the page keeps a size but stays hidden.
+    let _ = if visible && area.finite().usable() {
         webview.show()
     } else {
         webview.hide()
@@ -645,7 +675,7 @@ fn view_in_turn(app: &AppHandle, id: &str, view: DeviceView) -> Result<(), Strin
         return Ok(());
     }
     // Where the page is now, or while it is still loading, where it was going.
-    let url = reopen_address(webview.and_then(|webview| webview.url().ok()), address);
+    let url = reopen_address(webview.and_then(|webview| super::address::address_of(&webview).ok()), address);
     let reopened = match app.get_window(&owner) {
         Some(window) => replace_page(id, before, |label| {
             build(app, &window, NewPage { label, id, view, area, visible, url })
@@ -892,6 +922,22 @@ mod tests {
         // Turned, it is the other way round.
         let (turned, _) = place(DeviceView::IpadLandscape, area(0.0, 0.0, 2000.0, 1000.0));
         assert_eq!((turned.width, turned.height), (1180.0, 820.0));
+    }
+
+    /// FAILS if a tab that is not shown (its box has no size) leaves its page 1x1 px, the size
+    /// that made an agent's pictures 1x1 and 2x2.
+    #[test]
+    fn a_box_with_no_room_keeps_the_page_a_page_not_a_speck() {
+        for view in [DeviceView::Desktop, DeviceView::Phone, DeviceView::Ipad] {
+            let (page, zoom) = place(view, area(0.0, 0.0, 0.0, 0.0));
+            assert!(page.width >= 300.0 && page.height >= 300.0, "{view:?}: {}x{}", page.width, page.height);
+            assert!(zoom > 0.0);
+        }
+        assert_eq!(place(DeviceView::Desktop, area(5.0, 6.0, 1.0, 1.0)).0, area(5.0, 6.0, 1280.0, 800.0));
+        assert!(!area(0.0, 0.0, 1.0, 1.0).usable() && area(0.0, 0.0, 400.0, 300.0).usable());
+        // A real box is untouched.
+        let real = area(10.0, 40.0, 1200.0, 700.0);
+        assert_eq!(place(DeviceView::Desktop, real), (real, 1.0));
     }
 
     #[test]

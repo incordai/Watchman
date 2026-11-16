@@ -180,6 +180,41 @@ fn the_title_models_reach_the_engine_unchanged_and_every_model_is_a_plain_string
     assert_eq!(defaults["read_only"]["codex"]["effort"], "high");
 }
 
+/// THE DEFAULT PLUGINS REACH THE ENGINE (the owner, 2026-11-13): the plugins every machine gets, installed
+/// and on at each engine setup, are the file's `watchman.default_plugins`, passed as a top-level key of the
+/// setup file unchanged. Every one is `name@marketplace` of a marketplace the file says where to fetch.
+#[test]
+fn the_default_plugins_reach_the_engine_unchanged_and_each_names_its_marketplace() {
+    let cfg = EngineConfig::load(None, &machine()).unwrap();
+    let plugins = &cfg.setup_sources["default_plugins"];
+    assert_eq!(plugins, &cfg.watchman["default_plugins"]);
+    let marketplaces = plugins["marketplaces"].as_object().expect("where each marketplace comes from");
+    let listed = plugins["plugins"].as_array().expect("the list");
+    assert!(!listed.is_empty());
+    for id in listed {
+        let id = id.as_str().expect("a plain string");
+        let (name, market) = id.split_once('@').unwrap_or_else(|| panic!("{id} is not name@marketplace"));
+        assert!(!name.is_empty() && marketplaces.contains_key(market), "{id}: its marketplace is not in the file");
+    }
+    let mut sorted: Vec<&str> = listed.iter().filter_map(|v| v.as_str()).collect();
+    sorted.sort_unstable();
+    sorted.dedup();
+    assert_eq!(sorted.len(), listed.len(), "no plugin is listed twice");
+}
+
+/// ACCOUNT-BOUND PLUGINS STAY OFF THE DEFAULT LIST (the owner, 2026-11-15; engine default_plugins.rs): a
+/// plugin that signs in to an outside account is never installed on every machine. Superdesign's skill runs
+/// its CLI's login and sends designs to its own site, so it is not a default. Fails if it comes back.
+#[test]
+fn an_account_bound_plugin_is_not_a_default() {
+    let cfg = EngineConfig::load(None, &machine()).unwrap();
+    let listed = cfg.watchman["default_plugins"]["plugins"].as_array().expect("the list");
+    for id in listed.iter().filter_map(|v| v.as_str()) {
+        let name = id.split('@').next().unwrap_or(id);
+        assert_ne!(name, "superdesign", "{id} needs an outside account");
+    }
+}
+
 /// A title default the owner overrides reaches the engine as the owner wrote it (laid over key by key).
 #[test]
 fn an_override_of_the_title_models_reaches_the_engine() {

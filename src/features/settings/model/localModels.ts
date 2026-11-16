@@ -217,6 +217,14 @@ const CATALOG: { id: string; name: string; purpose: string }[] = [
   },
 ];
 
+/**
+ * The owner, 2026-11-15: the chat box sends the engine the open project's folder, and the engine puts
+ * that project's own words before what the model expects to hear (engine `models/stt_words.rs`). Only
+ * the Small model reads them; said beside the choice, so the choice is made knowing it.
+ */
+export const PROJECT_WORDS_NOTE =
+  "The open project's own words (its name, its documents' titles, its roadmap's terms) help only the Small model hear them; Fast does not take them.";
+
 /** The speech models by the engine's ids, with what the page calls each. */
 const SPEECH_PARTS: { id: string; label: string; choice: string }[] = [
   { id: "speech", label: "Fast", choice: "fast" },
@@ -366,7 +374,7 @@ export function localModelRows(engine: EngineLocalModels | null, local: LocalCho
         },
         parts,
         restartNeeded: SPEECH_PARTS.some((p) => find(p.id)?.restartNeeded === true),
-        note: olderNote,
+        note: olderNote ? `${olderNote} ${PROJECT_WORDS_NOTE}` : PROJECT_WORDS_NOTE,
       };
     }
     // The embedder and reranker and the Mini LLM ship at q4 only (the owner, 2026-11-10), so no

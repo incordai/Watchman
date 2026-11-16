@@ -123,9 +123,11 @@ export function pcmToWav(pcm: Uint8Array, sampleRate = PCM_SAMPLE_RATE): Uint8Ar
 /**
  * One phrase of 16 kHz mono PCM16 in, its text out. `prompt` names words the
  * model should expect; called by dictation.ts with the spoken send words.
+ * `cwd`, the open project's folder, adds that project's own words on the engine
+ * (Incord-STT-Small only).
  */
-export async function transcribePhrase(pcm: Uint8Array, language: string, prompt = ""): Promise<string> {
-  const response = await fetchEngine(ENGINE_API.voice.transcribe(language, prompt), {
+export async function transcribePhrase(pcm: Uint8Array, language: string, prompt = "", cwd = ""): Promise<string> {
+  const response = await fetchEngine(ENGINE_API.voice.transcribe(language, prompt, cwd), {
     method: "POST",
     headers: { "content-type": "audio/wav" },
     body: pcmToWav(pcm),

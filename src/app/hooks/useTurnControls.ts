@@ -6,6 +6,8 @@ import {
   type SetStateAction,
 } from "react";
 import { orchestrator } from "../../features/orchestration/model/orchestrator";
+import { roadmapStop } from "../../features/projects/model/roadmapFlow";
+import { noteOwnerStop } from "../../features/sessions/model/heartbeat";
 import { cancelTurnSpeech, setApprovalResponder } from "../../features/voice/model/turnSpeech";
 import { sessionWorkCwd, type Session } from "../../features/sessions/model/session";
 import {
@@ -82,6 +84,12 @@ export function useTurnControls(input: TurnControlsInput) {
   const onStop = useCallback(
     (sessionId: string, managed = false) => {
       if (!managed) {
+        // The owner stopped: the project's roadmap holds until they speak again (`roadmapFlow.ts`). Every
+        // way to stop this chat comes here (the button, "Stop all", Escape); a worker stopped alone does not.
+        // The heartbeat leaves it alone too until the owner writes to it again (`heartbeat.ts`).
+        noteOwnerStop(sessionId);
+        const owned = sessionsRef.current.find((entry) => entry.id === sessionId);
+        if (owned && !owned.inboxAsk && !owned.orchestrationLeadId) void roadmapStop(sessionWorkCwd(owned));
         const stopping = orchestrator.stopForSession(sessionId);
         if (stopping) {
           void stopping.catch(console.error);

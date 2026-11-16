@@ -117,23 +117,6 @@ export function agentMascotSeed(
   return subagent ? subagent.name : agent.sessionId;
 }
 
-/** The icon that marks an agent row's state. */
-export type AgentStateMark =
-  | { kind: "working"; harness: HarnessId }
-  | { kind: "waiting" }
-  | { kind: "done" };
-
-/**
- * What marks an agent row's state: its provider's icon, turning, while it
- * works; an alert while it waits on the user; a check once done. Called by
- * `WorktreesSection` AgentStateIcon.
- */
-export function agentStateMark(state: WorktreeAgentState, harness: HarnessId): AgentStateMark {
-  if (state === "waiting") return { kind: "waiting" };
-  if (state === "running") return { kind: "working", harness };
-  return { kind: "done" };
-}
-
 /** At most this many files are listed per agent; the newest are kept. */
 const FILES_PER_AGENT = 8;
 

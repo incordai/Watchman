@@ -85,11 +85,16 @@ pub(crate) fn install(dir: PathBuf) {
     std::panic::set_hook(Box::new(move |info| {
         let file = dir.join(FILE);
         let crash = record(info);
+        // In watchman.log too, so a panic that ends the app is not silent there (2026-11-13: the
+        // app exited with its last log line a browser tab opening, and the reason only in
+        // crash-log.json). The message first, as the backtrace takes a while to resolve.
+        crate::app_log::line("panic", &panic_line(&crash));
         // Kept before the backtrace is worked out: resolving its symbols can
         // take many seconds, and a process ending meanwhile must not lose it.
         match append(&file, crash.clone()) {
             Ok(()) => {
                 let backtrace = clip(&Backtrace::force_capture().to_string(), MAX_BACKTRACE);
+                crate::app_log::line("panic.backtrace", &backtrace_line(&backtrace));
                 if let Err(e) = add_backtrace(&file, &crash, backtrace) {
                     say(&format!("couldn't add this panic's backtrace: {e}"));
                 }
@@ -98,6 +103,35 @@ pub(crate) fn install(dir: PathBuf) {
         }
         previous(info);
     }));
+}
+
+/// The panic's line in watchman.log: which thread, where, and what it said.
+fn panic_line(crash: &CrashRecord) -> String {
+    format!(
+        "thread={} at={} message={}",
+        crash.thread,
+        crash.location.as_deref().unwrap_or("unknown"),
+        crash.message
+    )
+}
+
+/// The backtrace as one line of frames, `|` apart, without the frames that are only the panic
+/// machinery (the hook itself, `std::panicking`), so the first one is where it happened.
+fn backtrace_line(backtrace: &str) -> String {
+    const MACHINERY: [&str; 6] = [
+        "Backtrace>::create",
+        "crash_log::install",
+        "std::panicking",
+        "core::panicking",
+        "rust_begin_unwind",
+        "__rust_end_short_backtrace",
+    ];
+    backtrace
+        .lines()
+        .map(str::trim)
+        .filter(|frame| !frame.is_empty() && !MACHINERY.iter().any(|skip| frame.contains(skip)))
+        .collect::<Vec<_>>()
+        .join(" | ")
 }
 
 /// `eprintln!` panics when stderr is gone (a closed terminal), and a panic
@@ -361,6 +395,23 @@ mod tests {
     }
 
     #[test]
+    fn the_panic_in_watchman_log_names_its_thread_place_and_words_and_starts_its_frames_where_it_happened() {
+        let mut crash = crash("called `Option::unwrap()` on a `None` value");
+        crash.location = Some("wry/src/wkwebview/mod.rs:1349".into());
+        assert_eq!(
+            panic_line(&crash),
+            "thread=main at=wry/src/wkwebview/mod.rs:1349 message=called `Option::unwrap()` on a `None` value"
+        );
+        crash.location = None;
+        assert!(panic_line(&crash).contains("at=unknown"));
+        let backtrace = "   0: <std::backtrace::Backtrace>::create\n   1: watchman_lib::crash_log::install::{closure#0}\n   2: std::panicking::panic_with_hook\n   3: core::panicking::panic\n   4: core::option::unwrap_failed\n   5: wry::wkwebview::url_from_webview\n   6: tauri_runtime_wry::handle_user_message\n";
+        assert_eq!(
+            backtrace_line(backtrace),
+            "4: core::option::unwrap_failed | 5: wry::wkwebview::url_from_webview | 6: tauri_runtime_wry::handle_user_message"
+        );
+    }
+
+    #[test]
     fn the_hook_records_a_panic_on_any_thread() {
         // The hook is process-wide and would outlive this test, writing every
         // later test's panic into a folder that is gone: taken out at the end
@@ -376,12 +427,27 @@ mod tests {
         let (dir, file) = scratch("hook");
         install(dir.to_path_buf());
         let _uninstall = Uninstall;
+        // The panicking thread's own watchman.log (the app log is per thread in tests).
+        let log = dir.join("watchman.log");
+        let thread_log = log.clone();
         let joined = std::thread::Builder::new()
             .name("crash-log-test".into())
-            .spawn(|| panic!("crash-log hook test"))
+            .spawn(move || {
+                crate::app_log::TEST_PATH.with(|path| *path.borrow_mut() = Some(thread_log));
+                panic!("crash-log hook test")
+            })
             .unwrap()
             .join();
         assert!(joined.is_err());
+        // It is in watchman.log too: the message and where, then the backtrace, so a panic that ends
+        // the app is not silent there.
+        let said = std::fs::read_to_string(&log).expect("the panic was written to watchman.log");
+        let panic = said.lines().find(|line| line.contains(" panic ")).expect("a panic line");
+        assert!(panic.contains("thread=crash-log-test"), "{panic}");
+        assert!(panic.contains("crash_log.rs"), "{panic}");
+        assert!(panic.ends_with("message=crash-log hook test"), "{panic}");
+        let frames = said.lines().find(|line| line.contains(" panic.backtrace ")).expect("a backtrace line");
+        assert!(frames.contains("crash_log"), "{frames}");
         // The hook is process-wide: other tests' panics may land here too.
         let mine = read(&file)
             .into_iter()

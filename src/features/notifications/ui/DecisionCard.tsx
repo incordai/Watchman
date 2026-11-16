@@ -84,10 +84,16 @@ export function DecisionCard({
   onDone,
   onExpired,
   onMinimize,
+  origin,
   className = "",
 }: {
   /** Shown as a − in the corner: the card goes to the footer and keeps waiting there. */
   onMinimize?: () => void;
+  /**
+   * The Watchman session the card is from (`model/cardSession.ts`): its title is on the card, and
+   * clicking the card's title opens that chat.
+   */
+  origin?: { title: string; onOpen: () => void };
   card: OwnerCard;
   /** The proxy reviews this card's project before the owner (`proxy.ts` proxyWatches). */
   proxyWatching: boolean;
@@ -206,7 +212,7 @@ export function DecisionCard({
             {moveLabel(card, proxyWatching)}
           </span>
           <span className="ml-auto font-normal normal-case tracking-normal text-content/40">
-            {[projectName(card.project), age(card.createdAt, nowSecs)].filter(Boolean).join(" · ")}
+            {[origin?.title, projectName(card.project), age(card.createdAt, nowSecs)].filter(Boolean).join(" · ")}
           </span>
           {expiry ? (
             <span
@@ -222,7 +228,21 @@ export function DecisionCard({
           ) : null}
         </div>
 
-        <h3 className="text-[13px] font-semibold leading-snug text-content">{card.title}</h3>
+        <h3 className="text-[13px] font-semibold leading-snug text-content">
+          {origin ? (
+            <button
+              type="button"
+              data-open-chat
+              title={`Open the chat: ${origin.title}`}
+              onClick={origin.onOpen}
+              className="text-left hover:underline"
+            >
+              {card.title}
+            </button>
+          ) : (
+            card.title
+          )}
+        </h3>
 
         {command ? (
           <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-md bg-black/30 px-2.5 py-2 font-mono text-[11.5px] leading-relaxed text-content/85 select-text">

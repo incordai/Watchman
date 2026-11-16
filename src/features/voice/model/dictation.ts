@@ -207,6 +207,8 @@ export class Dictation {
     private readonly language: () => string,
     private readonly open: OpenCapture = openMicrophone,
     private readonly transcribe: typeof transcribePhrase = transcribePhrase,
+    /** The open project's folder, for its own words on the engine; "" where there is none. */
+    private readonly cwd: () => string = () => "",
   ) {}
 
   get listening() {
@@ -293,7 +295,7 @@ export class Dictation {
     this.queue = this.queue.then(async () => {
       try {
         if (this.failed || era !== this.era) return;
-        const text = (await this.transcribe(pcm, this.language(), COMMAND_PROMPT)).trim();
+        const text = (await this.transcribe(pcm, this.language(), COMMAND_PROMPT, this.cwd())).trim();
         if (this.failed || era !== this.era) return;
         this.events.onHeard?.(text, ms);
         if (matchVoiceCommand(text, loadPersonalPhrases())) this.events.onText(text);
@@ -316,7 +318,7 @@ export class Dictation {
     this.queue = this.queue.then(async () => {
       try {
         if (this.failed || era !== this.era) return;
-        let text = (await this.transcribe(pcm, this.language(), SEND_PROMPT)).trim();
+        let text = (await this.transcribe(pcm, this.language(), SEND_PROMPT, this.cwd())).trim();
         // A command is whole as heard: it needs no second hearing to be sure of.
         if (this.events.commandWords?.() && matchVoiceCommand(text, loadPersonalPhrases())) {
           if (!this.failed && era === this.era) this.events.onText(text);
@@ -371,7 +373,7 @@ export class Dictation {
     const joined = new Float32Array(before.samples.length + gap.length + word.length);
     joined.set(before.samples);
     joined.set(word, before.samples.length + gap.length);
-    const heard = (await this.transcribe(toPcm16(joined), this.language(), SEND_PROMPT)).trim().split(/\s+/);
+    const heard = (await this.transcribe(toPcm16(joined), this.language(), SEND_PROMPT, this.cwd())).trim().split(/\s+/);
     const added = heard.length - wordCount(before.text);
     if (added < 1 || added > LONE_WORDS) return null;
     return heard.slice(-added).join(" ");

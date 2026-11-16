@@ -104,3 +104,52 @@ describe("a question an agent asks becomes a card the proxy or the owner answers
     expect(submit.mock.calls[0]![3]).toEqual({ origin, ownerWords: "Yes" });
   });
 });
+
+// The owner, 2026-11-14: every question an agent asks is a card. A reply that asks in prose with a
+// trailing note ("If you have no preference, I'll go with …") raised none, as it did not end on "?".
+describe("a question asked in prose with a note after it", () => {
+  const withNote =
+    "**Which database should I use?**\n- SQLite\n- Postgres\n\nIf you don't have a preference, I'll go with SQLite.";
+
+  it("raises a card whose suggested option says it is the agent's default", async () => {
+    let sessions = [session("a", "Working on it.")];
+    const raise = vi.fn(async (_body: ReturnType<typeof replyAskCard>) => "tok-a");
+    const log = vi.fn();
+    const pass = createReplyAsks({ raise, fetchDecided: async () => [], sessions: () => sessions, submit: vi.fn(), log });
+    await pass();
+    sessions = [session("a", withNote, false, "a-r2")];
+    await pass();
+    const body = raise.mock.calls[0]![0];
+    expect(body.title).toBe("Which database should I use?");
+    expect(body.questions[0]!.options).toEqual([
+      { label: "SQLite", description: "What the agent said it would do with no answer" },
+      { label: "Postgres", description: "" },
+    ]);
+    expect(log).toHaveBeenCalledWith("reply_ask.raised", "session=a choices=2 card=yes");
+  });
+
+  it("says in the log when the engine declined the card", async () => {
+    let sessions = [session("a", "Working on it.")];
+    const log = vi.fn();
+    const pass = createReplyAsks({ raise: async () => null, fetchDecided: async () => [], sessions: () => sessions, submit: vi.fn(), log });
+    await pass();
+    sessions = [session("a", withNote, false, "a-r2")];
+    await pass();
+    expect(log).toHaveBeenCalledWith("reply_ask.raised", "session=a choices=2 card=declined");
+  });
+
+  it("leaves a worker's question to its lead, and one asked with the tool to its own card", async () => {
+    const worker = { ...session("w", "Working."), orchestrationLeadId: "lead" } as Session;
+    const parked = { ...session("p", "Working."), pendingQuestion: { requestId: 1, questions: [] } } as Session;
+    let sessions: Session[] = [worker, parked];
+    const raise = vi.fn(async () => "tok");
+    const pass = createReplyAsks({ raise, fetchDecided: async () => [], sessions: () => sessions, submit: vi.fn() });
+    await pass();
+    sessions = [
+      { ...worker, blocks: [{ id: "w-r2", role: "assistant", text: withNote }] } as Session,
+      { ...parked, blocks: [{ id: "p-r2", role: "assistant", text: withNote }] } as Session,
+    ];
+    await pass();
+    expect(raise).not.toHaveBeenCalled();
+  });
+});

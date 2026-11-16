@@ -206,17 +206,78 @@ fn terminate_and_wait(handles: &[OwnedHandle]) {
 
 /// The process opened to be terminated and waited on, with its creation time.
 fn open_for_kill(pid: u32) -> io::Result<(OwnedHandle, u64)> {
-    use windows_sys::Win32::Foundation::FILETIME;
     use windows_sys::Win32::System::Threading::{
-        GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
-        PROCESS_TERMINATE,
+        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
+    };
+    open_with(
+        pid,
+        PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+    )
+}
+
+/// The process opened to read its memory (`tree_working_set`), with its creation time.
+fn open_for_reading(pid: u32) -> io::Result<(OwnedHandle, u64)> {
+    use windows_sys::Win32::System::Threading::{
+        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ,
+    };
+    open_with(pid, PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ)
+}
+
+/// The working set of `root` and of every process under it, in bytes, and how
+/// many processes that is: one agent's memory (`agent_memory.rs`). The tree is
+/// the one `kill_tree` stops, from the same snapshot of `process_parents` and
+/// the same check against a reused pid (`descendants_deepest_first`).
+pub(crate) fn tree_working_set(root: u32, processes: &[(u32, u32)]) -> io::Result<(u64, usize)> {
+    if root == 0 {
+        return Err(io::Error::from_raw_os_error(87)); // ERROR_INVALID_PARAMETER
+    }
+    let (handle, created) = open_for_reading(root)?;
+    let descendants = descendants_deepest_first(root, created, processes, &mut open_for_reading);
+    let bytes = working_set(&handle)
+        + descendants
+            .iter()
+            .map(|(_, handle)| working_set(handle))
+            .sum::<u64>();
+    Ok((bytes, descendants.len() + 1))
+}
+
+/// The bytes a process holds in RAM now, or 0 when it cannot be read.
+fn working_set(handle: &OwnedHandle) -> u64 {
+    use windows_sys::Win32::System::ProcessStatus::{
+        K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
     };
     unsafe {
-        let raw = OpenProcess(
-            PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
-            0,
-            pid,
-        );
+        let mut counters: PROCESS_MEMORY_COUNTERS = std::mem::zeroed();
+        counters.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+        if K32GetProcessMemoryInfo(handle.as_raw_handle(), &mut counters, counters.cb) == 0 {
+            return 0;
+        }
+        counters.WorkingSetSize as u64
+    }
+}
+
+/// The machine's (total, available) physical memory, in bytes (`agent_memory.rs`).
+pub(crate) fn memory_status() -> io::Result<(u64, u64)> {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    unsafe {
+        let mut status: MEMORYSTATUSEX = std::mem::zeroed();
+        status.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+        if GlobalMemoryStatusEx(&mut status) == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok((status.ullTotalPhys, status.ullAvailPhys))
+    }
+}
+
+/// `pid` opened with `access`, with its creation time.
+fn open_with(
+    pid: u32,
+    access: windows_sys::Win32::System::Threading::PROCESS_ACCESS_RIGHTS,
+) -> io::Result<(OwnedHandle, u64)> {
+    use windows_sys::Win32::Foundation::FILETIME;
+    use windows_sys::Win32::System::Threading::{GetProcessTimes, OpenProcess};
+    unsafe {
+        let raw = OpenProcess(access, 0, pid);
         if raw.is_null() {
             return Err(io::Error::last_os_error());
         }

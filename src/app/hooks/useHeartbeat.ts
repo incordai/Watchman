@@ -1,0 +1,108 @@
+import { useEffect, useRef, useSyncExternalStore, type MutableRefObject } from "react";
+import { fetchDecidedCards } from "../../features/memory/model/ownerConsole";
+import { reportInfo } from "../../features/notifications/model/errorNotices";
+import {
+  noteRoadmapContinue,
+  roadmapContinuedAt,
+  roadmapTurnEnd,
+} from "../../features/projects/model/roadmapFlow";
+import {
+  loadHeartbeatMinutes,
+  loadRoadmapContinuation,
+  subscribeAgentSettings,
+} from "../../features/settings/model/agentSettings";
+import {
+  HEARTBEAT_ORIGIN,
+  heartbeatBeat,
+  newBeatMemory,
+  raiseStallCard,
+  type BeatAction,
+  type BeatFacts,
+  type BeatMemory,
+} from "../../features/sessions/model/heartbeat";
+import { sessionWorkCwd, type Session } from "../../features/sessions/model/session";
+import { isWebClient } from "../../platform/web/mode";
+import { lastAssistantTextInTurn } from "../workspaceSessionModel";
+import type { Submit } from "../workspaceSubmit";
+
+/*
+ * THE AGENT HEARTBEAT, for the workspace (`App.tsx` Workspace; the rules are in
+ * `features/sessions/model/heartbeat.ts`). Every N minutes (Settings › Agents) one beat looks at every
+ * live session, sends each idle one with work left its one automated nudge, and raises an owner card
+ * for one that has not moved over two beats. A changed interval starts the timer again; 0 turns it off.
+ * Only the desktop window beats: the phone sends nothing on its own.
+ */
+
+export type HeartbeatInput = {
+  sessionsRef: MutableRefObject<Session[]>;
+  /** The workspace's own send, so the nudge says it is Watchman's, not the owner's (`origin`). */
+  onSubmit: (...args: Parameters<Submit>) => unknown;
+};
+
+/** What a beat needs from the world, apart from the sessions: the engine's cards and roadmap answers. */
+export function liveBeatFacts(minutes: number, openedAt: number, cards: BeatFacts["cards"]): BeatFacts {
+  return {
+    now: Date.now(),
+    minutes,
+    openedAt,
+    cards,
+    continuation: loadRoadmapContinuation(),
+    roadmap: (session) =>
+      roadmapTurnEnd(sessionWorkCwd(session), session.id, lastAssistantTextInTurn(session)).catch(() => null),
+    continuedAt: roadmapContinuedAt,
+  };
+}
+
+/**
+ * Carries out one beat's actions: each nudge only if its session is still idle (the owner may have
+ * typed meanwhile, and their turn wins), each card on the engine, or as a notice here when the engine
+ * declines it.
+ */
+export async function carryOut(
+  actions: readonly BeatAction[],
+  sessions: () => readonly Session[],
+  send: HeartbeatInput["onSubmit"],
+  raise: typeof raiseStallCard = raiseStallCard,
+): Promise<void> {
+  for (const action of actions) {
+    if (action.kind === "nudge") {
+      const session = sessions().find((entry) => entry.id === action.sessionId);
+      if (!session || session.busy) continue;
+      if (action.reasons.some((reason) => reason.kind === "roadmap")) noteRoadmapContinue(session.id);
+      send(session.id, action.prompt, [], { origin: HEARTBEAT_ORIGIN });
+      continue;
+    }
+    const raised = await raise(action.card).catch((error: unknown) => ({
+      declined: error instanceof Error ? error.message : String(error),
+    }));
+    if ("declined" in raised) reportInfo(`heartbeat:${action.sessionId}`, action.card.title, action.card.detail);
+  }
+}
+
+export function useHeartbeat(input: HeartbeatInput): void {
+  const minutes = useSyncExternalStore(subscribeAgentSettings, loadHeartbeatMinutes);
+  const memory = useRef<BeatMemory>(newBeatMemory());
+  const openedAt = useRef(Date.now());
+  const inputRef = useRef(input);
+  inputRef.current = input;
+  useEffect(() => {
+    if (isWebClient() || minutes <= 0) return;
+    let running = false;
+    const beat = async () => {
+      if (running) return;
+      running = true;
+      try {
+        const sessions = () => inputRef.current.sessionsRef.current;
+        const cards = await fetchDecidedCards().catch(() => []);
+        const actions = await heartbeatBeat(memory.current, sessions(), liveBeatFacts(minutes, openedAt.current, cards));
+        await carryOut(actions, sessions, (...args) => inputRef.current.onSubmit(...args));
+      } finally {
+        running = false;
+      }
+    };
+    const timer = window.setInterval(() => {
+      beat().catch(() => undefined);
+    }, minutes * 60_000);
+    return () => window.clearInterval(timer);
+  }, [minutes]);
+}

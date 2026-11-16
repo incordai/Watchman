@@ -210,6 +210,8 @@ import {
 } from "../model/sessionFolders";
 import { SessionFolderPicker } from "./SessionFolderPicker";
 import { useInterruptConfirm } from "./useInterruptConfirm";
+import { StopAgentsDialog } from "./StopAgentsDialog";
+import { needsStopChoice, type WorkingAgent } from "../model/workingAgents";
 import type { LastTurnRecall } from "../model/editLastTurn";
 
 type Props = {
@@ -253,7 +255,7 @@ type Props = {
   plusChip?: ReactNode;
   context?: ContextUsage;
   /** The prompt cache, as a circle beside the context meter: red warm, blue cold (`cacheGuard.ts` cacheDot, `CacheMeter.tsx`). */
-  cache?: { warm: boolean; label: string; detail: string; plan?: string } | null;
+  cache?: { warm: boolean; label: string; detail: string; plan?: string; lifetime?: string } | null;
   compactSupported?: boolean;
   /** The agent takes a message mid-turn (`canSteerHarness`), so voice sent while it works goes into the turn, not to `/btw`. */
   steerable?: boolean;
@@ -310,7 +312,12 @@ type Props = {
   ) => boolean | void;
   canSaveDraft?: boolean;
   onSaveDraft?: (text: string, attachments: Attachment[]) => boolean | void;
+  /** Stop every agent working here (what Stop always did). */
   onStop?: () => void;
+  /** Who is working in this chat now (`workingAgents.ts`); with two or more, Stop asks which to stop. */
+  workingAgents?: () => readonly WorkingAgent[];
+  /** Stop only these agents (their ids) and leave the others running. */
+  onStopAgents?: (ids: readonly string[]) => void;
   onCompactContext?: () => boolean;
   onPlaceInFolder?: (target: SessionFolderTarget) => void;
   onDeleteQueuedMessage?: (messageId: string) => void;
@@ -601,6 +608,8 @@ export function Composer({
   canSaveDraft = false,
   onSaveDraft,
   onStop,
+  workingAgents,
+  onStopAgents,
   onCompactContext,
   onPlaceInFolder,
   onDeleteQueuedMessage,
@@ -2677,6 +2686,7 @@ export function Composer({
             <div className="flex shrink-0 items-center gap-1">
               <VoiceButton
                 sessionId={sessionId}
+                cwd={looksLikeProject(executionCwd) ? executionCwd : ""}
                 disabled={disabled || worktreeRemoved}
                 busy={busy}
                 onText={insertDictation}
@@ -2704,6 +2714,8 @@ export function Composer({
                   submit(ref.current?.value ?? "", false, alternate)
                 }
                 onStop={() => onStop?.()}
+                workingAgents={workingAgents}
+                onStopAgents={onStopAgents}
               />
             </div>
           </div>
@@ -2824,6 +2836,8 @@ export function ComposerAction({
   followUp = null,
   onSend,
   onStop,
+  workingAgents,
+  onStopAgents,
 }: {
   busy: boolean;
   disabled?: boolean;
@@ -2833,9 +2847,15 @@ export function ComposerAction({
   /** What a send does mid-turn; null shows the plain `label`. */
   followUp?: FollowUpBehavior | null;
   onSend: (alternate: boolean) => void;
+  /** Stop all: every agent working here. */
   onStop: () => void;
+  /** Who is working here; with two or more, Stop opens `StopAgentsDialog` instead of stopping. */
+  workingAgents?: () => readonly WorkingAgent[];
+  /** Stop only the ticked agents. */
+  onStopAgents?: (ids: readonly string[]) => void;
 }) {
   const interrupt = useInterruptConfirm();
+  const [choosing, setChoosing] = useState(false);
   if (disabled) {
     return (
       <button
@@ -2882,12 +2902,30 @@ export function ComposerAction({
           type="button"
           title="Stop"
           aria-label="Stop"
-          onClick={() => interrupt.ask("stop", onStop)}
+          onClick={() => {
+            // One agent working: stop it as always. More than one: ask which.
+            if (onStopAgents && needsStopChoice(workingAgents?.() ?? [])) setChoosing(true);
+            else interrupt.ask("stop", onStop);
+          }}
           className="grid size-6.5 place-items-center rounded-md bg-white text-black hover:bg-white/90"
         >
           <Square className="size-2.5 fill-current" strokeWidth={0} />
         </button>
         {interrupt.dialog}
+        {choosing && workingAgents && onStopAgents ? (
+          <StopAgentsDialog
+            getAgents={workingAgents}
+            onClose={() => setChoosing(false)}
+            onStopAll={() => {
+              setChoosing(false);
+              onStop();
+            }}
+            onStopSome={(ids) => {
+              setChoosing(false);
+              onStopAgents(ids);
+            }}
+          />
+        ) : null}
       </>
     );
   }

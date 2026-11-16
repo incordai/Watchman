@@ -8,6 +8,7 @@ import {
   Globe,
   MessageSquare,
   Folder,
+  Sparkles,
 } from "../../shared/ui/icons";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type RefObject } from "react";
 
@@ -118,6 +119,8 @@ type Props = {
   onTogglePanel?: () => void;
   onSelectProject: (path: string) => void;
   onOpenProject: () => void;
+  /** Starts a new project: a session with no project, whose agent asks what to build (`App.tsx` onNewProject). */
+  onNewProject?: () => void;
   onRemoveProject?: (path: string, options: { purgeData: boolean }) => void;
   /** Every started agent with its working copy: shown as worktree cards under its project. */
   worktreeAgents?: readonly WorktreeAgent[];
@@ -626,6 +629,17 @@ export function ProjectRail(props: Props) {
             {/* Pinned, groups and the rest under one header, in a list of five rows that scrolls on its own (RailSection.tsx). */}
             <RailSectionFrame id="projects" place={phone ? undefined : places.projects}>
               <RailSectionHeader icon={Folder} label="Projects" onGrab={phone ? undefined : places.projects.onGrab}>
+                {props.onNewProject ? (
+                  <button
+                    type="button"
+                    title="New project"
+                    aria-label="New project"
+                    onClick={props.onNewProject}
+                    className="grid size-5 shrink-0 place-items-center rounded-md text-content/50 hover:bg-content/8 hover:text-content"
+                  >
+                    <Sparkles className="size-3.5" strokeWidth={1.75} />
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   title="Open project"

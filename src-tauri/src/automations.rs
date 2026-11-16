@@ -117,7 +117,15 @@ pub struct AutomationRun {
     event: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     prompt: Option<String>,
+    /// Who asked for a manual run: `"device"` for a phone or script (`automations.runNow`),
+    /// whose run only the desktop window can launch (`claim_device_runs`); none for the
+    /// window's own Run now button, which launches what it records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    requested_by: Option<String>,
 }
+
+/// `AutomationRun::requested_by` of a run a device recorded and nothing has launched yet.
+const REQUESTED_BY_DEVICE: &str = "device";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -551,6 +559,7 @@ fn new_run(
         event_kind: None,
         event: None,
         prompt: Some(prompt.to_string()),
+        requested_by: None,
     }
 }
 
@@ -785,6 +794,20 @@ pub fn automation_runs_recover(
     started_before: i64,
     now: i64,
 ) -> Result<Vec<DueAutomationRun>, String> {
+    let (due, changed) = recover_runs(&store, started_before, now)?;
+    if changed || !due.is_empty() {
+        let _ = app.emit(CHANGED, ());
+    }
+    Ok(due)
+}
+
+/// The runs a restart interrupted: the pending ones to launch again, and whether any run
+/// was changed (a `running` one is cancelled).
+fn recover_runs(
+    store: &SessionStore,
+    started_before: i64,
+    now: i64,
+) -> Result<(Vec<DueAutomationRun>, bool), String> {
     let mut conn = store.lock_conn()?;
     let tx = conn.transaction().map_err(|error| error.to_string())?;
     let mut statement = tx
@@ -813,6 +836,11 @@ pub fn automation_runs_recover(
         let Some(mut automation) = get(&tx, &run.automation_id)? else {
             continue;
         };
+        // A device's run waits for `claim_device_runs`, which launches it once; recovery
+        // taking it too would start it twice.
+        if run.status == "pending" && run.requested_by.as_deref() == Some(REQUESTED_BY_DEVICE) {
+            continue;
+        }
         if run.status == "running" {
             run.status = "cancelled".into();
             run.completed_at = Some(now);
@@ -848,11 +876,7 @@ pub fn automation_runs_recover(
         trim_history(&tx, &automation_id)?;
     }
     tx.commit().map_err(|error| error.to_string())?;
-    drop(conn);
-    if changed || !due.is_empty() {
-        let _ = app.emit(CHANGED, ());
-    }
-    Ok(due)
+    Ok((due, changed))
 }
 
 #[tauri::command(async)]
@@ -868,19 +892,39 @@ pub fn automation_run_now(
 }
 
 /// The Automations page's Run now: records a pending manual run, which the
-/// caller then launches. Called by the window (`automation_run_now` above) and
-/// by a device (`runtime/methods.rs` `automations.runNow`).
+/// window then launches itself (`automation_run_now` above).
 pub(crate) fn run_now(
     store: &SessionStore,
     automation_id: &str,
     now: i64,
+) -> Result<AutomationRun, String> {
+    record_manual_run(store, automation_id, now, None)
+}
+
+/// A device's Run now (`runtime/methods.rs` `automations.runNow`): records the pending
+/// manual run and marks it as the device's, so the desktop window launches it
+/// (`claim_device_runs`) — a phone has no way to launch anything.
+pub(crate) fn run_now_for_device(
+    store: &SessionStore,
+    automation_id: &str,
+    now: i64,
+) -> Result<AutomationRun, String> {
+    record_manual_run(store, automation_id, now, Some(REQUESTED_BY_DEVICE))
+}
+
+fn record_manual_run(
+    store: &SessionStore,
+    automation_id: &str,
+    now: i64,
+    requested_by: Option<&str>,
 ) -> Result<AutomationRun, String> {
     validate_id(automation_id, "automation")?;
     let mut conn = store.lock_conn()?;
     let tx = conn.transaction().map_err(|error| error.to_string())?;
     let mut automation =
         get(&tx, automation_id)?.ok_or_else(|| "Automation not found.".to_string())?;
-    let run = new_run(automation_id, "manual", now, now, &automation.prompt);
+    let mut run = new_run(automation_id, "manual", now, now, &automation.prompt);
+    run.requested_by = requested_by.map(str::to_string);
     automation.last_run_at = Some(now);
     automation.last_run_status = Some(run.status.clone());
     automation.last_run_error = None;
@@ -889,6 +933,67 @@ pub(crate) fn run_now(
     trim_history(&tx, automation_id)?;
     tx.commit().map_err(|error| error.to_string())?;
     Ok(run)
+}
+
+/// The window takes the manual runs devices recorded (`run_now_for_device`) that nothing
+/// has launched, once each: the claim marks a run `running` in the same transaction that
+/// reads it, so a second look (the next tick, the change event the claim itself raises)
+/// finds nothing, and a window that dies before the launch leaves a `running` run that
+/// the next start cancels (`automation_runs_recover`) instead of launching it twice.
+#[tauri::command(async)]
+pub fn automation_runs_claim_device(
+    app: AppHandle,
+    store: State<'_, SessionStore>,
+    now: i64,
+) -> Result<Vec<DueAutomationRun>, String> {
+    let claimed = claim_device_runs(&store, now)?;
+    if !claimed.is_empty() {
+        let _ = app.emit(CHANGED, ());
+    }
+    Ok(claimed)
+}
+
+pub(crate) fn claim_device_runs(
+    store: &SessionStore,
+    now: i64,
+) -> Result<Vec<DueAutomationRun>, String> {
+    let mut conn = store.lock_conn()?;
+    let tx = conn.transaction().map_err(|error| error.to_string())?;
+    let mut statement = tx
+        .prepare(
+            "SELECT run_json FROM automation_runs
+             WHERE run_json LIKE ?1 ORDER BY created_at, id",
+        )
+        .map_err(|error| error.to_string())?;
+    let rows = statement
+        .query_map([format!("%\"requestedBy\":\"{REQUESTED_BY_DEVICE}\"%")], |row| {
+            row.get::<_, String>(0)
+        })
+        .map_err(|error| error.to_string())?;
+    let mut runs = Vec::new();
+    for row in rows {
+        let raw = row.map_err(|error| error.to_string())?;
+        let run = serde_json::from_str::<AutomationRun>(&raw).map_err(|error| error.to_string())?;
+        if run.status == "pending" && run.requested_by.as_deref() == Some(REQUESTED_BY_DEVICE) {
+            runs.push(run);
+        }
+    }
+    drop(statement);
+
+    let mut due = Vec::new();
+    for mut run in runs {
+        let Some(mut automation) = get(&tx, &run.automation_id)? else {
+            continue;
+        };
+        run.status = "running".into();
+        run.started_at = Some(now);
+        apply_run_summary(&mut automation, &run);
+        write_run(&tx, &run)?;
+        write_automation(&tx, &automation)?;
+        due.push(DueAutomationRun { automation, run });
+    }
+    tx.commit().map_err(|error| error.to_string())?;
+    Ok(due)
 }
 
 #[tauri::command(async)]
@@ -1252,6 +1357,7 @@ mod tests {
                 event_kind: None,
                 event: None,
                 prompt: Some("Run the automation".into()),
+                requested_by: None,
             };
             write_run(&conn, &run).unwrap();
         }
@@ -1294,6 +1400,7 @@ mod tests {
                 event_kind: None,
                 event: None,
                 prompt: Some("Run the automation".into()),
+                requested_by: None,
             };
             write_run(&conn, &run).unwrap();
         }
@@ -1308,6 +1415,56 @@ mod tests {
             )
             .unwrap();
         assert_eq!(count, MAX_RUNS_PER_AUTOMATION + 1);
+    }
+
+    fn store_with_automation() -> SessionStore {
+        let store = SessionStore::open_in_memory().unwrap();
+        insert_sample(&store.lock_conn().unwrap(), "a-1", "Morning summary", "/work/app", 1_000);
+        store
+    }
+
+    /// Live 2026-11-12: a run a device recorded stayed pending for 180 s; nothing launched it.
+    /// FAILS if the window cannot take a device's pending manual run, or takes it twice.
+    #[test]
+    fn the_window_claims_a_devices_manual_run_once() {
+        let store = store_with_automation();
+        let run = run_now_for_device(&store, "a-1", 2_000).unwrap();
+        assert_eq!(run.status, "pending");
+        assert_eq!(run.trigger, "manual");
+
+        let claimed = claim_device_runs(&store, 3_000).unwrap();
+        assert_eq!(claimed.len(), 1);
+        assert_eq!(claimed[0].run.id, run.id);
+        assert_eq!(claimed[0].run.status, "running");
+        assert_eq!(claimed[0].run.started_at, Some(3_000));
+        assert_eq!(claimed[0].automation.id, "a-1");
+
+        assert!(claim_device_runs(&store, 4_000).unwrap().is_empty(), "claimed twice");
+        let history = list_runs(&store.lock_conn().unwrap(), "a-1").unwrap();
+        assert_eq!(history[0].status, "running");
+    }
+
+    /// The window's own button launches what it records; the claim must leave it alone.
+    /// FAILS if the claim takes a run the window recorded.
+    #[test]
+    fn the_claim_leaves_the_windows_own_runs_and_finished_ones_alone() {
+        let store = store_with_automation();
+        run_now(&store, "a-1", 2_000).unwrap();
+        let finished = run_now_for_device(&store, "a-1", 2_500).unwrap();
+        update_run(&store, finished.id, "succeeded".into(), None, None, 2_600).unwrap();
+        assert!(claim_device_runs(&store, 3_000).unwrap().is_empty());
+    }
+
+    /// FAILS if a restart's recovery would launch a device's run that the claim launches too.
+    #[test]
+    fn recovery_leaves_a_devices_pending_run_to_the_claim() {
+        let store = store_with_automation();
+        run_now_for_device(&store, "a-1", 2_000).unwrap();
+        let (pending, changed) = recover_runs(&store, 5_000, 6_000).unwrap();
+        assert!(pending.is_empty(), "recovery took a device's run");
+        assert!(!changed);
+        // Still pending, so the claim takes it.
+        assert_eq!(claim_device_runs(&store, 7_000).unwrap().len(), 1);
     }
 
     #[test]

@@ -27,9 +27,26 @@ pub fn install(dir: PathBuf) {
     let _ = PATH.set(dir.join(FILE));
 }
 
+#[cfg(test)]
+thread_local! {
+    /// A test's own log file: each test runs on its own thread, so none sees another's lines.
+    pub(crate) static TEST_PATH: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+fn log_path() -> Option<PathBuf> {
+    #[cfg(test)]
+    {
+        if let Some(path) = TEST_PATH.with(|p| p.borrow().clone()) {
+            return Some(path);
+        }
+    }
+    PATH.get().cloned()
+}
+
 /// Writes one line; a log that cannot be written never stops the app.
 pub fn line(event: &str, detail: &str) {
-    let Some(path) = PATH.get() else { return };
+    let Some(path) = log_path() else { return };
+    let path = &path;
     let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     if std::fs::metadata(path).is_ok_and(|m| m.len() > MAX_BYTES) {
         let rolled = path.with_extension("log.1");

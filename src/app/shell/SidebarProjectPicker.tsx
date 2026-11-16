@@ -56,6 +56,8 @@ export type SidebarProjectPickerProps = {
   phoneMenus?: Omit<ComponentProps<typeof PhoneRailMenus>, "project">;
   onSelectProject: (path: string) => void;
   onOpenProject?: () => void;
+  /** Starts a new project (`App.tsx` onNewProject). */
+  onNewProject?: () => void;
   onRemoveProject?: RemoveProject;
   onNew?: () => string | void;
   onSearch?: () => void;
@@ -117,6 +119,7 @@ export function SidebarProjectPicker(p: SidebarProjectPickerProps) {
       className="flex-1"
       onSelectProject={p.onSelectProject}
       onOpenProject={p.onOpenProject}
+      onNewProject={p.onNewProject}
       onRemoveProject={p.onRemoveProject}
       onOpenNotificationSettings={p.onOpenNotificationSettings}
     />

@@ -82,9 +82,11 @@ it("starts on Automatic with no model to pick, and says what titles run on", () 
     `Agent for background jobs: ${AUTOMATIC}`,
   );
   expect(trigger("Model for background jobs")).toBeUndefined();
-  // Mini is not downloaded in this test, and the page says what titles use until it is.
+  // SPEC CHANGED 2026-11-12 (the owner's 8 GB Mac, no local model ever): Mini is not available here and the
+  // engine has not said what it runs, so the page names no model; it never names Mini on such a machine.
   const text = document.body.textContent ?? "";
-  expect(text).toContain("Titles: Incord Mini, on this machine (not ready yet, so titles use their agent's cheapest model until it is)");
+  expect(text).toContain("Titles: written on the model the engine picks for this machine");
+  expect(text).not.toContain("Incord Mini");
   expect(text).toContain("The other jobs: Automatic, each on its agent's own quick model.");
 });
 

@@ -1,5 +1,6 @@
 import { emit } from "@tauri-apps/api/event";
 import { DecisionCard, MinimizeButton } from "../../notifications/ui/DecisionCard";
+import { QuestionForm } from "../../sessions/ui/QuestionForm";
 import {
   MINIBAR_ANSWER_EVENT,
   restoreFromBar,
@@ -131,6 +132,7 @@ function AskCard({ ask, onAnswered, onSetAside }: { ask: BarAsk; onAnswered: () 
     answer(sent);
   };
   const button = "rounded-md px-2.5 py-1 text-[12px] font-medium";
+  const form = ask.kind === "question" && !ask.options && (ask.questions?.length ?? 0) > 0;
   return (
     <article data-notice role="status" className={`${SURFACE} px-3.5 py-3`}>
       <div className="flex items-start gap-2">
@@ -142,10 +144,21 @@ function AskCard({ ask, onAnswered, onSetAside }: { ask: BarAsk; onAnswered: () 
         </span>
         <MinimizeButton onMinimize={onSetAside} />
       </div>
-      {ask.detail ? (
+      {ask.detail && !form ? (
         <pre className="mt-2 max-h-32 overflow-auto whitespace-pre-wrap break-words rounded-md bg-content/5 px-2 py-1.5 font-mono text-[11px] text-content/75">
           {ask.detail}
         </pre>
+      ) : null}
+      {form ? (
+        // More than one tap: the same form as the popup card and the transcript, every part of the
+        // ask at once, scrolling inside a share of the bar's window.
+        <div className="-mx-1.5 mt-2 flex max-h-[min(60dvh,28rem)] min-h-0 flex-col" data-ask-form>
+          <QuestionForm
+            bounded
+            prompt={{ requestId, questions: ask.questions! }}
+            onReply={(id, reply) => done({ kind: "question-reply", sessionId, requestId: id, reply })}
+          />
+        </div>
       ) : null}
       <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
         {ask.kind === "approval" ? (
@@ -179,7 +192,7 @@ function AskCard({ ask, onAnswered, onSetAside }: { ask: BarAsk; onAnswered: () 
           onClick={() => void restoreFromBar()}
           className="ml-auto text-[11px] text-content/55 hover:text-content"
         >
-          {ask.kind === "question" && !ask.options ? "Answer in Watchman" : "Open in Watchman"}
+          {ask.kind === "question" && !ask.options && !form ? "Answer in Watchman" : "Open in Watchman"}
         </button>
       </div>
     </article>

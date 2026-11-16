@@ -7,6 +7,10 @@ import {
 } from "./model/sessionState";
 import { adminCard, type AdminRequest } from "../features/agent-app/model/agentTools";
 import { ConfirmDialog } from "../features/team/ui/parts";
+import { NewProjectDialog, OpenProjectDialog, RefusedFolderDialog } from "../features/projects/ui/NewProjectDialog";
+import type { NewProjectAsk } from "./model/newProjectHost";
+import { isBlankSession } from "../features/projects/model/projectReturn";
+import { useAgentMemoryWatch } from "../features/sessions/model/agentMemory";
 import { ciRepairSessions } from "../features/inbox/model/ciRepairSessions";
 import { invoke } from "@tauri-apps/api/core";
 import { orchestrator } from "../features/orchestration/model/orchestrator";
@@ -62,6 +66,8 @@ import {
 } from "./workspaceTabModel";
 import { useCacheGuard } from "./hooks/useCacheGuard";
 import { useIdleWatch } from "./hooks/useIdleWatch";
+import { useHeartbeat } from "./hooks/useHeartbeat";
+import { loadQuestionPopups, subscribeAgentSettings } from "../features/settings/model/agentSettings";
 import { useSessionLaunch } from "./hooks/useSessionLaunch";
 import { useSubmitSession } from "./hooks/useSubmitSession";
 import { useOrchestrationHost } from "./hooks/useOrchestrationHost";
@@ -985,6 +991,15 @@ function Workspace({
     answer: (allowed: boolean) => void;
   } | null>(null);
   const adminAskPending = useRef(false);
+  /** The new project the owner is asked about (`project.create`, `NewProjectDialog.tsx`). */
+  const [newProjectAsk, setNewProjectAsk] = useState<NewProjectAsk | null>(null);
+  const newProjectAskPending = useRef(false);
+  /** A folder the owner picked that can never be a project, and why. */
+  const [refusedFolder, setRefusedFolder] = useState<{ folder: string; place: string } | null>(null);
+  const onRefusedFolder = useCallback(
+    (folder: string, place: string) => setRefusedFolder({ folder, place }),
+    [],
+  );
   const editedResends = useRef(createEditedResendCoordinator()).current;
   const lastPersisted = useRef(new Map<string, string>());
   const lastBoundProvider = useRef(new Map<string, string>());
@@ -1065,6 +1080,8 @@ function Workspace({
       (session) => activeTab && leafIds(activeTab.layout).includes(session.id),
     );
   const activeTabSessionIds = activeTab ? leafIds(activeTab.layout) : [];
+  // The memory of the sessions on screen, every few seconds while they are (`agentMemory.ts`).
+  useAgentMemoryWatch("panes", activeTabSessionIds);
   const activeLinkedWorkItemPanel = activeTab
     ? (linkedWorkItemPanels.get(activeTab.focusedId) ??
       [...linkedWorkItemPanels.values()]
@@ -1356,10 +1373,13 @@ function Workspace({
   );
 
   // Every session's permission request is answered on its card, never in the
-  // transcript (`SessionPane.tsx` passes the transcript no approval handler).
+  // transcript (`SessionPane.tsx` passes the transcript no approval handler),
+  // and every question an agent asks with its tool has a card with its options,
+  // unless the owner turned those popups off (Settings › Agents).
+  const questionPopups = useSyncExternalStore(subscribeAgentSettings, loadQuestionPopups);
   const approvalToasts = useMemo(
-    () => approvalNotices(sessions, activeTabId, tabs, composerFocused),
-    [sessions, activeTabId, tabs, composerFocused],
+    () => approvalNotices(sessions, { questionPopups }),
+    [sessions, questionPopups],
   );
 
   useEffect(() => {
@@ -2040,6 +2060,45 @@ function Workspace({
     return session.id;
   }, [appendTab, sessionDefaults?.runtimeMode, sidebarCwd]);
 
+  /**
+   * NEW PROJECT (the owner, 2026-11-12): a session with no project folder,
+   * where the agent asks what to build and proposes a name, and on the
+   * owner's yes Watchman makes the folder and the chat carries on in it
+   * (`newProject.ts`). A blank one that is already open is shown, not a second.
+   */
+  const startSessionIn = useCallback(
+    (cwd: string) => {
+      setSearchViewOpen(false);
+      setInboxViewOpen(false);
+      setNotesViewOpen(false);
+      setAutomationsViewOpen(false);
+      setMemoryViewOpen(false);
+      setNetworkViewOpen(false);
+      setChatViewOpen(false);
+      setSpaceSelection(null);
+      const blank = sessionsRef.current.find(
+        (session) => sameProjectPath(session.cwd, cwd) && isBlankSession(session),
+      );
+      const open = blank
+        ? tabsRef.current.find((tab) => leafIds(tab.layout).includes(blank.id))
+        : undefined;
+      if (blank && open) {
+        activateTab(open.id, blank.id);
+        setComposerFocused(true);
+        return;
+      }
+      const session = newDefaultSession(cwd, sessionDefaults?.runtimeMode);
+      const tab = newTab(session.id);
+      setSessions((prev) => [...prev, session]);
+      appendTab(tab);
+      setActiveTabId(tab.id);
+      setComposerFocused(true);
+    },
+    [activateTab, appendTab, sessionDefaults?.runtimeMode],
+  );
+  /** A session with no project folder. */
+  const onNewProject = useCallback(() => startSessionIn("~"), [startSessionIn]);
+
   // WORK BROUGHT INTO A CHAT (`hooks/useInboxCards.ts`): sessions started from
   // an inbox item or a note, and dismissing the cards over the composer.
   const {
@@ -2517,6 +2576,7 @@ function Workspace({
   const {
     onSelectProject,
     pickProject,
+    pickSubfolder,
     onPlaceSessionInFolder,
     onRemoveProject,
     onRestoreProject,
@@ -2557,6 +2617,7 @@ function Workspace({
     desktopFolders,
     workspaceNavigation,
     onCwdChange,
+    onRefusedFolder,
     views: {
       setSearchViewOpen,
       setInboxViewOpen,
@@ -2730,6 +2791,11 @@ function Workspace({
   // number of times, and a silent turn said, in projects whose brief has it on.
   useIdleWatch({ sessionsRef, deadAgentResume, agentResumes, enqueueHarnessEvent, flushHarnessEvents, onSubmit });
 
+  // THE AGENT HEARTBEAT (`hooks/useHeartbeat.ts`): every N minutes (Settings ›
+  // Agents) an idle live session with work left gets one automated nudge, and
+  // one that has not moved over two beats raises an owner card.
+  useHeartbeat({ sessionsRef, onSubmit });
+
   // USAGE LIMITS (`hooks/useUsageLimitResume.ts`): another account for a
   // usage-limited session, resuming at reset, and asking when it resets.
   const onUsageLimitAccountChange = useUsageLimitResume({
@@ -2813,6 +2879,20 @@ function Workspace({
     onSelectHistorySession,
   });
 
+  // A NEW PROJECT'S FOLDER IS MADE (`project.create`, `newProjectHost.ts`): the
+  // session moves into it and it joins the rail. Read through a ref, since the
+  // agents' request listener (`useOrchestrationHost.ts`) never re-binds.
+  const onCwdChangeRef = useRef(onCwdChange);
+  onCwdChangeRef.current = onCwdChange;
+  const onProjectCreated = useCallback((sessionId: string, path: string) => {
+    onCwdChangeRef.current(sessionId, path);
+    // The agent's next turn is a fresh thread in the new folder (a thread is
+    // tied to its folder: `claude.ts` startLive), so it is given the new
+    // project's memory and Watchman's tools again, as any fresh thread is.
+    memoryPrimed.current.forget(sessionId);
+    toolsPrimed.current.forget(sessionId);
+  }, []);
+
   // THE ORCHESTRATION HOST (`hooks/useOrchestrationHost.ts`): the host the
   // orchestrator runs workers through, the agents' app and admin requests,
   // and the worker panes and card actions the lead's pane shows.
@@ -2839,6 +2919,9 @@ function Workspace({
     setWorkerDetailRequest,
     adminAskPending,
     setAdminAsk,
+    newProjectAskPending,
+    setNewProjectAsk,
+    onProjectCreated,
     appReceipts,
     enqueueHarnessEvent,
     flushHarnessEvents,
@@ -3531,6 +3614,7 @@ function Workspace({
               onSelectAgent={onSelectLiveAgent}
               onSelectProject={onSelectProject}
               onOpenProject={pickProject}
+              onNewProject={isWebClient() ? undefined : onNewProject}
               onRemoveProject={onRemoveProject}
               onNew={onNew}
               openSessions={openProjectSessions}
@@ -4044,6 +4128,33 @@ function Workspace({
               warning, the SHA-256 above the command with its line and byte
               counts), and its text was refused earlier if it held bidi,
               zero-width or control characters. */}
+          {/* An agent's project.create (`agentTools.ts`): the owner's yes to a
+              new project, with its name and place to change. Closing is a No. */}
+          {newProjectAsk?.kind === "new" ? (
+            <NewProjectDialog request={newProjectAsk.request} onAnswer={newProjectAsk.answer} />
+          ) : null}
+          {/* An agent's project.open: the owner's yes to a project that exists in a subfolder. */}
+          {newProjectAsk?.kind === "open" ? (
+            <OpenProjectDialog request={newProjectAsk.request} onAnswer={newProjectAsk.answer} />
+          ) : null}
+          {/* A folder picked as a project that never can be one (the Desktop...):
+              start a session there, or pick a folder inside it. */}
+          {refusedFolder ? (
+            <RefusedFolderDialog
+              folder={refusedFolder.folder}
+              place={refusedFolder.place}
+              onStartHere={() => {
+                setRefusedFolder(null);
+                startSessionIn(refusedFolder.folder);
+              }}
+              onPickSubfolder={() => {
+                setRefusedFolder(null);
+                void pickSubfolder(refusedFolder.folder);
+              }}
+              onClose={() => setRefusedFolder(null)}
+            />
+          ) : null}
+
           {adminAsk ? (() => {
             const [intro, ...parts] = adminCard(adminAsk.request);
             return (
@@ -4111,8 +4222,10 @@ function Workspace({
             notices={approvalToasts}
             onFocusSession={onOpenApprovalSession}
             onApproval={onApproval}
+            onQuestionReply={onQuestionReply}
+            onQuestionInteraction={onQuestionInteraction}
           />
-          <IncordCardToasts />
+          <IncordCardToasts sessions={sessions} onOpenSession={onOpenApprovalSession} />
           <ErrorToasts />
           <GlobalTooltip />
           <WebUnsupportedNotice />

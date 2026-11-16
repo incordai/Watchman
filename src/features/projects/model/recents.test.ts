@@ -62,9 +62,19 @@ describe("looksLikeProject", () => {
 
   it("accepts real projects, including ones directly under home", () => {
     expect(looksLikeProject("/Users/me/code/app")).toBe(true);
-    expect(looksLikeProject("/Users/me/Desktop")).toBe(true);
+    expect(looksLikeProject("/Users/me/Projects")).toBe(true);
+    expect(looksLikeProject("/Users/me/Desktop/my-game")).toBe(true);
     expect(looksLikeProject("/tmp/scratch")).toBe(true);
     expect(looksLikeProject("C:/Users/me/code/app")).toBe(true);
+  });
+
+  // The owner, 2026-11-12: the Desktop is no project (an agent built a game
+  // into it and the engine registered "desktop" as a project). It was
+  // accepted here before; `projectPlaces.test.ts` has every such place.
+  it("rejects the folders in home that hold the owner's own files", () => {
+    expect(looksLikeProject("/Users/me/Desktop")).toBe(false);
+    expect(looksLikeProject("/Users/me/Downloads")).toBe(false);
+    expect(looksLikeProject("C:/Users/me/Documents")).toBe(false);
   });
 });
 

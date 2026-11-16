@@ -1,0 +1,342 @@
+import { useEffect, useState, useSyncExternalStore } from "react";
+import {
+  orchestrationByEngine,
+  setOrchestrationByEngine,
+} from "../../orchestration/engine/engineProposal";
+import {
+  HEARTBEAT_CHOICES,
+  heartbeatLabel,
+  loadHeartbeatMinutes,
+  loadQuestionPopups,
+  loadRoadmapContinuation,
+  saveHeartbeatMinutes,
+  saveQuestionPopups,
+  saveRoadmapContinuation,
+  subscribeAgentSettings,
+} from "../model/agentSettings";
+import { backgroundJobCoverage } from "../../sessions/model/heartbeat";
+import { fetchRoadmapContinuation, saveRoadmapContinuationOnEngine } from "../model/roadmapContinuation";
+import {
+  ALL_AGENTS,
+  formatMemory,
+  MEMORY_NOT_COUNTED,
+  memoryAdvice,
+  memoryTotals,
+  useAgentMemory,
+  useAgentMemoryWatch,
+} from "../../sessions/model/agentMemory";
+import {
+  loadAutoWorktree,
+  loadCacheExpiryAction,
+  saveAutoWorktree,
+  saveCacheExpiryAction,
+  subscribeAutoWorktree,
+  type CacheExpiryAction,
+} from "../model/settings";
+import {
+  fetchSubagentLimit,
+  saveSubagentLimit,
+  SUBAGENT_LIMIT_WHY,
+  type SubagentLimit,
+} from "../model/subagentLimit";
+import { Group, Row, Segmented, Select, Toggle } from "./settingsControls";
+import { TOOLS_NOT_REACHED } from "../../agent-app/model/agentTools";
+import { cacheLifetimeCoverage } from "../../sessions/model/cacheGuard";
+
+/*
+ * SETTINGS › AGENTS (the owner, 2026-11-15): every agent-related setting on one page, each with its one
+ * line. The heartbeat and question popups are the desktop's own (`model/agentSettings.ts`); the sub-agent
+ * limit and the roadmap's continuation are the engine's and are read from and saved to it
+ * (`model/subagentLimit.ts`, `model/roadmapContinuation.ts`); the Orchestrator's runner and the new-agent
+ * worktree switch moved here from Chat and Worktrees.
+ */
+
+export function AgentsPage() {
+  // Every running agent's memory, every few seconds while this page is open (`agentMemory.ts`).
+  useAgentMemoryWatch("settings-agents", ALL_AGENTS);
+  return (
+    <>
+      <HeartbeatSetting />
+      <AgentMemorySetting />
+      <SubagentLimitSetting />
+      <CacheSetting />
+      <AgentFlowSettings />
+      <OrchestratorSetting />
+      <NewAgentSetting />
+      <EveryAgentCoverage />
+    </>
+  );
+}
+
+/**
+ * EVERY AGENT, OR SAID WHERE NOT (the owner, 2026-11-15: everything built works for every agent
+ * Watchman runs, and a provider that cannot be covered is named here, never silently left out).
+ */
+function EveryAgentCoverage() {
+  const lifetimes = cacheLifetimeCoverage();
+  const known = lifetimes.filter((entry) => !entry.says.startsWith("not known")).map((entry) => `${entry.name}: ${entry.says}`);
+  const unknown = lifetimes.filter((entry) => entry.says.startsWith("not known")).map((entry) => entry.name);
+  return (
+    <Group title="Every agent" description="What each of these works with, and where a provider is not covered.">
+      <Row id="coverage-tools" label="Watchman's terminal, browser and research" description={`Every provider's sessions are told of them and can call them. ${TOOLS_NOT_REACHED}`} />
+      <Row id="coverage-memory" label="Memory per agent" description={`Counted for every provider's sessions. ${MEMORY_NOT_COUNTED}`} />
+      <Row
+        id="coverage-cache"
+        label="Cache lifetime"
+        description={`${known.join("; ")}. Not known for ${unknown.join(", ")}: their sessions get no cold notice, and the cache circle says the lifetime is not known.`}
+      />
+    </Group>
+  );
+}
+
+function HeartbeatSetting() {
+  const minutes = useSyncExternalStore(subscribeAgentSettings, loadHeartbeatMinutes);
+  const choices = HEARTBEAT_CHOICES.includes(minutes)
+    ? HEARTBEAT_CHOICES
+    : [...HEARTBEAT_CHOICES, minutes].sort((a, b) => a - b);
+  return (
+    <Group
+      title="Heartbeat"
+      description="Watchman checks on every agent at work in this window, so none sits idle with work left."
+    >
+      <Row
+        id="agent-heartbeat"
+        label="Heartbeat"
+        description={`This often, an idle agent with a finished background job, an open roadmap or a card you just answered is told, once, exactly what to continue; one that has not moved over two checks raises a card saying what blocks it. ${backgroundJobCoverage()}`}
+      >
+        <Select
+          label="Heartbeat"
+          value={String(minutes)}
+          options={choices.map((value) => ({ value: String(value), label: heartbeatLabel(value) }))}
+          onChange={(value) => saveHeartbeatMinutes(Number(value))}
+        />
+      </Row>
+    </Group>
+  );
+}
+
+/**
+ * What the agents running in this window use now, and what the machine has free (the owner,
+ * 2026-11-15: RAM is the real limit on an 8 GB Mac). Read only while this page is open.
+ */
+function AgentMemorySetting() {
+  const reading = useAgentMemory();
+  const { total, agents } = memoryTotals(reading);
+  const free =
+    reading?.freeBytes != null
+      ? `${formatMemory(reading.freeBytes)}${reading.totalBytes ? ` of ${formatMemory(reading.totalBytes)}` : ""}`
+      : reading
+        ? "it could not be read on this machine"
+        : "reading…";
+  const machine = `What it can give a new agent without slowing down: ${free}.`;
+  return (
+    <Group
+      title="Memory"
+      description="What the agents running in this window use, read every few seconds while this page is open: each agent with its helpers and tool servers."
+    >
+      <Row
+        id="agent-memory"
+        label="Agents running now"
+        description={
+          agents
+            ? `${agents} ${agents === 1 ? "agent uses" : "agents use"} ${formatMemory(total)} in all. Each session in the list shows its own while it is on screen.`
+            : "No agent is running in this window."
+        }
+      />
+      <Row id="machine-memory" label="This machine's free memory" description={machine} />
+    </Group>
+  );
+}
+
+type LimitState = { kind: "loading" } | { kind: "ready"; limit: SubagentLimit } | { kind: "failed"; why: string };
+
+function SubagentLimitSetting() {
+  const reading = useAgentMemory();
+  const [state, setState] = useState<LimitState>({ kind: "loading" });
+  useEffect(() => {
+    let current = true;
+    fetchSubagentLimit().then(
+      (limit) => {
+        if (current) setState({ kind: "ready", limit });
+      },
+      () => {
+        if (current) setState({ kind: "failed", why: "The memory engine did not answer, so the limit cannot be read." });
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, []);
+  const change = (value: number) => {
+    if (state.kind !== "ready") return;
+    setState({ kind: "ready", limit: { ...state.limit, value } });
+    saveSubagentLimit(value).then(
+      (limit) => setState({ kind: "ready", limit }),
+      (error: unknown) =>
+        setState({ kind: "failed", why: error instanceof Error ? error.message : "The engine refused the change." }),
+    );
+  };
+  const options =
+    state.kind === "ready"
+      ? Array.from({ length: state.limit.max - state.limit.min + 1 }, (_, index) => state.limit.min + index)
+      : [];
+  return (
+    <Group title="Sub-agents" description="How many helpers one agent may run at the same time.">
+      <Row
+        id="subagent-limit"
+        label="Sub-agents at once"
+        description={`${SUBAGENT_LIMIT_WHY} The engine refuses the next one past this limit. ${memoryAdvice(
+          reading,
+          state.kind === "ready" ? state.limit : undefined,
+        )}`}
+      >
+        {state.kind === "ready" ? (
+          <Select
+            label="Sub-agents at once"
+            value={String(state.limit.value)}
+            options={options.map((value) => ({
+              value: String(value),
+              label: value === state.limit.fallback ? `${value} (default)` : String(value),
+            }))}
+            onChange={(value) => change(Number(value))}
+          />
+        ) : (
+          <span className="text-[12px] text-content/45">{state.kind === "loading" ? "Reading…" : state.why}</span>
+        )}
+      </Row>
+    </Group>
+  );
+}
+
+/**
+ * The cache guard's setting (`sessions/model/cacheGuard.ts` expiryAction, moved here from General
+ * with the guard's cold notice, 2026-11-15): what happens to an idle session just before its prompt
+ * cache runs out.
+ */
+function CacheSetting() {
+  const [action, setAction] = useState<CacheExpiryAction>(loadCacheExpiryAction);
+  return (
+    <Group
+      title="Prompt cache"
+      description="An agent's provider keeps its conversation cached for a while after each message; a session idle past that sends all of it again, slower and at full price, and says so above the composer before you send."
+    >
+      <Row
+        id="cache-expiry"
+        label="Before the cache expires"
+        description="5 minutes before an idle agent session's prompt cache runs out: save a handoff to memory and clear the context, so your next message starts fresh from it; or compact the context; or do nothing."
+      >
+        <Segmented
+          label="Before the cache expires"
+          value={action}
+          options={[
+            { value: "handoff", label: "Handoff + clear" },
+            { value: "compact", label: "Compact" },
+            { value: "off", label: "Off" },
+          ]}
+          onChange={(next) => {
+            saveCacheExpiryAction(next);
+            setAction(next);
+          }}
+        />
+      </Row>
+    </Group>
+  );
+}
+
+function AgentFlowSettings() {
+  const continuation = useSyncExternalStore(subscribeAgentSettings, loadRoadmapContinuation);
+  const popups = useSyncExternalStore(subscribeAgentSettings, loadQuestionPopups);
+  // The engine holds the switch (`model/roadmapContinuation.ts`): read once, and each change saved there.
+  const [note, setNote] = useState<string | null>(null);
+  useEffect(() => {
+    let current = true;
+    fetchRoadmapContinuation().then(
+      () => {
+        if (current) setNote(null);
+      },
+      () => {
+        if (current) setNote("The memory engine did not answer: this is this window's last copy of the switch.");
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, []);
+  const switchContinuation = (on: boolean) => {
+    saveRoadmapContinuation(on);
+    saveRoadmapContinuationOnEngine(on).then(
+      () => setNote(null),
+      (error: unknown) => {
+        saveRoadmapContinuation(!on);
+        setNote(error instanceof Error ? error.message : "The memory engine refused the change.");
+      },
+    );
+  };
+  return (
+    <Group title="Roadmap and questions" description="How an agent keeps going, and how it asks you things.">
+      <Row
+        id="roadmap-continuation"
+        label="Roadmap continuation"
+        description="An agent in a project with a roadmap is sent on to the next milestone until the roadmap is done. The memory engine keeps this switch: turned off, no agent is sent on, neither by its own CLI's stop hook nor by Watchman."
+      >
+        <Toggle label="Roadmap continuation" on={continuation} onChange={switchContinuation} />
+        {note ? <span className="text-[12px] text-content/45">{note}</span> : null}
+      </Row>
+      <Row
+        id="question-popups"
+        label="Agent questions as popup cards"
+        description="Every question an agent asks pops up as a card with its choices, wherever you are. Turned off, you answer it in its chat."
+      >
+        <Toggle label="Agent questions as popup cards" on={popups} onChange={saveQuestionPopups} />
+      </Row>
+    </Group>
+  );
+}
+
+/**
+ * Who runs the Orchestrator: Watchman, or the memory engine (M7, `features/orchestration/engine`). Read
+ * when a plan starts, so a run keeps the choice it began with.
+ */
+function OrchestratorSetting() {
+  const [byEngine, setByEngine] = useState(orchestrationByEngine);
+  return (
+    <Group
+      title="Orchestrator"
+      description="The lead you pick plans the work, then hands it to agents of its own."
+    >
+      <Row
+        id="orchestration-engine"
+        label="Let the memory engine run the Orchestrator"
+        description="The memory engine plans from the project's memory, schedules the agents and decides what happens next; Watchman starts the agents, runs their turns and reports back. Only for a project the engine knows; elsewhere Watchman runs it as before."
+      >
+        <Toggle
+          label="Let the memory engine run the Orchestrator"
+          on={byEngine}
+          onChange={(on) => {
+            setOrchestrationByEngine(on);
+            setByEngine(on);
+          }}
+        />
+      </Row>
+    </Group>
+  );
+}
+
+/** Whether a second agent in a Git project starts in a worktree of its own. */
+function NewAgentSetting() {
+  const on = useSyncExternalStore(subscribeAutoWorktree, loadAutoWorktree);
+  return (
+    <Group
+      title="New agents"
+      description="Several agents can work on the same code at once without touching each other's files."
+    >
+      <Row
+        id="auto-worktree"
+        label="A second agent gets its own worktree"
+        description="An agent working alone edits the project folder directly. An agent you start while another is working (or waiting on you) in the project folder gets a worktree and branch of its own, made when you send its first message. Pick Current checkout in the composer to keep it in the project folder. Automations and the Orchestrator keep their own choice."
+      >
+        <Toggle label="A second agent gets its own worktree" on={on} onChange={saveAutoWorktree} />
+      </Row>
+    </Group>
+  );
+}

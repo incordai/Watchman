@@ -1131,6 +1131,43 @@ describe("sidebar orchestration card", () => {
     expect(document.querySelector('[role="tooltip"]')).toBeNull();
   });
 
+  // Worker status lanes (the owner, 2026-11-15). Fails if a lane loses who has it, its state or its last step.
+  it("shows one live lane per to-do: who has it, its state and its last step", () => {
+    props.busySessionIds = new Set();
+    props.sessions[0].orchestration = {
+      status: "active",
+      live: true,
+      tasks: [
+        {
+          sessionId: "worker-a",
+          title: "Review changes",
+          harness: "codex",
+          model: "codex:test",
+          status: "running",
+          lane: { state: "testing", lastStep: "cargo test --lib" },
+        },
+        {
+          sessionId: "worker-b",
+          title: "Check types",
+          harness: "claude",
+          model: "claude:test",
+          status: "running",
+          needsInput: true,
+          lane: { state: "blocked", lastStep: "Waiting for your answer" },
+        },
+      ],
+    };
+    act(() => render());
+    const trigger = card().querySelector<HTMLButtonElement>("[data-orchestration-icon]")!;
+    act(() => trigger.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
+    const lane = (id: string) => document.querySelector<HTMLElement>(`[role="tooltip"] [data-worker-lane="${id}"]`)!;
+    expect(lane("worker-a").textContent).toContain("Waiting on a test");
+    expect(lane("worker-a").textContent).toContain("codex:test · cargo test --lib");
+    expect(lane("worker-b").textContent).toContain("Needs input");
+    expect(lane("worker-b").textContent).toContain("Waiting for your answer");
+    act(() => trigger.dispatchEvent(new MouseEvent("mouseout", { bubbles: true })));
+  });
+
   it("renders saved worker details without claiming the workers are running", () => {
     props.busySessionIds = new Set();
     props.sessions[0].orchestration = {

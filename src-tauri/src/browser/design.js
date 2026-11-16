@@ -22,6 +22,9 @@
   // leaves the page and its icon in the tab's own bar (BrowserTabView.tsx)
   // brings it back: never gone with no way back.
   var picker = null;
+  // Watchman's own element in the page (the bar or the picker's pill), so a picture an agent
+  // asks for can be taken without it: `chrome(false)` hides it, `chrome(true)` shows it again.
+  var chromeHost = null;
 
   var MAX = {
     text: 400,
@@ -72,10 +75,34 @@
     TEXTAREA: Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value"),
   };
   var PageEvent = window.Event;
+  // The pointer's own event kinds, captured before page code could replace them (`pointer`).
+  var PointerEv = window.PointerEvent || window.MouseEvent;
+  var MouseEv = window.MouseEvent;
 
+  var CONTROLS = "input,select,textarea,button";
+
+  // The control a <label> is for: its `for`, else the one inside it.
+  function controlOf(label) {
+    var id = label.getAttribute("for");
+    var target = id ? doc.getElementById(id) : label.querySelector(CONTROLS);
+    return target && target !== label && target.matches && target.matches(CONTROLS) ? target : null;
+  }
+
+  // The text of the <label> a form control has (by `for`, or around it), "" when none.
+  function labelText(el) {
+    var label = el.labels && el.labels.length ? el.labels[0] : null;
+    if (!label && el.id) label = query("label[for=\"" + cssEscape(el.id) + "\"]");
+    if (!label && el.closest) label = el.closest("label");
+    return label ? squash(label.textContent) : "";
+  }
+
+  // A form control is named by its label first (what a person reads beside it),
+  // then its placeholder: the placeholder is only a hint inside the field.
   function nameOf(el) {
+    var field = el.tagName === "INPUT" || el.tagName === "SELECT" || el.tagName === "TEXTAREA";
     var text =
       el.getAttribute("aria-label") ||
+      (field ? labelText(el) : "") ||
       (el.tagName === "INPUT" ? el.getAttribute("placeholder") || el.getAttribute("name") : "") ||
       el.innerText ||
       el.getAttribute("title") ||
@@ -95,8 +122,9 @@
       var rect = el.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0 || el.disabled) continue;
       refs.push(el);
-      var item = { ref: refs.length, tag: el.tagName.toLowerCase(), name: nameOf(el) };
-      var role = el.getAttribute("role");
+      // Role and box with every control, so an agent needs no pick per element.
+      var item = { ref: refs.length, tag: el.tagName.toLowerCase(), name: nameOf(el), rect: box(el) };
+      var role = roleOf(el);
       if (role) item.role = clamp(role, 40);
       if (el.tagName === "INPUT") item.type = clamp(el.type, 40);
       if (el.tagName === "A") item.href = withoutQuery(el.getAttribute("href"));
@@ -171,6 +199,8 @@
       if (parts.length) return parts.join(" ");
     }
     if (el.labels && el.labels.length) return squash(el.labels[0].textContent);
+    var labelled = el.tagName === "INPUT" || el.tagName === "SELECT" || el.tagName === "TEXTAREA" ? labelText(el) : "";
+    if (labelled) return labelled;
     if (el.tagName === "INPUT" || el.tagName === "TEXTAREA") {
       var own = el.getAttribute("placeholder") || el.getAttribute("name") || el.getAttribute("title");
       if (own) return squash(own);
@@ -213,6 +243,11 @@
       if (hasInner || !isShown(el)) continue;
       var control = el.closest ? el.closest(INTERACTIVE) : null;
       var chosen = control && isShown(control) ? control : el;
+      // A label's text names the field it is for: the field is what is clicked or typed into.
+      if (chosen.tagName === "LABEL") {
+        var labelled = controlOf(chosen);
+        if (labelled && isShown(labelled)) chosen = labelled;
+      }
       if (kept.indexOf(chosen) === -1) kept.push(chosen);
     }
     return kept;
@@ -462,6 +497,83 @@
     return "ok";
   }
 
+  // The pointer an agent plays a page with (agent.rs `run_pointer`): where it is pressed, moved and
+  // released, as the page's own pointer and mouse events, for what answers neither a click nor typing
+  // (a canvas, a slider, a board). `held` is the element the press began on, until the release.
+  var held = null;
+
+  // Where a step points, in the page's view: the middle of an element (scrolled into view first), or
+  // the point it names. One of `at`, `error` or `ambiguous` comes back.
+  function pointerAt(step) {
+    if (typeof step.x === "number" && typeof step.y === "number" && isFiniteNumber(step.x) && isFiniteNumber(step.y)) {
+      var hit = elementFromPoint(step.x, step.y);
+      return hit ? { x: step.x, y: step.y, el: hit } : { error: "That point is outside the page's view; scroll, or name a point inside it." };
+    }
+    var found = locate(step.ref, step.selector, step.by);
+    if (found.ambiguous) return { ambiguous: found.ambiguous };
+    var el = found.el;
+    if (!el || !el.isConnected) return { error: found.error || "No such element; read the page again." };
+    if (el.scrollIntoView) el.scrollIntoView({ block: "center", inline: "center" });
+    var r = el.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return { error: "That element has no size on screen." };
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2, el: el };
+  }
+
+  // One pointer event of `kind` at (x, y) on `el`, as a real mouse sends it: the pointer event
+  // and then the mouse event of the same name.
+  function sendPointer(kind, el, x, y, buttons) {
+    var init = {
+      bubbles: true, cancelable: true, composed: true, view: window,
+      clientX: x, clientY: y, screenX: x, screenY: y,
+      button: 0, buttons: buttons,
+    };
+    var pointerInit = {
+      pointerId: 1, pointerType: "mouse", isPrimary: true, width: 1, height: 1,
+      pressure: buttons ? 0.5 : 0,
+    };
+    for (var key in init) pointerInit[key] = init[key];
+    el.dispatchEvent(new PointerEv("pointer" + kind, pointerInit));
+    el.dispatchEvent(new MouseEv("mouse" + kind, init));
+  }
+
+  // Where the next event goes: the element that holds the pointer (a page captured it), else what is
+  // under it, else the element the press began on.
+  function pointerTarget(spot) {
+    if (held && held.hasPointerCapture && held.hasPointerCapture(1)) return held;
+    return spot.el || held;
+  }
+
+  function pointerStep(step) {
+    step = step || {};
+    var spot = pointerAt(step);
+    if (spot.ambiguous) return { ambiguous: spot.ambiguous };
+    if (spot.error) return { error: spot.error };
+    var done = { ok: true, x: whole(spot.x), y: whole(spot.y), target: describe(spot.el) };
+    var type = step.type;
+    if (type === "where") return done;
+    if (type === "down") {
+      held = spot.el;
+      if (spot.el.focus) spot.el.focus();
+      sendPointer("down", spot.el, spot.x, spot.y, 1);
+    } else if (type === "move") {
+      sendPointer("move", pointerTarget(spot), spot.x, spot.y, held ? 1 : 0);
+    } else if (type === "up") {
+      var target = pointerTarget(spot);
+      sendPointer("up", target, spot.x, spot.y, 0);
+      // A press and a release on the same element are a click, as a mouse makes one.
+      if (held && target === held) {
+        held.dispatchEvent(new MouseEv("click", {
+          bubbles: true, cancelable: true, composed: true, view: window,
+          clientX: spot.x, clientY: spot.y, screenX: spot.x, screenY: spot.y, button: 0, buttons: 0,
+        }));
+      }
+      held = null;
+    } else {
+      return { error: "Not a pointer step: down, move, up." };
+    }
+    return done;
+  }
+
   // The latest pick, as JSON, until Rust takes it. One variable, written only
   // by a trusted click: nothing the page patches (Array.prototype.push, say)
   // can add to it.
@@ -696,6 +808,19 @@
       consoleLog: function () {
         return stringify({ entries: logged.slice(), dropped: dropped });
       },
+      // The agent's pointer (agent.rs `run_pointer`): one step, `{type: "where"|"down"|"move"|"up",
+      // ref|selector|by|x,y}`. A string, as take() returns: where it happened, or why not.
+      pointer: function (step) {
+        return stringify(pointerStep(step));
+      },
+      // Hides Watchman's own bar and picker pill for a picture (`false`), or shows them again.
+      // Not a pick: page code calling it can only hide or show what Watchman put there.
+      chrome: function (shown) {
+        if (!chromeHost) return "none";
+        if (shown === false) chromeHost.style.setProperty("display", "none", "important");
+        else chromeHost.style.removeProperty("display");
+        return "ok";
+      },
       // How many times the page has changed after it went quiet (a hot update,
       // a reload resets it): a string, as take() returns.
       changes: function () {
@@ -724,6 +849,7 @@
   function mount() {
     if (!doc.documentElement) return;
     var host = doc.createElement("watchman-browser-bar");
+    chromeHost = host;
     var root = host.attachShadow({ mode: "closed" });
     var sheet = new CSSStyleSheet();
     // Watchman's own browser bar (BrowserTabView.tsx), drawn without its

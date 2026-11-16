@@ -28,15 +28,17 @@ import {
 } from "react";
 import { formatInteger } from "../../shared/lib/numbers";
 import { MOD } from "../../platform/tauri/platform";
-import { resolveModel } from "../../features/sessions/model/models";
+import { findModel, resolveModel } from "../../features/sessions/model/models";
 import { sessionDisplayTitle, type LinkedWorkItem } from "../../features/sessions/model/session";
-import { orchestrationTaskLabel } from "../../features/orchestration/model/orchestrationSummary";
+import { laneLabel } from "../../features/orchestration/model/orchestrationSummary";
 import { paneDropFromPoint, setExternalPaneDrop } from "../../features/workspace/model/paneDrop";
 import type { PaneEdge } from "../../features/workspace/model/layout";
 import { suppressTextSelection } from "../../shared/lib/drag";
 import type { SessionListDropTarget } from "../../features/sessions/model/sessionFolders";
 import type { SessionSummary } from "../../features/sessions/data/sessionStore";
 import { HarnessIcon } from "../../features/sessions/ui/HarnessIcon";
+import { ProjectIcon } from "../../features/projects/ui/ProjectIcon";
+import { AgentMemoryFigure } from "../../features/sessions/ui/AgentMemoryFigure";
 import { TerminalSpinner } from "../../features/sessions/ui/TerminalSpinner";
 import { LAYER } from "../../shared/lib/layers";
 import { Popover } from "../../shared/ui/Popover";
@@ -369,7 +371,7 @@ function WorkItemBadge({ item, sessionId, onOpen }: { item: LinkedWorkItem; sess
 function taskTone(task: Orchestration["tasks"][number], label: string): string {
   const stuck = task.needsInput || task.status === "failed" || task.status === "blocked" || task.status === "interrupted";
   if (stuck) return "text-amber-400";
-  if (label === "Working") return "text-accent";
+  if (label === "Working" || task.lane?.state === "testing") return "text-accent";
   return task.status === "completed" ? "text-emerald-400" : "text-content/45";
 }
 
@@ -395,12 +397,18 @@ function OrchestrationTooltip({ orchestration, id, anchor, done }: { orchestrati
       </div>
       <div className="mt-1.5 flex flex-col gap-0.5">
         {orchestration.tasks.map((task) => {
-          const label = orchestrationTaskLabel(task, orchestration);
+          // One live lane per to-do (`workerLanes.ts`): who has it, its state, its last step.
+          const label = laneLabel(task, orchestration);
+          const step = orchestration.live ? task.lane?.lastStep : undefined;
+          const who = findModel(task.model)?.name ?? task.model;
           return (
-            <div key={task.sessionId} className="flex min-w-0 items-center gap-1.5 rounded-md px-1 py-1">
-              <HarnessIcon harness={task.harness} className="size-3.5 shrink-0 opacity-75" />
-              <span className="min-w-0 flex-1 truncate text-[11px] text-content/75">{task.title}</span>
-              <span className={`shrink-0 text-[10px] ${taskTone(task, label)}`}>{label}</span>
+            <div key={task.sessionId} data-worker-lane={task.sessionId} className="min-w-0 rounded-md px-1 py-1">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <HarnessIcon harness={task.harness} className="size-3.5 shrink-0 opacity-75" />
+                <span className="min-w-0 flex-1 truncate text-[11px] text-content/75">{task.title}</span>
+                <span className={`shrink-0 text-[10px] ${taskTone(task, label)}`}>{label}</span>
+              </div>
+              <div className="truncate pl-5 text-[10px] text-content/45">{step ? `${who} · ${step}` : who}</div>
             </div>
           );
         })}
@@ -485,6 +493,7 @@ function CardFooter({ props, title }: { props: SessionCardProps; title: string }
       ) : (
         <span className="min-w-0 flex-1" />
       )}
+      <AgentMemoryFigure sessionId={session.id} />
       <span className="relative flex shrink-0 items-center gap-px">
         {onArchive ? (
           <button
@@ -582,7 +591,12 @@ function cardPadding(compact: boolean, expanded: boolean): string {
   return compact ? "py-1.5" : "py-2";
 }
 
-/** The card's header lines: agent and model over the title, or the title alone when compact. */
+/**
+ * The card's header lines: agent and model over the title, or the title alone when compact.
+ * THE ICONS (the owner, 2026-11-15): the AI's icon only beside the AI's name, still; the
+ * project's own mascot or icon (project settings) beside the title, still, the same one the
+ * worktree tab shows; while it works, Watchman's own spinning mark (`StatusLabel`).
+ */
 function CardHeading({ props, title, draft, short }: { props: SessionCardProps; title: string; draft: boolean; short: boolean }) {
   const { session } = props;
   const marks = <CardMarks props={props} draft={draft} />;
@@ -590,7 +604,7 @@ function CardHeading({ props, title, draft, short }: { props: SessionCardProps; 
     <>
       {short ? null : (
         <span className="relative flex items-center gap-2">
-          <span className="flex min-w-0 flex-1 items-center gap-1.5">
+          <span data-ai-name className="flex min-w-0 flex-1 items-center gap-1.5">
             <HarnessIcon harness={session.harness} className="size-3.5 shrink-0" />
             <span className="min-w-0 truncate text-[11px] text-content/50">
               {resolveModel(session.harness, session.model).name}
@@ -601,6 +615,7 @@ function CardHeading({ props, title, draft, short }: { props: SessionCardProps; 
       )}
       <span className={`relative flex min-w-0 items-center gap-1.5 ${short ? "" : "mt-1"}`}>
         {session.pinned ? <Pin className="size-3 shrink-0 text-content/45" strokeWidth={1.75} /> : null}
+        <ProjectIcon projectPath={session.cwd} />
         <span className="min-w-0 flex-1 line-clamp-1 text-[13px] font-semibold leading-snug text-content">{title}</span>
         {short ? marks : null}
       </span>

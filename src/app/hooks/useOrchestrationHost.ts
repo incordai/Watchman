@@ -61,10 +61,13 @@ import {
   type AgentTerminal,
   type ShellState,
 } from "../../features/agent-app/model/agentTools";
-import type { BrowserRead, BrowserShot, BrowserTab } from "../../features/agent-app/model/agentTools";
+import type { BrowserRead, BrowserShot, BrowserTab, PointerAnswer, Watched } from "../../features/agent-app/model/agentTools";
+import { newProjectHost, type NewProjectAsk } from "../model/newProjectHost";
+import { defaultResearchDeps, runResearch } from "../../features/chat/model/research/agentResearch";
 import {
   chosenBrowserTab,
   openInBrowserTab,
+  rustSpot,
   rustTarget,
   setBrowserTabView,
 } from "../../features/browser/model/browserTabs";
@@ -159,6 +162,11 @@ export type OrchestrationHostInput = {
   setWorkerDetailRequest: Dispatch<SetStateAction<WorkerDetailRequest | null>>;
   adminAskPending: MutableRefObject<boolean>;
   setAdminAsk: Dispatch<SetStateAction<AdminAsk | null>>;
+  /** The new project the owner is asked about (`project.create`, `newProjectHost.ts`). */
+  newProjectAskPending: MutableRefObject<boolean>;
+  setNewProjectAsk: Dispatch<SetStateAction<NewProjectAsk | null>>;
+  /** Moves the session into its new project folder (`App.tsx`). Must stay the same function: the request listener never re-binds. */
+  onProjectCreated: (sessionId: string, path: string) => void;
   appReceipts: MutableRefObject<Map<string, { signature: string; promise: Promise<unknown> }>>;
   enqueueHarnessEvent: (sessionId: string, event: HarnessEvent) => void;
   flushHarnessEvents: () => void;
@@ -204,6 +212,9 @@ export function useOrchestrationHost(input: OrchestrationHostInput) {
     setWorkerDetailRequest,
     adminAskPending,
     setAdminAsk,
+    newProjectAskPending,
+    setNewProjectAsk,
+    onProjectCreated,
     appReceipts,
     enqueueHarnessEvent,
     flushHarnessEvents,
@@ -760,6 +771,27 @@ export function useOrchestrationHost(input: OrchestrationHostInput) {
                     target: rustTarget(target, action === "type" ? target.find : target.text),
                     text: action === "type" ? (target.text ?? null) : null,
                   }),
+                reload: (tab) => invoke<string>("browser_agent_reload", { id: chosenBrowserTab(tab) }),
+                navigate: (tab, url) => invoke<void>("browser_agent_navigate", { id: tab, url }),
+                pointer: (tab, request) =>
+                  invoke<PointerAnswer>("browser_agent_pointer", {
+                    id: chosenBrowserTab(tab),
+                    request: {
+                      action: request.action,
+                      at: request.at ? rustSpot(request.at) : null,
+                      from: request.from ? rustSpot(request.from) : null,
+                      to: request.to ? rustSpot(request.to) : null,
+                      shape: request.shape ?? {},
+                      watch: request.watch ?? null,
+                      devUrl: request.devUrl ?? null,
+                    },
+                  }),
+                watch: (tab, request, devUrl) =>
+                  invoke<Watched>("browser_agent_watch", {
+                    id: chosenBrowserTab(tab),
+                    spec: request,
+                    devUrl: devUrl ?? null,
+                  }),
                 snapshot: (tab, views, full, moment, target) =>
                   invoke<BrowserShot[]>("browser_agent_snapshot", {
                     id: chosenBrowserTab(tab),
@@ -833,6 +865,13 @@ export function useOrchestrationHost(input: OrchestrationHostInput) {
               },
               runAdmin: (command, cwd, approvedDigest) =>
                 invoke<AdminResult>("agent_run_admin", { command, cwd, approvedDigest }),
+              ...newProjectHost({
+                pending: newProjectAskPending,
+                setAsk: setNewProjectAsk,
+                onProjectCreated,
+              }),
+              // This machine's reader and the settings as they are now; keys stay in Rust.
+              research: async (request) => runResearch(request, await defaultResearchDeps()),
               wait: (ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
             })
           : handleAgentApp(

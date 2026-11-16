@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { ApprovalDecision } from "../../../integrations/harness/core/types";
 import type { OwnerCard } from "../../memory/model/ownerConsole";
-import type { UserQuestionOption } from "../../sessions/model/userQuestion";
+import type { UserQuestion, UserQuestionOption, UserQuestionReply } from "../../sessions/model/userQuestion";
 import type { WorkState } from "../../voice/ui/blob/WorkBlob";
 import type { Said } from "../../voice/model/gestures";
 
@@ -63,6 +63,11 @@ export type BarAsk = {
   detail?: string;
   /** A question with one single-choice part: its options, each answered in one tap. */
   options?: UserQuestionOption[];
+  /**
+   * The whole ask of a question, every part with its options: the bar shows the same form as the
+   * popup card and the transcript (`sessions/ui/QuestionForm.tsx`) when it is more than one tap.
+   */
+  questions?: UserQuestion[];
 };
 
 /** One of Incord's decision cards, and whether the proxy watches its project (`IncordCardToasts.tsx`). */
@@ -123,6 +128,8 @@ export type MinibarStatus = {
 export type MinibarAnswer =
   | { kind: "approval"; sessionId: string; requestId: number; decision: ApprovalDecision }
   | { kind: "question"; sessionId: string; requestId: number; optionId: string }
+  /** The whole ask answered in the form on the bar, every part at once. */
+  | { kind: "question-reply"; sessionId: string; requestId: number; reply: UserQuestionReply }
   /** A card the bar answered with the engine itself: the workspace drops it and reloads. */
   | { kind: "card-done"; token: string }
   | { kind: "reply-dismissed"; id: string };

@@ -87,6 +87,13 @@ export const ENGINE_API = {
     /** → { project, facts: [{ kind, line, … }] } — how to build, run, test and deploy the project. */
     projectFacts: (cwd: string) => `/v1/memory/project/facts?cwd=${enc(cwd)}`,
     /**
+     * POST { cwd, ask: "turn_end" | "status" | "stop" | "resume", session?, last_words? } → for turn_end
+     * { action: "continue" | "allow" | "ask", reason, milestone }; for the others the roadmap's view
+     * { registered, setup_done, milestones: [{ id, title, status, body }], next, finished, stopped }
+     * (engine `roadmap-flow`; Watchman's side: `features/projects/model/roadmapFlow.ts`).
+     */
+    projectRoadmap: "/v1/memory/project/roadmap",
+    /**
      * → { session: { agent_session, project, title, entries: [{ category, line, … }] } | null }:
      * one agent session's record (engine `api/session_api.rs` get_session), by
      * the agent's own session id. Categories: Pending, State, Decision,
@@ -222,6 +229,18 @@ export const ENGINE_API = {
     jobsRun: "/v1/memory/settings/jobs/run",
     audit: "/v1/memory/settings/audit",
     embed: "/v1/memory/settings/embed",
+    /**
+     * How many sub-agents one task may run at once (engine `agents/subagent_limit.rs`,
+     * `subagents.max_running`): GET → `{settings: {max_running}, name, default, min, max, why}`;
+     * POST `{max_running}` → the same, 400 `{error}` outside 1 to 3.
+     */
+    subagents: "/v1/memory/settings/subagents",
+    /**
+     * The owner's switch for the roadmap's continuation (engine `cli/roadmap.rs` `Continuation`), on by
+     * default: GET `?cwd=` → `{on, off_projects, on_here?}`; POST `{on, cwd?}` → the same, for every
+     * project without `cwd`. While it is off the engine's end-of-turn answer is "allow".
+     */
+    roadmap: "/v1/memory/settings/roadmap",
   },
 
   /*
@@ -368,8 +387,12 @@ export const ENGINE_API = {
   voice: {
     status: "/v1/memory/stt/status",
     /** `prompt`: words the model should expect (engine 865f138e+; older engines ignore it). */
-    transcribe: (language: string, prompt = "") =>
-      `/v1/memory/stt/transcribe?language=${enc(language)}${prompt ? `&prompt=${enc(prompt)}` : ""}`,
+    /**
+     * `cwd`, the open project's folder: the engine puts that project's own words before `prompt` on
+     * Incord-STT-Small (engine `models/stt_words.rs`); the default model reads no prompt.
+     */
+    transcribe: (language: string, prompt = "", cwd = "") =>
+      `/v1/memory/stt/transcribe?language=${enc(language)}${prompt ? `&prompt=${enc(prompt)}` : ""}${cwd ? `&cwd=${enc(cwd)}` : ""}`,
     /* Text to speech (engine cddf386b+); see features/voice/model/engineSpeech.ts. */
     speak: "/v1/memory/tts/speak",
     /** The same words as raw 16-bit PCM pieces sent as they are made (`speech.ts` streamWithEngine). */

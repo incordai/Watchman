@@ -1,4 +1,5 @@
 import { memo, useMemo, useSyncExternalStore } from "react";
+import { resolveFileIcon, resolveFolderIcon, type IconPack } from "./resolveFileIcon";
 
 type Props = {
   name: string;
@@ -7,8 +8,6 @@ type Props = {
   isRoot?: boolean;
   size?: number;
 };
-
-type IconPack = typeof import("react-material-icon-theme");
 
 /**
  * The Material icon pack inlines every glyph as a component — ~1.1 MB, the
@@ -52,7 +51,7 @@ export const FileTypeIcon = memo(function FileTypeIcon({
 
   const iconName = icons
     ? isDir
-      ? icons.getFolderIcon({ folderName: name, isOpen, isRoot })
+      ? resolveFolderIcon(icons, name, isOpen, isRoot)
       : resolveFileIcon(icons, name)
     : "";
   const svg = icons?.getIconSvg(iconName) ?? "";
@@ -79,39 +78,3 @@ export const FileTypeIcon = memo(function FileTypeIcon({
     />
   );
 });
-
-/**
- * The package only checks `fileExtension` when that prop is set — it does not
- * peel an extension off `fileName`. Try the full name, then compound suffixes
- * (`d.ts`, then `ts`) so `.rs` / `.toml` / `.json` resolve by compound suffix.
- */
-function resolveFileIcon(icons: IconPack, fileName: string): string {
-  const key = fileName.toLowerCase();
-  const fromName = icons.getFileIcon({
-    fileName: key,
-    fallback: "",
-    iconPack: "",
-  });
-  if (fromName) return fromName;
-
-  for (const ext of compoundExtensions(key)) {
-    const fromExt = icons.getFileIcon({
-      fileExtension: ext,
-      fallback: "",
-      iconPack: "",
-    });
-    if (fromExt) return fromExt;
-  }
-
-  return "file";
-}
-
-function compoundExtensions(fileName: string): string[] {
-  const parts = fileName.split(".");
-  const start = parts[0] === "" ? 1 : 0;
-  const exts: string[] = [];
-  for (let i = start + 1; i < parts.length; i++) {
-    exts.push(parts.slice(i).join("."));
-  }
-  return exts;
-}

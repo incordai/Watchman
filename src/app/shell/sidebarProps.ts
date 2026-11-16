@@ -113,6 +113,8 @@ export type SidebarProps = {
   onSelectAgent?: (sessionId: string) => void;
   onSelectProject?: (path: string) => void;
   onOpenProject?: () => void;
+  /** Starts a new project: a session with no project, whose agent asks what to build (`App.tsx` onNewProject). */
+  onNewProject?: () => void;
   onRemoveProject?: (path: string, options: { purgeData: boolean }) => void;
   onNew?: () => string | void;
   onNewTerminal?: () => void;
