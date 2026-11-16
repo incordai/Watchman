@@ -26,21 +26,64 @@ const MAX_FILES_BYTES = 40 * 1024 * 1024;
 const KEEP_ALIVE_MS = 20000;
 const PAGE_ORIGIN = "https://esm.sh";
 
-// The page loads React and Excalidraw from esm.sh (R-005). Nothing else may be loaded or called.
+// The page loads React and Excalidraw from esm.sh (R-005), or, in Watchman Whiteboard, from its own
+// page/vendor folder when the build staged it there: then `outside` is "" and the page may load
+// nothing from another site. Nothing else may be loaded or called.
 // @purity pure
-function contentSecurityPolicy(importMapHash) {
+function contentSecurityPolicy(importMapHash, outside = PAGE_ORIGIN) {
+  const from = outside ? ` ${outside}` : "";
   return [
     "default-src 'self'",
-    `script-src 'self' ${PAGE_ORIGIN} 'sha256-${importMapHash}'`,
-    `style-src 'self' 'unsafe-inline' ${PAGE_ORIGIN}`,
-    `font-src 'self' data: ${PAGE_ORIGIN}`,
+    `script-src 'self'${from} 'sha256-${importMapHash}'`,
+    `style-src 'self' 'unsafe-inline'${from}`,
+    `font-src 'self' data:${from}`,
     "img-src 'self' data: blob:",
-    `connect-src 'self' ${PAGE_ORIGIN}`,
-    `worker-src 'self' blob: ${PAGE_ORIGIN}`,
+    `connect-src 'self'${from}`,
+    `worker-src 'self' blob:${from}`,
     "frame-ancestors 'none'",
     "base-uri 'none'",
     "form-action 'none'",
   ].join("; ");
+}
+
+// The types the vendor route serves; any other file is never served.
+const VENDOR_TYPES = Object.freeze({
+  ".js": "text/javascript",
+  ".mjs": "text/javascript",
+  ".css": "text/css",
+  ".woff2": "font/woff2",
+  ".woff": "font/woff",
+  ".ttf": "font/ttf",
+  ".json": "application/json",
+  ".wasm": "application/wasm",
+});
+const VENDOR_PART = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+// Watchman Whiteboard: the file `name` asks for under <pageDir>/vendor, as {path, type}, or null.
+// Each part of `name` is a plain file or folder name (no "..", no slash or backslash inside one, no
+// drive), the file must be of a VENDOR_TYPES type, and it must exist under the folder.
+// Called by the /vendor/ route below; the folder is staged by Watchman's scripts/stage-whiteboard.mjs.
+// @purity semi-pure-b
+function vendorFile(pageDir, name) {
+  const parts = String(name).split("/");
+  if (!parts.length || !parts.every((part) => VENDOR_PART.test(part) && !part.includes(".."))) return null;
+  const type = VENDOR_TYPES[path.extname(parts[parts.length - 1]).toLowerCase()];
+  if (!type) return null;
+  const root = path.resolve(pageDir, "vendor");
+  const file = path.resolve(root, ...parts);
+  if (!file.startsWith(root + path.sep)) return null;
+  try {
+    if (!fs.statSync(file).isFile()) return null;
+  } catch (error) {
+    return null;
+  }
+  return Object.freeze({ path: file, type });
+}
+
+// Whether the build staged the page's libraries in page/vendor (Watchman Whiteboard).
+// @purity semi-pure-b
+function hasVendor(pageDir) {
+  return fs.existsSync(path.join(pageDir, "vendor", "manifest.json"));
 }
 
 // @purity pure
@@ -54,7 +97,7 @@ function loadPageFiles(pageDir) {
   const html = fs.readFileSync(path.join(pageDir, "index.html"), "utf8");
   const script = fs.readFileSync(path.join(pageDir, "app.js"), "utf8");
   const hash = crypto.createHash("sha256").update(importMapOf(html)).digest("base64");
-  return Object.freeze({ html, script, csp: contentSecurityPolicy(hash) });
+  return Object.freeze({ html, script, csp: contentSecurityPolicy(hash, hasVendor(pageDir) ? "" : PAGE_ORIGIN) });
 }
 
 // A request from another web site has another Origin. Pages of this Server send their own.
@@ -139,6 +182,18 @@ function createBoardApi({ hub, inbox, token, pageDir, redact, clock, caDer = nul
     const url = new URL(req.url, "http://localhost");
     const key = `${req.method} ${url.pathname}`;
     if (!isSameOrigin(req)) throw new AppError("BadOrigin", 403, "request from another site");
+    // Watchman Whiteboard: the libraries the page loads, staged in page/vendor (see vendorFile).
+    if (req.method === "GET" && url.pathname.startsWith("/vendor/")) {
+      const file = vendorFile(pageDir, decodeURIComponent(url.pathname.slice("/vendor/".length)));
+      if (!file) throw new AppError("NotFound", 404, "no such file");
+      res.writeHead(200, {
+        "content-type": file.type,
+        "cache-control": "max-age=86400",
+        "x-content-type-options": "nosniff",
+      });
+      // A file that goes away mid-read ends the reply instead of the server.
+      return fs.createReadStream(file.path).on("error", () => res.destroy()).pipe(res);
+    }
     switch (key) {
       case "GET /":
       case "GET /index.html":
@@ -222,4 +277,4 @@ function createBoardApi({ hub, inbox, token, pageDir, redact, clock, caDer = nul
   return Object.freeze({ handle, closeStreams });
 }
 
-module.exports = { createBoardApi, contentSecurityPolicy, importMapOf, isSameOrigin };
+module.exports = { createBoardApi, contentSecurityPolicy, importMapOf, isSameOrigin, vendorFile };

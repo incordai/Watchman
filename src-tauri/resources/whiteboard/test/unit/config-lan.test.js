@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const path = require("path");
 const { parseConfig, readFlags } = require("../../skills/debug-board-server/scripts/lib/config");
 const { lanAddresses, boardUrls } = require("../../skills/debug-board-server/scripts/lib/lan");
-const { contentSecurityPolicy, importMapOf, isSameOrigin } = require("../../skills/debug-board-server/scripts/lib/board-api");
+const { contentSecurityPolicy, importMapOf, isSameOrigin, vendorFile } = require("../../skills/debug-board-server/scripts/lib/board-api");
 const { validateAnswer, isLocalTool } = require("../../skills/debug-board-server/scripts/lib/control-api");
 const { certIsUsable } = require("../../skills/debug-board-server/scripts/lib/cert");
 
@@ -57,9 +57,41 @@ test("Board URLs: http on 127.0.0.1, https in LAN mode, Token after # (FR-044 to
 test("the page may load scripts only from itself, esm.sh, and its own import map", () => {
   const html = '<script type="importmap">{"imports":{}}</script>';
   assert.equal(importMapOf(html), '{"imports":{}}');
-  const csp = contentSecurityPolicy("HASH");
+  const csp = contentSecurityPolicy("HASH", "https://esm.sh");
   assert.match(csp, /script-src 'self' https:\/\/esm\.sh 'sha256-HASH'/);
   assert.match(csp, /frame-ancestors 'none'/);
+});
+
+// Watchman Whiteboard: with the libraries staged in page/vendor the page works offline and may load
+// nothing from another site.
+test("with the libraries staged locally the page loads nothing from another site", () => {
+  const csp = contentSecurityPolicy("HASH", "");
+  assert.match(csp, /script-src 'self' 'sha256-HASH'/);
+  assert.doesNotMatch(csp, /https?:\/\//);
+});
+
+test("the vendor route serves known file types from page/vendor only", () => {
+  const fs = require("fs");
+  const os = require("os");
+  const page = fs.mkdtempSync(path.join(os.tmpdir(), "wb-vendor-"));
+  try {
+    fs.mkdirSync(path.join(page, "vendor", "fonts", "Excalifont"), { recursive: true });
+    fs.writeFileSync(path.join(page, "vendor", "react.js"), "export default 1;");
+    fs.writeFileSync(path.join(page, "vendor", "fonts", "Excalifont", "a.woff2"), "x");
+    fs.writeFileSync(path.join(page, "secret.txt"), "no");
+    assert.equal(vendorFile(page, "react.js").type, "text/javascript");
+    assert.equal(vendorFile(page, "fonts/Excalifont/a.woff2").type, "font/woff2");
+    assert.equal(vendorFile(page, "missing.js"), null);
+    assert.equal(vendorFile(page, "../secret.txt"), null);
+    assert.equal(vendorFile(page, "..%2Fsecret.txt"), null);
+    assert.equal(vendorFile(page, "fonts/../../secret.txt"), null);
+    assert.equal(vendorFile(page, "/etc/passwd"), null);
+    assert.equal(vendorFile(page, "react.js\\..\\x"), null);
+    fs.writeFileSync(path.join(page, "vendor", "run.exe"), "x");
+    assert.equal(vendorFile(page, "run.exe"), null, "an unknown type is never served");
+  } finally {
+    fs.rmSync(page, { recursive: true, force: true });
+  }
 });
 
 test("Board API refuses requests from other sites (FR-048)", () => {

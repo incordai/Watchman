@@ -13,3 +13,8 @@ Changes made by Incord AI, newest last:
   server name (board-control -> whiteboard), with the two tests that pin them. The status line says
   "the agent's answers", since any agent may draw. The source link written into saved boards and the
   origin of the thinking frameworks still name GoodRelax.
+- 2026-11-17: the page can load its libraries from page/vendor (staged by Watchman's build) instead of
+  esm.sh, so the board works offline: board-api.js gains vendorFile and a GET /vendor/<file> route
+  (known file types only, never outside the folder), and its content security policy then names no
+  other site. Without a staged vendor folder it loads from esm.sh as before. Tests in
+  test/unit/config-lan.test.js.
