@@ -21,12 +21,14 @@
     "setup:linux:fedora": "bash scripts/install-linux-deps-fedora.sh",
     "stage:engine": "node scripts/stage-engine.mjs",
     "stage:web-reader": "node scripts/stage-web-reader.mjs",
-    "build:linux": "npm run stage:engine && tauri build --bundles deb,appimage --config src-tauri/tauri.engine.conf.json",
-    "build:fedora": "npm run stage:engine && tauri build --bundles rpm --config src-tauri/tauri.engine.conf.json",
+    "stage:whiteboard": "node scripts/stage-whiteboard.mjs",
+    "test:whiteboard": "cd src-tauri/resources/whiteboard && node --test",
+    "build:linux": "npm run stage:engine && npm run stage:whiteboard && tauri build --bundles deb,appimage --config src-tauri/tauri.engine.conf.json",
+    "build:fedora": "npm run stage:engine && npm run stage:whiteboard && tauri build --bundles rpm --config src-tauri/tauri.engine.conf.json",
     "build:localtest": "node scripts/build-localtest.mjs",
-    "test:scripts": "node --test scripts/build-localtest.test.mjs scripts/installer-hooks.test.mjs scripts/stage-web-reader.test.mjs scripts/voice-characters.test.mjs scripts/voice-sounds.test.mjs",
-    "build:windows": "set \"RUSTUP_TOOLCHAIN=stable-x86_64-pc-windows-msvc\" && npm run stage:engine && npm run stage:web-reader && tauri build --bundles nsis --config src-tauri/tauri.engine.windows.conf.json",
-    "build:macos": "npm run stage:engine && npm run stage:web-reader && tauri build --bundles app --config src-tauri/tauri.engine.macos.conf.json",
+    "test:scripts": "node --test scripts/build-localtest.test.mjs scripts/installer-hooks.test.mjs scripts/stage-web-reader.test.mjs scripts/stage-whiteboard.test.mjs scripts/voice-characters.test.mjs scripts/voice-sounds.test.mjs",
+    "build:windows": "set \"RUSTUP_TOOLCHAIN=stable-x86_64-pc-windows-msvc\" && npm run stage:engine && npm run stage:web-reader && npm run stage:whiteboard && tauri build --bundles nsis --config src-tauri/tauri.engine.windows.conf.json",
+    "build:macos": "npm run stage:engine && npm run stage:web-reader && npm run stage:whiteboard && tauri build --bundles app --config src-tauri/tauri.engine.macos.conf.json",
     "release:windows": "node scripts/release-windows.mjs"
   },
   "dependencies": {
@@ -84,6 +86,9 @@
     "unified": "^11.0.5"
   },
   "devDependencies": {
+    "@excalidraw/excalidraw": "0.18.1",
+    "@excalidraw/mermaid-to-excalidraw": "2.2.2",
+    "esbuild": "0.28.2",
     "@tailwindcss/vite": "^4",
     "@tauri-apps/cli": "^2",
     "@types/react": "^19.1.8",

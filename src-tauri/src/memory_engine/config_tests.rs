@@ -215,6 +215,38 @@ fn an_account_bound_plugin_is_not_a_default() {
     }
 }
 
+/// WATCHMAN WHITEBOARD SHIPS WITH WATCHMAN (the owner, 2026-11-17: fork gr-whiteboard, name it Watchman
+/// Whiteboard): agents explain a complex problem by drawing it on a board Watchman carries in its resources
+/// (`resources/whiteboard/`), so no agent needs Claude Code's plugin system. Apache-2.0 asks that the copy keep
+/// gr-whiteboard's LICENSE and NOTICE and say what changed (UPSTREAM); Watchman's NOTICE credits it. The
+/// upstream plugin is not a default as well, or a machine would run two boards on the same ports.
+#[test]
+fn the_whiteboard_ships_with_watchman_with_its_license_and_credit() {
+    let cfg = EngineConfig::load(None, &machine()).unwrap();
+    let listed = cfg.watchman["default_plugins"]["plugins"].as_array().expect("the list");
+    assert!(listed.iter().filter_map(|v| v.as_str()).all(|id| !id.starts_with("gr-whiteboard@")), "no second board: {listed:?}");
+    assert!(include_str!("../../resources/whiteboard/LICENSE").contains("Apache License"));
+    assert!(include_str!("../../resources/whiteboard/NOTICE").contains("GoodRelax"));
+    assert!(include_str!("../../resources/whiteboard/UPSTREAM").contains("Changes made by Incord AI"));
+    assert!(include_str!("../../../NOTICE").contains("https://github.com/GoodRelax/gr-whiteboard"), "Watchman's NOTICE credits it");
+}
+
+/// THE ENGINE IS TOLD WHERE THE BOARD IS: the setup file carries `whiteboard.script` (Inmem
+/// `providers::whiteboard` then gives every agent the board) when this install ships it, and nothing
+/// when it does not; every other key stays as it was. The bundle puts the script where `init` looks.
+#[test]
+fn the_setup_file_names_the_board_script_when_the_install_ships_it() {
+    let sources = serde_json::json!({ "mcp_sources": [], "speech_model": "fast" });
+    let with = crate::memory_engine::with_whiteboard(&sources, Some("/Applications/Watchman.app/Contents/Resources/whiteboard/x/mcp.js"));
+    assert_eq!(with["whiteboard"]["script"], "/Applications/Watchman.app/Contents/Resources/whiteboard/x/mcp.js");
+    assert_eq!(with["speech_model"], "fast");
+    assert_eq!(crate::memory_engine::with_whiteboard(&sources, None), sources, "no board: unchanged");
+    let conf: serde_json::Value = serde_json::from_str(include_str!("../../tauri.conf.json")).unwrap();
+    let resources = conf["bundle"]["resources"].as_object().expect("resources map");
+    assert_eq!(resources.get("resources/whiteboard/skills/").and_then(|v| v.as_str()), Some("whiteboard/skills/"), "{resources:?}");
+    assert!(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/whiteboard/skills/talk-on-board/scripts/mcp.js").is_file());
+}
+
 /// A title default the owner overrides reaches the engine as the owner wrote it (laid over key by key).
 #[test]
 fn an_override_of_the_title_models_reaches_the_engine() {

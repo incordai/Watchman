@@ -62,7 +62,12 @@
       "resources/voice/sounds/*.mp3": "voice/sounds/",
       "resources/voice/props/*.glb": "voice/props/",
       "resources/voice/LICENSES.md": "voice/LICENSES.md",
-      "resources/inbrowse-marketplace/": "inbrowse-marketplace/"
+      "resources/inbrowse-marketplace/": "inbrowse-marketplace/",
+      "resources/whiteboard/skills/": "whiteboard/skills/",
+      "resources/whiteboard/LICENSE": "whiteboard/LICENSE",
+      "resources/whiteboard/NOTICE": "whiteboard/NOTICE",
+      "resources/whiteboard/UPSTREAM": "whiteboard/UPSTREAM",
+      "resources/whiteboard/package.json": "whiteboard/package.json"
     },
     "windows": {
       "nsis": {

@@ -1,0 +1,30 @@
+Watchman Whiteboard is a modified copy of gr-whiteboard by GoodRelax
+(https://github.com/GoodRelax/gr-whiteboard, commit 6d6fd73), used under the Apache License 2.0
+(LICENSE). gr-whiteboard's own notice is kept in NOTICE.
+
+Imported 2026-11-17: skills/, test/, LICENSE, NOTICE and package.json. Not imported: the Claude Code
+plugin files (.claude-plugin/, .mcp.json), docs/ and plan/.
+
+Changes made by Incord AI, newest last:
+- 2026-11-17: removed the two tests of the Claude Code plugin files (test/unit/mcp-libs.test.js),
+  which are not shipped; Watchman's memory engine wires the board's MCP server into every agent.
+- 2026-11-17: renamed to Watchman Whiteboard (the owner's choice): the page title, status line and
+  toolbar label, the local certificate names, the screenshot temp folder, package.json, and the MCP
+  server name (board-control -> whiteboard), with the two tests that pin them. The status line says
+  "the agent's answers", since any agent may draw. The source link written into saved boards and the
+  origin of the thinking frameworks still name GoodRelax.
+- 2026-11-17: the page can load its libraries from page/vendor (staged by Watchman's build) instead of
+  esm.sh, so the board works offline: board-api.js gains vendorFile and a GET /vendor/<file> route
+  (known file types only, never outside the folder), and its content security policy then names no
+  other site. Without a staged vendor folder it loads from esm.sh as before. Tests in
+  test/unit/config-lan.test.js.
+- 2026-11-17: in an agent turn Watchman started (WATCHMAN_APP_ENDPOINT and WATCHMAN_APP_TOKEN set),
+  open_board opens the board in a Watchman browser tab (new skills/talk-on-board/scripts/lib/
+  watchman-tab.js; mcp.js openBoard reports browser=watchman-tab); the browser of the OS only outside
+  Watchman. Tests: test/unit/watchman-tab.test.js and a new case in test/integration/mcp.test.js.
+- 2026-11-17: client.js exits only after standard output has taken its reply (writeAndExit): on macOS
+  a pipe is written asynchronously, and process.exit right after the write cut a reply over 8 KB
+  off (test/integration/client-log.test.js "sent prints it in full" failed on macOS only).
+- 2026-11-17: the tests that make temp folders or start a Board Server run in a private temp folder
+  removed when the file ends (test/support/private-temp.js), so the suite leaves nothing behind;
+  before, 21 folders and the screenshot folder stayed in the system temp folder after every run.
