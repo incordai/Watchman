@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const path = require("path");
 const { parseConfig, readFlags } = require("../../skills/debug-board-server/scripts/lib/config");
 const { lanAddresses, boardUrls } = require("../../skills/debug-board-server/scripts/lib/lan");
-const { contentSecurityPolicy, importMapOf, isSameOrigin, vendorFile } = require("../../skills/debug-board-server/scripts/lib/board-api");
+const { contentSecurityPolicy, importMapOf, isSameOrigin, vendorFile, localPage } = require("../../skills/debug-board-server/scripts/lib/board-api");
 const { validateAnswer, isLocalTool } = require("../../skills/debug-board-server/scripts/lib/control-api");
 const { certIsUsable } = require("../../skills/debug-board-server/scripts/lib/cert");
 
@@ -68,6 +68,19 @@ test("with the libraries staged locally the page loads nothing from another site
   const csp = contentSecurityPolicy("HASH", "");
   assert.match(csp, /script-src 'self' 'sha256-HASH'/);
   assert.doesNotMatch(csp, /https?:\/\//);
+});
+
+test("a staged page swaps its import map and the Excalidraw stylesheet for the local ones", () => {
+  const html = [
+    '<link rel="stylesheet" href="https://esm.sh/@excalidraw/excalidraw@0.18.1/dist/prod/index.css">',
+    '<script type="importmap">{"imports":{"react":"https://esm.sh/react@19.2.8"}}</script>',
+  ].join("\n");
+  const local = '{"imports":{"react":"/vendor/react.js"}}';
+  const page = localPage(html, local);
+  assert.equal(importMapOf(page), local);
+  assert.match(page, /<link rel="stylesheet" href="\/vendor\/excalidraw\.css">/);
+  assert.doesNotMatch(page, /esm\.sh/);
+  assert.equal(localPage("<p>no map</p>", local), null, "a page without an import map is not served half-local");
 });
 
 test("the vendor route serves known file types from page/vendor only", () => {

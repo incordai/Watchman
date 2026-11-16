@@ -92,12 +92,28 @@ function importMapOf(html) {
   return match ? match[1] : "";
 }
 
+const EXCALIDRAW_CSS = /<link rel="stylesheet" href="https:\/\/esm\.sh\/@excalidraw\/excalidraw@[^"]*\/index\.css">/;
+
+// Watchman Whiteboard: `html` with its import map replaced by `importMap` (the staged
+// vendor/importmap.json) and the Excalidraw stylesheet by /vendor/excalidraw.css; null when the page
+// has no import map, so it is never served half from esm.sh and half from here.
+// @purity pure
+function localPage(html, importMap) {
+  if (!importMapOf(html)) return null;
+  return html
+    .replace(/<script type="importmap">[\s\S]*?<\/script>/, () => `<script type="importmap">${importMap}</script>`)
+    .replace(EXCALIDRAW_CSS, '<link rel="stylesheet" href="/vendor/excalidraw.css">');
+}
+
+// The page as served: local when the build staged page/vendor (Watchman Whiteboard), else from esm.sh.
 // @purity semi-pure-b
 function loadPageFiles(pageDir) {
-  const html = fs.readFileSync(path.join(pageDir, "index.html"), "utf8");
+  const original = fs.readFileSync(path.join(pageDir, "index.html"), "utf8");
   const script = fs.readFileSync(path.join(pageDir, "app.js"), "utf8");
+  const local = hasVendor(pageDir) ? localPage(original, fs.readFileSync(path.join(pageDir, "vendor", "importmap.json"), "utf8").trim()) : null;
+  const html = local || original;
   const hash = crypto.createHash("sha256").update(importMapOf(html)).digest("base64");
-  return Object.freeze({ html, script, csp: contentSecurityPolicy(hash, hasVendor(pageDir) ? "" : PAGE_ORIGIN) });
+  return Object.freeze({ html, script, csp: contentSecurityPolicy(hash, local ? "" : PAGE_ORIGIN) });
 }
 
 // A request from another web site has another Origin. Pages of this Server send their own.
@@ -277,4 +293,4 @@ function createBoardApi({ hub, inbox, token, pageDir, redact, clock, caDer = nul
   return Object.freeze({ handle, closeStreams });
 }
 
-module.exports = { createBoardApi, contentSecurityPolicy, importMapOf, isSameOrigin, vendorFile };
+module.exports = { createBoardApi, contentSecurityPolicy, importMapOf, isSameOrigin, vendorFile, localPage };
