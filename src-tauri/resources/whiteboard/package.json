@@ -1,7 +1,7 @@
 {
-  "name": "gr-whiteboard",
+  "name": "watchman-whiteboard",
   "version": "0.1.0",
-  "description": "Claude Code Skills: talk with Claude Code on a local whiteboard.",
+  "description": "Watchman Whiteboard: AI agents explain on a local whiteboard (a modified copy of gr-whiteboard, see UPSTREAM).",
   "license": "Apache-2.0",
   "private": true,
   "engines": {

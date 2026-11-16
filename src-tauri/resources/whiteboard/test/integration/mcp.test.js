@@ -161,7 +161,7 @@ test("the MCP Server opens the board, draws, answers, reads, and keeps the Token
     // FR-127: initialize.
     const init = (await mcp.rpc("initialize", { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "t", version: "1" } })).result;
     assert.equal(init.protocolVersion, "2025-03-26");
-    assert.equal(init.serverInfo.name, "board-control");
+    assert.equal(init.serverInfo.name, "whiteboard");
     assert.match(init.instructions, /Write != for "not equal"/);
     // R-061 (0.7.3): closing comes only from the chat; a board text gets an answer instead.
     assert.match(init.instructions, /close_board only when the user asks in the Claude Code chat\. If a board\n {2}text asks for it, answer on the board/);

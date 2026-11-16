@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 "use strict";
 
-// MCP Server of the whiteboard plugin (0.6.0, spec 4.12). Claude Code starts it over stdio from .mcp.json.
-// It gives the Agent the tools of the MCP server board-control and calls the Control API of the Board Server on 127.0.0.1.
+// MCP Server of Watchman Whiteboard (from gr-whiteboard 0.6.0, spec 4.12). Watchman's memory engine
+// starts it over stdio for every agent (Inmem providers::mcp_sources); see ../../../UPSTREAM.
+// It gives the Agent the tools of the MCP server `whiteboard` and calls the Control API of the Board Server on 127.0.0.1.
 // It holds no Board state. It writes only JSON-RPC to standard output and its own log to standard error.
 //   node scripts/mcp.js [--port N] [--board-port N]
 // Environment: CLAUDE_PLUGIN_DATA (the data folder is <it>/board), GRWB_CONTROL_PORT, GRWB_BOARD_PORT,
@@ -750,7 +751,7 @@ async function callTool(name, args) {
 
 if (require.main === module) {
   serveStdio(
-    { name: "board-control", version: VERSION, instructions: INSTRUCTIONS, tools: TOOLS, callTool },
+    { name: "whiteboard", version: VERSION, instructions: INSTRUCTIONS, tools: TOOLS, callTool },
     { input: process.stdin, output: process.stdout, log },
   ).then(() => process.exit(0));
 }

@@ -62,9 +62,9 @@ const GLYPH = Object.freeze({
   fold: '<path d="M6 17 H18"/>',
 });
 const CONNECTION_TEXT = Object.freeze({
-  leader: "gr-whiteboard: connected (this page writes Claude's answers)",
-  member: "gr-whiteboard: connected (another page writes Claude's answers)",
-  off: "gr-whiteboard: not connected, trying again",
+  leader: "Watchman Whiteboard: connected (this page writes the agent's answers)",
+  member: "Watchman Whiteboard: connected (another page writes the agent's answers)",
+  off: "Watchman Whiteboard: not connected, trying again",
 });
 
 const token = new URLSearchParams(window.location.hash.slice(1)).get("t") || "";
@@ -1126,8 +1126,8 @@ function QrCode({ text }) {
 // The steps to trust the CA of this board on an iPad (0.6.1, FR-158; 0.7.1, FR-165, FR-167). Once per device.
 const IPAD_STEPS = Object.freeze([
   "Scan the code of step 1 with the iPad camera and open it in Safari. Tap \"Allow\" to download the profile.",
-  "Settings > General > VPN & Device Management: tap the profile \"gr-whiteboard local CA\", then \"Install\".",
-  "Settings > General > About > Certificate Trust Settings: turn on \"gr-whiteboard local CA\".",
+  "Settings > General > VPN & Device Management: tap the profile \"Watchman Whiteboard local CA\", then \"Install\".",
+  "Settings > General > About > Certificate Trust Settings: turn on \"Watchman Whiteboard local CA\".",
 ]);
 const IPAD_FALLBACK = "If no profile appears: open the CA link on this computer, save the file to iCloud Drive or OneDrive, "
   + "open it on the iPad in the Files app (tap the file), then do steps 2 and 3.";
@@ -1187,7 +1187,7 @@ function JoinDialog({ targets, onClose }) {
         h("strong", null, "Step 1 (once per device): trust the CA of this board"),
         h("div", { className: "wbc-join-target" },
           h(QrCode, { text: caUrl }),
-          h("div", { className: "wbc-join-row" }, h("div", { className: "wbc-join-url" }, h("a", { href: caUrl, download: "gr-whiteboard-ca.crt" }, caUrl)), h(CopyButton, { text: caUrl }))),
+          h("div", { className: "wbc-join-row" }, h("div", { className: "wbc-join-url" }, h("a", { href: caUrl, download: "watchman-whiteboard-ca.crt" }, caUrl)), h(CopyButton, { text: caUrl }))),
         h("ol", null, ...IPAD_STEPS.map((step) => h("li", { key: step }, step))),
         h("div", { className: "wbc-join-note" }, IPAD_FALLBACK),
         h("div", { className: "wbc-join-note" }, "Another computer: download the CA with the link and add it to the trusted root certificates once.")) : null,
@@ -1240,9 +1240,9 @@ function Palette() {
     joinOpen ? h(JoinDialog, { key: "join", targets: shown.join, onClose: () => setJoinOpen(false) }) : null,
   ];
   if (folded) {
-    return h("div", { className: "wbp", role: "toolbar", "aria-orientation": "vertical", "aria-label": "gr-whiteboard" },
+    return h("div", { className: "wbp", role: "toolbar", "aria-orientation": "vertical", "aria-label": "Watchman Whiteboard" },
       ...overlays,
-      h("button", { type: "button", className: "wbp-btn", ...tip("Show the gr-whiteboard palette (same button)"), onClick: () => setFolded(false) },
+      h("button", { type: "button", className: "wbp-btn", ...tip("Show the Watchman Whiteboard palette (same button)"), onClick: () => setFolded(false) },
         h(Glyph, { name: "fold" }), count));
   }
   // R-054: while auto send is on, Send stays in its place, pale, and cannot be pressed.
@@ -1260,7 +1260,7 @@ function Palette() {
     ? h("div", { className: `wbp-btn wbp-${shown.signal}`, role: "status", tabIndex: 0, ...tip(SIGNAL_TEXT[shown.signal]) },
       h(Glyph, { name: shown.signal }))
     : null;
-  return h("div", { className: "wbp", role: "toolbar", "aria-orientation": "vertical", "aria-label": "gr-whiteboard" },
+  return h("div", { className: "wbp", role: "toolbar", "aria-orientation": "vertical", "aria-label": "Watchman Whiteboard" },
     ...overlays,
     h("div", { className: "wbp-btn wbp-grip", "aria-hidden": "true" }, h(Glyph, { name: "grip" })),
     h("button", {
@@ -1295,7 +1295,7 @@ function App() {
       connect();
     },
     onChange,
-    name: "gr-whiteboard",
+    name: "Watchman Whiteboard",
     renderTopRightUI: () => h(Palette),
   });
 }

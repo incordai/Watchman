@@ -70,7 +70,7 @@ function parseConfig(argv, tempDir, skillDir) {
   if (new Set([config.port, config.controlPort, config.caPort]).size < 3) {
     return { ok: false, reason: "InvalidConfig", message: "--port, --control-port, and --ca-port must differ", logPath };
   }
-  config.shotDir = path.resolve(flags.get("--shot-dir") || path.join(tempDir, "gr-whiteboard"));
+  config.shotDir = path.resolve(flags.get("--shot-dir") || path.join(tempDir, "watchman-whiteboard"));
   return { ok: true, config: Object.freeze(config) };
 }
 

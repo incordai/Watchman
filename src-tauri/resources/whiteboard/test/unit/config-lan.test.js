@@ -20,7 +20,7 @@ test("defaults: this computer only, ports 47830 and 47831, data in <skill>/.data
   assert.equal(config.controlPort, 47831);
   assert.equal(config.dataDir, path.join(SKILL, ".data"));
   assert.equal(config.logPath, path.join(SKILL, ".data", "server.log"));
-  assert.equal(config.shotDir, path.join(TEMP, "gr-whiteboard"));
+  assert.equal(config.shotDir, path.join(TEMP, "watchman-whiteboard"));
 });
 
 test("--lan is a switch and does not eat the next flag", () => {

@@ -8,3 +8,8 @@ plugin files (.claude-plugin/, .mcp.json), docs/ and plan/.
 Changes made by Incord AI, newest last:
 - 2026-11-17: removed the two tests of the Claude Code plugin files (test/unit/mcp-libs.test.js),
   which are not shipped; Watchman's memory engine wires the board's MCP server into every agent.
+- 2026-11-17: renamed to Watchman Whiteboard (the owner's choice): the page title, status line and
+  toolbar label, the local certificate names, the screenshot temp folder, package.json, and the MCP
+  server name (board-control -> whiteboard), with the two tests that pin them. The status line says
+  "the agent's answers", since any agent may draw. The source link written into saved boards and the
+  origin of the thinking frameworks still name GoodRelax.
