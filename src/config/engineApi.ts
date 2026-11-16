@@ -387,8 +387,12 @@ export const ENGINE_API = {
   voice: {
     status: "/v1/memory/stt/status",
     /** `prompt`: words the model should expect (engine 865f138e+; older engines ignore it). */
-    transcribe: (language: string, prompt = "") =>
-      `/v1/memory/stt/transcribe?language=${enc(language)}${prompt ? `&prompt=${enc(prompt)}` : ""}`,
+    /**
+     * `cwd`, the open project's folder: the engine puts that project's own words before `prompt` on
+     * Incord-STT-Small (engine `models/stt_words.rs`); the default model reads no prompt.
+     */
+    transcribe: (language: string, prompt = "", cwd = "") =>
+      `/v1/memory/stt/transcribe?language=${enc(language)}${prompt ? `&prompt=${enc(prompt)}` : ""}${cwd ? `&cwd=${enc(cwd)}` : ""}`,
     /* Text to speech (engine cddf386b+); see features/voice/model/engineSpeech.ts. */
     speak: "/v1/memory/tts/speak",
     /** The same words as raw 16-bit PCM pieces sent as they are made (`speech.ts` streamWithEngine). */
