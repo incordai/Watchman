@@ -55,3 +55,13 @@ Incord-Mini (the local language model): MiniCPM5-2B, by OpenBMB
 42433e90dad95123ab87729fd7011e7110629556), used under the Apache License 2.0.
 Watchman's memory engine downloads it quantised to 4 bits and runs it with its
 own code.
+
+Third-party plugins
+
+The whiteboard agents draw on is gr-whiteboard, by GoodRelax
+(https://github.com/GoodRelax/gr-whiteboard), used under the Apache License 2.0.
+Watchman's memory engine installs it from its authors' repository as a Claude
+Code plugin and runs it unchanged. Its board page draws with Excalidraw
+(https://github.com/excalidraw/excalidraw, MIT License) and Mermaid
+(https://github.com/mermaid-js/mermaid, MIT License), which the page loads
+from the web when it opens.

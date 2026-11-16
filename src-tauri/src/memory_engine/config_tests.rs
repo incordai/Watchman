@@ -215,6 +215,21 @@ fn an_account_bound_plugin_is_not_a_default() {
     }
 }
 
+/// THE WHITEBOARD IS ON EVERY MACHINE (the owner, 2026-11-16: "use gr-whiteboard for all"): agents explain a
+/// complex problem by drawing it, on GoodRelax's gr-whiteboard, a default plugin fetched from its authors'
+/// repository. Claude Code runs its board server itself; every other agent reaches it through the engine's
+/// plugin index (Inmem `plugin_tools::servers_in`). Credited in NOTICE.
+#[test]
+fn the_whiteboard_is_a_default_plugin_from_its_authors_repository() {
+    let cfg = EngineConfig::load(None, &machine()).unwrap();
+    let plugins = &cfg.watchman["default_plugins"];
+    let listed: Vec<&str> = plugins["plugins"].as_array().expect("the list").iter().filter_map(|v| v.as_str()).collect();
+    assert!(listed.contains(&"gr-whiteboard@goodrelax"), "the whiteboard is a default: {listed:?}");
+    assert_eq!(plugins["marketplaces"]["goodrelax"], "GoodRelax/gr-whiteboard");
+    let notice = include_str!("../../../NOTICE");
+    assert!(notice.contains("https://github.com/GoodRelax/gr-whiteboard"), "NOTICE credits gr-whiteboard");
+}
+
 /// A title default the owner overrides reaches the engine as the owner wrote it (laid over key by key).
 #[test]
 fn an_override_of_the_title_models_reaches_the_engine() {
