@@ -175,6 +175,13 @@ fn answers_200(url: &str, timeout: Duration, key: Option<&str>) -> bool {
     crate::runtime::engine::with_key(agent.get(url), key).call().is_ok_and(|r| r.status() == 200)
 }
 
+/// Whether the engine's pass (install, start, wiring the agents) is running now. Watchman's
+/// automatic Claude Code plugin run waits for it (`claude_plugins::may_start`).
+pub fn pass_running(app: &tauri::AppHandle) -> bool {
+    app.try_state::<EngineHost>()
+        .is_some_and(|host| host.running.load(Ordering::SeqCst))
+}
+
 /// Run one pass on its own thread, unless one is running.
 fn spawn_pass(app: tauri::AppHandle) -> bool {
     let Some(host) = app.try_state::<EngineHost>() else {

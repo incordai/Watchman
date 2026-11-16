@@ -557,6 +557,13 @@ fn due(last_started: Option<Instant>, now: Instant) -> bool {
     }
 }
 
+/// Whether the automatic run starts now: it is [`due`] and the engine is not wiring the agents.
+/// Both use Claude Code's CLI, and the engine's pass installs Claude Code's default plugins: run
+/// together on a first launch, this run's `claude plugin list` timed out (live 2026-11-15).
+fn may_start(engine_busy: bool, last_started: Option<Instant>, now: Instant) -> bool {
+    !engine_busy && due(last_started, now)
+}
+
 /// Updates every installed official plugin, then checks every installed
 /// plugin and repairs the broken ones. A failed update does not stop the check.
 fn maintain(app: &AppHandle) -> (Result<Vec<PluginUpdate>, String>, Vec<PluginHealth>) {
@@ -645,7 +652,12 @@ pub fn claude_plugins_auto_update(app: AppHandle) -> Option<AutoMaintenance> {
     {
         let mut state = hold(&STATE);
         let now = Instant::now();
-        if !due(state.last_started, now) {
+        // Held back while the engine wires the agents, and not counted as started.
+        if !may_start(
+            crate::memory_engine::pass_running(&app),
+            state.last_started,
+            now,
+        ) {
             return None;
         }
         state.last_started = Some(now);
@@ -860,6 +872,29 @@ mod tests {
         assert!(due(None, now));
         assert!(!due(Some(now), now + Duration::from_secs(60)));
         assert!(due(Some(now), now + AUTO_EVERY));
+    }
+
+    /// Fails if the automatic run starts while the engine is still wiring the agents (live
+    /// 2026-11-15, first launch on the 8 GB Mac: the engine installed Claude Code's default
+    /// plugins while this run's `claude plugin list` waited 120 s and timed out, and the first
+    /// launch showed "An agent was not fully connected"). A run held back is not counted as
+    /// started, so it starts on the first tick after the engine is done.
+    #[test]
+    fn the_automatic_run_waits_for_the_engine_to_finish_wiring_the_agents() {
+        let now = Instant::now();
+        assert!(
+            !may_start(true, None, now),
+            "launch, engine busy: held back"
+        );
+        assert!(may_start(false, None, now), "launch, engine done: starts");
+        assert!(
+            !may_start(true, Some(now), now + AUTO_EVERY),
+            "due, engine busy: held back"
+        );
+        assert!(
+            !may_start(false, Some(now), now + Duration::from_secs(60)),
+            "not due: as before"
+        );
     }
 
     #[test]
