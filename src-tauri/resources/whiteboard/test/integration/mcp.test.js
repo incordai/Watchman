@@ -321,3 +321,43 @@ test("the MCP Server opens the board, draws, answers, reads, and keeps the Token
   // FR-128: standard input ends -> exit 0.
   assert.equal(await mcp.exited, 0);
 });
+
+// Watchman Whiteboard: in an agent turn Watchman started (WATCHMAN_APP_ENDPOINT and WATCHMAN_APP_TOKEN set),
+// open_board shows the board in a Watchman tab, never in the browser of the OS (lib/watchman-tab.js).
+test("in a Watchman agent turn open_board opens the board in a Watchman tab", async () => {
+  const net = require("net");
+  const asked = [];
+  const watchman = net.createServer((socket) => {
+    let buffer = "";
+    socket.on("data", (chunk) => {
+      buffer += chunk;
+      const end = buffer.indexOf("\n");
+      if (end < 0) return;
+      asked.push(JSON.parse(buffer.slice(0, end)));
+      socket.end(`${JSON.stringify({ ok: true, result: { id: "tab-1" } })}\n`);
+    });
+  });
+  await new Promise((resolve) => watchman.listen(0, "127.0.0.1", resolve));
+  const pluginData = fs.mkdtempSync(path.join(os.tmpdir(), "wbc-mcp-tab-"));
+  const mcp = startMcp({
+    CLAUDE_PLUGIN_DATA: pluginData, GRWB_OPEN_BROWSER: "1",
+    GRWB_CONTROL_PORT: String(CONTROL_PORT + 2), GRWB_BOARD_PORT: String(PORT + 2),
+    WATCHMAN_APP_ENDPOINT: `127.0.0.1:${watchman.address().port}`, WATCHMAN_APP_TOKEN: "turn-token",
+  });
+  try {
+    await mcp.rpc("initialize", { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "t", version: "1" } });
+    const opened = textOf(await mcp.tool("open_board"));
+    assert.match(opened, /^ok open pages=0 lan=false version=\S+ browser=watchman-tab\n/);
+    assert.equal(asked.length, 1);
+    assert.equal(asked[0].action, "browser.open");
+    assert.equal(asked[0].namespace, "app");
+    assert.equal(asked[0].token, "turn-token");
+    assert.match(asked[0].input.url, new RegExp(`^http://127\\.0\\.0\\.1:${PORT + 2}/#t=`));
+    assert.doesNotMatch(opened, /#t=/, "the reply never has the link");
+  } finally {
+    await mcp.tool("close_board").catch(() => {});
+    mcp.child.stdin.end();
+    watchman.close();
+  }
+  assert.equal(await mcp.exited, 0);
+});

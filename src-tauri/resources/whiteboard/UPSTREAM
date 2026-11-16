@@ -18,3 +18,7 @@ Changes made by Incord AI, newest last:
   (known file types only, never outside the folder), and its content security policy then names no
   other site. Without a staged vendor folder it loads from esm.sh as before. Tests in
   test/unit/config-lan.test.js.
+- 2026-11-17: in an agent turn Watchman started (WATCHMAN_APP_ENDPOINT and WATCHMAN_APP_TOKEN set),
+  open_board opens the board in a Watchman browser tab (new skills/talk-on-board/scripts/lib/
+  watchman-tab.js; mcp.js openBoard reports browser=watchman-tab); the browser of the OS only outside
+  Watchman. Tests: test/unit/watchman-tab.test.js and a new case in test/integration/mcp.test.js.

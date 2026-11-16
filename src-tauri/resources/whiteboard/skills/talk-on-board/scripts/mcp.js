@@ -22,6 +22,7 @@ const { validate } = require("./lib/json-schema");
 const { ITEM_FIELDS, sentLines, itemLines, paged, quoted, cut, safeWord } = require("./lib/brief");
 const { replaceNotEqual, pickMermaid, stripStyles, markdownTables } = require("./lib/mermaid-pick");
 const { COLORS, buildTable } = require("./lib/table");
+const { watchmanEndpoint, openInWatchman } = require("./lib/watchman-tab");
 const { trustCommand } = require("../../debug-board-server/scripts/lib/cert");
 
 const SERVER_DIR = path.join(__dirname, "..", "..", "debug-board-server");
@@ -309,8 +310,16 @@ async function openBoard(args) {
   }
   let browser = "skipped";
   if (config.openBrowser && status.pageCount === 0 && url) {
-    openInBrowser(url);
-    browser = "opened";
+    // Watchman Whiteboard: in an agent turn Watchman started, the board opens in a Watchman tab; the
+    // browser of the OS only outside Watchman (lib/watchman-tab.js).
+    if (watchmanEndpoint(process.env)) {
+      const shown = await openInWatchman(url, process.env);
+      browser = shown.ok ? "watchman-tab" : `watchman-tab-failed reason=${quoted(cut(shown.error, 120))}`;
+      if (!shown.ok) log(`the Watchman tab did not open: ${shown.error}`);
+    } else {
+      openInBrowser(url);
+      browser = "opened";
+    }
   }
   let line = `ok open pages=${status.pageCount} lan=${status.lan} version=${status.version || "?"} browser=${browser}`;
   if (status.version && status.version !== VERSION) line += ` serverVersion=${status.version} pluginVersion=${VERSION} restart=needed`;
