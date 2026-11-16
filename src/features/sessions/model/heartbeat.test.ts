@@ -14,6 +14,10 @@ vi.mock("../../memory/model/memoryEngine", async (importOriginal) => ({
 }));
 
 const {
+  BACKGROUND_JOBS_HANDED_BACK,
+  BACKGROUND_JOBS_NOT_COVERED,
+  BACKGROUND_JOBS_SEEN,
+  backgroundJobCoverage,
   HEARTBEAT_ORIGIN,
   heartbeatBeat,
   newBeatMemory,
@@ -254,5 +258,18 @@ describe("the card", () => {
     expect(enqueued.bodies).toEqual([body]);
     enqueued.answer = { ok: false, reason: "no console is watching" };
     expect(await raiseStallCard(body)).toEqual({ declined: "no console is watching" });
+  });
+});
+
+describe("whose background jobs the heartbeat sees", () => {
+  // The owner, 2026-11-15: every agent, a gap named. Fails if an agent Watchman runs is in none of the
+  // lists (silently left out) or in two, or the words for Settings › Agents leave one out.
+  it("names every agent Watchman runs exactly once", async () => {
+    const { HARNESSES, HARNESS_TITLE } = await import("./session");
+    const named = [...BACKGROUND_JOBS_SEEN, ...BACKGROUND_JOBS_HANDED_BACK, ...BACKGROUND_JOBS_NOT_COVERED];
+    expect([...named].sort()).toEqual([...HARNESSES].sort());
+    expect(BACKGROUND_JOBS_SEEN).toEqual(["claude", "codex"]);
+    const words = backgroundJobCoverage();
+    for (const id of HARNESSES) expect(words, id).toContain(HARNESS_TITLE[id]);
   });
 });

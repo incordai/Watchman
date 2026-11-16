@@ -3,7 +3,7 @@ import { engineJson, record } from "../../memory/model/memoryEngine";
 import type { OwnerCard } from "../../memory/model/ownerConsole";
 import { engineContinues, type TurnEndAnswer } from "../../projects/model/roadmapFlow";
 import { progressMark } from "./agentWatch";
-import { sessionDisplayTitle, type Block, type Session } from "./session";
+import { HARNESS_TITLE, sessionDisplayTitle, type Block, type HarnessId, type Session } from "./session";
 
 /*
  * THE AGENT HEARTBEAT (the owner, 2026-11-15). Every N minutes (Settings › Agents, default 10,
@@ -34,6 +34,27 @@ import { sessionDisplayTitle, type Block, type Session } from "./session";
  */
 
 export const HEARTBEAT_ORIGIN = "automated:heartbeat" as const;
+
+/**
+ * WHOSE BACKGROUND JOBS THE HEARTBEAT SEES (the owner, 2026-11-15: every agent, through what its
+ * harness already reports, and a gap named, never guessed):
+ *   - Claude Code: its CLI's task records (`claude.ts` showBackgroundRows);
+ *   - Codex: a command still running with its own process when the turn ends, settled when Codex says
+ *     the process exited (`codex/codexBackgroundJobs.ts`);
+ *   - Hermes Agent hands its background work back itself (`hermes.ts` waitForBackground), so there is
+ *     nothing left for a nudge.
+ * The rest are NOT COVERED: their harnesses report no work left running once a turn ends (Cursor's
+ * background agents are settled by its adapter at the turn's end, `cursor.ts`).
+ */
+export const BACKGROUND_JOBS_SEEN: readonly HarnessId[] = ["claude", "codex"];
+export const BACKGROUND_JOBS_HANDED_BACK: readonly HarnessId[] = ["hermes"];
+export const BACKGROUND_JOBS_NOT_COVERED: readonly HarnessId[] = ["cursor", "grok", "opencode", "pi", "omp", "fx", "antigravity", "incode"];
+
+/** The heartbeat's coverage in words, for its row in Settings › Agents. */
+export function backgroundJobCoverage(): string {
+  const names = (ids: readonly HarnessId[]) => ids.map((id) => HARNESS_TITLE[id]).join(", ");
+  return `Background jobs are seen for ${names(BACKGROUND_JOBS_SEEN)}; ${names(BACKGROUND_JOBS_HANDED_BACK)} hands its own back. Not covered: ${names(BACKGROUND_JOBS_NOT_COVERED)}, whose harness does not report work left running when a turn ends.`;
+}
 
 /** Beats with no progress before the owner is asked what is blocking the session. */
 export const STALL_BEATS = 2;
