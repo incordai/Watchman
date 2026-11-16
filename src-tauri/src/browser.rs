@@ -103,10 +103,12 @@ macro_rules! hardened {
 
 // Their commands are registered by path in `lib.rs` (`browser::tabs::…`):
 // a re-export would leave tauri's generated command items behind.
+mod address;
 pub mod agent;
 pub mod auto;
 pub mod look;
 pub mod page_tools;
+mod sheet;
 pub mod snapshot;
 pub mod tabs;
 mod turns;
@@ -675,7 +677,11 @@ fn window_view(app: &AppHandle, view: DeviceView) -> Result<(), String> {
         size_window(&window, view);
         return Ok(());
     }
-    let url = window.url().ok().filter(web_page);
+    // The window's page, by the label they share: a page with no address yet is none, not a crash.
+    let url = app
+        .get_webview(LABEL)
+        .and_then(|page| address::address_of(&page).ok())
+        .filter(web_page);
     let caller = TARGET
         .lock()
         .unwrap_or_else(|e| e.into_inner())

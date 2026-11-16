@@ -146,6 +146,7 @@ export function VoiceButton({
   disabled = false,
   busy = false,
   sessionId,
+  cwd = "",
 }: {
   onText: (text: string) => void;
   onSend?: () => void;
@@ -163,7 +164,14 @@ export function VoiceButton({
   sessionId?: string;
   /** A turn is running (the voice mode shows the agent thinking). */
   busy?: boolean;
+  /**
+   * The folder this chat box works in: the engine puts that project's own words before the prompt, so
+   * a word of the project ("pool") is heard as itself (Incord-STT-Small only).
+   */
+  cwd?: string;
 }) {
+  const cwdRef = useRef(cwd);
+  cwdRef.current = cwd;
   const status = useVoiceStatus();
   const prefs = JSON.parse(
     useSyncExternalStore(subscribeVoicePreferences, prefsSnapshot, prefsSnapshot),
@@ -364,6 +372,9 @@ export function VoiceButton({
         commandWords: () => voiceModeRef.current && autoRef.current,
       },
       () => languageCode(dictationLanguage()),
+      undefined,
+      undefined,
+      () => cwdRef.current,
     );
   }
 

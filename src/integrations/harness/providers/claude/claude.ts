@@ -50,6 +50,7 @@ import {
   parseBackgroundTasks,
   parseControlCancelId,
   parseControlRequest,
+  parseControlResponse,
   parseJsonLine,
   parseTaskNotification,
   parseTaskProgress,
@@ -76,6 +77,7 @@ import {
   type ClaudeAgentTaskNotification,
   type ClaudeCliSettings,
   type ClaudeControlRequest,
+  type ClaudeControlResponse,
 } from "./claudeProtocol";
 import { isAgentToolName } from "../../core/preview";
 import { COMPACT_KEEP_DROP } from "../../core/compactPrompt";
@@ -94,6 +96,7 @@ import type {
   PromptPart,
   SendTurnInput,
   SteerTurnInput,
+  StopTaskResult,
 } from "../../core/types";
 
 /**
@@ -155,6 +158,8 @@ type Live = {
   toolsByIndex: Map<number, InFlightTool>;
   toolsById: Map<string, InFlightTool>;
   agentTasks: Map<string, LiveAgentTask>;
+  /** Answers awaited for control requests we sent, by request id (`stopClaudeTask`). */
+  controlWaiters: Map<string, (response: ClaudeControlResponse) => void>;
   /**
    * Every task Claude still runs for this session, by id: subagents, shells it
    * backgrounded, monitors. Each one ends in a notification that wakes Claude
@@ -466,6 +471,66 @@ export async function cancelClaudeTurn(sessionId: string): Promise<void> {
   ]);
 }
 
+/** How long a stop of one subagent waits for Claude Code to answer it. */
+const STOP_TASK_ANSWER_MS = 5000;
+
+/**
+ * Stops ONE subagent (the Agent tool call `callId`) and leaves the lead and its
+ * other subagents running: the CLI's own `stop_task` control request, the same
+ * one a Stop sends for each background task, but for the task that call
+ * started. It waits for the CLI's own answer to the request and says what it
+ * was: stopped only when the CLI answered success; the CLI's error text when it
+ * refused; and a plain "no answer" if it never replies. Nothing is called
+ * stopped on the strength of the request having been written. The row settles
+ * from the CLI's task update, as it does for any task that ends
+ * (`handleAgentLifecycle`). Called by `registry.ts` stopHarnessTask, from the
+ * composer's "which agents to stop" choice (`sessions/ui/StopAgentsDialog.tsx`).
+ */
+export async function stopClaudeTask(
+  sessionId: string,
+  callId: string,
+  waitMs = STOP_TASK_ANSWER_MS,
+): Promise<StopTaskResult> {
+  const live = liveByThread.get(sessionId);
+  if (!live) return { stopped: false, reason: "That chat is not running in Claude Code any more." };
+  const task = [...live.agentTasks.values()].find((entry) => entry.toolUseId === callId);
+  if (!task) return { stopped: false, reason: "That agent is not running any more." };
+  const requestId = nextControlId(live);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const answered = new Promise<StopTaskResult>((resolve) => {
+    live.controlWaiters.set(requestId, (answer) =>
+      resolve(
+        answer.ok
+          ? { stopped: true }
+          : { stopped: false, reason: `Claude Code refused to stop it: ${answer.error ?? "no reason given"}` },
+      ),
+    );
+    timer = setTimeout(
+      () => resolve({ stopped: false, reason: "Claude Code did not answer the request to stop it." }),
+      waitMs,
+    );
+  });
+  try {
+    await writeJson(
+      sessionId,
+      buildControlRequest(requestId, { subtype: "stop_task", task_id: task.taskId }),
+    );
+  } catch (error) {
+    live.controlWaiters.delete(requestId);
+    clearTimeout(timer);
+    return {
+      stopped: false,
+      reason: `Could not send the stop to Claude Code: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+  try {
+    return await answered;
+  } finally {
+    clearTimeout(timer);
+    live.controlWaiters.delete(requestId);
+  }
+}
+
 export async function stopClaudeSession(sessionId: string): Promise<void> {
   // An explicit stop supersedes any startup still in flight for this thread,
   // including one that has not spawned its child yet and so has nothing here
@@ -619,6 +684,7 @@ async function ensureLive(
     toolsByIndex: new Map(),
     toolsById: new Map(),
     agentTasks: new Map(),
+    controlWaiters: new Map(),
     backgroundTasks: new Map(),
     backgroundRows: new Map(),
     awaitingResume: null,
@@ -941,6 +1007,8 @@ function handleLine(sessionId: string, live: Live, line: string): void {
 
   if (type === "control_response") {
     markInitialized(live);
+    const answer = parseControlResponse(rec);
+    if (answer) live.controlWaiters.get(answer.requestId)?.(answer);
     return;
   }
 

@@ -509,7 +509,7 @@ impl Page for Webview {
     }
 
     fn on_web_page(&self) -> bool {
-        self.url().is_ok_and(|url| super::web_page(&url))
+        super::address::address_of(self).is_ok_and(|url| super::web_page(&url))
     }
 }
 
@@ -612,7 +612,20 @@ fn file_name(view: &str, what: Capture<'_>) -> String {
     }
 }
 
-const CUT_OFF: &str = "Part of that is outside the screen, so the picture shows only the part inside it; scroll or ask in a bigger view for the rest.";
+/// The least a page is on screen, in px, for a picture of it to be worth keeping.
+const MIN_PICTURE_SIDE: f64 = 16.0;
+
+/// What a picture of a page with no room on screen says instead of being a speck: the tab's box
+/// had no size (its tab was not shown, or something the app draws covered it).
+fn no_room(width: f64, height: f64) -> String {
+    format!(
+        "No picture was kept: the page is only {}x{} px on screen, because its tab is not shown or something the app draws covers it. Show the tab in Watchman, with no dialog or panel over it, and ask again.",
+        width.round(),
+        height.round()
+    )
+}
+
+const CUT_OFF: &str ="Part of that is outside the screen, so the picture shows only the part inside it; scroll or ask in a bigger view for the rest.";
 const TOO_BIG: &str = "That is bigger than a picture can be, so the picture is cut where a picture ends.";
 
 /// One element or region, drawn: with a DevTools clip, or (no clip on macOS) cut
@@ -622,6 +635,10 @@ const TOO_BIG: &str = "That is bigger than a picture can be, so the picture is c
 fn draw_part(page: &impl Page, target: &Target, deadline: Instant) -> Result<(Vec<u8>, Option<String>), String> {
     let question = json!({ "expression": region_script(target), "returnByValue": true });
     let region = read_region(&ask(page, "Runtime.evaluate", &question, deadline)?)?;
+    // A page with no room on screen is 1x1 CSS px, and anything cut from it a speck.
+    if region.viewport.width < MIN_PICTURE_SIDE || region.viewport.height < MIN_PICTURE_SIDE {
+        return Err(no_room(region.viewport.width, region.viewport.height));
+    }
     if page.crops_viewport() {
         let viewport = (region.viewport.width, region.viewport.height);
         let clip = padded(region.view, REGION_MARGIN, viewport).ok_or(OFF_SCREEN)?;
@@ -640,8 +657,31 @@ fn draw_part(page: &impl Page, target: &Target, deadline: Instant) -> Result<(Ve
     Ok((picture, note))
 }
 
-/// Takes one picture of the page as it is laid out now and writes it to `path`.
+/// The script that hides Watchman's own bar and picker pill in the page (`design.js` `chrome`), or
+/// shows them again: they sit in the corner of the page and would be in an agent's picture.
+fn chrome_script(shown: bool) -> String {
+    format!("(function(){{var d=window.__watchmanDesign;return d&&d.chrome?d.chrome({shown}):null}})()")
+}
+
+/// How long the page is given to repaint without its bar before the picture is taken.
+const CHROME_SETTLE: Duration = Duration::from_millis(60);
+
+/// Takes one picture of the page as it is laid out now, without Watchman's own bar, and writes it
+/// to `path`. The bar is shown again whatever happened.
 fn draw(page: &impl Page, what: Capture<'_>, path: PathBuf, view: &str, deadline: Instant) -> Result<Shot, String> {
+    let hidden = ask(page, "Runtime.evaluate", &json!({ "expression": chrome_script(false), "returnByValue": true }), deadline).is_ok();
+    if hidden {
+        std::thread::sleep(CHROME_SETTLE);
+    }
+    let shot = draw_page(page, what, path, view, deadline);
+    if hidden {
+        let _ = page.command("Runtime.evaluate", &json!({ "expression": chrome_script(true), "returnByValue": true }), RESTORE_ANSWER);
+    }
+    shot
+}
+
+/// [`draw`] without the bar's hiding.
+fn draw_page(page: &impl Page, what: Capture<'_>, path: PathBuf, view: &str, deadline: Instant) -> Result<Shot, String> {
     let (bytes, note) = match what {
         Capture::Part(target) => draw_part(page, target, deadline)?,
         Capture::Whole => {
@@ -655,6 +695,10 @@ fn draw(page: &impl Page, what: Capture<'_>, path: PathBuf, view: &str, deadline
         }
     };
     let (width, height) = png_size(&bytes).ok_or(NO_PICTURE)?;
+    // Never a speck handed back as a picture: 1x1 and 2x2 came back with no word of why (2026-11-12).
+    if !matches!(what, Capture::Part(_)) && (f64::from(width) < MIN_PICTURE_SIDE || f64::from(height) < MIN_PICTURE_SIDE) {
+        return Err(no_room(f64::from(width), f64::from(height)));
+    }
     std::fs::write(&path, &bytes).map_err(|error| format!("Could not save the picture: {error}"))?;
     Ok(Shot { view: view.to_string(), path: path.to_string_lossy().into_owned(), width, height, note })
 }
@@ -760,6 +804,93 @@ fn snapshot_tab_as_shown<P: Page>(
     Ok(vec![draw(&page, what, folder.join(file_name(view, what)), view, deadline)?])
 }
 
+/// What `browser.watch` asks: `frames` pictures `every` ms apart (so a motion is seen over time),
+/// and `sample`, a script run just before each picture, which gives the numbers that go with it
+/// (positions, speeds). Runs on a local page only, as `browser.eval` does.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct WatchSpec {
+    #[serde(default)]
+    pub frames: Option<u32>,
+    /// Milliseconds between two pictures: a page this slow to draw is watched as fast as it draws.
+    #[serde(default)]
+    pub every: Option<u64>,
+    #[serde(default)]
+    pub sample: Option<String>,
+}
+
+pub(crate) const WATCH_DEFAULT_FRAMES: u32 = 8;
+pub(crate) const WATCH_MAX_FRAMES: u32 = 20;
+const WATCH_DEFAULT_EVERY_MS: u64 = 200;
+const WATCH_MIN_EVERY_MS: u64 = 50;
+const WATCH_MAX_EVERY_MS: u64 = 2_000;
+/// The longest a watch is meant to span, from the first picture to the last.
+const WATCH_MAX_SPAN_MS: u64 = 20_000;
+const WATCH_MAX_SAMPLE: usize = 4_000;
+/// All a watch may take, from asking to writing the last file: its span, and each picture's draw.
+const WATCH_BUDGET: Duration = Duration::from_secs(WATCH_MAX_SPAN_MS / 1000 + 25);
+/// The longest `browser_agent_watch` can run: its budget, then putting the bar back.
+pub(crate) const WATCH_WORST: Duration = Duration::from_secs(WATCH_BUDGET.as_secs() + RESTORE_ANSWER.as_secs());
+
+impl WatchSpec {
+    /// How many pictures and how far apart, checked.
+    pub fn plan(&self) -> Result<(u32, Duration), String> {
+        let frames = self.frames.unwrap_or(WATCH_DEFAULT_FRAMES);
+        let every = self.every.unwrap_or(WATCH_DEFAULT_EVERY_MS);
+        if !(2..=WATCH_MAX_FRAMES).contains(&frames) {
+            return Err(format!("frames must be a whole number from 2 to {WATCH_MAX_FRAMES}"));
+        }
+        if !(WATCH_MIN_EVERY_MS..=WATCH_MAX_EVERY_MS).contains(&every) {
+            return Err(format!("every must be a whole number of milliseconds from {WATCH_MIN_EVERY_MS} to {WATCH_MAX_EVERY_MS}"));
+        }
+        if u64::from(frames - 1) * every > WATCH_MAX_SPAN_MS {
+            return Err(format!("frames over every must span at most {} seconds", WATCH_MAX_SPAN_MS / 1000));
+        }
+        if self.sample.as_deref().is_some_and(|script| script.trim().is_empty() || script.len() > WATCH_MAX_SAMPLE) {
+            return Err(format!("sample must be a non-empty script under {WATCH_MAX_SAMPLE} bytes"));
+        }
+        Ok((frames, Duration::from_millis(every)))
+    }
+}
+
+/// One picture of a watch.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WatchFrame {
+    pub index: u32,
+    /// When it was taken, in ms from the first: what really was, not what was asked.
+    pub at_ms: u64,
+    pub path: String,
+    pub width: u32,
+    pub height: u32,
+    /// What `sample` gave just before it, as JSON text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+}
+
+/// A watch: its pictures in time order, and all of them side by side in one picture, `sheet`.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Watched {
+    pub frames: Vec<WatchFrame>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sheet: Option<String>,
+    /// What to know about it: it stopped early, or the sheet could not be made.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+/// What `sample` gave, from `Runtime.evaluate`'s answer: its string value, bounded.
+fn sampled(answer: Result<String, String>) -> String {
+    let mut value = answer
+        .ok()
+        .and_then(|json| serde_json::from_str::<Value>(&json).ok())
+        .and_then(|value| value.pointer("/result/value").and_then(Value::as_str).map(str::to_string))
+        .unwrap_or_else(|| "The page did not answer.".to_string());
+    super::clip(&mut value, 2_000);
+    value
+}
+
 /// This tab's folder of pictures.
 fn folder_of(app: &AppHandle, id: &str) -> Result<PathBuf, String> {
     if !tabs::valid_id(id) {
@@ -842,6 +973,114 @@ pub(crate) fn pick_picture(app: &AppHandle, id: &str, selector: &str) -> Option<
     let kept = Path::new(&shot.path).with_file_name(pick_file_name(count));
     std::fs::copy(&shot.path, &kept).ok()?;
     Some(kept.to_string_lossy().into_owned())
+}
+
+/// Takes the pictures of a watch, in the tab's turn the caller holds. The first one at once, each
+/// next `every` after the one before it was asked for (when a picture takes longer, it is as often
+/// as the page draws, and `at_ms` says when each really was). `sample` is a script ready to run
+/// (`page_tools::eval_script`). Watchman's own bar is out of every picture.
+fn watch_page(
+    page: &impl Page,
+    frames: u32,
+    every: Duration,
+    sample: Option<&str>,
+    folder: &Path,
+    deadline: Instant,
+) -> Result<Watched, String> {
+    std::fs::create_dir_all(folder).map_err(|error| format!("Could not save the pictures: {error}"))?;
+    wait_until_loaded(page, deadline)?;
+    let hidden = ask(page, "Runtime.evaluate", &json!({ "expression": chrome_script(false), "returnByValue": true }), deadline).is_ok();
+    if hidden {
+        std::thread::sleep(CHROME_SETTLE);
+    }
+    let started = Instant::now();
+    let mut taken = Vec::new();
+    let mut pictures = Vec::new();
+    let mut note = None;
+    for index in 0..frames {
+        if let Some(wait) = (started + every * index).checked_duration_since(Instant::now()) {
+            std::thread::sleep(wait);
+        }
+        let at_ms = started.elapsed().as_millis() as u64;
+        let value = sample
+            .map(|script| sampled(ask(page, "Runtime.evaluate", &json!({ "expression": script, "returnByValue": true }), deadline)));
+        let drawn = ask(page, "Page.captureScreenshot", &capture_params(None), deadline)
+            .and_then(|answer| picture_of(&answer).ok_or_else(|| NO_PICTURE.to_string()));
+        let bytes = match drawn {
+            Ok(bytes) => bytes,
+            Err(why) => {
+                note = Some(format!("Stopped after {} of {frames} pictures: {why}", taken.len()));
+                break;
+            }
+        };
+        let (width, height) = png_size(&bytes).ok_or(NO_PICTURE)?;
+        if f64::from(width) < MIN_PICTURE_SIDE || f64::from(height) < MIN_PICTURE_SIDE {
+            note = Some(format!("Stopped after {} of {frames} pictures: {}", taken.len(), no_room(f64::from(width), f64::from(height))));
+            break;
+        }
+        let path = folder.join(format!("watch-{index:02}.png"));
+        std::fs::write(&path, &bytes).map_err(|error| format!("Could not save the picture: {error}"))?;
+        taken.push(WatchFrame { index, at_ms, path: path.to_string_lossy().into_owned(), width, height, value });
+        pictures.push(bytes);
+    }
+    if hidden {
+        let _ = page.command("Runtime.evaluate", &json!({ "expression": chrome_script(true), "returnByValue": true }), RESTORE_ANSWER);
+    }
+    if taken.is_empty() {
+        return Err(note.unwrap_or_else(|| NO_PICTURE.to_string()));
+    }
+    let sheet_path = folder.join("watch-sheet.png");
+    let made = super::sheet::contact_sheet(&pictures)
+        .and_then(|bytes| std::fs::write(&sheet_path, bytes).map_err(|error| error.to_string()));
+    let sheet = match made {
+        Ok(()) => Some(sheet_path.to_string_lossy().into_owned()),
+        Err(why) => {
+            let missing = format!("No sheet of them side by side: {why}");
+            note = Some(match note {
+                Some(earlier) => format!("{earlier} {missing}"),
+                None => missing,
+            });
+            None
+        }
+    };
+    Ok(Watched { frames: taken, sheet, note })
+}
+
+/// A watch of tab `id`'s page, in the tab's turn the caller holds. `dev` is the project's own dev URL: with a
+/// `sample`, only a local page runs it.
+pub(crate) fn watch_in_turn(app: &AppHandle, id: &str, spec: &WatchSpec, dev: Option<&url::Url>) -> Result<Watched, String> {
+    if !cfg!(any(windows, target_os = "macos")) {
+        return Err(NOT_ON_THIS_SYSTEM.to_string());
+    }
+    let (frames, every) = spec.plan()?;
+    let page = tabs::page(app, id).ok_or_else(|| tabs::missing_tab(id))?;
+    let script = match spec.sample.as_deref() {
+        None => None,
+        Some(sample) => {
+            let url = super::address::address_of(&page)?;
+            if !super::page_tools::local_page(&url, dev) {
+                return Err(super::page_tools::NEEDS_APPROVAL.to_string());
+            }
+            Some(super::page_tools::eval_script(sample, &url.origin().ascii_serialization()))
+        }
+    };
+    let folder = folder_of(app, id)?;
+    watch_page(&page, frames, every, script.as_deref(), &folder, Instant::now() + WATCH_BUDGET)
+}
+
+/// `browser.watch`: pictures of tab `id` over time, with what `sample` gives at each. Alone, for a page
+/// that moves by itself; after an action it is asked of that action (`browser.pointer`'s `watch`), so it
+/// starts the moment the action ends.
+#[tauri::command]
+pub async fn browser_agent_watch(app: AppHandle, id: String, spec: WatchSpec, dev_url: Option<String>) -> Result<Watched, String> {
+    spec.plan()?;
+    let dev = dev_url.as_deref().and_then(|url| super::normalize_url(url).ok());
+    tauri::async_runtime::spawn_blocking(move || {
+        let _turn = tabs::turns().enter(&id, super::agent::ACT_TURN_WAIT).ok_or(BUSY)?;
+        watch_in_turn(&app, &id, &spec, dev.as_ref())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Removes a closed tab's pictures. Called by `tabs::browser_tab_close`.
@@ -958,7 +1197,18 @@ mod tests {
         density: u32,
         /// The `clip` of each `Page.captureScreenshot` that had one.
         clips: Vec<Value>,
+        /// Watchman's own bar is hidden in the page now (`design.js` `chrome`).
+        bar_hidden: bool,
+        /// Whether the bar was hidden at each picture taken.
+        bar_hidden_at_pictures: Vec<bool>,
+        /// How many times the sample script (`SAMPLE`) has run: it answers that number.
+        samples: u32,
+        /// This many more pictures are drawn, then each fails; `None`: no limit.
+        pictures_left: Option<u32>,
     }
+
+    /// The script a watch's test samples with.
+    const SAMPLE: &str = "ball.x";
 
     impl Page for FakePage {
         fn command(&self, method: &'static str, params: &Value, wait: Duration) -> Result<String, String> {
@@ -986,10 +1236,16 @@ mod tests {
                     state.agent = params["userAgent"].as_str().unwrap().to_string();
                     Ok("{}".into())
                 }
+                "Page.captureScreenshot" if state.pictures_left == Some(0) => Err(NO_ANSWER.to_string()),
                 "Page.captureScreenshot" => {
+                    if let Some(left) = state.pictures_left.as_mut() {
+                        *left -= 1;
+                    }
                     let (width, height) = state.size.unwrap_or((800, 600));
                     let line = format!("drawn on {} as {}", state.document, state.agent);
                     state.log.push(line);
+                    let hidden = state.bar_hidden;
+                    state.bar_hidden_at_pictures.push(hidden);
                     if let Some(clip) = params.get("clip").filter(|_| params["captureBeyondViewport"] == true) {
                         let side = |name: &str| clip[name].as_f64().unwrap() as u32;
                         state.clips.push(clip.clone());
@@ -1000,6 +1256,15 @@ mod tests {
                     let bytes = if state.crops { real_png(width * density, height * density) } else { png(width, height) };
                     let data = base64::engine::general_purpose::STANDARD.encode(bytes);
                     Ok(json!({ "data": data }).to_string())
+                }
+                "Runtime.evaluate" if params["expression"] == SAMPLE => {
+                    let value = state.samples.to_string();
+                    state.samples += 1;
+                    Ok(json!({ "result": { "value": value } }).to_string())
+                }
+                "Runtime.evaluate" if params["expression"].as_str().is_some_and(|text| text.contains("d.chrome(")) => {
+                    state.bar_hidden = params["expression"].as_str().is_some_and(|text| text.contains("d.chrome(false)"));
+                    Ok(json!({ "result": { "value": "ok" } }).to_string())
                 }
                 "Runtime.evaluate" if params["expression"].as_str().is_some_and(|text| text.contains("d.region(")) => {
                     match state.region.clone() {
@@ -1566,6 +1831,159 @@ mod tests {
             assert!(!page.0.lock().unwrap().log.contains(&"Page.captureScreenshot".to_string()));
             let _ = std::fs::remove_dir_all(saved);
         }
+    }
+
+    /// Watchman's own bar and picker pill sat in the corner of every picture an agent asked for.
+    /// FAILS if the bar is in the picture, or is left hidden afterwards, on a good or a failed draw.
+    #[test]
+    fn watchmans_own_bar_is_left_out_of_a_picture_and_put_back() {
+        let page = FakePage::default();
+        let saved = folder("bar");
+        let find = || Some(page.clone());
+        snapshot_tab(&TabTurns::new(), "tab", find, &saved, request(&[], Moment::Now, Duration::from_secs(5))).unwrap();
+        {
+            let state = page.0.lock().unwrap();
+            assert_eq!(state.bar_hidden_at_pictures, [true], "the bar was in the picture");
+            assert!(!state.bar_hidden, "the bar was left hidden");
+        }
+        let _ = std::fs::remove_dir_all(&saved);
+
+        let failing = FakePage::default();
+        failing.0.lock().unwrap().fails.push("Page.captureScreenshot");
+        let find = || Some(failing.clone());
+        assert!(snapshot_tab(&TabTurns::new(), "tab", find, &saved, request(&[], Moment::Now, Duration::from_secs(5))).is_err());
+        assert!(!failing.0.lock().unwrap().bar_hidden, "the bar was left hidden after a failed picture");
+        let _ = std::fs::remove_dir_all(saved);
+    }
+
+    /// A page whose pictures are real and small, so a sheet can be made of them.
+    fn watched_page() -> FakePage {
+        let page = FakePage::default();
+        {
+            let mut state = page.0.lock().unwrap();
+            state.crops = true;
+            state.size = Some((64, 48));
+        }
+        page
+    }
+
+    /// The owner's agent could see a game only as one still picture and could not tell whether a ball moved.
+    /// FAILS if a watch does not give pictures over time, with what was sampled at each, side by side in one.
+    #[test]
+    fn a_watch_is_pictures_over_time_with_what_was_sampled_at_each() {
+        let page = watched_page();
+        let saved = folder("watch");
+        let asked = Instant::now();
+        let watched = watch_page(&page, 4, Duration::from_millis(60), Some(SAMPLE), &saved, soon(Duration::from_secs(10))).unwrap();
+        assert!(asked.elapsed() >= Duration::from_millis(180), "the pictures were not spread over time");
+        assert_eq!(watched.frames.len(), 4);
+        assert_eq!(watched.frames.iter().map(|frame| frame.value.as_deref()).collect::<Vec<_>>(), [Some("0"), Some("1"), Some("2"), Some("3")]);
+        assert_eq!(watched.frames.iter().map(|frame| frame.index).collect::<Vec<_>>(), [0, 1, 2, 3]);
+        for pair in watched.frames.windows(2) {
+            assert!(pair[1].at_ms >= pair[0].at_ms + 30, "{} then {}", pair[0].at_ms, pair[1].at_ms);
+        }
+        assert!(watched.frames.iter().all(|frame| Path::new(&frame.path).exists() && (frame.width, frame.height) == (64, 48)));
+        let sheet = watched.sheet.expect("a sheet of them side by side");
+        assert_eq!(png_size(&std::fs::read(&sheet).unwrap()), Some((3 * 64 + 2 * 4, 2 * 48 + 4)));
+        assert_eq!(watched.note, None);
+        let state = page.0.lock().unwrap();
+        assert_eq!(state.bar_hidden_at_pictures, [true; 4], "the bar was in a picture");
+        assert!(!state.bar_hidden, "the bar was left hidden");
+        drop(state);
+        let _ = std::fs::remove_dir_all(saved);
+    }
+
+    /// FAILS if a watch that stopped part-way hides it: what it has is given, and why it stopped.
+    #[test]
+    fn a_watch_that_stops_early_gives_what_it_has_and_says_why() {
+        let page = watched_page();
+        page.0.lock().unwrap().pictures_left = Some(2);
+        let saved = folder("watch-early");
+        let watched = watch_page(&page, 5, Duration::from_millis(50), None, &saved, soon(Duration::from_secs(10))).unwrap();
+        assert_eq!(watched.frames.len(), 2);
+        assert!(watched.frames.iter().all(|frame| frame.value.is_none()));
+        assert!(watched.note.as_deref().is_some_and(|note| note.starts_with("Stopped after 2 of 5 pictures")), "{:?}", watched.note);
+
+        let none = watched_page();
+        none.0.lock().unwrap().pictures_left = Some(0);
+        let error = watch_page(&none, 3, Duration::from_millis(50), None, &saved, soon(Duration::from_secs(10))).unwrap_err();
+        assert!(error.starts_with("Stopped after 0 of 3"), "{error}");
+        assert!(!none.0.lock().unwrap().bar_hidden, "the bar is put back when nothing was drawn");
+        let _ = std::fs::remove_dir_all(saved);
+    }
+
+    #[test]
+    fn a_watch_of_a_page_with_no_room_is_refused_in_words() {
+        let page = FakePage::default();
+        page.0.lock().unwrap().size = Some((2, 2));
+        let saved = folder("watch-speck");
+        let error = watch_page(&page, 3, Duration::from_millis(50), None, &saved, soon(Duration::from_secs(10))).unwrap_err();
+        assert!(error.contains("only 2x2 px"), "{error}");
+        let _ = std::fs::remove_dir_all(saved);
+    }
+
+    #[test]
+    fn what_a_watch_may_ask_is_bounded() {
+        let spec = |frames: Option<u32>, every: Option<u64>, sample: Option<&str>| WatchSpec { frames, every, sample: sample.map(str::to_string) };
+        assert_eq!(spec(None, None, None).plan().unwrap(), (8, Duration::from_millis(200)));
+        assert_eq!(spec(Some(20), Some(1000), Some("x")).plan().unwrap(), (20, Duration::from_millis(1000)));
+        for bad in [
+            spec(Some(1), None, None),
+            spec(Some(21), None, None),
+            spec(None, Some(49), None),
+            spec(None, Some(2001), None),
+            spec(Some(20), Some(2000), None),
+            spec(None, None, Some("  ")),
+            spec(None, None, Some(&"x".repeat(WATCH_MAX_SAMPLE + 1))),
+        ] {
+            assert!(bad.plan().is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_scripts_hide_and_show_the_bar_through_the_design_script() {
+        assert!(chrome_script(false).contains("d.chrome(false)"));
+        assert!(chrome_script(true).contains("d.chrome(true)"));
+    }
+
+    /// A hidden tab's page was 1x1 or 2x2 px and the pictures came back that size with no word
+    /// of why (2026-11-12). FAILS if a speck is saved and handed back as a picture.
+    #[test]
+    fn a_picture_with_no_room_is_refused_in_words_not_handed_back_as_a_speck() {
+        for (width, height) in [(1, 1), (2, 2), (800, 8)] {
+            let page = FakePage::default();
+            page.0.lock().unwrap().size = Some((width, height));
+            let saved = folder("speck");
+            let find = || Some(page.clone());
+            let error = snapshot_tab(&TabTurns::new(), "tab", find, &saved, request(&[], Moment::Now, Duration::from_secs(5))).unwrap_err();
+            assert!(error.contains(&format!("only {width}x{height} px")), "{error}");
+            assert!(error.contains("tab is not shown"), "{error}");
+            assert!(!saved.join("current.png").exists(), "a speck was saved");
+            let _ = std::fs::remove_dir_all(saved);
+        }
+    }
+
+    /// FAILS if a picture of an element is cut from a page that has no room, or its refusal says nothing.
+    #[test]
+    fn an_element_in_a_page_with_no_room_is_refused_in_words() {
+        let page = FakePage::default();
+        page.0.lock().unwrap().region = Some(
+            json!({
+                "view": { "x": 0, "y": 0, "width": 1, "height": 1 },
+                "page": { "x": 0, "y": 0, "width": 1, "height": 1 },
+                "viewport": { "width": 1, "height": 1 },
+                "document": { "width": 1, "height": 1 },
+            })
+            .to_string(),
+        );
+        let target = by_selector("#card");
+        let saved = folder("no-room-part");
+        let find = || Some(page.clone());
+        let request = Request { views: &[], full: false, target: Some(&target), moment: Moment::Now, deadline: soon(Duration::from_secs(5)) };
+        let error = snapshot_tab(&TabTurns::new(), "tab", find, &saved, request).unwrap_err();
+        assert!(error.contains("only 1x1 px"), "{error}");
+        assert!(!page.0.lock().unwrap().log.contains(&"Page.captureScreenshot".to_string()));
+        let _ = std::fs::remove_dir_all(saved);
     }
 
     fn cropped_on_mac(region: String, density: u32) -> (Shot, FakePage) {

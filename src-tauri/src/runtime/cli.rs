@@ -31,8 +31,18 @@ Usage:
       Put the folder holding watchman-cli on your PATH (Windows; the installer
       does this), take it off, or say whether it is there.
 
-Output is one JSON line. Exit codes: 0 ok, 1 the call failed, 2 usage,
-3 Watchman is not running.
+Output is one JSON line. The exit code tells a script how it went:
+  0  the command worked
+  1  the call did not work (the JSON line says why)
+  2  the command line was not right
+  3  Watchman is not running
+
+The browser (browser.open, browser.read, browser.click, browser.type, ...)
+and the session actions (sessions.start, sessions.send, sessions.read) are
+not served here: `watchman-cli call browser.open` answers method_not_found.
+They live under `watchman app ACTION`, which works only inside an agent turn
+Watchman started (it reads that turn's WATCHMAN_APP_ENDPOINT and
+WATCHMAN_APP_TOKEN). Run `watchman app help` there for the list.
 
 Watchman is found through runtime.json in its app-data folder; set
 WATCHMAN_DATA_DIR to look elsewhere.";
@@ -344,5 +354,28 @@ mod tests {
         assert_eq!(code, EXIT_USAGE);
         assert_eq!(run_cli(&[], &dir).0, EXIT_USAGE);
         assert_eq!(run_cli(&["help"], &dir).0, EXIT_OK);
+    }
+
+    /// Testers called `browser.open` here, got method_not_found and had nowhere to go.
+    /// FAILS if the help stops naming where the browser and session actions are, or the exit codes.
+    #[test]
+    fn help_names_the_exit_codes_and_where_the_browser_and_sessions_live() {
+        let dir = empty_dir("help");
+        let (code, out) = run_cli(&["help"], &dir);
+        assert_eq!(code, EXIT_OK);
+        let text = out.as_str().expect("help is text");
+        for want in [
+            "0  the command worked",
+            "1  the call did not work",
+            "2  the command line was not right",
+            "3  Watchman is not running",
+            "browser.open",
+            "sessions.start",
+            "method_not_found",
+            "watchman app",
+            "agent turn",
+        ] {
+            assert!(text.contains(want), "help lacks {want:?}: {text}");
+        }
     }
 }

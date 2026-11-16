@@ -111,7 +111,7 @@ describe("inbox sessions", () => {
     // Its permission request is still answerable: a card is the only place
     // any session's request is answered (`approvalToast.ts`).
     expect(
-      approvalNotices([session], "", [], true).map((notice) => notice.requestId),
+      approvalNotices([session]).map((notice) => notice.requestId),
     ).toEqual([7]);
   });
 

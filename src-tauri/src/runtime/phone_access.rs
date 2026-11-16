@@ -372,12 +372,25 @@ mod tests {
         )
     }
 
+    /// A port no other test in this run can be handed. Asking the system for
+    /// port 0 and letting it go gave the same number to whichever test asked
+    /// next (every listener in the suite binds port 0), and a port the test
+    /// expected to be shut then answered. These come from below the system's
+    /// own range (so no bind to port 0 elsewhere takes one), each number
+    /// once, and offset by the process so two runs side by side don't meet.
     fn free_port() -> u16 {
-        TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port()
+        use std::sync::atomic::{AtomicU16, Ordering};
+        const FIRST: u16 = 20_000;
+        const SPAN: u16 = 10_000;
+        static NEXT: AtomicU16 = AtomicU16::new(0);
+        let offset = (std::process::id() % 100) as u16 * 97;
+        loop {
+            let step = NEXT.fetch_add(1, Ordering::SeqCst);
+            let port = FIRST + (offset + step) % SPAN;
+            if TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok() {
+                return port;
+            }
+        }
     }
 
     fn on(port: u16) -> Settings {

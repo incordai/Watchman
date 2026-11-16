@@ -182,6 +182,8 @@ export {
   canRewindHarnessLastTurn,
   rewindHarnessLastTurn,
   cancelHarnessTurn,
+  harnessCanStopTask,
+  stopHarnessTask,
   respondHarnessApproval,
   respondHarnessQuestion,
   keepHarnessQuestionOpen,

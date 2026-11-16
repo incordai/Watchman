@@ -44,6 +44,7 @@ export type SettingsSectionId =
   | "keybindings"
   | "phones"
   | "permissions"
+  | "agents"
   | "chat"
   | "research"
   | "voice"
@@ -54,6 +55,7 @@ export type SettingsSectionId =
   | "guards"
   | "rules"
   | "account"
+  | "services"
   | "connectors"
   | "companies"
   | "team"
@@ -150,6 +152,19 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
       "permission allow privacy microphone accessibility screen recording automation system events security macos windows",
     // The computer's own system switches, read and asked for by the desktop app
     // (`permissions_status`, not carried by the bridge).
+    phone: false,
+  },
+  {
+    id: "agents",
+    group: "agents",
+    label: "Agents",
+    description:
+      "How agents work for you: the heartbeat that keeps them going, how many sub-agents may run at once, roadmap continuation, how their questions reach you, and who runs the Orchestrator.",
+    keywords:
+      "agent agents heartbeat nudge idle continue background job monitor test ci sub-agent subagent limit parallel max running roadmap milestone question popup card orchestrator worktree",
+    // The heartbeat and its switches act in the desktop window that runs the
+    // agents and are kept in its storage (`agentSettings.ts`); a phone's copy
+    // would steer nothing.
     phone: false,
   },
   {
@@ -264,6 +279,17 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     // The computer's own account and engine: signing in listens on the
     // computer's loopback (cloud_oauth_*), and linking, signing out and
     // repairing the engine are its commands, none of them carried.
+    phone: false,
+  },
+  {
+    id: "services",
+    group: "workspace",
+    label: "Services",
+    description:
+      "Every Incord service and whether Watchman is connected to it on this machine: Inmem, Incode, Inbrowse, Inagent, Insi, Inveda, Inlang and Manthan.",
+    keywords:
+      "services service incord inmem memory incode inbrowse browser inagent insi inveda inlang manthan connected connection status",
+    // The checks read this computer (its engine, its browser, its CLIs); a phone has its own.
     phone: false,
   },
   {
@@ -436,8 +462,44 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     keywords: "session log capture memory delete keep days idle retention clean up chat history",
   },
   {
+    id: "agent-heartbeat",
+    section: "agents",
+    label: "Heartbeat",
+    keywords: "heartbeat interval minutes nudge idle continue background job monitor test ci stuck blocked card",
+  },
+  {
+    id: "agent-memory",
+    section: "agents",
+    label: "Agents running now",
+    keywords: "memory ram usage process tree mb gb agent helpers tool servers",
+  },
+  {
+    id: "machine-memory",
+    section: "agents",
+    label: "This machine's free memory",
+    keywords: "memory ram free available swap computer",
+  },
+  {
+    id: "subagent-limit",
+    section: "agents",
+    label: "Sub-agents at once",
+    keywords: "sub-agent subagent limit parallel max running workers worktree build slower",
+  },
+  {
+    id: "roadmap-continuation",
+    section: "agents",
+    label: "Roadmap continuation",
+    keywords: "roadmap milestone continue keep going automatic next",
+  },
+  {
+    id: "question-popups",
+    section: "agents",
+    label: "Agent questions as popup cards",
+    keywords: "question ask popup card multiple choice options answer",
+  },
+  {
     id: "orchestration-engine",
-    section: "chat",
+    section: "agents",
     label: "Let the memory engine run the Orchestrator",
     keywords: "orchestrator orchestration lead agents workers incord memory engine plan",
   },
@@ -449,7 +511,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   },
   {
     id: "auto-worktree",
-    section: "worktrees",
+    section: "agents",
     label: "A second agent gets its own worktree",
     keywords: "git worktree automatic isolate parallel agents same code current checkout new",
   },
@@ -724,9 +786,27 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   },
   {
     id: "cache-expiry",
-    section: "general",
+    section: "agents",
     label: "Before the cache expires",
     keywords: "cache prompt cache expire cold warm handoff clear compact auto 55 minutes cost",
+  },
+  {
+    id: "coverage-tools",
+    section: "agents",
+    label: "Watchman's terminal, browser and research",
+    keywords: "every agent provider covered codex antigravity cursor opencode tools app cli",
+  },
+  {
+    id: "coverage-memory",
+    section: "agents",
+    label: "Memory per agent",
+    keywords: "every agent provider covered ram counted opencode terminal",
+  },
+  {
+    id: "coverage-cache",
+    section: "agents",
+    label: "Cache lifetime",
+    keywords: "every agent provider covered prompt cache lifetime documented reported unknown",
   },
   {
     id: "model-controls",

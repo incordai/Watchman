@@ -12,15 +12,18 @@ import {
   runHarnessTextPrompt,
   canRewindHarnessLastTurn,
   compactHarnessContext,
+  harnessCanStopTask,
   isLiveHarness,
   listHarnesses,
   refreshHarnessCatalogs,
   registerHarness,
   resetHarnessIdlePark,
   sendHarnessTurn,
+  stopHarnessTask,
   type HarnessAdapter,
 } from "./registry";
 import type { SendTurnInput, SteerTurnInput } from "./types";
+import { claudeAdapter } from "../providers/claude/claudeAdapter";
 import { registerBuiltinHarnesses } from "./register";
 
 function stub(
@@ -413,5 +416,27 @@ describe("harness registry", () => {
     expect(bindSession).toHaveBeenCalledWith("s2", "sess_2", "/repo", undefined);
     expect(restoreTaskLists).toHaveBeenCalledTimes(1);
     expect(restoreTaskLists).toHaveBeenCalledWith("s1", [taskList]);
+  });
+
+  // The Stop choice (`sessions/model/workingAgents.ts`). Fails if an agent CLI with no stop for one
+  // task is offered a single stop, Claude loses its own, or a stop reaches the wrong session or call.
+  it("offers a single-subagent stop only to a CLI whose protocol has one", async () => {
+    registerBuiltinHarnesses();
+    // Earlier tests in this file swap in stubs, and the built-in registration runs once: register the real one.
+    registerHarness(claudeAdapter);
+    expect(typeof claudeAdapter.stopTask).toBe("function");
+    expect(harnessCanStopTask("claude")).toBe(true);
+    for (const adapter of listHarnesses()) {
+      if (adapter.id !== "claude") expect(harnessCanStopTask(adapter.id), adapter.id).toBe(false);
+    }
+    expect(await stopHarnessTask("codex", "s1", "c1")).toMatchObject({ stopped: false });
+
+    const stopTask = vi.fn(async () => ({ stopped: true as const }));
+    registerHarness(stub("pi", { stopTask }));
+    expect(harnessCanStopTask("pi")).toBe(true);
+    expect(await stopHarnessTask("pi", "s1", "c1")).toEqual({ stopped: true });
+    expect(stopTask).toHaveBeenCalledWith("s1", "c1");
+    registerHarness(stub("pi"));
+    expect(harnessCanStopTask("pi")).toBe(false);
   });
 });

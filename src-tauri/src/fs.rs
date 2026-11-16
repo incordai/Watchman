@@ -5403,12 +5403,15 @@ pub(crate) fn attachment_staging_dir() -> PathBuf {
 /// Persist a pasted blob so non-image attachments have a real path.
 #[tauri::command]
 pub async fn write_attachment(name: String, data: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || write_attachment_sync(&name, &data))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        write_attachment_in(&attachment_staging_dir(), &name, &data)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
-fn write_attachment_sync(name: &str, data: &str) -> Result<String, String> {
+/// Writes a pasted blob into `dir`: the staging folder, or a test's own folder in a test.
+fn write_attachment_in(dir: &Path, name: &str, data: &str) -> Result<String, String> {
     let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, data)
         .map_err(|_| "Attachment data is not valid base64.".to_string())?;
     if bytes.len() as u64 > MAX_ATTACHMENT_EMBED_BYTES {
@@ -5417,8 +5420,7 @@ fn write_attachment_sync(name: &str, data: &str) -> Result<String, String> {
             MAX_ATTACHMENT_EMBED_BYTES / 1024 / 1024
         ));
     }
-    let dir = attachment_staging_dir();
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -5543,7 +5545,7 @@ fn is_png(bytes: &[u8]) -> bool {
 }
 
 /// A pasted file's name made safe to write: its last part only, plain
-/// characters, at most 80. Called by `write_attachment_sync`,
+/// characters, at most 80. Called by `write_attachment_in`,
 /// `save_generated_image_sync` and `session_files.rs` unique_name.
 pub(crate) fn safe_attachment_name(name: &str) -> String {
     let leaf = Path::new(name)
@@ -6341,8 +6343,12 @@ mod tests {
 
     #[test]
     fn attachment_bytes_round_trip_through_temp_dir() {
-        let encoded =
-            read_file_base64_sync(&write_attachment_sync("shot.png", "aGVsbG8=").unwrap()).unwrap();
+        // Its own folder, removed when the test ends: the real staging folder is the app's.
+        let staging = crate::test_dir::TestDir::new("attachments");
+        let encoded = read_file_base64_sync(
+            &write_attachment_in(staging.path(), "shot.png", "aGVsbG8=").unwrap(),
+        )
+        .unwrap();
         assert_eq!(encoded, "aGVsbG8=");
         assert_eq!(safe_attachment_name("../../secret.png"), "secret.png");
         assert_eq!(safe_attachment_name(""), "attachment");

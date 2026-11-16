@@ -12,7 +12,9 @@ import { readCardAloud, readNotificationAloud } from "../../voice/model/notifica
 import { allowsProjectNotification, type NotificationSubject } from "../model/notificationPreferences";
 import { knownNotificationProject } from "../model/notificationProjects";
 import { useProjectNotificationPreferences } from "../hooks/useProjectNotificationPreferences";
+import { cardOrigin } from "../model/cardSession";
 import { announceIncord } from "../model/notifications";
+import type { Session } from "../../sessions/model/session";
 import { useDecisionFooterSlot } from "../model/decisionFooterSlot";
 import { publishBarCards, setBarCardHandlers } from "../../minibar/model/barCards";
 import { DecisionCard, MinimizeButton, TimeoutBar } from "./DecisionCard";
@@ -56,7 +58,15 @@ interface ProxyReply {
  * or Auditor was ever set up on this machine, as the Incord desktop showed it.
  * Whose move a card is comes from the engine's proxy setup (`proxyWatches`).
  */
-export function IncordCardToasts() {
+export function IncordCardToasts({
+  sessions = [],
+  onOpenSession,
+}: {
+  /** The workspace's sessions, to tell which one a card is from (`model/cardSession.ts`). */
+  sessions?: readonly Session[];
+  /** Opens a session's chat: what clicking a card's title does. */
+  onOpenSession?: (sessionId: string) => void;
+}) {
   useProjectNotificationPreferences();
   const [cards, setCards] = useState<OwnerCard[]>([]);
   const [proxy, setProxy] = useState<Pick<ProxyConfig, "briefs">>({ briefs: [] });
@@ -89,6 +99,11 @@ export function IncordCardToasts() {
       .catch(() => undefined);
   }, []);
   const watching = (card: OwnerCard) => proxyWatches(proxy, card.project);
+  // Which Watchman session a card is from, when it is one: shown on it, and its title opens that chat.
+  const originOf = (card: OwnerCard) => {
+    const from = onOpenSession ? cardOrigin(card, sessions) : undefined;
+    return from && onOpenSession ? { title: from.title, onOpen: () => onOpenSession(from.sessionId) } : undefined;
+  };
 
   // Nobody sees a server's hidden window, and its engine may want a key the
   // window doesn't hold (`serving.ts`), so it watches nothing there.
@@ -293,6 +308,7 @@ export function IncordCardToasts() {
                   <DecisionCard
                     key={front.token}
                     card={front}
+                    origin={originOf(front)}
                     proxyWatching={watching(front)}
                     className="pointer-events-auto"
                     onDone={() => {

@@ -24,8 +24,13 @@ import { PromptOutline } from "./PromptOutline";
 import {
   canCompactHarnessContext,
   canSteerHarness,
+  harnessCanStopTask,
+  stopHarnessTask,
   type UserQuestionReply,
 } from "../../../integrations/harness";
+import { reportError } from "../../notifications/model/errorNotices";
+import { RoadmapProgress } from "../../projects/ui/RoadmapProgress";
+import { stopPicked, workingAgents } from "../model/workingAgents";
 import {
   looksLikeProject,
   type RecentProject,
@@ -537,6 +542,7 @@ export const SessionPane = memo(function SessionPane({
       }
     />
     <CacheNotice session={session} onCompact={() => onCompactContext(session.id)} />
+    {!session.inboxAsk && !session.orchestrationLeadId ? <RoadmapProgress cwd={workCwd} busy={session.busy === true} /> : null}
     <Composer
       key={session.id}
       disabled={workspaceSwitchingSessionId === session.id}
@@ -641,6 +647,28 @@ export const SessionPane = memo(function SessionPane({
       onBtwCommand={btw.openWith}
       onVoiceAside={btw.askAside}
       onStop={() => onStop(session.id)}
+      workingAgents={() =>
+        workingAgents(
+          session,
+          orchestrationRuns.find((run) => run.leadId === session.id),
+          harnessCanStopTask,
+        )
+      }
+      onStopAgents={(ids) => {
+        // Only the ticked agents; the rest keep running (`workingAgents.ts`).
+        const agents = workingAgents(
+          session,
+          orchestrationRuns.find((run) => run.leadId === session.id),
+          harnessCanStopTask,
+        );
+        void stopPicked(agents, ids, {
+          stopWorker: (workerId) => orchestrator.stopForSession(workerId),
+          stopSubagent: stopHarnessTask,
+        }).then(({ failed }) => {
+          for (const { id, name, reason } of failed)
+            reportError(`stop-agent:${session.id}:${id}`, `Couldn't stop ${name} on its own`, reason);
+        });
+      }}
       onCompactContext={() => onCompactContext(session.id)}
       onPlaceInFolder={(target) => onPlaceSessionInFolder(session.id, target)}
       queuedMessages={session.queuedMessages}

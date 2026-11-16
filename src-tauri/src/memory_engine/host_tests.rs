@@ -450,3 +450,52 @@ fn install_output_is_kept_to_the_newest_lines() {
     assert_eq!(status.output.len(), OUTPUT_LINES);
     assert_eq!(status.output.first().unwrap(), "line 5");
 }
+
+/// A log file of this test alone (the log writes there while the guard lives), and its lines.
+struct TestLog(std::path::PathBuf);
+impl TestLog {
+    fn new(name: &str) -> Self {
+        let path = std::env::temp_dir().join(format!("watchman-host-test-{}-{name}.log", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        crate::app_log::TEST_PATH.with(|p| *p.borrow_mut() = Some(path.clone()));
+        TestLog(path)
+    }
+    fn lines(&self) -> Vec<String> {
+        std::fs::read_to_string(&self.0).unwrap_or_default().lines().map(str::to_string).collect()
+    }
+}
+impl Drop for TestLog {
+    fn drop(&mut self) {
+        crate::app_log::TEST_PATH.with(|p| *p.borrow_mut() = None);
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Live 2026-11-12: 21 minutes of `install` left only `app.start` in watchman.log.
+/// FAILS if a line `install` printed is missing from the log.
+#[test]
+fn every_install_line_and_the_stages_are_in_watchman_log() {
+    let log = TestLog::new("install");
+    let fake = Fake { start_brings_up: true, ..Fake::default() };
+    run(&fake, Some(ours()));
+    let lines = log.lines();
+    assert!(
+        lines.iter().any(|l| l.contains(" engine.output model already present, skipping")),
+        "{lines:?}"
+    );
+    assert!(lines.iter().any(|l| l.contains(" engine.stage Preparing the memory engine")), "{lines:?}");
+    assert!(lines.iter().all(|l| !l.contains("engine.error")), "{lines:?}");
+}
+
+/// FAILS if a failed install is not in the log with its reason.
+#[test]
+fn a_failed_install_is_in_watchman_log_as_an_error() {
+    let log = TestLog::new("failed");
+    let fake = Fake { install_fails: true, ..Fake::default() };
+    run(&fake, Some(ours()));
+    let lines = log.lines();
+    assert!(
+        lines.iter().any(|l| l.contains(" engine.error ") && l.contains("checksum mismatch")),
+        "{lines:?}"
+    );
+}

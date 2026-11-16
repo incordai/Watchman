@@ -29,6 +29,7 @@ vi.mock("../../voice/model/notificationSpeech", () => ({
 import { engineJson } from "../../memory/model/memoryEngine";
 import { setDecisionFooterSlot } from "../model/decisionFooterSlot";
 import { NoticeStack } from "../../../app/shell/NoticeStack";
+import type { Session } from "../../sessions/model/session";
 import { IncordCardToasts } from "./IncordCardToasts";
 
 let container: HTMLDivElement;
@@ -128,6 +129,28 @@ describe("decision cards over the app", () => {
     expect(titles).toEqual(["Owner card"]);
     expect(document.body.textContent).toContain("1 more waiting");
     expect(announced).toEqual(["card:t-other"]);
+  });
+
+  it("says which Watchman session a card is from, and clicking its title opens that chat", async () => {
+    engine.pending = [
+      {
+        ...card("t-q", "D:/Projects/small-poll", "Which database should I use?"),
+        source: "continuation",
+        session_id: "cli-1",
+        questions: [{ question: "Which database should I use?", options: [{ label: "SQLite", description: "" }] }],
+      },
+    ];
+    const onOpenSession = vi.fn();
+    const sessions = [
+      { id: "s1", providerSessionId: "cli-1", title: "Poll chat", harness: "claude", cwd: "D:/Projects/small-poll", blocks: [] },
+    ] as unknown as Session[];
+    await act(async () =>
+      root.render(createElement(Fragment, null, createElement(NoticeStack), createElement(IncordCardToasts, { sessions, onOpenSession }))),
+    );
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(document.body.textContent).toContain("Poll chat · small-poll");
+    act(() => document.body.querySelector<HTMLButtonElement>("h3 button")!.click());
+    expect(onOpenSession).toHaveBeenCalledWith("s1");
   });
 
   it("never shows a card past its deadline, and brings the next one forward when the front one runs out", async () => {

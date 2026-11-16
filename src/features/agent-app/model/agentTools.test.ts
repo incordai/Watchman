@@ -16,7 +16,10 @@ import {
   type AdminRequest,
   type AgentTerminal,
   type AgentToolsHost,
+  type NewProjectChoice,
+  type NewProjectRequest,
 } from "./agentTools";
+import type { ResearchRequest } from "../../chat/model/research/agentResearch";
 
 /*
  * `agentTools.ts`: the guarded terminal and browser every Watchman agent gets
@@ -67,6 +70,16 @@ function fixture(terminals: AgentTerminal[] = []) {
     digest: vi.fn(async () => "d".repeat(64)),
     askOwner: vi.fn(async () => true),
     runAdmin: vi.fn(async () => ({ exitCode: 0, output: "ok", truncated: false })),
+    projectsPlace: vi.fn(async () => "/home/me/Projects"),
+    askNewProject: vi.fn(async (request: NewProjectRequest): Promise<NewProjectChoice | null> => ({
+      name: request.name,
+      place: request.place,
+    })),
+    createProject: vi.fn(async (place: string, name: string) => `${place}/${name}`),
+    resolveSubfolder: vi.fn(async (start: string, folder: string) => `${start}/${folder}`),
+    askOpenProject: vi.fn(async () => true),
+    joinProject: vi.fn(async () => ({ memory: "Added to memory as a new project." })),
+    research: vi.fn(async (request: ResearchRequest) => ({ ...request, rows: [], note: "data" })),
     // Typing pauses pass at once; the owner's 2-minute timeout never fires
     // unless a test says so.
     wait: vi.fn((ms: number) =>
@@ -90,15 +103,25 @@ const POSIX_PREFIX = "\x03";
 const POSIX_LINE = (line: string) => `\x05\x15${line}\r`;
 
 describe("agent tools", () => {
-  it("names the same eighteen actions as the CLI", () => {
+  // SPEC CHANGED 2026-11-12 (the owner's agent run on the Mac): browser.reload, browser.pointer and
+  // browser.watch are new, and project.create and project.open (a new project's start) too, so
+  // twenty-three actions, not eighteen.
+  // SPEC CHANGED 2026-11-15 (the owner's research action): research is new, so twenty-four.
+  it("names the same twenty-four actions as the CLI", () => {
     expect([...AGENT_TOOL_ACTIONS].sort()).toEqual(
       [
+        "research",
+        "project.create",
+        "project.open",
         "browser.snapshot",
         "browser.pick",
         "browser.open",
         "browser.read",
         "browser.click",
         "browser.type",
+        "browser.reload",
+        "browser.pointer",
+        "browser.watch",
         "browser.look",
         "browser.wait",
         "browser.tabs",
@@ -115,6 +138,24 @@ describe("agent tools", () => {
     );
     expect(isAgentToolAction("terminal.send")).toBe(true);
     expect(isAgentToolAction("sessions.start")).toBe(false);
+  });
+
+  // Fails if research reaches the host unchecked (an unknown source or field, a bad limit), or the
+  // checked request is not the one handed on.
+  it("checks research before the host runs it, then hands it on", async () => {
+    const { source, host } = fixture();
+    const answer = await handleAgentTool(source, "research", { source: "npm", query: "date picker" }, host);
+    expect(host.research).toHaveBeenCalledWith({ source: "npm", query: "date picker", limit: 10 });
+    expect(answer).toMatchObject({ source: "npm", rows: [] });
+    for (const input of [
+      { source: "paperswithcode", query: "x" },
+      { source: "npm", query: "" },
+      { source: "npm", query: "x", limit: 99 },
+      { source: "npm", query: "x", key: "planted" },
+    ]) {
+      await expect(handleAgentTool(source, "research", input, host), JSON.stringify(input)).rejects.toThrow();
+    }
+    expect(host.research).toHaveBeenCalledTimes(1);
   });
 
   // Fails if terminal.send writes before (or without) `host.guard`.

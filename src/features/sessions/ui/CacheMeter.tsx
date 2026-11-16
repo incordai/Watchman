@@ -10,7 +10,12 @@ import { Popover } from "../../../shared/ui/Popover";
  * never clears). The state comes from `model/cacheGuard.ts` cacheDot, via
  * `SessionPane.tsx` and `Composer.tsx`.
  */
-export function CacheMeter({ cache }: { cache: { warm: boolean; label: string; detail: string; plan?: string } }) {
+export function CacheMeter({
+  cache,
+}: {
+  /** `lifetime`: the provider's cache lifetime is not known, said so (`cacheGuard.ts` cacheDot). */
+  cache: { warm: boolean; label: string; detail: string; plan?: string; lifetime?: string };
+}) {
   const [hovered, setHovered] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   return (
@@ -21,7 +26,7 @@ export function CacheMeter({ cache }: { cache: { warm: boolean; label: string; d
     >
       <span
         role="img"
-        aria-label={[cache.label, cache.detail, cache.plan].filter(Boolean).join(", ")}
+        aria-label={[cache.label, cache.detail, cache.plan, cache.lifetime].filter(Boolean).join(", ")}
         data-cache={cache.warm ? "warm" : "cold"}
         className={`size-2.5 rounded-full ${cache.warm ? "bg-red-400" : "bg-sky-400"}`}
       />
@@ -30,6 +35,7 @@ export function CacheMeter({ cache }: { cache: { warm: boolean; label: string; d
           <div className="text-[12px] leading-4 text-content">{cache.label}</div>
           <div className="text-[11px] leading-4 text-content/50">{cache.detail}</div>
           {cache.plan ? <div className="text-[11px] leading-4 text-content/50">{cache.plan}</div> : null}
+          {cache.lifetime ? <div className="text-[11px] leading-4 text-amber-400/90">{cache.lifetime}</div> : null}
         </Popover>
       ) : null}
     </div>

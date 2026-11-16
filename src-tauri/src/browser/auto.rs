@@ -39,7 +39,7 @@ const PICTURE_BUDGET: Duration = Duration::from_secs(25);
 /// How many errors the note names, and how long each may be.
 const NOTE_ERRORS: usize = 3;
 const NOTE_ERROR_CHARS: usize = 160;
-const RELOAD_SCRIPT: &str =
+pub(crate) const RELOAD_SCRIPT: &str =
     "(function(){try{var d=window.__watchmanDesign;return d&&d.reload?d.reload():null}catch(e){return null}})()";
 
 /// The turn each session was last looked at for. A turn is looked at once, so a

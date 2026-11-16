@@ -198,4 +198,33 @@ describe("a decision card", () => {
     expect(container.textContent).toContain("Your call");
     expect(container.textContent).not.toContain("Proxy is on it");
   });
+
+  // The owner, 2026-11-14: a question's card says which session and project it is from, and its
+  // title opens the chat.
+  it("names the session it is from beside its project, and its title opens that chat", () => {
+    const onOpen = vi.fn();
+    act(() =>
+      root.render(
+        createElement(DecisionCard, {
+          card: card({ title: "Which database should I use?", source: "continuation", project: "D:/Projects/small-poll" }),
+          proxyWatching: false,
+          onDone: vi.fn(),
+          onExpired: vi.fn(),
+          origin: { title: "Poll chat", onOpen },
+        }),
+      ),
+    );
+    const top = container.querySelector("h3")!.parentElement!.firstElementChild!;
+    expect(top.textContent).toContain("Poll chat · small-poll");
+    const title = container.querySelector<HTMLButtonElement>("h3 button[data-open-chat]")!;
+    expect(title.textContent).toBe("Which database should I use?");
+    act(() => title.click());
+    expect(onOpen).toHaveBeenCalledOnce();
+  });
+
+  it("is plain text, with no chat to open, when no Watchman session is behind it", () => {
+    render({ title: "Guard blocked (Rule 1): rewrite" });
+    expect(container.querySelector("h3 button")).toBeNull();
+    expect(container.querySelector("h3")!.textContent).toBe("Guard blocked (Rule 1): rewrite");
+  });
 });

@@ -1,4 +1,5 @@
 import { pathKey, prettyCwd, slash } from "../../../shared/lib/paths";
+import { refusedPlace } from "./projectPlaces";
 
 const KEY = "watchman.recentProjects";
 const RAIL_ORDER_KEY = "watchman.projectRailOrder";
@@ -63,7 +64,8 @@ function save(next: RecentProject[]) {
 
 export function rememberProject(path: string): RecentProject[] {
   const normalized = normalize(path);
-  if (normalized === "~") return loadRecents();
+  // Never a project, so never on the rail (`projectPlaces.ts`).
+  if (normalized === "~" || refusedPlace(normalized)) return loadRecents();
   dropArchived(normalized);
   const prev = loadRecents().filter((p) => !sameProjectPath(p.path, normalized));
   const next = [{ path: normalized, openedAt: Date.now() }, ...prev].slice(
@@ -388,9 +390,14 @@ export function projectRailItems(
   return [...pinned, ...unpinned];
 }
 
-/** True if this looks like a user project, not an app bundle or system root. */
+/**
+ * True if this looks like a user project, not an app bundle, a system root, or
+ * one of the places that are never a project: a drive's top, the home folder,
+ * the Desktop, Downloads, Documents and the like (`projectPlaces.ts`).
+ */
 export function looksLikeProject(path: string): boolean {
   if (!path || path === "/" || path === "~") return false;
+  if (refusedPlace(path)) return false;
   const normalized = slash(path).replace(/\/+$/, "") || "/";
   if (/^[A-Za-z]:$/.test(normalized) || normalized === "/") return false;
   // Home itself arrives expanded (`/Users/me`), so the `~` check above misses

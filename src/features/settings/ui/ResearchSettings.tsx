@@ -14,6 +14,7 @@ import { researchDefaultLabel } from "../../chat/model/research";
 import { modelsFor } from "../../sessions/model/models";
 import type { HarnessId } from "../../sessions/model/session";
 import { ResearchConnectors } from "./ResearchConnectors";
+import { ResearchKeys } from "./ResearchKeys";
 import { ResearchWebSearch, webWindowNote } from "./ResearchWebSearch";
 import { Group, Row, Segmented, Select, Toggle } from "./settingsControls";
 
@@ -99,6 +100,7 @@ export function ResearchSettingsPage() {
       </Group>
       <ResearchConnectors settings={settings} save={save} />
       <ResearchWebSearch settings={settings} save={save} />
+      <ResearchKeys />
       <Group title="Reach" description="How far back evidence may be, and how much is searched for it.">
         <Row
           id="research-window"

@@ -1,0 +1,54 @@
+import { invoke } from "@tauri-apps/api/core";
+
+/*
+ * Keys Settings › Research saves for research: a paid web search's
+ * (webProviders.ts, under `search-<id>`) and a research source's
+ * (RESEARCH_KEY_SOURCES, under `research-<id>`). They go to the OS credential
+ * store through src-tauri/src/provider_keys.rs, which takes only the names
+ * each one reads, and are read back only by the Rust code that makes the
+ * request (web_search_api.rs, research_api.rs): this side learns whether a
+ * key is set, never the key.
+ */
+
+export type KeyField = { name: string; label: string };
+
+/** Which of `store`'s values are saved. Never the values. */
+export const savedKeysStatus = (store: string) =>
+  invoke<{ name: string; set: boolean }[]>("provider_keys_status", { provider: store });
+
+export const saveKey = (store: string, name: string, value: string) =>
+  invoke<void>("provider_key_set", { provider: store, name, value });
+
+export const removeKey = (store: string, name: string) => invoke<void>("provider_key_delete", { provider: store, name });
+
+/** A research source (`watchman app research`, research_api.rs) that reads a key of the owner's. */
+export type KeyedResearchSource = {
+  /** The source's id, as agentResearch.ts and research_api.rs name it. */
+  id: "semantic-scholar" | "openalex";
+  name: string;
+  fields: KeyField[];
+  /** Where the free key is made. */
+  keysAt: string;
+  /** Whether it is needed, in plain words. */
+  note: string;
+};
+
+export const RESEARCH_KEY_SOURCES: readonly KeyedResearchSource[] = [
+  {
+    id: "semantic-scholar",
+    name: "Semantic Scholar",
+    fields: [{ name: "SEMANTIC_SCHOLAR_API_KEY", label: "API key" }],
+    keysAt: "https://www.semanticscholar.org/product/api#api-key-form",
+    note: "Free, and needed: Semantic Scholar refuses requests without a key.",
+  },
+  {
+    id: "openalex",
+    name: "OpenAlex",
+    fields: [{ name: "OPENALEX_API_KEY", label: "API key" }],
+    keysAt: "https://openalex.org/settings/api",
+    note: "Free and optional: without one, OpenAlex shares a small daily budget with everyone on your network.",
+  },
+];
+
+/** The `provider_keys.rs` provider a research source's key is saved under (research_api.rs `store_id`). */
+export const researchKeyStore = (id: KeyedResearchSource["id"]) => `research-${id}`;

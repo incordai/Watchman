@@ -87,6 +87,8 @@ export type AutomationRun = {
   eventKind?: AutomationTriggerKind;
   event?: string;
   prompt?: string;
+  /** A manual run a phone or script recorded (`automations.runNow`): the desktop window launches it. */
+  requestedBy?: "device";
 };
 
 export type DueAutomationRun = {
@@ -501,6 +503,15 @@ export async function createManualAutomationRun(
   });
   emitLocalChange();
   return run;
+}
+
+/**
+ * The manual runs a device recorded (the phone's Run now, `automations.runNow`) that nothing
+ * has launched. The backend marks each one running as it hands it over, so each comes back
+ * once; the caller launches them (`app/hooks/useAutomationRuns.ts`).
+ */
+export function claimDeviceAutomationRuns(now = Date.now()): Promise<DueAutomationRun[]> {
+  return invoke<DueAutomationRun[]>("automation_runs_claim_device", { now });
 }
 
 export async function claimDueAutomations(

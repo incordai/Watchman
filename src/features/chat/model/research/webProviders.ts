@@ -1,5 +1,3 @@
-import { invoke } from "@tauri-apps/api/core";
-
 /*
  * The web search providers Settings › Research › Web search offers beside
  * the built-in one (this machine's web reader): each a paid API used with the
@@ -79,14 +77,5 @@ export function isWebSearchChoice(value: unknown): value is WebSearchChoice {
   return value === "builtin" || WEB_PROVIDER_IDS.includes(value as WebProviderId);
 }
 
-const storeId = (id: WebProviderId) => `search-${id}`;
-
-/** Which of the provider's values are saved. Never the values. */
-export const webProviderKeysStatus = (id: WebProviderId) =>
-  invoke<{ name: string; set: boolean }[]>("provider_keys_status", { provider: storeId(id) });
-
-export const saveWebProviderKey = (id: WebProviderId, name: string, value: string) =>
-  invoke<void>("provider_key_set", { provider: storeId(id), name, value });
-
-export const removeWebProviderKey = (id: WebProviderId, name: string) =>
-  invoke<void>("provider_key_delete", { provider: storeId(id), name });
+/** The `provider_keys.rs` provider a web search's key is saved under (savedKeys.ts reads and writes it). */
+export const webProviderStore = (id: WebProviderId) => `search-${id}`;

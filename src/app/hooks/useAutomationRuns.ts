@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef } from "react";
 import {
+  claimDeviceAutomationRuns,
   claimDueAutomations,
   recoverAutomationRuns,
+  subscribeAutomations,
+  type DueAutomationRun,
 } from "../../features/automations/model/automations";
 import { claimInboxAutomationRuns } from "../../features/automations/model/automationEvents";
 import { maintainPluginsWhenDue } from "../../features/plugins/model/pluginLibrary";
@@ -28,6 +31,21 @@ import type { useSessionLaunch } from "./useSessionLaunch";
 export type AutomationRunsInput = {
   launchAutomation: ReturnType<typeof useSessionLaunch>["launchAutomation"];
 };
+
+/**
+ * A device's Run now (the phone, `automations.runNow`) only records a pending manual run; a
+ * phone cannot launch one. The window takes those runs (`claimDeviceAutomationRuns` hands each
+ * over once) and launches them: at the next tick, and at once when the automations change
+ * (the device's call raises that event). Live 2026-11-12: such a run stayed pending 180 s.
+ */
+export async function launchDeviceRuns(
+  claim: () => Promise<DueAutomationRun[]>,
+  launch: (item: DueAutomationRun) => Promise<unknown>,
+): Promise<number> {
+  const runs = await claim();
+  for (const item of runs) void launch(item).catch(() => undefined);
+  return runs.length;
+}
 
 export function useAutomationRuns(input: AutomationRunsInput) {
   const { launchAutomation } = input;
@@ -64,6 +82,10 @@ export function useAutomationRuns(input: AutomationRunsInput) {
     if (isWebClient()) return;
     let disposed = false;
     let evaluating = false;
+    const launchDevice = () =>
+      launchDeviceRuns(claimDeviceAutomationRuns, (item) =>
+        launchAutomation(item.automation, item.run, false, item.run.prompt ?? item.automation.prompt),
+      );
     const evaluate = async () => {
       if (disposed) return;
       // Not held up by a slow automation launch; neither ever throws.
@@ -80,6 +102,7 @@ export function useAutomationRuns(input: AutomationRunsInput) {
             () => undefined,
           );
         }
+        if (!disposed) await launchDevice();
       } catch {
         // Scheduling retries on the next tick; individual claimed runs record
         // launch failures in launchAutomation.
@@ -93,8 +116,13 @@ export function useAutomationRuns(input: AutomationRunsInput) {
       if (document.visibilityState === "visible") void evaluate();
     };
     document.addEventListener("visibilitychange", onVisible);
+    // A device's Run now raises the automations event: launch its run now, not at the next tick.
+    const stopWatching = subscribeAutomations(() => {
+      if (!disposed) void launchDevice().catch(() => undefined);
+    });
     return () => {
       disposed = true;
+      stopWatching();
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisible);
     };

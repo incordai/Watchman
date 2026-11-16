@@ -176,6 +176,16 @@ impl HarnessHost {
         self.get(session_id).is_some()
     }
 
+    /// Each running agent's session and pid, its process group's leader
+    /// (`isolate_child`): whose memory `agent_memory.rs` reads.
+    pub(crate) fn running_pids(&self) -> Vec<(String, u32)> {
+        self.lock_inner()
+            .children
+            .iter()
+            .map(|(session_id, child)| (session_id.clone(), child.pid))
+            .collect()
+    }
+
     /// Agents running now: what a shutdown would stop (`shutdown_guard`).
     #[cfg_attr(not(windows), allow(dead_code))]
     pub(crate) fn running_count(&self) -> usize {

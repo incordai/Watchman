@@ -58,6 +58,7 @@ mod pasteboard;
 mod permissions;
 mod pi_usage;
 mod project_logo;
+mod project_places;
 mod provider_keys;
 mod provider_session_transfer;
 mod pty;
@@ -82,6 +83,7 @@ mod session_files;
 mod session_store;
 mod sessions_live;
 mod shutdown_guard;
+pub mod single_app;
 mod chats_live;
 mod social_login;
 mod terminal_agents;
@@ -92,6 +94,8 @@ mod test_dir;
 mod tray;
 mod web_reader;
 mod web_search_api;
+mod agent_memory;
+mod research_api;
 mod social_calls;
 mod window;
 mod window_transfer;
@@ -395,6 +399,9 @@ pub fn run() {
                 "app.start",
                 &format!("version={} os={}", app.package_info().version, std::env::consts::OS),
             );
+            // Only one Watchman per machine: the installed app takes the other
+            // copies out of the OS's list of apps (a copy already handed off, main.rs).
+            single_app::clean_up_registrations();
             // A second Watchman on the same app data would share its database
             // and its runtime.json; a server refuses before touching either.
             if runtime::serve::options().is_some() {
@@ -502,6 +509,11 @@ pub fn run() {
             agent_tools::agent_command_digest,
             agent_tools::agent_resolve_cwd,
             default_cwd,
+            project_places::refused_project_place,
+            project_places::project_folder_kind,
+            project_places::resolve_project_subfolder,
+            project_places::default_projects_place,
+            project_places::create_project_folder,
             home_dir,
             notifications::notification_permission,
             notifications::request_notification_permission,
@@ -537,6 +549,7 @@ pub fn run() {
             automations::automation_runs_list,
             automations::automation_runs_recover,
             automations::automation_run_now,
+            automations::automation_runs_claim_device,
             automations::automations_claim_due,
             automations::automations_claim_event,
             automations::automation_run_update,
@@ -627,8 +640,12 @@ pub fn run() {
             browser::tabs::browser_tab_close,
             browser::agent::browser_agent_read,
             browser::agent::browser_agent_act,
+            browser::agent::browser_agent_pointer,
+            browser::agent::browser_agent_reload,
+            browser::agent::browser_agent_navigate,
             browser::agent::browser_agent_pick,
             browser::snapshot::browser_agent_snapshot,
+            browser::snapshot::browser_agent_watch,
             browser::look::browser_agent_look,
             browser::page_tools::browser_agent_wait,
             browser::page_tools::browser_agent_console,
@@ -650,6 +667,8 @@ pub fn run() {
             web_reader::web_fetch_raw,
             attachment_read::attachment_read,
             web_search_api::web_search_api,
+            research_api::research_api_get,
+            agent_memory::agent_memory,
             connectors::connectors_list,
             connectors::connector_create,
             connectors::connector_remove,

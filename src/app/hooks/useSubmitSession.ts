@@ -1,4 +1,4 @@
-import { useCallback, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
+import { useCallback, useEffect, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import { flushSync } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -135,6 +135,7 @@ import {
 } from "../../features/source-control/model/worktrees";
 import { synchronizeProjectLocation } from "../../features/projects/model/projectLocation";
 import { looksLikeProject } from "../../features/projects/model/recents";
+import { announceStart, folderKind } from "../../features/projects/model/startNotice";
 import {
   providerAccountExists,
   selectedProviderAccountId,
@@ -146,6 +147,14 @@ import {
 } from "../../features/sessions/model/followUpSend";
 import { syncDockBadge } from "../../features/notifications/model/dockBadge";
 import { announceSessionFinished } from "../../features/notifications/model/notifications";
+import {
+  ROADMAP_CONTINUE_EVENT,
+  ROADMAP_ORIGIN,
+  continueRoadmap,
+  isStopMessage,
+  roadmapOwnerMessage,
+} from "../../features/projects/model/roadmapFlow";
+import { noteOwnerSpoke, noteOwnerStop } from "../../features/sessions/model/heartbeat";
 import { readReplyAloud, speaksSessionReply } from "../../features/voice/model/readAloud";
 import { beginTurnSpeech, finishTurnSpeech, sayWorkDone } from "../../features/voice/model/turnSpeech";
 import { nudgeWatchedFiles } from "../../features/files/model/fileWatch";
@@ -220,7 +229,7 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
     dismissNoticesForContinuedSession,
     applyProjectLocationChange,
   } = input;
-  return useCallback(
+  const submit = useCallback(
     (
       sessionId: string,
       text: string,
@@ -228,6 +237,15 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
       options?: SubmitOptions,
     ): SubmissionAcceptance => {
       if (editedResends.isActive(sessionId)) return false;
+      // The owner's own message tells the project's roadmap to hold (a message that says stop) or to go on
+      // (`roadmapFlow.ts`); what Watchman sends on its own never does. The heartbeat leaves a chat the owner
+      // told to stop alone, and looks at it again once they write anything else (`heartbeat.ts`).
+      if (options?.origin === "owner") {
+        const owned = sessionsRef.current.find((entry) => entry.id === sessionId);
+        if (owned && !owned.inboxAsk && !owned.orchestrationLeadId) void roadmapOwnerMessage(sessionWorkCwd(owned), text);
+        if (isStopMessage(text)) noteOwnerStop(sessionId);
+        else noteOwnerSpoke(sessionId);
+      }
       const controlError = orchestrator.submissionError(
         sessionId,
         options?.managed,
@@ -1274,6 +1292,22 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
           // that memory; a native command, an Inbox question, an /operator
           // turn and an orchestration's lead get none; an orchestration's
           // worker gets the topics its lead's session is linked to.
+          // ONE NOTICE when a session starts, in the bottom-right notice stack
+          // and never in the chat (the owner, 2026-11-12): whether this is a
+          // new project, an existing one, or a start in a place the agent will
+          // confirm the work folder from (`startNotice.ts`). Once, before the
+          // agent has answered. The agent is told nothing here: the engine's
+          // guard tells it.
+          if (!rawCommand && !current.inboxAsk && !current.orchestrationLeadId && !orchestrator.run(sessionId)) {
+            await announceStart(
+              sessionId,
+              current.cwd,
+              current.blocks.some((block) => block.role === "assistant"),
+              folderKind,
+              () => turnGen.current.get(sessionId) === gen,
+            );
+            if (turnGen.current.get(sessionId) !== gen) return;
+          }
           let agentMemory = "";
           if (proposalDraft || planTurn) {
             memoryPrimed.current.mark(sessionId, current.harness);
@@ -1485,7 +1519,8 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
             if (turnGen.current.get(sessionId) !== gen) return;
             if (exe) {
               tails.push({ start: sendText.length, origin: "automated:watchman_instructions" });
-              sendText += `\n\n${watchmanToolsInstructions(`${shellPath(exe)} app`)}`;
+              const cli = `${shellPath(exe)} app`;
+              sendText += `\n\n${watchmanToolsInstructions(cli)}`;
               toolsPrimed.current.mark(sessionId, current.harness);
             }
           }
@@ -1674,6 +1709,21 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
             );
             const visible = sessionId === activeSessionIdRef.current;
             if (finished) void announceSessionFinished(finished, visible);
+            // The roadmap goes on (`roadmapFlow.ts`): an agent the engine's Stop hook does not continue is
+            // asked about at every turn end of a project, and sent on when the engine says so. Not a plan,
+            // a native command, an Inbox question or an orchestration's turn.
+            if (
+              finished &&
+              buildSucceeded &&
+              !providerFailureSeen &&
+              !rawCommand &&
+              !proposalDraft &&
+              intent !== "plan" &&
+              !finished.inboxAsk &&
+              !finished.orchestrationLeadId &&
+              !orchestrator.run(sessionId)
+            )
+              void continueRoadmap(finished, sessionWorkCwd(finished), lastAssistantTextInTurn(finished));
             // The finished turn joins the session's project memory, for the
             // next session on its topics (sessionMemory.ts saveSessionTurn).
             if (finished && buildSucceeded && !providerFailureSeen && !orchestrator.run(sessionId))
@@ -1771,4 +1821,19 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
       flushHarnessEvents,
     ],
   );
+  // The engine's reason to go on, sent into the same session as Watchman's own words (`roadmapFlow.ts`).
+  const submitRef = useRef(submit);
+  submitRef.current = submit;
+  useEffect(() => {
+    const onContinue = (event: Event) => {
+      const { sessionId, prompt } = (event as CustomEvent<{ sessionId: string; prompt: string }>).detail;
+      const session = sessionsRef.current.find((entry) => entry.id === sessionId);
+      // The owner may have typed meanwhile: their turn wins.
+      if (!session || session.busy) return;
+      submitRef.current(sessionId, prompt, [], { origin: ROADMAP_ORIGIN });
+    };
+    window.addEventListener(ROADMAP_CONTINUE_EVENT, onContinue);
+    return () => window.removeEventListener(ROADMAP_CONTINUE_EVENT, onContinue);
+  }, [sessionsRef]);
+  return submit;
 }

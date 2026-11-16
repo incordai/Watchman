@@ -676,6 +676,10 @@ describe("settings navigation", () => {
       "keybindings",
       "phones",
       "permissions",
+      // SPEC CHANGED, 2026-11-15 (the owner): every agent setting on a page of its own, "Agents",
+      // first under the Agents group (the heartbeat, the sub-agent limit, roadmap continuation,
+      // question popups, and the Orchestrator and new-agent worktree settings moved there).
+      "agents",
       "chat",
       "research",
       "voice",
@@ -688,6 +692,9 @@ describe("settings navigation", () => {
       "guards",
       "rules",
       "account",
+      // SPEC CHANGED, 2026-11-15 (the owner): a Services page, every Incord service linked to
+      // Watchman with only the connected ones live, listed before Connectors.
+      "services",
       "connectors",
       "companies",
       "team",

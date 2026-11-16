@@ -26,6 +26,8 @@ import {
   type ProjectOpenStep,
 } from "../../features/projects/model/projectOpenRun";
 import type { ProjectReturnMemory } from "../../features/projects/model/projectReturn";
+import { addNotice, sortPicked } from "../../features/projects/model/startNotice";
+import { reportInfo } from "../../features/notifications/model/errorNotices";
 import {
   archiveProject,
   forgetProject,
@@ -111,6 +113,8 @@ export type ProjectActionsInput = {
   desktopFolders: string[];
   workspaceNavigation: ReturnType<typeof useWorkspaceNavigation>;
   onCwdChange: (sessionId: string, cwd: string) => void;
+  /** A folder the owner picked that can never be a project, and why (`NewProjectDialog.tsx`). */
+  onRefusedFolder: (folder: string, place: string) => void;
   views: {
     setSearchViewOpen: SetFlag;
     setInboxViewOpen: SetFlag;
@@ -158,6 +162,7 @@ export function useProjectActions(input: ProjectActionsInput) {
     desktopFolders,
     workspaceNavigation,
     onCwdChange,
+    onRefusedFolder,
     views: {
       setSearchViewOpen,
       setInboxViewOpen,
@@ -275,11 +280,27 @@ export function useProjectActions(input: ProjectActionsInput) {
     if (first) onSelectProject(first);
   }, [desktopFolders, onSelectProject, projectCwd]);
 
-  const pickProject = useCallback(async () => {
-    // Several folders can be taken at once; each opens as its own project, and
-    // the last one selected ends up focused.
-    openProjects(await pickFolders());
-  }, [openProjects]);
+  const pickInto = useCallback(
+    async (startAt?: string) => {
+      // Several folders can be taken at once; each opens as its own project, and
+      // the last one selected ends up focused. A folder that can never be added
+      // as a project (the Desktop, the home folder, a drive's top:
+      // `projectPlaces.ts`) is not opened; the owner is told why, and offered a
+      // session there or a folder inside it. The others say what they are: a new
+      // project (no code yet) or an existing one (`startNotice.ts`).
+      const { accepted, refused } = await sortPicked(await pickFolders(undefined, startAt));
+      if (accepted.length > 0) openProjects(accepted.map((item) => item.folder));
+      for (const { folder, kind } of accepted) {
+        const notice = kind ? addNotice(kind, folder) : null;
+        if (notice) reportInfo(`project-add:${pathKey(folder)}`, notice.title, notice.detail);
+      }
+      if (refused[0]) onRefusedFolder(refused[0].folder, refused[0].why);
+    },
+    [openProjects, onRefusedFolder],
+  );
+  const pickProject = useCallback(() => pickInto(), [pickInto]);
+  /** The picker opened inside `folder`: the way on from a folder that can't be a project. */
+  const pickSubfolder = useCallback((folder: string) => pickInto(folder), [pickInto]);
 
   const onPlaceSessionInFolder = useCallback(
     (sessionId: string, target: SessionFolderTarget) => {
@@ -545,6 +566,7 @@ export function useProjectActions(input: ProjectActionsInput) {
   return {
     onSelectProject,
     pickProject,
+    pickSubfolder,
     onPlaceSessionInFolder,
     onRemoveProject,
     onRestoreProject,

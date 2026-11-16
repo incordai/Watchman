@@ -1,4 +1,3 @@
-import { leafIds, type WorkspaceTab } from "../../workspace/model/layout";
 import type { Block, Session } from "../../sessions/model/session";
 import { toolCallLabel } from "../../sessions/model/transcriptActivity";
 import { displayPath } from "../../../shared/lib/paths";
@@ -77,20 +76,6 @@ export function pendingApprovalForSession(
   return pendingQuestionNotice(session) ?? pendingToolApproval(session);
 }
 
-/** True when the conversation pane for this session is focused and active. */
-export function isSessionConversationFocused(
-  sessionId: string,
-  activeTabId: string,
-  tabs: WorkspaceTab[],
-  composerFocused: boolean,
-): boolean {
-  const tab = tabs.find((entry) => entry.id === activeTabId);
-  if (!tab) return false;
-  if (!leafIds(tab.layout).includes(sessionId)) return false;
-  if (tab.focusedId !== sessionId) return false;
-  return composerFocused;
-}
-
 /**
  * The cards `sessions/ui/ApprovalToasts.tsx` shows, computed in `App.tsx`.
  *
@@ -103,34 +88,29 @@ export function isSessionConversationFocused(
  * (`integrations/harness/core/apply.ts`). A session whose worktree was
  * removed can no longer act on an answer, so it gets none.
  *
- * A clarifying question keeps its form in the transcript (`QuestionForm.tsx`),
- * so its card is only a pointer, shown while that conversation is not the
- * one being typed in.
+ * A clarifying question, from any agent's question tool, is a card too, with
+ * its options and a way to type an answer (`ApprovalToasts.tsx` holds the same
+ * form as the transcript's `QuestionForm.tsx`), wherever the owner is: the
+ * owner, 2026-11-14, "every question the agent asks should be in a popup
+ * notification with multiple choice". Both read the session's one parked
+ * question, so answering either closes the other. (It was a pointer only, and
+ * only while that conversation was not the one being typed in.)
  *
  * An orchestrated worker answers to its lead, never to the user directly.
+ *
+ * With `questionPopups` off (Settings › Agents, "Agent questions as popup
+ * cards") a question is answered in its transcript only; approvals stay cards.
  */
 export function approvalNotices(
   sessions: Session[],
-  activeTabId: string,
-  tabs: WorkspaceTab[],
-  composerFocused: boolean,
+  options: { questionPopups?: boolean } = {},
 ): Array<PendingApprovalNotice & { session: Session }> {
+  const questionPopups = options.questionPopups ?? true;
   const notices: Array<PendingApprovalNotice & { session: Session }> = [];
   for (const session of sessions) {
     if (session.orchestrationLeadId) continue;
-    const question = pendingQuestionNotice(session);
-    if (
-      question &&
-      !session.inboxAsk &&
-      !isSessionConversationFocused(
-        session.id,
-        activeTabId,
-        tabs,
-        composerFocused,
-      )
-    ) {
-      notices.push({ ...question, session });
-    }
+    const question = questionPopups ? pendingQuestionNotice(session) : null;
+    if (question && !session.inboxAsk) notices.push({ ...question, session });
     const approval = session.worktreeRemoved
       ? null
       : pendingToolApproval(session);

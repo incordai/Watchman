@@ -3,7 +3,7 @@ import * as THREE from "three";
 import { VRMUtils, type VRM } from "@pixiv/three-vrm";
 import { clipRole, clipRotation, keepsPlaying, type Bounds, type ClipRole } from "../../model/avatar";
 import type { WorkState } from "../blob/WorkBlob";
-import { agentPhase } from "../../model/agentActivity";
+import { agentPhaseHeld, subscribeAgentPhase } from "../../model/agentActivity";
 import { MOMENT_CLIPS, WALK_BACK_CLIP, WALK_OFF_CLIP, type Said, type Side } from "../../model/gestures";
 import { createClipCache, findClips, loadCharacter, type ClipCache } from "./vrmLoad";
 import { createStageView, frame, PLACEHOLDER, restBounds, restPose, reveal, type StageView } from "./vrmView";
@@ -21,7 +21,8 @@ import {
   type ClipTravel,
 } from "./vrmClips";
 import { createGestureQueue, startIdleWatch, type GestureQueue } from "./vrmGestures";
-import { createPropStage, type PropStage } from "./vrmProps";
+import { createPropStage, measureCharacter, propsForClip, type CharacterSize, type PropStage } from "./vrmProps";
+import { logClipStart, logLoadFailed } from "./clipLog";
 import { characterPresent, markCharacterArrived, markCharacterLeft } from "../../model/characterPresence";
 import { bundledVoice } from "../../model/bundledVoice";
 
@@ -97,6 +98,8 @@ type StageState = {
   mixer: THREE.AnimationMixer | null;
   pose: { role: ClipRole };
   bounds: Bounds;
+  /** What she measures standing at rest, read once when she is placed: the props are sized to it (vrmProps.ts). */
+  size: CharacterSize | null;
   /** It is walking off: the frame loop moves its root with the clip's weight. */
   walk: { action: THREE.AnimationAction; travel: ClipTravel } | null;
   /** The pack's props (vrmProps.ts), once loaded, and the clip on screen whose props show. */
@@ -294,6 +297,8 @@ function placeModel({ state, view, gestures }: StageParts, model: VRM) {
   // A gesture ran to its end: the next one, or back to the automatic animations.
   mixer.addEventListener("finished", (event) => gestures.finished(event.action));
   state.bounds = restBounds(model);
+  // Measured now, still in the rest pose, before any clip moves her.
+  state.size = measureCharacter(model, state.bounds);
   frame(view.camera, state.bounds);
 }
 
@@ -365,8 +370,8 @@ async function loadStage(parts: StageParts, character: string) {
 async function loadProps({ state, view }: StageParts, model: VRM) {
   try {
     const voice = await bundledVoice();
-    if (!voice?.props.length || state.disposed) return;
-    const props = await createPropStage(view.scene, model, voice.props);
+    if (!voice?.props.length || state.disposed || !state.size) return;
+    const props = await createPropStage(view.scene, model, voice.props, state.size);
     if (state.disposed || state.vrm !== model) {
       props.dispose();
       return;
@@ -375,6 +380,7 @@ async function loadProps({ state, view }: StageParts, model: VRM) {
     props.show(state.shown);
   } catch (error) {
     console.warn("[voice] the props did not load", error);
+    logLoadFailed("props", "", error);
   }
 }
 
@@ -431,6 +437,7 @@ function mountStage(
     mixer: null,
     pose: initial,
     bounds: PLACEHOLDER,
+    size: null,
     walk: null,
     props: null,
     shown: null,
@@ -445,10 +452,20 @@ function mountStage(
     (path) => {
       state.shown = path;
       state.props?.show(path);
+      logClipStart({
+        path,
+        role: state.pose.role,
+        phase: agentPhaseHeld(),
+        needs: propsForClip(path).map((use) => use.prop),
+        available: state.props?.available ?? null,
+      });
     },
   );
   const rotation = clipRotation({
-    clips: () => rotationPool(state.pose.role, pools, agentPhase()),
+    // The phase the agent worked in last, kept between two tools (agentActivity.ts `agentPhaseHeld`).
+    clips: () => rotationPool(state.pose.role, pools, agentPhaseHeld()),
+    // The pool depends on the phase only while it thinks.
+    key: (role) => (role === "thinking" ? (agentPhaseHeld() ?? "") : ""),
     play: (path) => void player.play(path),
   });
   const gestures = createGestureQueue({
@@ -468,6 +485,10 @@ function mountStage(
   };
   const stopFrames = startFrameLoop(view, state, live);
   const parts: StageParts = { state, view, live, clips, pools, player, rotation, gestures, idle, applyPose, stopFrames };
+  // A new work phase picks a new clip now, not at the next rotation (a gesture playing keeps the stage).
+  const stopWatchingPhase = subscribeAgentPhase(() => {
+    if (state.vrm && !gestures.busy()) rotation.recheck();
+  });
   void loadStage(parts, character);
 
   return {
@@ -495,7 +516,10 @@ function mountStage(
       }
       gestures.say(text, clip);
     },
-    dispose: () => disposeStage(parts),
+    dispose: () => {
+      stopWatchingPhase();
+      disposeStage(parts);
+    },
   };
 }
 

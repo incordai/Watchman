@@ -276,7 +276,7 @@ pub async fn browser_agent_eval(
             .enter(&id, super::agent::ACT_TURN_WAIT)
             .ok_or("A picture of this page is being taken; try again shortly.")?;
         let page = tabs::page(&app, &id).ok_or_else(|| tabs::missing_tab(&id))?;
-        let url = page.url().map_err(|e| e.to_string())?;
+        let url = super::address::address_of(&page)?;
         if !local_page(&url, dev.as_ref()) {
             return Err(NEEDS_APPROVAL.to_string());
         }

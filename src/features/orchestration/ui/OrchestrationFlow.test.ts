@@ -226,8 +226,11 @@ describe("orchestration composer and card", () => {
         new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
       ),
     );
+    // SPEC CHANGED 2026-11-13: the composer marks the owner's own words with
+    // origin "owner" (593d8825, session log), so the submit options carry it.
     expect(submit).toHaveBeenCalledWith("Build settings", [], {
       intent: "orchestrate",
+      origin: "owner",
     });
     expect(
       document.querySelector('[aria-label="Turn off Orchestrator mode"]'),
@@ -688,11 +691,13 @@ describe("orchestration composer and card", () => {
         new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
       );
     });
+    // SPEC CHANGED 2026-11-13: the composer marks the owner's own words with
+    // origin "owner" (593d8825, session log), so the submit options carry it.
     expect(submit).toHaveBeenCalledWith(
       "lead",
       "Ask the UI worker to check keyboard navigation.",
       [],
-      { intent: "default" },
+      { intent: "default", origin: "owner" },
     );
     for (const status of ["active", "paused", "finished", "stopped"] as const) {
       emptyRuns[0] = { ...emptyRuns[0], status };

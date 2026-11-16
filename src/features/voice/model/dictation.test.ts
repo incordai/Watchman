@@ -175,6 +175,22 @@ describe("dictation", () => {
     expect(events.onText).toHaveBeenCalledWith("hello there");
   });
 
+  // The owner, 2026-11-15 ("pool" written "poll"). Fails if the open project's folder does not reach
+  // the engine with the phrase, or the send words are lost beside it.
+  it("names the open project's folder with each phrase", async () => {
+    const transcribe = vi.fn((_pcm: Uint8Array, _lang: string, _prompt?: string, _cwd?: string) => Promise.resolve("rack the pool balls"));
+    const events = { onText: vi.fn(), onState: vi.fn(), onError: vi.fn() };
+    const open: OpenCapture = () => Promise.resolve({ stop: vi.fn() });
+    const dictation = new Dictation(events, () => "en", open, transcribe, () => "/w/pool-hall");
+    dictation.start();
+    await flush();
+    dictation.samples(quiet(500));
+    dictation.samples(voice(1000));
+    dictation.samples(quiet(900));
+    await flush();
+    expect(transcribe.mock.calls[0].slice(1)).toEqual(["en", "Send. Go. Submit.", "/w/pool-hall"]);
+  });
+
   it("sends the phrase still going when stopped, then closes the microphone", async () => {
     const { dictation, events, stopMic } = setup();
     dictation.start();

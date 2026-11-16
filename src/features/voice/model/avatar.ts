@@ -217,22 +217,30 @@ export function rotationDelay(role: ClipRole, random: () => number = Math.random
  * then another after `rotationDelay`, until `stop`. One clip loops; none
  * plays "" (the character stands). `clips` is read at each change, so clips
  * still loading join as they arrive.
+ *
+ * `key` names what the pool depends on besides the pose (the agent's work phase, while it
+ * thinks); `recheck` picks again at once when it changed since the last pick. A pool of one clip
+ * has no timer, and a timer is 12 to 20 s while thinking, so without this a change of phase never
+ * moved the character off the clip it was on (the owner watched, 2026-11-12).
  */
 export function clipRotation(options: {
   clips: () => readonly ScoredClip[];
   play: (path: string) => void;
   random?: () => number;
+  key?: (role: ClipRole) => string;
 }) {
   const random = options.random ?? Math.random;
   let role: ClipRole = "idle";
   let current = "";
   let running = false;
+  let pickedFor = "";
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const next = () => {
     clearTimeout(timer);
     timer = undefined;
     running = true;
+    pickedFor = options.key?.(role) ?? "";
     const clips = options.clips();
     const chosen = pickClip(role, clips, current, random);
     // The same clip again (one clip): it is looping already.
@@ -250,6 +258,11 @@ export function clipRotation(options: {
     },
     /** Picks again now, as when the clips first arrive. */
     refresh: () => next(),
+    /** Picks again when what the pool depends on (`key`) changed since the last pick; a stopped rotation stays stopped. */
+    recheck() {
+      if (!running || (options.key?.(role) ?? "") === pickedFor) return;
+      next();
+    },
     stop() {
       clearTimeout(timer);
       timer = undefined;

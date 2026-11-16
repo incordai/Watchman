@@ -155,6 +155,10 @@ pub fn ensure(
                report: &mut dyn FnMut(&EngineStatus),
                stage: Stage,
                message: String| {
+        // The first install runs for minutes: every step it takes and every failure is in
+        // `watchman.log`, not only in the window (live 2026-11-12: 21 min of install left
+        // only `app.start`).
+        crate::app_log::line(if stage == Stage::Error { "engine.error" } else { "engine.stage" }, &message);
         status.stage = stage;
         status.message = message;
         report(status);
@@ -370,6 +374,8 @@ fn register_service(ops: &dyn Ops, status: &mut EngineStatus) {
 
 /// Keep `line`, and only the newest [`OUTPUT_LINES`].
 fn push_output(status: &mut EngineStatus, line: String) {
+    // Every line of `install` and `setup` goes to `watchman.log` as it comes; the window keeps only the newest.
+    crate::app_log::line("engine.output", &line);
     status.output.push(line);
     let extra = status.output.len().saturating_sub(OUTPUT_LINES);
     status.output.drain(..extra);
