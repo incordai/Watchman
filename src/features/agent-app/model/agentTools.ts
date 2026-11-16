@@ -62,6 +62,15 @@ export function isAgentToolAction(action: string): boolean {
   return (AGENT_TOOL_ACTIONS as readonly string[]).includes(action);
 }
 
+/**
+ * Who cannot use these tools, named (the owner, 2026-11-15: every item works for every agent, and what
+ * cannot is said). The instructions go to every provider's session (`useSubmitSession.ts`) and the
+ * credential to every agent `harness.rs` starts for a session (`control.rs` configure_child), so every
+ * provider is covered, except where no session's child runs the agent's tools.
+ */
+export const TOOLS_NOT_REACHED =
+  "OpenCode 2 runs its tools in one background service shared by every session, which carries no session's Watchman credential, so `watchman app` (terminal, browser, research) answers there that there is no Watchman connection (OpenCode 1 runs a server per session and has it). An agent run in a terminal tab is not a Watchman session and has none either.";
+
 /** How long the owner has to answer an admin request (`agent_tools.rs` OWNER_ASK_WAIT). */
 export const ADMIN_ASK_MS = 120_000;
 /** How long a new terminal's shell has to start before its command is dropped (`agent_tools.rs` TERMINAL_START_WAIT). */

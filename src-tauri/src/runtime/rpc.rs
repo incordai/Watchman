@@ -421,10 +421,55 @@ pub(crate) mod tests {
         /// The engine key the test's engine expects; `None` sends none.
         pub engine_key: Option<String>,
         pub link_devices: Option<std::sync::Arc<super::super::link_devices::LinkDeviceStore>>,
+        /// Removes the data folder when the host is dropped, if a test made it.
+        _data_dir: LazyDir,
+    }
+
+    /// A temp folder of a test host's own that is never made here: only a test that writes to the
+    /// host's data folder makes it, and it goes when the host is dropped. A host some tests keep until
+    /// the process ends (never dropped) then leaves nothing, where a folder made up front was left
+    /// behind empty (29 of them in one run, 2026-11-15; the owner's rule: a test run leaves nothing
+    /// in the temp folder).
+    pub(crate) struct LazyDir(std::path::PathBuf);
+
+    impl LazyDir {
+        pub(crate) fn new(label: &str) -> Self {
+            static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Self(std::env::temp_dir().join(format!("watchman-{label}-{}-{n}", std::process::id())))
+        }
+
+        pub(crate) fn path(&self) -> &std::path::Path {
+            &self.0
+        }
+    }
+
+    impl Drop for LazyDir {
+        fn drop(&mut self) {
+            if self.0.exists() {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+    }
+
+    #[test]
+    fn a_test_host_makes_no_folder_and_removes_the_one_a_test_makes() {
+        let host = TestHost::new();
+        let data = host.data_dir.clone();
+        assert!(!data.exists(), "nothing is made for a host up front");
+        std::fs::create_dir_all(data.join("chat")).unwrap();
+        drop(host);
+        assert!(!data.exists(), "what a test made goes with the host");
+        let never_dropped = std::mem::ManuallyDrop::new(TestHost::new());
+        assert!(
+            !never_dropped.data_dir.exists(),
+            "a host kept to the end leaves nothing"
+        );
     }
 
     impl TestHost {
         pub(crate) fn new() -> Self {
+            let data_dir = LazyDir::new("test-host");
             Self {
                 info: RuntimeInfo {
                     runtime_id: "rt-test".into(),
@@ -434,14 +479,15 @@ pub(crate) mod tests {
                 },
                 store: Some(SessionStore::open_in_memory().unwrap()),
                 devices: std::sync::Arc::new(DeviceStore::in_memory()),
-                // A folder no test creates; one that launches a runtime sets
-                // the folder it launches it in.
-                data_dir: std::env::temp_dir().join("watchman-test-host-data"),
+                // Not made until a test makes it, and removed with the host (`LazyDir`); a test
+                // that launches a runtime sets the folder it launches it in.
+                data_dir: data_dir.path().to_path_buf(),
                 engine_origin: None,
                 engine_key: None,
                 link_devices: Some(std::sync::Arc::new(
                     super::super::link_devices::LinkDeviceStore::in_memory(),
                 )),
+                _data_dir: data_dir,
             }
         }
     }

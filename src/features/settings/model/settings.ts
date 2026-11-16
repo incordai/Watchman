@@ -443,6 +443,18 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     keywords: "heartbeat interval minutes nudge idle continue background job monitor test ci stuck blocked card",
   },
   {
+    id: "agent-memory",
+    section: "agents",
+    label: "Agents running now",
+    keywords: "memory ram usage process tree mb gb agent helpers tool servers",
+  },
+  {
+    id: "machine-memory",
+    section: "agents",
+    label: "This machine's free memory",
+    keywords: "memory ram free available swap computer",
+  },
+  {
     id: "subagent-limit",
     section: "agents",
     label: "Sub-agents at once",
@@ -749,9 +761,27 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   },
   {
     id: "cache-expiry",
-    section: "general",
+    section: "agents",
     label: "Before the cache expires",
     keywords: "cache prompt cache expire cold warm handoff clear compact auto 55 minutes cost",
+  },
+  {
+    id: "coverage-tools",
+    section: "agents",
+    label: "Watchman's terminal, browser and research",
+    keywords: "every agent provider covered codex antigravity cursor opencode tools app cli",
+  },
+  {
+    id: "coverage-memory",
+    section: "agents",
+    label: "Memory per agent",
+    keywords: "every agent provider covered ram counted opencode terminal",
+  },
+  {
+    id: "coverage-cache",
+    section: "agents",
+    label: "Cache lifetime",
+    keywords: "every agent provider covered prompt cache lifetime documented reported unknown",
   },
   {
     id: "model-controls",

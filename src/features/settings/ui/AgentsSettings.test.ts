@@ -24,7 +24,24 @@ vi.mock("../model/roadmapContinuation", async (importOriginal) => ({
   saveRoadmapContinuationOnEngine: continuation.save,
 }));
 
+const core = vi.hoisted(() => ({
+  invoke: vi.fn(async (command: string, args?: { sessionIds?: string[] | null }) => {
+    if (command !== "agent_memory") throw new Error(`unexpected ${command}`);
+    return {
+      sessions: [
+        { sessionId: "a", bytes: 400 * 1024 ** 2, processes: 5 },
+        { sessionId: "b", bytes: 500 * 1024 ** 2, processes: 3 },
+      ],
+      freeBytes: 2 * 1024 ** 3,
+      totalBytes: 8 * 1024 ** 3,
+      asked: args?.sessionIds,
+    };
+  }),
+}));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: core.invoke }));
+
 const { AgentsPage } = await import("./AgentsSettings");
+const { loadCacheExpiryAction } = await import("../model/settings");
 const { loadHeartbeatMinutes, loadQuestionPopups, loadRoadmapContinuation } = await import("../model/agentSettings");
 const { SETTINGS_INDEX } = await import("../model/settings");
 
@@ -68,7 +85,20 @@ describe("the Agents page", () => {
   it("holds every agent setting, each with its explanation", () => {
     const ids = SETTINGS_INDEX.filter((entry) => entry.section === "agents").map((entry) => entry.id);
     expect(ids).toEqual(
-      expect.arrayContaining(["agent-heartbeat", "subagent-limit", "roadmap-continuation", "question-popups", "orchestration-engine", "auto-worktree"]),
+      expect.arrayContaining([
+        "agent-heartbeat",
+        "agent-memory",
+        "machine-memory",
+        "subagent-limit",
+        "cache-expiry",
+        "roadmap-continuation",
+        "question-popups",
+        "orchestration-engine",
+        "auto-worktree",
+        "coverage-tools",
+        "coverage-memory",
+        "coverage-cache",
+      ]),
     );
     for (const id of ids) {
       expect(row(id), id).not.toBeNull();
@@ -92,6 +122,34 @@ describe("the Agents page", () => {
     expect(row("subagent-limit").textContent).toContain("2 (default)");
     await pick("subagent-limit", "3");
     expect(limit.save).toHaveBeenCalledWith(3);
+  });
+
+  // Fails if the page reads less than every running agent, or the totals and advice are not the measured ones.
+  it("shows what the running agents use, the free memory, and advice beside the limit", async () => {
+    await act(async () => undefined);
+    expect(core.invoke).toHaveBeenCalledWith("agent_memory", { sessionIds: null });
+    expect(row("agent-memory").textContent).toContain("2 agents use 900 MB in all");
+    expect(row("machine-memory").textContent).toContain("2.0 GB of 8.0 GB");
+    expect(row("subagent-limit").textContent).toContain("Each agent uses about 450 MB here; with 2.0 GB free, 2 at a time are safe.");
+  });
+
+  // The owner, 2026-11-15: every item works for every agent, and a provider that cannot be covered is
+  // named. Fails if a gap is not said or a provider is left out of the cache list.
+  it("names every provider a feature does not cover", () => {
+    expect(row("coverage-tools").textContent).toContain("OpenCode 2");
+    expect(row("coverage-memory").textContent).toContain("OpenCode 2");
+    expect(row("coverage-memory").textContent).toContain("terminal tab");
+    const cache = row("coverage-cache").textContent ?? "";
+    expect(cache).toContain("Claude Code: it reports the cache's lifetime each turn");
+    expect(cache).toContain("Codex: 5 minutes, as its provider documents");
+    for (const name of ["Cursor", "OpenCode", "Antigravity", "Grok Build", "Pi", "Hermes Agent"]) expect(cache, name).toContain(name);
+  });
+
+  // Fails if the cache guard's setting is not on this page, or a pick is not kept.
+  it("holds the cache guard's setting", async () => {
+    expect(row("cache-expiry").textContent).toContain("prompt cache runs out");
+    await act(async () => [...row("cache-expiry").querySelectorAll<HTMLButtonElement>('[role="radio"]')].find((b) => b.textContent === "Compact")!.click());
+    expect(loadCacheExpiryAction()).toBe("compact");
   });
 
   // Fails if either switch does not save.

@@ -10,6 +10,7 @@ import { ConfirmDialog } from "../features/team/ui/parts";
 import { NewProjectDialog, OpenProjectDialog, RefusedFolderDialog } from "../features/projects/ui/NewProjectDialog";
 import type { NewProjectAsk } from "./model/newProjectHost";
 import { isBlankSession } from "../features/projects/model/projectReturn";
+import { useAgentMemoryWatch } from "../features/sessions/model/agentMemory";
 import { ciRepairSessions } from "../features/inbox/model/ciRepairSessions";
 import { invoke } from "@tauri-apps/api/core";
 import { orchestrator } from "../features/orchestration/model/orchestrator";
@@ -1079,6 +1080,8 @@ function Workspace({
       (session) => activeTab && leafIds(activeTab.layout).includes(session.id),
     );
   const activeTabSessionIds = activeTab ? leafIds(activeTab.layout) : [];
+  // The memory of the sessions on screen, every few seconds while they are (`agentMemory.ts`).
+  useAgentMemoryWatch("panes", activeTabSessionIds);
   const activeLinkedWorkItemPanel = activeTab
     ? (linkedWorkItemPanels.get(activeTab.focusedId) ??
       [...linkedWorkItemPanels.values()]

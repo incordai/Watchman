@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   hasVisual,
   hexColours,
+  paletteSeed,
   previewPath,
   safeBackground,
   splitVisualLines,
@@ -66,6 +67,17 @@ describe("what an agent may show as an option", () => {
       css: "radial-gradient(circle, #fff, #000)",
     });
     expect(splitVisualLines("Just words.")).toEqual({ description: "Just words.", visual: {} });
+  });
+
+  // The owner, 2026-11-15: the swatches the owner sees are the colours written into DESIGN.md, so an
+  // option may name the engine's colour set (a brand colour or a mood) instead of listing colours.
+  it("takes a palette seed, a hex colour or a mood's name, from a line or a field, and nothing else", () => {
+    expect(paletteSeed("#1D4ED8")).toBe("#1d4ed8");
+    expect(paletteSeed(" Calm ")).toBe("calm");
+    for (const bad of ["", "calm blue", "#12345", "../x", "a", "x".repeat(20), 7]) expect(paletteSeed(bad), String(bad)).toBeUndefined();
+    expect(splitVisualLines("Quiet blues.\npalette: calm").visual).toEqual({ palette: "calm" });
+    expect(visualFromFields({ palette: "#1d4ed8" })).toEqual({ palette: "#1d4ed8" });
+    expect(hasVisual({ palette: "calm" })).toBe(true);
   });
 
   it("calls an option drawn when it has swatches, a preview or a safe background, not for a tag alone", () => {
