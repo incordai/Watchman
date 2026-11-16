@@ -4,6 +4,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Worktree } from "../model/worktrees";
 import type { MergeUi } from "../model/worktreeActivity";
+import { projectKey } from "../../../shared/lib/paths";
+import { saveTabGroupMascot } from "../../workspace/model/tabGroups";
 
 const tree = (path: string, branch: string, isMain = false): Worktree => ({
   path,
@@ -119,7 +121,10 @@ describe("WorktreesSection", () => {
     expect(onSelectAgent).toHaveBeenCalledWith("s1");
   });
 
-  it("counts and lists every subagent under its agent, each with the provider's icon turning and its own mascot", async () => {
+  // SPEC CHANGED (the owner, 2026-11-15): the worktree tab shows no AI icon and no
+  // Incord icon, only mascots: the project's own (from its project settings) for an
+  // agent, and each subagent's own. It used to turn the provider's icon.
+  it("counts and lists every subagent under its agent, each with a hopping mascot and no AI icon", async () => {
     worktrees = [tree("/repo", "main", true)];
     const onSelectAgent = vi.fn();
     const sub = (callId: string, name: string) => ({ callId, name, brief: name });
@@ -156,17 +161,41 @@ describe("WorktreesSection", () => {
       "t3",
     ]);
     expect(agentRows.slice(1).map((r) => r.textContent)).toEqual(["Fix forms", "Fix extraction", "Fix media"]);
-    // The turning mark is the provider's own icon, not the app's spinner.
+    // No AI icon and no Incord mark: working is a mascot that hops.
+    expect(row.querySelector("[data-harness-icon]")).toBeNull();
+    expect(row.querySelector("[data-working-mark]")).toBeNull();
     for (const r of agentRows) {
       const working = r.querySelector('[aria-label="Working"]')!;
-      expect(working.querySelector("[data-working-mark]")).toBeNull();
-      expect(working.querySelector("img")?.getAttribute("class")).toContain("motion-safe:animate-[spin_1.4s_linear_infinite]");
-      // A mascot that hops while it works.
-      expect(r.querySelector("svg.mascot-active")).not.toBeNull();
+      expect(working.querySelector("svg.mascot-active")).not.toBeNull();
     }
+    // The agent wears the project's own mascot; each subagent its own.
+    expect(agentRows[0]!.querySelector("[data-project-icon]")).not.toBeNull();
+    expect(agentRows.slice(1).every((r) => r.querySelector("[data-project-icon]") === null)).toBe(true);
     // A subagent's row opens the conversation it works for.
     await act(async () => row.querySelector<HTMLButtonElement>('[data-worktree-subagent="t2"]')!.click());
     expect(onSelectAgent).toHaveBeenCalledWith("s1");
+  });
+
+  it("heads each card with the project's mascot from its project settings, never the AI's icon", async () => {
+    saveTabGroupMascot(projectKey("/repo"), "ghost");
+    worktrees = [tree("/repo", "main", true), tree("/repo-worktrees/login", "mc/login")];
+    await act(async () =>
+      root.render(
+        createElement(WorktreesSection, {
+          cwd: "/repo",
+          enabled: true,
+          agents: [
+            { sessionId: "s1", workCwd: "/repo-worktrees/login", projectCwd: "/repo", title: "Fix", harness: "codex", state: "running", files: [] },
+          ],
+        }),
+      ),
+    );
+    for (const row of container.querySelectorAll("[data-worktree-row]")) {
+      const head = row.firstElementChild!;
+      const icon = head.querySelector("[data-project-icon]");
+      expect(icon?.getAttribute("data-mascot")).toBe("ghost");
+      expect(row.querySelector("[data-harness-icon]")).toBeNull();
+    }
   });
 
   it("merges or discards a worktree from its card, never the main checkout or one an agent is at work in", async () => {

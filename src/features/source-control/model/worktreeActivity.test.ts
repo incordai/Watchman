@@ -5,7 +5,6 @@ import {
   agentFiles,
   agentMascotSeed,
   agentsByWorktree,
-  agentStateMark,
   mainCheckoutInUse,
   runningSubagents,
   workingAgentCount,
@@ -244,13 +243,8 @@ describe("subagents", () => {
     expect(agentMascotSeed(main)).toBe("s1");
     expect(agentMascotSeed(main)).not.toBe(agentMascotSeed(main, sub));
   });
-
-  it("marks a working row with its provider's icon, not the app's", () => {
-    expect(agentStateMark("running", "claude")).toEqual({ kind: "working", harness: "claude" });
-    expect(agentStateMark("running", "codex")).toEqual({ kind: "working", harness: "codex" });
-    expect(agentStateMark("waiting", "claude")).toEqual({ kind: "waiting" });
-    expect(agentStateMark("idle", "claude")).toEqual({ kind: "done" });
-  });
+  // SPEC CHANGED (the owner, 2026-11-15): a working row no longer shows its provider's
+  // icon, so agentStateMark is gone; WorktreesSection.test.ts checks the mascot instead.
 });
 
 describe("mainCheckoutInUse", () => {

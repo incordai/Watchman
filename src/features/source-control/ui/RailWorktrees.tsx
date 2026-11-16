@@ -56,6 +56,7 @@ export function RailProjectWorktrees({
           enabled={enabled}
           now={now}
           agents={group.agents}
+          projectPath={projectPath}
           activeSessionId={activity?.activeSessionId}
           onSelectAgent={activity?.onSelectAgent}
         />
