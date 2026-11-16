@@ -210,9 +210,8 @@
   "watchman": {
     "default_plugins": {
       "$comment": "The plugins installed and ON in every Claude profile of every machine, at every engine setup and fresh install (the owner, 2026-11-13: the important plugins on by default on every machine; the index and the loadout keep the per-task cost low; plugins that need an outside account stay off the list). `marketplaces` says where each marketplace comes from, for `claude plugin marketplace add`, so a machine that has never seen it can fetch it; `plugins` are `name@marketplace`. A plugin the owner removes stays removed, and one that fails to install is reported once and never stops the rest. The engine reads this as `providers::setup_sources::DefaultPlugins` and names no plugin of its own.",
-      "marketplaces": { "claude-plugins-official": "anthropics/claude-plugins-official", "goodrelax": "GoodRelax/gr-whiteboard" },
+      "marketplaces": { "claude-plugins-official": "anthropics/claude-plugins-official" },
       "plugins": [
-        "gr-whiteboard@goodrelax",
         "frontend-design@claude-plugins-official",
         "ui-theme-designer@claude-plugins-official",
         "theme-examples@claude-plugins-official",

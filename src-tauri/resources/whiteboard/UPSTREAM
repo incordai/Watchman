@@ -1,0 +1,10 @@
+Watchman Whiteboard is a modified copy of gr-whiteboard by GoodRelax
+(https://github.com/GoodRelax/gr-whiteboard, commit 6d6fd73), used under the Apache License 2.0
+(LICENSE). gr-whiteboard's own notice is kept in NOTICE.
+
+Imported 2026-11-17: skills/, test/, LICENSE, NOTICE and package.json. Not imported: the Claude Code
+plugin files (.claude-plugin/, .mcp.json), docs/ and plan/.
+
+Changes made by Incord AI, newest last:
+- 2026-11-17: removed the two tests of the Claude Code plugin files (test/unit/mcp-libs.test.js),
+  which are not shipped; Watchman's memory engine wires the board's MCP server into every agent.

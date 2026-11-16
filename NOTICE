@@ -58,10 +58,11 @@ own code.
 
 Third-party plugins
 
-The whiteboard agents draw on is gr-whiteboard, by GoodRelax
-(https://github.com/GoodRelax/gr-whiteboard), used under the Apache License 2.0.
-Watchman's memory engine installs it from its authors' repository as a Claude
-Code plugin and runs it unchanged. Its board page draws with Excalidraw
+Watchman Whiteboard, the board agents draw on, is a modified copy of
+gr-whiteboard by GoodRelax (https://github.com/GoodRelax/gr-whiteboard), used
+under the Apache License 2.0. Watchman ships it in its resources (whiteboard/),
+with gr-whiteboard's LICENSE and NOTICE, and lists the changes in
+whiteboard/UPSTREAM. Its board page draws with Excalidraw
 (https://github.com/excalidraw/excalidraw, MIT License) and Mermaid
 (https://github.com/mermaid-js/mermaid, MIT License), which the page loads
 from the web when it opens.
