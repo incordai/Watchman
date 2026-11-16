@@ -351,6 +351,11 @@ pub fn ensure(
             )
         })
         .collect();
+    // Each failed step in `watchman.log` too: the window's card is gone at the next launch, and
+    // the first-launch card of 2026-11-15 left no record of which step it was.
+    for line in &failed {
+        crate::app_log::line("engine.setup_failed", line);
+    }
     status.problems.extend(failed);
     set(
         status,
