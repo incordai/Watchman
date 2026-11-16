@@ -58,7 +58,10 @@ mod tests {
 
     #[test]
     fn a_recent_step_is_read_as_the_engine_wrote_it() {
-        let (_dir, path) = file("recent", r#"{"stage":"opening","step":3,"of":7,"label":"Loading the search model","at_ms":1000000}"#);
+        let (_dir, path) = file(
+            "recent",
+            r#"{"stage":"opening","step":3,"of":7,"label":"Loading the search model","at_ms":1000000}"#,
+        );
         let value = read_boot(&path, at(1_005_000)).expect("a recent step");
         assert_eq!(value["step"], 3);
         assert_eq!(value["of"], 7);
@@ -67,7 +70,10 @@ mod tests {
 
     #[test]
     fn a_step_from_a_start_long_ago_says_nothing_about_this_one() {
-        let (_dir, path) = file("stale", r#"{"stage":"opening","step":3,"of":7,"at_ms":1000000}"#);
+        let (_dir, path) = file(
+            "stale",
+            r#"{"stage":"opening","step":3,"of":7,"at_ms":1000000}"#,
+        );
         assert!(read_boot(&path, at(1_000_000 + FRESH_SECS * 1000 + 1)).is_none());
         assert!(read_boot(&path, at(1_000_000 + FRESH_SECS * 1000)).is_some());
     }

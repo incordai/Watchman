@@ -461,7 +461,10 @@ pub(crate) mod tests {
         drop(host);
         assert!(!data.exists(), "what a test made goes with the host");
         let never_dropped = std::mem::ManuallyDrop::new(TestHost::new());
-        assert!(!never_dropped.data_dir.exists(), "a host kept to the end leaves nothing");
+        assert!(
+            !never_dropped.data_dir.exists(),
+            "a host kept to the end leaves nothing"
+        );
     }
 
     impl TestHost {
