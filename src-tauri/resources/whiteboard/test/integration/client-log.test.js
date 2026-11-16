@@ -1,5 +1,7 @@
 "use strict";
 
+require("../support/private-temp");
+
 // client.js wait / watch against a real log file (FR-062, FR-063). Runs node as a child process.
 
 const test = require("node:test");

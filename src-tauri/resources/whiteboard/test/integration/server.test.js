@@ -1,5 +1,7 @@
 "use strict";
 
+require("../support/private-temp");
+
 // The real server.js as a child process, with a fake page (SSE + POST) and the Control API.
 
 const test = require("node:test");

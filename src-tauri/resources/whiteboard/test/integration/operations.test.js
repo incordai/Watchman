@@ -1,5 +1,7 @@
 "use strict";
 
+require("../support/private-temp");
+
 // Operations by Claude (0.5.0) on the real server.js: a fake page answers draw, edit, and mermaid Jobs
 // with prepared Elements, so the Server side runs without a browser (spec 5).
 

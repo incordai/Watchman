@@ -16,8 +16,18 @@ const PAGE = path.join(ROOT, "src-tauri", "resources", "whiteboard", "skills", "
 const VENDOR = path.join(PAGE, "vendor");
 const require = createRequire(path.join(ROOT, "package.json"));
 
+// The folder npm installed `name` in, found along Node's own search paths: a package with an
+// `exports` map (Excalidraw's) refuses require.resolve("<name>/package.json").
+function packageDir(name) {
+  for (const base of require.resolve.paths(name) || []) {
+    const dir = path.join(base, name);
+    if (fs.existsSync(path.join(dir, "package.json"))) return dir;
+  }
+  throw new Error(`${name} is not installed (run npm install)`);
+}
+
 function versionOf(name) {
-  return JSON.parse(fs.readFileSync(require.resolve(`${name}/package.json`), "utf8")).version;
+  return JSON.parse(fs.readFileSync(path.join(packageDir(name), "package.json"), "utf8")).version;
 }
 
 function listFiles(dir, base = dir) {
@@ -61,8 +71,7 @@ async function main() {
   for (const [file, source] of Object.entries(FACADES)) fs.writeFileSync(path.join(VENDOR, file), source);
 
   // Excalidraw's stylesheet, and the fonts it loads from EXCALIDRAW_ASSET_PATH + "fonts/".
-  const excalidraw = path.dirname(require.resolve("@excalidraw/excalidraw/package.json"));
-  const prod = path.join(excalidraw, "dist", "prod");
+  const prod = path.join(packageDir("@excalidraw/excalidraw"), "dist", "prod");
   fs.copyFileSync(path.join(prod, "index.css"), path.join(VENDOR, "excalidraw.css"));
   if (fs.existsSync(path.join(prod, "fonts"))) fs.cpSync(path.join(prod, "fonts"), path.join(VENDOR, "fonts"), { recursive: true });
 

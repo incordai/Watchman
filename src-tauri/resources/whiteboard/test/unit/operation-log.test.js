@@ -1,5 +1,7 @@
 "use strict";
 
+require("../support/private-temp");
+
 // OperationLog with a fake Snapshot file port: every cell of the table in spec 3.4.4, plus FR-105 and FR-106.
 
 const test = require("node:test");

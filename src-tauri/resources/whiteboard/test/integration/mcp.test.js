@@ -1,5 +1,7 @@
 "use strict";
 
+require("../support/private-temp");
+
 // The MCP Server (0.6.0, spec 4.12) over stdio, against the real Board Server on test ports.
 // A fake page answers the Jobs, so no browser is needed. The LAN board on 47830/47831 is never touched.
 

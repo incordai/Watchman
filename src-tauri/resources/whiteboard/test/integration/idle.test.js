@@ -1,5 +1,7 @@
 "use strict";
 
+require("../support/private-temp");
+
 // 0.6.1 (R-039): the real server.js stops itself after the idle time, warns the Pages before, starts the time
 // again on a touch, and writes the Board as an .excalidraw file. Short times (--idle-stop-ms) keep the test fast.
 

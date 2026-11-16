@@ -22,3 +22,9 @@ Changes made by Incord AI, newest last:
   open_board opens the board in a Watchman browser tab (new skills/talk-on-board/scripts/lib/
   watchman-tab.js; mcp.js openBoard reports browser=watchman-tab); the browser of the OS only outside
   Watchman. Tests: test/unit/watchman-tab.test.js and a new case in test/integration/mcp.test.js.
+- 2026-11-17: client.js exits only after standard output has taken its reply (writeAndExit): on macOS
+  a pipe is written asynchronously, and process.exit right after the write cut a reply over 8 KB
+  off (test/integration/client-log.test.js "sent prints it in full" failed on macOS only).
+- 2026-11-17: the tests that make temp folders or start a Board Server run in a private temp folder
+  removed when the file ends (test/support/private-temp.js), so the suite leaves nothing behind;
+  before, 21 folders and the screenshot folder stayed in the system temp folder after every run.

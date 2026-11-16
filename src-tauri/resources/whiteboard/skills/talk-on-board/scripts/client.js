@@ -193,10 +193,19 @@ async function waitForReady(args) {
     return false;
   }, Date.now() + args.timeoutMs);
   if (!found) {
-    process.stdout.write(JSON.stringify({ v: 1, event: "WaitTimeout", message: `no ServerReady in ${args.log}` }) + "\n");
-    process.exit(1);
+    return writeAndExit(JSON.stringify({ v: 1, event: "WaitTimeout", message: `no ServerReady in ${args.log}` }) + "\n", 1);
   }
-  process.exit(0);
+  return writeAndExit("", 0);
+}
+
+// Writes `text`, then exits with `code` once standard output has taken everything written. A pipe is
+// written asynchronously on macOS, and process.exit right after a write cut a long reply off at 8 KB
+// (Watchman Whiteboard, see UPSTREAM; test/integration/client-log.test.js "sent prints it in full").
+// The promise never settles: nothing after it runs.
+// @purity non-pure
+function writeAndExit(text, code) {
+  process.stdout.write(text, () => process.exit(code));
+  return new Promise(() => {});
 }
 
 // @purity non-pure
@@ -236,11 +245,9 @@ function printSent(args) {
     if (args.atMs === null || event.atMs === args.atMs) found = line.trim();
   }
   if (found === null) {
-    process.stdout.write(JSON.stringify({ v: 1, error: "NoSent", message: `no MessagesSent in ${args.log}` }) + "\n");
-    process.exit(1);
+    return writeAndExit(JSON.stringify({ v: 1, error: "NoSent", message: `no MessagesSent in ${args.log}` }) + "\n", 1);
   }
-  process.stdout.write((args.brief ? JSON.stringify(briefSent(JSON.parse(found))) : found) + "\n");
-  process.exit(0);
+  return writeAndExit((args.brief ? JSON.stringify(briefSent(JSON.parse(found))) : found) + "\n", 0);
 }
 
 // @purity non-pure
@@ -251,8 +258,7 @@ async function readInput(args) {
 
 // @purity non-pure
 function failInvalidJson(what) {
-  process.stdout.write(JSON.stringify({ v: 1, error: "InvalidJson", message: `the input is not ${what}` }) + "\n");
-  process.exit(1);
+  return writeAndExit(JSON.stringify({ v: 1, error: "InvalidJson", message: `the input is not ${what}` }) + "\n", 1);
 }
 
 // @purity non-pure
@@ -261,14 +267,14 @@ async function sendHttp(args) {
   switch (args.command) {
     case "draw": {
       const body = listBody(await readInput(args), "elements");
-      if (!body) failInvalidJson("a JSON list of Skeletons or {\"elements\": [...]}");
+      if (!body) return failInvalidJson("a JSON list of Skeletons or {\"elements\": [...]}");
       if (args.at) body.at = args.at;
       reply = await request(args.port, "POST", "/v1/draw", body, args.timeoutMs);
       break;
     }
     case "edit": {
       const body = listBody(await readInput(args), "changes");
-      if (!body) failInvalidJson("a JSON list of Changes or {\"changes\": [...]}");
+      if (!body) return failInvalidJson("a JSON list of Changes or {\"changes\": [...]}");
       reply = await request(args.port, "POST", "/v1/edit", body, args.timeoutMs);
       break;
     }
@@ -317,8 +323,7 @@ async function sendHttp(args) {
         + " [--brief] [--fields F,...] [--scale S] [ID ...]\n");
       process.exit(2);
   }
-  process.stdout.write(reply.text + "\n");
-  process.exit(reply.status >= 200 && reply.status < 300 ? 0 : 1);
+  return writeAndExit(reply.text + "\n", reply.status >= 200 && reply.status < 300 ? 0 : 1);
 }
 
 // @purity non-pure
@@ -330,7 +335,4 @@ async function main() {
   return sendHttp(args);
 }
 
-main().catch((error) => {
-  process.stdout.write(JSON.stringify({ v: 1, error: "ClientError", message: String(error && error.message) }) + "\n");
-  process.exit(1);
-});
+main().catch((error) => writeAndExit(JSON.stringify({ v: 1, error: "ClientError", message: String(error && error.message) }) + "\n", 1));
