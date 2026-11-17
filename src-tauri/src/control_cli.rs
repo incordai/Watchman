@@ -144,23 +144,33 @@ pub const TOOL_ACTIONS: [&str; 24] = [
     "browser.eval",
     "browser.view",
 ];
-/// The sources `research` reads (`agentResearch.ts` RESEARCH_SOURCES, same ids).
-pub(crate) const RESEARCH_SOURCES: [&str; 15] = [
+/// The sources `research` reads (`agentResearch.ts` RESEARCH_SOURCES, same ids; the engine's own order, Inmem
+/// `agents/research` SOURCES), then the engine's pickers: `auto` (by the question) and `hf` (Hugging Face's).
+pub(crate) const RESEARCH_SOURCES: [&str; 24] = [
     "web",
     "github",
     "hackernews",
     "reddit",
+    "reddit-comments",
     "youtube",
+    "youtube-transcript",
     "x",
+    "polymarket",
     "github-repos",
     "hf-models",
+    "hf-datasets",
+    "hf-spaces",
     "hf-papers",
+    "hf-paper-search",
+    "hf-collections",
     "semantic-scholar",
     "openalex",
     "arxiv",
     "crates",
     "npm",
     "pypi",
+    "auto",
+    "hf",
 ];
 /// The longest `research` query, and the most rows it returns (`agentResearch.ts` agrees).
 const RESEARCH_QUERY_MAX: usize = 300;
@@ -214,10 +224,16 @@ Terminal and browser — every Watchman agent, during its turn:
                   Watchman's own research: short rows (title, url, summary,
                   date, and stars, downloads, version or licence where the
                   source has them), for comparing libraries and checking the
-                  current version and licence of each. source is one of:
-                  web, github (issues and pull requests), hackernews, reddit,
-                  youtube, x (through a connector), github-repos, hf-models,
-                  hf-papers (today's Hugging Face papers), semantic-scholar,
+                  current version and licence of each. Served by the memory
+                  engine (its `research` tool answers the same). source is
+                  auto (the engine picks by the question), hf (it picks among
+                  Hugging Face's), or one of: web, github (issues and pull
+                  requests), hackernews, reddit, reddit-comments (query: a
+                  thread's address), youtube, youtube-transcript (query: a
+                  video's address or id), x (through the X connector),
+                  polymarket, github-repos, hf-models, hf-datasets, hf-spaces
+                  (demos), hf-papers (today's Hugging Face papers),
+                  hf-paper-search, hf-collections, semantic-scholar,
                   openalex, arxiv, crates, npm, or pypi (exact package names,
                   up to 5, separated by spaces). query is one line (at most
                   300 characters); limit 1-25, default 10. Each source is

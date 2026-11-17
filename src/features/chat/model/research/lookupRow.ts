@@ -24,6 +24,14 @@ export type ResearchRow = {
   downloads?: number;
   version?: string;
   licence?: string;
+  /** The source it came from, on an answer that mixes several (the engine's auto and hf). */
+  source?: string;
+  /** The audience's counts, in the source's own units (the engine's discussion sources). */
+  engagement?: { score?: number; comments?: number; views?: number; reactions?: number; volume?: number; liquidity?: number };
+  /** Where it was posted: `r/sub`, a channel, a repository, `u/author`. */
+  where?: string;
+  /** Its body or snippet, longer than the summary (a transcript up to 1,500 characters). */
+  text?: string;
 };
 
 export type RowFields = {

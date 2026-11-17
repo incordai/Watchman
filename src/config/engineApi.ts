@@ -46,6 +46,27 @@ export const ENGINE_API = {
   },
 
   /*
+   * Research from live sources, served by the engine for every caller (engine `agents/research/tool.rs`; the
+   * memory MCP tool `research` answers the same):
+   *   POST ← { source, query, limit, days } → { source, query, rows: [{ title, url, summary, date, stars?,
+   *        downloads?, version?, licence?, source?, engagement?, where?, text? }], note }, or 400 with the reason.
+   *        `watchman app research` (`features/chat/model/research/agentResearch.ts`) and Chat research's sources
+   *        (`research/sources/engine.ts`) ask it.
+   */
+  research: "/v1/memory/research",
+  /*
+   * Research's keys and access (engine `agents/research/keys.rs`), owner only: GET → { <name>: saved? }; POST
+   * { <name>: value | null } saves or removes. Only Watchman's Rust sends values (`src-tauri/src/research_engine.rs`):
+   * a key never passes through this side.
+   */
+  researchKeys: "/v1/memory/research/keys",
+  /*
+   * Research's choices (not secret), owner only: GET → { web_search, allow_paid: [id], usage: { <id>: { day_count,
+   * month_count, total } } }; POST { web_search?, allow_paid? } saves them (Settings › Research › Web search).
+   */
+  researchSettings: "/v1/memory/research/settings",
+
+  /*
    * The engine's own embedder, OpenAI-shaped (engine `api/think_chat.rs` openai_embeddings):
    *   POST ← { input: [text] } → { data: [{ embedding: [number], index }] }, 503 with no embedder loaded.
    * Picks an explanation's dot-art scenes by meaning (`features/explain/model/sceneMatch.ts`).
