@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  MAX_KEEP_WORD_CHARS,
+  MAX_KEEP_WORDS,
   NO_VOICE,
   VoiceError,
+  engineKeepWords,
   fetchVoiceStatus,
   languageCode,
   parseVoiceStatus,
@@ -108,6 +111,23 @@ describe("voice engine client", () => {
     expect(url).toMatch(/\/stt\/transcribe\?language=en&prompt=Send\.%20Go\.&cwd=%2Fw%2Fapp&keep_words=go%2Csend%20it$/);
     await transcribePhrase(new Uint8Array([1, 2]), "en", "", "", []);
     expect((fetch.mock.calls[1] as unknown as [string])[0]).toMatch(/\/stt\/transcribe\?language=en$/);
+  });
+
+  // The engine refuses the whole phrase (400) for a keep word it does not accept: a long taught
+  // phrase must never cost the owner their dictation. Fails if one reaches the engine.
+  it("sends only keep words the engine accepts, the first ones first", async () => {
+    const long = "a".repeat(MAX_KEEP_WORD_CHARS + 1);
+    expect(engineKeepWords(["go", "Go ", "send it", long, "x,y", "", "stop\u0000", "hide\u0085","a".repeat(MAX_KEEP_WORD_CHARS)])).toEqual([
+      "go",
+      "send it",
+      "a".repeat(MAX_KEEP_WORD_CHARS),
+    ]);
+    const many = Array.from({ length: MAX_KEEP_WORDS + 40 }, (_, i) => `w${i}`);
+    expect(engineKeepWords(many)).toEqual(many.slice(0, MAX_KEEP_WORDS));
+    const fetch = reply(200, { text: "" });
+    vi.stubGlobal("fetch", fetch);
+    await transcribePhrase(new Uint8Array([1, 2]), "en", "", "", ["go", long]);
+    expect((fetch.mock.calls[0] as unknown as [string])[0]).toMatch(/&keep_words=go$/);
   });
 
   it("names why a phrase could not be transcribed", async () => {

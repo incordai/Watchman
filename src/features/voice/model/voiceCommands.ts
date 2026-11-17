@@ -195,5 +195,24 @@ export function isOwnEcho(text: string, sayingNow: string): boolean {
   return said.trim() !== "" && said.includes(` ${normalise(text)} `);
 }
 
+/**
+ * Every phrase that runs a command, as the engine's keep words (`keep_words` on its transcribe
+ * route): the built-in ones, then the owner's taught ones (approve and deny only once confirmed,
+ * as `matchVoiceCommandSource` counts them), normalised, once each. The engine writes a phrase
+ * that is wholly one of these even when its speech model scores it as noise (the owner,
+ * 2026-11-17: voice commands must always work). Called by dictation.ts with `loadPersonalPhrases()`.
+ */
+export function commandKeepWords(personal: PersonalPhrases = {}): string[] {
+  const words = new Set<string>(Object.values(PHRASES).flat());
+  for (const [command, entries] of Object.entries(personal) as [VoiceCommand, readonly PersonalPhrase[]][]) {
+    if (!(command in PHRASES)) continue;
+    for (const entry of entries) {
+      const phrase = normalise(entry.phrase);
+      if (phrase && (!CONFIRMED_ONLY.includes(command) || entry.confirmed === true)) words.add(phrase);
+    }
+  }
+  return [...words];
+}
+
 /** The word hint for a command-only phrase (`prompt` on the engine's transcribe route, as dictation.ts `SEND_PROMPT`). */
 export const COMMAND_PROMPT = "Start. Stop. Sleep. Wake. Quiet. Goodbye.";

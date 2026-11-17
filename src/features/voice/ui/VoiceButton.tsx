@@ -26,6 +26,8 @@ import { isOwnEcho, personalApprovalEcho, voiceCommandGuide, type VoiceCommand }
 import { loadPersonalPhrases } from "../model/personalPhrases";
 import { VoiceRouter } from "../model/voiceRouter";
 import { MicStoppedMark } from "./MicStoppedMark";
+import { SEND_LIGHT_LABEL, sendLight, type SendLight } from "../model/sendLight";
+import { SendLightMark } from "./SendLightMark";
 import { VoiceMode, keepFocus } from "./VoiceMode";
 
 /**
@@ -241,6 +243,12 @@ export function VoiceButton({
   /** When the voice was last done (0: not yet): a phrase soon after is still checked for its echo. */
   const voiceDoneAt = useRef(0);
   /**
+   * `voiceTalking` and `sendWhenDone` as last drawn: the send light on the buttons (SendLightMark)
+   * follows them. Not a state of its own; `showSendHold` copies the two after each change.
+   */
+  const [sendHold, setSendHold] = useState({ talking: false, queued: false });
+  const showSendHold = () => setSendHold({ talking: voiceTalking.current, queued: sendWhenDone.current });
+  /**
    * Whether the owner is talking or has words on the way to being sent: voice
    * mode's line (speechQueue.ts) waits meanwhile, because starting speech closes
    * the microphone on them and cancels what was waiting to be sent.
@@ -290,6 +298,7 @@ export function VoiceButton({
         // Never while the voice speaks (the owner, 2026-11-11): it goes once the voice is done.
         if (voiceTalking.current) {
           sendWhenDone.current = true;
+          showSendHold();
           return;
         }
         unsent.current = false;
@@ -416,6 +425,7 @@ export function VoiceButton({
         cancelSend();
         voiceTalking.current = true;
         pausedForSpeech.current = true;
+        showSendHold();
         if (isWebClient()) dictation.current?.abort();
         updateOwnerTalking();
       } else if (pausedForSpeech.current) {
@@ -425,10 +435,12 @@ export function VoiceButton({
           pausedForSpeech.current = false;
           voiceTalking.current = false;
           voiceDoneAt.current = Date.now();
+          showSendHold();
           if (!autoRef.current) return;
           dictation.current?.start();
           if (sendWhenDone.current) {
             sendWhenDone.current = false;
+            showSendHold();
             routerRef.current?.sendNow();
           } else {
             armSend();
@@ -671,10 +683,25 @@ export function VoiceButton({
       ? "Stopped: listening, nothing is written. End voice mode"
       : "End voice mode"
     : (unavailable ?? "Hands-free voice: talk, it sends when you pause and speaks the answer");
+  // Whether a spoken send works now (model/sendLight.ts). The hold is hands-free's only: plain
+  // dictation sends a send word at once, so there the mic is green whenever it listens.
+  const hold = { stopped: auto && stopped, voiceTalking: auto && sendHold.talking, sendQueued: auto && sendHold.queued };
+  const micLight = sendLight({ on: listening || auto, ...hold });
+  const autoLight = sendLight({ on: auto, ...hold });
+  const withLight = (label: string, light: SendLight) => (light === "off" ? label : `${label} · ${SEND_LIGHT_LABEL[light]}`);
+  const holdLabel = micLight === "wait" || micLight === "queued" ? SEND_LIGHT_LABEL[micLight] : null;
 
   return (
     <span ref={root} className="relative flex items-center gap-0.5">
-      {state === "transcribing" ? (
+      {holdLabel ? (
+        <span
+          role="status"
+          data-send-light-label=""
+          className="pointer-events-none absolute right-full mr-2 max-w-[40vw] truncate whitespace-nowrap text-[11px] text-red-600 dark:text-red-400"
+        >
+          {holdLabel}
+        </span>
+      ) : state === "transcribing" ? (
         <span
           role="status"
           className="pointer-events-none absolute right-full mr-2 max-w-[40vw] truncate whitespace-nowrap text-[11px] text-content/45"
@@ -686,12 +713,12 @@ export function VoiceButton({
       <button
         type="button"
         aria-label={micLabel}
-        title={micLabel}
+        title={withLight(micLabel, micLight)}
         aria-pressed={listening && !auto}
         disabled={disabled}
         onMouseDown={keepFocus}
         onClick={toggleMic}
-        className={`grid size-7 shrink-0 place-items-center rounded-md transition-colors disabled:cursor-default disabled:opacity-50 ${
+        className={`relative grid size-7 shrink-0 place-items-center rounded-md transition-colors disabled:cursor-default disabled:opacity-50 ${
           listening && !auto ? "text-amber-400" : "text-content hover:bg-content/10"
         }`}
       >
@@ -700,13 +727,14 @@ export function VoiceButton({
         ) : (
           <Mic className={`size-[18px]${listening && !auto ? "animate-pulse" : ""}`} strokeWidth={2} />
         )}
+        <SendLightMark light={micLight} />
       </button>
 
       <span ref={menuAnchor} className="flex shrink-0 items-center">
         <button
           type="button"
           aria-label={autoLabel}
-          title={autoLabel}
+          title={withLight(autoLabel, autoLight)}
           aria-pressed={voiceMode}
           disabled={disabled && !voiceMode}
           onMouseDown={keepFocus}
@@ -717,6 +745,7 @@ export function VoiceButton({
         >
           <VoiceWaves moving={auto} className="size-[18px]" />
           {stopped && auto ? <MicStoppedMark /> : null}
+          <SendLightMark light={autoLight} />
         </button>
         <button
           type="button"

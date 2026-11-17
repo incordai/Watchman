@@ -148,6 +148,50 @@ describe("send after a pause", () => {
   });
 });
 
+/** The send light on each voice button, mic first: "ready", "wait", "queued"; none when off. */
+const lights = () => [...container.querySelectorAll("[data-send-light]")].map((mark) => mark.getAttribute("data-send-light"));
+const lightLabel = () => container.querySelector("[data-send-light-label]")?.textContent ?? "";
+const button = (label: string) => container.querySelector<HTMLButtonElement>(`button[aria-label^="${label}"]`)!;
+
+// The owner, 2026-11-17: the mic and the hands-free control show whether a spoken "send"/"go"
+// sends right now. Fails if the light does not follow the voice's speaking and the held send
+// (`voiceTalking`, `sendWhenDone`), or shows when the microphone is off.
+describe("the send light on the voice buttons", () => {
+  it("is green, red while the voice speaks, queued after a send word, and green again once it went", async () => {
+    expect(lights()).toEqual(["ready", "ready"]);
+    expect(lightLabel()).toBe("");
+    await voiceSpeaks(true);
+    expect(lights()).toEqual(["wait", "wait"]);
+    expect(lightLabel()).toBe("AI is speaking — wait to send");
+    expect(button("End voice mode").title).toContain("AI is speaking — wait to send");
+    await say("check the docs");
+    await say("send");
+    expect(lights()).toEqual(["queued", "queued"]);
+    expect(lightLabel()).toBe("Will send when the AI stops");
+    expect(send).not.toHaveBeenCalled();
+    await voiceSpeaks(false);
+    await wait(1200);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(lights()).toEqual(["ready", "ready"]);
+    expect(lightLabel()).toBe("");
+  });
+
+  it("goes off with voice mode, and the mic alone is green while it dictates", async () => {
+    await voiceSpeaks(true);
+    await act(async () => button("End voice mode").click());
+    await wait(0);
+    expect(lights()).toEqual([]);
+    await act(async () => button("Dictate").click());
+    await act(async () => mic.events!.onState("listening"));
+    await wait(0);
+    // Only the mic: the hands-free control is off, and plain dictation never holds a send.
+    expect(lights()).toEqual(["ready"]);
+    await act(async () => mic.events!.onState("idle"));
+    await wait(0);
+    expect(lights()).toEqual([]);
+  });
+});
+
 describe("the owner talking while the voice speaks", () => {
   it("writes the owner's words, sends nothing meanwhile, and sends once the voice is done", async () => {
     saveAutoSend(true);

@@ -6,6 +6,27 @@ import { parseDownload, type ModelDownload } from "./modelDownloads";
 const TRANSCRIBE_TIMEOUT_MS = 120_000;
 /** What `voiceSegmenter` records: mono 16-bit PCM at this rate. */
 const PCM_SAMPLE_RATE = 16_000;
+/** Most keep words the engine takes on /stt/transcribe (engine `stt.rs` `MAX_KEEP_WORDS`). */
+export const MAX_KEEP_WORDS = 160;
+/** Longest keep word the engine takes, in characters (engine `stt.rs` `MAX_KEEP_WORD_CHARS`). */
+export const MAX_KEEP_WORD_CHARS = 40;
+
+/**
+ * The keep words the engine accepts, in the order given: trimmed and lowercased, once each, none
+ * empty, none with a comma (the list's separator) or a control character, none longer than
+ * `MAX_KEEP_WORD_CHARS`, and the first `MAX_KEEP_WORDS` only. The engine refuses the whole phrase
+ * for one it does not accept, so a long taught phrase is left out here instead.
+ */
+export function engineKeepWords(words: readonly string[]): string[] {
+  const kept = new Set<string>();
+  for (const word of words) {
+    const plain = word.trim().toLowerCase();
+    if (!plain || plain.length > MAX_KEEP_WORD_CHARS || /[,\u0000-\u001f\u007f-\u009f]/.test(plain)) continue;
+    kept.add(plain);
+    if (kept.size === MAX_KEEP_WORDS) break;
+  }
+  return [...kept];
+}
 
 /*
  * Voice through the Incord engine. Watchman records and cuts the speech
@@ -124,8 +145,9 @@ export function pcmToWav(pcm: Uint8Array, sampleRate = PCM_SAMPLE_RATE): Uint8Ar
  * One phrase of 16 kHz mono PCM16 in, its text out. `prompt` names words the
  * model should expect; called by dictation.ts with the spoken send words.
  * `cwd`, the open project's folder, adds that project's own words on the engine
- * (Incord-STT-Small only). `keepWords`, dictation.ts's `SEND_WORDS`, are written by the engine
- * even when it scores them as noise, so a lone quiet "go" still sends.
+ * (Incord-STT-Small only). `keepWords` (dictation.ts's `SEND_WORDS`, and voice command phrases
+ * where commands run) are written by the engine even when it scores them as noise, so a lone quiet
+ * "go" still sends; only those it accepts are sent (`engineKeepWords`).
  */
 export async function transcribePhrase(
   pcm: Uint8Array,
@@ -134,7 +156,7 @@ export async function transcribePhrase(
   cwd = "",
   keepWords: readonly string[] = [],
 ): Promise<string> {
-  const response = await fetchEngine(ENGINE_API.voice.transcribe(language, prompt, cwd, keepWords), {
+  const response = await fetchEngine(ENGINE_API.voice.transcribe(language, prompt, cwd, engineKeepWords(keepWords)), {
     method: "POST",
     headers: { "content-type": "audio/wav" },
     body: pcmToWav(pcm),
