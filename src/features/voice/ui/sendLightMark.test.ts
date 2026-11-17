@@ -1,54 +1,55 @@
+import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { SendLightMark } from "./SendLightMark";
+import { SendQueuedDot, sendLightIconClass } from "./SendLightMark";
 
-const html = (light: "off" | "ready" | "wait" | "queued") => renderToStaticMarkup(createElement(SendLightMark, { light }));
+const dot = (light: "off" | "ready" | "wait" | "queued") => renderToStaticMarkup(createElement(SendQueuedDot, { light }));
 
 /*
- * The ring laid over the microphone and the hands-free button (VoiceButton.tsx): the app's green
- * and red in each theme (`dark:` is the dark theme), over the button without moving it, and a
- * slow pulse only for an owner who has not asked for reduced motion (`motion-safe:`).
+ * THE ICON ITSELF TAKES THE SEND LIGHT'S COLOUR (the owner, 2026-11-17: "why did you create a box
+ * around the mic; I asked for the colour of the icon"). The class goes on the mic glyph and the
+ * hands-free waves, whose strokes are `currentColor`, as the listening colour already does: the
+ * app's green and red in each theme (`dark:` is the dark theme), and no ring, box or overlay.
  */
-describe("the send light over a voice button", () => {
-  it("draws nothing when off", () => {
-    expect(html("off")).toBe("");
+describe("the send light on a voice icon", () => {
+  it("leaves the icon its own colour when off", () => {
+    expect(sendLightIconClass("off")).toBe("");
   });
 
-  it("is a still green ring when a send word sends now", () => {
-    const ready = html("ready");
-    expect(ready).toContain('data-send-light="ready"');
-    expect(ready).toContain("ring-emerald-600");
-    expect(ready).toContain("dark:ring-emerald-500");
-    expect(ready).not.toContain("red");
-    expect(ready).not.toContain("animate");
+  it("colours the icon green when a send word sends now", () => {
+    expect(sendLightIconClass("ready")).toBe("text-emerald-600 dark:text-emerald-500");
   });
 
-  it("is a pulsing red ring while the AI speaks, still for reduced motion", () => {
-    const wait = html("wait");
-    expect(wait).toContain('data-send-light="wait"');
-    expect(wait).toContain("ring-red-600");
-    expect(wait).toContain("dark:ring-red-500");
-    expect(wait).toContain("motion-safe:animate-pulse");
-    // Every animation is behind motion-safe: reduced motion leaves the red alone, unmoving.
-    expect(wait.replace(/motion-safe:animate-pulse/g, "")).not.toContain("animate");
-  });
-
-  it("adds a queued mark when a send word waits to go", () => {
-    const queued = html("queued");
-    expect(queued).toContain('data-send-light="queued"');
-    expect(queued).toContain("ring-red-600");
-    expect(queued).toContain("data-send-queued");
-    expect(queued.replace(/motion-safe:animate-pulse/g, "")).not.toContain("animate");
-  });
-
-  it("lies over its button without changing its size or layout", () => {
-    for (const light of ["ready", "wait", "queued"] as const) {
-      const mark = html(light);
-      expect(mark).toContain("absolute inset-0");
-      expect(mark).toContain("pointer-events-none");
-      expect(mark).toContain("rounded-[inherit]");
-      expect(mark).toContain('aria-hidden="true"');
+  it("colours the icon red while the AI speaks, and while a send word waits", () => {
+    for (const light of ["wait", "queued"] as const) {
+      expect(sendLightIconClass(light)).toBe("text-red-600 dark:text-red-500");
     }
+  });
+
+  it("is a colour only: never a ring, an outline or an animation of its own", () => {
+    for (const light of ["off", "ready", "wait", "queued"] as const) {
+      expect(sendLightIconClass(light)).not.toMatch(/ring|outline|border|animate|absolute/);
+    }
+  });
+
+  it("puts a small red dot on the icon's corner only while a send word waits", () => {
+    expect(dot("off")).toBe("");
+    expect(dot("ready")).toBe("");
+    expect(dot("wait")).toBe("");
+    const queued = dot("queued");
+    expect(queued).toContain("data-send-queued");
+    expect(queued).toContain("bg-red-600");
+    expect(queued).toContain("dark:bg-red-500");
+    expect(queued).toContain("rounded-full");
+    expect(queued).toContain("pointer-events-none");
+    expect(queued).not.toMatch(/ring|inset-0/);
+  });
+
+  // The hands-free waves keep moving while red; for reduced motion they stand still, colour only.
+  it("stills the waves for reduced motion", () => {
+    const css = readFileSync("src/styles/index.css", "utf8");
+    const reduced = css.match(/@media \(prefers-reduced-motion: reduce\) \{\s*\.group:hover \.voice-waves line,\s*\.voice-waves-moving line \{\s*animation: none;/);
+    expect(reduced, "the waves' reduced-motion rule").not.toBeNull();
   });
 });

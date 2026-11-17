@@ -27,7 +27,7 @@ import { loadPersonalPhrases } from "../model/personalPhrases";
 import { VoiceRouter } from "../model/voiceRouter";
 import { MicStoppedMark } from "./MicStoppedMark";
 import { SEND_LIGHT_LABEL, sendLight, type SendLight } from "../model/sendLight";
-import { SendLightMark } from "./SendLightMark";
+import { SendQueuedDot, sendLightIconClass } from "./SendLightMark";
 import { VoiceMode, keepFocus } from "./VoiceMode";
 
 /**
@@ -243,7 +243,7 @@ export function VoiceButton({
   /** When the voice was last done (0: not yet): a phrase soon after is still checked for its echo. */
   const voiceDoneAt = useRef(0);
   /**
-   * `voiceTalking` and `sendWhenDone` as last drawn: the send light on the buttons (SendLightMark)
+   * `voiceTalking` and `sendWhenDone` as last drawn: the send light on the icons (SendLightMark.tsx)
    * follows them. Not a state of its own; `showSendHold` copies the two after each change.
    */
   const [sendHold, setSendHold] = useState({ talking: false, queued: false });
@@ -743,6 +743,7 @@ export function VoiceButton({
         aria-label={micLabel}
         title={withLight(micLabel, micLight)}
         aria-pressed={listening && !auto}
+        data-send-light={micLight === "off" ? undefined : micLight}
         disabled={disabled}
         onMouseDown={keepFocus}
         onClick={toggleMic}
@@ -751,11 +752,18 @@ export function VoiceButton({
         }`}
       >
         {state === "transcribing" && !auto ? (
-          <LoaderCircle className="size-4 animate-spin" />
+          <LoaderCircle className={`size-4 animate-spin ${sendLightIconClass(micLight)}`} />
         ) : (
-          <Mic className={`size-[18px]${listening && !auto ? "animate-pulse" : ""}`} strokeWidth={2} />
+          // Listening, or the AI speaking with a send held, the glyph pulses (motion-safe: still for
+          // reduced motion), in the send light's colour: green now, red while the AI speaks.
+          <Mic
+            className={`size-[18px] ${sendLightIconClass(micLight)} ${
+              (listening && !auto) || micLight === "wait" || micLight === "queued" ? "motion-safe:animate-pulse" : ""
+            }`}
+            strokeWidth={2}
+          />
         )}
-        <SendLightMark light={micLight} />
+        <SendQueuedDot light={micLight} />
       </button>
 
       <span ref={menuAnchor} className="flex shrink-0 items-center">
@@ -764,6 +772,7 @@ export function VoiceButton({
           aria-label={autoLabel}
           title={withLight(autoLabel, autoLight)}
           aria-pressed={voiceMode}
+          data-send-light={autoLight === "off" ? undefined : autoLight}
           disabled={disabled && !voiceMode}
           onMouseDown={keepFocus}
           onClick={voiceMode ? endVoiceMode : openVoiceMode}
@@ -771,9 +780,10 @@ export function VoiceButton({
             auto ? "text-accent" : "text-content hover:bg-content/10"
           }`}
         >
-          <VoiceWaves moving={auto} className="size-[18px]" />
+          {/* The waves keep moving in the send light's colour: red while the AI speaks. */}
+          <VoiceWaves moving={auto} className={`size-[18px] ${sendLightIconClass(autoLight)}`} />
           {stopped && auto ? <MicStoppedMark /> : null}
-          <SendLightMark light={autoLight} />
+          <SendQueuedDot light={autoLight} />
         </button>
         <button
           type="button"
