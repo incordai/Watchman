@@ -255,7 +255,8 @@
     "btw_defaults": {
       "$comment": "What a /btw side question runs on when the owner has chosen nothing in Settings > Providers > Side questions (src/features/sessions/model/btwPrefs.ts): a side chat over the conversation, not coding, so the cheap model at LOW effort (the owner, 2026-11-11: \"/btw is only normal chat, not coding\"; it was high, 2026-11-07). The model picked in the /btw sheet still wins for that question. Agents not listed ask on the turn's own model. The newest of the family, written as under `subagent_defaults`.",
       "claude": { "model": "haiku", "effort": "low" },
-      "codex": { "model": "newest:luna", "effort": "low" }
+      "codex": { "model": "newest:luna", "effort": "low" },
+      "antigravity": { "model": "newest:flash", "effort": "low" }
     },
     "title_model_default": {
       "$comment": "What the session TITLE job runs on when the owner has chosen nothing (Settings > Providers > Background model, and a new Background jobs setup in Automations): the engine's own local model, on this machine (the owner, 2026-11-10: the title job only; commit messages, pull request text and worktree branch names stay on Automatic, each agent's own quick model). `harness` is the provider that serves it and `model` its catalogue id (src/features/sessions/model/models.ts). The owner's choice always wins. Every title tries this model first, however the last one went; where it is not downloaded, or cannot answer that one title, the title is written by the session's own agent on its model named in `fallback` (the owner, 2026-11-10: the cheapest of that agent) and the log line says so (src/integrations/harness/core/textHarness.ts). An agent `fallback` does not name runs its own quick model.",

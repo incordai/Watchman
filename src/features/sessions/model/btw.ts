@@ -16,7 +16,9 @@ import { resolveModel } from "./models";
 
 /**
  * Harnesses with an isolated text runner suitable for read-only side
- * conversations. fx, Hermes, and Antigravity do not expose one yet.
+ * conversations; the whole side thread goes in each prompt (`buildBtwPrompt`),
+ * so a one-shot runner is enough. Antigravity's is its `agy` CLI
+ * (`antigravityText.ts`). fx and Hermes do not expose one yet.
  */
 export const BTW_HARNESSES: readonly HarnessId[] = [
   "claude",
@@ -26,6 +28,7 @@ export const BTW_HARNESSES: readonly HarnessId[] = [
   "opencode",
   "pi",
   "omp",
+  "antigravity",
 ];
 
 export function supportsBtwHarness(

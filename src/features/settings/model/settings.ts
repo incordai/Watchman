@@ -901,6 +901,12 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     keywords: "btw side question aside model effort read only research",
   },
   {
+    id: "btw-antigravity",
+    section: "providers",
+    label: "Antigravity side questions",
+    keywords: "btw side question aside model effort read only research agy gemini",
+  },
+  {
     id: "provider-accounts",
     section: "providers",
     label: "Provider accounts",

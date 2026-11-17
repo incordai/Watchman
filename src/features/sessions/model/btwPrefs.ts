@@ -6,7 +6,8 @@ import type { HarnessId } from "./session";
 
 /*
  * The model and effort a `/btw` side question starts on (the owner, 2026-11-07:
- * a setting of its own for Claude and Codex). A side question is a chat beside
+ * a setting of its own for Claude and Codex; Antigravity too, parity row 7,
+ * 2026-11-17). A side question is a chat beside
  * the conversation, not coding, so by default it runs on the cheap model at LOW
  * effort (the owner, 2026-11-11; it was high) (`memory-engine.json` `watchman.btw_defaults`, the one settings
  * file), not on the session's own model. The owner's choice in Settings ›
@@ -21,13 +22,13 @@ import type { HarnessId } from "./session";
  * sub-agent choices beside it (`providers/model/subagentPrefs.ts`).
  */
 
-export type BtwProvider = "claude" | "codex";
+export type BtwProvider = "claude" | "codex" | "antigravity";
 
-export const BTW_PROVIDERS: readonly BtwProvider[] = ["claude", "codex"];
+export const BTW_PROVIDERS: readonly BtwProvider[] = ["claude", "codex", "antigravity"];
 
 /** Whether `harness` has a `/btw` model of its own. */
 export function btwModelChoice(harness: HarnessId | undefined): harness is BtwProvider {
-  return harness === "claude" || harness === "codex";
+  return harness !== undefined && (BTW_PROVIDERS as readonly HarnessId[]).includes(harness);
 }
 
 /** `model` and `effort` empty: the settings file's default. */
