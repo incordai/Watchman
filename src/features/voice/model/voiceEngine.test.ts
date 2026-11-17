@@ -97,6 +97,19 @@ describe("voice engine client", () => {
     expect(url).toMatch(/\/stt\/transcribe\?language=en&prompt=Send\.%20Go\.%20Submit\.$/);
   });
 
+  // The owner's lone "Go." scored inside the engine's noise range (Mac log, 2026-11-17) and was
+  // dropped there; named as a keep word, the engine writes it anyway. Fails if the words do not
+  // reach the engine as one comma-separated `keep_words`.
+  it("names the command words the engine must not drop as noise, when given", async () => {
+    const fetch = reply(200, { text: "Go." });
+    vi.stubGlobal("fetch", fetch);
+    await transcribePhrase(new Uint8Array([1, 2]), "en", "Send. Go.", "/w/app", ["go", "send it"]);
+    const [url] = fetch.mock.calls[0] as unknown as [string];
+    expect(url).toMatch(/\/stt\/transcribe\?language=en&prompt=Send\.%20Go\.&cwd=%2Fw%2Fapp&keep_words=go%2Csend%20it$/);
+    await transcribePhrase(new Uint8Array([1, 2]), "en", "", "", []);
+    expect((fetch.mock.calls[1] as unknown as [string])[0]).toMatch(/\/stt\/transcribe\?language=en$/);
+  });
+
   it("names why a phrase could not be transcribed", async () => {
     vi.stubGlobal("fetch", reply(503, { error: "no speech model" }));
     await expect(transcribePhrase(new Uint8Array(), "en")).rejects.toMatchObject({ code: "not-installed" });

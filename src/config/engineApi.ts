@@ -390,9 +390,14 @@ export const ENGINE_API = {
     /**
      * `cwd`, the open project's folder: the engine puts that project's own words before `prompt` on
      * Incord-STT-Small (engine `models/stt_words.rs`); the default model reads no prompt.
+     * `keepWords`, the command words the caller listens for: a phrase that is wholly one of them is
+     * written even below the default model's noise threshold (engine `stt.rs` `fast_text`; at most
+     * 20 of at most 24 characters; an older engine ignores it).
      */
-    transcribe: (language: string, prompt = "", cwd = "") =>
-      `/v1/memory/stt/transcribe?language=${enc(language)}${prompt ? `&prompt=${enc(prompt)}` : ""}${cwd ? `&cwd=${enc(cwd)}` : ""}`,
+    transcribe: (language: string, prompt = "", cwd = "", keepWords: readonly string[] = []) =>
+      `/v1/memory/stt/transcribe?language=${enc(language)}${prompt ? `&prompt=${enc(prompt)}` : ""}${cwd ? `&cwd=${enc(cwd)}` : ""}${
+        keepWords.length ? `&keep_words=${enc(keepWords.join(","))}` : ""
+      }`,
     /* Text to speech (engine cddf386b+); see features/voice/model/engineSpeech.ts. */
     speak: "/v1/memory/tts/speak",
     /** The same words as raw 16-bit PCM pieces sent as they are made (`speech.ts` streamWithEngine). */
