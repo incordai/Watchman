@@ -48,7 +48,8 @@ export async function projectMemoryForPlan(request: string, cwd: string): Promis
       roadmapStatus(cwd),
     ]);
     const topics = sources?.topics?.filter((id) => typeof id === "string" && id) ?? [];
-    // An engine whose plan context already carries the milestone (the same heading) is not repeated.
+    // The engine's plan context carries the milestone itself (Inmem `orchestration/roadmap_seed.rs`, in these
+    // same words); only an older engine's lacks it, and then this one stands in.
     const milestone = text.includes(MILESTONE_HEADING) ? "" : nextMilestoneBlock(roadmap);
     const all = [text.trim(), milestone].filter(Boolean).join("\n\n");
     return { text: all, problems, notInProject: false, ...(project ? { found: { project, topics } } : {}) };
@@ -62,46 +63,70 @@ export async function projectMemoryForPlan(request: string, cwd: string): Promis
   }
 }
 
-/** The longest milestone text put in front of the lead. */
-const MILESTONE_CHARS = 4_000;
-/** The heading of the milestone block, by which one already in the engine's plan context is known. */
-export const MILESTONE_HEADING = "## The next milestone (docs/ROADMAP.md)";
+/**
+ * The heading of the milestone section, the engine's own (Inmem `orchestration/roadmap_seed.rs`
+ * `milestone_section`), by which one already in its plan context is known.
+ */
+export const MILESTONE_HEADING = "## The roadmap's next milestone";
 
 /**
  * THE NEXT MILESTONE, FOR "ORCHESTRATE THE NEXT MILESTONE" (orchestration-check.md 3.3: orchestration
- * read no roadmap). The milestone the engine names next in `docs/ROADMAP.md` (its roadmap view,
- * `features/projects/model/roadmapFlow.ts`), its text, its independent parts ([`milestonePartsOf`],
- * the engine's `milestone_split::parts_of`), and how to plan them as the orchestration card: what the
- * parts share first, one task per part in parallel, then one task with files ["."] for the checks.
- * "" when the project has no roadmap, it is finished, or the engine did not answer.
+ * read no roadmap), in the engine's words and format (`roadmap_seed.rs` `milestone_section`), so both
+ * planners are told the same: the open roadmap's next milestone (its id, title, status and whole text,
+ * from the engine's roadmap view, `features/projects/model/roadmapFlow.ts`), then one line per part with
+ * the files it owns and the test it must pass ([`milestoneParts`], the engine's `parts_with_text`).
+ * "" when no milestone is open: no roadmap, the setup not done, the roadmap finished, or no answer.
  */
 export function nextMilestoneBlock(view: RoadmapView | null): string {
-  if (!view?.registered || !view.next || view.finished) return "";
-  const milestone = view.milestones.find((m) => m.id === view.next);
-  if (!milestone) return "";
-  const parts = milestonePartsOf(milestone.body);
-  const plan = parts.length
-    ? [
-        `Its parts that do not depend on each other:\n${parts.map((part, i) => `${i + 1}. ${part}`).join("\n")}`,
-        'When the request is to build this milestone, plan it as the card: first one task that writes what the parts share (the schema, the API types, the files more than one part reads), then one task per part, each depending on that first task and with files disjoint from the others so they run in parallel, then one last task with files ["."] that depends on every part and runs the project\'s checks and tests.',
-      ]
-    : [
-        'It names no parts. When the request is to build this milestone, plan the tasks the work needs, and end with one task with files ["."] that depends on the others and runs the project\'s checks and tests.',
-      ];
-  const body = milestone.body.trim().slice(0, MILESTONE_CHARS);
-  return [`${MILESTONE_HEADING}: ${milestone.id} ${milestone.title}`.trim(), body, ...plan].join("\n\n");
+  if (!view?.registered || !view.setupDone || !view.milestones.length || view.finished || !view.next) return "";
+  const next = view.milestones.find((m) => m.id === view.next);
+  if (!next) return "";
+  const named = next.title ? `${next.id} (${next.title})` : next.id;
+  const parts = milestoneParts(next.body);
+  let out = `${MILESTONE_HEADING}\n${named} [${next.status}]\n${next.body.trim()}\n`;
+  if (!parts.length) {
+    return `${out}\nIt names no parts: plan its tasks from its text, each with the test it must pass (from docs/VERIFICATION.md).`;
+  }
+  out +=
+    "\nIts parts, one task per part, each owning its files, after one task for what the parts share and before one task that runs the project's checks. Each task carries its part's test; where none is named, write one from docs/VERIFICATION.md:\n";
+  for (const part of parts) out += `- ${part.text}\n  test: ${part.test ?? "none named"}\n`;
+  return out.trimEnd();
+}
+
+/** A milestone's part: its name, its whole bullet (the files it owns and more), and the test its bullet names. */
+export type MilestonePart = { name: string; text: string; test: string | null };
+
+/** The words that name a part's test in its bullet (the engine's `TEST_MARKS`), in the order looked for. */
+const TEST_MARKS = ["tests:", "test:", "tested by"] as const;
+
+/** The test a part's bullet names: what follows its first test mark, to the end of the bullet. */
+function testOf(item: string): string | null {
+  const lower = item.toLowerCase();
+  let found: { at: number; mark: string } | null = null;
+  for (const mark of TEST_MARKS) {
+    const at = lower.indexOf(mark);
+    if (at >= 0 && (!found || at < found.at)) found = { at, mark };
+  }
+  if (!found) return null;
+  const test = item.slice(found.at + found.mark.length).trim().replace(/[.;]+$/, "").trim();
+  return test || null;
+}
+
+/** The names of a milestone section's parts ([`milestoneParts`]), as the engine's `milestone_split::parts_of`. */
+export function milestonePartsOf(section: string): string[] {
+  return milestoneParts(section).map((part) => part.name);
 }
 
 /**
- * The parts a milestone's section names, in order, as the engine reads them (`milestone_split::parts_of`):
+ * The parts a milestone's section names, in order, as the engine reads them (`milestone_split::parts_with_text`):
  * a `Parts:` line (also `**Parts:**`, `### Parts`, `Independent parts:`) opens a list whose bullets are
  * parts until the first line that is no bullet, each named by what comes before its first `:` or ` - `;
  * a `- Part: name` (or `Part 2: name`) bullet anywhere is a part too. A name is kept once, any case.
  */
-export function milestonePartsOf(section: string): string[] {
-  const out: string[] = [];
-  const push = (name: string) => {
-    if (name && !out.some((n) => n.toLowerCase() === name.toLowerCase())) out.push(name);
+export function milestoneParts(section: string): MilestonePart[] {
+  const out: MilestonePart[] = [];
+  const push = (name: string, item: string) => {
+    if (name && !out.some((p) => p.name.toLowerCase() === name.toLowerCase())) out.push({ name, text: item, test: testOf(item) });
   };
   const nameOf = (item: string) => {
     const ends = [item.indexOf(":"), item.indexOf(" - ")].filter((at) => at >= 0);
@@ -131,8 +156,8 @@ export function milestonePartsOf(section: string): string[] {
     const bullet = line.startsWith("- ") || line.startsWith("* ") ? line.slice(2).trim() : null;
     if (bullet !== null) {
       const named = partItem(bullet);
-      if (named) push(named);
-      else if (inList) push(nameOf(bullet));
+      if (named) push(named, bullet);
+      else if (inList) push(nameOf(bullet), bullet);
     } else if (line) inList = false;
   }
   return out;
