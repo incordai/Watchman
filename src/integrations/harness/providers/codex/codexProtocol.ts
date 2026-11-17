@@ -1143,6 +1143,22 @@ export function codexSubagentStates(
 }
 
 /**
+ * A child thread's turn starting or ending, from its own notification: the
+ * running turn's id on `turn/started`, null once it ended. Anything else is
+ * no change. What `codex.ts` stopCodexTask interrupts to stop that one agent.
+ */
+export function childTurnChange(
+  method: string,
+  params: unknown,
+): { turnId: string | null } | null {
+  if (method === "turn/started") {
+    const turnId = stringField(asRecord(asRecord(params)?.turn), "id");
+    return turnId ? { turnId } : null;
+  }
+  return method === "turn/completed" ? { turnId: null } : null;
+}
+
+/**
  * Thread ids a collab item ties to an agent row, so the child thread's own
  * notifications can be mirrored back onto it. Codex runs each subagent as a
  * separate thread on the same connection.
