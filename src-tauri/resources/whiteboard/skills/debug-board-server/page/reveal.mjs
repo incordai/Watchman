@@ -1,6 +1,7 @@
 // Watchman Whiteboard: the pure half of the drawing animation (see ../../../UPSTREAM). When an agent draws,
-// the page reveals the new Elements like a person at a whiteboard: shapes are traced, then arrows and lines
-// grow from start to end, then text is written letter by letter. This file plans and times that; app.js puts
+// the page reveals the new Elements like a person at a whiteboard explaining them, one step at a time along the
+// diagram's flow: a shape is traced and its label written at once, then the arrow leaving it grows (with its
+// label), then the next shape, and so on (see revealPlan). This file plans and times that; app.js puts
 // the frames on screen as local Elements that are never sent (ANIMATION_MARK). No browser or Excalidraw here:
 // test/unit/reveal.test.js loads this same file.
 
@@ -21,8 +22,15 @@ export const REVEAL = Object.freeze({
   DEFAULT_SPEED: 1,
   MAX_SPEED: 10,
   ELLIPSE_STEPS: 32,
-  // Two shapes are in one row when the top of the second is at most this far (or half the first one's height) below.
+  // Two Elements are in one row when the top of the second is at most this far below the row's top, or half
+  // the height of the lower of the two (a tall lifeline does not swallow the arrows beside it).
   ROW_MIN_PX: 10,
+  // A free text (not bound) this near an arrow is that arrow's label, as Mermaid places some labels.
+  LABEL_NEAR_PX: 40,
+  // The page waits this long after scrolling to a drawing, so its first step is drawn where the viewer looks.
+  SCROLL_WAIT_MS: 600,
+  // The frames of the page come about this often (ms).
+  FRAME_MS: 33,
 });
 
 // customData flag of the animation's own Elements: the page never sends them (app.js collectChanges).
@@ -47,14 +55,38 @@ export function animationSpeed({ param, reducedMotion = false, hidden = false } 
   return Math.min(value, REVEAL.MAX_SPEED);
 }
 
+function isLinear(element) {
+  return LINEAR_TYPES.includes(element.type) && Array.isArray(element.points) && element.points.length >= 2;
+}
+
 // The box of an Element; arrows and lines by their points.
 function boxOf(element) {
   if (Array.isArray(element.points) && element.points.length > 0) {
     const xs = element.points.map((p) => element.x + p[0]);
     const ys = element.points.map((p) => element.y + p[1]);
-    return { x: Math.min(...xs), y: Math.min(...ys), height: Math.max(...ys) - Math.min(...ys) };
+    return { x: Math.min(...xs), y: Math.min(...ys), width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) };
   }
-  return { x: element.x, y: element.y, height: element.height || 0 };
+  return { x: element.x, y: element.y, width: element.width || 0, height: element.height || 0 };
+}
+
+function centerOf(element) {
+  const box = boxOf(element);
+  return [box.x + box.width / 2, box.y + box.height / 2];
+}
+
+// The distance from a point to the path of an arrow or line.
+function distanceToPath([px, py], line) {
+  let best = Infinity;
+  for (let i = 1; i < line.points.length; i += 1) {
+    const ax = line.x + line.points[i - 1][0];
+    const ay = line.y + line.points[i - 1][1];
+    const bx = line.x + line.points[i][0];
+    const by = line.y + line.points[i][1];
+    const length2 = (bx - ax) ** 2 + (by - ay) ** 2;
+    const t = length2 > 0 ? Math.max(0, Math.min(1, ((px - ax) * (bx - ax) + (py - ay) * (by - ay)) / length2)) : 0;
+    best = Math.min(best, Math.hypot(px - (ax + t * (bx - ax)), py - (ay + t * (by - ay))));
+  }
+  return best;
 }
 
 // Rows from top to bottom, each row from left to right.
@@ -65,7 +97,7 @@ export function readingOrder(elements) {
   for (const element of byTop) {
     const row = rows[rows.length - 1];
     const box = boxes.get(element);
-    if (row && box.y <= row.top + Math.max(REVEAL.ROW_MIN_PX, row.height / 2)) row.items.push(element);
+    if (row && box.y <= row.top + Math.max(REVEAL.ROW_MIN_PX, Math.min(row.height, box.height) / 2)) row.items.push(element);
     else rows.push({ top: box.y, height: box.height, items: [element] });
   }
   return rows.flatMap((row) => row.items.sort((a, b) => boxes.get(a).x - boxes.get(b).x));
@@ -85,59 +117,142 @@ function stepOf(element) {
   return { id: element.id, kind: "show" };
 }
 
-// The plan of the reveal: `parts` parts (one per sentence of the narration), each a list of steps
-// { id, kind: "shape" | "show" | "line" | "text", chars? }. The things to draw (shapes, free texts, pictures,
-// loose lines) go in reading order and are split evenly into the parts; a label goes with its shape (or
-// arrow), an arrow between two new shapes with the later of them. In each part: shapes, then lines, then text.
-export function revealPlan(elements, parts = 1) {
-  const count = Math.max(1, Math.floor(parts) || 1);
+// Left to right, then top to bottom: the order of the arrows that leave one shape.
+function byPlace(a, b) {
+  return a.at[0] - b.at[0] || a.at[1] - b.at[1];
+}
+
+// The step groups of the reveal, in the order a person explaining the drawing would draw them. A group is one
+// thing and its label(s): a shape (traced) and its text, or an arrow (grown) and its label.
+// - A label is a text bound to a shape or arrow (containerId), or a free text that lies inside a shape or
+//   within LABEL_NEAR_PX of an arrow (Mermaid puts some labels on their own).
+// - The walk starts at the shapes that no arrow comes into (in reading order, each walked to its end before
+//   the next), else at the first shape in reading order. Breadth first: at each shape, every arrow that leaves
+//   it is drawn in turn, arrows to new shapes first (their targets left to right, then top to bottom), then
+//   arrows back to shapes already drawn; a new target is drawn right after its arrow and walked later. An arrow
+//   is drawn once, when its source is reached; its target is never drawn twice.
+// - Loose lines and arrows (no shape at either end; sequence diagrams) go in reading order among the start
+//   shapes. Shapes the walk never reached come last, in reading order, each walked the same way.
+// A table (cells, no arrows) is thus drawn row by row from the top, each cell followed by its text.
+export function revealGroups(elements) {
   const ids = new Set(elements.map((element) => element.id));
   const labels = new Map();
-  const units = [];
-  const attached = [];
+  const addLabel = (ownerId, text) => {
+    if (!labels.has(ownerId)) labels.set(ownerId, []);
+    labels.get(ownerId).push(text);
+  };
+  const free = [];
   for (const element of elements) {
-    if (element.type === "text" && element.containerId && ids.has(element.containerId)) {
-      if (!labels.has(element.containerId)) labels.set(element.containerId, []);
-      labels.get(element.containerId).push(element);
+    if (element.type === "text" && element.containerId && ids.has(element.containerId)) addLabel(element.containerId, element);
+    else free.push(element);
+  }
+  const lines = free.filter(isLinear);
+  const shapes = free.filter((element) => !isLinear(element) && element.type !== "text");
+  const nodes = [...shapes];
+  for (const text of free.filter((element) => element.type === "text")) {
+    const center = centerOf(text);
+    const holders = shapes.filter((shape) => {
+      const box = boxOf(shape);
+      return center[0] >= box.x && center[0] <= box.x + box.width && center[1] >= box.y && center[1] <= box.y + box.height;
+    });
+    if (holders.length > 0) {
+      const smallest = holders.reduce((a, b) => (boxOf(b).width * boxOf(b).height < boxOf(a).width * boxOf(a).height ? b : a));
+      addLabel(smallest.id, text);
       continue;
     }
-    const ends = LINEAR_TYPES.includes(element.type)
-      ? [element.startBinding, element.endBinding].map((b) => b && b.elementId).filter((id) => id && ids.has(id))
-      : [];
-    if (ends.length > 0) attached.push({ element, ends });
-    else units.push(element);
+    // Arrows before plain lines: a label sits on an arrow, a lifeline is only near it.
+    const near = (list) => list
+      .map((line) => ({ line, distance: distanceToPath(center, line) }))
+      .filter((entry) => entry.distance <= REVEAL.LABEL_NEAR_PX)
+      .sort((a, b) => a.distance - b.distance)[0];
+    const hit = near(lines.filter((line) => line.type === "arrow")) || near(lines.filter((line) => line.type !== "arrow"));
+    if (hit) addLabel(hit.line.id, text);
+    else nodes.push(text);
   }
-  const ordered = readingOrder(units);
-  const partOf = new Map();
-  const sizes = splitEven(ordered.length, count);
+  const nodeById = new Map(nodes.map((node) => [node.id, node]));
+  const endNode = (line, end) => {
+    const binding = line[end];
+    return binding && nodeById.has(binding.elementId) ? nodeById.get(binding.elementId) : null;
+  };
+  const outgoing = new Map();
+  const comingIn = new Map();
+  const reached = new Set();
+  const loose = [];
+  for (const line of lines) {
+    const from = endNode(line, "startBinding");
+    const to = endNode(line, "endBinding");
+    if (from) {
+      if (!outgoing.has(from.id)) outgoing.set(from.id, []);
+      outgoing.get(from.id).push(line);
+      if (to && to.id !== from.id) reached.add(to.id);
+    } else if (to) {
+      // From a shape already on the board: drawn right after the new shape it goes into.
+      if (!comingIn.has(to.id)) comingIn.set(to.id, []);
+      comingIn.get(to.id).push(line);
+    } else {
+      loose.push(line);
+    }
+  }
+  const groups = [];
+  const drawn = new Set();
+  const groupOf = (element) => [stepOf(element), ...readingOrder(labels.get(element.id) || []).map(stepOf)];
+  const drawLine = (line) => {
+    if (drawn.has(line.id)) return;
+    drawn.add(line.id);
+    groups.push(groupOf(line));
+  };
+  const drawNode = (node) => {
+    drawn.add(node.id);
+    groups.push(groupOf(node));
+    for (const line of readingOrder(comingIn.get(node.id) || [])) drawLine(line);
+  };
+  const walk = (start) => {
+    if (drawn.has(start.id)) return;
+    drawNode(start);
+    const queue = [start];
+    while (queue.length > 0) {
+      const node = queue.shift();
+      const leaving = (outgoing.get(node.id) || []).map((line) => {
+        const to = endNode(line, "endBinding");
+        const box = to ? boxOf(to) : null;
+        const last = line.points[line.points.length - 1];
+        return { line, to, at: box ? [box.x, box.y] : [line.x + last[0], line.y + last[1]], back: Boolean(to && drawn.has(to.id)) };
+      });
+      const ordered = [...leaving.filter((e) => !e.back).sort(byPlace), ...leaving.filter((e) => e.back).sort(byPlace)];
+      for (const { line, to } of ordered) {
+        drawLine(line);
+        if (to && !drawn.has(to.id)) {
+          drawNode(to);
+          queue.push(to);
+        }
+      }
+    }
+  };
+  const order = readingOrder(nodes);
+  const starts = order.filter((node) => !reached.has(node.id));
+  if (starts.length === 0 && order.length > 0) starts.push(order[0]);
+  const startIds = new Set(starts.map((node) => node.id));
+  const looseIds = new Set(loose.map((line) => line.id));
+  for (const element of readingOrder([...starts, ...loose])) {
+    if (looseIds.has(element.id)) drawLine(element);
+    else if (startIds.has(element.id)) walk(element);
+  }
+  for (const node of order) walk(node);
+  return groups;
+}
+
+// The plan of the reveal: `parts` parts (one per sentence of the narration), each a list of steps
+// { id, kind: "shape" | "show" | "line" | "text", chars? } in drawing order. The step groups of revealGroups are
+// split evenly into the parts, in order: with as many sentences as groups, part k is the k-th group.
+export function revealPlan(elements, parts = 1) {
+  const count = Math.max(1, Math.floor(parts) || 1);
+  const groups = revealGroups(elements);
+  const sizes = splitEven(groups.length, count);
   let next = 0;
-  sizes.forEach((size, part) => {
-    for (let i = 0; i < size; i += 1) {
-      partOf.set(ordered[next].id, part);
-      next += 1;
-    }
-  });
-  const plan = Array.from({ length: count }, () => ({ units: [], lines: [] }));
-  for (const element of ordered) {
-    const part = plan[partOf.get(element.id)];
-    part.units.push(element);
-    if (stepOf(element).kind === "line") part.lines.push(element);
-  }
-  for (const { element, ends } of attached) {
-    // An end that is itself an arrow goes by that arrow's part, else the first part.
-    const part = Math.max(...ends.map((id) => (partOf.has(id) ? partOf.get(id) : 0)));
-    partOf.set(element.id, part);
-    plan[part].lines.push(element);
-  }
-  return plan.map(({ units: list, lines }) => {
-    const shapes = list.filter((element) => ["shape", "show"].includes(stepOf(element).kind)).map(stepOf);
-    const orderedLines = readingOrder(lines);
-    const texts = [];
-    for (const element of [...list.filter((e) => stepOf(e).kind !== "line"), ...orderedLines]) {
-      if (element.type === "text") texts.push(stepOf(element));
-      for (const label of labels.get(element.id) || []) texts.push(stepOf(label));
-    }
-    return { steps: [...shapes, ...orderedLines.map(stepOf), ...texts] };
+  return sizes.map((size) => {
+    const steps = groups.slice(next, next + size).flat();
+    next += size;
+    return { steps };
   });
 }
 
@@ -257,7 +372,22 @@ export function textAt(text, t) {
   const chars = Array.from(String(text || ""));
   if (t >= 1) return chars.join("");
   if (t <= 0) return "";
-  return chars.slice(0, Math.floor(t * chars.length)).join("");
+  // Once writing has started, at least the first letter shows.
+  return chars.slice(0, Math.max(1, Math.floor(t * chars.length))).join("");
+}
+
+// The times (ms from the start) at which the page shows a frame: one every frameMs, plus the middle of every
+// step that no regular frame falls inside, so every step (the first included) is seen half drawn before it is
+// whole, however short the budget makes it. The last time is the end: the finished drawing.
+export function revealTimeline(schedule, frameMs = REVEAL.FRAME_MS) {
+  const times = new Set();
+  for (let t = frameMs; t < schedule.totalMs; t += frameMs) times.add(t);
+  const ticks = [...times];
+  for (const step of schedule.steps) {
+    if (!ticks.some((t) => t > step.startMs && t < step.endMs)) times.add((step.startMs + step.endMs) / 2);
+  }
+  times.add(schedule.totalMs);
+  return [...times].sort((a, b) => a - b);
 }
 
 // What the page announces when part `index` (from 0) of the narration starts: part counts from 1.

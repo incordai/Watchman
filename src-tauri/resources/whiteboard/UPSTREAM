@@ -41,3 +41,11 @@ Changes made by Incord AI, newest last:
   watchman-whiteboard:say {text, part, parts, jobId} and posts it to the parent or opener window.
   drawSkeletons now binds arrows to the Board shapes as they are after the animation. Tests:
   test/unit/reveal.test.js and new cases in board-ops, board-hub-ops, operations, server and mcp tests.
+- 2026-11-17: the drawing animation follows the diagram's flow (the owner, after watching it): each
+  shape is traced and its text written at once, then the arrow leaving it and its label, then its
+  target, breadth first from the shapes no arrow comes into (reveal.mjs revealGroups); back arrows are
+  drawn when their source is reached; free texts inside a shape or beside an arrow count as its label;
+  tables row by row. `say` parts follow the same step groups. The first step was drawn during the
+  animated scroll to the drawing: the animation now starts after the scroll, and frames follow
+  reveal.mjs revealTimeline, which shows every step half drawn. window.__wbRevealLog records each step
+  as it starts ({step, elementId, kind, at, jobId}) for checks in a browser.

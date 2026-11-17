@@ -43,37 +43,132 @@ test("reading order: rows from top to bottom, each row from left to right", asyn
   assert.deepEqual(readingOrder([low, shape("top", 500, 0)]).map((e) => e.id), ["top", "low"]);
 });
 
-test("one part: shapes are traced first, then arrows grow, then text is written", async () => {
-  const { revealPlan } = await load();
-  const elements = [
-    label("lb", "b", "World"), arrow("ab", "a", "b"), shape("b", 300, 0), label("la", "a", "Hello"),
-    shape("a", 0, 0), { id: "free", type: "text", x: 0, y: 200, width: 40, height: 25, text: "note" },
-    { id: "pic", type: "image", x: 600, y: 0, width: 50, height: 50 },
-    shape("tilted", 0, 400, { angle: 0.5 }), { id: "row", type: "line", x: 0, y: 100, width: 400, height: 0, points: [[0, 0], [400, 0]] },
+// The owner's example as @excalidraw/mermaid-to-excalidraw gives it after convertToExcalidrawElements:
+//   flowchart LR: A[write code] --> B[run tests] --> C{green?}; C -- yes --> D[ship]; C -- no --> A
+// Node labels and edge labels are texts bound by containerId; `freeLabels` puts yes/no on their own instead.
+// @purity pure
+function ownerFlowchart({ freeLabels = false } = {}) {
+  const yes = freeLabels
+    ? { id: "yes", type: "text", x: 545, y: 10, width: 30, height: 20, angle: 0, containerId: null, text: "yes" }
+    : label("yes", "eCD", "yes");
+  const no = freeLabels
+    ? { id: "no", type: "text", x: 245, y: 120, width: 30, height: 20, angle: 0, containerId: null, text: "no" }
+    : label("no", "eCA", "no");
+  // Shuffled, so only the walk decides the order.
+  return [
+    arrow("eCA", "C", "A", { x: 460, y: 70, points: [[0, 0], [0, 60], [-400, 60], [-400, -10]] }), no,
+    label("D-l", "D", "ship"), yes, arrow("eCD", "C", "D", { x: 520, y: 30, points: [[0, 0], [80, 0]] }),
+    shape("D", 600, 0, { width: 120, height: 60 }), label("C-l", "C", "green?"),
+    shape("C", 400, -10, { type: "diamond", width: 120, height: 80 }), arrow("eBC", "B", "C", { x: 320, y: 30, points: [[0, 0], [80, 0]] }),
+    label("B-l", "B", "run tests"), shape("B", 200, 0, { width: 120, height: 60 }),
+    arrow("eAB", "A", "B", { x: 120, y: 30, points: [[0, 0], [80, 0]] }), label("A-l", "A", "write code"),
+    shape("A", 0, 0, { width: 120, height: 60 }),
   ];
-  const plan = revealPlan(elements);
+}
+
+// What a viewer sees, step by step (each shape traced, then its text written; each arrow grown, then its label):
+// the "write code" box, "write code", the arrow to "run tests", the "run tests" box, "run tests", the arrow to
+// the diamond, the diamond, "green?", the arrow to "ship", "yes", the "ship" box, "ship", the arrow back to
+// "write code", "no". That is the flow a person explains; nothing is drawn twice.
+const OWNER_SEQUENCE = [
+  "shape:A", "text:A-l", "line:eAB", "shape:B", "text:B-l", "line:eBC", "shape:C", "text:C-l",
+  "line:eCD", "text:yes", "shape:D", "text:D-l", "line:eCA", "text:no",
+];
+
+test("sequence 1, the owner's flowchart: each step's shape and label, then the arrow leaving it, along the flow", async () => {
+  const { revealPlan, revealGroups } = await load();
+  const plan = revealPlan(ownerFlowchart());
   assert.equal(plan.length, 1);
-  assert.deepEqual(stepsOf(plan[0]), [
-    "shape:a", "shape:b", "show:pic", "show:tilted", "line:ab", "line:row", "text:la", "text:lb", "text:free",
+  assert.deepEqual(stepsOf(plan[0]), OWNER_SEQUENCE);
+  assert.equal(plan[0].steps.find((s) => s.id === "A-l").chars, 10);
+  assert.equal(plan[0].steps[0].kind, "shape", "it starts by tracing the first shape");
+  // Step groups: a shape with its text, an arrow with its label.
+  assert.deepEqual(revealGroups(ownerFlowchart()).map((g) => g.map((s) => s.id)), [
+    ["A", "A-l"], ["eAB"], ["B", "B-l"], ["eBC"], ["C", "C-l"], ["eCD", "yes"], ["D", "D-l"], ["eCA", "no"],
   ]);
-  assert.equal(plan[0].steps.find((s) => s.id === "la").chars, 5);
 });
 
-test("parts follow the drawing order; a label goes with its shape, an arrow with the later of its ends", async () => {
+test("sequence 1 with say: part k is the k-th step groups, in the same order", async () => {
+  const { revealPlan } = await load();
+  assert.deepEqual(revealPlan(ownerFlowchart(), 8).map(stepsOf)[5], ["line:eCD", "text:yes"]);
+  assert.deepEqual(revealPlan(ownerFlowchart(), 4).map(stepsOf), [
+    ["shape:A", "text:A-l", "line:eAB"], ["shape:B", "text:B-l", "line:eBC"],
+    ["shape:C", "text:C-l", "line:eCD", "text:yes"], ["shape:D", "text:D-l", "line:eCA", "text:no"],
+  ]);
+  // More sentences than steps: the extra parts are empty, so every sentence is still announced.
+  assert.deepEqual(revealPlan([shape("a", 0, 0)], 3).map(stepsOf), [["shape:a"], [], []]);
+});
+
+// A 3-row table from draw_table (lib/table.js): a free title text above, cells with bound labels, one empty cell.
+// A viewer sees: the title written, then row 1 (header) cell by cell, each cell traced and its text written at
+// once, then row 2, then row 3 (the empty cell is only traced).
+test("sequence 2, a 3-row table: title, then row by row, each cell then its text", async () => {
+  const { revealPlan } = await load();
+  const cells = [];
+  for (let r = 1; r <= 3; r += 1) {
+    for (let c = 1; c <= 2; c += 1) {
+      const id = `t1-r${r}c${c}`;
+      cells.push(shape(id, (c - 1) * 100, 40 * r, { height: 40 }));
+      if (!(r === 3 && c === 2)) cells.push(label(`${id}-l`, id, `cell ${r}${c}`));
+    }
+  }
+  const title = { id: "t1-title", type: "text", x: 0, y: 0, width: 100, height: 30, angle: 0, text: "Plan" };
+  assert.deepEqual(stepsOf(revealPlan([...cells.reverse(), title])[0]), [
+    "text:t1-title",
+    "shape:t1-r1c1", "text:t1-r1c1-l", "shape:t1-r1c2", "text:t1-r1c2-l",
+    "shape:t1-r2c1", "text:t1-r2c1-l", "shape:t1-r2c2", "text:t1-r2c2-l",
+    "shape:t1-r3c1", "text:t1-r3c1-l", "shape:t1-r3c2",
+  ]);
+});
+
+// Two start nodes: A --> C, B --> C, C --> D (A above B, both left of C). A viewer sees: A and "A", the arrow
+// to C, C and "C", the arrow to D, D and "D" (the first start walked to its end); then B and "B", and the arrow
+// from B into C, which is already there and is not drawn again.
+test("sequence 3, two start nodes: the first start is walked to its end, then the second", async () => {
   const { revealPlan } = await load();
   const elements = [
-    shape("a", 0, 0), label("la", "a", "A"), shape("b", 200, 0), label("lb", "b", "B"),
-    shape("c", 400, 0), label("lc", "c", "C"), arrow("ab", "a", "b"), arrow("bc", "b", "c"),
-    // An arrow bound to a shape that is already on the board goes by its own place.
-    arrow("old", "boardShape", null, { x: 0, y: 300 }),
+    shape("D", 400, 100), label("D-l", "D", "D"), arrow("eCD", "C", "D", { x: 300, y: 125 }),
+    shape("C", 200, 100), label("C-l", "C", "C"), arrow("eBC", "B", "C", { x: 100, y: 225, points: [[0, 0], [100, -100]] }),
+    shape("B", 0, 200), label("B-l", "B", "B"), arrow("eAC", "A", "C", { x: 100, y: 25, points: [[0, 0], [100, 100]] }),
+    shape("A", 0, 0), label("A-l", "A", "A"),
   ];
-  const plan = revealPlan(elements, 2);
-  assert.equal(plan.length, 2);
-  assert.deepEqual(stepsOf(plan[0]), ["shape:a", "shape:b", "line:ab", "text:la", "text:lb"]);
-  assert.deepEqual(stepsOf(plan[1]), ["shape:c", "line:bc", "line:old", "text:lc"]);
-  // More sentences than things to draw: the extra parts are empty, so every sentence is still announced.
-  const many = revealPlan([shape("a", 0, 0)], 3);
-  assert.deepEqual(many.map(stepsOf), [["shape:a"], [], []]);
+  assert.deepEqual(stepsOf(revealPlan(elements)[0]), [
+    "shape:A", "text:A-l", "line:eAC", "shape:C", "text:C-l", "line:eCD", "shape:D", "text:D-l",
+    "shape:B", "text:B-l", "line:eBC",
+  ]);
+});
+
+// Labels that Mermaid puts as texts of their own. (a) The owner's flowchart with yes/no as free texts beside
+// their arrows: the same sequence as sequence 1, each label written right after its arrow. (b) A sequence
+// diagram: actor boxes with their names as free texts inside, dashed lifelines, message arrows bound to
+// nothing with their texts just above, and the actor boxes again at the bottom. A viewer sees: Alice's box and
+// "Alice", Bob's box and "Bob", the two lifelines, message 1 and "hello", message 2 and "hi back", then the
+// bottom boxes, each with its name: the conversation from top to bottom.
+test("sequence 4, labels as texts of their own: written right after their arrow or inside their box", async () => {
+  const { revealPlan } = await load();
+  const free = stepsOf(revealPlan(ownerFlowchart({ freeLabels: true }))[0]);
+  assert.deepEqual(free, OWNER_SEQUENCE);
+  const name = (id, x, y, text) => ({ id, type: "text", x, y, width: 60, height: 20, angle: 0, containerId: null, text });
+  const lifeline = (id, x) => ({ id, type: "line", x, y: 40, width: 0, height: 360, angle: 0, points: [[0, 0], [0, 360]] });
+  const sequence = [
+    shape("A2", 0, 400, { height: 40 }), name("A2-t", 20, 410, "Alice"), shape("B2", 300, 400, { height: 40 }), name("B2-t", 320, 410, "Bob"),
+    arrow("m2", null, null, { x: 350, y: 150, points: [[0, 0], [-300, 0]] }), name("m2-t", 170, 130, "hi back"),
+    arrow("m1", null, null, { x: 50, y: 100, points: [[0, 0], [300, 0]] }), name("m1-t", 170, 80, "hello"),
+    lifeline("lB", 350), lifeline("lA", 50),
+    shape("A", 0, 0, { height: 40 }), name("A-t", 20, 10, "Alice"), shape("B", 300, 0, { height: 40 }), name("B-t", 320, 10, "Bob"),
+  ];
+  assert.deepEqual(stepsOf(revealPlan(sequence)[0]), [
+    "shape:A", "text:A-t", "shape:B", "text:B-t", "line:lA", "line:lB",
+    "line:m1", "text:m1-t", "line:m2", "text:m2-t", "shape:A2", "text:A2-t", "shape:B2", "text:B2-t",
+  ]);
+});
+
+test("pictures and turned shapes appear at once in their place in the order", async () => {
+  const { revealPlan } = await load();
+  const steps = stepsOf(revealPlan([
+    shape("tilted", 0, 400, { angle: 0.5 }), { id: "pic", type: "image", x: 600, y: 0, width: 50, height: 50 }, shape("a", 0, 0),
+  ])[0]);
+  assert.deepEqual(steps, ["shape:a", "show:pic", "show:tilted"]);
 });
 
 test("splitEven gives each part its share, larger parts first", async () => {
@@ -119,6 +214,7 @@ test("asLinear moves the first point to 0,0 and gives the size of the points", a
 test("textAt writes the text letter by letter, never splitting a character", async () => {
   const { textAt } = await load();
   assert.equal(textAt("Hello\nWorld", 0), "");
+  assert.equal(textAt("Hi", 0.1), "H", "once writing starts, the first letter shows");
   assert.equal(textAt("Hello\nWorld", 0.5), "Hello");
   assert.equal(textAt("Hello\nWorld", 1), "Hello\nWorld");
   const face = "a\u{1F600}b";
@@ -130,12 +226,12 @@ test("the schedule draws one step after another, scales with the speed, and fits
   const { revealPlan, revealSchedule, REVEAL } = await load();
   const plan = revealPlan([shape("a", 0, 0), label("la", "a", "Hi"), shape("b", 200, 0), arrow("ab", "a", "b")]);
   const normal = revealSchedule(plan, { speed: 1, maxTotalMs: 60000 });
-  assert.deepEqual(normal.steps.map((s) => s.id), ["a", "b", "ab", "la"]);
+  assert.deepEqual(normal.steps.map((s) => s.id), ["a", "la", "ab", "b"]);
   for (let i = 1; i < normal.steps.length; i += 1) assert.equal(normal.steps[i].startMs, normal.steps[i - 1].endMs);
   assert.equal(normal.steps[0].startMs, 0);
   assert.equal(normal.steps[0].endMs, REVEAL.SHAPE_MS);
+  assert.equal(normal.steps[1].endMs - normal.steps[1].startMs, REVEAL.TEXT_MIN_MS, "a short text takes the least time");
   assert.equal(normal.steps[2].endMs - normal.steps[2].startMs, REVEAL.LINE_MS);
-  assert.equal(normal.steps[3].endMs - normal.steps[3].startMs, REVEAL.TEXT_MIN_MS, "a short text takes the least time");
   assert.equal(normal.totalMs, normal.steps[3].endMs);
   const fast = revealSchedule(plan, { speed: 2, maxTotalMs: 60000 });
   assert.equal(fast.totalMs, normal.totalMs / 2);
@@ -145,6 +241,45 @@ test("the schedule draws one step after another, scales with the speed, and fits
   // A diagram takes a few seconds, not more: a big table still fits the default budget.
   const big = revealPlan(Array.from({ length: 400 }, (_, i) => shape(`s${i}`, (i % 10) * 120, Math.floor(i / 10) * 60)));
   assert.equal(revealSchedule(big, { speed: 1 }).totalMs, REVEAL.MAX_TOTAL_MS);
+});
+
+// Live defect "your animation skips the first": every step, the first included, must be seen part drawn.
+// @purity pure
+function framesOf(lib, timing) {
+  const seen = new Map(timing.steps.map((step) => [step.id, []]));
+  const order = [];
+  for (const t of lib.revealTimeline(timing, lib.REVEAL.FRAME_MS)) {
+    const { progress } = lib.progressAt(timing, t);
+    for (const step of timing.steps) {
+      const p = progress.get(step.id);
+      if (p > 0 && seen.get(step.id).length === 0) order.push(step.id);
+      if (p > 0) seen.get(step.id).push(p);
+    }
+  }
+  return { seen, order };
+}
+
+test("the first frames trace the first shape part way; every step, the first included, is seen part drawn", async () => {
+  const lib = await load();
+  const timing = lib.revealSchedule(lib.revealPlan(ownerFlowchart()), { speed: 1 });
+  const { seen, order } = framesOf(lib, timing);
+  assert.deepEqual(order, OWNER_SEQUENCE.map((s) => s.split(":")[1]), "steps start in the drawing order");
+  const first = seen.get("A");
+  assert.ok(first[0] > 0 && first[0] < 1, `the first frame of the first shape is a part of its outline (p=${first[0]})`);
+  assert.ok(first.filter((p) => p < 1).length >= 5, "the first shape is traced over several frames");
+  const outline = lib.outlinePoints({ type: "rectangle", width: 120, height: 60 });
+  assert.ok(lib.polylineAt(outline, first[0]).length < outline.length, "a partial outline, not the whole box");
+  for (const [id, values] of seen) {
+    assert.ok(values.some((p) => p > 0 && p < 1), `${id} is seen part drawn`);
+    assert.equal(values[values.length - 1], 1, `${id} ends whole`);
+  }
+  // A big table squeezed into the budget: steps shorter than a frame still get one half-drawn frame.
+  const cells = Array.from({ length: 400 }, (_, i) => shape(`s${i}`, (i % 10) * 120, Math.floor(i / 10) * 60));
+  const squeezed = lib.revealSchedule(lib.revealPlan(cells), { speed: 1 });
+  for (const [id, values] of framesOf(lib, squeezed).seen) assert.ok(values.some((p) => p > 0 && p < 1), `${id} is seen part drawn`);
+  const times = lib.revealTimeline(squeezed);
+  assert.equal(times[times.length - 1], squeezed.totalMs, "the last frame is the finished drawing");
+  assert.ok(times[0] > 0, "no frame before the start: the first frame already shows a part of the first step");
 });
 
 test("parts start in order; an empty part still takes a short pause", async () => {

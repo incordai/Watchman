@@ -17,7 +17,7 @@ import {
 // Watchman Whiteboard: the pure half of the drawing animation (see ../../../UPSTREAM).
 import {
   ANIMATION_MARK, REVEAL, SAY_EVENT, animationSpeed, asLinear, isAnimationTemp, outlinePoints, polylineAt,
-  progressAt, revealPlan, revealSchedule, sayDetail, textAt,
+  progressAt, revealPlan, revealSchedule, revealTimeline, sayDetail, textAt,
 } from "/reveal.mjs";
 
 const h = React.createElement;
@@ -222,6 +222,8 @@ function showIfHidden(element, target = element) {
   const inside = element.x >= left && element.y >= top
     && element.x + element.width <= right && element.y + element.height <= bottom;
   if (!inside) api.scrollToContent(target, { animate: true });
+  // Watchman Whiteboard: whether it scrolled (the drawing animation waits for the scroll).
+  return !inside;
 }
 
 // The given Elements and what is bound to them or what they are bound to: labels, arrows, the shapes at arrow ends.
@@ -569,9 +571,9 @@ function putInScene(list) {
 
 // Scrolls to the whole drawing when a part of it is outside the visible area (FR-107).
 function showAllIfHidden(list) {
-  if (list.length === 0) return;
+  if (list.length === 0) return false;
   const [minX, minY, maxX, maxY] = getCommonBounds(list);
-  showIfHidden({ x: minX, y: minY, width: maxX - minX, height: maxY - minY }, list);
+  return showIfHidden({ x: minX, y: minY, width: maxX - minX, height: maxY - minY }, list);
 }
 
 function toSkeleton(skeleton, origin) {
@@ -589,8 +591,28 @@ function toSkeleton(skeleton, origin) {
 // animation: it is kept below REVEAL.TIMEOUT_SHARE of the Job timeout, so the reply is always in time, and the
 // Server, read_board, take_screenshot, undo and the other pages only ever see the finished drawing.
 // The speed: REVEAL.DEFAULT_SPEED, or #anim=<speed> in the page link (0 = no animation).
-const FRAME_MS = 33;
 const ANIMATION_PARAM = new URLSearchParams(window.location.hash.slice(1)).get("anim");
+// Debug hook: every step as it starts to be drawn, {step, elementId, kind, at (ms from the start), jobId},
+// so the real order can be checked in a browser (window.__wbRevealLog in the console). The newest entries only.
+const REVEAL_LOG_MAX = 1000;
+window.__wbRevealLog = [];
+
+function logRevealStep(job, step, number, atMs) {
+  const log = window.__wbRevealLog;
+  log.push({ step: number, elementId: step.id, kind: step.kind, at: Math.round(atMs), jobId: job.jobId });
+  if (log.length > REVEAL_LOG_MAX) log.splice(0, log.length - REVEAL_LOG_MAX);
+}
+
+// The next paint of the page, or a short time when the page paints nothing (hidden): never waits for ever.
+function nextPaint() {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, 2 * REVEAL.FRAME_MS);
+    requestAnimationFrame(() => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+}
 
 function animationSpeedNow() {
   let reducedMotion = false;
@@ -654,6 +676,8 @@ async function revealDrawing(job, fresh) {
   const plan = revealPlan(fresh, Math.max(1, say.length));
   const timing = revealSchedule(plan, { speed: animationSpeedNow(), maxTotalMs: budgetMs });
   if (!(timing.totalMs > 0)) {
+    // No animation: the log still shows the order the steps would have had.
+    timing.steps.forEach((step, index) => logRevealStep(job, step, index + 1, 0));
     announceUpTo(say.length - 1);
     return;
   }
@@ -662,15 +686,31 @@ async function revealDrawing(job, fresh) {
   // Frames of finished steps do not change: the same object every frame, so Excalidraw keeps its drawing.
   const finished = new Map();
   const mark = { locked: true, link: null, groupIds: [], frameId: null, boundElements: null, customData: { [ANIMATION_MARK]: true } };
-  showAllIfHidden(fresh);
+  // Live defect "your animation skips the first": the page scrolled to a new drawing with an animated scroll
+  // while the clock already ran, so the first step was drawn during the scroll, off where the viewer looked.
+  // Now the clock starts only after the scroll.
+  if (showAllIfHidden(fresh)) await new Promise((resolve) => setTimeout(resolve, REVEAL.SCROLL_WAIT_MS));
+  // Frames at the times of revealTimeline: every step, the first included, is seen part drawn. If the page
+  // falls far behind (a slow machine), it finishes at once, so the Job's reply stays in time.
+  const times = revealTimeline(timing, REVEAL.FRAME_MS);
   const startMs = Date.now();
+  // At most 1.5 s late: with the scroll wait, a draw Job (15 s by default) still answers within about 8.1 s.
+  const giveUpMs = startMs + timing.totalMs + 1500;
+  const logged = new Set();
   let frame = 0;
   try {
-    for (;;) {
+    for (let index = 0; index < times.length; index += 1) {
+      const t = times[index];
       // A hidden page gets slow timers: it finishes at once.
-      const elapsed = document.visibilityState === "visible" ? Date.now() - startMs : Infinity;
-      const now = progressAt(timing, elapsed);
+      const late = document.visibilityState !== "visible" || Date.now() > giveUpMs;
+      const now = progressAt(timing, late ? Infinity : t);
       announceUpTo(now.part);
+      for (const step of timing.steps) {
+        if (now.progress.get(step.id) > 0 && !logged.has(step.id)) {
+          logged.add(step.id);
+          logRevealStep(job, step, logged.size, Date.now() - startMs);
+        }
+      }
       if (now.done) break;
       frame += 1;
       const frames = [];
@@ -689,7 +729,10 @@ async function revealDrawing(job, fresh) {
       }
       const scene = api.getSceneElementsIncludingDeleted().filter((element) => !isAnimationTemp(element));
       api.updateScene({ elements: [...scene, ...frames], captureUpdate: CaptureUpdateAction.NEVER });
-      await new Promise((resolve) => setTimeout(resolve, FRAME_MS));
+      // Let the browser paint this frame, then wait for the time of the next one.
+      await nextPaint();
+      const nextAt = index + 1 < times.length ? startMs + times[index + 1] : Date.now();
+      if (nextAt > Date.now()) await new Promise((resolve) => setTimeout(resolve, nextAt - Date.now()));
     }
   } finally {
     api.updateScene({

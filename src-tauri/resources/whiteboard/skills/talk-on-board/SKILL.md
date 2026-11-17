@@ -42,7 +42,7 @@ How to answer: use the person's language. Keep it short, with lines of about 40 
 - A new diagram that is in no file: `draw_mermaid` with `source`.
 - A table: `draw_table` with `rows`, or with `file` and `block`.
 - Other shapes: `draw_skeletons`, only when Mermaid and a table do not fit.
-- The board draws each drawing like a person at a whiteboard (shapes, then arrows, then text). To explain it while it is drawn, give the draw tool `say`: a list of short sentences, one per part of the drawing, in drawing order (at most 20, 200 characters each). The board draws one part per sentence and announces each sentence as its part starts.
+- The board draws each drawing like a person explaining it at a whiteboard, step by step along the arrows: a shape and its text, then the arrow leaving it and its label, then the next shape (a table: row by row). To explain it while it is drawn, give the draw tool `say`: a list of short sentences in that order, one per step or group of steps (at most 20, 200 characters each). The board draws one part per sentence and announces each sentence as its part starts.
 - A large figure or a large board read: follow `SKILL_DIR/references/context-saving.md` (an interim measure) to keep the data out of the chat.
 - After a drawing, call `take_screenshot` once and look. Fix your own mistakes with `edit_items` or `undo_operation`. Then write a short answer.
 
