@@ -194,6 +194,19 @@
   ],
   "tools": {
     "geolite": { "url": "https://github.com/P3TERX/GeoLite.mmdb/raw/download/GeoLite2-City.mmdb" },
+    "insi": {
+      "note": "Insi (github.com/incordai/Insi) ships beside the engine like Inbrowse, so the engine finds it next to itself. Insi publishes no release yet (its releases are drafts), so scripts/stage-insi.mjs builds it from source the way stage-engine.mjs builds the engine; switch to a release download (the inbrowse entry's shape) once Insi publishes. The marker is a string only Insi's own code holds, so a wrong file is refused before it is staged.",
+      "binary": "insi",
+      "package": "insi",
+      "source": "../insi",
+      "source_env": "INSI_SRC",
+      "prebuilt_env": "INSI_BIN",
+      "force_env": "FORCE_INSI_BUILD",
+      "out_dir": "src-tauri/binaries",
+      "fingerprint_dirs": ["crates"],
+      "fingerprint_files": ["Cargo.toml", "Cargo.lock"],
+      "marker": { "name": "Insi heartbeat", "text": "heartbeat requires configured test_cmd" }
+    },
     "inbrowse": {
       "releases_url": "https://api.github.com/repos/incordai/Inbrowse/releases?per_page=100",
       "checksums_file": "SHA256SUMS",

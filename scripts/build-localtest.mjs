@@ -6,7 +6,8 @@
 //      refuses a binary with a feature compiled out). INCORD_ENGINE_BIN is
 //      dropped for this run: a prebuilt named by hand is how an engine without
 //      its GPU and Web Push features nearly shipped (2026-10-26);
-//   2. the web reader (scripts/stage-web-reader.mjs, which self-checks it);
+//   2. the web reader (scripts/stage-web-reader.mjs, which self-checks it), then Insi
+//      (scripts/stage-insi.mjs, built from source, refused unless it is Insi);
 //   3. the NSIS installer, versioned <package version>-localtest<N> with N one
 //      past the highest already in the bundle folder (or --version);
 //   4. the result: the installer exists and is new, every --expect string is in
@@ -84,6 +85,7 @@ function main() {
 
   step('engine: build from source with its features, and stage it', [join(root, 'scripts', 'stage-engine.mjs')], env)
   step('web reader: stage and self-check', [join(root, 'scripts', 'stage-web-reader.mjs')], env)
+  step('insi: build from source and stage it', [join(root, 'scripts', 'stage-insi.mjs')], env)
 
   const versionConf = join(tmpdir(), `watchman-${version}.conf.json`)
   writeFileSync(versionConf, JSON.stringify({ version }))
