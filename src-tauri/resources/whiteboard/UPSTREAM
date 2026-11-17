@@ -68,3 +68,14 @@ Changes made by Incord AI, newest last:
   browser=opened reason="...". The order (the turn's endpoint, then runtime.json, then the system
   browser) is lib/watchman-tab.js showBoard, which mcp.js openBoard now calls. Tests: new cases in
   test/unit/watchman-tab.test.js and test/integration/mcp.test.js.
+- 2026-11-17: the board follows Watchman's look (the owner: dark when Watchman is dark, with the same
+  glass as its main app). showBoard gives Watchman the link with wm=1 in its hash (watchmanLink; the
+  system browser gets the plain link); Watchman adds theme=dark|light and glass=1|0 and sends them again
+  when its theme changes. New page/look.mjs (served at GET /look.mjs) reads them; app.js passes the
+  theme to Excalidraw, makes the page and the canvas see-through with glass (only on the page: the
+  Server never receives appState) and applies a new hash without a reload. Inside Watchman the menu has
+  no theme or canvas-colour item (brand.mjs menuItems). The right-hand palette (Send, Auto-send, the
+  agent's signal, the connection, Join) is no longer rendered (the owner: not usable): its Send reaches
+  only an agent that watches the board with Claude Code's Monitor tool; the welcome text no longer
+  names Send. Tests: test/unit/look.test.js, new cases in brand.test.js, watchman-tab.test.js and
+  test/integration/server.test.js.

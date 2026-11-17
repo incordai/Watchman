@@ -16,6 +16,7 @@ const os = require("os");
 const path = require("path");
 const {
   watchmanEndpoint, openInWatchman, runtimeDataDir, findRunningWatchman, openInRunningWatchman, showBoard, localPage,
+  watchmanLink,
 } = require("../../skills/talk-on-board/scripts/lib/watchman-tab");
 
 test("the endpoint comes from the agent turn's env, on this computer only", () => {
@@ -229,9 +230,12 @@ test("showBoard: the agent turn's Watchman, else the running Watchman, else the 
     assert.equal(await showBoard(BOARD, turn, { openSystem }), "watchman-tab");
     assert.equal(app.seen.length, 1);
     assert.equal(runtime.seen.length, 0, "the turn's own endpoint first");
+    // Watchman is told it is the board (wm=1), so it opens it with its own theme and glass.
+    assert.equal(app.seen[0].input.url, watchmanLink(BOARD));
     // A plain terminal while Watchman runs: a Watchman tab, not the system browser.
     assert.equal(await showBoard(BOARD, { WATCHMAN_DATA_DIR: runtimeDir({ endpoint: runtime.endpoint }) }, { openSystem }), "watchman-tab");
     assert.equal(runtime.seen.length, 1);
+    assert.equal(runtime.seen[0].params.url, watchmanLink(BOARD));
     assert.deepEqual(systemOpened, []);
   } finally {
     app.server.close();
@@ -242,7 +246,14 @@ test("showBoard: the agent turn's Watchman, else the running Watchman, else the 
   assert.match(notRunning, /^opened reason="Watchman is not running/);
   const silent = await showBoard(BOARD, { WATCHMAN_DATA_DIR: runtimeDir({ endpoint: await closedEndpoint() }) }, { openSystem });
   assert.match(silent, /^opened reason=/);
-  assert.deepEqual(systemOpened, [BOARD, BOARD]);
+  assert.deepEqual(systemOpened, [BOARD, BOARD], "the system browser gets the plain link");
+});
+
+test("watchmanLink marks the board link for Watchman and keeps the token and the rest of the hash", () => {
+  assert.equal(watchmanLink("http://127.0.0.1:47830/#t=TOK"), "http://127.0.0.1:47830/#t=TOK&wm=1");
+  assert.equal(watchmanLink("http://127.0.0.1:47830/#t=TOK&anim=2"), "http://127.0.0.1:47830/#t=TOK&anim=2&wm=1");
+  assert.equal(watchmanLink("http://127.0.0.1:47830/"), "http://127.0.0.1:47830/#wm=1");
+  assert.equal(watchmanLink("http://127.0.0.1:47830/#t=TOK&wm=1"), "http://127.0.0.1:47830/#t=TOK&wm=1", "once only");
 });
 
 test("showBoard: a Watchman that cannot show it (an older one) still lets the board open, in the system browser", async () => {

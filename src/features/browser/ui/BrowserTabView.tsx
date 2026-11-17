@@ -13,7 +13,9 @@ import {
 } from "../../../shared/ui/icons";
 import { appLog } from "../../../shared/appLog";
 import { usePageRoom } from "../../../shared/lib/nativeOverlay";
+import { SCHEME_CHANGE_EVENT } from "../../settings/model/appearance";
 import type { TerminalMetaPatch } from "../../terminal/model/terminalTab";
+import { isBoardLink } from "../model/boardLook";
 import {
   AGENT_BROWSER_VIEW_EVENT,
   BROWSER_PICKER_EVENT,
@@ -119,6 +121,16 @@ export function BrowserTabView({
     // `shown` and `view` are read when the address is entered.
     [id, area, shown, view, scale],
   );
+
+  // Watchman Whiteboard follows the app's theme while it is open: the same link again carries the new scheme in
+  // its hash (`browserTabs.ts` tabAddress), and a hash change moves the page without reloading it.
+  useEffect(() => {
+    const resend = () => {
+      if (opened && isBoardLink(attempted.current)) go(attempted.current);
+    };
+    window.addEventListener(SCHEME_CHANGE_EVENT, resend);
+    return () => window.removeEventListener(SCHEME_CHANGE_EVENT, resend);
+  }, [opened, go]);
 
   // A page that is open but hidden because the app draws over its box is the commonest
   // reason a tab looks empty: say so in the log, once per change.

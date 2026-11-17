@@ -31,6 +31,22 @@ test("the menu has only useful board actions: no Socials, no collaboration, no f
   }
 });
 
+test("inside Watchman the menu has no theme or canvas colour items: Watchman decides the look", async () => {
+  const { MENU_ITEMS, menuItems } = await load();
+  assert.deepEqual(menuItems({ inWatchman: false }), MENU_ITEMS);
+  assert.deepEqual(menuItems({ inWatchman: true }), ["Export", "SaveAsImage", "SearchMenu", "Help", "ClearCanvas"]);
+});
+
+test("the welcome screen never names the palette's Send, which the page no longer shows", async () => {
+  const { WELCOME } = await load();
+  assert.doesNotMatch(WELCOME.heading, /\bSend\b/);
+});
+
+test("the right-hand palette is not rendered: its Send reaches only an agent watching with Claude's Monitor", () => {
+  const app = fs.readFileSync(path.join(PAGE, "app.js"), "utf8");
+  assert.doesNotMatch(app, /renderTopRightUI/);
+});
+
 test("rebrand changes only the known Excalidraw labels", async () => {
   const { rebrand, HIDDEN_TEXTS, WELCOME } = await load();
   assert.equal(rebrand("Mermaid to Excalidraw"), "Mermaid to diagram");
@@ -49,7 +65,7 @@ test("the page renders its own main menu and welcome screen and hides Excalidraw
   assert.match(block, /\bMainMenu\b/);
   assert.match(block, /\bWelcomeScreen\b/);
   assert.match(app, /h\(Excalidraw, \{[\s\S]*?\}, h\(BoardMenu\), h\(BoardWelcome\)\)/, "Excalidraw gets our menu and welcome screen as children");
-  assert.match(app, /MENU_ITEMS\.map\(\(name\) => h\(MainMenu\.DefaultItems\[name\]/);
+  assert.match(app, /menuItems\(look\)\.map\(\(name\) => h\(MainMenu\.DefaultItems\[name\]/);
   assert.match(app, /h\(WelcomeScreen\.Center\.Logo, null, WELCOME\.title\)/, "our name in place of the Excalidraw logo");
   assert.match(app, /new MutationObserver\(/);
   for (const source of [app, html]) assert.doesNotMatch(source, /excalidraw\.com/);

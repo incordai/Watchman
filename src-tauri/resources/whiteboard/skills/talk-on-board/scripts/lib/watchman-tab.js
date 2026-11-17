@@ -211,19 +211,34 @@ function reasonOf(error, url) {
 // or "opened reason=..." (the system browser, and why).
 // @purity non-pure
 async function showBoard(url, env, { openSystem, log = () => {}, ...options } = {}) {
+  const marked = watchmanLink(url);
   if (watchmanEndpoint(env)) {
-    const shown = await openInWatchman(url, env, options);
+    const shown = await openInWatchman(marked, env, options);
     if (shown.ok) return "watchman-tab";
     log(`the Watchman tab did not open: ${shown.error}`);
-    return `watchman-tab-failed reason=${reasonOf(shown.error, url)}`;
+    return `watchman-tab-failed reason=${reasonOf(shown.error, marked)}`;
   }
-  const shown = await openInRunningWatchman(url, env, options);
+  const shown = await openInRunningWatchman(marked, env, options);
   if (shown.ok) return "watchman-tab";
-  log(`Watchman did not show the board (${reasonOf(shown.error, url)}); the system browser opens it`);
+  log(`Watchman did not show the board (${reasonOf(shown.error, marked)}); the system browser opens it`);
   openSystem(url);
-  return `opened reason=${reasonOf(shown.error, url)}`;
+  return `opened reason=${reasonOf(shown.error, marked)}`;
+}
+
+// The board link as Watchman gets it: `wm=1` added to its hash, so Watchman knows the page is this board and opens
+// it with its own theme and glass (page/look.mjs reads the params Watchman adds). The system browser gets the
+// plain link. A hash is never sent to the Server, so the token stays where it was.
+// @purity pure
+function watchmanLink(url) {
+  const at = url.indexOf("#");
+  const base = at < 0 ? url : url.slice(0, at);
+  const params = new URLSearchParams(at < 0 ? "" : url.slice(at + 1));
+  if (params.get("wm") === "1") return url;
+  const hash = at < 0 || at === url.length - 1 ? "" : url.slice(at + 1);
+  return `${base}#${hash ? `${hash}&` : ""}wm=1`;
 }
 
 module.exports = {
   watchmanEndpoint, openInWatchman, localPage, runtimeDataDir, findRunningWatchman, openInRunningWatchman, showBoard,
+  watchmanLink,
 };
