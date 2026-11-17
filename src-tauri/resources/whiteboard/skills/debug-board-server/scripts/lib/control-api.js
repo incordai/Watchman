@@ -87,6 +87,10 @@ function createControlApi({ handlers, maxTextChars, sayWaitMs, redact, clock, on
       // Operations by Claude (0.5.0). The handlers check the body; draw, mermaid, and edit wait for the Leader.
       case "POST /v1/draw":
       case "POST /v1/mermaid":
+      // Watchman Whiteboard: math steps (server.js math, lib/board-math.js).
+      case "POST /v1/math":
+      case "POST /v1/molecule":
+      case "POST /v1/chart3d":
       case "POST /v1/edit":
       case "POST /v1/delete":
       case "POST /v1/undo": {

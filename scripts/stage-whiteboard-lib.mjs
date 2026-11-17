@@ -20,6 +20,7 @@ export const PACKAGES = Object.freeze([
   "@excalidraw/mermaid-to-excalidraw",
   "mermaid",
   "qrcode-generator",
+  "plotly.js-dist-min",
 ]);
 
 /** esbuild entries, by output name: the generated source of each. */
@@ -34,6 +35,8 @@ export const ENTRIES = Object.freeze({
   ].join("\n"),
   mermaid: 'export * from "@excalidraw/mermaid-to-excalidraw";',
   qrcode: 'import qrcode from "qrcode-generator";\nexport default qrcode;\nexport { qrcode };',
+  // Watchman Whiteboard: Plotly, loaded only by a 3D chart (draw_chart3d; page/app.js drawPicture).
+  plotly: 'import Plotly from "plotly.js-dist-min";\nexport default Plotly;',
 });
 
 /** The source of asset-path.js, bundled first into core. */
@@ -53,6 +56,7 @@ export const IMPORTS = Object.freeze({
   "@excalidraw/excalidraw": `${VENDOR_URL}excalidraw.js`,
   "@excalidraw/mermaid-to-excalidraw": `${VENDOR_URL}mermaid.js`,
   "qrcode-generator": `${VENDOR_URL}qrcode.js`,
+  "plotly.js-dist-min": `${VENDOR_URL}plotly.js`,
 });
 
 /** The import map the board server puts in the page, as one line of JSON. */
@@ -71,6 +75,67 @@ export function bareImports(source) {
     if (!name.startsWith(".") && !name.startsWith("/") && !/^[a-z]+:/i.test(name)) names.add(name);
   }
   return [...names].sort();
+}
+
+// ---- The board's math libraries for Node (debug-board-server/math-vendor) ----
+// Each file in debug-board-server/scripts/lib/math/*.mjs is bundled on its own into math-vendor/<same name>.mjs, which
+// lib/math-libs.js loads before the file itself. Pyodide is copied as it is published (it loads its own WebAssembly)
+// with the wheels of PYTHON_PACKAGES, which its npm package does not hold: those come from Pyodide's release files at
+// stage time, checked against the sha256 of its lock file, so the board needs no network after the build.
+
+/** The npm packages the math entries may import, each pinned in package.json devDependencies. */
+export const MATH_PACKAGES = Object.freeze([
+  "katex", "mathjax-full", "mathjs", "@cortex-js/compute-engine", "nerdamer", "algebrite", "openchemlib", "pyodide",
+]);
+
+/** The Python packages staged with Pyodide (lib/math-libs.js PYTHON_PACKAGES loads the same). */
+export const PYTHON_PACKAGES = Object.freeze(["sympy"]);
+
+/** The files of the pyodide npm package that run Python in Node. */
+export const PYODIDE_FILES = Object.freeze(["pyodide.mjs", "pyodide.asm.mjs", "pyodide.asm.wasm", "python_stdlib.zip", "pyodide-lock.json"]);
+
+/**
+ * Bundled CommonJS code that calls require() for a Node module needs a real require in an ES module; esbuild's own
+ * stand-in throws. Put first in every math bundle.
+ */
+export const NODE_BANNER = 'import { createRequire as wbCreateRequire } from "node:module"; const require = wbCreateRequire(import.meta.url);';
+
+/** The npm package of an import name: "@scope/name/sub" -> "@scope/name", "name/sub" -> "name". */
+export function packageOf(name) {
+  const parts = name.split("/");
+  return name.startsWith("@") ? parts.slice(0, 2).join("/") : parts[0];
+}
+
+/**
+ * The wheels of `names` and of everything they depend on, from Pyodide's lock file, sorted by name:
+ * [{ name, file, sha256 }]. Throws for a name the lock file does not have.
+ */
+export function pythonWheels(lock, names) {
+  const found = new Map();
+  const add = (name) => {
+    if (found.has(name)) return;
+    const entry = lock.packages[name];
+    if (!entry) throw new Error(`Pyodide has no package ${name}`);
+    found.set(name, { name, file: entry.file_name, sha256: entry.sha256 });
+    for (const dep of entry.depends || []) add(dep);
+  };
+  for (const name of names) add(name);
+  return [...found.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Where Pyodide publishes the release file `file` of `version`. */
+export function wheelUrl(version, file) {
+  return `https://cdn.jsdelivr.net/pyodide/v${version}/full/${file}`;
+}
+
+/** A plain-text table: package, version, licence, published (npm) size, staged size. Sizes in bytes. */
+export function sizeTable(rows) {
+  const mb = (bytes) => `${(bytes / 1048576).toFixed(1)} MB`;
+  const lines = [["package", "version", "licence", "published", "staged"], ...rows.map((row) => [
+    row.name, row.version, row.license, mb(row.published), mb(row.staged),
+  ])];
+  const widths = lines[0].map((_, column) => Math.max(...lines.map((line) => line[column].length)));
+  return lines.map((line) => line.map((cell, column) => cell.padEnd(widths[column])).join("  ").trimEnd()).join("\n");
 }
 
 /** The manifest written LAST: the board server serves the local page only once it exists. */

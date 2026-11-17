@@ -21,6 +21,9 @@ const { toItems, pruneDeleted } = require("./lib/board-store");
 const {
   checkDraw, checkMermaid, checkSay, checkEdit, checkDeleteBody, planDelete, changedList, boxOf, filterDrawResult, filterEditResult,
 } = require("./lib/board-ops");
+const { checkMathBody, renderSteps, renderTex } = require("./lib/board-math");
+const { checkMoleculeBody, renderMolecules } = require("./lib/board-chem");
+const { checkFigure } = require("./lib/board-plot3d");
 const { createOperationLog } = require("./lib/operation-log");
 const { createBoardHub } = require("./lib/board-hub");
 const { createBoardApi } = require("./lib/board-api");
@@ -244,13 +247,27 @@ async function main() {
   // @purity non-pure
   function applyJobResult(job, reply) {
     if (job.kind === "edit") {
-      const list = filterEditResult(reply.elements, elements, job.changes.map((change) => change.id));
+      // Watchman Whiteboard: a math step changed with tex keeps the server's LaTeX, and its new picture must pass.
+      const texOf = new Map(job.changes.filter((change) => change.tex !== undefined).map((change) => [change.id, change.tex]));
+      const list = filterEditResult(reply.elements, elements, job.changes.map((change) => change.id))
+        .map((element) => (texOf.has(element.id) ? { ...element, customData: { ...element.customData, mathTex: texOf.get(element.id) } } : element));
+      checkJobFiles(list, reply.files);
       const changed = applyOperationElements(job.opId, job.kind, list, false);
       return { changed, result: { opId: changed.length > 0 ? job.opId : null, ids: changed.map((element) => element.id) } };
     }
-    const { added, targets } = filterDrawResult(reply.elements, elements, job.boardTargets || [], job.kind === "mermaid");
+    const withImages = job.kind === "mermaid" || job.kind === "math" || job.kind === "picture";
+    const drawn = filterDrawResult(reply.elements, elements, job.boardTargets || [], withImages);
+    const { targets } = drawn;
+    // Watchman Whiteboard: each math step carries the LaTeX the server checked, and each molecule its SMILES, whatever
+    // the page sent.
+    const dataOf = new Map((job.kind === "math" ? job.steps : [])
+      .map((step) => [step.id, step.smiles !== undefined ? { smiles: step.smiles } : { mathTex: step.tex }]));
+    // A 3D chart's picture carries what it shows, for read_board.
+    if (job.kind === "picture") dataOf.set(job.elementId, { pictureOf: job.summary });
+    const added = drawn.added.map((element) => (dataOf.has(element.id) && element.type === "image"
+      ? { ...element, customData: { ...element.customData, ...dataOf.get(element.id) } } : element));
     const image = added.some((element) => element.type === "image");
-    if (job.kind === "mermaid") checkJobFiles(added, reply.files);
+    if (withImages) checkJobFiles(added, reply.files);
     const changed = applyOperationElements(job.opId, job.kind, [...added, ...targets], false);
     const box = boxOf(added);
     const addedIds = added.map((element) => element.id);
@@ -260,8 +277,14 @@ async function main() {
       const fromPage = Array.isArray(reply.ids) && reply.ids.length === job.elements.length ? reply.ids : null;
       ids = job.elements.map((skeleton, index) => skeleton.id || (fromPage ? String(fromPage[index]) : null));
     }
+    if (job.kind === "math") ids = job.steps.map((step) => step.id);
+    if (job.kind === "picture") ids = [job.elementId];
     const result = { opId: changed.length > 0 ? job.opId : null, ids, count: added.length, ...box };
-    if (job.kind === "mermaid") result.image = image;
+    // Watchman Whiteboard: what the server worked out for each picture (a molecule's formula and molar mass).
+    if (job.kind === "math" && job.steps.some((step) => step.formula)) {
+      result.details = job.steps.map((step) => ({ id: step.id, name: step.name || null, formula: step.formula, molarMass: step.molarMass }));
+    }
+    if (withImages) result.image = image;
     return { changed, result };
   }
 
@@ -299,6 +322,43 @@ async function main() {
     const checked = checkMermaid(body);
     const drawer = startNewDrawing(body, false);
     return drawnBy(drawer, runOperation(withSay({ kind: "mermaid", source: checked.source, at: checked.at }, body)));
+  }
+
+  // Watchman Whiteboard: math steps (draw_math). Every step is checked (KaTeX) and drawn (MathJax SVG) before the Job,
+  // so a bad step changes nothing; the page turns each SVG into a PNG image (lib/board-math.js, page/app.js drawMath).
+  // @purity non-pure
+  async function math(body) {
+    const checked = checkMathBody(body, elements);
+    const steps = await renderSteps(checked.steps);
+    const drawer = startNewDrawing(body, false);
+    return drawnBy(drawer, runOperation(withSay({ kind: "math", steps, at: checked.at }, body)));
+  }
+
+  // Watchman Whiteboard: structural formulas (draw_molecule). OpenChemLib reads each SMILES and draws it as an SVG
+  // before the Job (lib/board-chem.js); the page makes each a PNG image, as it does a math step.
+  // @purity non-pure
+  async function molecule(body) {
+    const checked = checkMoleculeBody(body, elements);
+    const steps = await renderMolecules(checked.molecules);
+    const drawer = startNewDrawing(body, false);
+    return drawnBy(drawer, runOperation(withSay({ kind: "math", steps, at: checked.at }, body)));
+  }
+
+  // Watchman Whiteboard: a 3D chart (draw_chart3d). Its figure (numbers and plain texts, lib/board-plot3d.js) is
+  // checked here; the page draws it with its staged Plotly and sends one PNG image back.
+  // @purity non-pure
+  function chart3d(body) {
+    const id = body && body.id;
+    if (typeof id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(id)) throw new AppError("InvalidPlot", 400, "id must be 1 to 64 letters, digits, - or _");
+    if (elements.has(id) && !elements.get(id).isDeleted) throw new AppError("DuplicateId", 409, `ids already on the Board: ${id}`, { ids: [id] });
+    checkFigure(body.figure);
+    const size = (value, fallback) => (Number.isInteger(value) && value >= 200 && value <= 1600 ? value : fallback);
+    const summary = typeof body.summary === "string" ? body.summary.slice(0, 300) : "3D chart";
+    const at = body.at && Number.isFinite(body.at.x) && Number.isFinite(body.at.y) ? { x: body.at.x, y: body.at.y } : null;
+    const drawer = startNewDrawing(body, false);
+    // elementId: the hub numbers its Jobs in job.id.
+    const job = { kind: "picture", elementId: id, figure: body.figure, width: size(body.width, 720), height: size(body.height, 540), summary, at };
+    return drawnBy(drawer, runOperation(withSay(job, body)));
   }
 
   // Watchman Whiteboard (the owner, 2026-11-17): before a NEW drawing (lib/board-library.js newDrawingDue: another
@@ -354,8 +414,13 @@ async function main() {
   }
 
   // @purity non-pure
-  function edit(body) {
-    const changes = checkEdit(body, elements, hub.editingIds(), config.maxTextChars);
+  async function edit(body) {
+    const checked = checkEdit(body, elements, hub.editingIds(), config.maxTextChars);
+    // Watchman Whiteboard: a math step's new LaTeX is checked and drawn first, as a step of draw_math is.
+    const changes = [];
+    for (const [index, change] of checked.entries()) {
+      changes.push(change.tex === undefined ? change : { ...change, ...(await renderTex(change.tex, index)) });
+    }
     return runOperation({ kind: "edit", changes });
   }
 
@@ -582,6 +647,9 @@ async function main() {
       stop,
       draw,
       mermaid,
+      math,
+      molecule,
+      chart3d,
       edit,
       delete: deleteItems,
       undo,

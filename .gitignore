@@ -67,3 +67,9 @@ Desktop.ini
 # beside it (scripts/stage-engine.mjs)
 src-tauri/binaries/
 src-tauri/windows/engine.nsh
+
+# Watchman Whiteboard's libraries staged for bundling: the page's (page/vendor)
+# and the board's math libraries for Node with Python (math-vendor), written by
+# scripts/stage-whiteboard.mjs
+src-tauri/resources/whiteboard/skills/debug-board-server/page/vendor/
+src-tauri/resources/whiteboard/skills/debug-board-server/math-vendor/

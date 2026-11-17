@@ -953,6 +953,22 @@ async function editElements(job) {
     }
   }
   await loadFonts(texts);
+  // Watchman Whiteboard: a math step's new LaTeX (drawn by the server, as in drawMath) becomes its new picture.
+  const files = [];
+  const pictures = new Map();
+  for (const change of job.changes) {
+    if (change.tex === undefined) continue;
+    const picture = await mathPicture(change);
+    files.push(picture.file);
+    pictures.set(change.id, {
+      fileId: picture.file.id, width: picture.width, height: picture.height, status: "saved",
+      customData: { ...((scene.get(change.id) || {}).customData || {}), mathTex: change.tex },
+    });
+  }
+  if (files.length > 0) {
+    for (const file of files) knownFiles.add(file.id);
+    api.addFiles(files);
+  }
   const touched = new Map();
   const put = (element) => {
     scene.set(element.id, element);
@@ -970,8 +986,9 @@ async function editElements(job) {
     if (change.y !== undefined) patch.y = change.y;
     if (change.dx !== undefined) patch.x = element.x + change.dx;
     if (change.dy !== undefined) patch.y = element.y + change.dy;
-    if (change.width !== undefined) patch.width = change.width;
-    if (change.height !== undefined) patch.height = change.height;
+    if (pictures.has(change.id)) Object.assign(patch, pictures.get(change.id));
+    if (change.width !== undefined && !pictures.has(change.id)) patch.width = change.width;
+    if (change.height !== undefined && !pictures.has(change.id)) patch.height = change.height;
     const textPatch = {};
     for (const field of EDIT_TEXT_FIELDS) if (change[field] !== undefined) textPatch[field] = change[field];
     if (element.type === "text" && !container) {
@@ -1015,7 +1032,7 @@ async function editElements(job) {
   for (const arrow of followShapes(scene, moves, movedLines)) touched.set(arrow.id, arrow);
   const list = [...touched.values()];
   putInScene(list);
-  return { elements: list, before: list.map((element) => original.get(element.id)).filter(Boolean) };
+  return { elements: list, files, before: list.map((element) => original.get(element.id)).filter(Boolean) };
 }
 
 // Mermaid sizes a node with its own font; Excalifont is wider, so a short label can wrap ("DB" became "D", "B").
@@ -1168,6 +1185,194 @@ async function drawMermaid(job) {
   return { elements: fresh, files, before: [] };
 }
 
+// ---- Watchman Whiteboard: math steps (draw_math; the board server's lib/board-math.js) ----
+// The server checked each step's LaTeX (KaTeX) and drew it with MathJax as an SVG of paths, sized in px and colored.
+// Here each SVG becomes a PNG on a canvas (the board keeps no SVG files), an image element with the step's id and
+// its LaTeX in customData.mathTex, one under the other, with the step's note as a text at its right. When the server
+// had no MathJax, a step comes as KaTeX's HTML instead, drawn in an SVG foreignObject with KaTeX's stylesheet and
+// fonts inlined (from /vendor/katex); a browser that will not make a PNG of that fails the Job with MathUnavailable.
+const MATH_GAP_PX = 18;
+const MATH_NOTE_GAP_PX = 36;
+const MATH_PNG_SCALE = 2;
+const MATH_PNG_MAX_PX = 4000;
+const MATH_EM_PX = 26;
+const MATH_NOTE_FONT_SIZE = ANSWER_FONT_SIZE;
+let katexStyle = null;
+
+// A PNG data URL of the picture at `src` drawn at width x height (px), twice as sharp, on a clear background.
+async function rasterize(src, width, height) {
+  const image = new Image();
+  image.src = src;
+  await image.decode();
+  const w = width || image.naturalWidth || 100;
+  const h = height || image.naturalHeight || 40;
+  const scale = Math.min(MATH_PNG_SCALE, MATH_PNG_MAX_PX / Math.max(w, h));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(w * scale));
+  canvas.height = Math.max(1, Math.round(h * scale));
+  canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
+  const dataURL = canvas.toDataURL("image/png");
+  if (!dataURL.startsWith("data:image/png;base64,")) throw new Error("no PNG");
+  return dataURL;
+}
+
+async function asDataUrl(url) {
+  const reply = await fetch(url);
+  if (!reply.ok) throw new Error(`${url}: HTTP ${reply.status}`);
+  const blob = await reply.blob();
+  return `data:${blob.type || "application/octet-stream"};base64,${await blobToBase64(blob)}`;
+}
+
+// KaTeX's stylesheet with its woff2 fonts inlined (a picture loads nothing), once.
+function loadKatexStyle() {
+  if (katexStyle === null) {
+    katexStyle = (async () => {
+      const reply = await fetch("/vendor/katex/katex.min.css");
+      if (!reply.ok) throw new Error(`KaTeX's stylesheet is not staged (HTTP ${reply.status})`);
+      const css = await reply.text();
+      const fonts = new Map();
+      for (const match of css.matchAll(/url\((fonts\/[A-Za-z0-9_-]+\.woff2)\)/g)) fonts.set(match[1], null);
+      for (const name of fonts.keys()) fonts.set(name, await asDataUrl(`/vendor/katex/${name}`));
+      const inlined = css.replace(/src:[^;}]*/g, (declaration) => {
+        const woff2 = /url\((fonts\/[A-Za-z0-9_-]+\.woff2)\)/.exec(declaration);
+        return woff2 ? `src:url(${fonts.get(woff2[1])}) format("woff2")` : declaration;
+      });
+      // A step is one picture: no room above and below it, as with MathJax's.
+      return `${inlined}.katex-display{margin:0 !important}`;
+    })().catch((error) => {
+      katexStyle = null;
+      throw error;
+    });
+  }
+  return katexStyle;
+}
+
+// KaTeX's HTML of a step as a PNG: measured in the page, then drawn in a foreignObject.
+async function katexPicture(html) {
+  const css = await loadKatexStyle();
+  const holder = document.createElement("div");
+  holder.setAttribute("style", `position:fixed;left:-100000px;top:0;font-size:${MATH_EM_PX}px;color:${ANSWER_COLOR};white-space:nowrap`);
+  holder.innerHTML = `<style>${css}</style>${html}`;
+  document.body.appendChild(holder);
+  try {
+    const box = holder.getBoundingClientRect();
+    const width = Math.ceil(box.width) + 4;
+    const height = Math.ceil(box.height) + 4;
+    const xhtml = new XMLSerializer().serializeToString(holder);
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><foreignObject x="0" y="0" width="100%" height="100%">${xhtml.replace("left:-100000px", "left:0")}</foreignObject></svg>`;
+    return { dataURL: await rasterize(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`, width, height), width, height };
+  } finally {
+    holder.remove();
+  }
+}
+
+// The PNG file of one step (or of an edit's new LaTeX): { file, width, height }.
+async function mathPicture(step) {
+  let picture;
+  try {
+    picture = step.svg
+      ? { dataURL: await rasterize(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(step.svg)}`, step.width, step.height), width: step.width, height: step.height }
+      : await katexPicture(String(step.html || ""));
+  } catch (error) {
+    throw jobError("MathUnavailable", `this browser could not draw the step as a picture (${error && error.message})`);
+  }
+  const id = await sha1Hex(picture.dataURL);
+  return { file: { id, mimeType: "image/png", dataURL: picture.dataURL, created: Date.now() }, width: picture.width, height: picture.height };
+}
+
+async function drawMath(job) {
+  const scene = new Map(api.getSceneElementsIncludingDeleted().map((element) => [element.id, element]));
+  const files = [];
+  const skeletons = [];
+  // What each picture was drawn from: a step's LaTeX, or a molecule's SMILES (draw_molecule rides on this Job).
+  const dataById = new Map();
+  let y = 0;
+  for (const step of job.steps) {
+    const picture = await mathPicture(step);
+    files.push(picture.file);
+    dataById.set(step.id, typeof step.smiles === "string" ? { smiles: step.smiles } : { mathTex: step.tex });
+    skeletons.push({ type: "image", id: step.id, x: 0, y, width: picture.width, height: picture.height, fileId: picture.file.id });
+    if (step.note) {
+      const noteY = y + Math.max(0, (picture.height - MATH_NOTE_FONT_SIZE * 1.25) / 2);
+      skeletons.push({
+        type: "text", id: `${step.id}-note`, x: picture.width + MATH_NOTE_GAP_PX, y: noteY, text: step.note,
+        fontSize: MATH_NOTE_FONT_SIZE, fontFamily: DEFAULT_FONT_FAMILY, strokeColor: ANSWER_COLOR,
+      });
+    }
+    y += picture.height + MATH_GAP_PX;
+  }
+  await loadFonts(skeletons.filter((s) => s.type === "text"));
+  const made = convertToExcalidrawElements(skeletons, { regenerateIds: false });
+  const fresh = made.map((element) => {
+    const placed = marked({ ...element, x: element.x + job.x, y: element.y + job.y, frameId: null });
+    const withData = dataById.has(element.id) && element.type === "image"
+      ? { ...placed, status: "saved", customData: { ...placed.customData, ...dataById.get(element.id) } }
+      : placed;
+    return aboveTombstone(withData, scene.get(element.id), undefined);
+  });
+  for (const file of files) knownFiles.add(file.id);
+  api.addFiles(files);
+  await revealDrawing(job, fresh);
+  putInScene(fresh);
+  showAllIfHidden(fresh);
+  return { elements: fresh, files, before: [] };
+}
+
+// ---- Watchman Whiteboard: a 3D chart (draw_chart3d; the board server's lib/board-plot3d.js) ----
+// The server sends a checked Plotly figure (numbers and plain texts). Plotly, staged in /vendor and loaded at the first
+// such Job, draws it off screen and gives a PNG; it becomes one image element with the Job's id.
+let plotlyModule = null;
+
+function loadPlotly() {
+  if (plotlyModule === null) {
+    plotlyModule = import("plotly.js-dist-min").catch((error) => {
+      plotlyModule = null;
+      throw error;
+    });
+  }
+  return plotlyModule;
+}
+
+async function drawPicture(job) {
+  let Plotly;
+  try {
+    const module = await loadPlotly();
+    Plotly = module.default || module;
+  } catch (error) {
+    throw jobError("PictureUnavailable", `Plotly did not load (${error && error.message})`);
+  }
+  const holder = document.createElement("div");
+  holder.setAttribute("style", `position:fixed;left:-100000px;top:0;width:${job.width}px;height:${job.height}px`);
+  document.body.appendChild(holder);
+  let dataURL;
+  try {
+    const layout = { ...job.figure.layout, width: job.width, height: job.height };
+    await Plotly.newPlot(holder, job.figure.data, layout, { staticPlot: true, displayModeBar: false });
+    dataURL = await Plotly.toImage(holder, { format: "png", width: job.width, height: job.height, scale: 2 });
+  } catch (error) {
+    throw jobError("PictureUnavailable", `this browser could not draw the 3D chart (${error && error.message})`);
+  } finally {
+    try {
+      Plotly.purge(holder);
+    } catch (error) {
+      // Nothing was drawn.
+    }
+    holder.remove();
+  }
+  if (typeof dataURL !== "string" || !dataURL.startsWith("data:image/png;base64,")) throw jobError("PictureUnavailable", "Plotly gave no PNG");
+  const file = { id: await sha1Hex(dataURL), mimeType: "image/png", dataURL, created: Date.now() };
+  const scene = new Map(api.getSceneElementsIncludingDeleted().map((element) => [element.id, element]));
+  const [made] = convertToExcalidrawElements([{ type: "image", id: job.elementId, x: 0, y: 0, width: job.width, height: job.height, fileId: file.id }], { regenerateIds: false });
+  const placed = marked({ ...made, x: job.x, y: job.y, frameId: null, status: "saved" });
+  const element = aboveTombstone({ ...placed, customData: { ...placed.customData, pictureOf: job.summary } }, scene.get(job.elementId), undefined);
+  knownFiles.add(file.id);
+  api.addFiles([file]);
+  await revealDrawing(job, [element]);
+  putInScene([element]);
+  showAllIfHidden([element]);
+  return { elements: [element], files: [file], before: [] };
+}
+
 // After a 409 (the Job is gone, or SnapshotFailed), only the Server's Board counts (spec 3.6):
 // take new Elements off, and put changed ones back as they were.
 function undoLocal(result) {
@@ -1191,6 +1396,8 @@ const JOB_RUNNERS = Object.freeze({
   draw: drawSkeletons,
   edit: editElements,
   mermaid: drawMermaid,
+  math: drawMath,
+  picture: drawPicture,
 });
 
 async function runJob(job) {

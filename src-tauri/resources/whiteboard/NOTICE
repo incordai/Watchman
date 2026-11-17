@@ -14,3 +14,18 @@ At run time the web page of this product loads, from esm.sh:
 In LAN mode, the setup script installs node-forge from npm
 (BSD-3-Clause License, chosen from its dual license; Copyright (c) 2010, Digital Bazaar, Inc.).
 None of them are included in this repository.
+
+Watchman's build stages these libraries with the board, unmodified, for the board's
+math and science tools (scripts/stage-whiteboard.mjs). They are not in this repository;
+each one's licence text is in its published package.
+- KaTeX with its mhchem extension (MIT License)
+- MathJax (Apache License 2.0)
+- mathjs (Apache License 2.0)
+- Cortex Compute Engine (MIT License)
+- nerdamer (Apache License 2.0)
+- Algebrite (MIT License)
+- OpenChemLib JS (BSD 3-Clause License)
+- plotly.js (MIT License), in the page, for 3D charts
+- Pyodide (Mozilla Public License 2.0; source at https://github.com/pyodide/pyodide),
+  with the Python standard library (Python Software Foundation License)
+- SymPy and mpmath, as Pyodide's wheels (BSD 3-Clause License)

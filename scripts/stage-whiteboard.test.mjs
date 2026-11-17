@@ -5,10 +5,17 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { IMPORTS, FACADES, ENTRIES, VENDOR_URL, importMap, bareImports, manifest } from "./stage-whiteboard-lib.mjs";
+import {
+  IMPORTS, FACADES, ENTRIES, VENDOR_URL, importMap, bareImports, manifest,
+  MATH_PACKAGES, PYTHON_PACKAGES, PYODIDE_FILES, pythonWheels, wheelUrl, packageOf, sizeTable,
+} from "./stage-whiteboard-lib.mjs";
 
-const PAGE = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "src-tauri", "resources", "whiteboard", "skills", "debug-board-server", "page");
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+const SERVER = path.join(ROOT, "src-tauri", "resources", "whiteboard", "skills", "debug-board-server");
+const PAGE = path.join(SERVER, "page");
 const APP = fs.readFileSync(path.join(PAGE, "app.js"), "utf8");
+const MATH_ENTRIES = path.join(SERVER, "scripts", "lib", "math");
+const DEV = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).devDependencies;
 
 test("the import map answers every library the board page imports", () => {
   const wanted = bareImports(APP);
@@ -39,6 +46,43 @@ test("the Excalidraw facade gives the page each name it imports", () => {
 test("bareImports reads static and lazy imports and leaves the page's own paths out", () => {
   const src = 'import a from "a";\nimport { b } from "@s/b";\nconst c = import("c");\nimport d from "./d.js";\nimport e from "/e.js";\nimport f from "https://x/f.js";';
   assert.deepEqual(bareImports(src), ["@s/b", "a", "c"]);
+});
+
+test("each math entry for Node imports only packages pinned in devDependencies and listed in MATH_PACKAGES", () => {
+  const entries = fs.readdirSync(MATH_ENTRIES).filter((name) => name.endsWith(".mjs"));
+  assert.ok(entries.length >= 6, entries.join(", "));
+  for (const entry of entries) {
+    for (const name of bareImports(fs.readFileSync(path.join(MATH_ENTRIES, entry), "utf8"))) {
+      const pkg = packageOf(name);
+      assert.match(DEV[pkg] || "", /^\d+\.\d+\.\d+$/, `${entry}: ${pkg} is not pinned`);
+      assert.ok(MATH_PACKAGES.includes(pkg), `${entry}: ${pkg} is not in MATH_PACKAGES`);
+    }
+  }
+  assert.ok(DEV.pyodide && MATH_PACKAGES.includes("pyodide"));
+});
+
+test("packageOf names the npm package of an import", () => {
+  assert.equal(packageOf("mathjax-full/js/mathjax.js"), "mathjax-full");
+  assert.equal(packageOf("@cortex-js/compute-engine"), "@cortex-js/compute-engine");
+  assert.equal(packageOf("katex/contrib/mhchem"), "katex");
+});
+
+test("Python's wheels are SymPy and what it depends on, with the lock file's sha256, from Pyodide's own release", () => {
+  const lock = JSON.parse(fs.readFileSync(path.join(ROOT, "node_modules", "pyodide", "pyodide-lock.json"), "utf8"));
+  const wheels = pythonWheels(lock, PYTHON_PACKAGES);
+  assert.deepEqual(wheels.map((w) => w.name), ["mpmath", "sympy"]);
+  for (const wheel of wheels) {
+    assert.match(wheel.file, /\.whl$/);
+    assert.match(wheel.sha256, /^[0-9a-f]{64}$/);
+  }
+  assert.equal(wheelUrl("314.0.8", "sympy-1.14.0-py3-none-any.whl"), "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/sympy-1.14.0-py3-none-any.whl");
+  assert.throws(() => pythonWheels(lock, ["no-such-package"]), /no-such-package/);
+  for (const file of PYODIDE_FILES) assert.ok(fs.existsSync(path.join(ROOT, "node_modules", "pyodide", file)), file);
+});
+
+test("the size table puts the published size next to the staged size", () => {
+  const text = sizeTable([{ name: "katex", version: "0.19.1", license: "MIT", published: 4 * 1048576, staged: 1048576 }]);
+  assert.match(text, /katex\s+0\.19\.1\s+MIT\s+4\.0 MB\s+1\.0 MB/);
 });
 
 test("the manifest lists the files sorted, with the versions", () => {
