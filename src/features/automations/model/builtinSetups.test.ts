@@ -11,7 +11,9 @@ import {
   jobsChoice,
   loadBuiltinSetups,
   mergeEngineSetups,
+  projectCards,
   recordBuiltinSetup,
+  sharedRunsOn,
   updateBuiltinKind,
   type BuiltinSetup,
 } from "./builtinSetups";
@@ -231,5 +233,46 @@ describe("the engine's projects, added off", () => {
     const older = parseAudit({ settings: { enabled: true, folders: ["D:/a"], agent: "claude", audit_model: "opus" } });
     expect(older.resolved).toBeNull();
     expect(engineAuditor(older)).toMatchObject({ agent: "claude", model: "opus", resolved: false });
+  });
+});
+
+/*
+ * ONE CARD PER PROJECT (the owner, 2026-11-17: "every project, both, the user just turns them on or off"): a project's
+ * auditor and proxy sit on one card, side by side; the title job, install-wide, keeps its own card.
+ */
+describe("one card per project", () => {
+  const auditor = (project: string, model = "gpt-6-sol"): BuiltinSetup => ({
+    ...proxy(project),
+    kind: "auditor",
+    harness: "codex",
+    model,
+  });
+  const jobs: BuiltinSetup = { ...proxy(""), kind: "jobs" };
+
+  // Fails if a project's two kinds land on two cards, or the same folder spelled differently splits in two.
+  it("puts each project's auditor and proxy on one card", () => {
+    const { cards, installWide } = projectCards([proxy("D:/shop"), proxy("/w/blog"), auditor("d:\\shop\\"), auditor("/w/blog"), jobs]);
+    expect(cards.map((c) => [c.project, c.auditor?.project, c.proxy?.project])).toEqual([
+      ["D:/shop", "d:\\shop\\", "D:/shop"],
+      ["/w/blog", "/w/blog", "/w/blog"],
+    ]);
+    expect(installWide).toEqual([jobs]);
+  });
+
+  // Fails if a project with only one of the two is dropped, or given the other kind's setup.
+  it("keeps a project that has only one of the two", () => {
+    const { cards } = projectCards([auditor("/w/only-audit"), proxy("/w/only-proxy")]);
+    expect(cards.map((c) => [c.project, c.auditor !== null, c.proxy !== null])).toEqual([
+      ["/w/only-audit", true, false],
+      ["/w/only-proxy", false, true],
+    ]);
+  });
+
+  // Fails if the auditor's agent and model are not shown once when every project runs on the same ones, or are
+  // shown once when they differ (each card then says its own).
+  it("names the auditor's agent and model once when every project shares them", () => {
+    expect(sharedRunsOn([auditor("/a"), auditor("/b"), proxy("/a")], "auditor")).toEqual({ harness: "codex", model: "gpt-6-sol" });
+    expect(sharedRunsOn([auditor("/a"), auditor("/b", "gpt-5")], "auditor")).toBeNull();
+    expect(sharedRunsOn([proxy("/a")], "auditor")).toBeNull();
   });
 });
