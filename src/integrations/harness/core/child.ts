@@ -16,6 +16,21 @@ type SpawnBinaryProvider = ConfigurableBinaryProvider | "agy";
 const binaryPathFor = (provider: SpawnBinaryProvider) =>
   provider === "agy" ? undefined : runtimeProviderBinaryPath(provider);
 
+/** What `codex mcp list --json` says Codex has switched on, and whether its `whiteboard` is this install's board. */
+export type CodexChatServers = { servers: string[]; board: boolean };
+
+/**
+ * Codex's own MCP servers for a Chat page reply, read by Codex itself for this account and folder (`harness.rs`
+ * chat_codex_servers), so the reply can switch off all but the chat's set (`codexChat.ts`).
+ */
+export function chatCodexServers(
+  command: string,
+  cwd: string,
+  account: { provider: "codex"; id: string },
+): Promise<CodexChatServers> {
+  return invoke<CodexChatServers>("chat_codex_servers", { command, binaryPath: binaryPathFor("codex"), cwd, account });
+}
+
 type LinePayload = { sessionId: string; line: string };
 type ExitPayload = { sessionId: string; code: number | null; pid?: number };
 type SsePayload = { sessionId: string; data: string };
@@ -303,8 +318,11 @@ export async function spawnChild(
   cwd: string,
   account?: { provider: "claude" | "codex"; id: string },
   binaryProvider?: SpawnBinaryProvider,
-  /** Subagents off for an agent with no switch of its own (agy; `subagentPrefs.ts`). */
-  options?: { subagentsOff?: boolean; eventLog?: SpawnEventLog },
+  /**
+   * Subagents off for an agent with no switch of its own (agy; `subagentPrefs.ts`). `chatHome`: a Chat page agy
+   * reply runs in its own home, whose MCP config holds the chat's set alone (`chatServers.ts`, harness.rs).
+   */
+  options?: { subagentsOff?: boolean; eventLog?: SpawnEventLog; chatHome?: boolean },
 ): Promise<void> {
   livePid.delete(sessionId);
   pendingExit.delete(sessionId);
@@ -319,6 +337,7 @@ export async function spawnChild(
     binaryProvider,
     binaryPath,
     ...(options?.subagentsOff ? { subagentsOff: true } : {}),
+    ...(options?.chatHome ? { chatHome: true } : {}),
     ...(options?.eventLog ? { eventLog: options.eventLog } : {}),
   });
   if (typeof pid !== "number" || pid <= 0) return;

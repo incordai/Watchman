@@ -283,6 +283,8 @@ fn agents_spawn(host: &dyn Host, params: Spawn) -> Result<u32, RpcError> {
         binary_path: configured,
         subagents_off: params.subagents_off,
         event_log: params.event_log,
+        // A device starts agents for sessions, never a Chat page reply.
+        chat_home: None,
     };
     let pid = harness::harness_spawn(app.clone(), app.state(), harness::Arguments(request)).map_err(failed)?;
     let mut servers = lock_servers();

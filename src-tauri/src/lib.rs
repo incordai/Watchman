@@ -490,6 +490,8 @@ pub fn run() {
             memory_engine::memory_engine_status,
             memory_engine::memory_engine_repair,
             memory_engine::chat_board::chat_whiteboard_server,
+            memory_engine::chat_board::chat_agy_home,
+            harness::chat_codex_servers,
             memory_engine::local_models::local_models_choices,
             memory_engine::local_models::local_models_choose,
             memory_engine::local_models::local_models_restart_engine,

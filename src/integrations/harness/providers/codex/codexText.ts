@@ -1,12 +1,16 @@
 import { modelsFor } from "../../../../features/sessions/model/models";
 import { textDefault } from "../../../../features/providers/model/subagentPrefs";
 import {
+  chatCodexServers,
   killChild,
   resolveCodexBinary,
   spawnChild,
   unwatchChild,
   watchChild,
 } from "../../core/child";
+import { chatHttpServers, codexChatOverrides } from "../../../../features/chat/model/chatServers";
+import { loadMcpSources } from "../../../../features/plugins/model/mcpSources";
+import { appLog } from "../../../../shared/appLog";
 import {
   asRecord,
   buildThreadStartParams,
@@ -36,6 +40,8 @@ type LiveText = {
   serviceTier?: string;
   /** The thread was opened with live web search. */
   research: boolean;
+  /** A Chat page reply's process: its MCP servers are the chat's set alone (`chatServers.ts`). */
+  chat: boolean;
   collecting: boolean;
   output: string;
   closed: boolean;
@@ -123,6 +129,8 @@ export async function runCodexTextPrompt(input: {
   onThreadId?: (threadId: string) => void;
   intent?: TurnIntent;
   research?: boolean;
+  /** A Chat page reply: Codex runs with the chat's MCP set alone (`chatServers.ts` codexChatOverrides). */
+  explain?: boolean;
   prompt: string;
   /** Images sent with the prompt (Chat: `chat/model/chatFiles.ts`). */
   attachments?: Attachment[];
@@ -150,6 +158,7 @@ async function promptOnLive(input: {
   onThreadId?: (threadId: string) => void;
   intent?: TurnIntent;
   research?: boolean;
+  explain?: boolean;
   prompt: string;
   attachments?: Attachment[];
   timeoutMs?: number;
@@ -235,11 +244,13 @@ async function ensureLive(input: {
   threadId?: string;
   onThreadId?: (threadId: string) => void;
   research?: boolean;
+  explain?: boolean;
 }): Promise<LiveText> {
   const model = pickTextModel(input.model);
   const effort = pickTextEffort(model, input.modelSettings);
   const serviceTier = pickTextServiceTier(input.modelSettings);
   const research = input.research === true;
+  const chat = input.explain === true;
   const requestedThreadId = input.threadId?.trim() || undefined;
   if (live && !live.closed) {
     if (
@@ -248,13 +259,15 @@ async function ensureLive(input: {
       live.effort === effort &&
       live.serviceTier === serviceTier &&
       live.research === research &&
+      live.chat === chat &&
       live.providerAccountId === input.providerAccountId &&
       (!requestedThreadId || live.threadId === requestedThreadId)
     ) {
       input.onThreadId?.(live.threadId);
       return live;
     }
-    if (live.providerAccountId !== input.providerAccountId) {
+    // Another account, or a chat's MCP set the process was not started with (or the other way): a new process.
+    if (live.providerAccountId !== input.providerAccountId || live.chat !== chat) {
       await dropLive();
       const started = await startLive(
         input.cwd,
@@ -264,6 +277,7 @@ async function ensureLive(input: {
         serviceTier,
         requestedThreadId,
         research,
+        chat,
       );
       input.onThreadId?.(started.threadId);
       return started;
@@ -289,9 +303,33 @@ async function ensureLive(input: {
     serviceTier,
     requestedThreadId,
     research,
+    chat,
   );
   input.onThreadId?.(started.threadId);
   return started;
+}
+
+/**
+ * The `-c` overrides that leave a Chat page Codex reply the chat's MCP set alone (`chatServers.ts`), from what
+ * Codex itself says it has for this account and folder. When Codex cannot be asked, none: the reply runs with
+ * Codex's own setup, and the log says so.
+ */
+export async function codexChatArgs(
+  path: string,
+  cwd: string,
+  account: { provider: "codex"; id: string },
+  research: boolean,
+): Promise<string[]> {
+  try {
+    const found = await chatCodexServers(path, cwd, account);
+    const set = codexChatOverrides(found, chatHttpServers(research, loadMcpSources()));
+    appLog("chat.codex_mcp", `servers=${set.servers.join(",")}${found.board ? "" : " board=none"}`);
+    if (set.unswitchable.length) appLog("chat.codex_mcp_unswitchable", set.unswitchable.join(","));
+    return set.args;
+  } catch (reason) {
+    appLog("chat.codex_mcp_failed", String(reason));
+    return [];
+  }
 }
 
 async function startLive(
@@ -302,9 +340,12 @@ async function startLive(
   serviceTier?: string,
   requestedThreadId?: string,
   research = false,
+  chat = false,
 ): Promise<LiveText> {
   await dropLive();
   const { path } = await resolveCodexBinary();
+  const account = { provider: "codex" as const, id: providerAccountId ?? "default" };
+  const chatArgs = chat ? await codexChatArgs(path, cwd, account, research) : [];
   const sessionRef: { session: LiveText | null } = { session: null };
   const rpc = new JsonRpcClient(
     TEXT_CHILD_ID,
@@ -328,6 +369,7 @@ async function startLive(
     effort,
     serviceTier,
     research,
+    chat,
     collecting: false,
     output: "",
     closed: false,
@@ -354,12 +396,9 @@ async function startLive(
     await spawnChild(
       TEXT_CHILD_ID,
       path,
-      ["app-server"],
+      ["app-server", ...chatArgs],
       cwd,
-      {
-        provider: "codex",
-        id: providerAccountId ?? "default",
-      },
+      account,
       "codex",
     );
     await rpc.request(
