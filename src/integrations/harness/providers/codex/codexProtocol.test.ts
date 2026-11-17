@@ -107,6 +107,20 @@ describe("runtimeModeToCodexConfig", () => {
 });
 
 describe("buildThreadStartParams / buildTurnStartParams", () => {
+  // The lead, 2026-11-17: plan mode must not hold a Chat page reply's board draws, for every agent. Fails if a chat
+  // turn that may draw is in Codex's plan collaboration mode, or loses its read-only sandbox and never-ask policy
+  // (only the chat's MCP set exists there to act), or a plain plan turn changes.
+  it("lets a Chat page turn with the board draw, still read-only", () => {
+    const base = { threadId: "t1", runtimeMode: "supervised" as const, prompt: "draw", model: "m", intent: "plan" as const };
+    const drawing = buildTurnStartParams({ ...base, drawing: true });
+    expect((drawing.collaborationMode as { mode: string }).mode).toBe("default");
+    expect(drawing.approvalPolicy).toBe("never");
+    expect(drawing.sandboxPolicy).toEqual({ type: "readOnly" });
+    const plan = buildTurnStartParams(base);
+    expect((plan.collaborationMode as { mode: string }).mode).toBe("plan");
+    expect(plan.sandboxPolicy).toEqual({ type: "readOnly" });
+  });
+
   it("includes model and omits default service tier", () => {
     const thread = buildThreadStartParams({
       cwd: "/tmp/proj",

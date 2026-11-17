@@ -157,6 +157,12 @@ export function buildTurnStartParams(input: {
   effort?: string;
   serviceTier?: string;
   intent?: TurnIntent;
+  /**
+   * A Chat page reply with Watchman Whiteboard (`codexText.ts`; the lead, 2026-11-17: plan mode must not hold the
+   * board's draws for any agent): a plan turn keeps its read-only sandbox and never-ask policy, but not the plan
+   * collaboration mode, whose instructions keep the model from acting. Only the chat's MCP set exists there.
+   */
+  drawing?: boolean;
 }): Record<string, unknown> {
   const runtimeConfig = runtimeModeToCodexConfig(
     input.runtimeMode,
@@ -181,7 +187,7 @@ export function buildTurnStartParams(input: {
   const model = input.model?.trim() ?? "";
   const collaborationMode = model
     ? {
-        mode: input.intent === "plan" ? "plan" : "default",
+        mode: input.intent === "plan" && !input.drawing ? "plan" : "default",
         settings: {
           model,
           reasoning_effort: input.effort ?? null,

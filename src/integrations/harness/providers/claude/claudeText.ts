@@ -188,7 +188,8 @@ export function textSettings(
   if (thinking) settings.alwaysThinkingEnabled = true;
   if (fast) settings.fastMode = true;
   if (isClaudeUltracodeEffort(effort)) settings.ultracode = true;
-  const tools = textTools(research, readFiles, readOnly, noTools, news);
+  const base = textTools(research, readFiles, readOnly, noTools, news);
+  const tools = withBoard ? drawingTools(base) : base;
   return {
     key: JSON.stringify({
       effort,
@@ -220,6 +221,23 @@ export function textSettings(
           },
         }
       : {}),
+  };
+}
+
+/** The turns a research chat that draws on the board may take: a step-by-step drawing is one call per step. */
+const BOARD_MAX_TURNS = 40;
+
+/**
+ * A Chat page reply with Watchman Whiteboard (the lead, 2026-11-17: plan mode must not hold the board's draws, nor
+ * the research chat's 8 turns cut a drawing short): no plan mode, and no built-in tool but the web ones a research
+ * reply has, so only the pre-approved tools (the web, news, explain, the board) exist to act; more turns for research.
+ */
+function drawingTools(tools: ReturnType<typeof textTools>): ReturnType<typeof textTools> {
+  return {
+    ...tools,
+    permissionMode: undefined,
+    tools: tools.tools ?? [],
+    maxTurns: tools.maxTurns === undefined ? undefined : Math.max(tools.maxTurns, BOARD_MAX_TURNS),
   };
 }
 

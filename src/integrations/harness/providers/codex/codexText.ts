@@ -42,6 +42,8 @@ type LiveText = {
   research: boolean;
   /** A Chat page reply's process: its MCP servers are the chat's set alone (`chatServers.ts`). */
   chat: boolean;
+  /** That set holds Watchman Whiteboard: its turns may draw (`buildTurnStartParams` drawing). */
+  drawing: boolean;
   collecting: boolean;
   output: string;
   closed: boolean;
@@ -203,6 +205,7 @@ async function promptOnLive(input: {
         effort: session.effort,
         serviceTier: session.serviceTier,
         intent: input.intent,
+        drawing: session.drawing,
       }),
       timeoutMs,
     );
@@ -311,24 +314,25 @@ async function ensureLive(input: {
 
 /**
  * The `-c` overrides that leave a Chat page Codex reply the chat's MCP set alone (`chatServers.ts`), from what
- * Codex itself says it has for this account and folder. When Codex cannot be asked, none: the reply runs with
- * Codex's own setup, and the log says so.
+ * Codex itself says it has for this account and folder, and whether the board is among them (then its turns may
+ * draw: `buildTurnStartParams` drawing). When Codex cannot be asked, none: the reply runs with Codex's own setup,
+ * and the log says so.
  */
 export async function codexChatArgs(
   path: string,
   cwd: string,
   account: { provider: "codex"; id: string },
   research: boolean,
-): Promise<string[]> {
+): Promise<{ args: string[]; board: boolean }> {
   try {
     const found = await chatCodexServers(path, cwd, account);
     const set = codexChatOverrides(found, chatHttpServers(research, loadMcpSources()));
     appLog("chat.codex_mcp", `servers=${set.servers.join(",")}${found.board ? "" : " board=none"}`);
     if (set.unswitchable.length) appLog("chat.codex_mcp_unswitchable", set.unswitchable.join(","));
-    return set.args;
+    return { args: set.args, board: found.board };
   } catch (reason) {
     appLog("chat.codex_mcp_failed", String(reason));
-    return [];
+    return { args: [], board: false };
   }
 }
 
@@ -345,7 +349,7 @@ async function startLive(
   await dropLive();
   const { path } = await resolveCodexBinary();
   const account = { provider: "codex" as const, id: providerAccountId ?? "default" };
-  const chatArgs = chat ? await codexChatArgs(path, cwd, account, research) : [];
+  const chatMcp = chat ? await codexChatArgs(path, cwd, account, research) : { args: [], board: false };
   const sessionRef: { session: LiveText | null } = { session: null };
   const rpc = new JsonRpcClient(
     TEXT_CHILD_ID,
@@ -370,6 +374,7 @@ async function startLive(
     serviceTier,
     research,
     chat,
+    drawing: chatMcp.board,
     collecting: false,
     output: "",
     closed: false,
@@ -396,7 +401,7 @@ async function startLive(
     await spawnChild(
       TEXT_CHILD_ID,
       path,
-      ["app-server", ...chatArgs],
+      ["app-server", ...chatMcp.args],
       cwd,
       account,
       "codex",
