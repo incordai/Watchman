@@ -128,7 +128,11 @@ test("page sync, Message events, Answers, safety checks, and saving", async () =
 
     const page = await call(PORT, "GET", "/");
     assert.equal(page.status, 200);
-    assert.match(page.headers["content-security-policy"], /script-src 'self' https:\/\/esm\.sh/);
+    // Watchman Whiteboard: once the build staged page/vendor (scripts/stage-whiteboard.mjs), the page loads nothing
+    // from another site; before, its libraries come from esm.sh.
+    const staged = fs.existsSync(path.join(SERVER, "..", "..", "page", "vendor", "manifest.json"));
+    if (staged) assert.doesNotMatch(page.headers["content-security-policy"], /https?:/);
+    else assert.match(page.headers["content-security-policy"], /script-src 'self' https:\/\/esm\.sh/);
     // Watchman Whiteboard: the pure half of the drawing animation, a module the page imports.
     const reveal = await call(PORT, "GET", "/reveal.mjs");
     assert.deepEqual([reveal.status, reveal.headers["content-type"]], [200, "text/javascript; charset=utf-8"]);

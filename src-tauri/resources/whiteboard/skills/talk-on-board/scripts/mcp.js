@@ -89,6 +89,8 @@ const NEXT = Object.freeze({
   RunningInOtherMode: "ask the user in the chat; after a yes, call close_board, then open_board with the other lan value",
   NoSent: "nothing was sent yet; wait for the next Send",
   NotFound: "check the file path and pass it as an absolute path",
+  InvalidMath: "fix the LaTeX of that step where the message points (index is 0-based, position counts characters), then call again; nothing was drawn",
+  MathUnavailable: "the board's math libraries are missing from this Watchman; tell the user (a build stages them with npm run stage:whiteboard)",
 });
 
 // ---- Settings (FR-130, FR-131) ----
@@ -161,6 +163,8 @@ function errorDetail(json) {
   const parts = [];
   if (json.index !== undefined && json.index !== null) parts.push(`index=${json.index}`);
   if (json.field) parts.push(`field=${safeWord(json.field)}`);
+  // Watchman Whiteboard: where in a step's LaTeX the parser stopped (lib/board-math.js).
+  if (Number.isInteger(json.position)) parts.push(`position=${json.position}`);
   if (Array.isArray(json.ids)) parts.push(`ids=${listIds(json.ids, 120)}`);
   if (json.count !== undefined) parts.push(`count=${json.count}`);
   if (json.message) parts.push(`message=${quoted(cut(json.message, 200))}`);
@@ -549,14 +553,35 @@ async function drawMermaid(args) {
   return textResult(drawnLine("mermaid", json, { stripped, dropped, replaced: done.replaced }));
 }
 
-// The first prefix "tN" that no Item on the Board uses.
+// The first prefix "<letter>N" (tN for tables, mN for math, ...) that no Item on the Board uses.
 // @purity non-pure
-async function freePrefix() {
+async function freePrefix(letter = "t") {
   const items = (await control("GET", "/v1/board")).json.items || [];
   const ids = items.map((item) => item.id);
   for (let n = 1; ; n += 1) {
-    if (!ids.some((id) => id.startsWith(`t${n}-`))) return `t${n}`;
+    if (!ids.some((id) => id.startsWith(`${letter}${n}-`))) return `${letter}${n}`;
   }
+}
+
+// Watchman Whiteboard: math steps, each checked by KaTeX and drawn by MathJax on the board server (lib/board-math.js),
+// then a PNG image on the page. Step ids are PREFIX-sN, a note's id PREFIX-sN-note.
+// @purity non-pure
+async function drawMath(args) {
+  const prefix = args.prefix || await freePrefix("m");
+  let replaced = 0;
+  const steps = args.steps.map((step, index) => {
+    const out = { id: `${prefix}-s${index + 1}`, tex: step.tex };
+    if (step.note !== undefined) {
+      const done = replaceNotEqual(step.note);
+      replaced += done.replaced;
+      out.note = done.text;
+    }
+    return out;
+  });
+  const body = withSay({ steps }, args);
+  if (args.at) body.at = args.at;
+  const { json } = await withPage(() => control("POST", "/v1/math", body, OPERATION_TIMEOUT_MS));
+  return textResult(drawnLine("math", json, { prefix, replaced }));
 }
 
 // @purity non-pure
@@ -772,8 +797,35 @@ const TOOLS = [
     run: drawSkeletons,
   },
   {
+    name: "draw_math",
+    description: `Write mathematics and science on the board as typeset steps, one under the other: steps=[{tex, note}], each tex one line of LaTeX (an equation, one step of a working, a matrix, \\ce{...} for a chemical equation, \\pu{...} for a quantity with units), note a short plain-text remark drawn at its right. Every step is checked first: a bad one is refused with the parser's message and its position, and nothing is drawn. Step ids are PREFIX-sN (prefix default mN); read_board shows each step's LaTeX as its text. To correct one step, edit_items with changes=[{id, tex}] redraws it in place; delete_items erases it. ${SAY_RULE} ${FRESH_RULE} ${NOT_EQUAL_RULE}`,
+    inputSchema: {
+      type: "object",
+      required: ["steps"],
+      properties: {
+        steps: {
+          type: "array",
+          minItems: 1,
+          maxItems: 30,
+          items: {
+            type: "object",
+            required: ["tex"],
+            properties: { tex: { type: "string", minLength: 1, maxLength: 2000 }, note: { type: "string", minLength: 1, maxLength: 300 } },
+            additionalProperties: false,
+          },
+        },
+        prefix: { type: "string", pattern: "^[A-Za-z0-9_]{1,12}$" },
+        say: SAY_SCHEMA,
+        fresh: { type: "boolean" },
+        at: AT_SCHEMA,
+      },
+      additionalProperties: false,
+    },
+    run: drawMath,
+  },
+  {
     name: "edit_items",
-    description: `Change items: changes=[{id, x, y, dx, dy, width, height, angle, text, strokeColor, backgroundColor, ...}], or the short form set="ID1,ID2" with color, bg (a color name or none), text, dx, dy. Labels and bound arrows follow their shape. ${NOT_EQUAL_RULE}`,
+    description: `Change items: changes=[{id, x, y, dx, dy, width, height, angle, text, strokeColor, backgroundColor, ...}], or the short form set="ID1,ID2" with color, bg (a color name or none), text, dx, dy. Labels and bound arrows follow their shape. To correct one math step of draw_math, give {id, tex} with its new LaTeX: it is checked and drawn again in its place. ${NOT_EQUAL_RULE}`,
     inputSchema: {
       type: "object",
       properties: {

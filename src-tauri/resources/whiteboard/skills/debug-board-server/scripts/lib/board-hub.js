@@ -23,9 +23,12 @@ const ANSWER_FONT_SIZE_PX = 20;
 
 const SIGNALS = Object.freeze(["none", "reading", "working", "waiting"]);
 // Jobs that change the Board for the Agent (Operations, FR-087 to FR-099).
-const OPERATION_KINDS = Object.freeze(["draw", "edit", "mermaid"]);
-// The page may say why a mermaid Job failed (FR-094, FR-095).
-const MERMAID_CODES = Object.freeze(["MermaidError", "MermaidUnsupported"]);
+// Watchman Whiteboard: math, the steps of draw_math (lib/board-math.js), each drawn by the page as a PNG image.
+const OPERATION_KINDS = Object.freeze(["draw", "edit", "mermaid", "math"]);
+// The page may say why a mermaid Job failed (FR-094, FR-095), or that it could not draw a math step.
+const PAGE_CODES = Object.freeze({ mermaid: ["MermaidError", "MermaidUnsupported"], math: ["MathUnavailable"], edit: ["MathUnavailable"] });
+// The Jobs whose result may bring image files.
+const IMAGE_KINDS = Object.freeze(["mermaid", "math", "edit"]);
 const MERMAID_MESSAGE_CHARS = 300;
 // The first mermaid Job on a page loads Mermaid (about 3 MB), so it gets twice the time (FR-096).
 const MERMAID_TIME_FACTOR = 2;
@@ -135,7 +138,11 @@ function createBoardHub({
     // draw and mermaid: the Origin (4.11.4).
     const items = toItems(elements);
     job.origin = chooseOrigin(items, job.at, ownIdsOf(items), indentPx);
-    const body = job.kind === "draw" ? { elements: job.elements, boardIds: job.boardTargets, reused: job.reused || {} } : { source: job.source };
+    const bodies = {
+      draw: () => ({ elements: job.elements, boardIds: job.boardTargets, reused: job.reused || {} }),
+      math: () => ({ steps: job.steps }),
+    };
+    const body = bodies[job.kind] ? bodies[job.kind]() : { source: job.source };
     // Watchman Whiteboard: the narration, and the time the page has, so its drawing animation ends well before it.
     const reveal = { timeoutMs: timeoutOf(job), ...(job.say ? { say: job.say } : {}) };
     return Object.assign(payload, { opId: job.opId, ...body, x: job.origin.x, y: job.origin.y, ...reveal });
@@ -371,7 +378,7 @@ function createBoardHub({
       broadcast("elements", { elements: applied.changed }, pageId);
       onBoardChanged(applied.changed);
     }
-    if (job.kind === "mermaid" && Array.isArray(reply.files) && reply.files.length > 0) receiveFiles(pageId, reply.files);
+    if (IMAGE_KINDS.includes(job.kind) && Array.isArray(reply.files) && reply.files.length > 0) receiveFiles(pageId, reply.files);
     if (applied.result.opId !== null) {
       events.emit({ event: "OperationApplied", opId: applied.result.opId, kind: job.kind, count: applied.changed.length });
     }
@@ -397,7 +404,7 @@ function createBoardHub({
     }
     if (!reply.ok) {
       const message = String(reply.error || "the page could not do the job");
-      if (current.kind === "mermaid" && MERMAID_CODES.includes(reply.code)) {
+      if ((PAGE_CODES[current.kind] || []).includes(reply.code)) {
         endJob(new AppError(reply.code, 422, message.slice(0, MERMAID_MESSAGE_CHARS)));
       } else {
         endJob(new AppError("JobFailed", 502, message));

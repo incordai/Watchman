@@ -181,6 +181,15 @@ async function main() {
   fs.copyFileSync(path.join(prod, "index.css"), path.join(VENDOR, "excalidraw.css"));
   if (fs.existsSync(path.join(prod, "fonts"))) fs.cpSync(path.join(prod, "fonts"), path.join(VENDOR, "fonts"), { recursive: true });
 
+  // KaTeX's stylesheet and woff2 fonts: the page draws a math step from KaTeX's HTML with them when the board server
+  // has no MathJax (page/app.js katexPicture).
+  const katexDist = path.join(packageDir("katex"), "dist");
+  fs.mkdirSync(path.join(VENDOR, "katex", "fonts"), { recursive: true });
+  fs.copyFileSync(path.join(katexDist, "katex.min.css"), path.join(VENDOR, "katex", "katex.min.css"));
+  for (const font of fs.readdirSync(path.join(katexDist, "fonts")).filter((name) => name.endsWith(".woff2"))) {
+    fs.copyFileSync(path.join(katexDist, "fonts", font), path.join(VENDOR, "katex", "fonts", font));
+  }
+
   fs.writeFileSync(path.join(VENDOR, "importmap.json"), `${importMap()}\n`);
   const versions = Object.fromEntries(PACKAGES.map((name) => [name, versionOf(name)]));
   const files = listFiles(VENDOR);

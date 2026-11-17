@@ -8,6 +8,7 @@
 const { AppError } = require("./app-error");
 const { CLAUDE_MARK, isElement, boundsOf } = require("./board-store");
 const { anchorPoint } = require("./answer-placement");
+const { isMathStep, MATH_LIMITS } = require("./board-math");
 
 const SHAPE_TYPES = Object.freeze(["rectangle", "ellipse", "diamond"]);
 const LINEAR_TYPES = Object.freeze(["arrow", "line"]);
@@ -286,6 +287,8 @@ function checkEdit(body, elements, busyIds, maxTextChars) {
     fontSize: rules.fontSize.ok,
     fontFamily: rules.fontFamily.ok,
     textAlign: rules.textAlign.ok,
+    // Watchman Whiteboard: the new LaTeX of a math step (lib/board-math.js); the server draws it before the Job.
+    tex: (v) => typeof v === "string" && v.trim() !== "" && v.length <= MATH_LIMITS.texChars,
   };
   const seen = new Set();
   list.forEach((change, index) => {
@@ -317,6 +320,9 @@ function checkEdit(body, elements, busyIds, maxTextChars) {
       }
       if (CHANGE_TEXT_FIELDS.includes(field) && !isText && !label) {
         throw invalid("InvalidChanges", index, field, `${change.id} has no text`);
+      }
+      if (field === "tex" && !isMathStep(element)) {
+        throw invalid("InvalidChanges", index, field, `${change.id} is not a math step; draw math with draw_math`);
       }
       const types = CHANGE_STYLE_TYPES[field];
       if (types === "notText" && isText) throw invalid("InvalidChanges", index, field, `field ${field} is not for text`);

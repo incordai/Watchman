@@ -21,6 +21,7 @@ const { toItems, pruneDeleted } = require("./lib/board-store");
 const {
   checkDraw, checkMermaid, checkSay, checkEdit, checkDeleteBody, planDelete, changedList, boxOf, filterDrawResult, filterEditResult,
 } = require("./lib/board-ops");
+const { checkMathBody, renderSteps, renderTex } = require("./lib/board-math");
 const { createOperationLog } = require("./lib/operation-log");
 const { createBoardHub } = require("./lib/board-hub");
 const { createBoardApi } = require("./lib/board-api");
@@ -244,13 +245,23 @@ async function main() {
   // @purity non-pure
   function applyJobResult(job, reply) {
     if (job.kind === "edit") {
-      const list = filterEditResult(reply.elements, elements, job.changes.map((change) => change.id));
+      // Watchman Whiteboard: a math step changed with tex keeps the server's LaTeX, and its new picture must pass.
+      const texOf = new Map(job.changes.filter((change) => change.tex !== undefined).map((change) => [change.id, change.tex]));
+      const list = filterEditResult(reply.elements, elements, job.changes.map((change) => change.id))
+        .map((element) => (texOf.has(element.id) ? { ...element, customData: { ...element.customData, mathTex: texOf.get(element.id) } } : element));
+      checkJobFiles(list, reply.files);
       const changed = applyOperationElements(job.opId, job.kind, list, false);
       return { changed, result: { opId: changed.length > 0 ? job.opId : null, ids: changed.map((element) => element.id) } };
     }
-    const { added, targets } = filterDrawResult(reply.elements, elements, job.boardTargets || [], job.kind === "mermaid");
+    const withImages = job.kind === "mermaid" || job.kind === "math";
+    const drawn = filterDrawResult(reply.elements, elements, job.boardTargets || [], withImages);
+    const { targets } = drawn;
+    // Watchman Whiteboard: each math step carries the LaTeX the server checked, whatever the page sent.
+    const texOf = new Map((job.kind === "math" ? job.steps : []).map((step) => [step.id, step.tex]));
+    const added = drawn.added.map((element) => (texOf.has(element.id) && element.type === "image"
+      ? { ...element, customData: { ...element.customData, mathTex: texOf.get(element.id) } } : element));
     const image = added.some((element) => element.type === "image");
-    if (job.kind === "mermaid") checkJobFiles(added, reply.files);
+    if (withImages) checkJobFiles(added, reply.files);
     const changed = applyOperationElements(job.opId, job.kind, [...added, ...targets], false);
     const box = boxOf(added);
     const addedIds = added.map((element) => element.id);
@@ -260,8 +271,9 @@ async function main() {
       const fromPage = Array.isArray(reply.ids) && reply.ids.length === job.elements.length ? reply.ids : null;
       ids = job.elements.map((skeleton, index) => skeleton.id || (fromPage ? String(fromPage[index]) : null));
     }
+    if (job.kind === "math") ids = job.steps.map((step) => step.id);
     const result = { opId: changed.length > 0 ? job.opId : null, ids, count: added.length, ...box };
-    if (job.kind === "mermaid") result.image = image;
+    if (withImages) result.image = image;
     return { changed, result };
   }
 
@@ -299,6 +311,16 @@ async function main() {
     const checked = checkMermaid(body);
     const drawer = startNewDrawing(body, false);
     return drawnBy(drawer, runOperation(withSay({ kind: "mermaid", source: checked.source, at: checked.at }, body)));
+  }
+
+  // Watchman Whiteboard: math steps (draw_math). Every step is checked (KaTeX) and drawn (MathJax SVG) before the Job,
+  // so a bad step changes nothing; the page turns each SVG into a PNG image (lib/board-math.js, page/app.js drawMath).
+  // @purity non-pure
+  async function math(body) {
+    const checked = checkMathBody(body, elements);
+    const steps = await renderSteps(checked.steps);
+    const drawer = startNewDrawing(body, false);
+    return drawnBy(drawer, runOperation(withSay({ kind: "math", steps, at: checked.at }, body)));
   }
 
   // Watchman Whiteboard (the owner, 2026-11-17): before a NEW drawing (lib/board-library.js newDrawingDue: another
@@ -354,8 +376,13 @@ async function main() {
   }
 
   // @purity non-pure
-  function edit(body) {
-    const changes = checkEdit(body, elements, hub.editingIds(), config.maxTextChars);
+  async function edit(body) {
+    const checked = checkEdit(body, elements, hub.editingIds(), config.maxTextChars);
+    // Watchman Whiteboard: a math step's new LaTeX is checked and drawn first, as a step of draw_math is.
+    const changes = [];
+    for (const [index, change] of checked.entries()) {
+      changes.push(change.tex === undefined ? change : { ...change, ...(await renderTex(change.tex, index)) });
+    }
     return runOperation({ kind: "edit", changes });
   }
 
@@ -582,6 +609,7 @@ async function main() {
       stop,
       draw,
       mermaid,
+      math,
       edit,
       delete: deleteItems,
       undo,
