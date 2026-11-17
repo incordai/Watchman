@@ -605,6 +605,12 @@ export function OrchestrationPreview({
           {proposal.explanation}
         </p>
       )}
+      {proposal.status === "replaced" && (
+        // Research more was pressed on it: the lead's newer card below took its place.
+        <p className="px-3 pb-2.5 text-[12px] leading-5 text-content/50" data-orchestration-replaced>
+          Replaced by a newer plan after Research more. Use the newest card.
+        </p>
+      )}
       {planning && (
         <p className="px-3 pb-2.5 text-[12px] leading-5 text-content/50">
           {proposal.settings.choices.length
@@ -804,7 +810,9 @@ export function OrchestrationPreview({
                 ? "Approved"
                 : proposal.status === "ready"
                   ? "Awaiting confirmation"
-                  : "")}{" "}
+                  : proposal.status === "replaced"
+                    ? "Replaced"
+                    : "")}{" "}
             · Shared project folder
           </span>
         </div>

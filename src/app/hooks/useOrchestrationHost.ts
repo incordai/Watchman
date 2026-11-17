@@ -81,6 +81,7 @@ import { orchestrator } from "../../features/orchestration/model/orchestrator";
 import { replyToQuestion } from "../model/questionReply";
 import {
   TALK_MORE_PROMPT,
+  replacedByResearch,
   validateOrchestrationSettings,
   withOrchestrationProposal,
   type OrchestrationProposal,
@@ -1273,16 +1274,31 @@ export function useOrchestrationHost(input: OrchestrationHostInput) {
         onSubmit(leadId, TALK_MORE_PROMPT, [], { origin: "automated:orchestration" });
       },
       // The card's Research more: the lead researches what the plan is unsure of and plans again,
-      // from the card the owner read, giving a new card.
+      // from the card the owner read, giving a new card. The old card closes at once ("replaced"), so
+      // only the new one can be started; it opens again only if the turn is not taken.
       researchMore: (leadId: string, blockId: string) => {
         const session = sessionsRef.current.find((entry) => entry.id === leadId);
         const proposal = session?.blocks.find((block) => block.id === blockId)?.orchestration;
-        if (!session || session.busy || proposal?.status !== "ready") return;
-        onSubmit(leadId, proposal.request, [], {
-          origin: "automated:orchestration",
-          intent: "orchestrate",
-          orchestrationResearch: proposal,
-        });
+        if (!session || session.busy || !proposal) return;
+        const replaced = replacedByResearch(proposal);
+        if (!replaced) return;
+        const closed = updateOrchestrationCard(leadId, blockId, replaced);
+        if (closed) void upsertSession(closed).catch(console.error);
+        const reopen = () => updateOrchestrationCard(leadId, blockId, proposal);
+        try {
+          void Promise.resolve(
+            onSubmit(leadId, proposal.request, [], {
+              origin: "automated:orchestration",
+              intent: "orchestrate",
+              orchestrationResearch: proposal,
+            }),
+          ).then((taken) => {
+            if (!taken) reopen();
+          }, reopen);
+        } catch (error) {
+          reopen();
+          throw error;
+        }
       },
     }),
     [

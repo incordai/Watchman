@@ -469,6 +469,40 @@ describe("orchestration composer and card", () => {
     expect(exactButton("Talk more")).toBeUndefined();
   });
 
+  // After Research more the old card is closed: no Go, no Talk more, no Research more, and it says it
+  // was replaced. Fails if a replaced card can still be started.
+  it("closes a card that Research more replaced", async () => {
+    const proposal: OrchestrationProposal = {
+      version: 1,
+      leadId: "lead",
+      cwd: "/repo",
+      request: "Build",
+      author: { harness: "codex", model: "codex:one", name: "Lead" },
+      settings: { choices: [{ harness: "codex", model: "codex:one", name: "Worker One" }], maxWorkers: 2 },
+      status: "replaced",
+      title: "Build settings",
+      summary: "Split UI and persistence",
+      explanation: "The old plan.",
+      tasks: [
+        { id: "ui", title: "Settings UI", prompt: "Build the form", harness: "codex", model: "codex:one", files: ["src/settings"], dependsOn: [] },
+      ],
+    };
+    const confirm = vi.fn(async () => {});
+    await act(async () =>
+      root.render(
+        createElement(
+          OrchestrationActions.Provider,
+          { value: { update: () => {}, confirm, retry: () => {}, open: () => {}, talkMore: vi.fn(), researchMore: vi.fn() } },
+          createElement(AgentTranscript, { blocks: [{ id: "card", role: "plan", text: "", orchestration: proposal }] }),
+        ),
+      ),
+    );
+    const review = container.querySelector("[data-orchestration-review]")!;
+    expect(review.textContent).toContain("Replaced by a newer plan");
+    for (const label of ["Go", "Talk more", "Research more", "Starting…"]) expect(exactButton(label), label).toBeUndefined();
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
   // The owner, 2026-11-17: before the card is confirmed the lead explains the plan in plain words, and
   // the card offers Go, Talk more and Research more; the last two go back to the lead. Fails if the
   // explanation is not on the card, a button is missing, or one of them starts the run.

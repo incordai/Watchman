@@ -43,7 +43,8 @@ export type OrchestrationProposal = {
   request: string;
   author: OrchestrationChoice;
   settings: OrchestrationSettings;
-  status: "planning" | "ready" | "invalid" | "starting" | "approved";
+  /** `replaced`: the owner pressed Research more on it, so a new card took its place ([`replacedByResearch`]). */
+  status: "planning" | "ready" | "invalid" | "starting" | "approved" | "replaced";
   title: string;
   summary: string;
   /**
@@ -287,6 +288,15 @@ const EXPLANATION_RULE =
 /** What the lead hears when the owner presses Talk more on its card. */
 export const TALK_MORE_PROMPT =
   "The owner read your orchestration card and pressed Talk more: they want to talk it over before anything starts. Explain the plan in plain words, ask what they would change, and answer their questions. Do not start workers, invoke the Watchman control CLI, or edit files. The card stays as it is until they press Go; if the plan should change, say how, and they will ask for a new card.";
+
+/**
+ * The card the owner pressed Research more on, closed: the new card the lead gives takes its place,
+ * and only that one can be started (`Orchestrator.startApproved` refuses a replaced card). `null` for
+ * a card that is not ready, which Research more never closes.
+ */
+export function replacedByResearch(card: OrchestrationProposal): OrchestrationProposal | null {
+  return card.status === "ready" ? { ...card, status: "replaced" } : null;
+}
 
 /**
  * What the planning prompt adds when the owner pressed Research more on `previous`: research what the
