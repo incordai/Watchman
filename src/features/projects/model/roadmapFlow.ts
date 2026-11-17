@@ -7,7 +7,7 @@ import type { HarnessId } from "../../sessions/model/session";
  * THE ROADMAP FLOW (the owner, 2026-11-13: the agent never stops until the project's roadmap is done).
  * The memory engine holds the roadmap (docs/ROADMAP.md) and decides, from one route:
  * `POST /v1/memory/project/roadmap` (engine `roadmap-flow`). An agent whose CLI has the engine's Stop hook
- * (Claude Code, Codex) is continued by that hook; Watchman does the same for every other agent:
+ * (Claude Code, Codex, Antigravity) is continued by that hook; Watchman does the same for every other agent:
  *
  *   - at each turn end of a session in a project: `turn_end`. "continue" sends the engine's reason into the
  *     SAME session as an automated prompt (`automated:roadmap`: never saved or counted as the owner's
@@ -49,9 +49,11 @@ export type TurnEndAnswer = { action: TurnEndAction; reason: string; milestone: 
 
 /**
  * Agents whose own CLI runs the engine's Stop hook, which continues them: Watchman sending a continue
- * for these too would send it twice.
+ * for these too would send it twice. Antigravity since 2026-11-17: agy 1.5.10's Stop takes
+ * `{"decision":"continue"}`, which the engine prints only on a normal stop (engine
+ * `providers/agy` `is_normal_stop`), never after an error, a limit or the owner's cancel.
  */
-const CONTINUED_BY_THE_ENGINE_HOOK: readonly HarnessId[] = ["claude", "codex"];
+const CONTINUED_BY_THE_ENGINE_HOOK: readonly HarnessId[] = ["claude", "codex", "antigravity"];
 
 export const engineContinues = (harness: HarnessId): boolean => CONTINUED_BY_THE_ENGINE_HOOK.includes(harness);
 

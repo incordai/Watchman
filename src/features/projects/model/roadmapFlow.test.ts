@@ -38,18 +38,20 @@ const REASON = "Roadmap not done: continue with milestone m4 (Pages): write the 
  */
 
 describe("which agents Watchman sends on", () => {
-  // Fails if Claude Code or Codex (continued by the engine's own hook) are sent a second continue, or another agent is not.
+  // Fails if Claude Code, Codex or Antigravity (continued by the engine's own hook) are sent a second continue, or
+  // another agent is not. Antigravity joined 2026-11-17: agy 1.5.10's Stop hook takes {"decision":"continue"}, and
+  // the engine sends it only on a normal stop, so Watchman sending one too would double it and would send on an
+  // agy run that ended in an error, a limit or the owner's cancel.
   it("leaves the agents the engine's hook continues to it, and sends on every other", () => {
-    expect(engineContinues("claude")).toBe(true);
-    expect(engineContinues("codex")).toBe(true);
-    for (const harness of ["cursor", "antigravity", "incode", "grok", "opencode", "pi", "omp", "fx", "hermes"] as const)
+    for (const harness of ["claude", "codex", "antigravity"] as const) expect(engineContinues(harness), harness).toBe(true);
+    for (const harness of ["cursor", "incode", "grok", "opencode", "pi", "omp", "fx", "hermes"] as const)
       expect(engineContinues(harness), harness).toBe(false);
   });
 
   // Fails if a hooked agent's turn end is even sent to the engine (a double send), or a continue is raised for it.
   it("asks nothing and sends nothing for a hooked agent", async () => {
     const raised: string[][] = [];
-    for (const harness of ["claude", "codex"] as const) {
+    for (const harness of ["claude", "codex", "antigravity"] as const) {
       answers.next = [{ action: "continue", reason: REASON, milestone: "m4" }];
       expect(await continueRoadmap({ id: "s1", harness }, "/work/shop", "done", (id, prompt) => raised.push([id, prompt]))).toBeNull();
     }

@@ -22,7 +22,7 @@ import { HARNESS_TITLE, sessionDisplayTitle, type Block, type HarnessId, type Se
  *   - the project's roadmap is open: the engine's own reason ("Roadmap not done: continue with
  *     milestone mN ..."), from the same `turn_end` ask the turn end makes (`roadmapFlow.ts`), so the
  *     engine's loop guard counts it. Never for an agent the engine's Stop hook continues (Claude
- *     Code, Codex), never right behind a roadmap continue Watchman just sent, and never with roadmap
+ *     Code, Codex, Antigravity), never right behind a roadmap continue Watchman just sent, and never with roadmap
  *     continuation off.
  *
  * The nudge is written by Watchman (origin `automated:heartbeat`), never as the owner's words. Each
