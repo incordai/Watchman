@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { slash } from "../../shared/lib/paths";
 import type { InterjectionMeta } from "../../features/sessions/model/session";
+import { withoutAgentAttribution } from "../../features/source-control/model/agentAttribution";
 
 export type OmpInterjectionAnchor = InterjectionMeta & {
   id: string;
@@ -272,16 +273,18 @@ export function gitUnstageAll(cwd: string): Promise<void> {
   return invoke<void>("git_unstage_all", { cwd });
 }
 
+/** Every commit Watchman writes is the owner's: no agent's credit line (`agentAttribution.ts`). */
 export function gitCommit(
   cwd: string,
   message: string,
   amend = false,
 ): Promise<void> {
-  return invoke<void>("git_commit", { cwd, message, amend });
+  return invoke<void>("git_commit", { cwd, message: withoutAgentAttribution(message), amend });
 }
 
-export function gitHeadMessage(cwd: string): Promise<string> {
-  return invoke<string>("git_head_message", { cwd });
+/** The last commit's message, as an amend starts from it: without an agent's credit line. */
+export async function gitHeadMessage(cwd: string): Promise<string> {
+  return withoutAgentAttribution(await invoke<string>("git_head_message", { cwd }));
 }
 
 export type GitStagedContext = {

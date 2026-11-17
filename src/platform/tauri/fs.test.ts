@@ -250,3 +250,22 @@ describe("concurrent Git index reads", () => {
     }
   });
 });
+
+// Commits made in Watchman are the owner's: no agent's credit in what it commits or shows for an amend
+// (`source-control/model/agentAttribution.ts`; Codex's trailer, 2026-11-17).
+describe("a commit Watchman writes", () => {
+  const CODEX = "Co-authored-by: Codex <noreply@openai.com>";
+
+  // Fails if an agent's trailer reaches git through Watchman's commit.
+  it("carries no agent's co-author trailer", async () => {
+    vi.mocked(invoke).mockResolvedValueOnce(undefined);
+    await gitCommit("/repo", `Fix it\n\n${CODEX}`, true);
+    expect(vi.mocked(invoke)).toHaveBeenLastCalledWith("git_commit", { cwd: "/repo", message: "Fix it", amend: true });
+  });
+
+  // Fails if the message an amend starts from still shows the agent's trailer.
+  it("is amended from the last message without it", async () => {
+    vi.mocked(invoke).mockResolvedValueOnce(`Fix it\n\nBody.\n\n${CODEX}\n`);
+    await expect(gitHeadMessage("/repo")).resolves.toBe("Fix it\n\nBody.");
+  });
+});

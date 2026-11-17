@@ -94,8 +94,9 @@ export type ClaudeCliSettings = {
  * identity, no "Co-Authored-By: Claude" trailer or "Generated with" line (the
  * owner, 2026-10-27). Passed on every launch below, so it holds for each
  * account's config folder (`harness.rs` apply_account_env), whatever that
- * folder's own settings say. Only Claude's trailer turned up in the owner's
- * repositories, so the other providers pass nothing.
+ * folder's own settings say. Codex has no such switch; its trailer is taken out
+ * of what Watchman writes and shows instead, by the same function that covers
+ * Claude's (`source-control/model/agentAttribution.ts` withoutAgentAttribution).
  */
 export const OWNER_ONLY_ATTRIBUTION = { commit: "", pr: "" } as const;
 
