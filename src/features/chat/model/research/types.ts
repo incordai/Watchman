@@ -3,15 +3,15 @@ import type { Depth } from "./topic";
 /*
  * The shapes Research's last-30-days stage passes between its parts.
  *
- * THE SEAM: every source is one `SourceAdapter` (sources/*.ts). Its input is
- * a query plus the window (`sinceDays`) and depth; its output is normalized
- * `ResearchItem`s. Fetching, parsing, the source's own engagement scale, its
- * address identity and any enrichment (Reddit comments, YouTube captions)
- * all live inside the adapter. Everything after it — planning (topic.ts),
- * fusion (fusion.ts), grounding, scoring and keepers (scoring.ts),
- * clustering, findings (findings.ts) — reads only the normalized fields and
- * never names a source. Moving a source into Inbrowse as an MCP tool later
- * means replacing that one adapter.
+ * THE SEAM: every source is one `SourceAdapter` (sources/engine.ts). Its
+ * input is a query plus the window (`sinceDays`) and depth; its output is
+ * normalized `ResearchItem`s. The memory engine fetches and parses every
+ * source (`POST /v1/memory/research`); the adapter keeps the source's own
+ * engagement scale, its address identity and its enrichment (Reddit
+ * comments, YouTube transcripts, both asked of the engine). Everything after
+ * it — planning (topic.ts), fusion (fusion.ts), grounding, scoring and
+ * keepers (scoring.ts), clustering, findings (findings.ts) — reads only the
+ * normalized fields and never names a source.
  *
  * The method — a planner's primary entity, keyless community sources limited
  * to a recent window, fusion by URL, entity grounding, engagement keepers —
@@ -78,9 +78,8 @@ export type ResearchItem = {
   rank: number;
 };
 
-/** What an adapter is handed: the fetch path, the clock, the window and depth. */
+/** What an adapter is handed: the clock, the window and depth (every source is read by the engine). */
 export type SourceContext = {
-  fetchRaw: RawFetcher;
   /** The run's "now", in ms. */
   now: number;
   /** How far back evidence may be (Settings › Research; window.ts WINDOW_CHOICES). */
@@ -110,13 +109,6 @@ export interface SourceAdapter {
    */
   enrich?(items: ResearchItem[], ctx: SourceContext): Promise<{ items: ResearchItem[]; note?: string }>;
 }
-
-/**
- * Fetches one public http(s) address and returns its body as sent. The
- * default is this machine's web reader (fetcher.ts `readerFetcher`); tests
- * pass recorded responses.
- */
-export type RawFetcher = (url: string, signal?: AbortSignal) => Promise<string>;
 
 /** How one source did in a run: what it found, or why it was skipped. */
 export type SourceOutcome =

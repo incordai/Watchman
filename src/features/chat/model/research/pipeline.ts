@@ -1,23 +1,15 @@
-import { guardedFetcher, withTimeout } from "./fetcher";
+import type { EngineResearch } from "./agentResearch";
+import { withTimeout } from "./fetcher";
 import { clusters, fuse, type Candidate, type Identity } from "./fusion";
 import { enrichmentOrder, KEEPER_SLOTS, markKeepers, scoreCandidates, selectRanked, type Scored } from "./scoring";
 import { defaultAdapters } from "./sources";
-import type { Transcriber } from "./sources/youtubeTranscript";
 import type { Depth, TopicPlan } from "./topic";
-import {
-  SOURCE_IDS,
-  type RawFetcher,
-  type ResearchItem,
-  type SourceAdapter,
-  type SourceContext,
-  type SourceId,
-  type SourceOutcome,
-} from "./types";
-import type { WebSearch } from "../webReader";
+import { SOURCE_IDS, type ResearchItem, type SourceAdapter, type SourceContext, type SourceId, type SourceOutcome } from "./types";
 
 /*
  * Research's last-30-days stage, start to end: every enabled source's adapter
- * (types.ts `SourceAdapter`, sources/index.ts) searched for the plan's
+ * (types.ts `SourceAdapter`, sources/index.ts; each reads through the memory
+ * engine, sources/engine.ts) searched for the plan's
  * subqueries side by side, inside one wall-clock budget; a source that fails
  * or runs out of time is skipped and named, never fails the run. Then the
  * copies are fused (fusion.ts), each adapter enriches its best on-topic items
@@ -63,15 +55,12 @@ export type CommunityResult = {
 export type CommunityOptions = {
   plan: TopicPlan;
   settings: CommunitySettings;
-  fetchRaw: RawFetcher;
-  /** The web search (webReader.ts `WebReader.search`); without it the web source is skipped. */
-  webSearch?: (query: string) => Promise<WebSearch>;
-  /** How a video becomes text (youtubeTranscript.ts); captions by default. */
-  transcribe?: Transcriber;
+  /** Asks the memory engine (agentResearch.ts `engineResearch` by default; tests give recorded answers). */
+  engine?: EngineResearch;
   now?: number;
   signal?: AbortSignal;
   budgetMs?: number;
-  /** Replaces sources' adapters (tests, or a source moved to an Inbrowse tool). */
+  /** Replaces sources' adapters (tests). */
   adapters?: Partial<Record<SourceId, SourceAdapter>>;
 };
 
@@ -99,9 +88,8 @@ export async function researchCommunity(opts: CommunityOptions): Promise<Communi
   const { plan, settings } = opts;
   const started = Date.now();
   const budget = opts.budgetMs ?? STAGE_BUDGET_MS[settings.depth];
-  const adapters = { ...defaultAdapters({ webSearch: opts.webSearch, transcribe: opts.transcribe }), ...opts.adapters };
+  const adapters = { ...defaultAdapters(opts.engine), ...opts.adapters };
   const ctx: SourceContext = {
-    fetchRaw: guardedFetcher(opts.fetchRaw),
     now: opts.now ?? Date.now(),
     sinceDays: settings.windowDays,
     depth: settings.depth,

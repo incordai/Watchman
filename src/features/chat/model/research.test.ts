@@ -292,6 +292,8 @@ describe("research", () => {
       page: async () => "Tauri builds small desktop apps with a web front end and a Rust core.",
     };
     const progress: { stage: string; tasks?: string[] }[] = [];
+    // SPEC CHANGED: the community sources are read by the memory engine; its recorded rows for Hacker News.
+    const recorded = JSON.parse(readFileSync(join(__dirname, "research", "__fixtures__", "engine-answers.json"), "utf8"));
     const out = await research({
       ...base,
       signal: new AbortController().signal,
@@ -299,15 +301,15 @@ describe("research", () => {
       reader,
       community: {
         settings: { ...DEFAULT_RESEARCH_SETTINGS, sources: { ...NONE, hackernews: true } },
-        fetchRaw: async (url) => {
-          asked.push(url);
-          return readFileSync(join(__dirname, "research", "__fixtures__", "hackernews-search.json"), "utf8");
+        engine: async (request) => {
+          asked.push(request.query);
+          return { source: request.source, query: request.query, rows: recorded[request.source], note: "" };
         },
         now: Date.parse("2026-11-02T18:00:00Z"),
       },
     });
     // The planner's topic is what the community sources were asked for.
-    expect(new URL(asked[0]!).searchParams.get("query")).toBe("Tauri");
+    expect(asked[0]).toBe("Tauri");
     expect(out.findings[0]!.task).toBe("hotels");
     const community = out.findings.slice(1);
     expect(community.at(-1)!.task).toBe("Last 30 days · what was searched");
@@ -320,7 +322,9 @@ describe("research", () => {
     expect(progress.at(-1)).toMatchObject({ stage: "researching", tasks: ["hotels", "Last 30 days on Hacker News"] });
   });
 
-  it("names the last-30-days stage as not searched when this machine has no web reader", async () => {
+  // SPEC CHANGED: the stage no longer needs this machine's web reader (the engine reads every source); it is named
+  // as not searched when the engine could read none, and that is never saved as if the window had been searched.
+  it("names the last-30-days stage as not searched when the engine could read no source", async () => {
     run.mockResolvedValueOnce('{"tasks": ["a"]}').mockResolvedValueOnce("facts");
     const out = await research({
       ...base,
@@ -332,7 +336,7 @@ describe("research", () => {
       { task: "a", text: "facts" },
       {
         task: "Last 30 days on Web, Reddit, Hacker News, YouTube, Polymarket, GitHub",
-        text: "Not searched: this needs this machine's web reader, which is not installed.",
+        text: "Not searched: unit tests never reach the running engine",
         failed: true,
       },
     ]);

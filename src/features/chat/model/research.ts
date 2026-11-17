@@ -325,7 +325,6 @@ export async function research(opts: {
             stage,
             question: opts.question,
             plannedTopic: plan?.topic ?? null,
-            reader,
             signal: opts.signal,
             onNotice: opts.onSourceNotice,
           });

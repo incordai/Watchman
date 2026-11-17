@@ -9,16 +9,15 @@ import {
   selectRanked,
   UNDATED_RECENCY,
 } from "./scoring";
-import { hackerNewsAdapter } from "./sources/hackernews";
-import { redditAdapter } from "./sources/reddit";
-import { youtubeAdapter } from "./sources/youtube";
+import { SCALES } from "./sources/engine";
 import { planTopic, primaryEntity, topicFromQuestion } from "./topic";
 import type { ResearchItem } from "./types";
 
 const NOW = Date.parse("2026-11-02T18:00:00Z");
 const DAY = 86_400_000;
 const ago = (days: number) => new Date(NOW - days * DAY).toISOString();
-const identities = [redditAdapter, hackerNewsAdapter, youtubeAdapter()].map((a) => a.identity!.bind(a));
+// SPEC CHANGED: the address identities live with each source's scale (sources/engine.ts) since the engine reads them.
+const identities = [SCALES.reddit, SCALES.hackernews, SCALES.youtube].map((s) => s.identity!.bind(s));
 
 function item(over: Partial<ResearchItem>): ResearchItem {
   return {

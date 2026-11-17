@@ -1,266 +1,201 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
-import { githubSearchUrl, parseGitHub } from "./sources/github";
-import { hackerNewsUrl, parseHackerNews } from "./sources/hackernews";
-import { parsePolymarket, polymarketAdapter } from "./sources/polymarket";
-import { parseRedditSearch, redditAdapter, redditSearchUrl } from "./sources/reddit";
-import { parseRedditComments, redditCommentsUrl } from "./sources/redditComments";
-import { parseWebResults, snippetDate } from "./sources/web";
-import { parseYouTube, youtubeSearchUrl } from "./sources/youtube";
-import { captionText, captionTracks, captionTranscript } from "./sources/youtubeTranscript";
+import { describe, expect, it, vi } from "vitest";
+import { ROWS_NOTE, type EngineRequest, type EngineResearch } from "./agentResearch";
+import type { ResearchRow } from "./lookupRow";
+import { coverageOf, engineAdapter, itemsOf, SCALES, TRANSCRIPT_SHOWN } from "./sources/engine";
 import { cleanText, safeUrl } from "./text";
+import type { ResearchItem, SourceContext } from "./types";
 
 /*
- * Each source adapter against a response recorded live through the web
- * reader's raw mode on 2026-11-02 (__fixtures__, trimmed to a few items,
- * shapes untouched; recorded by .claude/temp/record-fixtures.mjs). No network.
+ * SPEC CHANGED (the owner, 2026-11-17): the memory engine reads every source now (Inmem `agents/research`, whose
+ * own tests hold each source's parser against the raw answers recorded here on 2026-11-02, copied into its
+ * `fixtures/`). What Watchman keeps is each source's scale, wording, identity and enrichment over the engine's
+ * rows: these tests hold that against the engine's answers for those same recordings
+ * (__fixtures__/engine-answers.json). No network: the engine is a stand-in.
  */
 
-const fixture = (name: string) => readFileSync(join(__dirname, "__fixtures__", name), "utf8");
-const json = (name: string): unknown => JSON.parse(fixture(name));
+const answers = JSON.parse(readFileSync(join(__dirname, "__fixtures__", "engine-answers.json"), "utf8")) as Record<string, ResearchRow[]>;
 /** When the fixtures were recorded. */
 const NOW = Date.parse("2026-11-02T18:00:00Z");
 const DAY = 86_400_000;
 
-describe("Hacker News (Algolia)", () => {
-  it("reads stories with points, comments, the discussion address and the story's own link", () => {
-    const items = parseHackerNews(json("hackernews-search.json"), "tauri", NOW, 30);
+/** The engine as the contract says: the source's recorded rows inside the window asked, at most `limit`. */
+function recordedEngine(asked: EngineRequest[] = []): EngineResearch {
+  return async (request) => {
+    asked.push(request);
+    const rows = (answers[request.source] ?? []).filter((r) => !r.date || Date.parse(r.date) >= NOW - request.days * DAY);
+    return { source: request.source, query: request.query, rows: rows.slice(0, request.limit), note: ROWS_NOTE };
+  };
+}
+
+const ctx = (over: Partial<SourceContext> = {}): SourceContext => ({ now: NOW, sinceDays: 30, depth: "default", limit: 15, ...over });
+
+describe("the engine's rows as each source's items", () => {
+  it("Hacker News: points and comments rate and word it; a story without a body has no text", async () => {
+    const items = await engineAdapter("hackernews", recordedEngine()).search("Tauri", ctx());
     expect(items).toHaveLength(5);
-    expect(items[0]).toMatchObject({
+    const [first, second] = items;
+    expect(first).toMatchObject({
       source: "hackernews",
       url: "https://news.ycombinator.com/item?id=50097549",
-      title: "Show HN: GitVolt, open source fast Git GUI (Tauri/CEF)",
-      date: "2026-10-15T00:25:59Z",
-      engagement: { score: 4, comments: 0 },
-      link: "https://gitvolt.com/",
-      rank: 0,
       stats: "4 points, 0 comments",
+      quality: 0.8,
+      thread: true,
+      query: "Tauri",
+      rank: 0,
     });
-    expect(items.find((i) => i.engagement.score === 1)!.stats).toBe("1 point, 0 comments");
+    expect(first!.text).toMatch(/^Hi HN!/);
+    expect(first!.audience).toBeGreaterThan(0);
+    // The summary leads with the counts: it is never taken as the story's text.
+    expect(second!.text).toBe("");
+    expect(SCALES.hackernews.identity!("https://news.ycombinator.com/item?id=50097549&p=2")).toBe("news.ycombinator.com/item?id=50097549");
   });
 
-  it("drops stories older than the window, whatever window is set", () => {
-    // 7 days back from Nov 2 is Oct 26: only the Oct 28 story is inside.
-    expect(parseHackerNews(json("hackernews-search.json"), "tauri", NOW, 7).map((i) => i.date)).toEqual([
-      "2026-10-28T23:44:50Z",
-    ]);
-    // A month later every story is out of a 30-day window.
-    expect(parseHackerNews(json("hackernews-search.json"), "tauri", NOW + 31 * DAY, 30)).toEqual([]);
+  it("Reddit: upvotes and comments, its subreddit as the place, one identity for every spelling", async () => {
+    const items = await engineAdapter("reddit", recordedEngine()).search("Tauri", ctx());
+    expect(items.map((i) => i.where)).toEqual(["r/IndiaAlgoTrading", "r/hungary"]);
+    expect(items[0]).toMatchObject({ stats: "155 upvotes, 97 comments", engagement: { score: 155, comments: 97 }, thread: true, quality: 0.6 });
+    expect(SCALES.reddit.identity!("https://old.reddit.com/comments/1XHKHEI")).toBe("reddit.com/comments/1xhkhei");
   });
 
-  it("asks Algolia for stories since the window's start", () => {
-    const url = new URL(hackerNewsUrl("tauri", NOW, 14, 15));
-    expect(url.searchParams.get("numericFilters")).toBe(`created_at_i>${Math.floor((NOW - 14 * DAY) / 1000)}`);
-    expect(url.searchParams.get("tags")).toBe("story");
-  });
-});
-
-describe("Reddit (server-rendered search fragment)", () => {
-  it("reads each post's title, permalink, subreddit, time, votes and comments", () => {
-    const items = parseRedditSearch(fixture("reddit-search.html"), "tauri", NOW, 30);
-    expect(items.map((i) => i.native)).toEqual(["1xhkhei", "1xjign1"]);
-    const algo = items.find((i) => i.native === "1xhkhei")!;
-    expect(algo).toMatchObject({
-      source: "reddit",
-      url: "https://www.reddit.com/r/IndiaAlgoTrading/comments/1xhkhei/this_is_the_analytics_application_i_built_based/",
-      where: "r/IndiaAlgoTrading",
-      date: "2026-10-28T10:34:58.833000+0000",
-      engagement: { score: 155, comments: 97 },
-    });
-    expect(algo.title).toContain("Rust+Tauri");
-    // The adapter rates and words its own counts; nothing downstream knows Reddit's scale.
-    expect(algo.stats).toBe("155 upvotes, 97 comments");
-    expect(algo.audience).toBeGreaterThan(40);
-    expect(algo.thread).toBe(true);
-    // Every post appears once, though the fragment repeats its tracker per part.
-    expect(new Set(items.map((i) => i.native)).size).toBe(items.length);
+  it("YouTube: views rate it on its own scale, the channel is the place", async () => {
+    const items = await engineAdapter("youtube", recordedEngine()).search("Tauri", ctx());
+    expect(items.map((i) => i.stats)).toEqual(["9,804 views", "1,130 views", "10,313 views"]);
+    expect(items[0]!.where).toBe("Codynn");
+    // ~1k views is barely seen, ~1M very high.
+    expect(items[1]!.audience!).toBeLessThan(items[0]!.audience!);
+    expect(SCALES.youtube.identity!("https://youtu.be/KhAkFqUi9l0")).toBe("youtube.com/watch?v=KhAkFqUi9l0");
   });
 
-  it("drops posts outside the window", () => {
-    // The fragment holds posts from Oct 2, Oct 28 and Oct 30. Thirty days back
-    // from Nov 2 drops Oct 2 (above); 90 days keeps all three; 5 days only Oct 30.
-    const ids = (days: number) => parseRedditSearch(fixture("reddit-search.html"), "tauri", NOW, days).map((i) => i.native);
-    expect(ids(90)).toEqual(["1xhkhei", "1wvojri", "1xjign1"]);
-    expect(ids(5)).toEqual(["1xjign1"]);
+  it("Polymarket: money traded and liquidity, odds as the text", async () => {
+    const items = await engineAdapter("polymarket", recordedEngine()).search("bitcoin", ctx());
+    expect(items[0]).toMatchObject({ stats: "$1.76M traded, $1.02M liquidity", where: "odds as read now", thread: false, quality: 0.5 });
+    expect(items[0]!.text).toMatch(/Yes 2\.5% · No 97\.5%/);
   });
 
-  it("calls a block page what it is instead of finding nothing", () => {
-    expect(() => parseRedditSearch("<body class=theme-beta><div><style>.theme-light{}</style></div></body>", "x", NOW, 30)).toThrow(
-      /no search results/,
+  it("GitHub: reactions and comments, its repository as the place", async () => {
+    const items = await engineAdapter("github", recordedEngine()).search("Tauri", ctx());
+    expect(items[0]).toMatchObject({ stats: "23 reactions, 22 comments", where: "storytold/artcraft", thread: false });
+  });
+
+  it("X: likes, reposts as reactions, replies and views", () => {
+    const [post] = itemsOf(
+      "x",
+      [{ title: "t", url: "https://x.com/a/status/1", summary: "", date: "2026-11-01T00:00:00Z", engagement: { score: 120, comments: 8, views: 9000, reactions: 30 }, where: "@a" }],
+      "tauri",
+      ctx(),
     );
+    expect(post).toMatchObject({ stats: "120 likes, 30 reactions, 8 replies, 9,000 views", where: "@a", thread: true });
   });
 
-  it("matches Reddit's own time filter to the window", () => {
-    expect(new URL(redditSearchUrl("tauri", 7)).searchParams.get("t")).toBe("week");
-    expect(new URL(redditSearchUrl("tauri", 30)).searchParams.get("t")).toBe("month");
-    expect(new URL(redditSearchUrl("tauri", 90)).searchParams.get("t")).toBe("year");
+  it("the web: an undated result is kept, its snippet is its text; elsewhere an undated row is not evidence", () => {
+    const rows: ResearchRow[] = [
+      { title: "Tauri 2.9", url: "https://v2.tauri.app/blog/", summary: "Release notes", date: null },
+      { title: "old", url: "https://a.test/old", summary: "x", date: "2026-08-01" },
+    ];
+    expect(itemsOf("web", rows, "q", ctx()).map((i) => [i.url, i.date, i.text])).toEqual([["https://v2.tauri.app/blog/", null, "Release notes"]]);
+    expect(itemsOf("reddit", rows, "q", ctx())).toEqual([]);
   });
 
-  it("reads a thread's comments, best first, as plain text", () => {
-    const comments = parseRedditComments(fixture("reddit-comments.html"));
-    expect(comments.length).toBeGreaterThanOrEqual(3);
-    expect(comments[0]!.score).toBe(5);
-    expect(comments.map((c) => c.score)).toEqual([...comments.map((c) => c.score)].sort((a, b) => b - a));
-    for (const c of comments) expect(c.text).not.toMatch(/[<>]/);
-    expect(redditCommentsUrl("IndiaAlgoTrading", "1xhkhei")).toBe(
-      "https://www.reddit.com/svc/shreddit/comments/r/IndiaAlgoTrading/t3_1xhkhei",
-    );
-    expect(redditCommentsUrl("../etc", "1xhkhei")).toBeNull();
-  });
-
-  it("enriches its threads with their best comments, through the adapter", async () => {
-    const [thread] = parseRedditSearch(fixture("reddit-search.html"), "tauri", NOW, 30);
-    const asked: string[] = [];
-    const { items } = await redditAdapter.enrich!([thread!], {
-      fetchRaw: async (url) => (asked.push(url), fixture("reddit-comments.html")),
-      now: NOW,
-      sinceDays: 30,
-      depth: "default",
-      limit: 10,
-    });
-    expect(asked).toEqual(["https://www.reddit.com/svc/shreddit/comments/r/IndiaAlgoTrading/t3_1xhkhei"]);
-    expect(items[0]!.extras![0]!.label).toBe("Top comments");
-    expect(items[0]!.extras![0]!.lines[0]).toMatch(/^".+" \(5 points\)$/);
-  });
-});
-
-describe("YouTube (results page)", () => {
-  it("reads videos with title, channel, views and an age turned into a date", () => {
-    const items = parseYouTube(fixture("youtube-results.html"), "tauri", NOW, 30);
-    expect(items.length).toBeGreaterThan(0);
-    expect(items[0]).toMatchObject({
-      source: "youtube",
-      url: "https://www.youtube.com/watch?v=KhAkFqUi9l0",
-      title: "Tauri for Beginners: Build a Desktop App in Rust",
-      engagement: { views: 9804 },
-      where: "Codynn",
-    });
-    // "2w ago" is 14 days before the run.
-    expect(items[0]!.date).toBe(new Date(NOW - 14 * DAY).toISOString());
-  });
-
-  it("drops videos older than the window", () => {
-    expect(parseYouTube(fixture("youtube-results.html"), "tauri", NOW, 7).map((i) => i.url)).not.toContain(
-      "https://www.youtube.com/watch?v=KhAkFqUi9l0",
-    );
-    expect(new URL(youtubeSearchUrl("tauri", 7)).searchParams.get("sp")).toBe("EgIIAw==");
-    expect(new URL(youtubeSearchUrl("tauri", 30)).searchParams.get("sp")).toBe("EgIIBA==");
-  });
-
-  it("finds the caption tracks a watch page names, English first", () => {
-    const tracks = captionTracks(fixture("youtube-watch-captions.html"));
-    expect(tracks).toHaveLength(3);
-    expect(tracks[0]!.lang).toBe("en");
-    for (const t of tracks) expect(t.url.startsWith("https://www.youtube.com/api/timedtext")).toBe(true);
-  });
-
-  it("skips and names a video whose caption track answers empty, as YouTube did live", async () => {
-    const pages: Record<string, string> = {};
-    const fetchRaw = async (url: string) => {
-      pages[url] = "";
-      return url.includes("/watch?") ? fixture("youtube-watch-captions.html") : fixture("youtube-caption-track.txt");
-    };
-    expect(await captionTranscript("KhAkFqUi9l0", fetchRaw)).toEqual({
-      missing: "captions not readable without YouTube's token",
-    });
-    expect(Object.keys(pages).some((u) => u.includes("fmt=json3"))).toBe(true);
-    expect(await captionTranscript("KhAkFqUi9l0", async () => "<html>no tracks</html>")).toEqual({ missing: "no captions" });
-  });
-
-  it("turns a caption body into plain text, timestamps dropped", () => {
-    // YouTube's json3 caption format (events of timed segments); not reachable live without a token.
-    const body = JSON.stringify({
-      events: [
-        { tStartMs: 0, dDurationMs: 2000, segs: [{ utf8: "Today we build" }, { utf8: " a Tauri app" }] },
-        { tStartMs: 2000, segs: [{ utf8: "\n" }] },
-        { tStartMs: 2100, segs: [{ utf8: "with <b>Rust</b>." }] },
+  it("checks every row again: markup goes, an address that is not http(s) never passes", () => {
+    const items = itemsOf(
+      "hackernews",
+      [
+        { title: "<b>Bold</b> &amp; plain", url: "https://news.ycombinator.com/item?id=1", summary: "", date: "2026-11-01T00:00:00Z", text: "<script>x</script>hi" },
+        { title: "bad", url: "javascript:alert(1)", summary: "", date: "2026-11-01T00:00:00Z" },
+        { title: "bad counts", url: "https://news.ycombinator.com/item?id=2", summary: "", date: "2026-11-01T00:00:00Z", engagement: { score: -5, comments: Number.NaN } },
       ],
-    });
-    expect(captionText(body)).toBe("Today we build a Tauri app with Rust .");
-    expect(captionText('<transcript><text start="0.5" dur="2">Hello &amp;amp; welcome</text></transcript>')).toBe(
-      "Hello & welcome",
+      "q",
+      ctx(),
     );
-    expect(captionText("")).toBe("");
+    expect(items.map((i) => i.title)).toEqual(["Bold & plain", "bad counts"]);
+    expect(items[0]!.text).toBe("x hi");
+    expect(items[1]!.engagement).toEqual({});
   });
 });
 
-describe("Polymarket (gamma public search)", () => {
-  it("reads open markets with their odds and money traded in the window", () => {
-    const items = parsePolymarket(json("polymarket-search.json"), "bitcoin", NOW, 30);
-    expect(items).toHaveLength(2);
-    expect(items[0]).toMatchObject({
-      source: "polymarket",
-      url: "https://polymarket.com/event/what-price-will-bitcoin-hit-in-november-2026",
-      title: "What price will Bitcoin hit in November?",
-      date: new Date(NOW).toISOString(),
-    });
-    expect(items[0]!.engagement.volume).toBeCloseTo(1761376.01666);
-    expect(items[0]!.text).toMatch(/Will Bitcoin reach \$\d[\d,]* in November\? Yes \d+\.\d% · No \d+\.\d%/);
+describe("asking the engine", () => {
+  // SPEC CHANGED: the window was applied here by each parser; the engine applies it now, asked for Settings' window.
+  it("asks for the source, the subquery, at most 25 rows and the window set", async () => {
+    const asked: EngineRequest[] = [];
+    await engineAdapter("reddit", recordedEngine(asked)).search("tauri ide", ctx({ limit: 40, sinceDays: 7 }));
+    expect(asked).toEqual([{ source: "reddit", query: "tauri ide", limit: 25, days: 7 }]);
   });
 
-  it("asks for at most five events: fifteen ran past the reader's 1 MB cut live (1.9 MB)", async () => {
-    let asked = "";
-    const ctx = { now: NOW, sinceDays: 30, depth: "deep" as const, limit: 25 };
-    const items = await polymarketAdapter.search("bitcoin", {
-      ...ctx,
-      fetchRaw: async (url) => ((asked = url), fixture("polymarket-search.json")),
+  it("passes the engine's refusal on in its own words", async () => {
+    const engine = vi.fn<EngineResearch>(async () => {
+      throw new Error("memory engine answered 400: x needs an X connector: pick one in Watchman Settings › Research");
     });
-    expect(new URL(asked).searchParams.get("limit_per_type")).toBe("5");
-    expect(items[0]!.stats).toMatch(/^\$1\.76M traded, \$1\.02M liquidity$/);
+    await expect(engineAdapter("x", engine).search("q", ctx())).rejects.toThrow(/^x needs an X connector/);
   });
 
-  it("drops a market that is closed or saw no money in the window", () => {
-    const data = json("polymarket-search.json") as { events: Record<string, unknown>[] };
-    const quiet = { events: [{ ...data.events[0], volume1mo: 0 }, { ...data.events[1], closed: true }] };
-    expect(parsePolymarket(quiet, "bitcoin", NOW, 30)).toEqual([]);
+  it("names what a source could not cover, from the engine's note, and nothing for the usual window notes", async () => {
+    expect(coverageOf(`${ROWS_NOTE} Hacker News: only from the last 30 days.`)).toBeNull();
+    expect(coverageOf(`${ROWS_NOTE} Web: a dated result only from the last 30 days; an undated one is kept, undated.`)).toBeNull();
+    const engine: EngineResearch = async (r) => ({
+      source: r.source,
+      query: r.query,
+      rows: [],
+      note: `${ROWS_NOTE} X: only from the last 7 days. X's API reaches back 7 days at most, so it covered 7 of the 30 days.`,
+    });
+    const adapter = engineAdapter("x", engine);
+    expect(adapter.coverage!(30)).toBeNull();
+    await adapter.search("q", ctx());
+    expect(adapter.coverage!(30)).toBe("X's API reaches back 7 days at most, so it covered 7 of the 30 days");
   });
 });
 
-describe("GitHub (issue search)", () => {
-  it("reads issues with reactions, comments and their repository", () => {
-    const items = parseGitHub(json("github-issues.json"), "tauri", NOW, 30);
-    expect(items).toHaveLength(3);
-    expect(items[0]).toMatchObject({
-      source: "github",
-      url: "https://github.com/storytold/artcraft/issues/2002",
-      title: "Linux Support",
-      date: "2026-10-08T18:20:50Z",
-      engagement: { comments: 22, reactions: 23 },
-      where: "storytold/artcraft",
-    });
-  });
+describe("enrichment, asked of the engine", () => {
+  async function threads(): Promise<ResearchItem[]> {
+    return engineAdapter("reddit", recordedEngine()).search("Tauri", ctx());
+  }
 
-  it("drops issues opened before the window and asks GitHub for the window only", () => {
-    // 14 days back is Oct 19: only the Oct 20 issue is inside.
-    expect(parseGitHub(json("github-issues.json"), "tauri", NOW, 14).map((i) => i.date)).toEqual(["2026-10-20T20:46:50Z"]);
-    expect(new URL(githubSearchUrl("tauri", NOW, 14, 10)).searchParams.get("q")).toBe("tauri created:>=2026-10-19");
-  });
-
-  it("names GitHub's refusal (rate limit) instead of finding nothing", () => {
-    expect(() => parseGitHub({ message: "API rate limit exceeded for 1.2.3.4." }, "x", NOW, 30)).toThrow(/rate limit/);
-  });
-});
-
-describe("the web (reader search)", () => {
-  const found = {
-    engine: "DuckDuckGo",
-    results: [
-      { title: "Tauri 2.9 released", url: "https://v2.tauri.app/blog/", snippet: "Oct 28, 2026 — Tauri 2.9 ships…" },
-      { title: "Old Tauri post", url: "https://example.com/old", snippet: "Jan 3, 2025 — Tauri 1.0…" },
-      { title: "Tauri docs", url: "https://v2.tauri.app/start/", snippet: "Build smaller, faster apps." },
-      { title: "Not the web", url: "javascript:alert(1)", snippet: "" },
-    ],
-  };
-
-  it("keeps dated results inside the window and undated ones, marked undated; drops the rest", () => {
-    const items = parseWebResults(found, "tauri", NOW, 30);
-    expect(items.map((i) => [i.url, i.date])).toEqual([
-      ["https://v2.tauri.app/blog/", "2026-10-28T00:00:00.000Z"],
-      ["https://v2.tauri.app/start/", null],
+  it("reads a thread's best comments by its address, and counts the best one in its rating", async () => {
+    const asked: EngineRequest[] = [];
+    const adapter = engineAdapter("reddit", recordedEngine(asked));
+    const [thread] = await threads();
+    const { items } = await adapter.enrich!([thread!], ctx());
+    expect(asked).toEqual([{ source: "reddit-comments", query: thread!.url, limit: 3, days: 30 }]);
+    expect(items[0]!.extras).toEqual([
+      {
+        label: "Top comments",
+        lines: [
+          expect.stringMatching(/^"Nice work\. With a broker.*" \(5 points\)$/),
+          expect.stringMatching(/^"All of them\..*" \(3 points\)$/),
+          '"Nice bro... please check DM" (3 points)',
+        ],
+      },
     ]);
-    expect(snippetDate("2026-10-30 · release notes")).toBe("2026-10-30T00:00:00.000Z");
-    expect(snippetDate("No date here")).toBeNull();
+    expect(items[0]!.audience!).toBeGreaterThanOrEqual(thread!.audience!);
+  });
+
+  it("leaves a thread with no comments, or whose comments can't be read, as found", async () => {
+    const [thread] = await threads();
+    const quiet = { ...thread!, engagement: { score: 3, comments: 0 } };
+    const engine = vi.fn<EngineResearch>(async () => {
+      throw new Error("memory engine answered 400: reddit allows 10 requests every 60 s and that is used up; try again in 9 s");
+    });
+    const { items } = await engineAdapter("reddit", engine).enrich!([quiet, thread!], ctx());
+    expect(items).toEqual([quiet, thread]);
+    expect(engine).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads a video's words by its address, the opening shown; one without readable captions is skipped and named", async () => {
+    const [video, other] = await engineAdapter("youtube", recordedEngine()).search("Tauri", ctx());
+    const engine: EngineResearch = async (r) => {
+      if (r.query === video!.url) {
+        return { source: r.source, query: r.query, rows: [{ title: "Transcript", url: video!.url, summary: "", date: null, text: "w ".repeat(900) }], note: ROWS_NOTE };
+      }
+      // As YouTube answered live on 2026-11-02 without its proof-of-origin token (the recorded caption track is empty).
+      throw new Error("memory engine answered 400: captions not readable without YouTube's token");
+    };
+    const { items, note } = await engineAdapter("youtube", engine).enrich!([video!, other!], ctx());
+    const shown = items[0]!.extras![0]!;
+    expect(shown.label).toBe("Transcript (opening)");
+    expect(shown.lines[0]!.length).toBe(TRANSCRIPT_SHOWN);
+    expect(items[1]).toEqual(other);
+    expect(note).toBe("YouTube transcripts: 1 of 2 videos skipped (captions not readable without YouTube's token)");
   });
 });
 

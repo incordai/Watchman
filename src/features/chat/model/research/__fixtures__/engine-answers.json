@@ -1,0 +1,183 @@
+{
+  "_recorded": "The engine's rows (POST /v1/memory/research, Inmem agents/research) for the raw answers recorded live on 2026-11-02 in this folder (hackernews-search.json, github-issues.json, reddit-search.html, youtube-results.html, polymarket-search.json, reddit-comments.html), read as the engine reads them: the window is applied by the test's stand-in engine, by date.",
+  "hackernews": [
+    {
+      "title": "Show HN: GitVolt, open source fast Git GUI (Tauri/CEF)",
+      "url": "https://news.ycombinator.com/item?id=50097549",
+      "summary": "4 points, 0 comments. Hi HN! I've been working on this for the past few weeks. I've been using GitKraken for a whole 10 years now, and I've always loved it, but lately I've found it to be a bottleneck, and I haven't seen it improve the features I really care about. So, as many others have done rece…",
+      "date": "2026-10-15T00:25:59Z",
+      "engagement": { "score": 4, "comments": 0 },
+      "text": "Hi HN! I've been working on this for the past few weeks. I've been using GitKraken for a whole 10 years now, and I've always loved it, but lately I've found it to be a bottleneck, and I haven't seen it improve the features I really care about. So, as many others have done recently, I took a shot at using Opus 5.5 to help me build my dream Git GUI app. I did take massive inspiration from GitKraken (the look and feel is a close match since it's what I feel comfortable with) but everything is built from scratch. I made lots of different UX choices that I think help streamline things. Most import…"
+    },
+    {
+      "title": "Show HN: TruthBeacon – Open-source Discord moderation app in Tauri and Rust",
+      "url": "https://news.ycombinator.com/item?id=50038332",
+      "summary": "4 points, 0 comments.",
+      "date": "2026-10-10T23:57:01Z",
+      "engagement": { "score": 4, "comments": 0 }
+    },
+    {
+      "title": "2TI Desktop Suite – Rust/Tauri Native Apps (‹30MB RAM) with Ollama Perfect Audio",
+      "url": "https://news.ycombinator.com/item?id=50282531",
+      "summary": "1 point, 0 comments.",
+      "date": "2026-10-28T23:44:50Z",
+      "engagement": { "score": 1, "comments": 0 }
+    },
+    {
+      "title": "Show HN: Supastack – Cross-Platform Turborepo for Next.js, Expo, and Tauri",
+      "url": "https://news.ycombinator.com/item?id=50203360",
+      "summary": "1 point, 0 comments.",
+      "date": "2026-10-23T01:21:06Z",
+      "engagement": { "score": 1, "comments": 0 }
+    },
+    {
+      "title": "2TI LMailer – Native Linux email and groupware (Rust, Tauri v2, local Ollama)",
+      "url": "https://news.ycombinator.com/item?id=50128673",
+      "summary": "1 point, 0 comments.",
+      "date": "2026-10-17T07:05:30Z",
+      "engagement": { "score": 1, "comments": 0 }
+    }
+  ],
+  "github": [
+    {
+      "title": "Linux Support",
+      "url": "https://github.com/storytold/artcraft/issues/2002",
+      "summary": "23 reactions, 22 comments, storytold/artcraft. Add support for linux, trough appimage please",
+      "date": "2026-10-08T18:20:50Z",
+      "engagement": { "comments": 22, "reactions": 23 },
+      "where": "storytold/artcraft",
+      "text": "Add support for linux, trough appimage please"
+    },
+    {
+      "title": "Tracking: CA roots compiled into binaries",
+      "url": "https://github.com/NixOS/nixpkgs/issues/576544",
+      "summary": "15 reactions, 5 comments, NixOS/nixpkgs. Part of #576475. Related to: #576485. Packages in NixOS 26.05 that ship their own CA trust store as: **compiled into a binary**. They do not get `cacert` updates, such as the removal of distrusted roots. The list comes from the scanner at https://github.com/…",
+      "date": "2026-10-20T20:46:50Z",
+      "engagement": { "comments": 5, "reactions": 15 },
+      "where": "NixOS/nixpkgs",
+      "text": "Part of #576475. Related to: #576485. Packages in NixOS 26.05 that ship their own CA trust store as: **compiled into a binary**. They do not get `cacert` updates, such as the removal of distrusted roots. The list comes from the scanner at https://github.com/zimbatm/nix-cacert-scan (run it on your own closure with `nix run github:zimbatm/nix-cacert-scan -- /run/current-system`). **Fix:** Rebuild"
+    },
+    {
+      "title": "Linux / Docker: headless container with browser UI on the local network",
+      "url": "https://github.com/GabrieleLozupone/kokon/issues/15",
+      "summary": "15 reactions, 23 comments, GabrieleLozupone/kokon. Requested on r/StableDiffusion at launch: run Kokon as a self-contained container on a home server, mount your own model files, and use it from any device on the local network, with no desktop app installed. **Today** - Windows and macOS desktop ap…",
+      "date": "2026-10-14T22:23:32Z",
+      "engagement": { "comments": 23, "reactions": 15 },
+      "where": "GabrieleLozupone/kokon",
+      "text": "Requested on r/StableDiffusion at launch: run Kokon as a self-contained container on a home server, mount your own model files, and use it from any device on the local network, with no desktop app installed. **Today** - Windows and macOS desktop apps only, no Linux build. - The backend is already headless: `kokon-service` exposes a local HTTP API (plus the MCP server), and the UI talks to it over"
+    }
+  ],
+  "reddit": [
+    {
+      "title": "This is the analytics application i built based on Rust+Tauri. After 5 months it feels decent enough to share. Here's a full session replayed at 50x",
+      "url": "https://www.reddit.com/r/IndiaAlgoTrading/comments/1xhkhei/this_is_the_analytics_application_i_built_based/",
+      "summary": "155 upvotes, 97 comments, r/IndiaAlgoTrading.",
+      "date": "2026-10-28T10:34:58.833000+0000",
+      "engagement": { "score": 155, "comments": 97 },
+      "where": "r/IndiaAlgoTrading"
+    },
+    {
+      "title": "Building an IDE with Tauri",
+      "url": "https://www.reddit.com/r/tauri/comments/1wvojri/building_an_ide_with_tauri/",
+      "summary": "42 upvotes, 6 comments, r/tauri.",
+      "date": "2026-10-02T08:37:27.564000+0000",
+      "engagement": { "score": 42, "comments": 6 },
+      "where": "r/tauri"
+    },
+    {
+      "title": "Kibertámadás érte a TauriWow szervert, mindenki érintett akinek van felhasználói fiókja",
+      "url": "https://www.reddit.com/r/hungary/comments/1xjign1/kibert%C3%A1mad%C3%A1s_%C3%A9rte_a_tauriwow_szervert_mindenki/",
+      "summary": "57 upvotes, 57 comments, r/hungary.",
+      "date": "2026-10-30T15:29:25.570000+0000",
+      "engagement": { "score": 57, "comments": 57 },
+      "where": "r/hungary"
+    }
+  ],
+  "youtube": [
+    {
+      "title": "Tauri for Beginners: Build a Desktop App in Rust",
+      "url": "https://www.youtube.com/watch?v=KhAkFqUi9l0",
+      "summary": "9,804 views, Codynn. Tauri 2 tutorial for beginners: build Jot, a desktop notes app, with JavaScript and Rust. Documentation: ...",
+      "date": "2026-10-19T18:00:00.000Z",
+      "engagement": { "views": 9804 },
+      "where": "Codynn",
+      "text": "Tauri 2 tutorial for beginners: build Jot, a desktop notes app, with JavaScript and Rust. Documentation: ..."
+    },
+    {
+      "title": "I Built My First Paid App With Claude Code: Tauri, Astro & the Microsoft Store",
+      "url": "https://www.youtube.com/watch?v=5CPrF3kkJV4",
+      "summary": "1,130 views, Code A Program. tauri #electron #rust #reactjs #solodeveloper #buildinpublic #webdev #programming #indiedev #coding I shipped my first paid ...",
+      "date": "2026-10-19T18:00:00.000Z",
+      "engagement": { "views": 1130 },
+      "where": "Code A Program",
+      "text": "tauri #electron #rust #reactjs #solodeveloper #buildinpublic #webdev #programming #indiedev #coding I shipped my first paid ..."
+    },
+    {
+      "title": "I Built the Same App in Python, Electron, and Tauri: The Lightest One Isn't What Everyone Says",
+      "url": "https://www.youtube.com/watch?v=vvCCnOivQhE",
+      "summary": "10,313 views, Código Espinoza - Automatiza tu Vida. I created the same point-of-sale system in Python (Tkinter), Electron, and Tauri, and measured the file size, RAM usage, and ...",
+      "date": "2026-10-12T18:00:00.000Z",
+      "engagement": { "views": 10313 },
+      "where": "Código Espinoza - Automatiza tu Vida",
+      "text": "I created the same point-of-sale system in Python (Tkinter), Electron, and Tauri, and measured the file size, RAM usage, and ..."
+    }
+  ],
+  "polymarket": [
+    {
+      "title": "What price will Bitcoin hit in November?",
+      "url": "https://polymarket.com/event/what-price-will-bitcoin-hit-in-november-2026",
+      "summary": "$1.76M traded, $1.02M liquidity, odds as read now. Will Bitcoin reach $100,000 in November? Yes 2.5% · No 97.5% | Will Bitcoin reach $97,500 in November? Yes 3.8% · No 96.3%",
+      "date": "2026-11-02T18:00:00.000Z",
+      "engagement": { "volume": 1761376.01666, "liquidity": 1018997.52091 },
+      "where": "odds as read now",
+      "text": "Will Bitcoin reach $100,000 in November? Yes 2.5% · No 97.5% | Will Bitcoin reach $97,500 in November? Yes 3.8% · No 96.3%"
+    },
+    {
+      "title": "Bitcoin above ___ on November 2?",
+      "url": "https://polymarket.com/event/bitcoin-above-on-november-2-2026",
+      "summary": "$1.24M traded, $521.4k liquidity, odds as read now. Will the price of Bitcoin be above $72,000 on November 2? Yes 100.0% · No 0.1% | Will the price of Bitcoin be above $70,000 on November 2? Yes 100.0% · No 0.1%",
+      "date": "2026-11-02T18:00:00.000Z",
+      "engagement": { "volume": 1240736.44995, "liquidity": 521385.79237 },
+      "where": "odds as read now",
+      "text": "Will the price of Bitcoin be above $72,000 on November 2? Yes 100.0% · No 0.1% | Will the price of Bitcoin be above $70,000 on November 2? Yes 100.0% · No 0.1%"
+    }
+  ],
+  "reddit-comments": [
+    {
+      "title": "Nice work. With a broker, i'm hitting the limitation of # of option strikes X FnO stocks. There's about 200 FnO stocks,…",
+      "url": "https://www.reddit.com/r/IndiaAlgoTrading/comments/1xhkhei/comment/19rso6z7etvvp/",
+      "summary": "Nice work. With a broker, i'm hitting the limitation of # of option strikes X FnO stocks. There's about 200 FnO stocks, and too many strikes of each, causing broker limit to hit. How many option strikes are you fetching across how many underlying instruments?",
+      "date": "2026-10-28T19:50:16.166000+0000",
+      "engagement": { "score": 5 },
+      "where": "u/prashantsoni8",
+      "text": "Nice work. With a broker, i'm hitting the limitation of # of option strikes X FnO stocks. There's about 200 FnO stocks, and too many strikes of each, causing broker limit to hit. How many option strikes are you fetching across how many underlying instruments?"
+    },
+    {
+      "title": "All of them. Every F&O stock plus the indices, so about 220 underlyings, and every strike of the current expiry for eac…",
+      "url": "https://www.reddit.com/r/IndiaAlgoTrading/comments/1xhkhei/comment/19rsph1rypndw/",
+      "summary": "All of them. Every F&O stock plus the indices, so about 220 underlyings, and every strike of the current expiry for each. With spot and the near future that's roughly 17k instruments. Paid broker APIs cap how many instruments(around 3000) you can stream per websocket and how man…",
+      "date": "2026-10-28T20:18:57.714000+0000",
+      "engagement": { "score": 3 },
+      "where": "u/AccomplishedBet9601",
+      "text": "All of them. Every F&O stock plus the indices, so about 220 underlyings, and every strike of the current expiry for each. With spot and the near future that's roughly 17k instruments. Paid broker APIs cap how many instruments(around 3000) you can stream per websocket and how man…"
+    },
+    {
+      "title": "Nice bro... please check DM",
+      "url": "https://www.reddit.com/r/IndiaAlgoTrading/comments/1xhkhei/comment/19rs8fqybeaoy/",
+      "summary": "Nice bro... please check DM",
+      "date": "2026-10-28T13:57:00.542000+0000",
+      "engagement": { "score": 3 },
+      "where": "u/Academic_Recipe8583",
+      "text": "Nice bro... please check DM"
+    },
+    {
+      "title": "Great work... Quite impressive given that you are juggling many things at a time. (Job, CFA preparation and I believe t…",
+      "url": "https://www.reddit.com/r/IndiaAlgoTrading/comments/1xhkhei/comment/19rt7ou8wtodd/",
+      "summary": "Great work... Quite impressive given that you are juggling many things at a time. (Job, CFA preparation and I believe trading as well). Would like to try it out.",
+      "date": "2026-10-29T03:07:22.614000+0000",
+      "engagement": { "score": 3 },
+      "where": "u/pvivekm",
+      "text": "Great work... Quite impressive given that you are juggling many things at a time. (Job, CFA preparation and I believe trading as well). Would like to try it out."
+    }
+  ]
+}

@@ -1,12 +1,11 @@
 import { cleanText, count, safeUrl, TITLE_CHARS } from "./text";
-import type { ResearchItem } from "./types";
 
 /*
- * One row of `watchman app research` (agentResearch.ts): what a coding agent
- * gets back from every source, short and in one shape: a title, an address, a
- * summary and a date, with stars, downloads, the version and the licence
- * where the source has them. Every text is cleaned and cut by text.ts first,
- * so a row carries plain text only; it reaches the agent as data.
+ * One row of research as the memory engine answers it (`POST /v1/memory/research`, the same shape for `watchman
+ * app research`, agentResearch.ts, and Chat research, sources/engine.ts): a title, an address, a summary and a
+ * date, with stars, downloads, the version and the licence where the source has them, and a discussion source's
+ * counts, place and text. `row` checks an answered row again on this side (plain text, an http(s) address, an
+ * ISO date), so a row carries plain text only; it reaches an agent or a model as data.
  */
 
 /** A row's summary is cut here. */
@@ -66,22 +65,4 @@ export function row(fields: RowFields): ResearchRow | null {
   if (version) out.version = version;
   if (licence) out.licence = licence;
   return out;
-}
-
-/** Rows from `fields`, those that are rows, at most `limit`. */
-export function rows(fields: RowFields[], limit: number): ResearchRow[] {
-  return fields.flatMap((f) => row(f) ?? []).slice(0, limit);
-}
-
-/** A chat research item (sources/*.ts) as a row: its counts and place lead the summary. */
-export function itemRow(item: ResearchItem): ResearchRow | null {
-  const lead = [item.stats, item.where].filter(Boolean).join(", ");
-  return row({ title: item.title, url: item.url, summary: lead ? `${lead}. ${item.text}` : item.text, date: item.date });
-}
-
-/** The words of a query worth matching on: letters and digits, three or more long, lower case. */
-export function queryWords(query: string): string[] {
-  return [...new Set(query.toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}+#.-]*/gu) ?? [])]
-    .map((word) => word.replace(/[.-]+$/, ""))
-    .filter((word) => word.length >= 3);
 }
