@@ -38,7 +38,7 @@ vi.mock("../model/dictation", () => ({
     abort() {}
     setCommandsOnly() {}
   },
-  spokenSend: (text: string) => (text === "send" ? { text: "", send: true } : { text, send: false }),
+  spokenSend: (text: string) => (["send", "go", "go ahead"].includes(text) ? { text: "", send: true } : { text, send: false }),
 }));
 const voice = vi.hoisted(() => ({
   listeners: [] as ((speaking: boolean) => void)[],
@@ -202,6 +202,32 @@ describe("the send light on the voice buttons", () => {
     expect(lights()).toEqual(["ready"]);
     await say("send");
     expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  // The mic has no echo control of its own to count on: the voice's own words heard back are
+  // dropped there as in hands-free (`isVoiceEcho`), never written and never a send. Fails if the
+  // read-aloud "go ahead" heard through the mic is queued, or the owner's own "go" is lost.
+  it("drops the voice's own words heard back at the mic, and holds the owner's own send word", async () => {
+    await act(async () => button("End voice mode").click());
+    await wait(0);
+    await act(async () => button("Dictate").click());
+    await act(async () => mic.events!.onState("listening"));
+    await wait(0);
+    voice.now = "Should I go ahead with the fix?";
+    voice.said = voice.now;
+    await voiceSpeaks(true);
+    await say("go ahead");
+    expect(written()).toEqual([]);
+    expect(lights()).toEqual(["wait"]);
+    expect(lightLabel()).toBe("AI is speaking — wait to send");
+    voice.now = "Here is the summary of the change.";
+    voice.said = `${voice.said} ${voice.now}`;
+    await say("go");
+    expect(lights()).toEqual(["queued"]);
+    expect(send).not.toHaveBeenCalled();
+    await voiceSpeaks(false);
+    await wait(1200);
+    expect(send).toHaveBeenCalledTimes(1);
   });
 
   it("goes off with voice mode, and the mic alone is green while it dictates", async () => {
