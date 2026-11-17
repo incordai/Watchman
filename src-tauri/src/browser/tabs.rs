@@ -56,6 +56,9 @@ pub(crate) const LINUX_NOTE: &str = "On Linux the page opens in its own Watchman
 /// Sent to the tab's window when its page's address or title changes.
 pub const TAB_EVENT: &str = "browser-tab-state";
 const TAB_PREFIX: &str = "browser-tab-";
+/// Start script of every tab page: the browser's normal background for every page but Watchman Whiteboard (see
+/// the file, and `build`). Tested in src/features/browser/model/boardLook.test.ts.
+const OPAQUE_PAGES: &str = include_str!("opaque_pages.js");
 
 /// iOS Safari's own, as browsers' device modes send them.
 const PHONE_AGENT: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1";
@@ -430,7 +433,13 @@ fn build(app: &AppHandle, owner: &tauri::Window, new: NewPage<'_>) -> Result<(),
         (app.clone(), owner.label().to_string(), id.to_string());
     let (load_app, load_owner, load_id) = (app.clone(), owner.label().to_string(), id.to_string());
     // First Watchman's own blank page, then the address: see `browser.rs`.
+    // See-through, so Watchman Whiteboard shows the app behind it, its glass or its plain colour (the owner,
+    // 2026-11-17); `OPAQUE_PAGES` gives every other page the browser's normal background, so no site is
+    // see-through. macOS sets a webview's background only when it is made (tauri: set_background_color is not
+    // implemented there), so it is decided here, for every page.
     let builder = WebviewBuilder::new(label, WebviewUrl::App(START_PAGE.into()))
+        .transparent(true)
+        .initialization_script(OPAQUE_PAGES)
         .initialization_script(super::design_script(false));
     let mut builder = hardened!(builder, dir, app, label)
         .on_document_title_changed(move |_, title| {

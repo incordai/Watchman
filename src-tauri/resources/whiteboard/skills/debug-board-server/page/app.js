@@ -17,7 +17,9 @@ import {
   WelcomeScreen,
 } from "@excalidraw/excalidraw";
 // Watchman Whiteboard: the page's own menu and welcome screen, no Excalidraw branding (see ../../../UPSTREAM).
-import { HIDDEN_TEXTS, MENU_ITEMS, WELCOME, rebrand } from "/brand.mjs";
+import { HIDDEN_TEXTS, WELCOME, menuItems, rebrand } from "/brand.mjs";
+// Watchman Whiteboard: Watchman's theme and glass, from the link's hash (see ../../../UPSTREAM).
+import { canvasBackground, lookFromHash } from "/look.mjs";
 // Watchman Whiteboard: the pure half of the drawing animation (see ../../../UPSTREAM).
 import {
   ANIMATION_MARK, REVEAL, SAY_EVENT, animationSpeed, asLinear, isAnimationTemp, outlinePoints, polylineAt,
@@ -1467,8 +1469,30 @@ function Palette() {
 // ---- Watchman Whiteboard: only Watchman on the page, none of Excalidraw's branding (brand.mjs, ../../../UPSTREAM) ----
 // Our own main menu (Excalidraw's default one has an "Excalidraw links" group) with the useful board actions only.
 function BoardMenu() {
-  return h(MainMenu, null, ...MENU_ITEMS.map((name) => h(MainMenu.DefaultItems[name], { key: name })));
+  return h(MainMenu, null, ...menuItems(look).map((name) => h(MainMenu.DefaultItems[name], { key: name })));
 }
+
+// ---- Watchman Whiteboard: Watchman's look (look.mjs, ../../../UPSTREAM) ----
+// In a Watchman tab the link's hash says Watchman's theme and glass; Watchman sends a new hash when either
+// changes (no reload). The theme goes to Excalidraw (App), the glass makes the page and the canvas see-through,
+// and the canvas colour is set on this page only: the Server never receives appState.
+let look = lookFromHash(window.location.hash);
+const lookListeners = new Set();
+
+function applyLook() {
+  document.documentElement.classList.toggle("wm-glass", look.inWatchman && look.glass);
+  const background = canvasBackground(look);
+  if (api !== null && background !== null && api.getAppState().viewBackgroundColor !== background) {
+    api.updateScene({ appState: { viewBackgroundColor: background }, captureUpdate: CaptureUpdateAction.NEVER });
+  }
+}
+
+window.addEventListener("hashchange", () => {
+  look = lookFromHash(window.location.hash);
+  applyLook();
+  for (const listener of lookListeners) listener(look);
+});
+applyLook();
 
 // Our own welcome screen of an empty board: our name in place of Excalidraw's logo.
 function BoardWelcome() {
@@ -1508,16 +1532,25 @@ function watchBranding() {
   }).observe(document.body, { childList: true, subtree: true, characterData: true });
 }
 
+// The right-hand palette (Send, Auto-send, the agent's signal, the connection, Join) is not rendered (the owner,
+// 2026-11-17: "if it's not usable, why show it"): its Send reaches only an agent that watches the board with
+// Claude's Monitor tool, so no agent in Watchman today. Palette stays in this file for board replies later.
 function App() {
+  const [shownLook, setShownLook] = React.useState(look);
+  React.useEffect(() => {
+    lookListeners.add(setShownLook);
+    return () => lookListeners.delete(setShownLook);
+  }, []);
   return h(Excalidraw, {
     excalidrawAPI: (value) => {
       if (api !== null) return;
       api = value;
       connect();
+      applyLook();
     },
     onChange,
     name: "Watchman Whiteboard",
-    renderTopRightUI: () => h(Palette),
+    ...(shownLook.theme ? { theme: shownLook.theme } : {}),
   }, h(BoardMenu), h(BoardWelcome));
 }
 

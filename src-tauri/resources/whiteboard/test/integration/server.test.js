@@ -137,6 +137,10 @@ test("page sync, Message events, Answers, safety checks, and saving", async () =
     const brand = await call(PORT, "GET", "/brand.mjs");
     assert.deepEqual([brand.status, brand.headers["content-type"]], [200, "text/javascript; charset=utf-8"]);
     assert.match(brand.text, /export function rebrand/);
+    // Watchman Whiteboard: Watchman's look (theme, glass) read from the link's hash.
+    const look = await call(PORT, "GET", "/look.mjs");
+    assert.deepEqual([look.status, look.headers["content-type"]], [200, "text/javascript; charset=utf-8"]);
+    assert.match(look.text, /export function lookFromHash/);
     assert.equal((await call(PORT, "GET", `/api/stream?t=wrong&page=pageAAAA1`)).status, 403);
     assert.equal((await call(PORT, "POST", "/api/elements", { body: {}, headers: { "x-board-token": "wrong" } })).status, 403);
     const foreign = await call(PORT, "POST", "/api/elements", { body: {}, headers: { "x-board-token": token, origin: "https://evil.example" } });

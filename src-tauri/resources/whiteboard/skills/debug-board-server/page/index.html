@@ -7,6 +7,8 @@
 <link rel="stylesheet" href="https://esm.sh/@excalidraw/excalidraw@0.18.1/dist/prod/index.css">
 <style>
   html, body, #root { height: 100%; margin: 0; }
+  /* Watchman Whiteboard: with Watchman's glass on (look.mjs) the page is see-through, so the tab's glass shows. */
+  html.wm-glass, html.wm-glass body, html.wm-glass #root, html.wm-glass .excalidraw { background: transparent; }
   #notice { position: fixed; inset: 0; display: none; align-items: center; justify-content: center;
     font: 16px/1.5 system-ui, sans-serif; padding: 16px; text-align: center; background: #fff; color: #1e1e1e; z-index: 10; }
   /* 0.7.2 (R-052 to R-058): one vertical palette of glyphs at the right, under the Library button; in the

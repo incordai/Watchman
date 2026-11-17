@@ -1,5 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
+import { IS_LINUX } from "../../../platform/tauri/platform";
+import { isLightScheme } from "../../settings/model/appearance";
 import type { WorkspaceTab } from "../../workspace/model/layout";
+import { withBoardLook } from "./boardLook";
 
 /**
  * Watchman Browser tabs, the UI side of `src-tauri/src/browser/tabs.rs`: each
@@ -320,9 +323,18 @@ export function openInSystemBrowser(url: string): Promise<void> {
   return invoke<void>("plugin:opener|open_url", { url });
 }
 
+/**
+ * A link as a tab opens it: Watchman Whiteboard's link gets Watchman's theme, and whether the page shows the app
+ * behind it (every tab page is see-through on Windows and macOS, `tabs.rs` build; Linux shows pages in a separate
+ * window), so the board looks like the app (`boardLook.ts`). Any other link as it is.
+ */
+export function tabAddress(url: string): string {
+  return withBoardLook(url, isLightScheme() ? "light" : "dark", !IS_LINUX);
+}
+
 export const browserTab = {
   open: (id: string, url: string, area: Area, visible: boolean, view: DeviceView) =>
-    invoke<void>("browser_tab_open", { id, url, area, visible, view }),
+    invoke<void>("browser_tab_open", { id, url: tabAddress(url), area, visible, view }),
   place: (id: string, area: Area, visible: boolean) =>
     invoke<void>("browser_tab_place", { id, area, visible }),
   view: (id: string, view: DeviceView) => invoke<void>("browser_tab_view", { id, view }),

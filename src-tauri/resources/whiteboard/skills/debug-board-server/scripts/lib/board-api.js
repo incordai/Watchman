@@ -5,6 +5,7 @@
 //   GET  /app.js           the page script
 //   GET  /reveal.mjs       the pure half of the drawing animation, imported by app.js (Watchman Whiteboard)
 //   GET  /brand.mjs        the page's own menu items and labels, no Excalidraw branding (Watchman Whiteboard)
+//   GET  /look.mjs         Watchman's theme and glass from the link's hash (Watchman Whiteboard)
 //   GET  /api/stream       Server-Sent Events to one page (Token in the query, as EventSource has no headers)
 //                          events: hello, elements, files, role, job, signal, inbox, ping, bye
 //   POST /api/elements     changed elements from a page
@@ -114,10 +115,11 @@ function loadPageFiles(pageDir) {
   const script = fs.readFileSync(path.join(pageDir, "app.js"), "utf8");
   const reveal = fs.readFileSync(path.join(pageDir, "reveal.mjs"), "utf8");
   const brand = fs.readFileSync(path.join(pageDir, "brand.mjs"), "utf8");
+  const look = fs.readFileSync(path.join(pageDir, "look.mjs"), "utf8");
   const local = hasVendor(pageDir) ? localPage(original, fs.readFileSync(path.join(pageDir, "vendor", "importmap.json"), "utf8").trim()) : null;
   const html = local || original;
   const hash = crypto.createHash("sha256").update(importMapOf(html)).digest("base64");
-  return Object.freeze({ html, script, reveal, brand, csp: contentSecurityPolicy(hash, local ? "" : PAGE_ORIGIN) });
+  return Object.freeze({ html, script, reveal, brand, look, csp: contentSecurityPolicy(hash, local ? "" : PAGE_ORIGIN) });
 }
 
 // A request from another web site has another Origin. Pages of this Server send their own.
@@ -224,6 +226,8 @@ function createBoardApi({ hub, inbox, token, pageDir, redact, clock, caDer = nul
         return sendFile(res, "text/javascript", files.reveal);
       case "GET /brand.mjs":
         return sendFile(res, "text/javascript", files.brand);
+      case "GET /look.mjs":
+        return sendFile(res, "text/javascript", files.look);
       case "GET /favicon.ico":
         res.writeHead(204);
         return res.end();

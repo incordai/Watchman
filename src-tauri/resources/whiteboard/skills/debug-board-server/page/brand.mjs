@@ -8,10 +8,17 @@
 // the shared board to a file), CommandPalette (it lists Excalidraw's own tools).
 export const MENU_ITEMS = Object.freeze(["Export", "SaveAsImage", "SearchMenu", "Help", "ClearCanvas", "ToggleTheme", "ChangeCanvasBackground"]);
 
+// In a Watchman tab, Watchman decides the theme and the canvas colour (look.mjs), so those two items go.
+const WATCHMAN_DECIDES = Object.freeze(["ToggleTheme", "ChangeCanvasBackground"]);
+
+export function menuItems(look) {
+  return look && look.inWatchman ? MENU_ITEMS.filter((name) => !WATCHMAN_DECIDES.includes(name)) : MENU_ITEMS;
+}
+
 // The welcome screen of an empty board, in place of Excalidraw's logo and texts.
 export const WELCOME = Object.freeze({
   title: "Watchman Whiteboard",
-  heading: "Draw or write here, then press Send to talk with the agent.",
+  heading: "The agent draws and explains here. Draw or write with it.",
 });
 
 // Labels of Excalidraw's own UI that name it, and what the page shows instead. Only these exact phrases change.
