@@ -49,3 +49,11 @@ Changes made by Incord AI, newest last:
   animated scroll to the drawing: the animation now starts after the scroll, and frames follow
   reveal.mjs revealTimeline, which shows every step half drawn. window.__wbRevealLog records each step
   as it starts ({step, elementId, kind, at, jobId}) for checks in a browser.
+- 2026-11-17: the board page shows only Watchman, none of Excalidraw's own branding (the owner's
+  choice): app.js gives Excalidraw its own MainMenu (Export, Save as image, Search, Help, Clear canvas,
+  theme, background; no "Excalidraw links"/Socials, collaboration, load/save-to-file or command
+  palette) and its own WelcomeScreen ("Watchman Whiteboard" in place of the Excalidraw logo); the label
+  "Mermaid to Excalidraw" reads "Mermaid to diagram"; the library's Publish item is hidden; index.html
+  hides the library's "Browse libraries" button and the Help dialog's links to Excalidraw's sites (new
+  page/brand.mjs, served at GET /brand.mjs). Excalidraw's MIT credit stays in NOTICE. Tests:
+  test/unit/brand.test.js and a case in test/integration/server.test.js.

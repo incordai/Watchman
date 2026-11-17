@@ -10,10 +10,14 @@ import {
   convertToExcalidrawElements,
   exportToBlob,
   getCommonBounds,
+  MainMenu,
   newElementWith,
   reconcileElements,
   restoreElements,
+  WelcomeScreen,
 } from "@excalidraw/excalidraw";
+// Watchman Whiteboard: the page's own menu and welcome screen, no Excalidraw branding (see ../../../UPSTREAM).
+import { HIDDEN_TEXTS, MENU_ITEMS, WELCOME, rebrand } from "/brand.mjs";
 // Watchman Whiteboard: the pure half of the drawing animation (see ../../../UPSTREAM).
 import {
   ANIMATION_MARK, REVEAL, SAY_EVENT, animationSpeed, asLinear, isAnimationTemp, outlinePoints, polylineAt,
@@ -1460,6 +1464,50 @@ function Palette() {
       h(Glyph, { name: "fold" })));
 }
 
+// ---- Watchman Whiteboard: only Watchman on the page, none of Excalidraw's branding (brand.mjs, ../../../UPSTREAM) ----
+// Our own main menu (Excalidraw's default one has an "Excalidraw links" group) with the useful board actions only.
+function BoardMenu() {
+  return h(MainMenu, null, ...MENU_ITEMS.map((name) => h(MainMenu.DefaultItems[name], { key: name })));
+}
+
+// Our own welcome screen of an empty board: our name in place of Excalidraw's logo.
+function BoardWelcome() {
+  return h(WelcomeScreen, null,
+    h(WelcomeScreen.Center, null,
+      h(WelcomeScreen.Center.Logo, null, WELCOME.title),
+      h(WelcomeScreen.Center.Heading, null, WELCOME.heading)));
+}
+
+// Excalidraw's labels that name it (rebrand) are renamed, and the library's Publish item (an upload to
+// Excalidraw's site) is hidden, wherever Excalidraw shows them. Text a Person types is never touched.
+function rebrandNode(root) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const parent = node.parentElement;
+    if (!parent || parent.closest("textarea, input, [contenteditable]")) continue;
+    const renamed = rebrand(node.nodeValue);
+    if (renamed !== null) node.nodeValue = renamed;
+  }
+  if (root.querySelectorAll) {
+    for (const item of root.querySelectorAll(".library-menu-dropdown-container .dropdown-menu-item")) {
+      if (HIDDEN_TEXTS.includes(item.textContent.trim())) item.style.display = "none";
+    }
+  }
+}
+
+function watchBranding() {
+  rebrandNode(document.body);
+  new MutationObserver((changes) => {
+    for (const change of changes) {
+      if (change.type === "characterData" && change.target.parentElement) rebrandNode(change.target.parentElement);
+      for (const added of change.addedNodes || []) {
+        if (added.nodeType === Node.ELEMENT_NODE) rebrandNode(added);
+        else if (added.nodeType === Node.TEXT_NODE && added.parentElement) rebrandNode(added.parentElement);
+      }
+    }
+  }).observe(document.body, { childList: true, subtree: true, characterData: true });
+}
+
 function App() {
   return h(Excalidraw, {
     excalidrawAPI: (value) => {
@@ -1470,7 +1518,7 @@ function App() {
     onChange,
     name: "Watchman Whiteboard",
     renderTopRightUI: () => h(Palette),
-  });
+  }, h(BoardMenu), h(BoardWelcome));
 }
 
 window.addEventListener("keydown", onKeyDown, true);
@@ -1498,4 +1546,5 @@ if (!token) {
   showNotice("This page needs the full link that Claude Code showed you. It ends with #t= and a code.");
 } else {
   createRoot(document.getElementById("root")).render(h(App));
+  watchBranding();
 }
