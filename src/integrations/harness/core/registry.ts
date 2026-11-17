@@ -53,9 +53,10 @@ export type TextPromptInput = {
   /** With research: the project's files can be read too (a /btw). */
   readFiles?: boolean;
   /**
-   * A Chat page reply, which may answer with the engine's `explain` tool (`features/explain`): Claude's chat
-   * process is given the engine's memory server for it (`claudeText.ts` textSettings); Codex and agy run with
-   * their own MCP setup, which already has it.
+   * A Chat page reply, which may answer with the engine's `explain` tool (`features/explain`) and draw on Watchman
+   * Whiteboard. Every agent then runs with the same MCP set alone (`chat/model/chatServers.ts`): the board, the
+   * engine's memory and, with research, the enabled news sources. Claude by its strict list (`claudeText.ts`),
+   * Codex by switching off the rest (`codexText.ts` codexChatArgs), agy in a home of its own (`antigravityText.ts`).
    */
   explain?: boolean;
   prompt: string;

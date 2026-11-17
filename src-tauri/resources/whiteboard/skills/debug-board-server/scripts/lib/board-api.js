@@ -27,6 +27,8 @@ const MAX_JOB_BYTES = 32 * 1024 * 1024;
 // A few images at a time; each one is checked again in board-files.js.
 const MAX_FILES_BYTES = 40 * 1024 * 1024;
 const KEEP_ALIVE_MS = 20000;
+// Watchman Whiteboard: a page that answered no ping for this long has gone (three pings missed).
+const STALE_MS = 3 * KEEP_ALIVE_MS;
 const PAGE_ORIGIN = "https://esm.sh";
 
 // The page loads React and Excalidraw from esm.sh (R-005), or, in Watchman Whiteboard, from its own
@@ -137,7 +139,9 @@ function isSameOrigin(req) {
 // hub: BoardHub. token: the Token. redact(text) hides secrets.
 // inbox: { send(pageId) -> { sent }, setAutoSend(on) } (the Send handling in server.js).
 // @purity non-pure
-function createBoardApi({ hub, inbox, token, pageDir, redact, clock, caDer = null, onActivity = () => {} }) {
+function createBoardApi({
+  hub, inbox, token, pageDir, redact, clock, caDer = null, onActivity = () => {}, onPageStale = () => {}, onLibrary = () => {},
+}) {
   const files = loadPageFiles(pageDir);
   // pageId -> the open stream of that page. A page that connects again replaces its old stream.
   const streams = new Map();
@@ -172,8 +176,16 @@ function createBoardApi({ hub, inbox, token, pageDir, redact, clock, caDer = nul
     res.write("retry: 2000\n\n");
     // @purity non-pure
     const send = (type, data) => res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
-    // A real event (not a comment), so the page can see that the stream is alive (FR-023a).
-    const keepAlive = clock.setInterval(() => send("ping", {}), KEEP_ALIVE_MS);
+    // A real event (not a comment), so the page can see that the stream is alive (FR-023a). Watchman Whiteboard: the
+    // page answers each ping (POST /api/pong); a page that answered none of the last few pings has gone without its
+    // stream closing (a tab closed with its connection left open), so it is dropped, and counts no more.
+    const keepAlive = clock.setInterval(() => {
+      if (hub.isStale(pageId, STALE_MS)) {
+        dropPages([pageId]);
+        return;
+      }
+      send("ping", {});
+    }, KEEP_ALIVE_MS);
     const stream = { res, keepAlive };
     streams.set(pageId, stream);
     req.on("close", () => {
@@ -190,13 +202,28 @@ function createBoardApi({ hub, inbox, token, pageDir, redact, clock, caDer = nul
     stream.res.end();
   }
 
+  // Watchman Whiteboard: ends the streams of pages that did not answer (hub.probe, a stale ping). A page that is in
+  // fact still there opens its stream again by itself (app.js openStream) and counts again.
+  // @purity non-pure
+  function dropPages(pageIds) {
+    for (const pageId of pageIds) {
+      const stream = streams.get(pageId);
+      if (!stream) continue;
+      endStream(pageId, stream);
+      onPageStale(pageId);
+    }
+  }
+
   // @purity non-pure
   async function readPost(req, maxBytes) {
     if (!sameSecret(req.headers["x-board-token"], token)) throw new AppError("BadToken", 403, "wrong or missing token");
     if (!String(req.headers["content-type"] || "").startsWith("application/json")) {
       throw new AppError("BadContentType", 415, "content-type must be application/json");
     }
-    return parseJsonBody(await readBody(req, maxBytes), false);
+    const body = parseJsonBody(await readBody(req, maxBytes), false);
+    // Watchman Whiteboard: a page that posts anything is there (hub.touchPage).
+    if (body && typeof body.page === "string") hub.touchPage(body.page);
+    return body;
   }
 
   // @purity non-pure
@@ -244,6 +271,18 @@ function createBoardApi({ hub, inbox, token, pageDir, redact, clock, caDer = nul
         return res.end(caDer);
       case "GET /api/stream":
         return openStream(req, res, url);
+      // Watchman Whiteboard: the page's answer to a ping; reading it marks the page as there (readPost).
+      case "POST /api/pong":
+        await readPost(req, MAX_ELEMENTS_BYTES);
+        return sendJson(res, 200, {});
+      // Watchman Whiteboard: a person changed the board's Library on this page (server.js setLibrary keeps it and
+      // sends it to the other pages; lib/board-library.js checkLibrary refuses a bad list with 400).
+      case "POST /api/library": {
+        const body = await readPost(req, MAX_ELEMENTS_BYTES);
+        onActivity();
+        onLibrary(String(body.page || ""), body.items);
+        return sendJson(res, 200, {});
+      }
       // A Person touched the Page (keys, pointer); the Page sends this at most every 20 s (FR-159).
       case "POST /api/activity": {
         await readPost(req, MAX_ELEMENTS_BYTES);
@@ -302,7 +341,7 @@ function createBoardApi({ hub, inbox, token, pageDir, redact, clock, caDer = nul
     for (const [pageId, stream] of [...streams]) endStream(pageId, stream);
   }
 
-  return Object.freeze({ handle, closeStreams });
+  return Object.freeze({ handle, closeStreams, dropPages });
 }
 
 module.exports = { createBoardApi, contentSecurityPolicy, importMapOf, isSameOrigin, vendorFile, localPage };

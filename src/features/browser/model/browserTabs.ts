@@ -16,7 +16,15 @@ export const BROWSER_TAB_EVENT = "browser-tab-state";
 /** Sent by `browser_open` (links, the agent's `browser.open`): open a tab. */
 export const OPEN_BROWSER_TAB_EVENT = "browser-open-tab";
 /** What that event carries (`browser.rs` OpenTab). */
-export type OpenBrowserTab = { url: string; request: string | null };
+export type OpenBrowserTab = {
+  url: string;
+  request: string | null;
+  /**
+   * The folder of whoever asked (an agent session's, or the agent's own for `browser.openLocal`): App.tsx places the
+   * tab in that folder's project, else in the Chat page's tabs (boardLook.ts boardPlacement). Absent: as before.
+   */
+  cwd?: string | null;
+};
 /** `browser.rs` OPEN_TAB_KNOWN_WAIT, which `control_cli.rs` counts against the reply's timeout. */
 export const OPEN_TAB_KNOWN_MS = 3000;
 
@@ -245,8 +253,8 @@ export function noteOpenedBrowserTab(request: string, id: string): void {
  * window did not say in `OPEN_TAB_KNOWN_MS`. Called by `useOrchestrationHost.ts`
  * for the agent's `browser.open`.
  */
-export async function openInBrowserTab(url: string): Promise<string | null> {
-  const opening = await askForBrowserTab(url);
+export async function openInBrowserTab(url: string, cwd?: string): Promise<string | null> {
+  const opening = await askForBrowserTab(url, "agent", cwd);
   return opening.how === "tab" ? opening.id : null;
 }
 
@@ -274,7 +282,7 @@ export function openingOrigin(request: string | null | undefined): OpenOrigin | 
 export type TabOpening = { how: "tab"; id: string } | { how: "window" } | { how: "unconfirmed" };
 
 /** [`openInBrowserTab`]'s asking, with the answer told apart; throws what `browser_open` refuses. */
-export async function askForBrowserTab(url: string, origin: OpenOrigin = "agent"): Promise<TabOpening> {
+export async function askForBrowserTab(url: string, origin: OpenOrigin = "agent", cwd?: string): Promise<TabOpening> {
   const request = crypto.randomUUID();
   origins.set(request, origin);
   // Before asking: the event can arrive before `browser_open` answers.
@@ -291,7 +299,7 @@ export async function askForBrowserTab(url: string, origin: OpenOrigin = "agent"
   const stop = () => openings.get(request)?.(null);
   let toTab = false;
   try {
-    toTab = await invoke<boolean>("browser_open", { url, request });
+    toTab = await invoke<boolean>("browser_open", { url, request, ...(cwd ? { cwd } : {}) });
     if (!toTab) stop();
   } catch (reason) {
     stop();

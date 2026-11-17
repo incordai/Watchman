@@ -19,7 +19,7 @@ import {
 // Watchman Whiteboard: the page's own menu and welcome screen, no Excalidraw branding (see ../../../UPSTREAM).
 import { HIDDEN_TEXTS, WELCOME, menuItems, rebrand } from "/brand.mjs";
 // Watchman Whiteboard: Watchman's theme and glass, from the link's hash (see ../../../UPSTREAM).
-import { canvasBackground, lookFromHash } from "/look.mjs";
+import { canvasBackground, firstAppState, HAND_TOOL, lookAppState, lookFromHash } from "/look.mjs";
 // Watchman Whiteboard: the pure half of the drawing animation (see ../../../UPSTREAM).
 import {
   ANIMATION_MARK, REVEAL, SAY_EVENT, animationSpeed, asLinear, isAnimationTemp, outlinePoints, polylineAt,
@@ -322,10 +322,33 @@ function onHello(data) {
   sendNewFiles();
   if (firstHello) fitWhenSized(Date.now());
   firstHello = false;
+  applyLibrary(data.library || []);
   const inbox = data.inbox || { unsent: 0, autoSend: false };
   const join = Array.isArray(data.join) ? data.join.filter((target) => target && typeof target.url === "string") : [];
   const idleStopAtMs = Number.isFinite(data.idleStopAtMs) ? data.idleStopAtMs : null;
   setStatus({ ...status, online: true, leader: isLeader, signal: data.signal || "none", ...inbox, join, idleStopAtMs });
+}
+
+// Watchman Whiteboard: the board's Library is the board's, not this browser's (the Server keeps it in library.json and
+// sends it in hello and in `library` events; a new drawing by another agent puts the old one there,
+// scripts/lib/board-library.js). The page shows it as Excalidraw's library, and sends a person's own library changes
+// back (POST /api/library) once it has the board's, never an empty one from before hello.
+let libraryReady = false;
+let shownLibrary = "";
+
+function applyLibrary(items) {
+  if (api === null || !Array.isArray(items)) return;
+  shownLibrary = JSON.stringify(items);
+  libraryReady = true;
+  Promise.resolve(api.updateLibrary({ libraryItems: items, merge: false })).catch(() => {});
+}
+
+function onLibraryChange(items) {
+  if (!libraryReady || !Array.isArray(items)) return;
+  const json = JSON.stringify(items);
+  if (json === shownLibrary) return;
+  shownLibrary = json;
+  post("/api/library", { items }).catch(() => {});
 }
 
 // A timer, not requestAnimationFrame: animation frames stop while the page is not drawn
@@ -1218,8 +1241,12 @@ function openStream() {
     handler(JSON.parse(event.data));
   });
   on("hello", onHello);
-  on("ping", () => {});
+  // Watchman Whiteboard: answer each ping, so the board knows this page is still here (a page that answers none
+  // stops counting, and the agents open the board again instead of drawing for no one).
+  on("ping", () => post("/api/pong", {}).catch(() => {}));
   on("elements", (data) => applyRemote(data.elements, true));
+  on("library", (data) => applyLibrary(data.items));
+  on("cleared", onBoardCleared);
   on("files", (data) => applyRemoteFiles(data.files));
   on("role", (data) => {
     isLeader = data.leader;
@@ -1481,10 +1508,17 @@ const lookListeners = new Set();
 
 function applyLook() {
   document.documentElement.classList.toggle("wm-glass", look.inWatchman && look.glass);
-  const background = canvasBackground(look);
-  if (api !== null && background !== null && api.getAppState().viewBackgroundColor !== background) {
-    api.updateScene({ appState: { viewBackgroundColor: background }, captureUpdate: CaptureUpdateAction.NEVER });
+  // The canvas only (lookAppState): never the tool, which stays the one the owner picked.
+  const change = lookAppState(look);
+  if (api !== null && change !== null && api.getAppState().viewBackgroundColor !== change.viewBackgroundColor) {
+    api.updateScene({ appState: change, captureUpdate: CaptureUpdateAction.NEVER });
   }
+}
+
+// Watchman Whiteboard: a new drawing cleared the board (the Server's `cleared` event): back to the Hand tool, so the
+// owner's next drag pans instead of selecting the new drawing.
+function onBoardCleared() {
+  if (api !== null) api.setActiveTool({ type: HAND_TOOL.type });
 }
 
 window.addEventListener("hashchange", () => {
@@ -1544,7 +1578,6 @@ function App() {
   // The canvas colour goes in the first scene too: Excalidraw calls excalidrawAPI before it loads its first scene,
   // and that load set the colour back to white (seen on the Mac: a see-through board painted solid white, which the
   // dark theme shows near-black). onChange then keeps it, so nothing later puts it back either.
-  const initialBackground = canvasBackground(look);
   return h(Excalidraw, {
     excalidrawAPI: (value) => {
       if (api !== null) return;
@@ -1552,13 +1585,15 @@ function App() {
       connect();
       applyLook();
     },
-    ...(initialBackground !== null ? { initialData: { appState: { viewBackgroundColor: initialBackground } } } : {}),
+    // Watchman Whiteboard: the first scene starts on the Hand tool (look.mjs firstAppState), with the canvas colour.
+    initialData: { appState: firstAppState(look) },
     onChange: (elements, appState, files) => {
       onChange(elements, appState, files);
       const background = canvasBackground(look);
       if (api !== null && background !== null && appState.viewBackgroundColor !== background) applyLook();
     },
     name: "Watchman Whiteboard",
+    onLibraryChange,
     ...(shownLook.theme ? { theme: shownLook.theme } : {}),
   }, h(BoardMenu), h(BoardWelcome));
 }

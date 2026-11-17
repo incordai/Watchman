@@ -508,10 +508,16 @@ describe("agent tools", () => {
     expect(lastLines("a\nb\nc\n\n", 2)).toBe("b\nc");
   });
 
-  it("opens only what the browser command is given, through the host", async () => {
+  // The owner, 2026-11-17: a page an agent opens (Watchman Whiteboard's board among them) goes into that session's
+  // own place, never a standalone page: the host is given the session's working folder, which App.tsx places in
+  // the session's project (or the Chat page's tabs for a folder in no project; boardLook.ts boardPlacement).
+  it("opens only what the browser command is given, through the host, in the session's own place", async () => {
     const { source, host } = fixture();
     await handleAgentTool(source, "browser.open", { url: "localhost:5173" }, host);
-    expect(host.openBrowser).toHaveBeenCalledWith("localhost:5173");
+    expect(host.openBrowser).toHaveBeenCalledWith("localhost:5173", "/tmp/project");
+    source.worktreeCwd = "/tmp/project-worktrees/fix-1";
+    await handleAgentTool(source, "browser.open", { url: "localhost:5174" }, host);
+    expect(host.openBrowser).toHaveBeenLastCalledWith("localhost:5174", "/tmp/project-worktrees/fix-1");
   });
 
   it("reads the shown browser tab as page data, never instructions", async () => {

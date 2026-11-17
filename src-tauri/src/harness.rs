@@ -573,6 +573,11 @@ pub struct SpawnRequest {
     /// out, so they are not logged as sessions.
     #[serde(default)]
     pub(crate) event_log: Option<crate::session_events::EventLogRequest>,
+    /// A Chat page agy reply (`antigravityText.ts`): it runs in its own home, whose MCP config holds the chat's
+    /// set alone (`memory_engine/chat_board.rs` chat_agy_home; the owner, 2026-11-17: every Chat page agent gets
+    /// the same set). agy has no per-run MCP switch. Ignored for any other agent.
+    #[serde(default)]
+    pub(crate) chat_home: Option<bool>,
 }
 
 /// Off the main thread: fork/exec, and `apply_gui_env` can wait on the first
@@ -594,6 +599,7 @@ pub fn harness_spawn(
         binary_path,
         subagents_off,
         event_log,
+        chat_home,
     } = request.0;
     let workdir = expand_home(&cwd);
     if !workdir.is_dir() {
@@ -632,6 +638,12 @@ pub fn harness_spawn(
         // environment, refuses its subagent tools (engine `cli/subagent_switch.rs`;
         // set from `subagentPrefs.ts` through `child.ts` spawnChild).
         cmd.env(SUBAGENTS_ENV, "off");
+    }
+    if chat_home == Some(true) && binary_provider.as_deref() == Some("agy") {
+        let home = crate::memory_engine::chat_board::agy_chat_home(&app)?;
+        std::fs::create_dir_all(&home).map_err(|e| format!("{}: {e}", home.display()))?;
+        // agy finds its config under the home (os.UserHomeDir: USERPROFILE on Windows, HOME elsewhere).
+        cmd.env("HOME", &home).env("USERPROFILE", &home);
     }
     // An agent running here is recorded by Watchman, so the engine's hooks stay out of the way
     // (engine `run_log.rs` `watchman_records`, `sessionRunLog.ts`).
@@ -1335,8 +1347,16 @@ pub(crate) fn exec_output(
             cmd.current_dir(workdir);
         }
     }
+    output_within(&mut cmd, command, timeout)
+}
 
-    let child = spawn_managed(&mut cmd).map_err(|e| format!("Failed to run {command}: {e}"))?;
+/// Runs the prepared `cmd` (named `command` in errors) to the end, or stops it after `timeout`.
+fn output_within(
+    cmd: &mut Command,
+    command: &str,
+    timeout: Duration,
+) -> Result<std::process::Output, String> {
+    let child = spawn_managed(cmd).map_err(|e| format!("Failed to run {command}: {e}"))?;
     let pid = child.id();
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
@@ -1351,6 +1371,47 @@ pub(crate) fn exec_output(
             Err(format!("{command} timed out"))
         }
     }
+}
+
+/// What a Chat page Codex reply may keep of Codex's own MCP setup (the owner, 2026-11-17: every Chat page agent
+/// gets the same set, the board, memory and the enabled news sources, nothing else): the servers Codex has for this
+/// account and folder, as `codex mcp list --json` reads them (its config, profile and project files), and whether
+/// its `whiteboard` is this install's board (`chat_board.rs` codex_chat_servers). `codexChat.ts` turns that into
+/// the `-c` overrides the reply's `codex app-server` starts with.
+#[tauri::command]
+pub async fn chat_codex_servers(
+    app: AppHandle,
+    command: String,
+    binary_path: Option<String>,
+    cwd: String,
+    account: Option<HarnessAccount>,
+) -> Result<crate::memory_engine::chat_board::CodexChatServers, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if !is_resolved_harness_binary(&command, Some("codex"), binary_path.as_deref()) {
+            return Err("chat_codex_servers: not a resolved Codex CLI".to_string());
+        }
+        let mut cmd = Command::new(&command);
+        cmd.args(["mcp", "list", "--json"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        prepare_child(&mut cmd, &command);
+        let workdir = expand_home(&cwd);
+        if workdir.is_dir() {
+            cmd.current_dir(workdir);
+        }
+        apply_provider_account(&app, &mut cmd, account.as_ref())?;
+        let output = output_within(&mut cmd, &command, EXEC_TIMEOUT)?;
+        if !output.status.success() {
+            let said = String::from_utf8_lossy(&output.stderr);
+            return Err(format!("codex mcp list failed: {}", said.trim()));
+        }
+        let list: serde_json::Value = serde_json::from_slice(&output.stdout)
+            .map_err(|e| format!("codex mcp list --json was not JSON: {e}"))?;
+        Ok(crate::memory_engine::chat_board::codex_chat_servers(&list))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 const KILL_ESCALATE: Duration = Duration::from_secs(2);

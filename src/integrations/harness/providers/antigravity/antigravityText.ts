@@ -10,6 +10,30 @@ import {
   writeChild,
 } from "../../core/child";
 import type { TextPromptInput } from "../../core/registry";
+import { invoke } from "@tauri-apps/api/core";
+import { chatHttpServers } from "../../../../features/chat/model/chatServers";
+import { loadMcpSources } from "../../../../features/plugins/model/mcpSources";
+import { appLog } from "../../../../shared/appLog";
+
+/**
+ * A Chat page agy reply's own home (agy has no per-run MCP switch): writes its MCP config with the chat's set alone
+ * (`chatServers.ts`; src-tauri chat_board.rs chat_agy_home adds this install's board from agy's own entry). Answers
+ * whether the reply can run there; when the home cannot be written, it runs with agy's own setup, and the log says so.
+ */
+export async function prepareAgyChatHome(
+  research: boolean,
+  write: (http: Record<string, string>) => Promise<boolean> = (http) => invoke<boolean>("chat_agy_home", { http }),
+): Promise<boolean> {
+  try {
+    const http = chatHttpServers(research, loadMcpSources());
+    const board = await write(http);
+    appLog("chat.agy_mcp", `servers=${[...Object.keys(http), ...(board ? ["whiteboard"] : [])].join(",")}`);
+    return true;
+  } catch (reason) {
+    appLog("chat.agy_mcp_failed", String(reason));
+    return false;
+  }
+}
 
 /*
  * One-shot replies from the `agy` CLI in its stream-json mode, the way the
@@ -221,7 +245,11 @@ export async function runAntigravityTextPrompt(input: TextPromptInput): Promise<
     );
   });
   try {
-    await spawnChild(childId, path, agyTextArgs(input.model, input.modelSettings), input.cwd, undefined, "agy");
+    // A Chat page reply: the chat's MCP set alone, in its own home (the owner, 2026-11-17: every agent the same).
+    const chatHome = input.explain === true && (await prepareAgyChatHome(input.research === true));
+    await spawnChild(childId, path, agyTextArgs(input.model, input.modelSettings), input.cwd, undefined, "agy", {
+      ...(chatHome ? { chatHome: true } : {}),
+    });
     await writeChild(childId, agyUserLine(input.prompt));
     const text = await Promise.race([finished, timeout, ...(abort.promise ? [abort.promise] : [])]);
     if (!text) throw new Error("Antigravity returned an empty reply.");

@@ -177,16 +177,29 @@ async function openInWatchman(url, env, { timeoutMs = DEFAULT_TIMEOUT_MS } = {})
   return reply && reply.ok === true ? { ok: true } : { ok: false, error: String((reply && reply.error) || "Watchman refused") };
 }
 
-// Asks the running Watchman (runtime.json) to show `url`, a page on this computer, in a browser tab of its active
-// project. Resolves {ok: true} or {ok: false, running, error}: running is false when Watchman is not running or
-// does not answer, true when it answered but did not show it (an older Watchman without browser.openLocal).
+// Asks the running Watchman (runtime.json) to show `url`, a page on this computer, in a browser tab. With `cwd`, the
+// agent's own working folder (absolute only; process.cwd() by default), Watchman opens it in that folder's project,
+// else in the Chat page's tabs, never as a standalone page (the owner, 2026-11-17; Watchman's runtime/browser_tab.rs
+// and App.tsx boardPlacement). An older Watchman that refuses the field is asked again without it. Resolves
+// {ok: true} or {ok: false, running, error}: running is false when Watchman is not running or does not answer, true
+// when it answered but did not show it (an older Watchman without browser.openLocal).
 // @purity non-pure
-async function openInRunningWatchman(url, env, { timeoutMs = DEFAULT_TIMEOUT_MS, ...find } = {}) {
+async function openInRunningWatchman(url, env, { timeoutMs = DEFAULT_TIMEOUT_MS, cwd = process.cwd(), ...find } = {}) {
   if (!localPage(url)) return { ok: false, running: null, error: "the board is not on this computer, so no Watchman tab is asked for" };
   const found = findRunningWatchman(env, find);
   if (!found.ok) return { ok: false, running: false, error: found.error };
+  const folder = typeof cwd === "string" && path.isAbsolute(cwd) ? cwd : null;
+  const first = await askOpenLocal(found, url, folder, timeoutMs);
+  const unknownField = !first.ok && first.running && /unknown field `?cwd/i.test(first.error);
+  return folder && unknownField ? askOpenLocal(found, url, null, timeoutMs) : first;
+}
+
+// One browser.openLocal request to the running Watchman `found`, with the folder when there is one.
+// @purity non-pure
+async function askOpenLocal(found, url, folder, timeoutMs) {
   const id = `whiteboard-${crypto.randomUUID()}`;
-  const answer = await askLine(found, { id, token: found.token, method: OPEN_LOCAL, params: { url } }, timeoutMs);
+  const params = folder ? { url, cwd: folder } : { url };
+  const answer = await askLine(found, { id, token: found.token, method: OPEN_LOCAL, params }, timeoutMs);
   if (answer.error) return { ok: false, running: false, error: answer.error };
   const reply = answer.reply && typeof answer.reply === "object" ? answer.reply : {};
   const runtimeId = reply.meta && reply.meta.runtimeId;
@@ -208,9 +221,11 @@ function reasonOf(error, url) {
 // Shows the board: in this agent turn's Watchman tab; else in the running Watchman's tab; else, when Watchman is
 // not running, does not answer or cannot show it, with `openSystem` (the browser of the OS). Answers the word for
 // the reply's browser=: "watchman-tab", "watchman-tab-failed reason=..." (the turn's Watchman refused, as before)
-// or "opened reason=..." (the system browser, and why).
+// or "opened reason=..." (the system browser, and why). `systemBrowser: false` (mcp.js openBoard, when a live page
+// already shows the board elsewhere): Watchman may still show its tab, but no system browser opens ("skipped").
+// Watchman keeps ONE board tab: asked again, it brings that tab forward (src/app/App.tsx openBrowserTab).
 // @purity non-pure
-async function showBoard(url, env, { openSystem, log = () => {}, ...options } = {}) {
+async function showBoard(url, env, { openSystem, log = () => {}, systemBrowser = true, ...options } = {}) {
   const marked = watchmanLink(url);
   if (watchmanEndpoint(env)) {
     const shown = await openInWatchman(marked, env, options);
@@ -220,6 +235,7 @@ async function showBoard(url, env, { openSystem, log = () => {}, ...options } = 
   }
   const shown = await openInRunningWatchman(marked, env, options);
   if (shown.ok) return "watchman-tab";
+  if (!systemBrowser) return "skipped";
   log(`Watchman did not show the board (${reasonOf(shown.error, marked)}); the system browser opens it`);
   openSystem(url);
   return `opened reason=${reasonOf(shown.error, marked)}`;

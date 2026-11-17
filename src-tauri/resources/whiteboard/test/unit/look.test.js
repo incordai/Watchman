@@ -40,3 +40,21 @@ test("the canvas behind the drawing: see-through with glass, Excalidraw's own wi
   assert.equal(canvasBackground({ inWatchman: true, theme: "light", glass: false }), "#ffffff");
   assert.equal(canvasBackground({ inWatchman: false, theme: null, glass: false }), null, "outside Watchman: untouched");
 });
+
+// The owner, 2026-11-17: clicking or dragging on the board selected things and opened the properties, because
+// Excalidraw starts on the selection tool. The board starts on the Hand (dragging pans, nothing is selected or
+// moved by accident), again after a new drawing clears the board, and never otherwise: the tool the owner picks
+// stays while the page is open. Fails if the first scene is not on the Hand, or a look change touches the tool.
+test("the board starts on the Hand tool, with Watchman's canvas, and a look change never touches the tool", async () => {
+  const { firstAppState, lookAppState, HAND_TOOL } = await load();
+  const inWatchman = { inWatchman: true, theme: "dark", glass: true };
+  assert.deepEqual(firstAppState(inWatchman), { activeTool: HAND_TOOL, viewBackgroundColor: "transparent" });
+  assert.deepEqual(firstAppState({ inWatchman: false, theme: null, glass: false }), { activeTool: HAND_TOOL }, "outside Watchman too");
+  assert.equal(HAND_TOOL.type, "hand");
+  assert.equal(HAND_TOOL.locked, false);
+  assert.deepEqual(lookAppState(inWatchman), { viewBackgroundColor: "transparent" });
+  assert.equal(lookAppState({ inWatchman: false, theme: null, glass: false }), null);
+  for (const look of [inWatchman, { inWatchman: true, theme: "light", glass: false }]) {
+    assert.equal("activeTool" in (lookAppState(look) || {}), false, "the owner's tool stays");
+  }
+});

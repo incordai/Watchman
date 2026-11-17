@@ -97,6 +97,11 @@ function createControlApi({ handlers, maxTextChars, sayWaitMs, redact, clock, on
       case "POST /v1/stop":
         clock.setTimeout(handlers.stop, 0);
         return [202, {}];
+      // Watchman Whiteboard: which pages are there now; the ones that do not answer are dropped (server.js probePages).
+      case "POST /v1/pages/probe": {
+        const request = parseJsonBody(await readBody(req, MAX_BODY_BYTES), true);
+        return [200, await handlers.probe(request)];
+      }
       default:
         throw new AppError("NotFound", 404, `no route for ${key}`);
     }

@@ -266,6 +266,20 @@ function normalizeImageMime(mime: string): string {
   return mime;
 }
 
+/**
+ * An MCP server an isolated spawn is given: an address (news sources, the engine's memory), or a program, which
+ * only Watchman Whiteboard is (`claudeText.ts` textSettings, from src-tauri memory_engine/chat_board.rs).
+ */
+export type ClaudeMcpServer =
+  | { type: "http"; url: string }
+  | {
+      type: "stdio";
+      command: string;
+      args: readonly string[];
+      env: Readonly<Record<string, string>>;
+      url?: never;
+    };
+
 export function buildClaudeSpawnArgs(input: {
   model?: string;
   effort?: string;
@@ -282,10 +296,10 @@ export function buildClaudeSpawnArgs(input: {
   allowedTools?: readonly string[];
   /**
    * The only MCP servers an isolated spawn has, by name (`--mcp-config`): the
-   * owner's news sources for a chat reply (`claudeText.ts` textSettings).
-   * None when absent.
+   * owner's news sources, the engine's memory and Watchman Whiteboard for a
+   * chat reply (`claudeText.ts` textSettings). None when absent.
    */
-  mcpServers?: Readonly<Record<string, { type: "http"; url: string }>>;
+  mcpServers?: Readonly<Record<string, ClaudeMcpServer>>;
 }): string[] {
   const args = [
     "--output-format",

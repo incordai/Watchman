@@ -164,7 +164,8 @@ describe("browser.look, the one call", () => {
       { url: "localhost:5173", views: "all", select: { text: "Save" }, wait_for: { text: "Loaded", timeout: 4 }, read: true },
       host,
     )) as Record<string, unknown>;
-    expect(host.openBrowser).toHaveBeenCalledWith("localhost:5173");
+    // In the session's own place, as browser.open: its working folder places the tab (boardLook.ts boardPlacement).
+    expect(host.openBrowser).toHaveBeenCalledWith("localhost:5173", source.worktreeCwd ?? source.cwd);
     expect(browser.look).toHaveBeenCalledWith("new-tab", {
       views: ["phone", "ipad", "desktop"],
       select: { text: "Save" },

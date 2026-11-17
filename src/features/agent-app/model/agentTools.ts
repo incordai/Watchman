@@ -161,7 +161,7 @@ export type AgentToolsHost = {
    * openInBrowserTab); null when that can't be known in time, or it opened
    * elsewhere (Linux's browser window).
    */
-  openBrowser(url: string): Promise<string | null>;
+  openBrowser(url: string, cwd?: string): Promise<string | null>;
   /**
    * The Watchman Browser tab the agent drives: `tab` (a browser tab's id) or,
    * when absent, the one the owner last showed. `useOrchestrationHost.ts`
@@ -710,9 +710,10 @@ export function comparableAddress(address: string): string | null {
 /**
  * `browser.look`: the tab (the one named, one already on the address, or a new one
  * for it), then the rest in one call (`look.rs`). One call instead of open, wait,
- * snapshot, pick, read and a look at the console.
+ * snapshot, pick, read and a look at the console. A new tab opens in the session's own
+ * place, as `browser.open`'s: `cwd`, its working folder (boardLook.ts boardPlacement).
  */
-async function browserLook(input: Record<string, unknown>, host: AgentToolsHost): Promise<unknown> {
+async function browserLook(input: Record<string, unknown>, host: AgentToolsHost, cwd: string): Promise<unknown> {
   const url = optionalText(input.url, "url", 4096);
   let tab = optionalText(input.tab, "tab", 64);
   if (url && tab) throw new Error("Give a url or a tab, not both");
@@ -732,7 +733,7 @@ async function browserLook(input: Record<string, unknown>, host: AgentToolsHost)
       reused = true;
     } else {
       // Only of the tab it opened in: with none known, a picture would be of another page.
-      const made = await host.openBrowser(url);
+      const made = await host.openBrowser(url, cwd);
       if (!made)
         return {
           opened: true,
@@ -1524,8 +1525,9 @@ export async function handleAgentTool(
         return { opened: true, url, tab: into, ...(await snapshotOf(into, "acted", host)) };
       }
       // Only of the tab it opened in: with none known, the tab shown last would
-      // be a picture of another page labelled as this one.
-      const opened = await host.openBrowser(url);
+      // be a picture of another page labelled as this one. It opens in this
+      // session's own place: its working folder places it (boardLook.ts boardPlacement).
+      const opened = await host.openBrowser(url, source.worktreeCwd ?? source.cwd);
       if (!opened) return { opened: true, url };
       return { opened: true, url, tab: opened, ...(await snapshotOf(opened, "opened", host)) };
     }
@@ -1605,7 +1607,7 @@ export async function handleAgentTool(
       return { tab: host.browser.tabOf(tab), note: PAGE_DATA_NOTE, element: answer };
     }
     case "browser.look":
-      return browserLook(input, host);
+      return browserLook(input, host, source.worktreeCwd ?? source.cwd);
     case "browser.wait": {
       const tab = optionalText(input.tab, "tab", 64);
       const selector = optionalText(input.selector, "selector", 1000);

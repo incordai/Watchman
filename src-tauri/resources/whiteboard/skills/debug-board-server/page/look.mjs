@@ -24,3 +24,22 @@ export function canvasBackground(look) {
   if (!look.inWatchman) return null;
   return look.glass ? "transparent" : "#ffffff";
 }
+
+// The Hand tool, as Excalidraw's appState.activeTool names it (the owner, 2026-11-17: clicking or dragging selected
+// things and opened the properties, because Excalidraw starts on the selection tool). With the Hand, dragging pans
+// and nothing is selected or moved by accident. The agents' drawings do not depend on the tool.
+export const HAND_TOOL = Object.freeze({ type: "hand", customType: null, locked: false, fromSelection: false, lastActiveTool: null });
+
+// The first scene's appState: the Hand tool, and Watchman's canvas when the board is in a Watchman tab. app.js App
+// passes it as initialData; after a new drawing clears the board (the `cleared` event) the page picks the Hand again.
+// Nothing else sets the tool, so the one the owner picks stays while the page is open.
+export function firstAppState(look) {
+  const background = canvasBackground(look);
+  return { activeTool: HAND_TOOL, ...(background !== null ? { viewBackgroundColor: background } : {}) };
+}
+
+// What a look change (a new hash from Watchman) changes in appState: the canvas only, never the tool. null: nothing.
+export function lookAppState(look) {
+  const background = canvasBackground(look);
+  return background === null ? null : { viewBackgroundColor: background };
+}

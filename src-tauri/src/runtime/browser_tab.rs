@@ -12,8 +12,10 @@
 //! board, a dev server) and never send the window to a site on the network.
 //! Owner only (`rpc.rs` OWNER_ONLY): a phone or another device never opens
 //! pages on the desktop. The tab opens as a clicked link does (`browser.rs`
-//! `open_from_runtime`): in the focused Watchman window's active project, or
-//! a new tab when no project is open; on Linux in the browser window.
+//! `open_from_runtime`): with `cwd` (the asking program's folder), in that
+//! folder's project, else in the Chat page's tabs; without, in the focused
+//! Watchman window's active project, or a new tab when no project is open; on
+//! Linux in the browser window.
 
 use serde::{Deserialize, Serialize};
 use tauri::Url;
@@ -26,7 +28,7 @@ pub const OPEN_LOCAL: &str = "browser.openLocal";
 pub fn all() -> Vec<Method> {
     vec![write_method(
         OPEN_LOCAL,
-        "Owner only: show a page served on this computer ({url}: http(s) on localhost, 127.0.0.0/8 or [::1]) in a Watchman browser tab of the active project.",
+        "Owner only: show a page served on this computer ({url}: http(s) on localhost, 127.0.0.0/8 or [::1]; optional {cwd}: the asker's absolute folder) in a Watchman browser tab of that folder's project, else the Chat page's tabs; without cwd, the active project.",
         open_local,
     )]
 }
@@ -35,6 +37,28 @@ pub fn all() -> Vec<Method> {
 #[serde(deny_unknown_fields)]
 struct OpenLocal {
     url: String,
+    /// The asking program's working folder (the Watchman Whiteboard sends the agent's): the tab opens in that
+    /// folder's project, else in the Chat page's tabs (`App.tsx` openBrowserTab, `boardLook.ts` boardPlacement).
+    /// Absent: as before. Checked by [`local_folder`].
+    #[serde(default)]
+    cwd: Option<String>,
+}
+
+/// The longest folder `browser.openLocal` takes.
+const MAX_FOLDER_CHARS: usize = 4096;
+
+/// The folder an opening is placed by: trimmed, absolute, plain text and not huge; `None` for none or blank.
+pub fn local_folder(input: Option<&str>) -> Result<Option<String>, String> {
+    let Some(text) = input.map(str::trim).filter(|t| !t.is_empty()) else {
+        return Ok(None);
+    };
+    if text.chars().count() > MAX_FOLDER_CHARS || text.chars().any(char::is_control) {
+        return Err("cwd must be a folder path, plain text".into());
+    }
+    if !std::path::Path::new(text).is_absolute() {
+        return Err("cwd must be an absolute folder path".into());
+    }
+    Ok(Some(text.to_string()))
 }
 
 #[derive(Debug, Serialize)]
@@ -72,8 +96,10 @@ pub fn local_page(input: &str) -> Result<Url, String> {
 
 fn open_local(host: &dyn Host, params: OpenLocal) -> Result<Opened, RpcError> {
     let url = local_page(&params.url).map_err(|e| RpcError::new(ErrorCode::InvalidParams, e))?;
+    let cwd = local_folder(params.cwd.as_deref())
+        .map_err(|e| RpcError::new(ErrorCode::InvalidParams, e))?;
     let app = app(host)?;
-    let tab = crate::browser::open_from_runtime(app, url)
+    let tab = crate::browser::open_from_runtime(app, url, cwd.as_deref())
         .map_err(|e| RpcError::new(ErrorCode::Unavailable, e))?;
     Ok(Opened {
         shown_in: if tab { "tab" } else { "window" },
@@ -162,6 +188,46 @@ mod tests {
             &host,
             &Caller::Owner,
             json!({"url": "http://127.0.0.1:47830/"}),
+        )
+        .unwrap_err();
+        assert_eq!(none.code, ErrorCode::Unavailable);
+    }
+
+    /// THE OWNER, 2026-11-17: the board opened as a standalone page, in no project and not in the Chat page.
+    /// The asking agent's working folder rides with the address, so `App.tsx` puts the tab in that folder's project,
+    /// else in the Chat page's tabs (`boardLook.ts` boardPlacement). FAILS if a relative folder, one with control
+    /// characters or a huge one is taken, or a good absolute one is refused; none is fine (as before).
+    #[test]
+    fn takes_the_agents_folder_only_as_a_plain_absolute_path() {
+        let abs = if cfg!(windows) { "C:\\Projects\\app" } else { "/Users/o/app" };
+        assert_eq!(local_folder(None), Ok(None));
+        assert_eq!(local_folder(Some("   ")), Ok(None));
+        assert_eq!(local_folder(Some(abs)), Ok(Some(abs.to_string())));
+        assert_eq!(local_folder(Some(&format!("  {abs}  "))), Ok(Some(abs.to_string())));
+        let long = format!("{abs}{}", "x".repeat(5000));
+        let two_lines = format!("{abs}\nother");
+        for bad in ["relative/dir", "app", two_lines.as_str(), long.as_str()] {
+            assert!(local_folder(Some(bad)).is_err(), "{bad:?} was taken");
+        }
+    }
+
+    /// FAILS if the folder is not checked before the app is needed, or a good one is refused.
+    #[test]
+    fn a_folder_rides_with_the_address_and_is_checked_first() {
+        let host = TestHost::new();
+        let abs = if cfg!(windows) { "C:\\Projects\\app" } else { "/Users/o/app" };
+        let bad = call(
+            &host,
+            &Caller::Owner,
+            json!({"url": "http://127.0.0.1:47830/", "cwd": "relative/dir"}),
+        )
+        .unwrap_err();
+        assert_eq!(bad.code, ErrorCode::InvalidParams);
+        // A good folder gets as far as needing a window (none in a test host).
+        let none = call(
+            &host,
+            &Caller::Owner,
+            json!({"url": "http://127.0.0.1:47830/", "cwd": abs}),
         )
         .unwrap_err();
         assert_eq!(none.code, ErrorCode::Unavailable);

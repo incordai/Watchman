@@ -33,6 +33,8 @@ const BOARD_JS = path.join(SERVER_DIR, "scripts", "board.js");
 const SETUP_JS = path.join(SERVER_DIR, "scripts", "setup.js");
 const VERSION = JSON.parse(fs.readFileSync(path.join(SERVER_DIR, "package.json"), "utf8")).version;
 const OPERATION_TIMEOUT_MS = 65000;
+// Watchman Whiteboard: a draw with no page opens the board and waits this long for its page to connect.
+const PAGE_WAIT_MS = 8000;
 const SETUP_TIMEOUT_MS = 300000;
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
 const MERMAID_FILE_TYPES = Object.freeze([".md", ".markdown", ".mmd"]);
@@ -108,6 +110,8 @@ function settings(argv, env, home) {
     openBrowser: env.GRWB_OPEN_BROWSER !== "0",
     idleStopMin: env.GRWB_IDLE_STOP_MIN || "",
     idleStopMs: env.GRWB_IDLE_STOP_MS || "",
+    // Watchman Whiteboard: how long a draw with no page waits for the board's page to connect (GRWB_PAGE_WAIT_MS).
+    pageWaitMs: Number(env.GRWB_PAGE_WAIT_MS) > 0 ? Number(env.GRWB_PAGE_WAIT_MS) : PAGE_WAIT_MS,
   });
 }
 
@@ -287,12 +291,73 @@ const COLOR_NAMES = Object.keys(COLORS);
 // checks the same limits (board-ops.js checkSay).
 const SAY_SCHEMA = { type: "array", minItems: 1, maxItems: 20, items: { type: "string", minLength: 1, maxLength: 200 } };
 const SAY_RULE = "say (optional): a list of up to 20 sentences, one short sentence per part of the drawing, in drawing order; the board draws the parts one after another and announces each sentence as its part starts.";
+// Watchman Whiteboard: one board. A drawing by another agent than the one whose drawing is on the board starts anew:
+// the board keeps the old drawing in its Library and clears itself first. This agent's next drawing adds to its own.
+const FRESH_RULE = "fresh (optional): true starts a new drawing (the board keeps the drawing on it in its Library, then clears); false adds to the board. By default a drawing adds to your own drawing on the board, and starts anew on another agent's.";
+// This agent session, as the board knows its drawings (one MCP Server per agent session).
+const DRAWER = `mcp-${process.pid}-${Math.random().toString(36).slice(2, 10)}`;
 
 // The body of a draw or mermaid call, with the narration when there is one.
 // @purity pure
 function withSay(body, args) {
   if (args.say !== undefined) body.say = args.say;
+  // Watchman Whiteboard: who draws (this agent session) and whether it starts anew; the board decides from them
+  // whether the drawing on it goes to its Library first (debug-board-server/scripts/lib/board-library.js).
+  body.drawer = DRAWER;
+  if (args.fresh !== undefined) body.fresh = args.fresh;
   return body;
+}
+
+// Watchman Whiteboard: the board's link with `open=<ms>` in its hash, so a Watchman tab that already shows the board
+// (with no live page in it) gets a new address and reloads instead of staying as it is. The page ignores the param.
+// @purity pure
+function freshLink(url, nowMs) {
+  return url.includes("#") ? `${url}&open=${nowMs}` : `${url}#open=${nowMs}`;
+}
+
+// Watchman Whiteboard (Mac, 2026-11-17: a page that had gone still counted): how many pages answer the board's ping
+// now; the board drops the rest (server.js probePages, POST /v1/pages/probe). An older board with no probe: its count.
+// Called by openBoard and ensurePage.
+// @purity non-pure
+async function livePages(status) {
+  try {
+    return (await control("POST", "/v1/pages/probe", {})).json.pageCount;
+  } catch (error) {
+    if (error.code !== "NotFound") throw error;
+    return status ? status.pageCount : (await control("GET", "/v1/status")).json.pageCount;
+  }
+}
+
+// Watchman Whiteboard: before a Job that needs a page (a drawing, an edit, an answer, a screenshot), a live page; with
+// none, the board is shown as open_board shows it (a Watchman tab first, brought forward or reloaded, never a second
+// one) and the page is waited for, up to config.pageWaitMs. NoPage, plainly, when none comes. Called by withPage.
+// @purity non-pure
+async function ensurePage() {
+  const status = (await control("GET", "/v1/status")).json;
+  if ((await livePages(status)) > 0) return;
+  if (config.openBrowser && status.url) {
+    const browser = await showBoard(freshLink(status.url, Date.now()), process.env, { openSystem: openInBrowser, log });
+    log(`no live page for a drawing: the board was shown (browser=${browser})`);
+  }
+  const deadline = Date.now() + config.pageWaitMs;
+  for (;;) {
+    if ((await control("GET", "/v1/status")).json.pageCount > 0) return;
+    if (Date.now() >= deadline) break;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new ToolError(
+    "NoPage",
+    `no page is open, and none connected within ${config.pageWaitMs / 1000} s`,
+    "ask the user to open the board (its Watchman tab, or the Board URL in a browser), then call again",
+  );
+}
+
+// Runs `run` once a page is there (ensurePage). Used by draw_mermaid, draw_table, draw_skeletons, edit_items,
+// write_answer and take_screenshot.
+// @purity non-pure
+async function withPage(run) {
+  await ensurePage();
+  return run();
 }
 
 // @purity non-pure
@@ -323,14 +388,21 @@ async function openBoard(args) {
     url = started.json.url;
     status = (await control("GET", "/v1/status")).json;
   }
+  // Watchman Whiteboard (Mac, 2026-11-17): only the pages that answer count; a page that had gone kept the board
+  // from opening, and the next draw failed with NoPage.
+  const live = await livePages(status);
   let browser = "skipped";
-  if (config.openBrowser && status.pageCount === 0 && url) {
+  if (config.openBrowser && url) {
     // Watchman Whiteboard: the board opens in a Watchman tab whenever Watchman runs (the agent turn's own
     // Watchman, else the one runtime.json names); the browser of the OS only when Watchman is not running,
-    // does not answer or cannot show it, and the reply says why (lib/watchman-tab.js showBoard).
-    browser = await showBoard(url, process.env, { openSystem: openInBrowser, log });
+    // does not answer or cannot show it, and the reply says why (lib/watchman-tab.js showBoard). ONE board tab:
+    // Watchman shows the board's tab it already has (brought forward, never a second one); with no live page the
+    // link is fresh (freshLink), so that tab reloads. A live page in another browser opens nothing more.
+    browser = await showBoard(live > 0 ? url : freshLink(url, Date.now()), process.env, {
+      openSystem: openInBrowser, log, systemBrowser: live === 0,
+    });
   }
-  let line = `ok open pages=${status.pageCount} lan=${status.lan} version=${status.version || "?"} browser=${browser}`;
+  let line = `ok open pages=${live} lan=${status.lan} version=${status.version || "?"} browser=${browser}`;
   if (status.version && status.version !== VERSION) line += ` serverVersion=${status.version} pluginVersion=${VERSION} restart=needed`;
   // A skill that opens the board must also start the watch, or every Send goes unnoticed (R-192).
   line += "\nnext: start the watch Monitor now (talk-on-board, Open step 2), or no Send reaches you";
@@ -417,7 +489,7 @@ async function writeAnswer(args) {
   const done = replaceNotEqual(args.text);
   const body = { text: done.text };
   if (args.at) body.at = args.at;
-  const { status, json } = await control("POST", "/v1/say", body);
+  const { status, json } = await withPage(() => control("POST", "/v1/say", body));
   if (status === 202) return textResult(`queued say pages=${json.pageCount}${extras({ replaced: done.replaced })}`);
   // The real ids, so that edit_items can use them (R-189).
   let line = `ok say ids=${listIds(json.ids || [], WRITE_BUDGET)} at=${json.x},${json.y}`;
@@ -473,7 +545,7 @@ async function drawMermaid(args) {
   if (done.text.trim() === "") throw new ToolError("InvalidSource", "the Mermaid source is empty");
   const body = withSay({ source: done.text }, args);
   if (args.at) body.at = args.at;
-  const { json } = await control("POST", "/v1/mermaid", body, OPERATION_TIMEOUT_MS);
+  const { json } = await withPage(() => control("POST", "/v1/mermaid", body, OPERATION_TIMEOUT_MS));
   return textResult(drawnLine("mermaid", json, { stripped, dropped, replaced: done.replaced }));
 }
 
@@ -510,7 +582,7 @@ async function drawTable(args) {
   const built = buildTable(cells, { header: args.header, title: title && title.text, colWidths: args.colWidths, color: args.color, prefix });
   const body = withSay({ elements: built.skeletons }, args);
   if (args.at) body.at = args.at;
-  const { json } = await control("POST", "/v1/draw", body, OPERATION_TIMEOUT_MS);
+  const { json } = await withPage(() => control("POST", "/v1/draw", body, OPERATION_TIMEOUT_MS));
   return textResult(drawnLine("table", json, { prefix, listIds: false, replaced }));
 }
 
@@ -520,7 +592,7 @@ async function drawSkeletons(args) {
   const replaced = replaceInFields(elements);
   const body = withSay({ elements }, args);
   if (args.at) body.at = args.at;
-  const { json } = await control("POST", "/v1/draw", body, OPERATION_TIMEOUT_MS);
+  const { json } = await withPage(() => control("POST", "/v1/draw", body, OPERATION_TIMEOUT_MS));
   return textResult(drawnLine("draw", json, { replaced }));
 }
 
@@ -544,7 +616,7 @@ async function editItems(args) {
   if ((args.changes === undefined) === (args.set === undefined)) throw new ToolError("InvalidArguments", "give exactly one of changes and set");
   const changes = args.changes ? JSON.parse(JSON.stringify(args.changes)) : shortChanges(args);
   const replaced = replaceInFields(changes);
-  const { json } = await control("POST", "/v1/edit", { changes }, OPERATION_TIMEOUT_MS);
+  const { json } = await withPage(() => control("POST", "/v1/edit", { changes }, OPERATION_TIMEOUT_MS));
   return textResult(`ok op=${json.opId} kind=edit ids=${(json.ids || []).length}${extras({ replaced })}`);
 }
 
@@ -567,7 +639,7 @@ async function undoOperation(args) {
 async function takeScreenshot(args) {
   const body = { scale: args.scale === undefined ? DEFAULT_SHOT_SCALE : args.scale };
   if (args.focusId) body.focusId = args.focusId;
-  const { json } = await control("POST", "/v1/shot", body, OPERATION_TIMEOUT_MS);
+  const { json } = await withPage(() => control("POST", "/v1/shot", body, OPERATION_TIMEOUT_MS));
   if (args.as === "path") return textResult(`ok shot path=${json.path}`);
   const png = fs.readFileSync(json.path);
   fs.rmSync(json.path, { force: true });
@@ -647,7 +719,7 @@ const TOOLS = [
   },
   {
     name: "draw_mermaid",
-    description: `Draw a Mermaid diagram (graph or flowchart, sequenceDiagram, classDiagram, stateDiagram, erDiagram, pie). For a diagram in a spec or .md file, pass file (an absolute path) and block (or heading); never type it again. source is for a new diagram that is in no file. Style lines are removed (stripStyles); color with edit_items afterwards. ${SAY_RULE} ${FILE_RULE} ${NOT_EQUAL_RULE}`,
+    description: `Draw a Mermaid diagram (graph or flowchart, sequenceDiagram, classDiagram, stateDiagram, erDiagram, pie). For a diagram in a spec or .md file, pass file (an absolute path) and block (or heading); never type it again. source is for a new diagram that is in no file. Style lines are removed (stripStyles); color with edit_items afterwards. ${SAY_RULE} ${FRESH_RULE} ${FILE_RULE} ${NOT_EQUAL_RULE}`,
     inputSchema: {
       type: "object",
       properties: {
@@ -657,6 +729,7 @@ const TOOLS = [
         heading: { type: "string", minLength: 1 },
         stripStyles: { type: "boolean" },
         say: SAY_SCHEMA,
+        fresh: { type: "boolean" },
         at: AT_SCHEMA,
       },
       additionalProperties: false,
@@ -665,7 +738,7 @@ const TOOLS = [
   },
   {
     name: "draw_table",
-    description: `Draw a table: rows of cell texts (row 1 is the header unless header=false), or file (an absolute path) and block (the number of the Markdown table in a .md file). Cell ids are PREFIX-rRcC, so edit_items can change one cell. ${SAY_RULE} ${FILE_RULE} ${NOT_EQUAL_RULE}`,
+    description: `Draw a table: rows of cell texts (row 1 is the header unless header=false), or file (an absolute path) and block (the number of the Markdown table in a .md file). Cell ids are PREFIX-rRcC, so edit_items can change one cell. ${SAY_RULE} ${FRESH_RULE} ${FILE_RULE} ${NOT_EQUAL_RULE}`,
     inputSchema: {
       type: "object",
       properties: {
@@ -678,6 +751,7 @@ const TOOLS = [
         color: { enum: COLOR_NAMES },
         prefix: { type: "string", pattern: "^[A-Za-z0-9_]{1,12}$" },
         say: SAY_SCHEMA,
+        fresh: { type: "boolean" },
         at: AT_SCHEMA,
       },
       additionalProperties: false,
@@ -686,11 +760,13 @@ const TOOLS = [
   },
   {
     name: "draw_skeletons",
-    description: `Draw shapes from Skeletons (rectangle, ellipse, diamond, text, arrow, line; arrows bind with start/end {id}). Use only when neither draw_mermaid nor draw_table fits. ${SAY_RULE} ${NOT_EQUAL_RULE}`,
+    description: `Draw shapes from Skeletons (rectangle, ellipse, diamond, text, arrow, line; arrows bind with start/end {id}). Use only when neither draw_mermaid nor draw_table fits. ${SAY_RULE} ${FRESH_RULE} ${NOT_EQUAL_RULE}`,
     inputSchema: {
       type: "object",
       required: ["elements"],
-      properties: { elements: { type: "array", minItems: 1, maxItems: 500, items: { type: "object" } }, say: SAY_SCHEMA, at: AT_SCHEMA },
+      properties: {
+        elements: { type: "array", minItems: 1, maxItems: 500, items: { type: "object" } }, say: SAY_SCHEMA, fresh: { type: "boolean" }, at: AT_SCHEMA,
+      },
       additionalProperties: false,
     },
     run: drawSkeletons,

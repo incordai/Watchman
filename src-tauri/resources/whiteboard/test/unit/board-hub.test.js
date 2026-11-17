@@ -10,7 +10,12 @@ const { createBoardHub } = require("../../skills/debug-board-server/scripts/lib/
 function fakeClock() {
   const timers = new Map();
   let nextId = 1;
+  let nowMs = 1000;
   return {
+    now: () => nowMs,
+    advance(ms) {
+      nowMs += ms;
+    },
     setTimeout(fn) {
       const id = nextId;
       nextId += 1;
@@ -262,4 +267,46 @@ test("an Answer asked for at a covered place says where it went (FR-029, FR-120)
   hub.finishJob("page-0001", { jobId: leader.last("job").data.jobId, ok: true, elements: [answer("ans2")] });
   const result = await free.done;
   assert.deepEqual([result.requested, result.moved], [{ x: 900, y: 0 }, false]);
+});
+
+// Watchman Whiteboard (Mac, 2026-11-17): open_board said pages=1 for a page that had gone, opened no tab, and the
+// next draw failed with NoPage. A page counts only while it answers: probe pings every page and names the ones
+// that did not answer in time, for the board to drop. Fails if a silent page is kept, or a live one dropped.
+test("a probe names the pages that did not answer its ping, and keeps the ones that did", async () => {
+  const { hub, clock } = setup();
+  const live = fakePage();
+  const gone = fakePage();
+  hub.addPage("page-live", live.send);
+  hub.addPage("page-gone", gone.send);
+  const probing = hub.probe(1500);
+  const ping = live.last("ping");
+  assert.ok(ping && ping.data.probe, "every page is pinged with the probe's id");
+  assert.ok(gone.last("ping"));
+  hub.touchPage("page-live");
+  clock.fireAll();
+  assert.deepEqual(await probing, ["page-gone"]);
+});
+
+test("a probe ends as soon as every page answered, with none to drop", async () => {
+  const { hub } = setup();
+  const one = fakePage();
+  const two = fakePage();
+  hub.addPage("page-one1", one.send);
+  hub.addPage("page-two1", two.send);
+  const probing = hub.probe(60000);
+  hub.touchPage("page-one1");
+  hub.touchPage("page-two1");
+  assert.deepEqual(await probing, []);
+  assert.deepEqual(await setup().hub.probe(1000), [], "no page, nothing to wait for");
+});
+
+test("a page silent for longer than the stale time is stale; any sign of it makes it live again", () => {
+  const { hub, clock } = setup();
+  hub.addPage("page-quiet", fakePage().send);
+  assert.equal(hub.isStale("page-quiet", 60000), false, "a page that just joined is live");
+  clock.advance(61000);
+  assert.equal(hub.isStale("page-quiet", 60000), true);
+  hub.touchPage("page-quiet");
+  assert.equal(hub.isStale("page-quiet", 60000), false);
+  assert.equal(hub.isStale("page-none1", 60000), false, "a page that is not there is not stale, it is gone");
 });

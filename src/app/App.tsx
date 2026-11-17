@@ -212,6 +212,7 @@ import {
   lastProjectPath,
   loadArchivedProjects,
   loadRecents,
+  knownProjectPaths,
   looksLikeProject,
   normalizeProjectPath,
   rememberProject,
@@ -255,8 +256,18 @@ import {
   noteOpenedBrowserTab,
   openingOrigin,
   OPEN_BROWSER_TAB_EVENT,
+  tabAddress,
   type OpenBrowserTab,
 } from "../features/browser/model/browserTabs";
+import {
+  boardPlacement,
+  chatViewAfterOpening,
+  findBoardTab,
+  isBoardLink,
+  onBoardOrigin,
+  sameBoardPage,
+  withBoardFileShown,
+} from "../features/browser/model/boardLook";
 import { TerminalAgentDialog } from "../features/terminal/ui/TerminalAgentDialog";
 import {
   DEFAULT_PROVIDER_ACCOUNT_ID,
@@ -1857,9 +1868,20 @@ function Workspace({
   );
 
   /**
+   * Loads the board link `url` into the board's one tab `tabId` (boardLook.ts): a board with no live page asked to
+   * be shown, and its tab reloads instead of a second tab opening. A tab not yet on screen loads its page when shown.
+   */
+  const reloadBoardTab = (tabId: string, url: string) => {
+    void invoke("browser_agent_navigate", { id: tabId, url: tabAddress(url) }).catch((reason: unknown) =>
+      appLog("browser.board_reload_failed", `${tabId} ${String(reason)}`),
+    );
+  };
+
+  /**
    * Opens `url` (empty: a new tab waiting for an address) in a Watchman
    * Browser tab of its own, beside the active tab and in its project, or
    * shows the active tab when it is a browser tab already on that address.
+   * Watchman Whiteboard's link shows the board's one tab instead, wherever it is (boardLook.ts findBoardTab).
    * Callers: the Open Browser menu item, palette entry and title-bar button
    * (`openBrowserDialog`), and `browser_open` (`browser.rs`: links clicked in
    * chats and sessions through `openLink.ts`, the agent's `browser.open`),
@@ -1867,24 +1889,63 @@ function Workspace({
    * told which tab it became (`browserTabs.ts` openInBrowserTab).
    */
   const openBrowserTab = useCallback(
-    (url: string, request?: string | null) => {
+    (url: string, request?: string | null, askerCwd?: string | null) => {
       try {
         // WHERE THE OWNER IS LOOKING. While the Chat page is shown, a link clicked in a chat
         // and the Open Browser icon open a tab in the Chat page's own browser; the workspace
         // tabs are under the Chat page, so a tab opened there could not be seen (the owner,
         // 2026-11-06). An agent's `browser.open` is its session's, and stays in the workspace.
         const site = url ? linkPlace(url) : "(no address)";
-        if (opensInChat(chatViewOpenRef.current, request ? openingOrigin(request) : null, Boolean(request))) {
+        // WHERE THE ASKER BELONGS (the owner, 2026-11-17: the board opened as a standalone page). An opening
+        // that names its folder (`browser.openLocal`: the program's own; an agent's `browser.open`: its
+        // session's) goes into that folder's project, else into the Chat page's tabs (boardLook.ts
+        // boardPlacement). A session with no project ("~") names no place and opens as before.
+        const place = boardPlacement(askerCwd, knownProjectPaths());
+        // The page the tab is on is shown, so the board never sits hidden under the Chat page (boardLook.ts).
+        const showPage = (went: "chat" | "workspace") => {
+          const chatOpen = chatViewOpenRef.current;
+          const open = chatViewAfterOpening({ place, went, board: Boolean(url) && isBoardLink(url), chatOpen });
+          if (open !== chatOpen) {
+            setChatViewOpen(open);
+            appLog("link.view", `${site} chat=${open}`);
+          }
+        };
+        const toChat =
+          place.kind === "chat" ||
+          (place.kind === "here" && opensInChat(chatViewOpenRef.current, request ? openingOrigin(request) : null, Boolean(request)));
+        // ONE BOARD, ONE TAB (the owner, 2026-11-17; boardLook.ts): Watchman Whiteboard asked for again shows the
+        // tab already on the board, wherever it is, and never opens a second. It is reloaded only for a link that
+        // differs from its page's (open= from a board with no live page, or a new token). The Chat page's own board
+        // tab, when it has one and the opening goes there, is openInChat's to show.
+        const chatHasBoard =
+          toChat && Boolean(url) && chatBrowserRef.current.tabs.some((tab) => tab.browser?.url && onBoardOrigin(tab.browser.url, url));
+        const board = url && !chatHasBoard ? findBoardTab(url, tabsRef.current) : null;
+        if (board) {
+          setTabs((prev) =>
+            prev.map((tab) => (tab.id === board.tabId ? withBoardFileShown(tab, board.paneId, board.fileId) : tab)),
+          );
+          activateTab(board.tabId, board.paneId, "workspace");
+          showPage("workspace");
+          const reload = !sameBoardPage(board.url, url);
+          if (reload) reloadBoardTab(board.fileId, url);
+          appLog("link.placed", `${site} in=project board tab=${board.fileId} reload=${reload}`);
+          if (request) noteOpenedBrowserTab(request, board.fileId);
+          return;
+        }
+        if (toChat) {
           const opening = openInChat(chatBrowserRef.current, url, () => newBrowserFile(url, projectCwdRef.current));
           updateChatBrowser(() => opening.state);
+          showPage("chat");
           appLog("link.placed", `${site} in=chat ${opening.how} tab=${opening.id}`);
           if (opening.how === "waiting") focusBrowserAddress(opening.id);
+          if (opening.reload) reloadBoardTab(opening.id, url);
           if (request) noteOpenedBrowserTab(request, opening.id);
           return;
         }
         const active = tabsRef.current.find((tab) => tab.id === activeTabIdRef.current);
         const shown = active && focusedFileTab(active);
         if (url && shown?.browser?.url === url) {
+          showPage("workspace");
           appLog("link.placed", `${site} in=project shown tab=${shown.id}`);
           appLog("browser.tab_shown", `${shown.id} ${linkPlace(url)}`);
           if (request) noteOpenedBrowserTab(request, shown.id);
@@ -1903,11 +1964,12 @@ function Workspace({
           focusBrowserAddress(waiting.fileId);
           return;
         }
-        const cwd = projectCwdRef.current;
+        const cwd = place.kind === "project" ? place.projectCwd : projectCwdRef.current;
         const file = newBrowserFile(url, cwd);
         const created = newEditorWorkspaceTab(file);
         appendTab(created, cwd === "~" ? undefined : cwd);
         activateTab(created.id, created.focusedId, "workspace");
+        showPage("workspace");
         appLog("link.placed", `${site} in=project new tab=${file.id}`);
         appLog("browser.tab_new", `${file.id} ${url ? linkPlace(url) : "(no address: waiting for one)"}`);
         if (request) noteOpenedBrowserTab(request, file.id);
@@ -1916,7 +1978,7 @@ function Workspace({
         throw reason;
       }
     },
-    [appendTab, activateTab, updateChatBrowser],
+    [appendTab, activateTab, updateChatBrowser, setChatViewOpen],
   );
   // The Chat page's browser tabs: shown, closed, and named by their pages.
   const onSelectChatBrowserTab = useCallback(
@@ -1956,7 +2018,7 @@ function Workspace({
       webview.listen("open_browser", () => openBrowserTabRef.current("")),
       webview.listen<OpenBrowserTab>(OPEN_BROWSER_TAB_EVENT, ({ payload }) => {
         appLog("browser.open_event", payload.url ? linkPlace(payload.url) : "(no address)");
-        openBrowserTabRef.current(payload.url, payload.request);
+        openBrowserTabRef.current(payload.url, payload.request, payload.cwd);
       }),
     ];
     return () => stops.forEach((stop) => void stop.then((unlisten) => unlisten()));

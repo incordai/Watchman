@@ -4,7 +4,8 @@
 
 mod actions;
 mod agents;
-mod browser_tab;
+// `browser.rs` checks an agent session's folder with `browser_tab::local_folder` too.
+pub(crate) mod browser_tab;
 mod chats;
 pub mod cli;
 mod code;

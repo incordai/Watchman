@@ -125,6 +125,49 @@ describe("a chat reply's explain tool", () => {
   });
 });
 
+/*
+ * WATCHMAN WHITEBOARD IN A CHAT REPLY (the owner, 2026-11-17: the board must work on the Chat page too). The chat's
+ * Claude is isolated (`--strict-mcp-config`); it is given the board's stdio server alone, as the engine wrote it for
+ * every agent (src-tauri memory_engine/chat_board.rs), with its tools pre-approved, and nothing else beyond what it had.
+ */
+describe("a chat reply's whiteboard", () => {
+  const board = {
+    type: "stdio" as const,
+    command: "/usr/local/bin/node",
+    args: ["/Applications/Watchman.app/Contents/Resources/whiteboard/skills/talk-on-board/scripts/mcp.js"],
+    env: { GRWB_DATA_DIR: "/Users/o/.incord/whiteboard" },
+  };
+  const news = [{ id: "trendkia", name: "TrendKia", url: "https://mcp.example/mcp", enabled: true }] as never;
+
+  // Fails if a Chat page reply has no board, or gets any server or tool beyond the board, explain and its news.
+  it("gives a chat reply the board's server and tools, and still only its own others", () => {
+    for (const research of [false, true]) {
+      const settings = textSettings("m", undefined, "plan", research, false, research ? news : [], false, true, board);
+      expect(settings.mcpServers?.whiteboard).toEqual(board);
+      expect(Object.keys(settings.mcpServers ?? {}).sort()).toEqual(research ? ["memory", "trendkia", "whiteboard"] : ["memory", "whiteboard"]);
+      expect(settings.allowedTools).toContain("mcp__whiteboard__*");
+      expect(settings.allowedTools?.filter((t) => t.startsWith("mcp__") && !t.startsWith("mcp__trendkia__"))).toEqual([
+        "mcp__memory__explain",
+        "mcp__whiteboard__*",
+      ]);
+      const args = buildClaudeSpawnArgs({ isolated: true, mcpServers: settings.mcpServers, allowedTools: settings.allowedTools });
+      expect(args).toContain("--strict-mcp-config");
+      expect(JSON.parse(args[args.indexOf("--mcp-config") + 1]!).mcpServers.whiteboard).toEqual(board);
+    }
+  });
+
+  // Fails if Watchman's own helpers or a side question get the board, a chat without one (none shipped, not wired)
+  // breaks, or a process started without the board is reused for a reply that has it.
+  it("gives it to nothing else, and works without one", () => {
+    expect(textSettings("m", undefined, "plan", false, false, [], false, false, board).mcpServers).toBeUndefined();
+    expect(textSettings("m", undefined, undefined, false, true, [], false, true, board).mcpServers).toBeUndefined();
+    const without = textSettings("m", undefined, "plan", false, false, [], false, true, null);
+    expect(Object.keys(without.mcpServers ?? {})).toEqual(["memory"]);
+    expect(without.allowedTools).not.toContain("mcp__whiteboard__*");
+    expect(textSettings("m", undefined, "plan", false, false, [], false, true, board).key).not.toBe(without.key);
+  });
+});
+
 // The owner, 2026-10-30: "trendkia is still not used by any AI model in chat".
 describe("a chat reply's news sources", () => {
   const sources = [

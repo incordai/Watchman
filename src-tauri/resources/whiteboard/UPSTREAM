@@ -79,3 +79,40 @@ Changes made by Incord AI, newest last:
   only an agent that watches the board with Claude Code's Monitor tool; the welcome text no longer
   names Send. Tests: test/unit/look.test.js, new cases in brand.test.js, watchman-tab.test.js and
   test/integration/server.test.js.
+- 2026-11-17: a page counts only while it is there (Mac: Claude's open_board said pages=1 browser=skipped
+  for a page that had gone, and its draw failed with NoPage). The page answers each ping with POST
+  /api/pong (app.js); any post from a page marks it as there (board-hub.js touchPage). A page that
+  answered no ping for 60 s is dropped at its next ping (board-api.js, STALE_MS), and the new
+  POST /v1/pages/probe pings every page and drops the ones that do not answer within 1.5 s (hub.probe,
+  server.js probePages; logged as PageStale). open_board counts only the pages that answer, and always
+  asks Watchman to show the board: Watchman keeps one board tab and brings it forward; with no live page
+  the link carries open=<ms> so a board tab still there reloads; a live page in another browser opens
+  no system browser (watchman-tab.js showBoard systemBrowser). draw_mermaid, draw_table,
+  draw_skeletons, edit_items, write_answer and take_screenshot with no live page show the board the same
+  way, wait up to 8 s (GRWB_PAGE_WAIT_MS) for its page, then run once, else NoPage "no page is open,
+  and none connected within 8 s" (mcp.js ensurePage). Tests: new cases in test/unit/board-hub.test.js,
+  test/integration/server.test.js and test/integration/mcp.test.js.
+- 2026-11-17: one board; a new drawing keeps the old one in the board's Library (the owner's choice).
+  New scripts/lib/board-library.js. The Library is the board's, not one browser's: <data>/library.json
+  (newest first, at most 100 items), sent in hello and in a `library` event, and a person's own library
+  edits come back through POST /api/library (checkLibrary) and go to the other pages (app.js
+  applyLibrary, onLibraryChange; board-hub.js setLibrary). The MCP Server names its agent session on
+  every draw (drawer) and the three draw tools take an optional fresh. The rule (newDrawingDue): a
+  drawing by another agent than the one whose drawing is on the board is new; the same agent's next
+  drawing adds to its own; fresh=true starts anew, fresh=false adds; arrows bound to shapes on the board
+  add; a request with no drawer (client.js) adds, as before. Before a new drawing the Server (a page must
+  be there) puts the board's live elements into the Library as one item named "YYYY-MM-DD HH:MM <first
+  text from the top left>" (UTC), then deletes them all as one Operation "clear" that undo takes back
+  (BoardCleared), then draws. Tests: test/unit/board-library.test.js, a new case in
+  test/integration/server.test.js and in test/integration/mcp.test.js.
+- 2026-11-17: the board starts on the Hand tool (the owner: clicking or dragging selected things and opened
+  the properties). look.mjs HAND_TOOL and firstAppState (the first scene: the Hand, with Watchman's
+  canvas); after a new drawing clears the board the Server sends `cleared` and the page picks the Hand
+  again (hub.boardCleared, app.js onBoardCleared); a look change sets only the canvas (lookAppState),
+  so the tool the owner picks stays while the page is open. Tests: a new case in test/unit/look.test.js
+  and in test/integration/mcp.test.js.
+- 2026-11-17: the board opens where its agent works, never as a standalone page (the owner). watchman-tab.js
+  openInRunningWatchman sends the agent's working folder (process.cwd(), absolute only) with
+  browser.openLocal as `cwd`; Watchman opens the tab in that folder's project, else in the Chat page's tabs.
+  An older Watchman that refuses the field ("unknown field `cwd`") is asked again without it. Tests: a new
+  case in test/unit/watchman-tab.test.js and the cwd asserts in it and in test/integration/mcp.test.js.
