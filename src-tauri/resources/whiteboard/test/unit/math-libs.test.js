@@ -8,7 +8,7 @@ require("../support/private-temp");
 const { attempts } = require("../support/no-network");
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { loadMathLib, loadPython, pythonStaged, mathLibFile } = require("../../skills/debug-board-server/scripts/lib/math-libs");
+const { loadMathLib, loadPython, runPython, stopPython, pythonStaged, mathLibFile } = require("../../skills/debug-board-server/scripts/lib/math-libs");
 
 test("KaTeX with mhchem accepts good LaTeX and refuses bad LaTeX with its message and position", async () => {
   const { katex } = await loadMathLib("katex");
@@ -68,6 +68,12 @@ test("an unknown library name is refused", () => {
 test("Pyodide runs SymPy from the staged folder, offline", { skip: pythonStaged() ? false : "SymPy is not staged: run npm run stage:whiteboard" }, async () => {
   const py = await loadPython();
   assert.equal(py.runPython("import sympy as sp; x = sp.symbols('x'); str(sp.factor(x**2 - 5*x + 6))"), "(x - 3)*(x - 2)");
+});
+
+test("Python runs in a worker that a time limit stops; the next call starts a new one", { skip: pythonStaged() ? false : "SymPy is not staged: run npm run stage:whiteboard" }, async () => {
+  await assert.rejects(runPython("while True:\n    pass", {}, 300), (error) => error.code === "MathTimeout");
+  assert.equal(await runPython("str(wb_in['a'] + 1)", { a: 41 }), "42");
+  stopPython();
 });
 
 test("no library called the network", () => {

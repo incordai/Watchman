@@ -88,4 +88,68 @@ function loadPython() {
   return python;
 }
 
-module.exports = { loadMathLib, loadPython, pythonStaged, mathLibFile, ENTRY_DIR, STAGED_DIR, PYTHON_DIR, PYTHON_PACKAGES };
+// ---- Python in a worker thread (lib/python-worker.js) ----
+const PYTHON_TIMEOUT_MS = 60000;
+let worker = null;
+let nextCall = 1;
+const calls = new Map();
+
+// @purity non-pure
+function endWorker(error) {
+  if (worker === null) return;
+  const old = worker;
+  worker = null;
+  old.terminate().catch(() => {});
+  for (const call of calls.values()) call.reject(error);
+  calls.clear();
+}
+
+// @purity non-pure
+function pythonWorker() {
+  if (worker === null) {
+    const { Worker } = require("worker_threads");
+    worker = new Worker(path.join(__dirname, "python-worker.js"));
+    worker.on("message", (reply) => {
+      const call = calls.get(reply.id);
+      if (!call) return;
+      calls.delete(reply.id);
+      clearTimeout(call.timer);
+      if (reply.ok) call.resolve(reply.value);
+      else if (reply.code === "MathUnavailable") call.reject(new AppError("MathUnavailable", 503, reply.message));
+      else call.reject(new AppError("InvalidMath", 400, `SymPy: ${reply.message}`));
+    });
+    worker.on("error", (error) => endWorker(new AppError("MathUnavailable", 503, `Python stopped: ${error && error.message}`)));
+    // The worker never keeps the process (the MCP server) alive by itself: unref after the listeners, which ref it.
+    worker.unref();
+  }
+  return worker;
+}
+
+// Ends the Python worker, if one runs (a process that is done with Python; tests).
+// @purity non-pure
+function stopPython() {
+  endWorker(new AppError("MathUnavailable", 503, "Python was stopped"));
+}
+
+// Runs `code` (a fixed program; its last expression is the answer) with the dict wb_in = `inputs`, in the Python
+// worker. Rejects with InvalidMath for a Python error, MathUnavailable when Python is not staged, or MathTimeout after
+// `timeoutMs`, which also ends the worker (the next call starts a new one and loads Python again).
+// @purity non-pure
+function runPython(code, inputs, timeoutMs = PYTHON_TIMEOUT_MS) {
+  if (!pythonStaged()) return Promise.reject(new AppError("MathUnavailable", 503, "Python (SymPy) is not staged with this board"));
+  const id = nextCall;
+  nextCall += 1;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      calls.delete(id);
+      endWorker(new AppError("MathTimeout", 504, "Python was stopped"));
+      reject(new AppError("MathTimeout", 504, `SymPy did not finish within ${Math.round(timeoutMs / 1000)} s`));
+    }, timeoutMs);
+    calls.set(id, { resolve, reject, timer });
+    pythonWorker().postMessage({ id, code, inputs });
+  });
+}
+
+module.exports = {
+  loadMathLib, loadPython, runPython, stopPython, pythonStaged, mathLibFile, ENTRY_DIR, STAGED_DIR, PYTHON_DIR, PYTHON_PACKAGES, PYTHON_TIMEOUT_MS,
+};

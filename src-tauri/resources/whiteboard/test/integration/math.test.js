@@ -9,7 +9,7 @@ require("../support/private-temp");
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { boardWithPage, textOf, pngFile } = require("../support/mcp-harness");
+const { boardWithPage, textOf, pngFile, startMcp } = require("../support/mcp-harness");
 
 // Far from the other test files' ports (they run at the same time) and below 47830.
 const PORT = 40000 + Math.floor(Math.random() * 3000) * 2;
@@ -34,6 +34,30 @@ function mathElements(job, fileIds) {
     return out;
   });
 }
+
+test("check_math answers with no board, says which engine answered, and keeps errors on two lines", async () => {
+  const mcp = startMcp({ GRWB_OPEN_BROWSER: "0", GRWB_CONTROL_PORT: String(PORT + 101), GRWB_BOARD_PORT: String(PORT + 100) });
+  try {
+    await mcp.init();
+    const tool = (await mcp.rpc("tools/list", {})).result.tools.find((t) => t.name === "check_math");
+    assert.ok(tool, "check_math is listed");
+    assert.doesNotMatch(tool.description, /Claude|Codex|Gemini/);
+    assert.match(textOf(await mcp.tool("check_math", { task: "solve", expr: "x^2-5x+6=0" })), /^ok check task=solve engine=compute-engine\nresult=2, 3\nlatex=2, 3$/);
+    assert.match(textOf(await mcp.tool("check_math", { task: "steps", exprs: ["2x+3=7", "2x=10"] })), /\nstep 1->2 WRONG solutions \{2\} vs \{5\}\nall=wrong first=2$/);
+    assert.match(textOf(await mcp.tool("check_math", { task: "evaluate", expr: "9.81 m/s^2 * 2 kg to N" })), /\nresult=19\.62 N$/);
+    const bad = await mcp.tool("check_math", { task: "simplify", expr: "\\frac{1}{" });
+    assert.equal(bad.isError, true);
+    assert.match(textOf(bad), /^InvalidMath message="Compute Engine: [^"]+"\nnext: fix /);
+    assert.equal(textOf(bad).split("\n").length, 2);
+    const wrongPair = await mcp.tool("check_math", { task: "limit", expr: "x", engine: "mathjs" });
+    assert.match(textOf(wrongPair), /^InvalidArguments message="mathjs does not do limit; it does [^"]+"\nnext: fix that argument/);
+    // Nothing but JSON-RPC on standard output.
+    for (const line of mcp.stdoutLines) assert.doesNotThrow(() => JSON.parse(line), line);
+  } finally {
+    mcp.child.stdin.end();
+    await mcp.exited;
+  }
+});
 
 test("draw_math checks each step, draws PNG steps with ids, read_board shows their LaTeX, edit_items corrects one", async () => {
   const { mcp, page, close } = await boardWithPage("math", PORT);

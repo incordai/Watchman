@@ -27,6 +27,7 @@ const { replaceNotEqual, pickMermaid, stripStyles, markdownTables } = require(".
 const { COLORS, buildTable } = require("./lib/table");
 const { showBoard } = require("./lib/watchman-tab");
 const { trustCommand } = require("../../debug-board-server/scripts/lib/cert");
+const { checkMath, TASKS: CHECK_TASKS, ENGINES: CHECK_ENGINES } = require("../../debug-board-server/scripts/lib/math-check");
 
 const SERVER_DIR = path.join(__dirname, "..", "..", "debug-board-server");
 const BOARD_JS = path.join(SERVER_DIR, "scripts", "board.js");
@@ -91,6 +92,7 @@ const NEXT = Object.freeze({
   NotFound: "check the file path and pass it as an absolute path",
   InvalidMath: "fix the LaTeX of that step where the message points (index is 0-based, position counts characters), then call again; nothing was drawn",
   MathUnavailable: "the board's math libraries are missing from this Watchman; tell the user (a build stages them with npm run stage:whiteboard)",
+  MathTimeout: "the computation took too long and was stopped; try a simpler form, another engine, or split it into steps",
 });
 
 // ---- Settings (FR-130, FR-131) ----
@@ -621,6 +623,18 @@ async function drawSkeletons(args) {
   return textResult(drawnLine("draw", json, { replaced }));
 }
 
+// Watchman Whiteboard: computer algebra, here in this process (lib/math-check.js); no board or page is needed.
+// The board server's AppErrors become ToolErrors with the same code.
+// @purity non-pure
+async function checkMathTool(args) {
+  try {
+    return textResult(await checkMath(args));
+  } catch (error) {
+    if (error && error.code && error.status) throw new ToolError(error.code, `message=${quoted(cut(String(error.message), 300))}`);
+    throw error;
+  }
+}
+
 // The short form of edit_items: one change for many Items (spec 4.12.5).
 // @purity pure
 function shortChanges(args) {
@@ -824,6 +838,30 @@ const TOOLS = [
     run: drawMath,
   },
   {
+    name: "check_math",
+    description: "Check or compute mathematics before you write it on the board; it needs no board. task: equal (expr = expr2? yes, or no with a counterexample), steps (exprs: a working in order; names the first wrong step), simplify, expand, factor, solve, derivative, integral (from and to for a definite one), limit (at), evaluate (numbers, units such as \"90 km/h to m/s\", matrices), statistics (data, and data2 for a straight-line fit). expr is LaTeX or plain text (2*x^2+3, sin(x)/x); format says which when it is unclear. engine: auto (the default: LaTeX goes to compute-engine, plain text to algebrite, nerdamer or mathjs), or compute-engine, nerdamer, algebrite, mathjs, or sympy (plain text, for heavy algebra; its first call loads Python, a few seconds). The reply gives result= and latex= ready for draw_math.",
+    inputSchema: {
+      type: "object",
+      required: ["task"],
+      properties: {
+        task: { enum: CHECK_TASKS },
+        expr: { type: "string", minLength: 1, maxLength: 2000 },
+        expr2: { type: "string", minLength: 1, maxLength: 2000 },
+        exprs: { type: "array", minItems: 2, maxItems: 30, items: { type: "string", minLength: 1, maxLength: 2000 } },
+        var: { type: "string", pattern: "^[A-Za-z][A-Za-z0-9_]{0,15}$" },
+        from: { type: "string", minLength: 1, maxLength: 200 },
+        to: { type: "string", minLength: 1, maxLength: 200 },
+        at: { type: "string", minLength: 1, maxLength: 200 },
+        data: { type: "array", minItems: 1, maxItems: 10000, items: { type: "number" } },
+        data2: { type: "array", minItems: 1, maxItems: 10000, items: { type: "number" } },
+        engine: { enum: CHECK_ENGINES },
+        format: { enum: ["latex", "text"] },
+      },
+      additionalProperties: false,
+    },
+    run: checkMathTool,
+  },
+  {
     name: "edit_items",
     description: `Change items: changes=[{id, x, y, dx, dy, width, height, angle, text, strokeColor, backgroundColor, ...}], or the short form set="ID1,ID2" with color, bg (a color name or none), text, dx, dy. Labels and bound arrows follow their shape. To correct one math step of draw_math, give {id, tex} with its new LaTeX: it is checked and drawn again in its place. ${NOT_EQUAL_RULE}`,
     inputSchema: {
@@ -898,6 +936,9 @@ async function callTool(name, args) {
 }
 
 if (require.main === module) {
+  // Watchman Whiteboard: the math libraries run in this process (check_math and the other science tools); whatever
+  // one prints goes to the log, never to standard output, which is the JSON-RPC channel.
+  for (const name of ["log", "info", "warn", "debug"]) console[name] = (...parts) => log(parts.map(String).join(" "));
   serveStdio(
     { name: "whiteboard", version: VERSION, instructions: INSTRUCTIONS, tools: TOOLS, callTool },
     { input: process.stdin, output: process.stdout, log },
