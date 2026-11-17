@@ -3,7 +3,7 @@
 // BoardStore (Entity). Holds the Board: every Excalidraw element, deleted ones too,
 // so that all pages agree on what was deleted. See spec 3.3.
 
-const { mathTexOf } = require("./board-math");
+const { pictureTextOf } = require("./board-math");
 
 const MAX_ID_CHARS = 64;
 // The marker that Answers carry, so they are never reported as Messages (FR-014).
@@ -97,8 +97,8 @@ function toItems(elements) {
       y: Number(element.y) || 0,
       width: Number(element.width) || 0,
       height: Number(element.height) || 0,
-      // Watchman Whiteboard: a math step (an image drawn by draw_math) shows its LaTeX as its text (lib/board-math.js).
-      text: element.type === "text" && typeof element.text === "string" ? element.text : mathTexOf(element),
+      // Watchman Whiteboard: a math step shows its LaTeX as its text, a molecule its SMILES (lib/board-math.js).
+      text: element.type === "text" && typeof element.text === "string" ? element.text : pictureTextOf(element),
       containerId: element.containerId || null,
       updatedMs: Number(element.updated) || 0,
       isAnswer: isAnswer(element),

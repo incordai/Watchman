@@ -24,6 +24,7 @@ each one's licence text is in its published package.
 - Cortex Compute Engine (MIT License)
 - nerdamer (Apache License 2.0)
 - Algebrite (MIT License)
+- OpenChemLib JS (BSD 3-Clause License)
 - Pyodide (Mozilla Public License 2.0; source at https://github.com/pyodide/pyodide),
   with the Python standard library (Python Software Foundation License)
 - SymPy and mpmath, as Pyodide's wheels (BSD 3-Clause License)

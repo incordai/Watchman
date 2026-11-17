@@ -158,6 +158,16 @@ function isMathStep(element) {
   return mathTexOf(element) !== null;
 }
 
+// The text read_board shows for a picture the board drew from text: a math step's LaTeX, or "SMILES <smiles>" for a
+// molecule (lib/board-chem.js); null for anything else.
+// @purity pure
+function pictureTextOf(element) {
+  const tex = mathTexOf(element);
+  if (tex !== null) return tex;
+  const smiles = element && element.type === "image" && element.customData && element.customData.smiles;
+  return typeof smiles === "string" ? `SMILES ${smiles}` : null;
+}
+
 module.exports = {
-  checkMathBody, renderSteps, renderTex, sizedSvg, isMathStep, mathTexOf, MATH_LIMITS, EX_PX, MATH_COLOR, NOTE_SUFFIX,
+  checkMathBody, renderSteps, renderTex, sizedSvg, isMathStep, mathTexOf, pictureTextOf, MATH_LIMITS, EX_PX, MATH_COLOR, NOTE_SUFFIX,
 };

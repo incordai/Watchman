@@ -105,6 +105,7 @@
     "mathjs": "15.2.0",
     "mathlive": "0.111.4",
     "nerdamer": "2.0.1",
+    "openchemlib": "9.25.2",
     "plotly.js-dist-min": "4.3.0",
     "pyodide": "314.0.8",
     "tailwindcss": "^4",

@@ -115,6 +115,21 @@ test("draw_math checks each step, draws PNG steps with ids, read_board shows the
     assert.match(textOf(notMath), /^InvalidChanges index=0 field=tex message="m1-s1-note is not a math step/);
     assert.equal(page.jobs("edit").length, 1);
 
+    // draw_molecule: structural formulas ride on the same page Job; read_board shows the SMILES; the reply the formulas.
+    const tool = tools.find((t) => t.name === "draw_molecule");
+    assert.ok(tool, "draw_molecule is listed");
+    assert.doesNotMatch(tool.description, /Claude|Codex|Gemini/);
+    const badMolecule = await mcp.tool("draw_molecule", { molecules: [{ smiles: "CCO" }, { smiles: "C1CC(" }] });
+    assert.match(textOf(badMolecule), /^InvalidChemistry index=1 field=smiles message="molecules\[1\]: SmilesParser: [^"]+"\nnext: fix that molecule/);
+    const molecules = mcp.tool("draw_molecule", { molecules: [{ smiles: "CCO", name: "ethanol" }, { smiles: "O" }] });
+    const moleculeJob = await page.answer("math", (j) => ({ ok: true, elements: mathElements(j, ["molfile00001", "molfile00002"]), files: ["molfile00001", "molfile00002"].map(pngFile) }));
+    assert.deepEqual(moleculeJob.steps.map((s) => [s.id, s.smiles, s.note]), [["k1-m1", "CCO", "ethanol, C2H6O, 46.069 g/mol"], ["k1-m2", "O", "H2O, 18.015 g/mol"]]);
+    for (const step of moleculeJob.steps) assert.match(step.svg, /^<svg /);
+    assert.match(textOf(await molecules), /^ok op=\d+ kind=molecule n=4 .* prefix=k1 ids=k1-m1,k1-m2\nmolecules: k1-m1 "ethanol" C2H6O 46\.069 g\/mol; k1-m2 H2O 18\.015 g\/mol$/);
+    assert.match(textOf(await mcp.tool("read_board", { limit: 100 })), /\nk1-m1\timage\tSMILES CCO(\n|$)/);
+    const editMolecule = await mcp.tool("edit_items", { changes: [{ id: "k1-m1", tex: "x" }] });
+    assert.match(textOf(editMolecule), /^InvalidChanges index=0 field=tex message="k1-m1 is not a math step/);
+
     // The next drawing takes the next free prefix.
     const second = mcp.tool("draw_math", { steps: [{ tex: "\\ce{2H2 + O2 -> 2H2O}" }] });
     const secondJob = await page.answer("math", (j) => ({ ok: true, elements: mathElements(j, ["mathfile0010"]), files: [pngFile("mathfile0010")] }));

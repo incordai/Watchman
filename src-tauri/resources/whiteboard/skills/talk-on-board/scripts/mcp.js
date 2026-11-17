@@ -96,6 +96,7 @@ const NEXT = Object.freeze({
   InvalidMath: "fix the LaTeX of that step where the message points (index is 0-based, position counts characters), then call again; nothing was drawn",
   MathUnavailable: "the board's math libraries are missing from this Watchman; tell the user (a build stages them with npm run stage:whiteboard)",
   MathTimeout: "the computation took too long and was stopped; try a simpler form, another engine, or split it into steps",
+  InvalidChemistry: "fix that molecule's SMILES where the parser points (index is 0-based), then call again; nothing was drawn",
   InvalidGeometry: "fix that object (objects[i], 0-based); an object may use only names defined above it; nothing was drawn",
   InvalidPlot: "fix the field the message names (expressions use mathjs syntax: x^2, sin(x), sqrt(x), e^x), then call again; nothing was drawn",
 });
@@ -679,6 +680,19 @@ async function drawChart(args) {
   return textResult(`${drawnLine("chart", json, { prefix, listIds: false })}\nsummary: ${built.summary.replace(/\n/g, " | ")}`);
 }
 
+// Watchman Whiteboard: structural formulas from SMILES (lib/board-chem.js on the board server), one under the other,
+// each with its name, formula and molar mass as its note unless a note is given. Ids PREFIX-mN.
+// @purity non-pure
+async function drawMolecule(args) {
+  const prefix = args.prefix || await freePrefix("k");
+  const molecules = args.molecules.map((m, index) => ({ id: `${prefix}-m${index + 1}`, ...m }));
+  const body = withSay({ molecules }, args);
+  if (args.at) body.at = args.at;
+  const { json } = await withPage(() => control("POST", "/v1/molecule", body, OPERATION_TIMEOUT_MS));
+  const details = (json.details || []).map((d) => `${safeWord(d.id)} ${d.name ? `${quoted(cut(d.name, 40))} ` : ""}${safeWord(d.formula)} ${d.molarMass} g/mol`);
+  return textResult(`${drawnLine("molecule", json, { prefix })}${details.length ? `\nmolecules: ${details.join("; ")}` : ""}`);
+}
+
 // Watchman Whiteboard: a geometric construction (lib/board-geometry.js) through the draw path, with its measures.
 // @purity non-pure
 async function drawGeometry(args) {
@@ -1071,6 +1085,37 @@ const TOOLS = [
       additionalProperties: false,
     },
     run: drawGeometry,
+  },
+  {
+    name: "draw_molecule",
+    description: `Draw structural formulas of molecules from SMILES (for example CCO for ethanol, c1ccccc1 for benzene, CC(=O)Oc1ccccc1C(=O)O for aspirin), one under the other, atoms other than carbon in their usual colors. Each gets a note at its right: your note, else its name (if given), formula and molar mass. A bad SMILES is refused with the parser's words and nothing is drawn. The reply gives each formula and molar mass. For a reaction equation use draw_math with \\ce{...}. Ids PREFIX-mN (prefix default kN); read_board shows each one's SMILES. ${SAY_RULE} ${FRESH_RULE}`,
+    inputSchema: {
+      type: "object",
+      required: ["molecules"],
+      properties: {
+        molecules: {
+          type: "array",
+          minItems: 1,
+          maxItems: 12,
+          items: {
+            type: "object",
+            required: ["smiles"],
+            properties: {
+              smiles: { type: "string", minLength: 1, maxLength: 500 },
+              name: { type: "string", minLength: 1, maxLength: 80 },
+              note: { type: "string", minLength: 1, maxLength: 300 },
+            },
+            additionalProperties: false,
+          },
+        },
+        prefix: { type: "string", pattern: "^[A-Za-z0-9_]{1,12}$" },
+        say: SAY_SCHEMA,
+        fresh: { type: "boolean" },
+        at: AT_SCHEMA,
+      },
+      additionalProperties: false,
+    },
+    run: drawMolecule,
   },
   {
     name: "edit_items",

@@ -22,6 +22,7 @@ const {
   checkDraw, checkMermaid, checkSay, checkEdit, checkDeleteBody, planDelete, changedList, boxOf, filterDrawResult, filterEditResult,
 } = require("./lib/board-ops");
 const { checkMathBody, renderSteps, renderTex } = require("./lib/board-math");
+const { checkMoleculeBody, renderMolecules } = require("./lib/board-chem");
 const { createOperationLog } = require("./lib/operation-log");
 const { createBoardHub } = require("./lib/board-hub");
 const { createBoardApi } = require("./lib/board-api");
@@ -256,10 +257,12 @@ async function main() {
     const withImages = job.kind === "mermaid" || job.kind === "math";
     const drawn = filterDrawResult(reply.elements, elements, job.boardTargets || [], withImages);
     const { targets } = drawn;
-    // Watchman Whiteboard: each math step carries the LaTeX the server checked, whatever the page sent.
-    const texOf = new Map((job.kind === "math" ? job.steps : []).map((step) => [step.id, step.tex]));
-    const added = drawn.added.map((element) => (texOf.has(element.id) && element.type === "image"
-      ? { ...element, customData: { ...element.customData, mathTex: texOf.get(element.id) } } : element));
+    // Watchman Whiteboard: each math step carries the LaTeX the server checked, and each molecule its SMILES, whatever
+    // the page sent.
+    const dataOf = new Map((job.kind === "math" ? job.steps : [])
+      .map((step) => [step.id, step.smiles !== undefined ? { smiles: step.smiles } : { mathTex: step.tex }]));
+    const added = drawn.added.map((element) => (dataOf.has(element.id) && element.type === "image"
+      ? { ...element, customData: { ...element.customData, ...dataOf.get(element.id) } } : element));
     const image = added.some((element) => element.type === "image");
     if (withImages) checkJobFiles(added, reply.files);
     const changed = applyOperationElements(job.opId, job.kind, [...added, ...targets], false);
@@ -273,6 +276,10 @@ async function main() {
     }
     if (job.kind === "math") ids = job.steps.map((step) => step.id);
     const result = { opId: changed.length > 0 ? job.opId : null, ids, count: added.length, ...box };
+    // Watchman Whiteboard: what the server worked out for each picture (a molecule's formula and molar mass).
+    if (job.kind === "math" && job.steps.some((step) => step.formula)) {
+      result.details = job.steps.map((step) => ({ id: step.id, name: step.name || null, formula: step.formula, molarMass: step.molarMass }));
+    }
     if (withImages) result.image = image;
     return { changed, result };
   }
@@ -319,6 +326,16 @@ async function main() {
   async function math(body) {
     const checked = checkMathBody(body, elements);
     const steps = await renderSteps(checked.steps);
+    const drawer = startNewDrawing(body, false);
+    return drawnBy(drawer, runOperation(withSay({ kind: "math", steps, at: checked.at }, body)));
+  }
+
+  // Watchman Whiteboard: structural formulas (draw_molecule). OpenChemLib reads each SMILES and draws it as an SVG
+  // before the Job (lib/board-chem.js); the page makes each a PNG image, as it does a math step.
+  // @purity non-pure
+  async function molecule(body) {
+    const checked = checkMoleculeBody(body, elements);
+    const steps = await renderMolecules(checked.molecules);
     const drawer = startNewDrawing(body, false);
     return drawnBy(drawer, runOperation(withSay({ kind: "math", steps, at: checked.at }, body)));
   }
@@ -610,6 +627,7 @@ async function main() {
       draw,
       mermaid,
       math,
+      molecule,
       edit,
       delete: deleteItems,
       undo,

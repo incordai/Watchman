@@ -81,7 +81,7 @@ export function bareImports(source) {
 
 /** The npm packages the math entries may import, each pinned in package.json devDependencies. */
 export const MATH_PACKAGES = Object.freeze([
-  "katex", "mathjax-full", "mathjs", "@cortex-js/compute-engine", "nerdamer", "algebrite", "pyodide",
+  "katex", "mathjax-full", "mathjs", "@cortex-js/compute-engine", "nerdamer", "algebrite", "openchemlib", "pyodide",
 ]);
 
 /** The Python packages staged with Pyodide (lib/math-libs.js PYTHON_PACKAGES loads the same). */

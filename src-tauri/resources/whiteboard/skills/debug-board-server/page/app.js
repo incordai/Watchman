@@ -1284,12 +1284,13 @@ async function drawMath(job) {
   const scene = new Map(api.getSceneElementsIncludingDeleted().map((element) => [element.id, element]));
   const files = [];
   const skeletons = [];
-  const texById = new Map();
+  // What each picture was drawn from: a step's LaTeX, or a molecule's SMILES (draw_molecule rides on this Job).
+  const dataById = new Map();
   let y = 0;
   for (const step of job.steps) {
     const picture = await mathPicture(step);
     files.push(picture.file);
-    texById.set(step.id, step.tex);
+    dataById.set(step.id, typeof step.smiles === "string" ? { smiles: step.smiles } : { mathTex: step.tex });
     skeletons.push({ type: "image", id: step.id, x: 0, y, width: picture.width, height: picture.height, fileId: picture.file.id });
     if (step.note) {
       const noteY = y + Math.max(0, (picture.height - MATH_NOTE_FONT_SIZE * 1.25) / 2);
@@ -1304,10 +1305,10 @@ async function drawMath(job) {
   const made = convertToExcalidrawElements(skeletons, { regenerateIds: false });
   const fresh = made.map((element) => {
     const placed = marked({ ...element, x: element.x + job.x, y: element.y + job.y, frameId: null });
-    const withTex = texById.has(element.id) && element.type === "image"
-      ? { ...placed, status: "saved", customData: { ...placed.customData, mathTex: texById.get(element.id) } }
+    const withData = dataById.has(element.id) && element.type === "image"
+      ? { ...placed, status: "saved", customData: { ...placed.customData, ...dataById.get(element.id) } }
       : placed;
-    return aboveTombstone(withTex, scene.get(element.id), undefined);
+    return aboveTombstone(withData, scene.get(element.id), undefined);
   });
   for (const file of files) knownFiles.add(file.id);
   api.addFiles(files);
