@@ -63,6 +63,28 @@ describe("owner console shapes", () => {
     expect(card).toMatchObject({ token: "t", severity: 3, pinRequired: true, proxyReviewed: true, round: 1 });
   });
 
+  // Fails if an engine question's picture lines stay in its words, or a colour name is not drawn.
+  it("reads a question option's picture from its description's lines", () => {
+    const card = parseCard({
+      token: "t",
+      questions: [
+        {
+          question: "Which look?",
+          options: [
+            { label: "Ocean", description: "Calm.\nswatches: #0b1020 #1d4ed8\ntag: Cool" },
+            { label: "Navy", description: "" },
+            { label: "Plain", description: "Just words." },
+          ],
+        },
+      ],
+    });
+    expect(card.questions[0]!.options).toEqual([
+      { label: "Ocean", description: "Calm.", tag: "Cool", swatches: ["#0b1020", "#1d4ed8"] },
+      { label: "Navy", description: "", swatches: ["#000080"] },
+      { label: "Plain", description: "Just words." },
+    ]);
+  });
+
   it("reads a finding with its rounds", () => {
     const [finding] = parseFindings({
       findings: [{

@@ -180,11 +180,25 @@ export const WORK_DONE_LINE =
 
 /**
  * Whether the turn just ended calls for `WORK_DONE_LINE`: it ran long enough to
- * be work, ended well, and doesn't leave the owner a question to answer. In chat
- * mode the side conversation goes on, and `AGENT_FINISHED_LINE` already told them.
+ * be work, ended well, and doesn't leave the owner a question to answer, in its
+ * words or as an open question or approval card (`waitsOnOwner`, from
+ * `session.ts` sessionNeedsInput). In chat mode the side conversation goes on,
+ * and `AGENT_FINISHED_LINE` already told them.
  */
-export function workDoneDue(input: { ok: boolean; turnMs: number; chat: boolean; reply: string }): boolean {
-  return input.ok && !input.chat && input.turnMs >= WORK_DONE_MIN_MS && !input.reply.trimEnd().endsWith("?");
+export function workDoneDue(input: {
+  ok: boolean;
+  turnMs: number;
+  chat: boolean;
+  reply: string;
+  waitsOnOwner: boolean;
+}): boolean {
+  return (
+    input.ok &&
+    !input.chat &&
+    !input.waitsOnOwner &&
+    input.turnMs >= WORK_DONE_MIN_MS &&
+    !input.reply.trimEnd().endsWith("?")
+  );
 }
 
 const workDoneListeners = new Set<() => void>();
@@ -202,16 +216,24 @@ export function subscribeWorkDone(listener: () => void) {
  * turn built and its provider didn't fail. A stopped turn never gets here
  * with a start time (`cancelTurnSpeech`). `turn` is the turn that ended: its
  * reply can take long enough to summarize that the next one has begun, and that
- * one's start is not this one's to use up.
+ * one's start is not this one's to use up. `waitsOnOwner`: the turn left a
+ * question or approval card open (`workDoneDue`).
  */
-export function sayWorkDone(sessionId: string, ok: boolean, reply: string, now = Date.now(), turn?: TurnClock) {
+export function sayWorkDone(
+  sessionId: string,
+  ok: boolean,
+  reply: string,
+  now = Date.now(),
+  turn?: TurnClock,
+  waitsOnOwner = false,
+) {
   const started = turnStarted.get(sessionId);
   if (turn && started !== turn) return;
   turnStarted.delete(sessionId);
   if (started === undefined || !isVoiceSession(sessionId)) return;
   if (!ok) announceWorkMoment("turn_failed");
   const turnMs = now - started.at;
-  if (!wakeCanBeHeard || !workDoneDue({ ok, turnMs, chat: chatMode, reply })) return;
+  if (!wakeCanBeHeard || !workDoneDue({ ok, turnMs, chat: chatMode, reply, waitsOnOwner })) return;
   announceWorkMoment(turnMs >= VERY_LONG_WORK_MS ? "very_long_work_done" : "long_work_done");
   announceWorkMoment("signing_off");
   const interrupts = speechInterrupts();

@@ -24,6 +24,9 @@ import {
 } from "../../features/workspace/model/tabKeys";
 import type { WorkspaceTab } from "../../features/workspace/model/layout";
 import { useMinimizeToBar } from "../../features/minibar/hooks/useMinimizeToBar";
+import type { Submit } from "../workspaceSubmit";
+import { replyToQuestion } from "../model/questionReply";
+import { closeMessageCard } from "../../integrations/harness/core/apply";
 import {
   cancelHarnessTurn,
   keepHarnessQuestionOpen,
@@ -64,6 +67,8 @@ export type TurnControlsInput = {
   setInspectedWorkerId: Dispatch<SetStateAction<string | null>>;
   focusOpenSession: SessionOpening["focusOpenSession"];
   onSelectHistorySession: SessionOpening["onSelectHistorySession"];
+  /** The owner's send (`useSessionLaunch.ts`): the answer to a card answered by message. */
+  onSubmit: Submit;
 };
 
 export function useTurnControls(input: TurnControlsInput) {
@@ -79,6 +84,7 @@ export function useTurnControls(input: TurnControlsInput) {
     setInspectedWorkerId,
     focusOpenSession,
     onSelectHistorySession,
+    onSubmit,
   } = input;
 
   const onStop = useCallback(
@@ -108,7 +114,8 @@ export function useTurnControls(input: TurnControlsInput) {
       setSessions((prev) =>
         prev.map((s) => {
           if (s.id !== sessionId) return s;
-          const stopped = stopStreaming(s);
+          // A card answered by message closes with the owner's Stop; nothing is sent.
+          const stopped = closeMessageCard(stopStreaming(s), "cancelled");
           // Stopped while the outgoing agent wrote its handoff: the next turn
           // reads whatever memory holds (`memoryHandoff.ts`).
           const completed = isPreparingHandoff(stopped)
@@ -211,10 +218,17 @@ export function useTurnControls(input: TurnControlsInput) {
     (sessionId: string, requestId: number, reply: UserQuestionReply) => {
       const session = sessionsRef.current.find((s) => s.id === sessionId);
       if (!session || session.worktreeRemoved) return;
-      // The owner chose the option.
-      respondHarnessQuestion(session.harness, sessionId, requestId, reply, "owner");
+      // A card whose turn has ended (Codex's async questions) is answered by the
+      // owner's next message, through the one send path; any other by the harness.
+      replyToQuestion(session, requestId, reply, {
+        setSessions,
+        send: (text) => onSubmit(sessionId, text, [], { origin: "owner" }),
+        // The owner chose the option.
+        respond: () =>
+          respondHarnessQuestion(session.harness, sessionId, requestId, reply, "owner"),
+      });
     },
-    [],
+    [onSubmit],
   );
 
   // Minimized, the window goes to the floating bar, keeps it told how the

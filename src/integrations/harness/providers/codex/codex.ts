@@ -6,7 +6,11 @@ import {
   parseCodexRateLimits,
 } from "../../../../features/providers/model/rateLimits";
 import type { RuntimeMode } from "../../../../features/sessions/model/session";
-import { questionPromptTitle, type UserQuestionReply } from "../../../../features/sessions/model/userQuestion";
+import {
+  questionPromptTitle,
+  type UserQuestion,
+  type UserQuestionReply,
+} from "../../../../features/sessions/model/userQuestion";
 import {
   killChild,
   resolveCodexBinary,
@@ -33,7 +37,11 @@ import {
 } from "./codexProtocol";
 import { JsonRpcClient, type JsonRpcId } from "../../core/jsonRpc";
 import { deleteGeneratedImages, saveGeneratedImage } from "../../../../platform/tauri/fs";
-import { codexQuestions, codexQuestionResponse } from "./codexQuestions";
+import {
+  codexAsyncQuestions,
+  codexQuestions,
+  codexQuestionResponse,
+} from "./codexQuestions";
 import { codexMcpConfirmation } from "./codexElicitation";
 import { backgroundCommandRows, noteCommandItem, type OpenCommands } from "./codexBackgroundJobs";
 import { snapshotRemainder } from "../../core/streamText";
@@ -99,6 +107,8 @@ type Live = {
   emittedAssistantByItem: Map<string, string>;
   emittedReasoningByItem: Map<string, string>;
   emittedGeneratedImages: Set<string>;
+  /** agentMessage items whose async questions already raised a card this turn. */
+  askedItems: Set<string>;
   turnGeneration: number;
   notificationQueue: Promise<void> | null;
   /** Child thread id -> the agent tool row that spawned it. */
@@ -643,6 +653,7 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
        emittedAssistantByItem: new Map(),
        emittedReasoningByItem: new Map(),
        emittedGeneratedImages: new Set(),
+       askedItems: new Set(),
        turnGeneration: 0,
        notificationQueue: null,
        subagentThreads: new Map(),
@@ -697,6 +708,7 @@ async function runTurn(live: Live, input: SendTurnInput): Promise<void> {
   live.emittedAssistantByItem.clear();
   live.emittedReasoningByItem.clear();
   live.emittedGeneratedImages.clear();
+  live.askedItems.clear();
   live.turnUsage.turn = {};
   live.turnGeneration += 1;
 
@@ -829,9 +841,17 @@ function handleNotification(
   const itemId = snapshot
     ? stringField(asRecord(rec?.item), "id")
     : stringField(rec, "itemId");
+  // Codex 0.167+ asks with request_user_input_async: the questions ride on the
+  // agentMessage item and the card stands for its text. Unusable ones stay text.
+  const asked =
+    method === "item/started" || method === "item/completed"
+      ? codexAsyncQuestions(rec?.item)
+      : null;
+  if (asked) raiseAsyncQuestion(live, stringField(asRecord(rec?.item), "id"), asked);
   let pending: Promise<void> | undefined;
   for (const event of mapped.events) {
     if (duplicate && duplicateAgentRow(event)) continue;
+    if (asked && event.type === "message.delta") continue;
     if (event.type === "image.generated") {
       if (live.emittedGeneratedImages.has(event.itemId)) continue;
       live.emittedGeneratedImages.add(event.itemId);
@@ -910,6 +930,29 @@ function handleNotification(
   };
   if (pending) return pending.then(afterImages);
   return afterImages();
+}
+
+/**
+ * One card per item (item/started and item/completed both carry the questions).
+ * The tool call has already returned to the model and the turn ends, so nothing
+ * waits here: the answer is the owner's next message (`answerByMessage`).
+ */
+function raiseAsyncQuestion(
+  live: Live,
+  itemId: string | undefined,
+  questions: UserQuestion[],
+): void {
+  const key = itemId ?? "";
+  if (live.askedItems.has(key)) return;
+  live.askedItems.add(key);
+  live.onEvent({
+    type: "question.asked",
+    requestId: live.nextApprovalUiId++,
+    title: questionPromptTitle(questions),
+    questions,
+    ...(itemId ? { callId: itemId } : {}),
+    answerAsMessage: true,
+  });
 }
 
 async function materializeGeneratedImage(

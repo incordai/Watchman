@@ -11,6 +11,7 @@ import {
   appendUser,
   applyHarnessEvent,
   appendSteerUser,
+  closeMessageCard,
   promoteLastAssistantToPlan,
   stopStreaming,
 } from "./apply";
@@ -1321,6 +1322,87 @@ describe("clarifying questions", () => {
     });
     session = stopStreaming(session);
     expect(session.pendingQuestion).toBeUndefined();
+  });
+
+  // Codex's async questions: the agent's turn ends right after it asks, and the
+  // owner's next message is the answer.
+  it("keeps a card answered by the next message past the turn's end, until a message is sent", () => {
+    let session = newSession("codex", "/repo");
+    session = applyHarnessEvent(session, {
+      type: "question.asked",
+      requestId: 4,
+      questions,
+      answerAsMessage: true,
+    });
+    expect(session.pendingQuestion).toEqual({
+      requestId: 4,
+      questions,
+      answerAsMessage: true,
+    });
+    session = stopStreaming(session);
+    expect(session.pendingQuestion?.requestId).toBe(4);
+    expect(appendUser(session, "Which file? a.ts").pendingQuestion).toBeUndefined();
+    expect(
+      appendSteerUser({ ...session, busy: true }, "a.ts").pendingQuestion,
+    ).toBeUndefined();
+  });
+
+  // Fails if the card is not kept with the transcript (a restart would lose it), or
+  // if the record does not say how the card was closed.
+  it("records a card answered by message in the transcript, and how it was closed", () => {
+    const session = applyHarnessEvent(newSession("codex", "/repo"), {
+      type: "question.asked",
+      requestId: 4,
+      questions,
+      answerAsMessage: true,
+    });
+    const card = session.blocks.at(-1)!;
+    expect(card).toMatchObject({
+      role: "system",
+      text: "Which file? (a.ts / b.ts)",
+      askedQuestion: { prompt: { requestId: 4, questions, answerAsMessage: true } },
+    });
+    expect(card.askedQuestion?.closed).toBeUndefined();
+    const closedAs = (next: typeof session) =>
+      next.blocks.find((block) => block.id === card.id)?.askedQuestion?.closed;
+
+    expect(closedAs(appendUser(session, "Which file? a.ts"))).toBe("answered");
+    expect(closedAs(appendSteerUser({ ...session, busy: true }, "a.ts"))).toBe("answered");
+    const skipped = applyHarnessEvent(session, {
+      type: "question.resolved",
+      requestId: 4,
+      decision: "skipped",
+    });
+    expect(skipped.pendingQuestion).toBeUndefined();
+    expect(closedAs(skipped)).toBe("skipped");
+    // The owner pressed Stop: the card closes and nothing is sent.
+    const stopped = closeMessageCard(stopStreaming({ ...session, busy: true }), "cancelled");
+    expect(stopped.pendingQuestion).toBeUndefined();
+    expect(closedAs(stopped)).toBe("cancelled");
+    // A closed card stays closed.
+    expect(closedAs(appendUser(skipped, "later"))).toBe("skipped");
+  });
+
+  it("does not touch a card the agent waits on when closing a card answered by message", () => {
+    const session = applyHarnessEvent(newSession("claude", "/repo"), {
+      type: "question.asked",
+      requestId: 3,
+      questions,
+    });
+    expect(closeMessageCard(session, "cancelled")).toBe(session);
+  });
+
+  it("leaves a card the agent waits on in place when a steer arrives", () => {
+    let session = newSession("claude", "/repo");
+    session = applyHarnessEvent(session, {
+      type: "question.asked",
+      requestId: 3,
+      questions,
+    });
+    expect(
+      appendSteerUser({ ...session, busy: true }, "more").pendingQuestion
+        ?.requestId,
+    ).toBe(3);
   });
 });
 

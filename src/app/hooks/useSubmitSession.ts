@@ -28,6 +28,7 @@ import {
   HARNESS_TITLE,
   canReplaceSessionTitle,
   formatSessionTitle,
+  sessionNeedsInput,
   sessionWorkCwd,
   titleFromPrompt,
   type Attachment,
@@ -155,6 +156,7 @@ import {
   roadmapOwnerMessage,
 } from "../../features/projects/model/roadmapFlow";
 import { noteOwnerSpoke, noteOwnerStop } from "../../features/sessions/model/heartbeat";
+import { questionCardText } from "../../features/sessions/model/userQuestion";
 import { readReplyAloud, speaksSessionReply } from "../../features/voice/model/readAloud";
 import { beginTurnSpeech, finishTurnSpeech, sayWorkDone } from "../../features/voice/model/turnSpeech";
 import { nudgeWatchedFiles } from "../../features/files/model/fileWatch";
@@ -1134,6 +1136,10 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
             controlText = (controlText + event.text).slice(-20_000);
           if (options?.onSettled && event.type === "message.completed")
             controlText += "\n";
+          // A card answered by message stands for the agent's text: the caller (an
+          // orchestration lead) reads the question in the result, to answer it.
+          if (options?.onSettled && event.type === "question.asked" && event.answerAsMessage)
+            controlText = `${controlText}${questionCardText(event.questions)}\n`.slice(-20_000);
           if (event.type === "session.error")
             controlOutcome.error = event.message;
           if (
@@ -1709,11 +1715,15 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
             );
             const visible = sessionId === activeSessionIdRef.current;
             if (finished) void announceSessionFinished(finished, visible);
+            // A question or approval card left open (Codex's async questions outlive the turn) waits on the
+            // owner: the turn is neither done nor sent on.
+            const waitsOnOwner = !!finished && sessionNeedsInput(finished);
             // The roadmap goes on (`roadmapFlow.ts`): an agent the engine's Stop hook does not continue is
             // asked about at every turn end of a project, and sent on when the engine says so. Not a plan,
-            // a native command, an Inbox question or an orchestration's turn.
+            // a native command, an Inbox question, an orchestration's turn or a turn waiting on the owner.
             if (
               finished &&
+              !waitsOnOwner &&
               buildSucceeded &&
               !providerFailureSeen &&
               !rawCommand &&
@@ -1745,7 +1755,8 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
               // Voice mode's own session has said its sentences as they were
               // written: only what is left goes now (turnSpeech.ts). The closing
               // line after real work follows the reply, however it was said.
-              if (finishTurnSpeech(sessionId, reply)) sayWorkDone(sessionId, workOk, reply, Date.now(), turnClock);
+              if (finishTurnSpeech(sessionId, reply))
+                sayWorkDone(sessionId, workOk, reply, Date.now(), turnClock, waitsOnOwner);
               else {
                 void readReplyAloud({
                   from: visible ? "session-on-screen" : "voice-mode-session",
@@ -1758,7 +1769,7 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
                   cwd: sessionWorkCwd(finished),
                 })
                   .catch(() => undefined)
-                  .then(() => sayWorkDone(sessionId, workOk, reply, Date.now(), turnClock));
+                  .then(() => sayWorkDone(sessionId, workOk, reply, Date.now(), turnClock, waitsOnOwner));
               }
             }
           }, 0);

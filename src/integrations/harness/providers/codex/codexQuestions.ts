@@ -52,6 +52,36 @@ export function codexQuestions(params: unknown): UserQuestion[] {
   return questions;
 }
 
+/**
+ * The questions on an agentMessage item from `request_user_input_async` (Codex
+ * 0.167+): `{title, options: string[] | null}`, no ids, so they are numbered q1,
+ * q2. Null when the item asks nothing or the shape is not one the card can draw;
+ * the message then shows as text. Raised by `codex.ts` handleNotification.
+ */
+export function codexAsyncQuestions(item: unknown): UserQuestion[] | null {
+  const rec = asRecord(item);
+  if (rec?.type !== "agentMessage") return null;
+  const raw = rec.questions;
+  if (!Array.isArray(raw) || raw.length === 0) return null;
+  const parsed = raw.map((question, index) => {
+    const entry = asRecord(question);
+    const title = entry?.title;
+    const options = entry?.options ?? [];
+    if (
+      typeof title !== "string" ||
+      !title.trim() ||
+      !Array.isArray(options) ||
+      options.some((option) => typeof option !== "string" || !option.trim())
+    ) {
+      return null;
+    }
+    return { id: `q${index + 1}`, question: title, options, allowCustom: true };
+  });
+  if (parsed.some((question) => question === null)) return null;
+  const questions = questionsFromUnknown({ questions: parsed });
+  return questions.length === raw.length ? questions : null;
+}
+
 export function codexQuestionResponse(
   questions: UserQuestion[],
   reply: UserQuestionReply,

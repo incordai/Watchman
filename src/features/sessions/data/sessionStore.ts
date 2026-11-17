@@ -6,6 +6,7 @@ import {
 import { codexCommandPresentation } from "../../../integrations/harness/providers/codex/codexProtocol";
 import { recoverCursorSubagents } from "../../../integrations/harness/providers/cursor/cursorSubagents";
 import { persistableAttachment } from "../model/attachments";
+import { questionsFromUnknown, type UserQuestionPrompt } from "../model/userQuestion";
 import type { ContextUsage } from "../model/contextUsage";
 import { normalizeProjectPath } from "../../projects/model/recents";
 import {
@@ -878,8 +879,50 @@ function sanitizeBlock(
     if (block.notice === "error" || block.notice === "interrupt") {
       next.notice = block.notice;
     }
+    const askedQuestion = sanitizeAskedQuestion(block.askedQuestion);
+    if (askedQuestion) next.askedQuestion = askedQuestion;
   }
   return next;
+}
+
+const CARD_CLOSED = new Set(["answered", "skipped", "cancelled"]);
+
+/** A card answered by message as stored (`apply.ts` question.asked); anything malformed is dropped. */
+function sanitizeAskedQuestion(value: unknown): Block["askedQuestion"] | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  const prompt = record.prompt;
+  if (!prompt || typeof prompt !== "object" || Array.isArray(prompt)) return undefined;
+  const { requestId, questions: raw, title } = prompt as Record<string, unknown>;
+  if (typeof requestId !== "number" || !Number.isFinite(requestId)) return undefined;
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const questions = questionsFromUnknown({ questions: raw });
+  if (questions.length !== raw.length) return undefined;
+  const closed =
+    typeof record.closed === "string" && CARD_CLOSED.has(record.closed)
+      ? (record.closed as NonNullable<NonNullable<Block["askedQuestion"]>["closed"]>)
+      : undefined;
+  return {
+    prompt: {
+      requestId,
+      ...(typeof title === "string" && title.trim() ? { title } : {}),
+      questions,
+      answerAsMessage: true,
+    },
+    ...(closed ? { closed } : {}),
+  };
+}
+
+/** The card answered by message still open at the end of a stored transcript, if any. */
+function openMessageCard(blocks: Block[]): UserQuestionPrompt | undefined {
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    const block = blocks[i]!;
+    if (block.role === "user") return undefined;
+    if (block.askedQuestion) {
+      return block.askedQuestion.closed ? undefined : block.askedQuestion.prompt;
+    }
+  }
+  return undefined;
 }
 
 function sanitizeNestedId(value: unknown): string | undefined {
@@ -1274,6 +1317,8 @@ function recordToSession(record: SessionRecord): Session {
     : [];
   const linkedWorkItem = sanitizeLinkedWorkItem(record.linkedWorkItem);
   const memoryLink = sanitizeMemoryLink(record.memoryLink);
+  // A card answered by message waits on the owner across a restart.
+  const pendingQuestion = openMessageCard(blocks);
   return {
     id: record.id,
     cwd: record.cwd,
@@ -1287,6 +1332,7 @@ function recordToSession(record: SessionRecord): Session {
     title: record.title,
     blocks,
     busy: false,
+    ...(pendingQuestion ? { pendingQuestion } : {}),
     orchestrationLeadId:
       record.orchestrationLeadId ??
       blocks.find(

@@ -22,6 +22,8 @@ import {
 } from "../../memory/model/decisionCards";
 import { clearError, reasonText, reportError } from "../model/errorNotices";
 import { Minus } from "../../../shared/ui/icons";
+import { hasVisual } from "../../sessions/model/questionVisuals";
+import { OptionTile } from "../../sessions/ui/OptionTile";
 
 /*
  * One decision waiting on the owner, answered in place, as the Incord desktop's
@@ -269,8 +271,32 @@ export function DecisionCard({
               {q.question}
               <span className="font-normal text-content/45"> · {q.multiSelect ? "pick any" : "pick one"}</span>
             </span>
+            {/* Look choices are shown, never words (the owner, 2026-11-17): the same tiles as a
+                session's own question form, from the option's picture (`ownerConsole.ts`). */}
+            {q.options.some(hasVisual) ? (
+              <div data-option-grid className="grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-2">
+                {q.options.filter(hasVisual).map((option) => {
+                  const chosen = (picks[index] ?? []).includes(option.label);
+                  return (
+                    <OptionTile
+                      key={option.label}
+                      option={option}
+                      active={chosen}
+                      multiSelect={q.multiSelect}
+                      buttonProps={{
+                        type: "button",
+                        disabled: busy || pinMissing,
+                        "aria-pressed": chosen,
+                        onClick: () => pick(index, option.label, q.multiSelect),
+                      }}
+                    />
+                  );
+                })}
+              </div>
+            ) : null}
             <div className="flex flex-col gap-1">
               {q.options.map((option) => {
+                if (hasVisual(option)) return null;
                 const chosen = (picks[index] ?? []).includes(option.label);
                 return (
                   <button

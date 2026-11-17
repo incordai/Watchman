@@ -1,4 +1,4 @@
-import { splitVisualLines, visualFromFields, type OptionVisual } from "./questionVisuals";
+import { optionLook, splitOptionText, type OptionVisual } from "./questionVisuals";
 
 /** Shared clarifying-question model for every harness that can ask the user. */
 
@@ -26,6 +26,13 @@ export type UserQuestionPrompt = {
   questions: UserQuestion[];
   /** Deadline owned by the harness; interaction can disable automatic skipping. */
   autoResolveAt?: number;
+  /**
+   * The agent's turn ends after asking (Codex's `request_user_input_async`), so the
+   * card outlives the turn (`apply.ts` stopStreaming), is kept in the transcript
+   * (`Block.askedQuestion`, so it survives a restart) and the answer is the owner's
+   * next message (`answerByMessage`), not a reply to the harness.
+   */
+  answerAsMessage?: boolean;
 };
 
 export type UserQuestionReply =
@@ -124,6 +131,55 @@ export function selectedAnswerLabels(
   });
 }
 
+/** The card as text, one question per line with its options: "Which file? (a.ts / b.ts)". */
+export function questionCardText(questions: UserQuestion[]): string {
+  return questions
+    .map((question) => {
+      const labels = question.options.map((option) => option.label);
+      return labels.length > 0
+        ? `${question.prompt} (${labels.join(" / ")})`
+        : question.prompt;
+    })
+    .join("\n");
+}
+
+/** Each answered question and its answer, one per line: "Which file? a.ts". Empty when nothing was answered. */
+export function questionReplyText(
+  questions: UserQuestion[],
+  reply: UserQuestionReply,
+): string {
+  if (reply.kind === "skipped") return "";
+  return questions
+    .flatMap((question) => {
+      const labels = selectedAnswerLabels(question, reply);
+      if (labels.length === 0) return [];
+      const prompt = question.prompt.trim();
+      const separator = /[?:.!]$/.test(prompt) ? " " : ": ";
+      return [`${prompt}${separator}${labels.join(", ")}`];
+    })
+    .join("\n");
+}
+
+/**
+ * The reply to a card that is answered by message (`answerAsMessage`): the card
+ * closes, and an answer goes as the owner's next message; a skip sends nothing.
+ * False for any other card, which the harness answers (`respondHarnessQuestion`).
+ * Called by `useTurnControls.ts` onQuestionReply.
+ */
+export function answerByMessage(
+  prompt: UserQuestionPrompt | undefined,
+  requestId: number,
+  reply: UserQuestionReply,
+  close: () => void,
+  send: (text: string) => void,
+): boolean {
+  if (!prompt?.answerAsMessage || prompt.requestId !== requestId) return false;
+  close();
+  const text = questionReplyText(prompt.questions, reply);
+  if (text) send(text);
+  return true;
+}
+
 export function isCustomSelection(
   question: UserQuestion,
   optionId: string,
@@ -174,8 +230,18 @@ function optionsFromUnknown(value: unknown): UserQuestionOption[] {
   const usedIds = new Set<string>();
   return value.flatMap((item) => {
     if (typeof item === "string" && item.trim()) {
-      const label = item.trim();
-      return [{ id: uniqueId(label, usedIds), label }];
+      // A plain string (Codex's async questions): its name, then its visual lines and words.
+      const { label, rest } = splitOptionText(item);
+      if (!label) return [];
+      const look = optionLook(label, rest);
+      return [
+        {
+          id: uniqueId(label, usedIds),
+          label,
+          ...(look.description ? { description: look.description } : {}),
+          ...look.visual,
+        },
+      ];
     }
     const rec = asRecord(item);
     if (!rec) return [];
@@ -185,9 +251,14 @@ function optionsFromUnknown(value: unknown): UserQuestionOption[] {
       stringField(rec, "text") ??
       stringField(rec, "id");
     if (!label) return [];
-    // The visual comes as the option's own fields or as lines at the end of its description.
-    const said = splitVisualLines(stringField(rec, "description") ?? stringField(rec, "detail") ?? "");
-    const description = said.description;
+    // The visual comes as the option's own fields or as lines at the end of its description,
+    // else from a label that names a colour.
+    const look = optionLook(
+      label,
+      stringField(rec, "description") ?? stringField(rec, "detail") ?? "",
+      rec,
+    );
+    const description = look.description;
     return [
       {
         id: uniqueId(
@@ -199,8 +270,7 @@ function optionsFromUnknown(value: unknown): UserQuestionOption[] {
         ),
         label,
         ...(description ? { description } : {}),
-        ...said.visual,
-        ...visualFromFields(rec),
+        ...look.visual,
       },
     ];
   });

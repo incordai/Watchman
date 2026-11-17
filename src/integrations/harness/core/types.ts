@@ -114,6 +114,8 @@ export type HarnessEvent =
       questions: UserQuestion[];
       callId?: string;
       autoResolveAt?: number;
+      /** Answered by the owner's next message (`UserQuestionPrompt.answerAsMessage`). */
+      answerAsMessage?: boolean;
     }
   | {
       type: "question.updated";

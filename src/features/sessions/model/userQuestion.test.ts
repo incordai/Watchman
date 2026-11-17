@@ -1,13 +1,98 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   CUSTOM_OPTION_ID,
+  answerByMessage,
   buildQuestionReply,
   questionAnswersComplete,
   questionIsComplete,
+  questionCardText,
   questionPromptTitle,
+  questionReplyText,
   questionsFromUnknown,
   selectedAnswerLabels,
 } from "./userQuestion";
+
+describe("questionReplyText", () => {
+  const questions = questionsFromUnknown({
+    questions: [
+      {
+        id: "q1",
+        question: "What kind of pool game would you like?",
+        options: ["Solo practice", "Local two-player 8-ball"],
+      },
+      {
+        id: "q2",
+        question: "How should it look and feel?",
+        options: ["Classic green felt", "Modern dark lounge"],
+      },
+      { id: "q3", question: "Pick colours", multiSelect: true, options: ["Red", "Blue"] },
+    ],
+  });
+
+  it("writes each answered question and its answer on a line of its own", () => {
+    expect(
+      questionReplyText(questions, {
+        kind: "answered",
+        answers: { q1: ["Local two-player 8-ball"], q2: [CUSTOM_OPTION_ID], q3: ["Red", "Blue"] },
+        custom: { q2: "Neon arcade" },
+      }),
+    ).toBe(
+      "What kind of pool game would you like? Local two-player 8-ball\n" +
+        "How should it look and feel? Neon arcade\n" +
+        "Pick colours: Red, Blue",
+    );
+  });
+
+  // Fails if an async card's answer is not sent as one message, if a skip sends
+  // anything, or if a card the agent waits on is taken off its own reply path.
+  it("answers a card whose turn has ended as one message, and a skip as none", () => {
+    const prompt = { requestId: 7, questions, answerAsMessage: true };
+    const close = vi.fn();
+    const send = vi.fn();
+    const answered = {
+      kind: "answered" as const,
+      answers: { q1: ["Local two-player 8-ball"], q2: ["Classic green felt"] },
+    };
+    expect(answerByMessage(prompt, 7, answered, close, send)).toBe(true);
+    expect(close).toHaveBeenCalledOnce();
+    expect(send.mock.calls).toEqual([
+      [
+        "What kind of pool game would you like? Local two-player 8-ball\nHow should it look and feel? Classic green felt",
+      ],
+    ]);
+
+    close.mockClear();
+    send.mockClear();
+    expect(answerByMessage(prompt, 7, { kind: "skipped" }, close, send)).toBe(true);
+    expect(close).toHaveBeenCalledOnce();
+    expect(send).not.toHaveBeenCalled();
+
+    close.mockClear();
+    expect(answerByMessage({ ...prompt, answerAsMessage: undefined }, 7, answered, close, send)).toBe(false);
+    expect(answerByMessage(prompt, 8, answered, close, send)).toBe(false);
+    expect(answerByMessage(undefined, 7, answered, close, send)).toBe(false);
+    expect(close).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("writes the card itself as text for the transcript", () => {
+    expect(questionCardText(questions)).toBe(
+      "What kind of pool game would you like? (Solo practice / Local two-player 8-ball)\n" +
+        "How should it look and feel? (Classic green felt / Modern dark lounge)\n" +
+        "Pick colours (Red / Blue)",
+    );
+    expect(questionCardText([{ ...questions[0]!, options: [] }])).toBe(
+      "What kind of pool game would you like?",
+    );
+  });
+
+  it("leaves out an unanswered question, and is empty when skipped", () => {
+    expect(
+      questionReplyText(questions, { kind: "answered", answers: { q2: ["Classic green felt"] } }),
+    ).toBe("How should it look and feel? Classic green felt");
+    expect(questionReplyText(questions, { kind: "skipped" })).toBe("");
+  });
+});
 
 describe("questionsFromUnknown", () => {
   it("parses Claude-style AskUserQuestion input", () => {
