@@ -1,0 +1,104 @@
+// Stage Insi (github.com/incordai/Insi) where Tauri bundles it beside Watchman and the engine.
+//
+// Every value comes from src-tauri/memory-engine.json `tools.insi`. Tauri resolves `externalBin:
+// ["binaries/insi"]` to `binaries/insi-<target triple><exe>`, so the triple is read from rustc. Insi comes from,
+// in order:
+//   - the file named by `prebuilt_env` (a release pipeline's own build);
+//   - a cargo build of the package in `source` (or `source_env`), skipped when a stamp says the staged copy was
+//     built from the current sources.
+// Either way the file must be Insi (its marker string), checked before it is staged.
+//
+// Insi publishes no release yet, so this builds from source like scripts/stage-engine.mjs. Run by
+// `npm run stage:insi`, which the bundle builds run first. Decisions live in stage-insi-lib.mjs (tested).
+
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { insiSource, isCurrent, missingFromBundle, requireInsi, stagedPath } from './stage-insi-lib.mjs'
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const settings = JSON.parse(readFileSync(join(root, 'src-tauri', 'memory-engine.json'), 'utf8')).tools.insi
+
+// Every bundle config must ship Insi, or the installed app looks for a file it never got.
+const confs = Object.fromEntries(
+  ['tauri.engine.conf.json', 'tauri.engine.macos.conf.json', 'tauri.engine.windows.conf.json'].map((name) => [
+    name,
+    JSON.parse(readFileSync(join(root, 'src-tauri', name), 'utf8')).bundle.externalBin,
+  ]),
+)
+const missing = missingFromBundle(confs, settings)
+if (missing.length) throw new Error(`these bundle configs do not ship ${settings.binary}: ${missing.join(', ')}`)
+
+const line = execFileSync('rustc', ['-vV'], { encoding: 'utf8' })
+  .split('\n')
+  .find((l) => l.startsWith('host:'))
+if (!line) throw new Error('could not read the host triple from `rustc -vV`')
+const staged = stagedPath(root, settings, line.slice('host:'.length).trim(), process.platform)
+const stampPath = `${staged}.stamp`
+const sha256File = (p) => createHash('sha256').update(readFileSync(p)).digest('hex')
+mkdirSync(dirname(staged), { recursive: true })
+
+/// A hash of every source file's path, size and mtime under the settings' folders and files.
+function sourceFingerprint(source) {
+  const SEP = String.fromCharCode(31)
+  const skip = new Set(['target', 'node_modules', '.git', '.insi-work'])
+  const parts = []
+  const walk = (d) => {
+    for (const e of readdirSync(d, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+      const p = join(d, e.name)
+      if (e.isDirectory()) {
+        if (!skip.has(e.name)) walk(p)
+      } else {
+        const st = statSync(p)
+        parts.push(`${p}${SEP}${st.size}${SEP}${st.mtimeMs}`)
+      }
+    }
+  }
+  for (const dir of settings.fingerprint_dirs) if (existsSync(join(source, dir))) walk(join(source, dir))
+  for (const file of settings.fingerprint_files) {
+    const p = join(source, file)
+    if (existsSync(p)) parts.push(`${p}${SEP}${statSync(p).size}${SEP}${statSync(p).mtimeMs}`)
+  }
+  return createHash('sha256').update(parts.join(SEP)).digest('hex')
+}
+
+const prebuilt = process.env[settings.prebuilt_env]
+if (prebuilt) {
+  if (!existsSync(prebuilt)) throw new Error(`${settings.prebuilt_env} names no file: ${prebuilt}`)
+  requireInsi(prebuilt, settings)
+  copyFileSync(prebuilt, staged)
+  writeFileSync(stampPath, JSON.stringify({ prebuilt, binary: sha256File(staged) }))
+  console.log(`[insi] staged the prebuilt Insi ${prebuilt}`)
+} else {
+  const source = insiSource(root, settings, process.env)
+  if (!existsSync(join(source, 'Cargo.toml'))) {
+    throw new Error(`no Insi source at ${source}. Set ${settings.source_env} to the Insi repository, or ${settings.prebuilt_env} to a built insi.`)
+  }
+  const fingerprint = sourceFingerprint(source)
+  let stamp = null
+  try {
+    stamp = JSON.parse(readFileSync(stampPath, 'utf8'))
+  } catch {
+    stamp = null
+  }
+  const exists = existsSync(staged)
+  if (isCurrent({ exists, stamp, fingerprint, binaryHash: exists ? sha256File(staged) : '' }) && !process.env[settings.force_env]) {
+    console.log(`[insi] the staged Insi matches the sources (set ${settings.force_env}=1 to rebuild)`)
+  } else {
+    console.log(`[insi] building ${source}`)
+    execFileSync('cargo', ['build', '--release', '-p', settings.package, '--manifest-path', join(source, 'Cargo.toml')], {
+      stdio: 'inherit',
+    })
+    const targetDir = process.env.CARGO_TARGET_DIR ? resolve(process.env.CARGO_TARGET_DIR) : join(source, 'target')
+    const built = join(targetDir, 'release', `${settings.binary}${process.platform === 'win32' ? '.exe' : ''}`)
+    requireInsi(built, settings)
+    copyFileSync(built, staged)
+    writeFileSync(stampPath, JSON.stringify({ sources: fingerprint, binary: sha256File(staged) }))
+  }
+}
+
+// The copy reused from an earlier run is checked too.
+requireInsi(staged, settings)
+console.log(`[insi] staged ${staged} (${(statSync(staged).size / (1024 * 1024)).toFixed(1)} MB)`)

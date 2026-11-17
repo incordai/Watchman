@@ -51,8 +51,12 @@ test('the engine is inmem and the installer also handles the engine and task it 
   const stage = read('scripts', 'stage-engine.mjs')
   assert.ok(stage.includes('!define WATCHMAN_OLD_ENGINE_FILE "${nsis(settings.old_names.binary)}.exe"'), 'engine.nsh names the old file')
   assert.ok(stage.includes('!define WATCHMAN_OLD_ENGINE_TASK "${nsis(settings.old_names.windows_task)}"'), 'engine.nsh names the old task')
+  // SPEC CHANGED (2026-11-17): Insi ships beside the engine too (the owner: "it installs with Inmem like
+  // Inbrowse"), so the list holds more than the engine; the engine itself is still bundled under its new name only.
   const bundled = JSON.parse(read('src-tauri', 'tauri.engine.conf.json')).bundle.externalBin
-  assert.deepEqual(bundled, ['binaries/inmem'], 'the app bundles the engine under its name only')
+  assert.ok(bundled.includes('binaries/inmem'), 'the app bundles the engine as inmem')
+  assert.ok(!bundled.includes(`binaries/${settings.old_names.binary}`), 'never under its old name')
+  assert.deepEqual(bundled, ['binaries/inmem', 'binaries/insi'], 'the engine and Insi, nothing else')
 })
 
 test('the installer stops, keeps and removes the old engine name as well as the new one', () => {
