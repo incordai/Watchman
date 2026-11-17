@@ -46,6 +46,22 @@ test("draw_plot and draw_chart draw the board's own elements, with ids an agent 
 
     // read_board finds the parts by id, so one can be changed.
     assert.match(textOf(await mcp.tool("read_board", { limit: 200 })), /\nc1-explain\ttext\tTuesday was the busiest\.(\n|$)/);
+
+    // draw_geometry: the construction's elements by name, and its measures in the reply.
+    const geometry = tools.find((t) => t.name === "draw_geometry");
+    assert.ok(geometry, "draw_geometry is listed");
+    assert.doesNotMatch(geometry.description, /Claude|Codex|Gemini/);
+    const constructing = mcp.tool("draw_geometry", {
+      objects: [
+        { type: "point", name: "A", x: 0, y: 0 }, { type: "point", name: "B", x: 4, y: 0 }, { type: "point", name: "C", x: 0, y: 3 },
+        { type: "polygon", name: "T", points: ["A", "B", "C"] }, { type: "angle", name: "atA", points: ["B", "A", "C"], label: "degrees" },
+      ],
+    });
+    const geometryJob = await page.answer("draw", drawn);
+    for (const id of ["g1-A", "g1-A-label", "g1-T", "g1-atA-mark", "g1-atA-label"]) assert.ok(geometryJob.elements.some((s) => s.id === id), id);
+    assert.match(textOf(await constructing), /^ok op=\d+ kind=geometry n=\d+ box=[-\d,]+ prefix=g1\nmeasures: A = \(0, 0\); B = \(4, 0\); C = \(0, 3\); T: area 6, perimeter 12; angle BAC = 90°$/);
+    const badGeometry = await mcp.tool("draw_geometry", { objects: [{ type: "segment", from: "P", to: "Q" }] });
+    assert.match(textOf(badGeometry), /^InvalidGeometry message="objects\[0\]: P is not defined above"\nnext: fix that object/);
   } finally {
     assert.equal(await close(), 0);
   }

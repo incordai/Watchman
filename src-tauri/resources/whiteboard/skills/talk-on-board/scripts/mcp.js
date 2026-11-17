@@ -30,6 +30,7 @@ const { trustCommand } = require("../../debug-board-server/scripts/lib/cert");
 const { checkMath, TASKS: CHECK_TASKS, ENGINES: CHECK_ENGINES } = require("../../debug-board-server/scripts/lib/math-check");
 const { loadMathLib } = require("../../debug-board-server/scripts/lib/math-libs");
 const { buildFunctionPlot, buildChart, NAMED: PLOT_COLORS } = require("../../debug-board-server/scripts/lib/board-plot");
+const { buildGeometry, TYPES: GEOMETRY_TYPES } = require("../../debug-board-server/scripts/lib/board-geometry");
 
 const SERVER_DIR = path.join(__dirname, "..", "..", "debug-board-server");
 const BOARD_JS = path.join(SERVER_DIR, "scripts", "board.js");
@@ -95,6 +96,7 @@ const NEXT = Object.freeze({
   InvalidMath: "fix the LaTeX of that step where the message points (index is 0-based, position counts characters), then call again; nothing was drawn",
   MathUnavailable: "the board's math libraries are missing from this Watchman; tell the user (a build stages them with npm run stage:whiteboard)",
   MathTimeout: "the computation took too long and was stopped; try a simpler form, another engine, or split it into steps",
+  InvalidGeometry: "fix that object (objects[i], 0-based); an object may use only names defined above it; nothing was drawn",
   InvalidPlot: "fix the field the message names (expressions use mathjs syntax: x^2, sin(x), sqrt(x), e^x), then call again; nothing was drawn",
 });
 
@@ -677,6 +679,22 @@ async function drawChart(args) {
   return textResult(`${drawnLine("chart", json, { prefix, listIds: false })}\nsummary: ${built.summary.replace(/\n/g, " | ")}`);
 }
 
+// Watchman Whiteboard: a geometric construction (lib/board-geometry.js) through the draw path, with its measures.
+// @purity non-pure
+async function drawGeometry(args) {
+  const prefix = args.prefix || await freePrefix("g");
+  let built;
+  try {
+    built = buildGeometry(args, prefix);
+  } catch (error) {
+    throw asToolError(error);
+  }
+  const body = withSay({ elements: built.skeletons }, args);
+  if (args.at) body.at = args.at;
+  const { json } = await withPage(() => control("POST", "/v1/draw", body, OPERATION_TIMEOUT_MS));
+  return textResult(`${drawnLine("geometry", json, { prefix, listIds: false })}\nmeasures: ${built.measures}`);
+}
+
 // The short form of edit_items: one change for many Items (spec 4.12.5).
 // @purity pure
 function shortChanges(args) {
@@ -1003,6 +1021,56 @@ const TOOLS = [
       additionalProperties: false,
     },
     run: drawChart,
+  },
+  {
+    name: "draw_geometry",
+    description: `Draw a geometric construction true to scale (one scale for both axes, y up), built in order, each object from names defined above it: point {name, x, y}; midpoint {of: [A, B]}; intersection {of: [two lines or circles], which: 1 or 2}; foot {from: P, to: line}; segment {from, to, label: "length" or a text, dashed}; line {through: [A, B]}; ray {from, through}; vector {from, to}; polygon {points: [A, B, C, ...], fill}; circle {center, radius or through}; circumcircle and incircle {of: [A, B, C], center: name for the center point}; perpendicular and parallel {to: line, through: P}; bisector {angle: [B, A, C]}; perpBisector {of: [A, B]}; angle {points: [B, A, C], label: "degrees" or a text} (a right angle gets a square mark); text {at: P or [x, y], text}. Every object takes name, color and label. axes=true draws coordinate axes. The reply gives the measures (coordinates, lengths, angles, circles, areas). Ids: PREFIX-NAME and PREFIX-NAME-label (prefix default gN). ${SAY_RULE} ${FRESH_RULE}`,
+    inputSchema: {
+      type: "object",
+      required: ["objects"],
+      properties: {
+        objects: {
+          type: "array",
+          minItems: 1,
+          maxItems: 200,
+          items: {
+            type: "object",
+            required: ["type"],
+            properties: {
+              type: { enum: GEOMETRY_TYPES },
+              name: { type: "string", pattern: "^[A-Za-z][A-Za-z0-9_]{0,15}$" },
+              x: { type: "number" },
+              y: { type: "number" },
+              of: { type: "array", minItems: 2, maxItems: 3, items: { type: "string" } },
+              from: { type: "string" },
+              to: { type: "string" },
+              through: {},
+              center: { type: "string" },
+              radius: { type: "number" },
+              which: { enum: [1, 2] },
+              points: { type: "array", minItems: 3, maxItems: 50, items: { type: "string" } },
+              angle: { type: "array", minItems: 3, maxItems: 3, items: { type: "string" } },
+              at: {},
+              text: { type: "string", minLength: 1, maxLength: 300 },
+              label: { type: "string", minLength: 1, maxLength: 60 },
+              color: { type: "string", maxLength: 20 },
+              fill: { type: "string", maxLength: 20 },
+              dashed: { type: "boolean" },
+              hideLabel: { type: "boolean" },
+            },
+            additionalProperties: false,
+          },
+        },
+        axes: { type: "boolean" },
+        title: { type: "string", minLength: 1, maxLength: 120 },
+        prefix: { type: "string", pattern: "^[A-Za-z0-9_]{1,12}$" },
+        say: SAY_SCHEMA,
+        fresh: { type: "boolean" },
+        at: AT_SCHEMA,
+      },
+      additionalProperties: false,
+    },
+    run: drawGeometry,
   },
   {
     name: "edit_items",

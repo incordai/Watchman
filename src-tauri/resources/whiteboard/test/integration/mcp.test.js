@@ -176,7 +176,7 @@ test("the MCP Server opens the board, draws, answers, reads, and keeps the Token
     // FR-132, FR-142: the tool list and the rules in the descriptions.
     const tools = (await mcp.rpc("tools/list", {})).result.tools;
     assert.deepEqual(tools.map((t) => t.name).sort(), [
-      "check_math", "close_board", "delete_items", "draw_chart", "draw_math", "draw_mermaid", "draw_plot", "draw_skeletons", "draw_table", "edit_items", "open_board", "read_board",
+      "check_math", "close_board", "delete_items", "draw_chart", "draw_geometry", "draw_math", "draw_mermaid", "draw_plot", "draw_skeletons", "draw_table", "edit_items", "open_board", "read_board",
       "read_messages", "read_status", "show_activity", "take_screenshot", "undo_operation", "write_answer",
     ]);
     for (const name of ["write_answer", "draw_mermaid", "draw_table", "draw_skeletons", "edit_items"]) {
