@@ -70,6 +70,7 @@ const INSTRUCTIONS = [
   "  life cycles), draw_parts (label the parts), draw_circuit (physics),",
   "  draw_map (geography), draw_music (notes on a staff).",
   "  Graphs, trees and automata: draw_mermaid. Language tables: draw_table.",
+  "  Forces: draw_geometry vectors. Economics curves: draw_plot.",
   "- When the person says a part is wrong, fix that part only: edit_items",
   "  or delete_items on its id (read_board lists the ids).",
   "- Write != for \"not equal\". Never write the character U+2260.",
