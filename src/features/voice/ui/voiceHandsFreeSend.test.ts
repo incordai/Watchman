@@ -176,6 +176,48 @@ describe("the send light on the voice buttons", () => {
     expect(lightLabel()).toBe("");
   });
 
+  // The owner, 2026-11-17: "why did you create a box around the mic; I asked for the colour of the
+  // icon". Fails if the light is anything but the icons' own colour: a ring, box or overlay around
+  // a button, the waves stopping while red, or a movement that ignores reduced motion.
+  it("colours the icons themselves, red with the waves still moving while the voice speaks, and no box", async () => {
+    const icon = (b: HTMLButtonElement) => b.querySelector("svg")!.getAttribute("class") ?? "";
+    const mic = () => button("Dictate");
+    const waves = () => button("End voice mode");
+    const noBox = () => {
+      for (const b of [mic(), waves()]) {
+        expect(b.querySelector('[class*="ring-"], [class*="inset-0"], [class*="outline"]')).toBeNull();
+        expect(b.className).not.toMatch(/ring-|outline-|border-(red|emerald)/);
+      }
+    };
+    expect(icon(mic())).toContain("text-emerald-600");
+    expect(icon(waves())).toContain("text-emerald-600");
+    expect(mic().children).toHaveLength(1);
+    expect(waves().children).toHaveLength(1);
+    noBox();
+
+    await voiceSpeaks(true);
+    expect(icon(mic())).toContain("text-red-600");
+    expect(icon(mic())).toContain("dark:text-red-500");
+    expect(icon(mic())).toContain("motion-safe:animate-pulse");
+    expect(icon(mic()).replace(/motion-safe:animate-pulse/g, "")).not.toContain("animate");
+    expect(icon(waves())).toContain("text-red-600");
+    expect(icon(waves())).toContain("voice-waves-moving");
+    expect(mic().children).toHaveLength(1);
+    expect(waves().children).toHaveLength(1);
+    noBox();
+
+    await say("send");
+    expect(icon(mic())).toContain("text-red-600");
+    expect(mic().querySelector("[data-send-queued]")).not.toBeNull();
+    expect(waves().querySelector("[data-send-queued]")).not.toBeNull();
+    noBox();
+
+    await voiceSpeaks(false);
+    await wait(1200);
+    expect(icon(mic())).toContain("text-emerald-600");
+    expect(mic().querySelector("[data-send-queued]")).toBeNull();
+  });
+
   // The owner, 2026-11-17, for the mic too: record while the AI speaks, send only once it stops.
   // Fails if plain dictation sends a send word over the voice, or its light does not say so.
   it("holds the mic's send word while the voice speaks, red and then queued, and sends once it is done", async () => {
