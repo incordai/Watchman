@@ -34,6 +34,7 @@ const { buildGeometry, TYPES: GEOMETRY_TYPES } = require("../../debug-board-serv
 const { buildChart3d, COLORSCALES } = require("../../debug-board-server/scripts/lib/board-plot3d");
 const { buildTimeline, buildCycle, buildParts, buildCircuit, COMPONENTS: CIRCUIT_PARTS, SOURCES: CIRCUIT_SOURCES } = require("../../debug-board-server/scripts/lib/board-subjects");
 const { buildMap, COLORS: MAP_COLORS } = require("../../debug-board-server/scripts/lib/board-map");
+const { buildMusic } = require("../../debug-board-server/scripts/lib/board-music");
 
 const SERVER_DIR = path.join(__dirname, "..", "..", "debug-board-server");
 const BOARD_JS = path.join(SERVER_DIR, "scripts", "board.js");
@@ -67,7 +68,8 @@ const INSTRUCTIONS = [
   "  (data with its analysis), draw_geometry, draw_molecule, draw_chart3d.",
   "- Other subjects: draw_timeline (history), draw_cycle (processes and",
   "  life cycles), draw_parts (label the parts), draw_circuit (physics),",
-  "  draw_map (geography).",
+  "  draw_map (geography), draw_music (notes on a staff).",
+  "  Graphs, trees and automata: draw_mermaid. Language tables: draw_table.",
   "- When the person says a part is wrong, fix that part only: edit_items",
   "  or delete_items on its id (read_board lists the ids).",
   "- Write != for \"not equal\". Never write the character U+2260.",
@@ -1314,6 +1316,28 @@ const TOOLS = [
       additionalProperties: false,
     },
     run: drawSubject("map", buildMap, "m"),
+  },
+  {
+    name: "draw_music",
+    description: `Draw music on a staff (music lessons): clef treble (default) or bass, time like 4/4 (default), 3/4 or 6/8, and notes in order, each { pitch: C4, F#5, Bb3 or rest; duration: 1 whole, 2 half, 4 quarter, 8 eighth, 16 sixteenth; dot (optional, half as long again); lyric (optional, under the note) }. Notes sit by pitch with ledger lines, hollow or filled by length, stems and flags, sharps and flats; a bar line closes each full bar. Ids PREFIX-nN (note N, with -stem, -flagK, -acc, -dot, -lyric, -ledgerK), PREFIX-barN, PREFIX-staffK (prefix default uN). To fix a wrong note, delete_items its ids and draw it again, or edit_items its lyric. ${SAY_RULE} ${FRESH_RULE}`,
+    inputSchema: {
+      type: "object",
+      required: ["notes"],
+      properties: subjectProperties({
+        clef: { enum: ["treble", "bass"] },
+        time: { type: "string", pattern: "^\\d{1,2}/(1|2|4|8|16)$" },
+        notes: {
+          type: "array", minItems: 1, maxItems: 64,
+          items: {
+            type: "object", required: ["pitch", "duration"],
+            properties: { pitch: { type: "string", minLength: 2, maxLength: 4 }, duration: { enum: [1, 2, 4, 8, 16] }, dot: { type: "boolean" }, lyric: { type: "string", minLength: 1, maxLength: 20 } },
+            additionalProperties: false,
+          },
+        },
+      }),
+      additionalProperties: false,
+    },
+    run: drawSubject("music", buildMusic, "u"),
   },
   {
     name: "edit_items",
