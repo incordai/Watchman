@@ -347,6 +347,13 @@ export function VoiceButton({
           }
           if (spoken.send) {
             cancelSend();
+            // Not while the voice speaks, at the mic too (the owner, 2026-11-17): it goes once the
+            // voice is done (the speaking listener below), and the mic keeps recording meanwhile.
+            if (voiceTalking.current) {
+              sendWhenDone.current = true;
+              showSendHold();
+              return;
+            }
             unsent.current = false;
             if (!autoRef.current) dictation.current?.stop();
             handlers.current.onSend?.();
@@ -421,14 +428,19 @@ export function VoiceButton({
       if (resume !== null) window.clearTimeout(resume);
       resume = null;
       if (now) {
-        if (!autoRef.current) return;
+        // The mic alone records on and holds a spoken send (`sendWhenDone`) until the voice is done.
+        if (!autoRef.current) {
+          voiceTalking.current = true;
+          showSendHold();
+          return;
+        }
         cancelSend();
         voiceTalking.current = true;
         pausedForSpeech.current = true;
         showSendHold();
         if (isWebClient()) dictation.current?.abort();
         updateOwnerTalking();
-      } else if (pausedForSpeech.current) {
+      } else if (pausedForSpeech.current || voiceTalking.current) {
         // A moment for the speaker to fall silent; a next line within it keeps the voice talking.
         resume = window.setTimeout(() => {
           resume = null;
@@ -436,7 +448,17 @@ export function VoiceButton({
           voiceTalking.current = false;
           voiceDoneAt.current = Date.now();
           showSendHold();
-          if (!autoRef.current) return;
+          if (!autoRef.current) {
+            // The mic alone: a send word heard over the voice goes now, as one said after it would.
+            if (sendWhenDone.current) {
+              sendWhenDone.current = false;
+              showSendHold();
+              unsent.current = false;
+              dictation.current?.stop();
+              handlers.current.onSend?.();
+            }
+            return;
+          }
           dictation.current?.start();
           if (sendWhenDone.current) {
             sendWhenDone.current = false;
@@ -484,7 +506,13 @@ export function VoiceButton({
     if (listening && !auto) {
       cancelSend();
       dictation.current?.stop();
-    } else whenReady(startDictation);
+    } else {
+      // The press interrupted the voice: nothing is held for it now.
+      voiceTalking.current = false;
+      sendWhenDone.current = false;
+      showSendHold();
+      whenReady(startDictation);
+    }
   };
   const startHandsFree = () => {
     unsent.current = false;
@@ -683,9 +711,8 @@ export function VoiceButton({
       ? "Stopped: listening, nothing is written. End voice mode"
       : "End voice mode"
     : (unavailable ?? "Hands-free voice: talk, it sends when you pause and speaks the answer");
-  // Whether a spoken send works now (model/sendLight.ts). The hold is hands-free's only: plain
-  // dictation sends a send word at once, so there the mic is green whenever it listens.
-  const hold = { stopped: auto && stopped, voiceTalking: auto && sendHold.talking, sendQueued: auto && sendHold.queued };
+  // Whether a spoken send works now (model/sendLight.ts): the same hold for the mic and hands-free.
+  const hold = { stopped: auto && stopped, voiceTalking: sendHold.talking, sendQueued: sendHold.queued };
   const micLight = sendLight({ on: listening || auto, ...hold });
   const autoLight = sendLight({ on: auto, ...hold });
   const withLight = (label: string, light: SendLight) => (light === "off" ? label : `${label} · ${SEND_LIGHT_LABEL[light]}`);

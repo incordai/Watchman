@@ -176,6 +176,34 @@ describe("the send light on the voice buttons", () => {
     expect(lightLabel()).toBe("");
   });
 
+  // The owner, 2026-11-17, for the mic too: record while the AI speaks, send only once it stops.
+  // Fails if plain dictation sends a send word over the voice, or its light does not say so.
+  it("holds the mic's send word while the voice speaks, red and then queued, and sends once it is done", async () => {
+    await act(async () => button("End voice mode").click());
+    await wait(0);
+    await act(async () => button("Dictate").click());
+    await act(async () => mic.events!.onState("listening"));
+    await wait(0);
+    expect(lights()).toEqual(["ready"]);
+    await voiceSpeaks(true);
+    expect(lights()).toEqual(["wait"]);
+    expect(lightLabel()).toBe("AI is speaking — wait to send");
+    await say("fix the parser");
+    expect(written()).toEqual(["fix the parser"]);
+    await say("send");
+    expect(send).not.toHaveBeenCalled();
+    expect(lights()).toEqual(["queued"]);
+    expect(lightLabel()).toBe("Will send when the AI stops");
+    await voiceSpeaks(false);
+    await wait(1200);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(lightLabel()).toBe("");
+    // Not speaking: green, and a send word sends at once.
+    expect(lights()).toEqual(["ready"]);
+    await say("send");
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
   it("goes off with voice mode, and the mic alone is green while it dictates", async () => {
     await voiceSpeaks(true);
     await act(async () => button("End voice mode").click());
