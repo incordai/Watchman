@@ -853,4 +853,19 @@ describe.each(providers)("$id offline ACP transport", (provider) => {
       mock.blockWrites = false;
     }
   });
+
+  // PARITY ROW 3 (2026-11-17): a prompt the ACP server refuses for a spent quota is a usage limit (the
+  // banner and the resume at the reset); any other refusal stays an error only.
+  it.each([
+    ["RESOURCE_EXHAUSTED (code 429): Resource has been exhausted (e.g. check quota).", true],
+    ["Internal error", false],
+  ])("raises a usage limit for a spent quota only: %s", async (message, spent) => {
+    const turn = provider.send(input);
+    await waitPrompt();
+    const prompt = mock.sent.findLast((m) => m.method === "session/prompt")!;
+    childListener()(JSON.stringify({ jsonrpc: "2.0", id: prompt.id, error: { code: -32603, message } }));
+    await expect(turn).rejects.toThrow();
+    expect(events.some((e) => e.type === "session.error")).toBe(true);
+    expect(events.filter((e) => e.type === "usage.limited")).toEqual(spent ? [{ type: "usage.limited" }] : []);
+  });
 });

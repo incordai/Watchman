@@ -20,6 +20,7 @@ import {
   type AgyCliOutcome,
 } from "./antigravityCliProtocol";
 import { agyUserLine } from "./antigravityText";
+import { agyUsageLimited, noteAgyErrorLine, parseAgyErrorLine } from "./antigravityUsageLimit";
 
 /*
  * Project sessions through the `agy` CLI, for machines without the ACP server
@@ -48,7 +49,19 @@ type CliLive = {
   /** Gone or being torn down: nothing more is written, read or reported. */
   closed: boolean;
   stderr: string[];
+  /** The last turn's spent quota is already raised (`raiseUsageLimit`). */
+  limitRaised: boolean;
 };
+
+/**
+ * A spent quota (`antigravityUsageLimit.ts`) as Watchman's usage limit, once a turn: agy says it in the
+ * result's error and on stderr, and the stderr line can come after the result.
+ */
+function raiseUsageLimit(live: CliLive): void {
+  if (live.limitRaised) return;
+  live.limitRaised = true;
+  live.onEvent({ type: "usage.limited" });
+}
 
 // A turn has no natural bound (a long tool run is legitimate), but it must
 // never hang forever: past this the process is killed and the turn failed.
@@ -103,6 +116,7 @@ async function runAgyCliLine(input: SendTurnInput, text: string): Promise<void> 
   if (live.turn) throw new Error("Antigravity is still running the previous turn.");
 
   live.onEvent = input.onEvent;
+  live.limitRaised = false;
   live.translator.startTurn();
   let resolveEnd: (end: TurnEnd) => void = () => undefined;
   const ended = new Promise<TurnEnd>((resolve) => {
@@ -206,6 +220,7 @@ async function startLive(
     turn: null,
     closed: false,
     stderr: [],
+    limitRaised: false,
   };
 
   watchChild(
@@ -229,6 +244,7 @@ async function startLive(
       }
       if (!live.turn) return;
       for (const event of read.events) live.onEvent(event);
+      if (read.outcome?.kind === "failed" && agyUsageLimited(read.outcome.message)) raiseUsageLimit(live);
       if (read.outcome) live.turn?.settle(read.outcome);
     },
     (code) => {
@@ -251,6 +267,10 @@ async function startLive(
       if (!line.trim()) return;
       live.stderr.push(line.trim());
       if (live.stderr.length > STDERR_TAIL) live.stderr.shift();
+      const agyError = parseAgyErrorLine(line);
+      if (!agyError || live.closed) return;
+      noteAgyErrorLine(line);
+      if (agyUsageLimited(agyError)) raiseUsageLimit(live);
     },
   );
   // Published before the spawn resolves, so a cancel mid-launch can kill it.

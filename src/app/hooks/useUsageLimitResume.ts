@@ -23,11 +23,7 @@ import {
   sameProviderAccountId,
   supportsProviderAccounts,
 } from "../../features/providers/model/providerAccounts";
-import {
-  fetchClaudeRateLimits,
-  fetchCodexRateLimits,
-} from "../../features/providers/model/rateLimitsFetch";
-import { exhaustedWindowResetAt } from "../../features/providers/model/rateLimits";
+import { canLookUpUsageReset, usageLimitResetAt } from "../../features/providers/model/usageLimitReset";
 
 /*
  * USAGE LIMITS (`App.tsx` Workspace): a usage-limited session continued
@@ -185,16 +181,9 @@ export function useUsageLimitResume(input: UsageLimitResumeInput) {
       const limit = session.usageLimit;
       if (!limit || limit.resetsAt != null) continue;
       if (usageResetLookups.current.has(limit)) continue;
-      const fetchLimits =
-        session.harness === "claude"
-          ? fetchClaudeRateLimits
-          : session.harness === "codex"
-            ? fetchCodexRateLimits
-            : undefined;
-      if (!fetchLimits) continue;
+      if (!canLookUpUsageReset(session.harness)) continue;
       usageResetLookups.current.add(limit);
-      void fetchLimits(session.providerAccountId).then((limits) => {
-        const resetsAt = exhaustedWindowResetAt(limits);
+      void usageLimitResetAt(session).then((resetsAt) => {
         if (resetsAt == null) return;
         setSessions((prev) =>
           prev.map((entry) =>
