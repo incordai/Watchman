@@ -376,9 +376,32 @@ describe("who is asking", () => {
     expect(codex.text.startsWith("## Who you are working with\nRavi · works as founder\n")).toBe(true);
     const claude = await sessionMemory("continue", reading(undefined, { harness: "claude" }));
     expect(claude.text).not.toContain("Who you are working with");
-    // A worker on another agent hears it too, with no topics to read.
-    const worker = await linkedTopicsMemory(undefined, "/repo", { harness: "codex", providerAccountId: undefined });
+    // A worker on an agent the hooks don't reach hears it too, with no topics to read.
+    const worker = await linkedTopicsMemory(undefined, "/repo", { harness: "grok", providerAccountId: undefined });
     expect(worker.text).toContain("## Who you are working with");
+    resetProfileForTests();
+  });
+
+  // PARITY ROW 27 (2026-11-17): the engine's session-start hook puts the profile first for Codex and agy
+  // too (engine `codex/install.rs` SessionStart, `agy/install.rs` PreInvocation), and on a named account
+  // (`accountFolders.ts` installs the hooks into its folder). Fails if their workers get the block twice.
+  it("is left to the engine's hooks for Codex and Antigravity workers, on any account", async () => {
+    resetProfileForTests();
+    engine();
+    const base = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) =>
+      String(url).includes("/v1/memory/user/profile") ? profile() : base(url, init),
+    );
+    for (const worker of [
+      { harness: "codex", providerAccountId: undefined },
+      { harness: "codex", providerAccountId: "work" },
+      { harness: "antigravity", providerAccountId: undefined },
+      { harness: "claude", providerAccountId: "work" },
+    ] as const) {
+      expect(engineHooksReach(worker)).toBe(true);
+      expect((await linkedTopicsMemory(undefined, "/repo", worker)).text).not.toContain("Who you are working with");
+    }
+    expect(engineHooksReach({ harness: "grok", providerAccountId: undefined })).toBe(false);
     resetProfileForTests();
   });
 });
@@ -499,8 +522,9 @@ describe("saving a finished turn", () => {
     expect(await saveSessionTurn(session({ harness: "claude" }))).toBe(false);
     expect(await saveSessionTurn(session({ id: "s-named", harness: "claude", providerAccountId: "work" }))).toBe(false);
     expect(fetchMock).not.toHaveBeenCalled();
-    // Only Claude Code on its default account runs the engine's hooks.
-    expect(engineHooksReach({ harness: "claude", providerAccountId: "work" })).toBe(false);
+    // SPEC CHANGED 2026-11-17 (parity row 27): Claude Code runs the engine's hooks on a named account
+    // too (`accountFolders.ts` installs them into its folder); it was its default account only.
+    expect(engineHooksReach({ harness: "claude", providerAccountId: "work" })).toBe(true);
     expect(engineHooksReach({ harness: "claude", providerAccountId: undefined })).toBe(true);
     // An agent that is not in the full log is still saved by Watchman.
     fetchMock.mockResolvedValue(new Response(JSON.stringify({ ingested: 5 })));

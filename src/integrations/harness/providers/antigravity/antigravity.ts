@@ -60,6 +60,7 @@ import {
   type SessionConfigOption,
 } from "./antigravityProtocol";
 import { noteDecidedBy, takeDecidedBy } from "../../core/decidedBy";
+import { agyUsageLimited, noteAgyErrorLine } from "./antigravityUsageLimit";
 import type {
   ApprovalDecider,
   ApprovalDecision,
@@ -767,6 +768,10 @@ async function prompt(live: Live, input: SendTurnInput): Promise<void> {
       type: "session.error",
       message: failure.message,
     });
+    // A spent quota is a usage limit too (`antigravityUsageLimit.ts`); the error is logged once so a
+    // real spent-quota message can be checked against what is matched.
+    noteAgyErrorLine(failure.message);
+    if (agyUsageLimited(failure.message)) live.onEvent({ type: "usage.limited" });
     throw failure;
   } finally {
     live.promptInFlight = false;

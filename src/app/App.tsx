@@ -3605,7 +3605,7 @@ function Workspace({
               selectedCommitSha={
                 activeTab ? selectedCommitSha(activeTab) : undefined
               }
-              textHarness={pickTextHarness(active?.harness)}
+              textHarness={pickTextHarness(active?.harness) ?? undefined}
               recents={sidebarProjects}
               busyProjectPaths={sessions.flatMap((session) =>
                 session.busy && session.cwd ? [session.cwd] : [],

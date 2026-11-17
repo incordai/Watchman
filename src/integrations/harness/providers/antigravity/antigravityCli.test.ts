@@ -7,6 +7,7 @@ const child = vi.hoisted(() => ({
   kills: [] as string[],
   lines: new Map<string, (line: string) => void>(),
   exits: new Map<string, (code: number | null) => void>(),
+  errs: new Map<string, (line: string) => void>(),
 }));
 
 vi.mock("../../core/child", () => ({
@@ -27,15 +28,23 @@ vi.mock("../../core/child", () => ({
   killChild: async (id: string) => {
     child.kills.push(id);
   },
-  watchChild: (id: string, onLine: (line: string) => void, onExit: (code: number | null) => void) => {
+  watchChild: (
+    id: string,
+    onLine: (line: string) => void,
+    onExit: (code: number | null) => void,
+    onErr?: (line: string) => void,
+  ) => {
     child.lines.set(id, onLine);
     child.exits.set(id, onExit);
+    if (onErr) child.errs.set(id, onErr);
   },
   unwatchChild: (id: string) => {
     child.lines.delete(id);
     child.exits.delete(id);
+    child.errs.delete(id);
   },
 }));
+vi.mock("../../../../shared/appLog", () => ({ appLog: vi.fn() }));
 
 const { bindAgyCliSession, cancelAgyCliTurn, compactAgyCliContext, forgetAgyCliSession, sendAgyCliTurn } =
   await import("./antigravityCli");
@@ -277,5 +286,50 @@ describe("Antigravity through the agy CLI", () => {
     expect(lastSpawn().args).not.toContain("--conversation");
     feed(RESULT());
     await turn;
+  });
+});
+
+/*
+ * PARITY ROW 3 (2026-11-17): a spent quota ends an agy turn as a usage limit, so Watchman shows its banner
+ * and resumes at the reset (`useUsageLimitResume.ts`). agy says it on stderr (`AGY_ERROR: {...}`, which can
+ * come after the turn's result) and in the result's error text; either raises it, once a turn.
+ */
+describe("a spent Antigravity quota through the agy CLI", () => {
+  const FAILED = (error: string) =>
+    JSON.stringify({ event: "result", result: { conversation_id: CONV, status: "ERROR", error } });
+  const AGY_ERROR = (status: string, code: number) =>
+    `AGY_ERROR: ${JSON.stringify({ short_error: `${status} (code ${code}): x`, status, error_code: code, code_kind: "http", retryable: false, error_id: "e" })}`;
+  const errLine = (line: string) => child.errs.get(lastSpawn().id)!(line);
+  const limited = (events: HarnessEvent[]) => events.filter((event) => event.type === "usage.limited");
+
+  // Fails if a spent quota is only an error, or is raised twice for one turn.
+  it("is a usage limit, raised once, from the result and the stderr line alike", async () => {
+    const { events, input } = session();
+    const turn = sendAgyCliTurn(input());
+    await settle();
+    feed(INIT(), FAILED("RESOURCE_EXHAUSTED (code 429): Resource has been exhausted (e.g. check quota)."));
+    await turn;
+    errLine(AGY_ERROR("RESOURCE_EXHAUSTED", 429));
+    expect(limited(events)).toEqual([{ type: "usage.limited" }]);
+    expect(events.some((event) => event.type === "session.error")).toBe(true);
+
+    // The next turn's stderr line alone raises it again.
+    const next = sendAgyCliTurn(input());
+    await settle();
+    errLine(AGY_ERROR("RESOURCE_EXHAUSTED", 429));
+    feed(FAILED("agy could not answer"));
+    await next;
+    expect(limited(events)).toHaveLength(2);
+  });
+
+  // Fails if another failure (here the real 403 of a disabled account) reads as a usage limit.
+  it("is not raised for any other failure", async () => {
+    const { events, input } = session();
+    const turn = sendAgyCliTurn(input());
+    await settle();
+    errLine(AGY_ERROR("PERMISSION_DENIED", 403));
+    feed(INIT(), FAILED("This service has been disabled in this account for violation of Terms of Service."));
+    await turn;
+    expect(limited(events)).toEqual([]);
   });
 });

@@ -39,7 +39,7 @@ export function miniNoteChars(promptTokens: number): number {
 export async function defaultSummarisers(): Promise<Summariser[]> {
   const found: Summariser[] = [];
   const picked = pickBackgroundText();
-  if (isHarnessAvailable(picked.harness)) {
+  if (picked && isHarnessAvailable(picked.harness)) {
     found.push({
       name: HARNESS_LABEL[picked.harness] ?? picked.harness,
       maxChars: AGENT_NOTE_CHARS,

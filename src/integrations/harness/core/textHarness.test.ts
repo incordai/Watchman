@@ -402,3 +402,41 @@ describe("background jobs", () => {
     });
   });
 });
+
+/*
+ * PARITY ROW 5 (2026-11-17): Antigravity writes background text through its `agy` CLI text runner, and the
+ * picker never falls back to an agent that is not installed (it used to fall back to Cursor, so on an agy-only
+ * machine every title, commit message, PR text and branch name failed).
+ */
+describe("background text on any installed agent", () => {
+  const only = (installed: Partial<HarnessAvailability>): HarnessAvailability => ({
+    ...Object.fromEntries(Object.keys(INSTALLED).map((id) => [id, false])),
+    ...installed,
+  }) as HarnessAvailability;
+
+  // Fails if agy cannot write background text, or the pick lands on an agent that is not installed.
+  it("picks Antigravity on a machine where it is the only agent", async () => {
+    const { pickTextHarness, TEXT_HARNESSES } = await import("./textHarness");
+    expect(TEXT_HARNESSES).toContain("antigravity");
+    setHarnessAvailability(only({ antigravity: true }));
+    expect(pickTextHarness()).toBe("antigravity");
+    expect(pickTextHarness("antigravity")).toBe("antigravity");
+    expect(pickTextHarness("claude")).toBe("antigravity");
+    expect(pickBackgroundText()).toEqual({ harness: "antigravity" });
+  });
+
+  // Fails if a missing agent is picked: with none installed there is no pick, never Cursor. Before the
+  // first install probe the session's own agent, which is running, still writes.
+  it("picks nothing when no agent that writes text is installed", async () => {
+    const { pickTextHarness } = await import("./textHarness");
+    const { markHarnessAvailabilityProbed } = await import("./availabilityState");
+    setHarnessAvailability(only({}));
+    expect(pickTextHarness("antigravity")).toBe("antigravity");
+    markHarnessAvailabilityProbed();
+    expect(pickTextHarness()).toBeNull();
+    expect(pickTextHarness("antigravity")).toBeNull();
+    expect(pickTextHarness("codex")).toBeNull();
+    expect(pickBackgroundText("codex")).toBeNull();
+    await expect(generateCommitMessage("/w/repo")).rejects.toThrow(/No agent that can write text is installed/);
+  });
+});

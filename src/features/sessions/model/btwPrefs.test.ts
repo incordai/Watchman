@@ -69,3 +69,32 @@ describe("the side questions' model", () => {
     expect(withBtwEffort("cursor", withEffort("claude", ["high"]), {})).toEqual({});
   });
 });
+
+/*
+ * PARITY ROW 7 (2026-11-17): Antigravity has a side questions' model of its own, like Claude and Codex: the
+ * settings file's newest Flash at low effort, which agy takes as the model id's `-low` variant.
+ */
+describe("Antigravity's side questions", () => {
+  const flash = (base: string): AgentModel => ({
+    id: `antigravity:${base}`,
+    harness: "antigravity",
+    name: base,
+    nativeId: base,
+    settings: [{ id: "effort", label: "Reasoning", kind: "select", value: "high", options: ["high", "medium", "low"].map((value) => ({ value, label: value })) }],
+  });
+
+  // Fails if agy has no btw model choice, or its default is not the newest Flash at low effort.
+  it("start on the newest Flash at low effort, and the owner's choice wins", async () => {
+    const { BTW_PROVIDERS } = await import("./btwPrefs");
+    expect(BTW_PROVIDERS).toContain("antigravity");
+    expect(btwModelChoice("antigravity")).toBe(true);
+    saveBtwPref("antigravity", { model: "", effort: "" });
+    setHarnessModels("antigravity", [flash("gemini-3.5-flash"), flash("gemini-3.8-flash")]);
+    expect(defaultBtwChoice("antigravity")).toEqual({ model: "gemini-3.8-flash", effort: "low" });
+    expect(btwStartModel("antigravity")).toBe("gemini-3.8-flash");
+    expect(withBtwEffort("antigravity", flash("gemini-3.8-flash"), {})).toEqual({ effort: "low" });
+    saveBtwPref("antigravity", { model: "gemini-3.5-flash", effort: "medium" });
+    expect(btwStartModel("antigravity")).toBe("gemini-3.5-flash");
+    expect(withBtwEffort("antigravity", flash("gemini-3.5-flash"), {})).toEqual({ effort: "medium" });
+  });
+});

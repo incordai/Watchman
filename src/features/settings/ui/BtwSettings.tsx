@@ -64,8 +64,8 @@ function ProviderBtw({ provider }: { provider: BtwProvider }) {
 
 /**
  * Settings › Providers › Side questions (the owner, 2026-11-07): the model and
- * effort a `/btw` question starts on, for Claude and Codex
- * (`sessions/model/btwPrefs.ts`; the default is `watchman.btw_defaults` in
+ * effort a `/btw` question starts on, for Claude, Codex and Antigravity
+ * (`sessions/model/btwPrefs.ts` BTW_PROVIDERS; the default is `watchman.btw_defaults` in
  * `memory-engine.json`). Read by `BtwSheet.tsx` and `useBtwThreads.ts`.
  */
 export function BtwSettings() {
