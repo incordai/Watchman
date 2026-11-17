@@ -14,7 +14,7 @@
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { execFile, spawn } = require("child_process");
+const { execFile } = require("child_process");
 
 const { requestJson, isNoServer, isTimeout } = require("./lib/control-client");
 const { serveStdio } = require("./lib/mcp-stdio");
@@ -261,19 +261,6 @@ function readSourceFile(file, types) {
   return { text: fs.readFileSync(full, "utf8").replace(/^\uFEFF/, ""), ext };
 }
 
-// ---- Browser and data folder (FR-150, FR-153) ----
-
-// Opens the Board URL with the opener of the OS. The URL is one argument; no shell (FR-150).
-// @purity non-pure
-function openInBrowser(url) {
-  const [command, args] = process.platform === "win32"
-    ? ["rundll32.exe", ["url.dll,FileProtocolHandler", url]]
-    : process.platform === "darwin" ? ["open", [url]] : ["xdg-open", [url]];
-  const child = spawn(command, args, { detached: true, stdio: "ignore", windowsHide: true, shell: false });
-  child.on("error", (error) => log(`the browser did not open: ${error.message}`));
-  child.unref();
-}
-
 
 // ---- Tools ----
 
@@ -309,20 +296,23 @@ async function openBoard(args) {
     status = (await control("GET", "/v1/status")).json;
   }
   let browser = "skipped";
+  let shownNote = "";
   if (config.openBrowser && status.pageCount === 0 && url) {
-    // Watchman Whiteboard: in an agent turn Watchman started, the board opens in a Watchman tab; the
-    // browser of the OS only outside Watchman (lib/watchman-tab.js).
+    // Watchman Whiteboard, our browser only (the owner, 2026-11-17: never Chrome or another browser):
+    // in an agent turn Watchman started the board opens in a Watchman tab (lib/watchman-tab.js);
+    // outside one no browser is opened, and the reply says the board is for Watchman.
     if (watchmanEndpoint(process.env)) {
       const shown = await openInWatchman(url, process.env);
       browser = shown.ok ? "watchman-tab" : `watchman-tab-failed reason=${quoted(cut(shown.error, 120))}`;
       if (!shown.ok) log(`the Watchman tab did not open: ${shown.error}`);
     } else {
-      openInBrowser(url);
-      browser = "opened";
+      browser = "watchman-only";
+      shownNote = "\nnext: the board shows in Watchman; no other browser is opened. Tell the user to open it there";
     }
   }
   let line = `ok open pages=${status.pageCount} lan=${status.lan} version=${status.version || "?"} browser=${browser}`;
   if (status.version && status.version !== VERSION) line += ` serverVersion=${status.version} pluginVersion=${VERSION} restart=needed`;
+  line += shownNote;
   // A skill that opens the board must also start the watch, or every Send goes unnoticed (R-192).
   line += "\nnext: start the watch Monitor now (talk-on-board, Open step 2), or no Send reaches you";
   if (status.lan) {
@@ -569,7 +559,7 @@ async function takeScreenshot(args) {
 const TOOLS = [
   {
     name: "open_board",
-    description: "Start the whiteboard if it is not running and open it in the browser of this computer. The reply never has the link. lan=true makes it open to other devices on the network (ask the user first; it downloads node-forge, about 2 MB); the page then shows a QR code for an iPad.",
+    description: "Start the whiteboard if it is not running and show it in a Watchman browser tab (never another browser). The reply never has the link. lan=true makes it open to other devices on the network (ask the user first; it downloads node-forge, about 2 MB); the page then shows a QR code for an iPad.",
     inputSchema: { type: "object", properties: { lan: { type: "boolean" } }, additionalProperties: false },
     run: openBoard,
   },

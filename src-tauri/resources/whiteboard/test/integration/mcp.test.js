@@ -363,3 +363,24 @@ test("in a Watchman agent turn open_board opens the board in a Watchman tab", as
   }
   assert.equal(await mcp.exited, 0);
 });
+
+// Our browser only (the owner, 2026-11-17: the board and every link open in Watchman, never Chrome or
+// another browser): outside a Watchman agent turn the board starts and the reply says it is for
+// Watchman, and no other browser is opened.
+test("outside a Watchman agent turn open_board opens no other browser", async () => {
+  const pluginData = fs.mkdtempSync(path.join(os.tmpdir(), "wbc-mcp-nobrowser-"));
+  const env = { CLAUDE_PLUGIN_DATA: pluginData, GRWB_OPEN_BROWSER: "1", GRWB_CONTROL_PORT: String(CONTROL_PORT + 4), GRWB_BOARD_PORT: String(PORT + 4) };
+  const mcp = startMcp(env);
+  try {
+    // An agent turn started elsewhere may carry Watchman's variables empty: still no endpoint.
+    await mcp.rpc("initialize", { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "t", version: "1" } });
+    const opened = textOf(await mcp.tool("open_board"));
+    assert.match(opened, /^ok open pages=0 lan=false version=\S+ browser=watchman-only\n/);
+    assert.match(opened, /next: the board shows in Watchman; no other browser is opened/);
+    assert.doesNotMatch(mcp.stderr(), /the browser did not open/, "no system browser was tried");
+  } finally {
+    await mcp.tool("close_board").catch(() => {});
+    mcp.child.stdin.end();
+  }
+  assert.equal(await mcp.exited, 0);
+});

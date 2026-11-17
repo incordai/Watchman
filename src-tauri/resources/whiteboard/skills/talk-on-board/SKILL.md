@@ -9,7 +9,7 @@ A person writes on a whiteboard in the browser. You answer and draw on the same 
 
 ## Open
 
-1. Call `open_board`. It starts the board and opens it in the browser of this computer. Its reply has no link, on purpose.
+1. Call `open_board`. It starts the board and shows it in a Watchman browser tab, never in another browser. Its reply has no link, on purpose.
 2. Start a Monitor (timeout 1800000 ms) with this command. It is for the Monitor only; never show it to the user:
 
    ```
