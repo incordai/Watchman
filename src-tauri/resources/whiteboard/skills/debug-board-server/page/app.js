@@ -1541,6 +1541,10 @@ function App() {
     lookListeners.add(setShownLook);
     return () => lookListeners.delete(setShownLook);
   }, []);
+  // The canvas colour goes in the first scene too: Excalidraw calls excalidrawAPI before it loads its first scene,
+  // and that load set the colour back to white (seen on the Mac: a see-through board painted solid white, which the
+  // dark theme shows near-black). onChange then keeps it, so nothing later puts it back either.
+  const initialBackground = canvasBackground(look);
   return h(Excalidraw, {
     excalidrawAPI: (value) => {
       if (api !== null) return;
@@ -1548,7 +1552,12 @@ function App() {
       connect();
       applyLook();
     },
-    onChange,
+    ...(initialBackground !== null ? { initialData: { appState: { viewBackgroundColor: initialBackground } } } : {}),
+    onChange: (elements, appState, files) => {
+      onChange(elements, appState, files);
+      const background = canvasBackground(look);
+      if (api !== null && background !== null && appState.viewBackgroundColor !== background) applyLook();
+    },
     name: "Watchman Whiteboard",
     ...(shownLook.theme ? { theme: shownLook.theme } : {}),
   }, h(BoardMenu), h(BoardWelcome));
