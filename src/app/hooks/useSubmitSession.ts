@@ -964,11 +964,15 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
           const branchMessage =
             harnessText || attachments.map((file) => file.name).join(", ");
           const branchText = pickBackgroundText(current.harness);
-          void generateHarnessBranchName(
-            branchText.harness,
-            workCwd,
-            branchMessage,
-            branchText.model,
+          // No agent that writes text: the worktree keeps its temporary branch.
+          void (branchText
+            ? generateHarnessBranchName(
+                branchText.harness,
+                workCwd,
+                branchMessage,
+                branchText.model,
+              )
+            : Promise.resolve(null)
           )
             .then(async (fragment) => {
               const branch = fragment ? namedWorktreeBranch(fragment) : null;

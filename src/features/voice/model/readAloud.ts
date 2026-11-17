@@ -249,15 +249,21 @@ export async function readReplyAloud(input: {
   if (!allowed) return;
   setPreparing(1);
   let words: string;
+  // No installed agent writes text: the reply's own opening is said, unsummarised.
+  const summarizer = pickTextHarness(input.harness);
   try {
-    words = await spokenReply(input.reply, (prompt) =>
-      runHarnessTextPrompt({
-        harness: pickTextHarness(input.harness),
-        cwd: input.cwd,
-        prompt,
-        intent: "plan",
-        timeoutMs: SUMMARY_TIMEOUT_MS,
-      }),
+    words = await spokenReply(
+      input.reply,
+      summarizer
+        ? (prompt) =>
+            runHarnessTextPrompt({
+              harness: summarizer,
+              cwd: input.cwd,
+              prompt,
+              intent: "plan",
+              timeoutMs: SUMMARY_TIMEOUT_MS,
+            })
+        : undefined,
     );
   } finally {
     setPreparing(-1);

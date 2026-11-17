@@ -8,7 +8,7 @@ import {
   titleModelDefault,
 } from "../../../features/settings/model/backgroundModel";
 import { appLog } from "../../../shared/appLog";
-import { isHarnessAvailable } from "./availability";
+import { hasProbedHarnessAvailability, isHarnessAvailable } from "./availability";
 import type { PrContent } from "../../../features/source-control/model/gitText";
 import {
   generateHarnessCommitMessage,
@@ -23,18 +23,27 @@ export const TEXT_HARNESSES: HarnessId[] = [
   "codex",
   "grok",
   "opencode",
+  "antigravity",
 ];
 
-/** Pick the harness used for titles, commit messages, and PR text. */
-export function pickTextHarness(preferred?: HarnessId): HarnessId {
-  const ordered =
-    preferred && TEXT_HARNESSES.includes(preferred)
-      ? [preferred, ...TEXT_HARNESSES.filter((id) => id !== preferred)]
-      : TEXT_HARNESSES;
-  for (const id of ordered) {
-    if (isHarnessAvailable(id)) return id;
-  }
-  return preferred && TEXT_HARNESSES.includes(preferred) ? preferred : "cursor";
+/** The message when no agent in TEXT_HARNESSES is installed. */
+export const NO_TEXT_AGENT = "No agent that can write text is installed.";
+
+/**
+ * Pick the harness used for titles, commit messages, and PR text: `preferred`
+ * first, then TEXT_HARNESSES in order, only an installed one. Before the first
+ * install probe, `preferred` (the session's own agent, which is running); after
+ * it, null when none is installed (it used to answer Cursor, installed or not;
+ * parity row 5).
+ */
+export function pickTextHarness(preferred?: HarnessId): HarnessId | null {
+  const writes = preferred !== undefined && TEXT_HARNESSES.includes(preferred);
+  const ordered = writes
+    ? [preferred, ...TEXT_HARNESSES.filter((id) => id !== preferred)]
+    : TEXT_HARNESSES;
+  const installed = ordered.find((id) => isHarnessAvailable(id));
+  if (installed) return installed;
+  return writes && !hasProbedHarnessAvailability() ? preferred : null;
 }
 
 /** Where a background job runs: an agent, and the provider's own model id (absent: that agent's quick model). */
@@ -64,15 +73,19 @@ function chosenText(): BackgroundText | null {
  * `warmupText`, `generateCommitMessage` and `generatePrContent` below, and by
  * `useSubmitSession` for a new worktree's branch name; calls `chosenText` and
  * `pickTextHarness`. The session title job alone has a default of its own, see
- * `backgroundTitleTarget`.
+ * `backgroundTitleTarget`. Null when no agent that writes text is installed.
  */
-export function pickBackgroundText(preferred?: HarnessId): BackgroundText {
-  return chosenText() ?? { harness: pickTextHarness(preferred) };
+export function pickBackgroundText(preferred?: HarnessId): BackgroundText | null {
+  const chosen = chosenText();
+  if (chosen) return chosen;
+  const harness = pickTextHarness(preferred);
+  return harness ? { harness } : null;
 }
 
 /** Starts the background model's agent ahead of a job; calls `warmupHarnessText`. */
-export function warmupText(cwd: string, preferred?: HarnessId): Promise<void> {
-  return warmupHarnessText(pickBackgroundText(preferred).harness, cwd);
+export async function warmupText(cwd: string, preferred?: HarnessId): Promise<void> {
+  const text = pickBackgroundText(preferred);
+  if (text) await warmupHarnessText(text.harness, cwd);
 }
 
 /**
@@ -86,6 +99,7 @@ export function generateCommitMessage(
   signal?: AbortSignal,
 ): Promise<string> {
   const text = pickBackgroundText(preferred);
+  if (!text) return Promise.reject(new Error(NO_TEXT_AGENT));
   return generateHarnessCommitMessage(text.harness, cwd, signal, text.model);
 }
 
@@ -99,6 +113,7 @@ export function generatePrContent(
   preferred?: HarnessId,
 ): Promise<(PrContent & { base: string; head: string }) | null> {
   const text = pickBackgroundText(preferred);
+  if (!text) return Promise.resolve(null);
   return generateHarnessPrContent(text.harness, cwd, text.model);
 }
 
