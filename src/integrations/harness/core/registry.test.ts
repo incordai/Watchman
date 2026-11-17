@@ -24,6 +24,7 @@ import {
 } from "./registry";
 import type { SendTurnInput, SteerTurnInput } from "./types";
 import { claudeAdapter } from "../providers/claude/claudeAdapter";
+import { codexAdapter } from "../providers/codex/codexAdapter";
 import { registerBuiltinHarnesses } from "./register";
 
 function stub(
@@ -419,16 +420,20 @@ describe("harness registry", () => {
   });
 
   // The Stop choice (`sessions/model/workingAgents.ts`). Fails if an agent CLI with no stop for one
-  // task is offered a single stop, Claude loses its own, or a stop reaches the wrong session or call.
+  // task is offered a single stop, Claude or Codex loses its own, or a stop reaches the wrong session or call.
+  // SPEC CHANGED (parity row 23, 2026-11-17): Codex stops one subagent too (turn/interrupt on its own thread).
   it("offers a single-subagent stop only to a CLI whose protocol has one", async () => {
     registerBuiltinHarnesses();
-    // Earlier tests in this file swap in stubs, and the built-in registration runs once: register the real one.
+    // Earlier tests in this file swap in stubs, and the built-in registration runs once: register the real ones.
     registerHarness(claudeAdapter);
+    registerHarness(codexAdapter);
     expect(typeof claudeAdapter.stopTask).toBe("function");
     expect(harnessCanStopTask("claude")).toBe(true);
+    expect(harnessCanStopTask("codex")).toBe(true);
     for (const adapter of listHarnesses()) {
-      if (adapter.id !== "claude") expect(harnessCanStopTask(adapter.id), adapter.id).toBe(false);
+      if (adapter.id !== "claude" && adapter.id !== "codex") expect(harnessCanStopTask(adapter.id), adapter.id).toBe(false);
     }
+    // No Codex chat running: said plainly, nothing stopped.
     expect(await stopHarnessTask("codex", "s1", "c1")).toMatchObject({ stopped: false });
 
     const stopTask = vi.fn(async () => ({ stopped: true as const }));

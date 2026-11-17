@@ -10,6 +10,7 @@ import {
   sendCodexTurn,
   steerCodexTurn,
   stopCodexSession,
+  stopCodexTask,
 } from "./codex";
 import {
   generateCodexBranchName,
@@ -37,6 +38,8 @@ export const codexAdapter: HarnessAdapter = {
   rewindLastTurn: rewindCodexLastTurn,
   steerTurn: steerCodexTurn,
   cancelTurn: cancelCodexTurn,
+  // One subagent, its lead going on: `turn/interrupt` on the child thread's own turn (parity row 23).
+  stopTask: stopCodexTask,
   respondApproval: respondCodexApproval,
   respondQuestion: respondCodexQuestion,
   keepQuestionOpen: keepCodexQuestionOpen,

@@ -6,7 +6,8 @@
 //! Claude Code keeps one file per running session, `<config>/sessions/<pid>.json`,
 //! whose `status` is "busy" while a turn runs. Only a busy one's transcript
 //! (`<config>/projects/<folder>/<session>.jsonl`) is read, and only its tail:
-//! the latest step it wrote says what the turn is doing.
+//! the latest step it wrote says what the turn is doing. Codex sessions are found
+//! from their rollouts instead (`agents_live_codex.rs`, parity row 24).
 
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -26,6 +27,8 @@ pub struct LiveAgent {
     /// "Thinking", "Typing", "Editing"…, in the words of the bar's own sessions
     /// (`sessionDoing`, src/features/minibar/hooks/useMinimizeToBar.ts).
     pub doing: String,
+    /// The agent CLI it runs in: "claude", or "codex" (`agents_live_codex.rs`).
+    pub harness: String,
 }
 
 #[derive(Deserialize)]
@@ -41,14 +44,17 @@ struct SessionFile {
     entrypoint: String,
 }
 
-/// The Claude Code sessions busy outside Watchman, leaving out `skip` (the
-/// sessions Watchman runs itself, which the bar already counts).
+/// The Claude Code and Codex sessions busy outside Watchman, leaving out `skip`
+/// (the sessions Watchman runs itself, which the bar already counts).
 #[tauri::command(async)]
 pub fn agents_live(skip: Vec<String>) -> Vec<LiveAgent> {
-    let Some(config) = claude_config_dir() else {
-        return Vec::new();
-    };
-    busy_sessions(&config, &skip, crate::runtime::discovery::pid_alive)
+    let mut live = claude_config_dir()
+        .map(|config| busy_sessions(&config, &skip, crate::runtime::discovery::pid_alive))
+        .unwrap_or_default();
+    if let Some(home) = crate::agents_live_codex::codex_home() {
+        live.extend(crate::agents_live_codex::busy_codex(&home, &skip, std::time::SystemTime::now()));
+    }
+    live
 }
 
 /// Claude Code's config folder: `CLAUDE_CONFIG_DIR`, else `~/.claude`. Also
@@ -81,7 +87,7 @@ fn busy_sessions(config: &Path, skip: &[String], alive: impl Fn(u32) -> bool) ->
                 .join(folder_name(&s.cwd))
                 .join(format!("{}.jsonl", s.session_id));
             let doing = transcript_doing(&transcript).unwrap_or("Working").to_string();
-            LiveAgent { session_id: s.session_id, cwd: s.cwd, doing }
+            LiveAgent { session_id: s.session_id, cwd: s.cwd, doing, harness: "claude".into() }
         })
         .collect();
     live.sort_by(|a, b| a.session_id.cmp(&b.session_id));

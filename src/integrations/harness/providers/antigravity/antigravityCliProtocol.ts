@@ -337,12 +337,15 @@ function turnMetrics(usage: Record<string, unknown> | null): HarnessEvent | null
   const inputTokens = tokens(usage, "input_tokens");
   const outputTokens = tokens(usage, "output_tokens");
   const cacheReadTokens = tokens(usage, "cache_read_tokens");
+  // Reported apart from the output (live: total_tokens = input + output), billed as output (`turnPrice.ts`).
+  const thinkingTokens = tokens(usage, "thinking_tokens");
   if (inputTokens == null && outputTokens == null && cacheReadTokens == null) return null;
   const cacheable = (inputTokens ?? 0) + (cacheReadTokens ?? 0);
   return {
     type: "turn.metrics",
     ...(inputTokens != null ? { inputTokens } : {}),
     ...(outputTokens != null ? { outputTokens } : {}),
+    ...(thinkingTokens ? { thinkingTokens } : {}),
     ...(cacheReadTokens != null ? { cacheReadTokens } : {}),
     ...(cacheReadTokens != null && cacheable > 0
       ? { cacheHitPercent: (cacheReadTokens / cacheable) * 100 }

@@ -24,6 +24,7 @@ import {
   buildThreadStartParams,
   buildTurnStartParams,
   buildTurnSteerParams,
+  childTurnChange,
   isRecoverableThreadResumeError,
   mapApprovalRequest,
   codexSubagentStates,
@@ -56,6 +57,7 @@ import type {
   RewindLastTurnResult,
   SendTurnInput,
   SteerTurnInput,
+  StopTaskResult,
 } from "../../core/types";
 
 type ApprovalOutcome = ApprovalDecision | "cancelled";
@@ -113,6 +115,8 @@ type Live = {
   notificationQueue: Promise<void> | null;
   /** Child thread id -> the agent tool row that spawned it. */
   subagentThreads: Map<string, string>;
+  /** Child thread id -> its turn running now (its own `turn/started`), which `stopCodexTask` interrupts. */
+  subagentTurns: Map<string, string>;
   /** Child notifications that arrived before their row was known. */
   pendingSubagent: Map<string, Array<{ method: string; params: unknown }>>;
   /** Agent rows still running, by call id, with the name to settle them under. */
@@ -387,6 +391,28 @@ export async function cancelCodexTurn(sessionId: string): Promise<void> {
   ]);
 }
 
+/**
+ * Stops ONE subagent of the turn, its lead going on (parity row 23): `turn/interrupt` on the child thread's own
+ * running turn, for each child thread the agent row `callId` spawned. Probed on codex-cli 0.167: the child's turn
+ * ends `interrupted`; the lead's own `wait` on it did not return within 290 s in that probe, so the lead may sit
+ * waiting until its own wait gives up or the owner stops the lead.
+ */
+export async function stopCodexTask(sessionId: string, callId: string): Promise<StopTaskResult> {
+  const live = liveByThread.get(sessionId);
+  if (!live) return { stopped: false, reason: "That chat is not running in Codex any more." };
+  const running = [...live.subagentThreads]
+    .filter(([, owner]) => owner === callId)
+    .map(([threadId]) => ({ threadId, turnId: live.subagentTurns.get(threadId) }))
+    .filter((child): child is { threadId: string; turnId: string } => !!child.turnId);
+  if (!running.length) return { stopped: false, reason: "That agent is not running any more." };
+  try {
+    await Promise.all(running.map((child) => live.rpc.request("turn/interrupt", child)));
+  } catch (error) {
+    return { stopped: false, reason: `Codex refused to stop it: ${error instanceof Error ? error.message : String(error)}` };
+  }
+  return { stopped: true };
+}
+
 export async function stopCodexSession(sessionId: string): Promise<void> {
   cancelledThreads.delete(sessionId);
   const live = liveByThread.get(sessionId);
@@ -657,6 +683,7 @@ async function ensureLive(input: HarnessSessionInput): Promise<Live> {
        turnGeneration: 0,
        notificationQueue: null,
        subagentThreads: new Map(),
+      subagentTurns: new Map(),
       pendingSubagent: new Map(),
       openAgentRows: new Map(),
       openCommands: new Map(),
@@ -818,6 +845,10 @@ function handleNotification(
       ? stringField(asRecord(rec?.thread), "id")
       : undefined);
   if (threadId && threadId !== live.threadId) {
+    // The child's own turn, for stopping that one agent (`stopCodexTask`).
+    const childTurn = childTurnChange(method, params);
+    if (childTurn?.turnId) live.subagentTurns.set(threadId, childTurn.turnId);
+    else if (childTurn) live.subagentTurns.delete(threadId);
     return handleSubagentNotification(live, threadId, method, params);
   }
   // A Codex turn is a sequence of items. Completing an agentMessage does not
@@ -1220,6 +1251,7 @@ function finishActiveTurn(live: Live, extraEvents: HarnessEvent[] = []): void {
   live.emittedReasoningByItem.clear();
   live.emittedGeneratedImages.clear();
   live.subagentThreads.clear();
+  live.subagentTurns.clear();
   live.pendingSubagent.clear();
   for (const event of extraEvents) {
     live.onEvent(event);

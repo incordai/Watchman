@@ -4,6 +4,7 @@ mod account_identity;
 mod agent_tools;
 mod app_log;
 mod agents_live;
+mod agents_live_codex;
 mod autostart;
 mod automations;
 mod azure_devops;

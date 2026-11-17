@@ -60,13 +60,16 @@ describe("the floating bar's status", () => {
     expect(minibarStatus([session()]).doing).toBe("");
   });
 
-  it("names the Claude sessions it runs, so a chat outside is never counted twice", () => {
+  // SPEC CHANGED (parity row 24, 2026-11-17): Codex chats outside Watchman are shown too, so Watchman's own Codex
+  // sessions are named as well. Fails if a session Watchman runs could be counted again as one outside.
+  it("names the Claude and Codex sessions it runs, so a chat outside is never counted twice", () => {
     const own = minibarStatus([
       session({ providerSessionId: "c-1" }),
       session({ harness: "codex", providerSessionId: "x-1" }),
+      session({ harness: "antigravity", providerSessionId: "a-1" }),
       session(),
     ]).own;
-    expect(own).toEqual(["c-1"]);
+    expect(own).toEqual(["c-1", "x-1"]);
   });
 
   it("raises its dot while an approval or a question waits on the owner, and lowers it once answered", () => {

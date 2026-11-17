@@ -157,7 +157,10 @@ export function minibarStatus(
     working,
     agents: barAgents(sessions, finished, chats),
     doing: working === 1 ? (busy[0] ? sessionDoing(busy[0]) : chats[0]!.doing) : "",
-    own: sessions.flatMap((session) => (session.harness === "claude" && session.providerSessionId ? [session.providerSessionId] : [])),
+    // The agents whose chats outside Watchman are shown too (agents_live.rs): its own are never counted twice.
+    own: sessions.flatMap((session) =>
+      (session.harness === "claude" || session.harness === "codex") && session.providerSessionId ? [session.providerSessionId] : [],
+    ),
     attention: asks.length > 0,
     asks,
   };
