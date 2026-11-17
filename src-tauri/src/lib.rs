@@ -489,6 +489,7 @@ pub fn run() {
             control::control_unfinished,
             memory_engine::memory_engine_status,
             memory_engine::memory_engine_repair,
+            memory_engine::chat_board::chat_whiteboard_server,
             memory_engine::local_models::local_models_choices,
             memory_engine::local_models::local_models_choose,
             memory_engine::local_models::local_models_restart_engine,

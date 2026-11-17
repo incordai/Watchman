@@ -16,6 +16,8 @@
 //! The installer's hooks (`src-tauri/windows/hooks.nsh`) stop the engine
 //! before its file is replaced and remove the OS task on uninstall.
 
+/// The board for a Chat page reply (its isolated Claude): the engine's own entry, this install's script only.
+pub mod chat_board;
 pub mod config;
 pub mod host;
 pub mod local_models;

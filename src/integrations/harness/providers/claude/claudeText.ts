@@ -29,7 +29,9 @@ import {
   tryParseJsonRecord,
   turnMetricsFromResult,
   turnStatusFromResult,
+  type ClaudeMcpServer,
 } from "./claudeProtocol";
+import { invoke } from "@tauri-apps/api/core";
 import type { Attachment, TurnIntent } from "../../../../features/sessions/model/session";
 import type { HarnessEvent } from "../../core/types";
 import { mergeStream } from "../../core/streamText";
@@ -87,8 +89,27 @@ type TextSettings = {
   maxTurns?: number;
   tools?: readonly string[];
   allowedTools?: readonly string[];
-  mcpServers?: Record<string, { type: "http"; url: string }>;
+  mcpServers?: Record<string, ClaudeMcpServer>;
 };
+
+/** Watchman Whiteboard's stdio server, as the engine gave it to every agent (src-tauri memory_engine/chat_board.rs). */
+export type ChatBoardServer = Extract<ClaudeMcpServer, { type: "stdio" }>;
+
+/** The board's tools as Claude names them (its server is `whiteboard` in every agent, Inmem providers::whiteboard). */
+const BOARD_TOOLS = "mcp__whiteboard__*";
+
+/**
+ * The board for a Chat page reply: this install's board as the engine wired it into Claude, or null when there is
+ * none (no board shipped, not wired yet, no Node, or not in the app). Asked for each reply: the entry can change.
+ */
+export async function chatBoardServer(): Promise<ChatBoardServer | null> {
+  try {
+    const server = await invoke<ChatBoardServer | null>("chat_whiteboard_server");
+    return server && server.type === "stdio" && server.command && Array.isArray(server.args) ? server : null;
+  } catch {
+    return null;
+  }
+}
 
 type InFlightTool = {
   id: string;
@@ -152,8 +173,11 @@ export function textSettings(
   readFiles = false,
   /** A Chat page reply: it may answer with the engine's `explain` tool (`EXPLAIN_TOOL`). */
   explain = false,
+  /** With `explain` (a Chat page reply): Watchman Whiteboard's server, its tools pre-approved (`chatBoardServer`). */
+  board: ChatBoardServer | null = null,
 ): TextSettings {
   const withExplain = explain && !noTools;
+  const withBoard = withExplain ? board : null;
   const news = research ? newsSourceTools(sources) : { servers: {}, allowed: [] };
   const effort = modelSettings?.effort?.trim() || undefined;
   const context = modelSettings?.context?.trim() || undefined;
@@ -166,17 +190,34 @@ export function textSettings(
   if (isClaudeUltracodeEffort(effort)) settings.ultracode = true;
   const tools = textTools(research, readFiles, readOnly, noTools, news);
   return {
-    key: JSON.stringify({ effort, context, thinking, fast, readOnly, research, readFiles, noTools, news: news.servers, explain: withExplain }),
+    key: JSON.stringify({
+      effort,
+      context,
+      thinking,
+      fast,
+      readOnly,
+      research,
+      readFiles,
+      noTools,
+      news: news.servers,
+      explain: withExplain,
+      board: withBoard,
+    }),
     launchModel: resolveClaudeApiModelId(model, context),
     effort: normalizeClaudeCliEffort(effort, model),
     promptEffort: effort,
     settings,
     ...tools,
-    // The engine's memory server with its explain tool alone pre-approved: the chat process has no other.
+    // The engine's memory server with its explain tool alone pre-approved, and Watchman Whiteboard (the owner,
+    // 2026-11-17: the board on the Chat page too) with its tools: the chat process has no other.
     ...(withExplain
       ? {
-          allowedTools: [...(tools.allowedTools ?? []), EXPLAIN_TOOL],
-          mcpServers: { ...tools.mcpServers, memory: { type: "http" as const, url: `${MEMORY_ENGINE_ORIGIN}${ENGINE_API.account.mcp}` } },
+          allowedTools: [...(tools.allowedTools ?? []), EXPLAIN_TOOL, ...(withBoard ? [BOARD_TOOLS] : [])],
+          mcpServers: {
+            ...tools.mcpServers,
+            memory: { type: "http" as const, url: `${MEMORY_ENGINE_ORIGIN}${ENGINE_API.account.mcp}` },
+            ...(withBoard ? { whiteboard: withBoard } : {}),
+          },
         }
       : {}),
   };
@@ -326,6 +367,8 @@ async function promptOnLive(input: {
 }): Promise<string> {
   input.signal?.throwIfAborted();
   const model = pickTextModel(input.model);
+  const board = input.explain && !input.noTools ? await chatBoardServer() : null;
+  input.signal?.throwIfAborted();
   const settings = textSettings(
     model,
     textRunSettings(model, input.modelSettings, input.noTools),
@@ -335,6 +378,7 @@ async function promptOnLive(input: {
     undefined,
     input.readFiles,
     input.explain,
+    board,
   );
   const session = await ensureLive(
     input.cwd,
