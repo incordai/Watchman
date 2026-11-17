@@ -57,3 +57,14 @@ Changes made by Incord AI, newest last:
   hides the library's "Browse libraries" button and the Help dialog's links to Excalidraw's sites (new
   page/brand.mjs, served at GET /brand.mjs). Excalidraw's MIT credit stays in NOTICE. Tests:
   test/unit/brand.test.js and a case in test/integration/server.test.js.
+- 2026-11-17: outside an agent turn Watchman started (an agent in a plain terminal, a test over SSH),
+  open_board shows the board in a tab of the running Watchman too (the owner's choice: the browser of
+  the OS only when Watchman is not available). lib/watchman-tab.js finds Watchman as watchman-cli does,
+  through runtime.json in its app-data folder (WATCHMAN_DATA_DIR first; else %APPDATA%,
+  ~/Library/Application Support, or $XDG_DATA_HOME or ~/.local/share, then ai.incord.watchman), checks
+  that its process runs and its endpoint is a loopback address, and asks the runtime method
+  browser.openLocal with the owner token, only for a board on this computer. When Watchman is not
+  running, does not answer or cannot show it, the browser of the OS opens the board and the reply says
+  browser=opened reason="...". The order (the turn's endpoint, then runtime.json, then the system
+  browser) is lib/watchman-tab.js showBoard, which mcp.js openBoard now calls. Tests: new cases in
+  test/unit/watchman-tab.test.js and test/integration/mcp.test.js.
