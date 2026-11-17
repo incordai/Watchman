@@ -199,6 +199,16 @@ async function main() {
 
   const mathStarted = Date.now();
   const rows = await stageMath();
+  // The page's part of the math and science tools, in the same table: Plotly (3D charts) and KaTeX's stylesheet and
+  // fonts (the page's fallback for a math step).
+  const pageBytes = (names) => files.filter((f) => names.some((n) => f === n || f.startsWith(`${n}/`) || f.startsWith(`${n}.`)))
+    .reduce((sum, f) => sum + fs.statSync(path.join(VENDOR, f)).size, 0);
+  const pageRow = (name, label, staged) => {
+    const pkg = JSON.parse(fs.readFileSync(path.join(packageDir(name), "package.json"), "utf8"));
+    rows.push({ name: label, version: pkg.version, license: pkg.license, published: dirBytes(packageDir(name)), staged });
+  };
+  pageRow("plotly.js-dist-min", "plotly.js-dist-min (page)", pageBytes(["plotly"]));
+  pageRow("katex", "katex (page: css, fonts)", pageBytes(["katex"]));
   console.log(`[whiteboard] staged the math libraries for Node in ${((Date.now() - mathStarted) / 1000).toFixed(1)} s:\n${sizeTable(rows)}`);
 }
 
