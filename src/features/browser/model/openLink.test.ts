@@ -64,18 +64,17 @@ describe("openLink", () => {
     expect(browserOpens()).toEqual([]);
   });
 
-  // The owner, 2026-11-17: every link opens in our browser, never Chrome or another one. A Watchman
-  // Browser that refuses is asked once more; then nothing opens, and the log says why.
-  it("never falls back to the system browser when Watchman Browser refuses or fails", async () => {
+  // The owner, 2026-11-17: our browser first; the system's default only when ours is not available.
+  // A Watchman Browser that refuses is asked once more before the system browser opens the link.
+  it("asks Watchman Browser twice, then falls back to the system browser", async () => {
     mocks.invoke.mockImplementation(async (command: unknown) => {
       if (command === "browser_open") throw "could not open the browser";
       return undefined;
     });
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    expect(await openLink("https://example.com")).toBe("none");
-    expect(mocks.openUrl).not.toHaveBeenCalled();
+    expect(await openLink("https://example.com")).toBe("system");
     expect(browserOpens()).toHaveLength(2);
-    expect(logged().map(([event]) => event)).toContain("link.not_opened");
+    expect(mocks.openUrl).toHaveBeenCalledWith("https://example.com");
     warn.mockRestore();
   });
 
@@ -91,16 +90,16 @@ describe("openLink", () => {
   });
 
   // A click that did nothing at all on macOS: the request reached a window that never made the tab.
-  // Watchman is asked once more; the system browser is never used (the owner, 2026-11-17).
-  it("asks Watchman again when no tab answers, and never uses the system browser", async () => {
+  // Watchman is asked once more; then the system browser, so a link always opens (the owner, 2026-11-17).
+  it("asks Watchman again when no tab answers, then uses the system browser", async () => {
     vi.useFakeTimers();
     browserOpensAs(true);
     const opened = openLink("https://news.example.com/story?id=1");
     await vi.advanceTimersByTimeAsync(2 * OPEN_TAB_KNOWN_MS + 2);
-    expect(await opened).toBe("none");
-    expect(mocks.openUrl).not.toHaveBeenCalled();
+    expect(await opened).toBe("system");
     expect(browserOpens()).toHaveLength(2);
-    expect(logged().map(([event]) => event)).toEqual(["link.clicked", "link.unconfirmed", "link.unconfirmed", "link.not_opened"]);
+    expect(mocks.openUrl).toHaveBeenCalledWith("https://news.example.com/story?id=1");
+    expect(logged().map(([event]) => event)).toEqual(["link.clicked", "link.unconfirmed", "link.unconfirmed", "link.opened"]);
   });
 
   it("keeps the link in Watchman when the second ask answers", async () => {

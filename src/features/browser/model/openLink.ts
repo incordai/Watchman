@@ -25,8 +25,8 @@ const MAIL = /^mailto:/i;
  * (`settings/model/displayPrefs.ts` `loadOpenLinksInWatchman`). It goes to the
  * system browser instead only when that setting is off, or in the phone/web
  * client (`platform/web/mode.ts` `isWebClient`: it has no Watchman Browser
- * window); when Watchman Browser refuses or fails, it is asked once more and
- * nothing else opens (the owner, 2026-11-17: our browser only). `mailto:` goes to the
+ * window), and when Watchman Browser refuses or fails twice (the owner,
+ * 2026-11-17: our browser first, the system's default only as the fallback). `mailto:` goes to the
  * system's mail app. Any other scheme (file:, javascript:, ...) opens nothing,
  * as these links never did: a reply must not open a file or a program.
  *
@@ -47,9 +47,10 @@ export async function openLink(url: string): Promise<LinkTarget> {
     return "none";
   }
   if (!isWebClient() && loadOpenLinksInWatchman()) {
-    // Our browser only (the owner, 2026-11-17: every link opens in Watchman, never Chrome or another
-    // browser). A Watchman Browser that refuses, or a window that never makes the tab (on macOS a
-    // click that did nothing at all), is asked once more; then nothing opens and the log says why.
+    // Our browser first (the owner, 2026-11-17: every link opens in Watchman; the system's default
+    // browser only when ours is not available). A Watchman Browser that refuses, or a window that
+    // never makes the tab (on macOS a click that did nothing at all), is asked once more; only then
+    // does the system browser open the link, so a link always opens somewhere.
     for (let ask = 1; ask <= LINK_ASKS; ask += 1) {
       try {
         const opening = await askForBrowserTab(link, "link");
@@ -63,14 +64,12 @@ export async function openLink(url: string): Promise<LinkTarget> {
         console.warn("Watchman Browser did not open the link:", error);
       }
     }
-    appLog("link.not_opened", `${where} Watchman Browser did not open it; no other browser is used`);
-    return "none";
   }
   await openInSystem(link, where);
   return "system";
 }
 
-/** How many times a link asks Watchman Browser before it gives up (never for another browser). */
+/** How many times a link asks Watchman Browser before the system browser opens it. */
 const LINK_ASKS = 2;
 
 /**
