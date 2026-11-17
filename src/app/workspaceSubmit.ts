@@ -30,6 +30,8 @@ export type SubmitOptions = ComposerTurnOptions & {
   buildTarget?: PlanBuildTarget;
   managed?: boolean;
   orchestrationRetry?: OrchestrationProposal;
+  /** The card the owner pressed Research more on: the plan is made again from it (`researchMoreNote`). */
+  orchestrationResearch?: OrchestrationProposal;
   appRequestId?: string;
   onSettled?: (outcome: ControlOutcome) => void;
   /** Generate a fresh title even when this is not the session's first turn. */

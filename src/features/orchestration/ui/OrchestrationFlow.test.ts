@@ -129,6 +129,9 @@ const button = (text: string) =>
   [...document.querySelectorAll("button")].find((element) =>
     element.textContent?.includes(text),
   )!;
+/** The button whose whole text is `text` (the card's Go would also match inside other words). */
+const exactButton = (text: string) =>
+  [...document.querySelectorAll("button")].find((element) => element.textContent?.trim() === text);
 async function click(element: Element) {
   expect(element).toBeTruthy();
   await act(async () => {
@@ -418,7 +421,7 @@ describe("orchestration composer and card", () => {
       ].find((option) => option.textContent === "1")!,
     );
     expect(confirm).not.toHaveBeenCalled();
-    await click(button("Confirm & start"));
+    await click(exactButton("Go"));
     expect(confirm).toHaveBeenCalledWith(
       expect.objectContaining({
         settings: expect.objectContaining({ maxWorkers: 1 }),
@@ -462,7 +465,50 @@ describe("orchestration composer and card", () => {
       ),
     );
     expect(container.querySelector("[data-orchestration-review]")).toBeNull();
-    expect(container.textContent).not.toContain("Confirm & start");
+    expect(exactButton("Go")).toBeUndefined();
+    expect(exactButton("Talk more")).toBeUndefined();
+  });
+
+  // The owner, 2026-11-17: before the card is confirmed the lead explains the plan in plain words, and
+  // the card offers Go, Talk more and Research more; the last two go back to the lead. Fails if the
+  // explanation is not on the card, a button is missing, or one of them starts the run.
+  it("explains the plan in plain words and offers Go, Talk more and Research more", async () => {
+    const proposal: OrchestrationProposal = {
+      version: 1,
+      leadId: "lead",
+      cwd: "/repo",
+      request: "Build",
+      author: { harness: "codex", model: "codex:one", name: "Lead" },
+      settings: { choices: [{ harness: "codex", model: "codex:one", name: "Worker One" }], maxWorkers: 2 },
+      status: "ready",
+      title: "Build settings",
+      summary: "Split UI and persistence",
+      explanation: "First one worker builds the form, then another saves it, then the tests run.",
+      tasks: [
+        { id: "ui", title: "Settings UI", prompt: "Build the form", harness: "codex", model: "codex:one", files: ["src/settings"], dependsOn: [] },
+      ],
+    };
+    const confirm = vi.fn(async () => {});
+    const talkMore = vi.fn();
+    const researchMore = vi.fn();
+    await act(async () =>
+      root.render(
+        createElement(
+          OrchestrationActions.Provider,
+          { value: { update: () => {}, confirm, retry: () => {}, open: () => {}, talkMore, researchMore } },
+          createElement(AgentTranscript, { blocks: [{ id: "card", role: "plan", text: "", orchestration: proposal }] }),
+        ),
+      ),
+    );
+    const review = container.querySelector("[data-orchestration-review]")!;
+    expect(review.textContent).toContain("First one worker builds the form, then another saves it, then the tests run.");
+    await click(exactButton("Talk more"));
+    expect(talkMore).toHaveBeenCalledWith("lead", "card");
+    await click(exactButton("Research more"));
+    expect(researchMore).toHaveBeenCalledWith("lead", "card");
+    expect(confirm).not.toHaveBeenCalled();
+    await click(exactButton("Go"));
+    expect(confirm).toHaveBeenCalledTimes(1);
   });
   it("opens worker panes from View agents instead of the sidebar", async () => {
     const open = vi.fn();

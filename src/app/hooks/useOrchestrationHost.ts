@@ -80,6 +80,7 @@ import {
 import { orchestrator } from "../../features/orchestration/model/orchestrator";
 import { replyToQuestion } from "../model/questionReply";
 import {
+  TALK_MORE_PROMPT,
   validateOrchestrationSettings,
   withOrchestrationProposal,
   type OrchestrationProposal,
@@ -1261,6 +1262,26 @@ export function useOrchestrationHost(input: OrchestrationHostInput) {
           origin: "automated:orchestration",
           intent: "orchestrate",
           orchestrationRetry: proposal,
+        });
+      },
+      // The card's Talk more (the owner, 2026-11-17): the lead talks the plan over; nothing starts, and
+      // the card stays as it is for Go.
+      talkMore: (leadId: string, blockId: string) => {
+        const session = sessionsRef.current.find((entry) => entry.id === leadId);
+        const proposal = session?.blocks.find((block) => block.id === blockId)?.orchestration;
+        if (!session || session.busy || proposal?.status !== "ready") return;
+        onSubmit(leadId, TALK_MORE_PROMPT, [], { origin: "automated:orchestration" });
+      },
+      // The card's Research more: the lead researches what the plan is unsure of and plans again,
+      // from the card the owner read, giving a new card.
+      researchMore: (leadId: string, blockId: string) => {
+        const session = sessionsRef.current.find((entry) => entry.id === leadId);
+        const proposal = session?.blocks.find((block) => block.id === blockId)?.orchestration;
+        if (!session || session.busy || proposal?.status !== "ready") return;
+        onSubmit(leadId, proposal.request, [], {
+          origin: "automated:orchestration",
+          intent: "orchestrate",
+          orchestrationResearch: proposal,
         });
       },
     }),

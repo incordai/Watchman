@@ -549,6 +549,25 @@ export function OrchestrationPreview({
               Try again
             </button>
           )}
+          {/* Before Go, back to the lead (the owner, 2026-11-17): talk it over, or research more. */}
+          {!run && proposal.status === "ready" && actions?.talkMore && (
+            <button
+              className={secondary}
+              disabled={!editable}
+              onClick={() => actions.talkMore?.(proposal.leadId, block.id)}
+            >
+              Talk more
+            </button>
+          )}
+          {!run && proposal.status === "ready" && actions?.researchMore && (
+            <button
+              className={secondary}
+              disabled={!editable}
+              onClick={() => actions.researchMore?.(proposal.leadId, block.id)}
+            >
+              Research more
+            </button>
+          )}
           {!run && ["ready", "starting"].includes(proposal.status) && (
             <button
               className="btn btn-primary btn-sm"
@@ -558,7 +577,7 @@ export function OrchestrationPreview({
               }
             >
               <Play className="size-3" strokeWidth={1.75} />
-              {starting ? "Starting…" : "Confirm & start"}
+              {starting ? "Starting…" : "Go"}
             </button>
           )}
           {run && (
@@ -580,6 +599,12 @@ export function OrchestrationPreview({
           )}
         </div>
       </div>
+      {!planning && proposal.explanation && (
+        // The lead's plan in plain words, read before Go (the owner, 2026-11-17).
+        <p className="whitespace-pre-line px-3 pb-2.5 text-[12.5px] leading-5 text-content/75" data-orchestration-explanation>
+          {proposal.explanation}
+        </p>
+      )}
       {planning && (
         <p className="px-3 pb-2.5 text-[12px] leading-5 text-content/50">
           {proposal.settings.choices.length

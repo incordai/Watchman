@@ -114,6 +114,7 @@ import {
   orchestrationPlanningPrompt,
   orchestrationRepairPrompt,
   proposalBlock,
+  researchMoreNote,
   withOrchestrationProposal,
   type OrchestrationProposal,
 } from "../../features/orchestration/model/orchestrationPlan";
@@ -1285,13 +1286,18 @@ export function useSubmitSession(input: SubmitSessionInput): Submit {
                   error: options.orchestrationRetry.error,
                   response: options.orchestrationRetry.response,
                 })
-              : (enginePlanPrompt ??
-                orchestrationPlanningPrompt(
-                  prompt,
-                  proposalDraft.settings,
-                  proposalDraft.checkoutCwd ?? proposalDraft.cwd,
-                  planMemory,
-                ))
+              : enginePlanPrompt
+                ? // The owner's Research more rides on the engine's plan prompt too.
+                  [enginePlanPrompt, options?.orchestrationResearch ? researchMoreNote(options.orchestrationResearch) : ""]
+                    .filter(Boolean)
+                    .join("\n\n")
+                : orchestrationPlanningPrompt(
+                    prompt,
+                    proposalDraft.settings,
+                    proposalDraft.checkoutCwd ?? proposalDraft.cwd,
+                    planMemory,
+                    options?.orchestrationResearch ? researchMoreNote(options.orchestrationResearch) : "",
+                  )
             : planTurn
               ? planTurnPrompt(prompt, planMemory)
               : prompt;

@@ -17,7 +17,7 @@ import {
   shellPath,
 } from "./orchestration";
 import { newSession } from "../../sessions/model/session";
-import type { OrchestrationProposal } from "./orchestrationPlan";
+import { MILESTONE_PARTS_RULE, type OrchestrationProposal } from "./orchestrationPlan";
 import { normalizeOrchestrationRun } from "./orchestrationState";
 import { previewFromToolPart } from "../../../integrations/harness/providers/opencode/opencodeProtocol";
 
@@ -321,6 +321,16 @@ describe("local orchestration", () => {
     vi.mocked(fetchSubagentLimit).mockResolvedValueOnce({ value: 3, min: 1, max: 3, fallback: 2 });
     await f.manager.start("lead", ["codex"], 3);
     expect(f.manager.run("lead")?.maxWorkers).toBe(3);
+  });
+
+  // Gap 4 of orchestration-check.md: the running lead gets the same milestone rule as the planner, so
+  // a roadmap notice telling it to make worktrees and sub-agents itself never wins.
+  it("tells the running lead that a milestone's parts are the run's workers, never its own worktrees", async () => {
+    const f = setup();
+    await f.start();
+    const prompt = f.manager.prompt("lead", "go on");
+    expect(prompt).toContain(MILESTONE_PARTS_RULE);
+    expect(prompt).toContain("create worktrees");
   });
 
   it("starts with the default limit of 2 when the engine cannot say, and never more than 3", async () => {
