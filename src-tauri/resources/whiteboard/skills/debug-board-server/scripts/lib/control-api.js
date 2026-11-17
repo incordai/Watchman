@@ -81,7 +81,8 @@ function createControlApi({ handlers, maxTextChars, sayWaitMs, redact, clock, on
       }
       case "POST /v1/signal": {
         const request = parseJsonBody(await readBody(req, MAX_BODY_BYTES), false);
-        handlers.signal(String(request.state || ""));
+        // Watchman Whiteboard: the agent's name, for the page's labels (board-hub.js setSignal checks it).
+        handlers.signal(String(request.state || ""), typeof request.agent === "string" ? request.agent : null);
         return [200, { state: request.state }];
       }
       // Operations by Claude (0.5.0). The handlers check the body; draw, mermaid, and edit wait for the Leader.

@@ -7,7 +7,7 @@ require("../support/private-temp");
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { boardWithPage, textOf, el, pngFile } = require("../support/mcp-harness");
+const { boardWithPage, textOf, el, pngFile, until } = require("../support/mcp-harness");
 
 const PORT = 46200 + Math.floor(Math.random() * 600) * 2;
 
@@ -18,6 +18,12 @@ const drawn = (job) => job.elements.map((s) => el(s.id, { type: s.type, x: job.x
 test("draw_plot and draw_chart draw the board's own elements, with ids an agent can edit, and say the summary", async () => {
   const { mcp, page, close } = await boardWithPage("plot", PORT);
   try {
+    // The page's labels name the agent the MCP server serves (its client's name at initialize), never a fixed one.
+    await mcp.rpc("initialize", { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "codex-mcp-client", version: "1" } });
+    await mcp.tool("show_activity", { state: "working" });
+    const signal = await until(() => page.received.find((m) => m.type === "signal" && m.data.state === "working"), 5000, "signal");
+    assert.deepEqual(signal.data, { state: "working", agent: "Codex" });
+
     const tools = (await mcp.rpc("tools/list", {})).result.tools;
     for (const name of ["draw_plot", "draw_chart"]) {
       const tool = tools.find((t) => t.name === name);

@@ -464,7 +464,7 @@ async function logPath() {
 // @purity non-pure
 async function readMessages(args) {
   try {
-    await control("POST", "/v1/signal", { state: "reading" });
+    await control("POST", "/v1/signal", { state: "reading", agent: agentName });
   } catch (error) {
     // The log is read either way.
   }
@@ -513,9 +513,24 @@ async function writeAnswer(args) {
   return textResult(line + extras({ replaced: done.replaced }));
 }
 
+// Watchman Whiteboard (the owner's rule: nothing on the board names one agent): the agent's own name, from the MCP
+// client's name at initialize, for the page's labels ("Codex: reading your text"); null when the client is not one
+// Watchman runs, and the page then says "Agent".
+// @purity pure
+function agentNameOf(clientInfo) {
+  const name = String((clientInfo && clientInfo.name) || "").toLowerCase();
+  if (name.includes("claude")) return "Claude";
+  if (name.includes("codex")) return "Codex";
+  if (/antigravity|\bagy\b|gemini/.test(name)) return "agy";
+  return null;
+}
+
+// This agent session's name (onInitialize below), sent with every signal.
+let agentName = null;
+
 // @purity non-pure
 async function showActivity(args) {
-  await control("POST", "/v1/signal", { state: args.state });
+  await control("POST", "/v1/signal", { state: args.state, agent: agentName });
   return textResult(`ok signal=${args.state}`);
 }
 
@@ -1256,10 +1271,13 @@ if (require.main === module) {
   // Watchman Whiteboard: the math libraries run in this process (check_math and the other science tools); whatever
   // one prints goes to the log, never to standard output, which is the JSON-RPC channel.
   for (const name of ["log", "info", "warn", "debug"]) console[name] = (...parts) => log(parts.map(String).join(" "));
+  const onInitialize = (params) => {
+    agentName = agentNameOf(params && params.clientInfo);
+  };
   serveStdio(
-    { name: "whiteboard", version: VERSION, instructions: INSTRUCTIONS, tools: TOOLS, callTool },
+    { name: "whiteboard", version: VERSION, instructions: INSTRUCTIONS, tools: TOOLS, callTool, onInitialize },
     { input: process.stdin, output: process.stdout, log },
   ).then(() => process.exit(0));
 }
 
-module.exports = { TOOLS, INSTRUCTIONS, NEXT, settings, shortChanges, drawnLine, errorDetail, listIds, networkError };
+module.exports = { TOOLS, INSTRUCTIONS, NEXT, settings, shortChanges, drawnLine, errorDetail, listIds, networkError, agentNameOf };

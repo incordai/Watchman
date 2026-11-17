@@ -643,7 +643,7 @@ async function main() {
       board: () => ({ items: toItems(elements), pageCount: hub.pageCount() }),
       say: (text, at) => hub.queueAnswer(text, at),
       shot: takeShot,
-      signal: (state) => hub.setSignal(state),
+      signal: (state, agent) => hub.setSignal(state, agent),
       stop,
       draw,
       mermaid,

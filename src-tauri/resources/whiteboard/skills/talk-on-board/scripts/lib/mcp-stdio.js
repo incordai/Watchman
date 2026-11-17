@@ -37,6 +37,8 @@ function serveStdio(server, io) {
     const params = message.params || {};
     switch (message.method) {
       case "initialize":
+        // Watchman Whiteboard: who the client is (its clientInfo), for the board page's labels (mcp.js agentNameOf).
+        if (typeof server.onInitialize === "function") server.onInitialize(params);
         reply(message.id, {
           protocolVersion: chooseVersion(params.protocolVersion),
           capabilities: { tools: {} },
