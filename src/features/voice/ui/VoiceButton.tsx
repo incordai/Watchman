@@ -329,14 +329,15 @@ export function VoiceButton({
       {
         onText: (text) => {
           clearError("voice:dictation");
+          // The voice heard back through the microphone, while it speaks or just after: dropped,
+          // never typed and never a send (the owner, 2026-11-11), in hands-free and at the mic alone
+          // (2026-11-17), which now records over the voice too. What the owner says over it is written.
+          const recent = voiceTalking.current || Date.now() - voiceDoneAt.current < ECHO_AFTER_MS;
+          if (recent && isVoiceEcho(text, saidRecently(), wordsBeingSaid())) {
+            appLog("voice.echo_dropped", `chars=${text.length} talking=${voiceTalking.current} mic=${!autoRef.current}`);
+            return;
+          }
           if (voiceModeRef.current && autoRef.current) {
-            // The voice heard back through the microphone, while it speaks or just after: dropped,
-            // never typed (the owner, 2026-11-11). What the owner says over it is written.
-            const recent = voiceTalking.current || Date.now() - voiceDoneAt.current < ECHO_AFTER_MS;
-            if (recent && isVoiceEcho(text, saidRecently(), wordsBeingSaid())) {
-              appLog("voice.echo_dropped", `chars=${text.length} talking=${voiceTalking.current}`);
-              return;
-            }
             routerRef.current?.heard(text);
             return;
           }
