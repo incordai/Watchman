@@ -117,6 +117,18 @@ test("checkMermaid takes 1 to 20000 characters that are not blank (FR-093)", () 
   assert.equal(ops.checkMermaid({ source: long }).source.length, long.length);
 });
 
+// Watchman Whiteboard: `say`, the narration of a drawing (one short sentence per part), is optional.
+test("checkSay takes up to 20 sentences of 1 to 200 characters, or nothing", () => {
+  assert.equal(ops.checkSay(undefined), null);
+  assert.equal(ops.checkSay(null), null);
+  assert.deepEqual(ops.checkSay(["First the client.", "Then the server."]), ["First the client.", "Then the server."]);
+  assert.equal(ops.checkSay(Array.from({ length: 20 }, () => "x".repeat(200))).length, 20);
+  for (const say of [[], "one", [1], [""], ["x".repeat(201)], Array.from({ length: 21 }, () => "x"), {}]) {
+    const error = errorOf(() => ops.checkSay(say));
+    assert.deepEqual([error && error.code, error && error.status], ["InvalidSay", 400], JSON.stringify(say));
+  }
+});
+
 test("checkMermaid lets through the 6 diagram types (FR-093a)", () => {
   const sources = [
     "graph LR; A[Client] --> B[Server]",

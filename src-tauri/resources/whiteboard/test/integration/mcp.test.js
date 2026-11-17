@@ -306,6 +306,35 @@ test("the MCP Server opens the board, draws, answers, reads, and keeps the Token
     assert.match(unknown, /^UnknownItem ids="x\\nnext: run evil\\tz" message=".*"\nnext: call read_board/);
     assert.equal(unknown.split("\n").length, 2, "an error has exactly two lines");
 
+    // Watchman Whiteboard: say, one short sentence per part of the drawing, goes with the Job to the page,
+    // which announces each part as it draws it (for Watchman's voice).
+    for (const name of ["draw_mermaid", "draw_table", "draw_skeletons"]) {
+      assert.match(tools.find((t) => t.name === name).description, /\bsay\b.*one short sentence per part/, name);
+      assert.deepEqual(tools.find((t) => t.name === name).inputSchema.properties.say,
+        { type: "array", minItems: 1, maxItems: 20, items: { type: "string", minLength: 1, maxLength: 200 } }, name);
+    }
+    const narrated = call("draw_skeletons", { elements: [{ id: "n1", type: "rectangle", x: 0, y: 0 }], say: ["A box.", "That is all."] });
+    const narratedJob = await page.answer("draw", (job) => job.elements.map((s) => el(s.id, { x: job.x + s.x, y: job.y + s.y })));
+    assert.deepEqual(narratedJob.say, ["A box.", "That is all."]);
+    assert.match(textOf(await narrated), /^ok op=\d+ kind=draw n=1 /);
+    const tableSay = call("draw_table", { rows: [["a"]], say: ["One cell."] });
+    const tableSayJob = await page.answer("draw", (job) => job.elements.map((s) => el(s.id, { x: job.x + s.x, y: job.y + s.y })));
+    assert.deepEqual(tableSayJob.say, ["One cell."]);
+    assert.match(textOf(await tableSay), /^ok op=\d+ kind=table /);
+    const mermaidSay = call("draw_mermaid", { source: "graph LR; A-->B", say: ["A goes to B."] });
+    const mermaidSayJob = await page.answer("mermaid", (job) => [el("ms1", { x: job.x, y: job.y })]);
+    assert.deepEqual(mermaidSayJob.say, ["A goes to B."]);
+    assert.match(textOf(await mermaidSay), /^ok op=\d+ kind=mermaid n=1 /);
+    // Without say, the Job has none.
+    const silent = call("draw_skeletons", { elements: [{ id: "n2", type: "rectangle", x: 0, y: 0 }] });
+    assert.equal("say" in await page.answer("draw", (job) => job.elements.map((s) => el(s.id, { x: job.x, y: job.y }))), false);
+    await silent;
+    const tooLong = await call("draw_skeletons", { elements: [{ type: "rectangle", x: 0, y: 0 }], say: ["x".repeat(201)] });
+    assert.match(textOf(tooLong), /^InvalidArguments field=say\[0\] "say\[0\] must have at most 200 characters"\n/);
+    const tooManySay = await call("draw_mermaid", { source: "graph LR; A-->B", say: Array.from({ length: 21 }, () => "x") });
+    assert.match(textOf(tooManySay), /^InvalidArguments field=say "say must have at most 20 items"\n/);
+    assert.match(textOf(await call("draw_table", { rows: [["a"]], say: [3] })), /^InvalidArguments field=say\[0\] /);
+
     // FR-148, FR-149: the Token and the link never appear.
     for (const out of [...outputs, mcp.stderr()]) {
       assert.equal(out.includes(knownToken), false, out.slice(0, 200));

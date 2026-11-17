@@ -200,11 +200,17 @@ test("draw, edit, mermaid, delete, and undo on the real Server (FR-087 to FR-109
     const embed = await control("/v1/draw", { elements: [{ type: "embeddable", x: 0, y: 0 }] });
     assert.deepEqual([embed.status, embed.json.error, embed.json.index, embed.json.field], [400, "InvalidElements", 0, "type"]);
     assert.equal((await control("/v1/draw", { elements: [{ type: "rectangle", x: 0, y: 0, link: "https://x.example" }] })).json.field, "link");
+    // Watchman Whiteboard: a bad narration is refused at once, for draw and mermaid, with no Job for the page.
+    const badSay = await control("/v1/draw", { elements: [{ type: "rectangle", x: 0, y: 0 }], say: ["x".repeat(201)] });
+    assert.deepEqual([badSay.status, badSay.json.error], [400, "InvalidSay"]);
+    assert.equal((await control("/v1/mermaid", { source: "graph LR; A-->B", say: [] })).json.error, "InvalidSay");
+    assert.equal(page.received.some((m) => m.type === "job"), false);
 
     // SC-070: two boxes and an arrow.
-    const drawing = control("/v1/draw", { elements: skeletons, at: { x: 200, y: 300 } });
+    const drawing = control("/v1/draw", { elements: skeletons, at: { x: 200, y: 300 }, say: ["Two boxes.", "One arrow."] });
     const posted = await answerJob(page, "draw", (job) => {
       assert.deepEqual([job.x, job.y, job.opId], [200, 300, 1]);
+      assert.deepEqual(job.say, ["Two boxes.", "One arrow."], "the narration reaches the page");
       return drawnFor(job);
     });
     assert.equal(posted.status, 200);
