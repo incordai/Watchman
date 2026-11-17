@@ -75,6 +75,21 @@
      docs, blog, GitHub and YouTube; the keyboard shortcuts below it stay. */
   .library-menu-browse-button { display: none !important; }
   .HelpDialog__header { display: none !important; }
+  /* Watchman Whiteboard: Watchman's voice character while it speaks (app.js VoiceCharacter, voice.mjs), over the
+     board's lower right corner, above Excalidraw's own corner buttons; it takes no clicks, so the board stays usable. */
+  .wbv { position: fixed; right: 16px; bottom: 64px; z-index: 6; display: flex; align-items: flex-end; gap: 10px;
+    max-width: min(460px, calc(100vw - 32px)); pointer-events: none; }
+  .wbv-face { width: 84px; height: 84px; flex: none; border-radius: 50%; object-fit: cover; background: #e7f5ff;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.18); animation: wbv-talk 0.9s ease-in-out infinite alternate; }
+  .wbv-mark { background: radial-gradient(circle at 35% 35%, #74c0fc, #1971c2); }
+  .wbv-words { min-width: 0; padding: 8px 12px; border-radius: 12px 12px 12px 2px; background: var(--island-bg-color, #fff);
+    color: var(--text-primary-color, #1e1e1e); box-shadow: var(--shadow-island, 0 1px 4px rgba(0, 0, 0, 0.12));
+    font: 15px/1.4 system-ui, sans-serif; }
+  .wbv-name { font-weight: 600; font-size: 12px; color: #1971c2; }
+  .theme--dark .wbv-name { color: #4dabf7; }
+  .wbv-text { overflow-wrap: anywhere; }
+  @keyframes wbv-talk { from { transform: translateY(0) scale(1); } to { transform: translateY(-4px) scale(1.03); } }
+  @media (prefers-reduced-motion: reduce) { .wbv-face { animation: none; } }
 </style>
 <script type="importmap">{"imports":{"react":"https://esm.sh/react@19.2.8","react/jsx-runtime":"https://esm.sh/react@19.2.8/jsx-runtime","react-dom":"https://esm.sh/react-dom@19.2.8","react-dom/client":"https://esm.sh/react-dom@19.2.8/client","@excalidraw/excalidraw":"https://esm.sh/@excalidraw/excalidraw@0.18.1/dist/prod/index.js?external=react,react-dom","@excalidraw/mermaid-to-excalidraw":"https://esm.sh/@excalidraw/mermaid-to-excalidraw@2.2.2?deps=mermaid@11.13.0","qrcode-generator":"https://esm.sh/qrcode-generator@2.0.4","plotly.js-dist-min":"https://esm.sh/plotly.js-dist-min@4.3.0"}}</script>
 </head>

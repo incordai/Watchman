@@ -20,6 +20,8 @@ import {
 import { HIDDEN_TEXTS, WELCOME, menuItems, rebrand, sendLabel, signalLabel } from "/brand.mjs";
 // Watchman Whiteboard: Watchman's theme and glass, from the link's hash (see ../../../UPSTREAM).
 import { canvasBackground, firstAppState, HAND_TOOL, lookAppState, lookFromHash } from "/look.mjs";
+// Watchman Whiteboard: Watchman's voice character on the board (see ../../../UPSTREAM).
+import { VOICE_LINGER_MS, voiceView } from "/voice.mjs";
 // Watchman Whiteboard: the pure half of the drawing animation (see ../../../UPSTREAM).
 import {
   ANIMATION_MARK, REVEAL, SAY_EVENT, animationSpeed, asLinear, isAnimationTemp, outlinePoints, polylineAt,
@@ -86,7 +88,7 @@ let flushTimer = null;
 let source = null;
 let lastStreamMs = 0;
 let reopenTimer = null;
-let status = { online: false, leader: false, signal: "none", agent: null, unsent: 0, autoSend: false, join: [], idleStopAtMs: null };
+let status = { online: false, leader: false, signal: "none", agent: null, voice: null, unsent: 0, autoSend: false, join: [], idleStopAtMs: null };
 // A touch on the page keeps the Server running (0.6.1, FR-159): at most one report every ACTIVITY_MS,
 // and at once while the idle warning is shown.
 const ACTIVITY_MS = 20000;
@@ -323,6 +325,7 @@ function onHello(data) {
   const join = Array.isArray(data.join) ? data.join.filter((target) => target && typeof target.url === "string") : [];
   const idleStopAtMs = Number.isFinite(data.idleStopAtMs) ? data.idleStopAtMs : null;
   setStatus({ ...status, online: true, leader: isLeader, signal: data.signal || "none", agent: data.agent || null, ...inbox, join, idleStopAtMs });
+  setVoice(data.voice || null);
 }
 
 // Watchman Whiteboard: the board's Library is the board's, not this browser's (the Server keeps it in library.json and
@@ -1457,6 +1460,7 @@ function openStream() {
     if (isLeader) fixAnswerSizes();
   });
   on("signal", (data) => setStatus({ ...status, signal: data.state, agent: data.agent || null }));
+  on("voice", setVoice);
   on("idle", (data) => setStatus({ ...status, idleStopAtMs: Number.isFinite(data.stopAtMs) ? data.stopAtMs : null }));
   on("inbox", (data) => setStatus({ ...status, unsent: data.unsent, autoSend: data.autoSend }));
   on("job", runJob);
@@ -1631,6 +1635,46 @@ function Glyph({ name, width = 2 }) {
   });
 }
 
+// Watchman Whiteboard: what Watchman's voice says now (hello, the `voice` event), for VoiceLayer. The palette, which
+// shows the rest of the status, is not rendered (see App), so the voice has its own listeners.
+const voiceListeners = new Set();
+function setVoice(voice) {
+  status = { ...status, voice };
+  for (const listener of voiceListeners) listener(voice);
+}
+
+// Rendered beside the board by App: the voice character while Watchman's voice speaks.
+function VoiceLayer() {
+  const [voice, update] = React.useState(status.voice);
+  React.useEffect(() => {
+    voiceListeners.add(update);
+    update(status.voice);
+    return () => voiceListeners.delete(update);
+  }, []);
+  return h(VoiceCharacter, { voice });
+}
+
+// Watchman Whiteboard: Watchman's voice character over the board's corner while it speaks (voice.mjs voiceView). It
+// stays VOICE_LINGER_MS after the voice stops, so it does not blink out between sentences.
+function VoiceCharacter({ voice }) {
+  const [view, setView] = React.useState(() => voiceView(voice));
+  React.useEffect(() => {
+    const next = voiceView(voice);
+    if (next.shown) {
+      setView(next);
+      return undefined;
+    }
+    const timer = setTimeout(() => setView(next), VOICE_LINGER_MS);
+    return () => clearTimeout(timer);
+  }, [voice]);
+  if (!view.shown) return null;
+  return h("div", { className: "wbv", role: "status", "aria-live": "polite", "aria-label": view.label },
+    view.picture ? h("img", { className: "wbv-face", src: view.picture, alt: "" }) : h("div", { className: "wbv-face wbv-mark" }),
+    h("div", { className: "wbv-words" },
+      view.name ? h("div", { className: "wbv-name" }, view.name) : null,
+      view.subtitle ? h("div", { className: "wbv-text" }, view.subtitle) : null));
+}
+
 // The palette (0.7.2, R-052 to R-058): one vertical column of glyph buttons at the right, under the Library
 // button (under the right column in the phone layout). It folds into one button and does not move.
 // Each full text is a tooltip at the left (data-tip) and the accessible name.
@@ -1780,7 +1824,8 @@ function App() {
   // The canvas colour goes in the first scene too: Excalidraw calls excalidrawAPI before it loads its first scene,
   // and that load set the colour back to white (seen on the Mac: a see-through board painted solid white, which the
   // dark theme shows near-black). onChange then keeps it, so nothing later puts it back either.
-  return h(Excalidraw, {
+  // Watchman Whiteboard: beside the board, Watchman's voice character while it speaks (VoiceLayer).
+  return h(React.Fragment, null, h(Excalidraw, {
     excalidrawAPI: (value) => {
       if (api !== null) return;
       api = value;
@@ -1797,7 +1842,7 @@ function App() {
     name: "Watchman Whiteboard",
     onLibraryChange,
     ...(shownLook.theme ? { theme: shownLook.theme } : {}),
-  }, h(BoardMenu), h(BoardWelcome));
+  }, h(BoardMenu), h(BoardWelcome)), h(VoiceLayer));
 }
 
 window.addEventListener("keydown", onKeyDown, true);

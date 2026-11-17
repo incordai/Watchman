@@ -16,6 +16,7 @@ import { usePageRoom } from "../../../shared/lib/nativeOverlay";
 import { SCHEME_CHANGE_EVENT } from "../../settings/model/appearance";
 import type { TerminalMetaPatch } from "../../terminal/model/terminalTab";
 import { isBoardLink } from "../model/boardLook";
+import { rememberBoardLink } from "../../whiteboard/model/boardVoice";
 import {
   AGENT_BROWSER_VIEW_EVENT,
   BROWSER_PICKER_EVENT,
@@ -81,6 +82,10 @@ export function BrowserTabView({
       .scaleFactor()
       .then(setScale, () => undefined);
   }, []);
+
+  // A board's tab: its link (with the board's token) is where hands-free's voice goes in Whiteboard mode
+  // (whiteboard/model/boardVoice.ts). Any other link is left alone.
+  useEffect(() => rememberBoardLink(url), [url]);
 
   const area = useCallback(() => {
     const rect = box.current?.getBoundingClientRect();

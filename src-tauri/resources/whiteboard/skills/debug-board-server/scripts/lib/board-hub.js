@@ -74,6 +74,9 @@ function createBoardHub({
   let signal = "none";
   // Watchman Whiteboard: the agent that sent the signal (setSignal), or null.
   let signalAgent = null;
+  // Watchman Whiteboard: what Watchman's voice is saying (setVoice, lib/board-voice.js); the picture is kept for the
+  // sentences that come without it.
+  let voice = Object.freeze({ speaking: false, text: "", name: "", picture: null });
   // What the Send button shows on every page (FR-071, FR-074).
   let inbox = Object.freeze({ unsent: 0, autoSend: false });
 
@@ -233,7 +236,7 @@ function createBoardHub({
     pages.set(pageId, { send, editingId: null, visible: visible !== false, seenAtMs: now() });
     const isLeader = leaderId() === pageId;
     // Watchman Whiteboard: `library` is the board's Library (board-library.js), which the page shows as its own.
-    send("hello", { pageId, leader: isLeader, signal, agent: signalAgent, inbox, elements: [...elements.values()], files: [...files.values()], join: joinTargets(), idleStopAtMs: idleStopAtMs(), library: library() });
+    send("hello", { pageId, leader: isLeader, signal, agent: signalAgent, voice, inbox, elements: [...elements.values()], files: [...files.values()], join: joinTargets(), idleStopAtMs: idleStopAtMs(), library: library() });
     events.emit({ event: "PageJoined", pageCount: pages.size });
     announceLeader(before, pageId);
     pump();
@@ -486,6 +489,16 @@ function createBoardHub({
     broadcast("signal", { state, agent: name });
   }
 
+  // Watchman Whiteboard: Watchman's voice is saying `next.text` (checked by board-voice.js checkVoice); every page
+  // draws its character (page/voice.mjs).
+  // @purity non-pure
+  function setVoice(next) {
+    voice = Object.freeze({
+      speaking: next.speaking, text: next.text, name: next.name, picture: next.picture !== undefined ? next.picture : voice.picture,
+    });
+    broadcast("voice", voice);
+  }
+
   // @purity non-pure
   function close() {
     if (current !== null) clock.clearTimeout(current.timer);
@@ -511,6 +524,7 @@ function createBoardHub({
     applyServerChanges,
     finishJob,
     setSignal,
+    setVoice,
     setIdleWarning,
     setLibrary,
     boardCleared,
