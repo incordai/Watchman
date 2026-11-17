@@ -35,4 +35,10 @@ export const OrchestrationActions = createContext<{
   open(sessionId: string): void;
   /** Open every worker of a run as tabs beside the lead, not sidebar rows. */
   openAgents?(workers: OrchestrationWorkerDetail[]): void;
+  /**
+   * The card's Talk more and Research more (the owner, 2026-11-17): back to the lead, nothing starts.
+   * Talk more asks it to talk the plan over; Research more asks it to research and give a new card.
+   */
+  talkMore?(leadId: string, blockId: string): void;
+  researchMore?(leadId: string, blockId: string): void;
 } | null>(null);

@@ -5,9 +5,70 @@ import {
   orchestrationRepairPrompt,
   orchestrationPlanningPrompt,
   proposalBlock,
+  MILESTONE_PARTS_RULE,
+  TALK_MORE_PROMPT,
+  researchMoreNote,
+  validateOrchestrationSettings,
   validateProposedTasks,
   type OrchestrationProposal,
 } from "./orchestrationPlan";
+
+// Gap 6 of orchestration-check.md: never more than 3 workers (the engine's sub-agent maximum), and
+// never more than the owner's limit the card carries.
+describe("the card's worker settings", () => {
+  const choices = [{ harness: "codex", model: "codex:test", name: "Worker" }];
+  it("takes 1 to 3 workers, and no more than the owner's limit", () => {
+    expect(validateOrchestrationSettings({ maxWorkers: 3, choices }).maxWorkers).toBe(3);
+    expect(() => validateOrchestrationSettings({ maxWorkers: 4, choices })).toThrow(/1 to 3/);
+    expect(validateOrchestrationSettings({ maxWorkers: 2, workerLimit: 2, choices })).toMatchObject({ maxWorkers: 2, workerLimit: 2 });
+    expect(() => validateOrchestrationSettings({ maxWorkers: 3, workerLimit: 2, choices })).toThrow(/1 to 2/);
+    expect(() => validateOrchestrationSettings({ maxWorkers: 1, workerLimit: 5, choices })).toThrow(/limit/);
+  });
+});
+
+// Gap 4 of orchestration-check.md (3.6): the engine's milestone split told the lead to make worktrees
+// and start sub-agents itself, the orchestration prompts forbade it. One rule: the parts are the card.
+// And the owner's rule (2026-11-17): before the card is confirmed, the lead explains the plan in plain
+// words, and the card offers Go, Talk more and Research more.
+describe("the lead's rules for a milestone's parts and for explaining the plan", () => {
+  it("plans a milestone's parts as the card and never makes worktrees or sub-agents itself", () => {
+    const prompt = orchestrationPlanningPrompt(draft.request, draft.settings, draft.cwd);
+    expect(prompt).toContain(MILESTONE_PARTS_RULE);
+    expect(MILESTONE_PARTS_RULE).toContain("one task per part");
+    expect(MILESTONE_PARTS_RULE).toContain('files ["."]');
+    expect(MILESTONE_PARTS_RULE).toMatch(/never run `git worktree add`/i);
+    expect(MILESTONE_PARTS_RULE).toMatch(/sub-agents/);
+  });
+
+  it("asks for the plan in plain words for the owner, and keeps it on the card", () => {
+    const prompt = orchestrationPlanningPrompt(draft.request, draft.settings, draft.cwd);
+    expect(prompt).toContain('"explanation"');
+    expect(prompt).toMatch(/plain words/);
+    const card = completeOrchestrationProposal(
+      draft,
+      `<watchman_proposal>${JSON.stringify({ ...payload, explanation: "First the form, then the saving." })}</watchman_proposal>`,
+    );
+    expect(card.status).toBe("ready");
+    expect(card.explanation).toBe("First the form, then the saving.");
+    // An older lead that gives none still makes a card.
+    expect(completeOrchestrationProposal(draft, `<watchman_proposal>${JSON.stringify(payload)}</watchman_proposal>`).explanation).toBeUndefined();
+  });
+
+  it("plans again after Research more, from the card the owner read", () => {
+    const previous = { ...draft, status: "ready" as const, title: "Settings plan", explanation: "Two tasks.", tasks: [] };
+    const prompt = orchestrationPlanningPrompt(draft.request, draft.settings, draft.cwd, "", researchMoreNote(previous));
+    expect(prompt).toContain("Research more");
+    expect(prompt).toContain("Settings plan");
+    expect(prompt).toContain("Two tasks.");
+    expect(prompt).toContain("<watchman_proposal>");
+  });
+
+  it("tells the lead that Talk more is talk, not a start", () => {
+    expect(TALK_MORE_PROMPT).toMatch(/plain words/);
+    expect(TALK_MORE_PROMPT).toMatch(/Do not start workers/);
+    expect(TALK_MORE_PROMPT).toMatch(/Go/);
+  });
+});
 import { newSession } from "../../sessions/model/session";
 import { sanitizeSessionForPersist } from "../../sessions/data/sessionStore";
 import { stopStreaming } from "../../../integrations/harness/core/apply";

@@ -1,4 +1,5 @@
 import { OrchEngineError, orchEngine } from "../engine/orchEngine";
+import { roadmapStatus, type RoadmapView } from "../../projects/model/roadmapFlow";
 
 /*
  * What the Orchestrator's lead knows before it splits the work: the project as
@@ -36,12 +37,22 @@ export type ProjectMemory = {
   found?: { project: string; topics: string[] };
 };
 
-/** The project's memory for a request, as one block for the lead's planning prompt. */
+/**
+ * The project's memory for a request, as one block for the lead's planning prompt, with the roadmap's
+ * next milestone and its parts after it ([`nextMilestoneBlock`]), read from the engine at the same time.
+ */
 export async function projectMemoryForPlan(request: string, cwd: string): Promise<ProjectMemory> {
   try {
-    const { project, text, problems, sources } = await orchEngine.planContext({ cwd, request });
+    const [{ project, text, problems, sources }, roadmap] = await Promise.all([
+      orchEngine.planContext({ cwd, request }),
+      roadmapStatus(cwd),
+    ]);
     const topics = sources?.topics?.filter((id) => typeof id === "string" && id) ?? [];
-    return { text: text.trim(), problems, notInProject: false, ...(project ? { found: { project, topics } } : {}) };
+    // The engine's plan context carries the milestone itself (Inmem `orchestration/roadmap_seed.rs`, in these
+    // same words); only an older engine's lacks it, and then this one stands in.
+    const milestone = text.includes(MILESTONE_HEADING) ? "" : nextMilestoneBlock(roadmap);
+    const all = [text.trim(), milestone].filter(Boolean).join("\n\n");
+    return { text: all, problems, notInProject: false, ...(project ? { found: { project, topics } } : {}) };
   } catch (error) {
     // The engine refuses a folder in no project; it files nothing under
     // `personal` for it, so there is no memory to plan from.
@@ -50,4 +61,104 @@ export async function projectMemoryForPlan(request: string, cwd: string): Promis
     }
     return { text: "", problems: [`memory: ${error instanceof Error ? error.message : String(error)}`], notInProject: false };
   }
+}
+
+/**
+ * The heading of the milestone section, the engine's own (Inmem `orchestration/roadmap_seed.rs`
+ * `milestone_section`), by which one already in its plan context is known.
+ */
+export const MILESTONE_HEADING = "## The roadmap's next milestone";
+
+/**
+ * THE NEXT MILESTONE, FOR "ORCHESTRATE THE NEXT MILESTONE" (orchestration-check.md 3.3: orchestration
+ * read no roadmap), in the engine's words and format (`roadmap_seed.rs` `milestone_section`), so both
+ * planners are told the same: the open roadmap's next milestone (its id, title, status and whole text,
+ * from the engine's roadmap view, `features/projects/model/roadmapFlow.ts`), then one line per part with
+ * the files it owns and the test it must pass ([`milestoneParts`], the engine's `parts_with_text`).
+ * "" when no milestone is open: no roadmap, the setup not done, the roadmap finished, or no answer.
+ */
+export function nextMilestoneBlock(view: RoadmapView | null): string {
+  if (!view?.registered || !view.setupDone || !view.milestones.length || view.finished || !view.next) return "";
+  const next = view.milestones.find((m) => m.id === view.next);
+  if (!next) return "";
+  const named = next.title ? `${next.id} (${next.title})` : next.id;
+  const parts = milestoneParts(next.body);
+  let out = `${MILESTONE_HEADING}\n${named} [${next.status}]\n${next.body.trim()}\n`;
+  if (!parts.length) {
+    return `${out}\nIt names no parts: plan its tasks from its text, each with the test it must pass (from docs/VERIFICATION.md).`;
+  }
+  out +=
+    "\nIts parts, one task per part, each owning its files, after one task for what the parts share and before one task that runs the project's checks. Each task carries its part's test; where none is named, write one from docs/VERIFICATION.md:\n";
+  for (const part of parts) out += `- ${part.text}\n  test: ${part.test ?? "none named"}\n`;
+  return out.trimEnd();
+}
+
+/** A milestone's part: its name, its whole bullet (the files it owns and more), and the test its bullet names. */
+export type MilestonePart = { name: string; text: string; test: string | null };
+
+/** The words that name a part's test in its bullet (the engine's `TEST_MARKS`), in the order looked for. */
+const TEST_MARKS = ["tests:", "test:", "tested by"] as const;
+
+/** The test a part's bullet names: what follows its first test mark, to the end of the bullet. */
+function testOf(item: string): string | null {
+  const lower = item.toLowerCase();
+  let found: { at: number; mark: string } | null = null;
+  for (const mark of TEST_MARKS) {
+    const at = lower.indexOf(mark);
+    if (at >= 0 && (!found || at < found.at)) found = { at, mark };
+  }
+  if (!found) return null;
+  const test = item.slice(found.at + found.mark.length).trim().replace(/[.;]+$/, "").trim();
+  return test || null;
+}
+
+/** The names of a milestone section's parts ([`milestoneParts`]), as the engine's `milestone_split::parts_of`. */
+export function milestonePartsOf(section: string): string[] {
+  return milestoneParts(section).map((part) => part.name);
+}
+
+/**
+ * The parts a milestone's section names, in order, as the engine reads them (`milestone_split::parts_with_text`):
+ * a `Parts:` line (also `**Parts:**`, `### Parts`, `Independent parts:`) opens a list whose bullets are
+ * parts until the first line that is no bullet, each named by what comes before its first `:` or ` - `;
+ * a `- Part: name` (or `Part 2: name`) bullet anywhere is a part too. A name is kept once, any case.
+ */
+export function milestoneParts(section: string): MilestonePart[] {
+  const out: MilestonePart[] = [];
+  const push = (name: string, item: string) => {
+    if (name && !out.some((p) => p.name.toLowerCase() === name.toLowerCase())) out.push({ name, text: item, test: testOf(item) });
+  };
+  const nameOf = (item: string) => {
+    const ends = [item.indexOf(":"), item.indexOf(" - ")].filter((at) => at >= 0);
+    const end = ends.length ? Math.min(...ends) : item.length;
+    return item.slice(0, end).trim().replace(/^[*`_]+|[*`_]+$/g, "").trim();
+  };
+  const partItem = (item: string): string | null => {
+    if (item.slice(0, 4).toLowerCase() !== "part") return null;
+    const rest = item.slice(4).replace(/^[\d ]+/, "");
+    const after = rest.startsWith(":") || rest.startsWith("-") ? rest.slice(1) : null;
+    if (after === null) return null;
+    return nameOf(after.trim()) || null;
+  };
+  let inList = false;
+  for (const raw of section.split(/\r?\n/)) {
+    if (raw.startsWith("## ")) {
+      inList = false;
+      continue;
+    }
+    const line = raw.trim();
+    const bare = line.replace(/^#+/, "").trim().replace(/^\*+|\*+$/g, "").trim();
+    const label = bare.replace(/:+$/, "").trim().toLowerCase();
+    if (label === "parts" || label === "independent parts" || label === "parts that do not depend on each other") {
+      inList = true;
+      continue;
+    }
+    const bullet = line.startsWith("- ") || line.startsWith("* ") ? line.slice(2).trim() : null;
+    if (bullet !== null) {
+      const named = partItem(bullet);
+      if (named) push(named, bullet);
+      else if (inList) push(nameOf(bullet), bullet);
+    } else if (line) inList = false;
+  }
+  return out;
 }

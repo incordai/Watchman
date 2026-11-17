@@ -524,7 +524,25 @@ fn checkout_state_matches(source: &Path, target: &Path) -> bool {
     })
 }
 
+/// Why no worker's worktree can be made in `root` yet: it is a repository with no commit, and every
+/// worker's worktree is made from HEAD (orchestration-check.md 3.1; the engine tells the planner the same,
+/// Inmem `orchestration/roadmap_seed.rs` `first_commit_section`). `None` once there is a commit, and for a
+/// folder that is no repository (git's own error says that).
+fn no_first_commit(root: &Path) -> Option<String> {
+    let in_repo = git(root, &["rev-parse", "--git-dir"]).is_ok();
+    let no_head = git(root, &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]).is_err();
+    (in_repo && no_head).then(|| FIRST_COMMIT_FIRST.to_string())
+}
+
+/// What a worker's worktree asked for before the first commit is refused with ([`no_first_commit`]).
+const FIRST_COMMIT_FIRST: &str = "This repository has no commit yet, and every worker's worktree is \
+    made from its last commit: make the first commit first (the documents, .incord/layout.toml and \
+    the layout's folders), then start the workers again.";
+
 fn create_seeded(root: &Path, branch: &str) -> Result<Worktree, String> {
+    if let Some(why) = no_first_commit(root) {
+        return Err(why);
+    }
     if let Some(tree) = list(root)?
         .into_iter()
         .find(|tree| tree.branch.as_deref() == Some(branch))
@@ -1687,6 +1705,57 @@ mod tests {
             git(&root, &["rev-parse", "--verify", "refs/heads/feature/test"]).unwrap(),
             commit
         );
+    }
+
+    /// A WORKER'S WORKTREE IS MADE FROM HEAD (orchestration-check.md 3.1): a new project's repository has
+    /// no commit until the setup is committed, and the first worker then failed with git's own words.
+    /// Fails if a worker's worktree is attempted before the first commit, the refusal does not say to make
+    /// it, or anything (a branch, a folder) is left behind.
+    #[test]
+    fn a_worker_worktree_waits_for_the_first_commit_and_says_so() {
+        let dir =
+            std::env::temp_dir().join(format!("watchman-worktree-test-{}", uuid::Uuid::new_v4()));
+        let _cleanup = Repo(dir.clone());
+        let root = dir.join("repo");
+        std::fs::create_dir_all(&root).unwrap();
+        git_checked(&root, &["init", "-b", "main"]).unwrap();
+        std::fs::write(root.join("README.md"), "docs\n").unwrap();
+
+        let error = create_seeded(&root, "mc/orch-firstworker").unwrap_err();
+        assert!(error.contains("make the first commit first"), "{error}");
+        assert!(error.contains("no commit yet"), "{error}");
+        let branches =
+            git(&root, &["branch", "--list", "mc/orch-firstworker"]).unwrap_or_default();
+        assert!(branches.trim().is_empty(), "no branch was made: {branches}");
+        let siblings: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name())
+            .collect();
+        assert_eq!(
+            siblings,
+            vec![std::ffi::OsString::from("repo")],
+            "no worktree folder was made"
+        );
+        assert_eq!(no_first_commit(&dir), None, "a folder that is no repository");
+
+        // Once committed, the same worker starts.
+        git_checked(&root, &["add", "."]).unwrap();
+        git_checked(
+            &root,
+            &[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.com",
+                "commit",
+                "-m",
+                "setup",
+            ],
+        )
+        .unwrap();
+        let tree = create_seeded(&root, "mc/orch-firstworker").unwrap();
+        remove(&root, Path::new(&tree.path), true).unwrap();
     }
 
     #[test]

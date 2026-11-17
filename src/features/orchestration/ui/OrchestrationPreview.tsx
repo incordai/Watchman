@@ -8,9 +8,10 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import { HARNESS_TITLE, type Block } from "../../sessions/model/session";
-import type {
-  OrchestrationChoice,
-  ProposedTask,
+import {
+  MAX_WORKERS,
+  type OrchestrationChoice,
+  type ProposedTask,
 } from "../model/orchestrationPlan";
 import { orchestrator } from "../model/orchestrator";
 import { resizeComposer } from "../../sessions/model/composerResize";
@@ -548,6 +549,25 @@ export function OrchestrationPreview({
               Try again
             </button>
           )}
+          {/* Before Go, back to the lead (the owner, 2026-11-17): talk it over, or research more. */}
+          {!run && proposal.status === "ready" && actions?.talkMore && (
+            <button
+              className={secondary}
+              disabled={!editable}
+              onClick={() => actions.talkMore?.(proposal.leadId, block.id)}
+            >
+              Talk more
+            </button>
+          )}
+          {!run && proposal.status === "ready" && actions?.researchMore && (
+            <button
+              className={secondary}
+              disabled={!editable}
+              onClick={() => actions.researchMore?.(proposal.leadId, block.id)}
+            >
+              Research more
+            </button>
+          )}
           {!run && ["ready", "starting"].includes(proposal.status) && (
             <button
               className="btn btn-primary btn-sm"
@@ -557,7 +577,7 @@ export function OrchestrationPreview({
               }
             >
               <Play className="size-3" strokeWidth={1.75} />
-              {starting ? "Starting…" : "Confirm & start"}
+              {starting ? "Starting…" : "Go"}
             </button>
           )}
           {run && (
@@ -579,6 +599,12 @@ export function OrchestrationPreview({
           )}
         </div>
       </div>
+      {!planning && proposal.explanation && (
+        // The lead's plan in plain words, read before Go (the owner, 2026-11-17).
+        <p className="whitespace-pre-line px-3 pb-2.5 text-[12.5px] leading-5 text-content/75" data-orchestration-explanation>
+          {proposal.explanation}
+        </p>
+      )}
       {planning && (
         <p className="px-3 pb-2.5 text-[12px] leading-5 text-content/50">
           {proposal.settings.choices.length
@@ -737,7 +763,11 @@ export function OrchestrationPreview({
                   aria-label="Parallel workers"
                   className="flex items-center gap-0.5 rounded-md bg-content/5 p-0.5"
                 >
-                  {[1, 2, 3, 4].map((number) => (
+                  {/* No more than the owner's sub-agent limit (Settings › Agents) the card was made with. */}
+                  {Array.from(
+                    { length: proposal.settings.workerLimit ?? MAX_WORKERS },
+                    (_, i) => i + 1,
+                  ).map((number) => (
                     <button
                       key={number}
                       type="button"

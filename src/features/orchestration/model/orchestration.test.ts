@@ -1,4 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+vi.mock("../../settings/model/subagentLimit", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../../settings/model/subagentLimit")>();
+  return { ...real, fetchSubagentLimit: vi.fn(async () => real.SUBAGENT_LIMIT_DEFAULT) };
+});
+import { fetchSubagentLimit } from "../../settings/model/subagentLimit";
 import {
   Orchestrator,
   orchestrationAgentId,
@@ -12,7 +17,7 @@ import {
   shellPath,
 } from "./orchestration";
 import { newSession } from "../../sessions/model/session";
-import type { OrchestrationProposal } from "./orchestrationPlan";
+import { MILESTONE_PARTS_RULE, type OrchestrationProposal } from "./orchestrationPlan";
 import { normalizeOrchestrationRun } from "./orchestrationState";
 import { previewFromToolPart } from "../../../integrations/harness/providers/opencode/opencodeProtocol";
 
@@ -305,6 +310,38 @@ describe("local orchestration", () => {
       '"Investigating the failure" is still running in this checkout. Stop it before resuming orchestration.',
     );
   });
+  // Gap 6 of orchestration-check.md: the local path allowed 4 workers while the engine and the
+  // native sub-agent rule cap at the owner's `subagents.max_running` (default 2, at most 3). Fails if
+  // a run starts with more workers than the owner allows, or the refusal does not name the setting.
+  it("starts no more workers than the owner's sub-agent limit", async () => {
+    const f = setup();
+    f.lead.busy = false;
+    vi.mocked(fetchSubagentLimit).mockResolvedValueOnce({ value: 2, min: 1, max: 3, fallback: 2 });
+    await expect(f.manager.start("lead", ["codex"], 3)).rejects.toThrow(/at most 2 workers.*Settings › Agents/);
+    vi.mocked(fetchSubagentLimit).mockResolvedValueOnce({ value: 3, min: 1, max: 3, fallback: 2 });
+    await f.manager.start("lead", ["codex"], 3);
+    expect(f.manager.run("lead")?.maxWorkers).toBe(3);
+  });
+
+  // Gap 4 of orchestration-check.md: the running lead gets the same milestone rule as the planner, so
+  // a roadmap notice telling it to make worktrees and sub-agents itself never wins.
+  it("tells the running lead that a milestone's parts are the run's workers, never its own worktrees", async () => {
+    const f = setup();
+    await f.start();
+    const prompt = f.manager.prompt("lead", "go on");
+    expect(prompt).toContain(MILESTONE_PARTS_RULE);
+    expect(prompt).toContain("create worktrees");
+  });
+
+  it("starts with the default limit of 2 when the engine cannot say, and never more than 3", async () => {
+    const f = setup();
+    f.lead.busy = false;
+    vi.mocked(fetchSubagentLimit).mockRejectedValueOnce(new Error("engine away"));
+    await expect(f.manager.start("lead", ["codex"], 3)).rejects.toThrow(/at most 2 workers/);
+    vi.mocked(fetchSubagentLimit).mockResolvedValueOnce({ value: 3, min: 1, max: 3, fallback: 2 });
+    await expect(f.manager.start("lead", ["codex"], 4)).rejects.toThrow(/at most 3 workers/);
+  });
+
   it("checks the new checkout rather than a stopped run's old checkout", async () => {
     const f = setup();
     await f.start();
