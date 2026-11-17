@@ -267,6 +267,11 @@ export interface AuditSettings {
 export interface AuditState {
   settings: AuditSettings;
   suggestedTestCommand: string | null;
+  /**
+   * The agent and model the auditor runs on, as the engine resolved them: a blank choice is automatic there (the
+   * strongest installed agent's top model, engine `audit::auditor_now`). Null from an engine that does not say.
+   */
+  resolved: { agent: string; model: string } | null;
 }
 
 const AUDIT_FIELDS = [
@@ -318,7 +323,16 @@ export function parseAudit(body: unknown): AuditState {
     },
     suggestedTestCommand:
       typeof root.suggested_test_command === "string" ? root.suggested_test_command : null,
+    resolved: parseResolved(root.resolved),
   };
+}
+
+/** The engine's `resolved` auditor: both fields strings, the agent named; null otherwise. */
+function parseResolved(value: unknown): AuditState["resolved"] {
+  const r = record(value);
+  return typeof r.agent === "string" && r.agent.trim() !== "" && typeof r.model === "string"
+    ? { agent: r.agent.trim(), model: r.model.trim() }
+    : null;
 }
 
 export function auditBody(settings: AuditSettings): Record<string, unknown> {

@@ -3,7 +3,7 @@ import { modelsFor, nativeModelId, settingsDefaultModelId } from "../../sessions
 import { sameProject } from "../../memory/model/proxy";
 import { titleModelDefault } from "../../settings/model/backgroundModel";
 import { resolveSpecModel } from "../../../integrations/harness/core/modelNewest";
-import type { JobsRunsOn } from "../../memory/model/backgroundAgents";
+import type { AuditState, JobsRunsOn } from "../../memory/model/backgroundAgents";
 import { isHarnessAvailable } from "../../../integrations/harness/core/availabilityState";
 
 /*
@@ -234,9 +234,33 @@ export interface EngineBuiltins {
     folders: readonly string[];
     /** Folders whose auditor is switched off while `on` stays on for the rest. */
     off: readonly string[];
+    /**
+     * `agent` and `model` are what the engine resolved it runs on (its `resolved`): shown as they are, read-only,
+     * over any record of this machine. False for an engine that only says what it stores.
+     */
+    resolved?: boolean;
   } | null;
   /** `runsOn`: what the engine says titles are written on; the row names that, not a model it cannot run. */
   jobs: { on: boolean; trigger: string; agent: string; model: string; runsOn?: JobsRunsOn | null } | null;
+}
+
+/**
+ * The auditor as the engine reports it (`GET /v1/memory/settings/audit`): every folder it audits, those switched off
+ * (paused, as the engine adds every registered project, the owner 2026-11-17), and the agent and model it runs on.
+ * Those are the engine's `resolved` ones where it sends them (a blank choice is automatic there: the strongest
+ * installed agent's top model), else the stored ones (an older engine). `trigger` is the card's line for the cadence.
+ */
+export function engineAuditor(state: AuditState, trigger = ""): NonNullable<EngineBuiltins["auditor"]> {
+  const { settings, resolved } = state;
+  return {
+    on: settings.enabled,
+    trigger,
+    agent: resolved?.agent ?? settings.agent,
+    model: resolved?.model ?? settings.audit_model,
+    folders: settings.folders,
+    off: settings.paused_folders ?? [],
+    resolved: resolved !== null,
+  };
 }
 
 /**
@@ -249,17 +273,19 @@ export interface EngineBuiltins {
 export function mergeEngineSetups(local: readonly BuiltinSetup[], engine: EngineBuiltins): BuiltinSetup[] {
   const fromEngine = (
     kind: BuiltinSetupKind,
-    source: { on: boolean; trigger: string; agent: string; model: string; off?: readonly string[] },
+    source: { on: boolean; trigger: string; agent: string; model: string; off?: readonly string[]; resolved?: boolean },
     projects: readonly string[],
   ): BuiltinSetup[] =>
     projects.map((project) => {
       // The title job has no project, and `sameProject` matches no empty one.
       const record = local.find((s) => s.kind === kind && (kind === "jobs" || sameProject(s.project, project)));
+      // What the engine resolved it runs on is shown as it is; a record of this machine cannot say otherwise.
+      const chosen = source.resolved ? undefined : record;
       return {
         kind,
         project,
-        harness: record?.harness ?? harnessForAgent(source.agent, kind === "jobs" ? JOBS_HARNESSES : ENGINE_HARNESSES),
-        model: record?.model ?? source.model,
+        harness: chosen?.harness ?? harnessForAgent(source.agent, kind === "jobs" ? JOBS_HARNESSES : ENGINE_HARNESSES),
+        model: chosen?.model ?? source.model,
         ...(record?.fixerModel ? { fixerModel: record.fixerModel } : {}),
         modelSettings: record?.modelSettings ?? {},
         enabled: source.on && !(source.off ?? []).includes(project),

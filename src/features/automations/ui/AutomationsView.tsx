@@ -137,6 +137,7 @@ import { AuditorEditor, auditTriggerLabel } from "./builtin/AuditorEditor";
 import { proxyTriggerLabel, type BuiltinDefaults } from "./builtin/ProxyEditor";
 import {
   ENGINE_HARNESSES,
+  engineAuditor,
   findBuiltinSetup,
   loadBuiltinSetups,
   mergeEngineSetups,
@@ -332,19 +333,11 @@ function AutomationsContent({
       (reason: unknown) => fail("automations:proxy-list", "Couldn't read the proxy's projects", reason),
     );
     fetchAudit().then(
-      ({ settings }) => {
+      (state) => {
         clearError("automations:auditor-list");
-        setEngineBuiltins((e) => ({
-          ...e,
-          auditor: {
-            on: settings.enabled,
-            trigger: auditTriggerLabel(settings.cadence),
-            agent: settings.agent,
-            model: settings.audit_model,
-            folders: settings.folders,
-            off: settings.paused_folders ?? [],
-          },
-        }));
+        // Every folder the engine audits, the projects it added switched off, and the agent and model it
+        // resolved it runs on (`engineAuditor`).
+        setEngineBuiltins((e) => ({ ...e, auditor: engineAuditor(state, auditTriggerLabel(state.settings.cadence)) }));
       },
       (reason: unknown) => fail("automations:auditor-list", "Couldn't read the auditor's projects", reason),
     );
