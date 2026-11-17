@@ -1,6 +1,6 @@
 import { DEFAULTS, PhraseSegmenter, isNonSpeech, toPcm16, type Phrase } from "./voiceSegmenter";
 import { transcribePhrase, VoiceError } from "./voiceEngine";
-import { COMMAND_PROMPT, matchVoiceCommand } from "./voiceCommands";
+import { COMMAND_PROMPT, commandKeepWords, matchVoiceCommand } from "./voiceCommands";
 import { loadPersonalPhrases } from "./personalPhrases";
 import { isFillerOnly } from "./voiceEcho";
 import { isWebClient } from "../../../platform/web/mode";
@@ -295,7 +295,8 @@ export class Dictation {
     this.queue = this.queue.then(async () => {
       try {
         if (this.failed || era !== this.era) return;
-        const text = (await this.transcribe(pcm, this.language(), COMMAND_PROMPT, this.cwd())).trim();
+        const keep = commandKeepWords(loadPersonalPhrases());
+        const text = (await this.transcribe(pcm, this.language(), COMMAND_PROMPT, this.cwd(), keep)).trim();
         if (this.failed || era !== this.era) return;
         this.events.onHeard?.(text, ms);
         if (matchVoiceCommand(text, loadPersonalPhrases())) this.events.onText(text);
@@ -318,7 +319,7 @@ export class Dictation {
     this.queue = this.queue.then(async () => {
       try {
         if (this.failed || era !== this.era) return;
-        let text = (await this.transcribe(pcm, this.language(), SEND_PROMPT, this.cwd(), SEND_WORDS)).trim();
+        let text = (await this.transcribe(pcm, this.language(), SEND_PROMPT, this.cwd(), this.keepWords())).trim();
         // A command is whole as heard: it needs no second hearing to be sure of.
         if (this.events.commandWords?.() && matchVoiceCommand(text, loadPersonalPhrases())) {
           if (!this.failed && era === this.era) this.events.onText(text);
@@ -373,10 +374,22 @@ export class Dictation {
     const joined = new Float32Array(before.samples.length + gap.length + word.length);
     joined.set(before.samples);
     joined.set(word, before.samples.length + gap.length);
-    const heard = (await this.transcribe(toPcm16(joined), this.language(), SEND_PROMPT, this.cwd())).trim().split(/\s+/);
+    const said = (await this.transcribe(toPcm16(joined), this.language(), SEND_PROMPT, this.cwd(), this.keepWords())).trim();
+    const heard = said.split(/\s+/);
     const added = heard.length - wordCount(before.text);
-    if (added < 1 || added > LONE_WORDS) return null;
-    return heard.slice(-added).join(" ");
+    if (added >= 1 && added <= LONE_WORDS) return heard.slice(-added).join(" ");
+    // The words no longer line up, but a send word as the last sentence is still the lone word (the
+    // owner, 2026-11-17: send words must always work). The engine writes only that sentence of a
+    // clip it scored as noise as a whole (engine `stt.rs` `fast_text`): "Fix the build. Go." is "Go.".
+    return lastSendPhrase(said);
+  }
+
+  /**
+   * The engine's keep words for a dictated phrase: the send words, and in hands-free, where a
+   * heard phrase can also be a voice command (`commandWords`), every command phrase too.
+   */
+  private keepWords(): readonly string[] {
+    return this.events.commandWords?.() ? [...SEND_WORDS, ...commandKeepWords(loadPersonalPhrases())] : SEND_WORDS;
   }
 
   private fail(message: string): void {
@@ -451,6 +464,12 @@ function wordCount(text: string): number {
 function isSendWord(text: string): boolean {
   const spoken = spokenSend(text);
   return spoken.send && spoken.text === "";
+}
+
+/** The last sentence of `text` when it is wholly a send word ("Fix the build. Go." gives "Go."), else null. */
+function lastSendPhrase(text: string): string | null {
+  const last = text.trim().split(/(?<=[.!?])\s+/).pop() ?? "";
+  return isSendWord(last) ? last : null;
 }
 
 /** A one-word answer the owner gives the agent on its own ("yes", "no"), never noise. */

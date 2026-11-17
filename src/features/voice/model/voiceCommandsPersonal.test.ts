@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  VOICE_COMMANDS,
+  builtinPhrases,
+  commandKeepWords,
   isOwnEcho,
   matchVoiceCommand,
   matchVoiceCommandSource,
@@ -13,6 +16,23 @@ const taught: PersonalPhrases = {
   approve: [{ phrase: "a prove", confirmed: true }, { phrase: "approoove" }],
   deny: [{ phrase: "denai" }],
 };
+
+describe("the engine's keep words for commands", () => {
+  // The owner, 2026-11-17: voice commands must always work, so every phrase that runs one is named
+  // to the engine as a word not to drop as noise. Fails if a built-in or taught phrase is missing,
+  // or an approval phrase the owner never confirmed is named.
+  it("names every built-in phrase and each taught one, approve and deny only when confirmed", () => {
+    const words = commandKeepWords(taught);
+    for (const command of VOICE_COMMANDS) {
+      for (const phrase of builtinPhrases(command)) expect(words, phrase).toContain(phrase);
+    }
+    expect(words).toEqual(expect.arrayContaining(["slip", "sleeping", "stap", "a prove"]));
+    expect(words).not.toContain("approoove");
+    expect(words).not.toContain("denai");
+    expect(new Set(words).size).toBe(words.length);
+    expect(commandKeepWords({ sleep: [{ phrase: "Go to SLEEP." }] }).filter((w) => w === "go to sleep")).toHaveLength(1);
+  });
+});
 
 describe("matching with the owner's taught phrases", () => {
   it("hears a taught phrase as its command, whole", () => {

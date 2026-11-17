@@ -10,7 +10,9 @@ import {
   spokenSend,
   type OpenCapture,
 } from "./dictation";
-import { VoiceError } from "./voiceEngine";
+import { MAX_KEEP_WORDS, VoiceError, engineKeepWords } from "./voiceEngine";
+import { VOICE_COMMANDS, commandKeepWords } from "./voiceCommands";
+import { MAX_PERSONAL_PHRASES } from "./personalPhrases";
 import { markWebClient, resetWebMode } from "../../../platform/web/mode";
 
 const RATE = 16_000;
@@ -51,6 +53,53 @@ describe("listening for commands only", () => {
     dictation.samples(quiet(900));
     await flush();
     expect(events.onText).toHaveBeenCalledWith("Start.");
+  });
+
+  // The owner, 2026-11-17: voice commands must always work. A quiet "stop" scores like noise on the
+  // engine's default model; named as a keep word it is written. Fails if command-only mode names no
+  // keep words, leaves out a taught phrase, or keeps an approval phrase the owner never confirmed.
+  it("names every command phrase, built in and taught, to the engine as words not to drop", async () => {
+    const stored = {
+      stop: { phrases: [{ phrase: "stap" }] },
+      approve: { phrases: [{ phrase: "approoove" }, { phrase: "a prove", confirmed: true }] },
+    };
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => (key === "watchman.voice.personalPhrases" ? JSON.stringify(stored) : null),
+      setItem: () => undefined,
+      removeItem: () => undefined,
+    });
+    try {
+      const transcribe = vi.fn(
+        async (_pcm: Uint8Array, _lang: string, _prompt?: string, _cwd?: string, _keep?: readonly string[]) => "Stop.",
+      );
+      const { dictation, events } = setup(transcribe);
+      dictation.start();
+      await flush();
+      dictation.setCommandsOnly(true);
+      dictation.samples(quiet(500));
+      dictation.samples(voice(600));
+      dictation.samples(quiet(900));
+      await flush();
+      const keep = transcribe.mock.calls[0][4]!;
+      expect(keep).toEqual(expect.arrayContaining(["stop", "turn off voice mode", "dont allow", "stap", "a prove"]));
+      expect(keep).not.toContain("approoove");
+      expect(keep).not.toContain("go");
+      expect(events.onText).toHaveBeenCalledWith("Stop.");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("fits every send word and command phrase, with every taught phrase, in what the engine accepts", () => {
+    const full = Object.fromEntries(
+      VOICE_COMMANDS.map((command) => [
+        command,
+        Array.from({ length: MAX_PERSONAL_PHRASES }, (_, i) => ({ phrase: `taught ${command} ${i}`, confirmed: true })),
+      ]),
+    );
+    const all = [...SEND_WORDS, ...commandKeepWords(full)];
+    expect(all.length).toBeLessThanOrEqual(MAX_KEEP_WORDS);
+    expect(engineKeepWords(all)).toEqual(all);
   });
 
   it("never lets a long phrase reach the speech model", async () => {
@@ -209,8 +258,11 @@ describe("dictation", () => {
       dictation.samples(quiet(900));
       await flush();
       await flush();
-      expect(transcribe.mock.calls[0][4], `hands-free ${commandWords}`).toEqual(expect.arrayContaining(["go", "send"]));
-      expect(transcribe.mock.calls[0][4], `hands-free ${commandWords}`).toEqual(SEND_WORDS);
+      const keep = transcribe.mock.calls[0][4];
+      expect(keep, `hands-free ${commandWords}`).toEqual(expect.arrayContaining(["go", "send"]));
+      // Hands-free also runs voice commands from what it hears: their phrases are kept too.
+      if (commandWords) expect(keep).toEqual([...SEND_WORDS, ...commandKeepWords()]);
+      else expect(keep).toEqual(SEND_WORDS);
       expect(events.onText, `hands-free ${commandWords}`).toHaveBeenCalledWith("Go.");
       dictation.abort();
     }
@@ -318,6 +370,45 @@ describe("dictation", () => {
     dictation.samples(quiet(900));
     for (let i = 0; i < 4; i++) await flush();
     expect(events.onText.mock.calls).toEqual([["The people who are watching this, they don't want to be seen."]]);
+  });
+
+  // The owner, 2026-11-17: send words must always work. Joined after the sentence before it, a lone
+  // "go" scored low as a whole comes back from the engine as its last phrase alone ("Go."), or the
+  // words no longer line up; a send word as the last phrase is still the lone word. Fails if the
+  // joined hearing names no keep words, or a send word ending it is thrown away as a guess.
+  it("keeps a send word that ends the hearing in context, even when the words no longer line up", async () => {
+    for (const joined of ["Go.", "Fix the whole build now. Go.", "Fix the build. Send it!"]) {
+      const heard = ["Fix the build.", "Go.", joined];
+      const { dictation, events, transcribe } = setup(vi.fn(() => Promise.resolve(heard.shift()!)));
+      dictation.start();
+      await flush();
+      dictation.samples(quiet(500));
+      dictation.samples(voice(1000));
+      dictation.samples(quiet(900));
+      dictation.samples(voice(130));
+      dictation.samples(quiet(900));
+      for (let i = 0; i < 4; i++) await flush();
+      expect(transcribe.mock.calls[2][4], joined).toEqual(SEND_WORDS);
+      expect(events.onText.mock.calls, joined).toEqual([["Fix the build."], [joined.split(/(?<=[.!?])\s+/).pop()]]);
+      dictation.abort();
+    }
+  });
+
+  it("still types nothing when the hearing in context ends in no send word", async () => {
+    for (const joined of ["", "The.", "Fix the build, go home."]) {
+      const heard = ["Fix the build.", "Go.", joined];
+      const { dictation, events } = setup(vi.fn(() => Promise.resolve(heard.shift()!)));
+      dictation.start();
+      await flush();
+      dictation.samples(quiet(500));
+      dictation.samples(voice(1000));
+      dictation.samples(quiet(900));
+      dictation.samples(voice(130));
+      dictation.samples(quiet(900));
+      for (let i = 0; i < 4; i++) await flush();
+      expect(events.onText.mock.calls, joined).toEqual([["Fix the build."]]);
+      dictation.abort();
+    }
   });
 
   it("types a lone word as heard when there is no sentence before it", async () => {
