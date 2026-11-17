@@ -264,6 +264,35 @@
         "antigravity": ["top:pro", "top:flash"]
       }
     },
+    "model_prices": {
+      "$comment": "What a turn costs for an agent that reports tokens only (Codex, agy), at the provider's API list price per 1,000,000 tokens in USD (parity row 25, 2026-11-17: prices from this table, never in code; a turn whose model is not here shows no cost). Read by src/features/sessions/model/turnPrice.ts. A model is named by its id without the agent's prefix or agy's level suffix (-low, -high, ...). Each model has its prices as a list of periods, the first whose `until` (last day, UTC) has not passed applies, one with no `until` from then on. `input_counts_cache_reads`: the agent's input tokens include its cache reads (Codex), so they are taken out before the input price. `cache_write` is the price of writing to the cache where the provider charges for it (OpenAI's 30-minute write). Copied from the providers' own pages: Codex from https://developers.openai.com/api/docs/pricing (Standard tier, read 2026-11-17); agy from https://ai.google.dev/gemini-api/docs/pricing (Paid tier, read 2026-11-17; Gemini 3.1 Pro at its prompts-up-to-200k rate, Google names it gemini-3.1-pro-preview). Models those pages do not list (gpt-6.1-luna, gpt-6.2-luna on 2026-11-17) are left out until they do.",
+      "codex": {
+        "input_counts_cache_reads": true,
+        "models": {
+          "gpt-6.2-astra": [{ "input": 8, "cached_input": 0.4, "cache_write": 10, "output": 40 }],
+          "gpt-6.2-sol": [{ "input": 2, "cached_input": 0.1, "cache_write": 2.5, "output": 10 }],
+          "gpt-6-astra": [{ "input": 10, "cached_input": 1, "cache_write": 12.5, "output": 50 }],
+          "gpt-6.1-sol": [{ "input": 2, "cached_input": 0.1, "cache_write": 2.5, "output": 10 }],
+          "gpt-6.1-terra": [{ "input": 1, "cached_input": 0.05, "cache_write": 1.25, "output": 5 }],
+          "gpt-6-luna": [{ "input": 0.1, "cached_input": 0.01, "cache_write": 0.125, "output": 0.5 }],
+          "gpt-6-sol": [{ "input": 2, "cached_input": 0.2, "cache_write": 2.5, "output": 10 }],
+          "gpt-5.6-sol": [{ "input": 4, "cached_input": 0.4, "cache_write": 5, "output": 20 }],
+          "gpt-5.6-terra": [{ "input": 2, "cached_input": 0.2, "cache_write": 2.5, "output": 12 }],
+          "gpt-5.6-luna": [{ "input": 0.2, "cached_input": 0.02, "cache_write": 0.25, "output": 1.2 }]
+        }
+      },
+      "antigravity": {
+        "input_counts_cache_reads": false,
+        "models": {
+          "gemini-3.8-flash": [
+            { "until": "2026-12-31", "input": 0.75, "cached_input": 0.075, "output": 3.75 },
+            { "input": 1.5, "cached_input": 0.15, "output": 7.5 }
+          ],
+          "gemini-3.5-flash-lite": [{ "input": 0.3, "cached_input": 0.03, "output": 2.5 }],
+          "gemini-3.1-pro": [{ "input": 2, "cached_input": 0.2, "output": 12 }]
+        }
+      }
+    },
     "title_model_default": {
       "$comment": "What the session TITLE job runs on when the owner has chosen nothing (Settings > Providers > Background model, and a new Background jobs setup in Automations): the engine's own local model, on this machine (the owner, 2026-11-10: the title job only; commit messages, pull request text and worktree branch names stay on Automatic, each agent's own quick model). `harness` is the provider that serves it and `model` its catalogue id (src/features/sessions/model/models.ts). The owner's choice always wins. Every title tries this model first, however the last one went; where it is not downloaded, or cannot answer that one title, the title is written by the session's own agent on its model named in `fallback` (the owner, 2026-11-10: the cheapest of that agent) and the log line says so (src/integrations/harness/core/textHarness.ts). An agent `fallback` does not name runs its own quick model.",
       "harness": "local",

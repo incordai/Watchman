@@ -153,6 +153,8 @@ describe("agy CLI translator", () => {
         type: "turn.metrics",
         inputTokens: 100310,
         outputTokens: 2442,
+        // Parity row 25: agy's thinking, reported apart from the output, is carried for the turn's price.
+        thinkingTokens: 1768,
         cacheReadTokens: 48887,
         cacheHitPercent: (48887 / (100310 + 48887)) * 100,
       },

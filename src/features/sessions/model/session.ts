@@ -359,6 +359,11 @@ export type TurnMetrics = {
   outputTokens?: number;
   cacheReadTokens?: number;
   cacheWriteTokens?: number;
+  /**
+   * Thinking the provider reports apart from its output (agy's `thinking_tokens`): billed as output, so the
+   * turn's price counts it (`turnPrice.ts`). Absent where the output already includes it (Codex, Claude).
+   */
+  thinkingTokens?: number;
   /** Provider-normalized share of input served from cache, as a percentage. */
   cacheHitPercent?: number;
   /**
@@ -379,6 +384,11 @@ export type TurnMetrics = {
    */
   costTotalUsd?: number;
   costSessionId?: string;
+  /**
+   * `costUsd` was worked out from the price table (`turnPrice.ts`: an agent that reports tokens only), not
+   * reported by the provider; it is worked out again as the turn's tokens grow.
+   */
+  costPriced?: true;
 };
 
 /**

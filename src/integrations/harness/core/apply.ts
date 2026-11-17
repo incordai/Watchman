@@ -31,6 +31,7 @@ import { resolveModel } from "../../../features/sessions/model/models";
 import { questionCardText } from "../../../features/sessions/model/userQuestion";
 import type { HarnessEvent } from "./types";
 import type { ExplainMeta } from "../../../features/explain/model/explainTool";
+import { MODEL_PRICES, turnPriceUsd } from "../../../features/sessions/model/turnPrice";
 
 /** Apply one delivery batch without copying the transcript for every token. */
 export function applyHarnessEvents(
@@ -283,10 +284,20 @@ function mergeTurnMetrics(
       ? { cacheHitPercent: event.cacheHitPercent }
       : {}),
     ...(event.cacheTtlMs != null ? { cacheTtlMs: event.cacheTtlMs } : {}),
+    ...(event.thinkingTokens != null ? { thinkingTokens: event.thinkingTokens } : {}),
     ...turnCost(session, userIndex, event),
   };
+  // An agent that reports tokens only (Codex, agy) is priced from the table in memory-engine.json, by the
+  // turn's day; a model the table does not price shows no cost (parity row 25).
+  const reported = metrics.costTotalUsd != null || (metrics.costUsd != null && !metrics.costPriced);
+  const priced = reported
+    ? undefined
+    : turnPriceUsd(MODEL_PRICES, session.harness, session.model, metrics, new Date(current.startedAt ?? Date.now()));
   const blocks = session.blocks.slice();
-  blocks[userIndex] = { ...current, turnMetrics: metrics };
+  blocks[userIndex] = {
+    ...current,
+    turnMetrics: priced != null ? { ...metrics, costUsd: priced, costPriced: true } : metrics,
+  };
   return { ...session, blocks };
 }
 

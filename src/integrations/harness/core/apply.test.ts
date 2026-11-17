@@ -396,6 +396,42 @@ describe("streamed markdown", () => {
   });
 });
 
+// COST PER TURN FOR CODEX AND AGY (parity row 25): fails if a turn whose agent reports tokens only gets no cost
+// from the price table, keeps a stale one as its tokens grow, gets one for a model the table does not price, or
+// a provider's own cost (Claude) is replaced by the table's.
+describe("a turn's cost from the price table", () => {
+  const turn = (harness: "codex" | "antigravity" | "claude", model: string) => ({
+    ...newSession(harness, "/tmp"),
+    model,
+    blocks: [{ id: "u", role: "user" as const, text: "go", startedAt: Date.parse("2026-11-17T12:00:00Z") }],
+  });
+
+  it("prices a Codex turn and works it out again as its tokens grow", () => {
+    let session = applyHarnessEvent(turn("codex", "codex:gpt-6.1-sol"), { type: "turn.metrics", inputTokens: 1_000_000, outputTokens: 0 });
+    expect(session.blocks[0].turnMetrics).toMatchObject({ costUsd: 2, costPriced: true });
+    session = applyHarnessEvent(session, { type: "turn.metrics", inputTokens: 1_000_000, outputTokens: 100_000 });
+    expect(session.blocks[0].turnMetrics?.costUsd).toBeCloseTo(3);
+  });
+
+  it("prices an agy turn, its thinking as output", () => {
+    const session = applyHarnessEvent(turn("antigravity", "antigravity:gemini-3.8-flash"), {
+      type: "turn.metrics",
+      inputTokens: 1_000_000,
+      outputTokens: 100_000,
+      thinkingTokens: 100_000,
+    });
+    expect(session.blocks[0].turnMetrics?.costUsd).toBeCloseTo(0.75 + 0.75);
+  });
+
+  it("shows no cost for an unpriced model, and keeps a provider's own", () => {
+    const unpriced = applyHarnessEvent(turn("codex", "codex:gpt-6.1-luna"), { type: "turn.metrics", inputTokens: 1000 });
+    expect(unpriced.blocks[0].turnMetrics?.costUsd).toBeUndefined();
+    const claude = applyHarnessEvent(turn("claude", "claude:opus"), { type: "turn.metrics", inputTokens: 1000, costUsd: 0.5 });
+    expect(claude.blocks[0].turnMetrics).toMatchObject({ costUsd: 0.5 });
+    expect(claude.blocks[0].turnMetrics?.costPriced).toBeUndefined();
+  });
+});
+
 describe("appendSteerUser", () => {
   it("appends a user message without sealing an in-flight assistant block", () => {
     let session = appendUser(newSession("cursor", "/tmp"), "build it");
