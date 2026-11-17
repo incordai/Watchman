@@ -952,16 +952,20 @@ async function editElements(job) {
     }
   }
   await loadFonts(texts);
-  // Watchman Whiteboard: a math step's new LaTeX (drawn by the server, as in drawMath) becomes its new picture.
+  // Watchman Whiteboard: a math step's new LaTeX, or a molecule's new SMILES (drawn by the server, as in drawMath),
+  // becomes its new picture.
   const files = [];
   const pictures = new Map();
   for (const change of job.changes) {
-    if (change.tex === undefined) continue;
+    if (change.tex === undefined && change.smiles === undefined) continue;
     const picture = await mathPicture(change);
     files.push(picture.file);
     pictures.set(change.id, {
       fileId: picture.file.id, width: picture.width, height: picture.height, status: "saved",
-      customData: { ...((scene.get(change.id) || {}).customData || {}), mathTex: change.tex },
+      customData: {
+        ...((scene.get(change.id) || {}).customData || {}),
+        ...(change.smiles !== undefined ? { smiles: change.smiles } : { mathTex: change.tex }),
+      },
     });
   }
   if (files.length > 0) {

@@ -32,6 +32,7 @@ const { loadMathLib } = require("../../debug-board-server/scripts/lib/math-libs"
 const { buildFunctionPlot, buildChart, NAMED: PLOT_COLORS } = require("../../debug-board-server/scripts/lib/board-plot");
 const { buildGeometry, TYPES: GEOMETRY_TYPES } = require("../../debug-board-server/scripts/lib/board-geometry");
 const { buildChart3d, COLORSCALES } = require("../../debug-board-server/scripts/lib/board-plot3d");
+const { boardIndexText } = require("./lib/board-index");
 const { buildTimeline, buildCycle, buildParts, buildCircuit, COMPONENTS: CIRCUIT_PARTS, SOURCES: CIRCUIT_SOURCES } = require("../../debug-board-server/scripts/lib/board-subjects");
 const { buildMap, COLORS: MAP_COLORS } = require("../../debug-board-server/scripts/lib/board-map");
 const { buildMusic } = require("../../debug-board-server/scripts/lib/board-music");
@@ -71,8 +72,10 @@ const INSTRUCTIONS = [
   "  draw_map (geography), draw_music (notes on a staff).",
   "  Graphs, trees and automata: draw_mermaid. Language tables: draw_table.",
   "  Forces: draw_geometry vectors. Economics curves: draw_plot.",
+  "- Not sure which tool fits a subject? board_index lists them all.",
   "- When the person says a part is wrong, fix that part only: edit_items",
-  "  or delete_items on its id (read_board lists the ids).",
+  "  or delete_items on its id (read_board lists the ids); or draw it again",
+  "  corrected with the same tool and replace=PREFIX, in the same place.",
   "- Write != for \"not equal\". Never write the character U+2260.",
   "- Keep answers short (about 40 characters a line).",
   "- After a drawing, check it with take_screenshot (scale 0.5), once.",
@@ -600,11 +603,73 @@ async function freePrefix(letter = "t") {
   }
 }
 
+// ---- Watchman Whiteboard: correcting a drawing (the owner, 2026-11-17: when the person says a part is wrong, erase it
+// or change it in place, for every kind of drawing) ----
+// Every draw tool takes replace=PREFIX: the agent's own drawing with that prefix (its items whose ids start PREFIX-)
+// is erased, and the corrected data is drawn in its place (its top left where the old one's was) with the same
+// prefix, so the same parts keep the same ids. It never starts a new drawing (fresh=false), so a correction by another
+// agent does not clear the board. A redraw that fails puts the erased drawing back (undo). One part alone is changed
+// with edit_items (a text, a box's words, a color, a place; a math step's LaTeX, a molecule's SMILES) or erased with
+// delete_items. Every draw tool's description ends with CORRECT_RULE, the same words for every agent.
+const CORRECT_RULE = "To correct it, call this tool again with the corrected data and replace=PREFIX (the part of its ids before the first -): it is drawn again in the same place with the same ids. To change one part only, edit_items on its id (its text, color or place); to erase one part, delete_items on its ids; read_board lists them.";
+const REPLACE_SCHEMA = { type: "string", pattern: "^[A-Za-z0-9_]{1,12}$" };
+
+// The board point where skeletons drawn at (0, 0) start: their top left, lines and arrows by their points.
+// @purity pure
+function skeletonTopLeft(skeletons) {
+  let x = Infinity;
+  let y = Infinity;
+  for (const s of skeletons) {
+    for (const [px, py] of Array.isArray(s.points) ? s.points : [[0, 0]]) {
+      x = Math.min(x, (Number(s.x) || 0) + px);
+      y = Math.min(y, (Number(s.y) || 0) + py);
+    }
+  }
+  return x === Infinity ? { x: 0, y: 0 } : { x, y };
+}
+
+// What replace=PREFIX erases: the agent's own items whose ids start PREFIX-, and where they start. Null without
+// replace; UnknownItem when the board has none.
+// @purity non-pure
+async function replaceTarget(args) {
+  if (args.replace === undefined) return null;
+  const items = (await control("GET", "/v1/board")).json.items || [];
+  const own = items.filter((item) => item.byClaude && item.id.startsWith(`${args.replace}-`));
+  if (own.length === 0) {
+    throw new ToolError("UnknownItem", `no drawing of yours with prefix ${safeWord(args.replace)}`, "call read_board: a drawing's prefix is the part of its ids before the first -");
+  }
+  const topLeft = skeletonTopLeft(own.map((item) => ({ x: item.x, y: item.y, points: item.points })));
+  return { prefix: args.replace, ids: own.map((item) => item.id), topLeft };
+}
+
+// Draws with `draw(at)`; with a replace target, first erases the old drawing and draws where it was (`offset`: where
+// the new drawing starts when drawn at (0, 0)), putting the old one back if the drawing fails.
+// @purity non-pure
+async function drawReplacing(args, target, offset, draw) {
+  if (!target) return draw(args.at);
+  if (args.fresh === undefined) args.fresh = false;
+  await withPage(() => control("POST", "/v1/delete", { ids: target.ids, confirm: true }));
+  const at = args.at || { x: Math.round(target.topLeft.x - offset.x), y: Math.round(target.topLeft.y - offset.y) };
+  try {
+    return await draw(at);
+  } catch (error) {
+    await control("POST", "/v1/undo", {}).catch(() => {});
+    throw error;
+  }
+}
+
+// The prefix a draw uses: replace's, the one given, or the first free one for `letter`.
+// @purity non-pure
+async function drawPrefix(args, target, letter) {
+  return target ? target.prefix : args.prefix || await freePrefix(letter);
+}
+
 // Watchman Whiteboard: math steps, each checked by KaTeX and drawn by MathJax on the board server (lib/board-math.js),
 // then a PNG image on the page. Step ids are PREFIX-sN, a note's id PREFIX-sN-note.
 // @purity non-pure
 async function drawMath(args) {
-  const prefix = args.prefix || await freePrefix("m");
+  const target = await replaceTarget(args);
+  const prefix = await drawPrefix(args, target, "m");
   let replaced = 0;
   const steps = args.steps.map((step, index) => {
     const out = { id: `${prefix}-s${index + 1}`, tex: step.tex };
@@ -615,10 +680,25 @@ async function drawMath(args) {
     }
     return out;
   });
-  const body = withSay({ steps }, args);
-  if (args.at) body.at = args.at;
-  const { json } = await withPage(() => control("POST", "/v1/math", body, OPERATION_TIMEOUT_MS));
-  return textResult(drawnLine("math", json, { prefix, replaced }));
+  // The steps' top left is where the board puts them (page/app.js drawMath).
+  return drawReplacing(args, target, { x: 0, y: 0 }, async (at) => {
+    const body = withSay({ steps }, args);
+    if (at) body.at = at;
+    const { json } = await withPage(() => control("POST", "/v1/math", body, OPERATION_TIMEOUT_MS));
+    return textResult(drawnLine("math", json, { prefix, replaced }));
+  });
+}
+
+// Watchman Whiteboard: the board's own elements of a native drawing (`built.skeletons`), drawn through the draw path,
+// replacing the drawing `target` names (drawReplacing). `line(json)` is the reply.
+// @purity non-pure
+async function drawElements(args, target, skeletons, line) {
+  return drawReplacing(args, target, skeletonTopLeft(skeletons), async (at) => {
+    const body = withSay({ elements: skeletons }, args);
+    if (at) body.at = at;
+    const { json } = await withPage(() => control("POST", "/v1/draw", body, OPERATION_TIMEOUT_MS));
+    return textResult(line(json));
+  });
 }
 
 // @purity non-pure
@@ -632,7 +712,8 @@ async function drawTable(args) {
     if (!table) throw new ToolError("InvalidSource", `the file has no table ${args.block}; tables=${tables.length}`, "pick another block");
     rows = table.rows.slice(0, 40).map((row) => row.slice(0, 10));
   }
-  const prefix = args.prefix || await freePrefix();
+  const target = await replaceTarget(args);
+  const prefix = await drawPrefix(args, target, "t");
   let replaced = 0;
   const cells = rows.map((row) => row.map((text) => {
     const done = replaceNotEqual(text);
@@ -642,10 +723,7 @@ async function drawTable(args) {
   const title = args.title === undefined ? undefined : replaceNotEqual(args.title);
   if (title) replaced += title.replaced;
   const built = buildTable(cells, { header: args.header, title: title && title.text, colWidths: args.colWidths, color: args.color, prefix });
-  const body = withSay({ elements: built.skeletons }, args);
-  if (args.at) body.at = args.at;
-  const { json } = await withPage(() => control("POST", "/v1/draw", body, OPERATION_TIMEOUT_MS));
-  return textResult(drawnLine("table", json, { prefix, listIds: false, replaced }));
+  return drawElements(args, target, built.skeletons, (json) => drawnLine("table", json, { prefix, listIds: false, replaced }));
 }
 
 // @purity non-pure
@@ -679,80 +757,82 @@ function asToolError(error) {
 // Watchman Whiteboard: a function plot (lib/board-plot.js), as the board's own elements through the draw path.
 // @purity non-pure
 async function drawPlot(args) {
-  const prefix = args.prefix || await freePrefix("p");
+  const target = await replaceTarget(args);
+  const prefix = await drawPrefix(args, target, "p");
   let built;
   try {
     built = buildFunctionPlot(args, await loadMathLib("mathjs"), prefix);
   } catch (error) {
     throw asToolError(error);
   }
-  const body = withSay({ elements: built.skeletons }, args);
-  if (args.at) body.at = args.at;
-  const { json } = await withPage(() => control("POST", "/v1/draw", body, OPERATION_TIMEOUT_MS));
   const range = (r) => r.map((n) => Number(n.toPrecision(4))).join("..");
-  return textResult(`${drawnLine("plot", json, { prefix, listIds: false })} x=${range(built.info.x)} y=${range(built.info.y)}`);
+  return drawElements(args, target, built.skeletons,
+    (json) => `${drawnLine("plot", json, { prefix, listIds: false })} x=${range(built.info.x)} y=${range(built.info.y)}`);
 }
 
 // Watchman Whiteboard: a data chart with its summary and the agent's explanation under it (lib/board-plot.js).
 // @purity non-pure
 async function drawChart(args) {
-  const prefix = args.prefix || await freePrefix("c");
+  const target = await replaceTarget(args);
+  const prefix = await drawPrefix(args, target, "c");
   let built;
   try {
     built = buildChart(args, await loadMathLib("mathjs"), prefix);
   } catch (error) {
     throw asToolError(error);
   }
-  const body = withSay({ elements: built.skeletons }, args);
-  if (args.at) body.at = args.at;
-  const { json } = await withPage(() => control("POST", "/v1/draw", body, OPERATION_TIMEOUT_MS));
-  return textResult(`${drawnLine("chart", json, { prefix, listIds: false })}\nsummary: ${built.summary.replace(/\n/g, " | ")}`);
+  return drawElements(args, target, built.skeletons,
+    (json) => `${drawnLine("chart", json, { prefix, listIds: false })}\nsummary: ${built.summary.replace(/\n/g, " | ")}`);
 }
 
 // Watchman Whiteboard: structural formulas from SMILES (lib/board-chem.js on the board server), one under the other,
 // each with its name, formula and molar mass as its note unless a note is given. Ids PREFIX-mN.
 // @purity non-pure
 async function drawMolecule(args) {
-  const prefix = args.prefix || await freePrefix("k");
+  const target = await replaceTarget(args);
+  const prefix = await drawPrefix(args, target, "k");
   const molecules = args.molecules.map((m, index) => ({ id: `${prefix}-m${index + 1}`, ...m }));
-  const body = withSay({ molecules }, args);
-  if (args.at) body.at = args.at;
-  const { json } = await withPage(() => control("POST", "/v1/molecule", body, OPERATION_TIMEOUT_MS));
-  const details = (json.details || []).map((d) => `${safeWord(d.id)} ${d.name ? `${quoted(cut(d.name, 40))} ` : ""}${safeWord(d.formula)} ${d.molarMass} g/mol`);
-  return textResult(`${drawnLine("molecule", json, { prefix })}${details.length ? `\nmolecules: ${details.join("; ")}` : ""}`);
+  return drawReplacing(args, target, { x: 0, y: 0 }, async (at) => {
+    const body = withSay({ molecules }, args);
+    if (at) body.at = at;
+    const { json } = await withPage(() => control("POST", "/v1/molecule", body, OPERATION_TIMEOUT_MS));
+    const details = (json.details || []).map((d) => `${safeWord(d.id)} ${d.name ? `${quoted(cut(d.name, 40))} ` : ""}${safeWord(d.formula)} ${d.molarMass} g/mol`);
+    return textResult(`${drawnLine("molecule", json, { prefix })}${details.length ? `\nmolecules: ${details.join("; ")}` : ""}`);
+  });
 }
 
 // Watchman Whiteboard: a 3D chart. Its numbers are worked out here (lib/board-plot3d.js); the page draws the figure with
 // Plotly as one PNG image with the id PREFIX (prefix default dN).
 // @purity non-pure
 async function drawChart3d(args) {
-  const prefix = args.prefix || await freePrefix("d");
+  const target = await replaceTarget(args);
+  const prefix = await drawPrefix(args, target, "d");
   let built;
   try {
     built = buildChart3d(args, await loadMathLib("mathjs"));
   } catch (error) {
     throw asToolError(error);
   }
-  const body = withSay({ id: `${prefix}-3d`, figure: built.figure, summary: built.summary, width: args.width, height: args.height }, args);
-  if (args.at) body.at = args.at;
-  const { json } = await withPage(() => control("POST", "/v1/chart3d", body, OPERATION_TIMEOUT_MS));
-  return textResult(`${drawnLine("chart3d", json, { prefix })}\nshows: ${built.summary}`);
+  return drawReplacing(args, target, { x: 0, y: 0 }, async (at) => {
+    const body = withSay({ id: `${prefix}-3d`, figure: built.figure, summary: built.summary, width: args.width, height: args.height }, args);
+    if (at) body.at = at;
+    const { json } = await withPage(() => control("POST", "/v1/chart3d", body, OPERATION_TIMEOUT_MS));
+    return textResult(`${drawnLine("chart3d", json, { prefix })}\nshows: ${built.summary}`);
+  });
 }
 
 // Watchman Whiteboard: a geometric construction (lib/board-geometry.js) through the draw path, with its measures.
 // @purity non-pure
 async function drawGeometry(args) {
-  const prefix = args.prefix || await freePrefix("g");
+  const target = await replaceTarget(args);
+  const prefix = await drawPrefix(args, target, "g");
   let built;
   try {
     built = buildGeometry(args, prefix);
   } catch (error) {
     throw asToolError(error);
   }
-  const body = withSay({ elements: built.skeletons }, args);
-  if (args.at) body.at = args.at;
-  const { json } = await withPage(() => control("POST", "/v1/draw", body, OPERATION_TIMEOUT_MS));
-  return textResult(`${drawnLine("geometry", json, { prefix, listIds: false })}\nmeasures: ${built.measures}`);
+  return drawElements(args, target, built.skeletons, (json) => `${drawnLine("geometry", json, { prefix, listIds: false })}\nmeasures: ${built.measures}`);
 }
 
 // draw_timeline, draw_cycle, draw_parts, draw_circuit (lib/board-subjects.js): built in Node, drawn as the board's
@@ -760,17 +840,15 @@ async function drawGeometry(args) {
 // @purity non-pure
 function drawSubject(kind, build, letter) {
   return async (args) => {
-    const prefix = args.prefix || await freePrefix(letter);
+    const target = await replaceTarget(args);
+    const prefix = await drawPrefix(args, target, letter);
     let built;
     try {
       built = build(args, prefix);
     } catch (error) {
       throw asToolError(error);
     }
-    const body = withSay({ elements: built.skeletons }, args);
-    if (args.at) body.at = args.at;
-    const { json } = await withPage(() => control("POST", "/v1/draw", body, OPERATION_TIMEOUT_MS));
-    return textResult(`${drawnLine(kind, json, { prefix, listIds: false })}\ndrawn: ${built.summary}`);
+    return drawElements(args, target, built.skeletons, (json) => `${drawnLine(kind, json, { prefix, listIds: false })}\ndrawn: ${built.summary}`);
   };
 }
 const PREFIX_SCHEMA = { type: "string", pattern: "^[A-Za-z0-9_]{1,12}$" };
@@ -779,7 +857,7 @@ const SUBJECT_TOOLS_TAIL = { prefix: PREFIX_SCHEMA, title: TITLE_SCHEMA };
 // The parts every subject tool takes besides its own (say, fresh, at), so each is told the same way.
 // @purity pure
 function subjectProperties(own) {
-  return { ...own, ...SUBJECT_TOOLS_TAIL, say: SAY_SCHEMA, fresh: { type: "boolean" }, at: AT_SCHEMA };
+  return { ...own, ...SUBJECT_TOOLS_TAIL, replace: REPLACE_SCHEMA, say: SAY_SCHEMA, fresh: { type: "boolean" }, at: AT_SCHEMA };
 }
 
 // The short form of edit_items: one change for many Items (spec 4.12.5).
@@ -924,7 +1002,7 @@ const TOOLS = [
   },
   {
     name: "draw_table",
-    description: `Draw a table: rows of cell texts (row 1 is the header unless header=false), or file (an absolute path) and block (the number of the Markdown table in a .md file). Cell ids are PREFIX-rRcC, so edit_items can change one cell. ${SAY_RULE} ${FRESH_RULE} ${FILE_RULE} ${NOT_EQUAL_RULE}`,
+    description: `Draw a table: rows of cell texts (row 1 is the header unless header=false), or file (an absolute path) and block (the number of the Markdown table in a .md file). Cell ids are PREFIX-rRcC, so edit_items can change one cell. ${CORRECT_RULE} ${SAY_RULE} ${FRESH_RULE} ${FILE_RULE} ${NOT_EQUAL_RULE}`,
     inputSchema: {
       type: "object",
       properties: {
@@ -936,6 +1014,7 @@ const TOOLS = [
         colWidths: { type: "array", maxItems: 10, items: { type: "number", minimum: 20, maximum: 2000 } },
         color: { enum: COLOR_NAMES },
         prefix: { type: "string", pattern: "^[A-Za-z0-9_]{1,12}$" },
+        replace: REPLACE_SCHEMA,
         say: SAY_SCHEMA,
         fresh: { type: "boolean" },
         at: AT_SCHEMA,
@@ -959,7 +1038,7 @@ const TOOLS = [
   },
   {
     name: "draw_math",
-    description: `Write mathematics and science on the board as typeset steps, one under the other: steps=[{tex, note}], each tex one line of LaTeX (an equation, one step of a working, a matrix, \\ce{...} for a chemical equation, \\pu{...} for a quantity with units), note a short plain-text remark drawn at its right. Every step is checked first: a bad one is refused with the parser's message and its position, and nothing is drawn. Step ids are PREFIX-sN (prefix default mN); read_board shows each step's LaTeX as its text. To correct one step, edit_items with changes=[{id, tex}] redraws it in place; delete_items erases it. ${SAY_RULE} ${FRESH_RULE} ${NOT_EQUAL_RULE}`,
+    description: `Write mathematics and science on the board as typeset steps, one under the other: steps=[{tex, note}], each tex one line of LaTeX (an equation, one step of a working, a matrix, \\ce{...} for a chemical equation, \\pu{...} for a quantity with units), note a short plain-text remark drawn at its right. Every step is checked first: a bad one is refused with the parser's message and its position, and nothing is drawn. Step ids are PREFIX-sN (prefix default mN); read_board shows each step's LaTeX as its text. To correct one step, edit_items with changes=[{id, tex}] redraws it in place. ${CORRECT_RULE} ${SAY_RULE} ${FRESH_RULE} ${NOT_EQUAL_RULE}`,
     inputSchema: {
       type: "object",
       required: ["steps"],
@@ -976,6 +1055,7 @@ const TOOLS = [
           },
         },
         prefix: { type: "string", pattern: "^[A-Za-z0-9_]{1,12}$" },
+        replace: REPLACE_SCHEMA,
         say: SAY_SCHEMA,
         fresh: { type: "boolean" },
         at: AT_SCHEMA,
@@ -1010,7 +1090,7 @@ const TOOLS = [
   },
   {
     name: "draw_plot",
-    description: `Plot functions on the board as its own lines and texts: axes with ticks and a grid, each curve in its color with its label. functions=[{expr} for y = f(x), {x, y} of t for a parametric curve, {r} of t for a polar one; label, color}], in mathjs syntax (x^2, sin(x), sqrt(x), e^x, abs(x), log(x)). x=[min, max] (default [-10, 10]); y is found from the curves unless given; t defaults to [0, 2 pi]; equalAxes=true keeps circles round; points=[{x, y, label}] marks points. A curve breaks at an asymptote. Ids: PREFIX-fN-K (pieces of curve N), PREFIX-fN-label, PREFIX-ptN, PREFIX-axis-x, PREFIX-axis-y, PREFIX-title (prefix default pN); change or erase one with edit_items or delete_items. ${SAY_RULE} ${FRESH_RULE}`,
+    description: `Plot functions on the board as its own lines and texts: axes with ticks and a grid, each curve in its color with its label. functions=[{expr} for y = f(x), {x, y} of t for a parametric curve, {r} of t for a polar one; label, color}], in mathjs syntax (x^2, sin(x), sqrt(x), e^x, abs(x), log(x)). x=[min, max] (default [-10, 10]); y is found from the curves unless given; t defaults to [0, 2 pi]; equalAxes=true keeps circles round; points=[{x, y, label}] marks points. A curve breaks at an asymptote. Ids: PREFIX-fN-K (pieces of curve N), PREFIX-fN-label, PREFIX-ptN, PREFIX-axis-x, PREFIX-axis-y, PREFIX-title (prefix default pN); ${CORRECT_RULE} ${SAY_RULE} ${FRESH_RULE}`,
     inputSchema: {
       type: "object",
       required: ["functions"],
@@ -1051,6 +1131,7 @@ const TOOLS = [
         xLabel: { type: "string", minLength: 1, maxLength: 60 },
         yLabel: { type: "string", minLength: 1, maxLength: 60 },
         prefix: { type: "string", pattern: "^[A-Za-z0-9_]{1,12}$" },
+        replace: REPLACE_SCHEMA,
         say: SAY_SCHEMA,
         fresh: { type: "boolean" },
         at: AT_SCHEMA,
@@ -1061,7 +1142,7 @@ const TOOLS = [
   },
   {
     name: "draw_chart",
-    description: `Draw a data chart with its analysis written under it: the numbers (n, mean, median, sd, min, max; quartiles for a box plot; the fitted line and r for a scatter plot) worked out for you, then your explanation. kind: bar or line (categories and series=[{name, values}]), scatter (x, y, and fit=true for a straight-line fit), histogram (data, bins), box (groups=[{name, data}]). explain is your reading of the data in a few short sentences. The reply gives the summary so you can say it. Ids: PREFIX-sJ-bI (bars), PREFIX-sJ-pI (points), PREFIX-summary, PREFIX-explain (prefix default cN). Colors: ${Object.keys(PLOT_COLORS).join(", ")} or #rrggbb. ${SAY_RULE} ${FRESH_RULE}`,
+    description: `Draw a data chart with its analysis written under it: the numbers (n, mean, median, sd, min, max; quartiles for a box plot; the fitted line and r for a scatter plot) worked out for you, then your explanation. kind: bar or line (categories and series=[{name, values}]), scatter (x, y, and fit=true for a straight-line fit), histogram (data, bins), box (groups=[{name, data}]). explain is your reading of the data in a few short sentences. The reply gives the summary so you can say it. Ids: PREFIX-sJ-bI (bars), PREFIX-sJ-pI (points), PREFIX-summary, PREFIX-explain (prefix default cN). Colors: ${Object.keys(PLOT_COLORS).join(", ")} or #rrggbb. ${CORRECT_RULE} ${SAY_RULE} ${FRESH_RULE}`,
     inputSchema: {
       type: "object",
       required: ["kind"],
@@ -1101,6 +1182,7 @@ const TOOLS = [
         yLabel: { type: "string", minLength: 1, maxLength: 60 },
         explain: { type: "string", minLength: 1, maxLength: 1200 },
         prefix: { type: "string", pattern: "^[A-Za-z0-9_]{1,12}$" },
+        replace: REPLACE_SCHEMA,
         say: SAY_SCHEMA,
         fresh: { type: "boolean" },
         at: AT_SCHEMA,
@@ -1111,7 +1193,7 @@ const TOOLS = [
   },
   {
     name: "draw_geometry",
-    description: `Draw a geometric construction true to scale (one scale for both axes, y up), built in order, each object from names defined above it: point {name, x, y}; midpoint {of: [A, B]}; intersection {of: [two lines or circles], which: 1 or 2}; foot {from: P, to: line}; segment {from, to, label: "length" or a text, dashed}; line {through: [A, B]}; ray {from, through}; vector {from, to}; polygon {points: [A, B, C, ...], fill}; circle {center, radius or through}; circumcircle and incircle {of: [A, B, C], center: name for the center point}; perpendicular and parallel {to: line, through: P}; bisector {angle: [B, A, C]}; perpBisector {of: [A, B]}; angle {points: [B, A, C], label: "degrees" or a text} (a right angle gets a square mark); text {at: P or [x, y], text}. Every object takes name, color and label. axes=true draws coordinate axes. The reply gives the measures (coordinates, lengths, angles, circles, areas). Ids: PREFIX-NAME and PREFIX-NAME-label (prefix default gN). ${SAY_RULE} ${FRESH_RULE}`,
+    description: `Draw a geometric construction true to scale (one scale for both axes, y up), built in order, each object from names defined above it: point {name, x, y}; midpoint {of: [A, B]}; intersection {of: [two lines or circles], which: 1 or 2}; foot {from: P, to: line}; segment {from, to, label: "length" or a text, dashed}; line {through: [A, B]}; ray {from, through}; vector {from, to}; polygon {points: [A, B, C, ...], fill}; circle {center, radius or through}; circumcircle and incircle {of: [A, B, C], center: name for the center point}; perpendicular and parallel {to: line, through: P}; bisector {angle: [B, A, C]}; perpBisector {of: [A, B]}; angle {points: [B, A, C], label: "degrees" or a text} (a right angle gets a square mark); text {at: P or [x, y], text}. Every object takes name, color and label. axes=true draws coordinate axes. The reply gives the measures (coordinates, lengths, angles, circles, areas). Ids: PREFIX-NAME and PREFIX-NAME-label (prefix default gN). ${CORRECT_RULE} ${SAY_RULE} ${FRESH_RULE}`,
     inputSchema: {
       type: "object",
       required: ["objects"],
@@ -1151,6 +1233,7 @@ const TOOLS = [
         axes: { type: "boolean" },
         title: { type: "string", minLength: 1, maxLength: 120 },
         prefix: { type: "string", pattern: "^[A-Za-z0-9_]{1,12}$" },
+        replace: REPLACE_SCHEMA,
         say: SAY_SCHEMA,
         fresh: { type: "boolean" },
         at: AT_SCHEMA,
@@ -1161,7 +1244,7 @@ const TOOLS = [
   },
   {
     name: "draw_molecule",
-    description: `Draw structural formulas of molecules from SMILES (for example CCO for ethanol, c1ccccc1 for benzene, CC(=O)Oc1ccccc1C(=O)O for aspirin), one under the other, atoms other than carbon in their usual colors. Each gets a note at its right: your note, else its name (if given), formula and molar mass. A bad SMILES is refused with the parser's words and nothing is drawn. The reply gives each formula and molar mass. For a reaction equation use draw_math with \\ce{...}. Ids PREFIX-mN (prefix default kN); read_board shows each one's SMILES. ${SAY_RULE} ${FRESH_RULE}`,
+    description: `Draw structural formulas of molecules from SMILES (for example CCO for ethanol, c1ccccc1 for benzene, CC(=O)Oc1ccccc1C(=O)O for aspirin), one under the other, atoms other than carbon in their usual colors. Each gets a note at its right: your note, else its name (if given), formula and molar mass. A bad SMILES is refused with the parser's words and nothing is drawn. The reply gives each formula and molar mass. For a reaction equation use draw_math with \\ce{...}. Ids PREFIX-mN (prefix default kN); read_board shows each one's SMILES. To correct one molecule, edit_items with changes=[{id, smiles}] draws it again in place (its note is a text: PREFIX-mN-note). ${CORRECT_RULE} ${SAY_RULE} ${FRESH_RULE}`,
     inputSchema: {
       type: "object",
       required: ["molecules"],
@@ -1182,6 +1265,7 @@ const TOOLS = [
           },
         },
         prefix: { type: "string", pattern: "^[A-Za-z0-9_]{1,12}$" },
+        replace: REPLACE_SCHEMA,
         say: SAY_SCHEMA,
         fresh: { type: "boolean" },
         at: AT_SCHEMA,
@@ -1192,7 +1276,7 @@ const TOOLS = [
   },
   {
     name: "draw_chart3d",
-    description: `Draw a 3D chart on the board as one picture: kind surface (expr z = f(x, y) in mathjs syntax, x and y ranges, default [-5, 5]), curve (x, y and z as functions of t, t range default [0, 2 pi]), or points (points={x: [...], y: [...], z: [...]}, labels). title, xLabel, yLabel, zLabel; colorscale ${COLORSCALES.join(", ")}; width and height in px (default 720 x 540). The numbers are worked out before anything is drawn, so a bad expression is refused with the parser's words. The id is PREFIX-3d (prefix default dN); read_board shows what it shows. For 2D use draw_plot or draw_chart. ${SAY_RULE} ${FRESH_RULE}`,
+    description: `Draw a 3D chart on the board as one picture: kind surface (expr z = f(x, y) in mathjs syntax, x and y ranges, default [-5, 5]), curve (x, y and z as functions of t, t range default [0, 2 pi]), or points (points={x: [...], y: [...], z: [...]}, labels). title, xLabel, yLabel, zLabel; colorscale ${COLORSCALES.join(", ")}; width and height in px (default 720 x 540). The numbers are worked out before anything is drawn, so a bad expression is refused with the parser's words. The id is PREFIX-3d (prefix default dN); read_board shows what it shows. For 2D use draw_plot or draw_chart. ${CORRECT_RULE} ${SAY_RULE} ${FRESH_RULE}`,
     inputSchema: {
       type: "object",
       required: ["kind"],
@@ -1222,6 +1306,7 @@ const TOOLS = [
         width: { type: "integer", minimum: 200, maximum: 1600 },
         height: { type: "integer", minimum: 200, maximum: 1600 },
         prefix: { type: "string", pattern: "^[A-Za-z0-9_]{1,12}$" },
+        replace: REPLACE_SCHEMA,
         say: SAY_SCHEMA,
         fresh: { type: "boolean" },
         at: AT_SCHEMA,
@@ -1232,7 +1317,7 @@ const TOOLS = [
   },
   {
     name: "draw_timeline",
-    description: `Draw a timeline (history, a life, a project): events with when (a year or any short text) and label, an optional note under the label. Years are put in order (sort=false keeps your order); other dates stay in the order given. Ids PREFIX-eN-dot, -eN-when, -eN-label, PREFIX-axis (prefix default hN). To fix one event, edit_items or delete_items on its ids. ${SAY_RULE} ${FRESH_RULE}`,
+    description: `Draw a timeline (history, a life, a project): events with when (a year or any short text) and label, an optional note under the label. Years are put in order (sort=false keeps your order); other dates stay in the order given. Ids PREFIX-eN-dot, -eN-when, -eN-label, PREFIX-axis (prefix default hN). ${CORRECT_RULE} ${SAY_RULE} ${FRESH_RULE}`,
     inputSchema: {
       type: "object",
       required: ["events"],
@@ -1253,7 +1338,7 @@ const TOOLS = [
   },
   {
     name: "draw_cycle",
-    description: `Draw a cycle (water cycle, cell cycle, life cycles, the carbon cycle, any process that comes back to its start): steps in a ring clockwise from the top, an arrow from each to the next and from the last to the first; an optional note under a step and a center text. Ids PREFIX-sN (step), PREFIX-aN (arrow after step N), PREFIX-center (prefix default cN). For a process that does not return to its start, use draw_mermaid. ${SAY_RULE} ${FRESH_RULE}`,
+    description: `Draw a cycle (water cycle, cell cycle, life cycles, the carbon cycle, any process that comes back to its start): steps in a ring clockwise from the top, an arrow from each to the next and from the last to the first; an optional note under a step and a center text. Ids PREFIX-sN (step), PREFIX-aN (arrow after step N), PREFIX-center (prefix default cN). For a process that does not return to its start, use draw_mermaid. ${CORRECT_RULE} ${SAY_RULE} ${FRESH_RULE}`,
     inputSchema: {
       type: "object",
       required: ["steps"],
@@ -1270,7 +1355,7 @@ const TOOLS = [
   },
   {
     name: "draw_parts",
-    description: `Draw a labelled-parts diagram (parts of a cell, a flower, the heart, a volcano, a machine): the subject in the middle and each part in a box around it with a leader line, an optional note in the box. Ids PREFIX-subject, PREFIX-pN, PREFIX-pN-leader (prefix default pN). To correct a label, edit_items on PREFIX-pN. ${SAY_RULE} ${FRESH_RULE}`,
+    description: `Draw a labelled-parts diagram (parts of a cell, a flower, the heart, a volcano, a machine): the subject in the middle and each part in a box around it with a leader line, an optional note in the box. Ids PREFIX-subject, PREFIX-pN, PREFIX-pN-leader (prefix default pN). ${CORRECT_RULE} ${SAY_RULE} ${FRESH_RULE}`,
     inputSchema: {
       type: "object",
       required: ["subject", "parts"],
@@ -1287,7 +1372,7 @@ const TOOLS = [
   },
   {
     name: "draw_circuit",
-    description: `Draw an electric circuit with its usual symbols: a source (${CIRCUIT_SOURCES.join(", ")}) on the left, and branches of components (${CIRCUIT_PARTS.join(", ")}); the components of one branch are in series, several branches are in parallel between the top and bottom rails. Each part may have a label (R1) and a value (100 Ω, 9 V). Ids PREFIX-src, PREFIX-bB-cN (component N of branch B) with -label (prefix default kN). Work the numbers out with check_math. ${SAY_RULE} ${FRESH_RULE}`,
+    description: `Draw an electric circuit with its usual symbols: a source (${CIRCUIT_SOURCES.join(", ")}) on the left, and branches of components (${CIRCUIT_PARTS.join(", ")}); the components of one branch are in series, several branches are in parallel between the top and bottom rails. Each part may have a label (R1) and a value (100 Ω, 9 V). Ids PREFIX-src, PREFIX-bB-cN (component N of branch B) with -label (prefix default kN). Work the numbers out with check_math. ${CORRECT_RULE} ${SAY_RULE} ${FRESH_RULE}`,
     inputSchema: {
       type: "object",
       required: ["source", "branches"],
@@ -1315,7 +1400,7 @@ const TOOLS = [
   },
   {
     name: "draw_map",
-    description: `Draw a map (geography, history, news): the world's countries as outlines, offline. highlight: countries to fill (color ${MAP_COLORS.join(", ")}; default blue) with an optional label; markers: places by lon and lat with a label. The view zooms to the highlighted countries and markers, or region "world", or region [west, south, east, north] in degrees. Country names as in English (USA, UK and a few others also work); a wrong name is refused with suggestions. Ids PREFIX-<country> (e.g. m1-india), PREFIX-<country>-label, PREFIX-mN (marker) (prefix default mN). To fix one, edit_items or delete_items on its id. ${SAY_RULE} ${FRESH_RULE}`,
+    description: `Draw a map (geography, history, news): the world's countries as outlines, offline. highlight: countries to fill (color ${MAP_COLORS.join(", ")}; default blue) with an optional label; markers: places by lon and lat with a label. The view zooms to the highlighted countries and markers, or region "world", or region [west, south, east, north] in degrees. Country names as in English (USA, UK and a few others also work); a wrong name is refused with suggestions. Ids PREFIX-<country> (e.g. m1-india), PREFIX-<country>-label, PREFIX-mN (marker) (prefix default mN). ${CORRECT_RULE} ${SAY_RULE} ${FRESH_RULE}`,
     inputSchema: {
       type: "object",
       properties: subjectProperties({
@@ -1335,7 +1420,7 @@ const TOOLS = [
   },
   {
     name: "draw_music",
-    description: `Draw music on a staff (music lessons): clef treble (default) or bass, time like 4/4 (default), 3/4 or 6/8, and notes in order, each { pitch: C4, F#5, Bb3 or rest; duration: 1 whole, 2 half, 4 quarter, 8 eighth, 16 sixteenth; dot (optional, half as long again); lyric (optional, under the note) }. Notes sit by pitch with ledger lines, hollow or filled by length, stems and flags, sharps and flats; a bar line closes each full bar. Ids PREFIX-nN (note N, with -stem, -flagK, -acc, -dot, -lyric, -ledgerK), PREFIX-barN, PREFIX-staffK (prefix default uN). To fix a wrong note, delete_items its ids and draw it again, or edit_items its lyric. ${SAY_RULE} ${FRESH_RULE}`,
+    description: `Draw music on a staff (music lessons): clef treble (default) or bass, time like 4/4 (default), 3/4 or 6/8, and notes in order, each { pitch: C4, F#5, Bb3 or rest; duration: 1 whole, 2 half, 4 quarter, 8 eighth, 16 sixteenth; dot (optional, half as long again); lyric (optional, under the note) }. Notes sit by pitch with ledger lines, hollow or filled by length, stems and flags, sharps and flats; a bar line closes each full bar. Ids PREFIX-nN (note N, with -stem, -flagK, -acc, -dot, -lyric, -ledgerK), PREFIX-barN, PREFIX-staffK (prefix default uN). ${CORRECT_RULE} ${SAY_RULE} ${FRESH_RULE}`,
     inputSchema: {
       type: "object",
       required: ["notes"],
@@ -1356,8 +1441,14 @@ const TOOLS = [
     run: drawSubject("music", buildMusic, "u"),
   },
   {
+    name: "board_index",
+    description: "What the board can draw, by subject: one short line per subject (mathematics, statistics, geometry, physics, chemistry, biology, geography, history, music, computer science, languages, economics) naming the tool to use, and how to correct a drawing. It needs no board; call it when unsure which tool fits.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    run: async () => textResult(boardIndexText()),
+  },
+  {
     name: "edit_items",
-    description: `Change items: changes=[{id, x, y, dx, dy, width, height, angle, text, strokeColor, backgroundColor, ...}], or the short form set="ID1,ID2" with color, bg (a color name or none), text, dx, dy. Labels and bound arrows follow their shape. To correct one math step of draw_math, give {id, tex} with its new LaTeX: it is checked and drawn again in its place. ${NOT_EQUAL_RULE}`,
+    description: `Change items: changes=[{id, x, y, dx, dy, width, height, angle, text, strokeColor, backgroundColor, ...}], or the short form set="ID1,ID2" with color, bg (a color name or none), text, dx, dy. Labels and bound arrows follow their shape. To correct one math step of draw_math, give {id, tex} with its new LaTeX; one molecule of draw_molecule, {id, smiles}: it is checked and drawn again in its place. ${NOT_EQUAL_RULE}`,
     inputSchema: {
       type: "object",
       properties: {
