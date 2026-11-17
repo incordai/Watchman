@@ -29,3 +29,8 @@ each one's licence text is in its published package.
 - Pyodide (Mozilla Public License 2.0; source at https://github.com/pyodide/pyodide),
   with the Python standard library (Python Software Foundation License)
 - SymPy and mpmath, as Pyodide's wheels (BSD 3-Clause License)
+
+This one is in the repository, unmodified, for draw_map:
+- skills/debug-board-server/scripts/lib/geo/countries-110m.json, from world-atlas 2.0.2
+  (ISC License, Copyright 2013-2019 Michael Bostock), made from Natural Earth's
+  1:110m countries (public domain, https://www.naturalearthdata.com).

@@ -33,6 +33,7 @@ const { buildFunctionPlot, buildChart, NAMED: PLOT_COLORS } = require("../../deb
 const { buildGeometry, TYPES: GEOMETRY_TYPES } = require("../../debug-board-server/scripts/lib/board-geometry");
 const { buildChart3d, COLORSCALES } = require("../../debug-board-server/scripts/lib/board-plot3d");
 const { buildTimeline, buildCycle, buildParts, buildCircuit, COMPONENTS: CIRCUIT_PARTS, SOURCES: CIRCUIT_SOURCES } = require("../../debug-board-server/scripts/lib/board-subjects");
+const { buildMap, COLORS: MAP_COLORS } = require("../../debug-board-server/scripts/lib/board-map");
 
 const SERVER_DIR = path.join(__dirname, "..", "..", "debug-board-server");
 const BOARD_JS = path.join(SERVER_DIR, "scripts", "board.js");
@@ -65,7 +66,8 @@ const INSTRUCTIONS = [
   "  then draw_math (LaTeX steps; \\ce for chemistry), draw_plot, draw_chart",
   "  (data with its analysis), draw_geometry, draw_molecule, draw_chart3d.",
   "- Other subjects: draw_timeline (history), draw_cycle (processes and",
-  "  life cycles), draw_parts (label the parts), draw_circuit (physics).",
+  "  life cycles), draw_parts (label the parts), draw_circuit (physics),",
+  "  draw_map (geography).",
   "- When the person says a part is wrong, fix that part only: edit_items",
   "  or delete_items on its id (read_board lists the ids).",
   "- Write != for \"not equal\". Never write the character U+2260.",
@@ -1292,6 +1294,26 @@ const TOOLS = [
       additionalProperties: false,
     },
     run: drawSubject("circuit", buildCircuit, "k"),
+  },
+  {
+    name: "draw_map",
+    description: `Draw a map (geography, history, news): the world's countries as outlines, offline. highlight: countries to fill (color ${MAP_COLORS.join(", ")}; default blue) with an optional label; markers: places by lon and lat with a label. The view zooms to the highlighted countries and markers, or region "world", or region [west, south, east, north] in degrees. Country names as in English (USA, UK and a few others also work); a wrong name is refused with suggestions. Ids PREFIX-<country> (e.g. m1-india), PREFIX-<country>-label, PREFIX-mN (marker) (prefix default mN). To fix one, edit_items or delete_items on its id. ${SAY_RULE} ${FRESH_RULE}`,
+    inputSchema: {
+      type: "object",
+      properties: subjectProperties({
+        highlight: {
+          type: "array", maxItems: 40,
+          items: { type: "object", required: ["country"], properties: { country: { type: "string", minLength: 1, maxLength: 60 }, color: { enum: MAP_COLORS }, label: { type: "string", minLength: 1, maxLength: 40 } }, additionalProperties: false },
+        },
+        markers: {
+          type: "array", maxItems: 40,
+          items: { type: "object", required: ["lon", "lat", "label"], properties: { lon: { type: "number" }, lat: { type: "number" }, label: { type: "string", minLength: 1, maxLength: 40 } }, additionalProperties: false },
+        },
+        region: {},
+      }),
+      additionalProperties: false,
+    },
+    run: drawSubject("map", buildMap, "m"),
   },
   {
     name: "edit_items",
