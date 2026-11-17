@@ -380,6 +380,10 @@ fn resolve(raw: Raw, machine: &Machine) -> EngineConfig {
             // the same entry as Watchman's (`title_model_default`, `src/integrations/harness/core/textHarness.ts`).
             // Passed as the file has it, plain strings only (a family alias, `newest:<family>`, or a pinned id).
             "title_model_default": raw.watchman.get("title_model_default").cloned().unwrap_or(Value::Null),
+            // The auditor's agent and model when the owner chose none (the owner, 2026-11-17: every agent
+            // equal, the strongest available): `providers::setup_sources::AuditDefaults`. An empty object when
+            // the file names none, which the engine reads as the first installed agent on its CLI's default.
+            "audit_defaults": raw.watchman.get("audit_defaults").cloned().unwrap_or_else(|| serde_json::json!({})),
         }),
         watchman: raw.watchman.clone(),
         env: raw

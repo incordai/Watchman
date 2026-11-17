@@ -488,3 +488,22 @@ fn an_old_precision_in_the_override_is_passed_over_and_never_reaches_the_engine(
         assert_eq!(cfg.setup_sources["speech_model"], serde_json::json!("both"), "{old}: the rest still loads");
     }
 }
+
+/// THE AUDITOR'S AGENT AND MODEL REACH THE ENGINE (the owner, 2026-11-17: every agent equal, the strongest
+/// available, never a hard-coded claude/opus). The engine reads `audit_defaults` as a top-level key of the setup
+/// file (`providers::setup_sources::AuditDefaults`): `order`, the agents strongest first, and `models`, each agent's
+/// model specs strongest first, every one a plain string. Fails if the block does not reach the engine as the file
+/// has it, an agent is missing, or a spec is not a string.
+#[test]
+fn the_auditors_agent_order_and_models_reach_the_engine() {
+    let cfg = EngineConfig::load(None, &machine()).unwrap();
+    let audit = &cfg.setup_sources["audit_defaults"];
+    assert_eq!(audit, &cfg.watchman["audit_defaults"]);
+    let order: Vec<&str> = audit["order"].as_array().expect("an order").iter().filter_map(|a| a.as_str()).collect();
+    assert_eq!(order.len(), 3, "{audit}");
+    for agent in ["claude", "codex", "antigravity"] {
+        assert!(order.contains(&agent), "{agent}: {audit}");
+        let specs = audit["models"][agent].as_array().unwrap_or_else(|| panic!("{agent}: {audit}"));
+        assert!(!specs.is_empty() && specs.iter().all(|s| s.as_str().is_some_and(|s| !s.is_empty())), "{agent}: {audit}");
+    }
+}
