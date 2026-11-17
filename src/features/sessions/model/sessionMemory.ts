@@ -330,9 +330,9 @@ export async function linkedTopicsMemory(
 
 /**
  * Who is asking (Settings › Profile, profile/model/userProfile.ts), for an
- * agent the engine's hooks don't reach: every agent but Claude Code on its
- * default account, whose session-start hook (or the Incord mod running it)
- * already puts the same block first, once a session (engine
+ * agent the engine's hooks don't reach (`engineHooksReach`): for one they reach,
+ * the session-start hook (or the Incord mod running it) already puts the same
+ * block first, once a session (engine
  * `cli/hooks_session.rs` `profile_block`) — adding it here too would say it
  * twice. Empty without a profile or when it can't be read.
  */
@@ -345,14 +345,23 @@ async function whoIsAsking(session: Pick<Session, "harness" | "providerAccountId
 export const SESSION_ID_PREFIX = "wsession-";
 
 /**
- * Whether the engine's own hooks reach this session: Claude Code on its default
- * account runs the engine's session-start hook (or the Incord mod that runs it).
+ * The agents that run the engine's session-start hook in a Watchman session (parity
+ * row 27, 2026-11-17): Claude Code (`SessionStart`, or the Incord mod that runs it),
+ * Codex (`SessionStart`, engine `codex/install.rs`) and Antigravity (`PreInvocation`,
+ * engine `agy/install.rs`), each on any account: a named account's folder gets the
+ * same hooks (`accountFolders.ts`). It was Claude Code on its default account only, so
+ * Codex and agy workers got the profile block twice.
+ */
+const ENGINE_HOOKED: readonly Session["harness"][] = ["claude", "codex", "antigravity"];
+
+/**
+ * Whether the engine's own hooks reach this session (ENGINE_HOOKED).
  * This says nothing about how the chat gets into memory: an agent in the full
  * log (`fullLog.ts`) reaches it from Watchman's log, and the engine does not read
  * any agent's transcript file for a chat Watchman runs.
  */
 export function engineHooksReach(session: Pick<Session, "harness" | "providerAccountId">): boolean {
-  return session.harness === "claude" && !session.providerAccountId;
+  return ENGINE_HOOKED.includes(session.harness);
 }
 
 /**
