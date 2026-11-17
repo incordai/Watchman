@@ -1322,6 +1322,42 @@ describe("clarifying questions", () => {
     session = stopStreaming(session);
     expect(session.pendingQuestion).toBeUndefined();
   });
+
+  // Codex's async questions: the agent's turn ends right after it asks, and the
+  // owner's next message is the answer.
+  it("keeps a card answered by the next message past the turn's end, until a message is sent", () => {
+    let session = newSession("codex", "/repo");
+    session = applyHarnessEvent(session, {
+      type: "question.asked",
+      requestId: 4,
+      questions,
+      answerAsMessage: true,
+    });
+    expect(session.pendingQuestion).toEqual({
+      requestId: 4,
+      questions,
+      answerAsMessage: true,
+    });
+    session = stopStreaming(session);
+    expect(session.pendingQuestion?.requestId).toBe(4);
+    expect(appendUser(session, "Which file? a.ts").pendingQuestion).toBeUndefined();
+    expect(
+      appendSteerUser({ ...session, busy: true }, "a.ts").pendingQuestion,
+    ).toBeUndefined();
+  });
+
+  it("leaves a card the agent waits on in place when a steer arrives", () => {
+    let session = newSession("claude", "/repo");
+    session = applyHarnessEvent(session, {
+      type: "question.asked",
+      requestId: 3,
+      questions,
+    });
+    expect(
+      appendSteerUser({ ...session, busy: true }, "more").pendingQuestion
+        ?.requestId,
+    ).toBe(3);
+  });
 });
 
 describe("subagent steps", () => {

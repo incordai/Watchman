@@ -24,7 +24,10 @@ import {
 } from "../../features/workspace/model/tabKeys";
 import type { WorkspaceTab } from "../../features/workspace/model/layout";
 import { useMinimizeToBar } from "../../features/minibar/hooks/useMinimizeToBar";
+import { answerByMessage } from "../../features/sessions/model/userQuestion";
+import type { Submit } from "../workspaceSubmit";
 import {
+  applyHarnessEvent,
   cancelHarnessTurn,
   keepHarnessQuestionOpen,
   respondHarnessApproval,
@@ -64,6 +67,8 @@ export type TurnControlsInput = {
   setInspectedWorkerId: Dispatch<SetStateAction<string | null>>;
   focusOpenSession: SessionOpening["focusOpenSession"];
   onSelectHistorySession: SessionOpening["onSelectHistorySession"];
+  /** The owner's send (`useSessionLaunch.ts`): the answer to a card answered by message. */
+  onSubmit: Submit;
 };
 
 export function useTurnControls(input: TurnControlsInput) {
@@ -79,6 +84,7 @@ export function useTurnControls(input: TurnControlsInput) {
     setInspectedWorkerId,
     focusOpenSession,
     onSelectHistorySession,
+    onSubmit,
   } = input;
 
   const onStop = useCallback(
@@ -211,10 +217,26 @@ export function useTurnControls(input: TurnControlsInput) {
     (sessionId: string, requestId: number, reply: UserQuestionReply) => {
       const session = sessionsRef.current.find((s) => s.id === sessionId);
       if (!session || session.worktreeRemoved) return;
+      // A card whose turn has ended (Codex's async questions) is answered by the
+      // owner's next message, through the one send path.
+      const close = () =>
+        setSessions((prev) =>
+          prev.map((s) =>
+            s.id === sessionId
+              ? applyHarnessEvent(s, {
+                  type: "question.resolved",
+                  requestId,
+                  decision: reply.kind,
+                })
+              : s,
+          ),
+        );
+      const send = (text: string) => onSubmit(sessionId, text, [], { origin: "owner" });
+      if (answerByMessage(session.pendingQuestion, requestId, reply, close, send)) return;
       // The owner chose the option.
       respondHarnessQuestion(session.harness, sessionId, requestId, reply, "owner");
     },
-    [],
+    [onSubmit],
   );
 
   // Minimized, the window goes to the floating bar, keeps it told how the

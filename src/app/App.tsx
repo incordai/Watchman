@@ -2878,6 +2878,7 @@ function Workspace({
     setInspectedWorkerId,
     focusOpenSession,
     onSelectHistorySession,
+    onSubmit,
   });
 
   // A NEW PROJECT'S FOLDER IS MADE (`project.create`, `newProjectHost.ts`): the

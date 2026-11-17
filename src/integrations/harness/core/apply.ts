@@ -125,6 +125,7 @@ export function applyHarnessEvent(
           ...(event.autoResolveAt != null
             ? { autoResolveAt: event.autoResolveAt }
             : {}),
+          ...(event.answerAsMessage ? { answerAsMessage: true } : {}),
         },
       };
     case "question.updated":
@@ -523,7 +524,7 @@ export function appendUser(
 ): Session {
   session = settlePendingApprovals(session);
   return appendBlock(
-    { ...session, busy: true },
+    { ...withoutMessageAnsweredQuestion(session), busy: true },
     {
       id: crypto.randomUUID(),
       role: "user",
@@ -544,7 +545,7 @@ export function appendSteerUser(
   extra?: UserTurnExtra,
 ): Session {
   return {
-    ...session,
+    ...withoutMessageAnsweredQuestion(session),
     busy: true,
     blocks: [
       ...session.blocks,
@@ -569,13 +570,23 @@ export function stopStreaming(session: Session): Session {
   return {
     ...settled,
     busy: false,
-    pendingQuestion: undefined,
+    // A card answered by message is asked as the turn ends; it waits for the owner.
+    pendingQuestion: settled.pendingQuestion?.answerAsMessage
+      ? settled.pendingQuestion
+      : undefined,
     blocks: stampTurnDuration(
       settled.blocks
         .filter((block) => !isBareProseStream(block))
         .map(stopBlockProgress),
     ),
   };
+}
+
+/** The owner's message is the answer to a card answered by message, so the card closes. */
+function withoutMessageAnsweredQuestion(session: Session): Session {
+  return session.pendingQuestion?.answerAsMessage
+    ? { ...session, pendingQuestion: undefined }
+    : session;
 }
 
 /**
