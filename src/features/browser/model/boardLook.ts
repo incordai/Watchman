@@ -1,5 +1,6 @@
 import type { ColorScheme } from "../../settings/model/appearance";
 import type { WorkspaceTab } from "../../workspace/model/layout";
+import { isEqualOrInside } from "../../../shared/lib/paths";
 
 /*
  * Watchman Whiteboard follows Watchman's look (the owner, 2026-11-17: "when the app is dark it's dark, with the
@@ -89,6 +90,32 @@ export function findBoardTab(url: string, tabs: readonly WorkspaceTab[]): BoardT
     }
   }
   return null;
+}
+
+/**
+ * Where an opening placed by an agent's working folder goes (the owner, 2026-11-17: the board opened as a standalone
+ * page, in no project and not in the Chat page): `project`, the known project the folder is in (the nearest, or the
+ * project whose `<project>-worktrees` folder holds it); `chat`, the Chat page's tabs, for a folder in no project (the
+ * chat workspace, anywhere else); `here`, no folder given, or none that is absolute (a session with no project,
+ * "~"): where openings went before. Used by `App.tsx` openBrowserTab for `browser.openLocal` (runtime/browser_tab.rs,
+ * which carries the folder) and an agent session's `browser.open` (agentTools.ts, its session's folder).
+ */
+export type BoardPlace = { kind: "project"; projectCwd: string } | { kind: "chat" } | { kind: "here" };
+
+export function boardPlacement(cwd: string | null | undefined, projects: readonly string[]): BoardPlace {
+  const folder = cwd?.trim();
+  if (!folder || !/^(?:\/|[A-Za-z]:[\\/]|\\\\)/.test(folder)) return { kind: "here" };
+  let best: string | null = null;
+  for (const project of projects) {
+    const inside = isEqualOrInside(folder, project) || isEqualOrInside(folder, `${trimEnd(project)}-worktrees`);
+    if (inside && (best === null || trimEnd(project).length > trimEnd(best).length)) best = project;
+  }
+  return best === null ? { kind: "chat" } : { kind: "project", projectCwd: best };
+}
+
+/** `path` without a trailing separator. */
+function trimEnd(path: string): string {
+  return path.replace(/[\\/]+$/, "");
 }
 
 /** `tab` with the board's file `fileId` made the shown file of its pane `paneId`. */

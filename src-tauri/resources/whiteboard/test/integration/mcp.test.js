@@ -434,6 +434,9 @@ test("outside an agent turn open_board opens the board in the running Watchman's
     assert.equal(asked[0].method, "browser.openLocal");
     assert.equal(asked[0].token, "owner-token");
     assert.match(asked[0].params.url, new RegExp(`^http://127\\.0\\.0\\.1:${PORT + 4}/#t=`));
+    // The agent's own folder (the MCP server's working folder) goes with it, so Watchman opens the board in that
+    // folder's project or the Chat page's tabs, never as a standalone page (the owner, 2026-11-17).
+    assert.equal(asked[0].params.cwd, process.cwd());
     assert.doesNotMatch(opened, /#t=/, "the reply never has the link");
   } finally {
     await mcp.tool("close_board").catch(() => {});

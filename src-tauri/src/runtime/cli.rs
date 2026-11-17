@@ -47,6 +47,8 @@ WATCHMAN_APP_TOKEN). Run `watchman app help` there for the list.
 Outside an agent turn, a page served on this computer opens in a Watchman
 browser tab of the active project with
   watchman-cli call browser.openLocal --params '{\"url\":\"http://127.0.0.1:5173/\"}'
+Add \"cwd\" (an absolute folder) to open it in that folder's project instead,
+or in the Chat page's tabs when the folder is in no project.
 It takes http(s) on localhost, 127.0.0.0/8 or [::1] only, and only from the
 owner of this Watchman (the token in runtime.json), never from a device.
 
@@ -385,6 +387,9 @@ mod tests {
             "browser.openLocal",
             "localhost, 127.0.0.0/8 or [::1]",
             "never from a device",
+            // The asker's folder places the tab (the owner, 2026-11-17: the board opened as a standalone page).
+            "Add \"cwd\" (an absolute folder)",
+            "Chat page's tabs",
         ] {
             assert!(text.contains(want), "help lacks {want:?}: {text}");
         }

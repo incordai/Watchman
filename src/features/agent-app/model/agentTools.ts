@@ -161,7 +161,7 @@ export type AgentToolsHost = {
    * openInBrowserTab); null when that can't be known in time, or it opened
    * elsewhere (Linux's browser window).
    */
-  openBrowser(url: string): Promise<string | null>;
+  openBrowser(url: string, cwd?: string): Promise<string | null>;
   /**
    * The Watchman Browser tab the agent drives: `tab` (a browser tab's id) or,
    * when absent, the one the owner last showed. `useOrchestrationHost.ts`
@@ -1524,8 +1524,9 @@ export async function handleAgentTool(
         return { opened: true, url, tab: into, ...(await snapshotOf(into, "acted", host)) };
       }
       // Only of the tab it opened in: with none known, the tab shown last would
-      // be a picture of another page labelled as this one.
-      const opened = await host.openBrowser(url);
+      // be a picture of another page labelled as this one. It opens in this
+      // session's own place: its working folder places it (boardLook.ts boardPlacement).
+      const opened = await host.openBrowser(url, source.worktreeCwd ?? source.cwd);
       if (!opened) return { opened: true, url };
       return { opened: true, url, tab: opened, ...(await snapshotOf(opened, "opened", host)) };
     }

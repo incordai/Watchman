@@ -86,7 +86,8 @@ describe("openInBrowserTab", () => {
     const app = readFileSync(new URL("../../../app/App.tsx", import.meta.url), "utf8");
     expect(app).toContain("noteOpenedBrowserTab(request, shown.id)");
     expect(app).toContain("noteOpenedBrowserTab(request, file.id)");
-    expect(app).toContain("openBrowserTabRef.current(payload.url, payload.request)");
+    // With the asker's folder, which places the tab (boardLook.ts boardPlacement).
+    expect(app).toContain("openBrowserTabRef.current(payload.url, payload.request, payload.cwd)");
     // Listened to once: a listener added again on each change of the callback leaves gaps
     // (adding and removing are async) in which a link's one event meets nobody.
     expect(app).not.toMatch(/listen<OpenBrowserTab>\(OPEN_BROWSER_TAB_EVENT[\s\S]{0,500}\}, \[openBrowserTab\]\)/);

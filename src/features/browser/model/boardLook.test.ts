@@ -2,8 +2,38 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { findBoardTab, isBoardLink, sameBoardPage, withBoardFileShown, withBoardLook } from "./boardLook";
+import { boardPlacement, findBoardTab, isBoardLink, sameBoardPage, withBoardFileShown, withBoardLook } from "./boardLook";
 import { newBrowserFile, newEditorWorkspaceTab, newFileTab, type WorkspaceTab } from "../../workspace/model/layout";
+
+/*
+ * WHERE THE BOARD OPENS (the owner, 2026-11-17: it opened as a standalone page, in no project and not in the Chat
+ * page). An agent outside a Watchman chat (a terminal) asks the runtime's browser.openLocal with its working folder;
+ * the board opens in the tabs of the project that folder belongs to, else in the Chat page's tabs. A request with no
+ * folder (an older board) opens where it did before.
+ */
+describe("where the board opens", () => {
+  const projects = ["D:/Projects/app", "D:/Projects/app/sub", "/Users/o/site"];
+
+  it("opens in the project the agent's folder belongs to, the nearest one, worktrees included", () => {
+    expect(boardPlacement("D:/Projects/app/src", projects)).toEqual({ kind: "project", projectCwd: "D:/Projects/app" });
+    expect(boardPlacement("D:\\Projects\\app\\sub\\x", projects)).toEqual({ kind: "project", projectCwd: "D:/Projects/app/sub" });
+    expect(boardPlacement("/Users/o/site", projects)).toEqual({ kind: "project", projectCwd: "/Users/o/site" });
+    expect(boardPlacement("D:/Projects/app-worktrees/fix-1", projects)).toEqual({ kind: "project", projectCwd: "D:/Projects/app" });
+  });
+
+  it("opens in the Chat page's tabs for a folder in no project, never as a standalone page", () => {
+    expect(boardPlacement("C:/Users/o/AppData/Roaming/ai.incord.watchman/chat-workspace", projects)).toEqual({ kind: "chat" });
+    expect(boardPlacement("D:/Projects/application", projects)).toEqual({ kind: "chat" });
+  });
+
+  it("with no folder, opens where it did before", () => {
+    expect(boardPlacement(null, projects)).toEqual({ kind: "here" });
+    expect(boardPlacement("  ", projects)).toEqual({ kind: "here" });
+    // A session with no project ("~") or any folder that is not absolute names no place.
+    expect(boardPlacement("~", projects)).toEqual({ kind: "here" });
+    expect(boardPlacement("relative/dir", projects)).toEqual({ kind: "here" });
+  });
+});
 
 /*
  * ONE BOARD, ONE WATCHMAN TAB (the owner, 2026-11-17): every agent's open_board, and every draw that brings the

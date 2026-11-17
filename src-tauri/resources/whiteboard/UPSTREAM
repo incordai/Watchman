@@ -111,3 +111,8 @@ Changes made by Incord AI, newest last:
   again (hub.boardCleared, app.js onBoardCleared); a look change sets only the canvas (lookAppState),
   so the tool the owner picks stays while the page is open. Tests: a new case in test/unit/look.test.js
   and in test/integration/mcp.test.js.
+- 2026-11-17: the board opens where its agent works, never as a standalone page (the owner). watchman-tab.js
+  openInRunningWatchman sends the agent's working folder (process.cwd(), absolute only) with
+  browser.openLocal as `cwd`; Watchman opens the tab in that folder's project, else in the Chat page's tabs.
+  An older Watchman that refuses the field ("unknown field `cwd`") is asked again without it. Tests: a new
+  case in test/unit/watchman-tab.test.js and the cwd asserts in it and in test/integration/mcp.test.js.

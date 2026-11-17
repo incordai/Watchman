@@ -175,11 +175,37 @@ test("outside an agent turn the board goes to the running Watchman's browser.ope
     assert.deepEqual(await openInRunningWatchman(BOARD, env), { ok: true });
     assert.equal(runtime.seen.length, 1);
     assert.equal(runtime.seen[0].method, "browser.openLocal");
-    assert.deepEqual(runtime.seen[0].params, { url: BOARD });
+    // The agent's working folder goes with it, so Watchman opens the board in that folder's project, else in the
+    // Chat page's tabs, never as a standalone page (runtime/browser_tab.rs, App.tsx boardPlacement).
+    assert.deepEqual(runtime.seen[0].params, { url: BOARD, cwd: process.cwd() });
     assert.equal(runtime.seen[0].token, "owner-token");
     assert.match(runtime.seen[0].id, /^whiteboard-/);
   } finally {
     runtime.server.close();
+  }
+});
+
+// The owner, 2026-11-17: the board opened as a standalone page, in no project and not in the Chat page. The folder
+// is the agent's own, absolute only; an older Watchman that refuses the field still shows the board (asked again
+// without it). Fails if a relative folder is sent, or an older Watchman's refusal loses the board.
+test("the agent's folder goes with the board, and an older Watchman is asked again without it", async () => {
+  const folder = path.resolve(os.tmpdir(), "some-project");
+  const runtime = await fakeRuntime(opened());
+  const older = await fakeRuntime((request) => (request.params && request.params.cwd !== undefined
+    ? { id: request.id, ok: false, error: { code: "invalid_params", message: "unknown field `cwd`, expected `url`" }, meta: { runtimeId: "rt-1" } }
+    : { id: request.id, ok: true, result: { shownIn: "tab" }, meta: { runtimeId: "rt-1" } }));
+  try {
+    const env = { WATCHMAN_DATA_DIR: runtimeDir({ endpoint: runtime.endpoint }) };
+    assert.deepEqual(await openInRunningWatchman(BOARD, env, { cwd: folder }), { ok: true });
+    assert.deepEqual(runtime.seen[0].params, { url: BOARD, cwd: folder });
+    assert.deepEqual(await openInRunningWatchman(BOARD, env, { cwd: "relative/dir" }), { ok: true });
+    assert.deepEqual(runtime.seen[1].params, { url: BOARD }, "a relative folder is not sent");
+    const old = { WATCHMAN_DATA_DIR: runtimeDir({ endpoint: older.endpoint }) };
+    assert.deepEqual(await openInRunningWatchman(BOARD, old, { cwd: folder }), { ok: true });
+    assert.deepEqual(older.seen.map((r) => r.params), [{ url: BOARD, cwd: folder }, { url: BOARD }]);
+  } finally {
+    runtime.server.close();
+    older.server.close();
   }
 });
 

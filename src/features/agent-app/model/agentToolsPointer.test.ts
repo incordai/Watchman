@@ -238,7 +238,8 @@ describe("browser.reload and browser.open in a tab", () => {
   it("still makes a tab when none is named", async () => {
     const { source, host, browser, openBrowser } = fixture();
     const answer = await handleAgentTool(source, "browser.open", { url: "http://localhost:5173" }, host);
-    expect(openBrowser).toHaveBeenCalledWith("http://localhost:5173");
+    // In the session's own place: its working folder goes with it (agentTools.ts browser.open).
+    expect(openBrowser).toHaveBeenCalledWith("http://localhost:5173", source.worktreeCwd ?? source.cwd);
     expect(browser.navigate).not.toHaveBeenCalled();
     expect(answer).toMatchObject({ opened: true, tab: "new-tab" });
   });

@@ -212,6 +212,7 @@ import {
   lastProjectPath,
   loadArchivedProjects,
   loadRecents,
+  knownProjectPaths,
   looksLikeProject,
   normalizeProjectPath,
   rememberProject,
@@ -258,7 +259,13 @@ import {
   tabAddress,
   type OpenBrowserTab,
 } from "../features/browser/model/browserTabs";
-import { findBoardTab, onBoardOrigin, sameBoardPage, withBoardFileShown } from "../features/browser/model/boardLook";
+import {
+  boardPlacement,
+  findBoardTab,
+  onBoardOrigin,
+  sameBoardPage,
+  withBoardFileShown,
+} from "../features/browser/model/boardLook";
 import { TerminalAgentDialog } from "../features/terminal/ui/TerminalAgentDialog";
 import {
   DEFAULT_PROVIDER_ACCOUNT_ID,
@@ -1880,14 +1887,23 @@ function Workspace({
    * told which tab it became (`browserTabs.ts` openInBrowserTab).
    */
   const openBrowserTab = useCallback(
-    (url: string, request?: string | null) => {
+    (url: string, request?: string | null, askerCwd?: string | null) => {
       try {
         // WHERE THE OWNER IS LOOKING. While the Chat page is shown, a link clicked in a chat
         // and the Open Browser icon open a tab in the Chat page's own browser; the workspace
         // tabs are under the Chat page, so a tab opened there could not be seen (the owner,
         // 2026-11-06). An agent's `browser.open` is its session's, and stays in the workspace.
         const site = url ? linkPlace(url) : "(no address)";
-        const toChat = opensInChat(chatViewOpenRef.current, request ? openingOrigin(request) : null, Boolean(request));
+        // WHERE THE ASKER BELONGS (the owner, 2026-11-17: the board opened as a standalone page). An opening
+        // that names its folder (`browser.openLocal`: the program's own; an agent's `browser.open`: its
+        // session's) goes into that folder's project, else into the Chat page's tabs (boardLook.ts
+        // boardPlacement). A session with no project ("~") names no place and opens as before.
+        const place = boardPlacement(askerCwd, knownProjectPaths());
+        if (place.kind === "chat" && !chatViewOpenRef.current) setChatViewOpen(true);
+        if (place.kind === "project" && chatViewOpenRef.current) setChatViewOpen(false);
+        const toChat =
+          place.kind === "chat" ||
+          (place.kind === "here" && opensInChat(chatViewOpenRef.current, request ? openingOrigin(request) : null, Boolean(request)));
         // ONE BOARD, ONE TAB (the owner, 2026-11-17; boardLook.ts): Watchman Whiteboard asked for again shows the
         // tab already on the board, wherever it is, and never opens a second. It is reloaded only for a link that
         // differs from its page's (open= from a board with no live page, or a new token). The Chat page's own board
@@ -1936,7 +1952,7 @@ function Workspace({
           focusBrowserAddress(waiting.fileId);
           return;
         }
-        const cwd = projectCwdRef.current;
+        const cwd = place.kind === "project" ? place.projectCwd : projectCwdRef.current;
         const file = newBrowserFile(url, cwd);
         const created = newEditorWorkspaceTab(file);
         appendTab(created, cwd === "~" ? undefined : cwd);
@@ -1949,7 +1965,7 @@ function Workspace({
         throw reason;
       }
     },
-    [appendTab, activateTab, updateChatBrowser],
+    [appendTab, activateTab, updateChatBrowser, setChatViewOpen],
   );
   // The Chat page's browser tabs: shown, closed, and named by their pages.
   const onSelectChatBrowserTab = useCallback(
@@ -1989,7 +2005,7 @@ function Workspace({
       webview.listen("open_browser", () => openBrowserTabRef.current("")),
       webview.listen<OpenBrowserTab>(OPEN_BROWSER_TAB_EVENT, ({ payload }) => {
         appLog("browser.open_event", payload.url ? linkPlace(payload.url) : "(no address)");
-        openBrowserTabRef.current(payload.url, payload.request);
+        openBrowserTabRef.current(payload.url, payload.request, payload.cwd);
       }),
     ];
     return () => stops.forEach((stop) => void stop.then((unlisten) => unlisten()));

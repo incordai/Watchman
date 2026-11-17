@@ -533,6 +533,10 @@ fn bring_forward(window: &WebviewWindow) -> Result<(), String> {
 struct OpenTab<'a> {
     url: &'a str,
     request: Option<&'a str>,
+    /// The asker's folder (an agent session's, or the program's for `browser.openLocal`): `App.tsx` puts the tab in
+    /// that folder's project, else in the Chat page's tabs (`boardLook.ts` boardPlacement). Left out when none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cwd: Option<&'a str>,
 }
 
 /// Opens `url` as a browser tab of a Watchman window (Windows, macOS: the
@@ -551,6 +555,8 @@ pub async fn browser_open(
     caller: tauri::Window,
     url: String,
     request: Option<String>,
+    // The agent session's folder for its `browser.open` (`browserTabs.ts` askForBrowserTab); a bad one is no place.
+    cwd: Option<String>,
 ) -> Result<bool, String> {
     let url = normalize_url(&url)?;
     let label = if crate::window::is_workspace_window(caller.label()) {
@@ -558,16 +564,19 @@ pub async fn browser_open(
     } else {
         crate::window::MAIN_LABEL.to_string()
     };
-    open_in(&app, &label, caller.label(), url, request.as_deref())
+    let cwd = crate::runtime::browser_tab::local_folder(cwd.as_deref()).unwrap_or(None);
+    open_in(&app, &label, caller.label(), url, request.as_deref(), cwd.as_deref())
 }
 
 /// Opens `url` as `browser_open` does a clicked link, for a caller with no
 /// window of its own: the runtime's `browser.openLocal` (`runtime/browser_tab.rs`,
 /// which has checked that `url` is a page on this computer). The tab goes to
 /// the focused Watchman window, else `main`, else the first workspace window;
-/// that window's `App.tsx` puts it in its active project, or in a new tab when
-/// no project is open. Answers whether it went to a tab.
-pub fn open_from_runtime(app: &AppHandle, url: Url) -> Result<bool, String> {
+/// that window's `App.tsx` puts it in the project of `cwd` (the asking
+/// program's folder), else in the Chat page's tabs; with no `cwd`, in its
+/// active project, or in a new tab when no project is open. Answers whether
+/// it went to a tab.
+pub fn open_from_runtime(app: &AppHandle, url: Url, cwd: Option<&str>) -> Result<bool, String> {
     if !web_page(&url) {
         return Err("Watchman's own pages don't open in the browser.".into());
     }
@@ -583,7 +592,7 @@ pub fn open_from_runtime(app: &AppHandle, url: Url) -> Result<bool, String> {
         .or_else(|| windows.first())
         .map(|window| window.label().to_string())
         .unwrap_or_else(|| crate::window::MAIN_LABEL.to_string());
-    open_in(app, &label, &label, url, None)
+    open_in(app, &label, &label, url, None, cwd)
 }
 
 /// A tab of workspace window `label` (Windows, macOS), or the browser window
@@ -594,12 +603,14 @@ fn open_in(
     picks_to: &str,
     url: Url,
     request: Option<&str>,
+    cwd: Option<&str>,
 ) -> Result<bool, String> {
     if tabs::TABS_SUPPORTED {
         if let Some(window) = crate::window::app_window(app, label) {
             let tab = OpenTab {
                 url: url.as_str(),
                 request,
+                cwd,
             };
             window
                 .emit_to(label, OPEN_TAB_EVENT, tab)
@@ -745,6 +756,28 @@ fn window_view(app: &AppHandle, view: DeviceView) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// THE OWNER, 2026-11-17: the board opened as a standalone page. The asker's folder goes with the opening to
+    /// `App.tsx`, which places the tab by it (`boardLook.ts` boardPlacement). FAILS if the folder is dropped, or an
+    /// opening with none sends an empty one (an older `App.tsx` reads only url and request).
+    #[test]
+    fn the_opening_carries_the_askers_folder_when_there_is_one() {
+        let with = serde_json::to_value(OpenTab {
+            url: "http://127.0.0.1:47830/",
+            request: None,
+            cwd: Some("/Users/o/app"),
+        })
+        .unwrap();
+        assert_eq!(with["cwd"], "/Users/o/app");
+        let without = serde_json::to_value(OpenTab {
+            url: "http://127.0.0.1:47830/",
+            request: Some("r1"),
+            cwd: None,
+        })
+        .unwrap();
+        assert!(without.get("cwd").is_none(), "{without}");
+        assert_eq!(without["request"], "r1");
+    }
 
     #[test]
     fn local_addresses_open_over_http_and_the_rest_over_https() {
